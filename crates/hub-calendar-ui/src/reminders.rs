@@ -262,6 +262,7 @@ mod tests {
             id: dentist.calendar,
             audience: Audience::Home,
             version: 1,
+            to_add: None,
             details: CalendarDetails {
                 name: "Home".into(),
                 description: String::new(),

@@ -13,7 +13,7 @@ use hub_ui::{ActiveStyle, Button, Card, Icon, Kind, Notice, StyledText, Tone, ro
 use uuid::Uuid;
 
 use super::first_name;
-use crate::pages::devices::device_row;
+use crate::pages::security::device_row;
 
 const GAP: gpui_kit::Pixels = px(10.);
 

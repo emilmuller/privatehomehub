@@ -52,7 +52,7 @@ impl Reader {
         self
     }
 
-    pub(crate) fn audiences(&self) -> &[Audience] {
+    pub fn audiences(&self) -> &[Audience] {
         &self.audiences
     }
 

@@ -241,6 +241,7 @@ impl CalendarPage {
         let quick = cx.new(|cx| Quick::new(window, cx));
         cx.subscribe_in(&quick, window, |this, _, event, window, cx| match event {
             QuickEvent::Added(event) => this.go(event.details.when.start().date(), cx),
+            QuickEvent::Planned(day) => this.go(*day, cx),
             QuickEvent::Edit(details) => this.edit_new(*details.clone(), window, cx),
         })
         .detach();

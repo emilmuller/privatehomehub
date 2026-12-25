@@ -19,7 +19,6 @@ mod letters;
 mod look;
 mod mail;
 mod newer;
-mod packing;
 mod photos;
 mod places;
 mod posts;
@@ -30,6 +29,7 @@ mod projects;
 mod real_ai;
 mod story;
 mod tasks;
+mod to_do;
 mod wiki;
 
 use std::{
@@ -210,7 +210,6 @@ async fn fill(family: &Family, hub: SocketAddr, data: &Path, post: &PretendMail)
     apps::connect(family).await?;
     house::build(&family.bob).await?;
     calendar::fill(family).await?;
-    packing::fill(family).await?;
     places::save(&family.alice).await?;
     let samples = data.join("samples");
     match photos::add(family, &samples).await {

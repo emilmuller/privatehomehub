@@ -19,6 +19,8 @@ const GLIDES: Duration = Duration::from_millis(320);
 const COMES: Duration = Duration::from_millis(220);
 /// Between one thing and the next, when several come together.
 const STAGGER: Duration = Duration::from_millis(36);
+/// So much more room it takes for something to stand below what looks different.
+const APART: Pixels = px(56.);
 /// How far something rises when it comes.
 const RISES: Pixels = px(8.);
 
@@ -31,6 +33,7 @@ pub fn flow(id: impl Into<ElementId>, width: Pixels) -> Flow {
         column: width,
         gap: size(px(0.), px(0.)),
         from_bottom: false,
+        turn: 0,
         things: vec![],
     }
 }
@@ -42,11 +45,20 @@ pub struct Flow {
     column: Pixels,
     gap: Size<Pixels>,
     from_bottom: bool,
+    turn: usize,
     things: Vec<Thing>,
+}
+
+/// What looks alike stands below each other, so that boxes do not take turns with what has no edges.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shape {
+    Card,
+    Line,
 }
 
 struct Thing {
     id: SharedString,
+    shape: Shape,
     /// How many columns it takes.
     across: usize,
     content: AnyElement,
@@ -71,9 +83,22 @@ impl Flow {
         self
     }
 
+    /// As long as this is the same, everything keeps its column while other things come and go.
+    pub fn turn(mut self, turn: usize) -> Self {
+        self.turn = turn;
+        self
+    }
+
     /// As wide as so many columns with what is between them, or as the page if there are not that many.
-    pub fn thing(mut self, columns: usize, id: impl Into<SharedString>, content: impl IntoElement) -> Self {
-        self.things.push(Thing { id: id.into(), across: columns.max(1), content: content.into_any_element() });
+    pub fn thing(
+        mut self,
+        columns: usize,
+        shape: Shape,
+        id: impl Into<SharedString>,
+        content: impl IntoElement,
+    ) -> Self {
+        let (id, content) = (id.into(), content.into_any_element());
+        self.things.push(Thing { id, shape, across: columns.max(1), content });
         self
     }
 }
@@ -83,46 +108,96 @@ fn width(across: usize, columns: usize, column: Pixels, gap: Pixels, whole: Pixe
     if across >= columns { whole } else { (column + gap) * across as f32 - gap }
 }
 
-/// Where everything goes, and how high all of it is. Takes the height of each thing, and how many columns it takes.
-fn arrange(
-    things: &[(Pixels, usize)],
-    columns: usize,
-    column: Pixels,
-    gap: Size<Pixels>,
-) -> (Vec<Point<Pixels>>, Pixels) {
+/// What [`arrange`] has to know about a thing.
+struct Block {
+    height: Pixels,
+    /// How many columns it takes.
+    across: usize,
+    shape: Shape,
+    /// The first of them, if it stands somewhere already.
+    column: Option<usize>,
+}
+
+/// In which column everything begins and how far down, and how high all of it is.
+fn arrange(things: &[Block], columns: usize, below: Pixels) -> (Vec<(usize, Pixels)>, Pixels) {
     /// Where the next thing would begin in each column, between two that take all of them.
     struct Part {
         ends: Vec<Pixels>,
+        /// What is above that.
+        above: Vec<Option<Shape>>,
         /// Where the wide one below begins.
         until: Option<Pixels>,
     }
-    // The first of the places with the most room, so that things are read from left to right.
-    let most_room = |ends: &[Pixels], across: usize| {
-        let tops = ends.windows(across).map(|ends| ends.iter().copied().fold(px(0.), Pixels::max));
-        tops.enumerate().reduce(|best, next| if next.1 + px(0.5) < best.1 { next } else { best }).unwrap_or_default()
-    };
-    let mut parts = vec![Part { ends: vec![px(0.); columns], until: None }];
+    impl Part {
+        fn from(top: Pixels, columns: usize) -> Self {
+            Self { ends: vec![top; columns], above: vec![None; columns], until: None }
+        }
+
+        fn top(&self, column: usize, across: usize) -> Pixels {
+            self.ends[column..column + across].iter().copied().fold(px(0.), Pixels::max)
+        }
+
+        /// Its own column, or the first of those with the most room, so that things are read from left to right.
+        fn column(&self, thing: &Block) -> usize {
+            if let Some(column) = thing.column {
+                return column;
+            }
+            let room = |column: usize| {
+                let top = self.top(column, thing.across);
+                let above = &self.above[column..column + thing.across];
+                let is_apart = above.iter().flatten().any(|above| *above != thing.shape);
+                if is_apart { top + APART } else { top }
+            };
+            let places = (0..=self.ends.len() - thing.across).map(|column| (column, room(column)));
+            places.reduce(|best, next| if next.1 + px(0.5) < best.1 { next } else { best }).unwrap_or_default().0
+        }
+    }
+    let mut parts = vec![Part::from(px(0.), columns)];
     let mut places = Vec::with_capacity(things.len());
-    for (height, across) in things {
+    for thing in things {
         // What has no height takes no room either.
-        let after = |top: Pixels| if *height > px(0.) { top + *height + gap.height } else { top };
+        let after = |top: Pixels| if thing.height > px(0.) { top + thing.height + below } else { top };
         let last = parts.len() - 1;
-        if *across >= columns {
-            let top = parts[last].ends.iter().copied().fold(px(0.), Pixels::max);
+        if thing.across >= columns {
+            let top = parts[last].top(0, columns);
             parts[last].until = Some(top);
-            parts.push(Part { ends: vec![after(top); columns], until: None });
-            places.push(point(px(0.), top));
+            parts.push(Part::from(after(top), columns));
+            places.push((0, top));
             continue;
         }
-        let fits =
-            |part: &Part| part.until.is_none_or(|until| after(most_room(&part.ends, *across).1) <= until + px(0.5));
+        let fits = |part: &Part| {
+            let end = after(part.top(part.column(thing), thing.across));
+            part.until.is_none_or(|until| end <= until + px(0.5))
+        };
         let part = parts.iter().position(fits).unwrap_or(last);
-        let (at, top) = most_room(&parts[part].ends, *across);
-        parts[part].ends[at..at + across].fill(after(top));
-        places.push(point((column + gap.width) * at as f32, top));
+        let part = &mut parts[part];
+        let column = part.column(thing);
+        let top = part.top(column, thing.across);
+        part.ends[column..column + thing.across].fill(after(top));
+        part.above[column..column + thing.across].fill(Some(thing.shape));
+        places.push((column, top));
     }
     let end = parts.iter().flat_map(|part| &part.ends).copied().fold(px(0.), Pixels::max);
-    (places, if end > px(0.) { end - gap.height } else { end })
+    (places, if end > px(0.) { end - below } else { end })
+}
+
+/// Where something stands.
+#[derive(Clone, PartialEq)]
+struct Stands {
+    id: SharedString,
+    across: usize,
+    shape: Shape,
+    column: usize,
+}
+
+/// Which column everything keeps. Nothing does if what stood here before is in another order or has another size now,
+/// because then somebody wanted it to move.
+fn kept(before: &[Stands], now: &[(SharedString, usize, Shape)]) -> Vec<Option<usize>> {
+    let find = |id: &SharedString| before.iter().find(|stands| stands.id == *id);
+    let old = before.iter().filter(|stands| now.iter().any(|(id, ..)| *id == stands.id));
+    let same = now.iter().filter(|(id, ..)| find(id).is_some());
+    let is_same = old.map(|stands| (&stands.id, stands.across, stands.shape)).eq(same.map(|(id, a, s)| (id, *a, *s)));
+    now.iter().map(|(id, ..)| find(id).filter(|_| is_same).map(|stands| stands.column)).collect()
 }
 
 /// How something gets to its place.
@@ -156,10 +231,14 @@ struct Known {
     glides: HashMap<SharedString, Glide>,
     /// Another width puts everything somewhere else at once.
     width: Pixels,
+    /// For which turn and how many columns this is.
+    turn: (usize, usize),
+    stands: Vec<Stands>,
 }
 
 pub struct Laid {
     places: Vec<Point<Pixels>>,
+    stands: Vec<Stands>,
     height: Pixels,
 }
 
@@ -182,17 +261,20 @@ impl Element for Flow {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, Laid) {
-        let known: HashMap<SharedString, Glide> = id
+        let turn = (self.turn, self.columns);
+        let (known, before): (HashMap<SharedString, Glide>, Vec<Stands>) = id
             .map(|id| {
                 window.with_element_state(id, |known: Option<Known>, _| {
                     let known = known.unwrap_or_default();
-                    (known.glides.clone(), known)
+                    let before = if known.turn == turn { known.stands.clone() } else { vec![] };
+                    ((known.glides.clone(), before), known)
                 })
             })
             .unwrap_or_default();
         let still = cx.reduce_motion();
-        let mut heights = Vec::with_capacity(self.things.len());
-        for thing in &mut self.things {
+        let all: Vec<_> = self.things.iter().map(|it| (it.id.clone(), it.across.min(self.columns), it.shape)).collect();
+        let mut blocks = Vec::with_capacity(all.len());
+        for (thing, column) in self.things.iter_mut().zip(kept(&before, &all)) {
             let width = width(thing.across, self.columns, self.column, self.gap.width, self.width);
             // It is drawn for the first time in a moment, and nobody has seen it yet.
             let light = if still { 1. } else { known.get(&thing.id).map_or(0., Glide::light) };
@@ -201,19 +283,25 @@ impl Element for Flow {
                 .w(width)
                 .flex()
                 .flex_col()
-                .when(light < 1., |this| this.opacity(light).pt(RISES * (1. - light)).mb(-RISES * (1. - light)))
+                .when(light < 1., |this| this.opacity(light))
                 .child(inside)
                 .into_any_element();
             let room = size(AvailableSpace::Definite(width), AvailableSpace::MinContent);
-            heights.push((thing.content.layout_as_root(room, window, cx).height, thing.across));
+            let height = thing.content.layout_as_root(room, window, cx).height;
+            blocks.push(Block { height, across: thing.across, shape: thing.shape, column });
         }
-        let (places, height) = arrange(&heights, self.columns, self.column, self.gap);
+        let (places, height) = arrange(&blocks, self.columns, self.gap.height);
+        let stand =
+            |((id, across, shape), (column, _)): (_, &(usize, Pixels))| Stands { id, across, shape, column: *column };
+        let stands = all.into_iter().zip(&places).map(stand).collect();
+        let point = |(column, top)| point((self.column + self.gap.width) * column as f32, top);
+        let places = places.into_iter().map(point).collect();
         let style = Style {
             size: Size { width: self.width.into(), height: height.into() },
             flex_shrink: 0.,
             ..Style::default()
         };
-        (window.request_layout(style, [], cx), Laid { places, height })
+        (window.request_layout(style, [], cx), Laid { places, stands, height })
     }
 
     fn prepaint(
@@ -236,7 +324,8 @@ impl Element for Flow {
         let now: Vec<Point<Pixels>> = match id {
             None => wanted.iter().map(|(_, place)| *place).collect(),
             Some(id) => {
-                let width = self.width;
+                let (width, turn) = (self.width, (self.turn, self.columns));
+                let stands = std::mem::take(&mut laid.stands);
                 let (now, moves) = window.with_element_state(id, |known: Option<Known>, _| {
                     let mut known = known.unwrap_or_default();
                     let is_other = known.width != width;
@@ -255,9 +344,10 @@ impl Element for Flow {
                         (id.clone(), glide)
                     });
                     let glides: Vec<_> = glides.collect();
-                    let now = glides.iter().map(|(_, glide)| glide.now()).collect();
+                    let rises = |glide: &Glide| if still { px(0.) } else { RISES * (1. - glide.light()) };
+                    let now = glides.iter().map(|(_, glide)| glide.now() + point(px(0.), rises(glide))).collect();
                     let moves = !still && glides.iter().any(|(_, glide)| !glide.is_there());
-                    known = Known { glides: glides.into_iter().collect(), width };
+                    known = Known { glides: glides.into_iter().collect(), width, turn, stands };
                     ((now, moves), known)
                 });
                 if moves {
@@ -289,14 +379,26 @@ impl Element for Flow {
 
 #[cfg(test)]
 mod tests {
+    use super::Shape::{Card, Line};
     use super::*;
 
     const ALL: usize = usize::MAX;
 
     fn places(things: &[(f32, usize)], columns: usize) -> (Vec<(f32, f32)>, f32) {
-        let things: Vec<_> = things.iter().map(|(height, across)| (px(*height), *across)).collect();
-        let (places, height) = arrange(&things, columns, px(100.), size(px(10.), px(4.)));
-        (places.into_iter().map(|place| (place.x.as_f32(), place.y.as_f32())).collect(), height.as_f32())
+        let things: Vec<_> = things.iter().map(|(height, across)| (*height, *across, Card, None)).collect();
+        shaped(&things, columns)
+    }
+
+    fn shaped(things: &[(f32, usize, Shape, Option<usize>)], columns: usize) -> (Vec<(f32, f32)>, f32) {
+        let block = |(height, across, shape, column): &_| Block {
+            height: px(*height),
+            across: *across,
+            shape: *shape,
+            column: *column,
+        };
+        let things: Vec<_> = things.iter().map(block).collect();
+        let (places, height) = arrange(&things, columns, px(4.));
+        (places.into_iter().map(|(column, top)| (column as f32 * 110., top.as_f32())).collect(), height.as_f32())
     }
 
     #[test]
@@ -327,6 +429,38 @@ mod tests {
         assert_eq!(all, [(0., 0.), (0., 54.), (0., 68.)]);
         assert_eq!(height, 98.);
         assert_eq!(places(&[], 3).1, 0.);
+    }
+
+    #[test]
+    fn what_looks_alike_stands_below_each_other() {
+        // There is a little more room below the card.
+        let (all, _) = shaped(&[(50., 1, Card, None), (60., 1, Line, None), (40., 1, Line, None)], 2);
+        assert_eq!(all, [(0., 0.), (110., 0.), (110., 64.)]);
+        // Much more is worth it.
+        let (all, _) = shaped(&[(50., 1, Card, None), (140., 1, Line, None), (40., 1, Line, None)], 2);
+        assert_eq!(all, [(0., 0.), (110., 0.), (0., 54.)]);
+    }
+
+    #[test]
+    fn what_is_there_stays_in_its_column() {
+        // The one that was above the last one is gone, and the first one is new.
+        let (all, _) = shaped(&[(30., 1, Card, None), (50., 1, Card, Some(0)), (20., 1, Card, Some(1))], 2);
+        assert_eq!(all, [(0., 0.), (0., 34.), (110., 0.)]);
+    }
+
+    #[test]
+    fn something_moves_if_somebody_wants_it_to() {
+        let stands = |id: &'static str, column| Stands { id: id.into(), across: 1, shape: Card, column };
+        let before = [stands("a", 0), stands("b", 1), stands("c", 1)];
+        let kept = |now: &[&'static str]| {
+            let now: Vec<_> = now.iter().map(|id| (SharedString::from(*id), 1, Card)).collect();
+            kept(&before, &now)
+        };
+        assert_eq!(kept(&["a", "c"]), [Some(0), Some(1)]);
+        assert_eq!(kept(&["a", "new", "b", "c"]), [Some(0), None, Some(1), Some(1)]);
+        assert_eq!(kept(&["b", "a", "c"]), [None; 3]);
+        let larger = [("a".into(), 2, Card), ("b".into(), 1, Card)];
+        assert_eq!(super::kept(&before, &larger), [None; 2]);
     }
 
     #[test]

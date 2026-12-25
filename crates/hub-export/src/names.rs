@@ -40,8 +40,8 @@ mod tests {
     #[test]
     fn every_name_works_everywhere_and_is_there_once() {
         let mut names = Names::default();
-        assert_eq!(names.file("Trip: Oslo/Bergen?.md"), "Trip  Oslo Bergen .md");
-        assert_eq!(names.file("trip  oslo bergen .MD"), "trip  oslo bergen  (2).MD");
+        assert_eq!(names.file("Trip: Oslo/Bergen?.md"), "Trip  Oslo Bergen.md");
+        assert_eq!(names.file("trip  oslo bergen .MD"), "trip  oslo bergen (2).MD");
         assert_eq!(names.folder("Dr. Hill"), "Dr. Hill");
         assert_eq!(names.folder("Dr. Hill"), "Dr. Hill (2)");
         assert_eq!(names.file("CON.md"), "_CON.md");

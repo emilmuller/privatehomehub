@@ -17,7 +17,7 @@ use hub_client::{
     },
 };
 use hub_elements_ui::links::safe_links;
-use hub_ui::{ActiveStyle, Button, Card, Field, Icon, Kind, Notice, Segmented, StyledText, Tone, page, row};
+use hub_ui::{ActiveStyle, Button, Card, Field, Icon, Kind, Notice, Segmented, StyledText, Tone, heading, page, row};
 use uuid::Uuid;
 
 use crate::{
@@ -415,11 +415,6 @@ impl Render for Mind {
             .child(shown);
         page("mind", "Assistant", "Name, memory and permissions.", body, cx)
     }
-}
-
-fn heading(title: &'static str, text: &'static str, cx: &Context<Mind>) -> impl IntoElement + use<> {
-    let style = cx.style();
-    div().child(div().text_strong(&style).child(title)).child(div().text_caption(&style).child(text))
 }
 
 /// `[[name]]` and `[[name|words]]` as emphasised words.

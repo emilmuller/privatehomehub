@@ -496,10 +496,10 @@ async fn two_homes_fill_an_album() {
 /// Saves a page the way the assistant does. It is about what is on the packing lists, because those are there.
 async fn build(hub: &TestHub, screen: Uuid, view: &str) {
     let code = format!(
-        "const things = () => sql`select id, name, packed_at is not null as done from packing_items order by id`;
+        "const things = () => sql`select id, name, done_at is not null as done from to_dos order by id`;
         const actions = {{
-            add: ({{ name }}) => {{ if (!name) throw new Error('What is it?'); sql`insert into packing_items (name) values (${{name}})`; return me.name + ' added ' + name; }},
-            tick: ({{ id }}) => {{ sql`update packing_items set packed_at = now() where id = ${{id}}`; }},
+            add: ({{ name }}) => {{ if (!name) throw new Error('What is it?'); sql`insert into to_dos (name) values (${{name}})`; return me.name + ' added ' + name; }},
+            tick: ({{ id }}) => {{ sql`update to_dos set done_at = now() where id = ${{id}}`; }},
         }};
         const view = () => [{view}];"
     );

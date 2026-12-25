@@ -119,6 +119,24 @@ pub fn two_lines(
     div().flex().items_center().gap(px(12.)).child(front).child(words_below(big, small, is_new, cx).flex_1())
 }
 
+/// The same for something that can be higher than what is beside it: what does not fit on the second line goes on below
+/// it, instead of being cut off.
+pub fn tile_words(
+    front: impl IntoElement,
+    big: impl Into<SharedString>,
+    small: impl Into<SharedString>,
+    cx: &App,
+) -> gpui_kit::Div {
+    let style = cx.style();
+    let words = div()
+        .flex_1()
+        .min_w_0()
+        .text_body(&style)
+        .child(div().truncate().child(big.into()))
+        .child(div().text_color(style.colors.text_secondary).line_clamp(2).text_ellipsis().child(small.into()));
+    div().flex().items_start().gap(px(12.)).child(front).child(words)
+}
+
 /// Only the words of [`two_lines`], for where something stands right after them.
 pub fn words_below(
     big: impl Into<SharedString>,

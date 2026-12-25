@@ -50,6 +50,8 @@ pub struct Colors {
 
     pub critical: Hsla,
     pub critical_background: Hsla,
+    /// Behind a warning that somebody may get hurt, solid and the same everywhere. White words read well on it.
+    pub danger: Hsla,
     /// What is new in a text that was changed. What is gone has the critical color.
     pub added: Hsla,
     /// Lines of a text have these very lightly behind them.
@@ -178,6 +180,7 @@ impl Colors {
             waiting_text: either(rgb(0x8f4e00), rgb(0xffc766)),
             waiting_background: either(clear(0xffb02e, 0.2), clear(0xffb02e, 0.13)),
             critical: either(rgb(0xb3261e), rgb(CRITICAL_BY_NIGHT)),
+            danger: rgb(0xb3261e),
             critical_background: either(clear(0xc42b1c, 0.08), clear(0xff5f6d, 0.15)),
             added: either(rgb(0x12733a), rgb(0x6fdc95)),
             added_line: either(rgb(0x14a44d), rgb(0x4fd183)),

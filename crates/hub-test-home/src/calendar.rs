@@ -3,17 +3,13 @@
 use anyhow::Context;
 use hub_client::{
     Session,
-    protocol::{
-        Audience, Location,
-        calendar::*,
-        screens::{Doing, Touch},
-    },
+    protocol::{Audience, Location, calendar::*},
 };
 use jiff::{ToSpan, ZonedDateTime, civil::Date};
-use serde_json::{Value, json};
+use serde_json::json;
 use uuid::Uuid;
 
-use crate::family::Family;
+use crate::{family::Family, to_do};
 
 /// What a calendar is filled with: in which week from this one, and what somebody would type on the Monday of it.
 pub type Plans = &'static [(i32, &'static str)];
@@ -138,56 +134,7 @@ pub async fn fill(family: &Family) -> anyhow::Result<()> {
     let there = ready("IN", Some("RJ"), None);
     add(bob, Audience::Home, "Holidays in Rajasthan", "#F0803C", Some("🇮🇳"), there).await?;
     add(bob, Audience::Home, "Flag days", "#E5534B", Some("🇳🇴"), ready("NO", None, Some("flag-days"))).await?;
-    chores(bob).await
-}
-
-/// What there is to do, who does it, how many days from now, and whether it is done.
-const CHORES: &[(&str, &str, Option<i32>, bool)] = &[
-    ("Sort the recycling", "Emma", Some(-1), true),
-    ("Take out the bins", "Leo", Some(0), false),
-    ("Bring back the library books", "Bob", Some(-1), false),
-    ("Wrap the presents", "Alice", Some(1), false),
-    ("Bake ginger biscuits", "Rose", Some(1), true),
-    ("Water the plants", "Emma", Some(3), false),
-    ("Take out the bins again", "Leo", Some(7), false),
-    ("Fix the hall lamp", "Bob", None, false),
-];
-
-/// Fills the screen for chores the way people do, which also puts them into the calendar.
-async fn chores(session: &Session) -> anyhow::Result<()> {
-    let screens = session.screens().await?;
-    let screen = screens.into_iter().find(|screen| screen.name == "Chores").map(|screen| screen.id);
-    let screen = screen.ok_or_else(|| anyhow::anyhow!("there is no screen for chores"))?;
-    let run = async |action: &str, values: Value| {
-        let doing = Doing { action: action.into(), with: Default::default(), values: serde_json::from_value(values)? };
-        anyhow::Ok(session.screen(screen, &Touch { act: Some(doing), ..Touch::default() }).await?)
-    };
-    let people = session.people().await?;
-    let today = ZonedDateTime::now().date();
-    for (name, who, days, done) in CHORES {
-        let look = run("add", json!({ "name": name })).await?;
-        let Some(id) = id_of(&serde_json::to_value(look)?, name) else { continue };
-        let who = people.iter().map(|person| &person.person).find(|person| person.name.starts_with(who));
-        let due = days.map(|days| today.saturating_add(days.days()).to_string());
-        let chore = json!({ "id": id, "name": name, "who": who.map(|who| who.id), "due": due });
-        run("change", chore).await?;
-        if *done {
-            run("tick", json!({ "id": id, "done": true })).await?;
-        }
-    }
-    Ok(())
-}
-
-/// The id that ticking off the item with this title passes on.
-fn id_of(look: &Value, title: &str) -> Option<Value> {
-    match look {
-        Value::Object(item) if item.get("title").is_some_and(|known| known == title) => {
-            look.pointer("/check/run/with/id").cloned()
-        }
-        Value::Object(parts) => parts.values().find_map(|part| id_of(part, title)),
-        Value::Array(parts) => parts.iter().find_map(|part| id_of(part, title)),
-        _ => None,
-    }
+    to_do::fill(bob).await
 }
 
 /// Without a place it is about home.

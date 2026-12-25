@@ -3,7 +3,7 @@
 use std::{collections::HashSet, rc::Rc};
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Div, SharedString, Window, div, px};
+use gpui_kit::{AnyElement, App, Window, div, px};
 use hub_app::HomePeople;
 use hub_client::protocol::homes::PEOPLE;
 use hub_ui::{ActiveStyle, Avatar, Icon, StyledText, switch};
@@ -21,17 +21,6 @@ pub fn area(id: &str) -> (Icon, &'static str) {
         "chats" | "messages" => (Icon::Named("messages"), "Messages"),
         _ => (Icon::Link, "Shared"),
     }
-}
-
-/// A heading with quiet words under it that explain it.
-pub fn heading(title: &'static str, words: impl Into<SharedString>, cx: &App) -> Div {
-    let style = cx.style();
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(2.))
-        .child(div().text_strong(&style).child(title))
-        .child(div().text_caption(&style).text_color(style.colors.text_secondary).child(words.into()))
 }
 
 type Choose = Rc<dyn Fn(Uuid, bool, &mut Window, &mut App)>;

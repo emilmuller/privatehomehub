@@ -97,6 +97,9 @@ fn tag(tag: &Tag, style: &Style) -> impl IntoElement {
 impl Draw<'_, '_, '_> {
     pub fn list(&mut self, items: &[Item], title: Option<&str>, path: &str) -> AnyElement {
         let style = self.style.clone();
+        // What is ticked off no longer counts, unless all of it is.
+        let open = items.iter().filter(|item| item.checked != Some(true)).count();
+        let count = if open == 0 { items.len() } else { open };
         let head = title.map(|title| {
             div()
                 .flex()
@@ -108,7 +111,7 @@ impl Draw<'_, '_, '_> {
                 .text_caption(&style)
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(title.to_owned())
-                .child(div().text_color(style.colors.text_disabled).child(items.len().to_string()))
+                .child(div().text_color(style.colors.text_disabled).child(count.to_string()))
         });
         let has_head = head.is_some();
         let has_people = items.iter().any(|item| item.person.is_some());

@@ -1,4 +1,4 @@
-//! A model that only pretends. It lets the AI of the test home do real things, such as making a shopping list, without
+//! A model that only pretends. It lets the AI of the test home do real things, such as making a page, without
 //! an account anywhere. What it says is written down here and depends on words in the question.
 
 use std::{
@@ -128,7 +128,7 @@ pub async fn move_in(owner: &Session) -> anyhow::Result<()> {
         "What can you do for us?",
         "Can you keep an eye on a few things for me? I drink my coffee black, and please don't disturb me before 7. Emma is \
          allergic to nuts.",
-        "Make a shopping list for us",
+        "Make a page for our game nights",
         "How much electricity do we use?",
         "When is Leo's dentist appointment?",
         "What should we do this weekend?",
@@ -365,7 +365,8 @@ fn decide(messages: &[Value]) -> Say {
             () if about("this weekend") => "Ideas for the weekend",
             () if about("birthday page") || about("pocket money") => coding::title(&question),
             () if about("birthday") => "Planning a birthday",
-            () if about("shopping") => "A shopping list for everyone",
+            () if about("game night") => "A page for game nights",
+            () if about("shopping") => "Added to the shopping list",
             () if about("who drives") => "Drivers for events",
             () if about("their sizes") => "Sizes for everyone",
             () if about("pack") => "What to pack",
@@ -401,8 +402,11 @@ fn decide(messages: &[Value]) -> Say {
     if about("notice board") {
         return notice_board().turn(turn);
     }
+    if about("game night") {
+        return game_nights().turn(turn);
+    }
     if about("shopping") {
-        return shopping().turn(turn);
+        return shopping(turn);
     }
     if about("pack") {
         return packing(&question, turn);
@@ -489,12 +493,12 @@ fn in_a_chat(last: &str, turn: usize) -> Say {
         _ if about("dentist") => {
             Say { text: "Leo has a dentist appointment on Wednesday from 14:15 to 15:00.", ..Say::default() }
         }
-        _ if about("shopping list") => shopping().turn(turn),
+        _ if about("shopping list") => shopping(turn),
         _ if about("pack") => packing(last, turn),
         _ if about("electricity") => piece("", ELECTRICITY, "Electricity", ELECTRICITY_CODE),
         _ if about("remind") => Say { text: "OK. I'll notify you here.", ..Say::default() },
         _ => Say {
-            text: "I'm a test AI and only know a few answers. Ask me when Leo's dentist appointment is, or to make a \
+            text: "I'm a test AI and only know a few answers. Ask me when Leo's dentist appointment is, or to add to the \
                    shopping list.",
             ..Say::default()
         },
@@ -520,13 +524,15 @@ impl Build {
             },
             1 => Say {
                 text: self.first,
-                calls: vec![
-                    (
-                        "change_data",
-                        json!({ "database": "home", "summary": "Make a place for it", "statements": self.tables }),
-                    ),
-                    ("open_screen", json!({})),
-                ],
+                calls: (!self.tables.is_empty())
+                    .then(|| {
+                        let tables =
+                            json!({ "database": "home", "summary": "Make a place for it", "statements": self.tables });
+                        ("change_data", tables)
+                    })
+                    .into_iter()
+                    .chain([("open_screen", json!({}))])
+                    .collect(),
                 ..Say::default()
             },
             2 => Say { calls: vec![("save_screen", self.screen)], ..Say::default() },
@@ -535,26 +541,50 @@ impl Build {
     }
 }
 
-fn shopping() -> Build {
+fn game_nights() -> Build {
     Build {
-        thinking: "They want a list that everyone at home can use. There is no table for it yet, so I create one, and \
-                   a screen to tick things off.",
-        first: "There's no shopping list yet, so I'll create one.",
+        thinking: "They want to see who wins. No page keeps track of that yet, so I create a table for the games, and a \
+                   page with a chart.",
+        first: "There's nothing for game nights yet, so I'll create a page.",
         tables: &[
-            "create table if not exists shopping (id uuid primary key default uuidv7(), name text not null, bought \
-             boolean not null default false)",
-            "comment on table shopping is 'What the family has to buy.'",
-            "insert into shopping (name, bought) select * from (values ('Milk', false), ('Rye bread', false), \
-             ('Clementines', true), ('Light bulbs for the hall', false), ('Coffee', true)) items \
-             where not exists (select from shopping)",
+            "create table if not exists games (id uuid primary key default uuidv7(), name text not null, winner uuid \
+             references people on delete set null, played date not null default current_date)",
+            "comment on table games is 'Games the family has played, and who won.'",
+            "insert into games (name, winner, played) select game, (select id from people join entities e using (id) \
+             where e.name like who || '%' limit 1), current_date - days from (values ('Yahtzee', 'Emma', 1), \
+             ('Memory', 'Leo', 1), ('Chess', 'Bob', 6), ('Ludo', 'Leo', 8), ('Scrabble', 'Rose', 13), \
+             ('Yahtzee', 'Alice', 15), ('Memory', 'Leo', 20)) played (game, who, days) \
+             where not exists (select from games)",
         ],
         screen: json!({
-            "name": "Shopping", "place": "home", "icon": "basket", "why": "Things to buy",
-            "about": "What to buy",
-            "code": include_str!("screens/shopping.js"),
-            "trials": [{ "action": "add", "input": { "name": "Matches" } }]
+            "name": "Game nights", "place": "home", "icon": "trophy", "why": "Keep track of who wins",
+            "about": "What you played and who won",
+            "code": include_str!("screens/games.js"),
         }),
-        last: "The shopping list is ready. Everyone at home can see it in the app, add items and tick them off.",
+        last: "The page Game nights is ready. Everyone at home can see it in the app and add games.",
+    }
+}
+
+/// Puts a few things on the list that everybody at home shares.
+fn shopping(turn: usize) -> Say {
+    let add = "insert into to_dos (list, name)
+        select list.id, thing from (select id from to_do_lists where kind = 'shopping' order by id limit 1) list,
+            unnest(array['Rye bread', 'Clementines', 'Light bulbs for the hall']) thing
+        where not exists (select from to_dos known where known.list = list.id and known.name = thing)
+        returning name";
+    match turn {
+        0 => Say {
+            thinking: "There is a shopping list in To-do, so I add to that one.",
+            calls: vec![(
+                "change_data",
+                json!({ "database": "home", "summary": "Add to the shopping list", "statements": [add] }),
+            )],
+            ..Say::default()
+        },
+        _ => Say {
+            text: "I added rye bread, clementines and light bulbs for the hall to the shopping list in To-do.",
+            ..Say::default()
+        },
     }
 }
 
@@ -605,7 +635,7 @@ fn beside_the_calendar() -> Build {
     Build {
         thinking: "They want to see the shopping list while they plan the week.",
         first: "I'll put the shopping list next to the calendar.",
-        tables: shopping().tables,
+        tables: &[],
         screen: json!({
             "name": "Shopping next to the calendar", "place": "home", "icon": "basket",
             "why": "Added the shopping list next to the calendar", "about": "What is left to buy, beside the calendar",
@@ -644,13 +674,13 @@ fn packing(question: &str, turn: usize) -> Say {
     let database = if is_private { "private" } else { "home" };
     let add = format!(
         "with trip as (
-            select l.id from packing_lists l join entities e using (id) left join events on events.id = l.event
-            where ('{trip}' = '' or lower(e.name) = '{trip}') and coalesce(events.ends::date, l.ends, current_date) >= current_date
+            select l.id from to_do_lists l join entities e using (id) left join events on events.id = l.event
+            where l.kind = 'packing' and ('{trip}' = '' or lower(e.name) = '{trip}') and coalesce(events.ends::date, l.ends, current_date) >= current_date
             order by coalesce(events.starts::date, l.starts) nulls last limit 1
         )
-        insert into packing_items (list, name)
+        insert into to_dos (list, name)
         select trip.id, thing from trip, unnest(array['Toothbrushes', 'Phone chargers', 'Rain jackets', 'Water bottles', 'Something to read']) thing
-        where not exists (select from packing_items known where known.list = trip.id and known.name = thing)
+        where not exists (select from to_dos known where known.list = trip.id and known.name = thing)
         returning name"
     );
     match turn {
@@ -660,8 +690,8 @@ fn packing(question: &str, turn: usize) -> Say {
                 "query",
                 json!({
                     "database": database,
-                    "sql": "select e.name as trip, i.name, i.packed_at from packing_items i join entities e on e.id = \
-                            i.list"
+                    "sql": "select e.name as trip, i.name, i.done_at from to_dos i join to_do_lists l on l.id = i.list \
+                            join entities e on e.id = l.id where l.kind = 'packing'"
                 }),
             )],
             ..Say::default()
@@ -926,8 +956,8 @@ fn secret(turn: usize) -> Say {
 }
 
 const HELLO: &str = "I'm a test AI, so you can try the app without an account. I only know a few answers, but \
-                     everything I create really appears in your hub.\n\nTry one of these:\n\n- *Make a shopping list \
-                     for us*: creates a screen\n- *What should we pack for our next trip?*: adds to a list\n- *How \
+                     everything I create really appears in your hub.\n\nTry one of these:\n\n- *Make a page for our \
+                     game nights*: creates a page\n- *What should we pack for our next trip?*: adds to a list\n- *How \
                      much electricity do we use?*: a chart\n- *When is Leo's dentist appointment?*: an event you can \
                      edit\n- *What should we do this weekend?*: a plan with choices\n- *The boiler hums. What should \
                      I check?*: a diagram\n- *How is the payment of our loan worked out?*: formulas\n- *Should we \
