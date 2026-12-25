@@ -78,6 +78,11 @@ impl Tile {
         (World { x: f64::from(self.x) * size, y: f64::from(self.y) * size }, size)
     }
 
+    pub fn middle(self) -> World {
+        let (World { x, y }, size) = self.on_map();
+        World { x: x + size / 2., y: y + size / 2. }
+    }
+
     /// Its number along the Hilbert curve that runs through all tiles with the same `z`, after all with less detail.
     /// Tiles close to each other have numbers close to each other, and everything in one tile follows each other.
     pub fn number(self) -> u64 {

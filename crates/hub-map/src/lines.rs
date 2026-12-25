@@ -102,7 +102,7 @@ fn follower(line: &[Point], others: &[Line], near: f32) -> Option<(usize, bool)>
     best.map(|(index, is_turned, _)| (index, is_turned))
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "draw"))]
 mod tests {
     use super::*;
 

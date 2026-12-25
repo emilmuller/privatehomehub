@@ -19,6 +19,8 @@ mod draw;
 #[cfg(feature = "draw")]
 mod labels;
 #[cfg(feature = "read")]
+mod landmarks;
+#[cfg(feature = "read")]
 mod lines;
 #[cfg(feature = "draw")]
 mod names;
@@ -43,6 +45,7 @@ pub use {
 };
 #[cfg(feature = "read")]
 pub use {
+    landmarks::{DISTRICTS, Landmark, landmarks},
     nearby::{SURE, describe},
     read::{Map, Shapes},
     route::{Route, Step, Turn, Way, needed, route},
