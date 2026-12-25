@@ -20,7 +20,8 @@ use crate::{
     BrowserError, Result,
     cdp::{Connection, Event, GONE},
     gate::{Gate, Internet, Reach, is_this_computer},
-    view::{Shown, Sight, View},
+    keys::Key,
+    view::{Press, Shown, Sight, Size, View},
 };
 
 const SCRIPT: &str = include_str!("page.js");
@@ -74,6 +75,8 @@ struct News {
     notes: Vec<String>,
     /// Lines in the console, and how often each was said in a row.
     console: Vec<(String, usize)>,
+    /// Hosts that the gate refused and that no page has complained about yet. Browsers ask for some on their own.
+    refused: Vec<String>,
     /// The pages it is about, because every tab hears of everything in the browser.
     sessions: HashSet<String>,
 }
@@ -90,6 +93,12 @@ impl News {
         } else if self.console.len() < MOST_LINES {
             self.console.push((line, 1));
         }
+    }
+
+    /// The refused hosts that a page could not load something from, which its console says.
+    fn take_missed(&mut self) -> Vec<String> {
+        let is_missed = |host: &mut String| self.console.iter().any(|(line, _)| line.contains(host.as_str()));
+        self.refused.extract_if(.., is_missed).collect()
     }
 }
 
@@ -140,7 +149,7 @@ impl Tab {
             front: watch::Sender::default(),
             size: watch::Sender::default(),
             sights: broadcast::Sender::new(64),
-            still: Mutex::default(),
+            fitted: Mutex::default(),
             filming: Mutex::default(),
             looks: watch::Sender::default(),
         });
@@ -165,6 +174,16 @@ impl Tab {
     /// For somebody who wants to see what the AI sees, and use it with their own hands.
     pub fn view(&self) -> View {
         View { connection: self.connection.clone(), shown: self.shown.clone() }
+    }
+
+    /// Lays the pages out for a window of this size, from now on.
+    pub async fn resize(&self, size: Size) -> Result<()> {
+        self.view().set_size(size);
+        self.fit().await
+    }
+
+    async fn fit(&self) -> Result<()> {
+        self.shown.fit(&self.connection, &self.front()?.session).await.map(|_| ())
     }
 
     pub fn is_watched(&self) -> bool {
@@ -241,7 +260,10 @@ impl Tab {
     /// Loads the page in front once more, with everything that belongs to it. Its numbers stay, as long as they mean the
     /// same.
     pub async fn reload(&mut self) -> Result<()> {
-        self.connection.call(Some(&self.front()?.session), "Page.reload", json!({ "ignoreCache": true })).await?;
+        let front = self.front()?.clone();
+        // The old page stays until the new one is there, and nobody may take it for that one.
+        let _ = self.ask(&front, "__hub.leaves = true").await;
+        self.connection.call(Some(&front.session), "Page.reload", json!({ "ignoreCache": true })).await?;
         self.is_anew = true;
         Ok(())
     }
@@ -250,7 +272,7 @@ impl Tab {
     pub async fn picture(&self) -> Result<Vec<u8>> {
         let session = self.front()?.session.clone();
         let how = json!({ "format": "jpeg", "quality": 85, "optimizeForSpeed": true });
-        let _still = self.shown.still.lock().await;
+        let _fitted = self.shown.fitted.lock().await;
         let taken = self.connection.call(Some(&session), "Page.captureScreenshot", how).await?;
         let picture = STANDARD.decode(taken["data"].as_str().unwrap_or_default());
         picture.map_err(|error| BrowserError::Protocol(error.to_string()))
@@ -362,38 +384,13 @@ impl Tab {
     }
 
     async fn key(&self, page: &Page, name: &str) -> Result<()> {
-        let code = match name {
-            "Enter" => 13,
-            "Escape" => 27,
-            "Tab" => 9,
-            "Backspace" => 8,
-            "Delete" => 46,
-            "ArrowLeft" => 37,
-            "ArrowUp" => 38,
-            "ArrowRight" => 39,
-            "ArrowDown" => 40,
-            "PageUp" => 33,
-            "PageDown" => 34,
-            "Home" => 36,
-            "End" => 35,
-            " " | "Space" => 32,
-            _ => {
-                let known = "Enter, Escape, Tab, Space, Backspace, Delete, Home, End, PageUp, PageDown and the arrows";
-                return Err(BrowserError::Page(format!("There is no key called {name}. There are {known}")));
-            }
-        };
-        let text = match name {
-            "Enter" => "\r",
-            " " | "Space" => " ",
-            _ => "",
-        };
-        let key = if name == "Space" { " " } else { name };
-        for kind in [if text.is_empty() { "rawKeyDown" } else { "keyDown" }, "keyUp"] {
-            let mut event = json!({ "type": kind, "key": key, "code": name, "windowsVirtualKeyCode": code });
-            if kind == "keyDown" {
-                event["text"] = text.into();
-            }
-            self.connection.call(Some(&page.session), "Input.dispatchKeyEvent", event).await?;
+        let key = Key::read(name).ok_or_else(|| {
+            let known = "Enter, Escape, Tab, Space, Backspace, Delete, Home, End, PageUp, PageDown, the arrows such as \
+                         ArrowUp, single letters and digits, and all of them with Control+, Shift+ or Alt+ before them";
+            BrowserError::Page(format!("There is no key called {name}. There are {known}"))
+        })?;
+        for press in [Press::Down, Press::Up] {
+            self.connection.call(Some(&page.session), "Input.dispatchKeyEvent", key.event(press)).await?;
         }
         Ok(())
     }
@@ -436,7 +433,8 @@ impl Tab {
             tokio::time::sleep(Duration::from_millis(80)).await;
             loop {
                 match self.ask(&page, &format!("__hub.settle({QUIET}, {LONGEST_REST})")).await {
-                    Ok(_) => return Ok(()),
+                    Ok(rests) if rests != false => return Ok(()),
+                    Ok(_) => tokio::time::sleep(Duration::from_millis(30)).await,
                     // The page went away while we waited, because another one takes its place.
                     Err(BrowserError::Protocol(_)) => tokio::time::sleep(Duration::from_millis(120)).await,
                     Err(error) => return Err(error),
@@ -502,12 +500,23 @@ impl Tab {
 
     /// The page in front as text, once it is ready.
     pub async fn look(&mut self) -> Result<Seen> {
+        // Nobody else does it when a person has chosen another size and does not look any more.
+        if let Err(BrowserError::Protocol(_)) = self.fit().await {
+            // Another page is just about to take its place.
+            self.rest().await?;
+            self.fit().await?;
+        }
         self.rest().await?;
         let mut seen = self.read().await?;
         let mut news = self.news.lock().await;
         seen.notes = std::mem::take(&mut news.notes);
-        let refused = self.gate.take_refused();
-        if !refused.is_empty() && self.reach().this_computer {
+        for host in self.gate.take_refused() {
+            if !news.refused.contains(&host) {
+                news.refused.push(host);
+            }
+        }
+        let refused = news.take_missed();
+        if !refused.is_empty() {
             seen.notes
                 .push(format!("The page tried to load something from {}, which isn't allowed.", refused.join(", ")));
         }

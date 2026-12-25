@@ -3,7 +3,7 @@ use std::{fs, net::SocketAddr, path::Path};
 use anyhow::Context;
 
 use hub_client::{
-    Error, Hub, Session, SignUp,
+    Error, Hub, SavedSession, Session, SignUp,
     protocol::{HubLink, Person},
 };
 use jiff::civil::{Date, date};
@@ -86,6 +86,12 @@ impl Family {
 pub async fn sign_in(hub: SocketAddr, username: &str) -> anyhow::Result<Session> {
     let hub = Hub::find(&format!("127.0.0.1:{}", hub.port())).await?;
     hub.sign_in(username, PASSWORD).await.with_context(|| format!("{username} cannot sign in"))
+}
+
+/// With a device that the hub knows already.
+pub async fn sign_in_again(hub: SocketAddr, saved: &SavedSession) -> anyhow::Result<Session> {
+    let hub = Hub::find(&format!("127.0.0.1:{}", hub.port())).await?;
+    hub.sign_in_again(saved, PASSWORD).await.with_context(|| format!("{} cannot sign in again", saved.username()))
 }
 
 pub async fn invite(hub: &Hub, owner: &Session, username: &str, name: &str) -> anyhow::Result<Session> {

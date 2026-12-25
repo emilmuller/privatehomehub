@@ -8,12 +8,14 @@ use std::{
 
 use flate2::read::GzDecoder;
 
-use crate::{Pack, Piece, Tile};
+use crate::{Pack, Piece, Tile, Town};
 
 /// Tiles have this many steps from one side to the other.
 pub(crate) const EXTENT: f32 = 4096.;
 /// Opened tiles that are kept. A window shows about ten.
-const KEPT: usize = 96;
+const KEPT: usize = 128;
+/// Squares with houses that are kept. A window shows four at most.
+const TOWNS: usize = 9;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Form {
@@ -73,7 +75,7 @@ impl Layer {
         self.text(feature, "kind_detail").unwrap_or_default()
     }
 
-    fn text<'a>(&'a self, feature: &Feature, key: &str) -> Option<&'a str> {
+    pub fn text<'a>(&'a self, feature: &Feature, key: &str) -> Option<&'a str> {
         match self.value(feature, key)? {
             Value::Text(text) => Some(text),
             _ => None,
@@ -246,6 +248,7 @@ pub struct Map(Arc<Mutex<Known>>);
 struct Known {
     packs: HashMap<Piece, (Pack, u64)>,
     tiles: HashMap<Tile, (Arc<Shapes>, u64)>,
+    towns: Vec<(Tile, Arc<Town>)>,
     clock: u64,
 }
 
@@ -267,9 +270,35 @@ impl Map {
         }
     }
 
+    /// Adds the houses in a square of [`Town::LEVEL`], in place of those that came first.
+    pub fn add_town(&self, square: Tile, town: Arc<Town>) {
+        let mut known = self.known();
+        known.towns.retain(|(other, _)| *other != square);
+        if known.towns.len() >= TOWNS {
+            known.towns.remove(0);
+        }
+        known.towns.push((square, town));
+    }
+
+    /// The houses in the square that this tile is in.
+    pub fn town(&self, tile: Tile) -> Option<Arc<Town>> {
+        let square = tile.above(Town::LEVEL);
+        self.known().towns.iter().find(|(other, _)| *other == square).map(|(_, town)| town.clone())
+    }
+
     #[cfg(feature = "draw")]
     pub fn has(&self, piece: Piece) -> bool {
         self.known().packs.contains_key(&piece)
+    }
+
+    #[cfg(feature = "draw")]
+    /// The tile with the most detail that shows this place and is here.
+    pub fn best(&self, tile: Tile) -> Option<Tile> {
+        let known = self.known();
+        let steps = [Tile::CLOSEST, Tile::STREETS, 11, 8, 4].into_iter();
+        // Between two steps, such as at 13, the tile itself is as detailed as it should be.
+        let steps = std::iter::once(tile.z.min(Tile::CLOSEST)).chain(steps.filter(|z| *z < tile.z));
+        steps.map(|z| tile.above(z)).find(|tile| known.packs.contains_key(&Piece::with(*tile)))
     }
 
     /// What is in a tile. `None` if its piece is not here.

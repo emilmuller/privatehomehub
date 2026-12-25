@@ -94,7 +94,7 @@ pub async fn reply(
     parts.extend(calls.into_iter().map(|(index, (id, name, input))| {
         let id = if id.is_empty() { format!("call_{index}") } else { id };
         signed.extend(extras.remove(&index).map(|extra| json!({ "id": id, "extra_content": extra })));
-        Part::Call(ToolCall { id, name, input: parse_input(&input) })
+        Part::Call(ToolCall { id, name, input: parse_input(&input, stop == Stop::Length) })
     }));
     let original = (!signed.is_empty()).then(|| Original {
         protocol: Protocol::OpenAiChat,

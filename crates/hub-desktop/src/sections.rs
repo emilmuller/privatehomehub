@@ -1,28 +1,27 @@
 //! Everything there is in the app.
 
 use gpui_kit::{App, px, size};
-use hub_app::{Section, Thing};
+use hub_app::{Go, Reference, Section, Thing};
 
 use crate::{
     pages,
     settings::{self, Settings},
 };
 
-/// In the order in which Home lists them. A new feature adds its section here.
+/// A new feature adds its section here.
 static PLACES: &[Section] = &[
     hub_messages_ui::MESSAGES,
     hub_posts_ui::POSTS,
     hub_chat_ui::ASSISTANT,
     hub_calendar_ui::CALENDAR,
     hub_mail_ui::MAIL,
-    hub_day_ui::DAY,
     hub_messages_ui::MAP,
     hub_weather_ui::WEATHER,
     hub_house_ui::HOUSE,
     hub_papers_ui::PAPERWORK,
+    hub_wiki_ui::WIKI,
     hub_files_ui::PHOTOS,
     hub_files_ui::FILES,
-    hub_chat_ui::WORKSHOP,
     hub_homes_ui::OTHER_HOMES,
     pages::PEOPLE,
 ];
@@ -30,13 +29,10 @@ static PLACES: &[Section] = &[
 /// Those in the window with the settings, by whom they are for. Somebody who looks for something reads a few headings
 /// first, and not a dozen names.
 pub static SETTINGS_FOR: &[(&str, &[Section])] = &[
-    ("You", &[pages::APPEARANCE, pages::DEVICES, hub_apps_ui::CONNECTED_APPS, hub_import_ui::BRING]),
+    ("You", &[pages::APPEARANCE, pages::DEVICES, pages::PASSKEYS, hub_apps_ui::CONNECTED_APPS, hub_import_ui::BRING]),
     ("This computer", &[pages::NOTIFICATIONS, hub_calls_ui::CALL_SETTINGS, pages::START_AND_LOCK, pages::FILES_HERE]),
-    ("AI", &[hub_chat_ui::MIND, hub_chat_ui::MODELS]),
-    (
-        "Your hub",
-        &[pages::YOUR_HOME, hub_house_ui::PLUGINS, hub_files_ui::BACKUPS, pages::RESTORE_POINTS, pages::UPDATES],
-    ),
+    ("AI", &[hub_chat_ui::MIND, hub_chat_ui::MODELS, hub_chat_ui::SEARCH]),
+    ("Your hub", &[pages::YOUR_HOME, hub_house_ui::PLUGINS, hub_files_ui::BACKUPS, pages::UPDATES]),
 ];
 
 /// All of them, the settings last.
@@ -51,6 +47,11 @@ pub const SETTINGS: &str = "settings";
 pub fn places(cx: &App) -> Vec<&'static Section> {
     let has_window = |section: &&Section| !section.unlisted && section.within.is_none() && section.is_for_me(cx);
     PLACES.iter().filter(has_window).collect()
+}
+
+/// Everything that somebody can open, also what is a part of something else, for whoever is signed in.
+pub fn listed(cx: &App) -> impl Iterator<Item = &'static Section> {
+    PLACES.iter().filter(|section| !section.unlisted && section.is_for_me(cx))
 }
 
 pub fn section(id: &str) -> Option<&'static Section> {
@@ -74,6 +75,11 @@ pub fn thing(key: &str, cx: &mut App) -> Option<Thing> {
         Some(within) => self::section(within.section)?.thing(),
         None => section.thing(),
     })
+}
+
+/// How to open something that the hub keeps, if one of the sections can.
+pub fn way(thing: &Reference, cx: &App) -> Option<Go> {
+    sections().filter(|section| section.is_for_me(cx)).find_map(|section| (section.opens?)(thing, cx))
 }
 
 pub fn settings(section: Option<&'static Section>) -> Thing {

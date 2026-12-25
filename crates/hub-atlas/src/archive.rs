@@ -268,7 +268,7 @@ mod tests {
     async fn the_real_map_has_oslo() {
         let archive = Archive::new(MAP.into()).unwrap();
         let oslo = Spot { latitude: 59.9139, longitude: 10.7522 }.on_map();
-        for z in [3, 7, 10, 14] {
+        for z in [3, 7, 10, 14, 15] {
             let tile = Tile::at(oslo, z);
             let bytes = archive.piece(Piece::with(tile)).await.unwrap();
             let pack = Pack::open(bytes.into()).unwrap();

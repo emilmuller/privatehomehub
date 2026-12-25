@@ -4,11 +4,18 @@ use std::time::Duration;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, ElementId, Entity, Global, Pixels, SharedString};
-use hub_client::protocol::{Location, Me, Outside, Person, PersonSummary};
-use hub_ui::{Light, Place, Weather, set_place, set_weather};
+use hub_client::{
+    LOOK,
+    protocol::{
+        Location, Me, Outside, Person, PersonSummary,
+        weather::{Conditions, Sky},
+    },
+};
+use hub_themes::Year;
+use hub_ui::{Icon, Light, Place, Weather, set_place, set_weather};
 use uuid::Uuid;
 
-use crate::{Account, Loaded};
+use crate::{Account, HomeThemes, Loaded, themes::dress};
 
 /// Where the family lives.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -38,6 +45,7 @@ pub(crate) struct Facts {
     outside: Loaded<Outside>,
     people: Loaded<Vec<PersonSummary>>,
     assistant: Loaded<Person>,
+    themes: Loaded<Year>,
 }
 
 /// The hub asks the weather service less often than this, and answers from memory in between.
@@ -53,6 +61,23 @@ impl HomeWeather {
     pub fn get(&self) -> &Outside {
         &self.0
     }
+}
+
+/// The picture of a sky, wherever the app shows the weather.
+pub fn weather_icon(sky: Conditions, night: bool) -> Icon {
+    Icon::Named(match sky.kind {
+        Sky::Rain | Sky::Sleet | Sky::Snow if sky.thunder => "storm",
+        Sky::Clear if night => "moon",
+        Sky::Clear => "sun",
+        Sky::Fair | Sky::PartlyCloudy if night => "weather-night",
+        Sky::Fair | Sky::PartlyCloudy => "weather",
+        Sky::Cloudy => "cloud",
+        Sky::Fog => "fog",
+        Sky::Rain if sky.showers && !night => "showers",
+        Sky::Rain => "rain",
+        Sky::Sleet => "sleet",
+        Sky::Snow => "snowfall",
+    })
 }
 
 fn as_said(weather: hub_client::protocol::Weather) -> Weather {
@@ -161,6 +186,12 @@ impl TheFacts {
                 |this: &mut Facts| &mut this.location,
                 |session| async move { session.location().await },
             );
+            Loaded::follow(
+                cx,
+                &[LOOK],
+                |this: &mut Facts| &mut this.themes,
+                |session| async move { session.themes().await },
+            );
             const OUTSIDE: &[&str] = &["weather", "places"];
             Loaded::follow(
                 cx,
@@ -191,6 +222,7 @@ impl TheFacts {
                 outside: Loaded::Loading,
                 people: Loaded::Loading,
                 assistant: Loaded::Loading,
+                themes: Loaded::Loading,
             }
         });
         cx.observe(&facts, |facts, cx| {
@@ -207,6 +239,9 @@ impl TheFacts {
                     cx.set_global(HomeAssistant(assistant));
                     cx.refresh_windows();
                 }
+            }
+            if let Some(themes) = facts.read(cx).themes.ready().cloned() {
+                HomeThemes::learn(themes, cx);
             }
             let Facts { me, location, outside, .. } = facts.read(cx);
             let (me, location, outside) = (me.ready().cloned(), location.ready().cloned(), outside.ready().cloned());
@@ -230,6 +265,7 @@ impl TheFacts {
                 };
                 cx.set_global(location);
                 set_place(place, cx);
+                dress(cx);
             }
         })
         .detach();

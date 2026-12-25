@@ -1,15 +1,12 @@
 use std::{
     collections::HashSet,
-    io::Write,
-    net::IpAddr,
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{Arc, RwLock},
 };
 
 use hub_ai::{Effort, Endpoint, Model, Price, Protocol};
-use hub_protocol::ai::{AiChoice, AiEffort, AiModel, AiProtocol, AiProvider, AiSettings};
-use hub_safe::Safe;
-use reqwest::Url;
+use hub_protocol::ai::{AiChoice, AiEffort, AiModel, AiProtocol, AiProvider, AiSettings, HouseholdAutonomy};
+use hub_safe::{Safe, write_file};
 
 use crate::standins::Candidate;
 
@@ -87,6 +84,20 @@ impl Settings {
     /// The error says what a person has to correct.
     pub fn change(&self, mut new: AiSettings) -> Result<(), String> {
         new.providers = new.providers.into_iter().map(|provider| self.with_known_key(provider)).collect();
+        // Whoever changes the models may have opened the page before this was changed.
+        new.household = self.household();
+        self.set(new)
+    }
+
+    pub fn household(&self) -> HouseholdAutonomy {
+        self.get().household.clone()
+    }
+
+    pub fn set_household(&self, household: HouseholdAutonomy) -> Result<(), String> {
+        self.set(AiSettings { household, ..(*self.get()).clone() })
+    }
+
+    fn set(&self, new: AiSettings) -> Result<(), String> {
         check(&new)?;
         self.write(&new).map_err(|error| format!("The settings couldn't be saved: {error}"))?;
         *self.current.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(new);
@@ -186,14 +197,6 @@ impl Settings {
         (settings, all)
     }
 
-    /// Where to turn texts into vectors, and the model that does it.
-    pub fn embeddings(&self) -> Option<(Endpoint, String)> {
-        let settings = self.get();
-        let embeddings = settings.embeddings.as_ref()?;
-        let provider = settings.providers.iter().find(|provider| provider.name == embeddings.provider)?;
-        Some((endpoint(provider), embeddings.model.clone()))
-    }
-
     /// In dollars.
     pub fn monthly_limit(&self) -> Option<u32> {
         self.get().monthly_dollars
@@ -201,28 +204,6 @@ impl Settings {
 
     pub fn daily_tokens(&self) -> u64 {
         self.get().daily_tokens.unwrap_or(DAILY_TOKENS)
-    }
-}
-
-/// Whether this address belongs to a computer at home. Names that only a home network knows count, and so do the
-/// addresses that Tailscale gives to somebody's own devices.
-fn is_at_home(address: &str) -> bool {
-    let Ok(url) = Url::parse(address) else { return false };
-    let is_own = |ip: IpAddr| match ip {
-        IpAddr::V4(ip) => {
-            let [a, b, ..] = ip.octets();
-            ip.is_loopback() || ip.is_private() || ip.is_link_local() || (a == 100 && (64..128).contains(&b))
-        }
-        IpAddr::V6(ip) => ip.is_loopback() || ip.is_unique_local() || ip.is_unicast_link_local(),
-    };
-    let Some(host) = url.host_str() else { return false };
-    let host = host.trim_matches(['[', ']']).trim_end_matches('.').to_lowercase();
-    match host.parse() {
-        Ok(ip) => is_own(ip),
-        Err(_) => {
-            !host.contains('.')
-                || [".local", ".lan", ".home", ".home.arpa", ".internal"].iter().any(|end| host.ends_with(end))
-        }
     }
 }
 
@@ -234,35 +215,6 @@ fn in_safe(provider: &AiProvider) -> String {
     format!("{IN_SAFE}{} at {}", provider.name, provider.address.as_deref().unwrap_or("its usual address"))
 }
 
-/// Replaces a file that only the hub may read.
-pub fn write_file(file: &Path, content: &[u8]) -> std::io::Result<()> {
-    // On Windows, a virus scanner that looks at the last version keeps it from being replaced for a moment.
-    for pause in [10, 40, 160] {
-        match replace_file(file, content) {
-            Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
-                std::thread::sleep(std::time::Duration::from_millis(pause));
-            }
-            other => return other,
-        }
-    }
-    replace_file(file, content)
-}
-
-fn replace_file(file: &Path, content: &[u8]) -> std::io::Result<()> {
-    // Written under another name first, so a power cut cannot leave half a file behind.
-    let new = file.with_extension("new");
-    let _ = std::fs::remove_file(&new);
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut open = options.open(&new)?;
-    open.write_all(content)?;
-    open.sync_all()?;
-    drop(open);
-    std::fs::rename(&new, file)
-}
-
 fn candidates(settings: &AiSettings) -> Vec<Candidate> {
     let candidate = |model: &AiModel| {
         let provider = settings.providers.iter().find(|provider| provider.name == model.provider)?;
@@ -270,7 +222,7 @@ fn candidates(settings: &AiSettings) -> Vec<Candidate> {
             name: model.name.clone(),
             model: model.model.clone(),
             provider: model.provider.clone(),
-            at_home: provider.address.as_deref().is_some_and(is_at_home),
+            at_home: endpoint(provider).is_at_home(),
         };
         Some((resolve(provider, model), choice))
     };
@@ -367,9 +319,6 @@ fn check(settings: &AiSettings) -> Result<(), String> {
     }
     if settings.standins.iter().any(|name| !models.contains(name)) {
         return Err("A fallback model isn't in the list".into());
-    }
-    if settings.embeddings.as_ref().is_some_and(|embeddings| !known(&embeddings.provider)) {
-        return Err("The embedding model belongs to a provider that isn't set up".into());
     }
     Ok(())
 }
@@ -477,27 +426,5 @@ mod lines {
         assert_eq!(names(settings.line(None)), ["Opus"]);
         assert_eq!(names(settings.small_line(None)), ["Haiku", "Opus"]);
         assert_eq!(names(settings.line(Some("Little"))), ["Little"]);
-    }
-}
-
-#[cfg(test)]
-mod at_home {
-    use super::is_at_home;
-
-    #[test]
-    fn addresses_at_home() {
-        for address in [
-            "http://localhost:11434/v1",
-            "http://192.168.1.20:8080",
-            "http://[::1]:1234/v1",
-            "http://basement:11434/v1",
-            "http://basement.local/v1",
-            "http://100.101.2.3:11434/v1",
-        ] {
-            assert!(is_at_home(address), "{address}");
-        }
-        for address in ["https://api.example.com/v1", "http://8.8.8.8/v1", "http://100.200.1.1", "nonsense"] {
-            assert!(!is_at_home(address), "{address}");
-        }
     }
 }

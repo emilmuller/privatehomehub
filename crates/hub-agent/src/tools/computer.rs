@@ -5,7 +5,7 @@ use std::net::IpAddr;
 
 use hub_protocol::ai::{
     Freedom, WaitsFor,
-    computer::{Edits, FileAt, FindIn, FolderAt, LookAtCommand, NewFile, Program, StopCommand},
+    computer::{Edit, FileAt, FindIn, FolderAt, LookAtCommand, NewFile, Program, StopCommand},
     page::PageUse,
 };
 use reqwest::Url;
@@ -207,21 +207,21 @@ on_the_computer!(
 
 on_the_computer!(
     EditFile,
-    Edits,
+    Edit,
     "edit_file",
     true,
     "Replaces lines of a file that you have read. Name them by their numbers, and repeat what the first and the last of \
-     them say, so that nothing else can be hit by mistake. Put all changes to one file into one call. You get the \
-     changed places back with their new numbers.",
+     them say, so that nothing else can be hit by mistake. Make one call for each place, and all of them in the same \
+     answer: their numbers are those from before the answer, so a change does not move the lines of the others. You get \
+     the changed lines back with their new numbers.",
     |input| format!("Editing {}", input.path),
     |work, input| {
-        let changes = input.changes.iter().map(|change| match (change.from == change.to, change.text.is_empty()) {
-            (true, true) => format!("Deletes line {}.", change.from),
-            (false, true) => format!("Deletes lines {} to {}.", change.from, change.to),
-            (true, false) => format!("Replaces line {} with:\n{}", change.from, change.text),
-            (false, false) => format!("Replaces lines {} to {} with:\n{}", change.from, change.to, change.text),
-        });
-        let details = changes.collect::<Vec<_>>().join("\n\n");
+        let details = match (input.from == input.to, input.text.is_empty()) {
+            (true, true) => format!("Deletes line {}.", input.from),
+            (false, true) => format!("Deletes lines {} to {}.", input.from, input.to),
+            (true, false) => format!("Replaces line {} with:\n{}", input.from, input.text),
+            (false, false) => format!("Replaces lines {} to {} with:\n{}", input.from, input.to, input.text),
+        };
         to_change(work, &input.path, format!("Edit {} on {}?", input.path, place(work)), details)
     }
 );

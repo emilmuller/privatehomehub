@@ -27,8 +27,8 @@ use gpui_kit::{
     Pixels, Point, SharedString, Subscription, Task, UniformListScrollHandle, Window, div, px,
 };
 use hub_app::{
-    Account, DraggedFiles, Hit, Loaded, Section, Thing, failure, keep_in, now_showing, on_change, online, open,
-    open_tab, open_window, show, show_and, words,
+    Account, DraggedFiles, Loaded, Section, Thing, failure, keep_in, now_showing, on_change, online, open, open_tab,
+    open_window, show, show_and, words,
 };
 use hub_client::{
     Error, Session,
@@ -56,11 +56,15 @@ pub const FILES: Section = Section::new("files", "Files", Icon::Folder, |window,
     window.focus(&page.read(cx).focus.clone(), cx);
     page.into()
 })
+.about("Documents and folders on your hub")
 .size(SIZE.0, SIZE.1)
 .tabbed()
 .things(thing)
 .creates("New folder", |window, cx| keep_in(window, cx, Explorer::new).update(cx, |page, cx| page.make_folder(cx)))
-.finds(find_everywhere);
+.opens(|thing, _| {
+    let file = Some(thing.id).filter(|_| thing.source == "files" && thing.kind != "album")?;
+    Some(Rc::new(move |_, cx| open_by_id(file, cx)))
+});
 
 const SIZE: (f32, f32) = (1100., 740.);
 
@@ -542,26 +546,16 @@ pub fn as_photo(file: &File) -> Option<WallPhoto> {
     WallPhoto::of(file)
 }
 
-/// For the search for everything: files, and photos by what is on them.
-fn find_everywhere(words: &str, cx: &mut App) -> Task<Vec<Hit>> {
-    let (session, words) = (Account::session(cx), words.to_owned());
-    let answer = online(cx, async move { session.search(None, &words, None).await });
-    cx.spawn(async move |_| {
-        let Ok(found) = answer.await else { return Vec::new() };
-        let hits = found.files.into_iter().take(8).map(|file| Hit {
-            icon: icon_of(&file),
-            color: None,
-            title: file.title().to_owned().into(),
-            note: match file.kind {
-                _ if let Some(within) = &file.within => within.written().into(),
-                FileKind::Folder => "Folder".into(),
-                FileKind::File => words::size(file.size as i64).into(),
-                _ => words::ago(file.taken_at).into(),
-            },
-            open: Rc::new(move |_, cx| open_from_anywhere(&file, cx)),
-        });
-        hits.collect()
+/// Opens a file of which only the id is known.
+fn open_by_id(file: Uuid, cx: &mut App) {
+    let session = Account::session(cx);
+    let answer = online(cx, async move { session.file(file).await });
+    cx.spawn(async move |cx| {
+        if let Ok(file) = answer.await {
+            cx.update(|cx| open_from_anywhere(&file, cx));
+        }
     })
+    .detach();
 }
 
 /// Opens a file from anywhere in the app.

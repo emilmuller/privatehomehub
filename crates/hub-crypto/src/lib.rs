@@ -14,5 +14,6 @@ pub mod account;
 pub mod away;
 pub mod device;
 pub mod locker;
+pub mod passkey;
 pub mod password;
 pub mod secret;

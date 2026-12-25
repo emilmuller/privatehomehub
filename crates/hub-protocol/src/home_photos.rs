@@ -21,6 +21,8 @@ pub enum HomeShows {
     Album(Uuid),
     /// Always this one.
     Photo(Uuid),
+    /// No photo, but the scene of the theme.
+    Theme,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

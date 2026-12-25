@@ -2,11 +2,11 @@
 
 use gpui_kit::{Action, App, KeyBinding, Window, actions};
 use hub_app::{
-    Account, bring_back, close_tab, new_tab, next_tab, save_windows, show, show_twice, stay_on_top, tab_to_window, undo,
+    Account, bring_back, close_tab, new_tab, next_tab, save_windows, show_twice, stay_on_top, tab_to_window, undo,
 };
 use serde::Deserialize;
 
-use crate::{desk, search, sections::places, shortcuts};
+use crate::{desk, dock, search, shortcuts};
 
 actions!(
     app,
@@ -116,8 +116,8 @@ pub fn init(cx: &mut App) {
         when_in(cx, move |cx| match number.checked_sub(1) {
             None => desk::show_home(cx),
             Some(place) => {
-                if let Some(section) = places(cx).get(place) {
-                    show(section.thing(), cx);
+                if let Some(entry) = dock::pinned(cx).get(place) {
+                    desk::open(&entry.key, cx);
                 }
             }
         });

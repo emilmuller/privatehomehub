@@ -1,26 +1,12 @@
 //! How the weather is said and which pictures and colours go with it.
 
 use gpui_kit::{Hsla, rgb};
-use hub_client::protocol::weather::{CloudLayers, Conditions, Forecast, Sky, WeatherHour};
+use hub_client::protocol::weather::{CloudLayers, Forecast, Sky, WeatherHour};
 use hub_sky::Weather;
-use hub_ui::{Icon, Style, region};
+use hub_ui::{Style, region};
 use jiff::{SignedDuration, Timestamp, tz::TimeZone};
 
-pub fn icon(sky: Conditions, night: bool) -> Icon {
-    Icon::Named(match sky.kind {
-        Sky::Rain | Sky::Sleet | Sky::Snow if sky.thunder => "storm",
-        Sky::Clear if night => "moon",
-        Sky::Clear => "sun",
-        Sky::Fair | Sky::PartlyCloudy if night => "weather-night",
-        Sky::Fair | Sky::PartlyCloudy => "weather",
-        Sky::Cloudy => "cloud",
-        Sky::Fog => "fog",
-        Sky::Rain if sky.showers && !night => "showers",
-        Sky::Rain => "rain",
-        Sky::Sleet => "sleet",
-        Sky::Snow => "snowfall",
-    })
-}
+pub use hub_app::weather_icon as icon;
 
 /// The same for the sky that is drawn behind it.
 pub fn weather(hour: &WeatherHour) -> Weather {
@@ -119,7 +105,7 @@ pub fn long(seconds: i64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use hub_client::protocol::weather::Strength;
+    use hub_client::protocol::weather::{Conditions, Strength};
 
     use super::*;
 

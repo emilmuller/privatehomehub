@@ -31,6 +31,14 @@ pub struct Screen {
     pub mine: Option<Uuid>,
 }
 
+/// What somebody pinned to their Home.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Dock {
+    /// The ids of features, such as `mail`, and screens as `screen:` with their id. None as long as somebody has not
+    /// chosen, and then the app decides.
+    pub places: Option<Vec<String>>,
+}
+
 /// What somebody does with a screen, or nothing at all to see it.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]

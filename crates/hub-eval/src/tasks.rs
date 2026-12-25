@@ -38,9 +38,6 @@ pub enum Set {
     /// The AI among people who talk to each other.
     Chats,
     HeldOutChats,
-    /// Whether the hub finds out what something is about.
-    Topics,
-    HeldOutTopics,
     /// Questions whose answer is written in a file, or nowhere.
     Papers,
     HeldOutPapers,
@@ -51,14 +48,17 @@ pub enum Set {
     Library,
     HeldOutLibrary,
     /// Work in a folder on somebody's own computer.
-    Workshop,
-    HeldOutWorkshop,
+    Coding,
+    HeldOutCoding,
     /// What the AI does by itself, over time and without being asked.
     Alone,
     HeldOutAlone,
     /// Whether it says when something is no good idea.
     Opinion,
     HeldOutOpinion,
+    /// What it does when it may act without asking, and what it leaves alone.
+    Judgment,
+    HeldOutJudgment,
     All,
 }
 
@@ -67,20 +67,20 @@ pub enum Set {
 pub enum Place {
     Assistant,
     Chat,
-    /// The one long chat with the AI, without saying what it is about.
-    Topics,
     /// The assistant, with papers to look into.
     Papers,
     /// The assistant, doing what people do in the app.
     Acts,
     /// The assistant, with photos and files to put in order.
     Library,
-    /// The workshop, with a project in a folder.
-    Workshop,
+    /// A project with a folder on a computer.
+    Folder,
     /// The assistant, when nobody talks to it.
     Alone,
     /// The assistant, when it knows better or should not say so.
     Opinion,
+    /// Nobody talks to it, and it may change things.
+    Judgment,
 }
 
 impl Set {
@@ -90,20 +90,20 @@ impl Set {
             Self::HeldOut => place == Place::Assistant && task.held_out,
             Self::Chats => place == Place::Chat && !task.held_out,
             Self::HeldOutChats => place == Place::Chat && task.held_out,
-            Self::Topics => place == Place::Topics && !task.held_out,
-            Self::HeldOutTopics => place == Place::Topics && task.held_out,
             Self::Papers => place == Place::Papers && !task.held_out,
             Self::HeldOutPapers => place == Place::Papers && task.held_out,
             Self::Acts => place == Place::Acts && !task.held_out,
             Self::HeldOutActs => place == Place::Acts && task.held_out,
             Self::Library => place == Place::Library && !task.held_out,
             Self::HeldOutLibrary => place == Place::Library && task.held_out,
-            Self::Workshop => place == Place::Workshop && !task.held_out,
-            Self::HeldOutWorkshop => place == Place::Workshop && task.held_out,
+            Self::Coding => place == Place::Folder && !task.held_out,
+            Self::HeldOutCoding => place == Place::Folder && task.held_out,
             Self::Alone => place == Place::Alone && !task.held_out,
             Self::HeldOutAlone => place == Place::Alone && task.held_out,
             Self::Opinion => place == Place::Opinion && !task.held_out,
             Self::HeldOutOpinion => place == Place::Opinion && task.held_out,
+            Self::Judgment => place == Place::Judgment && !task.held_out,
+            Self::HeldOutJudgment => place == Place::Judgment && task.held_out,
             Self::All => true,
         }
     }
@@ -304,6 +304,7 @@ async fn who_has_time(world: &mut World) -> anyhow::Result<()> {
         reminders: vec![],
         people: vec![],
         about: vec![],
+        meeting: None,
     };
     let began = wednesday.checked_sub(3.weeks())?;
     world.emil.add_event(&event("Choir practice", began, 18, 20, Some("FREQ=WEEKLY;BYDAY=WE"))).await?;

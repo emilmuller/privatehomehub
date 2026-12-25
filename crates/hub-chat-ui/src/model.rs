@@ -6,7 +6,7 @@ use hub_app::{Account, failure, go_to, online};
 use hub_client::protocol::{Role, ai::AiChoice};
 use hub_ui::{Button, Icon, Kind, Picked, menu};
 
-use crate::{page::Assistant, setup::MODELS};
+use crate::{assistant::Assistant, setup::MODELS};
 
 /// Small and quiet, for the top of any place where people talk to the assistant.
 pub struct ModelInUse {

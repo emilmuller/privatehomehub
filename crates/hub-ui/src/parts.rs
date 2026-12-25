@@ -135,15 +135,62 @@ pub fn two_lines(
     is_new: bool,
     cx: &App,
 ) -> gpui_kit::Div {
+    div().flex().items_center().gap(px(12.)).child(front).child(words_below(big, small, is_new, cx).flex_1())
+}
+
+/// Only the words of [`two_lines`], for where something stands right after them.
+pub fn words_below(
+    big: impl Into<SharedString>,
+    small: impl Into<SharedString>,
+    is_new: bool,
+    cx: &App,
+) -> gpui_kit::Div {
     let style = cx.style();
     let weight = if is_new { FontWeight::SEMIBOLD } else { FontWeight::NORMAL };
-    let words = div()
-        .flex_1()
+    div()
         .min_w_0()
         .text_body(&style)
         .child(div().truncate().font_weight(weight).child(big.into()))
-        .child(div().truncate().text_color(style.colors.text_secondary).child(small.into()));
-    div().flex().items_center().gap(px(12.)).child(front).child(words)
+        .child(div().truncate().text_color(style.colors.text_secondary).child(small.into()))
+}
+
+/// A line in a list: a name, and when something was at the end of it. The name matters more, so the time goes away where
+/// there is no room for both, however narrow somebody makes the list.
+pub fn name_and_time(name: gpui_kit::Div, time: Option<gpui_kit::Div>) -> gpui_kit::Div {
+    // As high as the words of a body. What does not fit wraps to a second line, which nobody sees.
+    let line = px(20.);
+    div()
+        .min_w_0()
+        .h(line)
+        .overflow_hidden()
+        .flex()
+        .flex_wrap()
+        .content_start()
+        .justify_between()
+        .gap_x(px(8.))
+        .child(name.flex_none().h(line).max_w_full().truncate())
+        .children(time.map(|time| time.flex_none().h(line).line_height(line)))
+}
+
+/// The name of what is pulled up over Home, with quiet words on the same line and `tools` at the end of it.
+pub fn head(
+    name: impl Into<SharedString>,
+    more: impl Into<SharedString>,
+    tools: impl IntoElement,
+    cx: &App,
+) -> gpui_kit::Div {
+    let style = cx.style();
+    let more = div()
+        .min_w_0()
+        .truncate()
+        // The two sizes share a baseline.
+        .pb(px(3.5))
+        .text_body(&style)
+        .text_color(style.colors.text_secondary)
+        .child(more.into());
+    let name = div().flex_none().heading(&style, px(21.)).child(name.into());
+    let words = div().flex().flex_1().min_w_0().items_end().gap(px(10.)).child(name).child(more);
+    div().flex().items_center().gap(px(12.)).child(words).child(tools)
 }
 
 /// How large the picture is that stands before two lines of words: a face, an icon or a [`plate`].
@@ -344,6 +391,7 @@ pub struct Launcher {
     name: SharedString,
     waiting: usize,
     is_open: bool,
+    is_held: bool,
     width: Pixels,
     on_click: OnClick,
     on_menu: Option<OnMenu>,
@@ -364,6 +412,7 @@ impl Launcher {
             name: name.into(),
             waiting: 0,
             is_open: false,
+            is_held: false,
             width: Self::WIDTH,
             on_click: Rc::new(on_click),
             on_menu: None,
@@ -383,6 +432,12 @@ impl Launcher {
     /// With a line under it, like on the taskbar.
     pub fn open(mut self, is_open: bool) -> Self {
         self.is_open = is_open;
+        self
+    }
+
+    /// While what it shows is there beside it, such as a menu.
+    pub fn held(mut self, is_held: bool) -> Self {
+        self.is_held = is_held;
         self
     }
 
@@ -418,6 +473,7 @@ impl RenderOnce for Launcher {
             .pt(px(10.))
             .pb(px(9.))
             .rounded(style.metrics.card_radius)
+            .when(self.is_held, |this| this.bg(c.subtle_hover))
             .hover(|this| this.bg(c.subtle_hover))
             .active(|this| this.bg(c.subtle_pressed))
             .on_click(move |event, window, cx| on_click(event, window, cx))

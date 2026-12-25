@@ -131,6 +131,16 @@ impl Files {
         .await?)
     }
 
+    /// Which of these are in the album already.
+    pub async fn those_in_album(&self, viewer: &Viewer, album: Uuid, items: &[Uuid]) -> Result<Vec<Uuid>> {
+        self.album_audience(viewer, album).await?;
+        Ok(sqlx::query_scalar("select item from album_items where album = $1 and item = any($2)")
+            .bind(album)
+            .bind(items)
+            .fetch_all(&self.0.pool)
+            .await?)
+    }
+
     pub async fn add_to_album(&self, viewer: &Viewer, album: Uuid, item: Uuid) -> Result<()> {
         let audience = self.album_audience(viewer, album).await?;
         let item = self.item(viewer, item).await?;

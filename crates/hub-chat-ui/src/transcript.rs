@@ -27,28 +27,28 @@ use hub_client::{
     Session,
     protocol::{
         ai::{
-            Absence, AiEvent, Answer, Call, ChatAnswer, ChatStep, Computer, Content, Conversation, ConversationChange,
-            ConversationKind, ConversationState, Instead, Made, NewConversation, NewMessage, Queued, WaitsFor,
+            Absence, AiEvent, Answer, Begun, Call, ChatAnswer, ChatStep, Content, Conversation, ConversationChange,
+            ConversationKind, ConversationState, Instead, Made, NewMessage, WaitsFor,
             computer::{CommandState, RunningCommand},
         },
+        projects::Project,
         screens::{Look, Touch},
     },
 };
 use hub_elements_ui::{Live, Program, Room, ready, with_figures};
 use hub_ui::{
-    ActiveStyle, Button, Icon, Kind, Light, Notice, StyledText, Tone, dialog_content, open_beside, paper, smooth,
+    ActiveStyle, Button, Icon, Kind, Light, Notice, Style, StyledText, Tone, dialog_content, open_beside, paper, smooth,
 };
 use jiff::Timestamp;
 use uuid::Uuid;
 
 use crate::{
+    assistant::Assistant,
     bubble::{self, Side},
     changes::{self, Card, Lines, Resizes},
     code::{Code, Given},
     exactly, hands, look,
     motion::{FOLDING, appear, quick},
-    news::beginning,
-    page::Assistant,
     places::{self, with_places},
     talk::{Built, Changed, Effect, Row, Said, Shown, Step, StepKind, StepState, Talk, Turn},
     terminal,
@@ -94,6 +94,8 @@ pub struct Transcript {
     /// None until the hub has given the conversation one.
     pub id: Option<Uuid>,
     talk: Loaded<Talk>,
+    /// What was said before it had an id.
+    later: Vec<Vec<Content>>,
     /// What came while the conversation was being loaded.
     missed: Vec<AiEvent>,
     rows: Vec<Row>,
@@ -170,8 +172,8 @@ impl Transcript {
         this
     }
 
-    /// Starts a new conversation with these words. They are in view at once, whatever the hub says later.
-    pub fn begin(content: Vec<Content>, computer: Option<Computer>, cx: &mut Context<Self>) -> Self {
+    /// Shows the first words of a conversation at once, while the hub finds out where they belong. [`Self::began`] says it.
+    pub fn begin(content: &[Content], project: Option<&Project>, cx: &mut Context<Self>) -> Self {
         let now = Timestamp::now();
         let conversation = Conversation {
             id: Uuid::nil(),
@@ -182,7 +184,8 @@ impl Transcript {
             state: ConversationState::Idle,
             problem: None,
             model: None,
-            computer: computer.clone(),
+            project: project.map(|project| project.id),
+            computer: project.and_then(|project| project.computer.clone()),
             archived: false,
             created_at: now,
             updated_at: now,
@@ -196,31 +199,23 @@ impl Transcript {
             commands: vec![],
         };
         let mut this = Self::empty(None, Loaded::Ready(Talk::new(details)));
-        this.show_sending(&content, cx);
-        let ai = Account::session(cx).ai();
-        let call = async move {
-            let conversation = ai.start(&NewConversation { computer, ..Default::default() }).await?;
-            let queued = ai.send(conversation.id, &message(content)).await?;
-            Ok((conversation, queued))
-        };
-        let answer = online(cx, call);
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| match answer {
-                Ok((conversation, queued)) => {
-                    this.id = Some(conversation.id);
-                    if let Loaded::Ready(talk) = &mut this.talk {
-                        talk.conversation = conversation;
-                        talk.sent(Some(queued));
-                    }
-                    // Events only find their way here once the id is known, so some may have been missed.
-                    this.load(cx);
-                }
-                Err(error) => this.did_not_send(&error, cx),
-            })
-        })
-        .detach();
+        this.show_sending(content, cx);
         this
+    }
+
+    /// The hub has made the conversation.
+    pub fn began(&mut self, Begun { conversation, queued }: Begun, cx: &mut Context<Self>) {
+        let id = conversation.id;
+        self.id = Some(id);
+        if let Loaded::Ready(talk) = &mut self.talk {
+            talk.conversation = conversation;
+            talk.sent(Some(queued));
+        }
+        for content in std::mem::take(&mut self.later) {
+            self.post(id, content, cx);
+        }
+        // Events only find their way here once the id is known, so some may have been missed.
+        self.load(cx);
     }
 
     /// One answer in a chat between people, finished or still growing.
@@ -296,6 +291,7 @@ impl Transcript {
             said_after: None,
             id,
             talk,
+            later: Vec::new(),
             missed: Vec::new(),
             rows: Vec::new(),
             dates: Vec::new(),
@@ -398,9 +394,15 @@ impl Transcript {
     }
 
     pub fn send(&mut self, content: Vec<Content>, cx: &mut Context<Self>) {
-        let Some(id) = self.id else { return };
         self.trouble = None;
         self.show_sending(&content, cx);
+        match self.id {
+            Some(id) => self.post(id, content, cx),
+            None => self.later.push(content),
+        }
+    }
+
+    fn post(&self, id: Uuid, content: Vec<Content>, cx: &mut Context<Self>) {
         let ai = Account::session(cx).ai();
         let answer = online(cx, async move { ai.send(id, &message(content)).await });
         cx.spawn(async move |this, cx| {
@@ -416,14 +418,6 @@ impl Transcript {
             })
         })
         .detach();
-    }
-
-    /// The hub put words here that were said to the assistant as a whole.
-    pub fn placed(&mut self, queued: Option<Queued>, cx: &mut Context<Self>) {
-        if let Loaded::Ready(talk) = &mut self.talk {
-            talk.sent(queued);
-            self.arrange(true, cx);
-        }
     }
 
     fn show_sending(&mut self, content: &[Content], cx: &mut Context<Self>) {
@@ -572,15 +566,6 @@ impl Transcript {
         cx.notify();
     }
 
-    /// Somebody has seen these words already, and the light below them, so they do not appear once more.
-    pub fn was_seen(&mut self, said: &Said) {
-        let is_it = |row: &Row| matches!(row, Row::Person(other) if other.is_same(said));
-        if let Some(index) = self.rows.iter().rposition(is_it) {
-            let rows = &self.rows;
-            self.born.retain(|row, _| *row != index && rows.get(*row) != Some(&Row::Beginning));
-        }
-    }
-
     fn toggle(&mut self, fold: Fold, row: usize, cx: &mut Context<Self>) {
         if !self.opened.remove(&fold) {
             self.opened.insert(fold);
@@ -644,22 +629,6 @@ impl Transcript {
 
     pub fn rows(&self) -> &[Row] {
         &self.rows
-    }
-
-    /// What was said in a row, for the list of chats, and when.
-    pub fn words_of(&self, row: usize) -> Option<(SharedString, Timestamp)> {
-        let words = match self.rows.get(row)? {
-            Row::Person(said) => you(said),
-            Row::Answer { text, .. } => beginning(text),
-            _ => return None,
-        };
-        // What is being written right now has no time yet.
-        let at = self.dates.get(row).copied().filter(|at| *at < Timestamp::MAX);
-        Some((words, at.unwrap_or_else(Timestamp::now)))
-    }
-
-    pub fn last_words(&self) -> Option<(SharedString, Timestamp)> {
-        (0..self.rows.len()).rev().find_map(|row| self.words_of(row))
     }
 
     pub fn dates(&self) -> &[Timestamp] {
@@ -949,7 +918,6 @@ impl Transcript {
                 .h(px(24.))
                 .px(px(8.))
                 .rounded(px(6.))
-                .cursor_pointer()
                 .text_caption(&style)
                 .text_color(c.text_tertiary)
                 .hover(|this| this.bg(c.subtle_hover).text_color(c.text_secondary))
@@ -1042,7 +1010,6 @@ impl Transcript {
             .px(px(10.))
             .h(px(34.))
             .rounded(px(10.))
-            .cursor_pointer()
             .hover(|this| this.bg(c.subtle_hover))
             .text_color(c.text_secondary)
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -1269,7 +1236,7 @@ impl Transcript {
             .child(step.words())
             .children(changes::counts(added, removed, cx))
             .when(has_more, |this| {
-                this.cursor_pointer().hover(|this| this.text_color(c.text)).on_click({
+                this.hover(|this| this.text_color(c.text)).on_click({
                     let call = step.call.clone();
                     cx.listener(move |this, _, _, cx| {
                         this.look_into(call.clone(), cx);
@@ -1333,20 +1300,21 @@ impl Transcript {
         let card =
             div().relative().rounded(radius).child(paper(radius)).w_full().flex().flex_col().gap(px(14.)).p(px(18.));
         match call.waits_for {
-            Some(WaitsFor::Approval { question, details, can_always, always }) => {
+            Some(WaitsFor::Approval { question, details, can_always, always, can_repeat }) => {
                 let button = |name: &'static str, label: SharedString, answer: Answer| {
                     Button::new((name, id.as_u128() as u64), label)
                         .on_click(cx.listener(move |this, _, _, cx| this.answer(id, answer.clone(), cx)))
                 };
                 card.child(head(Icon::Shield, question))
                     .when(!details.trim().is_empty(), |this| {
-                        this.child(
-                            look::exact(&style)
+                        let exactly = match call.name.as_str() {
+                            "send_mail" => email(&details, &style).id("details").max_h(px(320.)),
+                            _ => look::exact(&style)
                                 .id("details")
                                 .max_h(px(180.))
-                                .overflow_y_scroll()
                                 .child(Code::asked(&call.name, &details).draw(("details", id.as_u128() as u64), cx)),
-                        )
+                        };
+                        this.child(exactly.overflow_y_scroll())
                     })
                     .child(
                         div()
@@ -1355,7 +1323,9 @@ impl Transcript {
                             .items_center()
                             .gap(px(8.))
                             .child(button("once", "Allow".into(), Answer::AllowOnce).primary())
-                            .child(button("here", "Allow in this chat".into(), Answer::AllowInConversation))
+                            .when(can_repeat, |this| {
+                                this.child(button("here", "Allow in this chat".into(), Answer::AllowInConversation))
+                            })
                             .when(can_always, |this| {
                                 let words = always.map_or("Always allow".into(), |what| format!("Always allow {what}"));
                                 this.child(button("always", words.into(), Answer::AllowAlways))
@@ -1385,7 +1355,6 @@ impl Transcript {
                             .border_1()
                             .border_color(c.control_border)
                             .bg(c.control)
-                            .cursor_pointer()
                             .hover(|this| this.bg(c.control_hover).border_color(c.accent_text.opacity(0.5)))
                             .active(|this| this.bg(c.control_pressed))
                             .on_click(cx.listener(move |this, _, _, cx| {
@@ -1436,6 +1405,46 @@ impl Transcript {
     }
 }
 
+/// An email that wants to go out, the way a mail program shows it: who and what about on top, then what it says.
+fn email(whole: &str, style: &Style) -> Div {
+    let c = &style.colors;
+    let (head, text) = whole.split_once("\n\n").unwrap_or(("", whole));
+    let lines = head.lines().filter_map(|line| line.split_once(": ")).map(|(name, what)| {
+        div()
+            .flex()
+            .gap(px(8.))
+            .child(div().flex_none().w(px(56.)).text_color(c.text_tertiary).child(name.to_owned()))
+            .child(div().flex_1().min_w_0().text_color(c.text).child(what.to_owned()))
+    });
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .rounded(px(10.))
+        .bg(c.subtle_hover)
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(3.))
+                .px(px(14.))
+                .py(px(10.))
+                .border_b_1()
+                .border_color(c.divider)
+                .text_caption(style)
+                .children(lines.collect::<Vec<_>>()),
+        )
+        .child(
+            div()
+                .px(px(14.))
+                .py(px(12.))
+                .text_body(style)
+                .line_height(px(21.))
+                .text_color(c.text)
+                .child(text.trim_end().to_owned()),
+        )
+}
+
 /// The command that the AI waits for right now.
 fn awaited(steps: &[Step]) -> Option<Arc<RunningCommand>> {
     let is_live = |command: &&Arc<RunningCommand>| command.state == CommandState::Running && !command.in_background;
@@ -1483,14 +1492,6 @@ pub fn said_bubble(
                 }))
                 .children(words),
         )
-}
-
-/// How somebody's own words look in the list of chats.
-pub fn you(said: &Said) -> SharedString {
-    match said.text.trim() {
-        "" => "You: Picture".into(),
-        text => format!("You: {}", beginning(text)).into(),
-    }
 }
 
 /// The small words under a message.
@@ -1567,7 +1568,6 @@ fn screen_card(index: usize, built: Built, cx: &App) -> impl IntoElement + use<>
         .max_w(px(430.))
         .p(px(14.))
         .rounded(radius)
-        .cursor_pointer()
         .child(paper(radius))
         .hover(|this| this.bg(c.subtle_hover))
         .on_click(move |_, _, cx| go_to_screen_called(name.clone(), cx))

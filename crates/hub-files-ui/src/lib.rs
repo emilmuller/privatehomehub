@@ -1,6 +1,7 @@
 //! The screens for photos, files and backups.
 
 mod backups;
+mod bring;
 mod choose;
 mod chosen;
 mod cover;
@@ -19,6 +20,7 @@ mod photos;
 mod pick;
 mod pictures;
 mod portrait;
+mod restore_points;
 mod services;
 mod shelf;
 mod shot;
@@ -31,6 +33,7 @@ mod wall;
 mod when_where;
 
 pub use backups::BACKUPS;
+pub use bring::{open_by_id, upload_into};
 pub use choose::choose_photos;
 pub use element::{Shown, element, photos_of};
 pub use files::FILES;

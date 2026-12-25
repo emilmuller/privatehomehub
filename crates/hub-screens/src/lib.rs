@@ -9,6 +9,7 @@
 //! private database and can change only that.
 
 mod check;
+mod dock;
 mod noticing;
 mod on_calendar;
 mod outline;
@@ -24,7 +25,7 @@ use hub_home::{Home, HomeError, PrivateHomes};
 use hub_plugins::Plugins;
 use hub_protocol::{
     calendar::Audience,
-    screens::{Dated, Doing, Glances, Look, Screen, Touch},
+    screens::{Dated, Dock, Doing, Glances, Look, Screen, Touch},
 };
 use hub_web::ApiError;
 use jiff::{civil::Date, tz::TimeZone};
@@ -147,7 +148,10 @@ pub async fn move_in(home: &Home, whose: Audience) -> Result<(), ScreenError> {
     furnish(home).await?;
     let all: &[First] = match whose {
         Audience::Family => &[CHORES, PACKING],
-        Audience::OnlyMe => &[PACKING],
+        Audience::OnlyMe => {
+            dock::furnish(home).await?;
+            &[PACKING]
+        }
     };
     for first in all {
         let mut connection = home.connection().await?;
@@ -254,6 +258,14 @@ impl Screens {
         Ok(all)
     }
 
+    async fn dock(&self, asking: Asking) -> Result<Dock, ScreenError> {
+        dock::read(&self.private.open(asking.user).await?.home).await
+    }
+
+    async fn keep_dock(&self, asking: Asking, dock: Dock) -> Result<(), ScreenError> {
+        dock::keep(&self.private.open(asking.user).await?.home, dock).await
+    }
+
     async fn touch(&self, asking: Asking, id: Uuid, touch: Touch) -> Result<Look, ScreenError> {
         let own = self.private.open(asking.user).await?.home;
         let viewer = self.viewer(asking, touch.time_zone.as_deref()).await?;
@@ -298,27 +310,17 @@ impl Screens {
         self.touch(Asking { user, person }, screen, touch).await
     }
 
-    /// What there is to say on Home. A screen that fails has nothing to say there.
+    /// What there is to say on Home. Anybody in the room can read it there, so the private screens say nothing. Neither
+    /// does one that fails.
     async fn glances(&self, asking: Asking, zone: Option<&str>) -> Result<Glances, ScreenError> {
-        let own = self.private.open(asking.user).await?.home;
         let viewer = self.viewer(asking, zone).await?;
+        let reach = Reach { own: &self.family, family: None, house: Some(&self.plugins) };
         let mut glances = Glances::new();
-        for (reach, rows) in [
-            (Reach { own: &self.family, family: None, house: Some(&self.plugins) }, list(&self.family).await?),
-            (Reach { own: &own, family: Some(&self.family), house: Some(&self.plugins) }, list(&own).await?),
-        ] {
-            for row in rows.into_iter().filter(|row| row.code.contains("glance")) {
-                match run(reach, &row.code, &viewer, Map::new(), Task::Glance).await {
-                    Ok(Ran { glance: Some(glance), .. }) => drop(glances.insert(row.screen, glance)),
-                    Ok(_) => {}
-                    Err(error) => tracing::debug!("The screen {} has no glance: {error}", row.name),
-                }
-            }
-        }
-        // The two halves of one place have one line together, and what is for everybody comes first.
-        for Screen { id, mine, .. } in self.list(asking).await? {
-            if let Some(glance) = mine.and_then(|mine| glances.remove(&mine)) {
-                glances.entry(id).or_insert(glance);
+        for row in list(&self.family).await?.into_iter().filter(|row| row.code.contains("glance")) {
+            match run(reach, &row.code, &viewer, Map::new(), Task::Glance).await {
+                Ok(Ran { glance: Some(glance), .. }) => drop(glances.insert(row.screen, glance)),
+                Ok(_) => {}
+                Err(error) => tracing::debug!("The screen {} has no glance: {error}", row.name),
             }
         }
         Ok(glances)

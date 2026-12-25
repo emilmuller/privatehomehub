@@ -1,0 +1,70 @@
+name: Tests
+
+# Tests everything, for a release. Whoever works on a part tests only that part, see README.md.
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # Nobody builds here twice, and all of it has to fit on the disk.
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Every one of these runs a complete hub.
+          - { name: the hub, on: ubuntu-24.04, tests: -p hub-server }
+          - { name: all other parts on Linux, on: ubuntu-24.04, tests: --workspace --exclude hub-server }
+          - { name: all other parts on Windows, on: windows-2025, tests: --workspace --exclude hub-server }
+    name: test ${{ matrix.name }}
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Get the libraries for the app
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+            libfontconfig-dev libasound2-dev libgdk-pixbuf-2.0-dev
+
+      # Otherwise every hub gets its own, until the website refuses. The same one as in crates/hub-postgres/src/install.rs.
+      - name: Get PostgreSQL
+        run: |
+          case "$RUNNER_OS" in Windows) platform=windows-amd64 ;; *) platform=linux-amd64 ;; esac
+          source=crates/hub-postgres/src/install.rs
+          version="$(sed -n 's/.*const VERSION: &str = "\(.*\)";/\1/p' "$source")"
+          fingerprint="$(sed -n "s/.*(\"$platform\", \"\([0-9a-f]*\)\").*/\1/p" "$source")"
+          name="embedded-postgres-binaries-$platform"
+          folder="$(cygpath -u "$RUNNER_TEMP" 2> /dev/null || echo "$RUNNER_TEMP")/postgres"
+          mkdir -p "$folder"
+          for site in https://maven-central.storage-download.googleapis.com/maven2 https://repo1.maven.org/maven2; do
+            curl -fsSL --retry 3 "$site/io/zonky/test/postgres/$name/$version/$name-$version.jar" -o postgres.jar && break
+          done
+          echo "$fingerprint  postgres.jar" | sha256sum -c
+          7z e -so postgres.jar '*.txz' | xz -d | tar -x -C "$folder"
+          rm postgres.jar
+          ls "$folder/bin"
+          echo "HOMEHUB_POSTGRES_PROGRAMS=$(cygpath -w "$folder" 2> /dev/null || echo "$folder")" >> "$GITHUB_ENV"
+
+      - name: Build the tests
+        run: cargo test --locked --no-run ${{ matrix.tests }}
+
+      - name: Test
+        run: cargo test --locked --no-fail-fast ${{ matrix.tests }}
+
+      - name: Show how much space is left
+        if: always()
+        run: df -h .

@@ -1,5 +1,4 @@
 mod frost;
-mod orbit;
 mod sky;
 mod weather;
 
@@ -11,19 +10,23 @@ use std::{
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt, App, Context, Global, MouseMoveEvent, ObjectFit, Pixels, RenderImage, Size, Subscription,
-    Task, Window, WindowId, black, canvas, div, ease_in_out, img, linear_color_stop, linear_gradient, px,
+    Animation, AnimationExt, App, Context, Entity, Global, ObjectFit, Pixels, RenderImage, Size, Subscription, Task,
+    Window, WindowId, black, div, ease_in_out, img, linear_color_stop, linear_gradient, px,
 };
+use hub_scenes::Stage;
 use uuid::Uuid;
 
-pub use orbit::expect_earth;
 pub use sky::{Place, Sky};
 pub use weather::Weather;
 
-use crate::style::Outside;
-use frost::{Cover, Frost, Lie, frost};
+use crate::{
+    ActiveStyle,
+    live::{Live, NewStill},
+    scene::{Down, show},
+    style::{Outside, Worn, worn},
+};
+use frost::{Cover, Frost, Lie, TITLE_BAR, frost};
 pub(crate) use frost::{Foot, MELTS};
-use orbit::Orbit;
 
 /// A photo for a [`Backdrop`].
 #[derive(Clone)]
@@ -35,14 +38,15 @@ pub struct Scene {
     pub people: Option<f32>,
 }
 
-/// The picture that a window is about: a photo of the family, or as long as there is none, the earth as it looks from
-/// space right now, with the home in the middle.
+/// The picture that a window is about: a photo of the family, or as long as there is none, the scene of the theme.
 pub struct Backdrop {
     window: WindowId,
     photo: Option<Scene>,
-    /// The earth, while it is to be seen.
-    orbit: Option<Orbit>,
-    /// Whether somebody is in, so that the earth is close.
+    /// The scene of the theme, while it is to be seen.
+    scene: Option<Shown>,
+    /// The one of the theme before, until the new one covers it.
+    last_scene: Option<Shown>,
+    /// Whether somebody is in, so that the scene is close.
     is_home: bool,
     /// The photo that was shown before.
     before: Option<Scene>,
@@ -61,6 +65,30 @@ pub struct Backdrop {
     painting: Task<()>,
     turning: Task<()>,
     _subscriptions: [Subscription; 3],
+}
+
+/// A scene in a backdrop.
+struct Shown {
+    scene: &'static hub_themes::Scene,
+    live: Entity<Live<Stage>>,
+    down: Down,
+    /// Tells one from the next, so that each one fades in once.
+    turn: usize,
+    /// Whether there is a picture of it yet.
+    is_there: bool,
+    _subscription: Subscription,
+}
+
+impl Shown {
+    fn come_down(&self, cx: &mut App) {
+        self.down.begin();
+        self.live.update(cx, |live, _| live.liven());
+    }
+
+    /// How long until it is close enough for something else to take over.
+    fn until_close(&self, cx: &App) -> Duration {
+        if self.live.read(cx).is_moving() { self.down.until_close() } else { Duration::ZERO }
+    }
 }
 
 /// The picture out of focus, for whatever is made of glass.
@@ -93,9 +121,9 @@ impl Global for Frosted {}
 /// Somebody who changes the size of the window is not done yet.
 const STILL_RESIZING: Duration = Duration::from_millis(90);
 const ARRIVE: Duration = Duration::from_millis(450);
-/// How long the earth takes to come out of the dark.
+/// How long a scene takes to come out of the dark, or out of the one before.
 const UNVEIL: Duration = Duration::from_millis(650);
-/// Until then a photo is there, or somebody who stays signed in is inside, and nobody needs the earth.
+/// Until then a photo is there, or somebody who stays signed in is inside, and nobody needs the scene.
 const PATIENCE: Duration = Duration::from_millis(900);
 
 impl Backdrop {
@@ -103,20 +131,18 @@ impl Backdrop {
         let subscriptions = [
             cx.observe_window_bounds(window, |this, window, cx| {
                 if this.size != window.viewport_size() {
-                    if let Some(orbit) = &this.orbit {
-                        orbit.wake();
-                    }
                     this.refocus(STILL_RESIZING, window, cx);
                 }
             }),
-            cx.observe_window_activation(window, |this, _, _| {
-                if let Some(orbit) = &this.orbit {
-                    orbit.wake();
+            // The home may be somewhere else than the app thought.
+            cx.observe_global_in::<Outside>(window, |this, _, cx| {
+                if let Some(shown) = &this.scene {
+                    shown.live.read(cx).wake();
                 }
             }),
-            cx.observe_global_in::<Outside>(window, |this, _, _| {
-                if let Some(orbit) = &this.orbit {
-                    orbit.wake();
+            cx.observe_global_in::<Worn>(window, |this, window, cx| {
+                if this.scene.is_some() {
+                    this.show_scene(window, cx);
                 }
             }),
         ];
@@ -131,7 +157,7 @@ impl Backdrop {
             cx.background_executor().timer(PATIENCE).await;
             this.update_in(cx, |this, window, cx| {
                 if this.photo.is_none() {
-                    this.show_earth(window, cx);
+                    this.show_scene(window, cx);
                 }
             })
             .ok();
@@ -139,7 +165,8 @@ impl Backdrop {
         Self {
             window: id,
             photo: None,
-            orbit: None,
+            scene: None,
+            last_scene: None,
             is_home: false,
             before: None,
             turn: 0,
@@ -155,7 +182,7 @@ impl Backdrop {
         }
     }
 
-    /// Shows a photo. Without one, it is the earth.
+    /// Shows a photo. Without one, it is the scene of the theme.
     pub fn show(&mut self, photo: Option<Scene>, window: &mut Window, cx: &mut Context<Self>) {
         let is_same = match (&self.photo, &photo) {
             (Some(now), Some(new)) => Arc::ptr_eq(&now.picture, &new.picture),
@@ -175,17 +202,17 @@ impl Backdrop {
         self.turn += 1;
         self.wait = Duration::ZERO;
         if self.photo.is_some() {
-            if let Some(orbit) = &mut self.orbit {
-                orbit.come_down();
-                self.wait = orbit.until_close();
+            if let Some(shown) = &self.scene {
+                shown.come_down(cx);
+                self.wait = shown.until_close(cx);
             }
             self.there = Instant::now() + self.wait + ARRIVE;
-            // Once the photo hides the earth, nobody has to draw it any more.
+            // Once the photo hides the scene, nobody has to draw it any more.
             let hidden = self.wait + ARRIVE;
             self.turning = cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(hidden).await;
                 this.update(cx, |this, cx| {
-                    this.orbit = None;
+                    (this.scene, this.last_scene) = (None, None);
                     cx.notify();
                 })
                 .ok();
@@ -194,7 +221,7 @@ impl Backdrop {
             if let Some(old) = cx.default_global::<Frosted>().0.remove(&self.window) {
                 old.gone(cx);
             }
-            self.show_earth(window, cx);
+            self.show_scene(window, cx);
         }
         if !is_sharper {
             self.count += 1;
@@ -203,33 +230,54 @@ impl Backdrop {
         cx.notify();
     }
 
-    /// Shows the earth at once, until there is a photo.
-    pub fn show_earth(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Shows the scene of the theme at once, until there is a photo.
+    pub fn show_scene(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.turning = Task::ready(());
-        if self.orbit.as_ref().is_some_and(|orbit| orbit.is_close() == self.is_home) {
+        let scene = &worn(cx).scene;
+        let is_right = |shown: &Shown| shown.scene == scene && shown.down.is_down() == self.is_home;
+        if self.scene.as_ref().is_some_and(is_right) {
+            // Nobody is left to take it away once the new one has covered it.
+            self.last_scene = None;
             return;
         }
-        let mut orbit = Orbit::new(window, cx);
-        if self.is_home {
-            orbit.come_down();
+        // The one that is there stays below the new one until that has covered it.
+        let before = self.scene.take().filter(|shown| shown.is_there);
+        let turn = before.as_ref().or(self.last_scene.as_ref()).map_or(0, |shown| shown.turn + 1);
+        self.last_scene = before.or(self.last_scene.take());
+        if *scene == hub_themes::Scene::None {
+            self.last_scene = None;
+            return cx.notify();
         }
-        self.orbit = Some(orbit);
+        let down = if self.is_home { Down::already() } else { Down::default() };
+        let live = show(scene.clone(), down.clone(), window, cx);
+        let subscription = cx.subscribe_in(&live, window, move |this, _, _: &NewStill, window, cx| {
+            let Some(shown) = this.scene.as_mut().filter(|shown| shown.turn == turn) else { return };
+            if !std::mem::replace(&mut shown.is_there, true) {
+                this.turning = cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(UNVEIL).await;
+                    this.update(cx, |this, _| this.last_scene = None).ok();
+                });
+                cx.notify();
+            }
+            this.refocus(Duration::ZERO, window, cx);
+        });
+        self.scene = Some(Shown { scene, live, down, turn, is_there: false, _subscription: subscription });
         cx.notify();
     }
 
-    /// Somebody comes in, so the earth comes closer, down to their home.
-    pub fn come_down(&mut self) {
+    /// Somebody comes in, so the scene comes closer.
+    pub fn come_down(&mut self, cx: &mut App) {
         self.is_home = true;
-        if let Some(orbit) = &mut self.orbit {
-            orbit.come_down();
+        if let Some(shown) = &self.scene {
+            shown.come_down(cx);
         }
     }
 
-    /// Somebody leaves. Their photos are nobody else's business, and the earth is far away again.
+    /// Somebody leaves. Their photos are nobody else's business, and the scene is far away again.
     pub fn leave(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.is_home = false;
         self.show(None, window, cx);
-        self.show_earth(window, cx);
+        self.show_scene(window, cx);
         self.melt_from(None, window, cx);
     }
 
@@ -260,19 +308,20 @@ impl Backdrop {
         Lie { width, height, end, melts: self.melts.map(Pixels::as_f32), people }
     }
 
-    /// How dark it has to be under words to read them, from 0 to 1.
+    /// How dark it has to be under the title bar to read the words in it, from 0 to 1.
     fn veil(&self) -> f32 {
-        (0.16 + 0.5 * self.brightness).min(0.62)
+        const DARK_ENOUGH: f32 = 0.33;
+        (1. - DARK_ENOUGH / self.brightness.max(DARK_ENOUGH)).max(0.14)
     }
 
     /// Prepares the glass for what there is to see.
     fn refocus(&mut self, wait: Duration, window: &mut Window, cx: &mut Context<Self>) {
         self.painting = cx.spawn_in(window, async move |this, cx| {
             cx.background_executor().timer(wait).await;
-            let asked = this.update_in(cx, |this, window, _| {
+            let asked = this.update_in(cx, |this, window, cx| {
                 this.size = window.viewport_size();
                 let scene = this.photo.as_ref().map(|scene| (scene.picture.clone(), scene.people));
-                let still = || Some((this.orbit.as_ref()?.still.clone()?, None));
+                let still = || Some((this.scene.as_ref()?.live.read(cx).still()?, None));
                 let (picture, people) = scene.or_else(still)?;
                 Some((picture, this.lie(people), this.size, this.count))
             });
@@ -322,39 +371,25 @@ impl Render for Backdrop {
                 this.opacity(if has_photo { 1. } else { 1. - t })
             })
         });
-        let earth = self.orbit.as_ref().and_then(Orbit::view).map(|earth| {
-            div().absolute().inset_0().child(earth).with_animation(
-                "earth",
-                Animation::new(UNVEIL).with_easing(ease_in_out),
-                |this, t| this.opacity(t),
-            )
+        let scenes = self.last_scene.iter().chain(&self.scene).map(|Shown { live, turn, is_there, .. }| {
+            let layer = div().absolute().inset_0().child(live.clone());
+            match is_there {
+                true => {
+                    let comes = Animation::new(UNVEIL).with_easing(ease_in_out);
+                    layer.with_animation(("scene", *turn), comes, |this, t| this.opacity(t)).into_any_element()
+                }
+                // It has to be there to be drawn at all.
+                false => layer.opacity(0.).into_any_element(),
+            }
         });
         let veil = self.veil();
         // So that the words in the title bar read well.
-        let shade = || {
-            div().absolute().top_0().left_0().right_0().h(px(130.)).bg(linear_gradient(
-                180.,
-                linear_color_stop(black().opacity(veil * 0.85), 0.),
-                linear_color_stop(black().opacity(0.), 1.),
-            ))
-        };
-        let has_words = has_photo || self.melts.is_some();
-        let entity = cx.entity().downgrade();
-        let pointer = canvas(
-            |_, _, _| {},
-            move |_, (), window, _| {
-                window.on_mouse_event(move |event: &MouseMoveEvent, _, window, cx| {
-                    let at = event.position;
-                    entity
-                        .update(cx, |this, _| {
-                            if let Some(orbit) = &mut this.orbit {
-                                orbit.touch(at, window);
-                            }
-                        })
-                        .ok();
-                });
-            },
-        );
+        const SHADE: f32 = 150.;
+        let shade = div().absolute().top_0().left_0().right_0().h(px(SHADE)).bg(linear_gradient(
+            180.,
+            linear_color_stop(black().opacity(veil), TITLE_BAR / SHADE * 0.6),
+            linear_color_stop(black().opacity(0.), 1.),
+        ));
         div()
             .absolute()
             .top_0()
@@ -365,11 +400,10 @@ impl Render for Backdrop {
                 None => this.bottom_0(),
             })
             .overflow_hidden()
-            .bg(black())
-            .when(self.orbit.is_some(), |this| this.child(pointer.absolute().size_0()))
-            .children(earth)
+            .bg(cx.style().by_night(cx).colors.window)
+            .children(scenes)
             .children(before)
             .children(photo)
-            .when(has_words, |this| this.child(shade()))
+            .child(shade)
     }
 }

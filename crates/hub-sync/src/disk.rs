@@ -41,11 +41,18 @@ pub struct Facts {
 }
 
 /// Nothing here replaces or removes what somebody changed. If something is in the way, it fails and is tried again.
+///
+/// People and programs move things at any time, so another one may be at a path by now. Whatever changes something that
+/// is there already takes its key too, and fails with [`io::ErrorKind::NotFound`] if it is not the one that was meant.
 pub trait Disk: Send + Sync + 'static {
     /// The key of the folder itself. Another one if somebody deleted it and it was made again.
     fn key(&self) -> io::Result<u64>;
 
     fn list(&self, folder: &Rel) -> io::Result<Vec<Entry>>;
+
+    /// Where something with this key is by now. `None` if it is not in the folder any more. Folders are read one after
+    /// the other, so what somebody moves meanwhile can be missing in all of them, and is still there.
+    fn find(&self, key: u64) -> io::Result<Option<String>>;
 
     fn make_folder(&self, at: &Rel, tag: &Tag) -> io::Result<()>;
 
@@ -53,23 +60,23 @@ pub trait Disk: Send + Sync + 'static {
     fn make_files(&self, folder: &Rel, files: &[(String, Tag, Facts)]) -> Vec<io::Result<()>>;
 
     /// The hub has a newer content. Fails if the one on the disk was changed or is in use.
-    fn renew(&self, at: &Rel, tag: &Tag, facts: Facts) -> io::Result<()>;
+    fn renew(&self, at: &Rel, key: u64, tag: &Tag, facts: Facts) -> io::Result<()>;
 
     /// Writes on something what it is. If it still is the version given, the hub has the same content. Without a
     /// version it stays as it is in that respect.
-    fn put_tag(&self, at: &Rel, tag: &Tag, same_as: Option<Version>) -> io::Result<()>;
+    fn put_tag(&self, at: &Rel, key: u64, tag: &Tag, same_as: Option<Version>) -> io::Result<()>;
 
     /// Makes it something that the hub does not know.
-    fn take_tag(&self, at: &Rel) -> io::Result<()>;
+    fn take_tag(&self, at: &Rel, key: u64) -> io::Result<()>;
 
     /// Fails if there is something already.
-    fn rename(&self, from: &Rel, to: &Rel) -> io::Result<()>;
+    fn rename(&self, from: &Rel, key: u64, to: &Rel) -> io::Result<()>;
 
     /// Fails if somebody changed it.
-    fn remove_file(&self, at: &Rel) -> io::Result<()>;
+    fn remove_file(&self, at: &Rel, key: u64) -> io::Result<()>;
 
     /// Fails if there is anything in it but what the system put there.
-    fn remove_folder(&self, at: &Rel) -> io::Result<()>;
+    fn remove_folder(&self, at: &Rel, key: u64) -> io::Result<()>;
 
     /// To read all of a file. Fails while another program is still writing it.
     fn open(&self, at: &Rel) -> io::Result<(std::fs::File, Version)>;
@@ -81,6 +88,16 @@ pub trait Disk: Send + Sync + 'static {
     fn tend(&self) -> bool {
         false
     }
+}
+
+/// Another one is at the path by now than the one that was meant.
+pub fn moved() -> io::Error {
+    io::Error::new(io::ErrorKind::NotFound, "Someone moved it.")
+}
+
+/// Somebody changed it, so it stays as it is.
+pub fn changed() -> io::Error {
+    io::Error::other("Someone changed it.")
 }
 
 pub fn join(folder: &Rel, name: &str) -> String {
@@ -101,9 +118,9 @@ pub fn clear(disk: &impl Disk, folder: &Rel) -> io::Result<bool> {
     for entry in disk.list(folder)? {
         let at = join(folder, &entry.name);
         let gone = if entry.is_dir {
-            clear(disk, &at)? && disk.remove_folder(&at).is_ok()
+            clear(disk, &at)? && disk.remove_folder(&at, entry.key).is_ok()
         } else {
-            entry.tag.is_some() && disk.remove_file(&at).is_ok()
+            entry.tag.is_some() && disk.remove_file(&at, entry.key).is_ok()
         };
         empty &= gone || is_litter(&entry.name);
     }

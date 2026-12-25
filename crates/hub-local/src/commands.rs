@@ -42,6 +42,10 @@ const KEPT: usize = 20;
 /// What people see of a running command, in characters.
 const SHOWN: usize = 4000;
 
+/// For Windows, so that no window flashes up.
+#[cfg(windows)]
+pub const NO_WINDOW: u32 = 0x0800_0000;
+
 /// What happens by itself, for the hub.
 pub enum Told {
     Now(RunningCommand),
@@ -119,7 +123,7 @@ impl Commands {
         command.current_dir(folder).stdin(stdin).stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut command = CommandWrap::from(command);
         #[cfg(windows)]
-        command.wrap(CreationFlags(0x0800_0000)); // No window flashes up.
+        command.wrap(CreationFlags(NO_WINDOW));
         if input.background {
             command.wrap(KillOnDrop); // Together with this app, even when that ends without a goodbye.
         }

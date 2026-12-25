@@ -10,7 +10,7 @@ use std::{
 
 use gpui_kit::{App, Context, Entity, SharedString};
 use hub_app::{Account, keep, online};
-use hub_map::{Map, Pack, Piece, SURE, Spot, Tile, describe};
+use hub_map::{Map, Pack, Piece, SURE, Spot, Tile, Town, describe};
 
 /// In bytes. A large city takes about fifty million.
 const ROOM: usize = 220 << 20;
@@ -24,6 +24,8 @@ pub struct Pieces {
     wanted: Vec<Piece>,
     loading: HashSet<Piece>,
     failed: HashMap<Piece, Instant>,
+    /// Squares whose houses were asked for, and when, if they did not come.
+    towns: HashMap<Tile, Option<Instant>>,
     /// Counts what has arrived.
     arrived: usize,
     /// What places are called, for spots about ten metres apart.
@@ -39,6 +41,7 @@ impl Pieces {
             wanted: Vec::new(),
             loading: HashSet::new(),
             failed: HashMap::new(),
+            towns: HashMap::new(),
             arrived: 0,
             names: HashMap::new(),
             naming: HashSet::new(),
@@ -73,6 +76,35 @@ impl Pieces {
         let extra = self.wanted.len().saturating_sub(12);
         self.wanted.drain(..extra);
         self.load(cx);
+    }
+
+    /// Fetches the houses around these tiles.
+    pub fn want_towns(&mut self, tiles: impl IntoIterator<Item = Tile>, cx: &mut Context<Self>) {
+        for square in tiles.into_iter().map(|tile| tile.above(Town::LEVEL)) {
+            let is_waiting = |failed: &Option<Instant>| failed.is_none_or(|at| at.elapsed() < 4 * PATIENCE);
+            if self.map.town(square).is_some() || self.towns.get(&square).is_some_and(is_waiting) {
+                continue;
+            }
+            self.towns.insert(square, None);
+            let session = Account::session(cx);
+            let answer = online(cx, async move { session.map_town(square).await });
+            cx.spawn(async move |this, cx| {
+                let answer = answer.await;
+                this.update(cx, |this, cx| {
+                    match answer {
+                        Ok(Some(town)) => {
+                            this.towns.remove(&square);
+                            this.map.add_town(square, town.into());
+                            this.arrived += 1;
+                        }
+                        // Without them the map only has fewer numbers, so nobody needs to hear of it.
+                        _ => drop(this.towns.insert(square, Some(Instant::now()))),
+                    }
+                    cx.notify();
+                })
+            })
+            .detach();
+        }
     }
 
     fn load(&mut self, cx: &mut Context<Self>) {
@@ -125,7 +157,7 @@ impl Pieces {
         if let Some(name) = self.names.get(&key) {
             return name.clone();
         }
-        let tile = Tile::at(spot.on_map(), Tile::CLOSEST);
+        let tile = Tile::at(spot.on_map(), Tile::STREETS);
         self.want([tile.above(8), tile.above(11), tile], cx);
         if self.map.has(Piece::with(tile)) && self.naming.insert(key) {
             let map = self.map.clone();

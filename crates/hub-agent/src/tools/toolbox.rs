@@ -9,8 +9,8 @@ use hub_protocol::ai::ConversationKind;
 use serde_json::json;
 
 use super::{
-    Failure, Job, Output, Tool, Work, browser, find, hub, is_offered, library, memory, offered, page, plugin, screen,
-    skill,
+    Failure, Job, Output, Tool, Work, browser, find, hub, is_offered, library, memory, offered, page, plugin, project,
+    screen, skill,
 };
 use crate::{account::Account, books::Talk};
 
@@ -31,9 +31,9 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: "files",
-        about: "photos, videos and files: find them by what they show, organize, share, rename and move them",
+        about: "photos, videos and files: browse albums and folders, organize, share, rename and move them. search \
+            finds them already",
         tools: &[
-            <library::FindFiles as Job>::NAME,
             <library::BrowseFiles as Job>::NAME,
             <library::ChangeFiles as Job>::NAME,
             <library::ArrangePhotos as Job>::NAME,
@@ -41,7 +41,7 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: "mail",
-        about: "their email: find, read, organize, reply, write and send it, and save attachments",
+        about: "their email: browse the inbox, read, organize, reply, write and send it, and save attachments",
         tools: super::OF_THE_MAIL,
     },
     Group {
@@ -62,6 +62,12 @@ const GROUPS: &[Group] = &[
             <browser::BrowserUse as Job>::NAME,
             <browser::BrowserLook as Job>::NAME,
         ],
+    },
+    Group {
+        name: "projects",
+        about: "projects, which are things people work on for longer: begin one, write down what holds for it, add files, \
+            events, people or conversations to it, look into one",
+        tools: &[<project::LookAtProjects as Job>::NAME, <project::SaveProject as Job>::NAME],
     },
     Group {
         name: "plugins",

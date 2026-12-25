@@ -416,6 +416,7 @@ impl Talk {
             state,
             problem: None,
             model: None,
+            project: None,
             computer: None,
             archived: false,
             created_at: at,

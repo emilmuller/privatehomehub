@@ -1,45 +1,55 @@
 //! The windows in which people call each other.
 //!
 //! [`Calls`] knows what is going on and opens and closes the windows for it: `ringing` while somebody calls, `window`
-//! for the call itself. The work is done by `hub-calls`, on threads of its own, so a call goes on undisturbed whatever
-//! the app is busy with.
+//! for the call itself. `guests` is about people who come with a meeting link. The work is done by `hub-calls`, on
+//! threads of its own, so a call goes on undisturbed whatever the app is busy with.
 
+mod backgrounds;
 mod chosen;
 mod devices;
+mod effects;
 mod grid;
+mod guests;
+mod mirror;
 mod picture;
 mod quiet;
 mod ringing;
 mod settings;
 mod window;
 
-use std::{sync::Arc, time::Duration};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
-use futures::{Stream, stream};
+use futures::{Stream, StreamExt, stream};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyWindowHandle, App, Context, Entity, Global, WeakEntity};
-use hub_app::{Account, HubIs, Loaded, Online, StaysOn, follow, stay_on};
-use hub_call_in::{Phone, others};
-use hub_calls::{CallView, Caller, Devices, Ending, Setup, Stage};
+use gpui_kit::{AnyWindowHandle, App, Context, Entity, Global, SharedString, WeakEntity};
+use hub_app::{Account, HubIs, Loaded, Online, StaysOn, Watched, follow, on_change, others_watch, run_with, stay_on};
+use hub_call_in::{Phone, Waiting, others};
+use hub_calls::{CallView, Caller, Devices, Ending, Look, Person, Setup, Stage};
 use hub_client::{
     Chats as Client,
-    messenger::{ChatView, MemberView, Reach},
-    protocol::chats::{CALLS, GoingCall},
+    messenger::{ChatKind, ChatView, MemberView, Reach},
+    protocol::{
+        chats::{CALLS, GoingCall},
+        meet::GUESTS,
+    },
 };
-use tokio::sync::mpsc::UnboundedReceiver;
+use tokio::sync::{mpsc::UnboundedReceiver, watch::Receiver};
 use uuid::Uuid;
 
+pub use effects::open_effects;
+pub use guests::{MeetingLink, can_join, change_meeting, meet, plan_meeting};
 pub use ringing::GREEN;
 pub use settings::CALL_SETTINGS;
 
-/// Set this to try calls with made-up sound and pictures. No microphone and no camera is opened then.
+/// Set this to try calls with made-up sound and pictures. No microphone and no camera is opened then. If it is the path of
+/// a photo, that is what the made-up camera sees.
 const PRETEND: &str = "HOMEHUB_PRETEND_CALLS";
 
 /// The calls of whoever is signed in.
 pub struct Calls {
     client: Client,
     caller: Caller,
-    _phone: Phone,
+    phone: Phone,
     calls: Vec<CallView>,
     /// The windows that ring, by call.
     ringing: Vec<(Uuid, AnyWindowHandle)>,
@@ -48,12 +58,16 @@ pub struct Calls {
     window: Option<AnyWindowHandle>,
     is_opening: bool,
     devices: Devices,
+    look: Look,
     /// How the last call that began here ended.
     ending: Option<Ending>,
     /// The computer does not go to sleep in the middle of a call.
     stays_on: Option<StaysOn>,
+    /// The others see everything that comes up on this screen.
+    shares_screen: Option<Watched>,
     /// The calls that go on in groups, also those that nobody joined on this device.
     going: Loaded<Vec<GoingCall>>,
+    door: guests::Door,
 }
 
 /// The calls of whoever is signed in. `None` if this computer cannot make any, and not there at all until that is known.
@@ -64,24 +78,31 @@ impl Global for Now {}
 enum News {
     Calls(Vec<CallView>),
     Ended(Ending),
+    Waiting(Vec<Waiting>),
 }
 
 /// Everything that the engine says, in one stream.
-fn news(caller: &Caller, ended: UnboundedReceiver<Ending>) -> impl Stream<Item = News> + Send + use<> {
-    let calls = stream::unfold(caller.calls(), |mut calls| async move {
-        calls.changed().await.ok()?;
-        let now = calls.borrow_and_update().clone();
-        Some((News::Calls(now), calls))
-    });
+fn news(phone: &Phone, ended: UnboundedReceiver<Ending>) -> impl Stream<Item = News> + Send + use<> {
     let ended = stream::unfold(ended, |mut ended| async move { Some((News::Ended(ended.recv().await?), ended)) });
-    stream::select(calls, ended)
+    let calls = changes(phone.caller.calls()).map(News::Calls);
+    let waiting = changes(phone.guests.waiting()).map(News::Waiting);
+    stream::select(stream::select(calls, waiting), ended)
+}
+
+fn changes<T: Clone + Send + Sync + 'static>(value: Receiver<T>) -> impl Stream<Item = T> + Send + use<T> {
+    stream::unfold(value, |mut value| async move {
+        value.changed().await.ok()?;
+        let now = value.borrow_and_update().clone();
+        Some((now, value))
+    })
 }
 
 impl Calls {
     /// Listens for calls in these chats, for as long as somebody holds what comes back. `None` if this device cannot call.
     pub fn listen(client: Client, cx: &mut App) -> Option<Entity<Self>> {
-        let pretend = std::env::var_os(PRETEND).is_some();
-        let setup = Setup { pretend, devices: chosen::load(), ..Setup::default() };
+        let pretend = std::env::var_os(PRETEND).map(PathBuf::from);
+        let pretend_view = pretend.clone().filter(|view| view.is_file());
+        let setup = Setup { pretend: pretend.is_some(), pretend_view, devices: chosen::devices(), ..Setup::default() };
         let phone = Phone::start(Account::session(cx), client.clone(), setup, &Online::handle(cx));
         let calls = phone
             .inspect_err(|error| tracing::error!(%error, "there can be no calls"))
@@ -92,16 +113,18 @@ impl Calls {
     }
 
     fn new(client: Client, phone: Phone, ended: UnboundedReceiver<Ending>, cx: &mut Context<Self>) -> Self {
-        let mut news = follow(cx, news(&phone.caller, ended));
-        cx.spawn(async move |this, cx| {
+        let look = chosen::look(cx);
+        phone.caller.use_look(look.clone());
+        let mut news = follow(cx, news(&phone, ended));
+        let hears = cx.spawn(async move |this, cx| {
             while let Some(news) = news.recv().await {
                 let heard = this.update(cx, |this, cx| this.hear(news, cx));
                 if heard.is_err() {
                     return;
                 }
             }
-        })
-        .detach();
+        });
+        run_with(hears, cx);
         Loaded::follow(
             cx,
             &[CALLS],
@@ -115,10 +138,13 @@ impl Calls {
             cx.notify();
         })
         .detach();
+        on_change(cx, &[GUESTS], |this: &mut Self, _| this.phone.guests.look());
+        // It depends on who is in which call, too.
+        cx.observe_self(Self::see_to_door).detach();
         cx.on_release(|this, cx| {
             // Whoever signs out hangs up.
             let ringing = this.ringing.drain(..).map(|(_, window)| window);
-            for window in ringing.chain(this.window.take()).collect::<Vec<_>>() {
+            for window in ringing.chain(this.window.take()).chain(this.door.close()).collect::<Vec<_>>() {
                 cx.defer(move |cx| drop(window.update(cx, |_, window, _| window.remove_window())));
             }
         })
@@ -126,16 +152,19 @@ impl Calls {
         Self {
             client,
             caller: phone.caller.clone(),
-            _phone: phone,
+            phone,
             calls: Vec::new(),
             ringing: Vec::new(),
             seen: Vec::new(),
             window: None,
             is_opening: false,
-            devices: chosen::load(),
+            devices: chosen::devices(),
+            look,
             ending: None,
             stays_on: None,
+            shares_screen: None,
             going: Loaded::Loading,
+            door: guests::Door::default(),
         }
     }
 
@@ -148,6 +177,10 @@ impl Calls {
             News::Calls(calls) => {
                 self.calls = calls;
                 self.open_and_close(cx);
+                cx.notify();
+            }
+            News::Waiting(waiting) => {
+                self.hear_guests(waiting);
                 cx.notify();
             }
         }
@@ -166,6 +199,10 @@ impl Calls {
         if active.is_some() != self.stays_on.is_some() {
             let video = active.as_ref().is_some_and(|call| call.video);
             self.stays_on = active.is_some().then(|| stay_on("Call in progress", video, cx));
+        }
+        let shares = active.as_ref().is_some_and(|call| call.giving.screen);
+        if shares != self.shares_screen.is_some() {
+            self.shares_screen = shares.then(|| others_watch(cx));
         }
         self.seen.retain(|seen| self.calls.iter().any(|call| call.id == *seen));
         for window in gone {
@@ -213,8 +250,16 @@ impl Calls {
     fn use_devices(&mut self, change: impl FnOnce(&mut Devices), cx: &mut Context<Self>) {
         change(&mut self.devices);
         cx.notify();
-        chosen::save(&self.devices);
+        chosen::save_devices(&self.devices);
         self.caller.use_devices(self.devices.clone());
+    }
+
+    /// Others see it with the next picture.
+    fn change_look(&mut self, change: impl FnOnce(&mut Look), cx: &mut Context<Self>) {
+        change(&mut self.look);
+        chosen::save_look(&self.look, cx);
+        self.caller.use_look(self.look.clone());
+        cx.notify();
     }
 
     fn chat(&self, id: Uuid) -> Option<Arc<ChatView>> {
@@ -230,10 +275,13 @@ impl Calls {
         if call.group { Other { group: Some(chat.title.clone()), ..other } } else { other }
     }
 
-    /// Somebody in the chat of a call.
-    fn member(&self, call: &CallView, who: Uuid) -> Other {
+    /// Somebody in a call. Guests choose their names themselves, so it says that they are guests.
+    fn member(&self, call: &CallView, who: &Person) -> Other {
+        if let Some(name) = &who.guest {
+            return Other { name: name.clone(), is_guest: true, ..Other::default() };
+        }
         let chat = self.chat(call.chat);
-        let member = chat.as_ref().and_then(|it| it.members.iter().find(|member| member.address.mark() == who));
+        let member = chat.as_ref().and_then(|it| it.members.iter().find(|member| member.address.mark() == who.account));
         member.map(Other::from).unwrap_or_default()
     }
 
@@ -249,6 +297,8 @@ struct Other {
     person: Option<Uuid>,
     /// The name of the chat, if there are more people in it.
     group: Option<String>,
+    /// Came with a link and chose the name themselves.
+    is_guest: bool,
 }
 
 impl Other {
@@ -256,17 +306,27 @@ impl Other {
     fn title(&self) -> &str {
         self.group.as_deref().unwrap_or(&self.name)
     }
+
+    /// What it says at their picture.
+    fn label(&self) -> SharedString {
+        if self.is_guest { format!("{} (guest)", self.name).into() } else { self.name.clone().into() }
+    }
 }
 
 impl std::convert::From<&MemberView> for Other {
     fn from(member: &MemberView) -> Self {
-        Self { name: member.name.clone(), person: member.person, group: None }
+        Self { name: member.name.clone(), person: member.person, ..Self::default() }
     }
 }
 
 /// Whether there is anybody in this chat to call, and a hub that tells them.
 pub fn can_call(chat: &ChatView, cx: &App) -> bool {
     *cx.global::<HubIs>() == HubIs::There && !chat.gone && others(chat).any(|who| who.reach == Reach::Here)
+}
+
+/// Whether a meeting can begin in this chat, also while nobody else is in it. Others can come with a link.
+pub fn can_meet(chat: &ChatView, cx: &App) -> bool {
+    *cx.global::<HubIs>() == HubIs::There && !chat.gone && chat.kind == ChatKind::Group
 }
 
 /// The call that goes on in a chat, with how many people are in it.
@@ -283,7 +343,7 @@ impl Calls {
     /// Every chat in which people talk, to notice when that changes.
     pub fn everywhere(&self, cx: &App) -> Vec<(Uuid, usize)> {
         let active = self.active().map(|call| (call.chat, call.others.len()));
-        let going = self.known(cx).into_iter().flatten().map(|call| (call.chat, call.people.len()));
+        let going = self.known(cx).into_iter().flatten().map(|call| (call.chat, call.people.len() + call.guests));
         active.into_iter().chain(going).collect()
     }
 
@@ -304,7 +364,7 @@ pub fn going(chat: Uuid, cx: &App) -> Option<Going> {
     let mut people = going.people.clone();
     people.sort_unstable();
     people.dedup();
-    Some(Going { people: people.len(), video: going.video, is_here: false })
+    Some(Going { people: people.len() + going.guests, video: going.video, is_here: false })
 }
 
 /// Calls everybody in a chat, or shows the call that is going on there.

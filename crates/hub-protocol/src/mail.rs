@@ -17,6 +17,9 @@ pub const MAIL: &str = "mail";
 /// The same for what somebody is writing.
 pub const DRAFTS: &str = "mail_drafts";
 
+/// With an address behind it, the key of the permission to send mail there without asking each time.
+pub const SENDS_TO: &str = "mail:to:";
+
 /// What all the files of one mail may weigh together. Most services take no more.
 pub const LARGEST_MAIL: u64 = 25 << 20;
 
@@ -39,8 +42,45 @@ pub struct MailboxDetails {
     /// Stands below everything written here.
     #[serde(default)]
     pub signature: String,
-    /// Whether the AI reads what comes in, to sort it and to say in a line what it is about.
-    pub sorts: bool,
+    #[serde(default)]
+    pub access: MailAccess,
+}
+
+/// What the assistant may do with the mail in a mailbox. Each of these includes those before it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MailAccess {
+    /// It gets to see none of it.
+    Off,
+    /// Finds and reads mail to answer questions.
+    #[default]
+    Read,
+    /// Also sorts what comes in and says in a line what it is about, files it, and writes drafts.
+    Organize,
+    /// Also sends. It asks before every mail, except to those whom the person has allowed.
+    Send,
+}
+
+impl MailAccess {
+    pub const ALL: [Self; 4] = [Self::Off, Self::Read, Self::Organize, Self::Send];
+
+    /// The name of it, in the app and in what the assistant is told.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::Read => "Read",
+            Self::Organize => "Organize",
+            Self::Send => "Send",
+        }
+    }
+
+    /// Why the assistant cannot do something in the mailbox with this address.
+    pub fn refusal(self, address: &str) -> String {
+        format!(
+            "The assistant's access to {address} is set to “{}”. You can change it in Mail, in the mailbox's settings",
+            self.name()
+        )
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -291,7 +331,8 @@ pub struct MailFile {
     pub size: u64,
 }
 
-/// Does something with conversations. Each of these can be taken back with another one.
+/// Does something with conversations, by their ids or by those of mails in them. Each of these can be undone with another
+/// one.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChangeThreads {
     pub threads: Vec<Uuid>,
@@ -323,6 +364,9 @@ pub struct Draft {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread: Option<Uuid>,
     pub state: DraftState,
+    /// The mail that goes out below the text, because this answers it or passes it on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quotes: Option<Uuid>,
     /// Whether the AI wrote it and nobody changed it since.
     pub by_ai: bool,
     pub changed_at: Timestamp,

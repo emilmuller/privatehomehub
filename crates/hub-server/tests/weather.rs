@@ -108,7 +108,8 @@ async fn the_weather_is_asked_for_once_and_only_when_allowed() {
     assert!(shown.occurrences[0].location.starts_with("Snow, "), "{}", shown.occurrences[0].location);
     assert_eq!(asked.lock().unwrap().len(), 2);
     emil.allow_weather(false).await.unwrap();
-    assert!(emil.agenda(&request(at_home)).await.unwrap().problems[0].reason.contains("allow it"));
+    let told = emil.agenda(&request(at_home)).await.unwrap().problems.remove(0).reason;
+    assert!(told.contains("turn"), "{told}");
     emil.allow_weather(true).await.unwrap();
 
     // What is known survives a restart.
@@ -132,7 +133,7 @@ async fn the_night_sky_has_a_calendar_without_asking_anybody() {
         calendars: vec![sky.id],
     };
     let without_home = emil.agenda(&request).await.unwrap();
-    assert!(without_home.occurrences.is_empty() && without_home.problems[0].reason.contains("no address"));
+    assert!(without_home.occurrences.is_empty() && without_home.problems[0].reason.contains("location isn't set"));
 
     let home = Location { address: "Storgata 12".into(), latitude: 59.913_9, longitude: 10.752_2, country: None };
     emil.set_location(&home).await.unwrap();

@@ -6,7 +6,7 @@ use std::time::Duration;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyWindowHandle, App, Global, Task, WeakEntity, Window, WindowOptions, px, size};
 use hub_app::{
-    Account, Destination, Goal, Section, SignedOut, Things, app_id, begin_to_use, close_own_windows, keep_in,
+    Account, Destination, Goal, Section, SignedOut, Things, Ways, app_id, begin_to_use, close_own_windows, keep_in,
     keep_windows_for_later, online, own_section, reopen_windows, show, show_and, show_window, shown_in, usual_place,
 };
 use hub_screens_ui::Screens;
@@ -47,6 +47,7 @@ impl Global for Desk {}
 pub fn init(cx: &mut App) {
     cx.set_global(Desk::default());
     cx.set_global(Things(sections::thing));
+    cx.set_global(Ways(sections::way));
     cx.observe_global::<Destination>(|cx| {
         // Taking it is a change too, which leads here once more.
         if cx.global::<Destination>().0.is_none() {
@@ -181,7 +182,8 @@ pub fn make_new(id: &str, cx: &mut App) {
     }
 }
 
-fn open(key: &str, cx: &mut App) {
+/// Opens whatever has this key: a feature, a part of one, one thing in it, or a screen that the AI made.
+pub fn open(key: &str, cx: &mut App) {
     if let Some(section) = section(key).filter(|section| section.setting || section.within.is_some()) {
         go(Goal::Section(section.id), None, cx);
     } else if let Some(thing) = thing(key, cx) {
@@ -276,12 +278,12 @@ pub fn leave(arrival: Arrival, ready: Task<()>, cx: &mut App) {
     cx.global_mut::<Desk>().is_quiet = false;
 }
 
-/// The same when nobody is there. They come back with their code.
+/// The same when nobody is there. They come back with their code or their passkey.
 pub fn lock(cx: &mut App) {
     let Some(person) = remember::known(&Account::session(cx)) else { return };
     let had_windows = !cx.windows().is_empty();
     let ready = desktop::sign_out(cx);
-    if !go_out(Arrival::Person(person), ready, cx) && had_windows {
+    if !go_out(Arrival::Locked(person), ready, cx) && had_windows {
         // Where there was something of theirs, they see how to get back to it. Somebody may be busy in another app.
         open_home(false, cx);
     }

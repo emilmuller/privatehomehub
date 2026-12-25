@@ -7,6 +7,7 @@
 mod apps;
 mod calendar;
 mod chats;
+mod coding;
 mod day;
 mod family;
 mod files;
@@ -21,9 +22,10 @@ mod photos;
 mod posts;
 mod pretend_ai;
 mod pretend_yr;
+mod projects;
 mod real_ai;
 mod story;
-mod workshop;
+mod wiki;
 
 use std::{fs, net::SocketAddr, path::Path};
 
@@ -84,7 +86,7 @@ async fn start() -> anyhow::Result<()> {
     config.homes_only_here = true;
     let data = config.data()?;
     prepare(&data, fresh)?;
-    empty(&data.join("phones"), &[])?;
+    empty(&data.join("phones"), &["emma", "rose"])?;
 
     pretend_ai::start(config.listen).await?;
     if pretend_weather {
@@ -147,6 +149,7 @@ async fn fill(family: &Family, hub: SocketAddr, data: &Path, post: &PretendMail)
     files::tell_story(&family.bob, data).await?;
     letters::hand_in(family, &data.join("letters")).await?;
     mail::fill(family, post).await?;
+    wiki::fill(family).await?;
     pretend_ai::move_in(&family.bob).await
 }
 

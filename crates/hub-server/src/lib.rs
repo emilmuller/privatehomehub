@@ -12,7 +12,9 @@ mod hands;
 mod install;
 mod live;
 mod manage;
+mod meetings;
 mod nearby;
+mod passkeys;
 mod place;
 mod program;
 mod programs;
@@ -43,6 +45,7 @@ use hub_homes::Homes;
 use hub_index::Index;
 use hub_internet::Internet;
 use hub_live::Live;
+use hub_look::Looks;
 use hub_mail::Mail;
 use hub_messages::Messages;
 use hub_notice::Notices;
@@ -100,6 +103,7 @@ pub struct Hub {
     calendars: Calendars,
     calendar_work: JoinHandle<()>,
     outside_calendar_work: JoinHandle<()>,
+    meeting_work: JoinHandle<()>,
     weather_work: JoinHandle<()>,
     file_work: JoinHandle<()>,
     agents: Agents,
@@ -118,6 +122,7 @@ pub struct Hub {
     plugins: Plugins,
     index: Index,
     index_work: JoinHandle<()>,
+    search_model_work: JoinHandle<()>,
     wikis: Wikis,
     wiki_work: JoinHandle<()>,
     homes: Homes,
@@ -156,6 +161,7 @@ impl Hub {
         let secrets = Secrets::open(&data)?;
         let identity = secrets.identity()?;
         let passwords = secrets.passwords(&identity)?;
+        let passkeys = passkeys::Passkeys::new(&identity.key())?;
 
         // Taken first: if another hub is already running here, nothing else should be touched.
         let (listener, address) = listen(config.listen)?;
@@ -185,6 +191,7 @@ impl Hub {
         )
         .await?;
         let index = Index::new(data.join("index"));
+        let models = config.models.clone().unwrap_or_else(|| data.join("models"));
         let files = Files::open(
             databases.files.clone(),
             databases.vault.clone(),
@@ -195,7 +202,7 @@ impl Hub {
             databases.private_homes.clone(),
             databases.restore_points.clone(),
             hub_files::Models {
-                folder: config.models.clone().unwrap_or_else(|| data.join("models")),
+                folder: models.clone(),
                 search: !config.no_photo_search,
                 read: !config.no_photo_reading,
             },
@@ -214,6 +221,13 @@ impl Hub {
         )?;
         // Only one, because each writes all of it.
         let safe = secrets.safe()?;
+        let search_models = hub_search_models::Models::open(hub_search_models::Setup {
+            file: secrets.search_settings(),
+            folder: models.clone(),
+            runs_models: !config.no_search_model,
+            safe: safe.clone(),
+            index: index.clone(),
+        })?;
         let plugins = Plugins::open(
             databases.plugins.clone(),
             safe.clone(),
@@ -409,6 +423,7 @@ impl Hub {
             mail: mail.clone(),
             posts: posts.clone(),
             notices,
+            looks: Looks::new(databases.private_homes.clone()),
             days: days.clone(),
             sources: sources.clone(),
             plugins: plugins.clone(),
@@ -419,12 +434,14 @@ impl Hub {
             map: place::Map::new()?,
             atlas,
             index: index.clone(),
+            search_models: search_models.clone(),
             wikis: wikis.clone(),
             weather: weather.clone(),
             updates: updates.clone(),
             start_by_itself: StartByItself::of(config)?.map(Arc::new),
             passwords: Arc::new(passwords),
             logins: Arc::default(),
+            passkeys: Arc::new(passkeys),
             about,
         };
         let between_homes = app::between_homes(app.clone());
@@ -477,6 +494,12 @@ impl Hub {
             )),
             calendar_work: tokio::spawn(calendars.clone().keep_up()),
             outside_calendar_work: tokio::spawn(calendars.clone().keep_in_line()),
+            meeting_work: tokio::spawn(meetings::follow(
+                calendars.clone(),
+                messages.clone(),
+                databases.vault.clone(),
+                live.clone(),
+            )),
             weather_work: tokio::spawn(weather.keep_up()),
             calendars,
             file_work: tokio::spawn(files.work()),
@@ -495,6 +518,7 @@ impl Hub {
             updates,
             home_work: tokio::spawn(homes.clone().work()),
             index_work: tokio::spawn(index.clone().work(audiences, live.clone())),
+            search_model_work: tokio::spawn(search_models.work()),
             index,
             wiki_work: tokio::spawn(wikis.clone().work()),
             wikis,
@@ -539,6 +563,7 @@ impl Hub {
         self.schedule.abort();
         self.calendar_work.abort();
         self.outside_calendar_work.abort();
+        self.meeting_work.abort();
         self.weather_work.abort();
         self.file_work.abort();
         self.ai_work.abort();
@@ -561,6 +586,7 @@ impl Hub {
         self.source_work.abort();
         self.update_work.abort();
         self.index_work.abort();
+        self.search_model_work.abort();
         self.wiki_work.abort();
         self.home_work.abort();
         self.homes.stop().await;

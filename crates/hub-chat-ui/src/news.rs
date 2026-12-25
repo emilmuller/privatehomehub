@@ -1,13 +1,21 @@
-//! What the AI wants somebody to know: a message in the chat with it, and a card for whoever is somewhere else.
+//! What the AI wants somebody to know: a message in the chat that it is about, a card on the page where people begin
+//! something new, and one for whoever is somewhere else.
 
 use std::rc::Rc;
 
-use gpui_kit::{App, Context, SharedString, Window};
-use hub_app::{About, Account, Nudge, failure, go_to_and, nudge, online, take_back};
+use gpui_kit::{Context, SharedString};
+use hub_app::{About, Account, HomeAssistant, Nudge, Says, failure, line, nudge, online, take_back};
 use hub_client::protocol::ai::Notification;
+use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
 
-use crate::{ASSISTANT, page::Assistant};
+use crate::{
+    assistant::{Assistant, InView},
+    page,
+};
+
+/// Somebody who has read something may want to see it once more for so long.
+const LATELY: SignedDuration = SignedDuration::from_hours(12);
 
 /// The beginning of a text without its formatting, for three lines.
 ///
@@ -42,21 +50,20 @@ impl Assistant {
     }
 
     fn set_news(&mut self, news: Vec<Notification>, cx: &mut Context<Self>) {
-        if self.listens {
-            let is_new = |id: Uuid| news.iter().any(|news| news.id == id && !news.read);
-            for seen in self.news.iter().filter(|old| !old.read && !is_new(old.id)) {
-                let id = card(seen.id);
-                cx.defer(move |cx| take_back(&id, cx));
-            }
+        let is_new = |id: Uuid| news.iter().any(|news| news.id == id && !news.read);
+        for seen in self.news.iter().filter(|old| !old.read && !is_new(old.id)) {
+            let id = card(seen.id);
+            cx.defer(move |cx| take_back(&id, cx));
         }
         self.news = news;
-        self.fill(cx);
+        self.count(cx);
         cx.notify();
     }
 
     pub(crate) fn hear(&mut self, news: Notification, cx: &mut Context<Self>) {
         let id = news.id;
-        if self.listens && !self.is_seen(cx) {
+        let is_open = news.conversation.is_some_and(|about| self.is_seen(InView::Chat(about), cx));
+        if !is_open && !self.is_seen(InView::News, cx) {
             self.nudge_about(&news, cx);
         }
         let mut all = std::mem::take(&mut self.news);
@@ -66,17 +73,18 @@ impl Assistant {
     }
 
     fn nudge_about(&self, news: &Notification, cx: &mut Context<Self>) {
-        let id = news.id;
+        let (id, about) = (news.id, news.conversation);
         let shown = Nudge {
             id: card(id),
             about: About::Assistant,
-            title: news.title.clone().into(),
-            words: beginning(&news.text),
-            open: Rc::new(move |cx| {
-                let open = move |window: &mut Window, cx: &mut App| {
-                    Self::of(window, cx).update(cx, Self::show_all);
-                };
-                go_to_and(ASSISTANT.id, open, cx);
+            // Its title says what it is about, so that is not only a name.
+            says: Says {
+                everything: line(news.title.clone(), beginning(&news.text)),
+                ..Says::from(HomeAssistant::name(cx), "", "New message")
+            },
+            open: Rc::new(move |cx| match about {
+                Some(about) => page::show(about, cx),
+                None => page::begin(None, cx),
             }),
             or: None,
         };
@@ -118,8 +126,17 @@ impl Assistant {
         self.news.iter().filter(|news| !news.read).count()
     }
 
-    /// Whoever looks at the end of the chat sees all of it.
-    pub(crate) fn read_all(&mut self, cx: &mut Context<Self>) {
-        self.read(self.news.iter().filter(|news| !news.read).map(|news| news.id).collect(), cx);
+    /// Whoever sees these cards has read what is on them. What is about no chat stands nowhere else, so it goes with them.
+    pub(crate) fn read_these(&mut self, ids: &[Uuid], cx: &mut Context<Self>) {
+        let is_seen = |news: &&Notification| ids.contains(&news.id) || news.conversation.is_none();
+        let new = self.news.iter().filter(|news| !news.read).filter(is_seen);
+        self.read(new.map(|news| news.id).collect(), cx);
+    }
+
+    /// What it said by itself lately, for whoever begins something new.
+    pub(crate) fn latest_news(&self) -> impl Iterator<Item = &Notification> {
+        const MOST: usize = 5;
+        let since = Timestamp::now() - LATELY;
+        self.news.iter().filter(move |news| !news.repeats && (!news.read || news.created_at > since)).take(MOST)
     }
 }

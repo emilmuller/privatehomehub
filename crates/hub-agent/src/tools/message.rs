@@ -1,6 +1,6 @@
 //! Writing to people, and reading what they wrote in chats that the AI is in as well.
 
-use hub_protocol::ai::{AnswerWatch, Schedule, Watch, When};
+use hub_protocol::ai::{AnswerWatch, Area, Schedule, Watch, When};
 use schemars::JsonSchema;
 use serde::Deserialize;
 
@@ -21,10 +21,12 @@ fn chats(work: &Work) -> Result<&dyn Chats, Failure> {
 }
 
 fn shared(work: &Work) -> Result<Vec<SharedChat>, Failure> {
-    let WorksFor::Person { user, .. } = &work.account.works_for else {
-        return Err(Failure("You only know the chat you are in".into()));
-    };
-    Ok(chats(work)?.shared_with(*user))
+    match &work.account.works_for {
+        WorksFor::Person { user, .. } => Ok(chats(work)?.shared_with(*user)),
+        // What people say to each other is theirs, so the AI of the household writes to each of them alone.
+        WorksFor::Home => Ok(vec![]),
+        WorksFor::Chat(_) => Err(Failure("You only know the chat you are in".into())),
+    }
 }
 
 fn is_called(name: &str, by: &str) -> bool {
@@ -32,7 +34,7 @@ fn is_called(name: &str, by: &str) -> bool {
 }
 
 /// Most people say only the first name.
-fn is_person(name: &str, by: &str) -> bool {
+pub fn is_person(name: &str, by: &str) -> bool {
     is_called(name, by) || name.to_lowercase().starts_with(&format!("{} ", by.trim().to_lowercase()))
 }
 
@@ -172,9 +174,13 @@ fn way(work: &Work, to: &str) -> Result<Way, Failure> {
     if let Some(chat) = chat_called(chats, to)? {
         return Ok(Way::Chat(chat));
     }
-    let WorksFor::Person { user, .. } = &work.account.works_for else { return Err(Failure("Not here".into())) };
+    let user = match &work.account.works_for {
+        WorksFor::Person { user, .. } => Some(*user),
+        WorksFor::Home => None,
+        WorksFor::Chat(_) => return Err(Failure("Not here".into())),
+    };
     let neighbours = self::chats(work)?.neighbours();
-    let (you, others): (Vec<_>, Vec<_>) = neighbours.into_iter().partition(|neighbour| neighbour.account == *user);
+    let (you, others): (Vec<_>, Vec<_>) = neighbours.into_iter().partition(|neighbour| Some(neighbour.account) == user);
     if you.iter().any(|you| is_person(&you.name, to)) {
         return Err(Failure("That is the person you are talking to. Use notify for them".into()));
     }
@@ -202,6 +208,12 @@ impl Job for SendMessage {
         person would want to have said, once. Never say or hint at anything that only the person knows. If the question \
         itself would give it away, ask in another way or not at all.";
     const CHANGES: bool = true;
+    const UNASKED: Option<Area> = Some(Area::Messages);
+
+    fn cannot_undo(_: &Work, input: &Self::Input) -> Option<String> {
+        let why = "They see what you suggest or report anyway, so a message is only for a question with answer";
+        input.answer.is_none().then(|| why.into())
+    }
 
     fn title(input: &Self::Input) -> String {
         let does = if input.answer.is_some() { "Asking" } else { "Telling" };
@@ -244,7 +256,10 @@ impl Job for SendMessage {
                 chats(work)?.say(chat.id, text.into()).map(|()| format!("Sent to the chat “{}”.", chat.title))
             }
             Way::Assistant(neighbour) => {
-                let from = screen::viewer(&work.account).await?.name;
+                let from = match work.account.works_for {
+                    WorksFor::Home => work.account.home.home.assistant().await?.name,
+                    _ => screen::viewer(&work.account).await?.name,
+                };
                 let question = input.answer.zip(waits.as_ref()).map(|(answer, waits)| Question {
                     choices: answer.choices,
                     asked_from: work.talk.shown.id,
@@ -293,6 +308,7 @@ async fn wait_for_answer(work: &Work, way: &Way, question: &str, answer: &Answer
         when: When::Once(clock::read(&answer.by, &zone)?),
         watches: Some(Watch::Answer(AnswerWatch { from: from.clone(), question: question.into(), chat })),
         private: work.is_private(),
+        project: None,
     };
     Ok(timer::create(&work.account, new, Some(work.talk.shown.id), None).await?)
 }

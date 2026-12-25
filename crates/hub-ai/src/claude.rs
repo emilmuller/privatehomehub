@@ -18,6 +18,8 @@ use crate::{
 
 /// From the first word to the last.
 const LONGEST_ANSWER: Duration = Duration::from_secs(60 * 60);
+/// Under this name, the library gives the input of a call that is no valid JSON.
+const NOT_JSON: &str = "INVALID_JSON";
 
 fn client(endpoint: &Endpoint) -> Result<anthropic::Client> {
     let mut client = anthropic::Client::builder()
@@ -97,6 +99,18 @@ fn finished(model: &Model, mut message: Value) -> Reply {
         Value::Array(content) => content,
         _ => vec![],
     };
+    // What was not finished when the answer became too long.
+    for block in message["incomplete_content"].as_array_mut().into_iter().flatten() {
+        match block["type"].as_str() {
+            Some("incomplete_text") => content.push(json!({ "type": "text", "text": block["text"].take() })),
+            Some("incomplete_tool_use") => {
+                let input = json!({ NOT_JSON: block["partial_json"].take() });
+                let (id, name) = (block["tool_use_id"].take(), block["name"].take());
+                content.push(json!({ "type": "tool_use", "id": id, "name": name, "input": input }));
+            }
+            _ => {}
+        }
+    }
     // When another Claude took over after a refusal, what the first one thought and wanted to do no longer counts.
     if let Some(takeover) = content.iter().rposition(|block| block["type"] == "fallback") {
         let mut position = 0;
@@ -119,7 +133,9 @@ fn finished(model: &Model, mut message: Value) -> Reply {
                 _ => parts.push(Part::Text { text: block["text"].as_str().unwrap_or_default().trim_start().into() }),
             },
             "tool_use" => {
-                parts.push(Part::Call(ToolCall { id: text("id"), name: text("name"), input: block["input"].clone() }));
+                let input = &block["input"];
+                let input = if input[NOT_JSON].is_string() { &input[NOT_JSON] } else { input };
+                parts.push(Part::Call(ToolCall { id: text("id"), name: text("name"), input: input.clone() }));
             }
             "server_tool_use" if block["name"] == "web_search" => {
                 let query = block["input"]["query"].as_str().unwrap_or("the web");
@@ -349,8 +365,12 @@ fn messages(model: &Model, messages: &[Message], later: &[&str]) -> Vec<Value> {
                         let source = json!({ "type": "base64", "media_type": media_type, "data": data });
                         json!({ "type": "image", "source": source })
                     });
-                    std::iter::once(json!({ "type": "text", "text": output })).chain(pictures).collect()
+                    // Claude refuses the whole conversation when there are pictures in something that has failed.
+                    let failed = if *is_error { "[This call failed]\n" } else { "" };
+                    let text = json!({ "type": "text", "text": format!("{failed}{output}") });
+                    std::iter::once(text).chain(pictures).collect()
                 };
+                let is_error = *is_error && content.is_string();
                 let result =
                     json!({ "type": "tool_result", "tool_use_id": call_id, "content": content, "is_error": is_error });
                 add("user", vec![result]);
@@ -452,6 +472,45 @@ mod tests {
             web_search: true,
             price: None,
             effort: Default::default(),
+        }
+    }
+
+    #[test]
+    fn pictures_never_come_with_an_error() {
+        let result = |is_error, with_picture: bool| {
+            let picture = Picture { media_type: "image/jpeg".into(), data: "AA==".into() };
+            let pictures = with_picture.then_some(picture).into_iter().collect();
+            let (call_id, name, output) = ("c".to_owned(), "use_page".to_owned(), "No such key".to_owned());
+            let call = Part::Call(ToolCall { id: "c".into(), name: name.clone(), input: json!({}) });
+            let answer = Reply { parts: vec![call], stop: Stop::Calls, usage: Usage::default(), original: None };
+            let result = Message::Tool { call_id, name, output, is_error, pictures, opens: vec![] };
+            messages(&model(), &[Message::Assistant(answer), result], &[])[1]["content"][0].clone()
+        };
+        let failed = result(true, true);
+        assert_eq!((&failed["is_error"], &failed["content"][1]["type"]), (&json!(false), &json!("image")));
+        assert_eq!(failed["content"][0]["text"], "[This call failed]\nNo such key");
+        assert_eq!((&result(true, false)["is_error"], &result(false, true)["is_error"]), (&json!(true), &json!(false)));
+    }
+
+    #[test]
+    fn a_call_that_was_cut_off_is_told_from_the_others() {
+        let call =
+            |id: &str, input: Value| json!({ "type": "tool_use", "id": id, "name": "write_file", "input": input });
+        let whole = call("a", json!({ "path": "a" }));
+        let half = "{\"path\":\"b\",\"te";
+        // Newer versions of the API leave it out of the content.
+        let apart =
+            json!({ "type": "incomplete_tool_use", "tool_use_id": "b", "name": "write_file", "partial_json": half });
+        for message in [
+            json!({ "content": [whole, call("b", json!({ NOT_JSON: half }))], "stop_reason": "max_tokens" }),
+            json!({ "content": [whole], "incomplete_content": [apart], "stop_reason": "max_tokens" }),
+        ] {
+            let mut reply = finished(&model(), message);
+            assert_eq!(reply.calls().count(), 2);
+            assert_eq!(reply.cut_off().map(|call| (&*call.id, call.input.as_str())), Some(("b", Some(half))));
+            reply.complete(json!({ "path": "b" }));
+            assert_eq!(reply.cut_off(), None);
+            assert_eq!(reply.original.unwrap().content[1]["input"], json!({ "path": "b" }));
         }
     }
 

@@ -12,7 +12,10 @@ use jiff::{Span, ToSpan, ZonedDateTime, civil::time};
 use mail_builder::{MessageBuilder, headers::message_id::MessageId, headers::raw::Raw};
 use serde_json::{Value, json};
 
-use crate::family::{Family, PASSWORD};
+use crate::{
+    family::{Family, PASSWORD},
+    pretend_ai::Say,
+};
 
 const BOB: (&str, &str) = ("Bob Berg", "bob@bergs.example");
 const ALICE: (&str, &str) = ("Alice Berg", "alice@bergs.example");
@@ -248,7 +251,8 @@ pub async fn fill(family: &Family, post: &PretendMail) -> anyhow::Result<()> {
 async fn connect(person: &Session, address: &str) -> anyhow::Result<()> {
     let account =
         NewAccount { service: "other".into(), address: None, username: address.into(), password: PASSWORD.into() };
-    person.add_mailbox(&NewMailbox { account, sends: None }).await?;
+    let mailbox = person.add_mailbox(&NewMailbox { account, sends: None }).await?;
+    person.change_mailbox(mailbox.id, &MailboxDetails { access: MailAccess::Organize, ..mailbox.details }).await?;
     Ok(())
 }
 
@@ -325,6 +329,42 @@ pub fn sorted(question: &str) -> Value {
         }
     });
     json!({ "mails": mails.collect::<Vec<_>>() })
+}
+
+/// Looks for what Erik wants, writes to him and sends it. `last` is what the last tool said.
+pub fn tell_erik(last: Option<String>, turn: usize) -> Say {
+    let last = last.unwrap_or_default();
+    let after = |words: &str| {
+        let rest = last.split_once(words)?.1;
+        Some(rest.split([',', ' ', '\n']).next()?.trim_end_matches('.').to_owned())
+    };
+    match turn {
+        0 => Say {
+            thinking: "I should read what Erik wrote about the boat first.",
+            calls: vec![("search", json!({ "query": "boat", "kinds": ["mail"] }))],
+            ..Say::default()
+        },
+        1 => {
+            let text = "Hi Erik,\n\nYes, please say yes. 38,000 is a fair price, and next week suits me well.\n\n\
+                        Thank you for taking care of it!\n\nBob";
+            let mail = json!({ "to": [ERIK.1], "subject": "The boat", "text": text });
+            Say { calls: vec![("write_mail", mail)], ..Say::default() }
+        }
+        2 => match (after("Draft "), after(", version ")) {
+            (Some(draft), Some(version)) => {
+                Say { calls: vec![("send_mail", json!({ "draft": draft, "version": version }))], ..Say::default() }
+            }
+            _ => Say {
+                text: "I can't write emails for you yet. To change that, go to Mail, open your mailbox and set \
+                       “Assistant access” to “Organize”.",
+                ..Say::default()
+            },
+        },
+        _ if last.contains("will be sent") => {
+            Say { text: "I told Erik that you accept the 38,000 kr.", ..Say::default() }
+        }
+        _ => Say { text: "The email to Erik is in your drafts. I haven't sent it.", ..Say::default() },
+    }
 }
 
 /// The mail that the pretend AI writes.

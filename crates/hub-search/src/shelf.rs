@@ -4,7 +4,7 @@
 //! begins anew instead of being repaired.
 
 use std::{
-    collections::{BTreeSet, HashMap, HashSet},
+    collections::{BTreeSet, HashMap},
     fs,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
@@ -14,9 +14,11 @@ use jiff::Timestamp;
 use redb::{Database, ReadableDatabase, ReadableTable, ReadableTableMetadata, TableDefinition};
 use serde::{Deserialize, Serialize};
 use tantivy::{
-    Index, IndexReader, IndexWriter, ReloadPolicy, Searcher, TantivyDocument, Term,
-    collector::DocSetCollector,
-    query::{TermQuery, TermSetQuery},
+    DocId, Index, IndexReader, IndexWriter, ReloadPolicy, Score, Searcher, SegmentReader, TantivyDocument, Term,
+    collector::{Collector, DocSetCollector, SegmentCollector},
+    columnar::Column,
+    merge_policy::NoMergePolicy,
+    query::{AllQuery, Query, TermQuery, TermSetQuery},
     schema::{
         FAST, Field, INDEXED, IndexRecordOption, STRING, Schema, TantivyDocument as Document, TextFieldIndexing,
         TextOptions, Value,
@@ -27,13 +29,13 @@ use uuid::Uuid;
 
 use crate::{
     Key, Model, Part, Result, Thing,
-    meanings::{self, Signs},
+    meanings::{self, Signs, Texts},
     pieces::{pieces, with_its_place},
     words::Reader,
 };
 
 /// Another one when what is written, or how, has changed. Older shelves are made again.
-const FORMAT: &str = "3";
+const FORMAT: &str = "4";
 
 /// What tantivy takes at least while it writes.
 const MEMORY_TO_WRITE: usize = 15_000_000;
@@ -51,6 +53,7 @@ pub(crate) struct Fields {
     pub kind: Field,
     pub at: Field,
     pub labels: Field,
+    pub with: Field,
     pub text: Field,
     pub title: Field,
     pub words: Field,
@@ -75,11 +78,30 @@ pub(crate) struct Card {
     pub at: Option<i64>,
     #[serde(rename = "l", default, skip_serializing_if = "Vec::is_empty")]
     pub labels: Vec<String>,
+    #[serde(rename = "o", default, skip_serializing_if = "Vec::is_empty")]
+    pub with: Vec<Uuid>,
+}
+
+/// See [`Shelf::name_of`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Name {
+    pub kind: String,
+    pub title: String,
+    pub labels: Vec<String>,
 }
 
 impl Card {
     pub fn when(&self) -> Option<Timestamp> {
         self.at.and_then(|at| Timestamp::from_second(at).ok())
+    }
+
+    fn id(&self) -> Option<Uuid> {
+        Some(Key::from_text(&self.key)?.id)
+    }
+
+    /// Whether it has to do with one of these, or is one of them.
+    pub fn is_with(&self, any: &[Uuid]) -> bool {
+        self.id().is_some_and(|id| any.contains(&id)) || self.with.iter().any(|id| any.contains(id))
     }
 
     /// Under which its meaning is kept.
@@ -88,7 +110,7 @@ impl Card {
     }
 
     /// What the model reads for it.
-    fn text(&self) -> String {
+    pub fn text(&self) -> String {
         let name = self.part.name.as_deref().unwrap_or_default();
         with_its_place(&self.title, &self.within, name, &self.part.text)
     }
@@ -219,6 +241,7 @@ impl Shelf {
                         part: Part { text: piece.text.to_owned(), ..piece.part.clone() },
                         at: thing.at.map(Timestamp::as_second),
                         labels: thing.labels.iter().map(|label| label.clone().into_owned()).collect(),
+                        with: thing.with.clone(),
                     };
                     let text = card.number();
                     writer.add_document(self.document(&card, text))?;
@@ -248,12 +271,15 @@ impl Shelf {
     }
 
     fn document(&self, card: &Card, text: u64) -> Document {
-        let Fields { key, kind, at, labels, text: number, title, words, groups, card: whole } = self.fields;
+        let Fields { key, kind, at, labels, with, text: number, title, words, groups, card: whole } = self.fields;
         let mut document = Document::new();
         document.add_text(key, &card.key);
         document.add_text(kind, &card.kind);
         if let Some(when) = card.at {
             document.add_i64(at, when);
+        }
+        for id in card.with.iter().copied().chain(card.id()) {
+            document.add_text(with, id.to_string());
         }
         for label in &card.labels {
             document.add_text(labels, label);
@@ -330,15 +356,22 @@ impl Shelf {
         Ok(meanings::count_waiting(&self.book)?)
     }
 
+    /// How many pieces this model has not read yet, and how many there are.
+    pub fn progress(&self, model: &str) -> Result<(u64, u64)> {
+        let all = self.searcher().num_docs();
+        let has_begun = meanings::newest(&self.book)?.is_some_and(|name| name == model);
+        // Several pieces with the same text are read once.
+        Ok((if has_begun { self.waiting()?.min(all) } else { all }, all))
+    }
+
     /// The numbers of all texts that stand here.
-    fn texts(&self) -> Result<HashSet<u64>> {
-        let searcher = self.searcher();
-        let mut all = HashSet::new();
-        for segment in searcher.segment_readers() {
-            let numbers = segment.fast_fields().u64("text")?;
-            all.extend(segment.doc_ids_alive().filter_map(|doc| numbers.first(doc)));
-        }
-        Ok(all)
+    fn texts(&self) -> Result<Texts> {
+        self.texts_of(&AllQuery)
+    }
+
+    /// The numbers of the texts that belong to pieces for which this is true.
+    pub(crate) fn texts_of(&self, query: &dyn Query) -> Result<Texts> {
+        Ok(self.searcher().search(query, &TextCollector)?)
     }
 
     /// The pieces with these texts.
@@ -374,13 +407,13 @@ impl Shelf {
         addresses.map(|address| Ok(self.card(&searcher, address)?.part)).collect()
     }
 
-    /// The kind and the title of something that stands here.
-    pub fn name_of(&self, key: &Key) -> Result<Option<(String, String)>> {
+    /// What is left to say about something that is gone, as long as it still stands here.
+    pub fn name_of(&self, key: &Key) -> Result<Option<Name>> {
         let searcher = self.searcher();
         let term = Term::from_field_text(self.fields.key, &key.to_text());
         let found = searcher.search(&TermQuery::new(term, IndexRecordOption::Basic), &DocSetCollector)?;
         let card = found.into_iter().next().map(|address| self.card(&searcher, address)).transpose()?;
-        Ok(card.map(|card| (card.kind, card.title)))
+        Ok(card.map(|card| Name { kind: card.kind, title: card.title, labels: card.labels }))
     }
 
     pub(crate) fn signs(&self) -> Result<Arc<Signs>> {
@@ -410,38 +443,68 @@ impl Shelf {
     }
 
     fn take_out(&self) -> Result<()> {
-        let untidy: Vec<_> = {
-            let segments = self.searcher().segment_readers().to_vec();
-            segments.iter().filter(|segment| segment.has_deletes()).map(|segment| segment.segment_id()).collect()
-        };
-        self.write(|writer| {
-            for segment in untidy {
-                // One at a time, so that a large index is not written again because of one small thing.
-                writer.merge(&[segment]).wait()?;
+        {
+            let mut place = lock(&self.writer);
+            // It may still be putting segments together in the background, and then the ones there are now are gone soon.
+            if let Some(writer) = place.take() {
+                writer.wait_merging_threads()?;
             }
-            Ok(())
-        })?;
-        if let Some(writer) = &*lock(&self.writer) {
+            let mut writer: IndexWriter = self.index.writer_with_num_threads(1, MEMORY_TO_WRITE)?;
+            writer.set_merge_policy(Box::new(NoMergePolicy));
+            for segment in self.index.searchable_segment_metas()? {
+                if segment.has_deletes() {
+                    // One at a time, so that a large index is not written again because of one small thing.
+                    writer.merge(&[segment.id()]).wait()?;
+                }
+            }
+            self.reader.reload()?;
             writer.garbage_collect_files().wait()?;
+            writer.wait_merging_threads()?;
         }
         let there = self.texts()?;
         meanings::forget_all_but(&self.book, |text| there.contains(&text))?;
         *lock(&self.signs) = None;
         Ok(())
     }
+}
 
-    /// The numbers of the texts that belong to pieces for which this is true.
-    pub(crate) fn texts_of(&self, query: &dyn tantivy::query::Query) -> Result<HashSet<u64>> {
-        let searcher = self.searcher();
-        let mut all = HashSet::new();
-        let mut numbers = Vec::new();
-        for segment in searcher.segment_readers() {
-            numbers.push(segment.fast_fields().u64("text")?);
-        }
-        for address in searcher.search(query, &DocSetCollector)? {
-            all.extend(numbers[address.segment_ord as usize].first(address.doc_id));
-        }
+/// Finds the numbers of texts without reading the pieces themselves.
+struct TextCollector;
+
+struct SegmentTexts {
+    numbers: Column<u64>,
+    all: Texts,
+}
+
+impl Collector for TextCollector {
+    type Fruit = Texts;
+    type Child = SegmentTexts;
+
+    fn for_segment(&self, _: u32, segment: &SegmentReader) -> tantivy::Result<SegmentTexts> {
+        Ok(SegmentTexts { numbers: segment.fast_fields().u64("text")?, all: Texts::default() })
+    }
+
+    fn requires_scoring(&self) -> bool {
+        false
+    }
+
+    fn merge_fruits(&self, segments: Vec<Texts>) -> tantivy::Result<Texts> {
+        let mut segments = segments.into_iter();
+        let mut all = segments.next().unwrap_or_default();
+        segments.for_each(|others| all.extend(others));
         Ok(all)
+    }
+}
+
+impl SegmentCollector for SegmentTexts {
+    type Fruit = Texts;
+
+    fn collect(&mut self, piece: DocId, _: Score) {
+        self.all.extend(self.numbers.first(piece));
+    }
+
+    fn harvest(self) -> Texts {
+        self.all
     }
 }
 
@@ -461,6 +524,7 @@ fn schema() -> (Schema, Fields) {
         kind: schema.add_text_field("kind", STRING),
         at: schema.add_i64_field("at", FAST | INDEXED),
         labels: schema.add_text_field("labels", STRING),
+        with: schema.add_text_field("with", STRING),
         text: schema.add_u64_field("text", FAST | INDEXED),
         title: schema.add_text_field("title", read(false)),
         words: schema.add_text_field("words", read(false)),

@@ -2,25 +2,28 @@
 //! their power. In the end everything has to be the same everywhere, and nothing may be gone that nobody deleted.
 //!
 //! `STORM=1234 cargo test -p hub-sync --features pretend` repeats one storm and says what happens. `STORMS=100000` tries
-//! more of them.
+//! more of them. Files are read on other threads, so not every storm goes the same way again. With `TELL=1` each of them
+//! takes notes, and the one that goes wrong prints them.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
+    io::{self, Write},
     panic::AssertUnwindSafe,
     sync::{Arc, Mutex},
 };
 
-use futures::FutureExt;
+use futures::{FutureExt, future::LocalBoxFuture};
 use hub_client::protocol::{ChangeFile, Destination, FileKind, NewFolder, Space};
 use hub_sync::{
     books::Books,
     disk::{join, name, parent},
     engine::{Engine, Halt, Remote},
-    place::{Node, Print, is_clutter},
+    place::{Node, Print, fitting, is_clutter},
     pretend::{PowerCut, PretendDisk, PretendHub, Shelves},
 };
 use jiff::Timestamp;
 use redb::backends::InMemoryBackend;
+use tracing_subscriber::{filter::LevelFilter, fmt::MakeWriter};
 use uuid::Uuid;
 
 /// Enough chance for a test, and the same every time.
@@ -37,6 +40,28 @@ impl Dice {
 
     fn pick<'a, T>(&mut self, from: &'a [T]) -> Option<&'a T> {
         if from.is_empty() { None } else { Some(&from[self.roll(from.len())]) }
+    }
+}
+
+/// What happened in one storm.
+#[derive(Clone, Default)]
+struct Notes(Arc<Mutex<Vec<u8>>>);
+
+impl Write for Notes {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.lock().unwrap().write(bytes)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<'a> MakeWriter<'a> for Notes {
+    type Writer = Self;
+
+    fn make_writer(&'a self) -> Self {
+        self.clone()
     }
 }
 
@@ -63,6 +88,21 @@ impl Computer {
         self.hub.power.cut_after(-1);
         let books = Books::in_memory(self.books.clone(), 0).unwrap();
         self.engine = Some(Engine::new(self.hub.clone(), self.disk.clone(), books, format!("{}", self.hub.user)));
+    }
+
+    fn engine(&mut self) -> &mut Engine<PretendHub, PretendDisk> {
+        self.engine.as_mut().unwrap()
+    }
+
+    /// Until there is nothing more to do.
+    async fn settle(&mut self) {
+        for _ in 0..300 {
+            let more = self.round().await;
+            if !self.engine().next_done().await && !more && self.engine().next_try().is_none() {
+                return;
+            }
+        }
+        panic!("it never comes to rest: {:?}\n{}", self.engine().state(), list(self));
     }
 
     /// `true` if there is more to do.
@@ -105,7 +145,7 @@ const NAMES: [&str; 9] = ["a.txt", "b.txt", "A.txt", "c.jpg", "trip", "b", "a (2
 impl Storm {
     fn say(&self, what: std::fmt::Arguments) {
         if self.tells {
-            eprintln!("{what}");
+            tracing::debug!("{what}");
         }
     }
 
@@ -180,6 +220,23 @@ impl Storm {
                     1 => join(&folder, name(&from)),
                     _ => new,
                 };
+                // While the app is in the middle of something.
+                if self.dice.roll(3) == 0 && !to.split('/').any(is_clutter) {
+                    let mut steps = self.dice.roll(2 * all.len());
+                    self.say(format_args!("{c}: {from} will become {to} after {steps} steps"));
+                    *disk.meanwhile.lock().unwrap() = Some(Box::new(move |disk| {
+                        if steps > 0 {
+                            steps -= 1;
+                            return true;
+                        }
+                        if !disk.is_there(&to) {
+                            let moved = disk.put(&from, &to);
+                            tracing::debug!(from, to, ?moved, "someone moves something");
+                        }
+                        false
+                    }));
+                    return;
+                }
                 // What gets such a name is not synced any more, and that is another story.
                 if there(&to) && to.to_lowercase() != from.to_lowercase() || is_clutter(name(&to)) {
                     return;
@@ -285,6 +342,7 @@ impl Storm {
         for turn in 0.. {
             let mut more = false;
             for computer in &mut self.computers {
+                more |= computer.disk.meanwhile.lock().unwrap().is_some();
                 more |= computer.round().await;
                 while computer.engine.as_mut().unwrap().next_done().await {
                     more = true;
@@ -364,6 +422,10 @@ impl Storm {
                 }
                 assert!(!kept.trashed && sees, "{c}: {path} is not on the hub");
                 assert!(found.insert(id), "{c}: {path} is there twice");
+                let wanted = fitting(&kept.item.name);
+                let is_wanted = |at: &str| at.to_lowercase() == join(parent(path), &wanted).to_lowercase();
+                let is_needed = || on_disk.iter().any(|(at, ..)| at != path && is_wanted(at));
+                assert!(name(path) == wanted || is_needed(), "{c}: {path} should be “{wanted}”");
                 let theirs = kept.item.content.as_ref().map(|content| Print(content.as_ref().try_into().unwrap()));
                 assert_eq!(*content, theirs, "{c}: {path} has another content");
                 let folder = on_disk.iter().find(|(at, ..)| at == parent(path)).unwrap().2.unwrap().node;
@@ -423,8 +485,104 @@ async fn storm(seed: u64, tells: bool) {
     }
 }
 
+/// Somebody, or a script, moves files back and forth as fast as it goes, and deletes one now and then.
+async fn rush(seed: u64) {
+    let mut dice = Dice(seed);
+    let mut computer = Computer::new(&Arc::default(), 1);
+    computer.settle().await;
+    let mut files = 0;
+    for folder in ["Left", "Right"] {
+        computer.disk.make_dir(&format!("Only me/{folder}")).unwrap();
+        for n in 0..=dice.roll(8) {
+            let name = format!("{folder} {n}.txt");
+            computer.disk.write(&format!("Only me/{folder}/{name}"), name.as_bytes()).unwrap();
+            files += 1;
+        }
+    }
+    computer.settle().await;
+    if dice.roll(2) == 0 {
+        // As on a computer that never opened them.
+        computer.disk.free_all();
+    }
+
+    let where_all_are = |disk: &PretendDisk| -> BTreeMap<Print, String> {
+        disk.everything().into_iter().filter_map(|(path, content, _)| Some((content?, path))).collect()
+    };
+    let expected = Arc::new(Mutex::new(where_all_are(&computer.disk)));
+    let touched = Arc::<Mutex<HashSet<String>>>::default();
+    // How often something happens between two things that the app does.
+    let (often, mut moves) = ([1, 2, 4, 10][dice.roll(4)], 20 + dice.roll(200));
+    let renames = dice.roll(2) == 0;
+    let mut last = None;
+    let work = {
+        let (expected, touched) = (expected.clone(), touched.clone());
+        move |disk: &PretendDisk| {
+            if dice.roll(often) != 0 {
+                return true;
+            }
+            moves -= 1;
+            let all: Vec<_> = where_all_are(disk).into_iter().collect();
+            // Grabs back the last one more often than others.
+            let again = last.filter(|_| dice.roll(3) == 0).and_then(|last| all.iter().find(|(it, _)| *it == last));
+            let Some((it, from)) = again.or_else(|| dice.pick(&all)) else { return false };
+            last = Some(*it);
+            let folder = if from.contains("/Left/") == (dice.roll(8) != 0) { "Right" } else { "Left" };
+            let name = if renames && dice.roll(3) == 0 { NAMES[[0, 1, 6][dice.roll(3)]] } else { name(from) };
+            let to = format!("Only me/{folder}/{name}");
+            if dice.roll(100) == 0 {
+                tracing::debug!(from, "someone deletes it");
+                disk.delete(from).unwrap();
+                expected.lock().unwrap().remove(it);
+            } else if !disk.is_there(&to) {
+                tracing::debug!(from, to, "someone moves it");
+                disk.put(from, &to).unwrap();
+                expected.lock().unwrap().insert(*it, to.clone());
+            }
+            touched.lock().unwrap().extend([parent(from).to_owned(), parent(&to).to_owned()]);
+            moves > 0
+        }
+    };
+    *computer.disk.meanwhile.lock().unwrap() = Some(Box::new(work));
+    while computer.disk.meanwhile.lock().unwrap().is_some() {
+        for folder in std::mem::take(&mut *touched.lock().unwrap()) {
+            computer.engine().disk_has_news(Some(&folder));
+        }
+        computer.engine().try_again();
+        computer.engine().round().await.unwrap();
+        while computer.engine().next_done().await {}
+        computer.disk.others();
+    }
+    computer.settle().await;
+
+    // Numbers come and go, because for a moment the hub may have two with the same name in one folder.
+    let plain = |path: &str| {
+        let (stem, ending) = path.rsplit_once('.').unwrap();
+        let end = |c: char| c.is_ascii_digit() || " ()".contains(c);
+        format!("{}.{ending}", if renames { stem.trim_end_matches(end) } else { stem })
+    };
+    let plain = |all: &BTreeMap<Print, String>| -> BTreeMap<Print, String> {
+        all.iter().map(|(it, path)| (*it, plain(path))).collect()
+    };
+    let expected = expected.lock().unwrap().clone();
+    let on_disk = where_all_are(&computer.disk);
+    assert_eq!(plain(&on_disk), plain(&expected), "where they are and where somebody put them");
+    let shelves = computer.hub.shelves.clone();
+    Storm { dice: Dice(seed), computers: vec![computer], alive: expected.into_iter().collect(), made: 0, tells: false }
+        .check();
+    assert_eq!(shelves.lock().unwrap().items.len(), files + 2, "something is taken for something new");
+}
+
 #[test]
 fn nothing_is_lost_in_a_storm() {
+    many(2000, |seed, tells| storm(seed, tells).boxed_local());
+}
+
+#[test]
+fn nothing_is_lost_in_a_rush() {
+    many(2000, |seed, _| rush(seed).boxed_local());
+}
+
+fn many(count: u64, storm: impl Fn(u64, bool) -> LocalBoxFuture<'static, ()> + Sync) {
     let hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         if !info.payload().is::<PowerCut>() {
@@ -432,16 +590,26 @@ fn nothing_is_lost_in_a_storm() {
         }
     }));
     let one: Option<u64> = std::env::var("STORM").ok().map(|seed| seed.parse().unwrap());
-    if one.is_some() {
-        tracing_subscriber::fmt().with_max_level(tracing::Level::DEBUG).without_time().with_ansi(false).init();
-    }
-    let count: u64 = std::env::var("STORMS").map_or(2000, |count| count.parse().unwrap());
+    let tells = one.is_some() || std::env::var_os("TELL").is_some();
+    let count: u64 = std::env::var("STORMS").map_or(count, |count| count.parse().unwrap());
     let from: u64 = std::env::var("FROM").map_or(0, |from| from.parse().unwrap());
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get() as u64);
     let run = |seeds: Vec<u64>| {
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         for seed in seeds {
-            let result = runtime.block_on(AssertUnwindSafe(storm(seed, one.is_some())).catch_unwind());
+            let notes = Notes::default();
+            let subscriber = tracing_subscriber::fmt()
+                .with_max_level(if tells { LevelFilter::DEBUG } else { LevelFilter::OFF })
+                .without_time()
+                .with_ansi(false)
+                .with_writer(notes.clone())
+                .finish();
+            let result = tracing::subscriber::with_default(subscriber, || {
+                runtime.block_on(AssertUnwindSafe(async { storm(seed, tells).await }).catch_unwind())
+            });
+            if one.is_some() || result.is_err() {
+                eprintln!("{}", String::from_utf8_lossy(&notes.0.lock().unwrap()));
+            }
             assert!(result.is_ok(), "to see it again: STORM={seed}");
         }
     };

@@ -1,6 +1,8 @@
 use std::{
     cell::Cell,
     collections::{HashMap, HashSet},
+    fs,
+    path::PathBuf,
     rc::Rc,
     sync::Arc,
     time::Duration,
@@ -11,8 +13,10 @@ use gpui_kit::{
     Anchor, AnyElement, App, Bounds, Context, Entity, FocusHandle, Global, KeyBinding, Pixels, Point, ScrollHandle,
     SharedString, Task, Window, actions, canvas, div, px,
 };
-use hub_app::{Account, Hit, can_undo, failure, go_to_and, gone, keep_in, on_any_change, on_change, online};
-use hub_client::protocol::{Person, calendar::*, colors::GRAY};
+use hub_app::{
+    Account, Loaded, can_undo, failure, go_to_and, gone, keep_in, on_any_change, on_change, online, own_folder,
+};
+use hub_client::protocol::{Person, calendar::*, colors::GRAY, weather::Forecast};
 use hub_files_ui::Shelf;
 use hub_ui::{
     ActiveStyle, AfterClick, Button, Icon, Notice, Picked, Picture, Segmented, Tone, Toolbar, daylight::Days,
@@ -33,7 +37,6 @@ use crate::{
     layout,
     motion::slide_in,
     next,
-    open::open_event_on,
     pull::Pull,
     quick::{Quick, QuickEvent},
     tasks::{self, done},
@@ -43,12 +46,12 @@ use crate::{
     world::Elsewhere,
 };
 
-actions!(calendar, [GoToday, GoBack, GoOn, ShowDay, ShowWeek, ShowMonth, ShowAgenda, NewEvent]);
+actions!(calendar, [GoToday, GoBack, GoOn, ShowDay, ShowWeek, ShowMonth, ShowAgenda, ShowFamily, NewEvent]);
 
 /// With less, the name of the month needs the room that the tools take.
 const ROOM_FOR_VIEW: f32 = 460.;
 /// With this much, all the views fit beside each other.
-const ROOM_FOR_VIEWS: f32 = 800.;
+const ROOM_FOR_VIEWS: f32 = 860.;
 /// News that come together are one reason to look again.
 const SOON: Duration = Duration::from_millis(250);
 const KEYS: &str = "Calendar";
@@ -60,13 +63,15 @@ pub enum View {
     #[default]
     Month,
     Agenda,
+    /// A day with a row for everyone.
+    Family,
 }
 
-const VIEWS: [View; 4] = [View::Day, View::Week, View::Month, View::Agenda];
-const VIEW_NAMES: &[&str] = &["Day", "Week", "Month", "Agenda"];
+const VIEWS: [View; 5] = [View::Day, View::Week, View::Month, View::Agenda, View::Family];
+const VIEW_NAMES: &[&str] = &["Day", "Week", "Month", "Agenda", "Family"];
 
-/// How somebody left the calendar. Only for as long as the app runs, and only for that person: others may use the
-/// same computer.
+/// How somebody left the calendar, only for that person: others may use the same computer. The view is still the same
+/// when the app starts again.
 #[derive(Clone, Default)]
 struct Kept {
     user: Uuid,
@@ -75,6 +80,30 @@ struct Kept {
 }
 
 impl Global for Kept {}
+
+impl Kept {
+    fn of(user: Uuid, cx: &App) -> Self {
+        let kept = cx.try_global::<Self>().filter(|kept| kept.user == user).cloned();
+        kept.unwrap_or_else(|| {
+            let name = Self::file(cx).and_then(|file| fs::read_to_string(file).ok());
+            let view = name.and_then(|name| VIEW_NAMES.iter().position(|view| *view == name.trim()));
+            Self { user, view: view.map(|index| VIEWS[index]).unwrap_or_default(), only: None }
+        })
+    }
+
+    fn save(&self, cx: &App) {
+        let Some(file) = Self::file(cx) else { return };
+        let name = VIEWS.iter().zip(VIEW_NAMES).find(|(view, _)| **view == self.view).map(|(_, name)| *name);
+        let saved = fs::create_dir_all(file.parent().expect("it is in the folder of the app"));
+        if let Err(error) = saved.and_then(|()| fs::write(&file, name.unwrap_or_default())) {
+            tracing::warn!(%error, "the view of the calendar could not be kept");
+        }
+    }
+
+    fn file(cx: &App) -> Option<PathBuf> {
+        Some(own_folder(cx)?.join("calendar-view"))
+    }
+}
 
 /// What dialogs take along from the page, because they outlive the moment they were opened in.
 #[derive(Clone)]
@@ -120,6 +149,8 @@ pub struct CalendarPage {
     pub small: Date,
     pub hours: ScrollHandle,
     pub sky: Days,
+    /// The weather at home, hour by hour.
+    pub forecast: Loaded<Option<Forecast>>,
     pub shelf: Shelf,
     /// The places elsewhere whose hours are next to those here.
     pub elsewhere: Vec<Elsewhere>,
@@ -172,6 +203,18 @@ pub fn show_day(day: Date, cx: &mut App) {
     go_to_and(CALENDAR.id, move |window, cx| CalendarPage::of(window, cx).update(cx, |page, cx| page.go(day, cx)), cx);
 }
 
+/// Goes to a day of everyone at home, with a row for each of them.
+pub fn show_family(day: Date, cx: &mut App) {
+    go_to_and(CALENDAR.id, move |window, cx| enter_family(day, window, cx), cx);
+}
+
+pub(crate) fn enter_family(day: Date, window: &mut Window, cx: &mut App) {
+    CalendarPage::of(window, cx).update(cx, |page, cx| {
+        page.go(day, cx);
+        page.show(View::Family, cx);
+    });
+}
+
 fn show_wanted(day: Date, wanted: Wanted, cx: &mut App) {
     let show = move |window: &mut Window, cx: &mut App| {
         CalendarPage::of(window, cx).update(cx, |page, cx| {
@@ -180,27 +223,6 @@ fn show_wanted(day: Date, wanted: Wanted, cx: &mut App) {
         });
     };
     go_to_and(CALENDAR.id, show, cx);
-}
-
-/// For the search for everything.
-pub fn find_everywhere(words: &str, cx: &mut App) -> Task<Vec<Hit>> {
-    let (session, words) = (Account::session(cx), words.to_owned());
-    let answer = online(cx, async move { session.search_events(&words).await });
-    cx.spawn(async move |_| {
-        let today = ZonedDateTime::now().date();
-        let hits = answer.await.unwrap_or_default().into_iter().take(6).map(|event| {
-            let (id, day) = (event.id, event.details.when.start().date());
-            let when = words::when(&event.details.when, today);
-            Hit {
-                icon: Icon::Calendar,
-                color: None,
-                title: event.details.title.into(),
-                note: event.repeats.unwrap_or(when).into(),
-                open: Rc::new(move |window, cx| open_event_on(id, day, window, cx)),
-            }
-        });
-        hits.collect()
-    })
 }
 
 impl CalendarPage {
@@ -212,7 +234,7 @@ impl CalendarPage {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         bind_keys(cx);
         let user = cx.global::<Account>().me.user_id;
-        let kept = cx.try_global::<Kept>().filter(|kept| kept.user == user).cloned().unwrap_or_default();
+        let kept = Kept::of(user, cx);
         let now = ZonedDateTime::now();
         let quick = cx.new(|cx| Quick::new(window, cx));
         cx.subscribe_in(&quick, window, |this, _, event, window, cx| match event {
@@ -258,6 +280,7 @@ impl CalendarPage {
             small: day.first_of_month(),
             hours,
             sky: Days::default(),
+            forecast: Loaded::Loading,
             shelf: Shelf::new(cx),
             elsewhere: Vec::new(),
             room: Rc::new(Cell::new((620., 520.))),
@@ -279,6 +302,12 @@ impl CalendarPage {
         page.load_calendars(cx);
         page.load(cx);
         page.load_elsewhere(cx);
+        Loaded::follow(
+            cx,
+            &["weather", "places"],
+            |this: &mut Self| &mut this.forecast,
+            |session| async move { session.forecast(None).await },
+        );
         on_change(cx, &["world_places"], |this, cx| this.load_elsewhere(cx));
         on_change(cx, TOPICS, |this, cx| {
             this.load(cx);
@@ -314,7 +343,7 @@ impl CalendarPage {
     /// The first day that is shown, and the first one that is not.
     pub fn range(&self) -> (Date, Date) {
         match self.view {
-            View::Day => (self.day, words::days_after(self.day, 1)),
+            View::Day | View::Family => (self.day, words::days_after(self.day, 1)),
             View::Week => {
                 let start = layout::week_start(self.day, region().first_weekday);
                 (start, words::days_after(start, 7))
@@ -471,7 +500,9 @@ impl CalendarPage {
 
     pub fn keep(&self, cx: &mut Context<Self>) {
         let user = cx.global::<Account>().me.user_id;
-        cx.set_global(Kept { user, view: self.view, only: self.only });
+        let kept = Kept { user, view: self.view, only: self.only };
+        kept.save(cx);
+        cx.set_global(kept);
     }
 
     pub fn go(&mut self, day: Date, cx: &mut Context<Self>) {
@@ -488,7 +519,7 @@ impl CalendarPage {
 
     fn step(&mut self, by: i32, cx: &mut Context<Self>) {
         let day = match self.view {
-            View::Day => words::days_after(self.day, by),
+            View::Day | View::Family => words::days_after(self.day, by),
             View::Week => words::days_after(self.day, by * 7),
             View::Month => self.day.first_of_month().saturating_add(by.months()),
             View::Agenda => words::days_after(self.day, by * 28),
@@ -532,6 +563,16 @@ impl CalendarPage {
         self.edit_new(crate::editor::empty(calendar, when), window, cx);
     }
 
+    /// Opens an empty event for somebody, or for everyone.
+    pub fn new_event_with(&mut self, person: Option<Uuid>, at: DateTime, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(calendar) = self.default_calendar() else { return };
+        let end = at.saturating_add(1.hour());
+        let when = When::Times { start: at, end, time_zone: hub_client::time_zone(), end_time_zone: None };
+        let mut details = crate::editor::empty(calendar, when);
+        details.people = person.map(|person| Participant { person, reply: Reply::Waiting }).into_iter().collect();
+        self.edit_new(details, window, cx);
+    }
+
     /// Opens an empty event for the time that was drawn.
     pub fn new_event_until(&mut self, start: DateTime, end: DateTime, window: &mut Window, cx: &mut Context<Self>) {
         let Some(calendar) = self.default_calendar() else { return };
@@ -572,7 +613,9 @@ impl CalendarPage {
             options.push((Do::Tick, Picked::from(words).icon(Icon::Check)));
         }
         options.push((Do::Open, Picked::from("Open").icon(Icon::Calendar)));
-        options.push((Do::ShowDay, Picked::from("Go to this day").icon(Icon::Clock)));
+        if !matches!(self.view, View::Day | View::Family) {
+            options.push((Do::ShowDay, Picked::from("Go to this day").icon(Icon::Clock)));
+        }
         if self.is_editable(occurrence) {
             options.push((Do::Delete, Picked::from("Delete").icon(Icon::Delete).divided()));
         }
@@ -703,7 +746,7 @@ impl CalendarPage {
 
     fn heading(&self) -> (String, String) {
         match self.view {
-            View::Day => (self.day.strftime("%-d %B").to_string(), self.day.strftime("%A").to_string()),
+            View::Day | View::Family => (self.day.strftime("%-d %B").to_string(), self.day.strftime("%A").to_string()),
             View::Month => (self.day.strftime("%B").to_string(), self.day.strftime("%Y").to_string()),
             View::Week => {
                 let (from, to) = self.range();
@@ -715,7 +758,8 @@ impl CalendarPage {
 
     fn toolbar(&self, shows_panel: bool, folds: bool, room: Pixels, cx: &mut Context<Self>) -> Toolbar {
         let (mut heading, detail) = self.heading();
-        if folds && self.view == View::Month {
+        if folds && self.view != View::Agenda {
+            // There is only room for a short name of the month, and which day it is stands below it.
             heading = self.day.strftime("%b").to_string();
         }
         let view = VIEWS.iter().position(|view| *view == self.view).unwrap_or_default();
@@ -739,13 +783,13 @@ impl CalendarPage {
         }
         toolbar = toolbar.left(arrow("on", Icon::ChevronRight, "Next", 1));
         // Otherwise it is on the panel.
-        if !shows_panel && room > px(900.) {
-            let width = (room - px(760.)).clamp(px(170.), px(320.));
+        if !shows_panel && room > px(960.) {
+            let width = (room - px(820.)).clamp(px(170.), px(320.));
             toolbar = toolbar.right(div().w(width).pr(px(4.)).child(self.quick.clone()));
         }
         let views = Segmented::new("view", VIEW_NAMES, view, move |index, window, cx| pick(&index, window, cx));
         let new = cx.listener(|this, _, window, cx| this.new_event_now(window, cx));
-        let new = if room > px(960.) {
+        let new = if room > px(1020.) {
             Button::new("new", "New event").icon(Icon::Add).primary().on_click(new)
         } else {
             Button::icon_only("new", Icon::Add, "New event").on_click(new)
@@ -857,6 +901,7 @@ impl Render for CalendarPage {
             View::Month => crate::month::draw(self, window, cx),
             View::Week | View::Day => crate::week::draw(self, window, cx),
             View::Agenda => crate::agenda::draw(self, window, cx),
+            View::Family => crate::family::draw(self, window, cx),
         };
         let (from, count) = self.moved;
         let room = page_width(window, cx);
@@ -884,6 +929,7 @@ impl Render for CalendarPage {
                     .on_action(cx.listener(|this, _: &ShowWeek, _, cx| this.show(View::Week, cx)))
                     .on_action(cx.listener(|this, _: &ShowMonth, _, cx| this.show(View::Month, cx)))
                     .on_action(cx.listener(|this, _: &ShowAgenda, _, cx| this.show(View::Agenda, cx)))
+                    .on_action(cx.listener(|this, _: &ShowFamily, _, cx| this.show(View::Family, cx)))
                     .on_action(cx.listener(|this, _: &NewEvent, window, cx| this.new_event_now(window, cx)))
                     .flex_1()
                     .min_h_0()
@@ -916,6 +962,7 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("w", ShowWeek, Some(KEYS)),
         KeyBinding::new("m", ShowMonth, Some(KEYS)),
         KeyBinding::new("a", ShowAgenda, Some(KEYS)),
+        KeyBinding::new("f", ShowFamily, Some(KEYS)),
         KeyBinding::new("n", NewEvent, Some(KEYS)),
     ]);
 }

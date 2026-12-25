@@ -4,7 +4,9 @@
 //! waits a moment, in which they can still stop it.
 
 use hub_ai::{Message, Stop, ToolDefinition};
-use hub_protocol::mail::{Begins, DRAFTS, Draft, DraftContent, DraftState, LARGEST_MAIL, MAIL, NewDraft, Party, Wish};
+use hub_protocol::mail::{
+    Begins, DRAFTS, Draft, DraftContent, DraftState, LARGEST_MAIL, MAIL, MailAccess, NewDraft, Party, Wish,
+};
 use jiff::{Timestamp, ToSpan, tz::TimeZone};
 use mail_builder::{MessageBuilder, headers::address::Address};
 use serde::Deserialize;
@@ -123,17 +125,19 @@ impl Mail {
         if !self.is_used_by(reader.user) {
             return Ok(vec![]);
         }
-        self.store(reader.user).await?.drafts().await
+        self.open(reader).await?.drafts().await
     }
 
     pub async fn draft(&self, reader: Reader, id: Uuid) -> Result<Draft> {
-        self.store(reader.user).await?.draft(id).await
+        self.open(reader).await?.draft(id).await
     }
 
     pub async fn begin_draft(&self, reader: Reader, new: NewDraft) -> Result<Draft> {
-        let store = self.store(reader.user).await?;
-        let first = store.mailboxes().await?.into_iter().next();
-        let Some(first) = first else { return invalid("Connect a mailbox first") };
+        let store = self.open(reader).await?;
+        let mut all = store.mailboxes().await?;
+        // Where the assistant may write comes first for it.
+        all.sort_by_key(|mailbox| reader.is_assistant && mailbox.access() < MailAccess::Organize);
+        let Some(first) = all.into_iter().next() else { return invalid("Connect a mailbox first") };
         let begins_with = match new.begins {
             Some(Begins::Answer(mail) | Begins::AnswerAll(mail) | Begins::PassOn(mail)) => {
                 Some(store.mail(mail).await?)
@@ -145,6 +149,7 @@ impl Mail {
             (None, Some(mail)) => store.mailbox(mail.mailbox).await?,
             (None, None) => first,
         };
+        self.allow(reader, &store, &[mailbox.id], MailAccess::Organize).await?;
         let mut content = DraftContent {
             mailbox: mailbox.id,
             to: vec![],
@@ -177,22 +182,27 @@ impl Mail {
     }
 
     pub async fn change_draft(&self, reader: Reader, id: Uuid, content: DraftContent) -> Result<Draft> {
-        let store = self.store(reader.user).await?;
+        let store = self.open(reader).await?;
+        let before = store.draft_row(id).await?.mailbox;
         store.mailbox(content.mailbox).await?;
-        store.change_draft(id, &content, false).await?;
+        self.allow(reader, &store, &[before, content.mailbox], MailAccess::Organize).await?;
+        store.change_draft(id, &content, reader.is_assistant).await?;
         self.tell(reader.user, DRAFTS);
         store.draft(id).await
     }
 
     pub async fn remove_draft(&self, reader: Reader, id: Uuid) -> Result<()> {
-        self.store(reader.user).await?.remove_draft(id).await?;
+        let store = self.open(reader).await?;
+        self.allow(reader, &store, &[store.draft_row(id).await?.mailbox], MailAccess::Organize).await?;
+        store.remove_draft(id).await?;
         self.tell(reader.user, DRAFTS);
         Ok(())
     }
 
     pub async fn attach(&self, reader: Reader, id: Uuid, name: &str, mime: &str, content: &[u8]) -> Result<Draft> {
-        let store = self.store(reader.user).await?;
+        let store = self.open(reader).await?;
         let draft = store.draft(id).await?;
+        self.allow(reader, &store, &[draft.content.mailbox], MailAccess::Organize).await?;
         if !matches!(draft.state, DraftState::Writing | DraftState::Failed { .. }) {
             return invalid("This message is already being sent");
         }
@@ -219,16 +229,19 @@ impl Mail {
     }
 
     pub async fn detach(&self, reader: Reader, id: Uuid, index: u32) -> Result<Draft> {
-        let store = self.store(reader.user).await?;
+        let store = self.open(reader).await?;
+        self.allow(reader, &store, &[store.draft_row(id).await?.mailbox], MailAccess::Organize).await?;
         store.remove_draft_file(id, index.into()).await?;
         self.tell(reader.user, DRAFTS);
         store.draft(id).await
     }
 
-    /// Sends a draft in a moment. With a version, only if it is still the one that somebody has seen.
+    /// Sends a draft in a moment. With a version, only if it is still the one that somebody has seen. That the assistant asks
+    /// its person before, unless they said that it need not, is up to its tool.
     pub async fn send(&self, reader: Reader, id: Uuid, version: Option<Timestamp>) -> Result<Draft> {
-        let store = self.store(reader.user).await?;
+        let store = self.open(reader).await?;
         let content = store.draft_row(id).await?.content();
+        self.allow(reader, &store, &[content.mailbox], MailAccess::Send).await?;
         let everybody: Vec<_> = content.to.iter().chain(&content.cc).chain(&content.bcc).collect();
         if everybody.is_empty() {
             return invalid("Add a recipient");
@@ -247,7 +260,7 @@ impl Mail {
 
     /// Stops a mail that has not gone out yet.
     pub async fn stop_sending(&self, reader: Reader, id: Uuid) -> Result<Draft> {
-        let store = self.store(reader.user).await?;
+        let store = self.open(reader).await?;
         if !store.set_draft_state(id, &["waiting"], &DraftState::Writing).await? {
             return invalid("It's too late to undo. The message is being sent");
         }
@@ -311,7 +324,9 @@ impl Mail {
             let proof = self.accounts().proof(&account).await?;
             match self.0.lines.send(&servers, &mailbox.address, to, &proof, raw).await {
                 Ok(()) => return Ok(()),
-                Err(Trouble::SignIn(_)) if !has_tried && self.accounts().was_refused(&account)? => has_tried = true,
+                Err(Trouble::Wrong | Trouble::SignIn(_)) if !has_tried && self.accounts().was_refused(&account)? => {
+                    has_tried = true
+                }
                 Err(trouble) => return Err(trouble.into()),
             }
         }
@@ -401,9 +416,13 @@ impl Mail {
 
     /// Has the AI write a draft, or change it. It does not send anything.
     pub async fn write(&self, reader: Reader, id: Uuid, wish: &Wish) -> Result<Draft> {
-        let store = self.store(reader.user).await?;
+        let store = self.open(reader).await?;
         let row = store.draft_row(id).await?;
         let mailbox = store.mailbox(row.mailbox).await?;
+        self.allow(reader, &store, &[mailbox.id], MailAccess::Organize).await?;
+        // Whoever presses the button, the AI reads what it answers, and that can be from another mailbox.
+        mailbox.allow(MailAccess::Read)?;
+        let store = store.for_the_assistant().await?;
         let mut content = row.content();
         let zone = self.zone().await;
         let mut facts = format!(

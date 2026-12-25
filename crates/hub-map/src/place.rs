@@ -52,8 +52,11 @@ pub struct Tile {
 }
 
 impl Tile {
-    /// The most detailed ones. Nothing new appears when looking closer.
-    pub const CLOSEST: u8 = 14;
+    /// The most detailed ones: every house with its number, every shop, every tree. Nothing new appears when looking
+    /// closer.
+    pub const CLOSEST: u8 = 15;
+    /// The first with every street. They have few houses and shops, but there is less to fetch.
+    pub const STREETS: u8 = 14;
 
     pub fn at(world: World, z: u8) -> Self {
         let count = f64::from(1u32 << z);
@@ -135,8 +138,9 @@ pub struct Piece {
 }
 
 /// The `z` of the tile that a piece fills, and those of the tiles in it. The world is one piece of about 6 MB, a
-/// country one or a few of 5 MB, and a city two of 1 and 15 to 50 MB.
-const LEVELS: [(u8, u8, u8); 4] = [(0, 0, 4), (5, 5, 8), (9, 9, 11), (9, 12, Tile::CLOSEST)];
+/// country one or a few of 5 MB, a city two of 1 and 10 to 35 MB, and everything in a part of it 5 to 15 MB.
+const LEVELS: [(u8, u8, u8); 5] =
+    [(0, 0, 4), (5, 5, 8), (9, 9, 11), (9, 12, Tile::STREETS), (11, Tile::CLOSEST, Tile::CLOSEST)];
 
 impl Piece {
     /// The one with this tile in it.
@@ -184,7 +188,9 @@ mod tests {
         assert!(ranges[2].contains(&tile.number()));
         assert!(ranges.into_iter().flatten().all(|number| Piece::with(Tile::from_number(number)) == piece));
         assert_eq!(Piece::with(tile.above(3)), Piece { level: 0, x: 0, y: 0 });
-        assert!(!Piece { level: 0, x: 1, y: 0 }.exists() && !Piece { level: 4, x: 0, y: 0 }.exists());
+        let closest = Tile { z: Tile::CLOSEST, x: tile.x * 2, y: tile.y * 2 };
+        assert_eq!(Piece::with(closest), Piece { level: 4, x: tile.x >> 3, y: tile.y >> 3 });
+        assert!(!Piece { level: 0, x: 1, y: 0 }.exists() && !Piece { level: 5, x: 0, y: 0 }.exists());
     }
 
     #[test]

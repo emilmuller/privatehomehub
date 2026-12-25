@@ -156,6 +156,7 @@ impl Place {
                 parts: vec![text.text.clone().into()],
                 at: None,
                 labels: Vec::new(),
+                with: Vec::new(),
             };
             shelves[&text.audience].change(&[thing], &[])?;
         }

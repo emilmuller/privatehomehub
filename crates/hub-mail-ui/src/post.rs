@@ -1,12 +1,8 @@
 use std::rc::Rc;
 
-use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Entity, SharedString, Window, px};
-use hub_app::{About, Account, Loaded, Nudge, go_to, keep, nudge, on_change, online, set_badge};
-use hub_client::protocol::mail::{
-    Counts, DRAFTS, Draft, DraftState, FindNews, FindThreads, Kind, Mailbox, NewMail, Place, ThreadLine,
-};
-use hub_ui::{Avatar, FRONT, Tile, front, glance, two_lines};
+use gpui_kit::{App, Context, Entity};
+use hub_app::{About, Account, Loaded, Nudge, Says, keep, nudge, on_change, online, set_badge};
+use hub_client::protocol::mail::{Counts, DRAFTS, Draft, DraftState, FindNews, Kind, Mailbox, NewMail};
 use uuid::Uuid;
 
 use crate::{MAIL, show_thread, words};
@@ -32,13 +28,9 @@ impl Post {
     }
 
     fn new(cx: &mut Context<Self>) -> Self {
-        Loaded::follow(
-            cx,
-            TOPICS,
-            |this: &mut Self| &mut this.mailboxes,
-            |session| async move { session.mailboxes().await },
-        );
+        Self::load_mailboxes(cx);
         on_change(cx, TOPICS, |this, cx| {
+            Self::load_mailboxes(cx);
             this.count(cx);
             this.ask_for_news(cx);
         });
@@ -55,6 +47,11 @@ impl Post {
         this.load_drafts(cx);
         this.ask_for_news(cx);
         this
+    }
+
+    pub fn load_mailboxes(cx: &mut Context<Self>) {
+        let session = Account::session(cx);
+        Loaded::fetch(cx, |this: &mut Self| &mut this.mailboxes, async move { session.mailboxes().await });
     }
 
     fn count(&self, cx: &mut Context<Self>) {
@@ -140,8 +137,7 @@ fn tell(mail: NewMail, cx: &mut App) {
     let new = Nudge {
         id: format!("mail-{thread}").into(),
         about: About::Mail,
-        title: mail.from.called().to_owned().into(),
-        words: words::subject(&mail.subject),
+        says: Says::from(mail.from.called().to_owned(), words::subject(&mail.subject), "New mail"),
         open: Rc::new(move |cx| show_thread(thread, cx)),
         or: None,
     };
@@ -153,68 +149,4 @@ fn says_something(draft: &Draft) -> bool {
     let content = &draft.content;
     let is_begun = draft.thread.is_none() && !(content.to.is_empty() && content.subject.trim().is_empty());
     is_begun || !content.text.trim().is_empty() || !draft.files.is_empty()
-}
-
-/// What Home says about it: what waits for an answer, or else what is new.
-pub struct Glance {
-    post: Entity<Post>,
-    /// What waits for an answer, and what is new.
-    lines: Loaded<[Vec<ThreadLine>; 2]>,
-}
-
-impl Glance {
-    pub fn new(cx: &mut Context<Self>) -> Self {
-        let post = Post::of(cx);
-        cx.observe(&post, |_, _, cx| cx.notify()).detach();
-        Loaded::follow(
-            cx,
-            TOPICS,
-            |this: &mut Self| &mut this.lines,
-            |session| async move {
-                let to_answer = FindThreads { place: Place::ToAnswer, ..Default::default() };
-                let new = FindThreads { place: Place::Inbox(Some(Kind::ForYou)), unread: true, ..Default::default() };
-                let (to_answer, new) = tokio::try_join!(session.mail_threads(&to_answer), session.mail_threads(&new))?;
-                Ok([to_answer.threads, new.threads])
-            },
-        );
-        Self { post, lines: Loaded::Loading }
-    }
-}
-
-impl Render for Glance {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        const SHOWN: usize = 2;
-        let mine = self.post.read(cx).addresses();
-        let [to_answer, new] = self.lines.ready().cloned().unwrap_or_default();
-        let (title, lines) = match to_answer.is_empty() {
-            true if new.is_empty() => ("Mail", new),
-            true => ("New mail", new),
-            false => ("Needs reply", to_answer),
-        };
-        let note = |title: &'static str, note: SharedString| {
-            Tile::new("no-mail", title, |_, _, cx| go_to(MAIL.id, cx))
-                .child(two_lines(front(MAIL.icon.size(px(32.))), title, note, false, cx))
-                .into_any_element()
-        };
-        let nothing = match &self.post.read(cx).mailboxes {
-            Loaded::Ready(mailboxes) if mailboxes.is_empty() => {
-                Some(note("Add your email", "Your assistant sorts it for you".into()))
-            }
-            Loaded::Ready(_) if lines.is_empty() => Some(note("All caught up", "No emails need a reply".into())),
-            Loaded::Failed(words) => Some(note("Can't load mail", words.clone())),
-            _ => None,
-        };
-        let tiles = lines.iter().take(SHOWN).map(|line| {
-            let id = line.id;
-            let who = words::people(&line.people, &mine);
-            let subject = words::subject(&line.subject);
-            let gist = line.gist.clone().map_or(subject.clone(), SharedString::from);
-            let face = Avatar::new(who.clone()).size(FRONT);
-            Tile::new(("mail", id.as_u64_pair().1), format!("{who}. {subject}"), move |_, _, cx| show_thread(id, cx))
-                .child(two_lines(face, who, gist, line.unread, cx))
-                .into_any_element()
-        });
-        let tiles: Vec<_> = tiles.chain(nothing).collect();
-        glance(title, cx).children(tiles)
-    }
 }

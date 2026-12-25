@@ -742,6 +742,91 @@ impl RenderOnce for Segmented {
     }
 }
 
+/// A few options side by side, each with a small picture of what it does. For what is easier to see than to say.
+#[derive(IntoElement)]
+pub struct Pictured {
+    id: ElementId,
+    label: SharedString,
+    options: Vec<(SharedString, AnyElement)>,
+    selected: usize,
+    on_pick: OnPick,
+}
+
+impl Pictured {
+    /// `label` is what is chosen here, for those who do not see it.
+    pub fn new(
+        id: impl Into<ElementId>,
+        label: impl Into<SharedString>,
+        options: Vec<(SharedString, AnyElement)>,
+        selected: usize,
+        on_pick: impl Fn(usize, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        Self { id: id.into(), label: label.into(), options, selected, on_pick: Rc::new(on_pick) }
+    }
+}
+
+impl RenderOnce for Pictured {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let style = cx.style();
+        let c = &style.colors;
+        let radius = px(12.);
+        let mut buttons: Vec<AnyElement> = Vec::new();
+        for (index, (name, picture)) in self.options.into_iter().enumerate() {
+            let (on_pick, picked) = (self.on_pick.clone(), index == self.selected);
+            let id = ElementId::from((self.id.clone(), SharedString::from(index.to_string())));
+            let focus = KeyboardFocus::of(&id, window, cx);
+            let dot = div().flex_none().size(px(16.)).rounded_full().map(|this| match picked {
+                true => this.border(px(4.5)).border_color(c.accent).bg(c.on_accent),
+                false => this.border_1().border_color(c.text_tertiary),
+            });
+            let button = div()
+                .id(id)
+                .role(Role::RadioButton)
+                .aria_label(name.clone())
+                .aria_toggled(if picked { Toggled::True } else { Toggled::False })
+                .relative()
+                .flex_1()
+                .min_w(px(190.))
+                .flex()
+                .flex_col()
+                .gap(px(10.))
+                .p(px(8.))
+                .pb(px(10.))
+                .rounded(radius)
+                .border_1()
+                .cursor_pointer()
+                .map(|this| match picked {
+                    true => this.bg(c.selected).border_color(c.accent),
+                    false => this.border_color(c.control_border).hover(|this| this.bg(c.subtle_hover)),
+                })
+                .track_focus(&focus.handle)
+                .on_click(move |_: &ClickEvent, window, cx| on_pick(index, window, cx))
+                .child(picture)
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .px(px(4.))
+                        .text_body(&style)
+                        .when(picked, |this| this.font_weight(FontWeight::SEMIBOLD))
+                        .child(dot)
+                        .child(div().min_w_0().child(name)),
+                )
+                .children(focus.ring(radius, &style));
+            buttons.push(button.into_any_element());
+        }
+        div()
+            .id(self.id)
+            .role(Role::RadioGroup)
+            .aria_label(self.label)
+            .flex()
+            .flex_wrap()
+            .gap(px(12.))
+            .children(buttons)
+    }
+}
+
 /// On or off, takes effect right away. The whole of it can be clicked, words included.
 pub fn switch(
     id: impl Into<ElementId>,
@@ -750,12 +835,26 @@ pub fn switch(
     _: &App,
     on_change: impl Fn(bool, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
-    Switch { id: id.into(), label: label.into(), on, on_change: Rc::new(on_change) }
+    let label = label.into();
+    Switch { id: id.into(), name: label.clone(), label, on, on_change: Rc::new(on_change) }
+}
+
+/// The same for a row that says already what it turns on. `name` is that, for those who do not see the row.
+pub fn on_off(
+    id: impl Into<ElementId>,
+    name: impl Into<SharedString>,
+    on: bool,
+    _: &App,
+    on_change: impl Fn(bool, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let label = if on { "On" } else { "Off" }.into();
+    Switch { id: id.into(), name: name.into(), label, on, on_change: Rc::new(on_change) }
 }
 
 #[derive(IntoElement)]
 struct Switch {
     id: ElementId,
+    name: SharedString,
     label: SharedString,
     on: bool,
     on_change: Rc<dyn Fn(bool, &mut Window, &mut App)>,
@@ -765,6 +864,8 @@ impl RenderOnce for Switch {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         const TRACK: f32 = 38.;
         const THUMB: f32 = 14.;
+        /// "On" takes as much room as "Off", so that nothing moves.
+        const WORD: f32 = 24.;
         let style = cx.style();
         let focus = KeyboardFocus::of(&self.id, window, cx);
         let (on, on_change, colors) = (self.on, self.on_change, style.colors.clone());
@@ -793,7 +894,7 @@ impl RenderOnce for Switch {
         div()
             .id(self.id)
             .role(Role::Switch)
-            .aria_label(self.label.clone())
+            .aria_label(self.name)
             .aria_toggled(if on { Toggled::True } else { Toggled::False })
             .flex()
             .flex_none()
@@ -804,7 +905,7 @@ impl RenderOnce for Switch {
             .track_focus(&focus.handle)
             .on_click(move |_, window, cx| on_change(!on, window, cx))
             .child(div().relative().child(track).children(focus.ring(px(THUMB / 2. + 3.), &style)))
-            .child(div().min_w_0().child(self.label))
+            .child(div().min_w(px(if self.label.is_empty() { 0. } else { WORD })).child(self.label))
     }
 }
 

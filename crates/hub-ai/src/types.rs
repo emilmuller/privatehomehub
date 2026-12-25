@@ -1,5 +1,6 @@
-use std::collections::HashSet;
+use std::{collections::HashSet, net::IpAddr};
 
+use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -39,6 +40,28 @@ impl Endpoint {
     /// Whether this is the provider's own service, which has features that compatible servers lack.
     pub fn is_original(&self) -> bool {
         self.base_url.is_none()
+    }
+
+    /// Whether it runs on a computer at home, so that nothing it reads leaves the house. Names that only a home network
+    /// knows count, and so do the addresses that Tailscale gives to somebody's own devices.
+    pub fn is_at_home(&self) -> bool {
+        let Some(url) = self.base_url.as_deref().and_then(|address| Url::parse(address).ok()) else { return false };
+        let is_own = |ip: IpAddr| match ip {
+            IpAddr::V4(ip) => {
+                let [a, b, ..] = ip.octets();
+                ip.is_loopback() || ip.is_private() || ip.is_link_local() || (a == 100 && (64..128).contains(&b))
+            }
+            IpAddr::V6(ip) => ip.is_loopback() || ip.is_unique_local() || ip.is_unicast_link_local(),
+        };
+        let Some(host) = url.host_str() else { return false };
+        let host = host.trim_matches(['[', ']']).trim_end_matches('.').to_lowercase();
+        match host.parse() {
+            Ok(ip) => is_own(ip),
+            Err(_) => {
+                !host.contains('.')
+                    || [".local", ".lan", ".home", ".home.arpa", ".internal"].iter().any(|end| host.ends_with(end))
+            }
+        }
     }
 }
 
@@ -221,6 +244,31 @@ impl Reply {
         texts.join("\n\n")
     }
 
+    /// The call that the model was still writing when its answer became too long.
+    pub fn cut_off(&self) -> Option<&ToolCall> {
+        match self.parts.last() {
+            Some(Part::Call(call)) if self.stop == Stop::Length && call.input.is_string() => Some(call),
+            _ => None,
+        }
+    }
+
+    /// Gives the call that was cut off an input that is complete, as if the model had written just that.
+    pub fn complete(&mut self, input: Value) {
+        let Some(id) = self.cut_off().map(|call| call.id.clone()) else { return };
+        if let Some(original) = &mut self.original {
+            for block in original.content.iter_mut() {
+                match original.protocol {
+                    Protocol::Claude if block["id"] == id => block["input"] = input.clone(),
+                    Protocol::OpenAi if block["call_id"] == id => block["arguments"] = input.to_string().into(),
+                    _ => {}
+                }
+            }
+        }
+        if let Some(Part::Call(call)) = self.parts.last_mut() {
+            call.input = input;
+        }
+    }
+
     pub fn calls(&self) -> impl Iterator<Item = &ToolCall> {
         self.parts.iter().filter_map(|p| if let Part::Call(call) = p { Some(call) } else { None })
     }
@@ -271,6 +319,7 @@ pub enum Part {
 pub struct ToolCall {
     pub id: String,
     pub name: String,
+    /// An object, or a text if what the model wrote is no valid JSON, or not yet.
     pub input: Value,
 }
 
@@ -281,7 +330,7 @@ pub enum Stop {
     Done,
     /// Waits for the results of its tool calls.
     Calls,
-    /// Reached the longest answer allowed. Tool calls in such a message can be incomplete.
+    /// Reached the longest answer allowed. See [`Reply::cut_off`] for what it was writing then.
     Length,
     /// The provider paused a long turn. Sending the conversation again continues it.
     Pause,
@@ -335,9 +384,37 @@ pub(crate) fn plain_schema(schema: &Value) -> Value {
 }
 
 /// Reads the input of a tool call. Small models sometimes write broken JSON, which the tool then reports to them.
-pub(crate) fn parse_input(text: &str) -> Value {
-    if text.trim().is_empty() {
+/// Where an answer `is_cut_off`, even an empty input is not finished.
+pub(crate) fn parse_input(text: &str, is_cut_off: bool) -> Value {
+    if text.trim().is_empty() && !is_cut_off {
         return Value::Object(Default::default());
     }
     serde_json::from_str(text).unwrap_or_else(|_| Value::String(text.into()))
+}
+
+#[cfg(test)]
+mod at_home {
+    use super::*;
+
+    #[test]
+    fn addresses_at_home() {
+        let is_at_home = |address: &str| {
+            let base_url = Some(address.to_owned());
+            Endpoint { protocol: Protocol::OpenAiChat, base_url, api_key: None }.is_at_home()
+        };
+        for address in [
+            "http://localhost:11434/v1",
+            "http://192.168.1.20:8080",
+            "http://[::1]:1234/v1",
+            "http://basement:11434/v1",
+            "http://basement.local/v1",
+            "http://100.101.2.3:11434/v1",
+        ] {
+            assert!(is_at_home(address), "{address}");
+        }
+        for address in ["https://api.example.com/v1", "http://8.8.8.8/v1", "http://100.200.1.1", "nonsense"] {
+            assert!(!is_at_home(address), "{address}");
+        }
+        assert!(!Endpoint { protocol: Protocol::OpenAi, base_url: None, api_key: None }.is_at_home());
+    }
 }

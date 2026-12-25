@@ -9,11 +9,13 @@ use gpui_kit::{
 };
 use hub_app::Section;
 use hub_calls::{Devices, SoundTest, Testing, Trouble};
-use hub_ui::{ActiveStyle, Button, Card, Choice, Icon, Link, Notice, StyledText, Tone, page, row, smooth, switch};
+use hub_ui::{ActiveStyle, Button, Card, Choice, Icon, Link, Notice, StyledText, Tone, on_off, page, row, smooth};
 
 use crate::{
     Calls, Now, chosen,
     devices::{Connected, Offer, Part, system_settings, trouble_in_words},
+    effects::{EFFECTS, in_words, open_effects},
+    mirror::Mirror,
 };
 
 pub const CALL_SETTINGS: Section =
@@ -33,6 +35,8 @@ struct CallSettings {
     /// Nothing until the first look is over.
     connected: Option<Connected>,
     test: Option<Test>,
+    /// There while they try out the camera.
+    mirror: Option<Entity<Mirror>>,
     /// What came out of the last test.
     result: Option<(Part, Trouble)>,
     /// The microphone was on for a while and there was nobody to hear.
@@ -83,9 +87,10 @@ impl CallSettings {
         let mut this = Self {
             calls: None,
             _follow: None,
-            chosen: chosen::load(),
+            chosen: chosen::devices(),
             connected: None,
             test: None,
+            mirror: None,
             result: None,
             was_silent: false,
         };
@@ -94,7 +99,7 @@ impl CallSettings {
     }
 
     fn find_calls(&mut self, cx: &mut Context<Self>) {
-        self.calls = Calls::here(cx);
+        (self.calls, self.mirror) = (Calls::here(cx), None);
         self._follow = self.calls.as_ref().map(|calls| cx.observe(calls, |_, _, cx| cx.notify()));
     }
 
@@ -108,7 +113,7 @@ impl CallSettings {
             Some(calls) => calls.update(cx, |calls, cx| calls.use_devices(change, cx)),
             None => {
                 change(&mut self.chosen);
-                chosen::save(&self.chosen);
+                chosen::save_devices(&self.chosen);
             }
         }
         cx.notify();
@@ -155,6 +160,13 @@ impl CallSettings {
         cx.notify();
     }
 
+    /// Turns the camera on or off, to see what it sees.
+    fn look(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let caller = self.calls.as_ref().filter(|_| on).map(|calls| calls.read(cx).caller.clone());
+        self.mirror = caller.map(|caller| cx.new(|cx| Mirror::new(&caller, window, cx)));
+        cx.notify();
+    }
+
     fn next(&mut self) {
         if let Some(test) = &self.test {
             test.sound.next();
@@ -192,13 +204,18 @@ impl CallSettings {
         if connected.is_some() && !is_none {
             actions.push(choice.into_any_element());
         }
-        if part != Part::Camera {
-            let is_on = self.test.as_ref().is_some_and(|test| test.part == part);
-            let test = Button::new(("test", part as usize), if is_on { "Stop" } else { "Test" })
-                .disabled(is_none || self.calls.is_none())
-                .on_click(cx.listener(move |this, _, _, cx| if is_on { this.next() } else { this.start(part, cx) }));
-            actions.push(div().w(px(64.)).flex().justify_end().child(test).into_any_element());
-        }
+        let is_on = match part {
+            Part::Camera => self.mirror.is_some(),
+            _ => self.test.as_ref().is_some_and(|test| test.part == part),
+        };
+        let test = Button::new(("test", part as usize), if is_on { "Stop" } else { "Test" })
+            .disabled(is_none || self.calls.is_none())
+            .on_click(cx.listener(move |this, _, window, cx| match part {
+                Part::Camera => this.look(!is_on, window, cx),
+                _ if is_on => this.next(),
+                _ => this.start(part, cx),
+            }));
+        actions.push(div().w(px(64.)).flex().justify_end().child(test).into_any_element());
         let line = row(part.icon().size(px(24.)), part.name(), words, actions, first, cx);
         div().flex().flex_col().child(line).child(smooth(("more", part as usize)).children(self.more(part, cx)))
     }
@@ -216,7 +233,7 @@ impl CallSettings {
         let turn = move |on: bool, _: &mut Window, cx: &mut App| {
             this.update(cx, |this, cx| this.change(|devices| change(devices, on), cx));
         };
-        let pick = switch(id, if on { "On" } else { "Off" }, on, cx, turn);
+        let pick = on_off(id, name, on, cx, turn);
         row(icon.size(px(24.)), name, words, vec![pick.into_any_element()], false, cx)
     }
 
@@ -224,6 +241,10 @@ impl CallSettings {
     fn more(&self, part: Part, cx: &App) -> Option<AnyElement> {
         let style = cx.style();
         let inset = || div().px(px(16.)).pb(px(14.));
+        if let Some(mirror) = self.mirror.as_ref().filter(|_| part == Part::Camera) {
+            let mirror = div().ml(px(40.)).max_w(px(480.)).child(mirror.clone());
+            return Some(inset().child(mirror).into_any_element());
+        }
         if let Some(test) = self.test.as_ref().filter(|test| test.part == part) {
             let words = match test.now {
                 Testing::Recording { heard: false, .. } => "Recording. Say something.",
@@ -321,7 +342,19 @@ impl Render for CallSettings {
             .child(clean)
             .child(self.part(Part::Speakers, &devices, false, cx))
             .child(screen);
-        let camera = Card::new().flush().child(self.part(Part::Camera, &devices, true, cx));
+        let look = self.calls.as_ref().map_or_else(|| chosen::look(cx), |calls| calls.read(cx).look.clone());
+        let choose = Button::new("effects", "Choose")
+            .disabled(self.calls.is_none())
+            .on_click(|_, window, cx| open_effects(window, cx));
+        let effects = row(
+            Icon::Named("effects").size(px(24.)),
+            EFFECTS,
+            in_words(&look),
+            vec![choose.into_any_element()],
+            false,
+            cx,
+        );
+        let camera = Card::new().flush().child(self.part(Part::Camera, &devices, true, cx)).child(effects);
         let style = cx.style();
         let body = div()
             .flex()

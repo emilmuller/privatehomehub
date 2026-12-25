@@ -65,6 +65,7 @@ mod tests {
             parts,
             at: None,
             labels: Vec::new(),
+            with: Vec::new(),
         }
     }
 

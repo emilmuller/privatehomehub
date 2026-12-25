@@ -2,8 +2,9 @@
 
 use std::{collections::HashMap, rc::Rc, time::Duration};
 
-use gpui_kit::{App, Context, Task};
-use hub_app::{About, Account, Nudge, keep, nudge, nudges, on_change, online, take_back};
+use gpui_kit::{App, Context, SharedString, Task};
+use hub_app::{About, Account, Nudge, Says, keep, line, nudge, nudges, on_change, online, take_back};
+use hub_calls_ui::can_join;
 use hub_client::protocol::calendar::*;
 use jiff::{SignedDuration, Timestamp, ZonedDateTime, civil::Date, tz::TimeZone};
 use uuid::Uuid;
@@ -57,8 +58,8 @@ fn due(occurrences: &[Occurrence], person: Uuid, after: Timestamp, until: Timest
 /// Keeps an eye on the clock for as long as somebody is signed in.
 pub struct Reminders {
     occurrences: Vec<Occurrence>,
-    /// The icons of the calendars that have one. None until the hub has answered.
-    icons: Option<HashMap<Uuid, String>>,
+    /// None until the hub has answered.
+    calendars: Option<HashMap<Uuid, Calendar>>,
     /// Everything until here has been said.
     said: Timestamp,
     /// What somebody wants to hear again.
@@ -85,7 +86,7 @@ impl Reminders {
         let now = Timestamp::now();
         let mut reminders = Self {
             occurrences: vec![],
-            icons: None,
+            calendars: None,
             said: now.checked_sub(MISSED).unwrap_or(now),
             again: vec![],
             today: Date::default(),
@@ -117,8 +118,7 @@ impl Reminders {
                     return;
                 }
                 this.occurrences = agenda.occurrences;
-                let icon = |calendar: Calendar| Some((calendar.id, calendar.details.icon?));
-                this.icons = Some(calendars.into_iter().filter_map(icon).collect());
+                this.calendars = Some(calendars.into_iter().map(|calendar| (calendar.id, calendar)).collect());
                 this.forget_what_is_gone(cx);
                 this.look(cx);
             });
@@ -148,7 +148,7 @@ impl Reminders {
         }
         let now = now.timestamp();
         // An answer that comes later may know of reminders before this moment.
-        if self.icons.is_none() {
+        if self.calendars.is_none() {
             return;
         }
         let person = cx.global::<Account>().me.person.id;
@@ -177,25 +177,45 @@ impl Reminders {
                 let _ = this.update(cx, |this, _| this.again.push(Due { at, ..due.clone() }));
             })
         };
-        let title = if occurrence.title.is_empty() { "Untitled" } else { &occurrence.title };
-        let icon = occurrence.icon.as_ref().or_else(|| self.icons.as_ref()?.get(&occurrence.calendar));
-        let title = icon.map_or_else(|| title.to_owned(), |icon| format!("{icon} {title}"));
+        // Joining is what somebody wants to do then.
+        let or: (SharedString, Rc<dyn Fn(&mut App)>) = match occurrence.meeting.filter(|chat| can_join(*chat, cx)) {
+            Some(chat) => ("Join".into(), Rc::new(move |cx: &mut App| hub_calls_ui::meet(chat, true, cx))),
+            None => ("Snooze for 10 minutes".into(), again),
+        };
+        let calendar = self.calendars.as_ref().and_then(|calendars| calendars.get(&occurrence.calendar));
         nudge(
             Nudge {
                 id: due.id().into(),
                 about: About::Reminders,
-                title: title.into(),
-                words: say(occurrence, Timestamp::now(), &TimeZone::system()).into(),
+                says: says(occurrence, calendar, Timestamp::now(), &TimeZone::system()),
                 open,
-                or: Some(("Snooze for 10 minutes".into(), again)),
+                or: Some(or),
             },
             cx,
         );
     }
 }
 
-/// Such as `In 20 minutes · 14:15 · Swimming hall`.
-fn say(occurrence: &Occurrence, now: Timestamp, zone: &TimeZone) -> String {
+fn says(occurrence: &Occurrence, calendar: Option<&Calendar>, now: Timestamp, zone: &TimeZone) -> Says {
+    let title = if occurrence.title.is_empty() { "Untitled" } else { &occurrence.title };
+    let icon = occurrence.icon.as_ref().or_else(|| calendar?.details.icon.as_ref());
+    let title = icon.map_or_else(|| title.to_owned(), |icon| format!("{icon} {title}"));
+    let when = when(occurrence, now, zone);
+    let place = Some(&occurrence.location).filter(|place| !place.is_empty());
+    let nothing = line("Reminder", when.clone());
+    Says {
+        everything: line(title.clone(), place.map_or_else(|| when.clone(), |place| format!("{when} · {place}"))),
+        // What the family has in its calendar is no secret of one of them.
+        name: match calendar {
+            Some(Calendar { audience: Audience::Family, .. }) => line(title, when),
+            _ => nothing.clone(),
+        },
+        nothing,
+    }
+}
+
+/// Such as `Today at 14:15`.
+fn when(occurrence: &Occurrence, now: Timestamp, zone: &TimeZone) -> String {
     // The day and the hour, because "in 5 minutes" is wrong as soon as somebody reads it later.
     let starts = zone.to_datetime(occurrence.starts_at);
     let day = match (starts.date() - zone.to_datetime(now).date()).get_days() {
@@ -205,12 +225,7 @@ fn say(occurrence: &Occurrence, now: Timestamp, zone: &TimeZone) -> String {
         _ => starts.strftime("%A %-d %B").to_string(),
     };
     let is_whole_day = layout::is_bar(occurrence);
-    let when = if is_whole_day { day } else { format!("{day} at {}", hub_ui::region().time(starts.time())) };
-    let mut parts = vec![when];
-    if !occurrence.location.is_empty() {
-        parts.push(occurrence.location.clone());
-    }
-    parts.join(" · ")
+    if is_whole_day { day } else { format!("{day} at {}", hub_ui::region().time(starts.time())) }
 }
 
 #[cfg(test)]
@@ -239,11 +254,37 @@ mod tests {
     }
 
     #[test]
-    fn says_when_and_where() {
+    fn says_when_and_where_but_not_what_is_private() {
         let zone = TimeZone::get("Europe/Paris").unwrap();
         let mut dentist = next::tests::event("2026-12-22T09:20:00Z", "2026-12-22T10:00:00Z");
-        dentist.location = "Main Street 1".into();
-        let words = say(&dentist, "2026-12-22T09:00:00Z".parse().unwrap(), &zone);
+        (dentist.title, dentist.location) = ("Dentist".into(), "Main Street 1".into());
+        let mut calendar = Calendar {
+            id: dentist.calendar,
+            audience: Audience::Family,
+            version: 1,
+            details: CalendarDetails {
+                name: "Home".into(),
+                description: String::new(),
+                color: "#3F7AE0".into(),
+                icon: Some("🦷".into()),
+                people: vec![],
+                content: CalendarContent::Events,
+            },
+        };
+        let says = |calendar: Option<&Calendar>| {
+            super::says(&dentist, calendar, "2026-12-22T09:00:00Z".parse().unwrap(), &zone)
+        };
+
+        let all = says(Some(&calendar));
+        assert_eq!(all.everything.title, "🦷 Dentist");
+        let words = &all.everything.words;
         assert!(words.starts_with("Today at 10:20") && words.ends_with(" · Main Street 1"), "{words}");
+        assert_eq!(all.name.title, "🦷 Dentist");
+        assert!(!all.name.words.contains("Main Street"));
+        assert_eq!(all.nothing.title, "Reminder");
+
+        calendar.audience = Audience::OnlyMe;
+        assert_eq!(says(Some(&calendar)).name, all.nothing);
+        assert_eq!(says(None).name, all.nothing, "nobody knows whose it is");
     }
 }

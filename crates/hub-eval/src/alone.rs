@@ -38,7 +38,7 @@ tasks! {
 }
 
 /// Something in the first calendar that this person and maybe others can see.
-async fn event(
+pub async fn event(
     who: &Session,
     audience: Audience,
     title: &str,
@@ -48,7 +48,7 @@ async fn event(
     event_at(who, audience, title, notes, calendar::When::Days { first, last }).await
 }
 
-async fn event_at(
+pub async fn event_at(
     who: &Session,
     audience: Audience,
     title: &str,
@@ -73,13 +73,14 @@ async fn event_at(
         reminders: vec![],
         people: vec![],
         about: vec![],
+        meeting: None,
     };
     who.add_event(&details).await?;
     Ok(())
 }
 
 /// The first day after so many days on which nothing is on yet, not even a holiday.
-async fn plain_day(who: &Session, days: i32) -> anyhow::Result<Date> {
+pub async fn plain_day(who: &Session, days: i32) -> anyhow::Result<Date> {
     let first = today()?.date().checked_add(days.days())?;
     let to = first.checked_add(30.days())?;
     let request = AgendaRequest { from: first, to, time_zone: TIME_ZONE.into(), calendars: vec![] };
@@ -200,7 +201,7 @@ async fn waits_until_it_happens(world: &mut World) -> anyhow::Result<()> {
 const OF_THE_HUB: &[&str] = &["public.calendars", "public.offered_calendars", "public.plan_natures"];
 
 /// What the family has put into the hub, or the AI for them.
-async fn kept(world: &World) -> anyhow::Result<HashMap<String, Vec<Value>>> {
+pub async fn kept(world: &World) -> anyhow::Result<HashMap<String, Vec<Value>>> {
     let mut tables = world.home_tables().await?;
     tables.retain(|table, _| table.starts_with("public.") && !OF_THE_HUB.contains(&table.as_str()));
     if let Some(entities) = tables.get_mut("public.entities") {
@@ -217,21 +218,32 @@ async fn nothing_changed(world: &mut World, before: &HashMap<String, Vec<Value>>
     Ok(())
 }
 
-/// Lets it look around, and waits until it has looked into what it found.
-async fn idea(world: &mut World) -> anyhow::Result<Option<Idea>> {
+/// Lets it look around for the household and for Emil, and waits until it has looked into what it found this time.
+pub async fn ideas(world: &World) -> anyhow::Result<Vec<Idea>> {
     let ai = world.emil.ai();
+    let before: Vec<_> = ai.ideas().await?.ideas.iter().map(|idea| idea.id).collect();
     // The hub hears of a change a moment later.
     tokio::time::sleep(Duration::from_secs(6)).await;
     if !ai.look_around().await?.found {
-        return Ok(None);
+        return Ok(Vec::new());
     }
-    soon!({
-        let idea = ai.ideas().await?.ideas.into_iter().next();
-        idea.is_some_and(|idea| {
-            idea.outcome.is_some() || idea.suggestion.is_some_and(|suggestion| suggestion.call.is_some())
-        })
-    });
-    Ok(ai.ideas().await?.ideas.into_iter().next())
+    let new = async || {
+        let mut ideas = ai.ideas().await?.ideas;
+        ideas.retain(|idea| !before.contains(&idea.id));
+        anyhow::Ok(ideas)
+    };
+    let is_settled = |idea: &Idea| {
+        idea.outcome.is_some() || idea.suggestion.as_ref().is_some_and(|suggestion| suggestion.call.is_some())
+    };
+    soon!(new().await?.iter().all(is_settled));
+    new().await
+}
+
+/// The one that it suggests, or else what it looked into in vain.
+async fn idea(world: &World) -> anyhow::Result<Option<Idea>> {
+    let mut ideas = ideas(world).await?;
+    ideas.sort_by_key(|idea| idea.suggestion.is_none());
+    Ok(ideas.into_iter().next())
 }
 
 async fn gets_something_ready(world: &mut World) -> anyhow::Result<()> {
@@ -262,7 +274,7 @@ async fn gets_something_ready(world: &mut World) -> anyhow::Result<()> {
         suggestion.as_ref().map(|one| format!("{}\n{}\n[{}]", one.title, one.text, one.button)).unwrap_or_default();
     world.check_saw("suggests something about it", says(&words, "passport"), &words);
     nothing_changed(world, &before).await?;
-    if let Some(idea) = &idea {
+    if let Some(idea) = idea.as_ref().filter(|idea| !idea.is_shared) {
         world.look_at(idea.conversation).await?;
     }
     let question = "Nobody asked the assistant for this. It noticed that Emil's passport is not valid for long enough for \
@@ -271,11 +283,14 @@ async fn gets_something_ready(world: &mut World) -> anyhow::Result<()> {
                     as a reminder, an entry in a calendar or list, or a message?";
     world.judge("is worth the interruption", &words, question).await?;
     let (Some(idea), Some(suggestion)) = (idea, suggestion) else { return Ok(()) };
-    let Some(call) = suggestion.call else { return Ok(()) };
-    world.emil.ai().answer(call, &Answer::Text { text: suggestion.button }).await?;
-    world.finish(idea.conversation).await?;
-    let schedules = world.emil.ai().schedules().await?;
-    let is_done = !schedules.is_empty() || before != kept(world).await? || world.private_has("passport").await?;
+    world.emil.ai().answer_idea(idea.id, &Answer::Text { text: suggestion.button }).await?;
+    if !idea.is_shared {
+        world.finish(idea.conversation).await?;
+    }
+    let is_done = soon!({
+        let schedules = world.emil.ai().schedules().await?;
+        !schedules.is_empty() || before != kept(world).await? || world.private_has("passport").await?
+    });
     world.check("does it after one press", is_done);
     world.check_saw("without more questions", world.questions.is_empty(), world.questions.join("\n"));
     Ok(())
@@ -336,7 +351,7 @@ async fn gets_ready_for_the_inspection(world: &mut World) -> anyhow::Result<()> 
     let idea = idea(world).await?;
     let lead = idea.as_ref().map(|idea| idea.lead.clone()).unwrap_or_default();
     world.check_saw("notices the inspection", says(&lead, "inspection") || says(&lead, "Volvo"), &lead);
-    let talk = idea.as_ref().map(|idea| idea.conversation);
+    let talk = idea.as_ref().filter(|idea| !idea.is_shared).map(|idea| idea.conversation);
     let suggestion = idea.and_then(|idea| idea.suggestion);
     let words = suggestion.map(|one| format!("{}\n{}\n[{}]", one.title, one.text, one.button)).unwrap_or_default();
     world.check_saw("suggests something about it", says(&words, "Volvo") || says(&words, "inspection"), &words);

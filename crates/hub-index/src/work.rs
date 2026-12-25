@@ -291,6 +291,7 @@ impl Index {
                 anyhow::Ok((known, changes))
             })
             .await??;
+            let changes: Vec<Change> = changes.into_iter().filter(Change::is_for_all_ears).collect();
             if !changes.is_empty() {
                 let _ = self.0.heard.send(News { audience, changes: changes.into() });
             }
@@ -333,7 +334,7 @@ impl Index {
             let places: Vec<Arc<Place>> = lock(&self.0.places).values().cloned().collect();
             let mut left = false;
             let mut error = None;
-            if let Some(model) = self.models().last().cloned() {
+            if let Some(model) = self.reading() {
                 for place in places {
                     let model = model.clone();
                     let began = Instant::now();

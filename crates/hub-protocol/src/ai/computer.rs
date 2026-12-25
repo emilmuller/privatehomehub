@@ -3,11 +3,7 @@
 
 use jiff::Timestamp;
 use schemars::JsonSchema;
-use serde::{
-    Deserialize, Deserializer, Serialize,
-    de::{DeserializeOwned, Error},
-};
-use serde_json::Value;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 /// `list_files`
@@ -63,33 +59,17 @@ pub struct NewFile {
     pub path: String,
     /// The complete text of the file.
     pub text: String,
+    /// The hub says so when the answer of the AI became too long before the text ended.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[schemars(skip)]
+    pub unfinished: bool,
 }
 
-/// `edit_file`
+/// `edit_file`. One change for each call, because models make mistakes when they write lists of texts.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-pub struct Edits {
+pub struct Edit {
     /// Relative to the folder of this conversation.
     pub path: String,
-    /// All numbers are those from before this call, so a change does not move the lines of the others.
-    #[serde(deserialize_with = "list_or_text")]
-    pub changes: Vec<NewLines>,
-}
-
-/// Some models write a list as the text of a list, or forget the list around a single one.
-fn list_or_text<'de, D: Deserializer<'de>, T: DeserializeOwned>(from: D) -> Result<Vec<T>, D::Error> {
-    let mut value = Value::deserialize(from)?;
-    if let Value::String(text) = &value {
-        value = serde_json::from_str(text).map_err(D::Error::custom)?;
-    }
-    if value.is_object() {
-        value = Value::Array(vec![value]);
-    }
-    serde_json::from_value(value).map_err(D::Error::custom)
-}
-
-/// Complete lines that take the place of others.
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-pub struct NewLines {
     /// The first line that goes away.
     pub from: usize,
     /// The last line that goes away. The same as `from` when it is only one.

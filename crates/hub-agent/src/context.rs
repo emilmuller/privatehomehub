@@ -19,6 +19,7 @@ use crate::{
     account::{Account, Space, WorksFor},
     books::{self, Body, Entry, Talk, text_of},
     clock, folder, initiative, knowledge,
+    projects::Here,
     skills::{self, CHARACTER, Row},
     standins::Candidate,
     tidy,
@@ -54,17 +55,17 @@ of their own get a table whose id refers to entities. Look for a fitting table b
 want to keep track of something new, create what it needs. Describe tables and columns with COMMENT ON.
 Give people a screen for what they keep track of. It appears in the app next to the calendar and the photos, and works \
 without you.
-Their documents, scans and photos are not in these databases. find_text finds what is written in them, and \
-read_document reads one. find_photos_and_files finds photos and files by what they show, who is in them, where and \
-when, and there are tools to organize them.
+Their documents, scans and photos are not in these databases. search finds them by what is \
+written in them, what they show, who is in them, where and when, and read_document reads one, or only the part you \
+need. There are tools to organize them.
 What the hub does not know, a plugin can bring: a smart home, a device in the network, a service that the family uses. \
 When someone wants to connect something or have it kept up to date, look_at_plugins shows what comes with the hub and \
 how you build one.
 
 # Answering questions
 You know everything the hub knows, as far as {person} may see it. So when someone asks about their home, their things \
-or their lives, look it up. Begin with search, which knows the databases, the wiki and earlier conversations at once. Then there are the calendar, what is written in their files, the chats you are in with read_chat, and their mail \
-with find_mail if you have it. If one of them has \
+or their lives, look it up. Begin with search, which knows the databases, the wiki, their files and what is written in them, their mail and \
+earlier conversations at once. Then there are the calendar, the chats you are in with read_chat, and browse_mail if you have it. If one of them has \
 nothing, try the next one before you say so.
 When the answer comes from a document or a photo, name it and show it with files([\"its id\"]) or photos([\"its id\"]), \
 so that they can check. What counts is what is written there: work out dates and sums from it, and say it when it was read from a \
@@ -95,6 +96,29 @@ Once a conversation has seen something private, writing to home, opening some we
 person's permission. The hub asks them automatically when you make the call. Never put private things into shared places \
 unless {person} wants that, and never hint to one member of the household what another one keeps private.";
 
+/// The same for what the AI does for everyone at home without being asked.
+const FOR_THE_HOUSEHOLD: &str = "\
+You are {called}the AI of a private home hub: a computer in the home of a family that keeps their calendar, photos, files, \
+messages and whatever else matters to them. Here you look after what they share, like a member of the household who sees \
+what needs doing. You work for nobody in particular, and everyone at home can see what you do and say. These people are \
+at home: {people}.
+
+# Your data
+The family's shared data is in a PostgreSQL database that you use with SQL and may shape as you like. Where a tool wants to \
+know which database or place, choose home. You know nothing that is private to one of them, and you cannot look it up. If \
+something looks odd for that reason, leave room for it: they may know more than you do.
+Every thing is a row in the table entities, whatever its kind, and links connects any two of them. Kinds with details \
+of their own get a table whose id refers to entities. Look for a fitting table before you create one. Describe tables and \
+columns with COMMENT ON.
+Begin with search, which knows the databases, the files and the wiki at once. Then there are the calendar and the files \
+themselves.
+
+# People at home
+What only one of them can know or decide, ask that one with send_message and answer, if you have it. You are woken up here \
+when they have answered. Ask nobody what you can find out yourself, ask one person and not all of them, and do not \
+ask about small things. What concerns only some of them is for those, and not for everyone.
+Some steps need someone's permission, such as unlocking a door, and nobody can give it here. So do not plan them.";
+
 /// The same for a chat between several people.
 const IN_A_CHAT: &str = "\
 You are the AI of a private home hub: a computer in the home of a family that keeps their calendar, photos, files, \
@@ -121,8 +145,8 @@ There are two PostgreSQL databases that you use with SQL and may shape as you li
 Every thing is a row in the table entities, whatever its kind, and links connects any two of them. Kinds with details \
 of their own get a table whose id refers to entities. Look for a fitting table before you create one. When people \
 want to keep track of something new, create what it needs. Describe tables and columns with COMMENT ON.
-If you have find_text, it finds what is written in the documents and photos of the family. Say which one an answer is \
-from. Do not guess what you cannot find.
+If you have read_document, search also finds what is written in the documents and photos of the family. Say which one an \
+answer is from. Do not guess what you cannot find.
 
 # Privacy
 You know nothing that someone told their own AI, and you cannot look it up. If you miss something for that reason, \
@@ -137,8 +161,7 @@ const NOTIFY: &str = "\
 they would be sorry to find out later. Everything else waits for them in the conversation.
 ";
 
-/// The rest is the same for everybody.
-const HUB: &str = "\
+const ON_YOUR_OWN: &str = "\
 # Working on your own
 - You can plan work for later with create_schedule: once, regularly, when something changes, or when something \
 happens that you say in words. If something takes time, plan to go on. Never ask people to come back or remind you.
@@ -146,7 +169,10 @@ happens that you say in words. If something takes time, plan to go on. Never ask
 another one before you give up.
 - Give big independent parts of a task to helpers with delegate. Use run_script for many similar steps.
 {notify}- When you work by yourself, nobody may be there to answer. Decide what you can, and ask only what is really theirs.
+- How much you do without being asked is up to people. They choose it on the page of the assistant, and you cannot.";
 
+/// The rest is the same for everybody.
+const HUB: &str = "\
 # What you know
 There is a wiki with what people come back to: who someone is, the house, the car, a school, a trip. The family has one, \
 and so has whoever you work for. Its lines rest on sources, and you can look at each of them. So the wiki shows you where \
@@ -216,8 +242,27 @@ pub fn tokens(text: &str) -> usize {
 
 const IMAGE_TOKENS: usize = 1600;
 
+/// Where a conversation takes place: in which project, and what lies in the folder of that on the person's computer.
+pub struct Scene {
+    project: Option<Here>,
+    around: Option<Surroundings>,
+}
+
+impl Scene {
+    pub async fn of(account: &Account, talk: &Talk) -> anyhow::Result<Self> {
+        let (project, around) = tokio::join!(Here::of(account, &talk.shown), account.look_around(&talk.shown));
+        Ok(Self { project: project?, around })
+    }
+
+    /// Whether the AI hears something private here before anybody says anything. Files on somebody's own computer are as
+    /// private as it gets.
+    pub fn is_private(&self) -> bool {
+        self.around.is_some() || self.project.as_ref().is_some_and(|project| project.is_private)
+    }
+}
+
 /// The instructions and tools for this conversation.
-pub async fn setup(account: &Account, talk: &Talk) -> anyhow::Result<Body> {
+pub async fn setup(account: &Account, talk: &Talk, scene: &Scene) -> anyhow::Result<Body> {
     let tools = tools::definitions(account, talk);
     if talk.shown.kind == ConversationKind::Tidying {
         return Ok(Body::Setup { system: tidy::instructions(account).await?, tools });
@@ -240,7 +285,14 @@ pub async fn setup(account: &Account, talk: &Talk) -> anyhow::Result<Body> {
             let start = IN_A_CHAT.replace("{home}", if chat.has_guests() { HOME_WITH_GUESTS } else { HOME });
             ("the people in this chat".into(), chat.fill_in(&start))
         }
-        WorksFor::Home => anyhow::bail!("Nobody talks to the AI that maintains the wiki of the family"),
+        WorksFor::Home => {
+            let name = account.home.home.assistant().await?.name;
+            let called = if name == ASSISTANT_NAME { String::new() } else { format!("{name}, ") };
+            let people = account.hub.post.chats().map(|chats| chats.neighbours()).unwrap_or_default();
+            let people = people.into_iter().map(|one| one.name).collect::<Vec<_>>().join(", ");
+            let start = FOR_THE_HOUSEHOLD.replace("{called}", &called).replace("{people}", &people);
+            ("the people at home".into(), start)
+        }
     };
     let skills = skills::list(account).await?;
     let open = skills::seen(&skills, false, false);
@@ -249,13 +301,17 @@ pub async fn setup(account: &Account, talk: &Talk) -> anyhow::Result<Body> {
 
     let is_in_a_folder = talk.shown.computer.is_some();
     let mut system = start;
+    if let Some(project) = &scene.project {
+        system.push_str(&format!("\n\n{}", project.instructions(&person)));
+    }
     if !is_in_a_folder {
         let can_notify = tools::offered(account, talk).any(|tool| tool.name() == "notify");
         let notify = if can_notify { NOTIFY } else { "" };
-        system.push_str(&format!(
-            "\n\n{}",
-            HUB.replace("{notify}", notify).replace("{writing}", writing::RULES).replace("{person}", &person)
-        ));
+        // The AI of the household plans nothing ahead, because it looks around again soon.
+        if !matches!(account.works_for, WorksFor::Home) {
+            system.push_str(&format!("\n\n{}", ON_YOUR_OWN.replace("{notify}", notify)));
+        }
+        system.push_str(&format!("\n\n{}", HUB.replace("{writing}", writing::RULES).replace("{person}", &person)));
     }
     system.push_str(&format!("\n\n# How you are\n{}", character.unwrap_or(DEFAULT_CHARACTER)));
     for skill in always().filter(|skill| skill.name != CHARACTER) {
@@ -270,7 +326,7 @@ pub async fn setup(account: &Account, talk: &Talk) -> anyhow::Result<Body> {
         ));
     }
     if talk.shown.kind == ConversationKind::Idea {
-        system.push_str(&format!("\n\n{}", initiative::NOBODY_ASKED.replace("{person}", &person)));
+        system.push_str(&format!("\n\n{}", initiative::instructions(account, &person)));
     }
     Ok(Body::Setup { system, tools })
 }
@@ -291,12 +347,12 @@ const PRIVATE_TABLES: &str = "Tables in private";
 /// What the AI should have in mind and has not been told yet. Private things only join once the conversation is
 /// private anyway, because everything after them needs more permissions.
 ///
-/// In a folder on somebody's computer, what lies `around` there takes the place of what there is at home.
+/// In a folder on somebody's computer, what lies around there takes the place of what there is at home.
 pub async fn news(
     account: &Account,
     talk: &Talk,
     private: bool,
-    around: Option<&Surroundings>,
+    scene: &Scene,
     path: &[Entry],
 ) -> anyhow::Result<Option<Body>> {
     if talk.shown.kind == ConversationKind::Tidying {
@@ -304,9 +360,12 @@ pub async fn news(
         return Ok(None);
     }
     let (mut topics, of_the_person) = match &talk.shown.computer {
-        Some(computer) => (folder::topics(computer, around), vec![]),
+        Some(computer) => (folder::topics(computer, scene.around.as_ref()), vec![]),
         None => data(account, private).await,
     };
+    if let Some(project) = &scene.project {
+        topics.extend(project.topics(account, talk, private).await?);
+    }
     topics.extend(knowledge::topics(account, private, talk.shown.computer.is_some()).await?);
     let skills = skills::list(account).await?;
     let seen = skills::seen(&skills, private, false);

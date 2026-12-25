@@ -33,7 +33,7 @@ use uuid::Uuid;
 pub use fold::{Folded, grams};
 pub use meanings::Model;
 pub use rank::{Weights, search, search_with};
-pub use shelf::Shelf;
+pub use shelf::{Name, Shelf};
 
 #[derive(Debug, thiserror::Error)]
 pub enum SearchError {
@@ -90,6 +90,9 @@ pub struct Thing {
     pub at: Option<Timestamp>,
     /// Words that nobody finds it by, for [`Question::without`].
     pub labels: Vec<Cow<'static, str>>,
+    /// Ids of what it has to do with, such as who is in it and the album it belongs to, for [`Question::with`]. Its own
+    /// always counts as well.
+    pub with: Vec<Uuid>,
 }
 
 /// A page, a comment, or simply the text.
@@ -121,6 +124,8 @@ pub struct Question<'a> {
     pub kinds: &'a [&'a str],
     pub from: Option<Timestamp>,
     pub until: Option<Timestamp>,
+    /// Only what has to do with one of the ids in each of these, such as a folder and those that are in it.
+    pub with: &'a [Vec<Uuid>],
     /// Leaves out everything with one of these labels.
     pub without: &'a [&'a str],
     /// Leaves these out, because somebody has them in front of them.
@@ -128,11 +133,15 @@ pub struct Question<'a> {
     /// Leaves out so many of the best, because somebody has seen them already.
     pub skip: usize,
     pub most: usize,
+    /// Shows most of the piece that fits, and not only the lines around the words.
+    pub is_long: bool,
     /// What somebody else found who can look at pictures, for instance: the shelf it stands on, and how well it fits from 0
     /// to 1.
     pub suggested: &'a [(usize, Key, f32)],
     /// The last word may not be complete, because somebody is still typing.
     pub is_typing: bool,
+    /// The newest first, instead of what fits best. Only what fits well is there then.
+    pub is_newest_first: bool,
 }
 
 /// A page of what was found, the best first. When there is a lot from one place, such as an album with the name that
@@ -159,6 +168,8 @@ pub struct Hit {
     pub part: Part,
     /// Where the words of the question are in the text of the part.
     pub marks: Vec<Range<usize>>,
+    /// The whole piece as a model reads it, with what it is a piece of.
+    pub whole: String,
     /// From 0 to 1. The same number is about as good for every question.
     pub score: f32,
     /// How much of the question is there as words, and how close the meaning is.

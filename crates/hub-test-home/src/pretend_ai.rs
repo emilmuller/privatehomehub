@@ -18,11 +18,14 @@ use axum::{
 use futures::Stream;
 use hub_client::{
     Session,
-    protocol::ai::{AiModel, AiProtocol, AiProvider, AiSettings, ConversationState, NewConversation},
+    protocol::{
+        ai::{AiModel, AiProtocol, AiProvider, AiSettings, ConversationState, NewConversation},
+        wiki::WikiOf,
+    },
 };
 use serde_json::{Value, json};
 
-use crate::{day, ideas, letters, mail, workshop};
+use crate::{coding, day, ideas, letters, mail, projects, wiki};
 
 /// Where the model of a hub is. Always the same for one hub, because it remembers where its AI is. And another one for
 /// each hub, because two test homes that run side by side can be of different ages.
@@ -132,20 +135,12 @@ pub async fn move_in(owner: &Session) -> anyhow::Result<()> {
         "What should we do this weekend?",
         "Get the living room ready for a film",
         "The boiler hums. What should I check?",
-        "How is the monthly payment of our loan worked out?",
-        "Should we take the train or the ferry on our holiday?",
     ] {
         let id = ai.start(&NewConversation::default()).await?.id;
         ai.say(id, question).await?;
-        for _ in 0..200 {
-            tokio::time::sleep(Duration::from_millis(100)).await;
-            let now = ai.conversation(id).await?;
-            if now.conversation.state != ConversationState::Working && now.queued.is_empty() {
-                break;
-            }
-        }
+        projects::wait(owner, id).await?;
     }
-    Ok(())
+    projects::fill(owner).await
 }
 
 /// Waits until it has nothing left to do. Helpers go on after a conversation has answered, and the hub also asks for
@@ -268,6 +263,9 @@ fn decide(messages: &[Value]) -> Say {
             ["dentist", "shopping list", "pack", "remind", "electricity"].iter().any(|word| last.contains(word));
         return Say { text: if is_for_me { "speak" } else { "quiet" }, ..Say::default() };
     }
+    if is_told("Somebody writes to their assistant") {
+        return Say { text: goes_to(&question), ..Say::default() };
+    }
     if is_told("Here you are a member of a chat") {
         return in_a_chat(last, turn);
     }
@@ -287,14 +285,20 @@ fn decide(messages: &[Value]) -> Say {
     if is_told("You write the one line at the top of the home screen") {
         return Say { made: day::line(&messages.last().map(text).unwrap_or_default()), ..Say::default() };
     }
-    if is_told("and you maintain the wiki of") {
-        return Say { text: "There is nothing to change.", ..Say::default() };
+    if is_told("and you maintain the wiki of a chat") {
+        return Say { text: "The wiki is up to date.", ..Say::default() };
     }
-    if is_told("Decide whether there is one thing it should get ready") {
+    if is_told("and you maintain the wiki of") {
+        let of = if is_told("the wiki of a family") { WikiOf::Home } else { WikiOf::Mine };
+        let results: Vec<String> =
+            messages[since..].iter().filter(|message| message["role"] == "tool").map(text).collect();
+        return wiki::keep(of, &question, &results.join("\n"), turn);
+    }
+    if is_told("Decide whether there is one thing it should") {
         return ideas::noticed(&question);
     }
     if is_told("# Nobody has asked for this") {
-        return ideas::look_into(&question, turn);
+        return ideas::look_into(&question, turn, is_told("You may also act here"));
     }
     if is_told("They want it. You can do everything") {
         return ideas::wanted(turn);
@@ -315,7 +319,7 @@ fn decide(messages: &[Value]) -> Say {
         let text = match () {
             () if about("can you do") => "What the assistant can do",
             () if about("this weekend") => "Ideas for the weekend",
-            () if about("birthday page") || about("pocket money") => workshop::title(&question),
+            () if about("birthday page") || about("pocket money") => coding::title(&question),
             () if about("birthday") => "Planning a birthday",
             () if about("shopping") => "A shopping list for everyone",
             () if about("pack") => "What to pack",
@@ -323,18 +327,19 @@ fn decide(messages: &[Value]) -> Say {
             () if about("boiler") => "Humming boiler",
             () if about("film") => "Living room for a film",
             () if about("loan") => "Loan payments",
+            () if about("erik") => "The boat",
             () if about("holiday") => "Train or ferry",
             () if about("warranty") => "The dishwasher's warranty",
             () if about("photos") => "Photos of us",
             () if about("dentist") => "Leo's dentist appointment",
             () if about("keep an eye") => "Daily plan and reminders",
             () if about("folder") => "Notes from the folder",
-            () => "Chat",
+            () => "Another question",
         };
         return Say { text, ..Say::default() };
     }
     if is_told("in one folder on their own computer")
-        && let Some(say) = workshop::turn(&question, turn)
+        && let Some(say) = coding::turn(&question, turn)
     {
         return say;
     }
@@ -356,6 +361,9 @@ fn decide(messages: &[Value]) -> Say {
     }
     if about("warranty") {
         return warranty(messages.last().map(text).filter(|_| turn > 0));
+    }
+    if about("erik") {
+        return mail::tell_erik(messages.last().map(text).filter(|_| turn > 0), turn);
     }
     if about("film") || about("turn on movie night") {
         return film(question.contains("turn on"), turn);
@@ -396,6 +404,21 @@ fn decide(messages: &[Value]) -> Say {
         return Say { text: LONG, ..Say::default() };
     }
     Say { text: HELLO, ..Say::default() }
+}
+
+/// Where something belongs that somebody just says: to a project that it names, on with the newest chat, or to nothing.
+fn goes_to(question: &str) -> &'static str {
+    const PROJECTS: [&str; 4] = ["P1", "P2", "P3", "P4"];
+    let words = question.split_once("<message>").map_or("", |(_, words)| words);
+    let named = question.split("<project number=").skip(1).position(|project| {
+        let name = project.split("name=\"").nth(1).and_then(|rest| rest.split('"').next()).unwrap_or_default();
+        name.split_whitespace().last().is_some_and(|word| words.contains(word))
+    });
+    match named {
+        Some(place) => PROJECTS.get(place).copied().unwrap_or("new"),
+        None if words.trim_start().starts_with("and ") => "1",
+        None => "new",
+    }
 }
 
 fn in_a_chat(last: &str, turn: usize) -> Say {
@@ -561,14 +584,16 @@ fn weekend(turn: usize) -> Say {
 /// Finds the answer on a receipt that somebody photographed. `found` is what the search says.
 fn warranty(found: Option<String>) -> Say {
     let Some(found) = found else {
-        let words = "dishwasher oppvaskmaskin warranty garanti receipt kvittering";
         return Say {
             thinking: "There may be a receipt for it, perhaps in Norwegian.",
-            calls: vec![("find_text", json!({ "what": "the dishwasher's warranty", "words": words }))],
+            calls: vec![(
+                "search",
+                json!({ "query": "warranty dishwasher garanti oppvaskmaskin", "kinds": ["photo"] }),
+            )],
             ..Say::default()
         };
     };
-    let rest = found.split_once("IMG_5021.jpg").and_then(|(_, rest)| rest.split_once(", id "));
+    let rest = found.split_once(", id ");
     let id = rest.and_then(|(_, id)| id.get(..36));
     match id {
         Some(id) => piece(
@@ -632,7 +657,7 @@ fn birthday(turn: usize) -> Say {
             calls: vec![(
                 "ask_person",
                 json!({
-                    "question": "What kind of party would Leo like?",
+                    "question": "What kind of party would be best?",
                     "choices": ["Swimming with friends", "A treasure hunt at home", "Just the family"]
                 }),
             )],
@@ -770,7 +795,8 @@ const HELLO: &str = "I'm a test AI, so you can try the app without an account. I
                      edit\n- *What should we do this weekend?*: a plan with choices\n- *The boiler hums. What should \
                      I check?*: a diagram\n- *How is the payment of our loan worked out?*: formulas\n- *Should we \
                      take the train or the ferry on our holiday?*: helpers\n- *Show me some photos*: photos\n- *Plan \
-                     Leo's birthday*: a question for you\n- *Share my secret*: a permission request";
+                     Leo's birthday*: a question for you\n- *Tell Erik that I sell the boat*: an email\n- *Share my \
+                     secret*: a permission request";
 
 const BOILER: &str = r#"The usual causes are air in the pipes or low pressure. Check them in this order:
 

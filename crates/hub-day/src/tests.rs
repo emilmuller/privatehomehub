@@ -128,6 +128,7 @@ impl Known {
             status: EventStatus::Confirmed,
             people: people.iter().map(|person| Participant { person: *person, reply: Reply::Yes }).collect(),
             reminders: vec![],
+            meeting: None,
         };
         let nature = Nature::guess(&words_of(&it));
         let plan = Plan::new(it, Some(&self::calendar(calendar)), self.asked.person, nature);
@@ -190,7 +191,7 @@ fn somebody_has_to_take_the_child_when_both_parents_are_busy() {
     let notices = known.notices();
     let [notice] = notices.as_slice() else { panic!("{notices:#?}") };
     assert_eq!(notice.title, "Nobody can take Leo at 14:15");
-    assert_eq!(notice.text, "Dentist on Wednesday. You have Guitar with Sam, and Alice has Quarterly review.");
+    assert_eq!(notice.text, "Dentist on Wednesday. You have a private event, and Alice has Quarterly review.");
     assert_eq!(notice.weight, Weight::Matters);
     let labels: Vec<&str> = notice.presses.iter().map(|press| press.label.as_str()).collect();
     assert_eq!(labels, ["Ask Rose", "I'll go"]);
@@ -267,7 +268,7 @@ fn a_plumber_needs_somebody_at_home() {
         .with(OWN, "Run", 1, "07:30-08:30", &[]);
     let notices = known.notices();
     assert_eq!(notices[0].title, "Nobody is home at 08:00");
-    assert_eq!(notices[0].text, "Plumber tomorrow. You have Run, and Alice has Conference in Lisbon.");
+    assert_eq!(notices[0].text, "Plumber tomorrow. You have a private event, and Alice has Conference in Lisbon.");
 }
 
 #[test]
@@ -338,9 +339,9 @@ fn a_day_fits_into_a_sentence() {
     let one = || known(BOB, "08:00").with(FAMILY, "Football with Leo", 0, "16:30-17:45", &[BOB, LEO]);
     assert_eq!(one().brief(), "Football with Leo at 16:30 is the only event today.");
     let two = one().with(OWN, "Run", 0, "09:00-09:45", &[]);
-    assert_eq!(two.brief(), "Run at 09:00, then Football with Leo at 16:30.");
+    assert_eq!(two.brief(), "A private event at 09:00, then Football with Leo at 16:30.");
     let three = two.with(FAMILY, "Movie night", 0, "19:30-22:00", &[]);
-    assert_eq!(three.brief(), "Three events today, from Run at 09:00 to Movie night at 19:30.");
+    assert_eq!(three.brief(), "Three events today, from a private event at 09:00 to Movie night at 19:30.");
     let without = known(BOB, "08:00").with(FAMILY, "Swimming", 0, "15:00-16:00", &[LEO]);
     assert_eq!(without.brief(), "Nothing planned for you today. Leo has Swimming at 15:00.");
     let late = known(BOB, "17:05").with(OWN, "Run", 0, "09:00-09:45", &[]);
@@ -349,6 +350,11 @@ fn a_day_fits_into_a_sentence() {
     let feast = Mark { title: "Saint Nicholas Day".into(), day: TODAY, person: None };
     let known = Known { marks: vec![feast], ..known(BOB, "08:00") };
     assert_eq!(known.brief(), "Saint Nicholas Day. Nothing planned today.");
+    let feast = Mark { title: "Saint Lucy's Day".into(), day: TODAY.tomorrow().unwrap(), person: None };
+    let known = Known { marks: vec![feast], ..self::known(BOB, "20:10") };
+    let known =
+        known.with(FAMILY, "Swimming", 1, "15:00-16:00", &[BOB]).with(FAMILY, "Movie night", 1, "19:30-22:00", &[]);
+    assert_eq!(known.brief(), "Tomorrow: Saint Lucy's Day. Swimming at 15:00, then Movie night at 19:30.");
 }
 
 #[test]
@@ -356,7 +362,7 @@ fn in_the_evening_it_is_about_tomorrow() {
     let known =
         |now| known(BOB, now).with(FAMILY, "Movie night", 0, "20:30-22:00", &[]).with(OWN, "Run", 1, "7:00-7:45", &[]);
     assert_eq!(known("20:10").brief(), "Movie night at 20:30 is the only event today.");
-    assert_eq!(known("20:40").brief(), "Run at 07:00 is the only event tomorrow.");
+    assert_eq!(known("20:40").brief(), "A private event at 07:00 is the only event tomorrow.");
     assert_eq!(
         known("12:00").with(OWN, "Lunch", 0, "11:00-11:30", &[]).brief(),
         "Movie night at 20:30 is the last event today."

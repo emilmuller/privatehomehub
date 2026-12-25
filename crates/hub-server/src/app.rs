@@ -19,6 +19,7 @@ use hub_home::{Home, PrivateHomes, RestorePoints};
 use hub_homes::Homes;
 use hub_index::Index;
 use hub_live::Live;
+use hub_look::Looks;
 use hub_mail::Mail;
 use hub_messages::Messages;
 use hub_notice::Notices;
@@ -27,6 +28,7 @@ use hub_plugins::Plugins;
 use hub_posts::Posts;
 use hub_protocol::{HubInfo, HubKey, HubLink, Me};
 use hub_screens::Screens;
+use hub_search_models::Models;
 use hub_sources::Sources;
 use hub_updates::Updates;
 use hub_vault::{SignedInDevice, Vault};
@@ -38,7 +40,7 @@ use tower_http::trace::TraceLayer;
 use crate::{
     addresses, auth,
     away::{self, Away},
-    live, manage, place,
+    live, manage, passkeys, place,
     start_by_itself::{self, StartByItself},
 };
 
@@ -61,6 +63,7 @@ pub struct App {
     pub mail: Mail,
     pub posts: Posts,
     pub notices: Notices,
+    pub looks: Looks,
     pub days: Days,
     pub sources: Sources,
     pub plugins: Plugins,
@@ -71,6 +74,7 @@ pub struct App {
     pub map: place::Map,
     pub atlas: Atlas,
     pub index: Index,
+    pub search_models: Models,
     pub wikis: Wikis,
     pub weather: WeatherService,
     pub updates: Updates,
@@ -78,6 +82,7 @@ pub struct App {
     pub start_by_itself: Option<Arc<StartByItself>>,
     pub passwords: Arc<PasswordServer>,
     pub logins: Arc<auth::Logins>,
+    pub passkeys: Arc<passkeys::Passkeys>,
     pub about: Arc<About>,
 }
 
@@ -131,6 +136,7 @@ pub fn router(app: App) -> Router {
     let small_requests = Router::new()
         .route("/hub", get(hub_info))
         .merge(auth::router())
+        .merge(passkeys::router())
         .merge(manage::router())
         .merge(place::router())
         .merge(hub_weather::router())
@@ -142,12 +148,14 @@ pub fn router(app: App) -> Router {
         .merge(live::router())
         .merge(hub_papers::router())
         .merge(hub_notice::router())
+        .merge(hub_look::router())
         .merge(hub_day::router())
         .merge(hub_sources::router())
         .merge(hub_homes::router())
         .merge(hub_backup::router())
         .merge(hub_apps::router())
         .merge(hub_index::router())
+        .merge(hub_search_models::router())
         .merge(hub_wiki::router())
         .layer(DefaultBodyLimit::max(64 * 1024));
     Router::new()

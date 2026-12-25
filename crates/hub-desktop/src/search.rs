@@ -1,39 +1,77 @@
-//! One search for everything: places, things in every section, what can be made, and the AI if nothing else fits.
+//! One search for everything: places, what can be made, everything that the hub keeps, and the AI if nothing else fits.
+//!
+//! What the hub keeps comes from its own search, in one order, whatever it is. A section only adds what the hub cannot
+//! find, see [`hub_app::Section::finds`]: devices, where people are, and what is written in chats, which only this
+//! computer can read.
 
-use std::{rc::Rc, time::Duration};
+use std::{ops::Range, time::Duration};
 
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt, AnyElement, AnyWindowHandle, App, Bounds, Context, Entity, Global, KeyBinding,
-    MouseButton, Pixels, Role, ScrollHandle, SharedString, Subscription, Task, Window, WindowBackgroundAppearance,
-    WindowBounds, WindowKind, WindowOptions, actions, div, point, px, size,
+    Animation, AnimationExt, AnyElement, AnyWindowHandle, App, Bounds, Context, Entity, FontWeight, Global,
+    HighlightStyle, KeyBinding, MouseButton, Pixels, Role, ScrollHandle, Subscription, Task, Window,
+    WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, actions, div, point, px, size,
 };
-use hub_app::{Account, Hit, bring_back, gather, go_to_and, open_window_set, show_twice, window_sets};
-use hub_screens_ui::Screens;
+use hub_app::{
+    Account, Hit, Reference, bring_back, gather, go_to_and, online, open_window_set, show_twice, window_sets,
+    words::ago,
+};
+use hub_client::protocol::search::{Find, Found};
+use hub_files_ui::Shelf;
 use hub_ui::{
     ActiveStyle, FLOATING_SHADOW, Icon, Style, StyledText, floating_sheet,
     motion::{PAGE, settle},
     remove_system_shadow, see_through,
 };
 
-use crate::{
-    commands::keys,
-    desk,
-    sections::{places, sections},
-    window_menu,
-};
+use jiff::{Timestamp, ZonedDateTime, civil::Time, tz::TimeZone};
+use uuid::Uuid;
 
-actions!(finder, [Up, Down, Take, Leave]);
+use crate::{commands::keys, desk, dock, sections::sections, window_menu};
 
-const KEYS: &str = "Finder > Input";
+actions!(finder, [Up, Down, Take, Leave, NextFilter, LastFilter]);
+
+/// Where the keys of the search count.
+const CONTEXT: &str = "Finder";
 const WIDTH: Pixels = px(640.);
 const HEIGHT: Pixels = px(500.);
 const LINE: Pixels = px(38.);
+/// With the words around what was found.
+const HIGH_LINE: Pixels = px(54.);
 /// Between the last letter and the question to the hub.
-const PAUSE: Duration = Duration::from_millis(120);
+const PAUSE: Duration = Duration::from_millis(100);
+/// After this somebody has probably typed what they mean. Then the hub also looks for the meaning, which takes longer.
+const THOUGHT: Duration = Duration::from_millis(250);
 /// How many places and commands come before what is in them.
-const PLACES: usize = 5;
+const PLACES: usize = 4;
+/// How many a section adds.
+const FROM_SECTION: usize = 4;
+/// How many there are at first, and how many more each time.
+const AT_FIRST: u32 = 10;
+const MORE: u32 = 20;
+
+/// What stands over everything that the hub found.
+const RESULTS: &str = "Results";
+
+/// Something to look for alone.
+struct Filter {
+    name: &'static str,
+    /// What the hub calls it. Nothing for everything.
+    kinds: &'static [&'static str],
+}
+
+const FILTERS: &[Filter] = &[
+    Filter { name: "All", kinds: &[] },
+    Filter { name: "Files", kinds: &["file", "folder", "paper"] },
+    Filter { name: "Photos", kinds: &["photo", "video", "picture", "album"] },
+    Filter { name: "Mail", kinds: &["mail"] },
+    Filter { name: "Events", kinds: &["event"] },
+    Filter { name: "People", kinds: &["person"] },
+    Filter { name: "Wiki", kinds: &["wiki", "memo"] },
+    Filter { name: "Posts", kinds: &["post"] },
+    Filter { name: "Assistant", kinds: &["conversation", "skill"] },
+];
 
 /// The window with the search, while it is open.
 #[derive(Default)]
@@ -42,11 +80,14 @@ struct Open(Option<AnyWindowHandle>);
 impl Global for Open {}
 
 pub fn init(cx: &mut App) {
+    let keys = format!("{CONTEXT} > Input");
     cx.bind_keys([
-        KeyBinding::new("up", Up, Some(KEYS)),
-        KeyBinding::new("down", Down, Some(KEYS)),
-        KeyBinding::new("enter", Take, Some(KEYS)),
-        KeyBinding::new("escape", Leave, Some(KEYS)),
+        KeyBinding::new("up", Up, Some(&keys)),
+        KeyBinding::new("down", Down, Some(&keys)),
+        KeyBinding::new("enter", Take, Some(&keys)),
+        KeyBinding::new("escape", Leave, Some(&keys)),
+        KeyBinding::new("tab", NextFilter, Some(&keys)),
+        KeyBinding::new("shift-tab", LastFilter, Some(&keys)),
     ]);
 }
 
@@ -108,14 +149,30 @@ struct Group {
     hits: Vec<Hit>,
 }
 
+/// What the hub found, the best first.
+#[derive(Default)]
+struct Results {
+    finds: Vec<Found>,
+    /// How many there are on all pages.
+    total: u32,
+    is_loading: bool,
+}
+
 struct Finder {
     words: Entity<InputState>,
     /// Where somebody was when they began to search.
     from: Option<AnyWindowHandle>,
+    /// Which of the [`FILTERS`].
+    filter: usize,
+    known: Vec<Hit>,
+    results: Results,
     /// In a fixed order, so that nothing jumps when one section is faster than another.
-    groups: Vec<Group>,
+    sections: Vec<Group>,
     chosen: usize,
+    /// They went through the list. What they chose stays chosen when more is found.
+    has_moved: bool,
     asking: Vec<Task<()>>,
+    shelf: Shelf,
     scroll: ScrollHandle,
     was_active: bool,
     _follows: [Subscription; 5],
@@ -142,9 +199,14 @@ impl Finder {
         let mut this = Self {
             words,
             from,
-            groups: Vec::new(),
+            filter: 0,
+            known: Vec::new(),
+            results: Results::default(),
+            sections: Vec::new(),
             chosen: 0,
+            has_moved: false,
             asking: Vec::new(),
+            shelf: Shelf::new(cx),
             scroll: ScrollHandle::new(),
             was_active: false,
             _follows: Style::follow_system(window, cx),
@@ -160,62 +222,144 @@ impl Finder {
 
     /// Looks for what somebody typed, everywhere at once.
     fn look(&mut self, cx: &mut Context<Self>) {
-        let words = self.words.read(cx).value().trim().to_lowercase();
-        self.chosen = 0;
+        let words = self.words.read(cx).value().trim().to_owned();
+        let small = words.to_lowercase();
+        (self.chosen, self.has_moved) = (0, false);
         self.scroll.scroll_to_item(0);
-        let mut known = known(cx);
-        if !words.is_empty() {
-            // What begins with it comes first.
-            known.retain(|hit| hit.title.to_lowercase().contains(&words));
-            known.sort_by_key(|hit| !hit.title.to_lowercase().starts_with(&words));
-            known.truncate(PLACES);
-        }
-        let before = std::mem::take(&mut self.groups);
-        self.groups.push(Group { name: "Go to", hits: known });
         self.asking.clear();
         cx.notify();
+        let mut known = known(cx);
         if words.is_empty() {
+            (self.known, self.filter, self.results) = (known, 0, Results::default());
+            self.sections.clear();
             return;
         }
-        for section in sections().filter(|section| section.is_for_me(cx)) {
+        // What begins with it comes first.
+        known.retain(|hit| hit.title.to_lowercase().contains(&small));
+        known.sort_by_key(|hit| !hit.title.to_lowercase().starts_with(&small));
+        known.truncate(PLACES);
+        self.known = if self.filter == 0 { known } else { Vec::new() };
+        self.ask_hub(cx);
+
+        let before = std::mem::take(&mut self.sections);
+        for section in sections().filter(|section| self.filter == 0 && section.is_for_me(cx)) {
             let Some(find) = section.find else { continue };
             // Until the answer is there, the last one stays, so that nothing flickers.
             let hits = before.iter().find(|group| group.name == section.name).map(|group| group.hits.clone());
-            let at = self.groups.len();
-            self.groups.push(Group { name: section.name, hits: hits.unwrap_or_default() });
-            let words = words.clone();
+            let at = self.sections.len();
+            self.sections.push(Group { name: section.name, hits: hits.unwrap_or_default() });
+            let words = small.clone();
             self.asking.push(cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(PAUSE).await;
                 let found = cx.update(|cx| find(&words, cx)).await;
-                let _ = this.update(cx, |this, cx| {
-                    this.groups[at].hits = found;
-                    this.chosen = this.chosen.min(this.hits(cx).len().saturating_sub(1));
-                    cx.notify();
-                });
+                let _ = this.update(cx, |this, cx| this.change(cx, |this| this.sections[at].hits = found));
             }));
+        }
+    }
+
+    /// Asks for the words first, and for what they mean as soon as somebody stops typing.
+    fn ask_hub(&mut self, cx: &mut Context<Self>) {
+        let session = Account::session(cx);
+        let kinds = FILTERS[self.filter].kinds.iter().map(|kind| kind.to_string()).collect();
+        let text = self.words.read(cx).value().trim().to_owned();
+        let quick = Find { text, kinds, most: AT_FIRST, is_typing: true, ..Find::default() };
+        self.results.is_loading = true;
+        self.asking.push(cx.spawn(async move |this, cx| {
+            for (pause, is_typing) in [(PAUSE, true), (THOUGHT, false)] {
+                cx.background_executor().timer(pause).await;
+                let (session, find) = (session.clone(), Find { is_typing, ..quick.clone() });
+                let answer = cx.update(|cx| online(cx, async move { session.find(&find).await })).await;
+                let is_there = this.update(cx, |this, cx| {
+                    this.change(cx, |this| {
+                        this.results.is_loading = is_typing;
+                        if let Ok(finds) = answer {
+                            (this.results.finds, this.results.total) = (finds.finds, finds.total);
+                        }
+                    });
+                });
+                if is_there.is_err() {
+                    return;
+                }
+            }
+        }));
+    }
+
+    /// The next page.
+    fn find_more(&mut self, cx: &mut Context<Self>) {
+        if self.results.is_loading {
+            return;
+        }
+        self.results.is_loading = true;
+        let session = Account::session(cx);
+        let find = Find {
+            text: self.words.read(cx).value().trim().to_owned(),
+            kinds: FILTERS[self.filter].kinds.iter().map(|kind| kind.to_string()).collect(),
+            skip: self.results.finds.len() as u32,
+            most: MORE,
+            ..Find::default()
+        };
+        let answer = online(cx, async move { session.find(&find).await });
+        self.asking.push(cx.spawn(async move |this, cx| {
+            let answer = answer.await;
+            let _ = this.update(cx, |this, cx| {
+                this.change(cx, |this| {
+                    this.results.is_loading = false;
+                    if let Ok(finds) = answer {
+                        this.results.finds.extend(finds.finds);
+                        this.results.total = finds.total;
+                    }
+                });
+            });
+        }));
+        cx.notify();
+    }
+
+    /// Changes what is in the list. What somebody chose stays chosen, wherever it is then.
+    fn change(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Self)) {
+        let before = self.hits(cx).into_iter().nth(self.chosen).filter(|_| self.has_moved);
+        change(self);
+        let hits = self.hits(cx);
+        let is_same =
+            |hit: &Hit| before.as_ref().is_some_and(|before| (&before.title, &before.note) == (&hit.title, &hit.note));
+        self.chosen = hits.iter().position(is_same).unwrap_or_else(|| self.chosen.min(hits.len().saturating_sub(1)));
+        cx.notify();
+    }
+
+    fn turn_to(&mut self, filter: usize, cx: &mut Context<Self>) {
+        if self.words.read(cx).value().trim().is_empty() {
+            return;
+        }
+        if self.filter != filter {
+            // What was found of the last kind is none of this one.
+            (self.filter, self.results) = (filter, Results::default());
+            self.sections.clear();
+            self.look(cx);
         }
     }
 
     /// Everything in the list, in its order. To ask comes last if somebody looks for something, and first if they say a
     /// whole sentence, because that is what Enter does.
     fn groups(&self, cx: &App) -> Vec<Group> {
-        let mut groups: Vec<_> = self.groups.iter().filter(|group| !group.hits.is_empty()).cloned().collect();
         let words = self.words.read(cx).value().trim().to_owned();
+        let mut groups = vec![Group { name: "Go to", hits: self.known.clone() }];
         if words.is_empty() {
             return groups;
         }
-        let is_place = self
-            .groups
-            .first()
-            .is_some_and(|known| known.hits.iter().any(|hit| hit.title.to_lowercase() == words.to_lowercase()));
+        let results = self.results.finds.iter().map(|found| hit(found, cx)).collect();
+        let others = self.sections.iter().map(|group| {
+            let hits = group.hits.iter().take(FROM_SECTION).cloned().collect();
+            Group { name: group.name, hits }
+        });
+        groups.push(Group { name: RESULTS, hits: results });
+        groups.extend(others);
+        groups.retain(|group| !group.hits.is_empty());
+
+        let is_place = self.known.iter().any(|hit| hit.title.to_lowercase() == words.to_lowercase());
         let at = if is_said_to_somebody(&words) && !is_place { 0 } else { groups.len() };
-        let ask = Hit {
-            icon: Icon::Sparkle,
-            color: Some(cx.style().colors.accent_text),
-            title: format!("Ask your assistant: {words}").into(),
-            note: "".into(),
-            open: Rc::new(move |_, cx| hub_chat_ui::ask(words.clone(), cx)),
-        };
+        let mut ask = Hit::new(Icon::Sparkle, format!("Ask your assistant: {words}"), "", move |_, cx| {
+            hub_chat_ui::ask(words.clone(), cx);
+        });
+        ask.color = Some(cx.style().colors.accent_text);
         groups.insert(at, Group { name: "", hits: vec![ask] });
         groups
     }
@@ -227,6 +371,7 @@ impl Finder {
     fn step(&mut self, by: isize, cx: &mut Context<Self>) {
         let count = self.hits(cx).len() as isize;
         if count > 0 {
+            self.has_moved = true;
             self.chosen = (self.chosen as isize + by).rem_euclid(count) as usize;
             // The words over each group are lines in the list too.
             let mut left = self.chosen;
@@ -261,6 +406,13 @@ impl Finder {
         let style = cx.style();
         let c = &style.colors;
         let is_chosen = index == self.chosen;
+        let light =
+            HighlightStyle { color: Some(c.text), font_weight: Some(FontWeight::SEMIBOLD), ..Default::default() };
+        let text = (!hit.text.is_empty()).then(|| {
+            let marks = hit.marks.iter().map(|range| (range.clone(), light));
+            let text = gpui_kit::StyledText::new(hit.text.clone()).with_highlights(marks);
+            div().truncate().text_caption(&style).text_color(c.text_secondary).child(text)
+        });
         div()
             .id(("hit", index))
             .role(Role::ListItem)
@@ -269,19 +421,31 @@ impl Finder {
             .flex_none()
             .items_center()
             .gap(px(12.))
-            .h(LINE)
+            .h(if hit.text.is_empty() { LINE } else { HIGH_LINE })
             .px(px(12.))
             .rounded(style.metrics.control_radius)
             .when(is_chosen, |this| this.bg(c.selected))
             .on_mouse_move(cx.listener(move |this, _, _, cx| {
                 if this.chosen != index {
-                    this.chosen = index;
+                    (this.chosen, this.has_moved) = (index, true);
                     cx.notify();
                 }
             }))
             .on_click(cx.listener(move |this, _, window, cx| this.take(index, window, cx)))
-            .child(hit.icon.size(px(16.)).flex_none().text_color(hit.color.unwrap_or(c.text_secondary)))
-            .child(div().flex_1().min_w_0().truncate().text_body(&style).child(hit.title.clone()))
+            .child(div().flex_none().flex().justify_center().w(px(28.)).child(match hit.picture {
+                Some(picture) => self.shelf.square(picture, px(28.), hit.icon, cx),
+                None => {
+                    let icon = hit.icon.size(px(16.)).text_color(hit.color.unwrap_or(c.text_secondary));
+                    icon.into_any_element()
+                }
+            }))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().truncate().text_body(&style).child(hit.title.clone()))
+                    .children(text),
+            )
             .child(
                 div()
                     .flex_none()
@@ -293,6 +457,111 @@ impl Finder {
             )
             .into_any_element()
     }
+
+    /// Fetches the next page, and leaves the list as it is.
+    fn more(&self, left: u32, cx: &mut Context<Self>) -> AnyElement {
+        let style = cx.style();
+        let c = &style.colors;
+        div()
+            .id("more")
+            .role(Role::Button)
+            .flex()
+            .flex_none()
+            .items_center()
+            .h(px(32.))
+            .pl(px(52.))
+            .rounded(style.metrics.control_radius)
+            .cursor_pointer()
+            .text_caption(&style)
+            .text_color(c.accent_text)
+            .hover(|this| this.bg(c.subtle_hover))
+            .on_click(cx.listener(|this, _, _, cx| this.find_more(cx)))
+            .child(if self.results.is_loading { "Searching…".into() } else { format!("Show more ({left})") })
+            .into_any_element()
+    }
+
+    fn filter_named(&self, at: usize, name: &'static str, cx: &mut Context<Self>) -> AnyElement {
+        let style = cx.style();
+        let c = &style.colors;
+        let is_on = self.filter == at;
+        div()
+            .id(("filter", at))
+            .role(Role::Button)
+            .aria_label(name)
+            .px(px(9.))
+            .py(px(3.))
+            .rounded_full()
+            .cursor_pointer()
+            .text_caption(&style)
+            .text_color(if is_on { c.accent_text } else { c.text_secondary })
+            .when(is_on, |this| this.bg(c.selected))
+            .when(!is_on, |this| this.hover(|this| this.bg(c.subtle_hover)))
+            .on_click(cx.listener(move |this, _, _, cx| this.turn_to(at, cx)))
+            .child(name)
+            .into_any_element()
+    }
+}
+
+/// The photo to show for it.
+fn picture(found: &Found) -> Option<Uuid> {
+    matches!(found.kind.as_str(), "photo" | "video" | "picture").then_some(found.id)
+}
+
+/// Something that the hub found. What has no place of its own in the app, the assistant tells about.
+fn hit(found: &Found, cx: &App) -> Hit {
+    let thing = Reference::from(found);
+    let title = if found.title.is_empty() { &found.text } else { &found.title };
+    let mut note: Vec<String> = found.page.map(|page| format!("Page {page}")).into_iter().collect();
+    note.extend(Some(&found.within).filter(|within| !within.is_empty()).cloned());
+    note.extend(found.at.map(|at| if found.kind == "event" { on(at) } else { ago(at) }));
+    let way = thing.way(cx);
+    let asked = format!("Show me “{title}”");
+    let mut hit = Hit::new(thing.icon(), title.clone(), note.join(" · "), move |window, cx| match &way {
+        Some(way) => way(window, cx),
+        None => hub_chat_ui::ask(asked.clone(), cx),
+    });
+    hit.picture = picture(found);
+    // The words are often only the title once more. And what a database says about something is only worth reading if it
+    // is what somebody looks for.
+    let is_worth_it = !found.text.is_empty() && (found.source != "home" || !found.marks.is_empty());
+    if *title != found.text && is_worth_it {
+        let (text, marks) = plain(&found.text, &found.marks);
+        (hit.text, hit.marks) = (text.into(), marks);
+    }
+    hit
+}
+
+/// The text without the signs of Markdown, and where the marks are in it then.
+fn plain(text: &str, marks: &[(u32, u32)]) -> (String, Vec<Range<usize>>) {
+    let mut plain = String::with_capacity(text.len());
+    // Where each byte of the text has gone.
+    let mut places = Vec::with_capacity(text.len() + 1);
+    let mut rest = text.chars().peekable();
+    while let Some(letter) = rest.next() {
+        places.extend(std::iter::repeat_n(plain.len(), letter.len_utf8()));
+        let is_after_space = plain.is_empty() || plain.ends_with(' ');
+        // A dash between two spaces is one of a list, because the text is on one line.
+        let is_sign = matches!(letter, '*' | '#' | '`' | '|')
+            || is_after_space && (letter == ' ' || letter == '-' && rest.peek() == Some(&' '));
+        if !is_sign {
+            plain.push(letter);
+        }
+    }
+    places.push(plain.len());
+    let moved = |(from, to): &(u32, u32)| {
+        let range = *places.get(*from as usize)?..*places.get(*to as usize)?;
+        (!range.is_empty()).then_some(range)
+    };
+    let marks = marks.iter().filter_map(moved).collect();
+    (plain, marks)
+}
+
+/// Such as `Fri 14 Feb 2027, 18:00`. The year is only there if it is another one, and the time if there is one.
+fn on(at: Timestamp) -> String {
+    let (at, now) = (at.to_zoned_datetime(TimeZone::system()), ZonedDateTime::now());
+    let day = at.strftime(if at.year() == now.year() { "%a %-d %b" } else { "%a %-d %b %Y" });
+    let time = if at.time() == Time::midnight() { String::new() } else { at.strftime(", %H:%M").to_string() };
+    format!("{day}{time}")
 }
 
 /// Whether this is a question or something to do, and not a few words to look for. It goes by the form alone, so that it
@@ -304,53 +573,53 @@ fn is_said_to_somebody(words: &str) -> bool {
 
 /// Every place to go and everything that can be made, whoever looks for it.
 fn known(cx: &mut App) -> Vec<Hit> {
-    let hit = |icon, title: SharedString, note: SharedString, open: Rc<dyn Fn(&mut Window, &mut App)>| Hit {
-        icon,
-        color: None,
-        title,
-        note,
-        open,
-    };
-    let mine = || sections().filter(|section| section.is_for_me(cx));
     let mut known = Vec::new();
-    known.push(hit(Icon::Home, "Home".into(), keys("Ctrl+1").into(), Rc::new(|_, cx| desk::show_home(cx))));
-    let mut places = places(cx);
-    // What is part of another one, or not on Home, can be gone to as well, but has no number.
-    let numbered = places.len();
-    places.extend(mine().filter(|section| section.within.is_some() || section.unlisted));
-    for (index, section) in places.into_iter().enumerate() {
-        let number = index + 2;
-        let note = if index < numbered && number <= 9 { keys(&format!("Ctrl+{number}")) } else { String::new() };
-        let id = section.id;
-        known.push(hit(section.icon, section.name.into(), note.into(), Rc::new(move |_, cx| hub_app::go_to(id, cx))));
+    known.push(Hit::new(Icon::Home, "Home", keys("Ctrl+1"), |_, cx| desk::show_home(cx)));
+    // What is pinned comes first and has a number. The others say what they are for.
+    let pinned = dock::pinned(cx);
+    let has_keys = |index: usize| index < pinned.len().min(8);
+    let others = dock::all(cx).into_iter().filter(|entry| pinned.iter().all(|other| other.key != entry.key));
+    for (index, entry) in pinned.iter().cloned().chain(others).enumerate() {
+        let note = if has_keys(index) { keys(&format!("Ctrl+{}", index + 2)).into() } else { entry.about };
+        let key = entry.key;
+        known.push(Hit::new(entry.icon, entry.name, note, move |_, cx| desk::open(&key, cx)));
     }
+    for section in sections().filter(|section| section.unlisted && section.is_for_me(cx)) {
+        let go = move |_: &mut Window, cx: &mut App| hub_app::go_to(section.id, cx);
+        known.push(Hit::new(section.icon, section.name, "", go));
+    }
+    let mine = || sections().filter(|section| section.is_for_me(cx));
     for section in mine() {
         if let Some(create) = section.create {
             let id = section.id;
             let make = move |_: &mut Window, cx: &mut App| {
                 go_to_and(id, move |window, cx| (create.make)(window, cx), cx);
             };
-            known.push(hit(Icon::Add, create.name.into(), section.name.into(), Rc::new(make)));
+            known.push(Hit::new(Icon::Add, create.name, section.name, make));
+        }
+    }
+    for section in mine() {
+        for part in section.parts {
+            let id = section.id;
+            let go = move |_: &mut Window, cx: &mut App| match part.enter {
+                Some(enter) => go_to_and(id, enter, cx),
+                None => hub_app::go_to(id, cx),
+            };
+            known.push(Hit::new(part.icon, part.name, section.name, go));
         }
     }
     let settings: Vec<_> = mine().filter(|section| section.setting).copied().collect();
-    let screens = Screens::all(cx).read(cx).list().to_vec();
-    for screen in screens {
-        let id = screen.id;
-        let icon = hub_screens_ui::icon(&screen.icon);
-        known.push(hit(icon, screen.name.into(), "".into(), Rc::new(move |_, cx| hub_app::go_to_screen(id, cx))));
-    }
     for section in settings {
         let go = move |_: &mut Window, cx: &mut App| hub_app::go_to(section.id, cx);
-        known.push(hit(section.icon, section.name.into(), "Settings".into(), Rc::new(go)));
+        known.push(Hit::new(section.icon, section.name, "Settings", go));
     }
     for name in window_sets(cx) {
-        let title = format!("Open “{name}”").into();
-        let open = Rc::new(move |_: &mut Window, cx: &mut App| open_window_set(&name, cx));
-        known.push(hit(Icon::Named("window-set"), title, "Saved layout".into(), open));
+        let title = format!("Open “{name}”");
+        let open = move |_: &mut Window, cx: &mut App| open_window_set(&name, cx);
+        known.push(Hit::new(Icon::Named("window-set"), title, "Saved layout", open));
     }
     let mut command = |icon, title: &'static str, shortcut: &str, open: fn(&mut Window, &mut App)| {
-        known.push(hit(icon, title.into(), keys(shortcut).into(), Rc::new(open)));
+        known.push(Hit::new(icon, title, keys(shortcut), open));
     };
     command(Icon::Window, "Duplicate window", "Ctrl+Shift+N", show_twice);
     command(Icon::Undo, "Reopen closed tab", "Ctrl+Shift+T", |_, cx| bring_back(cx));
@@ -384,7 +653,17 @@ impl Render for Finder {
                 lines.push(self.line(index, hit, cx));
                 index += 1;
             }
+            let left = self.results.total.saturating_sub(self.results.finds.len() as u32);
+            if group.name == RESULTS && left > 0 {
+                lines.push(self.more(left, cx));
+            }
         }
+        let has_words = !self.words.read(cx).value().trim().is_empty();
+        let filters = has_words.then(|| {
+            let names = FILTERS.iter().enumerate().map(|(at, filter)| self.filter_named(at, filter.name, cx));
+            let names: Vec<_> = names.collect();
+            div().relative().flex().flex_none().gap(px(4.)).px(px(12.)).pt(px(8.)).children(names)
+        });
         let card = div()
             .relative()
             .flex()
@@ -419,6 +698,7 @@ impl Render for Finder {
                             .line_height(px(26.)),
                     ),
             )
+            .children(filters)
             .child(
                 div()
                     .id("hits")
@@ -432,7 +712,7 @@ impl Render for Finder {
                     .children(lines),
             );
         div()
-            .key_context("Search")
+            .key_context(CONTEXT)
             .size_full()
             .p(FLOATING_SHADOW)
             .font_family(style.text_font.clone())
@@ -442,6 +722,12 @@ impl Render for Finder {
             .on_action(cx.listener(|this, _: &Down, _, cx| this.step(1, cx)))
             .on_action(cx.listener(|this, _: &Take, window, cx| this.take(this.chosen, window, cx)))
             .on_action(cx.listener(|_, _: &Leave, window, cx| Self::close(window, cx)))
+            .on_action(cx.listener(|this, _: &NextFilter, _, cx| {
+                this.turn_to((this.filter + 1) % FILTERS.len(), cx);
+            }))
+            .on_action(cx.listener(|this, _: &LastFilter, _, cx| {
+                this.turn_to((this.filter + FILTERS.len() - 1) % FILTERS.len(), cx);
+            }))
             .on_mouse_down(MouseButton::Left, cx.listener(|_, _, window, cx| Self::close(window, cx)))
             .child(card)
             .with_animation("comes-in", Animation::new(PAGE).with_easing(settle), |this, t| {
@@ -453,6 +739,16 @@ impl Render for Finder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_signs_of_markdown_are_left_out() {
+        let text = "… - To fill up the **boiler**, open the tap - *Blåser* # Ås";
+        let at = |word: &str| text.find(word).map(|from| (from as u32, (from + word.len()) as u32)).unwrap();
+        let (plain, marks) = plain(text, &[at("boiler"), at("Blåser"), at("Ås")]);
+        assert_eq!(plain, "… To fill up the boiler, open the tap Blåser Ås");
+        assert_eq!(marks.into_iter().map(|mark| &plain[mark]).collect::<Vec<_>>(), ["boiler", "Blåser", "Ås"]);
+        assert_eq!(super::plain("well-known 5 - 3", &[]).0, "well-known 5 3");
+    }
 
     #[test]
     fn a_sentence_is_for_the_ai_and_a_few_words_are_looked_for() {

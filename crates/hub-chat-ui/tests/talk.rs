@@ -19,6 +19,7 @@ fn conversation(state: ConversationState) -> Conversation {
         state,
         problem: None,
         model: None,
+        project: None,
         computer: None,
         archived: false,
         created_at: Timestamp::UNIX_EPOCH,

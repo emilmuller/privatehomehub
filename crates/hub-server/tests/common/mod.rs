@@ -118,6 +118,7 @@ pub fn config(data: &Path, listen: &str) -> Config {
         models: std::env::var_os("HUB_TEST_VISION").map(PathBuf::from),
         no_photo_search: std::env::var_os("HUB_TEST_VISION").is_none(),
         no_photo_reading: std::env::var_os("HUB_TEST_VISION").is_none(),
+        no_search_model: std::env::var_os("HUB_TEST_VISION").is_none(),
         allow_local_web: true,
         updates_from: None,
         kept: false,
@@ -180,7 +181,12 @@ pub async fn connect(options: &PgConnectOptions) -> PgConnection {
 
 /// The harness's own books about an account.
 pub async fn books(hub: &TestHub, user: uuid::Uuid) -> PgConnection {
-    let name = format!("chats_{}", &user.simple().to_string()[18..]);
+    database(hub, "chats", user).await
+}
+
+/// One of the databases that every account has for itself.
+pub async fn database(hub: &TestHub, kind: &str, user: uuid::Uuid) -> PgConnection {
+    let name = format!("{kind}_{}", &user.simple().to_string()[18..]);
     let password = std::fs::read_to_string(hub.folder.path().join(format!("secrets/database-{name}"))).unwrap();
     connect(&ai_role(hub.folder.path()).username(&name).password(&password).database(&name)).await
 }

@@ -169,6 +169,9 @@ pub struct TreeItem {
     pub content: Option<Bytes>,
     /// See [`File::taken_at`].
     pub taken_at: Timestamp,
+    /// When its content last changed. `None` as long as it is the one that came first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edited_at: Option<Timestamp>,
     /// Another one after every change.
     pub revision: u64,
 }
