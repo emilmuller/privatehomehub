@@ -13,8 +13,8 @@ use gpui_kit::{
     Subscription, Task, Window, actions, div, px,
 };
 use hub_app::{
-    Account, InTab, Loaded, ToShare, audiences, can_undo, failure, keep_in, online, seen_by, seen_by_icon, share,
-    words::many,
+    Account, InTab, Loaded, ToShare, audiences, can_undo, faces, failure, keep_in, online, seen_by, seen_by_icon,
+    share, words::many,
 };
 use hub_client::protocol::{
     Audience, homes,
@@ -519,7 +519,14 @@ impl WikiPages {
                     this.move_page(card, String::new(), cx);
                 }
             }))
-            .child(side_heading(seen_by(of, cx), cx))
+            .child(
+                div()
+                    .flex()
+                    .items_end()
+                    .pr(px(8.))
+                    .child(side_heading(seen_by(of, cx), cx).flex_1().min_w_0().truncate())
+                    .children(faces(of, 14., c.side, cx)),
+            )
             .into_any_element()
     }
 

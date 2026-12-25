@@ -1,7 +1,7 @@
 //! Photographs in which something moves.
 
 use anyhow::{Context, Result};
-use hub_gpu::{COLOUR, Gpu, Painter, Picture, Print, wgpu};
+use hub_gpu::{COLOUR, Gpu, Painter, Paper, wgpu};
 use hub_themes::{Air, Moves, Photo};
 use image::{DynamicImage, ImageFormat};
 
@@ -21,6 +21,11 @@ pub(crate) struct Hung {
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct Shown([[f32; 4]; 4]);
+
+/// The photograph as it is.
+pub(crate) fn file(name: &str) -> Option<&'static [u8]> {
+    files(name).map(|[photo, ..]| photo)
+}
 
 /// The photograph, its sky, and what moves in it. `photos/prepare.py` makes them.
 fn files(name: &str) -> Option<[&'static [u8]; 3]> {
@@ -71,11 +76,11 @@ impl Hung {
         })
     }
 
-    pub fn draw(&self, gpu: &Gpu, print: &Print, shot: &Shot) -> Result<Picture> {
+    pub fn draw(&self, gpu: &Gpu, onto: &Paper, shot: &Shot) {
         let shown = gpu.uniform(bytemuck::bytes_of(&self.shown(shot)));
         let mut sources = vec![shown.as_entire_binding(), wgpu::BindingResource::Sampler(&self.sampler)];
         sources.extend(self.maps.iter().map(wgpu::BindingResource::TextureView));
-        print.paint(gpu, &[], &[(&self.painter, &sources)])
+        gpu.paint(&[], onto, &[(&self.painter, &sources)]);
     }
 
     fn shown(&self, shot: &Shot) -> Shown {

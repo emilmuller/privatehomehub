@@ -1,7 +1,7 @@
 //! Shows a page to other people at home. It moves into their database, with all of its versions and everything that was
 //! made for it.
 
-use hub_home::{HomeError, Moving, move_between, own_tables};
+use hub_home::{HomeError, Moving, may_move, move_between, own_tables};
 use hub_protocol::Audience;
 use serde_json::Map;
 use uuid::Uuid;
@@ -30,20 +30,6 @@ fn refuse<T>(why: impl Into<String>) -> Result<T, ScreenError> {
     Err(ScreenError::Refused(why.into()))
 }
 
-/// Everyone sees what somebody shows to all of them. Anything else takes it away from someone, and only whoever added it
-/// can do that.
-pub(crate) fn may_move(
-    asking: Asking,
-    added_by: Option<Uuid>,
-    now: Audience,
-    audience: Audience,
-) -> Result<(), ScreenError> {
-    if audience == Audience::Home || now == Audience::Private || added_by == Some(asking.person) {
-        return Ok(());
-    }
-    refuse("Only the person who added this can hide it from others")
-}
-
 /// Why something has to stay is for people to read.
 pub(crate) fn told(error: HomeError) -> ScreenError {
     match error {
@@ -65,7 +51,7 @@ impl Screens {
         if origin.is_included {
             return refuse("This page is included for everyone, so you can't change who sees it");
         }
-        may_move(asking, origin.made_by, kept.audience, audience)?;
+        may_move(origin.made_by, asking.person, kept.audience, audience).map_err(told)?;
         if row.brings().replaces.is_some() {
             return refuse("This replaces a page of the app. Ask the assistant to change who sees it");
         }

@@ -19,10 +19,10 @@ use hub_client::{
     Session,
     protocol::{Audience, NewFolder},
 };
-use hub_ui::{ActiveStyle, Button, Icon, StyledText, glass, progress_ring};
+use hub_ui::{ActiveStyle, Button, Icon, StyledText, glass, motion::spring, progress_ring};
 use uuid::Uuid;
 
-use crate::{files::FILES, motion::spring, photos};
+use crate::{files::FILES, photos};
 
 /// For [`now_doing`].
 const DOING: &str = "uploads";

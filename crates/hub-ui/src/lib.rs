@@ -21,10 +21,12 @@ mod assistant_icon;
 mod busy;
 mod button;
 mod choose;
+mod chosen;
 mod code_colors;
 mod code_field;
 mod colors;
 mod copyable;
+mod covered;
 pub mod daylight;
 mod details;
 mod dialog;
@@ -46,6 +48,7 @@ mod lasso;
 mod list_keys;
 pub mod live;
 pub mod motion;
+mod moving;
 mod name;
 mod nearby;
 mod on_photo;
@@ -82,6 +85,7 @@ pub use choose::{
     Choice, DateField, Menu, ON_OFF, Picked, Pictured, RightClickMenu, Segmented, date_state, floats, flyout, menu,
     menu_at, menu_layer, on_off, open_menu, options, switch,
 };
+pub use chosen::{Chosen, choose_button, chosen_bar};
 pub use code_colors::code_colors;
 pub use code_field::CodeField;
 pub use colors::{Colors, contrast, legible};
@@ -110,6 +114,7 @@ pub use icon_choice::{IconChoice, IconChosen, fitting_icon};
 pub use in_view::InView;
 pub use lasso::{Lasso, Lassoed, begin as begin_lasso, give_up as give_up_lasso, lasso, on_scrolled};
 pub use list_keys::{ListKey, ListKeys, Rows};
+pub use moving::MovingPicture;
 pub use name::AskName;
 pub use nearby::Nearby;
 pub use on_photo::{OnPhoto, by_night, on_photo, over_photo};
@@ -146,7 +151,7 @@ pub use turn::{Arrival, Coming, PATIENCE, Turn, turns};
 pub use watch::mark;
 pub use window::{
     CAN_STAY_ON_TOP, TitleBar, app_window_options, keep_on_top, let_others_come_to_front, mark_windows, number_of,
-    remove_system_shadow, screen_in_use, see_through, set_title, window_buttons,
+    remove_system_shadow, screen_in_use, see_through, set_title, window_buttons, window_options,
 };
 pub use window_icon::{icon_png, keep_icon_file, set_window_face, set_window_icon};
 

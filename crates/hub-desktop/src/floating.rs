@@ -11,7 +11,7 @@ use gpui_kit::{
 use hub_ui::{
     ActiveStyle, FLOATING_SHADOW, StyledText, floating_sheet, glides,
     motion::{PAGE, settle},
-    remove_system_shadow, screen_in_use, see_through,
+    remove_system_shadow, screen_in_use, see_through, window_options,
 };
 
 /// Those that are open, by their kind.
@@ -55,7 +55,7 @@ pub fn toggle<V: Render + 'static>(
             is_minimizable: false,
             display_id: display.map(|display| display.id()),
             window_background: WindowBackgroundAppearance::Transparent,
-            ..Default::default()
+            ..window_options()
         };
         let opening = gpui_kit::open_window(options, cx, move |window, cx| {
             remove_system_shadow(window);

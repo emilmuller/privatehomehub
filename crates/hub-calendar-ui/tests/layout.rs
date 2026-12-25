@@ -17,6 +17,7 @@ fn occurrence(when: When) -> Occurrence {
     Occurrence {
         calendar: Uuid::nil(),
         event: None,
+        audience: None,
         original: None,
         title: String::new(),
         when,

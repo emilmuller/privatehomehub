@@ -14,8 +14,8 @@ use gpui_kit::{
 };
 use hub_app::{
     Account, BRING, Create, DraggedFiles, Loaded, OtherHomes, Section, ToShare, ask_hub, can_undo, could_not_load,
-    did_not_work, failure, go_to, go_to_and, gone, hide_shared, keep, keep_in, offer_access, on_change, online,
-    seen_by, seen_by_icon, share, show, soon, words,
+    did_not_work, each, each_of, failure, go_to, go_to_and, gone, hide_shared, keep, keep_in, offer_access, on_change,
+    online, seen_by, seen_by_icon, share, show, soon, words,
 };
 use hub_client::{
     Error, Session, Topics,
@@ -27,20 +27,20 @@ use hub_client::{
 };
 use hub_talk_ui::Listener;
 use hub_ui::{
-    ActiveStyle, AfterClick, AskName, Avatar, Button, Edge, Field, Icon, Kind, Lasso, Lassoed, ListKey, ListKeys,
-    Notice, Picked, Reachable, Scrolls, Side, StyledText, Tone, Toolbar, begin_lasso, give_up_lasso, high,
-    is_searching, lasso, list_room, on_scrolled, open_menu, page_width, progress_ring, pt, screen, side, side_icon,
-    side_item, side_title, smooth, switch, with_list,
+    ActiveStyle, AfterClick, AskName, Avatar, Button, Chosen, Edge, Field, Icon, Kind, Lasso, Lassoed, ListKey,
+    ListKeys, Notice, Picked, Reachable, Scrolls, Side, StyledText, Tone, Toolbar, begin_lasso, chosen_bar,
+    give_up_lasso, high, is_searching, lasso, list_room,
+    motion::{mix, spring},
+    on_scrolled, open_menu, page_width, progress_ring, pt, screen, side, side_icon, side_item, side_title, smooth,
+    switch, with_list,
 };
 use jiff::{Timestamp, ToSpan, civil::Date, tz::TimeZone};
 use uuid::Uuid;
 
 use crate::{
-    chosen::{Chosen, bar, each, each_of},
     cover::{follow, photo, portrait as portrait_of, shade},
     files::as_photo,
     library::Library,
-    motion::mix,
     on_home::show_on_home,
     order::{Order, OrderEvent, OrderRow},
     pick,
@@ -1157,7 +1157,7 @@ impl Photos {
         let away = card.front.is_some();
         let cover = card.front.or(on_wall);
         let hovered = window.use_keyed_state(("card", n), cx, |_, _| false);
-        let lift = crate::motion::spring(("card-lift", n), f32::from(*hovered.read(cx)), window, cx);
+        let lift = spring(("card-lift", n), f32::from(*hovered.read(cx)), window, cx);
         let opens = card.opens;
         let title = card.title.clone();
         let album = if let Showing::Album(id) = &opens { Some(*id) } else { None };
@@ -1410,7 +1410,7 @@ impl Photos {
                     .on_click(cx.listener(move |this, _, _, cx| this.leave_album(album, cx)))
                     .into_any_element()
             }));
-            return bar(count, |_: &mut Window, _: &mut App| keep, none, window, cx);
+            return chosen_bar(count, |_: &mut Window, _: &mut App| keep, none, window, cx);
         }
         let chosen = self.shown.iter().flat_map(|shown| shown.iter()).filter(|p| self.chosen.contains(&p.id));
         // An album belongs to those who see it, and so does each photo in it.
@@ -1470,7 +1470,7 @@ impl Photos {
                 trash.into_any_element(),
             ]
         };
-        bar(count, actions, none, window, cx)
+        chosen_bar(count, actions, none, window, cx)
     }
 
     fn nothing(&self, cx: &mut Context<Self>) -> AnyElement {

@@ -440,13 +440,17 @@ impl People {
             .child(div().grid().grid_cols(columns).gap(px(12.)).children(people))
     }
 
-    /// Who the invitation is for. Everything after that is different.
+    /// Who somebody wants to add. Everything after that is different.
     fn ask_whom(this: &Entity<Self>, cx: &App) -> AnyElement {
-        let choices = [
-            Picked::from("Someone at home").icon(Icon::Person).note("With an account or without one"),
-            Picked::from("Contact").icon(Icon::Phone).note("A doctor, a school or a friend, with their phone number"),
-            Picked::from("Another home").icon(Icon::Named("homes")).note("Friends or family with their own hub"),
+        let mut choices = vec![
+            Picked::from("Someone at home").icon(Icon::Person).note("Everyone at home can see them"),
+            Picked::from("Contact").icon(Icon::Phone).note("Only you can see them until you share them"),
         ];
+        // Only administrators connect homes.
+        if cx.global::<Account>().me.role.is_in_charge() {
+            let home = Picked::from("Another home").icon(Icon::Named("homes"));
+            choices.push(home.note("Friends or family with their own hub"));
+        }
         let this = this.clone();
         let pick = move |index: usize, window: &mut Window, cx: &mut App| {
             this.update(cx, |this, cx| {
@@ -480,7 +484,7 @@ impl People {
             move |_: &mut Window, cx: &mut App| {
                 let style = cx.style();
                 let Self { name, born, is_at_home, gets_account, adding, trouble, .. } = this.read(cx);
-                if is_in_charge && !is_at_home {
+                if !is_at_home {
                     return Self::ask_whom(&this, cx);
                 }
                 let account = is_in_charge.then(|| {
@@ -555,8 +559,7 @@ impl People {
                     .into_any_element()
             }
         };
-        let (icon, words) = if is_in_charge { (Icon::PersonAdd, "Invite") } else { (Icon::Add, "Add person") };
-        let trigger = Button::new("new", words).primary().icon(icon).folds();
+        let trigger = Button::new("new", "Add").primary().icon(Icon::PersonAdd).folds();
         flyout("somebody-else", trigger, Anchor::TopRight, content, cx).open(self.asks).on_open_change(
             move |open, window, cx| {
                 this.update(cx, |this, cx| {
