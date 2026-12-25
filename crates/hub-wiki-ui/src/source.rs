@@ -76,7 +76,7 @@ pub fn way(source: &WikiSource, cx: &App) -> Option<Go> {
         kind: source.kind.clone(),
         part: None,
         at: source.at,
-        is_private: false,
+        is_own: false,
     };
     reference.way(cx)
 }

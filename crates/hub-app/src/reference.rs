@@ -20,7 +20,7 @@ pub struct Reference {
     pub part: Option<Uuid>,
     pub at: Option<Timestamp>,
     /// Only this person can see it.
-    pub is_private: bool,
+    pub is_own: bool,
 }
 
 /// Opens it, from the window that is in front.
@@ -55,7 +55,7 @@ impl From<&Found> for Reference {
             kind: found.kind.clone(),
             part: found.part_id,
             at: found.at,
-            is_private: found.private,
+            is_own: found.own,
         }
     }
 }

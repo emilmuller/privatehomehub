@@ -46,13 +46,11 @@ fn thing_at(here: Here, title: SharedString) -> Thing {
 }
 
 fn opens(reference: &Reference, _: &App) -> Option<Go> {
+    let of = if reference.is_own { WikiOf::Mine } else { WikiOf::Home };
     let here = match reference.source.as_str() {
         // What is private on a page is found apart from the rest, and says which page it is.
-        "wiki" => {
-            let of = if reference.is_private { WikiOf::Mine } else { WikiOf::Home };
-            Here::Page(of, reference.part.unwrap_or(reference.id))
-        }
-        "memos" => Here::Memories,
+        "wiki" => Here::Page(of, reference.part.unwrap_or(reference.id)),
+        "memos" => Here::Memories(Some((of, reference.id))),
         _ => return None,
     };
     let title: SharedString = "Wiki".into();
