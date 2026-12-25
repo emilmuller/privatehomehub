@@ -44,6 +44,16 @@ pub struct Sheet {
     pub bytes: Vec<u8>,
 }
 
+impl Sheet {
+    fn ending(&self) -> String {
+        self.name.rsplit_once('.').map(|(_, ending)| ending.to_lowercase()).unwrap_or_default()
+    }
+
+    pub fn is_email(&self) -> bool {
+        self.mime == "message/rfc822" || self.ending() == "eml"
+    }
+}
+
 /// What a model gets to see of a letter.
 #[derive(Default)]
 pub struct Letter {
@@ -94,11 +104,11 @@ impl Letter {
 
     fn add(&mut self, sheet: &Sheet, depth: usize) -> Result<(), LetterError> {
         let damaged = || LetterError::Damaged(sheet.name.clone());
-        let ending = sheet.name.rsplit_once('.').map(|(_, ending)| ending.to_lowercase()).unwrap_or_default();
+        let ending = sheet.ending();
         let is = |mime: &str, endings: &[&str]| sheet.mime == mime || endings.contains(&ending.as_str());
         if sheet.bytes.starts_with(b"%PDF") || is("application/pdf", &["pdf"]) {
             self.add_pdf(&sheet.bytes).ok_or_else(damaged)
-        } else if is("message/rfc822", &["eml"]) {
+        } else if sheet.is_email() {
             self.add_mail(&sheet.bytes, depth).ok_or_else(damaged)
         } else if ending == "docx" {
             let text = word(&sheet.bytes).ok_or_else(damaged)?;
