@@ -68,7 +68,7 @@ pub use faces::forget_face;
 pub use facts::{HomeAssistant, HomeLocation, HomePeople, HomeWeather, OtherHomes, weather_icon};
 pub use half_written::{half_written, keep_half_written};
 pub use hub_ui::Sign;
-pub use in_use::{StaysOn, begin_to_use, longest_pause, stay_on};
+pub use in_use::{StaysOn, begin_to_use, keep_screen_on, longest_pause, stay_on};
 pub use kept::{keep, keep_in, kept, let_go};
 pub use loaded::Loaded;
 pub use news::{HubIs, every_minute, last_heard, on_any_change, on_change};

@@ -193,6 +193,7 @@ fn thing_menu(
     if let Some((first, _)) = offers.first_mut() {
         *first = first.clone().heading(why(placed));
     }
+    offers.push(full_screen());
     offers.push(customize());
     split(offers)
 }
@@ -262,6 +263,12 @@ fn wishes(hands: &Hands, placed: &HomePlaced) -> Offers {
 fn customize() -> (Picked, Run) {
     let open = does(|_, cx| desk::open_settings(sections::section(HOME_SCREEN.id), cx));
     (Picked::from("Customize Home…").icon(Icon::Settings).divided(), open)
+}
+
+/// For a screen on the wall. The display stays on as long as Home fills it.
+fn full_screen() -> (Picked, Run) {
+    let run = does(|window, _| window.toggle_fullscreen());
+    (Picked::from("Full screen").icon(Icon::Named("fullscreen")).keys("F11"), run)
 }
 
 /// What a click beside everything offers: what there is to do with what is behind it all, and with the whole page.
