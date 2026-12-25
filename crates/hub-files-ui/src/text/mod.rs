@@ -252,7 +252,8 @@ impl Reader {
     }
 
     fn can_edit(&self) -> bool {
-        self.file.as_ref().is_some_and(|file| file.within.is_none() && file.home.is_none())
+        let is_open = |file: &File| file.home.as_ref().is_none_or(|home| home.can_edit);
+        self.file.as_ref().is_some_and(|file| file.within.is_none() && is_open(file))
     }
 
     /// The file, and what the hub holds of it, if there is something else in the window.

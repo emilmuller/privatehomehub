@@ -268,7 +268,7 @@ impl Page {
         let icon = self.details_of(project, window, cx).read(cx).icon.clone();
         let style = cx.style();
         let c = &style.colors;
-        let whose = if project.private { (Icon::Lock, "Only you") } else { (Icon::People, "Everyone at home") };
+        let whose = if project.private { (Icon::Lock, "Private") } else { (Icon::People, "Everyone at home") };
         let name = div()
             .id("project-name")
             .min_w_0()
@@ -574,7 +574,7 @@ impl NewProjectForm {
         let style = cx.style();
         let this = cx.weak_entity();
         let choice =
-            Segmented::new("who", &["Only you", "Everyone at home"], self.is_shared.into(), move |index, _, cx| {
+            Segmented::new("who", &["Private", "Everyone at home"], self.is_shared.into(), move |index, _, cx| {
                 let _ = this.update(cx, |this, cx| {
                     this.is_shared = index == 1;
                     cx.notify();

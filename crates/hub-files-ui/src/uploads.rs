@@ -461,13 +461,13 @@ pub fn drop_zone(
             half(
                 Target { space: Space::Household, folder: None },
                 Icon::People,
-                "For everyone at home".into(),
-                "Everyone at home can see them.",
+                "Everyone at home".into(),
+                "Anyone at home can see them.",
             ),
             half(
                 Target { space: Space::Private, folder: None },
                 Icon::Lock,
-                "Only me".into(),
+                "Private".into(),
                 "Nobody else can see them, not even administrators.",
             ),
         ],

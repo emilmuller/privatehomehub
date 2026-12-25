@@ -646,6 +646,7 @@ The page for all of it is in Settings (`hub-import-ui`). What it does goes on wh
 - `combined`: everything in some other calendars. Each app user only gets what they may see of them.
 - `special_days` and `holidays`: days that `hub-dates` works out. Nothing is stored.
 - `provided`: another part of the hub fills it, which is a `Provider` (`provide.rs`): the weather, screens with a `calendar` function such as the chores, and photos. It says what people can choose, and the app draws the form for that. With an `offer`, a calendar with it is there from the beginning. What it returns has a `Look`: an event, something to tick off, a mark beside the date, or photos.
+- `shared`: a calendar of another home, see [Other homes](#other-homes). Its rows are in the same table too, and `homes.rs` keeps them in line.
 - `live`: a view in the database whose name starts with `calendar_`, with the columns `id`, `title`, `day` and optionally `yearly`. This is how anything with a date gets on the calendar, and birthdays are only the first example. The AI can add another one by creating a view. A view that breaks is reported, and the other calendars still show.
 
 **Holidays** are in `hub-dates/data`, packed by country, for a little over ten years. `tools/update_holidays.py` writes them from the open source library `holidays`. Where a state publishes a list that says something else, the list goes into `tools/official_holidays.json` and wins. Ready-made calendars that no library has, such as flag days, are rules in `ready_made.json`, each with its source.
@@ -764,6 +765,10 @@ People let the hub into the mailboxes they have elsewhere, and `hub-mail` keeps 
 
 **Its own work.** Schedules and watches put a notice into the inbox in the same transaction that plans the next time. A watch compares a query or web page without waking a model. Work that no person asked for has a daily limit of tokens. What is watched in a database is looked at as soon as the database says that something changed (`hub_live`), unless the schedule chose a fixed time of day. The AI may change what it watches, so changes wake it at most every five minutes in this way.
 
+**Tasks.** Anyone can write down what the AI should keep doing for them, in their own words (`tasks.rs`). A task is a schedule with a conversation of its own, in which the AI works out when it has to do what, and goes through what is there already. It never changes the words. Every time that the task does its work is another conversation, a run, which begins with the words, the AI's notes, what has happened, and what came of the last few runs. So a question that waits holds up nothing else, nothing from one mail gets into the answer to another, and a task that has run for a year costs no more than a new one. The small model does the regular part and gives single things to the better one, each in a run of its own (`hand_over`). Whatever a run changes is recorded and can be undone, like what the AI does without being asked. A task does not hear of what it changed itself (`touched`), and is paused when it runs unusually often. It is not a permission: sending mail, for instance, still depends on the mailbox and asks first. `Tasks` in `hub-chat-ui` shows the field and the list, in the assistant and in any section that wants the tasks about its kind of thing.
+
+**Everything new, and everything there is.** A schedule can watch for everything new of a kind, such as mail or photos. The hub compares nothing for that, so nothing is missed. For a thousand things that are there already, a script asks the small model the same question about each of them (`hub.ask_each`), in batches that see nothing but their own few things, and works with the answers.
+
 **Waiting and asking.** A schedule can also wait for something that is said in plain words, such as a mail from the garage or the day of the parents' evening. The hub writes down what the index hears of (`happenings.rs`), as far as that person may see it, and a small model says whether one of it is what somebody waits for. Only then the conversation goes on, with the same thread of thought as before. When somebody else at home knows the answer, the AI asks them in their own app, and their answer wakes the conversation in the same way, even days later.
 
 **Acting first.** Now and then a small model sees what is new, the calendar of the next four weeks, the few things that are planned for the half year after that, every day ahead in the tables of the home (`hub-index/src/ahead.rs`), and what is known about the person, and names one thing that is worth getting ready, or nothing (`initiative.rs`). The AI looks into it in a conversation where it can read everything, and ends with a suggestion with one button, with a report of what it did, or silently (`ideas.rs`). It may look up a few things on the web (a page counts once, a search twice, eight in all). A suggestion comes with a plan. After a press the AI goes on with that plan alone, without everything it has read. Suggestions and reports are a `Notice`, next to everything else that the hub noticed.
@@ -774,7 +779,7 @@ People let the hub into the mailboxes they have elsewhere, and `hub-mail` keeps 
 
 **The AI of the household.** What everyone shares is looked after once, by an account of the AI that belongs to nobody (`WorksFor::Home`). It has no access to anything private, so nothing that it says can give something private away. Everyone at home sees what it suggests and did, and can answer or undo it. The AI of a person leaves out what is only about shared things.
 
-**Routine work is cheap.** A plan that does the same every time is done by the small model. When something is harder than it looked, it hands the conversation over to the better one (`hand_over`), which goes on from the same place.
+**Routine work is cheap.** What is the same every time is done by the small model. When all of it is harder than it looked, it hands the conversation over to the better one (`hand_over`), which goes on from the same place.
 
 **Web.** Only addresses on the public internet can be opened, checked after the name was looked up and at every redirect. Otherwise a web page could send the AI to the router.
 
@@ -1026,7 +1031,16 @@ People connect their home with those of friends. Everything between homes builds
 
 **Who may come in.** `Doorkeeper` answers for every connection: a connected home, a guest who may show an invitation while one is open, or nobody. A guest can call `/v1/meet` and nothing else, and has a minute for it. A home that is not connected cannot ring here, write here, or find out who lives here. An invitation works once, for a week, and the hub only keeps its fingerprint.
 
-**What they may see.** Nothing, until there is a row in `shares`. Every route for other homes takes `FromHome`, which proves the connection, and asks `Homes::may(home, area, item)`. A row says who shared it and what people call it, and that person can take it back on the Homes page, whatever feature it belongs to. Something shared in private (`is_open: false`) is only listed for whoever shared it. That somebody can be found is such a row too, in the area `people`, and only whoever decides for that person can add it.
+**What they may see.** Nothing, until there is a row in `shares`. It says which thing, who shared it and what the home may do with it (`Access`): see when something is on, see it, or change it. Every route for other homes takes `FromHome`, which proves the connection, and asks `Homes::given(home, area, item)`. That looks the thing up again each time, on behalf of the person who shared it. Once that person can no longer see it, or it is gone, the share ends.
+
+**Sharing is the same for everything** (`hub-homes/src/sharing.rs`). A feature implements `Shareable`: its area, and what a thing is called right now, what can be allowed with it, and a `state` that changes when anything in it does. For that it gets:
+
+- the dialog of the app, `hub_app::share`, and the words for who sees something (`OtherHomes::who_see`);
+- a line on the page of the other home, under *Shared with them* here and under *Shared with you* there, with a notification when it is new;
+- news for the homes that see it, as soon as `state` is another one;
+- the assistant, which shares with the same request, `homes.share`, and always asks first.
+
+What the thing looks like from the other side is up to the feature. It adds routes to `between_homes`. Everybody at the other home sees what was shared with it. Whoever does not want to see it there hides it for that home, and nothing changes at the home it is from.
 
 **Ending it** deletes everything the home may see before anything else happens, then tells the other hub, then hangs up. A home that is away finds out when it calls and is turned away. The old link does not bring it back.
 
@@ -1040,7 +1054,7 @@ What a feature gets from `Homes`:
 | `tell` | Says that something changed. Cheap, merged when it comes quickly, and said again until the home has heard it. Lost if the home is away: `HomeNews::Came` is the moment to ask for everything again. |
 | `learn` | Asks how something is now after such news, to keep a copy of it. Never twice at the same time, so an old answer does not replace a newer one, once more if there was news meanwhile, and again if it fails while the home is there. |
 | `flow` | Packets that may get lost, for calls. Both hubs open a flow with the same number. |
-| `share`, `stop_sharing`, `shared`, `may` | What a home may see. |
+| `offers`, `given`, `got` | The things that can be shared, what a home may do with one of them, and what other homes have shared with this one. |
 
 People of another home have an id here that this hub gave them, so an id from elsewhere never collides with somebody's here, whatever the other hub says.
 
@@ -1053,7 +1067,14 @@ People of another home have an id here that this hub gave them, so an id from el
 - People were to compare emoji. A number of 80 bits is less cute, and nobody can find a second key for it.
 - Each feature was to have its own list of what is shared. Then nobody can see in one place what another home may see, or end all of it at once.
 
-**Albums** (`hub-files/src/elsewhere.rs`) stay where they are. The other home gets the list, keeps it, and asks again when it hears that something changed. Every photo has an id of its own there, and `/files/{id}/content` and all the other routes for looking at files fetch it from the other home, also in parts, so apps hardly notice the difference. Only a person copies something. They cannot change it, but they can say something about it, see *Posts and comments*.
+**Things stay where they are.** The other home gets a list, keeps it, and asks again when it hears that something changed. Everything has an id of its own there, given by its own hub, and what somebody changes goes straight to the home that has it. If that home is away, people read so, and nothing is changed only on one side.
+
+- *Calendars* (`hub-calendar/src/homes.rs`) become calendars of the kind `shared`, with their events in the same tables. The two hubs talk CalDAV about them, like any other calendar program, only over the connection between the homes. A home that may only see when something is on gets no titles, places, notes or people.
+- *Albums* and *folders* (`hub-files/src/lending.rs` gives, `elsewhere.rs` receives): `/files/{id}/content` and all the other routes for looking at files fetch them from the other home, also in parts, so apps hardly notice the difference. What is in a folder is asked for when somebody opens it. Whoever may change a folder can do everything in it, but the folder itself keeps its name and place. Photos that others add to an album are kept in a folder with the name of their home.
+- Moving something between two homes would leave one of them without it. So dragging copies.
+- The assistant may work with things of other homes, and with ours that others see. It asks before anything it writes reaches another home (`reaching_homes` in `hub-agent`).
+
+Where somebody was is nobody's business:
 
 - Phones write into every photo where it was taken, which is often where somebody lives. The list leaves that out, and `hub-media/src/unplaced.rs` overwrites it in the file while it is sent. Nothing moves, so any part of a video can still be sent on its own. In videos everything goes that is neither picture nor sound, because cameras have many ways to write down where they went.
 - Formats in which nobody can tell are only shown small. So are PNG files that say where they are from, because their checksums would not be right any more.

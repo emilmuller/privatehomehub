@@ -8,7 +8,7 @@ use hub_app::{Account, Doing, ask_folder, done_doing, failure, follow, go_to, ke
 use hub_client::{Error, Session, messenger::ChatView};
 use hub_export::{Outcome, Part, Progress, Wanted, export};
 use hub_messages_ui::all_chats;
-use jiff::Zoned;
+use jiff::ZonedDateTime;
 use tokio::sync::watch;
 
 use crate::EXPORT;
@@ -110,7 +110,7 @@ pub fn ask(window: &Window, cx: &mut App) {
     let exporter = keep(cx, Exporter::new);
     cx.spawn(async move |cx| {
         if let Some(folder) = asked.await {
-            let folder = folder.join(Zoned::now().strftime("Private Home Hub %Y-%m-%d").to_string());
+            let folder = folder.join(ZonedDateTime::now().strftime("Private Home Hub %Y-%m-%d").to_string());
             exporter.update(cx, |exporter, cx| exporter.start(folder, cx));
         }
     })

@@ -28,6 +28,7 @@ mod pretend_yr;
 mod projects;
 mod real_ai;
 mod story;
+mod tasks;
 mod wiki;
 
 use std::{

@@ -39,6 +39,15 @@ fn read(text: &str, home_zone: &str) -> Result<(HashMap<Place, Row>, Vec<Uuid>)>
     Ok((places, alone))
 }
 
+/// What both sides can do with a calendar.
+#[derive(Debug, Clone, Copy)]
+pub struct Ways {
+    /// Whether changes from here go there.
+    pub can_write: bool,
+    /// Whether each side has reminders of its own, and never says a word about them.
+    pub keeps_reminders: bool,
+}
+
 pub struct Merged {
     pub changes: Vec<Change>,
     /// What to remember. Without a mark, there is something the service has to hear.
@@ -53,7 +62,7 @@ pub fn merge(
     ours: &[Row],
     (address, tag, text): (&str, Option<&str>, &str),
     home_zone: &str,
-    can_write: bool,
+    Ways { can_write, keeps_reminders }: Ways,
 ) -> Result<Merged> {
     let ids = known.map(|known| known.events.as_slice()).unwrap_or_default();
     let mut stored: HashMap<Place, &Row> = HashMap::new();
@@ -76,7 +85,12 @@ pub fn merge(
     // First the events, then what replaces single occurrences of them.
     places.sort_unstable_by_key(|(index, original)| (original.is_some(), *index, *original));
     for place in places {
-        let (new, was) = (&theirs[place], before.get(place));
+        let (mut new, mut was) = (theirs[place].clone(), before.get(place).cloned());
+        if let Some(now) = stored.get(place).filter(|_| keeps_reminders) {
+            new.reminders.clone_from(&now.reminders);
+            was.iter_mut().for_each(|was| was.reminders.clone_from(&now.reminders));
+        }
+        let (new, was) = (&new, was.as_ref());
         let mut row = Row { calendar_id: calendar, ..new.clone() };
         if place.1.is_some() {
             row.series_id = Some(events[place.0]);
@@ -88,7 +102,7 @@ pub fn merge(
                 (row.id, row.version, row.created_by, row.updated_at) =
                     (now.id, now.version, now.created_by, now.updated_at);
                 (row.file, row.color, row.icon) = (now.file.clone(), now.color.clone(), now.icon.clone());
-                (row.people, row.about) = (now.people.clone(), now.about.clone());
+                (row.people, row.about, row.meeting) = (now.people.clone(), now.about.clone(), now.meeting);
                 is_same &= differences(&row, new).is_empty();
                 if place.1.is_none() {
                     events[place.0] = row.id;
@@ -124,7 +138,11 @@ pub fn merge(
         if theirs.contains_key(place) {
             continue;
         }
-        let is_untouched = before.get(place).is_some_and(|was| differences(was, now).is_empty());
+        let is_untouched = before.get(place).is_some_and(|was| {
+            let was =
+                if keeps_reminders { Row { reminders: now.reminders.clone(), ..was.clone() } } else { was.clone() };
+            differences(&was, now).is_empty()
+        });
         if is_untouched || !can_write {
             // First, because a new event can have its place.
             changes.insert(0, Change::Delete(now.id));
@@ -170,6 +188,7 @@ mod tests {
     use super::*;
 
     const ZONE: &str = "Europe/Copenhagen";
+    const BOTH: Ways = Ways { can_write: true, keeps_reminders: false };
 
     fn file(lines: &str) -> String {
         format!("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:a\r\n{lines}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n")
@@ -191,7 +210,7 @@ mod tests {
     }
 
     fn merged(known: Option<&Known>, ours: &[Row], text: &str) -> Merged {
-        merge(Uuid::nil(), known, ours, ("https://a.example/a.ics", Some("\"1\""), text), ZONE, true).unwrap()
+        merge(Uuid::nil(), known, ours, ("https://a.example/a.ics", Some("\"1\""), text), ZONE, BOTH).unwrap()
     }
 
     #[test]
@@ -236,7 +255,27 @@ mod tests {
         let mut rows = after(vec![], changes);
         rows[0].title = "Free".into();
         let place = ("https://a.example/a.ics", None, first.as_str());
-        let back = merge(Uuid::nil(), Some(&known), &rows, place, ZONE, false).unwrap();
+        let only_look = Ways { can_write: false, ..BOTH };
+        let back = merge(Uuid::nil(), Some(&known), &rows, place, ZONE, only_look).unwrap();
         assert_eq!(after(rows, back.changes)[0].title, "Shift");
+    }
+
+    #[test]
+    fn everybody_has_reminders_of_their_own_for_what_another_home_shares() {
+        let first = file("SUMMARY:Shift\r\nDTSTART;VALUE=DATE:20270504");
+        for can_write in [true, false] {
+            let ways = Ways { can_write, keeps_reminders: true };
+            fn place(text: &str) -> (&str, Option<&str>, &str) {
+                ("home://a/a.ics", None, text)
+            }
+            let Merged { changes, known } = merge(Uuid::nil(), None, &[], place(&first), ZONE, ways).unwrap();
+            let mut rows = after(vec![], changes);
+            rows[0].reminders = vec![30];
+            let second = first.replace("Shift", "Late shift");
+            let merged = merge(Uuid::nil(), Some(&known), &rows, place(&second), ZONE, ways).unwrap();
+            let rows = after(rows, merged.changes);
+            assert_eq!((rows[0].title.as_str(), &rows[0].reminders[..]), ("Late shift", &[30][..]));
+            assert_eq!(merged.known.mark, super::super::book::mark(&rows), "there is nothing to tell them");
+        }
     }
 }

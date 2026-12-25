@@ -15,7 +15,7 @@ use hub_client::{
     Error, Hub as FoundHub, Session,
     protocol::{
         ProblemCode,
-        homes::{HOMES, HomeState, Homes, OtherHome, PEOPLE},
+        homes::{Access, HOMES, HomeState, Homes, OtherHome, PEOPLE},
     },
 };
 use hub_homes::{HomeNews, Share};
@@ -107,6 +107,7 @@ async fn homes_connect_and_see_what_people_share() {
         label: "Surprise party",
         by: anna.me().await.unwrap().user_id,
         is_open: false,
+        access: Access::Read,
     };
     homes.share(here, secret).await.unwrap();
     assert!(homes.may(here, "calendar", "42").await.unwrap());

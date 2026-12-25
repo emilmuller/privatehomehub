@@ -7,6 +7,8 @@
 //!
 //! Which calendar here belongs to which one there is part of the account in the safe, see [`Uses`]. A row in a database
 //! cannot say so, or the AI of somebody else at home could point it at a calendar that is none of its business.
+//!
+//! What other homes share works the same way, see [`homes`](super::homes). There the hub remembers what belongs to what.
 
 mod book;
 mod caldav;
@@ -130,7 +132,7 @@ impl Calendars {
     }
 
     async fn look_into(&self, account: &Account, places: &Places) -> std::result::Result<Vec<Found>, Trouble> {
-        Client { internet: &self.internet, key: self.accounts.key(account).await? }.calendars(places).await
+        Client::Internet { internet: &self.internet, key: self.accounts.key(account).await? }.calendars(places).await
     }
 
     /// Keeps an account if there are calendars in it. If it is here already, this is a new way into it.
@@ -302,6 +304,9 @@ impl Calendars {
         let calendar = stores.calendar(id).await?;
         if calendar.audience == audience {
             return Ok(calendar);
+        }
+        if let CalendarContent::Shared { .. } = calendar.details.content {
+            return invalid("This calendar belongs to another home. They share it with everyone at home");
         }
         let _turn = self.worker.turn(id).await;
         let (from, to) = (stores.of(calendar.audience), stores.of(audience));

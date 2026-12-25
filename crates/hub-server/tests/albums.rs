@@ -8,7 +8,10 @@ use common::{
 };
 use hub_client::{
     Session, Topic,
-    protocol::{Album, Destination, FileKind, NewAlbum, PreviewSize, ProblemCode, Space, Talk},
+    protocol::{
+        Album, Destination, FileKind, NewAlbum, PreviewSize, ProblemCode, Space, Talk,
+        homes::{ALBUMS, Access},
+    },
 };
 
 const PHOTO: &[u8] = include_bytes!("../../hub-media/tests/samples/placed.jpg");
@@ -43,7 +46,7 @@ async fn an_album_for_friends() {
     emil.add_comment(Topic::File(photo.id), "Only for us").await.unwrap();
 
     // Kari sees it as soon as Emil shares it, and what is in it.
-    emil.share_album(album.id, kari_home, true).await.unwrap();
+    emil.share_with_home(ALBUMS, &album.id.to_string(), kari_home, Access::Read).await.unwrap();
     let theirs = sees(&kari, "the album", |albums| albums.first().is_some_and(|album| album.count == 2)).await;
     let there = &theirs[0];
     assert_eq!((there.name.as_str(), there.home.as_ref().unwrap().id), ("Summer", our_home));
@@ -111,7 +114,7 @@ async fn an_album_for_friends() {
     .await;
 
     // But she changes nothing about the photo itself.
-    assert_eq!(refusal(kari.move_to_trash(beach.id).await.unwrap_err()), ProblemCode::NotFound);
+    assert_eq!(refusal(kari.move_to_trash(beach.id).await.unwrap_err()), ProblemCode::NotAllowed);
     assert_eq!(refusal(kari.rename_album(there.id, "Mine").await.unwrap_err()), ProblemCode::NotFound);
     assert_eq!(refusal(kari.file(photo.id).await.unwrap_err()), ProblemCode::NotFound);
     // Or keep one for herself.
@@ -132,8 +135,11 @@ async fn an_album_for_friends() {
 
     // What Anna shares alone, Emil does not hear of. Nobody shares what they do not see.
     let gifts = anna.create_album(&NewAlbum { space: Space::Private, name: "Gifts".into() }).await.unwrap();
-    assert_eq!(refusal(emil.share_album(gifts.id, kari_home, true).await.unwrap_err()), ProblemCode::NotFound);
-    anna.share_album(gifts.id, kari_home, true).await.unwrap();
+    assert_eq!(
+        refusal(emil.share_with_home(ALBUMS, &gifts.id.to_string(), kari_home, Access::Read).await.unwrap_err()),
+        ProblemCode::NotFound
+    );
+    anna.share_with_home(ALBUMS, &gifts.id.to_string(), kari_home, Access::Read).await.unwrap();
     sees(&kari, "both", |albums| albums.len() == 2).await;
     assert_eq!(emil.homes().await.unwrap().homes[0].shares.len(), 1);
     assert_eq!(anna.homes().await.unwrap().homes[0].shares.len(), 2);
@@ -142,13 +148,13 @@ async fn an_album_for_friends() {
     anna.delete_album(gifts.id).await.unwrap();
     sees(&kari, "one album", |albums| albums.len() == 1).await;
     // Anybody at home can take back what belongs to all.
-    anna.share_album(album.id, kari_home, false).await.unwrap();
+    anna.unshare_with_home(ALBUMS, &album.id.to_string(), kari_home).await.unwrap();
     sees(&kari, "nothing", <[Album]>::is_empty).await;
     assert_eq!(refusal(kari.preview(beach.id, PreviewSize::Small).await.unwrap_err()), ProblemCode::NotFound);
     assert!(kari.file(kept.id).await.is_ok());
 
     // And all of it when the homes part.
-    emil.share_album(album.id, kari_home, true).await.unwrap();
+    emil.share_with_home(ALBUMS, &album.id.to_string(), kari_home, Access::Read).await.unwrap();
     sees(&kari, "it again", |albums| albums.len() == 1).await;
     emil.end_home(kari_home).await.unwrap();
     sees(&kari, "nothing at all", <[Album]>::is_empty).await;

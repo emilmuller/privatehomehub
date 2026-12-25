@@ -23,28 +23,28 @@ impl Export<'_> {
     pub async fn files(&mut self, to: &Path) -> Result<(), Error> {
         let tree = self.session.tree(None).await?;
         let wanted = |item: &TreeItem| item.space == Space::Private || self.wanted.shared;
-        let items: HashMap<Uuid, TreeItem> =
+        let mut items: HashMap<Uuid, TreeItem> =
             tree.items.into_iter().filter(wanted).map(|item| (item.id, item)).collect();
         let layout = Layout::new(&items, |_| None, &HashMap::new(), &HashSet::new());
-        let mut places: Vec<(PathBuf, &TreeItem)> =
-            items.values().map(|item| (place(&layout, item.id), item)).collect();
-        places.sort_by(|one, other| one.0.cmp(&other.0));
+        let mut places: Vec<(PathBuf, Uuid)> = items.keys().map(|id| (place(&layout, *id), *id)).collect();
+        places.sort();
 
         let all: u64 = items.values().map(|item| item.size).sum();
         let mut done = 0;
         (self.tell)(Progress { part: Part::Files, done, all });
         let mut files = Vec::new();
-        for (place, item) in &places {
+        for (place, id) in places {
+            let Some(item) = items.remove(&id) else { continue };
             let path = to.join(place);
             let folder = if item.kind == FileKind::Folder { Some(path.as_path()) } else { path.parent() };
             tokio::fs::create_dir_all(folder.unwrap_or(to)).await.map_err(disk)?;
             if item.kind != FileKind::Folder {
-                files.push((path, *item));
+                files.push((path, item));
             }
         }
         let session = self.session;
         let mut copies = futures::stream::iter(files)
-            .map(|(path, item)| async move { (copy(session, item, &path).await, path, item) })
+            .map(|(path, item)| async move { (copy(session, &item, &path).await, path, item) })
             .buffer_unordered(AT_ONCE);
         while let Some((copied, path, item)) = copies.next().await {
             match copied {

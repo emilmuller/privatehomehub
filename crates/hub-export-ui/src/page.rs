@@ -56,10 +56,8 @@ impl Page {
             true,
             cx,
         );
-        let save = Button::new("export", "Export")
-            .primary()
-            .icon(Icon::Download)
-            .on_click(|_, window, cx| ask(window, cx));
+        let save =
+            Button::new("export", "Export").primary().icon(Icon::Download).on_click(|_, window, cx| ask(window, cx));
         div()
             .flex()
             .flex_col()
@@ -79,9 +77,11 @@ impl Page {
         let c = &style.colors;
         let exporter = self.exporter.clone();
         let bar = progress.and_then(share).map(|share| {
-            div().h(px(6.)).rounded_full().bg(c.control_border).child(
-                div().h_full().rounded_full().bg(c.accent).w(relative(share.clamp(0.02, 1.))),
-            )
+            div()
+                .h(px(6.))
+                .rounded_full()
+                .bg(c.control_border)
+                .child(div().h_full().rounded_full().bg(c.accent).w(relative(share.clamp(0.02, 1.))))
         });
         Card::new()
             .child(
@@ -106,10 +106,8 @@ impl Page {
         let shown = folder.to_owned();
         let left_out = (!outcome.left_out.is_empty()).then(|| {
             let names: Vec<_> = outcome.left_out.iter().take(5).cloned().collect();
-            Notice::new(Tone::Caution, "Some files couldn't be saved").text(format!(
-                "{}. Export to the same folder again to save what's missing.",
-                names.join(", ")
-            ))
+            Notice::new(Tone::Caution, "Some files couldn't be saved")
+                .text(format!("{}. Export to the same folder again to save what's missing.", names.join(", ")))
         });
         div()
             .flex()
@@ -122,7 +120,7 @@ impl Page {
                             .flex()
                             .items_center()
                             .gap(px(14.))
-                            .child(Icon::Success.size(px(24.)).text_color(style.colors.success_text))
+                            .child(Icon::Success.size(px(24.)).text_color(style.colors.accent_text))
                             .child(
                                 div()
                                     .flex_1()

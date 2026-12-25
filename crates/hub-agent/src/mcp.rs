@@ -189,6 +189,7 @@ impl Server {
             project: None,
             computer: None,
             call: None,
+            task: None,
             archived: false,
             created_at: now,
             updated_at: now,

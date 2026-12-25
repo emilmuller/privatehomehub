@@ -30,6 +30,7 @@ mod show;
 mod skills;
 mod spending;
 mod standins;
+mod tasks;
 mod tidy;
 mod timer;
 mod tools;

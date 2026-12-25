@@ -325,6 +325,7 @@ impl ChatAi {
                 chat: Some(chat.id),
                 thing: None,
                 private: true,
+                is_new: true,
             });
             self.0.agents.happened(To::User(member.address.account), words.collect()).await;
         }

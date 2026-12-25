@@ -16,7 +16,9 @@ use hub_protocol::{HubKey, homes::PEOPLE};
 use tokio::sync::broadcast::error::RecvError;
 use uuid::Uuid;
 
-use crate::{FromHome, HomeNews, Homes, HomesError, Porter, Result, door::Resident, json, learn::MOST_TOPICS};
+use crate::{
+    FromHome, HomeNews, Homes, HomesError, Porter, Result, door::Resident, json, learn::MOST_TOPICS, sharing::SHARED,
+};
 
 /// Looks after what nobody noticed.
 const ROUND: Duration = Duration::from_secs(60);
@@ -42,11 +44,12 @@ impl Homes {
                 tokio::time::sleep(ROUND).await;
             }
         };
-        tokio::join!(rounds, self.follow_people());
+        tokio::join!(rounds, self.follow_people(), self.follow_shares());
     }
 
     pub async fn stop(&self) {
         self.0.router.write().unwrap_or_else(PoisonError::into_inner).take();
+        self.offers(Vec::new());
         let _building = self.0.building.lock().await;
         self.close_bridge().await;
     }
@@ -136,6 +139,7 @@ impl Homes {
         self.changed();
         self.introduce(&home).await;
         self.learn_people(&home);
+        self.learn_shared(home.id);
         _ = self.0.news.send(HomeNews::Came(home.id));
         self.deliver(home.id);
     }
@@ -201,6 +205,9 @@ impl Homes {
         for topic in topics.into_iter().filter(|topic| topic.len() <= 100).take(MOST_TOPICS) {
             if topic == PEOPLE {
                 self.learn_people(home);
+            }
+            if topic == PEOPLE || topic == SHARED {
+                self.learn_shared(home.id);
             }
             _ = self.0.news.send(HomeNews::Changed(home.id, topic));
         }
