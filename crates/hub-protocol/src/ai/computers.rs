@@ -79,6 +79,9 @@ pub struct ComputerResult {
     pub pictures: Vec<Picture>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub changes: Vec<FileChange>,
+    /// Everything it saw was made in this conversation, so nothing private of the person can be in it.
+    #[serde(default)]
+    pub is_all_own: bool,
 }
 
 /// What a computer says about itself.
@@ -87,8 +90,15 @@ pub struct ComputerResult {
 pub struct AboutComputer {
     /// Such as `macOS 26.2`.
     pub system: String,
+    /// What commands run in there, such as `Git Bash`.
+    pub shell: String,
     /// Programs for making things, such as `Xcode 26.2`.
     pub programs: Vec<String>,
+    /// Whether Python can run there in a way that it only reaches the folder of its conversation. Nobody has to allow that.
+    pub has_sandbox: bool,
+    /// Whether every conversation gets a folder there when it needs one. Otherwise only those have one for which the person
+    /// has chosen it.
+    pub is_for_every_chat: bool,
     /// Whether the person has allowed on this computer that their other devices use it: choose folders there, and say how
     /// much the AI may do in them.
     pub is_shared: bool,
@@ -135,6 +145,15 @@ pub enum Ask {
         folder: String,
         #[serde(default)]
         freedom: Option<Freedom>,
+    },
+    /// Makes a folder for the files of a conversation without one, or finds the one that it got before. Answered with its
+    /// path.
+    OwnFolder {
+        conversation: Uuid,
+        /// What it is about, for the name of the folder.
+        name: String,
+        /// Whether the person wrote it at this computer.
+        is_from_here: bool,
     },
     /// The files in a folder, those that were changed last first. Answered with their paths in it.
     Names { folder: String },

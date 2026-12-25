@@ -91,6 +91,22 @@ fn answer(folders: &Folders, history: Option<Arc<History>>, ask: Ask, is_here: b
             let folder = new_folder(&name, within.as_deref()).map_err(|error| in_words(&error))?;
             told(folder.to_string_lossy())
         }
+        Ask::OwnFolder { conversation, name, is_from_here } => {
+            if !folders.is_for_every_chat() || !(is_here || is_from_here || folders.is_shared()) {
+                return Err(
+                    "This computer isn't set up for chats without a folder. Turn that on there, in Settings > \
+                            Computers"
+                        .into(),
+                );
+            }
+            let make = || {
+                let folder = own_folder(&name)?;
+                // From now on, everything that somebody else puts there is noticed.
+                history.map(|history| history.look(&folder));
+                Ok(folder)
+            };
+            told(folders.own(conversation, make).map_err(|error| in_words(&error))?.to_string_lossy())
+        }
         Ask::UseFolder { folder, freedom } => {
             let folder = PathBuf::from(folder);
             let known = folders.freedom(&folder);
@@ -127,10 +143,13 @@ fn answer(folders: &Folders, history: Option<Arc<History>>, ask: Ask, is_here: b
             let own = own.unwrap_or_else(|| "file".into());
             let (called, mut new) = free_name(&folder, OsStr::new(&own)).map_err(|error| in_words(&error))?;
             io::Write::write_all(&mut new, &data.0).map_err(|error| in_words(&error))?;
+            folders.has_others(&folder);
             told(called)
         }
         Ask::BringIn { folder, file } if is_here => {
-            told(bring_in(&chosen(folders, &folder)?, Path::new(&file)).map_err(|error| in_words(&error))?)
+            let folder = chosen(folders, &folder)?;
+            folders.has_others(&folder);
+            told(bring_in(&folder, Path::new(&file)).map_err(|error| in_words(&error))?)
         }
         Ask::BringIn { .. } => Err("This file is on another computer".into()),
         Ask::Steps { steps } => {
@@ -178,11 +197,40 @@ fn in_words(error: &io::Error) -> String {
     }
 }
 
-/// Where the projects of somebody are who has not chosen anything else. Apple asks before a program gets into the
-/// documents, and nobody may be sitting there.
+/// Where the projects of somebody are who has not chosen anything else.
 fn projects() -> PathBuf {
+    documents().join("Projects")
+}
+
+/// Apple asks before a program gets into the documents, and nobody may be sitting there.
+fn documents() -> PathBuf {
     let documents = dirs::document_dir().filter(|_| !cfg!(target_os = "macos"));
-    documents.or_else(dirs::home_dir).unwrap_or_else(std::env::temp_dir).join("Projects")
+    documents.or_else(dirs::home_dir).unwrap_or_else(std::env::temp_dir)
+}
+
+/// A new folder for one conversation, where the person finds it again.
+fn own_folder(name: &str) -> io::Result<PathBuf> {
+    /// Windows does not get along with long paths.
+    const LONGEST: usize = 48;
+    let mut name = tame(name);
+    if name.len() > LONGEST {
+        let cut = &name[..name.floor_char_boundary(LONGEST)];
+        name = tame(cut.rsplit_once(' ').map_or(cut, |(words, _)| words));
+    }
+    if name.is_empty() {
+        name = jiff::ZonedDateTime::now().date().to_string();
+    }
+    let all = documents().join("Assistant");
+    fs::create_dir_all(&all)?;
+    let mut number = 1;
+    loop {
+        let folder = all.join(if number == 1 { name.clone() } else { format!("{name} ({number})") });
+        match fs::create_dir(&folder) {
+            Ok(()) => return Ok(folder),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => number += 1,
+            Err(error) => return Err(error),
+        }
+    }
 }
 
 /// If there is one with that name already, it is meant.

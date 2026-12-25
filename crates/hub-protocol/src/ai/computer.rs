@@ -125,6 +125,21 @@ pub struct StopCommand {
     pub number: u32,
 }
 
+/// `run_python`
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct PythonScript {
+    /// What it does, in a few words for somebody who does not know code, such as “Drawing the chart”.
+    pub purpose: String,
+    /// The script. It begins in the folder of this conversation, where the files that it writes stay.
+    pub code: String,
+    /// The packages from PyPI that it imports, such as `numpy` and `pillow`. Name all of them each time.
+    #[serde(default)]
+    pub packages: Vec<String>,
+    /// How long to wait for it. 120 when left out, 1800 at most. What takes longer goes on in the background.
+    #[serde(default)]
+    pub seconds: Option<u64>,
+}
+
 /// What a step did to a file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileChange {
@@ -153,6 +168,9 @@ pub struct Picture {
     pub media_type: String,
     /// Base64.
     pub data: String,
+    /// The file that it shows, if the step has made or changed that. People see it in the answer then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
 }
 
 /// A command on somebody's computer, as it is right now.

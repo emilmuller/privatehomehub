@@ -1,8 +1,11 @@
 //! Which folders of this computer the AI may work in, and how freely. It is written down here and nowhere else, so that
 //! nobody can change it from outside unless the person has allowed that here.
+//!
+//! A conversation without such a folder gets one of its own when it makes something. Nothing of the person is in it, so
+//! nobody has to choose it.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     fs, io,
     path::{Path, PathBuf},
     sync::Mutex,
@@ -28,6 +31,12 @@ struct Kept {
     /// The accounts whose other devices may use this computer.
     #[serde(default)]
     shared: HashSet<Uuid>,
+    /// The accounts whose conversations do not get folders of their own here.
+    #[serde(default)]
+    only_chosen: HashSet<Uuid>,
+    /// By account and conversation.
+    #[serde(default)]
+    own: HashMap<Uuid, BTreeMap<Uuid, Own>>,
     #[serde(flatten)]
     chosen: HashMap<Uuid, Vec<Chosen>>,
 }
@@ -37,6 +46,16 @@ pub struct Chosen {
     pub folder: PathBuf,
     /// What the AI may do there without a question.
     pub freedom: Freedom,
+}
+
+/// The folder of one conversation.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Own {
+    #[serde(flatten)]
+    place: Chosen,
+    /// Something in it may come from somewhere else than the conversation.
+    #[serde(default)]
+    has_others: bool,
 }
 
 /// Every change to a file can be undone here, so nobody has to say yes to each of them unless they want to.
@@ -81,8 +100,80 @@ impl Folders {
         self.write(&kept)
     }
 
+    /// Whether every conversation can get a folder here, not only those for which the person has chosen one.
+    pub fn is_for_every_chat(&self) -> bool {
+        !lock(&self.kept).only_chosen.contains(&self.account)
+    }
+
+    /// Only for somebody who sits at this computer.
+    pub fn let_every_chat(&self, work_here: bool) -> io::Result<()> {
+        let mut kept = lock(&self.kept);
+        if work_here {
+            kept.only_chosen.remove(&self.account)
+        } else {
+            kept.only_chosen.insert(self.account)
+        };
+        self.write(&kept)
+    }
+
+    /// The folder of a conversation, which `make` creates if there is none yet.
+    pub(crate) fn own(&self, conversation: Uuid, make: impl FnOnce() -> io::Result<PathBuf>) -> io::Result<PathBuf> {
+        let mut kept = lock(&self.kept);
+        let own = kept.own.entry(self.account).or_default();
+        if let Some(own) = own.get(&conversation) {
+            // Somebody may have deleted it.
+            fs::create_dir_all(&own.place.folder)?;
+            return Ok(own.place.folder.clone());
+        }
+        let folder = make()?;
+        let place = Chosen { folder: folder.clone(), freedom: AT_FIRST };
+        own.insert(conversation, Own { place, has_others: false });
+        self.write(&kept)?;
+        Ok(folder)
+    }
+
+    /// Whether a folder belongs to a conversation, and nothing in it comes from anywhere else.
+    pub(crate) fn is_all_own(&self, folder: &Path) -> bool {
+        self.with_own(folder, |own| !own.has_others).unwrap_or(false)
+    }
+
+    pub(crate) fn is_own(&self, folder: &Path) -> bool {
+        self.with_own(folder, |_| ()).is_some()
+    }
+
+    pub(crate) fn has_others(&self, folder: &Path) {
+        let is_new = self.with_own(folder, |own| !std::mem::replace(&mut own.has_others, true));
+        if is_new == Some(true)
+            && let Err(error) = self.write(&lock(&self.kept))
+        {
+            tracing::warn!("What is in a folder of a conversation cannot be written down: {error}");
+        }
+    }
+
+    fn with_own<T>(&self, folder: &Path, act: impl FnOnce(&mut Own) -> T) -> Option<T> {
+        let mut kept = lock(&self.kept);
+        kept.own.get_mut(&self.account)?.values_mut().find(|own| own.place.folder == folder).map(act)
+    }
+
+    /// The conversation is gone. What it has made stays, but nobody needs an empty folder.
+    pub(crate) fn forget_own(&self, conversation: Uuid) {
+        let mut kept = lock(&self.kept);
+        let Some(own) = kept.own.get_mut(&self.account).and_then(|own| own.remove(&conversation)) else { return };
+        let _ = fs::remove_dir(own.place.folder);
+        if let Err(error) = self.write(&kept) {
+            tracing::warn!("A folder of a conversation cannot be forgotten: {error}");
+        }
+    }
+
     fn change(&self, folder: &Path, freedom: impl FnOnce(Option<&Chosen>) -> Freedom) -> io::Result<Chosen> {
         let mut kept = lock(&self.kept);
+        let mut own = kept.own.get_mut(&self.account).into_iter().flat_map(BTreeMap::values_mut);
+        if let Some(own) = own.find(|own| own.place.folder == folder) {
+            own.place.freedom = freedom(Some(&own.place));
+            let one = own.place.clone();
+            self.write(&kept)?;
+            return Ok(one);
+        }
         let mine = kept.chosen.entry(self.account).or_default();
         let known = mine.iter().position(|other| other.folder == folder).map(|at| mine.remove(at));
         let one = Chosen { folder: folder.to_owned(), freedom: freedom(known.as_ref()) };
@@ -110,8 +201,19 @@ impl Folders {
         lock(&self.kept).chosen.get(&self.account).cloned().unwrap_or_default()
     }
 
-    /// Nothing if the person has not chosen this folder.
+    /// Every folder where the AI may work, also those of single conversations.
+    pub(crate) fn all(&self) -> Vec<PathBuf> {
+        let kept = lock(&self.kept);
+        let chosen = kept.chosen.get(&self.account).into_iter().flatten();
+        let own = kept.own.get(&self.account).into_iter().flat_map(BTreeMap::values).map(|own| &own.place);
+        chosen.chain(own).map(|one| one.folder.clone()).collect()
+    }
+
+    /// Nothing if the AI may not work there.
     pub fn freedom(&self, folder: &Path) -> Option<Freedom> {
+        if let Some(freedom) = self.with_own(folder, |own| own.place.freedom) {
+            return Some(freedom);
+        }
         let kept = lock(&self.kept);
         kept.chosen.get(&self.account)?.iter().find(|other| other.folder == folder).map(|one| one.freedom)
     }
@@ -136,5 +238,25 @@ mod tests {
         of(bob).forget(Path::new("/shop")).unwrap();
         of(bob).share(false).unwrap();
         assert!(of(bob).mine().is_empty() && !of(bob).is_shared() && of(ann).mine().len() == 1);
+    }
+
+    #[test]
+    fn a_conversation_keeps_its_folder() {
+        let place = tempfile::tempdir().unwrap();
+        let (bob, chat, folder) = (Uuid::now_v7(), Uuid::now_v7(), place.path().join("Drawing"));
+        let of = |account| Folders::open(place.path().join("folders.json"), account);
+        let make = || fs::create_dir(&folder).map(|()| folder.clone());
+        assert_eq!(of(bob).own(chat, make).unwrap(), folder);
+        assert_eq!(of(bob).own(chat, || unreachable!()).unwrap(), folder);
+        assert!(of(bob).is_all_own(&folder) && of(bob).mine().is_empty() && !of(Uuid::now_v7()).is_own(&folder));
+        of(bob).set_freedom(&folder, Freedom::Everything).unwrap();
+        of(bob).has_others(&folder);
+        assert!(of(bob).freedom(&folder) == Some(Freedom::Everything) && !of(bob).is_all_own(&folder));
+        // Nobody misses an empty folder, but what is in one stays.
+        fs::write(folder.join("a.txt"), "a").unwrap();
+        of(bob).forget_own(chat);
+        assert!(folder.exists() && !of(bob).is_own(&folder));
+        of(bob).let_every_chat(false).unwrap();
+        assert!(!of(bob).is_for_every_chat() && of(Uuid::now_v7()).is_for_every_chat());
     }
 }

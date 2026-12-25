@@ -11,6 +11,7 @@ use hub_client::{
     Error, Worker,
     protocol::ai::computers::{AboutComputer, Ask, ComputerCall, ComputerEvent, ComputerReady, ComputerResult, Told},
 };
+use hub_python::Python;
 use serde::de::DeserializeOwned;
 use tokio::{
     sync::{mpsc, watch},
@@ -25,6 +26,7 @@ use crate::{
     history::History,
     lock,
     pages::Pages,
+    shell::Shell,
     tools::Tools,
 };
 
@@ -46,10 +48,17 @@ pub struct Hands {
 
 impl Hands {
     /// Without a history nothing can be undone, but everything else works.
-    pub fn new(worker: Worker, folders: Arc<Folders>, history: Option<Arc<History>>, pages: Pages) -> Arc<Self> {
+    pub fn new(
+        worker: Worker,
+        folders: Arc<Folders>,
+        history: Option<Arc<History>>,
+        pages: Pages,
+        python: Python,
+    ) -> Arc<Self> {
         let (tell, happened) = mpsc::unbounded_channel();
         let commands = Commands::new(tell);
-        let tools = Tools { folders, history, commands, pages, desks: Mutex::default() };
+        let python = Arc::new(python);
+        let tools = Tools { folders, history, commands, pages, python, desks: Mutex::default() };
         Arc::new(Self {
             worker,
             tools,
@@ -129,6 +138,7 @@ impl Hands {
                     lock(&self.tools.desks).remove(&conversation);
                     self.tools.commands.forget(conversation);
                     self.tools.pages.close(conversation).await;
+                    self.tools.folders.forget_own(conversation);
                 }
                 Some(ComputerEvent::Unknown) => {}
                 None => return,
@@ -142,8 +152,15 @@ impl Hands {
         let programs = tokio::task::spawn_blocking(programs).await.unwrap_or_default();
         let ready = ComputerReady {
             running: lock(&self.running).keys().copied().collect(),
-            about: AboutComputer { system: system().into(), programs, is_shared: folders.is_shared() },
-            folders: folders.mine().iter().map(|chosen| chosen.folder.to_string_lossy().into_owned()).collect(),
+            about: AboutComputer {
+                system: system().into(),
+                shell: Shell::here().name().into(),
+                programs,
+                has_sandbox: hub_sandbox::is_possible(),
+                is_for_every_chat: folders.is_for_every_chat(),
+                is_shared: folders.is_shared(),
+            },
+            folders: folders.all().iter().map(|folder| folder.to_string_lossy().into_owned()).collect(),
         };
         match self.worker.ready(&ready).await {
             Ok(calls) => {
@@ -231,7 +248,7 @@ fn drop_later(turn: impl Send + 'static) -> Box<dyn Send> {
 }
 
 fn changes(name: &str) -> bool {
-    matches!(name, "write_file" | "edit_file" | "run_command")
+    matches!(name, "write_file" | "edit_file" | "run_command" | "run_python")
 }
 
 /// The hub may be away for a moment.

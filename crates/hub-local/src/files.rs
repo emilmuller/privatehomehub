@@ -378,7 +378,7 @@ fn replace(here: &Place, place: &Path, old: Option<&[u8]>, new: &str, change: Op
     put(place, &path, new.as_bytes())?;
     here.desk.has_changed(place, here.answer, old.and_then(|old| str::from_utf8(old).ok()), new, change);
     if let Some(history) = here.history {
-        history.keep(&here.step, &path, old, Some(new.as_bytes()));
+        history.keep(&here.step, here.folder, &path, old, Some(new.as_bytes()));
     }
     let changes = vec![diff::change(path, old, Some(new.as_bytes()))];
     Ok(ComputerResult { output, changes, ..Default::default() })

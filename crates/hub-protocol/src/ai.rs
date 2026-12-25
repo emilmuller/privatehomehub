@@ -472,6 +472,10 @@ pub struct Computer {
     pub platform: String,
     #[serde(default)]
     pub freedom: Freedom,
+    /// Nobody has chosen this folder. It was made for the files of one conversation, see
+    /// [`Ask::OwnFolder`](computers::Ask::OwnFolder).
+    #[serde(default)]
+    pub is_own: bool,
 }
 
 impl Computer {

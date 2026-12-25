@@ -30,6 +30,7 @@ pub fn this_computer(device_id: Uuid, Chosen { folder, freedom }: &Chosen) -> Co
         folder: folder.to_string_lossy().into_owned(),
         platform: std::env::consts::OS.into(),
         freedom: *freedom,
+        is_own: false,
     }
 }
 
