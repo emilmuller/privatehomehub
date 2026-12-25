@@ -85,9 +85,10 @@ impl Talk {
 }
 
 /// Opens the photos, but only some of them, with a name for what they are.
-pub fn show_only(name: &'static str, photos: Arc<HashSet<Uuid>>, cx: &mut App) {
+pub fn show_only(name: impl Into<SharedString>, photos: Arc<HashSet<Uuid>>, cx: &mut App) {
+    let name = name.into();
     let show = move |window: &mut Window, cx: &mut App| {
-        keep_in(window, cx, Photos::new).update(cx, |page, cx| page.go(Showing::Only(name.into(), photos), window, cx));
+        keep_in(window, cx, Photos::new).update(cx, |page, cx| page.go(Showing::Only(name, photos), window, cx));
     };
     go_to_and(PHOTOS.id, show, cx);
 }
