@@ -298,13 +298,18 @@ impl Days {
     }
 
     /// Finds the words for the next day before somebody gets up, for everybody who has looked at theirs lately. Never
-    /// ends. Takes the account and the person of everybody with a private database.
-    pub async fn work(self, everybody: Vec<(Uuid, Uuid)>) {
+    /// ends.
+    pub async fn work(self) {
         let mut rounds = tokio::time::interval(ROUND);
         loop {
             rounds.tick().await;
-            for (user, person) in &everybody {
-                if let Err(error) = self.prepare(*user, *person).await {
+            // People come and go while the hub runs.
+            let everybody = self.0.setup.vault.owners().await.unwrap_or_else(|error| {
+                tracing::warn!("Nobody's day could be prepared: {error}");
+                Vec::new()
+            });
+            for (user, person) in everybody {
+                if let Err(error) = self.prepare(user, person).await {
                     tracing::warn!("A day could not be prepared: {error:#}");
                 }
             }
@@ -312,7 +317,8 @@ impl Days {
     }
 
     async fn prepare(&self, user: Uuid, person: Uuid) -> Result<()> {
-        if !(self.0.setup.has_ai)() {
+        // Whoever has no database of their own has not looked at a day either.
+        if !(self.0.setup.has_ai)() || !self.0.setup.private_homes.is_there(user).await? {
             return Ok(());
         }
         let Some(look) = self.private(user).await?.last_look().await? else { return Ok(()) };

@@ -286,16 +286,9 @@ pub async fn undo(account: &Arc<Account>, id: Uuid) -> anyhow::Result<Option<Und
     .fetch_optional(&account.books.pool)
     .await?;
     let Some(talk) = talk else { return Ok(None) };
-    let stayed = unasked::undo(account, talk).await?;
-    // When somebody goes on with this conversation, it knows.
-    let mut said = "Someone has undone what you did here.".to_owned();
-    if stayed > 0 {
-        said += &format!(" {stayed} of the changes stayed, because someone has changed the same things since.");
-    }
-    let letter = NewLetter { quiet: true, ..NewLetter::notice(Origin::Person, said, false) };
-    Books::post(&mut *account.books.pool.acquire().await?, talk, &letter).await?;
+    let undone = unasked::undo_and_say(account, talk).await?;
     changed(account);
-    Ok(Some(Undone { stayed }))
+    Ok(Some(undone))
 }
 
 /// One line for each of the latest ones, for the AI when it looks for the next.

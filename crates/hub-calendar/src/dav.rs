@@ -91,23 +91,38 @@ pub async fn dav(
     let me = app.may(AREA.read())?;
     let can_write = app.may(AREA.write()).is_ok();
     let place = path_of(uri.path()).and_then(|path| Place::at(&path)).ok_or_else(ApiError::not_found)?;
-    let shelf = calendars.shelf(Viewer { user: me.user_id, person: me.person_id }, me.private).await?;
-    let desk = Desk { shelf, can_write };
-    let text = || std::str::from_utf8(&body).map_err(|_| ApiError::bad_request("This is not text"));
-    match method.as_str() {
-        "GET" | "HEAD" => desk.get(place).await,
-        "PROPFIND" => desk.find(place, looks_inside(&headers), text()?).await,
-        "REPORT" => desk.report(place, looks_inside(&headers), text()?).await,
-        "PUT" | "DELETE" | "PROPPATCH" => {
-            app.may(AREA.write())?;
-            match method.as_str() {
-                "PUT" => desk.put(place, &headers, text()?).await,
-                "DELETE" => desk.delete(place, &headers).await,
-                _ => desk.restyle(place, text()?).await,
-            }
-        }
-        _ => Ok((StatusCode::METHOD_NOT_ALLOWED, [(ALLOW, METHODS)]).into_response()),
+    if matches!(method.as_str(), "PUT" | "DELETE" | "PROPPATCH") {
+        app.may(AREA.write())?;
     }
+    let shelf = calendars.shelf(Viewer { user: me.user_id, person: me.person_id }, me.private).await?;
+    Desk { shelf, can_write }.answer(place, &method, &headers, &body).await
+}
+
+/// One calendar or something in it, for those who can only see that one.
+pub(crate) struct Inside(Place);
+
+pub(crate) fn one_calendar(path: &str) -> Option<(Uuid, Inside)> {
+    let place = Place::at(&path_of(path)?)?;
+    match &place {
+        Place::Calendar(calendar) | Place::Item(calendar, _) => Some((*calendar, Inside(place))),
+        _ => None,
+    }
+}
+
+/// Answers another home. The shelf has nothing on it but what they may see.
+pub(crate) async fn lent(
+    shelf: Shelf<'_>,
+    can_write: bool,
+    Inside(place): Inside,
+    method: &Method,
+    headers: &HeaderMap,
+    body: &[u8],
+) -> Result<Response> {
+    let allowed: &[&str] = if can_write { &["PUT", "DELETE"] } else { &[] };
+    if !["GET", "HEAD", "PROPFIND", "REPORT"].iter().chain(allowed).any(|allowed| method == *allowed) {
+        return Ok(refusal(StatusCode::FORBIDDEN, Element::new(DAV, "need-privileges")));
+    }
+    Desk { shelf, can_write }.answer(place, method, headers, body).await
 }
 
 struct Desk<'a> {
@@ -116,6 +131,19 @@ struct Desk<'a> {
 }
 
 impl Desk<'_> {
+    async fn answer(&self, place: Place, method: &Method, headers: &HeaderMap, body: &[u8]) -> Result<Response> {
+        let text = || std::str::from_utf8(body).map_err(|_| ApiError::bad_request("This is not text"));
+        match method.as_str() {
+            "GET" | "HEAD" => self.get(place).await,
+            "PROPFIND" => self.find(place, looks_inside(headers), text()?).await,
+            "REPORT" => self.report(place, looks_inside(headers), text()?).await,
+            "PUT" => self.put(place, headers, text()?).await,
+            "DELETE" => self.delete(place, headers).await,
+            "PROPPATCH" => self.restyle(place, text()?).await,
+            _ => Ok((StatusCode::METHOD_NOT_ALLOWED, [(ALLOW, METHODS)]).into_response()),
+        }
+    }
+
     async fn get(&self, place: Place) -> Result<Response> {
         match place {
             Place::Item(calendar, name) => {

@@ -6942,6 +6942,7 @@ dependencies = [
 name = "hub-calendar"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "axum",
  "blake3",
  "calcard",
@@ -6951,6 +6952,7 @@ dependencies = [
  "hub-dav",
  "hub-emoji",
  "hub-home",
+ "hub-homes",
  "hub-internet",
  "hub-live",
  "hub-postgres",
@@ -7261,6 +7263,7 @@ dependencies = [
  "hub-client",
  "hub-day-ui",
  "hub-elements-ui",
+ "hub-export-ui",
  "hub-files-ui",
  "hub-homes-ui",
  "hub-house-ui",
@@ -7345,6 +7348,7 @@ dependencies = [
  "hub-client",
  "hub-local",
  "hub-meaning",
+ "hub-pretend-mail",
  "hub-screens",
  "hub-server",
  "hub-vision",
@@ -7357,6 +7361,38 @@ dependencies = [
  "tokio",
  "tracing-subscriber",
  "uuid",
+]
+
+[[package]]
+name = "hub-export"
+version = "0.1.0"
+dependencies = [
+ "data-encoding",
+ "futures",
+ "hub-client",
+ "hub-import",
+ "hub-sync",
+ "jiff 1.1.1",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "hub-export-ui"
+version = "0.1.0"
+dependencies = [
+ "async-stream",
+ "futures",
+ "gpui-kit",
+ "hub-app",
+ "hub-client",
+ "hub-export",
+ "hub-messages-ui",
+ "hub-ui",
+ "jiff 1.1.1",
+ "tokio",
 ]
 
 [[package]]
@@ -7399,11 +7435,13 @@ dependencies = [
  "image",
  "jiff 1.1.1",
  "jiff-sqlx",
+ "percent-encoding",
  "serde",
  "serde_json",
  "sqlx",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-util",
  "tracing",
  "unicode-normalization",
  "uuid",
@@ -8484,6 +8522,7 @@ dependencies = [
  "hub-client",
  "hub-crypto",
  "hub-day",
+ "hub-export",
  "hub-files",
  "hub-home",
  "hub-homes",

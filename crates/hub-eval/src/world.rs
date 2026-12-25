@@ -14,13 +14,16 @@ use hub_client::{
     Hub as FoundHub, Session, SignUp,
     protocol::{
         HubLink, Location, Space,
+        accounts::NewAccount,
         ai::{
             AiPart, Answer, Content, ConversationDetails, ConversationState, EntryBody, NewConversation, NewMessage,
             WaitsFor,
         },
+        mail::{MailAccess, MailboxDetails, NewMailbox},
         screens::Touch,
     },
 };
+use hub_pretend_mail::{PretendMail, Skills};
 use hub_server::{Config, Hub};
 use serde::Serialize;
 use serde_json::Value;
@@ -31,6 +34,9 @@ use uuid::Uuid;
 use crate::model::Models;
 
 pub const TIME_ZONE: &str = "Europe/Oslo";
+
+/// Where Emil gets mail, once he has a mailbox.
+const ADDRESS: &str = "emil@post.example";
 
 #[derive(Debug, Serialize)]
 pub struct Check {
@@ -62,6 +68,8 @@ pub struct World {
     /// Where the pages of [`World::page`] are.
     pub site: String,
     web: Arc<Mutex<Web>>,
+    /// Where the mail of everybody is.
+    pub post: PretendMail,
     hub: Hub,
     folder: TempDir,
     judge: hub_ai::Model,
@@ -78,6 +86,7 @@ pub struct Steps {
 impl World {
     pub async fn start(models: &Models, programs: &Path) -> anyhow::Result<Self> {
         let folder = tempfile::tempdir()?;
+        let post = PretendMail::start(Skills::ALL).await?;
         let hub = Hub::start(&Config {
             data: Some(folder.path().into()),
             listen: "127.0.0.1:0".parse()?,
@@ -100,7 +109,7 @@ impl World {
             kept: false,
             weather_service: None,
             sign_in_service: None,
-            mail_service: None,
+            mail_service: Some(post.address().into()),
             // No question needs a map, and the real one is large.
             map: Some("http://127.0.0.1:9/no.pmtiles".into()),
         })
@@ -135,6 +144,7 @@ impl World {
             did: Vec::new(),
             site,
             web,
+            post,
             hub,
             folder,
             judge: models.judge.clone(),
@@ -157,6 +167,29 @@ impl World {
         if let Err(error) = self.hub.stop().await {
             eprintln!("a hub did not stop: {error:#}");
         }
+    }
+
+    // Mail
+
+    /// Emil gets a mailbox, and the AI may do this much with it.
+    pub async fn mailbox(&self, access: MailAccess) -> anyhow::Result<()> {
+        let password = "password".to_owned();
+        self.post.add_mailbox(ADDRESS, &password);
+        let account = NewAccount { service: "other".into(), address: None, username: ADDRESS.into(), password };
+        let mailbox = self.emil.add_mailbox(&NewMailbox { account, sends: None }).await?;
+        self.emil.change_mailbox(mailbox.id, &MailboxDetails { access, ..mailbox.details }).await?;
+        Ok(())
+    }
+
+    /// Somebody writes to Emil.
+    pub fn deliver(&self, from: &str, subject: &str, text: &str) {
+        let now = jiff::Timestamp::now().strftime("%a, %d %b %Y %H:%M:%S +0000");
+        let id = Uuid::now_v7();
+        let mail = format!(
+            "From: {from}\nTo: Emil Müller <{ADDRESS}>\nSubject: {subject}\nMessage-ID: <{id}@x.example>\nDate: {now}\n\
+             Content-Type: text/plain; charset=utf-8\n\n{text}\n"
+        );
+        self.post.deliver(ADDRESS, &mail);
     }
 
     // Talking

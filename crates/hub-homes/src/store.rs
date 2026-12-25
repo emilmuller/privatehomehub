@@ -2,10 +2,13 @@ use hub_bridge::Place;
 use hub_protocol::{HubKey, homes::PersonElsewhere};
 use jiff::Timestamp;
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
-use sqlx::{FromRow, PgPool, types::Json};
+use sqlx::{AssertSqlSafe, FromRow, PgPool, types::Json};
 use uuid::Uuid;
 
-use crate::Result;
+use crate::{
+    Result,
+    sharing::{Gift, Got, Granted},
+};
 
 pub(crate) struct Store(pub PgPool);
 
@@ -42,7 +45,11 @@ pub(crate) struct ShareRow {
     pub by: Uuid,
     pub is_open: bool,
     pub since: SqlTimestamp,
+    #[sqlx(try_from = "String")]
+    pub access: Granted,
 }
+
+const SHARE: &str = "select id, home, area, item, label, by, is_open, since, access from shares";
 
 #[derive(Debug, Clone, FromRow)]
 pub(crate) struct PersonRow {
@@ -143,6 +150,7 @@ impl Store {
             "delete from shares where home = $1",
             "delete from waiting where home = $1",
             "delete from people where home = $1",
+            "delete from received where home = $1",
             FORGET_INVITATION,
         ] {
             sqlx::query(change).bind(home).execute(&mut *tx).await?;
@@ -212,17 +220,44 @@ impl Store {
     // What others may see
 
     pub async fn shares(&self) -> Result<Vec<ShareRow>> {
-        Ok(sqlx::query_as("select id, home, area, item, label, by, is_open, since from shares order by since")
-            .fetch_all(&self.0)
-            .await?)
+        let all = sqlx::query_as(AssertSqlSafe(format!("{SHARE} order by since, id")));
+        Ok(all.fetch_all(&self.0).await?)
+    }
+
+    pub async fn shares_of(&self, area: &str, item: &str) -> Result<Vec<ShareRow>> {
+        let some = sqlx::query_as(AssertSqlSafe(format!("{SHARE} where area = $1 and item = $2 order by since, id")));
+        Ok(some.bind(area).bind(item).fetch_all(&self.0).await?)
+    }
+
+    /// What a home may do with something, and the account that lets it.
+    pub async fn given(&self, home: Uuid, area: &str, item: &str) -> Result<Option<(Granted, Uuid)>> {
+        let share: Option<ShareRow> =
+            sqlx::query_as(AssertSqlSafe(format!("{SHARE} where home = $1 and area = $2 and item = $3")))
+                .bind(home)
+                .bind(area)
+                .bind(item)
+                .fetch_optional(&self.0)
+                .await?;
+        Ok(share.map(|share| (share.access, share.by)))
+    }
+
+    /// Follows what became of the thing itself. Answers whether the other home sees a difference.
+    pub async fn update_share(&self, id: Uuid, label: &str, is_open: bool, access: Granted) -> Result<bool> {
+        let changed = sqlx::query(
+            "update shares set label = $2, is_open = $3, access = $4
+             where id = $1 and (label, is_open, access) is distinct from ($2, $3, $4)",
+        );
+        let changed = changed.bind(id).bind(label).bind(is_open).bind(access.word()).execute(&self.0).await?;
+        Ok(changed.rows_affected() > 0)
     }
 
     /// Whether this is new.
     pub async fn share(&self, home: Uuid, share: &crate::Share<'_>) -> Result<bool> {
         let shared = sqlx::query(
-            "insert into shares (id, home, area, item, label, by, is_open)
-             select $1, id, $3, $4, $5, $6, $7 from homes where id = $2 and ended_at is null
-             on conflict (home, area, item) do update set label = $5 where shares.label <> $5",
+            "insert into shares (id, home, area, item, label, by, is_open, access)
+             select $1, id, $3, $4, $5, $6, $7, $8 from homes where id = $2 and ended_at is null
+             on conflict (home, area, item) do update set label = $5, access = $8
+             where (shares.label, shares.access) is distinct from ($5, $8)",
         )
         .bind(Uuid::now_v7())
         .bind(home)
@@ -231,6 +266,7 @@ impl Store {
         .bind(share.label)
         .bind(share.by)
         .bind(share.is_open)
+        .bind(Granted(share.access).word())
         .execute(&self.0)
         .await?;
         Ok(shared.rows_affected() > 0)
@@ -288,6 +324,60 @@ impl Store {
             .bind(item)
             .fetch_one(&self.0)
             .await?)
+    }
+
+    // What others share with this home
+
+    pub async fn received(&self) -> Result<Vec<Got>> {
+        let all = "select id, home, area, item, name, icon, access, by, since, hidden from received
+             order by lower(name), id";
+        Ok(sqlx::query_as(all).fetch_all(&self.0).await?)
+    }
+
+    /// Takes over what a home shares now. Answers whether anything is different.
+    pub async fn learn_received(&self, home: Uuid, gifts: &[Gift]) -> Result<bool> {
+        let mut tx = self.0.begin().await?;
+        let areas: Vec<&str> = gifts.iter().map(|gift| gift.area.as_str()).collect();
+        let items: Vec<&str> = gifts.iter().map(|gift| gift.item.as_str()).collect();
+        let gone = sqlx::query(
+            "delete from received r where home = $1 and not exists (
+                 select from unnest($2::text[], $3::text[]) now (area, item) where (now.area, now.item) = (r.area, r.item))",
+        )
+        .bind(home)
+        .bind(areas)
+        .bind(items)
+        .execute(&mut *tx)
+        .await?;
+        let mut is_different = gone.rows_affected() > 0;
+        for gift in gifts {
+            let changed = sqlx::query(
+                "insert into received (id, home, area, item, name, icon, access, by, since)
+                 values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+                 on conflict (home, area, item) do update set name = $5, icon = $6, access = $7, by = $8, since = $9
+                 where (received.name, received.icon, received.access, received.by, received.since)
+                     is distinct from ($5, $6, $7, $8, $9)",
+            )
+            .bind(Uuid::now_v7())
+            .bind(home)
+            .bind(&gift.area)
+            .bind(&gift.item)
+            .bind(&gift.name)
+            .bind(&gift.icon)
+            .bind(Granted(gift.access).word())
+            .bind(gift.by)
+            .bind(gift.since.to_sqlx())
+            .execute(&mut *tx)
+            .await?;
+            is_different |= changed.rows_affected() > 0;
+        }
+        tx.commit().await?;
+        Ok(is_different)
+    }
+
+    /// The home it belongs to, if this is new.
+    pub async fn hide(&self, id: Uuid, hidden: bool) -> Result<Option<Uuid>> {
+        let hide = "update received set hidden = $2 where id = $1 and hidden <> $2 returning home";
+        Ok(sqlx::query_scalar(hide).bind(id).bind(hidden).fetch_optional(&self.0).await?)
     }
 
     // People who live there

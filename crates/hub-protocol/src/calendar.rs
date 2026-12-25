@@ -9,6 +9,7 @@ use uuid::Uuid;
 use crate::{
     Location,
     accounts::{Account, Service},
+    homes::Access,
     sky::SkyScene,
 };
 
@@ -63,6 +64,9 @@ pub enum CalendarContent {
     /// It is in an account that somebody has at another service, such as `iCloud`. Changes go both ways, unless the
     /// service only lets the hub look.
     Connected { service: String, can_write: bool },
+    /// Another home shares it with this one. It belongs to them, and only the hub makes one. `name` is what they call the
+    /// calendar.
+    Shared { home: Uuid, name: String, access: Access },
     /// A virtual calendar: everything in some other calendars, which can be virtual themselves.
     Combined { calendars: Vec<Uuid> },
     /// Moon phases, feasts and other days of the catalogue, by their ids.
@@ -93,12 +97,15 @@ pub enum CalendarContent {
 impl CalendarContent {
     /// Whether its events are stored, and not worked out when somebody looks.
     pub fn has_events(&self) -> bool {
-        matches!(self, Self::Events | Self::Followed { .. } | Self::Connected { .. })
+        matches!(self, Self::Events | Self::Followed { .. } | Self::Connected { .. } | Self::Shared { .. })
     }
 
     /// Whether people can put events into it and change the ones in there.
     pub fn can_change(&self) -> bool {
-        matches!(self, Self::Events | Self::Connected { can_write: true, .. })
+        matches!(
+            self,
+            Self::Events | Self::Connected { can_write: true, .. } | Self::Shared { access: Access::Edit, .. }
+        )
     }
 }
 

@@ -416,7 +416,7 @@ impl Elsewhere {
         });
         Choice::new(
             "audience",
-            vec!["Only me".into(), "Family".into()],
+            vec!["Private".into(), "Everyone at home".into()],
             Some(usize::from(self.audience == Audience::Family)),
         )
         .label("Visible to")

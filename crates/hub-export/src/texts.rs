@@ -1,0 +1,152 @@
+use std::path::Path;
+
+use data_encoding::BASE64;
+use hub_client::{
+    Error,
+    protocol::{
+        ai::{AiPart, Content, Conversation, EntryBody},
+        calendar::{Audience, CalendarContent},
+        wiki::WikiOf,
+    },
+};
+use jiff::{Timestamp, tz::TimeZone};
+
+use crate::{Export, Part, names::Names};
+
+/// As Explorer calls them, too.
+const FOR_EVERYONE: &str = "For everyone";
+const ONLY_ME: &str = "Only me";
+
+impl Export<'_> {
+    /// Those that the hub keeps. The others come from somewhere else, or are only a view on something.
+    pub async fn calendars(&mut self, to: &Path) -> Result<(), Error> {
+        let mut calendars = self.session.calendars().await?;
+        calendars.retain(|calendar| {
+            matches!(calendar.details.content, CalendarContent::Events | CalendarContent::Connected { .. })
+                && (calendar.audience == Audience::OnlyMe || self.wanted.shared)
+        });
+        let mut names = Names::default();
+        for (done, calendar) in calendars.iter().enumerate() {
+            self.tell(Part::Calendars, done, calendars.len());
+            let file = self.session.export_events(calendar.id).await?;
+            self.write(to.join(names.file(&format!("{}.ics", calendar.details.name))), file).await?;
+        }
+        Ok(())
+    }
+
+    /// Every page as Markdown, and what the assistant noted down for them.
+    pub async fn wiki(&mut self, to: &Path) -> Result<(), Error> {
+        let mut cards = self.session.wiki().await?;
+        cards.retain(|card| card.of == WikiOf::Mine || self.wanted.shared);
+        let mut folders = std::collections::HashMap::<_, Names>::new();
+        for (done, card) in cards.iter().enumerate() {
+            self.tell(Part::Wiki, done, cards.len());
+            let page = self.session.wiki_page(card.of, card.id).await?;
+            let mut folder = to.join(top(card.of));
+            // Such as `House/Kitchen`.
+            for part in card.folder.split('/').filter(|part| !part.is_empty()) {
+                folder.push(Names::default().folder(part));
+            }
+            let name = folders.entry(folder.clone()).or_default().file(&format!("{}.md", card.name));
+            self.write(folder.join(name), format!("# {}\n\n{}\n", card.name, page.text.trim())).await?;
+        }
+        for of in [WikiOf::Mine, WikiOf::Home].into_iter().filter(|of| *of == WikiOf::Mine || self.wanted.shared) {
+            let mut lines = String::new();
+            let mut skip = 0;
+            loop {
+                let memos = self.session.wiki_memos(of, skip).await?;
+                if memos.is_empty() {
+                    break;
+                }
+                skip += memos.len() as u32;
+                memos
+                    .iter()
+                    .for_each(|memo| lines.push_str(&format!("- {}: {}\n", day(memo.at), one_line(&memo.text))));
+            }
+            if !lines.is_empty() {
+                let folder = to.join(top(of));
+                let name = folders.entry(folder.clone()).or_default().file("Notes of the assistant.md");
+                self.write(folder.join(name), lines).await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// What was said, without the steps in between.
+    pub async fn assistant(&mut self, to: &Path) -> Result<(), Error> {
+        let mut conversations = self.session.ai().conversations().await?;
+        // A helper reports to the conversation it works for.
+        conversations.retain(|conversation| conversation.parent.is_none());
+        let name = self.session.assistant().await?.name;
+        let mut names = Names::default();
+        for (done, conversation) in conversations.iter().enumerate() {
+            self.tell(Part::Assistant, done, conversations.len());
+            self.conversation(to, conversation, &name, &mut names).await?;
+        }
+        Ok(())
+    }
+
+    async fn conversation(
+        &mut self,
+        to: &Path,
+        conversation: &Conversation,
+        assistant: &str,
+        names: &mut Names,
+    ) -> Result<(), Error> {
+        let details = self.session.ai().conversation(conversation.id).await?;
+        let mut text = format!("# {}\n", conversation.title);
+        for entry in details.entries {
+            let mut said = Vec::new();
+            let who = match entry.body {
+                EntryBody::Person { content } => {
+                    for content in content {
+                        match content {
+                            Content::Text { text } => said.push(text),
+                            Content::Image { media_type, data } => {
+                                let Ok(picture) = BASE64.decode(data.as_bytes()) else { continue };
+                                let ending = media_type.rsplit('/').next().unwrap_or("png");
+                                let name = names.file(&format!("{}.{ending}", conversation.title));
+                                self.write(to.join(&name), picture).await?;
+                                said.push(format!("![]({})", name.replace(' ', "%20")));
+                            }
+                        }
+                    }
+                    "You"
+                }
+                EntryBody::Ai { parts, .. } => {
+                    said.extend(parts.into_iter().filter_map(|part| match part {
+                        AiPart::Text { text } => Some(text),
+                        _ => None,
+                    }));
+                    assistant
+                }
+                _ => continue,
+            };
+            said.retain(|said| !said.trim().is_empty());
+            if !said.is_empty() {
+                text.push_str(&format!("\n**{who}**, {}\n\n{}\n", moment(entry.created_at), said.join("\n\n")));
+            }
+        }
+        let name = names.file(&format!("{} {}.md", day(conversation.created_at), conversation.title));
+        self.write(to.join(name), text).await
+    }
+}
+
+fn top(of: WikiOf) -> &'static str {
+    match of {
+        WikiOf::Home => FOR_EVERYONE,
+        WikiOf::Mine => ONLY_ME,
+    }
+}
+
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn day(at: Timestamp) -> String {
+    at.to_zoned_datetime(TimeZone::system()).strftime("%Y-%m-%d").to_string()
+}
+
+fn moment(at: Timestamp) -> String {
+    at.to_zoned_datetime(TimeZone::system()).strftime("%Y-%m-%d %H:%M").to_string()
+}

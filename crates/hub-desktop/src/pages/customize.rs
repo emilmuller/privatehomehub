@@ -378,7 +378,7 @@ impl Customizing {
         let dragged = Dragged { key: place.key.clone(), name: place.name.clone(), icon: place.icon, window: None };
         let quiet = match (place.name != place.usual_name, place.is_private) {
             (true, _) => Some(place.usual_name.clone()),
-            (_, true) => Some("Only you".into()),
+            (_, true) => Some("Private".into()),
             _ => None,
         };
         div()
@@ -482,7 +482,7 @@ impl Customizing {
             });
             Segmented::new(
                 "whose-pages",
-                &["Only me", "Everyone"],
+                &["Only me", "Everyone at home"],
                 self.for_everyone.into(),
                 move |index, window, cx| {
                     choose(&index, window, cx);
@@ -513,7 +513,7 @@ impl Customizing {
             (false, Some(who)) => who.to_owned(),
             (false, None) => "Automatic".into(),
         };
-        let whom = if change.for_everyone { "Everyone" } else { "Only you" };
+        let whom = if change.for_everyone { "Everyone at home" } else { "Only you" };
         let mut words = vec![change.title.clone(), who, ago(change.at), whom.into()];
         let is_undone = change.state == CustomizationState::Undone;
         if change.broken {

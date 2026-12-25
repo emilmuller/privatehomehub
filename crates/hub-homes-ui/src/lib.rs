@@ -17,7 +17,6 @@ use hub_ui::Icon;
 
 const TOPICS: &[&str] = &[HOMES];
 
-pub use look::sign;
 pub use page::{HomesPage, Wish};
 
 pub const OTHER_HOMES: Section =

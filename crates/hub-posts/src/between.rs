@@ -139,7 +139,7 @@ impl Posts {
             match news.recv().await {
                 Ok(HomeNews::Came(home)) => waiting.push(home),
                 Ok(HomeNews::Changed(home, topic)) if topic == POSTS => waiting.push(home),
-                Ok(HomeNews::Changed(..) | HomeNews::Went(_)) => {}
+                Ok(HomeNews::Changed(..) | HomeNews::Shared(_) | HomeNews::Went(_)) => {}
                 Ok(HomeNews::Ended(_)) => {
                     if let Err(error) = self.forget_homes().await {
                         tracing::warn!(%error, "posts of a home that is gone are still here");

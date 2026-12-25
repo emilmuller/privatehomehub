@@ -194,6 +194,7 @@ impl Transcript {
             model: None,
             project: project.map(|project| project.id),
             computer: project.and_then(|project| project.computer.clone()),
+            task: None,
             archived: false,
             created_at: now,
             updated_at: now,
@@ -1360,7 +1361,10 @@ impl Transcript {
                             .gap(px(8.))
                             .child(button("once", "Allow".into(), Answer::AllowOnce).primary())
                             .when(can_repeat, |this| {
-                                this.child(button("here", "Allow in this chat".into(), Answer::AllowInConversation))
+                                // Each time that a task does its work is a chat of its own.
+                                let is_task = self.conversation().is_some_and(|chat| chat.task.is_some());
+                                let words = if is_task { "Allow for this task" } else { "Allow in this chat" };
+                                this.child(button("here", words.into(), Answer::AllowInConversation))
                             })
                             .when(can_always, |this| {
                                 let words = always.map_or("Always allow".into(), |what| format!("Always allow {what}"));
