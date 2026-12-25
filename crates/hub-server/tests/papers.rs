@@ -195,18 +195,18 @@ async fn a_letter_becomes_an_event_a_reminder_and_a_chore() {
 
     // Emil changes the title and says yes to both. Saying it twice adds nothing twice.
     let mut accepted = yes(&paper);
-    let Suggested::Event(mut details) = paper.proposals[0].what.clone() else { panic!("{paper:?}") };
+    let Suggested::Event(mut details) = paper.proposals[2].what.clone() else { panic!("{paper:?}") };
     details.title = "Museum with the class".into();
-    accepted[0].changed = Some(Suggested::Event(details));
+    accepted[2].changed = Some(Suggested::Event(details));
     emil.accept_proposals(paper.id, &accepted).await.unwrap();
     let paper = emil.accept_proposals(paper.id, &accepted).await.unwrap();
     assert!(!paper.waits());
     assert_eq!(anna.search_events("Museum with the class").await.unwrap().len(), 1);
-    let trip = anna.event(thing(&paper, 0)).await.unwrap();
+    let trip = anna.event(thing(&paper, 2)).await.unwrap();
     assert!(trip.details.about.is_empty(), "nobody else can open the letter yet");
     // What has to be paid is only for Emil until they decide otherwise.
-    assert!(anna.event(thing(&paper, 1)).await.is_err());
-    assert_eq!(emil.event(thing(&paper, 1)).await.unwrap().details.title, "Betal turen, 150\u{a0}kr");
+    assert!(anna.event(thing(&paper, 0)).await.is_err());
+    assert_eq!(emil.event(thing(&paper, 0)).await.unwrap().details.title, "Betal turen, 150\u{a0}kr");
 
     // The chore is on the list that everybody sees.
     let mut home = hub.home().await;
@@ -222,7 +222,7 @@ async fn a_letter_becomes_an_event_a_reminder_and_a_chore() {
     assert_eq!(anna.file(letter).await.unwrap().space, Audience::Home);
     let mut connected = false;
     for _ in 0..100 {
-        connected = anna.event(thing(&paper, 0)).await.unwrap().details.about.contains(&letter);
+        connected = anna.event(thing(&paper, 2)).await.unwrap().details.about.contains(&letter);
         if connected {
             break;
         }
@@ -231,17 +231,17 @@ async fn a_letter_becomes_an_event_a_reminder_and_a_chore() {
     assert!(connected);
 
     // Taking back removes it for everybody, and it can be added again.
-    let paper = emil.take_back_proposal(paper.id, paper.proposals[0].id).await.unwrap();
-    assert_eq!(paper.proposals[0].state, ProposalState::Waiting);
+    let paper = emil.take_back_proposal(paper.id, paper.proposals[2].id).await.unwrap();
+    assert_eq!(paper.proposals[2].state, ProposalState::Waiting);
     assert!(anna.search_events("Museum with the class").await.unwrap().is_empty());
-    emil.take_back_proposal(paper.id, paper.proposals[2].id).await.unwrap();
+    emil.take_back_proposal(paper.id, paper.proposals[1].id).await.unwrap();
     let left: i64 = sqlx::query_scalar("select count(*) from to_dos").fetch_one(&mut home).await.unwrap();
     assert_eq!(left, 0);
 
     // Forgetting the letter keeps what came out of it, and the shared original.
     emil.remove_paper(paper.id).await.unwrap();
     assert!(emil.papers().await.unwrap().is_empty());
-    assert_eq!(emil.event(thing(&paper, 1)).await.unwrap().details.title, "Betal turen, 150\u{a0}kr");
+    assert_eq!(emil.event(thing(&paper, 0)).await.unwrap().details.title, "Betal turen, 150\u{a0}kr");
     assert!(anna.file(letter).await.is_ok());
     hub.running.stop().await.unwrap();
 }
@@ -253,19 +253,19 @@ async fn both_parents_can_hand_in_the_same_letter() {
     reader(&emil, trip_and_bill()).await;
     let paper = hand_in(&emil, "tur.txt", b"Tur").await;
     let paper = once_read(&emil, paper.id).await;
-    assert_eq!(paper.proposals[0].already, None);
+    assert_eq!(paper.proposals[2].already, None);
     emil.accept_proposals(paper.id, &yes(&paper)).await.unwrap();
 
     let paper = hand_in(&anna, "tur.txt", b"Tur").await;
     let paper = once_read(&anna, paper.id).await;
-    assert_eq!(paper.proposals[0].already.as_deref(), Some("Tur til museet"));
+    assert_eq!(paper.proposals[2].already.as_deref(), Some("Tur til museet"));
     // The reminder is only in the private calendar of the other one, and nothing may say so.
-    assert_eq!(paper.proposals[1].already, None);
+    assert_eq!(paper.proposals[0].already, None);
 
-    let dismissed = anna.dismiss_proposal(paper.id, paper.proposals[0].id).await.unwrap();
-    assert_eq!(dismissed.proposals[0].state, ProposalState::Dismissed);
-    let back = anna.take_back_proposal(paper.id, paper.proposals[0].id).await.unwrap();
-    assert_eq!(back.proposals[0].state, ProposalState::Waiting);
+    let dismissed = anna.dismiss_proposal(paper.id, paper.proposals[2].id).await.unwrap();
+    assert_eq!(dismissed.proposals[2].state, ProposalState::Dismissed);
+    let back = anna.take_back_proposal(paper.id, paper.proposals[2].id).await.unwrap();
+    assert_eq!(back.proposals[2].state, ProposalState::Waiting);
     let calendars = emil.calendars().await.unwrap();
     assert!(calendars.iter().any(|calendar| calendar.audience == Audience::Home));
     hub.running.stop().await.unwrap();

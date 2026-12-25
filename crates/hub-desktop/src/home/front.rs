@@ -1,7 +1,8 @@
 //! What is on Home right now. The hub chooses it, see `hub-front`.
 //!
 //! Nothing moves while somebody looks at it. What the hub chose in the meantime waits until they look away, unless it is
-//! urgent, or they changed something by hand. Only what is no longer true goes at once, and comes back if it is again.
+//! urgent, or they decided something by hand, here or in the settings. Only what is no longer true goes at once, and comes
+//! back if it is again.
 
 use std::time::{Duration, Instant};
 
@@ -310,9 +311,9 @@ fn obey(page: &mut HomePage, thing: &HomeThing, wish: Wish) {
     }
 }
 
-/// What changes while somebody is looking: what is no longer there goes, and what cannot wait comes, or what was `gone`
-/// and is there again. Everything else keeps its place and its size, unless somebody decided otherwise, such as with
-/// "Undo".
+/// What changes while somebody is looking: what is no longer there goes, and what cannot wait comes, or what they have just
+/// asked for, or what was `gone` and is there again. Everything else keeps its place and its size, unless somebody decided
+/// otherwise, such as with "Undo".
 fn meanwhile(shown: &HomePage, gone: &[(usize, HomePlaced)], new: &HomePage) -> HomePage {
     let now = |placed: &HomePlaced| {
         if let Some(now) = new.things.iter().find(|now| now.thing == placed.thing) {
@@ -334,6 +335,21 @@ fn meanwhile(shown: &HomePage, gone: &[(usize, HomePlaced)], new: &HomePage) -> 
         let before = shown.things.iter().find(|before| before.thing == placed.thing);
         if before.is_some_and(|before| before.wish.place != placed.wish.place) {
             put(&mut things, &placed.thing, at);
+        }
+    }
+    // Such as a theme that they chose in another window.
+    for (at, placed) in new.things.iter().enumerate().filter(|(_, placed)| placed.wish.show == Some(true)) {
+        let before = shown.others.iter().find(|other| other.thing == placed.thing);
+        let is_there = things.iter().any(|there| there.thing == placed.thing);
+        if is_there || before.is_none_or(|before| before.wish.show == Some(true)) {
+            continue;
+        }
+        let last = in_front(&things);
+        if placed.size == HomeSize::Background {
+            things.truncate(last);
+            things.push(placed.clone());
+        } else {
+            things.insert(at.min(last), placed.clone());
         }
     }
     let is_new = |placed: &&HomePlaced| placed.urgent && things.iter().all(|there| there.thing != placed.thing);
@@ -397,7 +413,7 @@ mod tests {
         page.things.iter().map(|placed| placed.thing.kind).collect()
     }
 
-    use HomeKind::{Day, House, Notice, Photo, Upcoming, Weather};
+    use HomeKind::{Day, House, Notice, Photo, Theme, Upcoming, Weather};
     use HomeSize::{Background, Large, Medium, Small};
 
     #[test]
@@ -428,6 +444,20 @@ mod tests {
         let now = meanwhile(&shown, &[], &new);
         assert_eq!(kinds(&now), [Day, Weather, House]);
         assert_eq!((now.things[1].size, now.things[2].size), (Small, Small));
+    }
+
+    #[test]
+    fn what_somebody_asks_for_elsewhere_comes_at_once() {
+        let shown = page(vec![placed(Day, Large), placed(House, Small), placed(Photo, Background)], &[Theme, Weather]);
+        let always =
+            |kind, size| HomePlaced { wish: Wish { show: Some(true), ..Default::default() }, ..placed(kind, size) };
+        let theme = always(Theme, Background);
+        let new = page(vec![placed(Day, Large), theme.clone()], &[House, Photo, Weather]);
+        let now = meanwhile(&shown, &[], &new);
+        assert_eq!(kinds(&now), [Day, House, Theme]);
+        let new = page(vec![placed(Day, Large), always(Weather, Small), theme], &[House, Photo]);
+        let now = meanwhile(&now, &[(2, placed(Photo, Background))], &new);
+        assert_eq!(kinds(&now), [Day, Weather, House, Theme]);
     }
 
     #[test]

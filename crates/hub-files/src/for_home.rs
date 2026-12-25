@@ -27,8 +27,9 @@ impl Files {
     async fn for_home(&self, asked: &Asked) -> Result<Option<Offer>> {
         let viewer = self.viewer(asked.user, asked.person, false).await?;
         let offer = Offer::new(HomeKind::Photo, "Photo", &[HomeSize::Background, HomeSize::Medium, HomeSize::Large]);
-        if self.kept_on_home(viewer.user).await?.is_some() {
-            return Ok(Some(offer.facts("A photo that they chose").worth(Worth::Usual, "You chose this photo")));
+        if let Some((_, at)) = self.kept_on_home(viewer.user).await? {
+            let offer = offer.chosen_at(Some(at)).facts("A photo that they chose");
+            return Ok(Some(offer.worth(Worth::Usual, "You chose this photo")));
         }
         let today = asked.today();
         let days: Vec<String> =
