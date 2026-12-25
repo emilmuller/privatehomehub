@@ -120,10 +120,19 @@
                 }
                 case 'svg': case 'SVG': return;
                 // What it says is the name of the field already.
-                case 'LABEL': if (node.control && is_seen(node.control)) {
-                    if (inside(node.control, node)) walk(node.control, depth + 1);
+                case 'LABEL': {
+                    const field = node.control;
+                    if (!field) break;
+                    if (is_seen(field)) {
+                        if (inside(field, node)) walk(field, depth + 1);
+                        return;
+                    }
+                    // Pages hide these and draw their own in the label, which does the same when it is clicked.
+                    if (!['checkbox', 'radio', 'file'].includes(field.type)) break;
+                    say(` ${words(field, kind(field))} `);
+                    if (is_block) end();
                     return;
-                } break;
+                }
                 case 'BR': return end();
                 case 'HR': return end();
                 case 'IFRAME': case 'FRAME': {
@@ -200,7 +209,9 @@
         read: () => ({ title: document.title, address: location.href, text: read() }),
 
         // Resolves once nothing has moved for a while. Some pages never rest.
+        // Says no when another page is about to take the place of this one.
         settle: (quiet, longest) => new Promise(resolve => {
+            if (globalThis.__hub.leaves) return resolve(false);
             const start = performance.now();
             const look = () => {
                 const now = performance.now();
@@ -212,14 +223,12 @@
 
         async target(n) {
             const element = find(n);
-            element.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+            const has_room = e => { const { width, height } = e.getBoundingClientRect(); return width > 1 && height > 1; };
+            const shown = [element, ...element.labels ?? [], ...element.children].find(has_room);
+            if (!shown) throw new Error(`Number ${n} is not visible`);
+            shown.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
             await new Promise(done => setTimeout(done, 60));
-            let spot = place(element);
-            if (spot.width < 1 || spot.height < 1) {
-                const seen = [...element.labels ?? [], ...element.children].find(e => e.getBoundingClientRect().width > 1);
-                if (!seen) throw new Error(`Number ${n} is not visible`);
-                spot = place(seen);
-            }
+            const spot = place(shown);
             if (element.ownerDocument === document) {
                 const top = at(spot.x, spot.y);
                 const its = [element, ...element.labels ?? []];

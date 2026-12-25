@@ -1,18 +1,20 @@
-//! The places that a theme can show, drawn live by the graphics card.
+//! The places that a theme can show: the earth, the moon and Mars, drawn out of maps, and photographs in which something
+//! moves. Nothing here is made up, because people see that at once.
 
 mod ball;
 mod earth;
 mod heaven;
-mod land;
+mod photo;
 mod small;
 
 use anyhow::{Result, bail};
 use hub_earth::Earth;
-use hub_gpu::{COLOUR, Gpu, Painter, Print};
-use hub_themes::{Land, Scene};
+use hub_gpu::{Gpu, Print};
+use hub_themes::Scene;
 use jiff::Timestamp;
 
 use ball::{Ball, Kind};
+use photo::Hung;
 
 pub use hub_earth::Spot;
 pub use hub_gpu::Picture;
@@ -51,8 +53,7 @@ enum On {
     /// The earth has a card of its own, because the app can begin with it before it knows which theme there is.
     Earth(Box<Earth>),
     Ball(Gpu, Box<Ball>, Option<Print>),
-    /// Painted in one go, from a few numbers.
-    Land(Gpu, Box<Land>, Painter, Option<Print>),
+    Photo(Gpu, Box<Hung>, Option<Print>),
 }
 
 impl Stage {
@@ -68,10 +69,10 @@ impl Stage {
             Scene::Earth => On::Earth(Box::new(Earth::new(moment, card)?)),
             Scene::Moon => ball(Kind::Moon)?,
             Scene::Mars => ball(Kind::Mars)?,
-            Scene::Land(land) => {
+            Scene::Photo(photo) => {
                 let gpu = Gpu::find(card)?;
-                let painter = gpu.painter(&gpu.shader(include_str!("land.wgsl")), ["corner", "picture"], COLOUR, None);
-                On::Land(gpu, land.clone(), painter, None)
+                let hung = Box::new(Hung::new(*photo, &gpu)?);
+                On::Photo(gpu, hung, None)
             }
         }))
     }
@@ -80,7 +81,7 @@ impl Stage {
     pub fn card(&self) -> &str {
         match &self.0 {
             On::Earth(earth) => earth.card(),
-            On::Ball(gpu, ..) | On::Land(gpu, ..) => &gpu.name,
+            On::Ball(gpu, ..) | On::Photo(gpu, ..) => &gpu.name,
         }
     }
 
@@ -88,7 +89,7 @@ impl Stage {
     pub fn is_light_work(&self) -> bool {
         match &self.0 {
             On::Earth(earth) => earth.is_light_work(),
-            On::Ball(gpu, ..) | On::Land(gpu, ..) => gpu.is_real,
+            On::Ball(gpu, ..) | On::Photo(gpu, ..) => gpu.is_real,
         }
     }
 
@@ -104,10 +105,9 @@ impl Stage {
                 fit(print, gpu);
                 ball.draw(gpu, print.as_ref().expect("it was just made"), shot)
             }
-            On::Land(gpu, land, painter, print) => {
+            On::Photo(gpu, hung, print) => {
                 fit(print, gpu);
-                let numbers = gpu.uniform(bytemuck::bytes_of(&land::numbers(land, shot)));
-                print.as_ref().expect("it was just made").paint(gpu, &[], &[(painter, &[numbers.as_entire_binding()])])
+                hung.draw(gpu, print.as_ref().expect("it was just made"), shot)
             }
         }
     }

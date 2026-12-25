@@ -9,6 +9,8 @@ a about after all also am an and any are as at be been before but by can could d
 he her here him his how i if in into is it its just me much many my no not of on or our out over please she should so
 some than that the their them then there these they this to up us was we were what when where which who whose why will
 with would you your find show tell whats wheres
+again against any because between both during each every everybody few here more most now off only other others own same
+such too under very while yet
 
 alle alt at av bare ble blei blir da de deg dei deira dem den denne der dere deres det dette di din disse ditt du eg ei
 ein eit ej eller en enn er et etter for fordi fra fram ga gar ha hadde ham han hans har hennar hennes her hit hjem ho
@@ -49,6 +51,14 @@ oli on ovat sen se sina tai tama vai
 
 static WORDS: LazyLock<HashSet<&str>> = LazyLock::new(|| COMMON.split_whitespace().collect());
 
+/// They are all short.
+const LONGEST: usize = 9;
+
 pub fn is_common(word: &str) -> bool {
-    WORDS.contains(word)
+    word.len() <= LONGEST && WORDS.contains(word)
+}
+
+#[test]
+fn none_is_longer() {
+    assert_eq!(WORDS.iter().map(|word| word.len()).max(), Some(LONGEST));
 }

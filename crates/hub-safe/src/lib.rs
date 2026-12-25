@@ -19,6 +19,7 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::Duration,
 };
 
 use data_encoding::BASE64;
@@ -142,7 +143,7 @@ impl Inner {
     fn write(&self) -> Result<()> {
         let json = serde_json::to_vec_pretty(&self.content).map_err(io::Error::from)?;
         let file = self.folder.join(CONTENT);
-        write(&file, &json)?;
+        write_file(&file, &json)?;
         if fs::read(&file)? != json {
             return Err(io::Error::other("what was written is not what is there now").into());
         }
@@ -205,7 +206,7 @@ fn new_key(folder: &Path) -> Result<Key> {
 fn keep_key(folder: &Path, key: &Key) -> Result<()> {
     let (name, other) = match protection::protect(key.as_bytes()) {
         Ok(protected) => {
-            write(&folder.join(KEY), &protected)?;
+            write_file(&folder.join(KEY), &protected)?;
             (KEY, BARE_KEY)
         }
         Err(error) => {
@@ -213,7 +214,7 @@ fn keep_key(folder: &Path, key: &Key) -> Result<()> {
                 "The key of the safe is in a file that only the user of the hub can read, because {error}. Whoever \
                  copies the hub's folder can open it."
             );
-            write(&folder.join(BARE_KEY), key.as_bytes())?;
+            write_file(&folder.join(BARE_KEY), key.as_bytes())?;
             (BARE_KEY, KEY)
         }
     };
@@ -250,11 +251,22 @@ fn make_folder(folder: &Path) -> io::Result<()> {
 }
 
 /// Appears complete or not at all, and only for the hub's own user.
-fn write(file: &Path, content: &[u8]) -> io::Result<()> {
+/// Replaces a file that only the hub may read. A power cut leaves the one from before or the new one, and never half of it.
+pub fn write_file(file: &Path, content: &[u8]) -> io::Result<()> {
     let folder = file.parent().ok_or_else(|| io::Error::other("the file is in no folder"))?;
     let mut new = tempfile::NamedTempFile::new_in(folder)?;
     new.write_all(content)?;
     new.as_file().sync_all()?;
+    // On Windows, a virus scanner that looks at the last version keeps it from being replaced for a moment.
+    for pause in [10, 40, 160] {
+        match new.persist(file) {
+            Err(error) if error.error.kind() == io::ErrorKind::PermissionDenied => {
+                std::thread::sleep(Duration::from_millis(pause));
+                new = error.file;
+            }
+            other => return other.map(drop).map_err(|error| error.error),
+        }
+    }
     new.persist(file)?;
     Ok(())
 }

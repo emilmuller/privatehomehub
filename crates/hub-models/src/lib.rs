@@ -1,7 +1,7 @@
 //! What all models that run on the hub have in common: they are downloaded once, and leave memory when nobody needs them.
 
 use std::{
-    path::Path,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -38,7 +38,7 @@ impl Download {
             return Ok(());
         }
         tokio::fs::create_dir_all(folder).await?;
-        let partial = folder.join(format!("{}.part", self.name));
+        let partial = self.partial(folder);
         let mut out = tokio::fs::File::create(&partial).await?;
         let mut hash = digest::Context::new(&digest::SHA256);
         let answer = reqwest::get(self.url).await?.error_for_status()?;
@@ -64,6 +64,11 @@ impl Download {
         }
         tokio::fs::rename(&partial, &path).await?;
         Ok(())
+    }
+
+    /// Where the file is until all of it has arrived.
+    pub fn partial(&self, folder: &Path) -> PathBuf {
+        folder.join(format!("{}.part", self.name))
     }
 
     /// The content of a small file, checked again, because some of it may have changed on the disk since the download.

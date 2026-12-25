@@ -371,7 +371,7 @@ impl Here {
 
     /// What it reads before the conversation begins.
     pub fn instructions(&self, person: &str) -> String {
-        let Project { name, about, private, .. } = &self.project;
+        let Project { id, name, about, private, .. } = &self.project;
         let whose = match private {
             true => format!("a project that only {person} has"),
             false => "a project that everybody at home has, each with conversations of their own".into(),
@@ -391,7 +391,7 @@ impl Here {
             "# The project “{name}”\nThis conversation belongs to {whose}. What is written about it holds for all of its \
              conversations, so go by it. When something is decided or turns out that the others need as well, add it there \
              with save_project, in as few words as possible. What will matter outside of this project belongs into \
-             remember.\n{words}{by_others}"
+             remember. When search gets the id of the project ({id}) in “with”, it finds only what belongs to it.\n{words}{by_others}"
         )
     }
 

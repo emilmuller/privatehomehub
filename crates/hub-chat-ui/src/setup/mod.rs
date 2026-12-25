@@ -3,10 +3,12 @@
 //! - `source` is where an AI can come from, and `adding` connects it.
 //! - `models` is which ones there are, what each is for, and who steps in when one does not answer.
 //! - `services` is where they run, with their keys, and `limits` what they may cost and do.
+//! - `search` is about the models that the search uses, and has nothing to do with the others.
 
 mod adding;
 mod limits;
 mod models;
+mod search;
 mod services;
 mod source;
 
@@ -27,6 +29,8 @@ use hub_ui::{ActiveStyle, Icon, Light, Notice, StyledText, Tile, Tone, motion::R
 use adding::Adding;
 use models::Details;
 use source::Source;
+
+pub use search::SEARCH;
 
 /// Everything about the models, in the window with the settings.
 pub const MODELS: Section =
