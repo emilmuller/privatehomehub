@@ -112,12 +112,12 @@ impl Store {
         &self.home
     }
 
-    /// Those outside the home, or those who live here. All of them, or only the one with this id.
-    async fn rows(connection: &mut PgConnection, live_here: bool, only: Option<Uuid>) -> Result<Vec<Row>> {
+    /// Those outside the home, or those who live here. All of them, or only the ones with these ids.
+    async fn rows(connection: &mut PgConnection, live_here: bool, only: Option<&[Uuid]>) -> Result<Vec<Row>> {
         Ok(sqlx::query_as(
             "select c.id, e.name, e.added_by, c.about, c.birthday::text, c.phones, c.emails, c.addresses, c.links
              from contacts c join entities e on e.id = c.id
-             where exists (select from people p where p.id = c.id) = $1 and ($2::uuid is null or c.id = $2)
+             where exists (select from people p where p.id = c.id) = $1 and ($2::uuid[] is null or c.id = any($2))
              order by lower(e.name), c.id",
         )
         .bind(live_here)
@@ -127,8 +127,14 @@ impl Store {
     }
 
     pub async fn contact(&self, id: Uuid) -> Result<Option<Contact>> {
-        let rows = Self::rows(&mut *self.home.connection().await?, false, Some(id)).await?;
+        let rows = Self::rows(&mut *self.home.connection().await?, false, Some(&[id])).await?;
         Ok(rows.into_iter().next().map(|row| row.contact(self.audience)))
+    }
+
+    /// What somebody has linked this one with as if it were a person at home, such as the AI with an event.
+    pub async fn attends(&self, id: Uuid) -> Result<Vec<Uuid>> {
+        let events = sqlx::query_scalar("select to_id from links where from_id = $1 and relation = 'attends'");
+        Ok(events.bind(id).fetch_all(&mut *self.home.connection().await?).await?)
     }
 
     /// The contacts that `person` added when everyone at home could see every new one.
@@ -144,8 +150,9 @@ impl Store {
         .await?)
     }
 
-    pub async fn contacts(&self) -> Result<Vec<Contact>> {
-        let rows = Self::rows(&mut *self.home.connection().await?, false, None).await?;
+    /// All of them, or only those with these ids.
+    pub async fn contacts(&self, only: Option<&[Uuid]>) -> Result<Vec<Contact>> {
+        let rows = Self::rows(&mut *self.home.connection().await?, false, only).await?;
         Ok(rows.into_iter().map(|row| row.contact(self.audience)).collect())
     }
 

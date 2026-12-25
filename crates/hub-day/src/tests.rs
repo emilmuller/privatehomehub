@@ -129,6 +129,7 @@ impl Known {
             busy: true,
             status: EventStatus::Confirmed,
             people: people.iter().map(|person| Participant { person: *person, reply: Reply::Yes }).collect(),
+            guests: vec![],
             reminders: vec![],
             meeting: None,
         };

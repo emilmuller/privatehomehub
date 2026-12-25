@@ -122,6 +122,8 @@ pub struct Setup {
     pub browser_folder: PathBuf,
     /// The parts of the hub that fill calendars.
     pub calendar_providers: hub_calendar::Providers,
+    /// Which contacts come to events.
+    pub ties: hub_calendar::Ties,
     /// What the AI looks into for the person it works for.
     pub files: Files,
     /// Says in words where something is.
@@ -172,6 +174,7 @@ pub struct Shared {
     seal: Seal,
     home: Space,
     calendar_providers: hub_calendar::Providers,
+    ties: hub_calendar::Ties,
     files: Files,
     has_mail: HasMail,
     people: People,
@@ -363,6 +366,7 @@ impl Agents {
             journal: Journal::new(setup.home.clone(), setup.private_homes.clone()),
             home: Space { home: setup.home, restore_points: setup.restore_points },
             calendar_providers: setup.calendar_providers,
+            ties: setup.ties,
             files: setup.files,
             atlas: setup.atlas,
             has_mail: setup.has_mail,

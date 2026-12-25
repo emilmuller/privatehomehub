@@ -169,6 +169,8 @@ flowchart LR
     mail --> sites
     agent --> internet
     agent --> ai[hub-ai]
+    agent --> snapshot[hub-snapshot]
+    snapshot --> design[hub-design]
     agent --> web
     web --> vault[hub-vault]
     web --> home[hub-home]
@@ -205,7 +207,7 @@ flowchart LR
 | `hub-astronomy` | Where the sun, the moon, the planets and the stars stand, what there is to see in the sky, and how far the northern lights reach. No I/O. |
 | `hub-map` | Reads the map, says in words where something is, finds the way from one place to another, and draws it. No I/O. |
 | `hub-atlas` | Gets the parts of the map that somebody looks at, with the addresses and businesses in them, keeps them for the home, and searches them |
-| `hub-calendar` | Calendars and events: where they are kept, what is on, changing one or all of a series, iCalendar files |
+| `hub-calendar` | Calendars and events: where they are kept, what is on, changing one or all of a series, which contacts come, iCalendar files |
 | `hub-backup` | Copies the whole hub to other places, repairs damaged files from them, and brings a hub back |
 | `hub-vision` | Looks at pictures and reads searches, with a model that runs on the hub |
 | `hub-search-models` | Chooses the models that the search uses, on the hub or on another computer at home |
@@ -215,6 +217,8 @@ flowchart LR
 | `hub-agent` | The AI at work: conversations, tools, schedules, permissions, and what it learns |
 | `hub-icons` | Our own icons, and draws them for an exact number of pixels |
 | `hub-screens` | What the AI builds into the app: screens, additions, rules and how the pages are arranged. Runs the programs and says what is to be seen |
+| `hub-design` | Reads what the AI designs with HTML, SVG and Tailwind classes, says what an app cannot draw, and chooses colors that fit the theme and can be read. No I/O. |
+| `hub-snapshot` | Draws a design as a picture, so that the AI can look at its own work |
 | `hub-plugins` | Programs that connect the hub with something else, such as Home Assistant, and the devices in the house |
 | `hub-search` | Finds things by their words and by what they mean, on shelves that hold what the same people may see. Knows nothing about people or the hub. |
 | `hub-index` | Everything in the hub that can be found, on a shelf for each group of people that may see it. Every part of the hub tells it what it has. |
@@ -249,7 +253,7 @@ flowchart LR
 | `hub-position` | Where this device is, as its system knows it |
 | `hub-live` | Tells every open app what has changed, the moment it does |
 | `hub-web` | What every web route shares: who is asking, how errors look |
-| `hub-contacts` | How to reach people and businesses: phone numbers, email and addresses, the reader for contact files (vCard), and the birthdays that the calendar gets from it. Whoever adds one is the only one who can see it until they share it, and then it moves into the database of those who can. |
+| `hub-contacts` | How to reach people and businesses: phone numbers, email and addresses, the reader for contact files (vCard), and the birthdays that the calendar gets from it. Whoever adds one is the only one who can see it until they share it, and then it moves into the database of those who can. It also keeps which contacts belong to something else, such as an event, for those who can see both. |
 | `hub-facts` | What is good to know about each person, such as a personal number or a shoe size, for those who should know it |
 | `hub-changes` | The page Activity: puts together what people changed, what the assistant did and what the hub does automatically, makes sentences that people understand of the rows that changed, and says who may undo what. |
 | `hub-wiki` | What the family and each person know, in pages whose every line says where it is known from |
@@ -315,6 +319,7 @@ Everything in the hub can be found by its words and by what it means, by people 
 - `Home::leave_out_of_search` keeps out columns that nobody looks for, and those that change all the time, such as the state of a lamp. Call it where the feature brings its tables.
 - A feature with a database of its own implements `hub_index::Source` and hands it to `Index::add` in `hub-server/src/lib.rs`, before `add_homes`. It lists what there is, reads it out, and says what is still there. Whenever something changes, it calls `index.changed(source, audience, ids)`.
 - `Thing::with` has the ids of what a thing has to do with, such as the people and the album of a photo or the mailbox of a mail. A search can ask for any of them (`Find::with`), so there is no second search for one kind of thing. If something has others inside, such as a folder, `Source::inside` says which, and `Source::connected` says what somebody has connected with it, such as the things of a project.
+- What belongs together only for some people, such as an event and a contact who comes to it, is no `with`, because all of a shelf is for one audience. `Across` works it out for whoever searches, from the shelves they can open.
 - `Section::opens` shows the thing in the app when somebody chooses it in the search, on a page of the wiki or in an answer of the AI. It gets a `Reference` (the source, the kind and the id) and says whether this section shows such things. What no section shows, such as a row of a table that the AI made, opens in a dialog with everything that it says (`hub-find-ui/src/entry.rs`, `POST /v1/search/entry`). `Source::read_out` puts that into columns, and otherwise it is what the search reads.
 - Anything that can be found can also be a source in [the wiki](#the-wiki), without another line of code. `Source::is_evidence` says no for what the AI writes itself.
 
@@ -527,6 +532,7 @@ The hub's AI, and with it everyone at home, can add, change and remove features 
 | A new page | a program with `view` | `hub-screens`, table `screens` |
 | Something more on a page of ours, such as a field on every event | `adds` in a program | the same |
 | Another page in the place of ours | `replaces` in a program | the same |
+| How a thing looks wherever it is shown, such as a flight | an element, which is a program with `draw` and an example | the same, `elements.rs` |
 | Something that always happens | `rules` in a program | the same, `rules.rs` |
 | Which pages there are, their names and icons, and what is pinned to Home | an `Arrangement` | `arrange.rs`, table `customizations` |
 | A device or a service | a plugin | `hub-plugins` |
@@ -761,6 +767,8 @@ The page for all of it is in Settings (`hub-import-ui`). What it does goes on wh
 
 **Where events are.** Family calendars live in `home`, the calendars only you can see in your own private database. Both have the same tables, and `hub-calendar` opens exactly those two for whoever asks. An event or calendar of somebody else answers like one that does not exist. Moving an event between the two adds it in one database before it leaves the other, so an interruption can only leave it twice.
 
+**Contacts at events** (`guests.rs` in `hub-calendar`) are for those who can see both the event and the contact, as in [photos](#files). Neither of the two databases says that somebody comes, because the others, or the AI in a chat with them, could read it there. It is in the database `contacts`, which only the server reads and which has nothing but ids (`Ties` in `hub-contacts`). Everybody else sees the event without them, and leaves them in when changing it. They never go to other homes or into calendar files. Nothing has to follow when somebody shares a contact or moves an event, because who sees what is worked out for whoever looks. People at home are different: everybody knows them, so they stay in `links`. An event with a contact whom not everyone knows is suggested for a private calendar, and the app says so when the title names them.
+
 **Other calendar programs** use CalDAV. For them an event and all changed occurrences of it are one file (`items`). What a file cannot say, such as who is linked to it, stays when a program sends one back. A repeat no program knows, such as every full moon, travels as a list of dates, and is recognised when it returns. Calendars that fill themselves can only be read, and combined ones are left out because everything in them would show twice.
 
 **What a calendar contains** is its `content`:
@@ -882,6 +890,7 @@ People let the hub into the mailboxes they have elsewhere, and `hub-mail` keeps 
 
 - The hub cleans the page first: no scripts, no forms, nothing that reaches out into the internet. Its pictures only have numbers, and the marks that say who follows a link are gone.
 - The hub gets the pictures when the mail comes in, and after the rules went through it. So whoever sent it learns that a hub took it, and not whether, when or where somebody reads it. Pictures that are only there to count readers are left out, and the app says whose they were. Spam never gets any. Each mailbox has a switch to be asked first (`loads_pictures`).
+- A conversation is ready before somebody opens it (`near` in `hub-mail-ui`): as soon as the pointer rests on it for a moment, or while the one before it is open. The sender must not learn of that. So if the hub doesn't have all the pictures of a mail yet (`reaches_out`), the app only asks for them once somebody really opens it.
 - `hub-page` draws the page in the app with [Blitz](https://github.com/DioxusLabs/blitz), an engine written in Rust, so there is no browser inside the app. Each page has a thread of its own, limits for how large and deep it may be, and no way to the hub or the internet. The app only gets pictures of its parts.
 - In the dark, light plain surfaces become dark and the ink on them light (`dark.rs`). Photos and strong colours stay as they are.
 - Pages and pictures are only a cache in the mail database of their owner. Everything in it can be made again.
@@ -1053,6 +1062,15 @@ Its answers there are `ChatAnswer`s (`answer.rs`): words, steps and pieces to us
 - Before a screen is saved, the hub runs it, tries its actions and opens every tab, and takes all of that back. The AI reads what people would see.
 - Every version stays, so each change can be undone, and one that breaks is rolled back automatically. The same programs also change the rest of the app, see [Changing the app without a new version](#changing-the-app-without-a-new-version).
 - When the AI is asked for something that nothing here does, it builds what is missing and then finishes the request (“When you cannot do it yet” in `context.rs`).
+
+**Elements it designs** (`hub-design`). Where no ready-made part fits, a program writes its own with ``html`…` ``: boxes and words with Tailwind classes, SVG, icons and photos of the family. No app runs HTML. The hub takes it apart once (`design.js`, `Reader`) and hands out a tree of `Node`s (`hub-protocol/src/design.rs`), which each app draws with its own means (`hub-elements-ui/src/design.rs`). So a design scrolls, moves and reacts like the rest of the app, and nothing in it can load anything or run by itself. HTML it is because every model writes it well.
+
+- Whatever an app could not draw is a doubt, in words that say what to write instead. The AI reads all of them before it goes on, so nothing is left out silently.
+- Colors are names, and the app decides what they are (`colors.rs`): `sky-600` is another blue in the dark. Words get as much contrast as they need for what they stand on, also on a gradient or on a shape in a drawing. On a photo nobody can know, so words there are solid.
+- What changes with the time is a value of its own (`countdown`, `time_ago`, `clock`, `during`). The app works it out with every frame, and the hub is not asked. A press, a slider or new data gives a new tree, and the app moves from one to the other.
+- An element is a design that was saved with a tag, such as `<boarding-pass>`, for the whole home, a group or one person. It gets what the program around it hands over and has no database, no `me` and no actions (`NO_DATA`), so an element that somebody else made learns nothing and does nothing by itself. Whoever changes one sees which programs use it and whether they still work. Settings > Customize shows all of them with their examples.
+- How to design is only told once the AI opens the tools `design` (`designing.md`), because an answer with a chart does without. `preview_design` and `save_element` give it a picture (`hub-snapshot`), on a computer by day and on a phone by night. When it asks whether it may add an element or a screen for others, the card shows how that looks (`Job::look`), above the code.
+- A press can say something to the AI (`ask`). Those are the words of whoever wrote the program and not of the person, so they come with what stood on the button (`NewMessage::pressed`), and in a design with nothing. They never count as what somebody asked for in so many words, which matters for everything that reaches others.
 
 **In the app** (`hub-chat-ui`), `talk` turns what the hub sends into rows and draws nothing. Pieces of an answer say where they belong in it, so an app that opens in the middle neither misses nor repeats anything. The AI looks the same everywhere: `hub_ui::Light`, which breathes while it works. `assistant.rs` has everything the app knows about chats and projects, once for all windows, and `page.rs` is what one window shows of it: a chat, a project, or the page where something new begins. The window of the assistant has a list beside it (`list.rs`), and a chat can have a window of its own. Messages is only for people, and the AI is there as a member of their chats. `changes.rs` shows which lines are different, `terminal.rs` what a command prints, `code.rs` which language the input and output of a tool are in (`code_colors` in `hub-ui` has the syntax colors for the whole app), `background.rs` what goes on meanwhile, and `preview.rs` the page that is being made.
 

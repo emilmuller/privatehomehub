@@ -63,6 +63,7 @@ fn event(calendar: Uuid, title: &str, day: Date) -> EventDetails {
         status: EventStatus::Confirmed,
         reminders: vec![45],
         people: vec![],
+        guests: None,
         about: vec![],
         meeting: None,
     }

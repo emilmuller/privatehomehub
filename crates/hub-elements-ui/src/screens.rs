@@ -59,6 +59,11 @@ impl Screens {
         self.list().iter().filter(|screen| screen.page && screen.replaces.is_none())
     }
 
+    /// The elements that the AI has saved, for its answers and for all programs.
+    pub fn elements(&self) -> impl Iterator<Item = &Screen> {
+        self.list().iter().filter(|screen| screen.element.is_some())
+    }
+
     pub fn get(&self, id: Uuid) -> Option<&Screen> {
         self.list().iter().find(|screen| screen.has(id))
     }
@@ -71,7 +76,8 @@ impl Screens {
     /// Where to find the one that people know by this name. One with a page of its own comes first.
     pub fn called(&self, name: &str) -> Option<Whereabouts> {
         let name = name.to_lowercase();
-        let named = || self.list().iter().filter(|screen| screen.name.to_lowercase() == name);
+        let is_named = |screen: &&Screen| screen.element.is_none() && screen.name.to_lowercase() == name;
+        let named = || self.list().iter().filter(is_named);
         named().find(|screen| screen.page && screen.replaces.is_none()).or_else(|| named().next()).map(whereabouts)
     }
 

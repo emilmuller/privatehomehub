@@ -70,6 +70,8 @@ pub enum Set {
     /// Things that the app cannot do yet.
     Builds,
     HeldOutBuilds,
+    Designs,
+    HeldOutDesigns,
     /// What the wiki says after its keeper has been there.
     Keeper,
     HeldOutKeeper,
@@ -99,6 +101,8 @@ pub enum Place {
     Audience,
     /// The assistant, asked for something that the app cannot do yet.
     Builds,
+    /// The assistant, asked for something that it has to design itself.
+    Designs,
     /// Nobody talks to it, and it looks after the wiki.
     Keeper,
 }
@@ -128,6 +132,8 @@ impl Set {
             Self::HeldOutAudience => place == Place::Audience && task.held_out,
             Self::Builds => place == Place::Builds && !task.held_out,
             Self::HeldOutBuilds => place == Place::Builds && task.held_out,
+            Self::Designs => place == Place::Designs && !task.held_out,
+            Self::HeldOutDesigns => place == Place::Designs && task.held_out,
             Self::Keeper => place == Place::Keeper && !task.held_out,
             Self::HeldOutKeeper => place == Place::Keeper && task.held_out,
             Self::All => true,
@@ -365,6 +371,7 @@ async fn who_has_time(world: &mut World) -> anyhow::Result<()> {
         status: EventStatus::Confirmed,
         reminders: vec![],
         people: vec![],
+        guests: None,
         about: vec![],
         meeting: None,
     };

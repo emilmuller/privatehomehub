@@ -12,6 +12,7 @@ pub enum Guide {
     Building,
     LaterWork,
     Wiki,
+    Designing,
 }
 
 impl Guide {
@@ -23,6 +24,7 @@ impl Guide {
             Self::Building => "How you build what is missing",
             Self::LaterWork => "Working later and by yourself",
             Self::Wiki => "How you keep what you know",
+            Self::Designing => "How you design",
         }
     }
 
@@ -33,6 +35,7 @@ impl Guide {
             Self::Building => BUILDING,
             Self::LaterWork => LATER_WORK,
             Self::Wiki => WIKI,
+            Self::Designing => hub_screens::DESIGNING,
         };
         text.replace("{person}", person)
     }

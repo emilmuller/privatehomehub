@@ -51,6 +51,9 @@ pub enum Body {
         content: Vec<Content>,
         /// What the hub adds for the AI, such as the time.
         note: String,
+        /// See [`hub_protocol::ai::NewMessage::pressed`].
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pressed: Option<String>,
     },
     Notice {
         text: String,
@@ -342,6 +345,7 @@ pub struct Letter {
     pub replaces: Option<Uuid>,
     /// It says something that only the person may know.
     pub private: bool,
+    pub pressed: Option<String>,
 }
 
 impl Letter {
@@ -366,12 +370,24 @@ pub struct NewLetter {
     pub schedule: Option<Uuid>,
     /// It says something that only the person may know.
     pub private: bool,
+    /// See [`hub_protocol::ai::NewMessage::pressed`].
+    pub pressed: Option<String>,
 }
 
 impl NewLetter {
     pub fn notice(origin: Origin, text: String, private: bool) -> Self {
         let content = vec![Content::Text { text }];
-        Self { origin, notice: true, content, later: false, quiet: false, replaces: None, schedule: None, private }
+        Self {
+            origin,
+            notice: true,
+            content,
+            later: false,
+            quiet: false,
+            replaces: None,
+            schedule: None,
+            private,
+            pressed: None,
+        }
     }
 }
 
@@ -853,8 +869,8 @@ impl Books {
         let content = serde_json::to_string(&letter.content).map_err(|error| sqlx::Error::Encode(error.into()))?;
         sqlx::query_scalar(
             "insert into inbox (conversation_id, origin, content, later, replaces, schedule_id, private, notice,
-                 quiet)
-             values ($1, $2, $3::json, $4, $5, $6, $7, $8, $9) returning id",
+                 quiet, pressed)
+             values ($1, $2, $3::json, $4, $5, $6, $7, $8, $9, $10) returning id",
         )
         .bind(talk)
         .bind(word(letter.origin))
@@ -865,6 +881,7 @@ impl Books {
         .bind(letter.private)
         .bind(letter.notice)
         .bind(letter.quiet)
+        .bind(&letter.pressed)
         .fetch_one(connection)
         .await
     }

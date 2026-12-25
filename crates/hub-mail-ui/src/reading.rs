@@ -17,7 +17,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, App, ClipboardItem, Context, Entity, EventEmitter, Role, ScrollHandle, SharedString,
+    Anchor, AnyElement, App, ClipboardItem, Context, Entity, EventEmitter, Pixels, Role, ScrollHandle, SharedString,
     StyleRefinement, Subscription, Task, Window, div, px, relative,
 };
 use hub_app::{Account, Loaded, failure, on_change, online, open, words::ago};
@@ -40,8 +40,8 @@ use hub_client::{
 };
 use hub_papers_ui::Suggestions;
 use hub_ui::{
-    ActiveStyle, AssistantIcon, Avatar, Button, Icon, Kind, Notice, Peek, Picked, Scrolls, StyledText, Sure, Tick,
-    Tone, high, menu, motion::Rise, progress_ring, pt, smooth,
+    ActiveStyle, AssistantIcon, Avatar, Button, Coming, Icon, Kind, Notice, Peek, Picked, Scrolls, StyledText, Sure,
+    Tick, Tone, high, menu, motion::Rise, progress_ring, pt, smooth,
 };
 use jiff::ZonedDateTime;
 use uuid::Uuid;
@@ -49,7 +49,7 @@ use uuid::Uuid;
 use crate::{
     activity,
     composer::{Composer, Done},
-    designed::{Designed, Did, trackers_said, whole},
+    designed::{Designed, Did, Made, expect, trackers_said, whole},
     ideas::ideas,
     invitation::{self, Deed, Shown, Size},
     labels, leaving,
@@ -64,12 +64,22 @@ use crate::{
 
 /// Lines of text are easier to follow when they are not longer than this.
 const WIDEST: f32 = 780.;
+/// How much is free at each side.
+const SIDE: f32 = 28.;
+/// What a mail says stands to the right of the face of whoever wrote it.
+const INDENT: f32 = 50.;
 /// More earlier mails than this are behind one line.
 const EARLIER: usize = 3;
 
 pub struct Reading {
     pub id: Uuid,
+    /// What it is about, as far as anybody knows before it is here.
+    subject: Option<SharedString>,
     pub thread: Loaded<Thread>,
+    /// Nobody has opened it yet.
+    is_ahead: bool,
+    /// Until it is here, for whoever opens it.
+    coming: Option<Coming>,
     post: Entity<Post>,
     /// What the mails say, laid out.
     texts: HashMap<(Uuid, bool), Entity<TextViewState>>,
@@ -83,6 +93,8 @@ pub struct Reading {
     folded: HashMap<Uuid, bool>,
     /// Those that were new when somebody came here.
     were_new: HashSet<Uuid>,
+    /// Those that somebody saw from the first moment. The others appear gently.
+    at_once: HashSet<Uuid>,
     /// Those whose earlier mails are in view.
     quotes: HashSet<Uuid>,
     /// What somebody adds to their answer to the invitation in a mail.
@@ -136,23 +148,31 @@ fn last_of(thread: &Thread) -> Option<Uuid> {
     mails.iter().rfind(|mail| !mail.is_mine).or(mails.last()).map(|mail| mail.id)
 }
 
+/// Tells the pages of the mails how much room they will have in a place of this width.
+pub fn make_room(width: Pixels, scale: f32, cx: &mut App) {
+    let sheet = width.min(px(WIDEST)) - px(2. * SIDE);
+    expect(width, sheet, sheet - px(INDENT), scale, cx);
+}
+
 impl Reading {
-    pub fn new(id: Uuid, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    /// Gets it ready for whoever may open it, who then calls [`Self::come`].
+    pub fn new(id: Uuid, subject: Option<SharedString>, cx: &mut Context<Self>) -> Self {
         on_change(cx, &[hub_client::protocol::mail::MAIL, CONTACTS, KNOWN], |this, cx| this.load(cx));
         on_change(cx, &["papers"], |this, cx| this.find_letter(cx));
-        let post = Post::of(cx);
-        // Somebody began an answer before.
-        let begun = post.read(cx).open_drafts().find(|draft| draft.thread == Some(id)).cloned();
         let mut this = Self {
             id,
+            subject,
             thread: Loaded::Loading,
-            post,
+            is_ahead: true,
+            coming: None,
+            post: Post::of(cx),
             texts: HashMap::new(),
             designed: HashMap::new(),
             plain: HashSet::new(),
             leads_to: None,
             folded: HashMap::new(),
             were_new: HashSet::new(),
+            at_once: HashSet::new(),
             quotes: HashSet::new(),
             notes: HashMap::new(),
             shows_earlier: false,
@@ -176,10 +196,25 @@ impl Reading {
         .detach();
         this.load(cx);
         this.find_letter(cx);
-        if let Some(draft) = begun {
-            this.show_answer(draft, false, window, cx);
-        }
         this
+    }
+
+    /// Somebody opens it.
+    pub fn come(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.is_ahead = false;
+        match &self.thread {
+            Loaded::Ready(thread) if thread.line.unread => cx.emit(Wants::Seen),
+            Loaded::Loading => self.coming = Some(Coming::new(cx)),
+            _ => {}
+        }
+        for designed in self.designed.values() {
+            designed.update(cx, Designed::come);
+        }
+        // Somebody began an answer before.
+        let begun = self.post.read(cx).open_drafts().find(|draft| draft.thread == Some(self.id)).cloned();
+        if let Some(draft) = begun {
+            self.show_answer(draft, false, window, cx);
+        }
     }
 
     fn load(&mut self, cx: &mut Context<Self>) {
@@ -192,7 +227,7 @@ impl Reading {
                     Ok(thread) => {
                         let new = thread.mails.iter().filter(|mail| mail.unread).map(|mail| mail.id);
                         this.were_new.extend(new);
-                        if thread.line.unread {
+                        if thread.line.unread && !this.is_ahead {
                             cx.emit(Wants::Seen);
                         }
                         // Whoever came here from a search may have named one of its mails.
@@ -206,6 +241,7 @@ impl Reading {
                         }
                     }
                 }
+                this.coming = None;
                 cx.notify();
             });
         })
@@ -218,9 +254,16 @@ impl Reading {
         }
         // The pages of the mails come with their words, so this asks for them right away.
         let count = thread.mails.len();
+        let is_first = self.thread.ready().is_none();
         for (at, mail) in thread.mails.iter().enumerate() {
-            if self.shows_design(mail) && !self.is_folded(at + 1 == count, mail) {
+            if self.is_folded(at + 1 == count, mail) {
+                continue;
+            }
+            if self.shows_design(mail) {
                 self.design(mail, cx);
+            }
+            if is_first {
+                self.at_once.insert(mail.id);
             }
         }
         self.thread = Loaded::Ready(thread);
@@ -545,7 +588,12 @@ impl Reading {
             return known.clone();
         }
         let shows_earlier = self.quotes.contains(&mail.id);
-        let designed = cx.new(|cx| Designed::new(mail, shows_earlier, cx));
+        let made = match self.thread {
+            _ if self.is_ahead => Made::Ahead,
+            Loaded::Ready(_) => Made::InView,
+            _ => Made::Along,
+        };
+        let designed = cx.new(|cx| Designed::new(mail, shows_earlier, made, cx));
         let mail = mail.id;
         cx.subscribe(&designed, move |this, _, did: &Did, cx| {
             match did {
@@ -686,7 +734,6 @@ impl Reading {
                 .child(smooth("ideas").in_gap(px(12.)).children(ideas.map(|ideas| below().child(ideas))))
                 .children(deeds)
                 .children(read_by.map(|read_by| below().child(read_by)))
-                .rise(SharedString::from(format!("advice-{}", self.id)), 0)
                 .into_any_element(),
         )
     }
@@ -984,6 +1031,7 @@ impl Reading {
             .when(can_fold, |this| {
                 this.on_click(cx.listener(move |this, _, _, cx| {
                     this.folded.insert(id, true);
+                    this.at_once.remove(&id);
                     cx.notify();
                 }))
             })
@@ -1047,33 +1095,29 @@ impl Reading {
         let warning = self.warning(mail, turn, cx);
         let invitation = mail.invitation.as_deref().map(|one| self.invitation(mail, one, cx));
         // A sheet goes from side to side, but this belongs to the mail like its text.
-        let invitation = invitation.map(|one| div().when(is_sheet, |this| this.pl(px(50.))).child(one));
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(14.))
-            .py(px(10.))
-            .child(head)
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(12.))
-                    // It has its own room at the sides.
-                    .when(!is_sheet, |this| this.pl(px(50.)))
-                    .child(smooth(("warning", turn)).in_gap(px(12.)).children(warning))
-                    .child(smooth(("invitation", turn)).in_gap(px(12.)).children(invitation))
-                    .children(design)
-                    .children(text)
-                    .when(is_empty, |this| {
-                        this.child(div().text_body(&style).text_color(c.text_tertiary).child("This email has no text."))
-                    })
-                    .children(files)
-                    .children(quote_button)
-                    .child(smooth(SharedString::from(format!("quote-{id}"))).children(quote)),
-            )
-            .rise(id, turn)
-            .into_any_element()
+        let invitation = invitation.map(|one| div().when(is_sheet, |this| this.pl(px(INDENT))).child(one));
+        let mail = div().flex().flex_col().gap(px(14.)).py(px(10.)).child(head).child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(12.))
+                // It has its own room at the sides.
+                .when(!is_sheet, |this| this.pl(px(INDENT)))
+                .child(smooth(("warning", turn)).in_gap(px(12.)).children(warning))
+                .child(smooth(("invitation", turn)).in_gap(px(12.)).children(invitation))
+                .children(design)
+                .children(text)
+                .when(is_empty, |this| {
+                    this.child(div().text_body(&style).text_color(c.text_tertiary).child("This email has no text."))
+                })
+                .children(files)
+                .children(quote_button)
+                .child(smooth(SharedString::from(format!("quote-{id}"))).children(quote)),
+        );
+        match self.at_once.contains(&id) {
+            true => mail.into_any_element(),
+            false => mail.rise(id, turn).into_any_element(),
+        }
     }
 
     /// Whether there is only a line for it, because somebody read it before.
@@ -1139,7 +1183,7 @@ impl Reading {
             .flex()
             .flex_wrap()
             .gap(px(8.))
-            .pl(px(50.))
+            .pl(px(INDENT))
             .child(
                 Button::new("reply", "Reply")
                     .icon(Icon::Reply)
@@ -1168,7 +1212,21 @@ impl Render for Reading {
         let c = style.colors.clone();
         let thread = match &self.thread {
             Loaded::Ready(thread) => thread.clone(),
-            waiting => return div().size_full().p(px(28.)).child(waiting.show(cx, |_| div().into_any_element())),
+            waiting => {
+                let subject = self.subject.clone().map(|subject| div().text_title(&style).child(subject));
+                let waiting = waiting.show(cx, |_| div().into_any_element());
+                return div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(12.))
+                    .size_full()
+                    .max_w(px(WIDEST))
+                    .mx_auto()
+                    .px(px(SIDE))
+                    .pt(px(4.))
+                    .children(subject)
+                    .child(waiting);
+            }
         };
         let subject = words::subject(&thread.line.subject);
         let mails = self.mails(&thread, cx);
@@ -1220,7 +1278,7 @@ impl Render for Reading {
                         .w_full()
                         .max_w(px(WIDEST))
                         .mx_auto()
-                        .px(px(28.))
+                        .px(px(SIDE))
                         .pt(px(4.))
                         .pb(px(40.))
                         .child(div().text_title(&style).child(subject))

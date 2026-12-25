@@ -298,6 +298,7 @@ mod tests {
                 status: EventStatus::Tentative,
                 reminders: vec![10],
                 people: vec![Participant { person: Uuid::max(), reply: Default::default() }],
+                guests: None,
                 about: vec![Uuid::max()],
                 meeting: Some(Uuid::max()),
             },
