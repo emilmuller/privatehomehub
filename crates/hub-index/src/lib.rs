@@ -235,7 +235,8 @@ impl Index {
                 let (suggested, most) = (suggested.clone(), most - finds.finds.len());
                 let except = reader.except.clone();
                 let without = [(reader.only_open, PRIVATE), (!reader.with_hidden, HIDDEN)];
-                let without: Vec<&str> = without.into_iter().filter_map(|(leaves, what)| leaves.then_some(what)).collect();
+                let without: Vec<&str> =
+                    without.into_iter().filter_map(|(leaves, what)| leaves.then_some(what)).collect();
                 tokio::task::spawn_blocking(move || {
                     let shelves: Vec<&Shelf> = places.iter().map(|place| &place.shelf).collect();
                     let kinds: Vec<&str> = find.kinds.iter().map(String::as_str).collect();

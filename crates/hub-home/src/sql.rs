@@ -166,6 +166,54 @@ pub fn starts_with(statement: &str, words: &[&str]) -> bool {
     words.iter().any(|word| start.starts_with(word) && !start[word.len()..].starts_with(|c: char| c.is_alphanumeric()))
 }
 
+/// The statements of a script. A semicolon in a text, a name, a comment or the body of a function ends nothing.
+pub fn split(script: &str) -> Vec<&str> {
+    let bytes = script.as_bytes();
+    // Where the first of these words ends, from here on. Without one it goes on to the end.
+    let after = |from: usize, end: &str| script[from..].find(end).map_or(script.len(), |at| from + at + end.len());
+    let is_word = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_' || byte >= 0x80;
+    let (mut all, mut start, mut at) = (Vec::new(), 0, 0);
+    while at < bytes.len() {
+        let is_after_word = at > 0 && is_word(bytes[at - 1]);
+        at = match bytes[at] {
+            b';' => {
+                all.push(&script[start..at]);
+                start = at + 1;
+                start
+            }
+            quote @ (b'\'' | b'"') => {
+                // Only in E'…' a backslash protects what comes next.
+                let is_letter_e = at > 0 && matches!(bytes[at - 1], b'e' | b'E') && (at < 2 || !is_word(bytes[at - 2]));
+                let escapes = quote == b'\'' && is_letter_e;
+                let mut end = at + 1;
+                while end < bytes.len() {
+                    // A quotation mark in a text is written twice.
+                    let is_twice = bytes[end] == quote && bytes.get(end + 1) == Some(&quote);
+                    end += match bytes[end] {
+                        byte if byte == quote && !is_twice => break,
+                        byte if is_twice || escapes && byte == b'\\' => 2,
+                        _ => 1,
+                    };
+                }
+                end + 1
+            }
+            b'$' if !is_after_word => {
+                let name = bytes[at + 1..].iter().take_while(|byte| is_word(**byte)).count();
+                let is_quote = bytes.get(at + 1 + name) == Some(&b'$') && !bytes[at + 1].is_ascii_digit();
+                let mark = at + name + 2;
+                if is_quote { after(mark, &script[at..mark]) } else { at + 1 }
+            }
+            b'-' if bytes.get(at + 1) == Some(&b'-') => after(at, "\n"),
+            b'/' if bytes.get(at + 1) == Some(&b'*') => after(at + 2, "*/"),
+            _ => at + 1,
+        };
+    }
+    all.push(&script[start.min(script.len())..]);
+    // Comments alone are no statement.
+    all.retain(|statement| !starts_with(statement, &[" "]));
+    all.into_iter().map(str::trim).collect()
+}
+
 /// Refuses what would get in the way of the hub.
 pub fn check(statement: &str) -> Result<(), Trouble> {
     if starts_with(statement, &["begin", "commit", "rollback", "start", "end", "abort", "savepoint", "prepare"]) {
@@ -194,6 +242,23 @@ mod tests {
         assert_eq!(typed("FLOAT8[]", "{{1.5,2},{3,4}}"), json!([[1.5, 2], [3, 4]]));
         assert_eq!(typed("TEXT[]", r#"{a,"b, \"c\"","NULL",""}"#), json!(["a", "b, \"c\"", "NULL", ""]));
         assert_eq!(typed("TEXT[]", "{}"), json!([]));
+    }
+
+    #[test]
+    fn scripts_are_split_where_statements_end() {
+        let script = "insert into a values ('x; it''s', \"b;\"); -- a; comment\n
+            create function f() returns void language sql as $body$ select 1; select '$$'; $body$;
+            /* nothing; */ select E'a''\\'; still', $1, a$b; select 'ø;å';\n -- the end;\n";
+        let all = split(script);
+        assert_eq!(all.len(), 4, "{all:#?}");
+        assert_eq!(all[0], "insert into a values ('x; it''s', \"b;\")");
+        assert!(all[1].starts_with("-- a; comment") && all[1].ends_with("$body$"));
+        assert!(all[2].ends_with("a$b"));
+        assert_eq!(all[3], "select 'ø;å'");
+        assert_eq!(split("select 1"), ["select 1"]);
+        assert_eq!(split(" ; ;"), [""; 0]);
+        // Whatever is not closed goes on to the end.
+        assert_eq!(split("select 'a; b").len() + split("select $$a; b").len() + split("a 'é\\").len(), 3);
     }
 
     #[test]

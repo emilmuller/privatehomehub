@@ -411,6 +411,11 @@ impl Job for ChangeFiles {
         say how to undo it. If you think of it yourself and it is about many files, ask first.";
     const UNASKED: Option<Area> = Some(Area::Files);
 
+    fn cannot_undo(work: &Work, input: &Self::Input) -> Option<String> {
+        let replaces = matches!(input.change, FileChange::Rename | FileChange::Move | FileChange::Trash);
+        (replaces && !work.may_replace()).then(|| "People keep these files where they want them".into())
+    }
+
     fn title(input: &Self::Input) -> String {
         let files = many(input.ids.len(), "file");
         match input.change {
@@ -583,10 +588,14 @@ impl Job for ArrangePhotos {
         what you did instead of asking first. Only tag people if someone told you who it is.";
     const UNASKED: Option<Area> = Some(Area::Files);
 
-    fn cannot_undo(_: &Work, input: &Self::Input) -> Option<String> {
+    fn cannot_undo(work: &Work, input: &Self::Input) -> Option<String> {
         use Arrangement::{AddToAlbum, CreateAlbum, RemoveFromAlbum, RenameAlbum};
         let can = matches!(input.change, CreateAlbum | AddToAlbum | RemoveFromAlbum | RenameAlbum);
-        (!can).then(|| "Of all this, only albums can be undone".into())
+        if !can {
+            return Some("Of all this, only albums can be undone".into());
+        }
+        let replaces = matches!(input.change, RemoveFromAlbum | RenameAlbum) && !work.may_replace();
+        replaces.then(|| "People made this album as they like it".into())
     }
 
     fn title(input: &Self::Input) -> String {

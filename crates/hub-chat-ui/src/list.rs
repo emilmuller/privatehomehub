@@ -19,8 +19,8 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, Button, Edge, Field, Icon, Light, Picked, StyledText, Sure, open_menu, side, side_heading, side_item,
-    side_title, to_go_to,
+    ActiveStyle, Button, Edge, Field, Icon, Light, Picked, StyledText, Sure, name_and_time, open_menu, side,
+    side_heading, side_item, side_title, to_go_to,
 };
 use jiff::ZonedDateTime;
 use uuid::Uuid;
@@ -394,13 +394,12 @@ impl Page {
                 Some(Icon::Warning.size(px(12.)).text_color(c.waiting_text).into_any_element())
             }
             ConversationState::Idle if is_new => dot(c.accent),
-            ConversationState::Idle => {
-                let at = short_time(chat.updated_at, &ZonedDateTime::now());
-                let at =
-                    div().flex_none().text_caption(&style).text_size(px(11.)).text_color(c.text_tertiary).child(at);
-                Some(at.into_any_element())
-            }
+            ConversationState::Idle => None,
         };
+        let time = mark.is_none().then(|| {
+            let at = short_time(chat.updated_at, &ZonedDateTime::now());
+            div().text_size(px(11.)).text_color(c.text_tertiary).child(at).into_any_element()
+        });
         let group = SharedString::from(format!("line-{id}"));
         let more = Button::icon_only(("more", number), Icon::More, "More").small().on_click(cx.listener(
             move |this, event: &ClickEvent, window, cx| {
@@ -411,6 +410,11 @@ impl Page {
         let title = title(&chat.title);
         let task = (chat.kind == ConversationKind::Task)
             .then(|| Icon::Clock.size(px(14.)).flex_none().text_color(c.text_tertiary));
+        let name = div()
+            .text_body(&style)
+            .text_color(if is_here || is_new { c.text } else { c.text_secondary })
+            .when(is_new, |this| this.font_weight(FontWeight::MEDIUM))
+            .child(title.clone());
         div()
             .id(("chat", number))
             .group(group.clone())
@@ -420,7 +424,7 @@ impl Page {
             .h(px(30.))
             .px(px(10.))
             .map(|this| to_go_to(this, is_here, cx))
-            .on_drag(DraggedChat { id, title: title.clone() }, |chat, _, _, cx| cx.new(|_| chat.clone()))
+            .on_drag(DraggedChat { id, title }, |chat, _, _, cx| cx.new(|_| chat.clone()))
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 if event.click_count() == 2 {
                     return this.open_apart(id, cx);
@@ -436,16 +440,7 @@ impl Page {
                 }),
             )
             .children(task)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_body(&style)
-                    .text_color(if is_here || is_new { c.text } else { c.text_secondary })
-                    .when(is_new, |this| this.font_weight(FontWeight::MEDIUM))
-                    .child(title),
-            )
+            .child(name_and_time(name, time.map(|time| at_rest(group.clone(), time))).flex_1())
             .children(mark.map(|mark| at_rest(group.clone(), mark)))
             .child(tools(group, [more], cx))
             .into_any_element()

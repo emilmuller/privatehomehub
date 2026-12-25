@@ -15,13 +15,17 @@ use crate::{
     gate::{Gate, Internet, Reach},
 };
 
-/// Every browser that is built on Chromium will do. One that people use themselves is kept up to date by its maker.
-pub fn find() -> Option<PathBuf> {
-    if let Some(given) = std::env::var_os("HOMEHUB_BROWSER") {
-        return Some(given.into());
-    }
+/// Every browser that is built on Chromium will do, best first. One that people use themselves is kept up to date by its
+/// maker.
+pub fn find() -> impl Iterator<Item = PathBuf> {
+    let given = std::env::var_os("HOMEHUB_BROWSER").map(PathBuf::from);
+    let found = if given.is_some() { Vec::new() } else { usual_places() };
+    given.into_iter().chain(found.into_iter().filter(|program| program.is_file()))
+}
+
+fn usual_places() -> Vec<PathBuf> {
     #[cfg(windows)]
-    let found = {
+    {
         let folders = ["ProgramFiles", "ProgramFiles(x86)", "LocalAppData"];
         let programs = [
             r"Google\Chrome\Application\chrome.exe",
@@ -30,13 +34,16 @@ pub fn find() -> Option<PathBuf> {
             r"Chromium\Application\chrome.exe",
         ];
         let folders: Vec<PathBuf> = folders.iter().filter_map(std::env::var_os).map(PathBuf::from).collect();
-        programs.iter().flat_map(|program| folders.iter().map(move |folder| folder.join(program))).collect::<Vec<_>>()
-    };
+        programs.iter().flat_map(|program| folders.iter().map(move |folder| folder.join(program))).collect()
+    }
     #[cfg(target_os = "macos")]
-    let found = ["Google Chrome", "Microsoft Edge", "Brave Browser", "Chromium"]
-        .map(|name| PathBuf::from(format!("/Applications/{name}.app/Contents/MacOS/{name}")));
+    {
+        ["Google Chrome", "Microsoft Edge", "Brave Browser", "Chromium"]
+            .map(|name| PathBuf::from(format!("/Applications/{name}.app/Contents/MacOS/{name}")))
+            .into()
+    }
     #[cfg(all(unix, not(target_os = "macos")))]
-    let found = {
+    {
         let names = [
             "chromium",
             "chromium-browser",
@@ -47,9 +54,8 @@ pub fn find() -> Option<PathBuf> {
         ];
         let path = std::env::var_os("PATH").unwrap_or_default();
         let folders: Vec<PathBuf> = std::env::split_paths(&path).chain([PathBuf::from("/snap/bin")]).collect();
-        names.iter().flat_map(|name| folders.iter().map(move |folder| folder.join(name))).collect::<Vec<_>>()
-    };
-    found.into_iter().find(|program| program.is_file())
+        names.iter().flat_map(|name| folders.iter().map(move |folder| folder.join(name))).collect()
+    }
 }
 
 /// A running browser. It ends when this is dropped.
@@ -63,14 +69,31 @@ pub struct Program {
 impl Program {
     /// `folder` is where it may leave its things until it ends.
     pub async fn start(folder: &Path, scale: f32) -> Result<Self> {
-        let program = find().ok_or(BrowserError::Missing)?;
+        Self::start_first(find(), folder, scale).await
+    }
+
+    /// Starts the first one that works. Ubuntu, for example, only lets some browsers lock their pages in, and the others
+    /// stop at once.
+    async fn start_first(programs: impl Iterator<Item = PathBuf>, folder: &Path, scale: f32) -> Result<Self> {
+        let mut result = Err(BrowserError::Missing);
+        for program in programs {
+            result = Self::start_this(&program, folder, scale).await;
+            match &result {
+                Err(error) => tracing::warn!("{}: {error}", program.display()),
+                Ok(_) => break,
+            }
+        }
+        result
+    }
+
+    async fn start_this(program: &Path, folder: &Path, scale: f32) -> Result<Self> {
         let folder = folder.join(Uuid::now_v7().simple().to_string());
         let wrong = |error: std::io::Error| BrowserError::Start(error.to_string());
         tokio::fs::create_dir_all(&folder).await.map_err(wrong)?;
         // Every conversation has a way out of its own. What the browser itself wants from the internet goes nowhere.
         let nowhere = Reach { this_computer: false, internet: Internet::Only(Vec::new()) };
         let gate = Gate::open(nowhere).await.map_err(wrong)?;
-        let mut command = Command::new(&program);
+        let mut command = Command::new(program);
         command
             .arg("--headless=new")
             .arg(format!("--force-device-scale-factor={scale}"))
@@ -127,5 +150,27 @@ impl Program {
 
     pub fn is_running(&mut self) -> bool {
         matches!(self.child.try_wait(), Ok(None))
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_browser_that_stops_at_once_is_not_the_last_one() {
+        if find().next().is_none() {
+            return;
+        }
+        let folder = tempfile::tempdir().unwrap();
+        let programs = [PathBuf::from("/bin/false")].into_iter().chain(find());
+        Program::start_first(programs, folder.path(), 1.)
+            .await
+            .map_err(|error| error.to_string())
+            .unwrap()
+            .stop()
+            .await;
+        let none = Program::start_first([PathBuf::from("/bin/false")].into_iter(), folder.path(), 1.).await;
+        assert!(matches!(none, Err(BrowserError::Start(_))));
     }
 }
