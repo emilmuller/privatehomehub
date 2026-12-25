@@ -526,8 +526,7 @@ impl<S: Scene> Drawing<S> {
             let (mut desk, is_new) = match self.desk.take() {
                 Some(desk) => (desk, false),
                 None => {
-                    let card = self.this.update_in(cx, |_, window, _| window.gpu_specs()).ok()?;
-                    let card = card.map(|card| card.device_name);
+                    let card = self.this.update_in(cx, |_, window, _| desk::card(window)).ok()?;
                     match cx.background_executor().spawn(set_up(card.clone())).await {
                         Ok(scene) => (Desk::new(scene), true),
                         Err(error) => {
