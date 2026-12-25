@@ -34,6 +34,10 @@ pub struct Weights {
     pub within: f32,
     /// What is added when the title has nothing but the words of the question.
     pub whole_title: f32,
+    /// How close a question is to a text that has nothing to do with it, and to one that answers it. It is about the same
+    /// for every model that counts from the middle.
+    pub apart: f32,
+    pub close: f32,
     /// How much the words can say, and how much the meaning.
     pub words: f32,
     pub meaning: f32,
@@ -50,11 +54,13 @@ impl Default for Weights {
             title: 1.0,
             within: 0.9,
             whole_title: 0.1,
+            apart: 0.05,
+            close: 0.5,
             words: 0.9,
             meaning: 0.94,
             recent: 0.02,
             least: 0.2,
-            least_of_best: 0.45,
+            least_of_best: 0.5,
         }
     }
 }
@@ -134,7 +140,6 @@ pub fn search_with(weights: &Weights, shelves: &[&Shelf], question: &Question, m
             },
             None => None,
         };
-        let (low, high) = model.map_or((0.0, 1.0), |model| model.range());
         let seen: HashMap<String, f32> = question
             .suggested
             .iter()
@@ -157,13 +162,13 @@ pub fn search_with(weights: &Weights, shelves: &[&Shelf], question: &Question, m
             }
         }
         let cards: Vec<Card> = suggested.into_values().collect();
-        let numbers: Vec<u64> = cards.iter().map(Card::number).collect();
+        let numbers: Vec<Option<u64>> = cards.iter().map(Card::number).collect();
         let close = match meant {
             Some(meant) => meanings::closeness(&shelf.book, meant, &numbers)?,
             None => vec![None; cards.len()],
         };
         for (card, close) in cards.into_iter().zip(close) {
-            let meaning = close.map_or(0.0, |close| how_close(close, low, high));
+            let meaning = close.map_or(0.0, |close| how_close(weights, close));
             let meaning = seen.get(&card.key).map_or(meaning, |fits| meaning.max(fits * SAME));
             let (words, own) = how_well(weights, &card, &wanted, &worth);
             let score = together(weights, words, meaning, card.when());
@@ -251,9 +256,10 @@ impl Found {
 /// How much two texts mean the same when a model finds them as close as texts that say the same.
 const SAME: f32 = 0.85;
 
-/// How close two texts are, from 0 for those that have nothing to do with each other to 1. From `high` on they say the
-/// same, but one can still be closer than another: of all the notes about somebody, the one that answers the question.
-fn how_close(close: f32, low: f32, high: f32) -> f32 {
+/// How well a text fits to a question, from 0 if it has nothing to do with it to 1. All that are very close fit, but one
+/// can still be closer than another: of all the notes about somebody, the one that answers the question.
+fn how_close(weights: &Weights, close: f32) -> f32 {
+    let Weights { apart: low, close: high, .. } = *weights;
     if close <= high {
         return ((close - low) / (high - low)).max(0.0) * SAME;
     }

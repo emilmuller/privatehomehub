@@ -13,7 +13,7 @@ use gpui_kit::{
     px, size, white,
 };
 use hub_app::{
-    Account, BRING, DraggedFiles, Loaded, OtherHomes, Section, ToShare, can_undo, failure, go_to, go_to_and, gone,
+    Account, BRING, Create, DraggedFiles, Loaded, OtherHomes, Section, ToShare, can_undo, failure, go_to, go_to_and, gone,
     hide_shared, keep, keep_in, offer_access, on_change, online, seen_by, seen_by_icon, share, show, words,
 };
 use hub_client::{
@@ -66,6 +66,10 @@ pub const PHOTOS: Section = Section::new("photos", "Photos", Icon::Photos, |wind
     let uploads = keep_in(window, cx, Photos::new).read(cx).uploads.clone();
     pick::ask_for_photos(uploads, window, cx);
 })
+.also_creates(&[Create::of("New album", |window, cx| {
+    let at = window.bounds().size.center();
+    keep_in(window, cx, Photos::new).update(cx, |page, cx| page.ask_new_album(at, window, cx));
+})])
 .things(viewer::thing);
 
 /// Hears what people say about photos.
@@ -835,14 +839,19 @@ impl Photos {
     }
 
     fn new_album(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        side_item("new-album", Icon::Add, "New album", None, false, cx).on_click(cx.listener(
+            |this, event: &ClickEvent, window, cx| {
+                this.ask_new_album(event.position(), window, cx);
+            },
+        ))
+    }
+
+    fn ask_new_album(&self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let this = cx.weak_entity();
-        side_item("new-album", Icon::Add, "New album", None, false, cx).on_click(move |event, window, cx| {
-            let this = this.clone();
-            let made = move |album, window: &mut Window, cx: &mut App| {
-                let _ = this.update(cx, |this, cx| this.go(Showing::Album(album), window, cx));
-            };
-            pick::ask_for_album(event.position(), made, window, cx);
-        })
+        let made = move |album, window: &mut Window, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| this.go(Showing::Album(album), window, cx));
+        };
+        pick::ask_for_album(at, made, window, cx);
     }
 
     fn toolbar(&self, room: Pixels, window: &Window, cx: &mut Context<Self>) -> Toolbar {

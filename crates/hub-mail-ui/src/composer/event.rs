@@ -39,6 +39,20 @@ impl Composer {
         cx.notify();
     }
 
+    /// What a mail says to an invitation besides its words, which only another answer to the invitation changes.
+    pub(super) fn answers(&self, cx: &App) -> Option<AnyElement> {
+        let answer = self.draft.content.answer?;
+        let style = cx.style();
+        let line = div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .text_caption(&style)
+            .child(Icon::Calendar.size(px(15.)).flex_none().text_color(style.colors.accent_text))
+            .child(format!("Your reply to the invitation: {}", answer.name()));
+        Some(line.into_any_element())
+    }
+
     pub(super) fn event(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let event = self.draft.content.event.as_ref()?;
         let style = cx.style();

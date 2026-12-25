@@ -277,7 +277,7 @@ flowchart LR
 | `hub-sky` | Draws the sky over a place with its weather, moving |
 | `hub-app` | What every screen builds on: the session, calls to the hub, wording |
 | `hub-map-ui` | A map to put anywhere, with people and places on it, and opening the page with the map |
-| `hub-atlas-ui` | The page with the map: search, places, directions, and the people, events and photos on it |
+| `hub-atlas-ui` | The page with the map: search, places, and the people, events and photos on it |
 | `hub-import-ui` | The page where people bring things along, from files, folders and other systems |
 | `hub-files-ui` | The screens for photos, files and backups. `wall` works out where photos go and draws nothing. |
 | `hub-calendar-ui` | The screens of the calendar. Where everything goes is worked out in `layout`, which draws nothing. |
@@ -456,7 +456,7 @@ The hub makes one a day if something changed and keeps the last 14. It also make
 
 **How fast it is** says the example `many` in `hub-search`. With 300,000 mails of one person, a search for four words takes 80 ms on 4 threads of a server, typing a word 15 ms, and taking in a new mail 12 ms. The index has 1.8 GB on the disk then, and 160 MB in memory.
 
-**The models** (`hub-search-models`). The embedding model runs on the hub (`hub-meaning`), and the owner can choose a larger one in the settings. The files `crates/hub-eval/lookups` and the example `lookups` in `hub-search` measure what a model finds. A model can also run on another computer, in Ollama, LM Studio, llama.cpp or vLLM, but only at home, because the search reads private mail and messages. The hub tries such a model before it uses it, and finds out what its numbers mean (`trial.rs`). A reranker puts the best 20 results in a better order. It is off by default: a good one needs a graphics card, and the small ones made the order worse. If a model does not answer, words are still found.
+**The models** (`hub-search-models`). The embedding model runs on the hub (`hub-meaning`), and the owner can choose a larger one in the settings. The files `crates/hub-eval/lookups` and the example `lookups` in `hub-search` measure what a model finds. A model can also run on another computer, in Ollama, LM Studio, llama.cpp or vLLM, but only at home, because the search reads private mail and messages. The hub tries such a model before it uses it (`trial.rs`). Every model gets corrected by what it finds similar about all texts (`center.rs` in `hub-search`), so the same numbers mean the same for each of them. A reranker puts the best 20 results in a better order. It is off by default: a good one needs a graphics card, and the small ones made the order worse. If a model does not answer, words are still found.
 
 The index can be made again at any time. It is in no backup and no restore point, and nobody writes down what people search for.
 
@@ -607,7 +607,7 @@ On Windows the app asks Windows for the hubs it knows of instead of listening it
 
 `homehub-background` is a small program without a window, the keeper. It starts `homehub-server` next to it with the settings it got itself, starts it again when it ends by itself, and takes care of updates. The hub notices when its keeper is gone, and stops then. `homehub-server autostart on` makes the system start the keeper: on Windows and on a Mac when the user signs in, on Linux as a service of systemd that belongs to the user and also runs when nobody is signed in. The owner has a switch for that in the app. `homehub-server stop` asks both to stop properly, over a pipe that only the same user can open.
 
-`homehub-test-home` listens on ports of its own (7444, and 7481 for other apps), so it can run next to a real hub. An app started with `HOMEHUB_SIGN_IN` goes there and keeps its files in a folder of its own.
+`homehub-test-home` listens on ports of its own (7444, and 7481 for other apps), so it can run next to a real hub. An app started with `HOMEHUB_SIGN_IN` goes there and keeps its files in a folder of its own. On Windows, an app that keeps its files apart (`HOMEHUB_SIGN_IN` or `HOMEHUB_APP_DATA`) says "Test copy" in every window and in the taskbar, so nobody takes it for the one they live with. `HOMEHUB_MARK` changes these words, on every system, and `HOMEHUB_MARK=off` takes them away.
 
 A hub that cannot start writes the reason into `trouble.txt` in its data folder, because nobody reads the log of a program without a window. An app on the same computer finds it with `hub_client::local_trouble`.
 
@@ -845,6 +845,14 @@ Nothing is hidden because of a doubt. The app shows it above the mail and in the
 - Mail with a doubt gets none of this, so nobody has a reply ready for a scam.
 - What there is to do ends when somebody ticks it, or when they answer and a reply was all there was to do.
 
+**Invitations** (`invitations`, and `ics/invited.rs` in `hub-calendar`) are mails with a file that every calendar program understands (iTIP and iMIP, RFC 5546 and 6047). The hub reads it when the mail comes in, and the app shows what it is about, who else comes, and what the person has that day.
+
+- An answer goes to whoever invites as a mail of its own, in the same format, so their calendar knows it at once. It waits ten seconds like every mail, and the event is only in the calendar of the person once it is out.
+- A change or a cancellation counts only if it comes from the address that sent the invitation, and only if it is newer. It changes the event that is already there.
+- The card says before every click who hears what, and what ends up in which calendar. If somebody answered in another program, the card says that too, as soon as an invitation mentions it.
+- The assistant can answer too (`answer_invitation`), and asks its person each time, whatever the mailbox allows.
+- When the AI writes a reply, it hears when the person is busy in the next three weeks, and never with what. So it can suggest times that work.
+
 **What it can do with mail** (`care`, `rules`) is the same for a person and for the assistant: labels, snoozing, muting, rules, unsubscribing, automatic replies, templates. So whatever somebody asks for in their own words is made of things that they can see and change in the app.
 
 - Labels belong to the hub, and one label counts for all mailboxes. Folders that a service treats as labels become labels.
@@ -1010,7 +1018,7 @@ A plugin connects the hub with something else (`hub-plugins`). It is one program
 
 **What the AI knows about it.** With each position goes a second one, sealed for the AI of the home, unless the person has switched that off. Everybody in the chat sees whether it is on. The AI keeps the newest in memory (`hub-agent/src/whereabouts.rs`), and its tool `whereabouts` only answers about shares that everybody it is working for can see themselves. The tool says places and distances instead of coordinates, and makes the conversation private. A schedule can wait for somebody to come near a place or leave it, and ends with the share.
 
-**The map** is OpenStreetMap, as Protomaps publishes it. `hub-atlas` reads only the parts that are needed from one large file on the internet, and in pieces so large (a whole town) that they do not tell where in it somebody is. All apps get them from the hub. The app draws them itself, in its own colours (`hub-map`). House numbers and businesses that OpenStreetMap lacks come from Overture Maps, the same way: `hub-atlas` keeps an index of the large files and reads only the rows of the square, about 20 km wide. Searching the map is answered from what the hub has, so nobody outside learns what somebody looks for. Directions come from the same map (`route.rs` in `hub-map`): every street around both ends, and the larger roads in between. Places that somebody saves are rows of `places`, in the family's database or in a private one, where the AI finds and adds them too.
+**The map** is OpenStreetMap, as Protomaps publishes it. `hub-atlas` reads only the parts that are needed from one large file on the internet, and in pieces so large (a whole town) that they do not tell where in it somebody is. All apps get them from the hub. The app draws them itself, in its own colours (`hub-map`). House numbers and businesses that OpenStreetMap lacks come from Overture Maps, the same way: `hub-atlas` keeps an index of the large files and reads only the rows of the square, about 20 km wide. Searching the map is answered from what the hub has, so nobody outside learns what somebody looks for. The hub finds no routes: without traffic and public transport they would always be worse than those of Google Maps. "Directions" opens the place in the map app that somebody chose (`directions.rs` in `hub-atlas-ui`), which gets the coordinates and nothing else. Places that somebody saves are rows of `places`, in the family's database or in a private one, where the AI finds and adds them too.
 
 **A group without an admin** goes to whoever has been in it for the longest time. Every device works that out by itself and refuses any other choice.
 

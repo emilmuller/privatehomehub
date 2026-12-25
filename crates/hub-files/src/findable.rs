@@ -21,7 +21,7 @@ const CHANNEL: &str = "findable";
 const MARK: &str = "mark";
 
 /// What cameras and programs call their pictures. Nobody looks for that, and it says nothing.
-const CAMERAS: [&str; 38] = [
+const CAMERAS: [&str; 39] = [
     "burst",
     "capture",
     "clip",
@@ -44,6 +44,7 @@ const CAMERAS: [&str; 38] = [
     "mvi",
     "original",
     "p",
+    "pasted",
     "photo",
     "pic",
     "picture",
@@ -72,6 +73,8 @@ macro_rules! findable {
             "select ",
             $what,
             " from (
+                 -- The number at the end is another one whenever `thing` says something else about the same row.
+                 select f.*, hashtextextended(f::text, 1) as version from (
                  select i.id, i.audience, i.kind, i.name, i.mime, i.taken_at as at, i.blob, t.version as read,
                         nullif(i.location, '') as location,
                         case when i.kind = 'enclosed' then null else up.name end as folder,
@@ -101,6 +104,7 @@ macro_rules! findable {
                  select a.id, (select id from audiences where owner is null), 'album', a.name, '', null, null, null, null,
                         null, null, null, null, null, null, '{}', '{}', null, true, a.home, '{}'::uuid[]
                  from albums_elsewhere a where a.area = 'photos'
+                 ) f
              ) f ",
             $rest
         )
@@ -187,14 +191,11 @@ impl Files {
     }
 
     async fn things(&self, audience: Uuid, ids: &[Uuid]) -> Result<Vec<Thing>> {
-        let rows: Vec<Row> = sqlx::query_as(findable!(
-            "f.*, hashtextextended(f::text, 0) as version",
-            "where f.audience = $1 and f.id = any($2)"
-        ))
-        .bind(audience)
-        .bind(ids)
-        .fetch_all(&self.0.pool)
-        .await?;
+        let rows: Vec<Row> = sqlx::query_as(findable!("f.*", "where f.audience = $1 and f.id = any($2)"))
+            .bind(audience)
+            .bind(ids)
+            .fetch_all(&self.0.pool)
+            .await?;
         let pages: Vec<(Uuid, i32, Option<String>, String)> = sqlx::query_as(
             "select i.id, p.page, min(p.name), string_agg(p.text, '' order by p.part)
              from items i join text_parts p on p.source = i.blob where i.id = any($1)
@@ -205,7 +206,7 @@ impl Files {
         .await?;
         let mut written: HashMap<Uuid, Vec<Part>> = HashMap::new();
         for (id, page, name, text) in pages {
-            written.entry(id).or_default().push(Part { name, page: Some(page as u32), id: None, text });
+            written.entry(id).or_default().push(Part { name, page: Some(page as u32), text, ..Part::default() });
         }
         let mut things = Vec::with_capacity(rows.len());
         for row in rows {
@@ -233,13 +234,19 @@ fn thing(row: Row, home: Option<String>, pages: Vec<Part>) -> Thing {
         "enclosed" => "file",
         kind => kind,
     };
-    let title = match kind {
-        "picture" | "video" if is_enclosed && !about.is_empty() => about,
-        "picture" => "Image".into(),
-        "photo" if is_from_a_camera(&row.name) => "Photo".into(),
-        "video" if is_from_a_camera(&row.name) => "Video".into(),
-        _ => row.name,
+    // What somebody calls it. Without that, the title only says what kind of thing it is.
+    let name = match kind {
+        "picture" | "video" if is_enclosed && !about.is_empty() => Some(about),
+        "picture" => None,
+        "photo" | "video" if is_from_a_camera(&row.name) => None,
+        _ => Some(row.name),
     };
+    let only_words = name.is_none() && row.under.is_none();
+    let title = name.unwrap_or_else(|| match kind {
+        "photo" => "Photo".into(),
+        "video" => "Video".into(),
+        _ => "Image".into(),
+    });
     let place = row.document.zip(row.document_mime).map(|(name, mime)| {
         let pages: Vec<u32> = row.pages.iter().flatten().map(|page| *page as u32).collect();
         let place = hub_reader::place(&name, &mime, &pages, row.under.as_deref());
@@ -250,12 +257,12 @@ fn thing(row: Row, home: Option<String>, pages: Vec<Part>) -> Thing {
     let mut lines = vec![row.people.join(", "), row.location.unwrap_or_default(), row.under.unwrap_or_default()];
     lines.retain(|line| !line.is_empty());
     let mut parts = Vec::new();
-    if !lines.is_empty() {
-        parts.push(Part::from(lines.join("\n")));
+    if only_words || !lines.is_empty() {
+        parts.push(Part { only_words, text: lines.join("\n"), ..Part::default() });
     }
     parts.extend(pages.into_iter().filter(|page| !page.text.trim().is_empty()));
     let said = row.said.into_iter().flat_map(|said| said.0);
-    parts.extend(said.map(|(id, name, text)| Part { name: Some(name), page: None, id: Some(id), text }));
+    parts.extend(said.map(|(id, name, text)| Part { name: Some(name), id: Some(id), text, ..Part::default() }));
     Thing {
         key: Key::new(NAME, row.id),
         version: row.version.cast_unsigned(),
@@ -291,7 +298,7 @@ impl Source for Files {
         Box::pin(async move {
             let Some(audience) = self.audience_for(audience).await? else { return Ok(Vec::new()) };
             let all: Vec<(Uuid, i64)> = sqlx::query_as(findable!(
-                "f.id, hashtextextended(f::text, 0)",
+                "f.id, f.version",
                 "where f.audience = $1 order by f.at desc nulls first, f.id"
             ))
             .bind(audience)
