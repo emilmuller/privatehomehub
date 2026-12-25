@@ -101,6 +101,11 @@ pub fn until(moment: Timestamp) -> String {
     moment.to_zoned_datetime(TimeZone::system()).strftime("%A %-d %B at %H:%M").to_string()
 }
 
+/// The same where the time is not certain.
+pub fn day(moment: Timestamp) -> String {
+    moment.to_zoned_datetime(TimeZone::system()).strftime("%A %-d %B").to_string()
+}
+
 /// Such as “Alice, Bob and Leo”. `None` if there is nobody.
 pub fn and(names: &[impl AsRef<str>]) -> Option<String> {
     let (last, others) = names.split_last()?;

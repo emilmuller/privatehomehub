@@ -13,7 +13,7 @@ use hub_protocol::{
     AllowWeather, Bytes, Carers, ChangeRole, CodeFinish, CodeStart, CodeStarted, Device, FindPlaces, FromAnywhere,
     HubKey, InviteCreated, Location, MapArea, MapPlace, Me, NewHubName, NewInvite, NewPerson, NewRestorePoint, NewWay,
     Outside, Person, PersonPicture, PersonSummary, PhotosThere, Place, ProblemCode, RestorePoint, Role, SavePlace,
-    SavedPlace, SignedIn, StartByItself, WallPhoto, WayHome, weather::Forecast,
+    SavedPlace, SignedIn, StartByItself, WallPhoto, WayHome, emergency::EMERGENCY_HEADER, weather::Forecast,
 };
 use jiff::Timestamp;
 use reqwest::{Method, RequestBuilder, Response, header::AUTHORIZATION};
@@ -30,7 +30,13 @@ use crate::{
 
 /// A signed-in user on this device. Cheap to clone.
 #[derive(Clone)]
-pub struct Session(Arc<Inner>, Option<Arc<Copies>>);
+pub struct Session(
+    Arc<Inner>,
+    /// What the hub answered before, for when it cannot be reached.
+    Option<Arc<Copies>>,
+    /// Whose things it reads instead of those of whoever is signed in, see [`Self::in_an_emergency`].
+    Option<Uuid>,
+);
 
 /// The name under which the copies remember what the hub says about itself.
 const HUB: &str = "hub";
@@ -177,7 +183,7 @@ impl Session {
             passkey: Mutex::default(),
             is_silent: watch::Sender::default(),
         };
-        Self(Arc::new(inner), None)
+        Self(Arc::new(inner), None, None)
     }
 
     pub fn save(&self) -> SavedSession {
@@ -238,13 +244,13 @@ impl Session {
         let account_key = AccountKey::from_bytes(&saved.open.as_ref()?.account_key.0).ok()?;
         let copies = copies(&account_key, folder);
         let hub = Hub::remembered(saved.whereabouts().ok()?, saved.hub_key, copies.remembered(HUB)?).ok()?;
-        let Self(inner, _) = Self::with_hub(saved, hub).ok()?;
+        let Self(inner, ..) = Self::with_hub(saved, hub).ok()?;
         inner.hub.road.follow();
         inner.is_silent.send_replace(true);
         // It may be there after all, only not where it was the last time.
         let road = inner.hub.road.clone();
         tokio::spawn(async move { road.look().await.map(drop) });
-        Some(Self(inner, Some(copies.into())))
+        Some(Self(inner, Some(copies.into()), None))
     }
 
     fn with_hub(saved: SavedSession, hub: Hub) -> Result<Self, Error> {
@@ -261,14 +267,14 @@ impl Session {
             passkey: Mutex::new(saved.passkey),
             is_silent: watch::Sender::default(),
         };
-        Ok(Self(Arc::new(inner), None))
+        Ok(Self(Arc::new(inner), None, None))
     }
 
     /// The same session for a person who looks at things. It keeps a sealed copy of what the hub answers in `folder`, and
     /// answers with that while the hub cannot be reached.
     pub fn with_copies(&self, folder: PathBuf) -> Self {
         let copies = Arc::new(copies(self.account_key(), folder));
-        let (session, hub) = (Self(self.0.clone(), Some(copies.clone())), self.clone());
+        let (session, hub) = (Self(self.0.clone(), Some(copies.clone()), None), self.clone());
         std::thread::spawn(move || {
             if let Err(error) = copies.tidy() {
                 tracing::warn!(%error, "old copies could not be removed");
@@ -282,7 +288,13 @@ impl Session {
 
     /// The same session for a program that has to know how things are now, so that no answer is better than an old one.
     pub fn without_copies(&self) -> Self {
-        Self(self.0.clone(), None)
+        Self(self.0.clone(), None, self.2)
+    }
+
+    /// The same session, but it reads what is private to `person`, who has chosen whoever is signed in for emergencies.
+    /// The hub only answers what goes into a copy of it, and only once they have access.
+    pub fn in_an_emergency(&self, person: Uuid) -> Self {
+        Self(self.0.clone(), None, Some(person))
     }
 
     /// When this device got the newest of its copies from the hub. Reads on the disk.
@@ -769,7 +781,11 @@ impl Session {
         // The signature covers the address without the query.
         let signed_url = url.split_once('?').map_or(url.as_str(), |(address, _)| address);
         let proof = device_key.sign(method.as_str(), signed_url, token, &self.nonce());
-        http.request(method, url).header(AUTHORIZATION, format!("DPoP {token}")).header("DPoP", proof)
+        let request = http.request(method, url).header(AUTHORIZATION, format!("DPoP {token}")).header("DPoP", proof);
+        match self.2 {
+            Some(person) => request.header(EMERGENCY_HEADER, person.to_string()),
+            None => request,
+        }
     }
 
     fn nonce(&self) -> std::sync::MutexGuard<'_, String> {

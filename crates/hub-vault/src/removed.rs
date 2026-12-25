@@ -35,6 +35,7 @@ impl Vault {
             "delete from known_devices where user_id = $1",
             "delete from codes where user_id = $1",
             "delete from apps where user_id = $1",
+            "update emergency_contacts set waited_hours = null where user_id = $1 or contact = $1",
             // Such as one for a new password.
             "delete from links where user_id = $1",
         ] {

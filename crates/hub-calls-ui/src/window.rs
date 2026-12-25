@@ -13,7 +13,7 @@ use hub_call_in::Waiting;
 use hub_calls::{CallView, Caller, Devices, Ending, Person, Place, Stage, Trouble};
 use hub_ui::{
     ActiveStyle, Avatar, Button, CAN_STAY_ON_TOP, Icon, Link, Picked, Sign, Style, StyledText, TitleBar,
-    app_window_options, by_night, colors_of, keep_on_top, motion::GLIDE, open_menu, pt, set_corner, smooth,
+    app_window_options, by_night, colors_of, keep_on_top, motion::GLIDE, open_menu, pt, set_corner, set_title, smooth,
 };
 
 use crate::{
@@ -110,6 +110,26 @@ struct CallWindow {
     _follows: [Subscription; 6],
 }
 
+/// How large the row of buttons is. In a narrow window it is smaller, so that it never touches the edges.
+#[derive(Clone, Copy)]
+struct Row {
+    button: Pixels,
+    gap: Pixels,
+    edge: Pixels,
+    size: Size<Pixels>,
+}
+
+impl Row {
+    fn new(is_small: bool, room: Pixels) -> Self {
+        let (buttons, button, gap, edge) = if is_small { (3., 34., 7., 6.) } else { (7., 48., 12., 9.) };
+        const LINE: f32 = 1.;
+        let wide = button * buttons + gap * (buttons - 1.) + (edge + LINE) * 2.;
+        let part = ((room - px(24.)) / px(wide)).min(1.);
+        let of = |length: f32| px(length * part);
+        Self { button: of(button), gap: of(gap), edge: of(edge), size: size(of(wide), of(button + (edge + LINE) * 2.)) }
+    }
+}
+
 struct Seen {
     caller: Caller,
     mine: Entity<Moving>,
@@ -196,7 +216,7 @@ impl CallWindow {
         if let Some((call, other, people, invited, waiting)) = active {
             if other != self.other {
                 let person = other.person.filter(|_| other.group.is_none());
-                window.set_window_title(other.title());
+                set_title(other.title(), window);
                 set_corner(Sign::Face { name: other.title().to_owned().into(), person }, window, cx);
                 self.other = other;
             }
@@ -512,9 +532,9 @@ impl CallWindow {
         }
     }
 
-    fn bar(&self, is_tight: bool, cx: &mut Context<Self>) -> Option<Div> {
+    fn bar(&self, row: Row, cx: &mut Context<Self>) -> Option<Div> {
         let (seen, call) = (self.seen.as_ref()?, self.call.as_ref()?);
-        let width = px(if is_tight { 34. } else { 48. });
+        let width = row.button;
         let giving = call.giving;
         let glass = hsla(0., 0., 1., 0.16);
         // What is off is white, so that nobody talks for long without being heard.
@@ -561,8 +581,8 @@ impl CallWindow {
             div()
                 .flex()
                 .items_center()
-                .gap(px(if is_tight { 7. } else { 12. }))
-                .p(px(if is_tight { 6. } else { 9. }))
+                .gap(row.gap)
+                .p(row.edge)
                 .rounded_full()
                 .bg(hsla(0.62, 0.25, 0.09, 0.72))
                 .border_1()
@@ -869,7 +889,7 @@ impl Render for CallWindow {
         let trouble: Vec<Trouble> =
             self.call.iter().flat_map(|call| call.trouble.clone()).filter(|_| self.goodbye.is_none()).collect();
         let is_small = self.is_small;
-        let is_tight = is_small || view.width < px(380.);
+        let row = Row::new(is_small, view.width);
         // A picture of one's own is a quarter as wide as the window, within reason.
         let tile_size = |ratio: f32| {
             let wide = (view.width * ratio).clamp(px(92.), px(260.));
@@ -931,7 +951,9 @@ impl Render for CallWindow {
                 && self.call.as_ref().is_some_and(|call| {
                     call.group && call.others.is_empty() && matches!(call.stage, Stage::Talking { .. })
                 });
-            let copy_link = (is_alone && !is_small).then(|| {
+            // In a low window it would cover the name. The link is behind a button of the row as well.
+            let has_room = !is_small && view.height >= px(360.);
+            let copy_link = (is_alone && has_room).then(|| {
                 let copy = Button::new("copy-link", "Copy meeting link").icon(Icon::Link).busy(self.is_copying);
                 div().occlude().mt(px(18.)).child(copy.on_click(cx.listener(|this, _, _, cx| this.copy_link(cx))))
             });
@@ -1002,16 +1024,17 @@ impl Render for CallWindow {
                     )
                     .into_any_element()
             });
+            let below = px(if is_small { 10. } else { 22. });
             let bottom = div()
                 .absolute()
                 .left_0()
                 .right_0()
-                .bottom(px(if is_small { 10. } else { 22. }))
+                .bottom(below)
                 .flex()
                 .flex_col()
                 .child(smooth("notes").children(notes.filter(|_| !is_small)))
                 .child(smooth("asks").children(self.asks(cx)))
-                .children(self.bar(is_tight, cx).filter(|_| self.goodbye.is_none()).map(|bar| {
+                .children(self.bar(row, cx).filter(|_| self.goodbye.is_none()).map(|bar| {
                     let over = cx.listener(|this, over: &bool, _, cx| {
                         this.is_over_bar = *over;
                         cx.notify();
@@ -1020,14 +1043,12 @@ impl Render for CallWindow {
                 }));
             // Out of the way of the buttons while they are there.
             let mirror = tile_size(if is_small { 0.28 } else { 0.22 });
-            let bar = px(if is_tight { 230. } else { 330. });
-            let is_beside = !is_small && view.width >= bar + (mirror.width + px(28.)) * 2.;
-            let above = px(match (shows, is_beside) {
-                (false, _) => 14.,
-                (true, true) => 24.,
-                (true, false) if is_small => 62.,
-                (true, false) => 96.,
-            });
+            let is_beside = !is_small && view.width >= row.size.width + (mirror.width + px(28.)) * 2.;
+            let above = match (shows, is_beside) {
+                (false, _) => px(14.),
+                (true, true) => px(24.),
+                (true, false) => below + row.size.height + px(6.),
+            };
             let content = div()
                 .id("call")
                 .relative()

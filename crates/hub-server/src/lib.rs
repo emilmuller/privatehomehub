@@ -9,6 +9,7 @@ mod config;
 mod control;
 mod databases;
 mod diary;
+mod emergency;
 mod erase;
 mod for_home;
 mod hands;
@@ -135,6 +136,7 @@ pub struct Hub {
     index: Index,
     index_work: JoinHandle<()>,
     erasing: JoinHandle<()>,
+    emergency_work: JoinHandle<()>,
     search_model_work: JoinHandle<()>,
     wikis: Wikis,
     wiki_work: JoinHandle<()>,
@@ -442,6 +444,7 @@ impl Hub {
         notices.add(mail.clone());
         notices.add(plugins.clone());
         notices.add(space::DiskSpace::new(databases.vault.clone(), backups.clone()));
+        notices.add(emergency::EmergencyRequests { vault: databases.vault.clone(), home: databases.home.clone() });
         notices.add(hub_backup::Watch { backups: backups.clone(), vault: databases.vault.clone() });
         let looks = Looks::new(databases.private_homes.clone());
         let fronts = Fronts::new(hub_front::Setup {
@@ -629,6 +632,7 @@ impl Hub {
             index,
             wiki_work: tokio::spawn(wikis.clone().work()),
             erasing: tokio::spawn(erase::go_on(app)),
+            emergency_work: tokio::spawn(emergency::count_hours(databases.vault.clone())),
             wikis,
             homes,
             plugins,
@@ -705,6 +709,7 @@ impl Hub {
         self.update_work.abort();
         self.index_work.abort();
         self.erasing.abort();
+        self.emergency_work.abort();
         self.search_model_work.abort();
         self.wiki_work.abort();
         self.home_work.abort();

@@ -19,6 +19,7 @@ mod chats;
 mod circles;
 mod contacts;
 mod copies;
+mod emergency;
 mod error;
 mod events;
 mod facts;

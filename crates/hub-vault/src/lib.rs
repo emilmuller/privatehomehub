@@ -7,6 +7,7 @@ mod apps;
 mod away;
 mod carers;
 mod codes;
+mod emergency;
 mod passkeys;
 mod pictures;
 mod removed;

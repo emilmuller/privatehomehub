@@ -17,6 +17,7 @@ pub mod contacts;
 pub mod customize;
 pub mod day;
 mod edit;
+pub mod emergency;
 mod era;
 mod facts;
 mod files;

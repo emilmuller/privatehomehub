@@ -4,10 +4,14 @@ import { Call, canSeal } from "./call.js";
 import { Door } from "./door.js";
 import { readLink, toBytes, toText } from "./link.js";
 import { Media } from "./media.js";
+import { MiniWindow, canBeMini } from "./mini.js";
 import { Kind } from "./seal.js";
 import { Tiles, dress } from "./tiles.js";
 
-const $ = (id) => document.getElementById(id);
+const found = {};
+/** An element of the page, also while it is in the mini window. */
+const $ = (id) => (found[id] ??= document.getElementById(id));
+const GIVING = [...document.querySelectorAll("[data-gives]")];
 const KINDS = { voice: Kind.Voice, camera: Kind.Camera, screen: Kind.Screen };
 const NAMES = { voice: ["mic-on", "mic-off"], camera: ["video-call", "video-off"], screen: ["screen-share", "screen-share"] };
 const LABELS = {
@@ -29,11 +33,14 @@ let room;
 let going;
 /** Whether the person asked to join, and has not left. */
 let asks = false;
+const mini = new MiniWindow($("call"), () => going?.tiles.settle());
 
 // What is seen
 
 function view(name) {
   document.body.dataset.view = name;
+  mini.offer(name === "call");
+  if (name !== "call") mini.close();
 }
 
 function message(title, text = "", button = "", then) {
@@ -48,7 +55,7 @@ function message(title, text = "", button = "", then) {
 const name = () => $("name").value.trim();
 
 function buttons() {
-  for (const button of document.querySelectorAll("[data-gives]")) {
+  for (const button of GIVING) {
     const kind = button.dataset.gives;
     const on = kind === "voice" ? media.gives.voice : !!media.tracks[kind];
     button.querySelector("use").setAttribute("href", `icons.svg#${NAMES[kind][on ? 0 : 1]}`);
@@ -329,7 +336,10 @@ $("cancel").onclick = () => {
   show();
 };
 $("leave").onclick = leave;
-for (const button of document.querySelectorAll("[data-gives]")) {
+$("mini").hidden = !canBeMini;
+$("mini").onclick = () => mini.open();
+$("back").onclick = () => mini.close();
+for (const button of GIVING) {
   const kind = button.dataset.gives;
   button.onclick = () => media.set(kind, kind === "voice" ? !media.gives.voice : !media.tracks[kind]);
 }
@@ -343,6 +353,11 @@ media.addEventListener("trouble", ({ detail }) => {
   if (going) state(detail ?? "");
 });
 setInterval(() => document.body.style.setProperty("--level", media.level.toFixed(2)), 100);
-addEventListener("pagehide", () => going?.call.close());
+addEventListener("pagehide", () => {
+  going?.call.close();
+  door?.close();
+});
+// Everything was closed when the person left the page. The browser may still show it as it was.
+addEventListener("pageshow", ({ persisted }) => persisted && location.reload());
 addEventListener("hashchange", () => location.reload());
 begin();
