@@ -888,7 +888,7 @@ impl Render for Messages {
         let spot = self.spot(cx);
         if shows_list && self.told != spot {
             self.told = spot;
-            now_showing(whole(spot), MESSAGES.name, MESSAGES.icon, window, cx);
+            now_showing(whole(spot), MESSAGES.name_here(cx), MESSAGES.icon_here(cx), window, cx);
         }
         self.is_narrow = page_width(window, cx) < NARROW;
         let list = if shows_list { side_width("chats-list", LIST_WIDTH, cx) } else { 0. };

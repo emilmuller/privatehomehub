@@ -19,6 +19,7 @@ An action can also switch something in the house: `use_device(id, "on")`, `use_d
 - `empty(title, { icon, text, button: button(…) })` whenever there is nothing to show yet.
 - `button(label, act, { icon, primary, danger })`
 - `form([fields], act, { title, button })`. `field(name, label, { kind, value, options, placeholder, optional })`, kind is "text", "long", "number", "date", "time", "choice" or "switch". Options are texts or `{ value, label }`. Fields that are not optional have to be filled in.
+- `fields([fields], act)` the same without a button: it is saved as soon as someone changes something. For the details of one thing, such as what you add to an event.
 - `event(id, { day })` one event of the calendar, which people open and change right there. `day` says which one of those that repeat. `agenda(from, until, { calendars, text })` is what is on between two days. Both are always up to date, so do not write events out by hand.
 - `photos([ids], { title })` or `photos("Emma on the beach")`, which finds them by what is on them, by names and by places. `files(…)` does the same with other files. Everyone only sees what they may see.
 - `devices([ids])`, `devices({ room: "Kitchen" })` or `devices({ kind: "light" })` shows devices of the house as they are right now, with everything to switch and set them. ids are from house_devices in home. Do not build switches yourself.

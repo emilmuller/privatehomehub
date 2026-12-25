@@ -14,6 +14,7 @@
 //! To see the app in another light, start it with `HUB_THEME` set to `light` or `dark`. `HUB_STYLE` set to `windows`,
 //! `macos` or `gnome` shows how it looks on another system.
 
+mod arranged;
 mod assistant_icon;
 mod busy;
 mod button;
@@ -29,6 +30,7 @@ mod emoji;
 mod faces;
 mod field;
 mod file_icon;
+mod file_kind;
 mod focus;
 mod frame;
 mod glass;
@@ -61,12 +63,13 @@ mod tick;
 mod window;
 mod window_icon;
 
+pub use arranged::{Arranged, set_arranged};
 pub use assistant_icon::AssistantIcon;
 pub use busy::{Busy, share_ring};
 pub use button::{Button, Kind, Link};
 pub use choose::{
-    Choice, DateField, Picked, Pictured, RightClickMenu, Segmented, date_state, flyout, menu, menu_at, menu_layer,
-    on_off, open_menu, options, switch,
+    Choice, DateField, ON_OFF, Picked, Pictured, RightClickMenu, Segmented, date_state, flyout, menu, menu_at,
+    menu_layer, on_off, open_menu, options, switch,
 };
 pub use code_colors::code_colors;
 pub use code_field::CodeField;
@@ -80,6 +83,7 @@ pub use emoji::{EmojiPicker, PickedEmoji, PickedNone, Picture, languages};
 pub use faces::{Face, Faces, face_icon};
 pub use field::{Field, LongField, go_on_with, is_searching};
 pub use file_icon::FileIcon;
+pub use file_kind::{is_markdown, is_text};
 pub use frame::{
     Edge, KnownSides, Side, Toolbar, WindowMenu, drag_area, forget_window, page_bounds, page_width, screen, set_corner,
     set_rail, set_strip, show_window_menu, side, side_heading, side_item, side_item_with, side_title, side_width,

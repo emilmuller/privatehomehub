@@ -84,7 +84,8 @@ async fn share_photos(kari: &Session, bob: &Session, bobs_home: Uuid, samples: &
 /// When the cabin is taken, which both homes write down, and what one has to know there. In the other direction, when
 /// there is football.
 async fn share_plans(kari: &Session, bob: &Session, bobs_home: Uuid, data: &Path) -> anyhow::Result<()> {
-    let cabin = calendar::add(kari, Audience::Family, "Cabin", "#12A383", Some("🏡"), CalendarContent::Events).await?;
+    let cabin =
+        calendar::add(kari, Audience::Family, "Cabin bookings", "#12A383", Some("🏡"), CalendarContent::Events).await?;
     calendar::plan(kari, cabin, BOOKINGS).await?;
     kari.share_with_home(CALENDARS, &cabin.to_string(), bobs_home, Access::Edit).await?;
 

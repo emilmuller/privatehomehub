@@ -130,6 +130,12 @@ impl OtherHomes {
         &cx.global::<Self>().0
     }
 
+    /// What it is called. Something of it can be here a moment longer than the connection.
+    pub fn name(home: Uuid, cx: &App) -> SharedString {
+        let found = Self::all(cx).iter().find(|other| other.id == home);
+        found.map_or("Another home".into(), |home| home.name.clone().into())
+    }
+
     /// The names of those that see something of this home, as far as whoever is signed in may know.
     pub fn who_see(area: &str, item: Uuid, cx: &App) -> Vec<SharedString> {
         let item = item.to_string();

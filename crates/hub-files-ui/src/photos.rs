@@ -1663,7 +1663,7 @@ fn around(wall: &[WallPhoto], today: Date, year: i16) -> &[WallPhoto] {
 fn album_card(album: &Album) -> Option<Card> {
     let text = match (&album.home, album.space) {
         (Some(home), _) => format!("From {}, {}", home.name, photos(album.count)),
-        (None, Space::Private) => format!("Only you, {}", photos(album.count)),
+        (None, Space::Private) => format!("Private, {}", photos(album.count)),
         (None, Space::Household) => photos(album.count).to_string(),
     };
     Some(Card {

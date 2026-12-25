@@ -9,6 +9,7 @@ mod model;
 mod tasks;
 mod acts;
 mod alone;
+mod builds;
 mod chats;
 mod coding;
 mod judgment;
@@ -120,6 +121,7 @@ async fn start() -> anyhow::Result<()> {
         .chain(alone::ALL.iter().map(|task| (Place::Alone, task)))
         .chain(opinion::ALL.iter().map(|task| (Place::Opinion, task)))
         .chain(judgment::ALL.iter().map(|task| (Place::Judgment, task)))
+        .chain(builds::ALL.iter().map(|task| (Place::Builds, task)))
         .chain(keeper::ALL.iter().map(|task| (Place::Keeper, task)))
         .filter(|(place, task)| match args.tasks.as_slice() {
             [] => args.set.has(*place, task),

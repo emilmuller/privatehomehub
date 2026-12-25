@@ -28,7 +28,7 @@ pub fn ask_for_photos(uploads: Entity<Uploads>, window: &mut Window, cx: &mut Ap
 }
 
 fn for_whom() -> Vec<Picked> {
-    vec![Picked::from("For everyone at home").icon(Icon::People), Picked::from("Only me").icon(Icon::Lock)]
+    vec![Picked::from("Everyone at home").icon(Icon::People), Picked::from("Private").icon(Icon::Lock)]
 }
 
 /// For an answer to [`for_whom`].

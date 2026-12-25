@@ -44,13 +44,13 @@ pub fn draw(page: &CalendarPage, window: &Window, cx: &mut Context<CalendarPage>
         ("Combined".into(), Icon::Eye, combined),
     ];
     // After our own, those of each home that shares some.
-    let mut theirs: BTreeMap<(&str, Uuid), Vec<&Calendar>> = BTreeMap::new();
+    let mut theirs: BTreeMap<(SharedString, Uuid), Vec<&Calendar>> = BTreeMap::new();
     for calendar in page.calendars.iter() {
-        if let CalendarContent::Shared { home, name, .. } = &calendar.details.content {
-            theirs.entry((name, *home)).or_default().push(calendar);
+        if let CalendarContent::Shared { home, .. } = calendar.details.content {
+            theirs.entry((OtherHomes::name(home, cx), home)).or_default().push(calendar);
         }
     }
-    kinds.extend(theirs.into_iter().map(|((name, _), list)| (name.to_owned().into(), Icon::Named("homes"), list)));
+    kinds.extend(theirs.into_iter().map(|((name, _), list)| (name, Icon::Named("homes"), list)));
     for (name, icon, list) in kinds {
         if list.is_empty() {
             continue;

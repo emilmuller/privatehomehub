@@ -278,7 +278,16 @@ async fn put(session: &Session, parent: Uuid, name: &str, content: &[u8]) -> Fil
 }
 
 async fn inside(session: &Session, folder: Option<Uuid>) -> Vec<File> {
-    session.files(Space::Household, folder, 0).await.unwrap()
+    // Page by page until there is no more, as the app does.
+    let mut files = Vec::new();
+    loop {
+        let page = session.files(Space::Household, folder, files.len()).await.unwrap();
+        if page.is_empty() {
+            return files;
+        }
+        files.extend(page);
+        assert!(files.len() < 1000, "the list never ends");
+    }
 }
 
 /// Waits until a folder holds exactly these, in any order.

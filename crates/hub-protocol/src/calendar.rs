@@ -64,7 +64,8 @@ pub enum CalendarContent {
     /// It is in an account that somebody has at another service, such as `iCloud`. Changes go both ways, unless the
     /// service only lets the hub look.
     Connected { service: String, can_write: bool },
-    /// Another home shares it with this one. It belongs to them, and only the hub makes one. `name` is what they call it.
+    /// Another home shares it with this one. It belongs to them, and only the hub makes one. `name` is what they call the
+    /// calendar.
     Shared { home: Uuid, name: String, access: Access },
     /// A virtual calendar: everything in some other calendars, which can be virtual themselves.
     Combined { calendars: Vec<Uuid> },

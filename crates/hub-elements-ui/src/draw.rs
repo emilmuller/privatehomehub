@@ -67,6 +67,10 @@ impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
         let style = self.style.clone();
         let c = &style.colors;
         match part {
+            // The same as the headings that stand there already.
+            Part::Text { text, size: Size::Heading, color: None } if self.page.room() == Room::Added => {
+                div().text_strong(&style).text_color(c.text).child(text.clone()).into_any_element()
+            }
             Part::Text { text, size, color } => words(text, *size, *color, &style).into_any_element(),
             Part::Markdown { text } => {
                 let look = TextViewStyle {

@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 use crate::{
     cover::{follow, photo},
-    files::{as_photo, icon_of, open_from_anywhere},
+    files::{as_photo, date_of, icon_of, open_from_anywhere},
     mosaic::{Room, open_photos},
     pictures::Pictures,
 };
@@ -84,7 +84,7 @@ impl Shown {
             let note = match file.kind {
                 _ if let Some(within) = &file.within => within.written(),
                 FileKind::Folder => format!("Folder · {}", words::ago(file.added_at)),
-                _ => format!("{} · {}", words::size(file.size as i64), words::ago(file.added_at)),
+                _ => format!("{} · {}", words::size(file.size as i64), words::ago(date_of(file))),
             };
             let sign = || {
                 div()

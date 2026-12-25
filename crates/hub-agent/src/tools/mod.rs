@@ -25,7 +25,7 @@ mod plugin;
 mod project;
 mod reading;
 mod schedule;
-mod screen;
+pub mod screen;
 mod script;
 mod skill;
 mod suggest;

@@ -171,13 +171,24 @@ impl Files {
 
     /// What is in a folder, folders first. Photos and videos that are in no folder are left out at the top: there can be
     /// a whole life of them, and [`wall`](Self::wall) is their place.
-    /// What other homes share is at the top too.
+    /// What other homes share is at the top too, after everything of this home.
     pub async fn list(&self, viewer: &Viewer, space: Space, parent: Option<Uuid>, after: i64) -> Result<Vec<File>> {
         let items = self.items_in(viewer, space, parent, after).await?;
         let is_last = items.len() < PAGE as usize;
+        let until = after.max(0) + items.len() as i64;
         let mut files: Vec<File> = items.into_iter().map(|item| item.show(viewer)).collect();
         match parent {
-            None if is_last && space == Space::Household => files.extend(self.shared_with_us().await?),
+            None if is_last && space == Space::Household => {
+                let ours: i64 = sqlx::query_scalar(
+                    "select count(*) from items where audience = $1 and parent is null and trashed_at is null
+                     and kind not in ('photo', 'video')",
+                )
+                .bind(viewer.audience(space))
+                .fetch_one(&self.0.pool)
+                .await?;
+                let known = until.saturating_sub(ours).max(0) as usize;
+                files.extend(self.shared_with_us().await?.into_iter().skip(known));
+            }
             Some(folder) if files.is_empty() => match self.list_elsewhere(folder, after).await {
                 Err(FilesError::NotFound) => {}
                 elsewhere => return elsewhere,

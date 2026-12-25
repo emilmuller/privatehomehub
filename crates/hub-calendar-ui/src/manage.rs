@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, Focusable, SharedString, Window, div, px};
-use hub_app::{Account, Loaded, Offer, ToShare, access_words, ask_file, failure, online, share};
+use hub_app::{Account, Loaded, Offer, OtherHomes, ToShare, access_words, ask_file, failure, online, share};
 use hub_client::protocol::{calendar::*, colors, homes::CALENDARS};
 use hub_ui::{
     ActiveStyle, Asked, Button, Choice, Field, Icon, IconChoice, Kind, Notice, Picture, StyledText, Tone, close_dialog,
@@ -425,8 +425,8 @@ impl CalendarEditor {
             }
             CalendarContent::Followed { .. } => Some(self.followed(cx)),
             CalendarContent::Connected { service, can_write } => Some(self.connected(service, *can_write, cx)),
-            CalendarContent::Shared { name, access, .. } => {
-                let words = format!("Shared by {name}. {}.", access_words(*access));
+            CalendarContent::Shared { home, access, .. } => {
+                let words = format!("Shared by {}. {}.", OtherHomes::name(*home, cx), access_words(*access));
                 Some(div().text_caption(&cx.style()).child(words).into_any_element())
             }
             CalendarContent::Live { view } => (view == "calendar_birthdays").then(|| self.birthdays(cx)),

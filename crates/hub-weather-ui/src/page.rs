@@ -463,10 +463,7 @@ impl WeatherPage {
         let (this, spot) = (cx.entity().downgrade(), spot.clone());
         let button =
             Button::new("keep-button", "Add to calendar").icon(Icon::Calendar).busy(self.is_busy).folds().opens_menu();
-        let who = vec![
-            Picked::from("Family").icon(Icon::People).note("Everyone sees it"),
-            Picked::from("Only me").icon(Icon::Lock).note("Private"),
-        ];
+        let who = vec![Picked::from("Everyone at home").icon(Icon::People), Picked::from("Private").icon(Icon::Lock)];
         bar.right(menu("keep", button, Anchor::TopRight, who, move |at, _, cx| {
             let audience = if at == 0 { Audience::Family } else { Audience::OnlyMe };
             let _ = this.update(cx, |this, cx| this.keep(&spot, audience, cx));

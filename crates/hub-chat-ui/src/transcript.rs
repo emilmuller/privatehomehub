@@ -723,6 +723,7 @@ impl Transcript {
         let program = Program {
             name: format!("Output of “{}”", shown.title).into(),
             room: Room::Between,
+            on: None,
             is_live: shown.is_live,
             touch,
             ask,
