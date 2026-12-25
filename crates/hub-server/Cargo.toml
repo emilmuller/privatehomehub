@@ -31,10 +31,12 @@ hub-atlas.workspace = true
 hub-crypto.workspace = true
 hub-day.workspace = true
 hub-files.workspace = true
+hub-front.workspace = true
 hub-home.workspace = true
 hub-homes.workspace = true
 hub-keeper.workspace = true
 hub-release.workspace = true
+hub-themes.workspace = true
 hub-updates.workspace = true
 hub-index.workspace = true
 hub-search-models.workspace = true
@@ -110,7 +112,6 @@ hub-passkey = { workspace = true, features = ["pretend"] }
 hub-pretend-mail.workspace = true
 hub-pretend-storage.workspace = true
 hub-sync = { workspace = true, features = ["pretend"] }
-hub-themes.workspace = true
 image.workspace = true
 reqwest = { workspace = true, features = ["form"] }
 zip.workspace = true

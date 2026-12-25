@@ -19,7 +19,7 @@ use crate::known::{Known, Plan, Span};
 /// From this hour on, a day with nothing left to begin makes room for the next one.
 const EVENING: i8 = 20;
 /// What something in a private calendar is called.
-const PRIVATE: &str = "Private event";
+pub const PRIVATE: &str = "Private event";
 /// Longer than this, nobody reads it at a glance.
 const LONGEST: usize = 260;
 

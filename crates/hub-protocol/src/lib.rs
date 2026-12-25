@@ -16,6 +16,7 @@ mod edit;
 mod era;
 mod facts;
 mod files;
+pub mod front;
 mod home_photos;
 pub mod homes;
 pub mod house;
