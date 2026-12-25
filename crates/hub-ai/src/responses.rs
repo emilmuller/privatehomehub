@@ -4,9 +4,10 @@ use futures::StreamExt;
 use serde_json::{Value, json};
 
 use crate::{
-    Content, Error, Message, Model, Original, Part, Picture, Piece, Protocol, Reply, Request, Result, Stop, ToolCall,
-    Usage, http,
+    Cite, Content, Error, Lookup, LookupKind, Message, Model, Original, Page, Part, Picture, Piece, Protocol, Reply,
+    Request, Result, Stop, ToolCall, Usage, http,
     http::Http,
+    lookup::text,
     types::{parse_input, plain_schema},
 };
 
@@ -32,7 +33,16 @@ pub async fn reply(
                 on_piece(Piece::Call(event["item"]["name"].as_str().unwrap_or_default().into()));
             }
             "response.function_call_arguments.delta" => on_piece(Piece::Input(delta)),
-            "response.output_item.done" => items.push(event["item"].take()),
+            "response.output_item.added" if event["item"]["type"] == "web_search_call" => {
+                on_piece(Piece::Web(lookup(&event["item"])));
+            }
+            "response.output_item.done" => {
+                let item = event["item"].take();
+                if item["type"] == "web_search_call" {
+                    on_piece(Piece::Web(lookup(&item)));
+                }
+                items.push(item);
+            }
             "response.completed" | "response.incomplete" => return finished(model, &event["response"], items),
             "response.failed" | "error" => {
                 let failed = if event["response"].is_object() { &event["response"] } else { &event };
@@ -70,10 +80,7 @@ fn finished(model: &Model, response: &Value, items: Vec<Value>) -> Result<Reply>
                 name: item["name"].as_str().unwrap_or_default().into(),
                 input: parse_input(item["arguments"].as_str().unwrap_or_default(), incomplete.is_some()),
             })),
-            "web_search_call" => {
-                let query = item["action"]["query"].as_str().unwrap_or("the web");
-                parts.push(Part::Provider { title: format!("Searched for {query}") });
-            }
+            "web_search_call" => parts.push(Part::Web(lookup(item))),
             _ => {}
         }
     }
@@ -92,7 +99,8 @@ fn finished(model: &Model, response: &Value, items: Vec<Value>) -> Result<Reply>
             input: usage["input_tokens"].as_u64().unwrap_or_default(),
             cached: usage["input_tokens_details"]["cached_tokens"].as_u64().unwrap_or_default(),
             output: usage["output_tokens"].as_u64().unwrap_or_default(),
-            ..Usage::default()
+            // Opening the pages that it found costs nothing extra.
+            searches: items.iter().filter(|item| item["action"]["type"] == "search").count() as u64,
         },
         original: Some(Original {
             protocol: Protocol::OpenAi,
@@ -101,6 +109,42 @@ fn finished(model: &Model, response: &Value, items: Vec<Value>) -> Result<Reply>
             container: None,
         }),
     })
+}
+
+/// What OpenAI does on the web, from the item that stands for it.
+fn lookup(item: &Value) -> Lookup {
+    let action = &item["action"];
+    let what = match action["type"].as_str() {
+        Some("open_page") => LookupKind::Open(text(&action["url"])),
+        Some("find_in_page") => LookupKind::Find { address: text(&action["url"]), text: text(&action["pattern"]) },
+        _ => {
+            let several = action["queries"].as_array().filter(|queries| !queries.is_empty());
+            let queries = several.map_or(std::slice::from_ref(&action["query"]), Vec::as_slice);
+            LookupKind::Search(queries.iter().filter_map(|query| query.as_str().map(str::to_owned)).collect())
+        }
+    };
+    let sources = action["sources"].as_array().into_iter().flatten();
+    let pages = sources.filter_map(|source| Some(Page { address: source["url"].as_str()?.into(), ..Page::default() }));
+    let status = item["status"].as_str();
+    Lookup {
+        id: text(&item["id"]),
+        what,
+        done: matches!(status, Some("completed" | "failed" | "incomplete")),
+        pages: pages.collect(),
+        problem: (status == Some("failed")).then(|| "OpenAI's web search didn't work this time".into()),
+    }
+}
+
+pub(crate) fn cites(items: &[Value]) -> Vec<Cite> {
+    let contents = items.iter().flat_map(|item| item["content"].as_array().into_iter().flatten());
+    let notes = contents.flat_map(|content| content["annotations"].as_array().into_iter().flatten());
+    notes
+        .filter(|note| note["type"] == "url_citation")
+        .map(|note| {
+            let page = Page { address: text(&note["url"]), title: text(&note["title"]), age: None };
+            Cite { page, quote: String::new() }
+        })
+        .collect()
 }
 
 fn texts(list: &Value) -> String {
@@ -141,7 +185,8 @@ fn body(model: &Model, request: &Request<'_>) -> Value {
         "reasoning": { "effort": model.effort.name(), "summary": "auto" },
     });
     if original {
-        body["include"] = json!(["reasoning.encrypted_content"]);
+        // The second one is every page that a search looked at, and not only those that the answer names.
+        body["include"] = json!(["reasoning.encrypted_content", "web_search_call.action.sources"]);
         body["prompt_cache_key"] = json!(request.conversation);
     }
     body
@@ -191,5 +236,24 @@ fn items(model: &Model, message: &Message) -> Vec<Value> {
             };
             vec![json!({ "type": "function_call_output", "call_id": call_id, "output": output })]
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn says_what_was_looked_up() {
+        let begun = lookup(&json!({ "type": "web_search_call", "id": "w", "status": "in_progress" }));
+        assert_eq!(begun, Lookup { id: "w".into(), ..Lookup::default() });
+        let action = json!({ "type": "search", "query": "a", "queries": ["a", "b"],
+            "sources": [{ "type": "url", "url": "https://a.example" }] });
+        let search = lookup(&json!({ "id": "w", "status": "completed", "action": action }));
+        assert_eq!(search.what, LookupKind::Search(vec!["a".into(), "b".into()]));
+        assert_eq!((search.done, &*search.pages[0].address), (true, "https://a.example"));
+        let action = json!({ "type": "find_in_page", "url": "https://a.example", "pattern": "price" });
+        let find = lookup(&json!({ "id": "f", "status": "completed", "action": action }));
+        assert_eq!(find.what, LookupKind::Find { address: "https://a.example".into(), text: "price".into() });
     }
 }

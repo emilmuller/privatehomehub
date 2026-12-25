@@ -95,6 +95,17 @@ impl Ai {
         self.get(&format!("/conversations/{conversation}/answers/{answer}/request")).await
     }
 
+    /// Something large that a step in a conversation put aside, see
+    /// [`Kept`](hub_protocol::ai::record::Kept).
+    pub async fn kept(&self, conversation: Uuid, kept: Uuid) -> Result<Vec<u8>, Error> {
+        self.bytes(&format!("/ai/conversations/{conversation}/kept/{kept}")).await
+    }
+
+    /// The same for a chat between people, with the same limits as for [`Ai::chat_step`].
+    pub async fn chat_kept(&self, chat: Uuid, kept: Uuid) -> Result<Vec<u8>, Error> {
+        self.bytes(&format!("/chats/{chat}/ai/kept/{kept}")).await
+    }
+
     /// Shows a piece of an answer, after doing something with it if there is something to do. It is known by the call
     /// that made it.
     pub async fn piece(&self, conversation: Uuid, call: &str, touch: &Touch) -> Result<Look, Error> {
@@ -326,6 +337,11 @@ impl Ai {
 
     async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, Error> {
         self.0.get(&format!("/ai{path}")).await
+    }
+
+    async fn bytes(&self, path: &str) -> Result<Vec<u8>, Error> {
+        let response = self.0.send(Method::GET, path, |request| request).await?;
+        Ok(response.bytes().await?.to_vec())
     }
 
     async fn post<T: DeserializeOwned>(&self, path: &str, body: &impl Serialize) -> Result<T, Error> {

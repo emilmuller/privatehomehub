@@ -168,7 +168,7 @@ impl Composer {
                 title: hidden::text(&tools::title(&call.name, &call.input)),
                 state: StepState::Working,
             }),
-            Part::Thinking { .. } | Part::Provider { .. } => None,
+            Part::Thinking { .. } | Part::Web(_) => None,
         }
     }
 
@@ -237,6 +237,14 @@ pub async fn step(account: &Account, talk: Uuid, id: &str) -> anyhow::Result<Opt
         }
         _ => None,
     });
+    let record = match &result {
+        Some((.., extras)) => hidden::record(&extras.record),
+        None => {
+            let calls = account.books.calls(talk).await?;
+            let running = calls.iter().find(|call| call.call.id == id);
+            running.map(|call| account.running.record(call.id)).unwrap_or_default()
+        }
+    };
     Ok(Some(ChatStep {
         name: call.name.clone(),
         title: hidden::text(&tools::title(&call.name, &call.input)),
@@ -245,6 +253,7 @@ pub async fn step(account: &Account, talk: Uuid, id: &str) -> anyhow::Result<Opt
         sent: result.as_ref().map(|(.., extras)| extras.sent.clone()).unwrap_or_default(),
         deed: result.as_ref().and_then(|(.., extras)| extras.deed),
         output: result.map(|(output, ..)| output),
+        record,
     }))
 }
 
