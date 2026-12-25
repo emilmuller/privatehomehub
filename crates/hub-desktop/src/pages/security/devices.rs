@@ -129,6 +129,7 @@ impl Render for Devices {
                     .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words))),
             )
             .child(list)
-            .child(self.hub(cx))
+            // About the hub itself, not one more device.
+            .child(div().pt(px(8.)).child(self.hub(cx)))
     }
 }

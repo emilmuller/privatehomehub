@@ -167,9 +167,16 @@ impl Decide {
             // Areas come from the hub, so the ids of the controls are their places in the list.
             div()
                 .id(("access", index))
-                .child(Segmented::new("access", &["Off", "Read", "Edit"], selected, move |picked, window, cx| {
-                    pick(&picked, window, cx)
-                }))
+                .child(
+                    Segmented::new("access", &["Off", "Read", "Edit"], selected, move |picked, window, cx| {
+                        pick(&picked, window, cx);
+                    })
+                    .notes([
+                        "The app gets nothing from here",
+                        "The app sees what's here and can't change it",
+                        "The app can also add, change and delete",
+                    ]),
+                )
                 .into_any_element()
         } else {
             let turn = cx.listener(move |this, on: &bool, _, cx| this.allow(&id, on.then_some(Access::Read), cx));

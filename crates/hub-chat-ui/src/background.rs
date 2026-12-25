@@ -66,7 +66,7 @@ impl Page {
                 this.watched = if is_watched { None } else { Some(call.clone()) };
                 cx.notify();
             }))
-            .child(AssistantIcon::new(id("runs"), px(12.)).working(true))
+            .child(AssistantIcon::new(id("runs"), px(14.)).working(true))
             .child(
                 div()
                     .flex_none()

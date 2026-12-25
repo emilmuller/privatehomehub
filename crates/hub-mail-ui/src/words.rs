@@ -1,11 +1,15 @@
 use gpui_kit::{Hsla, SharedString};
 use hub_app::words::many;
 use hub_calendar_ui::day;
-use hub_client::protocol::mail::{Answer, Change, Doubt, Fits, FolderRole, Guest, Kind, Mail, Party, Place};
+use hub_client::protocol::mail::{Answer, Change, Doubt, Fits, FolderRole, Guest, Kind, Mail, Mailbox, Party, Place};
 use hub_ui::{Colors, Icon};
 use jiff::civil::Date;
 
 use crate::when;
+
+/// Services, by their ids in `hub-accounts`.
+const GOOGLE: &str = "google";
+const OTHER: &str = "other";
 
 pub const KINDS: [Kind; 3] = [Kind::ForYou, Kind::Updates, Kind::News];
 
@@ -156,7 +160,7 @@ fn is_address(text: &str) -> bool {
 
 pub fn place(place: Place) -> (&'static str, Icon) {
     match place {
-        Place::Inbox(_) => ("Inbox", Icon::Named("mail")),
+        Place::Inbox(_) => ("Inbox", crate::INBOX),
         Place::ToAnswer => ("Needs reply", Icon::Reply),
         Place::ToDo => ("To do", Icon::Check),
         Place::Flagged => ("Flagged", Icon::Named("flag-it")),
@@ -199,6 +203,39 @@ pub fn nothing(place: Place) -> (&'static str, &'static str) {
     }
 }
 
+/// Where else the mail of a mailbox is, by the name that people know.
+pub fn service(mailbox: &Mailbox) -> &str {
+    match mailbox.service.id.as_str() {
+        GOOGLE => "Gmail",
+        OTHER => "your mail service",
+        _ => &mailbox.service.name,
+    }
+}
+
+/// How long mail stays in the trash or among the spam. What other services do is up to them and changes.
+pub fn stays<'a>(role: FolderRole, mailboxes: impl Iterator<Item = &'a Mailbox>) -> &'static str {
+    let mut mailboxes = mailboxes.peekable();
+    let is_gmail = mailboxes.peek().is_some() && mailboxes.all(|mailbox| mailbox.service.id == GOOGLE);
+    match (is_gmail, role) {
+        (true, _) => "Gmail deletes emails after 30 days here.",
+        (false, FolderRole::Spam) => "Spam stays here until you or your mail service deletes it.",
+        (false, _) => "Emails stay here until you or your mail service deletes them.",
+    }
+}
+
+/// What it means to delete mail permanently. `what` begins the sentence, and `from` has the services.
+pub fn erases(what: &str, from: &[String]) -> String {
+    let from = match from {
+        [] => "your mail service".to_owned(),
+        [one] => one.clone(),
+        [most @ .., last] => format!("{} and {last}", most.join(", ")),
+    };
+    format!(
+        "{what} deleted from the hub and from {from}. You can't undo this. Older backups of the hub can keep a copy for \
+         up to a year."
+    )
+}
+
 /// What happened, in the line that offers to take it back.
 pub fn done(change: Change, count: usize) -> Option<String> {
     let what = |one: &str| if count == 1 { one.to_owned() } else { format!("{one}: {count} conversations") };
@@ -209,7 +246,7 @@ pub fn done(change: Change, count: usize) -> Option<String> {
         Change::Move(FolderRole::Inbox) => Some(what("Moved to inbox")),
         Change::Move(_) | Change::MoveTo(_) => Some(what("Moved")),
         Change::Sort(to) => Some(format!("New mail from this sender will show up in “{}”", kind(to))),
-        Change::Snooze(Some(until)) => Some(format!("{} until {}", what("Snoozed"), when::said_of(until))),
+        Change::Snooze(Some(until)) => Some(format!("{} until {}", what("Snoozed"), when::until(until))),
         Change::Snooze(None) => Some(what("Unsnoozed")),
         Change::Mute(true) => Some(what("Muted")),
         Change::Mute(false) => Some(what("Unmuted")),

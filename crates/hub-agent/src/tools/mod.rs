@@ -22,6 +22,7 @@ mod letter;
 mod library;
 mod mail;
 mod mail_care;
+mod mail_erase;
 mod mail_invitation;
 mod map;
 mod memory;
@@ -437,6 +438,7 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<mail::WriteMail>(),
         hidden::<mail::SendMail>(),
         hidden::<mail_invitation::SayWhetherTheyCome>(),
+        hidden::<mail_erase::DeleteMail>(),
         hidden::<mail_care::LookAtMailSettings>(),
         hidden::<mail_care::SaveMailRule>(),
         hidden::<mail_care::UnsubscribeFrom>(),
@@ -559,6 +561,7 @@ const OF_THE_MAIL: &[&str] = &[
     <mail::WriteMail as Job>::NAME,
     <mail::SendMail as Job>::NAME,
     <mail_invitation::SayWhetherTheyCome as Job>::NAME,
+    <mail_erase::DeleteMail as Job>::NAME,
 ];
 
 /// How it is set up.
@@ -707,6 +710,7 @@ const FOR_THE_BETTER_ONE: &[&str] = &[
     <mail::WriteMail as Job>::NAME,
     <mail::SendMail as Job>::NAME,
     <mail_invitation::SayWhetherTheyCome as Job>::NAME,
+    <mail_erase::DeleteMail as Job>::NAME,
     ASK_PERSON,
 ];
 
@@ -883,6 +887,7 @@ mod tests {
         "browser_look",
         "change_mail",
         "delegate",
+        "delete_mail_permanently",
         "describe_data",
         "edit_file",
         "browse_mail",

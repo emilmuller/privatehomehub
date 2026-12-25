@@ -1,12 +1,13 @@
 //! The mail of one person in their database.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use hub_protocol::{
     calendar::EventDetails,
     mail::{
-        Away, Change, Counts, Doubt, Draft, DraftContent, DraftState, FindNews, FindThreads, Folder, FolderRole, Kind,
-        Mail, MailAccess, MailFile, MailNews, MailboxDetails, NewMail, Party, Place, Thread, ThreadLine, Threads, ToDo,
+        Away, Change, Counts, Doubt, Draft, DraftContent, DraftState, Erase, FindNews, FindThreads, Folder, FolderRole,
+        Kind, Mail, MailAccess, MailFile, MailNews, MailboxDetails, NewMail, Party, Place, Thread, ThreadLine, Threads,
+        ToDo,
     },
 };
 use hub_search::Folded;
@@ -70,6 +71,13 @@ pub enum Errand {
     Rename { folder: String, name: String },
     /// Removes a folder that is only a label. The mails in it stay.
     RemoveLabel { folder: String },
+    /// Deletes mails permanently.
+    Erase {
+        folder: String,
+        /// What the numbers belong to. If the folder has another one by now, they mean other mails.
+        validity: Option<i64>,
+        mails: Vec<(Option<i64>, String)>,
+    },
 }
 
 #[derive(FromRow)]
@@ -732,7 +740,7 @@ impl Store {
         .await?;
         keep_invite(&mut tx, row.mailbox, mail, content.invite.as_ref()).await?;
         sqlx::query("delete from pages where mail = $1").bind(mail).execute(&mut *tx).await?;
-        if let Some(page) = content.page.filter(|_| content.is_designed) {
+        if let Some(page) = content.page {
             keep_page(&mut tx, mail, &page, true).await?;
         }
         if is_other {
@@ -1248,6 +1256,67 @@ impl Store {
         Ok(())
     }
 
+    /// The mailboxes that have mail to delete permanently.
+    pub async fn mailboxes_to_erase(&self, erase: &Erase) -> Result<Vec<Uuid>> {
+        let (threads, roles, mailbox) = erased(erase)?;
+        Ok(sqlx::query_scalar(
+            "select distinct f.mailbox from copies c join folders f on f.id = c.folder join mails m on m.id = c.mail
+             where f.role = any($2) and ($1::uuid[] is null or m.thread = any($1)) and ($3::uuid is null or f.mailbox = $3)
+                 and ($4::uuid[] is null or f.mailbox = any($4))",
+        )
+        .bind(threads)
+        .bind(roles)
+        .bind(mailbox)
+        .bind(&self.only)
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
+    /// Deletes what is in the trash or among the spam permanently, and writes down that the services have to as well.
+    /// Answers how many mails are gone.
+    pub async fn erase(&self, erase: &Erase) -> Result<u32> {
+        /// The service gets this many at once.
+        const AT_ONCE: usize = 200;
+        type Copy = (Uuid, Uuid, Uuid, Option<String>, Option<i64>, Option<i64>, String);
+        let mailboxes = self.mailboxes_to_erase(erase).await?;
+        let (threads, roles, _) = erased(erase)?;
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("select from mailboxes where id = any($1) order by id for update")
+            .bind(&mailboxes)
+            .execute(&mut *tx)
+            .await?;
+        let gone: Vec<Copy> = sqlx::query_as(
+            "delete from copies c using folders f, mails m
+             where f.id = c.folder and m.id = c.mail and f.role = any($2) and f.mailbox = any($3)
+                 and ($1::uuid[] is null or m.thread = any($1))
+             returning f.mailbox, f.id, m.id, f.path, f.validity, c.uid, m.message_id",
+        )
+        .bind(threads)
+        .bind(roles)
+        .bind(&mailboxes)
+        .fetch_all(&mut *tx)
+        .await?;
+        let mut folders: BTreeMap<(Uuid, Uuid), Vec<&Copy>> = BTreeMap::new();
+        for copy in &gone {
+            folders.entry((copy.0, copy.1)).or_default().push(copy);
+        }
+        for ((mailbox, _), copies) in folders {
+            // The service has never heard of a folder without a path.
+            let Some(folder) = copies[0].3.clone() else { continue };
+            for some in copies.chunks(AT_ONCE) {
+                let mails = some.iter().map(|copy| (copy.5, copy.6.clone())).collect();
+                let errand = Errand::Erase { folder: folder.clone(), validity: copies[0].4, mails };
+                add_errand(&mut tx, mailbox, &errand, None).await?;
+            }
+        }
+        let mut mails: Vec<Uuid> = gone.iter().map(|copy| copy.2).collect();
+        mails.sort_unstable();
+        mails.dedup();
+        tidy_up(&mut tx, &mails).await?;
+        tx.commit().await?;
+        Ok(mails.len() as u32)
+    }
+
     /// The conversations with these ids. Somebody who has found a mail only knows the id of that one.
     pub async fn threads_of(&self, ids: &[Uuid]) -> Result<Vec<Uuid>> {
         Ok(sqlx::query_scalar(
@@ -1421,8 +1490,9 @@ impl Store {
     // Drafts
 
     pub async fn drafts(&self) -> Result<Vec<Draft>> {
-        let ids: Vec<Uuid> =
-            sqlx::query_scalar("select id from drafts order by changed_at desc").fetch_all(&self.pool).await?;
+        let ids: Vec<Uuid> = sqlx::query_scalar("select id from drafts where gone_at is null order by changed_at desc")
+            .fetch_all(&self.pool)
+            .await?;
         let mut drafts = vec![];
         for id in ids {
             match self.draft(id).await {
@@ -1437,7 +1507,7 @@ impl Store {
     pub async fn draft_row(&self, id: Uuid) -> Result<DraftRow> {
         let row: Option<DraftRow> = sqlx::query_as(
             "select d.*, m.thread from drafts d left join mails m on m.id = coalesce(d.answers, d.passes_on)
-             where d.id = $1",
+             where d.id = $1 and d.gone_at is null",
         )
         .bind(id)
         .fetch_optional(&self.pool)
@@ -1521,10 +1591,33 @@ impl Store {
         Ok(())
     }
 
+    /// Nobody sees it any more, and it is not sent. It can still come back for a day.
     pub async fn remove_draft(&self, id: Uuid) -> Result<()> {
         let gone =
-            sqlx::query("delete from drafts where id = $1 and state <> 'sending'").bind(id).execute(&self.pool).await?;
+            sqlx::query("update drafts set gone_at = now() where id = $1 and state <> 'sending' and gone_at is null")
+                .bind(id)
+                .execute(&self.pool)
+                .await?;
         if gone.rows_affected() == 0 { Err(MailError::NotFound) } else { Ok(()) }
+    }
+
+    /// Brings back a draft. What should have left meanwhile does not, because nobody expects it to any more.
+    pub async fn restore_draft(&self, id: Uuid) -> Result<()> {
+        let back = sqlx::query(
+            "update drafts set gone_at = null, state = case when until < now() then 'writing' else state end,
+                 until = case when until < now() then null else until end
+             where id = $1 and gone_at is not null",
+        )
+        .bind(id)
+        .execute(&self.pool)
+        .await?;
+        if back.rows_affected() == 0 { Err(MailError::NotFound) } else { Ok(()) }
+    }
+
+    /// Those that nobody took back.
+    pub async fn let_drafts_go(&self) -> Result<()> {
+        sqlx::query("delete from drafts where gone_at < now() - interval '1 day'").execute(&self.pool).await?;
+        Ok(())
     }
 
     /// Moves a draft from one state into the next. `false` if it was in another one.
@@ -1640,6 +1733,19 @@ impl Store {
         refresh(&mut tx, &[thread]).await?;
         tx.commit().await?;
         Ok(thread)
+    }
+}
+
+/// Which conversations it is about, where they have to be, and in which mailbox. Nothing means all.
+#[allow(clippy::type_complexity)]
+fn erased(erase: &Erase) -> Result<(Option<&[Uuid]>, Vec<String>, Option<Uuid>)> {
+    let gone = [FolderRole::Trash, FolderRole::Spam];
+    match erase {
+        Erase::Threads(threads) => Ok((Some(threads), gone.map(word).to_vec(), None)),
+        Erase::All { role, mailbox } if gone.contains(role) => Ok((None, vec![word(*role)], *mailbox)),
+        Erase::All { .. } => {
+            Err(MailError::Invalid("Only mail in the trash or in spam can be deleted permanently".into()))
+        }
     }
 }
 
@@ -2000,7 +2106,7 @@ async fn add_mail(
     .fetch_one(&mut *tx)
     .await?;
     keep_invite(tx, mailbox.id, mail, content.invite.as_ref()).await?;
-    if let Some(page) = content.page.filter(|_| is_fresh && content.is_designed) {
+    if let Some(page) = content.page.filter(|_| is_fresh) {
         keep_page(tx, mail, &page, true).await?;
     }
     Ok((mail, thread))

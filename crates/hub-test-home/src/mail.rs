@@ -39,7 +39,7 @@ struct Letter {
     /// Days ago and the time.
     at: (i64, i8, i8),
     text: &'static str,
-    /// The page of a sender who has a designer.
+    /// The page that the program of the sender makes, or their designer.
     html: Option<&'static str>,
     file: Option<(&'static str, &'static str, &'static [u8])>,
     /// Photos of this album come with it as well.
@@ -124,6 +124,10 @@ const INVOICE: &str = include_str!("mail/invoice.html");
 const PARCEL: &str = include_str!("mail/parcel.html");
 const SLOPES: &str = include_str!("mail/slopes.html");
 const PAYMENT: &str = include_str!("mail/payment.html");
+const CABIN: &str = include_str!("mail/cabin.html");
+const BOAT: &str = include_str!("mail/boat.html");
+const MEETING: &str = include_str!("mail/school.html");
+const BIRTHDAY: &str = include_str!("mail/birthday.html");
 /// What is in those pages, by the names that they have for it.
 const PICTURES: &[(&str, &str, &[u8])] = &[
     ("logo@fjellco", "image/png", include_bytes!("mail/logo.png")),
@@ -157,6 +161,7 @@ const LETTERS: &[Letter] = &[
                the snow plough by Sunday, so it would be good to know this week.\n\nKari\n\n\
                On Tue, 22 Dec 2026 at 08:15, Bob Berg <bob@bergs.example> wrote:\n> Hi Kari,\n>\n> That sounds wonderful. I have to see if I \
                can take the Wednesday off,\n> but the rest is easy.\n>\n> Bob",
+        html: Some(CABIN),
         ..EMPTY
     },
     Letter {
@@ -166,6 +171,7 @@ const LETTERS: &[Letter] = &[
                Where: Nordvang School, room 12\n\nPlease answer this mail by 12 January and tell us which time suits you. \
                These are still free: 17:40, 18:20 and 19:10.\n\nThe plan for the spring is attached.\n\nKind regards,\n\
                Hanne Dahl\nNordvang School",
+        html: Some(MEETING),
         file: Some(("Plan for the spring, class 3B.pdf", "application/pdf", include_bytes!("../../hub-papers/letters/made/week-plan.pdf"))),
         ..EMPTY
     },
@@ -173,6 +179,7 @@ const LETTERS: &[Letter] = &[
         talk: "boat", from: ERIK, to: &[BOB], subject: "The boat", at: (1, 21, 30), is_flagged: true,
         text: "Hi Bob,\n\nSomebody from Horten wants the boat. She offers 38,000 kr and would fetch it herself next week. \
                I think that is fair, the engine is not getting any younger.\n\nShould I say yes?\n\nErik",
+        html: Some(BOAT),
         ..EMPTY
     },
     Letter {
@@ -223,6 +230,7 @@ const LETTERS: &[Letter] = &[
         talk: "bursdag", from: ("Mormor Rose", "rose@bergs.example"), to: &[BOB], subject: "Bilder fra bursdagen", at: (6, 11, 45),
         text: "Hei Bob!\n\nHer er bildene fra bursdagen. Tusen takk for at dere kom hele veien. Leo må ha vokst ti centimeter \
                siden sist.\n\nKlem fra Rose",
+        html: Some(BIRTHDAY),
         album: "Leo's birthday",
         ..EMPTY
     },
