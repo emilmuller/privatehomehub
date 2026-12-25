@@ -157,7 +157,7 @@ impl Conversation {
                 .text_size(pt(12.))
                 .line_height(pt(17.))
                 .text_color(quiet)
-                .child(AssistantIcon::new(("location-light", number(sharing.id)), px(11.)))
+                .child(AssistantIcon::new(("location-light", number(sharing.id)), px(14.)))
                 .child(format!("Also shared with {}", HomeAssistant::called(cx)))
         });
         let mine = message.is_mine.then(|| self.steer(sharing, cx));

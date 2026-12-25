@@ -9,6 +9,8 @@ use crate::{
 
 /// How opaque the breath of color in the lines is.
 const WASH: f32 = 0.16;
+/// The middle of the grid, across and down.
+pub const MIDDLE: f32 = 12.;
 
 pub fn svg(icon: &Icon, colors: &HashMap<&'static str, Color>, pixels: u32, layer: Layer) -> String {
     let has_room = |shape: &&Shape| (shape.from..shape.below).contains(&pixels);
@@ -20,7 +22,10 @@ pub fn svg(icon: &Icon, colors: &HashMap<&'static str, Color>, pixels: u32, laye
         }
         Layer::Part(number) | Layer::PartLight(number) => {
             if let Some((shape, _)) = icon.painted().nth(number).filter(|(shape, _)| has_room(shape)) {
-                canvas.mask(&Outline::of(shape, pixels), matches!(layer, Layer::PartLight(_)));
+                let middle = shape.form.middle();
+                let form = shape.form.clone().moved(MIDDLE - middle.x, MIDDLE - middle.y);
+                let outline = Outline::of(&Shape { form, ..shape.clone() }, pixels);
+                canvas.mask(&outline, matches!(layer, Layer::PartLight(_)));
             }
         }
         _ => wide = in_lines(&icon.shapes.iter().filter(has_room).collect::<Vec<_>>(), layer, &mut canvas),
