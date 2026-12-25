@@ -362,7 +362,7 @@ A user interface crate depends on `hub-app` and `hub-ui` and exports a `Section`
 - `PlaceSearch` finds a place on the map, and `SavedPlaces` offers those that are saved already below any field that asks for one.
 - `gpui-kit` brings the matching `gpui`. Never add `gpui` on its own.
 
-`HUB_STYLE=windows HUB_THEME=light cargo desktop` shows the app as it looks elsewhere. `HUB_WATCH=1` writes down when its windows stood still, for how long, and what happened around that (`watch.rs` in `hub-ui`). `hub_ui::mark` adds a line of your own.
+`HUB_STYLE=windows HUB_THEME=light cargo desktop` shows the app as it looks elsewhere. `HUB_WATCH=1` writes down when its windows stood still, for how long, what the app was busy with, and what happened around that (`watch` in `hub-ui`). On Windows it also names the functions that the app was in, including those of Windows and the graphics driver. `hub_ui::mark` adds a line of your own.
 
 ### What makes a page clear
 
