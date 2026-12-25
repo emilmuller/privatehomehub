@@ -75,10 +75,10 @@ impl Home {
     }
 }
 
-/// Where everything stands, and what that is about. As long as that is the same, nothing goes anywhere.
+/// Where everything stands, and what that is about. As long as that is the same, nothing goes anywhere, also not while
+/// nobody looks: people find a thing where they saw it last, or where they put it.
 #[derive(Default)]
 pub(super) struct Laid {
-    turn: usize,
     room: (usize, usize),
     tiles: Vec<(SharedString, &'static [Shape])>,
     filled: Filled,
@@ -89,6 +89,9 @@ pub(super) struct Laid {
 /// So long the others wait before they close a hole. The hub often has something else for it by then, and nothing has to
 /// move twice.
 pub(super) const CLOSES: Duration = Duration::from_millis(350);
+
+/// So many pixels nearer another place has to be before a tile in the hand goes there.
+const CLOSE: f64 = 24.;
 
 /// How the tiles are spread over the page, for whoever drags one of them.
 #[derive(Default)]
@@ -101,19 +104,27 @@ pub(super) struct Spread {
 }
 
 impl Laid {
-    /// Where among all things a tile goes that somebody holds over the page. None where it is close already: it only
-    /// goes elsewhere if that brings it nearer to the pointer, so it never goes back and forth.
-    pub(super) fn goes_to(&self, spread: &Spread, name: &SharedString, pointer: Point<Pixels>) -> Option<usize> {
+    /// Where among all things a tile goes that somebody holds over the page, with its `middle` there in the window: the
+    /// place that is closest to it, of all that it can have. None where it is close already, so it never goes back and
+    /// forth.
+    pub(super) fn goes_to(&self, spread: &Spread, name: &SharedString, middle: Point<Pixels>) -> Option<usize> {
         let grid = spread.grid?;
-        let at = pointer - spread.origin.get();
-        let over = self.filled.cells.iter().position(|cell| grid.bounds(*cell).contains(&at))?;
-        let mine = self.tiles.iter().position(|(tile, _)| tile == name).filter(|mine| *mine != over)?;
-        let mut tiles = self.tiles.clone();
-        let tile = tiles.remove(mine);
-        tiles.insert(over, tile);
+        let at = middle - spread.origin.get();
         let away = |cell: Cell| (grid.bounds(cell).center() - at).magnitude();
-        let there = fill(&tiles, self.room, &[]).cells[over];
-        (away(there) < away(self.filled.cells[mine])).then(|| spread.places.get(over).copied()).flatten()
+        let mine = self.tiles.iter().position(|(tile, _)| tile == name)?;
+        let now = away(*self.filled.cells.get(mine)?);
+        if now < CLOSE {
+            return None;
+        }
+        let there = |to: usize| {
+            let mut tiles = self.tiles.clone();
+            let tile = tiles.remove(mine);
+            tiles.insert(to, tile);
+            away(fill(&tiles, self.room, &[]).cells[to])
+        };
+        let others = (0..self.tiles.len()).filter(|to| *to != mine).map(|to| (there(to), to));
+        let (nearest, to) = others.min_by(|one, other| one.0.total_cmp(&other.0))?;
+        (nearest + CLOSE < now).then(|| spread.places.get(to).copied()).flatten()
     }
 
     pub(super) fn has_hole(&self) -> bool {
@@ -121,19 +132,14 @@ impl Laid {
     }
 
     /// `room` is how many columns there are, and how many rows can be seen at once.
-    pub(super) fn lay(
-        &mut self,
-        turn: usize,
-        room: (usize, usize),
-        tiles: Vec<(SharedString, &'static [Shape])>,
-    ) -> Filled {
-        let is_same_page = (self.turn, self.room) == (turn, room);
-        if is_same_page && self.tiles == tiles {
+    pub(super) fn lay(&mut self, room: (usize, usize), tiles: Vec<(SharedString, &'static [Shape])>) -> Filled {
+        let is_same_room = self.room == room;
+        if is_same_room && self.tiles == tiles {
             self.hole_since = None;
             return self.filled.clone();
         }
         let same: Vec<usize> = tiles.iter().filter_map(|tile| self.tiles.iter().position(|it| it == tile)).collect();
-        if is_same_page && !tiles.is_empty() && same.len() == tiles.len() && same.is_sorted() {
+        if is_same_room && !tiles.is_empty() && same.len() == tiles.len() && same.is_sorted() {
             let now = Instant::now();
             if now.duration_since(*self.hole_since.get_or_insert(now)) < CLOSES {
                 return Filled { cells: same.into_iter().map(|at| self.filled.cells[at]).collect(), ..self.filled };
@@ -143,11 +149,11 @@ impl Laid {
         let places: Vec<Option<usize>> = tiles.iter().map(|(name, _)| stood(name)).collect();
         // When somebody puts them in another order, that says where they stand and not where they were.
         let is_in_order = places.iter().flatten().is_sorted();
-        let is_same = is_same_page && is_in_order;
+        let is_same = is_same_room && is_in_order;
         let before: Vec<Option<Cell>> =
             places.into_iter().map(|place| self.filled.cells.get(place?).copied().filter(|_| is_same)).collect();
         let filled = fill(&tiles, room, &before);
-        *self = Self { turn, room, tiles, filled, hole_since: None };
+        *self = Self { room, tiles, filled, hole_since: None };
         self.filled.clone()
     }
 }
@@ -180,21 +186,21 @@ mod tests {
     #[test]
     fn what_comes_moves_nothing_and_what_somebody_moves_goes_there() {
         let mut laid = Laid::default();
-        let first = laid.lay(0, (4, 4), tiles("dwab"));
-        let more = laid.lay(0, (4, 4), tiles("dwnab"));
+        let first = laid.lay((4, 4), tiles("dwab"));
+        let more = laid.lay((4, 4), tiles("dwnab"));
         // The weather may get wider, but it begins in the same place.
         let begins = |filled: &Filled| filled.cells[..2].iter().map(|cell| (cell.column, cell.row)).collect::<Vec<_>>();
         assert_eq!((more.cells[0], begins(&more)), (first.cells[0], begins(&first)));
         // Somebody drags the weather before the day.
-        let moved = laid.lay(0, (4, 4), tiles("wdnab"));
+        let moved = laid.lay((4, 4), tiles("wdnab"));
         assert_eq!((moved.cells[0].column, moved.cells[0].row), (0, 0));
         // Without the notice, there is a hole until the hub had time to say what comes instead.
-        let without = laid.lay(0, (4, 4), tiles("wdab"));
+        let without = laid.lay((4, 4), tiles("wdab"));
         assert_eq!((without.cells[2], laid.has_hole()), (moved.cells[3], true));
-        assert_eq!(laid.lay(0, (4, 4), tiles("wdnab")), moved);
+        assert_eq!(laid.lay((4, 4), tiles("wdnab")), moved);
         assert!(!laid.has_hole());
         // And lets it go somewhere else.
-        assert_eq!(laid.lay(0, (4, 4), tiles("dwnab")).cells[0].column, 0);
+        assert_eq!(laid.lay((4, 4), tiles("dwnab")).cells[0].column, 0);
     }
 
     #[test]
@@ -204,14 +210,14 @@ mod tests {
             for x in (0..1040).step_by(41) {
                 let mut names: Vec<char> = "dwnab".chars().collect();
                 let mut laid = Laid::default();
-                laid.lay(0, (4, 4), tiles(&String::from_iter(&names)));
+                laid.lay((4, 4), tiles(&String::from_iter(&names)));
                 let spread = Spread { grid: Some(grid), places: (0..5).collect(), origin: Rc::default() };
-                // The pointer rests there, with the weather.
+                // The weather is held there.
                 let moves = std::iter::from_fn(|| {
                     let to = laid.goes_to(&spread, &"w".into(), point(px(x as f32), px(y as f32)))?;
                     names.retain(|name| *name != 'w');
                     names.insert(to, 'w');
-                    laid.lay(0, (4, 4), tiles(&String::from_iter(&names)));
+                    laid.lay((4, 4), tiles(&String::from_iter(&names)));
                     Some(to)
                 });
                 assert!(moves.take(6).count() < 6, "at {x}, {y}");

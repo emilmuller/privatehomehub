@@ -31,6 +31,7 @@ mod covered;
 pub mod daylight;
 mod details;
 mod dialog;
+mod drag_picture;
 mod drawer;
 mod emoji;
 mod faces;
@@ -107,6 +108,7 @@ pub use dialog::{
     Asked, Sure, close_dialog, close_dialogs, dialog_buttons, dialog_content, dialog_room, open_beside, open_dialog,
     open_one_beside,
 };
+pub use drag_picture::drag_picture;
 pub use drawer::{AfterClick, Beside, close_list, list_folds, list_room, open_list, with_list};
 pub use emoji::{EmojiPicker, PickedEmoji, PickedNone, Picture, languages};
 pub use faces::{Face, Faces};

@@ -18,8 +18,8 @@ use hub_app::{
     Deed, Front, Line, Live, Shown, all_live, close_live, end_live, is_test_copy, on_live, reveals, when_live,
 };
 use hub_ui::{
-    ActiveStyle, Button, FLOATING_SHADOW, Follows, Icon, Picture, Style, StyledText, floating_sheet, glides,
-    hide_from_captures, high, is_screen_taken, keep_on_top,
+    ActiveStyle, Button, FLOATING_SHADOW, Follows, Icon, Picture, Style, StyledText, drag_picture, floating_sheet,
+    glides, hide_from_captures, high, is_screen_taken, keep_on_top,
     motion::{ARRIVE, Leaving, mix, settle, spring},
     never_take_keys, progress_ring, remove_system_shadow, screen_in_use, see_through, share_ring, take_clicks_in,
     window_options,
@@ -262,7 +262,12 @@ impl Pill {
             .on_click(Self::does(open.clone(), &shown.live, cx))
             .when_some(file.clone(), |this, file| {
                 let picture = front.clone();
-                let label = move |_: &PathBuf, _, _: &mut Window, cx: &mut App| cx.new(|_| Dragged(picture.clone()));
+                let label = move |_: &PathBuf, _, window: &mut Window, cx: &mut App| {
+                    if let Front::Picture(picture) = &picture {
+                        drag_picture(picture, window);
+                    }
+                    cx.new(|_| Dragged(picture.clone()))
+                };
                 this.on_drag(file, label).external_drag_payload(|file: &PathBuf, _, _| {
                     let is_folder = file.is_dir();
                     Some(ExternalDragPayload::Files(FileDragPaths::new([(file.clone(), is_folder)])))

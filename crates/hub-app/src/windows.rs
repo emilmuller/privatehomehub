@@ -486,6 +486,11 @@ pub fn show(thing: Thing, cx: &mut App) {
 pub fn show_and(thing: Thing, then: Option<Then>, cx: &mut App) {
     // Whoever asks may be in the middle of something with their own window.
     cx.defer(move |cx| {
+        // Everybody who asks while it opens has their turn when it is there, in the order in which they asked.
+        if let Some(waiting) = cx.global_mut::<Open>().opening.get_mut(&thing.opens_as()) {
+            waiting.extend(then);
+            return;
+        }
         if let Some((window, view, at)) = find(&thing, cx) {
             let _ = window.update(cx, |_, window, cx| {
                 view.update(cx, |view, cx| view.turn_to(at, window, cx));
@@ -494,10 +499,6 @@ pub fn show_and(thing: Thing, then: Option<Then>, cx: &mut App) {
                     then(window, cx);
                 }
             });
-            return;
-        }
-        if let Some(waiting) = cx.global_mut::<Open>().opening.get_mut(&thing.opens_as()) {
-            waiting.extend(then);
             return;
         }
         // Whoever comes for something else does not have to see what was there before.
