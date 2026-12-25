@@ -18,7 +18,7 @@ use std::{
 use bytes::Bytes;
 
 use drawing::Drawing;
-pub use drawing::add_fonts;
+pub use drawing::{add_fonts, get_ready};
 
 /// Deep pages need a lot of it, and only what is used takes room.
 const STACK: usize = 64 << 20;

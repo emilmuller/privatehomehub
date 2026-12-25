@@ -990,6 +990,12 @@ async fn pictures_come_before_anybody_reads_the_mail() {
     assert_eq!((page.html.matches("<img").count(), page.trackers), (2, vec!["127.0.0.1".to_owned()]));
     assert!(page.html.contains("picture:0") && !page.html.contains("http"));
     assert_eq!(emil.mail_picture(mail.id, 0).await.unwrap(), BASE64.decode(PIXELS.as_bytes()).unwrap());
+    let (session, id) = (emil.clone(), mail.id);
+    within("the hub to have all of them", move || {
+        let session = session.clone();
+        Box::pin(async move { (!session.mail_page(id).await.unwrap().reaches_out).then_some(()) })
+    })
+    .await;
     // Reading it says nothing to the shop, and what counts readers was never asked for.
     let mut all = lock(&asked).clone();
     all.sort();
@@ -1005,11 +1011,13 @@ async fn pictures_come_before_anybody_reads_the_mail() {
     let line =
         threads(&emil, INBOX, |found| found.iter().any(|line| line.mails == 2) || found.len() == 2).await.remove(0);
     let mail = emil.mail_thread(line.id).await.unwrap().mails.pop().unwrap();
-    assert!(emil.mail_page(mail.id).await.unwrap().holds_back);
+    let page = emil.mail_page(mail.id).await.unwrap();
+    assert!(page.holds_back && !page.reaches_out);
     assert!(not_found(emil.mail_picture(mail.id, 0).await.unwrap_err()));
     assert_eq!(lock(&asked).len(), 2);
     emil.show_mail_pictures(mail.id).await.unwrap();
-    assert!(!emil.mail_page(mail.id).await.unwrap().holds_back);
+    let page = emil.mail_page(mail.id).await.unwrap();
+    assert!(!page.holds_back && page.reaches_out);
     emil.mail_picture(mail.id, 0).await.unwrap();
     assert_eq!(lock(&asked).last().unwrap(), "/two.png");
     hub.running.stop().await.unwrap();
