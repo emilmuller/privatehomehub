@@ -154,7 +154,7 @@ async fn an_account_can_be_removed_and_restored() {
     while changes.next().await.is_some() {}
     assert!(anna.me().await.unwrap_err().is_signed_out());
     let found = FoundHub::find(&hub.running.address.to_string()).await.unwrap();
-    let refused = found.sign_in("anna", "battery staple").await.unwrap_err();
+    let refused = found.sign_in("anna", "battery staple").await.err().unwrap();
     assert_eq!(refusal(refused), ProblemCode::Refused);
     assert!(matches!(found.sign_in("anna", "something else").await, Err(Error::WrongPassword)));
 
@@ -181,7 +181,7 @@ async fn an_account_can_be_removed_and_restored() {
     let leo = emil.add_person("Leo").await.unwrap();
     let link: HubLink = emil.invite(leo.id).await.unwrap().link.parse().unwrap();
     let leos = FoundHub::from_link(&link).await.unwrap();
-    let leos = leos.sign_up(&link, form("leo", "", "a long password")).await.unwrap();
+    let leos = leos.sign_up(&link, form("leo", "Leo", "a long password")).await.unwrap();
     for person in [annas, leo.id] {
         emil.change_role(person, Role::Administrator).await.unwrap();
     }

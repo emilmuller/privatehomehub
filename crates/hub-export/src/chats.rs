@@ -59,7 +59,8 @@ impl Export<'_> {
                     for file in &message.files {
                         self.attach(&mut chat, message.at, who, file).await?;
                     }
-                    let words = if message.is_left_out && message.text.is_empty() { "<Media omitted>" } else { &message.text };
+                    let words =
+                        if message.is_left_out && message.text.is_empty() { "<Media omitted>" } else { &message.text };
                     chat.say(message.at, who, words);
                 }
             }

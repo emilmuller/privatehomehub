@@ -44,11 +44,18 @@ async fn people_take_their_things_along() {
         path
     };
 
-    let taxes = emil.create_folder(&NewFolder { space: Space::Private, parent: None, name: "Taxes".into(), keep_out_of_photos: false }).await.unwrap();
-    for (name, space, parent) in [
-        ("letter.txt", Space::Private, Some(taxes.id)),
-        ("recipe.txt", Space::Household, None),
-    ] {
+    let taxes = emil
+        .create_folder(&NewFolder {
+            space: Space::Private,
+            parent: None,
+            name: "Taxes".into(),
+            keep_out_of_photos: false,
+        })
+        .await
+        .unwrap();
+    for (name, space, parent) in
+        [("letter.txt", Space::Private, Some(taxes.id)), ("recipe.txt", Space::Household, None)]
+    {
         emil.upload(&on_disk(name, name), space, parent, |_| {}).await.unwrap();
     }
     anna.upload(&on_disk("secret.txt", "for nobody"), Space::Private, None, |_| {}).await.unwrap();
@@ -128,11 +135,14 @@ async fn people_take_their_things_along() {
     assert_eq!((last.part, last.done), (Part::Files, last.all));
     let read = |name: &str| std::fs::read_to_string(mine.folder.join(name)).unwrap();
     assert_eq!(read("Only me/Taxes/letter.txt"), "letter.txt");
-    assert_eq!(read("Wiki/Only me/Money/Tax  2026.md"), "# Tax: 2026\n\nThe trips to Oslo\n");
+    let page = read("Wiki/Only me/Money/Tax  2026.md");
+    // It also says where each line is from.
+    assert!(page.starts_with("# Tax: 2026\n\nThe trips to Oslo [^1]\n\n[^1]: "), "{page}");
     assert_eq!(read("Messages/Anna/cat.jpg"), "a cat");
 
     // Another hub understands the calendar and the chat, with who said what.
-    let hints = Hints { names: vec!["Emil Müller".into()], today: jiff::ZonedDateTime::now().date(), month_first: false };
+    let hints =
+        Hints { names: vec!["Emil Müller".into()], today: jiff::ZonedDateTime::now().date(), month_first: false };
     let found = look(vec![mine.folder.clone()], &hints).things;
     assert_eq!(found.unreadable, []);
     assert_eq!(found.calendars.iter().map(|it| (it.name.as_str(), it.events)).collect::<Vec<_>>(), [("Personal", 1)]);

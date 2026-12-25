@@ -59,7 +59,9 @@ impl Export<'_> {
                     break;
                 }
                 skip += memos.len() as u32;
-                memos.iter().for_each(|memo| lines.push_str(&format!("- {}: {}\n", day(memo.at), one_line(&memo.text))));
+                memos
+                    .iter()
+                    .for_each(|memo| lines.push_str(&format!("- {}: {}\n", day(memo.at), one_line(&memo.text))));
             }
             if !lines.is_empty() {
                 let folder = to.join(top(of));
