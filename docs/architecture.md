@@ -930,7 +930,7 @@ Two people talk directly from device to device, so what they say never makes a d
 
 **Speakers and microphones have clocks of their own**, and the system hands their sound over a few milliseconds early or late. The echo filter needs both side by side, always equally far apart. `hub-sound/src/timeline.rs` goes by when something was recorded and not by when it arrived, finds out how much faster one clock is than the other, and stretches what was played by these few millionths. Before that, each hiccup moved the two 10 ms apart, and the filter had to learn the room again.
 
-`cargo run -p hub-sound --example clean_score` cleans recordings and can pretend all of that. The settings of the filter come from 54 recordings of real rooms and devices (the AEC Challenge of 2023), scored with AECMOS from 1 to 5:
+`cargo run -p hub-audio --example clocks` says how good the clock of the speakers is and how late their sound comes. `cargo run -p hub-sound --example clean_score` cleans recordings and can pretend all of that. The settings of the filter come from 54 recordings of real rooms and devices (the AEC Challenge of 2023), scored with AECMOS from 1 to 5:
 
 | | Echo, only they talk | Echo, both talk | The voice here, both talk | The voice here alone |
 | --- | --- | --- | --- | --- |
