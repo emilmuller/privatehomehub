@@ -25,6 +25,7 @@ mod message;
 mod page;
 mod past;
 mod piece;
+mod place;
 mod plugin;
 mod project;
 mod reading;
@@ -45,6 +46,7 @@ pub use house::{USE_DEVICES, known as known_devices};
 pub use message::is_person;
 pub use page::known_things;
 pub use piece::{SHOW, is_end, title as shown_title, touch, words as shown_words};
+pub use place::{Place, Spot};
 pub use plugin::known as known_plugins;
 pub use suggest::{ReportInput, SuggestInput};
 pub use toolbox::{OPEN_TOOLS, definitions, opened_by};
@@ -54,10 +56,7 @@ pub use words::Words;
 use std::{
     collections::HashMap,
     marker::PhantomData,
-    sync::{
-        Arc, LazyLock, Mutex,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, LazyLock, Mutex},
 };
 
 use futures::future::BoxFuture;
@@ -70,8 +69,10 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use crate::{
-    account::{Account, Space, WorksFor, lock},
+    account::{Account, WorksFor, lock},
     books::{Origin, Talk},
+    groups::listed,
+    secrecy::Secrecy,
 };
 
 tokio::task_local! {
@@ -87,8 +88,8 @@ pub struct Work {
     pub origin: Origin,
     /// So that people see everything that comes of one question as one change.
     pub doer: Doer,
-    /// Whether the conversation contains something private by now.
-    private: AtomicBool,
+    /// Who may know everything that the conversation contains by now.
+    secrecy: Mutex<Secrecy>,
     /// The letters that people see with the result of a call, by the call.
     papers: Mutex<HashMap<String, Uuid>>,
     /// Done for an app that somebody else made and that may not see anything private.
@@ -105,15 +106,25 @@ impl Work {
             account,
             origin,
             doer: Doer::new(person, true),
-            private: AtomicBool::new(talk.private),
+            secrecy: Mutex::new(talk.secrecy.clone()),
             papers: Mutex::default(),
             is_outside: false,
             talk,
         }
     }
 
+    pub fn secrecy(&self) -> Secrecy {
+        lock(&self.secrecy).clone()
+    }
+
+    /// Whether it contains something that not everyone at home may know.
     pub fn is_private(&self) -> bool {
-        self.private.load(Ordering::SeqCst)
+        !lock(&self.secrecy).is_open()
+    }
+
+    /// Whether it contains something that is only for whoever it works for.
+    pub fn is_own(&self) -> bool {
+        *lock(&self.secrecy) == Secrecy::Own
     }
 
     /// Shows a letter with the result of the call that is running.
@@ -140,28 +151,39 @@ impl Work {
         self.talk.shown.id.is_nil()
     }
 
-    /// Written down before the AI sees the private data.
-    pub async fn mark_private(&self) -> sqlx::Result<()> {
+    /// Written down before the AI sees what has this secrecy.
+    pub async fn mark(&self, new: Secrecy) -> sqlx::Result<()> {
         // Whoever works for everyone only gets to see what everyone may see.
         if matches!(self.account.works_for, WorksFor::Home) {
             return Ok(());
         }
-        if !self.private.swap(true, Ordering::SeqCst) {
-            self.account.books.mark_private(self.talk.shown.id).await?;
+        let is_known = {
+            let mut secrecy = lock(&self.secrecy);
+            let both = secrecy.clone().and(new.clone());
+            std::mem::replace(&mut *secrecy, both.clone()) == both
+        };
+        if !is_known {
+            self.account.books.mark(self.talk.shown.id, &new).await?;
         }
         Ok(())
     }
 }
 
-/// Text for the AI, and whether it contains something that others in the household must not see.
+/// Text for the AI, and who else may know what it says.
 pub struct Output {
     pub text: String,
-    pub private: bool,
+    pub secrecy: Secrecy,
+}
+
+impl Output {
+    pub fn new(text: impl Into<String>, secrecy: impl Into<Secrecy>) -> Self {
+        Self { text: text.into(), secrecy: secrecy.into() }
+    }
 }
 
 impl From<String> for Output {
     fn from(text: String) -> Self {
-        Self { text, private: false }
+        Self::new(text, Secrecy::Open)
     }
 }
 
@@ -631,12 +653,10 @@ pub fn refused(tool: &dyn Tool, work: &Work, input: &Value) -> Result<(), Failur
     }
 }
 
-/// Runs a call that needs no permission or already has it. Private results leave their mark before anybody sees them.
+/// Runs a call that needs no permission or already has it. What not everyone may know leaves its mark before anybody sees it.
 pub async fn run(tool: &dyn Tool, work: &Work, input: &Value) -> Result<String, Failure> {
     let output = work.doer.does(tool.run(work, input)).await?;
-    if output.private {
-        work.mark_private().await?;
-    }
+    work.mark(output.secrecy).await?;
     if work.is_recorded() && tool.changes() && !NO_DEEDS.contains(&tool.name()) {
         work.did(&tool.title(input)).await?;
     }
@@ -649,51 +669,45 @@ fn reaching_homes(is_private: bool, owners: &[String], seen_by: &[String], detai
     let question = match (owners, seen_by) {
         ([], []) => return None,
         ([], _) if !is_private => return None,
-        ([], homes) => format!("Change something that {} can see?", names(homes)),
-        (homes, _) => format!("Send this to {}?", names(homes)),
+        ([], homes) => format!("Change something that {} can see?", listed(homes)),
+        (homes, _) => format!("Send this to {}?", listed(homes)),
     };
     Some(Request { keys: vec![], question, details, can_always: false, always: None })
 }
 
-/// Such as "Kari's place and The Hansens".
-fn names(all: &[String]) -> String {
-    match all {
-        [] => String::new(),
-        [only] => only.clone(),
-        [first @ .., last] => format!("{} and {last}", first.join(", ")),
-    }
-}
-
-/// Writing where everybody in the household can read needs permission once the conversation knows something private.
-fn sharing(work: &Work, question: &str, details: String) -> Option<Request> {
+/// Writing where others read needs permission once the conversation knows something that not all of them may know. The
+/// question gets to know who they are.
+async fn sharing(
+    work: &Work,
+    to: &[Spot],
+    question: impl FnOnce(&str) -> String,
+    details: String,
+) -> Result<Option<Request>, Failure> {
+    let account = &work.account;
+    let secrecy = work.secrecy();
     // What a chat knows is no secret at home when everybody who lives there is in it.
-    let is_known_anyway = work.account.chat().is_some_and(|chat| chat.is_whole_home());
-    (work.is_private() && !is_known_anyway).then(|| Request {
-        keys: vec![WRITE_HOME.into()],
-        question: question.into(),
+    let is_whole_home = account.chat().is_some_and(|chat| chat.is_whole_home());
+    let is_news = |spot: &&Spot| !(is_whole_home && **spot == Spot::HOME) && !spot.may_know(account, &secrecy);
+    let mut news: Vec<&Spot> = to.iter().filter(is_news).collect();
+    if let Some(home) = news.iter().position(|spot| **spot == Spot::HOME) {
+        // That is everyone.
+        news = vec![news[home]];
+    }
+    // Who may tell everyone at home here may also tell some of them.
+    if news.is_empty() || account.books.is_allowed(work.talk.shown.id, WRITE_HOME, false).await? {
+        return Ok(None);
+    }
+    let mut who = Vec::new();
+    for spot in &news {
+        who.push(spot.who(account).await?);
+    }
+    Ok(Some(Request {
+        keys: news.iter().map(|spot| spot.key(account)).collect(),
+        question: question(&listed(&who)),
         details,
         can_always: false,
         always: None,
-    })
-}
-
-/// The database everybody shares, or the one of the person the AI works for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum Place {
-    /// The family's shared data. Everybody in the household can see it, also through their AI.
-    Home,
-    /// Private data of the person you work for. Nobody else can reach it.
-    Private,
-}
-
-impl Place {
-    pub fn space(self, account: &Account) -> &Space {
-        match self {
-            Self::Home => &account.home,
-            Self::Private => &account.private,
-        }
-    }
+    }))
 }
 
 /// Shortens a text to what fits, and says so.

@@ -11,7 +11,7 @@ pub fn when(schedule: &Schedule, now: Timestamp) -> String {
         (Some(Watch::Happens(_)), When::EveryMinutes(_)) => "Every time it happens".into(),
         (Some(Watch::New(_)), When::EveryMinutes(_)) => String::new(),
         (Some(Watch::Happens(_) | Watch::Answer(_)), When::Once(at)) => format!("Until {}", soon(*at, now, &zone)),
-        (Some(Watch::Home(_) | Watch::Private(_) | Watch::Person(_)), When::EveryMinutes(_))
+        (Some(Watch::Home(_) | Watch::Private(_) | Watch::Group(_) | Watch::Person(_)), When::EveryMinutes(_))
         | (Some(_), When::EveryMinutes(..=10)) => "When it changes".into(),
         (_, when) => often(when),
     };
@@ -22,6 +22,7 @@ pub fn when(schedule: &Schedule, now: Timestamp) -> String {
         }
         Watch::Home(_) => "Watches shared data".into(),
         Watch::Private(_) => "Watches your private data".into(),
+        Watch::Group(_) => "Watches the data of a group".into(),
         Watch::Person(PersonWatch { name, place, when, .. }) => match when {
             Passing::Comes => format!("When {name} arrives at {place}"),
             Passing::Leaves => format!("When {name} leaves {place}"),

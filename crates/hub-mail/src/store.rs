@@ -3,8 +3,8 @@
 use std::collections::{HashMap, HashSet};
 
 use hub_protocol::mail::{
-    Away, Change, Counts, Draft, DraftContent, DraftState, FindNews, FindThreads, Folder, FolderRole, Kind, Mail,
-    MailAccess, MailFile, MailNews, MailboxDetails, NewMail, Party, Place, Thread, ThreadLine, Threads,
+    Away, Change, Counts, Doubt, Draft, DraftContent, DraftState, FindNews, FindThreads, Folder, FolderRole, Kind,
+    Mail, MailAccess, MailFile, MailNews, MailboxDetails, NewMail, Party, Place, Thread, ThreadLine, Threads,
 };
 use hub_search::Folded;
 use jiff::Timestamp;
@@ -171,12 +171,13 @@ struct ThreadRow {
     snoozed_until: Option<SqlTimestamp>,
     is_back: bool,
     muted: bool,
+    is_doubtful: bool,
     rule: Option<Uuid>,
 }
 
 const THREAD: &str = "t.id, t.mailbox, t.subject, t.shown_at as at, t.kind, t.gist, t.to_answer, t.to_remember, \
                       t.mails, t.unread, t.flagged, t.has_files, t.folders, t.labels, t.snoozed_until, \
-                      t.back_at is not null as is_back, t.muted, (select id from rules where id = t.rule) as rule";
+                      t.back_at is not null as is_back, t.muted, t.is_doubtful, (select id from rules where id = t.rule) as rule";
 
 /// What is in the inbox: what the service has there, and what came back, without what somebody has put off.
 const IN_INBOX: &str = "((t.roles @> '{inbox}' or t.back_at is not null) and t.snoozed_until is null)";
@@ -204,11 +205,14 @@ pub struct MailRow {
     pub seen: bool,
     pub flagged: bool,
     pub thread: Uuid,
+    pub is_proven: Option<bool>,
+    pub doubts: Json<Vec<Doubt>>,
+    pub is_vouched: bool,
 }
 
 pub const MAIL: &str = "m.id, m.mailbox, m.message_id, m.refs, m.sender, m.receivers, m.copied, m.reply_to, \
                         m.subject, m.at, m.body, m.quoted, m.files, m.has_page, m.is_designed, m.unsubscribe, m.is_automatic, \
-                        m.is_mine, m.seen, m.flagged, m.thread";
+                        m.is_mine, m.seen, m.flagged, m.thread, m.is_proven, m.doubts, m.is_vouched";
 
 /// Nobody looks for spam, or for what they threw away.
 pub const FINDABLE: &str = "exists (select from copies c join folders f on f.id = c.folder
@@ -230,6 +234,7 @@ impl MailRow {
             is_mine: self.is_mine,
             has_page: self.has_page,
             is_designed: self.is_designed,
+            doubts: if self.is_vouched { vec![] } else { self.doubts.0 },
         }
     }
 }
@@ -962,6 +967,7 @@ impl Store {
                 is_back: row.is_back,
                 is_answered,
                 muted: row.muted,
+                is_doubtful: row.is_doubtful,
             }
         });
         Ok(lines.collect())
@@ -1106,6 +1112,25 @@ impl Store {
                 if on {
                     archive(&mut tx, threads).await?;
                 }
+            }
+            Change::Vouch(on) => {
+                sqlx::query("update mails set is_vouched = $2 where thread = any($1) and not is_mine")
+                    .bind(threads)
+                    .bind(on)
+                    .execute(&mut *tx)
+                    .await?;
+                // Whoever has only used an address says nothing about the one who has it.
+                sqlx::query(
+                    "with senders as (
+                         select distinct lower(sender ->> 'address') as address from mails
+                         where thread = any($1) and not is_mine and not doubts @> '[{\"why\": \"forged\"}]'
+                     ), gone as (delete from vouched where not $2 and address in (select address from senders))
+                     insert into vouched select address from senders where $2 on conflict do nothing",
+                )
+                .bind(threads)
+                .bind(on)
+                .execute(&mut *tx)
+                .await?;
             }
             Change::Sort(kind) => {
                 let senders: Vec<String> = sqlx::query_scalar(
@@ -1758,9 +1783,9 @@ async fn add_mail(
     let mail = sqlx::query_scalar(
         "insert into mails (mailbox, thread, message_id, refs, sender, receivers, copied, reply_to, subject, at, body,
              quoted, files, has_page, unsubscribe, is_mine, seen, flagged, words, is_automatic, is_fresh, is_designed,
-             reading, wants_looks)
+             reading, wants_looks, is_proven)
          values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18,
-             to_tsvector('simple', $19), $20, $21, $22, $23, $24)
+             to_tsvector('simple', $19), $20, $21, $22, $23, $24, $25)
          on conflict (mailbox, message_id) do update set thread = excluded.thread, refs = excluded.refs,
              sender = excluded.sender, receivers = excluded.receivers, copied = excluded.copied,
              reply_to = excluded.reply_to, subject = excluded.subject, at = excluded.at, body = excluded.body,
@@ -1793,6 +1818,7 @@ async fn add_mail(
     .bind(content.is_designed)
     .bind(READING)
     .bind(is_fresh && wants_looks(&content, kind))
+    .bind(content.is_proven)
     .fetch_one(&mut *tx)
     .await?;
     if let Some(page) = content.page.filter(|_| is_fresh && content.is_designed) {
@@ -1828,11 +1854,12 @@ pub async fn refresh(tx: &mut PgConnection, threads: &[Uuid]) -> Result<()> {
         .await?;
     sqlx::query(
         "update threads t set at = s.at, begun_at = s.begun_at, subject = s.subject, mails = s.mails, unread = s.unread,
-             flagged = s.flagged, has_files = s.has_files, folders = p.folders, roles = p.roles, is_gone = p.is_gone,
+             flagged = s.flagged, has_files = s.has_files, is_doubtful = s.is_doubtful, folders = p.folders, roles = p.roles, is_gone = p.is_gone,
              labels = p.labels || array(select label from thread_labels where thread = t.id and label <> all(p.labels))
          from (
              select thread, max(at) as at, min(at) as begun_at, count(*)::int as mails, bool_or(not seen) as unread,
                  bool_or(flagged) as flagged, bool_or(files <> '[]') as has_files,
+                 bool_or(doubts <> '[]' and not is_vouched) as is_doubtful,
                  (array_agg(regexp_replace(subject, '^((re|sv|aw|fwd?|vs|wg|tr|antw)\\s*:\\s*)+', '', 'i') order by at))[1]
                      as subject
              from mails where thread = any($1) group by thread

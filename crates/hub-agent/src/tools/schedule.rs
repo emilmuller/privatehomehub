@@ -1,16 +1,20 @@
-use hub_protocol::ai::{Area, Passing, PersonWatch, ScheduleChange, Watch, When};
+use hub_protocol::{
+    Audience,
+    ai::{Area, GroupWatch, Passing, PersonWatch, ScheduleChange, Watch, When},
+};
 use jiff::{SignedDuration, Timestamp, tz::TimeZone};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use uuid::Uuid;
 
 use super::{
-    Failure, Job, Output, Work, is_helper, web,
+    Failure, Job, Output, Place as Shared, Work, is_helper, web,
     whereabouts::{Place, place_or_home},
 };
 use crate::{
     books::Talk,
     clock,
+    secrecy::Secrecy,
     timer::{self, NewSchedule, Rework},
     unasked::Back,
 };
@@ -56,6 +60,8 @@ pub struct Watched {
     home_query: Option<String>,
     /// The same on the person's private data.
     private_query: Option<String>,
+    /// The same on the data of a group.
+    group_query: Option<GroupQuery>,
     /// Somebody who shares where they are with the person at the moment. Wakes you once they come or leave, and also
     /// when they stop sharing, which ends the schedule. Use it with every_minutes.
     person: Option<PersonNear>,
@@ -69,6 +75,13 @@ pub struct Watched {
     /// post, or the kind of an entity. Use it with every_minutes when all of them matter, because nothing is compared then
     /// and nothing gets missed.
     new: Option<Vec<String>>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct GroupQuery {
+    /// Who else is in it, or its name.
+    group: Shared,
+    query: String,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -96,10 +109,18 @@ impl Watched {
             Some(person) => Some(Watch::Person(person.read(work).await?)),
             None => None,
         };
+        let group = match self.group_query {
+            Some(GroupQuery { group, query }) => match group.there(&work.account).await? {
+                Audience::Circle(group) => Some(Watch::Group(GroupWatch { group, query })),
+                _ => return Err(Failure("Use home_query or private_query for this".into())),
+            },
+            None => None,
+        };
         let choices = [
             self.page.map(Watch::WebPage),
             self.home_query.map(Watch::Home),
             self.private_query.map(Watch::Private),
+            group,
             person,
             self.happens.map(Watch::Happens),
             self.new.filter(|kinds| !kinds.is_empty()).map(Watch::New),
@@ -109,6 +130,16 @@ impl Watched {
             (watch, None) => Ok(watch),
             _ => Err(Failure("Watch only one thing per schedule".into())),
         }
+    }
+}
+
+/// What the AI gets to know when this changes.
+fn tells(watch: &Watch) -> Secrecy {
+    match watch {
+        Watch::Private(_) | Watch::Person(_) => Secrecy::Own,
+        Watch::Group(GroupWatch { group, .. }) => Audience::Circle(*group).into(),
+        // The hub says who may know what happened, once it has.
+        Watch::WebPage(_) | Watch::Home(_) | Watch::Happens(_) | Watch::New(_) | Watch::Answer(_) => Secrecy::Open,
     }
 }
 
@@ -208,7 +239,7 @@ impl Job for CreateSchedule {
             Some(watched) => watched.read(work).await?,
             None => None,
         };
-        let private = work.is_private() || matches!(watches, Some(Watch::Private(_) | Watch::Person(_)));
+        let secrecy = work.secrecy().and(watches.as_ref().map(tells).unwrap_or_default());
         // What nobody has asked for ends here, and what is planned goes on.
         let conversation = (input.here && !work.is_unasked()).then_some(work.talk.shown.id);
         let new = NewSchedule {
@@ -216,7 +247,7 @@ impl Job for CreateSchedule {
             instructions: input.instructions,
             when,
             watches,
-            private,
+            secrecy,
             about: input.about,
             asks_first: input.ask_first,
             model: who_does_it(work, input.routine).await?,
@@ -282,8 +313,8 @@ impl Job for ListSchedules {
             })
             .collect();
         let text = if lines.is_empty() { "Nothing is planned.".into() } else { lines.join("\n") };
-        let private = schedules.iter().any(|(_, private)| *private);
-        Ok(Output { text, private })
+        let secrecy = schedules.into_iter().fold(Secrecy::Open, |all, (_, secrecy)| all.and(secrecy));
+        Ok(Output::new(text, secrecy))
     }
 }
 
@@ -364,8 +395,8 @@ impl Job for ChangeSchedule {
             Some(is_routine) => Some(who_does_it(work, is_routine).await?),
             None => None,
         };
-        let private = work.is_private() || matches!(watches, Some(Watch::Private(_) | Watch::Person(_)));
-        let rework = Rework { watches, about: input.about, model, is_done: input.done, private };
+        let secrecy = work.secrecy().and(watches.as_ref().map(tells).unwrap_or_default());
+        let rework = Rework { watches, about: input.about, model, is_done: input.done, secrecy };
         let change = ScheduleChange {
             title: input.title,
             instructions: input.instructions,

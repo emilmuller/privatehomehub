@@ -30,14 +30,18 @@ pub struct Note {
     pub act: Option<(&'static str, Command)>,
 }
 
-/// Many homes have more than one thing called “Window”.
+/// Such as `Kitchen window`. Many homes have more than one thing called “Window”.
 fn in_its_room(device: &Device) -> String {
-    match &device.room {
-        Some(room) if !device.name.to_lowercase().contains(&room.to_lowercase()) => {
-            format!("{} · {}", room, device.name)
-        }
-        _ => device.name.clone(),
-    }
+    /// What is not a name, and so not written like one after another word.
+    const PLAIN: &str =
+        "back balcony battery blinds door front garage gate left lock motion right sensor smoke water window";
+    let name = &device.name;
+    let Some(room) = device.room.as_ref().filter(|room| !name.to_lowercase().contains(&room.to_lowercase())) else {
+        return name.clone();
+    };
+    let small = name.to_lowercase();
+    let is_plain = small.split(' ').next().is_some_and(|first| PLAIN.split(' ').any(|word| word == first));
+    if is_plain { format!("{room} {small}") } else { format!("{room} · {name}") }
 }
 
 /// Below this many percent, a battery is about to be empty.
@@ -98,7 +102,7 @@ pub fn notes(all: &[Device]) -> Vec<Note> {
         find(&|device| is(device, &["battery"]) && (device.value.is_some_and(|value| value < LOW) || is_on(device)));
     if !low.is_empty() {
         let words = match low.as_slice() {
-            [one] => format!("{} is low", one.name),
+            [one] => format!("{} is low", in_its_room(one)),
             all => format!("{} are low", many(all.len(), "battery", "batteries")),
         };
         notes.push(note(Weight::Mind, "battery", words, &low));

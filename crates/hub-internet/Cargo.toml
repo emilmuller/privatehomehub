@@ -8,7 +8,7 @@ publish.workspace = true
 
 [dependencies]
 bytes.workspace = true
-psl.workspace = true
+hub-sites.workspace = true
 reqwest = { workspace = true, features = ["brotli", "gzip", "rustls"] }
 tokio.workspace = true
 

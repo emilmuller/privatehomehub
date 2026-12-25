@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use hub_home::{sql::Trouble, undo::Recorded};
+use hub_home::{Home, sql::Trouble, undo::Recorded};
 use hub_protocol::Audience;
 use hub_protocol::{calendar::CalendarContent, homes::CALENDARS};
 use hub_screens::{SeenPage, tables_named_in};
@@ -13,7 +13,7 @@ use serde_json::Value;
 use sqlx::{AssertSqlSafe, PgConnection, types::Json};
 use uuid::Uuid;
 
-use super::{Failure, Place, Work};
+use super::{Failure, Work};
 use crate::account::WorksFor;
 
 /// What other homes see in one of the databases.
@@ -36,14 +36,13 @@ pub struct Reached {
 }
 
 impl Elsewhere {
-    pub async fn of(work: &Work, place: Place) -> Result<Self, Failure> {
+    pub async fn of(work: &Work, place: Audience, home: &Home) -> Result<Self, Failure> {
         let hub = &work.account.hub;
         let homes = hub.homes.connected();
         if homes.is_empty() {
             return Ok(Self::default());
         }
         let mut all = Self::default();
-        let home = &place.space(&work.account).home;
         let query = "select id, content from calendars";
         let contents: Vec<(Uuid, Json<Value>)> =
             sqlx::query_as(query).fetch_all(&mut *home.connection().await?).await?;
@@ -69,7 +68,7 @@ impl Elsewhere {
                     Some(CalendarContent::Live { view }) => all.pages.push(SeenPage {
                         home: shared.home.name.clone(),
                         by: shared.given.by.account,
-                        audience: if place == Place::Private { Audience::Private } else { Audience::Home },
+                        audience: place,
                         shows: tables_named_in(home, view).await?,
                         code: view.clone(),
                     }),
@@ -81,9 +80,12 @@ impl Elsewhere {
             WorksFor::Person { user, .. } => Some(user),
             WorksFor::Chat(_) | WorksFor::Home => None,
         };
-        // A private page shows what is in the home as well, but nobody else's page shows what is private.
-        let is_here =
-            |page: &SeenPage| place == Place::Home || page.audience == Audience::Private && Some(page.by) == user;
+        // A page of one person or of a group shows what is in the home as well, but no other page shows what is theirs.
+        let is_here = |page: &SeenPage| match place {
+            Audience::Home => true,
+            Audience::Private => page.audience == Audience::Private && Some(page.by) == user,
+            Audience::Circle(_) => page.audience == place,
+        };
         all.pages.extend(hub.screens.seen_elsewhere().await?.into_iter().filter(is_here));
         Ok(all)
     }

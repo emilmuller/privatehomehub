@@ -14,7 +14,10 @@ use hub_protocol::{
 };
 use jiff::{ToSpan, civil::Date};
 
-use crate::known::{Known, Plan, Span};
+use crate::{
+    known::{Known, Plan, Span},
+    noticing::is_heavy,
+};
 
 /// From this hour on, a day with nothing left to begin makes room for the next one.
 const EVENING: i8 = 20;
@@ -116,7 +119,7 @@ impl Facts {
             wet: hours
                 .iter()
                 .find(|hour| is_wet(hour) && known.asked.zone.to_datetime(hour.from).hour() >= 6)
-                .filter(|hour| hour.from > known.asked.now)
+                .filter(|hour| hour.from > known.asked.now && !is_heavy(known, date))
                 .map(|hour| (known.asked.clock(hour.from), kind_of(hour).to_owned())),
         }
     }

@@ -5,16 +5,15 @@ mod common;
 use std::time::Duration;
 
 use common::{
-    TestHub, family, form,
+    TestHub, family_with_leo,
     friends::{until, upload},
     refusal,
 };
 use futures::{Stream, StreamExt};
 use hub_client::{
-    Hub as FoundHub, Session,
+    Session,
     protocol::{
-        Audience, ChangeFile, Changed, Circle, Destination, HubLink, NewAlbum, NewFolder, NewPlace, ProblemCode,
-        SavePlace,
+        Audience, ChangeFile, Changed, Circle, Destination, NewAlbum, NewFolder, NewPlace, ProblemCode, SavePlace,
         calendar::*,
         changes::Change,
         contacts::{Contact, Ways},
@@ -24,16 +23,6 @@ use hub_client::{
 };
 use jiff::civil::date;
 use uuid::Uuid;
-
-/// Emil and Anna, and Leo, who is not supposed to find out.
-async fn home(hub: &TestHub) -> (Session, Session, Session) {
-    let (emil, anna) = family(hub).await;
-    let leo = emil.add_person("Leo").await.unwrap();
-    let link: HubLink = emil.invite(leo.id, false).await.unwrap().link.parse().unwrap();
-    let found = FoundHub::from_link(&link).await.unwrap();
-    let leo = found.sign_up(&link, form("leo", "Leo", "paper clips")).await.unwrap();
-    (emil, anna, leo)
-}
 
 async fn person(session: &Session) -> Uuid {
     session.me().await.unwrap().person.id
@@ -95,7 +84,7 @@ async fn quiet(changes: &mut (impl Stream<Item = Changed> + Unpin)) {
 #[tokio::test(flavor = "multi_thread")]
 async fn nobody_else_notices_a_surprise() {
     let hub = TestHub::start().await;
-    let (emil, anna, leo) = home(&hub).await;
+    let (emil, anna, leo) = family_with_leo(&hub).await;
     let (emil_id, anna_id) = (person(&emil).await, person(&anna).await);
 
     let circle = emil.choose_people(None, vec![anna_id]).await.unwrap();
@@ -235,7 +224,7 @@ async fn own_calendar(session: &Session) -> Uuid {
 #[tokio::test(flavor = "multi_thread")]
 async fn whoever_leaves_a_group_sees_nothing_of_it_at_once() {
     let hub = TestHub::start().await;
-    let (emil, anna, leo) = home(&hub).await;
+    let (emil, anna, leo) = family_with_leo(&hub).await;
     let (emil_id, anna_id, leo_id) = (person(&emil).await, person(&anna).await, person(&leo).await);
 
     let Circle { id, name, .. } = emil.choose_people(Some("Football".into()), vec![leo_id]).await.unwrap();

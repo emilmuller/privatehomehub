@@ -12,12 +12,13 @@ use gpui_kit::{
 };
 use hub_app::{Account, online};
 use hub_client::{Session, protocol::mail::MailPage};
-use hub_elements_ui::links::is_safe;
 use hub_page::{Look, Over, PIECE, Page, Piece, Said};
 use hub_ui::{ActiveStyle, Button, Icon, StyledText, progress_ring};
 use image::{Frame, RgbaImage};
 use tokio::sync::mpsc::unbounded_channel;
 use uuid::Uuid;
+
+use crate::links::{Sender, follow};
 
 /// How long the pictures may take before the page is shown without them. The hub mostly has them already.
 const PATIENCE: Duration = Duration::from_millis(700);
@@ -37,6 +38,7 @@ pub enum Did {
 
 pub struct Designed {
     mail: Uuid,
+    pub sender: Sender,
     page: Option<Page>,
     /// The hub knows about it as much as this.
     about: Option<MailPage>,
@@ -73,11 +75,12 @@ fn image_of(piece: Piece) -> Option<Arc<RenderImage>> {
 }
 
 impl Designed {
-    pub fn new(mail: Uuid, cx: &mut Context<Self>) -> Self {
+    pub fn new(mail: Uuid, sender: Sender, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
         cx.on_release(|this: &mut Self, cx| this.forget(cx)).detach();
         let this = Self {
             mail,
+            sender,
             page: None,
             about: None,
             waits: true,
@@ -280,10 +283,10 @@ impl Designed {
         }
     }
 
-    fn let_go(&mut self, cx: &mut Context<Self>) {
+    fn let_go(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((_, has_moved)) = self.pressed.take() else { return };
-        if let Some(link) = self.over.link.as_ref().filter(|link| !has_moved && is_safe(&link.address)) {
-            cx.open_url(&link.address);
+        if let Some(link) = self.over.link.as_ref().filter(|_| !has_moved) {
+            follow(&link.words, &link.address, &self.sender, window, cx);
         }
     }
 
@@ -419,10 +422,10 @@ impl Render for Designed {
                     });
                 });
                 let on_up = this.downgrade();
-                window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
+                window.on_mouse_event(move |_: &MouseUpEvent, phase, window, cx| {
                     let _ = on_up.update(cx, |this, cx| {
                         if phase.bubble() {
-                            this.let_go(cx);
+                            this.let_go(window, cx);
                         }
                     });
                 });

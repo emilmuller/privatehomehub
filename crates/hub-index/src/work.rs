@@ -12,7 +12,7 @@ use hub_search::Key;
 use tokio::sync::oneshot;
 use uuid::Uuid;
 
-use crate::{Audience, Change, HomeSource, Index, News, PATIENCE, Place, lock, source::mark};
+use crate::{Audience, Change, HomeSource, Index, News, PATIENCE, Place, lock};
 
 /// How many things are read in one go.
 const AT_ONCE: usize = 100;
@@ -262,7 +262,7 @@ impl Index {
         for (name, ids) in by_source {
             let Some(source) = self.source(name) else { continue };
             let mut things = source.read(audience, &ids).await?;
-            things.iter_mut().for_each(|thing| mark(audience, thing));
+            things.iter_mut().for_each(|thing| self.label(audience, thing));
             let place = place.clone();
             let (known, changes) = tokio::task::spawn_blocking(move || {
                 let there: HashSet<Uuid> = things.iter().map(|thing| thing.key.id).collect();

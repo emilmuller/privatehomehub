@@ -41,7 +41,7 @@ impl Job for ReadConversation {
         let Some(talk) = books.talk(input.conversation).await? else {
             return Err(Failure("There is no such conversation".into()));
         };
-        if talk.private && work.is_tidying() && !work.is_private() {
+        if !talk.secrecy.is_open() && work.is_tidying() && !work.is_private() {
             return Err(Failure("That conversation is private and has its own turn".into()));
         }
         let zone = work.account.zone().await?;
@@ -75,7 +75,7 @@ impl Job for ReadConversation {
             return Err(Failure(format!("There are only {} pages", pages.len())));
         };
         let text = format!("“{}”, page {number} of {}\n\n{page}", talk.shown.title, pages.len());
-        let is_private = talk.shown.id != work.talk.shown.id && !work.is_tidying();
-        Ok(Output { text, private: is_private || talk.private })
+        let is_another = talk.shown.id != work.talk.shown.id && !work.is_tidying();
+        Ok(Output::new(text, talk.secrecy.and(is_another.into())))
     }
 }

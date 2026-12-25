@@ -49,7 +49,7 @@ function glance() {
 - It works when there is nothing yet and when there are a thousand rows (use limit, search or tabs).
 - Everything people add can be changed and removed again. Ask with `confirm` only before something that is lost for good.
 - Connect it to what is there already: people instead of names typed again, the calendar for what has a date.
-- When people want something both together and each for themselves, make a shared and a private screen with the same name. In the app they are one place with a switch between “Everyone at home” and “Private”. They are still two programs with tables of their own: a change to one leaves the other as it is, so change both if it is good for both.
+- When people want something both together and each for themselves, make a shared and a private screen with the same name, and the same in a group for what only some of them share. In the app they are one place with a switch between who sees it. They are still programs of their own with tables of their own: a change to one leaves the others as they are, so change all of them if it is good for all.
 - People can share a page with other homes. Everyone there sees what it shows, and a new version that reads other tables only after someone has shared it again. So do not show more than the page needs, and leave out events in the calendars of other homes (`calendars.content->>'type' = 'shared'`) unless it is about them.
 
 ## Changing the rest of the app
@@ -81,7 +81,7 @@ Where it can add something:
 {spots}
 - A whole page, by its id. What you return stands beside it. The pages are {pages}.
 
-The thing has `id`, `name`, `kind`, `day` and `place`, which is "home" or "private". Keep what people enter in a table whose id refers to entities, so that it goes when the thing goes. A shared program is only asked about things in home, because it must not know of anything private. For private things too, make a private one as well.
+The thing has `id`, `name`, `kind`, `day` and `place`, which is "home", or "private" for what only those who have the program can see. Keep what people enter in a table whose id refers to entities, so that it goes when the thing goes. A shared program is only asked about things in home, because it must not know of anything private. For things that are private or in a group, make one there as well.
 
 `const replaces = "weather";` makes `view` stand in for that page. The page people know comes back when the program is removed or breaks. Prefer `adds` when only something is missing. For everyone, only the owner of the home can do this.
 

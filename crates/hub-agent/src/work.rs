@@ -23,11 +23,14 @@ use crate::{
     answer::Composer,
     begun,
     books::{
-        Body, Books, CallState, Entry, Extras, Letter, NewLetter, Origin, Run, RunState, StoredCall, Talk, text_of,
+        self, Body, Books, CallState, Entry, Extras, Letter, NewLetter, Origin, Run, RunState, StoredCall, Talk,
+        text_of,
     },
     context::{self, Scene, Seen},
     finds::CONVERSATIONS,
-    ideas, initiative, show,
+    ideas, initiative,
+    secrecy::Secrecy,
+    show,
     standins::{self, Candidate, Turn},
     tasks, tidy,
     tools::{self, AnswerFor, Failure, Work},
@@ -223,13 +226,14 @@ impl Thread {
         let last = ids.last().copied();
         let scene = Scene::of(&account, talk).await?;
         let setup = context::setup(&account, talk, &scene).await?;
-        let private = talk.private || scene.is_private() || letters.iter().any(|letter| letter.private);
+        let is_own = scene.is_private() || letters.iter().any(|letter| letter.private);
+        let secrecy = talk.secrecy.clone().and(is_own.into());
 
         let mut bodies = Vec::new();
         if context::differs(self.path(), &setup) {
             bodies.push(setup);
         }
-        bodies.extend(context::news(&account, talk, private, &scene, self.path()).await?);
+        bodies.extend(context::news(&account, talk, &secrecy, &scene, self.path()).await?);
         let note = context::note(Timestamp::now(), &account.time_zone().await?);
         bodies.extend(letters.iter().map(|letter| match letter.notice {
             true => Body::Notice { text: text_of(&letter.content), note: note.clone() },
@@ -255,12 +259,12 @@ impl Thread {
             .bind(for_person)
             .execute(&mut *tx)
             .await?;
+            books::mark(tx, id, &secrecy).await?;
             sqlx::query(
-                "update conversations set private = private or $2, problem = null,
-                     title = case when title = '' then coalesce($3, '') else title end where id = $1",
+                "update conversations set problem = null,
+                     title = case when title = '' then coalesce($2, '') else title end where id = $1",
             )
             .bind(id)
-            .bind(private)
             .bind(title)
             .execute(&mut *tx)
             .await?;
@@ -302,9 +306,9 @@ impl Thread {
         if run.origin() != Origin::Person && books.tokens_today().await? >= hub.settings.daily_tokens() {
             return self.wait_for_room(talk, run, &DAY).await;
         }
-        if talk.private && talk.shown.computer.is_none() && !context::knows_private_background(self.path()) {
+        if talk.shown.computer.is_none() && !context::knows_background(&account, self.path(), &talk.secrecy).await? {
             let scene = Scene::of(&account, talk).await?;
-            if let Some(news) = context::news(&account, talk, true, &scene, self.path()).await? {
+            if let Some(news) = context::news(&account, talk, &talk.secrecy, &scene, self.path()).await? {
                 self.append(talk, vec![news], async |_| Ok(())).await?;
             }
         }
@@ -557,7 +561,7 @@ impl Thread {
         let mut bodies = vec![body];
         // The older part contained the background, and with it everything the AI should have in mind.
         let scene = Scene::of(&self.account, talk).await?;
-        bodies.extend(context::news(&self.account, talk, talk.private, &scene, &[]).await?);
+        bodies.extend(context::news(&self.account, talk, &talk.secrecy, &scene, &[]).await?);
         let id = run.id;
         self.append(talk, bodies, async |tx| {
             sqlx::query("update runs set tokens = tokens + $2 where id = $1")
@@ -655,8 +659,9 @@ impl Thread {
             return Ok(());
         };
         let text = show::report(&talk.shown.title, &tools::cut(answer, LONGEST_RESULT));
-        let private = self.account.books.talk(talk.shown.id).await?.is_none_or(|talk| talk.private);
-        let letter = NewLetter::notice(run.origin(), text, private);
+        let secrecy = self.account.books.talk(talk.shown.id).await?.map_or(Secrecy::Own, |talk| talk.secrecy);
+        self.account.books.mark(parent, &secrecy).await?;
+        let letter = NewLetter::notice(run.origin(), text, secrecy == Secrecy::Own);
         Books::post(&mut *self.account.books.pool.acquire().await?, parent, &letter).await?;
         self.account.nudge(parent);
         Ok(())
@@ -715,7 +720,7 @@ impl Thread {
             // Everything it has read by then would have to be read again, and what matters of it stands in the plan.
             bodies.push(Body::Summary { text: plan, keeps_from: None });
             let scene = Scene::of(&self.account, talk).await?;
-            bodies.extend(context::news(&self.account, talk, talk.private, &scene, &[]).await?);
+            bodies.extend(context::news(&self.account, talk, &talk.secrecy, &scene, &[]).await?);
         }
         self.append(talk, bodies, async |tx| {
             sqlx::query("delete from calls where conversation_id = $1").bind(id).execute(tx).await?;
@@ -881,7 +886,7 @@ impl Thread {
                             let result = call.answer.clone().unwrap_or_default();
                             let result: ComputerResult = serde_json::from_value(result)?;
                             // Files on somebody's own computer are as private as it gets.
-                            work.mark_private().await?;
+                            work.mark(Secrecy::Own).await?;
                             extras = Extras { pictures: result.pictures, changes: result.changes, paper: None };
                             if result.failed { Err(Failure(result.output)) } else { Ok(result.output) }
                         }
@@ -1198,21 +1203,17 @@ fn provisional_title(text: &str) -> String {
     tools::first_words(text.lines().find(|line| !line.trim().is_empty()).unwrap_or_default(), 60)
 }
 
+const NAMES_IT: &str = "\
+You name conversations. Answer with a title of two to six words that says plainly what it is about, such as “Dentist \
+appointment for Leo”, without quotes, a colon or a full stop. Write it in the language they wrote in: an English message \
+gets an English title, whatever the names in it.";
+
 async fn find_title(account: Arc<Account>, id: Uuid, beginning: String) {
     let Ok(Some(talk)) = account.books.talk(id).await else { return };
     let Ok(line) = account.small_line(&talk.shown).await else { return };
-    let messages = [hub_ai::Message::user(format!("<conversation>\n{beginning}\n</conversation>\n\nWrite its title."))];
-    let request = hub_ai::Request {
-        system: "You name conversations. Answer with a title of two to six words that says plainly what it is about, such as “Dentist appointment for Leo”, without quotes, a colon or a full stop. Write it in the language they wrote in: an English message gets an \
-                 English title, whatever the names in it.",
-        tools: &[],
-        messages: &messages,
-        job: "title",
-        max_output: Some(2000),
-        ..hub_ai::Request::default()
-    };
-    let title = match account.hub.reply_in_turn(&line, &request).await {
-        Ok((_, reply)) => reply.text(),
+    let question = format!("<conversation>\n{beginning}\n</conversation>\n\nWrite its title.");
+    let title = match account.hub.few_words(&line, "title", NAMES_IT, question).await {
+        Ok(title) => title,
         Err(error) => return tracing::debug!("No title for a conversation: {error}"),
     };
     let title = title.lines().last().unwrap_or_default().trim_matches(['"', '“', '”', '*', '#', ' ', '.']).to_owned();
