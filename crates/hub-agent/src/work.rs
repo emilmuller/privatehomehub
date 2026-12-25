@@ -29,7 +29,7 @@ use crate::{
     finds::CONVERSATIONS,
     ideas, initiative, show,
     standins::{self, Candidate, Turn},
-    tidy,
+    tasks, tidy,
     tools::{self, AnswerFor, Failure, Work},
 };
 
@@ -580,6 +580,9 @@ impl Thread {
         if talk.shown.kind == ConversationKind::Idea {
             ideas::finished(&account, talk.shown.id, &answer).await?;
         }
+        if talk.shown.task.is_some() {
+            tasks::finished(&account, talk, &answer).await?;
+        }
         if talk.shown.kind == ConversationKind::Tidying {
             tidy::finished(&account, talk.shown.id, true).await?;
         }
@@ -616,6 +619,9 @@ impl Thread {
         let is_idea = talk.shown.kind == ConversationKind::Idea;
         if is_idea {
             ideas::finished(&self.account, talk.shown.id, "").await?;
+        }
+        if talk.shown.task.is_some() {
+            self.account.emit(AiEvent::SchedulesChanged);
         }
         if talk.shown.kind == ConversationKind::Tidying {
             tidy::finished(&self.account, talk.shown.id, false).await?;
@@ -841,6 +847,9 @@ impl Thread {
         }
         books.set_run_state(run.id, RunState::Waiting).await?;
         account.show(books.set_state(talk.shown.id, state, problem).await?.shown);
+        if talk.shown.task.is_some() {
+            account.emit(AiEvent::SchedulesChanged);
+        }
         if account.chat().is_some() {
             return Ok(()); // The question is what the AI says next, see `chat`.
         }
@@ -850,7 +859,8 @@ impl Thread {
         let for_another = calls.iter().any(|call| call.call.name == tools::ANSWER_FOR);
         let is_seen = account.is_watched() && talk.shown.kind == ConversationKind::Chat && !for_another;
         if let Some(question) = question.filter(|_| !is_seen) {
-            let title = if for_another { talk.shown.title.as_str() } else { "I need an answer from you" };
+            let has_a_name = for_another || talk.shown.task.is_some();
+            let title = if has_a_name { talk.shown.title.as_str() } else { "I need an answer from you" };
             account.point_to(talk.shown.id, title, question, true).await?;
         }
         Ok(())
@@ -1054,7 +1064,10 @@ impl Thread {
         let request = tool.permission(work, &call.call.input).await.ok().flatten();
         let Some(request) = request else { return Ok(()) };
         let counts_for = match answer {
-            Answer::AllowInConversation => Some(work.talk.shown.id),
+            // Each time that a task does its work is a conversation of its own, and people mean the task.
+            Answer::AllowInConversation => {
+                Some(work.talk.shown.parent.filter(|_| work.talk.is_run()).unwrap_or(work.talk.shown.id))
+            }
             Answer::AllowAlways if request.can_always => None,
             _ => return Ok(()),
         };
@@ -1206,6 +1219,11 @@ async fn find_title(account: Arc<Account>, id: Uuid, beginning: String) {
     if title.is_empty() || title.chars().count() > 80 {
         return;
     }
+    call_it(&account, id, &title).await;
+}
+
+/// Gives a conversation a title, unless somebody has chosen one.
+pub async fn call_it(account: &Account, id: Uuid, title: &str) {
     let changed = sqlx::query("update conversations set title = $2 where id = $1 and not title_by_person")
         .bind(id)
         .bind(title)

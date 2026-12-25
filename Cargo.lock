@@ -7347,6 +7347,7 @@ dependencies = [
  "hub-client",
  "hub-local",
  "hub-meaning",
+ "hub-pretend-mail",
  "hub-screens",
  "hub-server",
  "hub-vision",

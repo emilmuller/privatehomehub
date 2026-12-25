@@ -17,6 +17,7 @@ mod keeper;
 mod library;
 mod opinion;
 mod papers;
+mod standing;
 mod world;
 
 use std::{
@@ -121,6 +122,7 @@ async fn start() -> anyhow::Result<()> {
         .chain(library::ALL.iter().map(|task| (Place::Library, task)))
         .chain(coding::ALL.iter().map(|task| (Place::Folder, task)))
         .chain(alone::ALL.iter().map(|task| (Place::Alone, task)))
+        .chain(standing::ALL.iter().map(|task| (Place::Alone, task)))
         .chain(opinion::ALL.iter().map(|task| (Place::Opinion, task)))
         .chain(judgment::ALL.iter().map(|task| (Place::Judgment, task)))
         .chain(builds::ALL.iter().map(|task| (Place::Builds, task)))
