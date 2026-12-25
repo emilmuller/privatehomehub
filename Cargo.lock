@@ -6891,6 +6891,7 @@ dependencies = [
  "hub-protocol",
  "hub-safe",
  "hub-screens",
+ "hub-snapshot",
  "hub-web",
  "hub-wiki",
  "jiff 1.1.1",
@@ -7531,6 +7532,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-design"
+version = "0.1.0"
+dependencies = [
+ "hub-icons",
+ "hub-protocol",
+ "jiff 1.1.1",
+ "kurbo",
+ "serde_json",
+ "uuid",
+]
+
+[[package]]
 name = "hub-desktop"
 version = "0.1.0"
 dependencies = [
@@ -7601,12 +7614,14 @@ dependencies = [
  "gpui-kit",
  "hub-app",
  "hub-client",
+ "hub-design",
  "hub-figures",
  "hub-ui",
  "hub-written",
  "image",
  "jiff 1.1.1",
  "markdown",
+ "resvg",
  "serde_json",
  "tracing",
  "uuid",
@@ -8783,6 +8798,7 @@ dependencies = [
  "futures",
  "hub-calendar",
  "hub-dates",
+ "hub-design",
  "hub-emoji",
  "hub-front",
  "hub-home",
@@ -9006,6 +9022,21 @@ dependencies = [
  "hub-gpu",
  "image",
  "jiff 1.1.1",
+]
+
+[[package]]
+name = "hub-snapshot"
+version = "0.1.0"
+dependencies = [
+ "hub-design",
+ "hub-emoji",
+ "hub-icons",
+ "hub-page",
+ "hub-protocol",
+ "image",
+ "jiff 1.1.1",
+ "resvg",
+ "serde_json",
 ]
 
 [[package]]

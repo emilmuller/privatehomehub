@@ -12,7 +12,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
-use crate::{Audience, HomeOf, house::DeviceKind, notices::Weight};
+use crate::{Audience, HomeOf, design::Node, house::DeviceKind, notices::Weight};
 
 /// A screen as it appears in the list of places to go.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -31,6 +31,9 @@ pub struct Screen {
     /// Whether it is a page of its own. Some only add to other pages, or work in the background.
     #[serde(default = "yes")]
     pub page: bool,
+    /// Set if it is an element that other programs show, with the tag that they use for it, such as `boarding-pass`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub element: Option<String>,
     /// What it adds to other pages.
     #[serde(default)]
     pub adds: Vec<Addition>,
@@ -158,6 +161,8 @@ pub enum Act {
     Screen(String),
     /// Lets people choose who can see something that the screen shows, such as a list.
     Share { id: Uuid, name: String },
+    /// Opens a page on the internet in the browser.
+    Link(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -281,6 +286,21 @@ pub enum Part {
         #[serde(default)]
         value: String,
     },
+    /// A number that people set by sliding. It is in the state under this name, also while they slide, so everything that
+    /// depends on it moves along.
+    Slider {
+        name: String,
+        #[serde(default)]
+        label: Option<String>,
+        value: f64,
+        least: f64,
+        most: f64,
+        #[serde(default)]
+        step: Option<f64>,
+        /// Such as `kr` or `minutes`.
+        #[serde(default)]
+        unit: Option<String>,
+    },
     /// For when there is nothing to show yet.
     Empty {
         title: String,
@@ -347,6 +367,8 @@ pub enum Part {
         #[serde(default)]
         about: String,
     },
+    /// Something that the AI designed itself, see [`crate::design`].
+    Design(Box<Node>),
     /// Made for a newer app than this one.
     #[serde(other)]
     Unknown,
