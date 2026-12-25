@@ -48,6 +48,7 @@ const NEEDED: &[Part] = &[
     ("events", "uid", "text"),
     ("events", "file", "text"),
     ("events", "created_by", "uuid"),
+    ("events", "meeting", "uuid"),
     ("events", "version", "bigint"),
     ("followed_calendars", "calendar_id", "uuid"),
     ("followed_calendars", "address", "text"),
@@ -118,6 +119,7 @@ pub struct Row {
     pub updated_at: Timestamp,
     pub people: Vec<Participant>,
     pub about: Vec<Uuid>,
+    pub meeting: Option<Uuid>,
 }
 
 impl Row {
@@ -148,6 +150,7 @@ impl Row {
             updated_at: Timestamp::now(),
             people: vec![],
             about: vec![],
+            meeting: None,
         };
         row.set(details);
         row
@@ -168,6 +171,7 @@ impl Row {
         self.reminders = details.reminders;
         self.people = details.people;
         self.about = details.about;
+        self.meeting = details.meeting;
     }
 
     pub fn set_when(&mut self, when: When) {
@@ -205,6 +209,7 @@ impl Row {
             reminders: self.reminders.clone(),
             people: self.people.clone(),
             about: self.about.clone(),
+            meeting: self.meeting,
         }
     }
 
@@ -461,6 +466,15 @@ impl Store {
         .fetch_all(&mut *self.connection().await?)
         .await?;
         Ok(rows.into_iter().filter_map(|(series, original)| Some((series, original.parse().ok()?))).collect())
+    }
+
+    /// Every event with a meeting in a chat, and what else belongs to those that repeat.
+    pub async fn with_meetings(&self) -> Result<Vec<Row>> {
+        let rows = sqlx::query_as(AssertSqlSafe(format!(
+            "{EVENT} where e.meeting is not null
+                 or e.series_id in (select id from events where meeting is not null)"
+        )));
+        Ok(readable(rows.fetch_all(&mut *self.connection().await?).await?))
     }
 
     pub async fn events_of(&self, calendar: Uuid) -> Result<Vec<Row>> {
@@ -842,9 +856,11 @@ async fn insert(tx: &mut PgConnection, row: &Row) -> Result<()> {
     add_entity(tx, row.id, "event", &row.title).await?;
     sqlx::query(
         "insert into events (id, calendar_id, starts, ends, time_zone, end_time_zone, repeat, skipped, series_id,
-             original, location, notes, color, icon, busy, status, reminders, uid, file, created_by, version)
+             original, location, notes, color, icon, busy, status, reminders, uid, file, created_by, version,
+             meeting)
          select id, calendar_id, starts, ends, time_zone, end_time_zone, nullif(repeat, 'null'), skipped, series_id,
-             original, location, notes, color, icon, busy, status, reminders, uid, file, created_by, version
+             original, location, notes, color, icon, busy, status, reminders, uid, file, created_by, version,
+             meeting
          from jsonb_populate_record(null::events, $1)",
     )
     .bind(Json(row))
@@ -858,7 +874,7 @@ async fn update(tx: &mut PgConnection, row: &Row) -> Result<()> {
         "update events e set calendar_id = r.calendar_id, starts = r.starts, ends = r.ends, time_zone = r.time_zone,
              end_time_zone = r.end_time_zone, repeat = nullif(r.repeat, 'null'), skipped = r.skipped,
              series_id = r.series_id, original = r.original, location = r.location, notes = r.notes, color = r.color, icon = r.icon,
-             busy = r.busy, status = r.status, reminders = r.reminders, uid = r.uid, file = r.file
+             busy = r.busy, status = r.status, reminders = r.reminders, uid = r.uid, file = r.file, meeting = r.meeting
          from jsonb_populate_record(null::events, $1) r
          where e.id = r.id and e.version = r.version",
     )

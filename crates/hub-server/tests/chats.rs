@@ -21,7 +21,9 @@ use hub_client::{
     protocol::{
         Bytes, HubLink, ProblemCode,
         ai::*,
+        calendar::{Audience, DeleteEvent, EventDetails, Scope},
         chats::{Chat, JoinCall, NewPosition, NewSignal, SealedPosition, SealedSignal},
+        meet::{Decision, NewGuestLink},
         screens::Touch,
         wiki::WikiOf,
     },
@@ -245,7 +247,7 @@ async fn devices_come_and_go() {
     let session = anna.close().await;
     emil.chats.say(chat, "While you were away").unwrap();
     laptop.reads(chat, "While you were away").await;
-    let chats = session.chats(folder.path()).await.unwrap();
+    let chats = Person::chats(&session, folder.path()).await;
     assert!(texts(chats.view().borrow().chat(chat).unwrap()).contains(&"From the laptop".into()));
     chats.say(chat, "Written offline").unwrap();
     drop(chats);
@@ -908,5 +910,75 @@ async fn a_group_calls() {
     assert!(left.was_last && left.seconds.is_some());
     assert_eq!(anna.session.going_calls().await.unwrap(), []);
     drop((emil, anna));
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn links_for_guests_follow_the_calendar() {
+    const RELAY: &str = "http://127.0.0.1:9";
+    let hub = TestHub::start_with(|config| config.relays = vec![RELAY.into()]).await;
+    let folder = tempfile::tempdir().unwrap();
+    let (emil, anna) = family(&hub).await;
+    let emil = Person::open(&emil, folder.path()).await;
+    let calendars = emil.session.calendars().await.unwrap();
+    let calendar = calendars.iter().find(|it| it.audience == Audience::Family).unwrap().id;
+
+    // The event can be there before the hub knows the chat.
+    let chat = emil.chats.start(ChatKind::Group, "New kitchen", "", &[], false).unwrap();
+    let day = jiff::tz::TimeZone::UTC.to_datetime(jiff::Timestamp::now()).date().tomorrow().unwrap();
+    let event: EventDetails = serde_json::from_value(serde_json::json!({
+        "calendar": calendar, "title": "New kitchen", "meeting": chat,
+        "when": { "type": "times", "start": day.at(15, 0, 0, 0), "end": day.at(16, 0, 0, 0), "time_zone": "UTC" },
+    }))
+    .unwrap();
+    let event = emil.session.add_event(&event).await.unwrap();
+    let password = std::fs::read_to_string(hub.folder.path().join("secrets/database-messages")).unwrap();
+    let options = common::ai_role(hub.folder.path()).username("hub_messages").password(&password).database("messages");
+    let mut post_office = common::connect(&options).await;
+    let mut planned = async |expected: &[&str]| {
+        let mut found: Vec<String> = Vec::new();
+        for _ in 0..100 {
+            let query = "select to_char(starts at time zone 'UTC', 'YYYY-MM-DD HH24:MI') from meetings where chat = $1";
+            found = sqlx::query_scalar(query).bind(chat).fetch_all(&mut post_office).await.unwrap();
+            if found == expected {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("{found:?} instead of {expected:?}");
+    };
+    planned(&[&format!("{day} 15:00")]).await;
+
+    // Only who is in the chat can make links to it.
+    emil.sees("the chat", |view| view.chat(chat).map(drop)).await;
+    let link = |relay: &str| NewGuestLink {
+        id: Uuid::new_v4(),
+        key: vec![7; 32].into(),
+        card: vec![1; 60].into(),
+        relay: relay.into(),
+        until: None,
+    };
+    let first = link(RELAY);
+    let mut kept = emil.session.keep_guest_link(chat, &first).await;
+    for _ in 0..100 {
+        if kept.is_ok() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        kept = emil.session.keep_guest_link(chat, &first).await;
+    }
+    kept.unwrap();
+    assert!(emil.session.keep_guest_link(chat, &link("https://relay.example.com")).await.is_err());
+    assert!(anna.keep_guest_link(chat, &link(RELAY)).await.is_err());
+    assert!(anna.revoke_guest_link(chat, first.id).await.is_err());
+    assert!(anna.guest_door(chat).await.is_err());
+    assert!(anna.decide_guest(chat, Uuid::new_v4(), Decision::Admit).await.is_err());
+    assert_eq!(emil.session.guests().await.unwrap(), []);
+    emil.session.revoke_guest_link(chat, first.id).await.unwrap();
+    assert!(emil.session.revoke_guest_link(chat, Uuid::new_v4()).await.is_err());
+
+    emil.session.delete_event(event.id, &DeleteEvent { scope: Scope::All, original: None, undo: None }).await.unwrap();
+    planned(&[]).await;
+    drop(emil);
     hub.running.stop().await.unwrap();
 }

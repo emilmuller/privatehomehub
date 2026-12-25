@@ -1,11 +1,13 @@
-//! The small window that says who calls. It takes nothing away from whoever is typing: no keys and no focus.
+//! The small window that says who calls, in the corner of the screen. It takes nothing away from whoever is typing: no
+//! keys and no focus.
 
 use std::time::Duration;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Bounds, Context, FontWeight, Hsla, Pixels, Role, SharedString, Subscription, WeakEntity, Window,
-    WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, div, hsla, point, px, size,
+    AnyElement, AnyWindowHandle, App, Bounds, Context, Div, FontWeight, Hsla, Pixels, Role, SharedString, Subscription,
+    WeakEntity, Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, div, hsla, point, px,
+    size,
 };
 use hub_app::{Reveals, reveals};
 use hub_calls::{CallView, Stage};
@@ -24,56 +26,105 @@ const AWAY: Pixels = px(8.);
 pub const GREEN: Hsla = Hsla { h: 0.41, s: 0.62, l: 0.40, a: 1. };
 pub const RED: Hsla = Hsla { h: 0.99, s: 0.68, l: 0.50, a: 1. };
 
+/// Opens a small window in the corner of the screen, above as many others as there are. `keep` hears of it once it is
+/// there, and says whether it is still wanted.
+pub fn open_in_corner<V: Render>(
+    above: usize,
+    make: impl FnOnce(&mut Window, &mut Context<V>) -> V + 'static,
+    keep: impl FnOnce(AnyWindowHandle, &mut App) -> bool + 'static,
+    cx: &mut App,
+) {
+    let display = cx.primary_display();
+    let screen = display.as_ref().map_or_else(Bounds::default, |display| display.visible_bounds());
+    let whole = size(WIDTH + FLOATING_SHADOW * 2., HEIGHT + FLOATING_SHADOW * 2.);
+    let height = whole.height * (above + 1) as f32;
+    let origin = point(screen.right() - whole.width - AWAY, screen.bottom() - height - AWAY);
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds { origin, size: whole })),
+        titlebar: None,
+        focus: false,
+        kind: WindowKind::PopUp,
+        is_movable: false,
+        is_resizable: false,
+        is_minimizable: false,
+        display_id: display.map(|display| display.id()),
+        window_background: WindowBackgroundAppearance::Transparent,
+        ..Default::default()
+    };
+    let opening = gpui_kit::open_window(options, cx, move |window, cx| {
+        remove_system_shadow(window);
+        see_through(window, cx);
+        keep_on_top(true, window);
+        cx.new(|cx| make(window, cx))
+    });
+    cx.spawn(async move |cx| match opening.await {
+        Ok((window, _)) => cx.update(|cx| {
+            if !keep(window, cx) {
+                let _ = window.update(cx, |_, window, _| window.remove_window());
+            }
+        }),
+        Err(error) => tracing::error!(%error, "nobody sees who is there"),
+    })
+    .detach();
+}
+
 pub fn open(calls: WeakEntity<Calls>, call: CallView, cx: &mut App) {
     cx.defer(move |cx| {
-        let Ok((above, other)) = calls.read_with(cx, |calls, _| (calls.ringing.len(), calls.other(&call))) else {
+        let Ok((above, other)) = calls.read_with(cx, |calls, _| (calls.in_corner(), calls.other(&call))) else {
             return;
         };
-        let display = cx.primary_display();
-        let screen = display.as_ref().map_or_else(Bounds::default, |display| display.visible_bounds());
-        let whole = size(WIDTH + FLOATING_SHADOW * 2., HEIGHT + FLOATING_SHADOW * 2.);
-        // A second one goes above the first.
-        let height = whole.height * (above + 1) as f32;
-        let origin = point(screen.right() - whole.width - AWAY, screen.bottom() - height - AWAY);
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds { origin, size: whole })),
-            titlebar: None,
-            focus: false,
-            kind: WindowKind::PopUp,
-            is_movable: false,
-            is_resizable: false,
-            is_minimizable: false,
-            display_id: display.map(|display| display.id()),
-            window_background: WindowBackgroundAppearance::Transparent,
-            ..Default::default()
-        };
-        let id = call.id;
-        let opening = gpui_kit::open_window(options, cx, {
-            let calls = calls.clone();
-            move |window, cx| {
-                remove_system_shadow(window);
-                see_through(window, cx);
-                keep_on_top(true, window);
-                cx.new(|cx| Ringing { calls, call, other, _follows: Style::follow_system(window, cx) })
-            }
-        });
-        cx.spawn(async move |cx| match opening.await {
-            Ok((window, _)) => cx.update(|cx| {
-                let rings = calls.update(cx, |calls, _| {
-                    let rings = calls.call(id).is_some_and(|call| call.stage == Stage::Ringing);
-                    if rings {
-                        calls.ringing.push((id, window));
-                    }
-                    rings
-                });
-                if !rings.unwrap_or(false) {
-                    let _ = window.update(cx, |_, window, _| window.remove_window());
+        let (id, rings) = (call.id, calls.clone());
+        let keep = move |window: AnyWindowHandle, cx: &mut App| {
+            let still = rings.update(cx, |calls, _| {
+                let still = calls.call(id).is_some_and(|call| call.stage == Stage::Ringing);
+                if still {
+                    calls.ringing.push((id, window));
                 }
-            }),
-            Err(error) => tracing::error!(%error, "nobody sees that somebody calls"),
-        })
-        .detach();
+                still
+            });
+            still.unwrap_or(false)
+        };
+        let make = |window: &mut Window, cx: &mut Context<Ringing>| Ringing {
+            calls,
+            call,
+            other,
+            _follows: Style::follow_system(window, cx),
+        };
+        open_in_corner(above, make, keep, cx);
     });
+}
+
+/// What is in such a window: a face, who that is, and what to do.
+pub fn in_corner(face: impl IntoElement, name: String, words: impl IntoElement, buttons: AnyElement, cx: &App) -> Div {
+    let style = cx.style();
+    let c = &style.colors;
+    let name = div()
+        .truncate()
+        .text_body(&style)
+        .text_size(px(16.))
+        .line_height(px(24.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(c.text)
+        .child(name);
+    let content = div()
+        .relative()
+        .flex()
+        .size_full()
+        .items_center()
+        .gap(px(14.))
+        .pl(px(22.))
+        .pr(px(18.))
+        .child(face)
+        .child(div().flex_1().min_w_0().child(name).child(words))
+        .child(buttons);
+    let sheet = div().relative().size_full().child(floating_sheet(px(20.))).child(content);
+    div().size_full().p(FLOATING_SHADOW).font_family(style.text_font.clone()).child(sheet)
+}
+
+/// Instead of a face, while the screen may not say who it is.
+pub fn nobody(icon: Icon, width: Pixels) -> Div {
+    let icon = icon.size(width * 0.46).plain().text_color(gpui_kit::white());
+    div().flex().flex_none().items_center().justify_center().size(width).rounded_full().bg(GREEN).child(icon)
 }
 
 struct Ringing {
@@ -106,74 +157,34 @@ impl Render for Ringing {
         let decline = cx.listener(move |this, _: &gpui_kit::ClickEvent, _, cx| {
             let _ = this.calls.update(cx, |calls, _| calls.caller.hang_up(id));
         });
-        let radius = px(20.);
+        let picture = match hides {
+            true => nobody(Icon::Named("call"), px(56.)).into_any_element(),
+            false => Avatar::new(other.name).of(other.person).size(px(56.)).into_any_element(),
+        };
         let face = div()
             .relative()
             .flex_none()
             .size(px(56.))
             .child(waves("who-calls", px(56.), GREEN, Duration::from_millis(2600)))
-            .child(div().relative().map(|this| {
-                match hides {
-                    true => this
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .size(px(56.))
-                        .rounded_full()
-                        .bg(GREEN)
-                        .child(Icon::Named("call").size(px(26.)).plain().text_color(gpui_kit::white())),
-                    false => this.child(Avatar::new(other.name).of(other.person).size(px(56.))),
-                }
-            }));
-        div().size_full().p(FLOATING_SHADOW).font_family(style.text_font.clone()).child(
-            div().relative().size_full().child(floating_sheet(radius)).child(
-                div()
-                    .relative()
-                    .flex()
-                    .size_full()
-                    .items_center()
-                    .gap(px(14.))
-                    .pl(px(22.))
-                    .pr(px(18.))
-                    .child(face)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_body(&style)
-                                    .text_size(px(16.))
-                                    .line_height(px(24.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(c.text)
-                                    .child(name),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .gap(px(5.))
-                                    .text_caption(&style)
-                                    .text_color(c.text_secondary)
-                                    .child(sign.text_color(c.text_secondary))
-                                    .child(div().min_w_0().line_clamp(2).child(words)),
-                            ),
-                    )
-                    .child(round("no", Icon::Named("hang-up"), "Decline", RED, px(42.)).on_click(decline))
-                    .when(self.call.video, |this| {
-                        let answer = answer(true);
-                        this.child(
-                            round("video", Icon::Named("video-call"), "Answer with video", GREEN, px(42.))
-                                .on_click(answer),
-                        )
-                    })
-                    .child({
-                        let answer = answer(false);
-                        round("yes", Icon::Named("call"), "Answer", GREEN, px(42.)).on_click(answer)
-                    }),
-            ),
-        )
+            .child(div().relative().child(picture));
+        let words = div()
+            .flex()
+            .gap(px(5.))
+            .text_caption(&style)
+            .text_color(c.text_secondary)
+            .child(sign.text_color(c.text_secondary))
+            .child(div().min_w_0().line_clamp(2).child(words));
+        let with_video = self.call.video.then(|| {
+            round("video", Icon::Named("video-call"), "Answer with video", GREEN, px(42.)).on_click(answer(true))
+        });
+        let buttons = div()
+            .flex()
+            .flex_none()
+            .gap(px(14.))
+            .child(round("no", Icon::Named("hang-up"), "Decline", RED, px(42.)).on_click(decline))
+            .children(with_video)
+            .child(round("yes", Icon::Named("call"), "Answer", GREEN, px(42.)).on_click(answer(false)));
+        in_corner(face, name, words, buttons.into_any_element(), cx)
     }
 }
 
@@ -184,7 +195,7 @@ pub fn round(
     name: impl Into<SharedString>,
     color: Hsla,
     width: Pixels,
-) -> gpui_kit::Stateful<gpui_kit::Div> {
+) -> gpui_kit::Stateful<Div> {
     let lighter = Hsla { l: color.l + 0.06, ..color };
     let darker = Hsla { l: color.l - 0.06, ..color };
     let white = hsla(0., 0., 1., 1.);

@@ -15,7 +15,7 @@
 //! - [`link`] is the link and its keys, and [`sealed`] encrypts with them.
 //! - [`talk`] is what a guest, the hub and the devices tell each other.
 //!
-//! The page does the same in `hub-guests/page`. The tests there check both against each other.
+//! The page does the same in `hub-guests/page`, and `hub-guests/tests/page.rs` compares the two.
 
 pub mod kem;
 pub mod link;

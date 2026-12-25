@@ -261,6 +261,7 @@ pub(crate) fn like(row: Row, other: &Row) -> Row {
         icon: other.icon.clone(),
         people: other.people.clone(),
         about: other.about.clone(),
+        meeting: other.meeting,
         ..row
     }
 }
@@ -284,6 +285,7 @@ fn found_day(day: Occurrence) -> Row {
             reminders: vec![],
             people: vec![],
             about: vec![],
+            meeting: None,
         },
         None,
     );
