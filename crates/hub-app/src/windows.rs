@@ -696,7 +696,9 @@ fn open(things: Vec<Thing>, active: usize, at: WindowBounds, on_top: bool, cx: &
     let options = app_window_options(first.title.clone(), app_id(), at, first.least);
     // It shows itself once it has everything, so nobody sees it empty.
     let (options, arrival) = (WindowOptions { show: false, ..options }, Arrival::new(cx));
+    hub_ui::mark("a window is asked for");
     let opening = gpui_kit::open_window(options, cx, move |window, cx| {
+        hub_ui::mark("the window is there");
         let view = cx.new(|cx| HubWindow::new(on_top, window, cx));
         let handle = window.window_handle();
         // Pages ask for it while they are made.
@@ -707,11 +709,14 @@ fn open(things: Vec<Thing>, active: usize, at: WindowBounds, on_top: bool, cx: &
             }
             view.turn_to(active.min(view.tabs.len() - 1), window, cx);
         });
+        hub_ui::mark("its page is made");
         view
     });
     cx.spawn(async move |cx| {
         let opened = opening.await;
+        hub_ui::mark("the page is drawn, and waits for what it shows");
         arrival.complete(cx).await;
+        hub_ui::mark("the window has everything");
         cx.update(|cx| {
             let then = cx.global_mut::<Open>().opening.remove(&first.opens_as()).unwrap_or_default();
             match opened {

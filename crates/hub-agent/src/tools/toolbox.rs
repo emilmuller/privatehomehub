@@ -14,10 +14,10 @@ use hub_ai::ToolDefinition;
 use hub_protocol::ai::ConversationKind;
 
 use super::{
-    Failure, Job, Output, Tool, Work, ask, browser, data, delegate, find, house, hub, is_offered, letter, library, map,
-    memory, message, offered, page, past, piece, plugin, project, schedule, screen, script, skill, whereabouts,
+    Failure, Job, Output, Tool, Work, ask, browser, data, delegate, event, find, house, is_offered, letter, library,
+    map, memory, message, offered, page, past, piece, plugin, project, schedule, screen, script, skill, whereabouts,
 };
-use crate::{account::Account, books::Talk, guides::Guide};
+use crate::{account::Account, books::Talk, deeds, guides::Guide};
 
 struct Group {
     name: &'static str,
@@ -51,23 +51,70 @@ pub const SCREENS: &str = "screens";
 pub const HOUSE: &str = "house";
 pub const PLUGINS: &str = "plugins";
 pub const WIKI: &str = "wiki";
+pub const BROWSER: &str = "browser";
 const TASKS: &str = "tasks";
 const PROJECTS: &str = "projects";
+
+/// The tool for one of the [`deeds::PARTS`].
+const fn of(part: usize) -> &'static str {
+    deeds::PARTS[part].tool
+}
 
 const GROUPS: &[Group] = &[
     Group {
         name: DATA,
-        about: "everything they keep track of, in databases: read, add and change it with SQL",
+        about: "everything else that they keep track of, in databases: read, add and change it with SQL",
         tools: &[<data::DescribeData as Job>::NAME, <data::Query as Job>::NAME, <data::ChangeData as Job>::NAME],
         guides: &[Guide::Data, Guide::Audience],
         kinds: &[],
     },
     Group {
-        name: "app",
-        about: "what people do in the app: events and calendars, posts, comments, albums, documents, calls, settings, \
-            people and their details, accounts",
-        tools: &[<hub::UseHub as Job>::NAME],
+        name: "events",
+        about: "add, change, move and delete events in the calendar",
+        tools: &[<event::SaveEvent as Job>::NAME, <event::DeleteEvent as Job>::NAME],
+        guides: &[],
+        kinds: &["event"],
+    },
+    Group {
+        name: "calendars",
+        about: "whole calendars: add, follow, combine, holidays",
+        tools: &[of(deeds::CALENDARS)],
         guides: &[Guide::Audience],
+        kinds: &[],
+    },
+    Group {
+        name: "people",
+        about: "birthdays, numbers, sizes, allergies and other details of people at home, contacts, and groups of people",
+        tools: &[of(deeds::PEOPLE)],
+        guides: &[Guide::Audience],
+        kinds: &["person", "contact"],
+    },
+    Group {
+        name: "posts",
+        about: "posts of the family and of friends in other homes",
+        tools: &[of(deeds::POSTS)],
+        guides: &[],
+        kinds: &[],
+    },
+    Group {
+        name: "sharing",
+        about: "show a calendar, album, file, screen, list or page to others at home or in another home",
+        tools: &[of(deeds::SHARING)],
+        guides: &[Guide::Audience],
+        kinds: &[],
+    },
+    Group {
+        name: "history",
+        about: "what happened and who changed what, and undo it",
+        tools: &[of(deeds::HISTORY)],
+        guides: &[],
+        kinds: &[],
+    },
+    Group {
+        name: "app",
+        about: "the app itself: pages, Home, themes, your name, notices, backups, signed-in devices",
+        tools: &[of(deeds::APP)],
+        guides: &[],
         kinds: &[],
     },
     Group {
@@ -89,7 +136,7 @@ const GROUPS: &[Group] = &[
         kinds: &[],
     },
     Group {
-        name: "people",
+        name: "messages",
         about: "write to someone at home or ask them something, read the chats you are in, notify the person or ask \
             them to choose",
         tools: &[
@@ -105,7 +152,7 @@ const GROUPS: &[Group] = &[
         name: "letters",
         about: "a letter, invoice, invitation or school note that they give you: open it at once, it shows the events, \
             reminders and tasks in it",
-        tools: &[<letter::ReadLetter as Job>::NAME],
+        tools: &[<letter::ReadLetter as Job>::NAME, of(deeds::LETTERS)],
         guides: &[],
         kinds: &["mail", "file"],
     },
@@ -118,18 +165,19 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: "mail_settings",
-        about: "rules for incoming mail, blocked senders, newsletters, automatic replies",
+        about: "mailboxes, drafts, rules for incoming mail, blocked senders, newsletters, automatic replies",
         tools: super::OF_THE_MAILBOX,
         guides: &[],
         kinds: &[],
     },
     Group {
         name: "files",
-        about: "browse, organize, share and rename photos, videos and files",
+        about: "browse, organize, rename and like photos, videos and files",
         tools: &[
             <library::BrowseFiles as Job>::NAME,
             <library::ChangeFiles as Job>::NAME,
             <library::ArrangePhotos as Job>::NAME,
+            of(deeds::PHOTOS),
         ],
         guides: &[Guide::Audience],
         kinds: &["photo", "video", "file", "album"],
@@ -137,14 +185,14 @@ const GROUPS: &[Group] = &[
     Group {
         name: HOUSE,
         about: "lights, heating, locks and other devices, and what plugins do",
-        tools: &[<house::UseDevices as Job>::NAME, <plugin::UsePlugin as Job>::NAME],
+        tools: &[<house::UseDevices as Job>::NAME, <plugin::UsePlugin as Job>::NAME, of(deeds::HOUSE)],
         guides: &[],
         kinds: &[],
     },
     Group {
         name: "map",
-        about: "places, businesses and directions, and where people are now",
-        tools: &[<map::FindPlaces as Job>::NAME, <whereabouts::WhereAreThey as Job>::NAME],
+        about: "weather, places, businesses and directions, and where people are now",
+        tools: &[<map::FindPlaces as Job>::NAME, <whereabouts::WhereAreThey as Job>::NAME, of(deeds::PLACES)],
         guides: &[],
         kinds: &["event", "place"],
     },
@@ -180,12 +228,16 @@ const GROUPS: &[Group] = &[
         kinds: &[],
     },
     Group {
-        name: "browser",
-        about: "a real browser, for pages that web_fetch cannot read and for clicking and typing",
+        name: BROWSER,
+        about: "a real browser: look things up, order, book and fill in forms on websites, also where they are signed \
+            in, and pages that web_fetch cannot read",
         tools: &[
             <browser::BrowserOpen as Job>::NAME,
             <browser::BrowserUse as Job>::NAME,
             <browser::BrowserLook as Job>::NAME,
+            <browser::BrowserConfirm as Job>::NAME,
+            <browser::BrowserTakeOver as Job>::NAME,
+            <browser::BrowserSites as Job>::NAME,
         ],
         guides: &[],
         kinds: &[],

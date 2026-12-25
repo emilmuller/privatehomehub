@@ -247,6 +247,15 @@ pub struct ImportContacts {
     pub text: String,
 }
 
+/// What is in such a file, for somebody who decides whether they want it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContactsFile {
+    /// How many there are.
+    pub count: usize,
+    /// The first ones of them.
+    pub contacts: Vec<Contact>,
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ImportedContacts {
     pub added: u32,

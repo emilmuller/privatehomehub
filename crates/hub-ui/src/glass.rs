@@ -12,7 +12,7 @@ use gpui_kit::{
     Hsla, Pixels, Point, Window, black, canvas, div, fill, linear_color_stop, linear_gradient, point, px, quad, size,
     white,
 };
-use hub_glass::{Light, Range, Shadow};
+use hub_glass::{Behind, Edge, Light, Range, Shadow};
 
 use crate::{
     ActiveStyle, Style,
@@ -21,6 +21,7 @@ use crate::{
     motion::{blend, settle},
     outside::{Foot, Frosted, MELTS},
     system::lets_through,
+    window::mark,
 };
 
 /// A pane of glass, as large as what it is put in. That has to be `relative`, with the glass as its first child, or
@@ -40,7 +41,6 @@ pub struct Glass {
     height: f32,
     tint: Option<Hsla>,
     is_clear: bool,
-    is_panel: bool,
     touch: Option<Touch>,
 }
 
@@ -59,16 +59,8 @@ pub fn glass(radius: impl Into<Pixels>) -> Glass {
         height: 1.,
         tint: None,
         is_clear: false,
-        is_panel: false,
         touch: None,
     }
-}
-
-/// What a list beside a page lies on: a pane that is a little lighter than the [`ground`](crate::ground) around it, with
-/// the same light on its edge as glass. It doesn't look at what is behind it, because the ground is calm already, so it
-/// may be as large as it likes.
-pub fn panel(radius: impl Into<Pixels>) -> Glass {
-    Glass { is_panel: true, height: 0.35, ..glass(radius) }
 }
 
 impl Glass {
@@ -119,13 +111,12 @@ impl Glass {
         let ground = Hsla { a: 1., ..c.flyout };
         let share = if self.is_clear { 0.06 } else { between(0.3, 0.7) };
         let tint = match self.tint {
-            tint if self.is_panel => tint.unwrap_or(c.side),
             // As much color as was asked for, whatever is behind.
             Some(tint) => blend(ground, Hsla { a: 1., ..tint }, tint.a).opacity(share + (1. - share) * tint.a * 0.7),
             None if self.is_clear => white().opacity(share),
             None => ground.opacity(share),
         };
-        let range = match (self.is_clear || self.is_panel, self.tint.is_some(), style.dark) {
+        let range = match (self.is_clear, self.tint.is_some(), style.dark) {
             (true, ..) => Range::Whole,
             // Its words have a color of their own, that goes with the tint.
             (_, true, true) => Range::AtMost(between(0.12, 0.1)),
@@ -136,6 +127,16 @@ impl Glass {
         let corners = self.corners.map(|corner| corner.as_f32() * unit);
         let roundest = self.corners.max().as_f32();
         let bevel = if self.is_clear { roundest * 0.8 } else { (4. + roundest * 0.7).min(16.) };
+        // A lens bends more than a pane that has words on it.
+        let height = if self.is_clear { bevel * 1.6 } else { bevel };
+        let edge = Edge {
+            width: bevel,
+            height,
+            base: bevel * 0.6,
+            apart: 0.05,
+            shine: if style.dark { 0.75 } else { 0.95 },
+            sky: 0.6,
+        };
         let light = match self.touch {
             Some(Touch { at, much }) => Light {
                 at: [at.x.as_f32() * unit, at.y.as_f32() * unit],
@@ -146,7 +147,7 @@ impl Glass {
             None => Light::default(),
         };
         hub_glass::Glass {
-            sees_through: !self.is_panel,
+            behind: Behind::Drawn,
             unit,
             corners: [corners.top_left, corners.top_right, corners.bottom_right, corners.bottom_left],
             blur: if self.is_clear { 0. } else { between(5., 24.) * unit },
@@ -154,14 +155,7 @@ impl Glass {
             ground: parts(ground),
             range,
             vivid: if self.is_clear { 1.05 } else { between(1.6, 1.3) },
-            bevel: bevel * unit,
-            bend: bevel * 2. * unit,
-            apart: 0.05,
-            shine: match (self.is_panel, style.dark) {
-                (true, true) => 0.3,
-                (false, true) => 0.6,
-                (_, false) => 0.95,
-            },
+            edge: edge.times(unit),
             outline: if style.dark { 0.3 } else { 0.1 },
             shadow: self.shadow(unit, style.dark),
             light,
@@ -189,19 +183,10 @@ impl Glass {
             ground::paint(bounds, self.corners, window, cx);
         }
         let mut material = self.material(window.scale_factor(), style);
-        material.sees_through &= !is_beyond;
-        // Panes that are made of the same are the same to the renderer, wherever they are and however large.
-        let name = ElementId::NamedInteger("glass".into(), material.fingerprint());
-        window.with_global_id(name, |id, window| {
-            window.with_element_state(id, |blank: Option<Option<Blank>>, window| {
-                let blank = blank.unwrap_or_else(|| Blank::of(material));
-                let painted = blank.as_ref().map(|blank| window.paint_dynamic_texture(bounds, blank.0));
-                if let Some(Err(error)) = painted {
-                    tracing::warn!(%error, "glass could not be painted");
-                }
-                ((), blank)
-            });
-        });
+        if is_beyond {
+            material.behind = Behind::Nothing;
+        }
+        paint_material(material, bounds, window);
     }
 
     /// The same without anything to see through it.
@@ -216,7 +201,6 @@ impl Glass {
         window.paint_drop_shadows(bounds, self.corners, &[shadow]);
         let ground = Hsla { a: 1., ..c.flyout };
         let color = match self.tint {
-            tint if self.is_panel => tint.unwrap_or(c.side),
             Some(tint) => blend(ground, Hsla { a: 1., ..tint }, tint.a),
             None => ground,
         };
@@ -231,9 +215,7 @@ impl RenderOnce for Glass {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let is_there = move |_, window: &mut Window, _: &mut App| {
             // A list that scrolls is drawn once and then only moved. Glass has to look at what is behind it every time.
-            if !self.is_panel {
-                window.note_native_view_placement();
-            }
+            window.note_native_view_placement();
         };
         canvas(is_there, move |bounds, (), window, cx| self.paint(bounds, window, cx)).absolute().inset_0()
     }
@@ -247,6 +229,22 @@ pub trait OnGlass: Styled + ParentElement + Sized {
 }
 
 impl<T: Styled + ParentElement> OnGlass for T {}
+
+/// Paints a pane that is made of this.
+pub(crate) fn paint_material(material: hub_glass::Glass, bounds: Bounds<Pixels>, window: &mut Window) {
+    // Panes that are made of the same are the same to the renderer, wherever they are and however large.
+    let name = ElementId::NamedInteger("glass".into(), material.fingerprint());
+    window.with_global_id(name, |id, window| {
+        window.with_element_state(id, |blank: Option<Option<Blank>>, window| {
+            let blank = blank.unwrap_or_else(|| Blank::of(material));
+            let painted = blank.as_ref().map(|blank| window.paint_dynamic_texture(bounds, blank.0));
+            if let Some(Err(error)) = painted {
+                tracing::warn!(%error, "glass could not be painted");
+            }
+            ((), blank)
+        });
+    });
+}
 
 /// Tells the renderer what a pane is made of for as long as it is there, see [`hub_glass`].
 struct Blank(DynamicTexture);
@@ -422,8 +420,8 @@ pub const FLOATING_SHADOW: Pixels = px(14.);
 
 /// A sheet in a small window of its own. The shadow stays close to it, because the window has to be that much larger, and
 /// takes the clicks there.
-pub fn floating_sheet(radius: Pixels) -> impl IntoElement {
-    canvas(
+pub fn floating_sheet(radius: Pixels, style: &Style) -> impl IntoElement + use<> {
+    let sheet = canvas(
         |_, _, _| {},
         move |bounds, (), window, cx| {
             let style = cx.style();
@@ -437,7 +435,11 @@ pub fn floating_sheet(radius: Pixels) -> impl IntoElement {
             window.paint_drop_shadows(bounds, radii, &shadows);
             window.paint_quad(quad(bounds, radii, c.flyout, px(1.), c.flyout_border, BorderStyle::Solid));
         },
-    )
-    .absolute()
-    .inset_0()
+    );
+    // It has no buttons of a window beside which this could be, so it is on the edge, where the shadow leaves room.
+    let mark = mark(style).map(|mark| {
+        let place = div().absolute().top(-FLOATING_SHADOW).left_0().right_0();
+        place.flex().justify_center().child(mark)
+    });
+    div().absolute().inset_0().child(sheet.absolute().inset_0()).children(mark)
 }

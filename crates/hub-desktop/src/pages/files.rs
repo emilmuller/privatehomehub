@@ -1,6 +1,6 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, SharedString, Window, div, px};
-use hub_app::{Part, Section};
+use hub_app::{Part, Section, app_id};
 use hub_sync::{
     drive::{Drive, Going, Now},
     engine::{Gone, Why},
@@ -16,7 +16,10 @@ pub const FILES_HERE: Section =
         .if_possible(Drive::IS_POSSIBLE);
 
 /// The folder in which somebody finds the files of the hub next to everything else on their computer.
-struct FilesHere;
+struct FilesHere {
+    /// Whether the app is in the menu "Send to". Only the installed one can be.
+    send_to: Option<bool>,
+}
 
 const HOW: [(Icon, &str, &str); 4] = [
     (Icon::Cloud, "Files on demand", "You see all your files, but they only take up space when you open them."),
@@ -40,7 +43,7 @@ const HOW: [(Icon, &str, &str); 4] = [
 impl FilesHere {
     fn new(cx: &mut Context<Self>) -> Self {
         cx.observe_global::<Drives>(|_, cx| cx.notify()).detach();
-        Self
+        Self { send_to: hub_setup::has_send_to().filter(|_| hub_setup::is_installed()) }
     }
 
     fn folder(mine: Option<&(std::path::PathBuf, Now)>, cx: &mut Context<Self>) -> Card {
@@ -75,6 +78,26 @@ impl FilesHere {
                          your Windows account can open your files. The app starts with Windows.",
                     ),
             )
+    }
+
+    fn sending(on: bool, cx: &mut Context<Self>) -> Card {
+        let turn = cx.listener(|this, on: &bool, _, cx| {
+            if let Err(error) = hub_setup::set_send_to(*on, app_id()) {
+                tracing::warn!(%error, "the menu \"Send to\" cannot be changed");
+            }
+            this.send_to = hub_setup::has_send_to();
+            cx.notify();
+        });
+        let turn = on_off("send-to", "Show in “Send to”", on, cx, move |on, window, cx| turn(&on, window, cx));
+        Card::new().flush().child(row(
+            Icon::Send.size(px(24.)),
+            "Show in “Send to”",
+            "Right-click files in File Explorer and choose “Send to” to share them in a chat or an email, or ask the \
+             assistant about them.",
+            vec![turn.into_any_element()],
+            true,
+            cx,
+        ))
     }
 
     fn notices(now: &Now) -> Vec<Notice> {
@@ -171,7 +194,8 @@ impl Render for FilesHere {
                 .children(now.and_then(|now| now.state.deletes).map(|gone| Self::many_deletes(gone, cx)))
                 .child(Self::folder(mine.as_ref(), cx))
                 .children(now.and_then(|now| Self::troubles(now, cx)))
-                .child(how),
+                .child(how)
+                .children(self.send_to.map(|on| Self::sending(on, cx))),
             cx,
         )
     }

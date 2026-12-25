@@ -28,14 +28,14 @@ mod looks {
     use std::sync::Arc;
 
     use anyhow::{Context as _, Result};
-    use hub_glass::{Edge, Glass, Light, Painter, Pane, Range, Shadow, Target};
+    use hub_glass::{Behind, Edge, Glass, Light, Painter, Pane, Range, Shadow, Target};
     use image::RgbaImage;
 
     const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
     fn dark(unit: f32, radius: f32) -> Glass {
         Glass {
-            sees_through: true,
+            behind: Behind::Drawn,
             unit,
             corners: [radius * unit; 4],
             blur: 7. * unit,

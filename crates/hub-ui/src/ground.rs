@@ -1,4 +1,5 @@
-//! What windows are made of: thick glass in front of the scene of the theme. Its light comes through so softly that
+//! What windows are made of where the system shows nothing through them, see `window_glass.rs` for all others: thick
+//! glass in front of the scene of the theme. Its light comes through so softly that
 //! nothing can be made out, and calm enough for long texts. The scene fills the screen and not the window, so a window
 //! that is moved shows another part of it, as if it was really there.
 //!
@@ -12,14 +13,22 @@ use hub_scenes::small;
 use hub_themes::Theme;
 use image::{Frame, RgbaImage, imageops::thumbnail};
 
-use crate::{ActiveStyle, Coming, Style};
+use crate::{
+    ActiveStyle, Coming, Style,
+    window_glass::{paint_window, seen_through},
+};
 
-/// Paints the ground of a window where it is put in, which has to be `relative`. It hides what is behind it, for
-/// something that lies on a page and looks like one.
+/// Paints what a window is made of. Every window has it once, as the first thing in it, and everything else lies on it.
+/// It can't hide anything, because on most systems one sees through it.
 pub fn ground() -> impl IntoElement {
-    canvas(|_, _, _| {}, |bounds, (), window, cx| paint(bounds, Corners::default(), window, cx)).absolute().inset_0()
+    let paint = |bounds, (), window: &mut Window, cx: &mut App| match seen_through(cx) {
+        Some(much) => paint_window(much, bounds, &cx.style(), window, cx),
+        None => paint(bounds, Corners::default(), window, cx),
+    };
+    canvas(|_, _, _| {}, paint).absolute().inset_0()
 }
 
+/// The ground without anything to see through it, for what stands beyond its window or in front of everything.
 pub(crate) fn paint(bounds: Bounds<Pixels>, corners: Corners<Pixels>, window: &mut Window, cx: &mut App) {
     let style = cx.style();
     let Some(picture) = Grounds::of(&style, cx) else {

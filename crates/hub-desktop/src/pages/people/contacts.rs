@@ -141,22 +141,31 @@ impl ContactsPage {
     }
 
     fn read(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
-        if paths.is_empty() || self.is_importing {
+        if paths.is_empty() {
             return;
         }
-        (self.is_importing, self.imported, self.trouble) = (true, None, None);
-        let session = Account::session(cx);
         let texts = cx.background_spawn(async move {
             // Old phones do not always write UTF-8.
             let read = |path: &PathBuf| std::fs::read(path).map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
             paths.iter().filter_map(|path| read(path).ok()).collect::<Vec<_>>().join("\n")
         });
         cx.spawn(async move |this, cx| {
-            let file = ImportContacts { audience: Audience::Private, text: texts.await };
-            let Ok(answer) = this.update(cx, |_, cx| online(cx, async move { session.import_contacts(&file).await }))
-            else {
-                return;
-            };
+            let text = texts.await;
+            let _ = this.update(cx, |this, cx| this.bring(text, cx));
+        })
+        .detach();
+    }
+
+    /// Adds everybody in the text of a file, and says how many came.
+    pub fn bring(&mut self, text: String, cx: &mut Context<Self>) {
+        if self.is_importing {
+            return;
+        }
+        (self.is_importing, self.imported, self.trouble) = (true, None, None);
+        let session = Account::session(cx);
+        let file = ImportContacts { audience: Audience::Private, text };
+        let answer = online(cx, async move { session.import_contacts(&file).await });
+        cx.spawn(async move |this, cx| {
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| {
                 this.is_importing = false;

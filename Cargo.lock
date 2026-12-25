@@ -5128,6 +5128,7 @@ dependencies = [
  "gpui_shared_string",
  "gpui_sum_tree",
  "gpui_util",
+ "hdrhistogram",
  "heapless",
  "icu_segmenter",
  "image",
@@ -5298,6 +5299,7 @@ dependencies = [
  "gpui_shared_string",
  "gpui_sum_tree",
  "gpui_util",
+ "hdrhistogram",
  "heapless",
  "icu_properties",
  "icu_segmenter",
@@ -5639,6 +5641,7 @@ version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "431e4389c1a6e6b03f0b0f594c23e414071e800cf7a4b0c5c9ae44de20ac2ce7"
 dependencies = [
+ "gpui",
  "gpui-base",
  "gpui-component",
  "gpui-fast",
@@ -6522,6 +6525,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "hdrhistogram"
+version = "7.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f49d1053f4708f0af3cf9fc5bffc7e68a914a3c45becb231c80068c9c3f78bea"
+dependencies = [
+ "byteorder",
+ "num-traits",
+]
+
+[[package]]
 name = "headers"
 version = "0.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6883,6 +6896,7 @@ dependencies = [
  "base64 0.23.1",
  "blake3",
  "croner",
+ "data-encoding",
  "futures",
  "hub-ai",
  "hub-atlas",
@@ -6890,6 +6904,7 @@ dependencies = [
  "hub-browser",
  "hub-calendar",
  "hub-changes",
+ "hub-crypto",
  "hub-dates",
  "hub-emoji",
  "hub-facts",
@@ -6907,6 +6922,7 @@ dependencies = [
  "hub-protocol",
  "hub-safe",
  "hub-screens",
+ "hub-sites",
  "hub-web",
  "hub-wiki",
  "jiff 1.1.1",
@@ -6925,6 +6941,7 @@ dependencies = [
  "tokio-stream",
  "tracing",
  "uuid",
+ "zeroize",
 ]
 
 [[package]]
@@ -7190,6 +7207,7 @@ dependencies = [
  "hub-protocol",
  "hub-sites",
  "image",
+ "percent-encoding",
  "serde",
  "serde_json",
  "tar",
@@ -7396,6 +7414,7 @@ dependencies = [
  "hub-files-ui",
  "hub-local",
  "hub-papers-ui",
+ "hub-sites",
  "hub-ui",
  "image",
  "jiff 1.1.1",
@@ -7825,6 +7844,7 @@ dependencies = [
  "hub-files-ui",
  "hub-ui",
  "jiff 1.1.1",
+ "serde_json",
  "uuid",
 ]
 
@@ -9289,6 +9309,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "ashpd 0.14.3",
+ "backtrace",
  "file_icon_provider",
  "futures",
  "gpui-fast-d3d11",

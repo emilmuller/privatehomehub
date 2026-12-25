@@ -79,15 +79,18 @@ pub(crate) fn lets_through(cx: &App) -> bool {
     cx.global::<System>().transparency
 }
 
-/// Tells the system whether a window is dark. Its shadow and its edge depend on that.
+/// Tells the system how a window should look around what it draws: whether it is dark, on which its shadow depends, and
+/// what one sees through it.
 pub(crate) fn dress(dark: bool, window: &mut Window, cx: &mut App) {
-    #[cfg(target_os = "windows")]
     // Something that floats on the screen without a frame stays as it is.
-    if !crate::window::floats(window, cx) {
-        windows_11::darken(dark, window);
+    if crate::window::floats(window, cx) {
+        return;
     }
+    #[cfg(target_os = "windows")]
+    windows_11::darken(dark, window);
     #[cfg(not(target_os = "windows"))]
-    let _ = (dark, window, cx);
+    let _ = dark;
+    crate::window_glass::fit(window, cx);
 }
 
 /// Whether the system is set to show animations.

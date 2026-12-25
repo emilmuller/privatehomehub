@@ -242,8 +242,13 @@
             if (is_whole && (words.length > 60 || /\d/.test(words)) || words.length > 400) break;
             part = part.parentElement;
         }
-        const lines = (part.innerText ?? '').split('\n').map(clean).filter(Boolean);
-        return lines.join('\n').slice(0, 1500);
+        const text = (part.innerText ?? '').split('\n').map(clean).filter(Boolean).join('\n');
+        if (text.length <= 1500) return text;
+        // What stands right before the button says the most about it, such as the total.
+        const name = clean(element.innerText);
+        const at = name ? text.lastIndexOf(name) : text.length;
+        const from = Math.max(0, Math.min(at + name.length + 300, text.length) - 1500);
+        return (from ? '…\n' : '') + text.slice(from, from + 1500);
     };
 
     const focused = () => {

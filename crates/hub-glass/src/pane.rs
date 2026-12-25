@@ -10,9 +10,7 @@ use crate::blur::halved;
 /// blue and alpha from 0 to 1, not multiplied with each other.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Glass {
-    /// Whether one can see through it. If not, there is only its tint, with the light on its edge and its shadow, and
-    /// nobody has to look at what is behind it. That costs next to nothing, however large the pane is.
-    pub sees_through: bool,
+    pub behind: Behind,
     /// Pixels for each unit of length, for lines that are as thin on every screen.
     pub unit: f32,
     /// The radius of each corner: upper left, upper right, lower right, lower left.
@@ -39,6 +37,19 @@ impl Glass {
         bytemuck::bytes_of(&Pane::new(self, [0.; 4], [0.; 4], 1.)).hash(&mut hasher);
         hasher.finish()
     }
+}
+
+/// What one can see through a pane.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Behind {
+    /// What the window has drawn before it.
+    Drawn,
+    /// Nothing. There is only its tint, with the light on its edge and its shadow, and nobody has to look at anything.
+    /// That costs next to nothing, however large the pane is.
+    Nothing,
+    /// What is behind the window. Whoever puts the screen together has made it soft and bent already, so this only adds
+    /// the tint and the light, and costs as little as `Nothing`.
+    Screen,
 }
 
 /// The round edge of a pane. Its shape alone decides how far it bends the light that comes through, as with real glass:
@@ -153,13 +164,13 @@ impl Pane {
             shadow: [down, blur.max(0.001), dark, glass.outline],
             light: [at[0], at[1], reach, bright],
             glow: [color[0], color[1], color[2], opacity],
-            unit: [glass.unit, if glass.sees_through { 0. } else { 1. }, edge.apart, edge.sky],
+            unit: [glass.unit, glass.behind as u8 as f32, edge.apart, edge.sky],
             room: [0.; 4],
         }
     }
 
     pub(crate) fn sees_through(&self) -> bool {
-        self.unit[1] == 0.
+        self.unit[1] == Behind::Drawn as u8 as f32
     }
 
     /// The same where nobody can look at what is behind it.
@@ -169,7 +180,7 @@ impl Pane {
             let share = self.tint[3];
             self.tint = std::array::from_fn(|i| self.ground[i] + (self.tint[i] - self.ground[i]) * share);
             self.tint[3] = 1.;
-            self.unit[1] = 1.;
+            self.unit[1] = Behind::Nothing as u8 as f32;
         }
         self
     }

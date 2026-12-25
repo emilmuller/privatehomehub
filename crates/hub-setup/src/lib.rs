@@ -13,6 +13,8 @@
 
 mod app;
 mod hub;
+#[cfg(windows)]
+mod opens;
 mod ssh;
 #[cfg(windows)]
 mod windows;
@@ -20,6 +22,66 @@ mod windows;
 pub use app::{has_hub, has_packages, install_app, is_installed, keep_entry, newer_app, take_away};
 pub use hub::{Done, Place, Stage, has_hub_for_here, has_hub_for_others, set_up_hub, sleeps, wake};
 pub use ssh::{Computer, host, likely_computer};
+
+/// A kind of link or file that the app can open for other programs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Opens {
+    /// What such a link begins with, or what the name of such a file ends with, such as `mailto` or `ics`.
+    pub mark: &'static str,
+    pub is_file: bool,
+    /// What kind of thing that is, such as "Calendar file".
+    pub name: &'static str,
+}
+
+/// The program that opens something.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Opener {
+    ThisApp,
+    /// Another one, by its name.
+    Other(String),
+}
+
+/// What the app starts with when somebody opens something with it, before the link or the path.
+pub const HANDLE: &str = "--handle";
+/// What it starts with when somebody sends files to it, before all of their paths.
+pub const SEND_TO: &str = "--send-to";
+
+/// Which program opens such things now. `None` if nobody has chosen one, or if the system does not say.
+pub fn opener(#[cfg_attr(not(windows), expect(unused_variables))] opens: &Opens) -> Option<Opener> {
+    #[cfg(windows)]
+    return opens::opener(opens);
+    #[cfg(not(windows))]
+    None
+}
+
+/// The address of the settings of the system where people choose that, if it has any.
+pub fn openers_settings() -> Option<String> {
+    #[cfg(windows)]
+    return Some(opens::settings());
+    #[cfg(not(windows))]
+    None
+}
+
+/// Whether the app is in the menu "Send to" of File Explorer. `None` where there is no such menu.
+pub fn has_send_to() -> Option<bool> {
+    #[cfg(windows)]
+    return Some(opens::has_send_to());
+    #[cfg(not(windows))]
+    None
+}
+
+/// Puts the installed app into that menu, or takes it out. `id` is how the system knows the app.
+pub fn set_send_to(
+    #[cfg_attr(not(windows), expect(unused_variables))] on: bool,
+    #[cfg_attr(not(windows), expect(unused_variables))] id: &str,
+) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        let app = std::env::current_exe()?;
+        opens::set_send_to(on.then_some((app.as_path(), id)))?;
+    }
+    Ok(())
+}
 
 /// For programs without a black window of their own.
 #[cfg(windows)]

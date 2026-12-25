@@ -75,14 +75,21 @@ pub fn hit(found: &Found, cx: &App) -> Hit {
         }
     });
     hit.picture = picture(found);
-    // The words are often only the title once more. And what a database says about something is only worth reading if it
-    // is what somebody looks for.
-    let is_worth_it = !found.text.is_empty() && (found.source != "home" || !found.marks.is_empty());
+    // The words are often only the title once more.
+    let is_worth_it = !found.text.is_empty() && (found.source != "home" || says_more(found));
     if *title != found.text && is_worth_it {
         let (text, marks) = plain(&found.text, &found.marks);
         (hit.text, hit.marks) = (text.into(), marks);
     }
     hit
+}
+
+/// Whether somebody looks for a word that stands neither in the title nor in the place. Nobody reads what a database says
+/// about something for any other reason.
+fn says_more(found: &Found) -> bool {
+    let shown = format!("{} {}", found.title, found.within).to_lowercase();
+    let word = |(from, to): &(u32, u32)| found.text.get(*from as usize..*to as usize);
+    found.marks.iter().filter_map(word).any(|word| !shown.contains(&word.to_lowercase()))
 }
 
 /// The text without the signs of Markdown, and where the marks are in it then.
@@ -120,7 +127,24 @@ fn on(at: Timestamp) -> String {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
+
+    #[test]
+    fn what_the_database_says_is_shown_for_words_that_are_nowhere_else() {
+        let text = "calendar: Kids location: the Sports Hall attends Leo Berg";
+        let says_more = |word: &str| {
+            let from = text.find(word).unwrap() as u32;
+            let found = json!({
+                "source": "home", "id": Uuid::nil(), "kind": "event", "title": "Judo with leo", "within": "Kids",
+                "text": text, "marks": [[from, from + word.len() as u32]], "score": 1.0,
+            });
+            super::says_more(&serde_json::from_value(found).unwrap())
+        };
+        assert!(says_more("Sports"));
+        assert!(!says_more("Leo") && !says_more("Kids"));
+    }
 
     #[test]
     fn the_signs_of_markdown_are_left_out() {

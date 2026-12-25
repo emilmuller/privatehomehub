@@ -25,8 +25,8 @@ struct Pane {
     light: vec4f,
     // The colour of that light, and how much there is of all of this.
     glow: vec4f,
-    // Pixels for each unit of length, 1 if nobody can see through it, how much more it slows down blue light than red,
-    // and how much of the sky it reflects.
+    // Pixels for each unit of length, what is behind it (0 for the window, 1 for nothing, 2 for the screen), how much more
+    // it slows down blue light than red, and how much of the sky it reflects.
     unit: vec4f,
     // How large the window is, and the picture that the halves are made from.
     room: vec4f,
@@ -284,11 +284,15 @@ fn glass(in: Corner) -> @location(0) vec4f {
     let dome = surface(-lens.x / width);
     var color = pane.tint.rgb;
     var covered = pane.tint.a;
+    // Only the flat part is frosted and has a tone. The edge is clear, so that one sees how it bends light, and no words
+    // stand there.
+    let frosted = smoothstep(0.08, 0.72, -lens.x / width);
+    let toned = pane.tint.a * mix(0.3, 1.0, frosted);
+    if (pane.unit.y > 1.5) {
+        covered = toned;
+    }
     if (pane.unit.y < 0.5) {
         let bent = bend(dome, INDEX);
-        // Only the flat part is frosted and has a tone. The edge is clear, so that one sees how it bends light, and
-        // no words stand there.
-        let frosted = smoothstep(0.08, 0.72, -lens.x / width);
         let halved = pane.tone.w * frosted;
         var seen = behind(in.place - lens.yz * bent, halved);
         if (pane.unit.z > 0.0 && bent > 0.5 * u) {
@@ -301,10 +305,9 @@ fn glass(in: Corner) -> @location(0) vec4f {
         let there = seen.a + ground;
         color = (seen.rgb + to_light(pane.ground.rgb) * ground) / max(there, 0.0001);
         color = max(mix(vec3f(dot(color, LUMINANCE)), color, pane.tone.z), vec3f(0.0));
-        let tint = pane.tint.a * mix(0.3, 1.0, frosted);
-        color = to_light(mix(to_screen(color), pane.tint.rgb, tint));
+        color = to_light(mix(to_screen(color), pane.tint.rgb, toned));
         color = to_screen(mix(color, calm(color, pane.tone.x, pane.tone.y), mix(0.35, 1.0, frosted)));
-        covered = there + tint * (1.0 - there);
+        covered = there + toned * (1.0 - there);
     }
 
     let level = inverseSqrt(1.0 + dome.x * dome.x);

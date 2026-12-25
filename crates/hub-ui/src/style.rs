@@ -266,7 +266,7 @@ pub struct Metrics {
 }
 
 /// Keeps a window in the style of the app, see [`Style::follow_system`].
-pub type Follows = [Subscription; 7];
+pub type Follows = [Subscription; 9];
 
 /// How large letters are, and how high a line of them is. The two belong together: neither changes alone.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -327,6 +327,8 @@ pub struct Style {
     /// Whether a picture is behind all of it, see [`over_photo`](crate::over_photo).
     pub on_photo: bool,
     pub theme: &'static Look,
+    /// How much comes through windows, if anything does.
+    pub(crate) through: Option<Transparency>,
     pub colors: Colors,
     /// The color that leads in painted icons.
     pub lead: Lead,
@@ -411,6 +413,7 @@ pub(crate) fn init(cx: &mut App) {
     cx.set_global(Worn(&hub_themes::themes()[0]));
     cx.set_global(Outside::default());
     cx.set_global(Night::default());
+    cx.set_global(Transparency::default());
     system::init(Platform::current(), cx);
     apply(cx.window_appearance(), cx);
     // The sun goes down without telling anybody.
@@ -458,10 +461,20 @@ impl Style {
             cx.observe_global_in::<ReadingFont>(window, again),
             cx.observe_global_in::<Outside>(window, again),
             cx.observe_global_in::<System>(window, again),
+            cx.observe_global_in::<Transparency>(window, again),
+            // Its corners and its glass depend on where it is and how large.
+            cx.observe_window_bounds(window, |_, window, cx| system::dress(cx.style().dark, window, cx)),
         ]
     }
 
-    pub(crate) fn new(platform: Platform, dark: bool, accent: Accent, theme: &'static Look, fonts: &[String]) -> Self {
+    pub(crate) fn new(
+        platform: Platform,
+        dark: bool,
+        accent: Accent,
+        theme: &'static Look,
+        through: Option<Transparency>,
+        fonts: &[String],
+    ) -> Self {
         let installed = |names: &[&'static str]| names.iter().copied().find(|name| fonts.iter().any(|f| f == name));
         // What the rest of the desktop is written in. An app in another font looks like a page from somewhere else.
         let text = match platform {
@@ -481,7 +494,8 @@ impl Style {
             platform,
             dark,
             on_photo: false,
-            colors: Colors::new(platform, dark, accent, theme.tones.as_ref()),
+            through,
+            colors: Colors::new(platform, dark, accent, theme.tones.as_ref(), through),
             lead: lead(theme.tones.as_ref()),
             theme,
             metrics: Metrics::of(platform, 1.),
@@ -527,7 +541,8 @@ impl Style {
 
     /// The same style with another theme.
     pub(crate) fn wearing(&self, theme: &'static Look, dark: bool, cx: &App) -> Self {
-        let colors = Colors::new(self.platform, dark, cx.global::<System>().accent, theme.tones.as_ref());
+        let accent = cx.global::<System>().accent;
+        let colors = Colors::new(self.platform, dark, accent, theme.tones.as_ref(), self.through);
         Self { dark, colors, lead: lead(theme.tones.as_ref()), theme, ..self.clone() }
     }
 
@@ -578,7 +593,7 @@ fn apply(system: WindowAppearance, cx: &mut App) {
     let scale = cx.global::<TextSize>().scale(cx);
     TEXT_SCALE.store(scale.to_bits(), Relaxed);
     let fonts = cx.text_system().all_font_names();
-    let style = Style::new(Platform::current(), dark, accent, worn(cx), &fonts)
+    let style = Style::new(Platform::current(), dark, accent, worn(cx), seen_through(cx), &fonts)
         .with_text(scale)
         .with_reading(cx.global::<ReadingFont>(), &fonts);
     if cx.try_global::<ActiveStyleGlobal>().is_some_and(|current| *current.0 == style) {
@@ -742,7 +757,7 @@ mod tests {
     fn a_font_that_is_not_there_changes_nothing() {
         let fonts = ["Literata".to_owned()];
         let accent = || Accent::from_one(gpui_kit::rgb(0x0067c0).into());
-        let system = || Style::new(Platform::Windows, false, accent(), &hub_themes::themes()[0], &fonts);
+        let system = || Style::new(Platform::Windows, false, accent(), &hub_themes::themes()[0], None, &fonts);
         let chosen = |name: &str, everywhere| ReadingFont { name: Some(name.to_owned().into()), everywhere };
         assert_eq!(system().with_reading(&chosen("Papyrus", true), &fonts), system());
         let read = system().with_reading(&chosen("Literata", false), &fonts);
