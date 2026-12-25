@@ -18,7 +18,7 @@ use uuid::Uuid;
 
 use super::{
     PEOPLE, TOPICS,
-    care::{self, Care, decides_for, decides_role_of, looked_after_by},
+    care::{self, Care, decides_for, is_offered, looked_after_by},
     first_name,
     one_line::{OneLine, Saved},
 };
@@ -165,6 +165,7 @@ impl Person {
             birthday.map(|birthday| format!("{} on {}", capital(&birthday.words), birthday.day.strftime("%A %-d %B")));
         let role = match &person.account {
             Some(account) => role_in_words(account.role).map(str::to_owned),
+            None if person.removed.is_some() => Some("Account removed".to_owned()),
             None => looked_after_by(person, people, cx).or_else(|| Some("No account".to_owned())),
         };
         let words =
@@ -174,8 +175,15 @@ impl Person {
             Button::new("write", "Message").primary().icon(Icon::Comment).on_click(move |_, _, cx| write_to(id, cx))
         });
         let ask = (self.birthdays.ready().is_some() && birthday.is_none()).then(|| self.ask_birthday(is_me, cx));
-        let invite = (is_in_charge && !has_account).then(|| self.ask_invite(&person.person.name, cx));
-        let care = (decides || decides_role_of(person, cx))
+        let invite = (is_in_charge && !has_account && person.removed.is_none())
+            .then(|| self.ask_invite(&person.person.name, cx));
+        let restore = (is_in_charge && person.removed.is_some()).then(|| {
+            let care = self.care.clone();
+            Button::new("restore", "Restore account")
+                .icon(Icon::Undo)
+                .on_click(move |_, _, cx| care.update(cx, |care, cx| care.ask_to_restore(cx)))
+        });
+        let care = is_offered(person, cx)
             .then(|| Care::button(&self.care, person.clone(), people.to_vec(), birthday.is_some(), cx));
         div().flex().items_center().gap(px(24.)).child(avatar).child(
             div()
@@ -198,6 +206,7 @@ impl Person {
                         )
                         .children(ask)
                         .children(invite)
+                        .children(restore)
                         .children(care),
                 ),
         )

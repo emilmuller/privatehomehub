@@ -89,6 +89,7 @@ pub fn entry(entry: &Entry) -> Option<Shown> {
                 .iter()
                 .map(|change| FileChange { diff: hidden::text(&change.diff), ..change.clone() })
                 .collect(),
+            paper: extras.paper,
         },
         Body::Summary { text, .. } => EntryBody::Summary { text: text.clone() },
     };

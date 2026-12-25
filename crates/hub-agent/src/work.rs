@@ -882,7 +882,7 @@ impl Thread {
                             let result: ComputerResult = serde_json::from_value(result)?;
                             // Files on somebody's own computer are as private as it gets.
                             work.mark_private().await?;
-                            extras = Extras { pictures: result.pictures, changes: result.changes };
+                            extras = Extras { pictures: result.pictures, changes: result.changes, paper: None };
                             if result.failed { Err(Failure(result.output)) } else { Ok(result.output) }
                         }
                     }
@@ -931,6 +931,7 @@ impl Thread {
                 None => return Ok(()),
             },
         };
+        extras.paper = work.paper_of(&call.call.id);
         let (output, failed) = match result {
             Ok(output) => (output, false),
             Err(failure) => (failure.0, true),

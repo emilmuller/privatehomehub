@@ -39,6 +39,8 @@ pub fn router() -> Router<App> {
         .route("/people/{id}/carers", put(look_after))
         .route("/people/{id}/role", put(change_role))
         .route("/people/{id}/invite", post(invite))
+        .route("/people/{id}/account", delete(remove_account))
+        .route("/people/{id}/account/restore", post(restore_account))
         .route("/people/pictures", get(pictures))
         .route(
             "/people/{id}/picture",
@@ -96,9 +98,11 @@ async fn people(
 ) -> Result<Json<Vec<PersonSummary>>, ApiError> {
     let mut accounts: HashMap<_, _> = vault.accounts().await?.into_iter().collect();
     let mut carers = vault.carers().await?;
+    let mut removed: HashMap<_, _> = vault.removed_accounts().await?.into_iter().collect();
     let summary = |person: Person| PersonSummary {
         account: accounts.remove(&person.id),
         carers: carers.remove(&person.id).unwrap_or_default(),
+        removed: removed.remove(&person.id),
         person,
     };
     Ok(Json(home.people().await?.into_iter().map(summary).collect()))
@@ -138,6 +142,7 @@ async fn rename_person(
 /// Only for those without an account. What others made about them stays, such as photos and events.
 async fn remove_person(State(app): State<App>, me: SignedIn, Path(person): Path<Uuid>) -> Result<StatusCode, ApiError> {
     may_look_after(&app, &me, person).await?;
+    app.vault.has_no_removed_account(person).await?;
     app.files.forget_person(person).await?;
     for (user, _) in app.vault.owners().await? {
         app.private_homes.open(user).await?.home.remove_person(person).await?;
@@ -176,6 +181,34 @@ async fn change_role(
             tracing::warn!("Somebody was not told that they are an administrator: {error:#}");
         }
     }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// For somebody who moves out, or a device in the wrong hands. Everything of theirs waits for them, and the hub does
+/// nothing more for them until the account is restored.
+async fn remove_account(
+    State(app): State<App>,
+    me: Administrator,
+    Path(person): Path<Uuid>,
+) -> Result<StatusCode, ApiError> {
+    let user = app.vault.remove_account(&me, person).await?;
+    // Ends what their devices still listen to.
+    app.live.tell(To::User(user), DEVICES);
+    app.agents.let_go(user);
+    app.mail.let_go(user);
+    app.sources.set_resting(user, true);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn restore_account(
+    State(app): State<App>,
+    me: Administrator,
+    Path(person): Path<Uuid>,
+) -> Result<StatusCode, ApiError> {
+    let user = app.vault.restore_account(&me, person).await?;
+    app.mail.take_up(user).await;
+    app.sources.set_resting(user, false);
+    app.agents.clone().resume(vec![(user, person)]).await;
     Ok(StatusCode::NO_CONTENT)
 }
 

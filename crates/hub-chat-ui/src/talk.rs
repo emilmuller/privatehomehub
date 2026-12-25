@@ -3,10 +3,12 @@
 
 use std::{
     collections::{BTreeMap, HashMap},
+    io::Cursor,
     sync::Arc,
 };
 
-use gpui_kit::SharedString;
+use base64::{Engine, engine::general_purpose::STANDARD};
+use gpui_kit::{Image, ImageFormat, SharedString};
 use hub_client::protocol::{
     ai::{
         self as protocol, AiEvent, AiPart, AnswerPart, Call, ChatAnswer, ChatStep, Content, Conversation,
@@ -37,6 +39,11 @@ pub enum Row {
     },
     /// Something to look at and use, in the middle of the answer.
     Piece(Shown),
+    /// A letter that the AI has read, with what the hub would add because of it. `call` is where it did so.
+    Letter {
+        call: SharedString,
+        paper: Uuid,
+    },
     /// The files on somebody's computer that are different now.
     Changed {
         number: usize,
@@ -184,19 +191,38 @@ impl Row {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Said {
     pub text: SharedString,
-    pub images: usize,
+    pub pictures: Arc<[Shot]>,
+    /// What came with it, by id and name.
+    pub files: Arc<[(Uuid, SharedString)]>,
     /// Set while the AI has not seen it, to take it back.
     pub queued: Option<Uuid>,
     /// Still on its way to the hub.
     pub is_sending: bool,
 }
 
+/// A picture that somebody sent, and its width divided by its height, so that it has its place before it is drawn.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Shot {
+    pub picture: Arc<Image>,
+    pub shape: f32,
+}
+
+impl Shot {
+    fn read(media_type: &str, data: &str) -> Option<Self> {
+        let bytes = STANDARD.decode(data).ok()?;
+        let reader = image::ImageReader::new(Cursor::new(&bytes)).with_guessed_format().ok()?;
+        let (width, height) = reader.into_dimensions().ok()?;
+        let picture = Arc::new(Image::from_bytes(ImageFormat::from_mime_type(media_type)?, bytes));
+        Some(Self { picture, shape: width.max(1) as f32 / height.max(1) as f32 })
+    }
+}
+
 impl Said {
     pub fn is_same(&self, other: &Self) -> bool {
-        self.text == other.text && self.images == other.images
+        self.text == other.text && self.pictures.len() == other.pictures.len() && self.files == other.files
     }
 }
 
@@ -402,6 +428,8 @@ pub struct Talk {
     commands: HashMap<String, Arc<RunningCommand>>,
     calls: Vec<Call>,
     queued: Vec<Queued>,
+    /// How those look. Their pictures are only unpacked once.
+    waiting: HashMap<Uuid, Said>,
     /// The message that the AI starts with now. It does not have to wait, so nobody is told that it does.
     next: Option<Uuid>,
     /// Written here, but the hub has not confirmed it.
@@ -416,6 +444,7 @@ struct Came {
     has_failed: bool,
     pictures: Arc<[Picture]>,
     changes: Arc<[FileChange]>,
+    paper: Option<Uuid>,
 }
 
 /// What an event did to a conversation.
@@ -438,6 +467,7 @@ impl Talk {
             commands: details.commands.into_iter().map(|one| (one.call.clone(), Arc::new(one))).collect(),
             calls: details.calls,
             queued: Vec::new(),
+            waiting: HashMap::new(),
             next: None,
             sending: Vec::new(),
             draft: details.draft.unwrap_or_default(),
@@ -579,6 +609,10 @@ impl Talk {
         if self.queued.is_empty() && !is_busy {
             self.next = queued.first().map(|queued| queued.id);
         }
+        let mut before = std::mem::take(&mut self.waiting);
+        let looks =
+            queued.iter().map(|one| (one.id, before.remove(&one.id).unwrap_or_else(|| said(&one.content, None))));
+        self.waiting = looks.collect();
         self.queued = queued;
     }
 
@@ -635,10 +669,11 @@ impl Talk {
                     self.pieces.push(Piece::Interrupted);
                 }
             }
-            EntryBody::Result { call, output, failed, pictures, changes } => {
+            EntryBody::Result { call, output, failed, pictures, changes, paper } => {
                 self.commands.retain(|started_by, command| *started_by != call || command.in_background);
                 let (pictures, changes) = (pictures.into(), changes.into());
-                self.results.insert(call, Came { output: output.into(), has_failed: failed, pictures, changes });
+                let came = Came { output: output.into(), has_failed: failed, pictures, changes, paper };
+                self.results.insert(call, came);
             }
             EntryBody::Summary { .. } => self.pieces.push(Piece::Shortened),
         }
@@ -696,6 +731,11 @@ impl Talk {
                         rows.push(Row::Piece(shown.clone()));
                         continue;
                     }
+                    if let Some(paper) = came.paper {
+                        rows.turn.steps.push(step);
+                        rows.push(Row::Letter { call: id.clone().into(), paper });
+                        continue;
+                    }
                     if state == StepState::Done
                         && let Some(built) = built
                     {
@@ -750,7 +790,9 @@ impl Talk {
         }
         for queued in &self.queued {
             rows.at = made_at(queued.id).unwrap_or(rows.at);
-            rows.push(Row::Person(said(&queued.content, Some(queued.id).filter(|id| self.next != Some(*id)))));
+            let waits = Some(queued.id).filter(|id| self.next != Some(*id));
+            let said = self.waiting.get(&queued.id).cloned();
+            rows.push(Row::Person(Said { queued: waits, ..said.unwrap_or_default() }));
             rows.date();
         }
         for sending in &self.sending {
@@ -763,7 +805,7 @@ impl Talk {
             match rows.all.last() {
                 Some(Row::Work { .. }) => rows.step(thought(SharedString::default(), StepState::Running)),
                 // It is probably done, and the hub says so in a moment.
-                Some(Row::Answer { .. } | Row::Piece(_)) if self.draft == Draft::default() => {}
+                Some(Row::Answer { .. } | Row::Piece(_) | Row::Letter { .. }) if self.draft == Draft::default() => {}
                 _ => rows.push(Row::Beginning),
             }
         }
@@ -899,8 +941,16 @@ pub fn said(content: &[Content], queued: Option<Uuid>) -> Said {
         .iter()
         .filter_map(|c| if let Content::Text { text } = c { Some(text.as_str()) } else { None })
         .collect();
-    let images = content.len() - texts.len();
-    Said { text: texts.join("\n\n").into(), images, queued, is_sending: false }
+    let files = content.iter().filter_map(|content| match content {
+        Content::File { id, name } => Some((*id, name.clone().into())),
+        _ => None,
+    });
+    let files: Arc<[_]> = files.collect();
+    let pictures = content.iter().filter_map(|content| match content {
+        Content::Image { media_type, data } => Shot::read(media_type, data),
+        _ => None,
+    });
+    Said { text: texts.join("\n\n").into(), pictures: pictures.collect(), files, queued, is_sending: false }
 }
 
 fn piece(part: AiPart) -> Option<Piece> {

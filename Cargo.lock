@@ -6645,6 +6645,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "axum",
+ "base64 0.23.1",
  "blake3",
  "croner",
  "futures",
@@ -7128,6 +7129,7 @@ dependencies = [
  "hub-elements-ui",
  "hub-files-ui",
  "hub-local",
+ "hub-papers-ui",
  "hub-ui",
  "image",
  "jiff 1.1.1",
@@ -7260,10 +7262,10 @@ dependencies = [
  "hub-files-ui",
  "hub-mail-ui",
  "hub-messages-ui",
- "hub-papers-ui",
  "hub-ui",
  "hub-weather-ui",
  "jiff 1.1.1",
+ "tracing",
  "uuid",
 ]
 
@@ -7284,6 +7286,7 @@ dependencies = [
  "hub-client",
  "hub-day-ui",
  "hub-elements-ui",
+ "hub-export-ui",
  "hub-files-ui",
  "hub-homes-ui",
  "hub-house-ui",
@@ -7291,7 +7294,6 @@ dependencies = [
  "hub-keeper",
  "hub-mail-ui",
  "hub-messages-ui",
- "hub-papers-ui",
  "hub-posts-ui",
  "hub-release",
  "hub-screens-ui",
@@ -7381,6 +7383,38 @@ dependencies = [
  "tokio",
  "tracing-subscriber",
  "uuid",
+]
+
+[[package]]
+name = "hub-export"
+version = "0.1.0"
+dependencies = [
+ "data-encoding",
+ "futures",
+ "hub-client",
+ "hub-import",
+ "hub-sync",
+ "jiff 1.1.1",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "hub-export-ui"
+version = "0.1.0"
+dependencies = [
+ "async-stream",
+ "futures",
+ "gpui-kit",
+ "hub-app",
+ "hub-client",
+ "hub-export",
+ "hub-messages-ui",
+ "hub-ui",
+ "jiff 1.1.1",
+ "tokio",
 ]
 
 [[package]]
@@ -8067,7 +8101,6 @@ dependencies = [
  "hub-app",
  "hub-calendar-ui",
  "hub-client",
- "hub-media",
  "hub-ui",
  "jiff 1.1.1",
  "tokio",
@@ -8510,6 +8543,7 @@ dependencies = [
  "hub-client",
  "hub-crypto",
  "hub-day",
+ "hub-export",
  "hub-files",
  "hub-home",
  "hub-homes",
@@ -8743,6 +8777,7 @@ dependencies = [
  "anyhow",
  "async-stream",
  "axum",
+ "base64 0.23.1",
  "blake3",
  "bytes",
  "clap",

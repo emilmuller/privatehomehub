@@ -31,6 +31,11 @@ impl DraggedFiles {
         Self { held, ..self.clone() }
     }
 
+    /// Some of them.
+    pub fn only(&self, ids: impl Into<Arc<[Uuid]>>) -> Self {
+        Self { ids: ids.into(), ..self.clone() }
+    }
+
     /// Brings them to this computer, for a place that can only take them from there, such as a chat, where they are
     /// locked with other keys. Folders stay behind.
     pub fn bring(&self, cx: &App) -> Task<Result<Vec<PathBuf>, Error>> {
@@ -42,7 +47,7 @@ impl DraggedFiles {
                 if file.kind == hub_client::protocol::FileKind::Folder {
                     continue;
                 }
-                let folder = folder().join(id.to_string());
+                let folder = for_a_moment().join(id.to_string());
                 tokio::fs::create_dir_all(&folder).await.map_err(|_| Error::Protocol)?;
                 let path = folder.join(crate::open::safe_name(&file.name));
                 session.download(id, &path).await?;
@@ -54,13 +59,14 @@ impl DraggedFiles {
     }
 }
 
-fn folder() -> PathBuf {
+/// Where files are that only have to be on this computer for a moment.
+pub fn for_a_moment() -> PathBuf {
     std::env::temp_dir().join("PrivateHomeHub").join("dragged")
 }
 
 /// What was brought to this computer is of no use any more once somebody leaves, and nobody else should find it.
 pub(crate) fn clean() {
-    let _ = std::fs::remove_dir_all(folder());
+    let _ = std::fs::remove_dir_all(for_a_moment());
 }
 
 impl Render for DraggedFiles {

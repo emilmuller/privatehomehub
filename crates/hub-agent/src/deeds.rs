@@ -298,24 +298,8 @@ pub static DEEDS: &[Deed] = &[
         "/papers",
         Looks,
         "",
-        "Letters, invoices and invitations that someone handed in, and what the hub proposes to add because of them.",
-    ),
-    deed(
-        "letters.hand_in",
-        "POST",
-        "/papers",
-        Mine,
-        "{ files: id[] }",
-        "Has the hub read a letter that is among the files. It then proposes events, reminders and chores.",
-    )
-    .harmless(),
-    deed(
-        "letters.accept",
-        "POST",
-        "/papers/{id}/accept",
-        Shared,
-        "{ id, body: { proposal: id }[] }",
-        "Adds what a letter leads to. Undo it with letters.take_back.",
+        "Letters, invoices and invitations that the hub has read for the person, and what it proposes to add because of \
+         them. read_letter shows one with its buttons.",
     ),
     deed(
         "letters.dismiss",
@@ -323,7 +307,7 @@ pub static DEEDS: &[Deed] = &[
         "/papers/{id}/{proposal}/dismiss",
         Mine,
         "{ id, proposal: id }",
-        "Turns a proposal down. It can still be accepted later.",
+        "Turns a proposal down. The person can still accept it later.",
     ),
     deed(
         "letters.take_back",
@@ -350,8 +334,8 @@ pub static DEEDS: &[Deed] = &[
         "/mail/threads/{id}/remember",
         Mine,
         "{ id }",
-        "Has the hub read a conversation like a letter, and propose events, reminders and bills because of it. For the \
-         rest, see letters.list.",
+        "Has the hub read a conversation like a letter, and propose events, reminders and bills because of it. The \
+         person finds them above the conversation, under Mail.",
     )
     .harmless(),
     deed(
