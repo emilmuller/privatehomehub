@@ -54,13 +54,15 @@ pub fn row(
     first: bool,
     cx: &App,
 ) -> Div {
-    let style = cx.style();
+    let (style, title) = (cx.style(), title.into());
     let words = div()
+        .relative()
         .flex_1()
         .min_w_0()
         .flex()
         .flex_col()
-        .child(div().text_strong(&style).truncate().child(title.into()))
+        .child(place(title.clone()))
+        .child(div().text_strong(&style).truncate().child(title))
         .child(div().text_note(&style).max_w(note_width(&style)).child(text.into()));
     div()
         .flex()

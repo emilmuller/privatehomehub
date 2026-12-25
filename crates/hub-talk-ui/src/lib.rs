@@ -24,8 +24,8 @@ use hub_client::{
 };
 use hub_elements_ui::written::Writings;
 use hub_ui::{
-    ActiveStyle, Avatar, Button, EmojiPicker, Icon, Link, Nearby, PickedEmoji, Reachable, StyledText, Sure, flyout,
-    go_on_with, in_order, smooth, well,
+    ActiveStyle, Avatar, Button, Cheer, EmojiPicker, Icon, Link, Nearby, PickedEmoji, Reachable, StyledText, Sure,
+    cheer, flyout, go_on_with, in_order, smooth, well,
 };
 use jiff::Timestamp;
 use std::{
@@ -292,26 +292,29 @@ impl Conversation {
 
     /// The heart with who gave one. All of it can be pressed.
     fn heart(&self, cx: &mut Context<Self>) -> AnyElement {
-        const BEAT: Duration = Duration::from_millis(320);
+        const BEAT: Duration = Duration::from_millis(420);
         let style = cx.style();
         let c = &style.colors;
         let hearts = self.hearts(cx);
         let is_loved = self.is_loved(cx);
-        let icon = match hearts.is_empty() {
-            true => Icon::Heart.size(px(16.)).plain().text_color(c.text_secondary).into_any_element(),
-            false => Icon::Loved.size(px(16.)).painted().into_any_element(),
-        };
-        let icon = div().flex().flex_none().items_center().justify_center().size(px(20.)).child(icon);
+        let loved = move |size: Pixels| Icon::Loved.size(size).painted();
+        let icon = div().flex().flex_none().items_center().justify_center().size(px(20.));
         let icon = match self.beats {
-            0 => icon.into_any_element(),
+            _ if hearts.is_empty() => {
+                icon.child(Icon::Heart.size(px(16.)).plain().text_color(c.text_secondary)).into_any_element()
+            }
+            0 => icon.child(loved(px(16.))).into_any_element(),
+            _ if !is_loved => icon.child(loved(px(16.))).into_any_element(),
             beats => icon
-                .with_animation(("beat", beats), Animation::new(BEAT), |this, t| {
-                    // Up a little and back down, once.
-                    let lift = (t * std::f32::consts::PI).sin() * (1. - t);
-                    this.relative().top(px(-7. * lift))
+                .with_animation(("beat", beats), Animation::new(BEAT), move |this, t| {
+                    // From nearly nothing to larger than it is, and back.
+                    let size = 1. - (-5. * t).exp() * (7. * t).cos() * 0.8 * (1. - t);
+                    this.child(loved(px(16. * size)))
                 })
                 .into_any_element(),
         };
+        let cheers = cheer(Cheer::Hearts, if is_loved { self.beats } else { 0 }, px(20.));
+        let icon = div().relative().flex_none().child(icon).children(cheers);
         let words = if hearts.is_empty() { "Like".to_owned() } else { lovers(&hearts, my_id(cx)) };
         div()
             .flex()

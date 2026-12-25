@@ -17,7 +17,10 @@ use hub_ui::{
 };
 use uuid::Uuid;
 
-use crate::{reading::Leads, words::edited};
+use crate::{
+    reading::Leads,
+    sign::{sign, sign_that_travels},
+};
 
 /// As many as somebody can take in at a glance.
 const PAGES: usize = 6;
@@ -247,7 +250,7 @@ impl Overview {
                     .flex_col()
                     .gap(px(5.))
                     .min_w_0()
-                    .h(high(128.))
+                    .h(high(148.))
                     .p(px(16.))
                     .rounded(style.metrics.card_radius)
                     .bg(c.card)
@@ -259,12 +262,16 @@ impl Overview {
                     .child(
                         div()
                             .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .child(seen_by_icon(of).size(px(14.)).flex_none().text_color(c.text_tertiary))
-                            .child(div().flex_1().min_w_0().text_strong(&style).truncate().child(card.name.clone()))
-                            .when(card.open > 0, |this| this.child(badge(card.open as usize, &style))),
+                            .items_start()
+                            .pb(px(5.))
+                            .child(sign_that_travels(card, px(36.), cx))
+                            .child(div().flex_1())
+                            .child(match card.open {
+                                0 => seen_by_icon(of).size(px(14.)).text_color(c.text_tertiary).into_any_element(),
+                                open => badge(open as usize, &style).into_any_element(),
+                            }),
                     )
+                    .child(div().text_strong(&style).truncate().child(card.name.clone()))
                     .child(
                         div()
                             .flex_1()
@@ -274,12 +281,6 @@ impl Overview {
                             .text_color(c.text_secondary)
                             .line_clamp(2)
                             .child(card.about.clone()),
-                    )
-                    .child(
-                        div()
-                            .text_caption(&style)
-                            .truncate()
-                            .child(edited(card.changed_by.as_deref(), card.changed_at)),
                     )
                     .rise(("tile", turn), turn)
                     .into_any_element()
@@ -310,7 +311,6 @@ impl Overview {
                 if !edit.why.is_empty() {
                     about.insert(1, edit.why.clone());
                 }
-                let front = if edit.by.is_some() { Icon::Person } else { Icon::Assistant };
                 // Only the last change of a removed page offers it.
                 let is_last = !edits[..at].iter().any(|later| later.page == page);
                 let actions = (edit.is_gone && is_last).then(|| {
@@ -320,7 +320,11 @@ impl Overview {
                         .on_click(cx.listener(move |this, _, _, cx| this.restore(&edit, cx)))
                         .into_any_element()
                 });
-                let front = front.size(px(16.)).text_color(c.text_tertiary);
+                let card = self.cards.ready().and_then(|cards| cards.iter().find(|card| card.id == page));
+                let front = match card {
+                    Some(card) => sign(card, px(20.), cx).into_any_element(),
+                    None => Icon::Delete.size(px(18.)).text_color(c.text_tertiary).into_any_element(),
+                };
                 let line = row(front, edit.name.clone(), about.join(" · "), actions.into_iter().collect(), at == 0, cx);
                 match edit.is_gone {
                     true => line.into_any_element(),

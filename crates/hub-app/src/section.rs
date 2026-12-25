@@ -113,12 +113,20 @@ pub struct Part {
     pub icon: Icon,
     /// Shows it on the page.
     pub enter: Option<fn(&mut Window, &mut App)>,
+    /// What stands above it there. See [`hub_ui::place`].
+    pub title: &'static str,
 }
 
 impl Part {
     /// One that is in view as soon as the page is.
     pub const fn of(name: &'static str, icon: Icon) -> Self {
-        Self { name, icon, enter: None }
+        Self { name, icon, enter: None, title: name }
+    }
+
+    /// Where the page calls it something else than what most people look for.
+    pub const fn titled(mut self, title: &'static str) -> Self {
+        self.title = title;
+        self
     }
 
     pub const fn entered(mut self, enter: fn(&mut Window, &mut App)) -> Self {

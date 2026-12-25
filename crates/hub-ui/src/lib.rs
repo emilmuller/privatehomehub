@@ -11,16 +11,19 @@
 //! - What the graphics card draws and what moves by itself is a [`live::Live`].
 //! - What appears uses [`motion::Rise`]. Controls bring their own movement.
 //! - One page takes the place of another with [`turns`], which waits until the next one is there.
+//! - A page about somebody has the colors of their picture behind its top, see [`screen_about`].
 //! - What is longer than its place uses [`Scrolls`], which brings a bar that shows where you are.
 //!
 //! To see the app in another light, start it with `HUB_THEME` set to `light` or `dark`. `HUB_STYLE` set to `windows`,
 //! `macos` or `gnome` shows how it looks on another system.
 
+mod ambience;
 mod arranged;
 mod assistant_icon;
 mod busy;
 mod button;
 mod cancel;
+mod cheer;
 mod choose;
 mod chosen;
 mod code_colors;
@@ -69,6 +72,7 @@ mod region;
 mod scene;
 mod scroll;
 mod search;
+mod settle;
 mod shortcuts;
 mod sign;
 mod slider;
@@ -79,16 +83,19 @@ mod system;
 mod taskbar;
 mod theme_preview;
 mod tick;
+mod travel;
 mod turn;
 mod watch;
 mod window;
 mod window_icon;
 
+pub use ambience::screen_about;
 pub use arranged::{Arranged, set_arranged};
 pub use assistant_icon::AssistantIcon;
 pub use busy::{Busy, share_ring};
 pub use button::{Button, Kind, Link};
 pub use cancel::cancel;
+pub use cheer::{Cheer, cheer};
 pub use choose::{
     Choice, DateField, Menu, ON_OFF, Picked, Pictured, RightClickMenu, Segmented, date_state, floats, flyout, menu,
     menu_at, menu_layer, on_off, open_menu, options, switch,
@@ -112,8 +119,9 @@ pub use file_kind::{is_markdown, is_text};
 pub use focus::{KeyboardFocus, Reachable, ring_inside};
 pub use frame::{
     Edge, KnownSides, Side, Toolbar, WindowMenu, drag_area, forget_window, list_title, page_bounds, page_width, screen,
-    set_corner, set_rail, set_strip, show_window_menu, side, side_heading, side_icon, side_item, side_item_with,
-    side_title, side_width, side_widths, status_bar, to_go_to, up_and_down, window_menu_arrow, window_menu_button,
+    screen_behind, set_corner, set_rail, set_strip, show_window_menu, side, side_heading, side_icon, side_item,
+    side_item_with, side_title, side_width, side_widths, status_bar, to_go_to, up_and_down, window_menu_arrow,
+    window_menu_button,
 };
 pub use glass::{FLOATING_SHADOW, floating_sheet, glass, melt, pane, paper, raised, sheet, well};
 pub use glide::{glides, takes_steps};
@@ -140,12 +148,13 @@ pub use parts::{
 };
 pub use passing::passing;
 pub use peek::{Close, Peek};
-pub use people::{Avatar, Changeable, GROUP, Portrait, Profile, colors_of, home_sign, together};
+pub use people::{Avatar, Changeable, GROUP, Portrait, Profile, colors_of, home_sign, home_sign_of, together};
 pub use pull::{pull_edge, pulled};
 pub use region::{Region, region};
 pub use scene::expect_scene;
 pub use scroll::{Scrolls, place, scroll_to_place, with_bar};
 pub use search::search_key;
+pub use settle::{Settles, Settling, settling};
 pub use shortcuts::{Shortcuts, key_caps, shortcut, show_shortcuts};
 pub use sign::Sign;
 pub use slider::Slider;
@@ -163,6 +172,7 @@ pub use taskbar::{
 };
 pub use theme_preview::ThemePreview;
 pub use tick::Tick;
+pub use travel::{Travels, travels};
 pub use turn::{Arrival, Coming, PATIENCE, Turn, turns};
 pub use watch::mark;
 pub use window::{

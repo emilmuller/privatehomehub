@@ -9,7 +9,7 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, Button, Card, Icon, Notice, Painting, Picked, Scrolls, Sky, StyledText, Tone, Toolbar, home_place,
-    menu, paper, row, screen, smooth,
+    menu, paper, row, screen, screen_about, smooth,
 };
 use jiff::ZonedDateTime;
 use uuid::Uuid;
@@ -353,6 +353,7 @@ impl Render for HomesPage {
         let trouble = self.trouble.clone().map(|words| Notice::new(Tone::Critical, words));
         let trouble = smooth("trouble").in_gap(px(18.)).children(trouble);
         let page = div().flex().flex_col().gap(px(18.)).max_w(px(WIDTH)).mx_auto();
+        let name = one.as_ref().map(|home| home.name.clone());
         let (toolbar, content) = match (one, &self.homes) {
             (Some(home), Loaded::Ready(homes)) => {
                 let content = page.child(trouble).child(one::page(&home, homes, is_in_charge, cx));
@@ -369,6 +370,9 @@ impl Render for HomesPage {
         };
         let id = SharedString::from(showing.map_or_else(|| "homes".to_owned(), |home| format!("home-{home}")));
         let content = div().id(id).size_full().scrolls().px(px(28.)).pt(px(20.)).pb(px(36.)).child(content);
-        screen(toolbar.inner(), content, cx)
+        match name {
+            Some(name) => screen_about(None, &name, toolbar.inner(), content, cx),
+            None => screen(toolbar.inner(), content, cx),
+        }
     }
 }

@@ -1,4 +1,5 @@
 mod albums;
+mod front;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -11,9 +12,9 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, App, Bounds, ClickEvent, Context, Div, ElementId, Entity, FocusHandle, Hsla, KeyDownEvent,
+    Anchor, AnyElement, App, Bounds, ClickEvent, Context, Div, ElementId, Entity, FocusHandle, KeyDownEvent,
     MouseButton, MouseDownEvent, Pixels, Point, Role, ScrollEvent, ScrollHandle, SharedString, Stateful, Task, Window,
-    div, point, px, size, white,
+    div, point, px, size,
 };
 use hub_app::{
     Account, AddWho, BRING, Create, DraggedFiles, Loaded, OtherHomes, Section, ToShare, ask_hub, can_undo,
@@ -31,18 +32,17 @@ use hub_client::{
 };
 use hub_talk_ui::Listener;
 use hub_ui::{
-    ActiveStyle, AfterClick, AskName, Avatar, Button, Chosen, Edge, Field, Icon, Kind, Lasso, Lassoed, ListKey,
-    ListKeys, Notice, Picked, Reachable, Scrolls, Side, StyledText, Tone, Toolbar, begin_lasso, chosen_bar,
-    give_up_lasso, high, is_searching, lasso, list_room,
-    motion::{mix, spring},
-    on_scrolled, open_menu, page_width, progress_ring, pt, screen, side, side_icon, side_item, side_title, smooth,
-    switch, with_list,
+    ActiveStyle, AfterClick, AskName, Button, Chosen, Edge, Field, Icon, Kind, Lasso, Lassoed, ListKey, ListKeys,
+    Notice, Picked, Scrolls, Side, StyledText, Tone, Toolbar, begin_lasso, chosen_bar, give_up_lasso, high,
+    is_searching, lasso, list_room, motion::Rise, on_scrolled, open_menu, page_width, progress_ring, pt, screen, side,
+    side_icon, side_item, side_title, smooth, switch, with_list,
 };
 use jiff::{Timestamp, ToSpan, civil::Date, tz::TimeZone};
 use uuid::Uuid;
 
+use self::front::RING;
 use crate::{
-    cover::{follow, photo, portrait as portrait_of, shade},
+    cover::{follow, portrait},
     files::as_photo,
     library::Library,
     on_home::show_on_home,
@@ -165,6 +165,8 @@ pub struct Photos {
     /// Something changed since the last round began.
     outdated: bool,
     showing: Showing,
+    /// How many places somebody has been to. The photos of each fade in once.
+    visit: usize,
     /// What the current place shows, in order. `None` while it is on its way.
     shown: Option<Arc<Vec<WallPhoto>>>,
     /// Why there is nothing to show.
@@ -182,6 +184,8 @@ pub struct Photos {
     scroll: ScrollHandle,
     /// What is free on the right for the years.
     rail: f32,
+    /// How high that is what is above the wall and scrolls with it.
+    lead: f32,
     dragging_rail: bool,
     chosen: Chosen,
     /// Says who is in all that are chosen.
@@ -258,6 +262,8 @@ impl Photos {
             row: 3,
             scroll: ScrollHandle::new(),
             rail: RAIL,
+            lead: 0.,
+            visit: 0,
             dragging_rail: false,
             chosen: Chosen::default(),
             add_who,
@@ -380,6 +386,7 @@ impl Photos {
         // What was found before stays until there is something new.
         if !matches!((&self.showing, &to), (Showing::Found(_), Showing::Found(_))) {
             self.shown = None;
+            self.visit += 1;
         }
         self.showing = to;
         self.failed = None;
@@ -511,7 +518,7 @@ impl Photos {
     fn place_on_window(&self, index: usize) -> Option<Bounds<Pixels>> {
         let (left, top, width, height) = self.layout.find(index)?;
         let view = self.scroll.bounds();
-        let origin = point(px(left + EDGE), px(top + self.lead())) + self.scroll.offset() + view.origin;
+        let origin = point(px(left + EDGE), px(top + self.lead)) + self.scroll.offset() + view.origin;
         let place = Bounds::new(origin, size(px(width), px(height)));
         place.intersects(&view).then_some(place)
     }
@@ -520,7 +527,7 @@ impl Photos {
     fn reveal(&mut self, photo: Uuid, cx: &mut Context<Self>) {
         if let Some((_, top, _, height)) = self.index_of(photo).and_then(|index| self.layout.find(index)) {
             let view = self.scroll.bounds().size.height.as_f32();
-            let (top, offset) = (top + self.lead(), -self.scroll.offset().y.as_f32());
+            let (top, offset) = (top + self.lead, -self.scroll.offset().y.as_f32());
             if top < offset || top + height > offset + view {
                 self.scroll_to(top - (view - height) / 2.);
             }
@@ -531,11 +538,6 @@ impl Photos {
     fn scroll_to(&self, y: f32) {
         let most = self.scroll.max_offset().y.as_f32();
         self.scroll.set_offset(point(px(0.), px(-y.clamp(0., most.max(0.)))));
-    }
-
-    /// What is above the wall and scrolls with it.
-    fn lead(&self) -> f32 {
-        if self.showing == Showing::Timeline && !self.memories.is_empty() { MEMORIES } else { 0. }
     }
 
     fn resize_rows(&mut self, by: isize, cx: &mut Context<Self>) {
@@ -632,7 +634,7 @@ impl Photos {
     }
 
     fn first_in_view(&self) -> usize {
-        let top = -self.scroll.offset().y.as_f32() - self.lead();
+        let top = -self.scroll.offset().y.as_f32() - self.lead;
         self.layout.touched((f32::MIN, top), (f32::MAX, f32::MAX)).next().unwrap_or(0)
     }
 
@@ -640,7 +642,7 @@ impl Photos {
     fn bring_into_view(&self, index: usize) {
         const AIR: f32 = 16.;
         let Some((_, top, _, height)) = self.layout.find(index) else { return };
-        let (top, view) = (top + self.lead(), self.scroll.bounds().size.height.as_f32());
+        let (top, view) = (top + self.lead, self.scroll.bounds().size.height.as_f32());
         let offset = -self.scroll.offset().y.as_f32();
         if top - AIR < offset {
             self.scroll_to(top - AIR);
@@ -653,7 +655,7 @@ impl Photos {
     /// With Shift, anywhere.
     fn press_on_nothing(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let at = on_scrolled(&self.scroll, event.position);
-        let on_wall = self.is_wall() && self.shown.is_some() && at.y.as_f32() > self.lead();
+        let on_wall = self.is_wall() && self.shown.is_some() && at.y.as_f32() > self.lead;
         let spot = Bounds::new(at, size(px(0.), px(0.)));
         if on_wall && (event.modifiers.shift || self.within(spot, window, cx).is_empty()) {
             let chosen: Vec<Uuid> = self.chosen.iter().copied().collect();
@@ -1033,6 +1035,8 @@ impl Photos {
         let is_searching = is_searching(&self.search, window, cx);
         let mut toolbar = match is_narrow && is_searching {
             true => Toolbar::new("").inner(),
+            // What has its name on a cover says the rest there.
+            false if self.has_front() => Toolbar::new(title).inner(),
             false => Toolbar::new(title).detail(detail).inner(),
         };
         if matches!(self.showing, Showing::Album(_) | Showing::Person(_) | Showing::Memory(_) | Showing::Found(_)) {
@@ -1043,10 +1047,6 @@ impl Photos {
                 _ => "All photos",
             };
             toolbar = toolbar.inside(name, cx.listener(move |this, _, window, cx| this.go(above.clone(), window, cx)));
-        }
-        // What comes and goes stands first, so that nothing else moves with it.
-        if let Some(recognition) = self.recognition(cx) {
-            toolbar = toolbar.right(div().pr(px(8.)).child(recognition));
         }
         if let Showing::Album(id) = self.showing
             && let Some(album) = self.album(id).filter(|album| album.home.is_none())
@@ -1207,62 +1207,10 @@ impl Photos {
         Some(format!("{days}, {}", photos(shown.len() as u64)).into())
     }
 
-    fn card(&self, n: usize, card: Card, height: Pixels, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let style = cx.style();
-        let radius = style.metrics.card_radius;
-        let on_wall = card.cover.and_then(|cover| self.photo(cover)).cloned();
-        let away = card.front.is_some();
-        let cover = card.front.or(on_wall);
-        let hovered = window.use_keyed_state(("card", n), cx, |_, _| false);
-        let lift = spring(("card-lift", n), f32::from(*hovered.read(cx)), window, cx);
-        let opens = card.opens;
-        let title = card.title.clone();
-        let album = if let Showing::Album(id) = &opens { Some(*id) } else { None };
-        div()
-            .id(("card", n))
-            .role(Role::Button)
-            .aria_label(card.title.clone())
-            .relative()
-            .flex_1()
-            .min_w(px(120.))
-            .h(height)
-            .rounded(radius)
-            .bg(style.colors.control_disabled)
-            .on_hover(move |over, _, cx| {
-                hovered.update(cx, |hovered, cx| {
-                    *hovered = *over;
-                    cx.notify();
-                })
-            })
-            .on_click(cx.listener(move |this, _, window, cx| this.go(opens.clone(), window, cx)))
-            .when_some(album.filter(|_| !away), |this, album| {
-                this.on_mouse_down(MouseButton::Right, album_menu(album, title.clone()))
-            })
-            .when(card.cover.is_none(), |this| {
-                let sign = Icon::Album.size(px(32.)).text_color(style.colors.text_tertiary);
-                this.child(div().absolute().inset_0().flex().items_center().justify_center().pb(px(28.)).child(sign))
-            })
-            .children(cover.map(|cover| photo(&cover, false, radius, mix(1., 1.05, lift), &self.pictures, window, cx)))
-            .child(shade(radius, 0.72))
-            .reachable(cx)
-            .child(
-                div()
-                    .absolute()
-                    .left(px(18.))
-                    .right(px(18.))
-                    .bottom(px(14.))
-                    .child(
-                        div().text_caption(&style).text_color(Hsla { a: 0.82, ..white() }).truncate().child(card.text),
-                    )
-                    .child(div().text_subtitle(&style).text_color(white()).truncate().child(card.title)),
-            )
-            .into_any_element()
-    }
-
     fn strips(&self, shown: &Arc<Vec<WallPhoto>>, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let style = cx.style();
         let view = self.scroll.bounds().size.height.max(px(400.)).as_f32();
-        let top = -self.scroll.offset().y.as_f32() - self.lead();
+        let top = -self.scroll.offset().y.as_f32() - self.lead;
         // Half a window more on either side, so that pictures are there when they come into view.
         let layout = self.layout.clone();
         let away = self.viewer.as_ref().map(|viewer| viewer.read(cx).current());
@@ -1356,7 +1304,7 @@ impl Photos {
         if !self.has_years() {
             return None;
         }
-        let (lead, total) = (self.lead(), self.layout.height + self.lead());
+        let (lead, total) = (self.lead, self.layout.height + self.lead);
         let mut years: Vec<(i16, f32)> = Vec::new();
         for strip in &self.layout.strips {
             if let What::Month(month, _) = strip.what
@@ -1564,14 +1512,19 @@ impl Photos {
             Showing::Order => return self.order.clone().into_any_element(),
             _ => {}
         }
+        let view = self.scroll.bounds().size.height;
+        let front = self.front(width, view, cx);
+        self.lead = front.as_ref().map_or(0., |(height, _)| *height);
+        let front = front.map(|(_, front)| front);
         let Some(shown) = self.shown.clone() else {
-            return match &self.failed {
+            let rest = match &self.failed {
                 Some(why) => failed("Couldn't load these photos", why),
                 None => self.missing(&self.wall, "Couldn't load your photos", cx),
             };
+            return div().children(front).child(rest).into_any_element();
         };
         if shown.is_empty() {
-            return self.nothing(cx);
+            return div().children(front).child(self.nothing(cx)).into_any_element();
         }
         let timeline = self.showing == Showing::Timeline;
         self.rail = if width < ROOM_FOR_YEARS { EDGE } else { RAIL };
@@ -1582,7 +1535,10 @@ impl Photos {
             self.laid_out = Some((inner, row));
         }
         let memories = if timeline { self.memories.clone() } else { Vec::new() };
-        let lead = (!memories.is_empty()).then(|| {
+        if !memories.is_empty() {
+            self.lead = MEMORIES;
+        }
+        let memories = (!memories.is_empty()).then(|| {
             let cards: Vec<AnyElement> = memories
                 .into_iter()
                 .take((inner / MEMORY) as usize)
@@ -1592,7 +1548,8 @@ impl Photos {
             div().h(px(MEMORIES)).pl(px(EDGE)).pr(px(self.rail)).flex().gap(px(12.)).pt(px(12.)).children(cards)
         });
         let strips = self.strips(&shown, window, cx);
-        div().children(lead).child(div().relative().h(px(self.layout.height + 60.)).children(strips)).into_any_element()
+        let wall = div().relative().h(px(self.layout.height + 60.)).children(strips).rise(("visit", self.visit), 0);
+        div().children(memories.map(IntoElement::into_any_element).or(front)).child(wall).into_any_element()
     }
 
     fn everybody(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -1603,12 +1560,12 @@ impl Photos {
             .map(|person| {
                 let known = self.known(person.person.id);
                 let (portrait, count) = known.map_or((None, 0), |known| (known.portrait, known.count));
-                self.somebody(person.person.id, person.person.name, portrait, count, None, window, cx)
+                self.somebody(person.person.id, person.person.name, portrait, count, None, cx)
             })
             .collect();
         let contacts: Vec<AnyElement> = contacts
             .into_iter()
-            .map(|it| self.somebody(it.contact, it.name, Some(it.portrait), it.count, Some(it.audience), window, cx))
+            .map(|it| self.somebody(it.contact, it.name, Some(it.portrait), it.count, Some(it.audience), cx))
             .collect();
         let contacts = (!contacts.is_empty()).then(|| {
             let heading = div().px(px(EDGE)).text_subtitle(&style).child("Contacts");
@@ -1629,7 +1586,6 @@ impl Photos {
     }
 
     /// Somebody as they look in photos, and in how many of them they are. A contact says who can see it.
-    #[allow(clippy::too_many_arguments)]
     fn somebody(
         &self,
         id: Uuid,
@@ -1637,20 +1593,10 @@ impl Photos {
         portrait: Option<FaceIn>,
         count: u64,
         seen_by: Option<Audience>,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let style = cx.style();
-        let ring = px(112.);
-        let portrait = match portrait.and_then(|it| Some((self.photo(it.file)?, it.face))) {
-            Some((of, Some(face))) => {
-                div().relative().size(ring).child(portrait_of(of, face, ring / 2., &self.pictures, window, cx))
-            }
-            Some((of, None)) => {
-                div().relative().size(ring).child(photo(of, false, ring / 2., 1., &self.pictures, window, cx))
-            }
-            None => div().child(Avatar::new(name.clone()).of(seen_by.is_none().then_some(id)).size(ring)),
-        };
+        let portrait = self.face(id, &name, portrait, seen_by.is_none(), px(RING));
         let seen_by = seen_by.map(|audience| {
             let words = format!("Visible to: {}", seen_by_whom(audience, cx));
             div()
@@ -1729,7 +1675,7 @@ impl Photos {
                     .rounded_full()
                     .child(icon.size(px(16.)))
             };
-            let face = portrait_of(of, guess.face, px(15.), &self.pictures, window, cx);
+            let face = portrait(of, guess.face, px(15.), &self.pictures, window, cx);
             let card = div()
                 .flex()
                 .flex_none()
@@ -1955,7 +1901,7 @@ impl Lassoed for Photos {
     fn within(&self, area: Bounds<Pixels>, _: &Window, _: &Context<Self>) -> Vec<Uuid> {
         let Some(shown) = &self.shown else { return Vec::new() };
         let (left, right) = (area.left().as_f32() - EDGE, area.right().as_f32() - EDGE);
-        let (top, bottom) = (area.top().as_f32() - self.lead(), area.bottom().as_f32() - self.lead());
+        let (top, bottom) = (area.top().as_f32() - self.lead, area.bottom().as_f32() - self.lead);
         self.layout.touched((left, top), (right, bottom)).filter_map(|index| Some(shown.get(index)?.id)).collect()
     }
 

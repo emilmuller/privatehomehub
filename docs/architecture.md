@@ -615,6 +615,8 @@ There is one way to build something, and that is a program (`hub-screens`). Befo
 
 **Lines go to their new place.** A list whose lines can come, go or move is `in_order("devices", gap, lines)` (`hub-ui/src/order.rs`), where each line has a key that stays the same, such as its id. When a chat gets a message, it glides to the top and the others make room. A tree is `branches(id, gap, lines)`. A `uniform_list` only draws what is in view: its page keeps an `Order`, tells it the keys before each time it draws the list, and draws each cell with `Order::cell`, see Files.
 
+**What somebody clicks goes along to the page that it opens.** A picture that is on both pages is `travels(key, size, draw)` (`hub-ui/src/travel.rs`) on each of them, with the same key: it flies from its place on the one to its place on the other, and back. For somebody's picture that is `Avatar::travels`. The cover of an album does it with the words on it (`photos/front.rs`). `draw` gets the size that it has on the way. Use it where one page takes the place of the other, and not for a list with a page beside it.
+
 **Esc leaves things as they were.** Make every “Cancel” with `Button::cancel`. As long as it's shown, Esc does the same, wherever somebody types. In a dialog Esc closes a question inside it first.
 
 **What it costs** counts as well, because the app is open all day. The picture is only drawn again when something in it moves, and only while the window is the one in use. Three things to know about gpui: a view can be drawn again without the one around it, so what it depends on has to be in an entity or a global, which gpui remembers that it has read. A view inside `.cached(...)` loses its window buttons on Windows, so only what lies below the title bar may be in one.

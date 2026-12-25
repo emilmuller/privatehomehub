@@ -258,7 +258,7 @@ fn go(goal: Goal, then: Option<Then>, cx: &mut App) {
         Goal::Part(id, name) => {
             let part = section(id).and_then(|section| section.parts.iter().find(|part| part.name == name));
             let enter = part.and_then(|part| part.enter).map(|enter| Box::new(enter) as Then);
-            scroll_to_place(name, cx);
+            scroll_to_place(part.map_or(name, |part| part.title), cx);
             return go(Goal::Section(id), enter, cx);
         }
         Goal::Screen(id) => return go_to_program(Screens::all(cx).read(cx).whereabouts(id), then, cx),

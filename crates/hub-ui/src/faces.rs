@@ -77,6 +77,10 @@ impl Faces {
         cx.global::<Self>().0.contains_key(&person)
     }
 
+    pub(crate) fn whole(&self, person: Uuid) -> Option<Arc<RgbaImage>> {
+        Some(self.0.get(&person)?.whole.clone())
+    }
+
     /// Everybody with a picture.
     pub fn people(cx: &App) -> Vec<Uuid> {
         cx.global::<Self>().0.keys().copied().collect()

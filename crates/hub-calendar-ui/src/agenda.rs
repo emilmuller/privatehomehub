@@ -171,7 +171,7 @@ fn row(
                 .items_center()
                 .gap(px(8.))
                 .children(match done(occurrence) {
-                    Some(_) => circle(occurrence, 18., tint, cx),
+                    Some(_) => circle(occurrence, 18., tints.of(occurrence, cx), cx),
                     None => page.icon(occurrence, 20.).map(IntoElement::into_any_element),
                 })
                 .child(
