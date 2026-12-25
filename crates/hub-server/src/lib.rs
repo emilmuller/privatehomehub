@@ -49,7 +49,7 @@ use hub_day::Days;
 use hub_facts::Facts;
 use hub_files::{Files, SharedAlbums, SharedFiles};
 use hub_front::Fronts;
-use hub_home::{PrivateHomes, RestorePoints};
+use hub_home::{Entry, Journal, PrivateHome, PrivateHomes};
 use hub_homes::Homes;
 use hub_index::Index;
 use hub_internet::Internet;
@@ -213,12 +213,14 @@ impl Hub {
         )
         .await?;
 
+        let journal = Journal::new(databases.home.clone(), databases.private_homes.clone());
         let weather = WeatherService::open(
             data.join("weather"),
             config.weather_service.as_deref().map(hub_weather::Services::all_at).unwrap_or_default(),
             databases.home.clone(),
             databases.vault.clone(),
             live.clone(),
+            journal.clone(),
         )?;
         // Only one, because each writes all of it.
         let safe = secrets.safe()?;
@@ -250,7 +252,7 @@ impl Hub {
             Arc::new(NightSky::new(weather.clone())),
             Arc::new(files.clone()),
         ]);
-        let atlas = Atlas::new(data.join("map"), config.map.clone())?;
+        let atlas = Atlas::new(data.join("map"), config.map.clone(), Some(journal.clone()))?;
         let internet = Internet::new(!config.allow_local_web)?;
         // Only one, because somebody may be signing in to one of them.
         let outside_accounts = Accounts::new(safe.clone(), internet.clone(), config.sign_in_service.clone());
@@ -338,6 +340,7 @@ impl Hub {
             secrets.backup_key()?,
             era.clone(),
             live.clone(),
+            journal.clone(),
         )?;
 
         let calendars = Calendars::new(
@@ -395,6 +398,7 @@ impl Hub {
             data: data.clone(),
             left_out: programs::LEFT_OUT,
             home: databases.home.clone(),
+            journal: journal.clone(),
             live: live.clone(),
             is_busy: Box::new(move || {
                 let calls = calls.clone();
@@ -518,7 +522,7 @@ impl Hub {
             away: away.clone(),
             apps: Apps::new(databases.vault.clone(), door, app::AREAS.to_vec(), !config.allow_local_web)?,
             live: live.clone(),
-            map: place::Map::new()?,
+            map: place::Map::new(journal.clone())?,
             atlas,
             index: index.clone(),
             search_models: search_models.clone(),
@@ -543,6 +547,8 @@ impl Hub {
                 trial::is_no_worse(&data, trial::troubles(&inside, &databases).await?)?;
                 programs::is_proven(&programs, &data)?;
                 tracing::info!("Version {} works", hub_release::VERSION);
+                let said = format!("Updated the hub to version {}", hub_release::VERSION);
+                journal.write(None, Entry::hub("update", said)).await;
             }
             None => programs::write_shape(&data)?,
         }
@@ -582,8 +588,10 @@ impl Hub {
         let mut first_jobs = Jobs::new(&crashes);
         first_jobs.keep(
             "Storage and backup",
-            (databases.restore_points.clone(), databases.private_homes.clone()),
-            |(shared, private)| automatic_restore_points(shared, private),
+            (databases.home.clone(), databases.restore_points.clone(), databases.private_homes.clone(), journal),
+            |(home, points, private, journal)| {
+                automatic_restore_points(PrivateHome { home, restore_points: points }, private, journal)
+            },
         );
         first_jobs.keep("Calendar", calendars.clone(), Calendars::keep_up);
         first_jobs.keep("Calendar", calendars.clone(), Calendars::keep_in_line);
@@ -845,17 +853,21 @@ async fn tell_about_models(agents: Agents, vault: Vault) {
 }
 
 /// Checks every hour, because a computer at home is not always on when the day is over.
-async fn automatic_restore_points(shared: RestorePoints, private: PrivateHomes) {
+async fn automatic_restore_points(shared: PrivateHome, private: PrivateHomes, journal: Journal) {
     let mut hours = tokio::time::interval(Duration::from_secs(60 * 60));
     loop {
         hours.tick().await;
-        let private = private.opened().into_iter().map(|home| home.restore_points);
-        for points in std::iter::once(shared.clone()).chain(private) {
-            match points.create_if_due(SignedDuration::from_hours(24)).await {
-                Ok(Some(_)) => tracing::info!("Made a daily restore point"),
-                Ok(None) => {}
-                Err(error) => tracing::error!("A daily restore point failed: {error}"),
-            }
+        for PrivateHome { home, restore_points } in std::iter::once(shared.clone()).chain(private.opened()) {
+            let made = match restore_points.create_if_due(SignedDuration::from_hours(24)).await {
+                Ok(Some(_)) => Entry::hub("restore-point", "Created a restore point"),
+                Ok(None) => continue,
+                Err(error) => {
+                    tracing::error!("A daily restore point failed: {error}");
+                    Entry::hub("restore-point", "Couldn't create a restore point")
+                        .failed("The database reported a problem")
+                }
+            };
+            journal.write_into(&home, made.because("Once a day, if something changed")).await;
         }
     }
 }

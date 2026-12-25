@@ -201,7 +201,8 @@ impl AppearancePage {
             let everywhere = name.is_some() && cx.global::<ReadingFont>().everywhere;
             look::set_reading_font(ReadingFont { name, everywhere }, cx);
         };
-        let own = ReadingFont::OWN.map(|(name, _)| (SharedString::from(name), name));
+        // Its longer name takes two lines, and the samples would no longer be equally high.
+        let own = ReadingFont::OWN.map(|(name, _)| (SharedString::from(name), name.trim_end_matches(" Next")));
         let samples = [(style.system_font.clone(), "System")].into_iter().chain(own).map(|(font, name)| {
             let sample = div()
                 .flex_1()

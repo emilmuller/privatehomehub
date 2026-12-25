@@ -2,7 +2,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Div, SharedString, Window, div, px};
 use hub_app::{Account, Loaded, failure, online, words::ago};
 use hub_client::protocol::Device;
-use hub_ui::{ActiveStyle, Button, Card, Icon, Kind, Notice, Tone, heading, row, smooth};
+use hub_ui::{ActiveStyle, Button, Card, Details, Icon, Kind, Notice, Tone, heading, row, smooth};
 use uuid::Uuid;
 
 use crate::hub_details::hub_details;
@@ -12,7 +12,6 @@ pub(super) struct Devices {
     devices: Loaded<Vec<Device>>,
     leaving: Option<Uuid>,
     trouble: Option<SharedString>,
-    shows_details: bool,
 }
 
 impl Devices {
@@ -23,7 +22,7 @@ impl Devices {
             |this: &mut Self| &mut this.devices,
             |session| async move { session.devices().await },
         );
-        Self { devices: Loaded::Loading, leaving: None, trouble: None, shows_details: false }
+        Self { devices: Loaded::Loading, leaving: None, trouble: None }
     }
 
     fn sign_out(&mut self, id: Uuid, cx: &mut Context<Self>) {
@@ -59,26 +58,17 @@ impl Devices {
     fn hub(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
         let Account { session, me } = cx.global::<Account>().clone();
-        let details = Button::new("details", if self.shows_details { "Hide details" } else { "Details" }).on_click(
-            cx.listener(|this, _, _, cx| {
-                this.shows_details = !this.shows_details;
-                cx.notify();
-            }),
-        );
         Card::new()
             .flush()
             .child(row(
                 Icon::Shield.size(px(24.)).text_color(style.colors.text_secondary),
                 format!("Connected to {}", me.hub.name),
                 "Your data is stored on your hub. The connection is encrypted.",
-                vec![details.into_any_element()],
+                vec![],
                 true,
                 cx,
             ))
-            .when(self.shows_details, |this| {
-                let details = hub_details(session.hub(), cx);
-                this.child(div().p(px(20.)).border_t_1().border_color(style.colors.divider).child(details))
-            })
+            .child(Details::new("details", hub_details(session.hub())))
     }
 }
 
