@@ -360,7 +360,9 @@ mod shows {
             println!("  corner lower right, outward {:?}", steps.map(|far| at(right - 9 + far, bottom - 9 + far)));
         }
 
-        // How well it keeps up. Each point of the board says where it is, and the blur leaves that as it is.
+        // How well it keeps up. Each point of the board says where it is, and the blur leaves that as it is. More vivid
+        // colors would say another place.
+        glass.change(Look { vivid: 1., ..look() })?;
         paint(below, where_it_is);
         let mut worst = [0_i32; 2];
         let mut late = 0;
@@ -407,6 +409,7 @@ mod shows {
                 "{what}: {frames} frames in 5 s, dwm.exe takes {gpu:.1} % of 3D, {memory:.0} MB there, {cpu:.0} % of a core"
             );
         };
+        glass.change(look())?;
         paint(below, colorful);
         busy("with glass");
         let mut size = SIZE;

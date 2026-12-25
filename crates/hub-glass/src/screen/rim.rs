@@ -61,7 +61,7 @@ pub struct Rim {
     pub all: SpriteVisual,
     parts: Vec<Part>,
     /// The part of the screen that is behind the window.
-    behind: CompositionVisualSurface,
+    pub behind: CompositionVisualSurface,
     radius: f32,
     edge: Edge,
     size: Cell<Vector2>,
