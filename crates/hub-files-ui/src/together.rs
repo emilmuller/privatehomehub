@@ -5,10 +5,7 @@ use std::sync::Arc;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Bounds, Context, Entity, ScrollHandle, SharedString, Window, div, point, px, size};
 use hub_app::{Loaded, on_change, words::many};
-use hub_client::{
-    Error, Session,
-    protocol::{Person, WallPhoto},
-};
+use hub_client::{Error, Session, protocol::WallPhoto};
 use hub_ui::{ActiveStyle, Button, Icon, Scrolls, StyledText, close_dialog, dialog_room, open_one_beside};
 use jiff::tz::TimeZone;
 
@@ -32,7 +29,6 @@ const BAR: f32 = 16.;
 struct Together {
     name: SharedString,
     photos: Loaded<Arc<Vec<WallPhoto>>>,
-    people: Vec<Person>,
     pictures: Entity<Pictures>,
     scroll: ScrollHandle,
 }
@@ -42,7 +38,6 @@ struct Together {
 pub fn show_together<F: Future<Output = Result<Vec<WallPhoto>, Error>> + Send + 'static>(
     name: impl Into<SharedString>,
     photos: Vec<WallPhoto>,
-    people: Vec<Person>,
     again: impl Fn(Session) -> F + 'static,
     window: &mut Window,
     cx: &mut App,
@@ -57,7 +52,7 @@ pub fn show_together<F: Future<Output = Result<Vec<WallPhoto>, Error>> + Send + 
         let fetch = Loaded::fetcher(|this: &mut Together| &mut this.photos, call);
         on_change(cx, &["files"], move |_, cx| fetch(cx));
         let photos = Loaded::Ready(Arc::new(photos));
-        Together { name, photos, people, pictures: follow(cx), scroll: ScrollHandle::new() }
+        Together { name, photos, pictures: follow(cx), scroll: ScrollHandle::new() }
     };
     open_one_beside(format!("photos of {title}"), title, px(WIDTH), |_, cx| cx.new(make), window, cx);
 }
@@ -86,8 +81,8 @@ impl Render for Together {
                 let photo = &photos[cell.index];
                 let at = point(px(cell.left), px(strip.top));
                 let place = Bounds::new(at, size(px(cell.width), px(strip.height - GAP)));
-                let (id, all, people) = (photo.id, photos.clone(), self.people.clone());
-                let open = move |_: &mut Window, cx: &mut App| show_photos(all.to_vec(), id, people.clone(), cx);
+                let (id, all) = (photo.id, photos.clone());
+                let open = move |_: &mut Window, cx: &mut App| show_photos(all.to_vec(), id, cx);
                 tiles.push(plain_tile(photo, place, &self.pictures, open, window, cx));
             }
         }

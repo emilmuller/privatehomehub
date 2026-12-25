@@ -493,27 +493,17 @@ impl Explorer {
     fn look_at(&mut self, files: Vec<File>, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
         let photos: Vec<WallPhoto> = files.iter().filter_map(as_photo).collect();
         let Some(index) = photos.iter().position(|photo| photo.id == id) else { return };
-        let people = online(cx, {
-            let session = Account::session(cx);
-            async move { session.people().await }
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let people = people.await.unwrap_or_default().into_iter().map(|person| person.person).collect();
-            this.update_in(cx, |this, window, cx| {
-                let viewer = cx.new(|cx| Viewer::new(Arc::new(photos), index, None, people, window, cx));
-                cx.subscribe_in(&viewer, window, |this, _, event, window, cx| {
-                    if matches!(event, ViewerEvent::Closed) {
-                        this.viewer = None;
-                        window.focus(&this.focus, cx);
-                        cx.notify();
-                    }
-                })
-                .detach();
-                this.viewer = Some(viewer);
+        let viewer = cx.new(|cx| Viewer::new(Arc::new(photos), index, None, window, cx));
+        cx.subscribe_in(&viewer, window, |this, _, event, window, cx| {
+            if matches!(event, ViewerEvent::Closed) {
+                this.viewer = None;
+                window.focus(&this.focus, cx);
                 cx.notify();
-            })
+            }
         })
         .detach();
+        self.viewer = Some(viewer);
+        cx.notify();
     }
 
     fn open(&mut self, file: &File, cx: &mut Context<Self>) {

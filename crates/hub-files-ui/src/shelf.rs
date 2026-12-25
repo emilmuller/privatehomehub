@@ -3,7 +3,7 @@ use std::sync::Arc;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, ObjectFit, Pixels, Window, div, img, px};
 use hub_app::show;
-use hub_client::protocol::{Person, PreviewSize, WallPhoto};
+use hub_client::protocol::{PreviewSize, WallPhoto};
 use hub_ui::{ActiveStyle, Icon};
 use uuid::Uuid;
 
@@ -60,9 +60,9 @@ impl Shelf {
 }
 
 /// Opens photos in a window of their own, beginning with one of them.
-pub fn show_photos(photos: Vec<WallPhoto>, first: Uuid, people: Vec<Person>, cx: &mut App) {
+pub fn show_photos(photos: Vec<WallPhoto>, first: Uuid, cx: &mut App) {
     let index = photos.iter().position(|photo| photo.id == first).unwrap_or(0);
-    if let Some(thing) = Viewer::apart(Arc::new(photos), index, people) {
+    if let Some(thing) = Viewer::apart(Arc::new(photos), index) {
         show(thing, cx);
     }
 }

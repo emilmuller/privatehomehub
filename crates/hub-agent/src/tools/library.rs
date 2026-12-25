@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use hub_files::Viewer;
 use hub_protocol::{
     Audience, ChangeFile, DeedKind, Destination, File, FolderPlace, NewAlbum, NewFolder, NewTag, PhotoFacts, PhotoSort,
-    ai::Area,
+    Tagged, ai::Area,
 };
 use jiff::{civil::DateTime, tz::TimeZone};
 use schemars::JsonSchema;
@@ -468,7 +468,7 @@ enum Arrangement {
     RenameAlbum,
     /// The photos themselves stay.
     DeleteAlbum,
-    /// Says that a person is in the photos.
+    /// Says that a person or a contact is in the photos. Only those who can see the contact see that.
     TagPerson,
     /// Says that a person is not in the photos.
     UntagPerson,
@@ -509,7 +509,7 @@ pub struct ArrangePhotosInput {
     /// Who sees a new album. An album of the home only holds photos of the home.
     #[serde(default)]
     place: Option<Place>,
-    /// The id of the person.
+    /// The id of the person or the contact.
     #[serde(default)]
     person: Option<Uuid>,
     /// When the earliest of them was taken, as local time, such as 1994-07-12T15:00:00.
@@ -653,15 +653,15 @@ impl Job for ArrangePhotos {
             }
             Arrangement::TagPerson => {
                 let person = needed(input.person, "a person")?;
-                let tag = || NewTag { person, home: None, name: String::new(), face: None };
-                let (tags, failed) = each(photos, |id| files.add_tag(viewer, id, tag())).await?;
+                let who = files.whom(viewer, person).await?;
+                let (tags, failed) = each(photos, |id| files.add_tag(viewer, id, NewTag::of(who))).await?;
                 done(tags.len(), failed, "untag_person undoes it.")
             }
             Arrangement::UntagPerson => {
                 let person = needed(input.person, "a person")?;
                 let untag = |id| async move {
                     for tag in files.tags(viewer, id).await? {
-                        if tag.tag.person == person && tag.tag.home.is_none() {
+                        if [Tagged::Person(person), Tagged::Contact(person)].contains(&tag.tag.who) {
                             files.remove_tag(viewer, id, tag.id).await?;
                         }
                     }
