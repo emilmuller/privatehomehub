@@ -200,6 +200,7 @@ pub fn in_two_lines(all: &[Device]) -> AtHome {
 
 #[cfg(test)]
 mod tests {
+    use hub_ui::region;
     use serde_json::json;
 
     use super::*;
@@ -223,7 +224,9 @@ mod tests {
         assert_eq!(said, ["Water: Bathroom", "Front door is unlocked", "2 lights on"]);
         assert_eq!(notes[2].act.as_ref().map(|(words, _)| *words), Some("Turn off"));
         let AtHome { big, small, .. } = in_two_lines(&all);
-        assert_eq!((big.as_ref(), small.as_ref()), ("Water: Bathroom", "21.5° inside · Front door is unlocked"));
+        let inside = if region().counts_in_fahrenheit() { "70.7°" } else { "21.5°" };
+        assert_eq!(big.as_ref(), "Water: Bathroom");
+        assert_eq!(small.as_ref(), format!("{inside} inside · Front door is unlocked"));
     }
 
     #[test]

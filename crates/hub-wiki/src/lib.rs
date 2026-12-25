@@ -53,7 +53,7 @@ use uuid::Uuid;
 
 pub use check::says;
 pub use finds::{MEMOS, PAGES, add_to};
-pub use keeper::{Cite, Due, Evidence, Step, Write, Written};
+pub use keeper::{Cite, Due, Evidence, Place, Step, Write, Written};
 pub use mind::{InMind, Open};
 pub use page::Sight;
 pub use person::Person;

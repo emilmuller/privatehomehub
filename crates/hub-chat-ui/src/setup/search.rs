@@ -6,21 +6,14 @@ use std::time::Duration;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, Pixels, SharedString, Subscription, Window, div, px};
-use hub_app::{Account, Loaded, Part, Section, failure, online, words::count};
+use hub_app::{Account, Loaded, failure, online, words::count};
 use hub_client::protocol::search::{EmbeddingModel, ModelServer, SearchModels, SearchStage, SearchStatus};
 use hub_ui::{
-    ActiveStyle, Button, Card, Choice, Field, Icon, Notice, Picked, StyledText, Tone, motion::Rise, page,
-    progress_ring, smooth,
+    ActiveStyle, Button, Card, Choice, Field, Icon, Notice, Picked, StyledText, Tone, motion::Rise, progress_ring,
+    smooth,
 };
 
 use crate::offers::{is_for_meaning, is_reranker};
-
-/// In the window with the settings.
-pub const SEARCH: Section =
-    Section::new("search-models", "Search", Icon::Search, |window, cx| cx.new(|cx| Search::new(window, cx)).into())
-        .for_administrators()
-        .setting()
-        .parts(&[Part::of("Embedding model", Icon::Search), Part::of("Reranker", Icon::Search)]);
 
 /// How often to look how far it is, while it is on its way and otherwise.
 const SOON: Duration = Duration::from_secs(2);
@@ -77,7 +70,7 @@ pub struct Search {
 }
 
 impl Search {
-    fn new(_: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(cx: &mut Context<Self>) -> Self {
         let session = Account::session(cx).clone();
         let found = online(cx, async move { session.ai().at_home().await });
         cx.spawn(async move |this, cx| {
@@ -117,6 +110,12 @@ impl Search {
         })
         .detach();
         Self { status: Loaded::Loading, at_home: None, connecting: None, is_saving: false, problem: None }
+    }
+
+    /// Why one of the models does not work right now, for whoever does not see them.
+    pub fn trouble(&self) -> Option<SharedString> {
+        let SearchStatus { problem, reranker_problem, .. } = self.status.ready()?;
+        problem.as_ref().or(reranker_problem.as_ref()).map(SharedString::from)
     }
 
     fn save(&mut self, change: impl FnOnce(&mut SearchModels), cx: &mut Context<Self>) {
@@ -448,6 +447,6 @@ impl Render for Search {
             Loaded::Failed(problem) => body.child(Notice::new(Tone::Critical, problem.clone())),
             Loaded::Loading => body.child(progress_ring("waiting", px(22.), cx)),
         };
-        page("search-models", "Search", "Choose the models that find things in your hub.", body, cx)
+        body
     }
 }

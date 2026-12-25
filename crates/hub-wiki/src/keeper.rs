@@ -1,7 +1,7 @@
 //! What the AI can do with the pages. It keeps them in order for everybody, and nobody has to trust it for that: each line
 //! needs the words of a source, and what people wrote themselves stays as it is.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use hub_index::{Audience, Key, OUTSIDE, is_private};
 use jiff::{SignedDuration, Timestamp, civil::Date, tz::TimeZone};
@@ -12,7 +12,7 @@ use crate::{
     MEMOS, PAGES, Result, Wiki, WikiError,
     check::{Ground, doubt, proven},
     edit::{Draft, NewLine, Why},
-    page::{Cited, Line, Sight, Source, sources_by_id, text_of},
+    page::{Cited, Line, Sight, Source, known_as, sources_by_id, text_of},
     refused, sources,
     text::heading,
 };
@@ -32,14 +32,26 @@ pub enum Evidence {
     Thing(Key),
     /// A page on the web, with what it says now. The wiki keeps that, because it may say something else tomorrow.
     Web { address: String, title: String, text: String },
+    /// Whoever writes named something that is not there.
+    Unknown(String),
+}
+
+/// Where a new line stands.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Place {
+    Top,
+    End,
+    /// Behind the line with this number.
+    Behind(u32),
+    /// The last one under the heading with this text. If the page has none, it gets one at its end.
+    Under(String),
 }
 
 /// One change to one line.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Step {
     Add {
-        /// Behind the line with this number, at the end if there is none, and in front of everything if it is 0.
-        after: Option<u32>,
+        at: Place,
         text: String,
         /// There is an empty line before it.
         gap: bool,
@@ -61,7 +73,8 @@ pub enum Step {
     },
 }
 
-/// What is done to a page in one go. If one thing of it is not possible, nothing is done.
+/// What is done to a page in one go. If one thing of it is not possible, nothing is done, and the error names everything
+/// that is wrong, so that it can be right the next time.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Write {
     /// Nothing for a new one.
@@ -69,7 +82,10 @@ pub struct Write {
     /// Nothing leaves it as it is, for these four.
     pub name: Option<String>,
     pub folder: Option<String>,
+    /// A new page has to be in a folder.
+    pub needs_folder: bool,
     pub always: Option<bool>,
+    /// Without a source of its own, it rests on those of all lines that are written with it.
     pub about: Option<(String, Vec<Cite>)>,
     pub steps: Vec<Step>,
     pub why: String,
@@ -124,6 +140,10 @@ impl Wiki {
         }
         let sight = if write.private { Sight::All } else { Sight::Open };
         let known = self.look_up(&write, sight).await?;
+        let mut wrong = Vec::new();
+        if write.needs_folder && write.page.is_none() && write.folder.as_deref().is_none_or(str::is_empty) {
+            wrong.push(self.which_folder(sight).await?);
+        }
         let mut draft = match write.page {
             Some(page) => Draft::of(&self.pool, page).await?,
             None => {
@@ -137,53 +157,38 @@ impl Wiki {
         if write.page.is_some() && visible.lines.is_empty() {
             return Err(WikiError::NotFound);
         }
-        let mut pen = Pen { visible: visible.lines, write: &write, sources: Vec::new(), known, notes: Vec::new() };
+        let mut pen = Pen {
+            visible: visible.lines,
+            write: &write,
+            known,
+            sources: HashMap::new(),
+            behind: HashMap::new(),
+            notes: Vec::new(),
+            wrong,
+        };
         pen.hold(&mut draft).await?;
 
-        let mut behind: HashMap<u32, String> = HashMap::new();
         let mut lines = Vec::new();
         for step in &write.steps {
-            match step {
-                Step::Add { after, text, gap, cites, against, check_on } => {
-                    let after = after.unwrap_or(u32::MAX);
-                    let place = match behind.get(&after) {
-                        Some(place) => Some(place.clone()),
-                        None => match after {
-                            0 => None,
-                            u32::MAX => draft.last_place().map(str::to_owned),
-                            number => Some(pen.line(&draft, number)?.place.clone()),
-                        },
-                    };
-                    let place = draft.place_after(place.as_deref());
-                    behind.insert(after, place.clone());
-                    let against = against.map(|number| pen.line(&draft, number)).transpose()?.map(|line| line.id);
-                    let line = pen.new_line(&draft, text, cites, None)?;
-                    let line = NewLine { gap: *gap, against, check_on: *check_on, ..line };
-                    lines.push(draft.add(place, line).await? as u32);
-                }
-                Step::Replace { number, text, cites, check_on } => {
-                    let before = pen.own_line(&draft, *number, cites)?.clone();
-                    let line = pen.new_line(&draft, text, cites, Some(&before))?;
-                    let line = NewLine {
-                        gap: before.gap,
-                        instead_of: Some(before.id),
-                        against: before.against,
-                        check_on: *check_on,
-                        ..line
-                    };
-                    draft.end(before.id).await?;
-                    behind.insert(*number, before.place.clone());
-                    lines.push(draft.add(before.place, line).await? as u32);
-                }
-                Step::Remove { number, cites } => {
-                    let line = pen.own_line(&draft, *number, cites)?.clone();
-                    behind.insert(*number, line.place.clone());
-                    draft.end(line.id).await?;
-                }
+            match pen.step(&mut draft, step).await {
+                Ok(number) => lines.extend(number.map(|number| number as u32)),
+                Err(WikiError::Refused(why)) => pen.wrong.push(why),
+                Err(other) => return Err(other),
             }
         }
         if let Some((about, cites)) = &write.about {
-            pen.tell(&mut draft, about, cites).await?;
+            match pen.tell(&mut draft, about, cites).await {
+                Err(WikiError::Refused(why)) => pen.wrong.push(why),
+                told => told?,
+            }
+        }
+        match pen.wrong.as_slice() {
+            [] => {}
+            [why] => return Err(refused(format!("Nothing is written yet. {why}"))),
+            all => {
+                let all: String = all.iter().map(|why| format!("\n- {why}")).collect();
+                return Err(refused(format!("Nothing is written yet. All of this has to be right first:{all}")));
+            }
         }
         if write.page.is_some() {
             draft.move_to(write.folder.as_deref(), write.name.as_deref(), write.always).await?;
@@ -191,7 +196,7 @@ impl Wiki {
         if draft.about().is_none() && !draft.lines.is_empty() {
             pen.notes.push("The page does not say what it is about".into());
         }
-        let (page, notes, sources) = (draft.page.id, pen.notes, pen.sources);
+        let (page, notes, sources) = (draft.page.id, pen.notes, pen.sources.into_values().collect::<Vec<_>>());
         if draft.lines.is_empty() {
             if write.page.is_none() {
                 return Err(refused("A new page needs a line"));
@@ -203,16 +208,36 @@ impl Wiki {
         Ok(Written { page, version, lines, notes })
     }
 
-    /// Everything that the lines are to rest on, as far as it can be seen from here.
-    async fn look_up(&self, write: &Write, sight: Sight) -> Result<Vec<(Evidence, Known)>> {
+    async fn which_folder(&self, sight: Sight) -> Result<String> {
+        let folders = self.cards(sight).await?.into_iter().map(|card| card.folder).filter(|folder| !folder.is_empty());
+        let folders: BTreeSet<String> = folders.collect();
+        Ok(match folders.is_empty() {
+            true => {
+                "A new page needs a folder. There are none yet, so take a name that fits more pages to come, such as \
+                     People, House or Trips"
+                    .into()
+            }
+            false => {
+                let folders = folders.into_iter().collect::<Vec<_>>().join(", ");
+                format!("A new page needs a folder. There are {folders}")
+            }
+        })
+    }
+
+    /// Everything that the lines are to rest on, as far as it can be seen from here, or why it cannot be.
+    async fn look_up(&self, write: &Write, sight: Sight) -> Result<Vec<(Evidence, Result<Known, String>)>> {
         let about = write.about.iter().flat_map(|(_, cites)| cites);
         let steps = write.steps.iter().flat_map(|step| match step {
             Step::Add { cites, .. } | Step::Replace { cites, .. } | Step::Remove { cites, .. } => cites,
         });
-        let mut known: Vec<(Evidence, Known)> = Vec::new();
+        let mut known: Vec<(Evidence, Result<Known, String>)> = Vec::new();
         for cite in about.chain(steps) {
             if !known.iter().any(|(evidence, _)| *evidence == cite.evidence) {
-                known.push((cite.evidence.clone(), self.evidence(&cite.evidence, sight).await?));
+                let found = match self.evidence(&cite.evidence, sight).await {
+                    Err(WikiError::Refused(why)) => Err(why),
+                    found => Ok(found?),
+                };
+                known.push((cite.evidence.clone(), found));
             }
         }
         Ok(known)
@@ -230,6 +255,10 @@ impl Wiki {
                  rests on, or remember what the person said and name that",
             )),
             Evidence::Thing(key) => self.thing(key, sight).await,
+            Evidence::Unknown(id) => Err(refused(format!(
+                "There is no source “{id}”. Use the id that search, read_page or remember shows, or the address of a page \
+                 that you opened with web_fetch in this conversation"
+            ))),
             Evidence::Web { address, title, text } => {
                 let end = text.floor_char_boundary(LONGEST_WEB_PAGE);
                 let source = Source {
@@ -353,22 +382,90 @@ fn no_source() -> WikiError {
 struct Pen<'a> {
     visible: Vec<Line>,
     write: &'a Write,
-    known: Vec<(Evidence, Known)>,
-    /// What the wiki calls each of these.
-    sources: Vec<Uuid>,
+    known: Vec<(Evidence, Result<Known, String>)>,
+    /// What the wiki calls each of these that are there.
+    sources: HashMap<usize, Uuid>,
+    /// Where the last line stands that was added at each of these places, so that the next one comes behind it.
+    behind: HashMap<Place, String>,
     notes: Vec<String>,
+    /// Why nothing of it can be written. The rest is looked at all the same.
+    wrong: Vec<String>,
 }
 
 impl Pen<'_> {
     async fn hold(&mut self, draft: &mut Draft) -> Result<()> {
-        for (_, known) in &self.known {
-            self.sources.push(match known.is_there {
+        for (at, (_, known)) in self.known.iter().enumerate() {
+            let Ok(known) = known else { continue };
+            let source = match known.is_there {
                 true => known.source.id,
                 false => sources::add(&mut draft.tx, &known.source).await?,
-            });
+            };
+            self.sources.insert(at, source);
         }
-        let there: HashSet<Uuid> = sources::hold(&mut draft.tx, &self.sources).await?;
-        if self.sources.iter().all(|source| there.contains(source)) { Ok(()) } else { Err(no_source()) }
+        let all: Vec<Uuid> = self.sources.values().copied().collect();
+        let there: HashSet<Uuid> = sources::hold(&mut draft.tx, &all).await?;
+        if all.iter().all(|source| there.contains(source)) { Ok(()) } else { Err(no_source()) }
+    }
+
+    /// Does one step, and says which number the new line has.
+    async fn step(&mut self, draft: &mut Draft, step: &Step) -> Result<Option<i32>> {
+        match step {
+            Step::Add { at, text, gap, cites, against, check_on } => {
+                let place = self.place(draft, at).await?;
+                self.behind.insert(at.clone(), place.clone());
+                let against = against.map(|number| self.line(draft, number)).transpose()?.map(|line| line.id);
+                let line = self.new_line(draft, text, cites, None)?;
+                let line = NewLine { gap: *gap, against, check_on: *check_on, ..line };
+                Ok(Some(draft.add(place, line).await?))
+            }
+            Step::Replace { number, text, cites, check_on } => {
+                let before = self.own_line(draft, *number, cites)?.clone();
+                let line = self.new_line(draft, text, cites, Some(&before))?;
+                let line = NewLine {
+                    gap: before.gap,
+                    instead_of: Some(before.id),
+                    against: before.against,
+                    check_on: *check_on,
+                    ..line
+                };
+                draft.end(before.id).await?;
+                self.behind.insert(Place::Behind(*number), before.place.clone());
+                Ok(Some(draft.add(before.place, line).await?))
+            }
+            Step::Remove { number, cites } => {
+                let line = self.own_line(draft, *number, cites)?.clone();
+                self.behind.insert(Place::Behind(*number), line.place.clone());
+                draft.end(line.id).await?;
+                Ok(None)
+            }
+        }
+    }
+
+    async fn place(&self, draft: &mut Draft, at: &Place) -> Result<String> {
+        if let Some(before) = self.behind.get(at) {
+            return Ok(draft.place_after(Some(before)));
+        }
+        let before = match at {
+            Place::Top => None,
+            Place::End => draft.last_place().map(str::to_owned),
+            Place::Behind(number) => Some(self.line(draft, *number)?.place.clone()),
+            Place::Under(name) => {
+                let name = name.trim_start_matches('#').trim();
+                let seen = draft.lines.iter().filter(|line| self.is_visible(line) || draft.is_new(line));
+                match end_of_section(seen, name).map(str::to_owned) {
+                    Some(place) => Some(place),
+                    None => {
+                        let place = draft.place_after(draft.last_place());
+                        let text = format!("## {name}");
+                        let gap = !draft.lines.is_empty();
+                        let heading = NewLine { text, gap, private: self.write.private, ..NewLine::default() };
+                        draft.add(place.clone(), heading).await?;
+                        Some(place)
+                    }
+                }
+            }
+        };
+        Ok(draft.place_after(before.as_deref()))
     }
 
     fn line<'d>(&self, draft: &'d Draft, number: u32) -> Result<&'d Line> {
@@ -392,7 +489,7 @@ impl Pen<'_> {
             source.kind == "memo" && source.said_by == line.by_person && is_later
         };
         let mut named = self.known.iter().filter(|(evidence, _)| cites.iter().any(|cite| cite.evidence == *evidence));
-        if line.by_person.is_some() && !named.any(|(_, known)| is_newer(known)) {
+        if line.by_person.is_some() && !named.any(|(_, known)| known.as_ref().is_ok_and(is_newer)) {
             return Err(refused(format!(
                 "{what} is by {name}. Only a memo of what {name} said later can change that. If something else says \
                  otherwise, add a line against it",
@@ -415,7 +512,7 @@ impl Pen<'_> {
         if heading(text).is_none() && text.contains(char::is_alphanumeric) {
             let mut lines = draft.lines.iter().filter(|line| self.is_visible(line) || draft.is_new(line));
             if let Some(line) = lines.find(same) {
-                return Err(refused(format!("Line {} says that already", line.number)));
+                self.wrong.push(format!("Line {} says that already: “{}”", line.number, begin(text)));
             }
         } else if cites.is_empty() {
             // It holds other lines together and says nothing.
@@ -426,15 +523,16 @@ impl Pen<'_> {
         let mut private = self.write.private;
         for cite in cites {
             let at = self.known.iter().position(|(evidence, _)| *evidence == cite.evidence).ok_or_else(no_source)?;
-            let known = &self.known[at].1;
+            let known = self.known[at].1.as_ref().map_err(|why| refused(format!("“{}”: {why}", begin(text))))?;
             private |= known.source.private;
             let on = known.source.said_at.map(|at| self.write.zone.to_datetime(at.to_jiff()).date());
             grounds.push(Ground { says: &known.says, quote: &cite.quote, on });
-            new.push(Cited { source: self.sources[at], quote: cite.quote.clone(), version: known.version });
+            new.push(Cited { source: self.sources[&at], quote: cite.quote.clone(), version: known.version });
         }
-        let begin = text.char_indices().nth(40).map_or(text, |(at, _)| &text[..at]);
-        proven(text, &grounds).map_err(|wrong| refused(format!("“{begin}”: {wrong}")))?;
-        self.notes.extend(doubt(text, &grounds).map(|doubt| format!("“{begin}”: {doubt}")));
+        if let Err(wrong) = proven(text, &grounds) {
+            self.wrong.push(format!("“{}”: {wrong}", begin(text)));
+        }
+        self.notes.extend(doubt(text, &grounds).map(|doubt| format!("“{}”: {doubt}", begin(text))));
         Ok(NewLine { text: text.into(), private, cites: new, ..NewLine::default() })
     }
 
@@ -450,6 +548,16 @@ impl Pen<'_> {
             }
             self.may_change(line, "What the page is about", cites)?;
         }
+        let steps = self.write.steps.iter().flat_map(|step| match step {
+            Step::Add { cites, .. } | Step::Replace { cites, .. } => cites.as_slice(),
+            Step::Remove { .. } => &[],
+        });
+        let of_the_lines: Vec<Cite> = steps.cloned().collect();
+        if cites.is_empty() && !self.wrong.is_empty() {
+            // Whether they say so shows once they are right themselves.
+            return Ok(());
+        }
+        let cites = if cites.is_empty() { &of_the_lines } else { cites };
         let line = self.new_line(draft, about.trim(), cites, before.as_ref())?;
         if let Some(before) = &before {
             draft.end(before.id).await?;
@@ -458,4 +566,21 @@ impl Pen<'_> {
         draft.add("U".into(), line).await?;
         Ok(())
     }
+}
+
+/// Enough of a line to know which one it is.
+fn begin(text: &str) -> &str {
+    text.char_indices().nth(40).map_or(text, |(at, _)| &text[..at])
+}
+
+/// Where the last line under a heading stands.
+fn end_of_section<'a>(lines: impl Iterator<Item = &'a Line>, name: &str) -> Option<&'a str> {
+    let mut lines: Vec<&Line> = lines.filter(|line| !line.about).collect();
+    lines.sort_by(|a, b| a.place.cmp(&b.place));
+    let is_it = |line: &&Line| heading(&line.text).is_some_and(|level| known_as(&line.text[level..]) == known_as(name));
+    let first = lines.iter().position(|line| is_it(&line))?;
+    let level = heading(&lines[first].text);
+    let is_inside = |line: &&&Line| heading(&line.text).is_none_or(|other| Some(other) > level);
+    let last = lines[first + 1..].iter().take_while(is_inside).last();
+    Some(&last.unwrap_or(&lines[first]).place)
 }

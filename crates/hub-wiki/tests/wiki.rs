@@ -4,6 +4,7 @@ use std::{
     collections::HashMap,
     path::PathBuf,
     sync::{Arc, Mutex},
+    time::Duration,
 };
 
 use futures::future::BoxFuture;
@@ -16,7 +17,7 @@ use hub_protocol::{
     search::{Find, Found},
     wiki::{SaveWikiPage, WikiLink, WikiPage},
 };
-use hub_wiki::{Cite, Evidence, For, NewMemo, Origin, Person, Sight, Step, Wiki, WikiError, Wikis, Write};
+use hub_wiki::{Cite, Evidence, For, NewMemo, Origin, Person, Place, Sight, Step, Wiki, WikiError, Wikis, Write};
 use jiff::{Timestamp, civil::date, tz::TimeZone};
 use uuid::Uuid;
 
@@ -129,6 +130,8 @@ impl Kit {
     }
 
     async fn find(&self, reader: Reader, text: &str) -> Vec<Found> {
+        // A search does not wait long for what is new, and some computers are slow.
+        self.index.catch_up(reader.audiences(), Duration::from_secs(30)).await;
         self.index.search(&reader, &Find { text: text.into(), most: 10, ..Find::default() }).await.unwrap().finds
     }
 
@@ -158,6 +161,7 @@ fn write(page: Option<Uuid>, steps: Vec<Step>) -> Write {
         page,
         name: None,
         folder: None,
+        needs_folder: true,
         always: None,
         about: None,
         steps,
@@ -176,7 +180,7 @@ fn from(evidence: Evidence, quote: &str) -> Vec<Cite> {
 }
 
 fn add(text: &str, cites: Vec<Cite>) -> Step {
-    Step::Add { after: None, text: text.into(), gap: false, cites, against: None, check_on: None }
+    Step::Add { at: Place::End, text: text.into(), gap: false, cites, against: None, check_on: None }
 }
 
 /// The change that somebody sends who has this page in front of them.
@@ -311,6 +315,66 @@ async fn every_line_says_where_it_is_known_from() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn one_answer_names_everything_that_is_wrong() {
+    let kit = Kit::new().await;
+    let wiki = kit.wikis.home();
+    let size = kit.remember(&[Audience::Home], "Emma wears size 38", "Emma wears size 38", false).await;
+    let sport = kit.remember(&[Audience::Home], "Emma plays handball", "Emma plays handball", false).await;
+    let under = |heading: &str, text: &str, cites| Step::Add {
+        at: Place::Under(heading.into()),
+        text: text.into(),
+        gap: false,
+        cites,
+        against: None,
+        check_on: None,
+    };
+    let is_size = || from(Evidence::Source(size), "size 38");
+    let is_sport = || from(Evidence::Source(sport), "plays handball");
+
+    let steps = vec![
+        add("Shoes", vec![]),
+        add("Wears size 39", is_size()),
+        add("Likes red", from(Evidence::Unknown("memo-1".into()), "red")),
+        add("Plays handball", is_sport()),
+    ];
+    let about = Some(("Her shoes and sports".into(), vec![]));
+    let bad = Write { name: Some("Emma".into()), about: about.clone(), ..write(None, steps) };
+    let Err(WikiError::Refused(why)) = wiki.write(bad).await else { panic!("it was written") };
+    for part in ["Nothing is written", "needs a folder", "“Shoes”", "begin with ##", "number 39", "source “memo-1”"]
+    {
+        assert!(why.contains(part), "{part}: {why}");
+    }
+    assert!(!why.contains("handball") && !why.contains("Her shoes"), "{why}");
+    assert!(wiki.cards(Sight::All).await.unwrap().is_empty());
+
+    // The headings come by themselves, and what the page is about rests on its lines.
+    let steps = vec![under("Shoes", "Wears size 38", is_size()), under("Sports", "Plays handball", is_sport())];
+    let good = Write { about, ..new_page("Emma", steps) };
+    let id = wiki.write(good).await.unwrap().page;
+    let more = vec![
+        under("## shoes", "Wears size 38 in winter boots too", is_size()),
+        under("shoes", "Size 38 is for shoes", is_size()),
+    ];
+    wiki.write(write(Some(id), more)).await.unwrap();
+    let emma = page(&wiki, "Emma").await;
+    assert_eq!(
+        texts(&emma),
+        [
+            "## Shoes",
+            "Wears size 38",
+            "Wears size 38 in winter boots too",
+            "Size 38 is for shoes",
+            "## Sports",
+            "Plays handball"
+        ]
+    );
+    assert_eq!(emma.card.about, "Her shoes and sports");
+    let leo = Write { name: Some("Leo".into()), ..write(None, vec![]) };
+    refused(wiki.write(leo).await, "There are People");
+    kit.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn people_have_the_last_word() {
     let kit = Kit::new().await;
     let wiki = kit.wikis.home();
@@ -327,7 +391,7 @@ async fn people_have_the_last_word() {
     let replace = Step::Replace { number: 3, text: "The tap is repaired".into(), cites: cites(), check_on: None };
     refused(wiki.write(write(Some(id), vec![replace])).await, "is by Emil");
     let against = Step::Add {
-        after: Some(3),
+        at: Place::Behind(3),
         text: "The tap is repaired".into(),
         gap: false,
         cites: cites(),

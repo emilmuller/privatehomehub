@@ -4,12 +4,12 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, ClickEvent, Context, Div, Entity, EventEmitter, FontWeight, Role, SharedString, Window, div, px,
 };
-use hub_app::{Account, Loaded, failure, online, seen_by, words};
+use hub_app::{ASSISTANT_MAY, Account, Loaded, failure, go_to, online, words};
 use hub_client::{
     Error, Session,
     protocol::{Audience, Deed, DeedKind, KeepsOrder},
 };
-use hub_ui::{ActiveStyle, Button, Icon, Kind, Notice, StyledText, Tone, smooth, switch};
+use hub_ui::{ActiveStyle, Button, Icon, Kind, Notice, StyledText, Tone, row, smooth, switch};
 use uuid::Uuid;
 
 use crate::{
@@ -90,25 +90,17 @@ impl Order {
         .detach();
     }
 
-    fn switches(&self, cx: &mut Context<Self>) -> Div {
-        let keeps = self.keeps.ready().into_iter().flatten().map(|keeps| {
-            let space = keeps.space;
-            let id = SharedString::from(format!("order-{space}"));
-            let words = seen_by(space, cx);
-            let this = cx.entity().downgrade();
-            switch(id, words, keeps.on, cx, move |on, _, cx| {
-                let _ = this.update(cx, |this, cx| {
-                    if let Loaded::Ready(all) = &mut this.keeps {
-                        all.iter_mut().filter(|it| it.space == space).for_each(|it| it.on = on);
-                    }
-                    let keeps = KeepsOrder { space, on };
-                    this.call(async move |session: Session| session.set_keeps_order(keeps).await, cx);
-                    cx.notify();
-                });
-            })
-            .into_any_element()
-        });
-        div().flex().flex_wrap().gap_x(px(28.)).gap_y(px(10.)).children(keeps.collect::<Vec<_>>())
+    /// Whether it does, which people decide with everything else that happens without being asked.
+    fn state(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let keeps = self.keeps.ready()?;
+        let words = match (is_on(keeps, false), is_on(keeps, true)) {
+            (false, false) => "Off",
+            (true, false) => "On for shared photos",
+            (false, true) => "On for your private photos",
+            (true, true) => "On for shared and private photos",
+        };
+        let change = Button::new("change", "Change").on_click(|_, _, cx| go_to(ASSISTANT_MAY, cx));
+        Some(div().flex().items_center().gap(px(14.)).child(div().text_strong(&cx.style()).child(words)).child(change))
     }
 
     fn deed(&self, deed: &Deed, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -216,7 +208,7 @@ impl Order {
                  you've organized yourself. Photos are analyzed on your hub. To name an album, it sends dates, places \
                  and people's names to your AI, but never photos.",
             ))
-            .child(self.switches(cx).pt(px(16.)).pb(px(6.)))
+            .children(self.state(cx).map(|state| state.pt(px(16.)).pb(px(6.))))
             .child(smooth("trouble").children(
                 self.trouble.clone().map(|words| Notice::new(Tone::Critical, "Something went wrong").text(words)),
             ))
@@ -275,4 +267,65 @@ async fn deeds(session: Session) -> Result<Vec<Deed>, Error> {
 
 async fn keeps(session: Session) -> Result<Vec<KeepsOrder>, Error> {
     session.keeps_order().await
+}
+
+/// Whether it keeps order among the private photos, or among any that others see as well.
+fn is_on(keeps: &[KeepsOrder], private: bool) -> bool {
+    keeps.iter().any(|keeps| keeps.on && (keeps.space == Audience::Private) == private)
+}
+
+/// What the page about the assistant says about photos.
+pub struct OrderRow {
+    keeps: Loaded<Vec<KeepsOrder>>,
+    trouble: Option<SharedString>,
+}
+
+impl OrderRow {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        Loaded::follow(cx, &["order"], |this: &mut Self| &mut this.keeps, keeps);
+        Self { keeps: Loaded::Loading, trouble: None }
+    }
+
+    /// For the private photos, or for all that others see as well, whether that is everyone at home or a group.
+    fn choose(&mut self, private: bool, on: bool, cx: &mut Context<Self>) {
+        let Loaded::Ready(all) = &mut self.keeps else { return };
+        let mut changed = Vec::new();
+        // Seen at once. The hub says the same a moment later.
+        for keeps in all.iter_mut().filter(|it| (it.space == Audience::Private) == private) {
+            keeps.on = on;
+            changed.push(*keeps);
+        }
+        let session = Account::session(cx);
+        let answer = online(cx, async move {
+            for keeps in changed {
+                session.set_keeps_order(keeps).await?;
+            }
+            Ok(())
+        });
+        cx.spawn(async move |this, cx| {
+            let answer = answer.await;
+            this.update(cx, |this, cx| {
+                this.trouble = answer.err().map(|error| failure(&error, cx));
+                cx.notify();
+            })
+        })
+        .detach();
+        cx.notify();
+    }
+}
+
+impl Render for OrderRow {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut switches = Vec::new();
+        for (id, words, private) in [("order-home", "Shared", false), ("order-private", "Private", true)] {
+            let Some(keeps) = self.keeps.ready() else { break };
+            let on = is_on(keeps, private);
+            let turn = cx.listener(move |this, on: &bool, _, cx| this.choose(private, *on, cx));
+            switches.push(switch(id, words, on, cx, move |on, window, cx| turn(&on, window, cx)).into_any_element());
+        }
+        let icon = Icon::Photos.size(px(20.)).text_color(cx.style().colors.accent_text);
+        let words =
+            self.trouble.clone().unwrap_or_else(|| "Creates albums, and groups similar photos and duplicates.".into());
+        row(icon, "Auto-organize photos", words, switches, false, cx)
+    }
 }

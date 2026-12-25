@@ -6,7 +6,7 @@ use hub_protocol::{
     ai::SkillName,
     wiki::{WikiPage, WikiSource},
 };
-use hub_wiki::{Ask, Cite, Evidence, Sight, Step, WikiError, Write};
+use hub_wiki::{Ask, Cite, Evidence, Place, Sight, Step, WikiError, Write};
 use jiff::{civil::Date, tz::TimeZone};
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -239,13 +239,14 @@ pub struct WriteInput {
     /// True for the page that everybody at home reads. Otherwise it is only for whoever you work for.
     #[serde(default)]
     for_everybody: bool,
-    /// Where it belongs, such as "House/Kitchen". For a new page, or to move it.
+    /// Where it belongs, such as "People" or "House/Kitchen". Every new page needs one, and another one moves a page.
     #[serde(default)]
     folder: Option<String>,
     /// Another name for the page. Links to the earlier one still lead there.
     #[serde(default)]
     rename: Option<String>,
-    /// What the page is about, in one sentence. That is what you see before you decide to read it.
+    /// What someone finds on the page, such as "Emma's health, school and sizes". That is what you see before you decide to
+    /// read it. The facts themselves belong into steps, because they change.
     #[serde(default)]
     about: Option<About>,
     /// True to have it in mind in every conversation. Only for a short page that matters in most of them.
@@ -263,24 +264,31 @@ pub struct WriteInput {
 #[derive(Deserialize, JsonSchema)]
 pub struct About {
     text: String,
+    /// Only for what none of the steps says.
+    #[serde(default)]
     sources: Vec<SourceInput>,
 }
 
 /// One change to one line.
 #[derive(Deserialize, JsonSchema)]
 pub struct StepInput {
-    /// "replace" and "remove" are for the line with the number in line. "add" puts a new line behind it, at the end of the
-    /// page without a number, and at the top with 0.
+    /// "add" is for a new line, "replace" and "remove" for the line with the number in line.
     r#do: Do,
+    /// For "add": the heading that the new line stands under, such as "Health". The page gets it if it has none yet, so
+    /// headings need no step of their own.
+    #[serde(default)]
+    under: Option<String>,
+    /// The number of a line, as read_page shows it. "add" without under puts the new line behind it, at the top with 0, and
+    /// at the end when left out.
     #[serde(default)]
     line: Option<u32>,
-    /// One line of Markdown: one statement, a heading, or a row of a table. Link other pages, people and things as [[name]].
+    /// One line of Markdown: one statement, or a row of a table. Link other pages, people and things as [[name]].
     #[serde(default)]
     text: String,
     /// True to leave an empty line before it.
     #[serde(default)]
     space_before: bool,
-    /// Where the line is known from. Only headings do without.
+    /// Where the line is known from. No statement does without.
     #[serde(default)]
     sources: Vec<SourceInput>,
     /// The number of a line that says something else, if it is not clear which one is right.
@@ -351,13 +359,19 @@ impl Job for WritePage {
             Err(WikiError::NotFound) => None,
             Err(other) => return Err(other.into()),
         };
+        let folder = input.folder.filter(|folder| !folder.trim().is_empty());
         let mut steps = Vec::new();
         for step in input.steps {
             let cites = cites(work, &shelf, step.sources).await?;
             let number = || step.line.ok_or_else(|| Failure("Say which line, by its number".into()));
             steps.push(match step.r#do {
                 Do::Add => Step::Add {
-                    after: step.line,
+                    at: match (step.under.filter(|heading| !heading.trim().is_empty()), step.line) {
+                        (Some(heading), _) => Place::Under(heading),
+                        (None, None) => Place::End,
+                        (None, Some(0)) => Place::Top,
+                        (None, Some(number)) => Place::Behind(number),
+                    },
                     text: step.text,
                     gap: step.space_before,
                     cites,
@@ -377,7 +391,9 @@ impl Job for WritePage {
         let write = Write {
             page: known,
             name: input.rename.or(known.is_none().then_some(input.name)),
-            folder: input.folder,
+            folder,
+            // One that is always in mind is found without.
+            needs_folder: !input.always.unwrap_or(false) && account.chat().is_none(),
             always: input.always,
             about,
             steps,
@@ -413,13 +429,7 @@ async fn cites(work: &Work, shelf: &Shelf, sources: Vec<SourceInput>) -> Result<
             }
             Err(_) => None,
         };
-        let evidence = evidence.ok_or_else(|| {
-            Failure(format!(
-                "There is no source “{id}”. Use the id that search, read_page or remember shows, or the address of a \
-                 page that you opened with web_fetch in this conversation"
-            ))
-        })?;
-        cites.push(Cite { evidence, quote });
+        cites.push(Cite { evidence: evidence.unwrap_or_else(|| Evidence::Unknown(id.to_owned())), quote });
     }
     Ok(cites)
 }

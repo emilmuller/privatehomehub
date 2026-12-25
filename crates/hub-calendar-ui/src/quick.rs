@@ -3,7 +3,7 @@ use std::sync::Arc;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, EventEmitter, SharedString, Window, anchored, deferred, div, px};
-use hub_app::{Account, failure, online};
+use hub_app::{Account, failure, online, seen_by_icon};
 use hub_client::protocol::{Audience, Person, calendar::*};
 use hub_ui::{ActiveStyle, Avatar, Button, Icon, Picture, StyledText, fitting_icon, progress_ring, region};
 use jiff::{ZonedDateTime, civil::Date};
@@ -211,7 +211,7 @@ impl Quick {
             let (id, tint) = (calendar.id, Tint::of(&calendar.details.color, &style));
             let picked = target == Some(id);
             // Everyone at home and each person can have one with the same name, such as To-do.
-            let is_private = calendar.audience == Audience::Private;
+            let limited = (calendar.audience != Audience::Home).then(|| seen_by_icon(calendar.audience));
             div()
                 .id(SharedString::from(format!("into-{id}")))
                 .flex()
@@ -232,7 +232,7 @@ impl Quick {
                 }))
                 .child(div().size(px(8.)).rounded_full().bg(tint.solid))
                 .child(calendar.details.name.clone())
-                .children(is_private.then(|| Icon::Lock.size(px(12.)).text_color(c.text_tertiary)))
+                .children(limited.map(|icon| icon.size(px(12.)).text_color(c.text_tertiary)))
                 .into_any_element()
         });
         let calendars: Vec<_> = calendars.collect();

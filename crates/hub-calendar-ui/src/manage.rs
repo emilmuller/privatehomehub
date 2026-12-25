@@ -730,7 +730,7 @@ impl Render for CalendarEditor {
                     }),
             )
             .child(self.colors(cx))
-            .when(self.content.has_events() && self.audience == Audience::Home, |this| {
+            .when(self.content.has_events() && self.audience != Audience::Private, |this| {
                 let pick = cx.listener(|this, id: &Uuid, _, cx| {
                     match this.people.iter().position(|person| person == id) {
                         Some(index) => _ = this.people.remove(index),

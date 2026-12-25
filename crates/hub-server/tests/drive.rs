@@ -126,12 +126,12 @@ async fn files_as_a_drive() {
     let mut photo = std::io::Cursor::new(Vec::new());
     image::RgbImage::new(40, 30).write_to(&mut photo, image::ImageFormat::Png).unwrap();
     let headers = [("x-oc-mtime", "1561975200")];
-    let sent = drive.send("PUT", "Photos%20for%20everyone/2026-12/lake.png", &headers, photo.get_ref()).await;
+    let sent = drive.send("PUT", "Photos%20(Everyone%20at%20home)/2026-12/lake.png", &headers, photo.get_ref()).await;
     assert_eq!(sent.status(), StatusCode::CREATED);
-    assert!(drive.list("Photos%20for%20everyone/").await.contains("2019-07"));
-    assert!(drive.list("Photos%20for%20everyone/2019-07/").await.contains("lake.png"));
+    assert!(drive.list("Photos%20(Everyone%20at%20home)/").await.contains("2019-07"));
+    assert!(drive.list("Photos%20(Everyone%20at%20home)/2019-07/").await.contains("lake.png"));
     assert_eq!(emil.wall().await.unwrap().len(), 1);
-    assert_eq!(drive.put("Photos%20for%20everyone/list.txt", b"x").await, StatusCode::FORBIDDEN);
+    assert_eq!(drive.put("Photos%20(Everyone%20at%20home)/list.txt", b"x").await, StatusCode::FORBIDDEN);
 
     // A folder with everything in it, copied to where only one person sees it, and deleted into the trash.
     let to = format!("{}/Private/House", drive.address);

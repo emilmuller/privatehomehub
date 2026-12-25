@@ -166,7 +166,8 @@ impl Render for ChoosePeople {
             .gap(px(16.))
             .child(people)
             .child(Field::new(&self.name, "Group name").hint(hint))
-            .child(div().text_body(&style).text_color(style.colors.text_secondary).child(words))
+            // As tall as two lines from the start, so that the buttons stay where they are.
+            .child(div().min_h(px(40.)).text_body(&style).text_color(style.colors.text_secondary).child(words))
             .child(
                 smooth("trouble")
                     .in_gap(px(16.))

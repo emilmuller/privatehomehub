@@ -1,5 +1,5 @@
-//! The page of what the AI does without being told each time: the scheduled tasks of whoever is signed in, how much it does without
-//! being asked, and what came of that.
+//! The page of what the AI does without being told each time: the scheduled tasks of whoever is signed in, and what it
+//! did and suggested without being asked.
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, EventEmitter, Pixels, Window, div, px};
@@ -47,9 +47,7 @@ impl Jobs {
 impl Render for Jobs {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
-        let words = "How much your assistant does without being asked. Even at the highest level, it asks before writing \
-                     to people outside your home, paying for something, unlocking a door or deleting something \
-                     permanently.";
+        let words = "What your assistant did and suggested without being asked.";
         let asked = "They run on your hub, even when your computer is off. You can also ask for one in a chat.";
         let section = |title: &'static str, words: &'static str| {
             div()
@@ -69,7 +67,7 @@ impl Render for Jobs {
                     .gap(px(16.))
                     .child(section("Scheduled tasks", asked))
                     .child(self.tasks.clone())
-                    .child(section("Autonomy", words).pt(px(16.)))
+                    .child(section("Activity", words).pt(px(16.)))
                     .child(self.noticed.clone()),
             ),
         )

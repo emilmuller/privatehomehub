@@ -55,7 +55,7 @@ impl Reader {
     }
 
     /// Without those of their circles, see [`Index::audiences`](crate::Index).
-    pub(crate) fn audiences(&self) -> &[Audience] {
+    pub fn audiences(&self) -> &[Audience] {
         &self.audiences
     }
 }

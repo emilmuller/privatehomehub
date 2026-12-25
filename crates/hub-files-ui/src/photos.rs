@@ -14,7 +14,7 @@ use gpui_kit::{
 };
 use hub_app::{
     Account, BRING, DraggedFiles, Loaded, OtherHomes, Section, ToShare, can_undo, failure, go_to, go_to_and, gone,
-    hide_shared, keep, keep_in, on_change, online, seen_by, seen_by_icon, share, show, words,
+    hide_shared, keep, keep_in, offer_access, on_change, online, seen_by, seen_by_icon, share, show, words,
 };
 use hub_client::{
     Error, Session, Topics,
@@ -39,7 +39,7 @@ use crate::{
     library::Library,
     motion::{Rise, mix},
     on_home::show_on_home,
-    order::{Order, OrderEvent},
+    order::{Order, OrderEvent, OrderRow},
     pick::{self, NameForm, ask_name},
     pictures::Pictures,
     slides::can_show,
@@ -57,7 +57,10 @@ pub const PHOTOS: Section = Section::new("photos", "Photos", Icon::Photos, |wind
 })
 .about("Photos, videos and albums")
 .size(1180., 780.)
-.starts(|cx| drop(keep(cx, Talk::new)))
+.starts(|cx| {
+    drop(keep(cx, Talk::new));
+    offer_access(PHOTOS.id, |cx| cx.new(OrderRow::new).into(), cx);
+})
 .creates("Upload photos", |window, cx| {
     let uploads = keep_in(window, cx, Photos::new).read(cx).uploads.clone();
     pick::ask_for_photos(uploads, window, cx);
