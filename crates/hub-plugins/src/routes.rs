@@ -13,12 +13,14 @@ use uuid::Uuid;
 
 use crate::{Plugins, PluginsError};
 
-pub fn router<S>() -> Router<S>
-where
-    S: Clone + Send + Sync + 'static,
-    Gate: FromRef<S>,
-    Plugins: FromRef<S>,
-{
+/// What the routes work with.
+#[derive(Clone, FromRef)]
+struct RouterState {
+    gate: Gate,
+    plugins: Plugins,
+}
+
+pub fn router(gate: Gate, plugins: Plugins) -> Router {
     Router::new()
         .route("/house", get(house))
         .route("/house/{id}", patch(change_device))
@@ -27,6 +29,7 @@ where
         .route("/plugins/build", post(build))
         .route("/plugins/{id}", post(change).delete(remove))
         .route("/plugins/{id}/program", get(program))
+        .with_state(RouterState { gate, plugins })
 }
 
 impl From<PluginsError> for ApiError {
