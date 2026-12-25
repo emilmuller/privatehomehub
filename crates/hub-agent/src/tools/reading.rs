@@ -9,7 +9,7 @@ use serde::Deserialize;
 use uuid::Uuid;
 
 use super::{Failure, Job, Output, Work, find, first_words, past::ReadConversation};
-use crate::{account::WorksFor, clock, finds::CONVERSATIONS, groups::Names, secrecy::Secrecy};
+use crate::{account::WorksFor, clock, finds::CONVERSATIONS, groups::Names, recorder, secrecy::Secrecy};
 
 /// Characters of a document at once.
 const AT_ONCE: usize = 24_000;
@@ -105,6 +105,7 @@ impl Job for ReadDocument {
         };
         let zone = clock::zone(&work.account.time_zone().await?);
         let Some(read) = read else { return thing(work, &input, &zone).await };
+        recorder::about([&*read.file.name]);
         let pages = &read.pages;
         let names = work.account.groups.names().await?;
         let mut text = format!("# {}, {}\n", about(&read.file, &names, &zone), size(pages));

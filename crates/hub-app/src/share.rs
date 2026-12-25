@@ -11,7 +11,7 @@ use hub_client::{
     Error, Session,
     protocol::{
         Audience,
-        homes::{ALBUMS, Access, CALENDARS, FILES, HOMES, HomeState, Homes, OtherHome, SCREENS, Sharing, THINGS},
+        homes::{ALBUMS, Access, CALENDARS, FILES, HOMES, HomeState, Homes, OtherHome, SCREENS, Sharing, THINGS, WIKI},
     },
 };
 use hub_ui::{
@@ -356,7 +356,7 @@ impl Share {
     /// Which other homes see it.
     fn elsewhere(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         // It would only say that no other home can have it.
-        if self.thing.area == THINGS {
+        if [THINGS, WIKI].contains(&&*self.thing.area) {
             return None;
         }
         let style = cx.style();

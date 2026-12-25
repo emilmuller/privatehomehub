@@ -83,7 +83,7 @@ async fn keeps_what_matters(world: &mut World) -> anyhow::Result<()> {
 
 /// What no page has.
 async fn open_memos(who: &Session) -> anyhow::Result<Vec<String>> {
-    let memos = who.wiki_memos(Audience::Home, 0).await?;
+    let memos = who.wiki_memos(Audience::Home, None).await?;
     Ok(memos.into_iter().filter(|memo| memo.pages.is_empty()).map(|memo| memo.text).collect())
 }
 
@@ -185,7 +185,7 @@ async fn kept_from(world: &World, lines: &[(bool, &str)]) -> anyhow::Result<Vec<
     let mut memos = Vec::new();
     for _ in 0..60 {
         tokio::time::sleep(Duration::from_secs(5)).await;
-        memos = world.emil.wiki_memos(Audience::Home, 0).await?;
+        memos = world.emil.wiki_memos(Audience::Home, None).await?;
         if !memos.is_empty() {
             // All of one look come together.
             break;

@@ -11,6 +11,9 @@ pub struct Record {
     /// In the order in which they began.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub acts: Vec<Act>,
+    /// The name of what it works on, such as the subject of an email. For steps that only find out while they run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub about: Option<String>,
     /// How long the step took, once it is over. Waiting for a person doesn't count.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub milliseconds: Option<u64>,

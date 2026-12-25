@@ -174,6 +174,8 @@ pub struct WikiMemo {
     /// The words that it was made from.
     pub quote: String,
     pub by: Option<String>,
+    /// The account of whoever said it. Only they can change who sees it.
+    pub said_by: Option<Uuid>,
     pub at: Timestamp,
     /// The chat between people it comes from, or the conversation with the AI, and the message.
     pub talk: Option<Uuid>,

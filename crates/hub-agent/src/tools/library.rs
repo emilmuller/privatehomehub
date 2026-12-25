@@ -18,7 +18,7 @@ use super::{
     reading::{about, viewer},
     sharing,
 };
-use crate::{account::WorksFor, clock, groups::Names, secrecy::Secrecy, unasked::Back};
+use crate::{account::WorksFor, clock, groups::Names, recorder, secrecy::Secrecy, unasked::Back};
 
 const MOST: usize = 200;
 
@@ -143,7 +143,11 @@ impl Job for BrowseFiles {
             }
             Part::Folder => {
                 let spaces = match input.folder {
-                    Some(folder) => vec![files.file(&viewer, folder).await?.space],
+                    Some(folder) => {
+                        let folder = files.file(&viewer, folder).await?;
+                        recorder::about([&*folder.name]);
+                        vec![folder.space]
+                    }
                     None => viewer.spaces().map(|(space, _)| space).filter(|space| fits(*space)).collect(),
                 };
                 for space in spaces {
@@ -445,6 +449,9 @@ impl Job for ChangeFiles {
                 (vec![folder], String::new(), "The folder is empty.".into())
             }
         };
+        if input.change != FileChange::CreateFolder {
+            recorder::about(changed.iter().map(|file| &*file.name));
+        }
         let text = format!("Done with {}:\n{}{hint}{failed}", changed.len(), lines(&changed, names, &zone));
         Ok(Output::new(text, secrecy(&changed)))
     }

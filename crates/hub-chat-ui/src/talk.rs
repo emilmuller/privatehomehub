@@ -275,6 +275,15 @@ pub enum StepKind {
     Time,
     Helper,
     Showing,
+    Search,
+    Mail,
+    Chats,
+    Files,
+    Places,
+    /// What is connected with the home, such as lights.
+    Devices,
+    Plugins,
+    Projects,
     #[default]
     Other,
 }
@@ -785,9 +794,13 @@ impl Talk {
                     rows.look_up(&record);
                     rows.turn.sent.extend(came.sent.iter().cloned());
                     rows.turn.deeds.extend(came.deed.filter(|deed| !rows.turn.deeds.contains(deed)));
+                    let title = match &record.about {
+                        Some(about) => format!("{title}: {about}").into(),
+                        None => title.clone(),
+                    };
                     let step = Step {
                         kind: *kind,
-                        title: title.clone(),
+                        title,
                         state,
                         call: id.clone().into(),
                         input: input.clone(),
@@ -1124,12 +1137,21 @@ impl StepKind {
             "describe_data" | "query" | "change_data" | "run_script" => Self::Data,
             "search_web" | "web_fetch" => Self::Web,
             "browser_open" | "browser_use" | "browser_look" => Self::Browser,
-            "read_page" | "write_page" | "save_detail" | "save_skill" | "remove_skill" | "search" | "remember"
+            "search" => Self::Search,
+            "read_page" | "write_page" | "leave_out" | "save_detail" | "save_skill" | "remove_skill" | "remember"
             | "forget" | "read_conversation" => Self::Knowledge,
             "create_schedule" | "list_schedules" | "change_schedule" | "notify" => Self::Time,
             "open_screen" | "save_screen" | "remove_screen" => Self::Screen,
             "show" => Self::Showing,
-            "delegate" | "ask_home" => Self::Helper,
+            "delegate" | "ask_home" | "ask_person" => Self::Helper,
+            "read_chat" | "send_message" => Self::Chats,
+            "browse_files" | "change_files" | "arrange_photos" | "read_document" | "read_letter" => Self::Files,
+            "find_places" | "whereabouts" => Self::Places,
+            "use_devices" => Self::Devices,
+            "look_at_plugins" | "save_plugin" | "use_plugin" => Self::Plugins,
+            "look_at_projects" | "save_project" => Self::Projects,
+            "answer_invitation" | "unsubscribe" | "set_automatic_reply" => Self::Mail,
+            _ if tool.contains("mail") => Self::Mail,
             _ if tool.contains("file") || tool.contains("command") => Self::Computer,
             _ => Self::Other,
         }
@@ -1158,6 +1180,14 @@ impl StepKind {
             Self::Screen => Icon::Named("layout-grid"),
             Self::Helper => Icon::People,
             Self::Showing => Icon::Named("chart"),
+            Self::Search => Icon::Search,
+            Self::Mail => Icon::Named("mail"),
+            Self::Chats => Icon::Named("messages"),
+            Self::Files => Icon::File,
+            Self::Places => Icon::Place,
+            Self::Devices => Icon::Named("smart-home"),
+            Self::Plugins => Icon::Named("puzzle"),
+            Self::Projects => Icon::Folder,
             Self::Other => Icon::Named("tools"),
         }
     }

@@ -9,7 +9,7 @@ use super::{
 };
 use crate::{
     books::{Body, text_of},
-    clock,
+    clock, recorder,
 };
 
 #[derive(Deserialize, JsonSchema)]
@@ -44,6 +44,7 @@ impl Job for ReadConversation {
         if !talk.secrecy.is_open() && work.is_tidying() && !work.is_private() {
             return Err(Failure("That conversation is private and has its own turn".into()));
         }
+        recorder::about([&*talk.shown.title]);
         let zone = work.account.zone().await?;
         let mut pages = vec![String::new()];
         for entry in books.path(talk.head).await?.iter().rev() {

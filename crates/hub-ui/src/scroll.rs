@@ -59,7 +59,9 @@ impl<E: StatefulInteractiveElement + Element> Scrolls for E {}
 
 /// For a list that only draws the rows in sight and keeps by itself where it is. It fills the box that comes back.
 pub fn with_bar(list: impl IntoElement, handle: &(impl ScrollbarHandle + Clone)) -> Div {
-    div().relative().size_full().child(list).child(Scrollbar::vertical(handle).viewport_from_layout())
+    // Without a place of its own it would come after the list, where nobody sees it.
+    let bar = div().absolute().inset_0().child(Scrollbar::vertical(handle).viewport_from_layout());
+    div().relative().size_full().child(list).child(bar)
 }
 
 /// The box itself, with its bar on top. The bar takes no room and nothing around the box notices it.
