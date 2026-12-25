@@ -391,7 +391,8 @@ impl Stage {
     fn mesh(&self, points: &[Point], triangles: &[[u16; 3]]) -> Result<SceneMesh> {
         let mesh = SceneMesh::Create(&self.compositor)?;
         mesh.SetPrimitiveTopology(DirectXPrimitiveTopology::TriangleList)?;
-        let place: Vec<[f32; 3]> = points.iter().map(|point| [point.at[0], point.at[1], 0.]).collect();
+        // In a scene, up is where the numbers get larger.
+        let place: Vec<[f32; 3]> = points.iter().map(|point| [point.at[0], -point.at[1], 0.]).collect();
         let normal = vec![[0_f32, 0., 1.]; points.len()];
         let from: Vec<[f32; 2]> = points.iter().map(|point| point.from).collect();
         let float3 = DirectXPixelFormat::R32G32B32Float;
@@ -787,7 +788,9 @@ pub fn all() -> Result<()> {
         ),
     ];
     println!("way: frames per second, 3D of dwm.exe in %, its graphics memory in MB, its processor in % of a core");
-    for (index, (name, make)) in ways.iter().enumerate() {
+    // A second argument shows only the ways that have it in their name.
+    let only = std::env::args().nth(2).unwrap_or_default();
+    for (index, (name, make)) in ways.iter().enumerate().filter(|(_, (name, _))| name.contains(&only)) {
         let made = || -> Result<()> {
             stage.show(None)?;
             HELD.take();
