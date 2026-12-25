@@ -218,7 +218,15 @@ impl Job for BrowseMail {
         let found: Threads = post(work, "/mail/threads/find", &find).await?;
         let closed = closed(mailboxes.iter().filter(|one| mailbox.is_none_or(|id| id == one.id)));
         if found.threads.is_empty() {
-            let text = ["There is no such mail.".to_owned()].into_iter().chain(closed).collect::<Vec<_>>().join("\n");
+            let which = match (input.only_unread, input.after.is_some()) {
+                (_, true) => "There is no more mail there",
+                (true, _) => "There is no unread mail there",
+                _ => "It is empty",
+            };
+            let open = mailboxes.iter().filter(|one| one.details.access != MailAccess::Off);
+            let names: Vec<_> = open.map(|one| one.address.as_str()).collect();
+            let text = format!("{which}. Connected mailboxes: {}.", names.join(", "));
+            let text = [text].into_iter().chain(closed).collect::<Vec<_>>().join("\n");
             return Ok(Output { text, private: true });
         }
         let zone = zone(work).await?;

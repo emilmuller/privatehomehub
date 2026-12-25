@@ -1208,9 +1208,8 @@ async fn find_title(account: Arc<Account>, id: Uuid, beginning: String) {
         tools: &[],
         messages: &messages,
         job: "title",
-        conversation: None,
-        titles: false,
         max_output: Some(2000),
+        ..hub_ai::Request::default()
     };
     let title = match account.hub.reply_in_turn(&line, &request).await {
         Ok((_, reply)) => reply.text(),

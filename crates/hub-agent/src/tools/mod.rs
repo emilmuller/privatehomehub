@@ -591,9 +591,16 @@ pub fn about_permission(key: &str) -> String {
     }
 }
 
+/// What somebody else gets to read.
+const TO_PEOPLE: &[&str] = &[<mail::SendMail as Job>::NAME, <message::SendMessage as Job>::NAME];
+
 /// The permission still needed for this call, if any.
 pub async fn missing_permission(tool: &dyn Tool, work: &Work, input: &Value) -> Result<Option<Request>, Failure> {
     let Some(request) = tool.permission(work, input).await? else { return Ok(None) };
+    if work.talk.asks_first && TO_PEOPLE.contains(&tool.name()) {
+        // They want to see each one, so nothing that was allowed before counts, and nothing can be allowed for later.
+        return Ok(Some(Request { keys: vec![], can_always: false, always: None, ..request }));
+    }
     for key in &request.keys {
         if !work.account.books.is_allowed(work.talk.shown.id, key, request.can_always).await? {
             return Ok(Some(request));
@@ -742,8 +749,10 @@ mod tests {
         "change_mail",
         "delegate",
         "describe_data",
+        "directions",
         "edit_file",
         "browse_mail",
+        "find_places",
         "find_photos_and_files",
         "find_text",
         "forget",
@@ -763,6 +772,7 @@ mod tests {
         "read_conversation",
         "read_document",
         "read_file",
+        "read_letter",
         "read_mail",
         "read_page",
         "remove_screen",

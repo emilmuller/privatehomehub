@@ -50,6 +50,8 @@ only some of it, say in happens what. For something regular, use cron.
 - about: the kinds of things it is about, such as mail.
 - instructions: what their words leave open and you have worked out: what you decided, where things are, and what is worth telling them. \
 Their words are there every time, so do not repeat them.
+- ask_first: true if they want to see or approve what you send. The hub then shows them each email and message and waits, so \
+neither you nor the instructions have to take care of that.
 - routine: true, unless most of it takes judgement or good writing. The small model gives single things to you with hand_over.
 If it takes two different times, such as each new email and every morning, use create_schedule for the second one.
 

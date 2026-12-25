@@ -135,8 +135,8 @@ where
         sound.extend(recorded.iter().map(|x| f32::from_sample_(*x)));
         let [recorded, came] =
             [info.timestamp().capture, info.timestamp().callback].map(|at| at.as_nanos() as f64 / 1e9);
-        // Not every device knows when it recorded something.
-        let knows = (0. ..1.).contains(&(came - recorded));
+        // Windows hands over what the speakers play 10 ms before they do. And not every device knows the time.
+        let knows = (-0.1..1.).contains(&(came - recorded));
         let recorded = if knows { recorded } else { came - sound.len() as f64 / samples_a_second };
         let mut began = recorded - pieces.waiting();
         pieces.push(&sound, |sound| {

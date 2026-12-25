@@ -16,7 +16,7 @@ use serde::{Deserialize, Deserializer};
 use sqlx::{AssertSqlSafe, Connection, PgConnection};
 
 use super::{Failure, Job, Output, Place, Request, Work, first_words, screen, sharing};
-use crate::{account::Space, unasked::Back};
+use crate::{account::Space, context, unasked::Back};
 
 /// A program that needs longer than this is better off as several small ones.
 const LONGEST_STATEMENT: Duration = Duration::from_secs(30);
@@ -43,7 +43,7 @@ impl Job for DescribeData {
     const NAME: &'static str = "describe_data";
     const ABOUT: &'static str = "Shows the tables of a database with their columns, rules, comments and number of \
         rows. You usually know the shape already from the start of the conversation. Use this when something is \
-        missing there.";
+        missing there, and name the tables.";
 
     fn title(input: &Self::Input) -> String {
         match input.database {
@@ -55,7 +55,12 @@ impl Job for DescribeData {
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
         let wanted = (!input.tables.is_empty()).then_some(input.tables.as_slice());
         let tables = shape(input.database.space(&work.account), wanted, true).await?;
-        let text = if tables.is_empty() { "There are no such tables.".into() } else { tables.join("\n\n") };
+        let text = match wanted {
+            _ if tables.is_empty() => "There are no such tables.".into(),
+            Some(_) => tables.join("\n\n"),
+            // All of it would be long, and mostly about something else.
+            None => context::map(tables),
+        };
         // Names and comments can say as much as the data itself.
         Ok(Output { text, private: input.database == Place::Private })
     }

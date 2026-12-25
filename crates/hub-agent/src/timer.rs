@@ -44,6 +44,8 @@ pub struct NewSchedule {
     pub private: bool,
     /// The kinds of things that it is about.
     pub about: Vec<String>,
+    /// Whether they want to see everything that it sends to someone.
+    pub asks_first: bool,
     /// Who does it. The one that does everything else, if there is no name.
     pub model: Option<String>,
     /// Where it gets a conversation of its own.
@@ -83,6 +85,7 @@ struct Row {
     about: Vec<String>,
     is_ready: bool,
     own: bool,
+    asks_first: bool,
     model: Option<String>,
     /// Only looked up for the list.
     #[sqlx(default)]
@@ -122,6 +125,7 @@ impl From<Row> for Schedule {
             words: row.words,
             about: row.about,
             is_ready: row.is_ready,
+            asks_first: row.asks_first,
             runs: Vec::new(),
         }
     }
@@ -189,8 +193,8 @@ pub async fn create(account: &Arc<Account>, new: NewSchedule, conversation: Opti
     };
     let row: Row = sqlx::query_as(
         "insert into schedules (conversation_id, title, instructions, rule, watches, seen, time_zone, private, next_at,
-             about, model, own)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) returning *",
+             about, model, own, asks_first)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) returning *",
     )
     .bind(conversation)
     .bind(&new.title)
@@ -204,6 +208,7 @@ pub async fn create(account: &Arc<Account>, new: NewSchedule, conversation: Opti
     .bind(&new.about)
     .bind(&new.model)
     .bind(own)
+    .bind(new.asks_first)
     .fetch_one(pool)
     .await?;
     account.schedules_changed();
@@ -236,7 +241,8 @@ pub async fn change(
         "update schedules set title = $2, instructions = $3, rule = $4, enabled = $5, next_at = $6,
              private = private or $7, watches = $8, seen = $9, about = $10, model = $11, is_ready = is_ready or $12,
              last_at = case when $13 then now() else last_at end,
-             on_since = case when $5 and not enabled then now() else on_since end, failures = 0, problem = null
+             on_since = case when $5 and not enabled then now() else on_since end, asks_first = $14,
+             failures = 0, problem = null
          where id = $1 returning *",
     )
     .bind(id)
@@ -252,6 +258,7 @@ pub async fn change(
     .bind(rework.model.unwrap_or(row.model))
     .bind(is_by_the_ai)
     .bind(rework.is_done)
+    .bind(change.asks_first.unwrap_or(row.asks_first))
     .fetch_one(pool)
     .await?;
     if row.own {

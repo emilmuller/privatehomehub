@@ -25,7 +25,7 @@ use hub_client::{
             AutonomySettings, Computer, Content, ConversationChange, ConversationDetails, ConversationKind,
             ConversationState, EntryBody, Freedom, HouseholdAutonomy, Idea, IdeaOutcome, Instead, NOT_NOW,
             NewConversation, NewMessage, NewTask, Schedule, ScheduleChange, SkillGoBack, SkillName, WaitsFor, Watch,
-            computer::CommandState,
+            When, computer::CommandState,
         },
         apps::{Access, Allowed},
         calendar::{Audience, Calendar, CalendarContent, EventDetails},
@@ -3678,6 +3678,33 @@ async fn it_does_with_a_mailbox_only_what_its_owner_allows() {
     assert_eq!(may, (false, false));
     assert!(details.contains("Includes the email from Bo") && details.contains("> Only for you"), "{details}");
 
+    // That does not count for a task that shows Emil everything first, and only he can change that.
+    let using = |tool: &str, with: Value| format!("USE {}", json!({ "tool": tool, "with": with }));
+    let answers = using("send_mail", send(&begin(&["kari@friends.example"], None).await));
+    let plan = json!({ "title": "Answers", "instructions": answers, "time": { "in_minutes": 5 }, "ask_first": true, "about": ["mail"] });
+    assert!(!uses(&emil, "create_schedule", plan).await.1);
+    let task = until_task(&ai, "the task", |task| task.asks_first).await;
+    let soon = || Some(When::Once(jiff::Timestamp::now() + jiff::SignedDuration::from_millis(500)));
+    let now = ScheduleChange { when: soon(), ..ScheduleChange::default() };
+    ai.change_schedule(task.id, &now).await.unwrap();
+    let asked = until_task(&ai, "the question", |task| task.questions() == 1).await.runs.remove(0).conversation;
+    let waits = ai.conversation(asked).await.unwrap().calls.remove(0);
+    let may = |waits: &Option<WaitsFor>| match waits {
+        Some(WaitsFor::Approval { can_always, can_repeat, .. }) => (*can_always, *can_repeat),
+        _ => panic!("{waits:?}"),
+    };
+    assert_eq!(may(&waits.waits_for), (false, false));
+    ai.answer(waits.id, &Answer::AllowOnce).await.unwrap();
+    until_task(&ai, "that it is sent", has_worked(1)).await;
+    let turns_it_off = using("change_schedule", json!({ "id": task.id, "ask_first": false }));
+    let now = ScheduleChange { instructions: Some(turns_it_off), when: soon(), ..ScheduleChange::default() };
+    ai.change_schedule(task.id, &ScheduleChange { enabled: Some(true), ..now }).await.unwrap();
+    let task = until_task(&ai, "that it tries", has_worked(2)).await;
+    let tried = results(&ai.conversation(task.runs[0].conversation).await.unwrap()).remove(0);
+    assert!(task.asks_first && tried.1 && tried.0.contains("Only the person"), "{tried:?}");
+    let change = ScheduleChange { asks_first: Some(false), ..ScheduleChange::default() };
+    assert!(!ai.change_schedule(task.id, &change).await.unwrap().asks_first);
+
     // Without the permission it asks again.
     ai.take_permission("mail:to:kari@friends.example").await.unwrap();
     asks(&begin(&["kari@friends.example"], None).await).await;
@@ -4122,7 +4149,7 @@ async fn it_works_with_the_mail_of_one_person_and_sends_only_what_they_saw() {
     assert!(uses(&emil, "read_mail", json!({ "id": mail })).await.0.contains("Friday at six?"));
     // Anna's AI has tools, but not his mail.
     let (said, failed) = uses(&anna, "browse_mail", json!({})).await;
-    assert!(!failed && said == "There is no such mail.", "{said}");
+    assert!(!failed && said == "It is empty. Connected mailboxes: anna@post.example.", "{said}");
     assert!(uses(&anna, "read_mail", json!({ "id": dinner.id })).await.1);
     assert!(uses(&anna, "write_mail", json!({ "text": "x", "answers": mail })).await.1);
 
