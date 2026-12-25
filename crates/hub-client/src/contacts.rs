@@ -1,6 +1,6 @@
 use hub_protocol::{
     Audience,
-    contacts::{Contact, Contacts, ImportContacts, ImportedContacts, Ways},
+    contacts::{Contact, Contacts, ImportContacts, ImportedContacts, Introduce, Known, Ways},
 };
 use reqwest::Method;
 use uuid::Uuid;
@@ -20,6 +20,11 @@ impl Session {
 
     pub async fn remove_contact(&self, id: Uuid) -> Result<(), Error> {
         self.send(Method::DELETE, &format!("/contacts/{id}"), |request| request).await.map(drop)
+    }
+
+    /// Whose address something is, or that it is nobody's any more. Only this person ever hears of it.
+    pub async fn introduce(&self, whose: &Introduce) -> Result<Option<Known>, Error> {
+        Ok(self.send(Method::PUT, "/contacts/known", |request| request.json(whose)).await?.json().await?)
     }
 
     /// How to reach somebody who lives here.

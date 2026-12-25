@@ -8,14 +8,19 @@ use hub_web::{Administrator, ApiError, Body, Gate};
 
 use crate::Models;
 
+/// What the routes work with.
+#[derive(Clone, FromRef)]
+struct RouterState {
+    gate: Gate,
+    models: Models,
+}
+
 /// Everybody searches with these, so only administrators choose them.
-pub fn router<S>() -> Router<S>
-where
-    S: Clone + Send + Sync + 'static,
-    Gate: FromRef<S>,
-    Models: FromRef<S>,
-{
-    Router::new().route("/search/models", get(status).put(change)).route("/search/models/offers", post(offers))
+pub fn router(gate: Gate, models: Models) -> Router {
+    Router::new()
+        .route("/search/models", get(status).put(change))
+        .route("/search/models/offers", post(offers))
+        .with_state(RouterState { gate, models })
 }
 
 async fn status(State(models): State<Models>, _: Administrator) -> Json<SearchStatus> {

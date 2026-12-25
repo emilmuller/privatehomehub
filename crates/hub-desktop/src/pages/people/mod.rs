@@ -17,8 +17,8 @@ use std::{collections::HashMap, rc::Rc};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, MouseButton, MouseDownEvent, SharedString,
-    Stateful, Window, div, px,
+    Anchor, AnyElement, App, ClickEvent, Context, ElementId, Entity, MouseButton, MouseDownEvent, SharedString, Window,
+    div, px,
 };
 use hub_app::{
     Account, Circles, HomePeople, Loaded, Part, Section, did_not_work, failure, go_to_and, keep_in, online, show,
@@ -32,14 +32,14 @@ use hub_client::{
 use hub_homes_ui::{HomesPage, OTHER_HOMES, Wish};
 use hub_messages_ui::{Friend, InShort, Steady, can_write_to, friends, where_people_are, write_to};
 use hub_ui::{
-    ActiveStyle, AfterClick, Avatar, Button, Card, Edge, Field, Icon, Link, Notice, Picked, Scrolls, Side, StyledText,
-    Tile, Tone, Toolbar, Turn, flyout, high, home_sign, list_room, motion::Rise, open_menu, options, page_width,
-    screen, side, side_heading, side_item, side_item_with, side_title, smooth, switch, with_list,
+    ActiveStyle, AfterClick, Avatar, Button, Card, Edge, Field, Icon, Link, ListKey, ListKeys, Notice, Picked, Scrolls,
+    Side, StyledText, Tile, Tone, Toolbar, Turn, flyout, high, home_sign, list_room, motion::Rise, open_menu, options,
+    page_width, screen, side, side_heading, side_icon, side_title, smooth, switch, with_list,
 };
 use jiff::{ZonedDateTime, civil::Date};
 use uuid::Uuid;
 
-use contacts::ContactsPage;
+use contacts::{ContactsPage, ToPeople};
 
 pub const PEOPLE: Section = Section::new("people", "People", Icon::People, |window, cx| People::of(window, cx).into())
     .about("Your family, contacts and other homes")
@@ -124,8 +124,16 @@ enum Here {
     Homes,
 }
 
+/// A row of the list.
+#[derive(Clone, PartialEq)]
+enum Row {
+    To(Here),
+    Home(Option<Uuid>),
+}
+
 struct People {
     here: Here,
+    keys: ListKeys,
     /// Those that somebody looked at, so that going back to one is instant.
     known: HashMap<Uuid, Entity<person::Person>>,
     contacts: Entity<ContactsPage>,
@@ -173,6 +181,7 @@ impl People {
         cx.observe_global::<Circles>(|_, cx| cx.notify()).detach();
         let contacts = ContactsPage::of(window, cx);
         cx.observe(&contacts, |_, _, cx| cx.notify()).detach();
+        cx.subscribe_in(&contacts, window, |this, _, _: &ToPeople, window, cx| this.keys.focus(window, cx)).detach();
         let homes = HomesPage::of(window, cx);
         cx.observe(&homes, |_, _, cx| cx.notify()).detach();
         cx.subscribe(&homes, |this, _, wish: &Wish, cx| match wish {
@@ -180,8 +189,11 @@ impl People {
             Wish::Write(id) => write_to(*id, cx),
         })
         .detach();
+        let keys = ListKeys::new(cx);
+        keys.focus(window, cx);
         Self {
             here: Here::Everybody,
+            keys,
             known: HashMap::new(),
             contacts,
             homes,
@@ -206,51 +218,81 @@ impl People {
         cx.notify();
     }
 
+    fn go_to(&mut self, row: &Row, cx: &mut Context<Self>) {
+        self.keys.reveal();
+        match row {
+            Row::To(here) => self.go(*here, cx),
+            Row::Home(home) => self.homes.update(cx, |homes, cx| homes.come_forward(*home, cx)),
+        }
+    }
+
+    fn on_key(&mut self, key: &ListKey<Row>, window: &mut Window, cx: &mut Context<Self>) {
+        match key {
+            ListKey::Select(row) => self.go_to(row, cx),
+            ListKey::Open(Row::To(Here::Contacts)) | ListKey::Unfold(Row::To(Here::Contacts)) => {
+                self.contacts.update(cx, |contacts, cx| contacts.focus(window, cx));
+            }
+            ListKey::Open(Row::To(Here::Person(id))) => show(person::thing(*id, cx), cx),
+            // On to the page.
+            ListKey::Open(_) => window.focus_next(cx),
+            _ => {}
+        }
+    }
+
     fn list(&self, window: &Window, cx: &mut Context<Self>) -> Side {
-        let at = |here: Here, item: Stateful<Div>, cx: &mut Context<Self>| {
-            item.on_click(cx.listener(move |this, _, _, cx| this.go(here, cx)))
+        let homes = self.homes.read(cx);
+        let here = match self.here {
+            Here::Homes => Row::Home(homes.showing()),
+            here => Row::To(here),
         };
-        let everybody = side_item("everybody", Icon::People, "Everyone", None, self.here == Here::Everybody, cx);
-        let people = self.people.ready().into_iter().flatten().map(|person| {
-            let (id, name) = (person.person.id, SharedString::from(person.person.name.clone()));
-            let face = Avatar::new(name.clone()).of(id).size(px(20.));
-            let is_here = self.here == Here::Person(id);
-            let item = side_item_with(ElementId::Uuid(id), face, name.clone(), None, is_here, cx);
-            item.on_mouse_down(MouseButton::Right, person_menu(id, name)).on_click(cx.listener(
-                move |this, event: &ClickEvent, _, cx| match event.click_count() {
-                    2 => show(person::thing(id, cx), cx),
-                    _ => this.go(Here::Person(id), cx),
-                },
-            ))
+        let mut rows: Vec<(Row, SharedString)> = Vec::new();
+        let mut item =
+            |row: Row, id: ElementId, front: AnyElement, name: SharedString, count, cx: &mut Context<Self>| {
+                rows.push((row.clone(), name.clone()));
+                let item = self.keys.item_with(id, front, name, count, row == here, cx);
+                item.on_click(cx.listener(move |this, event: &ClickEvent, _, cx| match (event.click_count(), &row) {
+                    (2, Row::To(Here::Person(id))) => show(person::thing(*id, cx), cx),
+                    _ => this.go_to(&row, cx),
+                }))
+            };
+        let icon = |icon, row: &Row, cx: &App| side_icon(icon, *row == here, cx).into_any_element();
+        let row = Row::To(Here::Everybody);
+        let front = icon(Icon::People, &row, cx);
+        let everybody = item(row, "everybody".into(), front, "Everyone".into(), None, cx);
+        let people: Vec<_> = self.people.ready().into_iter().flatten().map(|person| person.person.clone()).collect();
+        let people = people.into_iter().map(|Person { id, name, .. }| {
+            let name = SharedString::from(name);
+            let face = Avatar::new(name.clone()).of(id).size(px(20.)).into_any_element();
+            item(Row::To(Here::Person(id)), id.into(), face, name.clone(), None, cx)
+                .on_mouse_down(MouseButton::Right, person_menu(id, name))
         });
         let people: Vec<_> = people.collect();
         let how_many = Some(self.contacts.read(cx).how_many()).filter(|number| *number > 0);
         let how_many = how_many.map(|number| SharedString::from(number.to_string()));
-        let contacts = self.here == Here::Contacts;
-        let contacts = side_item("contacts", Icon::Phone, "Contacts", how_many, contacts, cx);
-        let homes = self.homes.read(cx);
-        let showing = homes.showing().filter(|_| self.here == Here::Homes);
-        let is_all = self.here == Here::Homes && showing.is_none();
-        let (named, all): (Vec<_>, _) =
-            (homes.all().iter().map(|home| (home.id, home.name.clone())).collect(), &self.homes);
-        let to = |home: Option<Uuid>, item: Stateful<Div>| {
-            let homes = all.clone();
-            item.on_click(move |_, _, cx| homes.update(cx, |homes, cx| homes.come_forward(home, cx)))
-        };
+        let row = Row::To(Here::Contacts);
+        let front = icon(Icon::Phone, &row, cx);
+        let contacts = item(row, "contacts".into(), front, "Contacts".into(), how_many, cx);
+        let named: Vec<_> =
+            self.homes.read(cx).all().iter().map(|home| (home.id, SharedString::from(home.name.clone()))).collect();
         // The page with all of them has the ways to connect one.
-        let (icon, words) = match named.is_empty() {
+        let (sign, words) = match named.is_empty() {
             true => (Icon::Add, "Connect a home"),
             false => (Icon::Named("homes"), "All homes"),
         };
-        let all_homes = to(None, side_item("homes", icon, words, None, is_all, cx));
+        let front = icon(sign, &Row::Home(None), cx);
+        let all_homes = item(Row::Home(None), "homes".into(), front, words.into(), None, cx);
         let named = named.into_iter().map(|(id, name)| {
-            let front = home_sign(&name, px(18.));
-            to(Some(id), side_item_with(ElementId::Uuid(id), front, name, None, showing == Some(id), cx))
+            let front = home_sign(&name, px(18.)).into_any_element();
+            item(Row::Home(Some(id)), id.into(), front, name, None, cx)
         });
         let named: Vec<_> = named.collect();
+        let on_key = cx.listener(Self::on_key);
+        let on_key = move |key, window: &mut Window, cx: &mut App| on_key(&key, window, cx);
         let content = div().size_full().flex().flex_col().child(side_title(PEOPLE.name, div(), window, cx)).child(
-            div()
+            self.keys
+                .over(div(), rows, Some(&here), on_key, cx)
                 .id("people-places")
+                .track_scroll(self.keys.scroll())
                 .flex()
                 .flex_col()
                 .flex_1()
@@ -259,9 +301,9 @@ impl People {
                 .gap(px(1.))
                 .px(px(8.))
                 .pb(px(12.))
-                .child(at(Here::Everybody, everybody, cx))
+                .child(everybody)
                 .children(people)
-                .child(at(Here::Contacts, contacts, cx))
+                .child(contacts)
                 .child(side_heading(OTHER_HOMES.name, cx))
                 .child(all_homes)
                 .children(named),
@@ -402,13 +444,17 @@ impl People {
             .child(div().grid().grid_cols(columns).gap(px(12.)).children(people))
     }
 
-    /// Who the invitation is for. Everything after that is different.
+    /// Who somebody wants to add. Everything after that is different.
     fn ask_whom(this: &Entity<Self>, cx: &App) -> AnyElement {
-        let choices = [
-            Picked::from("Someone at home").icon(Icon::Person).note("With an account or without one"),
-            Picked::from("Contact").icon(Icon::Phone).note("A doctor, a school or a friend, with their phone number"),
-            Picked::from("Another home").icon(Icon::Named("homes")).note("Friends or family with their own hub"),
+        let mut choices = vec![
+            Picked::from("Someone at home").icon(Icon::Person).note("Everyone at home can see them"),
+            Picked::from("Contact").icon(Icon::Phone).note("Only you can see them until you share them"),
         ];
+        // Only administrators connect homes.
+        if cx.global::<Account>().me.role.is_in_charge() {
+            let home = Picked::from("Another home").icon(Icon::Named("homes"));
+            choices.push(home.note("Friends or family with their own hub"));
+        }
         let this = this.clone();
         let pick = move |index: usize, window: &mut Window, cx: &mut App| {
             this.update(cx, |this, cx| {
@@ -442,7 +488,7 @@ impl People {
             move |_: &mut Window, cx: &mut App| {
                 let style = cx.style();
                 let Self { name, born, is_at_home, gets_account, adding, trouble, .. } = this.read(cx);
-                if is_in_charge && !is_at_home {
+                if !is_at_home {
                     return Self::ask_whom(&this, cx);
                 }
                 let account = is_in_charge.then(|| {
@@ -517,8 +563,7 @@ impl People {
                     .into_any_element()
             }
         };
-        let (icon, words) = if is_in_charge { (Icon::PersonAdd, "Invite") } else { (Icon::Add, "Add person") };
-        let trigger = Button::new("new", words).primary().icon(icon).folds();
+        let trigger = Button::new("new", "Add").primary().icon(Icon::PersonAdd).folds();
         flyout("somebody-else", trigger, Anchor::TopRight, content, cx).open(self.asks).on_open_change(
             move |open, window, cx| {
                 this.update(cx, |this, cx| {

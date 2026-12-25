@@ -5,12 +5,16 @@
 
 use std::collections::{HashMap, HashSet};
 
-use hub_protocol::changes::{ChangedThing, Field, How, Said};
+use hub_protocol::{
+    calendar::TaskRepeat,
+    changes::{ChangedThing, Field, How, Said},
+};
 use jiff::{
     Timestamp,
     civil::{Date, DateTime, Time},
     tz::TimeZone,
 };
+use serde::Deserialize;
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
@@ -55,6 +59,7 @@ const HIDDEN: &[&str] = &[
     "original",
     "series_id",
     "first_due",
+    "moved_from",
     "repeat_of",
     "copy_of",
     "screen",
@@ -80,11 +85,13 @@ const FIELDS: &[(&str, &str)] = &[
     ("calendar_id", "Calendar"),
     ("content", "Contents"),
     ("done_at", "Completed"),
+    ("done_by", "Completed by"),
     ("emails", "Email"),
     ("ends", "End"),
     ("end_time_zone", "Time zone"),
     ("every", "Repeats"),
     ("links", "Website"),
+    ("people", "Assignees"),
     ("phones", "Phone"),
     ("addresses", "Address"),
     ("repeat", "Repeats"),
@@ -119,7 +126,9 @@ impl Row {
 
     /// Whatever may have a name.
     pub fn mentions(&self) -> impl Iterator<Item = Uuid> + '_ {
-        [&self.was, &self.became].into_iter().flatten().flat_map(Map::values).filter_map(id)
+        let values = [&self.was, &self.became].into_iter().flatten().flat_map(Map::values);
+        // Several can be in one column, such as those who take turns.
+        values.flat_map(|value| value.as_array().map_or(std::slice::from_ref(value), Vec::as_slice)).filter_map(id)
     }
 
     /// All days that it says something about, before and after.
@@ -282,7 +291,10 @@ fn fields(about: Option<Uuid>, rows: &[&Row], how: How, names: &Names, zone: &Ti
         // What says most comes first.
         columns.sort_by_key(|column| TELLING.iter().position(|one| one == column).unwrap_or(TELLING.len()));
         for column in columns {
-            let say = |columns: &Columns| columns.get(column).and_then(|value| said(column, value, names, zone));
+            let say = |columns: &Columns| match columns.get(column)? {
+                value @ Value::Object(_) if column == "repeat" => how_often(value, columns).map(Said::Text),
+                value => said(column, value, names, zone),
+            };
             let field = Field { name: label(column), was: say(was), became: say(became) };
             // Two versions of the same thing are one change.
             match all.iter_mut().find(|known| known.name == field.name && row.table != "links") {
@@ -293,6 +305,13 @@ fn fields(about: Option<Uuid>, rows: &[&Row], how: How, names: &Names, zone: &Ti
     }
     all.retain(|field| field.was.is_none() && field.became.is_none() || field.was != field.became);
     all
+}
+
+/// Such as `Every Saturday`, for something that begins on one of the days in this row.
+fn how_often(repeat: &Value, row: &Columns) -> Option<String> {
+    let day = |column: &str| row.get(column)?.as_str()?.get(..10)?.parse::<Date>().ok();
+    let first = day("starts").or_else(|| day("due"))?;
+    Some(hub_dates::describe_task(&TaskRepeat::deserialize(repeat).ok()?, first))
 }
 
 /// A text that was never filled in and one that is empty are the same to people.
@@ -315,6 +334,7 @@ fn said(column: &str, value: &Value, names: &Names, zone: &TimeZone) -> Option<S
         Value::Array(all) => {
             // Such as phone numbers with what they are.
             let one = |value: &Value| match value {
+                value if id(value).is_some() => Some(names.of.get(&id(value)?)?.1.clone()),
                 Value::String(text) => {
                     Some(moment(text, zone).map_or_else(|| text.clone(), |time| time.date().to_string()))
                 }
@@ -413,6 +433,22 @@ mod tests {
             format!("{how} {} {}{}", thing.kind, thing.name, thing.fields.iter().map(field).collect::<String>())
         };
         things(rows, names, &zone).into_iter().map(told).collect()
+    }
+
+    #[test]
+    fn a_task_says_how_it_repeats_and_who_takes_turns() {
+        let names = names(&[(3, "person", "Leo"), (4, "person", "Emma")]);
+        let task = |more: Value| {
+            let mut task = json!({ "id": id(5), "name": "Bins", "due": "2027-01-02", "people": null, "repeat": null });
+            task.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            task
+        };
+        let weekly = json!({ "type": "rule", "rule": "FREQ=WEEKLY;BYDAY=SA", "after_done": true });
+        let changed = task(json!({ "people": [id(3), id(4)], "repeat": weekly, "moved_from": "2027-01-01" }));
+        assert_eq!(
+            told(&[row("to_dos", task(json!({})), changed)], &names),
+            ["changed task Bins, Assignees: >Leo, Emma, Repeats: >1 week after completion"]
+        );
     }
 
     #[test]

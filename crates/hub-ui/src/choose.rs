@@ -1,4 +1,5 @@
 use std::{
+    cmp::Ordering,
     collections::HashMap,
     rc::Rc,
     time::{Duration, Instant},
@@ -19,9 +20,10 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Selectable, Sizable};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnimationExt, AnyElement, App, Bounds, ClickEvent, Div, ElementId, Entity, EntityId, Font, FontWeight,
-    Global, Hsla, MouseButton, Pixels, Point, Role, ScrollHandle, SharedString, SpringAnimation, TextRun, Toggled,
-    Window, WindowId, anchored, canvas, deferred, div, point, px, transparent_black,
+    Anchor, AnimationExt, AnyElement, App, Bounds, ClickEvent, Context, Div, ElementId, Entity, EntityId, Font,
+    FontWeight, Global, Hitbox, HitboxBehavior, Hsla, Keystroke, Modifiers, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, Role, ScrollHandle, SharedString, SpringAnimation,
+    TextRun, Toggled, WeakEntity, Window, WindowId, anchored, canvas, deferred, div, point, px, transparent_black,
 };
 use uuid::Uuid;
 
@@ -283,10 +285,17 @@ const SAME_PRESS: Duration = Duration::from_millis(400);
 
 impl RenderOnce for Menu {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let spot = window.use_keyed_state((self.id.clone(), "spot"), cx, |_, _| Bounds::<Pixels>::default());
+        let spot = window.use_keyed_state((self.id.clone(), "spot"), cx, |window, cx: &mut Context<Spot>| {
+            let (here, id) = (cx.weak_entity(), window.window_handle().window_id());
+            cx.default_global::<Spots>().0.push((id, here));
+            Spot::default()
+        });
         let (from, id) = (spot.entity_id(), window.window_handle().window_id());
         let is_open = cx.try_global::<OpenMenus>().and_then(|menus| menus.open.get(&id)?.from) == Some(from);
         let Self { anchor, options, selected, on_pick, wide, .. } = self;
+        // A choice is about a setting, and not what can be done with a row.
+        let offers = (!wide).then(|| (options.clone(), on_pick.clone()));
+        spot.update(cx, |spot, _| spot.offers = offers);
         let open = {
             let spot = spot.clone();
             Rc::new(move |by_key: bool, window: &mut Window, cx: &mut App| {
@@ -296,14 +305,16 @@ impl RenderOnce for Menu {
                 if menus.closed.take().is_some_and(|closed| is_same_press(&closed)) {
                     return;
                 }
-                let place = Place::By { target: *spot.read(cx), anchor, wide };
-                let stand = Stand { selected, at: by_key.then(|| selected.unwrap_or(0)), ..Default::default() };
+                let place = Place::By { target: spot.read(cx).bounds, anchor, wide };
+                let mut menu = OpenMenu::new(place, options.clone(), on_pick.clone());
+                menu.from = Some(from);
+                menu.stand.selected = selected;
+                menu.stand.at = by_key.then(|| selected.unwrap_or(0));
                 // In a long list the one that is chosen can be far down.
                 if let Some(selected) = selected {
-                    stand.scroll.scroll_to_item(selected);
+                    menu.stand.scroll.scroll_to_item(selected);
                 }
-                let menu = OpenMenu::new(place, options.clone(), on_pick.clone());
-                put_up(OpenMenu { stand, from: Some(from), ..menu }, window, cx);
+                put_up(menu, window, cx);
             })
         };
         let by_key = open.clone();
@@ -313,7 +324,7 @@ impl RenderOnce for Menu {
             .when(wide, |this| this.w_full())
             .child((self.trigger)(is_open))
             .child(
-                canvas(move |bounds, _, cx| spot.update(cx, |spot, _| *spot = bounds), |_, (), _, _| {})
+                canvas(move |bounds, _, cx| spot.update(cx, |spot, _| spot.bounds = bounds), |_, (), _, _| {})
                     .absolute()
                     .inset_0(),
             )
@@ -325,6 +336,77 @@ impl RenderOnce for Menu {
                 }
             })
     }
+}
+
+/// Where a [`Menu`] is, and what it offers.
+#[derive(Default)]
+struct Spot {
+    bounds: Bounds<Pixels>,
+    offers: Option<(Vec<Picked>, OnPick)>,
+}
+
+/// Those of every window. One that is no longer drawn is gone by itself.
+#[derive(Default)]
+struct Spots(Vec<(WindowId, WeakEntity<Spot>)>);
+
+impl Global for Spots {}
+
+/// Goes into a row that has three dots, as a child of it. A right click anywhere on the row then offers what they do.
+pub fn dots_for_right_click() -> impl IntoElement {
+    let paint = |bounds: Bounds<Pixels>, hitbox: Hitbox, window: &mut Window, _: &mut App| {
+        window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+            if !phase.bubble() || event.button != MouseButton::Right || !hitbox.is_hovered(window) {
+                return;
+            }
+            let here = window.window_handle().window_id();
+            let spots = &mut cx.default_global::<Spots>().0;
+            spots.retain(|(_, spot)| spot.upgrade().is_some());
+            let spots: Vec<_> =
+                spots.iter().filter(|(id, _)| *id == here).filter_map(|(_, spot)| spot.upgrade()).collect();
+            let spots = spots.iter().map(|spot| spot.read(cx));
+            let inside = spots.filter(|spot| spot.offers.is_some() && bounds.contains(&spot.bounds.center()));
+            // They are at the end of the row.
+            let dots = inside
+                .max_by(|one, other| one.bounds.left().partial_cmp(&other.bounds.left()).unwrap_or(Ordering::Equal));
+            if let Some((options, on_pick)) = dots.and_then(|spot| spot.offers.clone()) {
+                cx.stop_propagation();
+                put_up(OpenMenu::new(Place::At(event.position), options, on_pick), window, cx);
+            }
+        });
+    };
+    canvas(|bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal), paint).absolute().inset_0()
+}
+
+/// Whether these keys open the menu of what the keyboard is on.
+pub(crate) fn is_for_menu(keys: &Keystroke) -> bool {
+    match keys.key.as_str() {
+        "menu" => true,
+        "f10" => keys.modifiers.shift,
+        _ => false,
+    }
+}
+
+/// Clicks on something with the right button for those who use the keyboard, and goes to the first entry of its menu.
+pub(crate) fn right_click(on: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+    let position = point(on.left() + px(24.).min(on.size.width / 2.), on.center().y);
+    window.defer(cx, move |window, cx| {
+        let (before, button, modifiers) = (window.mouse_position(), MouseButton::Right, Modifiers::default());
+        let id = window.window_handle().window_id();
+        let turns = |cx: &mut App| cx.default_global::<OpenMenus>().turns;
+        let known = turns(cx);
+        let down = MouseDownEvent { button, position, modifiers, click_count: 1, first_mouse: false };
+        window.dispatch_event(PlatformInput::MouseDown(down), cx);
+        window.dispatch_event(PlatformInput::MouseUp(MouseUpEvent { button, position, modifiers, click_count: 1 }), cx);
+        // The pointer has not moved.
+        let back = MouseMoveEvent { position: before, pressed_button: None, modifiers };
+        window.dispatch_event(PlatformInput::MouseMove(back), cx);
+        if turns(cx) != known
+            && let Some(menu) = cx.global_mut::<OpenMenus>().open.get_mut(&id)
+        {
+            menu.stand.at = Some(0);
+            window.refresh();
+        }
+    });
 }
 
 /// The same list at some place on the window, for a right click. `on_close` is called when it should go away, also after
@@ -357,18 +439,39 @@ struct Stand {
     at: Option<usize>,
     /// The one that is chosen now, in a list of which one is.
     selected: Option<usize>,
+    /// What they look for, if the list is long enough for that.
+    search: Option<String>,
     scroll: ScrollHandle,
 }
 
 impl Stand {
-    fn go(&mut self, to: usize) {
-        self.at = Some(to);
-        self.scroll.scroll_to_item(to);
+    /// The options that are in the list now.
+    fn found(&self, options: &[Picked]) -> Vec<usize> {
+        let search = self.search.as_deref().unwrap_or_default().to_lowercase();
+        let is_found = |option: &Picked| {
+            let text = option.text.to_lowercase();
+            search.split_whitespace().all(|word| text.contains(word))
+        };
+        (0..options.len()).filter(|index| is_found(&options[*index])).collect()
+    }
+
+    /// Goes to one of `found`.
+    fn go(&mut self, place: usize, found: &[usize]) {
+        self.at = found.get(place).copied();
+        self.scroll.scroll_to_item(place);
+    }
+
+    fn look_for(&mut self, search: String, options: &[Picked]) {
+        self.search = Some(search);
+        self.go(0, &self.found(options));
     }
 }
 
 /// Longer lists scroll.
 const LONGEST: Pixels = px(420.);
+
+/// Lists with more than this have a search.
+const MANY: usize = 25;
 
 /// The small words under an option go on in the next line from here, so that a menu never gets wide.
 const WIDEST: Pixels = px(320.);
@@ -384,26 +487,32 @@ enum Stage {
 fn list_at(
     place: &Place,
     options: &[Picked],
-    Stand { at, selected, scroll }: &Stand,
+    stand: &Stand,
     stage: Stage,
     on_pick: impl Fn(usize, &mut Window, &mut App) + 'static,
     on_close: impl Fn(&mut Window, &mut App) + 'static,
     cx: &App,
 ) -> AnyElement {
     let style = cx.style();
+    let Stand { at, selected, search, scroll } = stand;
     let (on_pick, on_close) = (Rc::new(on_pick), Rc::new(on_close));
-    let rows = options.iter().enumerate().map(|(index, option)| {
+    let found = stand.found(options);
+    // The headings and lines are for the whole list.
+    let is_whole = found.len() == options.len();
+    let nothing = found.is_empty().then(|| div().px(px(10.)).py(px(5.)).text_caption(&style).child("No results"));
+    let rows = found.into_iter().map(|index| {
+        let option = &options[index];
         let (on_pick, on_close) = (on_pick.clone(), on_close.clone());
         // There is nothing above the first one to part it from.
-        let is_parted = index > 0 && option.divided;
-        let has_heading = option.heading.is_some();
+        let is_parted = index > 0 && option.divided && is_whole;
+        let has_heading = option.heading.is_some() && is_whole;
         let row = menu_row(("option", index), option, *selected == Some(index), is_parted && !has_heading, &style)
             .when(*at == Some(index), |this| this.bg(style.colors.subtle_hover))
             .on_click(move |_, window, cx| {
                 on_close(window, cx);
                 on_pick(index, window, cx);
             });
-        let heading = option.heading.clone().map(|heading| {
+        let heading = option.heading.clone().filter(|_| is_whole).map(|heading| {
             div()
                 .px(px(10.))
                 .pt(px(if index > 0 && !is_parted { 10. } else { 5. }))
@@ -423,19 +532,29 @@ fn list_at(
     let has_notes = options.iter().any(|option| option.note.is_some());
     let up = matches!(place, Place::By { anchor, .. } if goes_up(*anchor));
     let turn = if let Stage::Open(turn) = stage { turn } else { 0 };
-    let list = floats(cx).id(("menu-at", turn)).role(Role::Menu).child(
-        div()
+    let search = search.as_ref().map(|search| search_line(search, &style));
+    let list = floats(cx).id(("menu-at", turn)).role(Role::Menu).map(|this| {
+        let list = div()
             .id("options")
             .flex()
             .flex_col()
-            .min_w(width)
-            .when(has_notes, |this| this.max_w(WIDEST.max(width)))
-            .max_h(LONGEST)
             .scrolls()
             .track_scroll(scroll)
             .p(px(5.))
-            .children(rows.collect::<Vec<_>>()),
-    );
+            .children(rows.collect::<Vec<_>>())
+            .children(nothing);
+        match search {
+            // It keeps its size while the list gets shorter.
+            Some(search) => {
+                let list = list.w(WIDEST.max(width)).h(LONGEST);
+                this.child(search).child(list)
+            }
+            None => {
+                let list = list.min_w(width).max_h(LONGEST);
+                this.child(list.when(has_notes, |this| this.max_w(WIDEST.max(width))))
+            }
+        }
+    });
     let list = match stage {
         Stage::Open(_) => {
             list.occlude().on_mouse_down_out(move |_, window, cx| on_close(window, cx)).opens(up).into_any_element()
@@ -460,6 +579,21 @@ fn list_at(
     deferred(at.snap_to_window_with_margin(px(8.)).child(list)).beyond_window().with_priority(2).into_any_element()
 }
 
+/// What somebody looks for in a long list. All keys go to an open menu, so this only shows what they typed.
+fn search_line(search: &str, style: &Style) -> Div {
+    let c = &style.colors;
+    let caret = || div().flex_none().w(px(1.)).h(px(16.)).bg(c.accent);
+    let words = div().text_body(style).min_w_0().truncate();
+    let line = div().flex().items_center().gap(px(10.)).h(px(38.)).px(px(15.)).border_b_1().border_color(c.divider);
+    let line = line.child(Icon::Search.size(px(16.)).text_color(c.text_secondary));
+    if search.is_empty() {
+        line.child(div().flex().child(caret()).child(words.text_color(c.text_tertiary).child("Search")))
+    } else {
+        let search = SharedString::from(search.to_owned());
+        line.child(div().flex().min_w_0().items_center().child(words.child(search)).child(caret()))
+    }
+}
+
 /// The menu that is open in a window.
 struct OpenMenu {
     place: Place,
@@ -473,7 +607,8 @@ struct OpenMenu {
 
 impl OpenMenu {
     fn new(place: Place, options: Vec<Picked>, on_pick: OnPick) -> Self {
-        Self { place, options, on_pick, stand: Stand::default(), from: None, turn: 0 }
+        let search = (options.len() > MANY).then(String::new);
+        Self { place, options, on_pick, stand: Stand { search, ..Stand::default() }, from: None, turn: 0 }
     }
 }
 
@@ -546,34 +681,54 @@ pub(crate) fn init(cx: &mut App) {
         let id = window.window_handle().window_id();
         let Some(menus) = cx.try_global::<OpenMenus>().filter(|menus| menus.open.contains_key(&id)) else { return };
         let menu = &menus.open[&id];
-        let (at, count) = (menu.stand.at, menu.options.len());
-        let go = |to: usize, cx: &mut App| {
+        let found = menu.stand.found(&menu.options);
+        let at = menu.stand.at.and_then(|at| found.iter().position(|index| *index == at));
+        let last = found.len().saturating_sub(1);
+        let change = |change: &dyn Fn(&mut OpenMenu), cx: &mut App| {
             if let Some(menu) = cx.global_mut::<OpenMenus>().open.get_mut(&id) {
-                menu.stand.go(to);
+                change(menu);
             }
         };
+        let go = |to: usize, cx: &mut App| change(&|menu| menu.stand.go(to, &found), cx);
+        let look_for = |search: String, cx: &mut App| {
+            change(&|menu| menu.stand.look_for(search.clone(), &menu.options), cx);
+        };
+        let search = menu.stand.search.clone();
+        let is_searching = search.as_ref().is_some_and(|search| !search.is_empty());
         match event.keystroke.key.as_str() {
-            "down" | "tab" => go(at.map_or(0, |at| (at + 1) % count), cx),
-            "up" => go(at.map_or(count - 1, |at| (at + count - 1) % count), cx),
+            "down" | "tab" => go(at.filter(|at| *at < last).map_or(0, |at| at + 1), cx),
+            "up" => go(at.filter(|at| *at > 0).map_or(last, |at| at - 1), cx),
             "home" => go(0, cx),
-            "end" => go(count - 1, cx),
+            "end" => go(last, cx),
             "escape" => drop(cx.global_mut::<OpenMenus>().close(id)),
-            "enter" | "space" => {
+            key if key == "enter" || key == "space" && !is_searching => {
                 if let Some(at) = at
                     && let Some(on_pick) = cx.global_mut::<OpenMenus>().close(id)
                 {
-                    on_pick(at, window, cx);
+                    on_pick(found[at], window, cx);
                 }
             }
-            // A letter goes to the next one that begins with it.
-            _ => {
-                let typed = event.keystroke.key_char.as_ref().map(|typed| typed.to_lowercase());
-                if let Some(typed) = typed.filter(|typed| !typed.trim().is_empty()) {
-                    let begins = |index: &usize| menu.options[*index].text.to_lowercase().starts_with(&typed);
-                    let after = at.or(menu.stand.selected).map_or(0, |at| at + 1);
-                    if let Some(next) = (after..count).chain(0..after.min(count)).find(begins) {
-                        go(next, cx);
+            "backspace" => {
+                if let Some(mut search) = search.filter(|search| !search.is_empty()) {
+                    search.pop();
+                    look_for(search, cx);
+                }
+            }
+            key => {
+                let typed = if key == "space" { Some(" ".into()) } else { event.keystroke.key_char.clone() };
+                let typed = typed.filter(|typed| !typed.chars().any(char::is_control));
+                match (typed, search) {
+                    (Some(typed), Some(search)) => look_for(search + &typed, cx),
+                    // In a short list a letter goes to the next one that begins with it.
+                    (Some(typed), None) if !typed.trim().is_empty() => {
+                        let typed = typed.to_lowercase();
+                        let begins = |index: &usize| menu.options[*index].text.to_lowercase().starts_with(&typed);
+                        let after = at.or(menu.stand.selected).map_or(0, |at| at + 1);
+                        if let Some(next) = (after..=last).chain(0..after.min(last + 1)).find(begins) {
+                            go(next, cx);
+                        }
                     }
+                    _ => {}
                 }
             }
         }
@@ -1035,7 +1190,7 @@ pub fn date_state(with_time: bool, window: &mut Window, cx: &mut App) -> Entity<
             };
             state.time_precision(TimePrecision::Minute).hour_cycle(cycle).date_format(format)
         } else {
-            state.date_format("%a %-d %B %Y")
+            state.date_format("%a %-d %b %Y")
         }
     })
 }

@@ -1,3 +1,5 @@
+mod albums;
+
 use std::{
     collections::{HashMap, HashSet},
     rc::Rc,
@@ -6,41 +8,43 @@ use std::{
 };
 
 use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, ClickEvent, Context, Div, ElementId, Entity, FocusHandle, Hsla, KeyDownEvent, MouseButton,
-    MouseDownEvent, Pixels, Point, Role, ScrollEvent, ScrollHandle, SharedString, Stateful, Task, Window, div, point,
-    px, size, white,
+    Anchor, AnyElement, App, Bounds, ClickEvent, Context, Div, ElementId, Entity, FocusHandle, Hsla, KeyDownEvent,
+    MouseButton, MouseDownEvent, Pixels, Point, Role, ScrollEvent, ScrollHandle, SharedString, Stateful, Task, Window,
+    div, point, px, size, white,
 };
 use hub_app::{
-    Account, BRING, Create, DraggedFiles, Loaded, OtherHomes, Section, ToShare, ask_hub, can_undo, could_not_load,
-    did_not_work, failure, go_to, go_to_and, gone, hide_shared, keep, keep_in, offer_access, on_change, online,
-    seen_by, seen_by_icon, share, show, soon, words,
+    Account, AddWho, BRING, Create, DraggedFiles, Loaded, OtherHomes, Section, ToShare, ask_hub, can_undo,
+    could_not_load, did_not_work, each, each_of, failure, go_to, go_to_and, gone, hide_shared, keep, keep_in,
+    offer_access, on_change, online, seen_by, seen_by_icon, seen_by_whom, share, show, soon, who_can_see, words,
 };
 use hub_client::{
     Error, Session, Topics,
     protocol::{
-        Album, Audience, Destination, File, Guess, InPhotos, NewAlbum, NewTag, Person, PersonSummary, PhotoSort,
-        PhotosApart, WallPhoto,
+        Album, Audience, ContactInPhotos, Destination, FaceIn, File, Guess, HomeOf, InPhotos, NewAlbum, NewTag, Person,
+        PersonSummary, PhotoSort, PhotosApart, Tagged, WallPhoto,
+        contacts::CONTACTS,
         homes::{ALBUMS, FILES},
     },
 };
 use hub_talk_ui::Listener;
 use hub_ui::{
-    ActiveStyle, AfterClick, AskName, Avatar, Button, Edge, Field, Icon, Kind, Lasso, Lassoed, Notice, Picked,
-    Reachable, Scrolls, Side, StyledText, Tone, Toolbar, begin_lasso, give_up_lasso, high, is_searching, lasso,
-    list_room, on_scrolled, open_menu, page_width, progress_ring, pt, screen, side, side_item, side_title, smooth,
+    ActiveStyle, AfterClick, AskName, Avatar, Button, Chosen, Edge, Field, Icon, Kind, Lasso, Lassoed, ListKey,
+    ListKeys, Notice, Picked, Reachable, Scrolls, Side, StyledText, Tone, Toolbar, begin_lasso, chosen_bar,
+    give_up_lasso, high, is_searching, lasso, list_room,
+    motion::{mix, spring},
+    on_scrolled, open_menu, page_width, progress_ring, pt, screen, side, side_icon, side_item, side_title, smooth,
     switch, with_list,
 };
 use jiff::{Timestamp, ToSpan, civil::Date, tz::TimeZone};
 use uuid::Uuid;
 
 use crate::{
-    chosen::{Chosen, bar, each, each_of},
     cover::{follow, photo, portrait as portrait_of, shade},
     files::as_photo,
     library::Library,
-    motion::mix,
     on_home::show_on_home,
     order::{Order, OrderEvent, OrderRow},
     pick,
@@ -85,9 +89,10 @@ impl Talk {
 }
 
 /// Opens the photos, but only some of them, with a name for what they are.
-pub fn show_only(name: &'static str, photos: Arc<HashSet<Uuid>>, cx: &mut App) {
+pub fn show_only(name: impl Into<SharedString>, photos: Arc<HashSet<Uuid>>, cx: &mut App) {
+    let name = name.into();
     let show = move |window: &mut Window, cx: &mut App| {
-        keep_in(window, cx, Photos::new).update(cx, |page, cx| page.go(Showing::Only(name.into(), photos), window, cx));
+        keep_in(window, cx, Photos::new).update(cx, |page, cx| page.go(Showing::Only(name, photos), window, cx));
     };
     go_to_and(PHOTOS.id, show, cx);
 }
@@ -104,6 +109,8 @@ const MEMORY: f32 = 150.;
 /// How high rows can be.
 const ROWS: [f32; 6] = [96., 132., 176., 228., 300., 400.];
 const MEMORIES: f32 = 196.;
+/// So many of the newest albums of each home are in the list on the left. The page with all of them has the rest.
+const LISTED: usize = 10;
 
 #[derive(Clone, PartialEq)]
 enum Showing {
@@ -135,15 +142,19 @@ struct Card {
     opens: Showing,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Everybody {
     people: Vec<PersonSummary>,
     /// How they look in photos, and where.
     known: HashMap<Uuid, InPhotos>,
+    /// Those from outside who are in photos.
+    contacts: Vec<ContactInPhotos>,
 }
 
 pub struct Photos {
     wall: Loaded<Arc<Vec<WallPhoto>>>,
+    /// Where each photo is on it.
+    places: HashMap<Uuid, usize>,
     albums: Loaded<Vec<Album>>,
     /// How many there are of each.
     apart: Loaded<PhotosApart>,
@@ -172,6 +183,8 @@ pub struct Photos {
     rail: f32,
     dragging_rail: bool,
     chosen: Chosen,
+    /// Says who is in all that are chosen.
+    add_who: Entity<AddWho>,
     lasso: Option<Lasso<Uuid>>,
     /// Guesses that somebody has just said something about.
     answered: HashSet<Uuid>,
@@ -182,6 +195,8 @@ pub struct Photos {
     uploads: Entity<Uploads>,
     trouble: Option<SharedString>,
     focus: FocusHandle,
+    /// Of the list with the albums.
+    keys: ListKeys,
 }
 
 impl Photos {
@@ -208,8 +223,22 @@ impl Photos {
             this.go(to, window, cx);
         })
         .detach();
+        let button = || pick::quiet("chosen-person-button", "Add a person", Icon::Person);
+        let add_who = pick::who(
+            button,
+            Anchor::BottomCenter,
+            |_| Vec::new(),
+            window,
+            cx,
+            |this: &mut Self, who, cx| {
+                let tag =
+                    move |session: Session, id| async move { session.add_tag(id, &NewTag::of(who)).await.map(drop) };
+                this.with_chosen("Couldn't tag every photo.", tag, |_, _| {}, cx);
+            },
+        );
         let mut this = Self {
             wall: Loaded::Loading,
+            places: HashMap::new(),
             albums: Loaded::Loading,
             apart: Loaded::Loading,
             order,
@@ -230,6 +259,7 @@ impl Photos {
             rail: RAIL,
             dragging_rail: false,
             chosen: Chosen::default(),
+            add_who,
             lasso: None,
             answered: HashSet::new(),
             viewer: None,
@@ -239,6 +269,7 @@ impl Photos {
             uploads,
             trouble: None,
             focus,
+            keys: ListKeys::new(cx),
         };
         let library = Library::of(cx);
         cx.observe(&library, Self::photos_changed).detach();
@@ -250,7 +281,7 @@ impl Photos {
             |this: &mut Self| &mut this.apart,
             |session| async move { session.count_photos_apart().await },
         );
-        on_change(cx, &["files", "albums", "tags", "entities", "people"], |this, cx| {
+        on_change(cx, &["files", "albums", "tags", "entities", "people", CONTACTS], |this, cx| {
             this.load(cx);
             // These are not on the wall, so the library does not say when they change.
             if matches!(this.showing, Showing::Apart(_)) || this.failed.is_some() {
@@ -303,17 +334,25 @@ impl Photos {
 
     fn photos_changed(&mut self, library: Entity<Library>, cx: &mut Context<Self>) {
         self.wall = library.read(cx).photos.clone();
+        let wall = self.wall.ready().into_iter().flat_map(|wall| wall.iter());
+        self.places = wall.enumerate().map(|(index, photo)| (photo.id, index)).collect();
         self.memories = self.look_back(cx);
         self.refill(cx);
         cx.notify();
     }
 
     fn go(&mut self, to: Showing, window: &mut Window, cx: &mut Context<Self>) {
+        self.lead_to(to, window, cx);
+        window.focus(&self.focus, cx);
+    }
+
+    /// Goes there, and leaves the keys to whatever has them.
+    fn lead_to(&mut self, to: Showing, window: &mut Window, cx: &mut Context<Self>) {
         if !matches!(to, Showing::Found(_)) && !self.search.read(cx).value().is_empty() {
             self.search.update(cx, |search, cx| search.set_value("", window, cx));
         }
         self.show(to, cx);
-        window.focus(&self.focus, cx);
+        self.keys.reveal();
     }
 
     /// Goes there as soon as the photos are known. Until then, everything stays as it is.
@@ -444,9 +483,7 @@ impl Photos {
     fn open(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(shown) = self.shown.clone() else { return };
         let from = self.place_on_window(index);
-        let people: Vec<Person> =
-            self.people.ready().into_iter().flat_map(|all| &all.people).map(|person| person.person.clone()).collect();
-        let viewer = cx.new(|cx| Viewer::new(shown, index, from, people, window, cx));
+        let viewer = cx.new(|cx| Viewer::new(shown, index, from, window, cx));
         cx.subscribe_in(&viewer, window, |this, viewer, event, window, cx| match event {
             ViewerEvent::Turned(photo) => this.reveal(*photo, cx),
             ViewerEvent::Closing(photo) => {
@@ -790,9 +827,7 @@ impl Photos {
 
     fn open_apart(&mut self, index: usize, cx: &mut Context<Self>) {
         let Some(shown) = self.shown.clone() else { return };
-        let people = self.people.ready().into_iter().flat_map(|all| &all.people);
-        let people = people.map(|person| person.person.clone()).collect();
-        if let Some(thing) = Viewer::apart(shown, index, people) {
+        if let Some(thing) = Viewer::apart(shown, index) {
             show(thing, cx);
         }
     }
@@ -844,87 +879,113 @@ impl Photos {
         share(ToShare::all(FILES, chosen.iter().map(|photo| (photo.id, photo.space)), what), window, cx);
     }
 
+    /// The row of the list that this belongs to.
+    fn selected(&self) -> Option<Showing> {
+        match &self.showing {
+            Showing::Memory(_) | Showing::Found(_) => Some(Showing::Timeline),
+            Showing::Person(_) => Some(Showing::People),
+            Showing::Only(..) => None,
+            here => Some(here.clone()),
+        }
+    }
+
+    fn on_list_key(&mut self, key: &ListKey<Showing>, window: &mut Window, cx: &mut Context<Self>) {
+        // What belongs to other homes stays as it is.
+        let album = |to: &Showing| match to {
+            Showing::Album(id) => self.album(*id).filter(|album| album.home.is_none()).cloned(),
+            _ => None,
+        };
+        match key {
+            ListKey::Select(to) => self.lead_to(to.clone(), window, cx),
+            // On to the photos.
+            ListKey::Open(_) => window.focus(&self.focus, cx),
+            ListKey::Rename(to) => {
+                if let Some(album) = album(to) {
+                    rename_album(album.id, album.name.into(), window, cx);
+                }
+            }
+            ListKey::Delete(to) => {
+                if let Some(album) = album(to) {
+                    delete_album(album.id, cx);
+                }
+            }
+            ListKey::Fold(Showing::Album(_)) => self.lead_to(Showing::Albums, window, cx),
+            ListKey::Close if self.showing != Showing::Timeline => self.lead_to(self.back(), window, cx),
+            _ => {}
+        }
+    }
+
     /// The places to go: everything over time, everybody, and the albums.
     fn places(&self, window: &Window, cx: &mut Context<Self>) -> Side {
-        let count = self.wall.ready().map(|wall| SharedString::from(words::count(wall.len() as u64)));
-        let at = |is_here: bool, to: Showing, item: gpui_kit::Stateful<gpui_kit::Div>, cx: &mut Context<Self>| {
-            item.when(!is_here, |this| {
-                this.on_click(cx.listener(move |this, _, window, cx| this.go(to.clone(), window, cx)))
-            })
-        };
-        let now = &self.showing;
-        let is_time = matches!(now, Showing::Timeline | Showing::Memory(_) | Showing::Found(_));
-        let is_exactly = |to: &Showing| now == to;
+        let here = self.selected();
+        let mut rows: Vec<(Showing, SharedString)> = Vec::new();
+        let mut item =
+            |to: Showing, id: ElementId, icon, name: SharedString, count: Option<u64>, cx: &mut Context<Self>| {
+                rows.push((to.clone(), name.clone()));
+                let is_here = here.as_ref() == Some(&to);
+                let count = count.map(|count| words::count(count).into());
+                let item = self.keys.item_with(id, side_icon(icon, is_here, cx), name, count, is_here, cx);
+                item.on_click(cx.listener(move |this, _, window, cx| {
+                    if this.showing != to {
+                        this.lead_to(to.clone(), window, cx);
+                    }
+                }))
+            };
+        let count = self.wall.ready().map(|wall| wall.len() as u64);
+        let albums = self.albums_by_home();
+        let all = Some(albums.len() as u64).filter(|all| *all > 0);
         let mut items = vec![
-            at(
-                is_exactly(&Showing::Timeline),
-                Showing::Timeline,
-                side_item("timeline", Icon::Photos, "All photos", count, is_time, cx),
-                cx,
-            ),
-            at(
-                is_exactly(&Showing::People),
-                Showing::People,
-                side_item(
-                    "people",
-                    Icon::People,
-                    "People",
-                    None,
-                    matches!(now, Showing::People | Showing::Person(_)),
-                    cx,
-                ),
-                cx,
-            ),
-            at(
-                is_exactly(&Showing::Albums),
-                Showing::Albums,
-                side_item("albums", Icon::Album, "Albums", None, is_exactly(&Showing::Albums), cx),
-                cx,
-            ),
+            item(Showing::Timeline, "timeline".into(), Icon::Photos, "All photos".into(), count, cx),
+            item(Showing::People, "people".into(), Icon::People, "People".into(), None, cx),
+            item(Showing::Albums, "albums".into(), Icon::Album, "Albums".into(), all, cx),
         ];
-        let mut home = None;
+        let (mut home, mut listed) = (None, 0);
         // After our own albums, and before those that other homes share.
         let mut add = Some(self.new_album(cx).pl(px(24.)));
-        for album in self.albums_by_home() {
+        for album in &albums {
             if album.home != home {
+                items.extend(self.rest_of_albums(home.as_ref(), listed, cx));
                 items.extend(add.take());
-                home = album.home.clone();
+                (home, listed) = (album.home.clone(), 0);
                 items.extend(home.as_ref().map(|home| {
                     let words = div().text_caption(&cx.style()).truncate().child(format!("From {}", home.name));
                     div().pl(px(24.)).pr(px(8.)).pt(px(10.)).pb(px(4.)).child(words).id(home.id)
                 }));
             }
-            let to = Showing::Album(album.id);
+            listed += 1;
+            if listed > LISTED && self.showing != Showing::Album(album.id) {
+                continue;
+            }
             let icon = match (&album.home, album.space) {
                 (Some(_), _) => Icon::Named("homes"),
                 (None, Audience::Home) => Icon::Named("image"),
                 (None, space) => seen_by_icon(space),
             };
-            let count = Some(words::count(album.count).into());
-            let item = side_item(album.id, icon, album.name.clone(), count, is_exactly(&to), cx).pl(px(24.));
-            let item = match album.home {
-                Some(_) => item.on_mouse_down(MouseButton::Right, menu_of_theirs(album.id, album.name.clone())),
-                None => item.on_mouse_down(MouseButton::Right, album_menu(album.id, album.name.clone().into())),
-            };
-            items.push(at(is_exactly(&to), to, item, cx));
+            let (id, name) = (album.id, SharedString::from(album.name.clone()));
+            let line = item(Showing::Album(id), id.into(), icon, name.clone(), Some(album.count), cx).pl(px(24.));
+            items.push(match album.home {
+                Some(_) => line.on_mouse_down(MouseButton::Right, menu_of_theirs(id, album.name.clone())),
+                None => line.on_mouse_down(MouseButton::Right, album_menu(id, name)),
+            });
         }
+        items.extend(self.rest_of_albums(home.as_ref(), listed, cx));
         items.extend(add);
         let PhotosApart { screenshots, papers } = self.apart.ready().copied().unwrap_or_default();
         for (to, id, icon, name, count) in [
             (Showing::Apart(PhotoSort::Screenshot), "screenshots", Icon::Phone, "Screenshots", screenshots),
             (Showing::Apart(PhotoSort::Paper), "papers", Icon::Notes, "Documents", papers),
         ] {
-            if count > 0 || is_exactly(&to) {
-                let item = side_item(id, icon, name, Some(words::count(count.into()).into()), is_exactly(&to), cx);
-                items.push(at(is_exactly(&to), to, item, cx));
+            if count > 0 || self.showing == to {
+                items.push(item(to, id.into(), icon, name.into(), Some(count.into()), cx));
             }
         }
-        let to = Showing::Order;
-        let item = side_item("order", Icon::Assistant, "Auto-organize", None, is_exactly(&to), cx);
-        items.push(at(is_exactly(&to), to, item, cx));
+        items.push(item(Showing::Order, "order".into(), Icon::Assistant, "Auto-organize".into(), None, cx));
+        let on_key = cx.listener(Self::on_list_key);
         let content = div().size_full().flex().flex_col().child(side_title("Photos", div(), window, cx)).child(
-            div()
+            self.keys
+                .over(div(), rows, here.as_ref(), move |key, window, cx| on_key(&key, window, cx), cx)
                 .id("photo-places")
+                .track_scroll(self.keys.scroll())
                 .flex()
                 .flex_col()
                 .flex_1()
@@ -936,6 +997,16 @@ impl Photos {
                 .children(items),
         );
         side("photo-places-list", Edge::Left, 208., content, cx)
+    }
+
+    /// Leads to the albums of a home that are not in the list, if there are any.
+    fn rest_of_albums(&self, home: Option<&HomeOf>, all: usize, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let id = ElementId::from(("all-albums", home.map_or(Uuid::nil(), |home| home.id).as_u128() as usize));
+        let row = side_item(id, Icon::More, format!("Show all {}", words::count(all as u64)), None, false, cx);
+        let row = row.pl(px(24.)).on_click(cx.listener(|this, _, window, cx| {
+            this.lead_to(Showing::Albums, window, cx);
+        }));
+        (all > LISTED).then_some(row)
     }
 
     fn new_album(&self, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -963,12 +1034,14 @@ impl Photos {
             true => Toolbar::new("").inner(),
             false => Toolbar::new(title).detail(detail).inner(),
         };
-        // The list says where the others are, and how to get anywhere else.
         if matches!(self.showing, Showing::Album(_) | Showing::Person(_) | Showing::Memory(_) | Showing::Found(_)) {
-            let back = self.back();
-            let back = Button::icon_only("back", Icon::Back, "Back")
-                .on_click(cx.listener(move |this, _, window, cx| this.go(back.clone(), window, cx)));
-            toolbar = toolbar.lead(div().ml(px(-8.)).occlude().child(back));
+            let above = self.back();
+            let name = match above {
+                Showing::Albums => "Albums",
+                Showing::People => "People",
+                _ => "All photos",
+            };
+            toolbar = toolbar.inside(name, cx.listener(move |this, _, window, cx| this.go(above.clone(), window, cx)));
         }
         // What comes and goes stands first, so that nothing else moves with it.
         if let Some(recognition) = self.recognition(cx) {
@@ -1067,7 +1140,12 @@ impl Photos {
                 (name.into(), about)
             }
             Showing::Person(id) => {
-                let person = self.people.ready().and_then(|all| all.people.iter().find(|it| it.person.id == *id));
+                let everybody = self.people.ready();
+                if let Some(contact) = everybody.and_then(|all| all.contacts.iter().find(|it| it.contact == *id)) {
+                    let count = format!("{count}. {}", who_can_see(contact.audience, "this contact", cx));
+                    return (contact.name.clone().into(), count.into());
+                }
+                let person = everybody.and_then(|all| all.people.iter().find(|it| it.person.id == *id));
                 (person.map(|person| person.person.name.clone()).unwrap_or_default().into(), count)
             }
             Showing::Memory(year) => (format!("On this day in {year}").into(), count),
@@ -1128,7 +1206,7 @@ impl Photos {
         let away = card.front.is_some();
         let cover = card.front.or(on_wall);
         let hovered = window.use_keyed_state(("card", n), cx, |_, _| false);
-        let lift = crate::motion::spring(("card-lift", n), f32::from(*hovered.read(cx)), window, cx);
+        let lift = spring(("card-lift", n), f32::from(*hovered.read(cx)), window, cx);
         let opens = card.opens;
         let title = card.title.clone();
         let album = if let Showing::Album(id) = &opens { Some(*id) } else { None };
@@ -1171,20 +1249,6 @@ impl Photos {
                     .child(div().text_subtitle(&style).text_color(white()).truncate().child(card.title)),
             )
             .into_any_element()
-    }
-
-    fn cards(&self, cards: Vec<Card>, width: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        const LEAST: f32 = 230.;
-        let columns = ((width + 16.) / (LEAST + 16.)).floor().max(1.) as usize;
-        let mut rows = Vec::new();
-        let mut cards = cards.into_iter().enumerate().peekable();
-        while cards.peek().is_some() {
-            let mut row: Vec<AnyElement> =
-                cards.by_ref().take(columns).map(|(n, card)| self.card(n, card, px(168.), window, cx)).collect();
-            row.extend((row.len()..columns).map(|_| div().flex_1().min_w(px(120.)).into_any_element()));
-            rows.push(div().flex().gap(px(12.)).children(row));
-        }
-        div().flex().flex_col().gap(px(12.)).px(px(EDGE)).pt(px(14.)).pb(px(48.)).children(rows).into_any_element()
     }
 
     fn strips(&self, shown: &Arc<Vec<WallPhoto>>, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -1381,7 +1445,7 @@ impl Photos {
                     .on_click(cx.listener(move |this, _, _, cx| this.leave_album(album, cx)))
                     .into_any_element()
             }));
-            return bar(count, |_: &mut Window, _: &mut App| keep, none, window, cx);
+            return chosen_bar(count, |_: &mut Window, _: &mut App| keep, none, window, cx);
         }
         let chosen = self.shown.iter().flat_map(|shown| shown.iter()).filter(|p| self.chosen.contains(&p.id));
         // An album belongs to those who see it, and so does each photo in it.
@@ -1403,22 +1467,7 @@ impl Photos {
                 }
             },
         );
-        let people =
-            self.people.ready().into_iter().flat_map(|all| &all.people).map(|person| person.person.clone()).collect();
-        let person = pick::person(
-            "chosen-person",
-            pick::quiet("chosen-person-button", "Add a person", Icon::Person),
-            people,
-            move |person, _, cx| {
-                let _ = this.update(cx, |this, cx| {
-                    let tag = move |session: Session, id| {
-                        let tag = NewTag { person: person.id, home: None, name: person.name.clone(), face: None };
-                        async move { session.add_tag(id, &tag).await.map(drop) }
-                    };
-                    this.with_chosen("Couldn't tag every photo.", tag, |_, _| {}, cx);
-                });
-            },
-        );
+        let person = self.add_who.clone();
         let share = Button::new("chosen-share", "Share")
             .icon(Icon::Named("share"))
             .kind(Kind::Subtle)
@@ -1441,7 +1490,7 @@ impl Photos {
                 trash.into_any_element(),
             ]
         };
-        bar(count, actions, none, window, cx)
+        chosen_bar(count, actions, none, window, cx)
     }
 
     fn nothing(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -1498,8 +1547,7 @@ impl Photos {
                 if self.albums.ready().is_none_or(Vec::is_empty) {
                     return self.missing(&self.albums, "Couldn't load your albums", cx);
                 }
-                let cards: Vec<Card> = self.albums_by_home().into_iter().map(|album| album_card(album, cx)).collect();
-                return self.cards(cards, width - 2. * EDGE, window, cx);
+                return self.all_albums(width, window, cx);
             }
             Showing::People if self.people.ready().is_none_or(|all| all.people.is_empty()) => {
                 return self.missing(&self.people, "Couldn't load people", cx);
@@ -1541,48 +1589,24 @@ impl Photos {
 
     fn everybody(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
-        let people: Vec<_> = self.people.ready().into_iter().flat_map(|all| &all.people).cloned().collect();
+        let Everybody { people, contacts, .. } = self.people.ready().cloned().unwrap_or_default();
         let people: Vec<AnyElement> = people
             .into_iter()
             .map(|person| {
-                let id = person.person.id;
-                let portrait = self.known(id).and_then(|known| known.portrait);
-                let ring = px(112.);
-                let portrait = match portrait.and_then(|it| Some((self.photo(it.file)?, it.face))) {
-                    Some((of, Some(face))) => {
-                        div().relative().size(ring).child(portrait_of(of, face, ring / 2., &self.pictures, window, cx))
-                    }
-                    Some((of, None)) => {
-                        div().relative().size(ring).child(photo(of, false, ring / 2., 1., &self.pictures, window, cx))
-                    }
-                    None => div().child(Avatar::new(person.person.name.clone()).of(id).size(ring)),
-                };
-                let count = self.known(id).map_or(0, |known| known.count);
-                div()
-                    .id(id)
-                    .role(Role::Button)
-                    .aria_label(person.person.name.clone())
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap(px(12.))
-                    .p(px(12.))
-                    .rounded(style.metrics.card_radius)
-                    .hover(|this| this.bg(style.colors.subtle_hover))
-                    .active(|this| this.bg(style.colors.subtle_pressed))
-                    .on_click(cx.listener(move |this, _, window, cx| this.go(Showing::Person(id), window, cx)))
-                    .child(portrait)
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .items_center()
-                            .child(div().text_strong(&style).child(person.person.name))
-                            .child(div().text_caption(&style).child(photos(count))),
-                    )
-                    .into_any_element()
+                let known = self.known(person.person.id);
+                let (portrait, count) = known.map_or((None, 0), |known| (known.portrait, known.count));
+                self.somebody(person.person.id, person.person.name, portrait, count, None, window, cx)
             })
             .collect();
+        let contacts: Vec<AnyElement> = contacts
+            .into_iter()
+            .map(|it| self.somebody(it.contact, it.name, Some(it.portrait), it.count, Some(it.audience), window, cx))
+            .collect();
+        let contacts = (!contacts.is_empty()).then(|| {
+            let heading = div().px(px(EDGE)).text_subtitle(&style).child("Contacts");
+            let all = div().flex().flex_wrap().gap(px(12.)).px(px(EDGE - 12.)).children(contacts);
+            div().flex().flex_col().gap(px(8.)).child(heading).child(all)
+        });
         div()
             .flex()
             .flex_col()
@@ -1592,6 +1616,69 @@ impl Photos {
             .child(smooth("questions-space").in_gap(px(20.)).children(self.questions(window, cx)))
             .child(smooth("invitation-space").in_gap(px(20.)).children(self.invitation(cx)))
             .child(div().flex().flex_wrap().gap(px(12.)).px(px(EDGE - 12.)).children(people))
+            .children(contacts)
+            .into_any_element()
+    }
+
+    /// Somebody as they look in photos, and in how many of them they are. A contact says who can see it.
+    #[allow(clippy::too_many_arguments)]
+    fn somebody(
+        &self,
+        id: Uuid,
+        name: String,
+        portrait: Option<FaceIn>,
+        count: u64,
+        seen_by: Option<Audience>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let style = cx.style();
+        let ring = px(112.);
+        let portrait = match portrait.and_then(|it| Some((self.photo(it.file)?, it.face))) {
+            Some((of, Some(face))) => {
+                div().relative().size(ring).child(portrait_of(of, face, ring / 2., &self.pictures, window, cx))
+            }
+            Some((of, None)) => {
+                div().relative().size(ring).child(photo(of, false, ring / 2., 1., &self.pictures, window, cx))
+            }
+            None => div().child(Avatar::new(name.clone()).of(seen_by.is_none().then_some(id)).size(ring)),
+        };
+        let seen_by = seen_by.map(|audience| {
+            let words = format!("Visible to: {}", seen_by_whom(audience, cx));
+            div()
+                .id("seen-by")
+                .tooltip(move |window, cx| Tooltip::new(words.clone()).build(window, cx))
+                .child(seen_by_icon(audience).size(px(13.)).text_color(style.colors.text_secondary))
+        });
+        div()
+            .id(id)
+            .role(Role::Button)
+            .aria_label(name.clone())
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(12.))
+            .p(px(12.))
+            .rounded(style.metrics.card_radius)
+            .hover(|this| this.bg(style.colors.subtle_hover))
+            .active(|this| this.bg(style.colors.subtle_pressed))
+            .on_click(cx.listener(move |this, _, window, cx| this.go(Showing::Person(id), window, cx)))
+            .child(portrait)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(div().text_strong(&style).child(name))
+                            .children(seen_by),
+                    )
+                    .child(div().text_caption(&style).child(photos(count))),
+            )
             .into_any_element()
     }
 
@@ -1600,7 +1687,7 @@ impl Photos {
     }
 
     fn photo(&self, id: Uuid) -> Option<&WallPhoto> {
-        self.wall.ready()?.iter().find(|photo| photo.id == id)
+        self.wall.ready()?.get(*self.places.get(&id)?)
     }
 
     /// Faces that the hub thinks it knows, side by side, to say yes or no to.
@@ -1697,7 +1784,7 @@ impl Photos {
         // It leaves at once. The hub is told in the meantime.
         self.answered.insert(guess.tag);
         let (session, guess) = (Account::session(cx), *guess);
-        let tag = NewTag { person: person.id, home: None, name: person.name.clone(), face: Some(guess.face) };
+        let tag = NewTag { face: Some(guess.face), ..NewTag::of(Tagged::Person(person.id)) };
         let answer = online(cx, async move {
             if yes {
                 session.add_tag(guess.file, &tag).await.map(drop)
@@ -1789,8 +1876,9 @@ async fn albums(session: Session) -> Result<Vec<Album>, Error> {
 }
 
 async fn everybody(session: Session) -> Result<Everybody, Error> {
-    let (people, known) = tokio::try_join!(session.people(), session.people_in_photos())?;
-    Ok(Everybody { people, known: known.into_iter().map(|it| (it.person, it)).collect() })
+    let (people, known, contacts) =
+        tokio::try_join!(session.people(), session.people_in_photos(), session.contacts_in_photos())?;
+    Ok(Everybody { people, known: known.into_iter().map(|it| (it.person, it)).collect(), contacts })
 }
 
 /// What was there before stays when something goes wrong.

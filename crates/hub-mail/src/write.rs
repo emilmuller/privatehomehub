@@ -23,7 +23,7 @@ use serde_json::json;
 use uuid::Uuid;
 
 use crate::{
-    Mail, MailError, Reader, Result,
+    Mail, MailError, Purpose, Reader, Result,
     content::{self, bare_subject},
     digest::told,
     invalid, is_address,
@@ -116,11 +116,23 @@ impl Mail {
         if !self.is_used_by(reader.user) {
             return Ok(vec![]);
         }
-        self.open(reader).await?.drafts().await
+        let mut drafts = self.open(reader).await?.drafts().await?;
+        if !drafts.is_empty() {
+            let who = self.who(reader).await;
+            drafts.iter_mut().for_each(|draft| who.in_draft(draft));
+        }
+        Ok(drafts)
     }
 
     pub async fn draft(&self, reader: Reader, id: Uuid) -> Result<Draft> {
-        self.open(reader).await?.draft(id).await
+        let store = self.open(reader).await?;
+        self.shown(reader, &store, id).await
+    }
+
+    async fn shown(&self, reader: Reader, store: &Store, id: Uuid) -> Result<Draft> {
+        let mut draft = store.draft(id).await?;
+        self.who(reader).await.in_draft(&mut draft);
+        Ok(draft)
     }
 
     pub async fn begin_draft(&self, reader: Reader, new: NewDraft) -> Result<Draft> {
@@ -171,7 +183,7 @@ impl Mail {
             store.add_draft_file(id, &file.name, &file.mime, &content).await?;
         }
         self.tell(reader.user, DRAFTS);
-        store.draft(id).await
+        self.shown(reader, &store, id).await
     }
 
     pub async fn change_draft(&self, reader: Reader, id: Uuid, mut content: DraftContent) -> Result<Draft> {
@@ -185,9 +197,11 @@ impl Mail {
             // Nor does it say yes to something in a mail about something else.
             content.answer = before.answer;
         }
+        // Who they are is said again each time, because it can change.
+        content.to.iter_mut().chain(&mut content.cc).chain(&mut content.bcc).for_each(|party| party.known = None);
         store.change_draft(id, &content, reader.is_assistant).await?;
         self.tell(reader.user, DRAFTS);
-        store.draft(id).await
+        self.shown(reader, &store, id).await
     }
 
     pub async fn remove_draft(&self, reader: Reader, id: Uuid) -> Result<()> {
@@ -202,7 +216,7 @@ impl Mail {
     pub async fn restore_draft(&self, reader: Reader, id: Uuid) -> Result<Draft> {
         let store = self.open(reader).await?;
         store.restore_draft(id).await?;
-        let draft = store.draft(id).await?;
+        let draft = self.shown(reader, &store, id).await?;
         if let DraftState::Waiting { until } = draft.state {
             self.send_later(reader.user, id, until);
         }
@@ -230,7 +244,7 @@ impl Mail {
             name.chars().map(|c| if c.is_control() || c == '/' || c == '\\' { '_' } else { c }).collect();
         store.add_draft_file(id, if name.trim().is_empty() { "File" } else { &name }, &mime, content).await?;
         self.tell(reader.user, DRAFTS);
-        store.draft(id).await
+        self.shown(reader, &store, id).await
     }
 
     /// Adds a file that is on the hub.
@@ -244,7 +258,7 @@ impl Mail {
         self.allow(reader, &store, &[store.draft_row(id).await?.mailbox], MailAccess::Organize).await?;
         store.remove_draft_file(id, index.into()).await?;
         self.tell(reader.user, DRAFTS);
-        store.draft(id).await
+        self.shown(reader, &store, id).await
     }
 
     /// Sends a draft in a moment, or later. That the assistant asks its person before, unless they said that it need not, is
@@ -280,7 +294,7 @@ impl Mail {
             self.send_later(reader.user, id, until);
             self.tell(reader.user, DRAFTS);
         }
-        store.draft(id).await
+        self.shown(reader, &store, id).await
     }
 
     /// Stops a mail that has not gone out yet.
@@ -290,7 +304,7 @@ impl Mail {
             return invalid("It's too late to undo. The message is being sent");
         }
         self.tell(reader.user, DRAFTS);
-        store.draft(id).await
+        self.shown(reader, &store, id).await
     }
 
     /// The moment has come for a draft.
@@ -493,14 +507,22 @@ impl Mail {
     }
 
     /// A conversation for the AI to read, with at most so many characters of it. The newest mails count the most.
-    pub(crate) async fn retell(&self, store: &Store, thread: Uuid, most: usize, zone: &TimeZone) -> Result<String> {
+    pub(crate) async fn retell(
+        &self,
+        user: Uuid,
+        store: &Store,
+        thread: Uuid,
+        most: usize,
+        zone: &TimeZone,
+    ) -> Result<String> {
+        let known = self.who_for(user).await;
         let mut left = most;
         let mut told = vec![];
         let mails = store.mails_of(thread).await?;
         for mail in mails.iter().rev() {
             let body: String = mail.body.chars().take(left).collect();
             left -= body.chars().count();
-            let who = if mail.is_mine { "the person".into() } else { mail.sender.0.to_string() };
+            let who = if mail.is_mine { "the person".into() } else { known.wrote(mail) };
             let at = zone.to_datetime(mail.at.to_jiff()).strftime("%A, %Y-%m-%d %H:%M");
             told.push(format!("<mail from=\"{}\" at=\"{at}\">\n{body}\n</mail>", escaped(&who)));
             if left == 0 {
@@ -550,7 +572,7 @@ impl Mail {
             zone.to_datetime(Timestamp::now()).strftime("%A, %Y-%m-%d %H:%M")
         );
         if let Some(thread) = row.thread {
-            facts += &self.retell(&store, thread, MOST_TO_READ, &zone).await?;
+            facts += &self.retell(reader.user, &store, thread, MOST_TO_READ, &zone).await?;
         }
         if let Some(event) = &content.event {
             facts += &format!("\nWith this mail the person agrees to: {}, {}\n", event.title, told(&event.when));
@@ -581,8 +603,8 @@ impl Mail {
                 "required": ["text"],
             }),
         };
-        let title = "Drafted an email";
-        let reply = (self.0.setup.writer)(reader.user, title, WRITER, &[tool], &[Message::user(facts)]).await;
+        let purpose = Purpose { title: "Drafted an email", reason: Some("Someone asked for a draft") };
+        let reply = (self.0.setup.writer)(reader.user, purpose, WRITER, &[tool], &[Message::user(facts)]).await;
         let reply = reply.map_err(|error| {
             tracing::warn!("The AI could not write a mail: {error:#}");
             MailError::Service("The AI isn't available right now".into())
@@ -603,7 +625,7 @@ impl Mail {
         }
         store.change_draft(id, &content, true).await?;
         self.tell(reader.user, DRAFTS);
-        store.draft(id).await
+        self.shown(reader, &store, id).await
     }
 }
 

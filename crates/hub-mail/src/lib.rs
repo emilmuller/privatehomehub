@@ -32,6 +32,7 @@ mod sort;
 mod store;
 mod sync;
 mod text;
+mod who;
 mod work;
 mod write;
 
@@ -61,8 +62,9 @@ use hub_protocol::{
     accounts::{BeginSignIn, FinishSignIn, Service, SignIn, SignInPage},
     ai::Schedule,
     mail::{
-        Away, Change, ChangeThreads, Counts, Erase, Erased, FindNews, FindThreads, FoundService, MAIL, MailAccess,
-        MailFile, MailNews, Mailbox, MailboxDetails, MailboxState, NewMailbox, Party, Thread, Threads,
+        AboutAddress, Away, Change, ChangeThreads, Counts, Erase, Erased, FindNews, FindThreads, FoundService, MAIL,
+        MailAccess, MailFile, MailNews, Mailbox, MailboxDetails, MailboxState, NewMailbox, Party, Rule, Thread,
+        Threads,
     },
     notices::{Thing, ThingKind},
     papers::Paper,
@@ -88,11 +90,19 @@ const RAWS: usize = 4;
 /// How many mails of an old conversation are read again when somebody opens it.
 const READ_AGAIN: i64 = 5;
 
-/// Asks a model once, for the account whose mail it is about: what this is for in words for people, instructions, tools and
-/// messages.
+/// What a model is asked for, in words for people.
+#[derive(Debug, Clone, Copy)]
+pub struct Purpose {
+    /// Such as `Sorted new mail`.
+    pub title: &'static str,
+    /// Why the hub does it, unless that is plain.
+    pub reason: Option<&'static str>,
+}
+
+/// Asks a model once, for the account whose mail it is about, with instructions, tools and messages.
 pub type Ask = dyn for<'a> Fn(
         Uuid,
-        &'static str,
+        Purpose,
         &'a str,
         &'a [ToolDefinition],
         &'a [Message],
@@ -552,12 +562,23 @@ impl Mail {
             return Ok(Threads { threads: vec![], has_more: false });
         }
         let store = self.open(reader).await?;
-        let asked = Asked::of(&find.words, Timestamp::now(), &self.zone().await);
-        store.find(find, &asked).await
+        let mut asked = Asked::of(&find.words, Timestamp::now(), &self.zone().await);
+        let who = self.who(reader).await;
+        who.look_up(&mut asked, find.person);
+        let mut found = store.find(find, &asked).await?;
+        who.in_lines(&mut found.threads);
+        Ok(found)
     }
 
     pub async fn news(&self, reader: Reader, find: &FindNews) -> Result<MailNews> {
-        self.open(reader).await?.news(find).await
+        let mut news = self.open(reader).await?.news(find).await?;
+        if !news.mails.is_empty() {
+            let who = self.who(reader).await;
+            for mail in news.mails.iter_mut().filter(|mail| !mail.is_doubtful) {
+                mail.from.known = who.of(&mail.from.address);
+            }
+        }
+        Ok(news)
     }
 
     pub async fn thread(&self, reader: Reader, id: Uuid) -> Result<Thread> {
@@ -570,6 +591,7 @@ impl Mail {
         for mail in &mut thread.mails {
             mail.invitation = invitations.remove(&mail.id).map(Box::new);
         }
+        self.who(reader).await.in_thread(&mut thread);
         let old = store.outdated_in(thread.line.id, READ_AGAIN).await?;
         if !old.is_empty() {
             let mail = self.clone();
@@ -644,16 +666,38 @@ impl Mail {
         }
         let asking = Asking { user: reader.user, person: reader.person };
         let contacts = self.0.setup.contacts.emails(asking, beginning).await?;
-        let mut found: Vec<Party> = contacts.into_iter().map(|(name, address)| Party { name, address }).collect();
+        // What the person calls them stays here. The mail only says the name that they use themselves.
+        let mut found: Vec<Party> = contacts.into_iter().map(|address| Party::new("", address)).collect();
         // Those that they write to stay in sight, whatever is in the contacts.
         found.truncate(MOST - 3);
         for other in self.open(reader).await?.people(beginning).await? {
-            if !found.iter().any(|party| party.address.eq_ignore_ascii_case(&other.address)) {
-                found.push(other);
+            match found.iter_mut().find(|party| party.address.eq_ignore_ascii_case(&other.address)) {
+                Some(party) => party.name = other.name,
+                None => found.push(other),
             }
         }
         found.truncate(MOST);
+        self.who(reader).await.introduce(&mut found);
         Ok(found)
+    }
+
+    /// What the hub knows about an address. `name` is what a mail from there says.
+    pub async fn about(&self, reader: Reader, address: &str, name: &str) -> Result<AboutAddress> {
+        let store = self.open(reader).await?;
+        let mut about = store.between(address).await?;
+        let blocks = |rule: &Rule| {
+            let details = &rule.details;
+            details.is_on
+                && details.mailbox.is_none()
+                && details.blocks().is_some_and(|from| from.iter().any(|one| one.eq_ignore_ascii_case(address)))
+        };
+        about.blocked_by = store.rules().await?.iter().find(|rule| blocks(rule)).map(|rule| rule.id);
+        let who = self.who(reader).await;
+        about.known = who.of(address);
+        if about.known.is_none() {
+            about.may_be = who.named(name);
+        }
+        Ok(about)
     }
 
     /// Looks for new mail right away, whatever went wrong before.

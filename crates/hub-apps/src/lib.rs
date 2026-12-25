@@ -20,7 +20,7 @@ mod token;
 
 use std::sync::Arc;
 
-use axum::{Router, extract::FromRef, middleware, routing::get};
+use axum::{Router, middleware, routing::get};
 use hub_vault::Vault;
 use hub_web::{ApiError, Area};
 
@@ -64,17 +64,14 @@ impl Apps {
 }
 
 /// All that is behind the door for other apps. `features` are the routes that features open for them.
-pub fn outside<S>(apps: &Apps, features: Router<S>) -> Router<S>
-where
-    S: Clone + Send + Sync + 'static,
-    Apps: FromRef<S>,
-{
+pub fn outside(apps: &Apps, features: Router) -> Router {
     Router::new()
         .route("/.well-known/oauth-authorization-server", get(token::about_the_hub))
         .route("/.well-known/oauth-protected-resource", get(token::about_the_root))
         .route("/.well-known/oauth-protected-resource/{*path}", get(token::about_a_part))
-        .merge(authorize::router())
-        .merge(token::router())
+        .with_state(apps.clone())
+        .merge(authorize::router(apps.clone()))
+        .merge(token::router(apps.clone()))
         .merge(features)
         .fallback(async || ApiError::not_found())
         .layer(middleware::from_fn_with_state(apps.0.door.clone(), door::guard))

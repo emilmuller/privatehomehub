@@ -8,6 +8,9 @@
 //!   something new begins (`start`). `list` stands beside it.
 //! - `jobs` is the page of what the AI does by itself. [`tasks`] is what people have asked for there, and also stands in
 //!   other sections. `news` is what it says without being asked, and `mind` what it knows and may do.
+//! - `acts` is all that a step did on the way to its result, `exactly` what went in and came out, and `how` what an answer
+//!   as a whole took.
+//! - `watch` is the assistant's browser on the hub while it is used.
 //! - `glance` is what Home says about it.
 //! - `folder` is the work in a folder on this computer, and `background` the commands that go on meanwhile.
 //! - `hands` is how the AI works in folders on this computer, `changes` shows what it did there, and `terminal` the
@@ -15,6 +18,7 @@
 //! - `setup` is where the owner chooses the models of the home, and who steps in when one does not answer.
 //! - [`bubble`] and [`days`] are what all chats look like, also those between people.
 
+mod acts;
 mod assistant;
 mod attached;
 mod autonomy;
@@ -49,12 +53,15 @@ mod planned;
 mod preview;
 mod project;
 mod setup;
+mod skill;
 mod start;
 pub mod talk;
 pub mod tasks;
 mod terminal;
 mod timeline;
 mod transcript;
+mod uses;
+mod watch;
 
 use std::rc::Rc;
 

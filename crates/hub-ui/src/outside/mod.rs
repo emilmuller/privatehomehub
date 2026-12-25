@@ -21,7 +21,7 @@ pub use weather::Weather;
 
 use crate::{
     ActiveStyle,
-    live::{Live, NewStill},
+    live::{Began, Live, NewStill},
     scene::{Down, show},
     style::{Outside, Worn, has_scene, worn},
     watch::mark,
@@ -87,7 +87,7 @@ struct Shown {
     turn: usize,
     /// Whether there is a picture of it yet.
     is_there: bool,
-    _subscription: Subscription,
+    _subscriptions: [Subscription; 2],
 }
 
 impl Shown {
@@ -320,19 +320,22 @@ impl Backdrop {
             return cx.notify();
         }
         let down = if self.is_home { Down::already() } else { Down::default() };
-        let live = show(scene.clone(), down.clone(), window, cx);
-        let subscription = cx.subscribe_in(&live, window, move |this, _, _: &NewStill, window, cx| {
+        let live = show(scene.clone(), down.clone(), window, cx, Live::with_stills);
+        let begins = cx.subscribe_in(&live, window, move |this, _, _: &Began, _, cx| {
             let Some(shown) = this.scene.as_mut().filter(|shown| shown.turn == turn) else { return };
-            if !std::mem::replace(&mut shown.is_there, true) {
-                this.turning = cx.spawn(async move |this, cx| {
-                    cx.background_executor().timer(UNVEIL).await;
-                    this.update(cx, |this, _| this.last_scene = None).ok();
-                });
-                cx.notify();
-            }
-            this.refocus(Duration::ZERO, window, cx);
+            shown.is_there = true;
+            this.turning = cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(UNVEIL).await;
+                this.update(cx, |this, _| this.last_scene = None).ok();
+            });
+            cx.notify();
         });
-        self.scene = Some(Shown { scene, live, down, turn, is_there: false, _subscription: subscription });
+        let changes = cx.subscribe_in(&live, window, move |this, _, _: &NewStill, window, cx| {
+            if this.scene.as_ref().is_some_and(|shown| shown.turn == turn) {
+                this.refocus(Duration::ZERO, window, cx);
+            }
+        });
+        self.scene = Some(Shown { scene, live, down, turn, is_there: false, _subscriptions: [begins, changes] });
         cx.notify();
     }
 

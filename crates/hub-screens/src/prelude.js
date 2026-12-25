@@ -64,6 +64,9 @@
     const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
     const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
+    let zone = 'UTC';
+    const dates = (repeat, first, more) => call_hub('dates', { repeat, first, zone, ...more });
+
     Object.assign(globalThis, {
         sql: query('own'),
         family_sql: query('family'),
@@ -132,6 +135,9 @@
             const year = then.getUTCFullYear() === date(today).getUTCFullYear() ? '' : ` ${then.getUTCFullYear()}`;
             return `${then.getUTCDate()} ${MONTHS[then.getUTCMonth()]}${year}`;
         },
+        next_day: (repeat, first, after = null) => dates(repeat, first, { ask: 'next', after }),
+        repeat_days: (repeat, first, from, to) => dates(repeat, first, { ask: 'days', from, to }),
+        repeat_text: (repeat, first = today) => dates(repeat, first, { ask: 'text' }),
     });
 
     let remembered = {};
@@ -142,12 +148,22 @@
         press,
         begin(about) {
             remembered = about.state ?? {};
-            Object.assign(globalThis, { me: about.me, today: about.today, now: about.now, shared: about.shared, audience: about.audience });
+            zone = about.zone ?? 'UTC';
+            Object.assign(globalThis, { me: about.me, today: about.today, now: about.now, zone, shared: about.shared, audience: about.audience });
         },
         act({ action, with: given, values }, actions) {
             if (typeof actions?.[action] !== 'function') throw new Error(`No action named ${action}`);
             try {
-                const said = actions[action]({ ...given, ...values }, remembered);
+                let repeats = action === 'plan' && values?.repeat;
+                const input = new Proxy({ ...given, ...values }, {
+                    get(all, name) {
+                        repeats &&= name !== 'repeat';
+                        return all[name];
+                    },
+                });
+                const said = actions[action](input, remembered);
+                // Somebody was told that it repeats, so a screen that knows nothing of it must not add it only once.
+                if (repeats) throw new Error("This calendar doesn't support repeats");
                 return json({ said: typeof said === 'string' ? said : null });
             } catch (error) {
                 // `throw new Error("This is already on the list")` is for people. Everything else is a mistake.
@@ -184,7 +200,8 @@
         }),
         add: (adds, spot, thing) => json({ parts: tidy(adds?.[spot]?.(thing, remembered)), state: remembered }),
         rule(rules) {
-            rules?.run();
+            const said = rules?.run();
+            return json(typeof said === 'string' ? said : null);
         },
         changes: () => call_hub('changes', null),
         /// What an element looks like with its own example.

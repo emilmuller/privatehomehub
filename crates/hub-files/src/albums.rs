@@ -1,4 +1,4 @@
-use hub_protocol::{Album, Face, File, HubKey, NewAlbum, NewTag, Tag, clean_name};
+use hub_protocol::{Album, Face, File, HubKey, NewAlbum, NewTag, Tag, Tagged, clean_name};
 use uuid::Uuid;
 
 use crate::{
@@ -21,21 +21,34 @@ struct TagRow {
     person: Uuid,
     home: Option<String>,
     name: String,
+    #[sqlx(flatten)]
+    at: At,
+    confirmed: bool,
+}
+
+/// Where somebody is in a photo, if it is known.
+#[derive(sqlx::FromRow)]
+pub(crate) struct At {
     face_x: Option<f32>,
     face_y: Option<f32>,
     face_w: Option<f32>,
     face_h: Option<f32>,
-    confirmed: bool,
+}
+
+impl At {
+    pub fn face(&self) -> Option<Face> {
+        Some(Face { x: self.face_x?, y: self.face_y?, width: self.face_w?, height: self.face_h? })
+    }
 }
 
 impl TagRow {
     fn show(self) -> Tag {
-        let face = match (self.face_x, self.face_y, self.face_w, self.face_h) {
-            (Some(x), Some(y), Some(width), Some(height)) => Some(Face { x, y, width, height }),
-            _ => None,
+        let who = match self.home.and_then(|key| key.parse::<HubKey>().ok()) {
+            Some(home) => Tagged::Elsewhere { home, person: self.person },
+            None => Tagged::Person(self.person),
         };
-        let home = self.home.and_then(|key| key.parse::<HubKey>().ok());
-        Tag { id: self.id, tag: NewTag { person: self.person, home, name: self.name, face }, confirmed: self.confirmed }
+        let tag = NewTag { who, name: self.name, face: self.at.face() };
+        Tag { id: self.id, tag, confirmed: self.confirmed, seen_by: None }
     }
 }
 
@@ -197,12 +210,14 @@ impl Files {
             .bind(item)
             .fetch_all(&self.0.pool)
             .await?;
-        Ok(rows.into_iter().map(TagRow::show).collect())
+        let mut tags: Vec<Tag> = rows.into_iter().map(TagRow::show).collect();
+        tags.extend(self.contact_tags(viewer, item).await?);
+        Ok(tags)
     }
 
     /// Tags somebody. Tagging the same person again moves the tag and confirms a guess.
     pub async fn add_tag(&self, viewer: &Viewer, item: Uuid, tag: NewTag) -> Result<Tag> {
-        self.item(viewer, item).await?;
+        let photo = self.item(viewer, item).await?;
         let inside = |n: f32| (0.0..=1.0).contains(&n);
         if tag
             .face
@@ -210,9 +225,10 @@ impl Files {
         {
             return Err(FilesError::BadRequest("The face is outside the photo".into()));
         }
-        let name = match tag.home {
-            Some(_) => clean_name(&tag.name)?,
-            None => self.0.home.person(tag.person).await?.ok_or(FilesError::NotFound)?.name,
+        let (person, home, name) = match tag.who {
+            Tagged::Person(id) => (id, None, self.0.home.person(id).await?.ok_or(FilesError::NotFound)?.name),
+            Tagged::Elsewhere { home, person } => (person, Some(home), clean_name(&tag.name)?),
+            Tagged::Contact(contact) => return self.tag_contact(viewer, &photo, contact, tag.face).await,
         };
         let row: TagRow = sqlx::query_as(
             "insert into tags (item, person, home, name, face_x, face_y, face_w, face_h, confirmed, tagged_by)
@@ -224,8 +240,8 @@ impl Files {
              returning *",
         )
         .bind(item)
-        .bind(tag.person)
-        .bind(tag.home.map(|key| key.to_string()))
+        .bind(person)
+        .bind(home.map(|key| key.to_string()))
         .bind(name)
         .bind(tag.face.map(|f| f.x))
         .bind(tag.face.map(|f| f.y))
@@ -236,7 +252,7 @@ impl Files {
         .await?;
         sqlx::query("delete from not_them where item = $1 and person = $2")
             .bind(item)
-            .bind(tag.person)
+            .bind(person)
             .execute(&self.0.pool)
             .await?;
         self.0.new_faces.notify_one();
@@ -245,7 +261,10 @@ impl Files {
 
     /// Also the answer to a wrong guess, which is not made again.
     pub async fn remove_tag(&self, viewer: &Viewer, item: Uuid, tag: Uuid) -> Result<()> {
-        self.item(viewer, item).await?;
+        let photo = self.item(viewer, item).await?;
+        if self.untag_contact(viewer, &photo, tag).await? {
+            return Ok(());
+        }
         sqlx::query(
             "with gone as (delete from tags where id = $1 and item = $2 returning item, person, home)
              insert into not_them (item, person) select item, person from gone where home is null
@@ -258,16 +277,19 @@ impl Files {
         Ok(())
     }
 
-    /// Photos and videos with a person of this home, newest first.
-    pub async fn photos_of(&self, viewer: &Viewer, person: Uuid, after: i64) -> Result<Vec<File>> {
+    /// Photos and videos with somebody who lives here or with a contact, newest first.
+    pub async fn photos_of(&self, viewer: &Viewer, who: Uuid, after: i64) -> Result<Vec<File>> {
         let items: Vec<Item> = sqlx::query_as(items!(
-            "join tags t on t.item = i.id and t.person = $1 and t.home is null
-             where i.audience = any($2) and i.trashed_at is null order by i.taken_at desc, i.id desc limit $3 offset $4"
+            "where i.audience = any($2) and i.trashed_at is null
+               and (exists (select from tags t where t.item = i.id and t.person = $1 and t.home is null)
+                    or $5 and exists (select from contact_tags t where t.item = i.id and t.contact = $1))
+             order by i.taken_at desc, i.id desc limit $3 offset $4"
         ))
-        .bind(person)
+        .bind(who)
         .bind(viewer.audiences())
         .bind(PAGE)
         .bind(after.max(0))
+        .bind(self.sees_contact(viewer, who).await?)
         .fetch_all(&self.0.pool)
         .await?;
         Ok(items.into_iter().map(|item| item.show(viewer)).collect())

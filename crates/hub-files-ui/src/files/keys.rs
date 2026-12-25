@@ -110,6 +110,8 @@ impl Explorer {
                 self.turn_aside(cx);
                 true
             }
+            // The tree has the other keys for itself.
+            _ if self.tree_keys.is_focused(window) => main && self.on_key_in_files(event, window, cx),
             _ => self.focus.is_focused(window) && self.on_key_in_files(event, window, cx),
         };
         if known {

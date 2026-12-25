@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use hub_home::{Home, Tables};
 use hub_protocol::{
     Audience,
-    contacts::{Contact, ImportedContacts, PersonWays, Way, Ways},
+    contacts::{Contact, ImportedContacts, KnownAs, PersonWays, Way, Ways},
 };
 use jiff::civil::Date;
 use serde_json::{Value, json};
@@ -23,6 +23,9 @@ static TABLES: Tables = Tables::new(
         ("contacts", "emails", "jsonb"),
         ("contacts", "addresses", "jsonb"),
         ("contacts", "links", "jsonb"),
+        ("known_people", "id", "uuid"),
+        ("known_people", "relation", "text"),
+        ("known_people", "emails", "jsonb"),
     ],
 );
 
@@ -43,6 +46,7 @@ struct Row {
     name: String,
     about: String,
     birthday: Option<String>,
+    added_by: Option<Uuid>,
     phones: Json<Value>,
     emails: Json<Value>,
     addresses: Json<Value>,
@@ -64,6 +68,7 @@ impl Row {
             ways: self.ways(),
             id: self.id,
             audience,
+            added_by: self.added_by,
             name: self.name,
             about: self.about,
             birthday: self.birthday.and_then(|day| day.parse().ok()),
@@ -103,25 +108,49 @@ impl Store {
         self.audience
     }
 
-    /// Those outside the home, or those who live here.
-    async fn rows(connection: &mut PgConnection, live_here: bool) -> Result<Vec<Row>> {
+    pub fn home(&self) -> &Home {
+        &self.home
+    }
+
+    /// Those outside the home, or those who live here. All of them, or only the one with this id.
+    async fn rows(connection: &mut PgConnection, live_here: bool, only: Option<Uuid>) -> Result<Vec<Row>> {
         Ok(sqlx::query_as(
-            "select c.id, e.name, c.about, c.birthday::text, c.phones, c.emails, c.addresses, c.links
+            "select c.id, e.name, e.added_by, c.about, c.birthday::text, c.phones, c.emails, c.addresses, c.links
              from contacts c join entities e on e.id = c.id
-             where exists (select from people p where p.id = c.id) = $1 order by lower(e.name), c.id",
+             where exists (select from people p where p.id = c.id) = $1 and ($2::uuid is null or c.id = $2)
+             order by lower(e.name), c.id",
         )
         .bind(live_here)
+        .bind(only)
         .fetch_all(connection)
         .await?)
     }
 
+    pub async fn contact(&self, id: Uuid) -> Result<Option<Contact>> {
+        let rows = Self::rows(&mut *self.home.connection().await?, false, Some(id)).await?;
+        Ok(rows.into_iter().next().map(|row| row.contact(self.audience)))
+    }
+
+    /// The contacts that `person` added when everyone at home could see every new one.
+    pub async fn added_openly(&self, person: Uuid) -> Result<Vec<Uuid>> {
+        Ok(sqlx::query_scalar(
+            "select e.id from contacts c join entities e on e.id = c.id
+             where e.added_by = $1 and not exists (select from people p where p.id = c.id)
+               and e.created_at < (select installed_on from _contacts_migrations where version = 3)
+             order by lower(e.name), e.id",
+        )
+        .bind(person)
+        .fetch_all(&mut *self.home.connection().await?)
+        .await?)
+    }
+
     pub async fn contacts(&self) -> Result<Vec<Contact>> {
-        let rows = Self::rows(&mut *self.home.connection().await?, false).await?;
+        let rows = Self::rows(&mut *self.home.connection().await?, false, None).await?;
         Ok(rows.into_iter().map(|row| row.contact(self.audience)).collect())
     }
 
     pub async fn people(&self) -> Result<Vec<PersonWays>> {
-        let rows = Self::rows(&mut *self.home.connection().await?, true).await?;
+        let rows = Self::rows(&mut *self.home.connection().await?, true, None).await?;
         Ok(rows.into_iter().map(|row| PersonWays { person: row.id, ways: row.ways() }).collect())
     }
 
@@ -166,7 +195,7 @@ impl Store {
     pub async fn import(&self, cards: Vec<Contact>) -> Result<ImportedContacts> {
         let mut connection = self.home.connection().await?;
         let mut tx = connection.begin().await?;
-        let there = Self::rows(&mut tx, false).await?;
+        let there = Self::rows(&mut tx, false, None).await?;
         let mut there: HashMap<String, Contact> =
             there.into_iter().map(|row| (row.name.to_lowercase(), row.contact(self.audience))).collect();
         let mut counts = ImportedContacts::default();
@@ -194,29 +223,134 @@ impl Store {
         Ok(counts)
     }
 
-    /// Names with addresses, those that begin like this first.
-    pub async fn emails(&self, beginning: &str) -> Result<Vec<(String, String)>> {
-        // Written so that nothing in it means something to `like`.
-        let words = beginning.trim().replace(['%', '_', '\\'], "").to_lowercase();
-        if words.is_empty() {
-            return Ok(Vec::new());
-        }
-        let rows: Vec<(String, Json<Value>)> = sqlx::query_as(
-            "select e.name, c.emails from contacts c join entities e on e.id = c.id
-             where c.emails <> '[]' and (e.name ilike '%' || $1 || '%' or c.emails::text ilike '%' || $1 || '%')
-             order by e.name ilike $1 || '%' desc, lower(e.name) limit 20",
+    /// Everybody in this database, with their addresses.
+    pub async fn everybody(&self) -> Result<Vec<Somebody>> {
+        let rows: Vec<(Uuid, String, Option<Json<Value>>, bool)> = sqlx::query_as(
+            "select e.id, e.name, c.emails, p.id is not null
+             from entities e left join contacts c on c.id = e.id left join people p on p.id = e.id
+             where c.id is not null or p.id is not null",
         )
-        .bind(&words)
         .fetch_all(&mut *self.home.connection().await?)
         .await?;
-        let of_one = |(name, emails): (String, Json<Value>)| {
-            let is_named = name.to_lowercase().contains(&words);
-            let fits = ways(&emails).into_iter().map(|way| way.value);
-            let fits = fits.filter(|value| is_named || value.to_lowercase().contains(&words));
-            fits.map(|value| (name.clone(), value)).collect::<Vec<_>>()
+        let audience = self.audience;
+        let one = |(id, name, emails, lives_here): (_, _, Option<Json<Value>>, _)| {
+            let emails = emails.map(|emails| addresses(&emails)).unwrap_or_default();
+            Somebody { id, name, emails, lives_here, audience }
         };
-        Ok(rows.into_iter().flat_map(of_one).collect())
+        Ok(rows.into_iter().map(one).collect())
     }
+
+    /// What people are to whoever has this database.
+    pub async fn known(&self) -> Result<Vec<KnownAs>> {
+        let rows: Vec<(Uuid, String, Json<Value>)> =
+            sqlx::query_as("select id, relation, emails from known_people order by id")
+                .fetch_all(&mut *self.home.connection().await?)
+                .await?;
+        Ok(rows.into_iter().map(|(id, relation, emails)| KnownAs { id, relation, emails: ways(&emails) }).collect())
+    }
+
+    /// What somebody is to the person. No words at all take it back.
+    pub async fn relate(&self, id: Uuid, relation: &str) -> Result<()> {
+        let mut connection = self.home.connection().await?;
+        let mut tx = connection.begin().await?;
+        sqlx::query(
+            "insert into known_people (id, relation, emails) values ($1, $2, '[]')
+             on conflict (id) do update set relation = excluded.relation",
+        )
+        .bind(id)
+        .bind(relation)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query("delete from known_people where relation = '' and emails = '[]'").execute(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Takes over whose address this is, or that it is nobody's any more. What `relation` leaves out stays as it is.
+    pub async fn introduce(&self, address: &str, whose: Option<&Whose>, relation: Option<&str>) -> Result<()> {
+        let mut connection = self.home.connection().await?;
+        let mut tx = connection.begin().await?;
+        let (none, more) = (json!([]), json!([Way { label: String::new(), value: address.to_owned() }]));
+        let (id, theirs, own) = match whose {
+            None => (None, &none, &none),
+            Some(Whose::New(contact)) => (Some(contact.id), &none, &none),
+            Some(Whose::Own(id)) => (Some(*id), &more, &none),
+            Some(Whose::Shared(id)) => (Some(*id), &none, &more),
+            Some(Whose::Known(id)) => (Some(*id), &none, &none),
+        };
+        // It is only ever the address of one.
+        for table in ["contacts", "known_people"] {
+            let rows: Vec<(Uuid, Json<Value>)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+                "select id, emails from {table} where emails::text ilike '%' || $1 || '%' for update"
+            )))
+            .bind(escaped(address))
+            .fetch_all(&mut *tx)
+            .await?;
+            for (other, emails) in rows.into_iter().filter(|(other, _)| Some(*other) != id) {
+                let left: Vec<Way> =
+                    ways(&emails).into_iter().filter(|way| !way.value.trim().eq_ignore_ascii_case(address)).collect();
+                sqlx::query(sqlx::AssertSqlSafe(format!("update {table} set emails = $2 where id = $1")))
+                    .bind(other)
+                    .bind(json(&left))
+                    .execute(&mut *tx)
+                    .await?;
+            }
+        }
+        if let Some(Whose::New(contact)) = whose {
+            write(&mut tx, contact).await?;
+        }
+        if let Some(id) = id {
+            sqlx::query("update contacts set emails = emails || $2 where id = $1")
+                .bind(id)
+                .bind(Json(theirs))
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query(
+                "insert into known_people (id, relation, emails) values ($1, coalesce($2, ''), $3)
+                 on conflict (id) do update set relation = coalesce($2, known_people.relation),
+                     emails = known_people.emails || excluded.emails",
+            )
+            .bind(id)
+            .bind(relation)
+            .bind(Json(own))
+            .execute(&mut *tx)
+            .await?;
+        }
+        sqlx::query("delete from known_people where relation = '' and emails = '[]'").execute(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+}
+
+/// Whom somebody means in their own database.
+pub enum Whose {
+    New(Contact),
+    /// A contact in this database, so the address goes right to it.
+    Own(Uuid),
+    /// Others see this one, and must not learn of the address.
+    Shared(Uuid),
+    /// The address is with them already.
+    Known(Uuid),
+}
+
+/// Somebody who can be reached, or who lives here.
+#[derive(Debug, Clone)]
+pub struct Somebody {
+    pub id: Uuid,
+    pub name: String,
+    /// In small letters.
+    pub emails: Vec<String>,
+    pub lives_here: bool,
+    pub audience: Audience,
+}
+
+fn addresses(list: &Value) -> Vec<String> {
+    ways(list).into_iter().map(|way| way.value.trim().to_lowercase()).collect()
+}
+
+/// Written so that nothing in it means something to `like`.
+fn escaped(text: &str) -> String {
+    text.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")
 }
 
 fn json(ways: &[Way]) -> Json<Value> {

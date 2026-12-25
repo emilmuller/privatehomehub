@@ -12,7 +12,7 @@ mod page;
 use std::sync::{Arc, LazyLock};
 
 use hub_design::Scheme;
-use hub_page::{Look, Paper};
+use hub_page::{Look, Paper, Reading};
 use hub_protocol::screens::Part;
 use image::{ExtendedColorType, ImageEncoder, codecs::png::PngEncoder};
 use jiff::Timestamp;
@@ -43,7 +43,14 @@ pub fn picture(parts: &[Part], outline: &dyn Fn(&Part) -> String) -> Option<Vec<
     let now = Timestamp::now();
     let sides = [(COMPUTER, false), (PHONE, true)].map(|(width, dark)| {
         let page = page::write(parts, &Scheme::usual(dark), EDGE, now, outline);
-        let look = Look { width: width + 2. * EDGE, scale: SCALE, text: 1., paper: Paper::White, hides_earlier: false };
+        let look = Look {
+            width: width + 2. * EDGE,
+            scale: SCALE,
+            text: 1.,
+            reading: Reading { size: hub_design::BODY, line: width, font: None },
+            paper: Paper::White,
+            hides_earlier: false,
+        };
         std::thread::spawn(move || hub_page::whole(page.html, look, page.pictures, LETTERS.to_vec(), HIGHEST))
     });
     let [day, night] = sides.map(|side| side.join().ok().flatten());

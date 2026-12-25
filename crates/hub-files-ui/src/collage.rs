@@ -36,7 +36,7 @@ pub fn arrange(shapes: &[f32], width: f32, height: f32, fill: Fill) -> Vec<Tile>
     }
     // Nobody can see much in a panorama that is a few pixels high.
     let shapes: Vec<f32> = shapes.iter().take(MOST).map(|shape| shape.clamp(0.5, 2.2)).collect();
-    let least = (height * 0.4).clamp(24., 96.).min(height);
+    let least = (height * 0.28).clamp(24., 96.).min(height);
     let possible = (1..=shapes.len()).flat_map(together).filter_map(|part| {
         let shape = part.shape(&shapes);
         let frame = width / height;
@@ -49,8 +49,9 @@ pub fn arrange(shapes: &[f32], width: f32, height: f32, fill: Fill) -> Vec<Tile>
         }
         let in_view = (shape / used).min(used / shape);
         let first = tiles.iter().find(|tile| tile.index == 0).map_or(0., |tile| tile.width * tile.height);
-        // The best photo is the largest, and there is more to see in several.
-        let score = in_view + 0.4 * used / frame + 0.15 * first / (width * height) + 0.05 * tiles.len() as f32;
+        // The best photo is the largest, and there is more to see in several. The second and third say most about a day.
+        let several = 1. - 1. / tiles.len() as f32;
+        let score = in_view + 0.4 * used / frame + 0.15 * first / (width * height) + 0.5 * several;
         Some((score, tiles))
     });
     possible.max_by(|(one, _), (other, _)| one.total_cmp(other)).map(|(_, tiles)| tiles).unwrap_or_default()
@@ -140,6 +141,8 @@ mod tests {
         // A day on a large screen, below a few events.
         assert_eq!(count(&[WIDE], 310., 160.), 1);
         assert!(count(&[WIDE; 6], 310., 160.) >= 3);
+        // One large and two small ones say more than one alone.
+        assert_eq!(count(&[WIDE, WIDE, 1.78], 282., 197.), 3);
         // On a small one there is a strip at most.
         assert_eq!(count(&[WIDE; 6], 110., 40.), 2);
         assert_eq!(count(&[HIGH, WIDE], 110., 48.), 2);

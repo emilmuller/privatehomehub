@@ -56,7 +56,7 @@ impl HomeDiary {
             time_zone: zone.iana_name().unwrap_or("UTC").into(),
             calendars: Vec::new(),
         };
-        let found = hub_calendar::overview(self.home.clone(), own, self.providers.clone(), request).await?;
+        let found = hub_calendar::overview(self.home.clone(), own, self.providers.clone(), request, matters).await?;
         let mut days: Vec<(u8, DiaryDay)> = Vec::new();
         for occurrence in found.agenda.occurrences {
             let calendar = found.calendars.iter().find(|calendar| calendar.id == occurrence.calendar);
@@ -79,6 +79,15 @@ impl HomeDiary {
         }
         days.sort_by_key(|(rank, _)| *rank);
         Ok(days.into_iter().map(|(_, day)| day).collect())
+    }
+}
+
+/// Whether [`weight`] can be about anything in it. The weather of a whole year would take a while.
+fn matters(calendar: &Calendar) -> bool {
+    match &calendar.details.content {
+        CalendarContent::Live { view } => view == "calendar_birthdays",
+        CalendarContent::SpecialDays { .. } | CalendarContent::Holidays { .. } => true,
+        content => content.has_events(),
     }
 }
 

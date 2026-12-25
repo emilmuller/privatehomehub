@@ -11,6 +11,7 @@
 mod arrange;
 mod brings;
 mod check;
+mod dates;
 mod elements;
 mod for_home;
 mod heal;
@@ -146,8 +147,7 @@ const FORMER: [Former; 2] = [
     Former { name: "Packing", tables: "packing_", moves: include_str!("packing_moves.sql") },
 ];
 
-/// Why there is a version that came with the hub. Whatever else is written there was done by the family or the AI.
-const FROM_THE_HUB: [&str; 3] = [BEGINNING, BETTER, "Included with every home"];
+/// Why there is a version that came with the hub.
 const BEGINNING: &str = "Included from the start";
 const BETTER: &str = "Replaced by the version from a hub update";
 
@@ -168,26 +168,39 @@ pub async fn move_in(home: &Home, whose: Audience) -> Result<(), ScreenError> {
     let query = "select exists (select 1 from screens where name = $1)";
     let is_known: bool = sqlx::query_scalar(query).bind(name).fetch_one(&mut *connection).await?;
     let (screen, why) = if is_known {
-        let query = "select screen from (
+        let query = "select screen, (icon, about, code) <> ($2, $3, $4) from (
                 select distinct on (screen) * from screens where screen is not null order by screen, id desc
-            ) newest where name = $1 and not removed and why = any($2) and (icon, about, code) <> ($3, $4, $5)";
-        let query = sqlx::query_scalar(query).bind(name).bind(&FROM_THE_HUB[..]).bind(icon).bind(about).bind(code);
-        let Some(older) = query.fetch_optional(&mut *connection).await? else { return Ok(()) };
-        sqlx::raw_sql(tables).execute(&mut *connection).await?;
-        (older, BETTER)
+            ) newest where name = $1 and not removed and from_hub";
+        let query = sqlx::query_as(query).bind(name).bind(icon).bind(about).bind(code);
+        let Some((there, is_older)) = query.fetch_optional(&mut *connection).await? else { return Ok(()) };
+        let mut tx = connection.begin().await?;
+        if is_older {
+            sqlx::raw_sql(tables).execute(&mut *tx).await?;
+        }
+        // One can have stayed because something else used its tables, and that can be gone by now.
+        take_over(&mut tx, Some(there)).await?;
+        tx.commit().await?;
+        if !is_older {
+            return Ok(home.announce_new_tables(&mut connection).await?);
+        }
+        (there, BETTER)
     } else {
         let mut tx = connection.begin().await?;
         sqlx::raw_sql(tables).execute(&mut *tx).await?;
         sqlx::query(FIRST_LISTS).bind(lists).execute(&mut *tx).await?;
-        let former = take_over(&mut tx).await?;
+        let former = take_over(&mut tx, None).await?;
         tx.commit().await?;
         // It keeps its place in the app and its calendar.
         former.map_or((Uuid::now_v7(), BEGINNING), |former| (former, BETTER))
     };
     home.announce_new_tables(&mut connection).await?;
     drop(connection);
-    let brings = Brings { page: true, glance: true, calendar: true, plans: true, notices: true, ..Brings::default() };
-    save(home, &Change { screen, name, icon, about, code, why, brings: Some(&brings), ..Change::default() }).await?;
+    let rules = Some(Rules { when: vec!["to_dos".into()], every: Some(Every::Day) });
+    let brings =
+        Brings { page: true, glance: true, calendar: true, plans: true, notices: true, rules, ..Brings::default() };
+    let change =
+        Change { screen, name, icon, about, code, why, brings: Some(&brings), from_hub: true, ..Change::default() };
+    save(home, &change).await?;
     Ok(())
 }
 
@@ -201,22 +214,21 @@ async fn has_lists(home: &Home) -> Result<bool, ScreenError> {
 }
 
 /// Moves what was on the former screens, unless somebody has changed one of them or uses its tables for something else.
-/// Then that one stays as it is. Returns the one in whose place the new screen comes.
-async fn take_over(connection: &mut PgConnection) -> Result<Option<Uuid>, ScreenError> {
-    let all: Vec<(Uuid, String, String, String)> = sqlx::query_as(
-        "select screen, name, code, why from (
+/// Then that one stays as it is. Returns the place of the new screen: the one that it has already, or else that of the
+/// first of them.
+async fn take_over(connection: &mut PgConnection, there: Option<Uuid>) -> Result<Option<Uuid>, ScreenError> {
+    let all: Vec<(Uuid, String, String, bool)> = sqlx::query_as(
+        "select screen, name, code, from_hub from (
             select distinct on (screen) * from screens where screen is not null order by screen, id desc
          ) newest where not removed",
     )
     .fetch_all(&mut *connection)
     .await?;
-    let is_former = |name: &str, why: &str| {
-        FROM_THE_HUB.contains(&why).then(|| FORMER.iter().find(|former| former.name == name)).flatten()
-    };
-    let mut place = None;
-    for (screen, name, _, why) in &all {
-        let Some(former) = is_former(name, why) else { continue };
-        let is_used = all.iter().any(|(other, _, code, _)| other != screen && code.contains(former.tables));
+    let mut place = there;
+    for (screen, name, _, from_hub) in &all {
+        let Some(former) = FORMER.iter().find(|former| *from_hub && former.name == name) else { continue };
+        let mut others = all.iter().filter(|(other, ..)| other != screen && Some(*other) != there);
+        let is_used = others.any(|(_, _, code, _)| code.contains(former.tables));
         if is_used {
             continue;
         }
@@ -231,8 +243,8 @@ async fn take_over(connection: &mut PgConnection) -> Result<Option<Uuid>, Screen
             continue;
         }
         sqlx::query(
-            "insert into screens (screen, name, icon, about, code, why, removed, broken)
-             select screen, name, icon, about, code, $2, true, broken from screens
+            "insert into screens (screen, name, icon, about, code, why, from_hub, removed, broken)
+             select screen, name, icon, about, code, $2, true, true, broken from screens
              where screen = $1 order by id desc limit 1",
         )
         .bind(screen)

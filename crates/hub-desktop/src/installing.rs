@@ -1,21 +1,23 @@
-//! How the app gets onto a computer and off it again. The file that people download is the app itself: opened under the
-//! name of an installer, it puts itself in place and opens from there, without a single question. Everything there is to
-//! choose comes after that, in the app.
+//! How the app gets onto a computer and off it again. The file that people download (`hub-installer`) unpacks the app and
+//! opens it with `--install`. The app puts itself in place and opens from there, without a single question. Everything
+//! there is to choose comes after that, in the app.
 
-use std::{io, process::Command};
+use std::{io, path::Path, process::Command};
 
 use hub_setup::{Answer, ask, tell};
 
 use crate::{NAME, drives, single, welcome};
 
-/// Opens the installed app, and says where it was installed from.
+/// Says which folder the app is or was installed from.
 const FROM: &str = "--from";
 
 /// Does what somebody wants with the app as a whole, if that is what they opened it for. True if this program is done
 /// then.
 pub fn does(asked: &mut Vec<String>) -> bool {
     match asked.first().map(String::as_str) {
-        Some("--install") => install(),
+        Some("--install") => {
+            install(asked.iter().skip_while(|word| *word != FROM).nth(1).map(Path::new));
+        }
         Some("--uninstall") => remove(asked.iter().any(|word| word == "--quiet")),
         Some(FROM) => {
             asked.remove(0);
@@ -24,13 +26,13 @@ pub fn does(asked: &mut Vec<String>) -> bool {
             }
             return false;
         }
-        None if hub_setup::came_as_installer() => install(),
         _ => return false,
     }
     true
 }
 
-fn install() {
+/// `from` is where the file is that somebody has downloaded.
+fn install(from: Option<&Path>) {
     let installed = || -> io::Result<()> {
         // Nobody wants to go back with a file that they downloaded a long time ago.
         let app = match hub_setup::newer_app() {
@@ -41,9 +43,8 @@ fn install() {
             }
         };
         let mut open = Command::new(app);
-        let this = std::env::current_exe()?;
         // A memory stick may have the hub on it as well.
-        if let Some(folder) = this.parent().filter(|folder| hub_setup::has_packages(folder)) {
+        if let Some(folder) = from.filter(|folder| hub_setup::has_packages(folder)) {
             open.arg(FROM).arg(folder);
         }
         hub_ui::let_others_come_to_front();

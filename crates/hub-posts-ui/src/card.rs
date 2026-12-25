@@ -265,7 +265,7 @@ impl PostCard {
         let photos: std::rc::Rc<[WallPhoto]> = self.post.photos.as_slice().into();
         let open = move |at: usize, _: &mut Window, cx: &mut App| {
             if let Some(photo) = photos.get(at) {
-                show_photos(photos.to_vec(), photo.id, Vec::new(), cx);
+                show_photos(photos.to_vec(), photo.id, cx);
             }
         };
         // Its author can take some of them out later.

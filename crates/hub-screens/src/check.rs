@@ -67,6 +67,7 @@ pub fn read(seen: Seen, doubt: bool) -> std::result::Result<Result, ScreenError>
         additions,
         brings: seen.brings,
         has_changed: seen.has_changed,
+        said: seen.said,
         used: seen.used,
     })
 }

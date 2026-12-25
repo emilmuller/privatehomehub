@@ -5,8 +5,9 @@ use std::time::{Duration, Instant};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnimationExt, AnyElement, App, Bounds, ClickEvent, Context, Div, ElementId, Entity, FontWeight, Hsla,
-    MouseMoveEvent, Pixels, Point, SharedString, Size, SpringAnimation, WeakEntity, Window, WindowBounds, canvas, div,
-    fill, hsla, linear_color_stop, linear_gradient, point, px, size,
+    MouseMoveEvent, Pixels, Point, SharedString, Size, SpringAnimation, TimedTransformation, Transformation,
+    WeakEntity, Window, WindowBounds, canvas, div, fill, hsla, linear_color_stop, linear_gradient, point, px, size,
+    svg,
 };
 use hub_app::{app_id, go_to, plain_frame};
 use hub_call_in::Waiting;
@@ -602,7 +603,7 @@ impl CallWindow {
             .relative()
             .flex_none()
             .size(wide)
-            .when(calling, |this| this.child(waves("calling", wide, gpui_kit::white(), Duration::from_millis(3200))))
+            .when(calling, |this| this.child(waves(wide, gpui_kit::white(), Duration::from_millis(3200))))
             .child(div().relative().child(Avatar::new(self.other.name.clone()).of(self.other.person).size(wide)))
     }
 
@@ -814,22 +815,30 @@ fn tile(
         .child(div().absolute().inset_0().rounded(round_by).border_3().border_color(ring))
 }
 
-/// Rings that go out from a face.
-pub fn waves(id: &'static str, wide: Pixels, color: Hsla, each: Duration) -> impl IntoElement {
-    use gpui_kit::Animation;
-    let ring = move |turn: f32| {
-        let grown = wide * (1. + 0.62 * turn);
-        div()
-            .absolute()
-            .left((wide - grown) / 2.)
-            .top((wide - grown) / 2.)
-            .size(grown)
-            .rounded_full()
-            .bg(color.opacity(0.26 * (1. - turn).powi(2)))
+/// Rings that go out from a face. The graphics card moves them, so nothing around them is drawn again.
+pub fn waves(wide: Pixels, color: Hsla, each: Duration) -> impl IntoElement {
+    const RING: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><circle cx="12" cy="12" r="12"/></svg>"##;
+    /// How large one is in the end, next to the face.
+    const GROWN: f32 = 1.62;
+    let largest = wide * GROWN;
+    // `turn` is how far it is on its way.
+    let pose = |turn: f32| {
+        let grown = (1. + (GROWN - 1.) * turn) / GROWN;
+        Transformation::scale(size(grown, grown)).with_alpha(0.26 * (1. - turn).powi(2))
     };
-    div().absolute().inset_0().with_animation(ElementId::from(id), Animation::new(each).repeat(), move |this, t| {
-        this.child(ring(t)).child(ring((t + 0.5).fract()))
-    })
+    // The second one goes on where the first one starts anew, so that they look like many.
+    let rings = [(0., 0.5), (0.5, 1.)].map(|(from, to)| {
+        let goes = TimedTransformation::new(each / 2).from(pose(from)).to(pose(to));
+        svg()
+            .data(RING)
+            .absolute()
+            .left((wide - largest) / 2.)
+            .top((wide - largest) / 2.)
+            .size(largest)
+            .text_color(color)
+            .with_timed_transformation(goes)
+    });
+    div().absolute().inset_0().children(rings)
 }
 
 /// Colors that suit a face, as if a light behind it had them.

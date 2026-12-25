@@ -27,6 +27,7 @@ mod places;
 mod posts;
 mod practice;
 mod pretend_ai;
+mod pretend_web;
 mod pretend_yr;
 mod projects;
 mod real_ai;

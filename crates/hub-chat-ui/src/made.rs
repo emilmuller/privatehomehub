@@ -3,11 +3,11 @@
 use gpui_kit::SharedString;
 use hub_client::protocol::{
     activity::Sent,
-    ai::{Absence, Instead, Made},
+    ai::{Absence, Cost, CostOf, Instead, Made},
 };
 
-/// Which model it was, how long it took and what it cost, in a few words.
-pub fn in_short(made: &[Made]) -> Option<SharedString> {
+/// Which model it was, how many milliseconds all of it took and what it cost, in a few words.
+pub fn in_short(made: &[Made], took: u64) -> Option<SharedString> {
     let mut names: Vec<&str> = Vec::new();
     for one in made {
         if !names.contains(&one.by.name.as_str()) {
@@ -22,7 +22,7 @@ pub fn in_short(made: &[Made]) -> Option<SharedString> {
         Some((standin, instead)) => format!("{standin}{place}, fallback for {}", instead.of),
         None => format!("{}{place}", names.join(" and ")),
     };
-    let seconds = made.iter().map(|one| one.milliseconds).sum::<u64>().div_ceil(1000);
+    let seconds = took.div_ceil(1000);
     let time = if seconds < 90 { format!("{seconds} s") } else { format!("{} min", (seconds + 30) / 60) };
     let mut words = format!("{who} · {time}");
     let dollars = made.iter().map(|one| one.dollars).sum::<f64>();
@@ -57,7 +57,40 @@ pub fn read_elsewhere(made: &[Made]) -> Vec<Sent> {
     all
 }
 
-fn price(dollars: f64) -> String {
+/// What the money went to, most of it first.
+pub fn costs(made: &[Made]) -> Vec<SharedString> {
+    let mut all: Vec<Cost> = Vec::new();
+    for cost in made.iter().flat_map(|one| &one.costs) {
+        match all.iter_mut().find(|known| known.of == cost.of) {
+            Some(sum) => {
+                sum.dollars += cost.dollars;
+                sum.tokens += cost.tokens;
+            }
+            None => all.push(cost.clone()),
+        }
+    }
+    all.sort_by(|one, other| other.dollars.total_cmp(&one.dollars));
+    let line = |Cost { of, tokens, dollars }: Cost| {
+        let name = match of {
+            CostOf::Instructions => "Instructions",
+            CostOf::Tools => "Tools",
+            CostOf::Background => "Background",
+            CostOf::Conversation => "Conversation",
+            CostOf::Output => "Output",
+            CostOf::WebSearch => return format!("Web search: ${dollars:.4}").into(),
+        };
+        format!("{name}: ${dollars:.4} ({} tokens)", thousands(tokens)).into()
+    };
+    all.into_iter().map(line).collect()
+}
+
+fn thousands(count: u64) -> String {
+    let digits = count.to_string();
+    let parts: Vec<&str> = digits.as_bytes().rchunks(3).rev().filter_map(|part| str::from_utf8(part).ok()).collect();
+    parts.join("\u{202f}")
+}
+
+pub fn price(dollars: f64) -> String {
     if dollars < 0.01 { "less than $0.01".into() } else { format!("${dollars:.2}") }
 }
 
@@ -81,12 +114,6 @@ pub fn in_full(made: &[Made]) -> Vec<SharedString> {
         let place = if sum.by.at_home { "local" } else { "cloud" };
         let times = if times == 1 { "1 request".to_owned() } else { format!("{times} requests") };
         let cost = if sum.dollars > 0. { format!("${:.4}", sum.dollars) } else { "free".into() };
-        let thousands = |count: u64| {
-            let digits = count.to_string();
-            let parts: Vec<&str> =
-                digits.as_bytes().rchunks(3).rev().filter_map(|part| str::from_utf8(part).ok()).collect();
-            parts.join("\u{202f}")
-        };
         format!(
             "{} ({}), {}, {place}. {times}. Input: {} tokens ({} cached). Output: {} tokens. Cost: {cost}.",
             sum.by.name,

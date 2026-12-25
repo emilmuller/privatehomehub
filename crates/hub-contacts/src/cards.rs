@@ -9,7 +9,6 @@ use calcard::{
 };
 use hub_protocol::{Audience, clean_name};
 use jiff::civil::Date;
-use uuid::Uuid;
 
 use crate::{Contact, Way, Ways};
 
@@ -50,12 +49,12 @@ fn contact(card: &VCard, audience: Audience) -> Option<Contact> {
     let work = work.collect::<Vec<_>>().join(", ");
     let about = [work, note].into_iter().filter(|words| !words.is_empty()).collect::<Vec<_>>().join("\n");
     Some(Contact {
-        id: Uuid::now_v7(),
         audience,
         name,
         about: about.chars().take(Contact::LONGEST).collect(),
         birthday: all(VCardProperty::Bday).find_map(birthday),
         ways,
+        ..Contact::new()
     })
 }
 

@@ -206,6 +206,7 @@ impl Job for SaveElement {
             why: &input.why,
             brings: Some(&ran.brings),
             by: screen::maker(account),
+            from_hub: false,
         };
         let version = hub_screens::save(&home, &change).await?;
         work.can_go_back(Back::Screen { place, version }).await?;
