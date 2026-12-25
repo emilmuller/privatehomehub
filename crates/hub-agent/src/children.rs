@@ -56,7 +56,10 @@ mod tests {
         let told = |born, carers: &[Uuid], today| filled_in("Leo", born, carers, &people, today);
         let before = told(Some(born), &[bob.id, alice.id], date(2026, 5, 29));
         assert!(before.contains("Leo is 7 years old. The account is managed by Alice and Bob."), "{before}");
-        assert!(told(Some(born), &[], date(2026, 5, 30)).contains("Leo is 8 years old. The account is managed by their parents."));
+        assert!(
+            told(Some(born), &[], date(2026, 5, 30))
+                .contains("Leo is 8 years old. The account is managed by their parents.")
+        );
         assert!(told(None, &[bob.id], born).contains("child\nThe account is managed by Bob."));
         assert!(!told(None, &[bob.id], born).contains('{'));
     }

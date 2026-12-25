@@ -115,8 +115,8 @@ impl Child {
         let password = Button::new("password", "Reset password")
             .on_click(cx.listener(|this, _, _, cx| this.ask(Some(Asks::NewPassword), cx)));
         let homes = Button::new("homes", "Other homes").on_click(|_, _, cx| go_to(OTHER_HOMES.id, cx));
-        let over = Button::new("over", "Hand over")
-            .on_click(cx.listener(|this, _, _, cx| this.ask(Some(Asks::HandOver), cx)));
+        let over =
+            Button::new("over", "Hand over").on_click(cx.listener(|this, _, _, cx| this.ask(Some(Asks::HandOver), cx)));
         let mut rows = vec![
             row(
                 front(Icon::Lock),
@@ -136,8 +136,8 @@ impl Child {
             ),
             row(
                 front(Icon::Person),
-                "Management",
-                format!("When {name} is old enough, hand the account over."),
+                "Independence",
+                format!("When {name} is old enough, hand over the account so that only {name} manages it."),
                 vec![over.into_any_element()],
                 false,
                 cx,
@@ -202,9 +202,11 @@ impl Child {
                     .child(div().text_strong(&style).child(title))
                     .child(div().text_body(&style).child(words))
                     .child(
-                        div().flex().gap(px(8.)).child(yes.primary().busy(self.busy)).child(
-                            Button::new("no", close).on_click(cx.listener(|this, _, _, cx| this.ask(None, cx))),
-                        ),
+                        div()
+                            .flex()
+                            .gap(px(8.))
+                            .child(yes.primary().busy(self.busy))
+                            .child(Button::new("no", close).on_click(cx.listener(|this, _, _, cx| this.ask(None, cx)))),
                     ),
             )
             .into_any_element()

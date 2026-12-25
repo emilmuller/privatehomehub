@@ -160,12 +160,7 @@ impl Vault {
 
     /// Creates a link for a person to get an account, and makes earlier ones for that person useless. The account of a
     /// child stays with those who look after them, or with whoever invites them if nobody does.
-    pub async fn join_link(
-        &self,
-        person_id: Uuid,
-        is_child: bool,
-        invited_by: Uuid,
-    ) -> Result<(String, Timestamp)> {
+    pub async fn join_link(&self, person_id: Uuid, is_child: bool, invited_by: Uuid) -> Result<(String, Timestamp)> {
         if self.account_of(person_id).await?.is_some() {
             return Err(VaultError::UsernameTaken);
         }

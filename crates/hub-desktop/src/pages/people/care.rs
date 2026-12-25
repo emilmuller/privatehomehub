@@ -233,9 +233,8 @@ impl Care {
     fn ask_carers(this: &Entity<Self>, person: &PersonSummary, people: &[PersonSummary], cx: &App) -> impl IntoElement {
         let style = cx.style();
         let name = first_name(&person.person.name);
-        let is_grown_up = |other: &&PersonSummary| {
-            other.account.as_ref().is_some_and(|account| account.role != Role::Child)
-        };
+        let is_grown_up =
+            |other: &&PersonSummary| other.account.as_ref().is_some_and(|account| account.role != Role::Child);
         let can: Vec<_> = people.iter().filter(is_grown_up).collect();
         let rows: Vec<_> = can
             .iter()

@@ -5,7 +5,10 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     Animation, AnimationExt, AnyElement, Context, Div, Entity, Pixels, SharedString, Window, div, px, relative,
 };
-use hub_client::{Hub, protocol::{LinkDetails, LinkPurpose}};
+use hub_client::{
+    Hub,
+    protocol::{LinkDetails, LinkPurpose},
+};
 use hub_ui::{
     ActiveStyle, AssistantIcon, Avatar, Button, CodeField, Door, Field, Icon, Kind, Link, Notice, Portrait, StyledText,
     TitleBar, Tone, by_night, has_scene, logo,
@@ -355,8 +358,7 @@ impl Welcome {
     fn account(&self, details: &LinkDetails, title: String, text: String, cx: &mut Context<Self>) -> Div {
         let asks = self.asks();
         let action = if details.purpose == LinkPurpose::Recover { "Save and sign in" } else { "Create account" };
-        let first_names: Vec<_> =
-            details.managed_by.iter().filter_map(|name| name.split_whitespace().next()).collect();
+        let first_names: Vec<_> = details.managed_by.iter().filter_map(|name| name.split_whitespace().next()).collect();
         let managers = and(&first_names);
         let (managed, lost) = match &managers {
             None => (None, "Nobody can recover your password for you, so keep it safe.".to_owned()),
@@ -471,7 +473,10 @@ impl Welcome {
             .child(smooth("help").in_gap(GAP).children(self.shows_help.then(|| {
                 let command = "homehub-server recover USERNAME";
                 Notice::new(Tone::Info, "You need a reset link")
-                    .text("The hub's owner can create one by running this command on the hub's computer:")
+                    .text(
+                        "If someone manages your account, they can create one under “People”. Otherwise, the hub's \
+                         owner can run this command on the hub's computer:",
+                    )
                     .child(
                         div()
                             .pt(px(6.))

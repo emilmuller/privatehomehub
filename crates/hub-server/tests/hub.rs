@@ -555,10 +555,7 @@ async fn parents_manage_the_account_of_a_child() {
         let known = who.people_in_photos().await.unwrap();
         known.iter().find(|known| known.person == person).unwrap().may_decide
     };
-    assert_eq!(
-        (decides(&anna, leo).await, decides(&leos, leo).await, decides(&emil, leo).await),
-        (true, false, false)
-    );
+    assert_eq!((decides(&anna, leo).await, decides(&leos, leo).await, decides(&emil, leo).await), (true, false, false));
     assert_eq!((decides(&anna, her).await, decides(&anna, me).await), (true, false));
 
     // Nothing of that is up to him, and nobody makes him an administrator.

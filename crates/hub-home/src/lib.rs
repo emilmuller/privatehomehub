@@ -260,10 +260,9 @@ impl Home {
 
     /// The days people were born, where somebody has said so.
     pub async fn birthdays(&self) -> Result<HashMap<Uuid, Date>> {
-        let days: Vec<(Uuid, SqlDate)> =
-            sqlx::query_as("select id, birthday from people where birthday is not null")
-                .fetch_all(&mut *self.connection().await?)
-                .await?;
+        let days: Vec<(Uuid, SqlDate)> = sqlx::query_as("select id, birthday from people where birthday is not null")
+            .fetch_all(&mut *self.connection().await?)
+            .await?;
         Ok(days.into_iter().map(|(id, day)| (id, day.to_jiff())).collect())
     }
 

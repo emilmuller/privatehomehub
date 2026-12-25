@@ -13,7 +13,9 @@ use hub_client::protocol::{InviteCreated, PersonSummary, Role};
 use hub_elements_ui::{Additions, additions};
 use hub_files_ui::{Shown, choose_picture, photos_of};
 use hub_messages_ui::{ShareWith, WhereIs, can_write_to, write_to};
-use hub_ui::{ActiveStyle, Avatar, Button, Changeable, Icon, Notice, StyledText, Tone, Toolbar, flyout, smooth, switch};
+use hub_ui::{
+    ActiveStyle, Avatar, Button, Changeable, Icon, Notice, StyledText, Tone, Toolbar, flyout, smooth, switch,
+};
 use jiff::{Unit, ZonedDateTime, civil::Date};
 use uuid::Uuid;
 
@@ -317,11 +319,7 @@ impl Person {
                     .child(div().min_h(px(40.)).text_body(&style).child(words))
                     .child(turn)
                     .child(
-                        div()
-                            .min_h(px(64.))
-                            .text_caption(&style)
-                            .text_color(style.colors.text_secondary)
-                            .child(after),
+                        div().min_h(px(64.)).text_caption(&style).text_color(style.colors.text_secondary).child(after),
                     )
                     .child(
                         div()
