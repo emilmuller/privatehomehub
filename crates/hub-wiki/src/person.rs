@@ -61,7 +61,10 @@ impl Wiki {
                 let base = self.base(page, change).await?;
                 (base, Draft::of(&self.pool, page).await?)
             }
-            None => (Base::default(), Draft::new(&self.pool, &change.folder, &change.name, change.always).await?),
+            None => (
+                Base::default(),
+                Draft::new(&self.pool, &change.folder, &change.name, change.always, Some(who.id)).await?,
+            ),
         };
         let private = change.private && !self.is_shared;
         let mut work =
@@ -204,7 +207,7 @@ fn written(line: &Line, sources: &[Uuid]) -> Written {
 }
 
 /// The same line at another place, or once more.
-fn again(line: &Line) -> NewLine {
+pub(crate) fn again(line: &Line) -> NewLine {
     NewLine {
         text: line.text.clone(),
         gap: line.gap,

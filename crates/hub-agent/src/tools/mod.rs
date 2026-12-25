@@ -17,6 +17,7 @@ mod elsewhere;
 mod find;
 mod house;
 mod hub;
+mod left_out;
 mod letter;
 mod library;
 mod mail;
@@ -406,6 +407,7 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<page::ReadPage>(),
         hidden::<page::WritePage>(),
         hidden::<detail::SaveDetail>(),
+        hidden::<left_out::LeaveOut>(),
         hidden::<skill::SaveSkill>(),
         hidden::<skill::RemoveSkill>(),
         hidden::<piece::Show>(),
@@ -470,6 +472,7 @@ const FOR_TIDYING: &[&str] = &[
     <page::ReadPage as Job>::NAME,
     <page::WritePage as Job>::NAME,
     <detail::SaveDetail as Job>::NAME,
+    <left_out::LeaveOut as Job>::NAME,
     <past::ReadConversation as Job>::NAME,
     <skill::SaveSkill as Job>::NAME,
     <skill::RemoveSkill as Job>::NAME,
@@ -889,6 +892,7 @@ mod tests {
         "forget",
         "hand_over",
         "keep_mail_file",
+        "leave_out",
         "list_files",
         "list_schedules",
         "look_at_command",
