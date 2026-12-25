@@ -8,7 +8,7 @@ use std::{
 
 use gpui_kit::{Context, RenderImage};
 use hub_map::{Frame, Lettering, Map, Palette, Picture, Sight, Tile, World, draw, labels};
-use hub_ui::ActiveStyle;
+use hub_ui::{ActiveStyle, for_screen};
 
 use crate::camera::Look;
 
@@ -99,7 +99,7 @@ impl Cells {
         let (map, is_dark) = (map.clone(), self.is_dark);
         let drawn = cx.background_executor().spawn(async move {
             let shapes = map.shapes(source)?;
-            Some(for_screen(draw(&shapes, source, cell.tile, cell.pixels, scale, palette(is_dark))))
+            Some(shown(draw(&shapes, source, cell.tile, cell.pixels, scale, palette(is_dark))))
         });
         cx.spawn(async move |this, cx| {
             let drawn = drawn.await;
@@ -163,7 +163,7 @@ impl Cells {
         let (map, letters, is_dark) = (map.clone(), letters.clone(), self.is_dark);
         let written = cx.background_executor().spawn(async move {
             let labels = labels(&map, &frame, &letters, palette(is_dark))?;
-            Some((for_screen(whole(labels.picture)), Arc::new(labels.sights)))
+            Some((shown(whole(labels.picture)), Arc::new(labels.sights)))
         });
         cx.spawn(async move |this, cx| {
             let written = written.await;
@@ -209,11 +209,7 @@ fn whole(mut picture: Picture) -> Picture {
     picture
 }
 
-/// The graphics card wants blue first.
-fn for_screen(mut picture: Picture) -> Arc<RenderImage> {
-    for pixel in picture.pixels.as_chunks_mut::<4>().0 {
-        pixel.swap(0, 2);
-    }
+fn shown(picture: Picture) -> Arc<RenderImage> {
     let pixels = image::RgbaImage::from_raw(picture.width, picture.height, picture.pixels);
-    Arc::new(RenderImage::new(vec![image::Frame::new(pixels.expect("four bytes for each pixel"))]))
+    for_screen(pixels.expect("four bytes for each pixel"))
 }

@@ -103,7 +103,7 @@ impl Home {
     }
 
     /// A welcome, and the day in a sentence. In the smaller size it is the day without the welcome.
-    pub(super) fn headline(&self, size: HomeSize, window: Pixels, cx: &App) -> AnyElement {
+    pub(super) fn headline(&self, size: HomeSize, corner: AnyElement, window: Pixels, cx: &App) -> AnyElement {
         let style = cx.style();
         let now = ZonedDateTime::now();
         let is_large = size == HomeSize::Large;
@@ -144,7 +144,10 @@ impl Home {
         div()
             .flex()
             .flex_col()
-            .child(div().flex().child(line))
+            // Beside the words, because there is nothing around all of it that has a corner.
+            .child(
+                div().flex().items_center().gap(px(16.)).child(line).child(div().flex_none().my(px(-4.)).child(corner)),
+            )
             .when(is_large, |this| this.child(greeting(&now, window, cx)))
             .child(brief.pt(px(if is_large { 6. } else { 2. })))
             .into_any_element()

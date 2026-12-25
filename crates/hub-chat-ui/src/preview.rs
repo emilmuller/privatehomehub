@@ -20,7 +20,6 @@ use hub_app::online;
 use hub_client::protocol::ai::page::Device;
 use hub_local::{Held, Press, Sight, Size, View, size};
 use hub_ui::{ActiveStyle, AssistantIcon, Button, Icon, StyledText, high};
-use image::Frame;
 use tokio::sync::broadcast::error::RecvError;
 use uuid::Uuid;
 
@@ -470,7 +469,7 @@ impl Preview {
     }
 }
 
-/// In the order of the bytes that the screen wants, and not much wider than it is shown, because the screen leaves out
+/// Not much wider than it is shown, because the screen leaves out
 /// rows of pixels when it makes something a lot smaller, and nobody can read what is left.
 pub fn for_screen(picture: &[u8], wide: Option<Pixels>) -> Option<Arc<RenderImage>> {
     let mut pixels = image::load_from_memory(picture).ok()?.into_rgba8();
@@ -479,8 +478,7 @@ pub fn for_screen(picture: &[u8], wide: Option<Pixels>) -> Option<Arc<RenderImag
         let high = wide * pixels.height() as f32 / pixels.width() as f32;
         pixels = image::imageops::thumbnail(&pixels, wide.round() as u32, high.round().max(1.) as u32);
     }
-    pixels.chunks_exact_mut(4).for_each(|pixel| pixel.swap(0, 2));
-    Some(Arc::new(RenderImage::new(vec![Frame::new(pixels)])))
+    Some(hub_ui::for_screen(pixels))
 }
 
 impl Render for Preview {

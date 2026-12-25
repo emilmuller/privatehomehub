@@ -235,7 +235,7 @@ impl Render for Form {
                     .primary()
                     .busy(self.busy)
                     .on_click(cx.listener(|this, _, window, cx| this.send(window, cx))),
-                Button::new("cancel", "Cancel").on_click(|_, window, cx| close_dialog(window, cx)),
+                Button::cancel("cancel").on_click(|_, window, cx| close_dialog(window, cx)),
                 None,
                 cx,
             ))

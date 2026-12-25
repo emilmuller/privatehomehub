@@ -50,6 +50,7 @@ mod words;
 pub use ask::AnswerFor;
 pub use browser::BrowserTakeOver;
 pub use calendar::coming_up;
+pub use computer::described as described_computer;
 pub use data::{look, shape};
 pub use element::{known as known_elements, tag_of as element_tag};
 pub use house::{USE_DEVICES, known as known_devices};
@@ -344,6 +345,23 @@ fn in_short(mut schema: Value) -> Value {
                     *all = kind;
                 }
             }
+            // A model that reads `const` sometimes answers with `{"const": "now"}` instead of `now`.
+            if let Some(options) = all.get("oneOf").and_then(options) {
+                all.remove("oneOf");
+                let about: Vec<_> =
+                    all.get("description").and_then(Value::as_str).map(str::to_owned).into_iter().collect();
+                let each = options.iter().filter_map(|(name, about)| Some(format!("- {name}: {}", about.as_ref()?)));
+                let about: Vec<_> = about.into_iter().chain(each).collect();
+                if !about.is_empty() {
+                    all.insert("description".into(), about.join("\n").into());
+                }
+                all.insert("type".into(), "string".into());
+                all.insert("enum".into(), options.into_iter().map(|(name, _)| Value::from(name)).collect());
+            }
+            if let Some(only) = all.get("const").filter(|only| only.is_string()).cloned() {
+                all.remove("const");
+                all.insert("enum".into(), vec![only].into());
+            }
             let is_a_schema = all.contains_key("type") || all.contains_key("anyOf") || all.contains_key("$schema");
             if is_a_schema {
                 for key in ["format", "minimum", "default", "$schema", "title"] {
@@ -360,6 +378,24 @@ fn in_short(mut schema: Value) -> Value {
         _ => {}
     }
     schema
+}
+
+/// The names that somebody can choose from, each with what it does, if a schema is nothing but that.
+fn options(one_of: &Value) -> Option<Vec<(String, Option<String>)>> {
+    let mut all = Vec::new();
+    for kind in one_of.as_array()? {
+        let about = kind.get("description").and_then(Value::as_str).map(|about| about.replace('\n', " "));
+        match (kind.get("const"), kind.get("enum")) {
+            (Some(Value::String(name)), _) => all.push((name.clone(), about)),
+            (None, Some(Value::Array(names))) => {
+                for name in names {
+                    all.push((name.as_str()?.to_owned(), about.clone()));
+                }
+            }
+            _ => return None,
+        }
+    }
+    Some(all)
 }
 
 /// What stands where a text stops being JSON.
@@ -533,6 +569,8 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<computer::WriteFile>(),
         hidden::<computer::EditFile>(),
         hidden::<computer::RunCommand>(),
+        hidden::<computer::RunPython>(),
+        hidden::<computer::UseComputer>(),
         hidden::<computer::LookAtRunning>(),
         hidden::<computer::StopRunning>(),
         hidden::<computer::UsePage>(),
@@ -654,6 +692,7 @@ pub const ASK_PERSON: &str = <ask::AskPerson as Job>::NAME;
 /// The call with which the hub itself asks somebody for another person at home.
 pub const ANSWER_FOR: &str = <ask::AnswerFor as Job>::NAME;
 
+pub const USE_COMPUTER: &str = <computer::UseComputer as Job>::NAME;
 pub const SEARCH_WEB: &str = <web::SearchWeb as Job>::NAME;
 
 pub const SUGGEST: &str = <suggest::Suggest as Job>::NAME;
@@ -672,7 +711,8 @@ pub fn offered(account: &Account, talk: &Talk) -> impl Iterator<Item = &'static 
 
 pub fn is_offered(tool: &dyn Tool, account: &Account, talk: &Talk) -> bool {
     let is_tidying = talk.shown.kind == ConversationKind::Tidying;
-    let is_in_a_folder = talk.shown.computer.is_some();
+    let is_in_a_folder = talk.is_in_a_folder;
+    let is_for_a_person = matches!(account.works_for, WorksFor::Person { .. });
     let is_idea = talk.shown.kind == ConversationKind::Idea;
     // In a chat, a question is simply something to say.
     let is_screen = tool.name().ends_with("_screen") || tool.name() == <element::SaveElement as Job>::NAME;
@@ -706,6 +746,7 @@ pub fn is_offered(tool: &dyn Tool, account: &Account, talk: &Talk) -> bool {
         && (!is_mail || has_mail(account))
         && (!is_tidying || FOR_TIDYING.contains(&tool.name()))
         && (!is_in_a_folder || tool.is_on_the_computer() || IN_A_FOLDER.contains(&tool.name()))
+        && (is_for_a_person || !tool.is_on_the_computer() && tool.name() != USE_COMPUTER)
         && (!matches!(account.works_for, WorksFor::Home | WorksFor::Group(_))
             || !FOR_PEOPLE.contains(&tool.name()) && (is_tidying || !is_deed && !ONLY_OF_SOMEBODY.contains(&tool.name())))
         && (!is_idea || !tool.changes() || FOR_IDEAS.contains(&tool.name()) || may_change())
@@ -755,9 +796,13 @@ pub fn about_permission(key: &str) -> String {
     }
     let folder = key.strip_prefix("computer:").and_then(|rest| rest.split_once(':')).map(|(_, rest)| rest);
     let Some(rest) = folder else { return key.into() };
+    let place = |folder: &str| match folder {
+        computer::OWN_FOLDERS => "chats without a folder".to_owned(),
+        folder => folder.to_owned(),
+    };
     match rest.split_once(":run:") {
-        Some((folder, command)) => format!("Run `{}` in {folder}", first_words(command, 80)),
-        None => format!("Edit files in {}", rest.trim_end_matches(":write")),
+        Some((folder, command)) => format!("Run `{}` in {}", first_words(command, 80), place(folder)),
+        None => format!("Edit files in {}", place(rest.trim_end_matches(":write"))),
     }
 }
 
@@ -1006,6 +1051,7 @@ mod tests {
         "remove_screen",
         "remove_skill",
         "report",
+        "run_python",
         "save_detail",
         "save_mail_rule",
         "run_script",
@@ -1014,12 +1060,25 @@ mod tests {
         "stop_command",
         "suggest",
         "unsubscribe",
+        "use_computer",
         "whereabouts",
         "write_file",
         "write_mail",
     ];
 
     /// Whoever adds a tool has to choose. A test in the hub hides a word in a mail and has the AI try each of the first.
+    #[test]
+    fn choices_are_plain_names() {
+        for tool in TOOLS.iter() {
+            let schema = tool.definition().input.to_string();
+            assert!(!schema.contains(r#""const""#), "{}: {schema}", tool.name());
+        }
+        let event = TOOLS.iter().find(|tool| tool.name() == "save_event").unwrap().definition().input;
+        let mode = &event["properties"]["mode"];
+        assert_eq!(mode["enum"], serde_json::json!(["now", "try", "preview"]));
+        assert!(mode["description"].as_str().unwrap().contains("- try: Changes nothing"), "{mode}");
+    }
+
     #[test]
     fn it_is_known_which_tools_reach_others() {
         for tool in TOOLS.iter() {

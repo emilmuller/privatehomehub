@@ -9,9 +9,10 @@ use gpui_kit::{
 };
 use hub_calls::{Image, Offer};
 use hub_ui::{
-    ActiveStyle, Icon, Notice, StyledText, Tone, close_dialog, dialog_content, number_of, on_off, open_dialog,
+    ActiveStyle, Icon, Notice, StyledText, Tone, blue_first, close_dialog, dialog_content, number_of, on_off,
+    open_dialog,
 };
-use image::{Frame, RgbaImage};
+use image::RgbaImage;
 
 use crate::Calls;
 
@@ -217,7 +218,7 @@ impl Share {
 /// The app draws the same order of colors as pictures come in.
 fn drawn(image: &Image) -> Option<Arc<RenderImage>> {
     let pixels = RgbaImage::from_raw(image.width, image.height, image.data.clone())?;
-    Some(Arc::new(RenderImage::new(vec![Frame::new(pixels)])))
+    Some(blue_first(pixels))
 }
 
 impl Render for Share {

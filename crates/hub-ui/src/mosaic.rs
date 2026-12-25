@@ -196,7 +196,8 @@ const BELOW: f32 = 22.;
 
 pub fn mosaic(id: impl Into<ElementId>, grid: Grid, filled: &Filled) -> Mosaic {
     let whole = grid.size(filled.columns, filled.rows);
-    Mosaic { id: id.into(), grid, whole, from_bottom: false, lands: None, leaves: None, tells: None, tiles: Vec::new() }
+    let (from_bottom, tiles) = (false, Vec::new());
+    Mosaic { id: id.into(), grid, whole, from_bottom, lands: None, carried: None, leaves: None, tells: None, tiles }
 }
 
 pub struct Mosaic {
@@ -205,6 +206,7 @@ pub struct Mosaic {
     whole: Size<Pixels>,
     from_bottom: bool,
     lands: Option<(SharedString, Point<Pixels>)>,
+    carried: Option<Ground>,
     leaves: Option<Ground>,
     tells: Option<Rc<cell::Cell<Point<Pixels>>>>,
     tiles: Vec<Tile>,
@@ -227,9 +229,14 @@ impl Mosaic {
     }
 
     /// Somebody has just let go of this tile here, in the window, and it glides to its place from there. Only for the
-    /// one time that it is drawn after that.
-    pub fn lands(mut self, tile: Option<(SharedString, Point<Pixels>)>) -> Self {
+    /// one time that it is drawn after that. `carried` is what it lay on in the hand, and fades on the way.
+    pub fn lands<E: IntoElement>(
+        mut self,
+        tile: Option<(SharedString, Point<Pixels>)>,
+        carried: impl Fn(&mut App) -> E + 'static,
+    ) -> Self {
         self.lands = tile;
+        self.carried = Some(Box::new(move |cx| carried(cx).into_any_element()));
         self
     }
 
@@ -285,6 +292,9 @@ struct Known {
     grid: Option<Grid>,
     /// Where all of it was in the window.
     origin: Point<Pixels>,
+    /// The one that somebody let go of last, and how much there still is of what it lay on. It is above the others, so
+    /// that it glides over them.
+    landed: Option<(SharedString, Spring)>,
 }
 
 /// A tile, its cell, and where that is: left, top, width and height.
@@ -329,12 +339,23 @@ impl Known {
             }
         }
         self.tiles = tiles;
-        Laid { places: wanted.iter().map(|(id, ..)| self.tiles[id]).collect(), left, high: px(high) }
+        let mut order: Vec<_> = (0..wanted.len()).collect();
+        let mut carried = 0.;
+        if let Some((landed, light)) = &mut self.landed {
+            carried = springs.send(light, 0., GOES, 0.004).clamp(0., 1.);
+            order.sort_by_key(|&tile| wanted[tile].0 == *landed);
+        }
+        let places = wanted.iter().map(|(id, ..)| self.tiles[id]).collect();
+        Laid { places, order, carried, left, high: px(high) }
     }
 }
 
 pub struct Laid {
     places: Vec<Moving>,
+    /// From the lowest to the one above all others.
+    order: Vec<usize>,
+    /// How much there still is of what that one lay on in the hand.
+    carried: f32,
     /// Where those are that have just gone.
     left: Vec<Moving>,
     high: Pixels,
@@ -378,6 +399,7 @@ impl Element for Mosaic {
             {
                 let at = at - known.origin;
                 [tile.now[0], tile.now[1]] = [Spring::at(at.x.as_f32()), Spring::at(at.y.as_f32() - base)];
+                known.landed = Some((id, Spring::at(1.)));
             }
             known.springs.begin(cx);
             let now = known.go_on(&wanted, high, grid);
@@ -415,16 +437,20 @@ impl Element for Mosaic {
             let above = if self.from_bottom { laid.high - self.whole.height } else { px(0.) };
             origin.set(bounds.origin + gpui_kit::point(px(0.), above));
         }
-        for (tile, place) in self.tiles.iter_mut().zip(&laid.places) {
+        for &at in &laid.order {
+            let (tile, place) = (&mut self.tiles[at], &laid.places[at]);
             let (now, light) = (place.bounds(), place.light.now().clamp(0., 1.));
             let whole = self.grid.size(tile.cell.across, tile.cell.down);
             let take = |element: &mut AnyElement| std::mem::replace(element, div().into_any_element());
             let is_there = now.size == whole;
+            let is_carried = laid.carried > 0. && Some(&at) == laid.order.last();
+            let carried = self.carried.as_ref().filter(|_| is_carried).map(|ground| ground(cx));
             tile.content = div()
                 .relative()
                 .size_full()
                 .when(light < 1., |this| this.opacity(light))
                 .child(take(&mut tile.ground))
+                .children(carried.map(|ground| div().absolute().inset_0().opacity(laid.carried).child(ground)))
                 .child(
                     div()
                         .absolute()
@@ -458,15 +484,15 @@ impl Element for Mosaic {
         _: Option<&GlobalElementId>,
         _: Option<&InspectorElementId>,
         _: Bounds<Pixels>,
-        _: &mut Laid,
+        laid: &mut Laid,
         left: &mut Vec<AnyElement>,
         window: &mut Window,
         cx: &mut App,
     ) {
         // The others go over them.
         left.iter_mut().for_each(|tile| tile.paint(window, cx));
-        for tile in &mut self.tiles {
-            tile.content.paint(window, cx);
+        for &tile in &laid.order {
+            self.tiles[tile].content.paint(window, cx);
         }
     }
 }

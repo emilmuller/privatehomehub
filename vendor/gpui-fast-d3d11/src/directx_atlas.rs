@@ -54,6 +54,8 @@ pub(crate) struct DirectXAtlasTexture {
     pub(crate) id: AtlasTextureId,
     dedicated: bool,
     is_image: bool,
+    /// It belongs to `fast::ready_textures`, and other windows may show it, so nothing else may be drawn on it.
+    is_ready: bool,
     pub(crate) byte_size: usize,
     pub(crate) bytes_per_pixel: u32,
     pub(crate) allocator: AtlasAllocator,
@@ -105,6 +107,7 @@ impl DirectXAtlas {
         device_context: &ID3D11DeviceContext,
     ) {
         crate::fast::dynamic_textures::handle_device_lost(device, device_context);
+        crate::fast::ready_textures::clear();
         self.state.lock().clear(|textures| {
             textures.device = device.clone();
             textures.device_context = device_context.clone();
@@ -155,13 +158,18 @@ impl AtlasBackend for DirectXAtlasTextures {
         bytes: &[u8],
     ) -> anyhow::Result<AtlasTile> {
         crate::fast::atlas_pool::validate_upload(kind, size, bytes)?;
-        let tile = self
-            .allocate(size, kind, is_image)
-            .ok_or_else(|| anyhow::anyhow!("failed to allocate"))?;
-        let texture = self
-            .texture(tile.texture_id)
-            .ok_or_else(|| anyhow::anyhow!("allocated tile refers to a missing texture"))?;
-        crate::fast::atlas_pool::upload(self, texture, tile.bounds, bytes);
+        let tile = if let Some(tile) = self.allocate_ready(size, kind, is_image, bytes) {
+            tile
+        } else {
+            let tile = self
+                .allocate(size, kind, is_image)
+                .ok_or_else(|| anyhow::anyhow!("failed to allocate"))?;
+            let texture = self
+                .texture(tile.texture_id)
+                .ok_or_else(|| anyhow::anyhow!("allocated tile refers to a missing texture"))?;
+            crate::fast::atlas_pool::upload(self, texture, tile.bounds, bytes);
+            tile
+        };
         crate::fast::opaque_tiles::OpaqueTiles::record(
             &mut self.fast_opaque_tiles,
             kind,
@@ -191,7 +199,9 @@ impl AtlasBackend for DirectXAtlasTextures {
             texture.decrement_ref_count();
             if texture.is_unreferenced() {
                 textures.free_list.push(texture.id.index as usize);
-                crate::fast::atlas_pool::AtlasPool::recycle(&mut self.fast_pool, texture);
+                if !texture.is_ready {
+                    crate::fast::atlas_pool::AtlasPool::recycle(&mut self.fast_pool, texture);
+                }
             } else {
                 *texture_slot = Some(texture);
             }
@@ -238,6 +248,21 @@ impl DirectXAtlasTextures {
 
         let texture = self.push_texture(size, texture_kind, dedicated, is_image)?;
         texture.allocate(size)
+    }
+
+    /// The whole texture of a picture that somebody brought to the graphics card before.
+    fn allocate_ready(
+        &mut self,
+        size: Size<DevicePixels>,
+        kind: AtlasTextureKind,
+        is_image: bool,
+        bytes: &[u8],
+    ) -> Option<AtlasTile> {
+        if kind != AtlasTextureKind::Polychrome || !is_image {
+            return None;
+        }
+        let (texture, view) = crate::fast::ready_textures::find(bytes, size, &self.device)?;
+        self.add_texture(size, kind, true, is_image, true, 4, texture, view)?.allocate(size)
     }
 
     fn push_texture(
@@ -289,7 +314,21 @@ impl DirectXAtlasTextures {
         };
         let (size, texture, view) =
             crate::fast::atlas_pool::acquire_texture(self, kind, size, &texture_desc)?;
+        self.add_texture(size, kind, dedicated, is_image, false, bytes_per_pixel, texture, view)
+    }
 
+    #[allow(clippy::too_many_arguments)]
+    fn add_texture(
+        &mut self,
+        size: Size<DevicePixels>,
+        kind: AtlasTextureKind,
+        dedicated: bool,
+        is_image: bool,
+        is_ready: bool,
+        bytes_per_pixel: u32,
+        texture: ID3D11Texture2D,
+        view: [Option<ID3D11ShaderResourceView>; 1],
+    ) -> Option<&mut DirectXAtlasTexture> {
         let texture_list = match kind {
             AtlasTextureKind::Monochrome => &mut self.monochrome_textures,
             AtlasTextureKind::Polychrome => &mut self.polychrome_textures,
@@ -306,6 +345,7 @@ impl DirectXAtlasTextures {
             },
             dedicated,
             is_image,
+            is_ready,
             byte_size,
             bytes_per_pixel,
             allocator: AtlasAllocator::new(device_size_to_etagere(size)),

@@ -537,7 +537,7 @@ impl Elsewhere {
         match &self.step {
             Step::SignIn(_) => div().into_any_element(),
             Step::Begin => {
-                let cancel = Button::new("cancel", "Cancel").on_click(|_, window, cx| close_dialog(window, cx));
+                let cancel = Button::cancel("cancel").on_click(|_, window, cx| close_dialog(window, cx));
                 dialog_buttons(go_on(main("Continue")), cancel, None, cx).into_any_element()
             }
             Step::Link { .. } => dialog_buttons(go_on(main("Add calendar")), back(), None, cx).into_any_element(),
@@ -549,7 +549,7 @@ impl Elsewhere {
                         .kind(Kind::Danger)
                         .busy(self.busy)
                         .on_click(cx.listener(move |this, _, window, cx| this.leave(id, window, cx)));
-                    let no = Button::new("stay", "Cancel").on_click(cx.listener(|this, _, _, cx| {
+                    let no = Button::cancel("stay").on_click(cx.listener(|this, _, _, cx| {
                         this.leaving = None;
                         cx.notify();
                     }));

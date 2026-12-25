@@ -1,7 +1,7 @@
 //! One thing to remember because of a letter: what it is, where it says so, and the buttons to decide.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Div, FontWeight, KeyDownEvent, SharedString, div, px};
+use gpui_kit::{AnyElement, App, Context, Div, FontWeight, SharedString, div, px};
 use hub_calendar_ui::{Tint, day, when};
 use hub_client::protocol::{
     calendar::{Calendar, EventDetails, When},
@@ -45,16 +45,9 @@ impl Suggestions {
 
         if let Some(edit) = edit {
             let fields = edit.draw(&self.calendars, cx).into_any_element();
-            let cancel =
-                Button::new(button("cancel"), "Cancel").on_click(cx.listener(|this, _, _, cx| this.stop_edit(cx)));
+            let cancel = Button::cancel(button("cancel")).on_click(cx.listener(|this, _, _, cx| this.stop_edit(cx)));
             let buttons = div().flex().justify_end().gap(px(8.)).pt(px(4.)).child(cancel).child(add);
-            let leave = cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                if event.keystroke.key == "escape" {
-                    this.stop_edit(cx);
-                    cx.stop_propagation();
-                }
-            });
-            return div().on_key_down(leave).child(Card::new().child(fields).child(buttons)).into_any_element();
+            return Card::new().child(fields).child(buttons).into_any_element();
         }
 
         let change = Button::icon_only(button("change"), Icon::Edit, "Edit").on_click(cx.listener({

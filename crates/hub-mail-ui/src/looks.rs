@@ -8,7 +8,7 @@ use std::{
 use gpui_kit::{App, Context, Entity, RenderImage};
 use hub_app::{Account, keep, online};
 use hub_client::{Error, open_picture, protocol::mail::FileLook};
-use image::{Frame, RgbaImage};
+use hub_ui::for_screen;
 use uuid::Uuid;
 
 /// In bytes, for all pictures together. The oldest go first.
@@ -126,10 +126,4 @@ impl Looks {
             cx.drop_image(gone.image, None);
         }
     }
-}
-
-/// The graphics card wants blue first.
-fn for_screen(mut pixels: RgbaImage) -> Arc<RenderImage> {
-    pixels.pixels_mut().for_each(|pixel| pixel.0.swap(0, 2));
-    Arc::new(RenderImage::new(vec![Frame::new(pixels)]))
 }

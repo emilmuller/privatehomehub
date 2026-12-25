@@ -8,11 +8,11 @@ use gpui_kit::{
 };
 use hub_scenes::{Stage, small};
 use hub_themes::{Scene, Theme};
-use image::Frame;
 
 use crate::{
     ActiveStyle, Style,
     live::{Began, Live},
+    picture::for_screen,
     scene::{Down, show},
 };
 
@@ -77,10 +77,7 @@ impl ThemePreview {
 
 /// The scene as a picture.
 fn picture(theme: &str) -> Option<Arc<RenderImage>> {
-    let mut picture = image::load_from_memory(small(theme)?).ok()?.into_rgba8();
-    // gpui wants blue first.
-    picture.pixels_mut().for_each(|pixel| pixel.0.swap(0, 2));
-    Some(Arc::new(RenderImage::new(vec![Frame::new(picture)])))
+    Some(for_screen(image::load_from_memory(small(theme)?).ok()?.into_rgba8()))
 }
 
 impl Render for ThemePreview {

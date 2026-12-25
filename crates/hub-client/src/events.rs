@@ -6,7 +6,7 @@ use hub_protocol::{AWAY, Changed};
 use reqwest::Method;
 use serde::de::DeserializeOwned;
 
-use crate::{Error, Session};
+use crate::{Error, Session, line::Line};
 
 /// If it takes longer than this to get an answer, whoever waits is told that the hub is silent. The attempt goes on.
 const SOON: Duration = Duration::from_millis(1500);
@@ -34,13 +34,13 @@ impl Session {
     /// The same as [`changes`](Self::changes), and an error every time the hub cannot be reached in between.
     pub fn changes_and_silences(&self) -> impl Stream<Item = Result<Changed, Error>> + Send + use<> {
         let session = self.clone();
-        self.events_and_silences("/live").inspect(move |event| {
+        self.line().events_and_silences("/live").inspect(move |event| {
             session.heard(event.is_ok());
             // Whatever it says first after connecting is about everything.
             if event.as_ref().is_ok_and(|changed: &Changed| changed.concerns(&[AWAY])) {
                 let session = session.clone();
                 tokio::spawn(async move {
-                    if let Err(error) = session.learn_way().await {
+                    if let Err(error) = session.line().learn_way().await {
                         tracing::debug!(%error, "the hub did not say how to find it from elsewhere");
                     }
                 });
@@ -53,6 +53,16 @@ impl Session {
         &self,
         path: &'static str,
     ) -> impl Stream<Item = T> + Send + use<T> {
+        self.line().events(path)
+    }
+}
+
+impl Line {
+    /// Follows a stream of events for as long as this device is signed in, through any number of connections.
+    pub(crate) fn events<T: DeserializeOwned + Send + 'static>(
+        &self,
+        path: &'static str,
+    ) -> impl Stream<Item = T> + Send + use<T> {
         self.events_and_silences(path).filter_map(|event| std::future::ready(event.ok()))
     }
 
@@ -60,12 +70,12 @@ impl Session {
         &self,
         path: &'static str,
     ) -> impl Stream<Item = Result<T, Error>> + Send + use<T> {
-        let connect = move |session: Session, failures: u32| async move {
+        let connect = move |line: Line, failures: u32| async move {
             if failures > 0 {
                 tokio::time::sleep(pause(failures)).await;
             }
-            let turned = session.hub().road.turned();
-            match session.send(Method::GET, path, |request| request).await {
+            let turned = line.hub().road.turned();
+            match line.send(false, Method::GET, path, |request| request).await {
                 Ok(response) => {
                     let bytes = Box::pin(response.bytes_stream());
                     let bytes = futures::stream::unfold((bytes, turned), |(mut bytes, mut turned)| async {
@@ -79,27 +89,25 @@ impl Session {
                     let events = bytes.map(Ok::<_, Error>).eventsource().filter_map(|event| {
                         std::future::ready(event.ok().and_then(|event| serde_json::from_str(&event.data).ok()).map(Ok))
                     });
-                    Some((events.boxed(), (session, 1)))
+                    Some((events.boxed(), (line, 1)))
                 }
                 Err(error) if error.is_signed_out() => None,
                 Err(error) => {
                     // What everything else sends goes to the new address then, too.
-                    let _ = session.hub().road.look().await;
-                    Some((silence(error), (session, failures.saturating_add(1))))
+                    let _ = line.hub().road.look().await;
+                    Some((silence(error), (line, failures.saturating_add(1))))
                 }
             }
         };
         let connections = futures::stream::unfold(Next::Connect(self.clone(), 0), move |next| async move {
             let (mut attempt, is_new) = match next {
-                Next::Connect(session, failures) => (connect(session, failures).boxed(), true),
+                Next::Connect(line, failures) => (connect(line, failures).boxed(), true),
                 Next::Wait(attempt) => (attempt, false),
             };
             let connected =
                 if is_new { tokio::time::timeout(SOON, &mut attempt).await } else { Ok(attempt.as_mut().await) };
             match connected {
-                Ok(connected) => {
-                    connected.map(|(events, (session, failures))| (events, Next::Connect(session, failures)))
-                }
+                Ok(connected) => connected.map(|(events, (line, failures))| (events, Next::Connect(line, failures))),
                 Err(_) => Some((silence(Error::Unreachable), Next::Wait(attempt))),
             }
         });
@@ -112,9 +120,9 @@ type Events<T> = BoxStream<'static, Result<T, Error>>;
 /// What comes after the events of one connection.
 enum Next<T> {
     /// Another one, after so many that failed.
-    Connect(Session, u32),
+    Connect(Line, u32),
     /// The same attempt goes on.
-    Wait(BoxFuture<'static, Option<(Events<T>, (Session, u32))>>),
+    Wait(BoxFuture<'static, Option<(Events<T>, (Line, u32))>>),
 }
 
 fn silence<T: Send + 'static>(error: Error) -> Events<T> {

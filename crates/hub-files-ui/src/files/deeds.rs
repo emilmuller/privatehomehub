@@ -849,7 +849,7 @@ impl Render for Sure {
                 close_dialog(window, cx);
                 let _ = page.update(cx, |page, cx| page.erase(files.clone(), cx));
             }),
-            Button::new("keep", "Cancel").on_click(|_, window, cx| close_dialog(window, cx)),
+            Button::cancel("keep").on_click(|_, window, cx| close_dialog(window, cx)),
             None,
             cx,
         ))

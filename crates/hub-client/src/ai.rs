@@ -4,12 +4,11 @@ use hub_protocol::{
     activity::ModelRequest,
     ai::{
         AiEvent, AiOffer, AiProvider, AiSettings, AiSpending, AiStatus, AiTrouble, AiUses, Answer, AutonomySettings,
-        BeginSignIn, Begun, ChatStep, ChooseForUse, ChooseModel, ComputerCall, ComputerReady, ComputerResult, Content,
-        Conversation, ConversationChange, ConversationDetails, FirstWords, HouseholdAutonomy, Ideas, LookedAround,
-        NewConversation, NewMessage, NewTask, Notification, Permission, Preview, Queued, Schedule, ScheduleChange,
-        Skill, SkillGoBack, SkillName, SkillVersion, Undone, Website,
+        BeginSignIn, Begun, ChatStep, ChooseForUse, ChooseModel, Content, Conversation, ConversationChange,
+        ConversationDetails, FirstWords, HouseholdAutonomy, Ideas, LookedAround, MyAiSpending, NewConversation,
+        NewMessage, NewTask, Notification, Permission, Preview, Queued, Schedule, ScheduleChange, Skill, SkillGoBack,
+        SkillName, SkillVersion, Undone, Website,
         browser::{BrowserNews, Glimpse, Hand, Unpack},
-        computer::{ComputerNews, RunningCommand},
     },
     projects::{AddThings, NewProject, Project, ProjectChange, ProjectThing},
     screens::{Look, Touch},
@@ -68,6 +67,30 @@ impl Ai {
     /// What a provider offers. An error means that the address or the key is wrong.
     pub async fn models(&self, provider: &AiProvider) -> Result<Vec<AiOffer>, Error> {
         self.post("/models", provider).await
+    }
+
+    /// The models that this person brought for themselves, with only the fields that go for one person.
+    pub async fn own_settings(&self) -> Result<AiSettings, Error> {
+        self.get("/own/settings").await
+    }
+
+    /// The hub adds to the name of a model if the home has one that is called the same.
+    pub async fn change_own_settings(&self, settings: &AiSettings) -> Result<AiSettings, Error> {
+        self.with(Method::PUT, "/own/settings", settings).await
+    }
+
+    /// Like [`Self::models`], for a provider that is only for this person.
+    pub async fn own_models(&self, provider: &AiProvider) -> Result<Vec<AiOffer>, Error> {
+        self.post("/own/models", provider).await
+    }
+
+    pub async fn own_troubles(&self) -> Result<Vec<AiTrouble>, Error> {
+        self.get("/own/troubles").await
+    }
+
+    /// What this person has cost the home and themselves this month.
+    pub async fn my_spending(&self) -> Result<MyAiSpending, Error> {
+        self.get("/own/spending").await
     }
 
     /// What is wrong with the models right now. Only for administrators.
@@ -242,25 +265,6 @@ impl Ai {
         self.get(&format!("{}&clock_24={clock_24}", here(&format!("/calls/{call}/preview")))).await
     }
 
-    /// Says that this computer can work, and returns what is waiting for it.
-    pub async fn computer_ready(&self, running: Vec<Uuid>) -> Result<Vec<ComputerCall>, Error> {
-        self.post("/computer/ready", &ComputerReady { running }).await
-    }
-
-    pub async fn computer_result(&self, call: Uuid, result: &ComputerResult) -> Result<(), Error> {
-        self.post(&format!("/calls/{call}/result"), result).await
-    }
-
-    /// Says how a command on this computer is getting on.
-    pub async fn computer_runs(&self, command: &RunningCommand) -> Result<(), Error> {
-        self.post("/computer/commands", command).await
-    }
-
-    /// Something happened on this computer that a conversation should know.
-    pub async fn computer_news(&self, conversation: Uuid, news: &ComputerNews) -> Result<(), Error> {
-        self.post(&format!("/conversations/{conversation}/news"), news).await
-    }
-
     pub async fn schedules(&self) -> Result<Vec<Schedule>, Error> {
         self.get("/schedules").await
     }
@@ -393,7 +397,7 @@ impl Ai {
         self.post(&format!("/restore-points/{restore_point}/restore"), &()).await
     }
 
-    async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, Error> {
+    pub(crate) async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, Error> {
         self.0.get(&format!("/ai{path}")).await
     }
 
@@ -402,7 +406,7 @@ impl Ai {
         Ok(response.bytes().await?.to_vec())
     }
 
-    async fn post<T: DeserializeOwned>(&self, path: &str, body: &impl Serialize) -> Result<T, Error> {
+    pub(crate) async fn post<T: DeserializeOwned>(&self, path: &str, body: &impl Serialize) -> Result<T, Error> {
         self.0.post(&format!("/ai{path}"), body).await
     }
 
