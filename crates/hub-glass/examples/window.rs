@@ -26,7 +26,7 @@ mod shows {
 
     use anyhow::{Context, Result};
     use hub_glass::{
-        Edge,
+        Edge, Through,
         screen::{Look, ScreenGlass},
     };
     use windows::{
