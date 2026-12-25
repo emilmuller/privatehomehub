@@ -165,8 +165,11 @@ impl Home {
             .flex()
             .flex_col()
             .items_center()
-            .w_full()
-            .max_h(above.max(px(120.)))
+            // The ring around the one that has the keyboard is not cut off.
+            .w(open + AROUND * 2.)
+            .p(AROUND)
+            .m(-AROUND)
+            .max_h(above.max(px(120.)) + AROUND * 2.)
             .overflow_y_scroll()
             .on_key_down(move |event: &KeyDownEvent, window, cx| {
                 let (is_on, steps) = match event.keystroke.key.as_str() {
