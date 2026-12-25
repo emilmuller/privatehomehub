@@ -4,7 +4,6 @@
 use std::collections::HashMap;
 
 use hub_calendar::{Answer, Asked, Provided, Provider, Touched, Viewer};
-use hub_emoji::Languages;
 use hub_protocol::{
     calendar::{Look, ProviderAbout, When},
     screens::{Act, Dated, Doing, Screen},
@@ -95,7 +94,7 @@ fn in_words(error: ScreenError) -> String {
 
 fn about(screen: Screen, plans: bool) -> ProviderAbout {
     // Screens have the painted icons of the app, and calendars have emoji.
-    let icon = hub_emoji::suggest(&screen.name, &[], &Languages::of("en", None)).first().copied();
+    let icon = hub_emoji::best(&screen.name);
     let icon = icon.or_else(|| emoji(&screen.icon)).map(|emoji| emoji.as_str().to_owned());
     ProviderAbout {
         id: format!("{PART}:{}", screen.id),
@@ -110,8 +109,7 @@ fn about(screen: Screen, plans: bool) -> ProviderAbout {
 
 /// The icon of a part of a screen: an emoji already, or the name of a painted one.
 pub(crate) fn emoji(icon: &str) -> Option<&'static hub_emoji::Emoji> {
-    let by_name = || hub_emoji::suggest(&icon.replace('-', " "), &[], &Languages::of("en", None)).first().copied();
-    hub_emoji::find(icon).or_else(by_name)
+    hub_emoji::find(icon).or_else(|| hub_emoji::best(&icon.replace('-', " ")))
 }
 
 fn provided(dated: Dated, zone: &TimeZone, people: &HashMap<String, Uuid>) -> Provided {

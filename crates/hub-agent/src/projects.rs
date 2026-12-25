@@ -7,7 +7,7 @@
 
 use std::sync::Arc;
 
-use hub_emoji::{Emoji, Languages};
+use hub_emoji::Emoji;
 use hub_home::Home;
 use hub_projects::Projects;
 use hub_protocol::{
@@ -121,7 +121,7 @@ impl Account {
     pub async fn make_project(&self, new: NewProject, is_open: bool) -> Result<Project> {
         let (projects, person) = self.shelf().await?.ok_or(ProjectError::NotFound)?;
         let (name, about, icon) = (named(&new.name)?, about(&new.about)?, emoji(&new.icon)?);
-        let icon = icon.or_else(|| hub_emoji::suggest(&name, &[], &Languages::of("en", None)).first().copied());
+        let icon = icon.or_else(|| hub_emoji::best(&name));
         let icon = icon.map_or("", |icon| icon.as_str());
         let project = projects.make(&name, icon, &about, person, new.private).await?;
         let own = Own {
