@@ -1,15 +1,16 @@
 use axum::{
     Json, Router,
-    extract::{DefaultBodyLimit, FromRef, Path, State},
+    extract::{DefaultBodyLimit, FromRef, Path, Query, State},
     http::{StatusCode, header},
     response::{IntoResponse, Response},
-    routing::{get, post, put},
+    routing::{get, post},
 };
 use hub_protocol::{
     Audience,
-    contacts::{self, Contact, ImportContacts, ImportedContacts},
+    contacts::{self, Contact, EditContact, ImportContacts, ImportedContacts},
 };
 use hub_web::{ApiError, Body, Gate, SignedIn};
+use serde::Deserialize;
 use uuid::Uuid;
 
 use crate::{Contacts, ContactsError};
@@ -26,8 +27,9 @@ struct RouterState {
 
 pub fn router(gate: Gate, contacts: Contacts) -> Router {
     Router::new()
-        .route("/contacts", get(all))
-        .route("/contacts/{id}", put(save).delete(remove))
+        .route("/contacts", get(all).post(add))
+        .route("/contacts/find", get(find))
+        .route("/contacts/{id}", get(one).put(save).delete(remove))
         .route("/contacts/export/{audience}", get(export))
         .route("/contacts/import", post(import).layer(DefaultBodyLimit::max(LARGEST_FILE)))
         .with_state(RouterState { gate, contacts })
@@ -51,14 +53,32 @@ async fn all(State(contacts): State<Contacts>, me: SignedIn) -> Reply<Json<conta
     Ok(Json(contacts.all((&me).into()).await?))
 }
 
+async fn one(State(contacts): State<Contacts>, me: SignedIn, Path(id): Path<Uuid>) -> Reply<Json<Contact>> {
+    Ok(Json(contacts.one((&me).into(), id).await?))
+}
+
+#[derive(Deserialize)]
+struct Find {
+    /// All of them if it is left out.
+    #[serde(default)]
+    text: String,
+}
+
+async fn find(State(contacts): State<Contacts>, me: SignedIn, Query(find): Query<Find>) -> Reply<Json<Vec<Contact>>> {
+    Ok(Json(contacts.search((&me).into(), &find.text).await?))
+}
+
+async fn add(State(contacts): State<Contacts>, me: SignedIn, Body(new): Body<EditContact>) -> Reply<Json<Contact>> {
+    Ok(Json(contacts.save((&me).into(), Uuid::now_v7(), new).await?))
+}
+
 async fn save(
     State(contacts): State<Contacts>,
     me: SignedIn,
     Path(id): Path<Uuid>,
-    Body(contact): Body<Contact>,
-) -> Reply<StatusCode> {
-    contacts.save((&me).into(), Contact { id, ..contact }).await?;
-    Ok(StatusCode::NO_CONTENT)
+    Body(edit): Body<EditContact>,
+) -> Reply<Json<Contact>> {
+    Ok(Json(contacts.save((&me).into(), id, edit).await?))
 }
 
 async fn remove(State(contacts): State<Contacts>, me: SignedIn, Path(id): Path<Uuid>) -> Reply<StatusCode> {

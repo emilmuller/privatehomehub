@@ -2,12 +2,9 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, SharedString, div, px};
-use hub_app::{Account, Circles, HomePeople, add_group, edit_group, seen_by_icon};
+use hub_app::{Circles, HomePeople, add_group, edit_group, faces, seen_by_icon, seen_by_members};
 use hub_client::protocol::{Audience, Circle};
-use hub_ui::{ActiveStyle, Avatar, Button, Card, Icon, StyledText, Tile, smooth};
-
-/// This many faces, and a number for the others.
-const FACES: usize = 4;
+use hub_ui::{ActiveStyle, Button, Card, Icon, StyledText, Tile, smooth};
 
 /// `None` as long as there is nobody to leave out.
 pub fn draw(columns: u16, cx: &App) -> Option<AnyElement> {
@@ -47,37 +44,25 @@ pub fn draw(columns: u16, cx: &App) -> Option<AnyElement> {
 
 fn card(group: &Circle, cx: &App) -> impl IntoElement + use<> {
     let style = cx.style();
-    let home = HomePeople::with_account(cx);
-    let me = cx.global::<Account>().me.person.id;
     let name = SharedString::from(group.name.clone().unwrap_or_default());
-    let people = Circle { name: None, ..group.clone() }.label(me, home);
-    let faces = home.iter().filter(|(id, _)| group.people.contains(id)).take(FACES);
-    let faces = faces.enumerate().map(|(index, (id, name))| {
-        // Each lies a little over the one before.
-        let face = Avatar::new(name.clone()).of(*id).size(px(30.));
-        div()
-            .flex_none()
-            .when(index > 0, |this| this.ml(px(-10.)))
-            .p(px(2.))
-            .rounded_full()
-            .bg(style.colors.card)
-            .child(face)
-    });
+    let audience = Audience::Circle(group.id);
     let edited = group.clone();
     let tile = Tile::new("edit", format!("Edit group {name}"), move |_, window, cx| {
         edit_group(edited.clone(), window, cx);
     });
-    let of = seen_by_icon(Audience::Circle(group.id)).size(px(16.)).text_color(style.colors.text_tertiary);
-    let words = div()
-        .flex_1()
-        .min_w_0()
-        .child(div().text_strong(&style).truncate().child(name))
-        .child(div().text_caption(&style).text_color(style.colors.text_secondary).truncate().child(people));
+    let of = seen_by_icon(audience).size(px(16.)).text_color(style.colors.text_tertiary);
+    let words = div().flex_1().min_w_0().child(div().text_strong(&style).truncate().child(name)).child(
+        div()
+            .text_caption(&style)
+            .text_color(style.colors.text_secondary)
+            .truncate()
+            .children(seen_by_members(audience, cx)),
+    );
     let line = div()
         .flex()
         .items_center()
         .gap(px(12.))
-        .child(div().flex().flex_none().children(faces.collect::<Vec<_>>()))
+        .children(faces(audience, 30., style.colors.card, cx))
         .child(words)
         .child(of);
     Card::new().flush().child(div().id(ElementId::Uuid(group.id)).p(px(6.)).child(tile.child(line)))

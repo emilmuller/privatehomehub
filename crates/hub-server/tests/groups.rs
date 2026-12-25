@@ -16,7 +16,7 @@ use hub_client::{
         Audience, ChangeFile, Changed, Circle, Destination, NewAlbum, NewFolder, NewPlace, ProblemCode, SavePlace,
         calendar::*,
         changes::Change,
-        contacts::{Contact, Ways},
+        contacts::Contact,
         homes::{ALBUMS, CALENDARS, FILES, SCREENS, THINGS},
         screens::{Doing, Look, Part, Touch},
         search::Find,
@@ -127,14 +127,8 @@ async fn nobody_else_notices_a_surprise() {
     let memo = NewWikiMemo { of, text: "Leo is afraid of balloons".into() };
     let memo = emil.add_wiki_memo(&memo).await.unwrap();
 
-    let baker = Contact {
-        id: Uuid::now_v7(),
-        audience: of,
-        name: "Baker Olsen".into(),
-        about: "Makes the cake for Leo".into(),
-        birthday: None,
-        ways: Ways::default(),
-    };
+    let baker =
+        Contact { audience: of, name: "Baker Olsen".into(), about: "Makes the cake for Leo".into(), ..Contact::new() };
     emil.save_contact(&baker).await.unwrap();
 
     // Anna is in on it, and gets it right away.

@@ -6,11 +6,11 @@
 //! people see that with each answer.
 
 use futures::future::BoxFuture;
-use hub_ai::{Content, Message, Reply, Request, Usage, cost};
+use hub_ai::{Content, Message, Model, Reply, Request, Usage, cost};
 use hub_home::Entry;
 use hub_protocol::{
     activity::{InputPart, ModelRequest},
-    ai::{Conversation, ConversationKind, Instead, Made},
+    ai::{Conversation, ConversationKind, Cost, CostOf, Made},
 };
 use jiff::Timestamp;
 use uuid::Uuid;
@@ -18,7 +18,7 @@ use uuid::Uuid;
 use crate::{
     Shared,
     account::{Account, WorksFor},
-    hidden,
+    context, hidden,
     standins::Candidate,
     tools,
 };
@@ -97,7 +97,7 @@ pub fn output(reply: &Reply) -> String {
     hidden::text(&parts.collect::<Vec<_>>().join("\n"))
 }
 
-pub fn made((model, choice): &Candidate, usage: Usage, milliseconds: u64, instead: Option<Instead>) -> Made {
+pub fn made((model, choice): &Candidate, request: &Request<'_>, usage: Usage, milliseconds: u64) -> Made {
     Made {
         by: choice.clone(),
         dollars: cost(model, usage),
@@ -105,8 +105,53 @@ pub fn made((model, choice): &Candidate, usage: Usage, milliseconds: u64, instea
         remembered: usage.cached,
         written: usage.output,
         milliseconds,
-        instead,
+        costs: costs(model, request, usage),
+        instead: None,
+        is_simple: false,
     }
+}
+
+/// Providers only say how much a model read in all, so it is divided up by how long each part is. What they remember is
+/// always the beginning, and costs a fraction of the rest.
+fn costs(model: &Model, request: &Request<'_>, usage: Usage) -> Vec<Cost> {
+    let all = cost(model, usage);
+    if all <= 0. {
+        return Vec::new();
+    }
+    let (background, conversation) = request.messages.split_at(request.shared.min(request.messages.len()));
+    let long = |messages: &[Message]| messages.iter().map(context::message_tokens).sum::<usize>();
+    let tools = request.known_tools().map(|tool| tool.size() / 3).sum();
+    let parts = [
+        (CostOf::Tools, tools),
+        (CostOf::Instructions, context::tokens(request.system)),
+        (CostOf::Background, long(background)),
+        (CostOf::Conversation, long(conversation)),
+    ];
+    let sum = parts.iter().map(|(_, tokens)| tokens).sum::<usize>() as f64;
+    if sum <= 0. {
+        // Notes about a conversation are written in several rounds, and all that they read is that.
+        return vec![Cost { of: CostOf::Conversation, tokens: usage.input, dollars: all }];
+    }
+    let mut remembered = usage.cached;
+    let read = parts.map(|(of, tokens)| {
+        let input = (tokens as f64 / sum * usage.input as f64).round() as u64;
+        let cached = input.min(remembered);
+        remembered -= cached;
+        (of, input, Usage { input, cached, ..Usage::default() })
+    });
+    let output = Usage { output: usage.output, ..Usage::default() };
+    let searches = Usage { searches: usage.searches, ..Usage::default() };
+    let rest = [(CostOf::Output, usage.output, output), (CostOf::WebSearch, u64::from(usage.searches), searches)];
+    let mut costs: Vec<_> = read
+        .into_iter()
+        .chain(rest)
+        .map(|(of, tokens, usage)| Cost { of, tokens, dollars: cost(model, usage) })
+        .filter(|cost| cost.dollars > 0.)
+        .collect();
+    // A model can have a higher price for long requests.
+    let known: f64 = costs.iter().map(|cost| cost.dollars).sum();
+    costs.iter_mut().for_each(|cost| cost.dollars *= all / known);
+    costs
 }
 
 impl Shared {

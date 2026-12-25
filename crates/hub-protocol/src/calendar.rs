@@ -486,6 +486,10 @@ pub struct Occurrence {
     pub calendar: Uuid,
     /// What to open: the event, or for live calendars the thing itself. None for holidays and special days.
     pub event: Option<Uuid>,
+    /// Who can see it, if these are fewer than those who can see its calendar. The birthday of a contact that only one
+    /// person knows is in the calendar with all the others, for that person.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audience: Option<Audience>,
     /// Which occurrence of a repeating event this is. Send it along to change only this one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub original: Option<DateTime>,

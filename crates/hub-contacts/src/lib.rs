@@ -1,17 +1,22 @@
 //! How to reach people and businesses.
 //!
-//! Contacts are entities in the database of the family and in the private one of each person, so the AI, the search and the
-//! wiki know them like anything else there. Somebody who lives here is no contact, but the ways to reach them are kept in
-//! the same table.
+//! Contacts are entities in the database of those who can see them, so the AI, the search and the wiki know them like
+//! anything else there, and know nothing of those that are for somebody else. Whoever adds one is the only one who can see
+//! it, until they share it. Then it moves into the database of those others, with everything that belongs to it.
+//!
+//! Somebody who lives here is no contact. Everyone at home knows them, and the ways to reach them are kept in the same
+//! table.
 
 mod cards;
+mod noticing;
 mod routes;
+mod sharing;
 mod store;
 
-use hub_home::{Asking, Home, HomeError, PrivateHomes};
+use hub_home::{Asking, Home, HomeError, Moving, PrivateHomes, may_move, move_between};
 use hub_protocol::{
     Audience, NameError, clean_name,
-    contacts::{self, Contact, ImportContacts, ImportedContacts, PersonWays, Way, Ways},
+    contacts::{self, Contact, EditContact, ImportContacts, ImportedContacts, PersonWays, Way, Ways},
 };
 use uuid::Uuid;
 
@@ -80,20 +85,61 @@ impl Contacts {
         Ok(contacts::Contacts { contacts: all, people: stores[0].people().await? })
     }
 
-    /// Adds a contact, or changes the one with this id. It can move between the audiences of a person this way.
-    pub async fn save(&self, me: Asking, contact: Contact) -> Result<()> {
+    /// One of those that somebody may see, and where it is.
+    async fn find(&self, me: Asking, id: Uuid) -> Result<Option<(Store, Contact)>> {
+        for store in self.stores(me).await? {
+            if let Some(contact) = store.contact(id).await? {
+                return Ok(Some((store, contact)));
+            }
+        }
+        Ok(None)
+    }
+
+    pub async fn one(&self, me: Asking, id: Uuid) -> Result<Contact> {
+        self.find(me, id).await?.map(|(_, contact)| contact).ok_or(ContactsError::NotFound)
+    }
+
+    /// Those with all of these words in what is known about them.
+    pub async fn search(&self, me: Asking, text: &str) -> Result<Vec<Contact>> {
+        let words: Vec<String> = text.to_lowercase().split_whitespace().map(str::to_owned).collect();
+        let mut all = self.all(me).await?.contacts;
+        all.retain(|contact| {
+            let known = contact.words().to_lowercase();
+            words.iter().all(|word| known.contains(word))
+        });
+        Ok(all)
+    }
+
+    /// Changes the contact with this id, or adds it. A new one is only for whoever adds it, unless they say otherwise.
+    pub async fn save(&self, me: Asking, id: Uuid, edit: EditContact) -> Result<Contact> {
+        let there = self.find(me, id).await?;
+        let now = there.as_ref().map(|(_, contact)| contact.audience);
+        let contact = edit.change(there.map_or(Contact { id, ..Contact::new() }, |(_, contact)| contact));
         let contact = Contact {
             name: clean_name(&contact.name)?,
             about: contact.about.trim().chars().take(Contact::LONGEST).collect(),
             ways: contact.ways.clean(),
             ..contact
         };
-        self.store(me, contact.audience).await?.save(&contact).await?;
-        // In this order, so that it is there twice instead of nowhere if something goes wrong in between.
-        for other in self.stores(me).await?.iter().filter(|store| store.audience() != contact.audience) {
-            other.remove(contact.id).await?;
+        if now.is_some_and(|now| now != contact.audience) {
+            self.show_to(me, id, contact.audience).await?;
         }
-        Ok(())
+        let store = self.store(me, contact.audience).await?;
+        store.save(&contact).await?;
+        store.contact(id).await?.ok_or(ContactsError::NotFound)
+    }
+
+    /// Lets these people see it from now on, and nobody else. It takes along whatever belongs to it.
+    pub async fn show_to(&self, me: Asking, id: Uuid, audience: Audience) -> Result<()> {
+        let (from, contact) = self.find(me, id).await?.ok_or(ContactsError::NotFound)?;
+        if from.audience() == audience {
+            return Ok(());
+        }
+        // Of the oldest ones nobody knows who added them. Whoever sees one of those can still decide.
+        may_move(contact.added_by.or(Some(me.person)), me.person, from.audience(), audience)?;
+        let to = self.store(me, audience).await?;
+        let moving = Moving { rows: vec![("entities", "id", id)], ..Moving::default() };
+        Ok(move_between(from.home(), to.home(), &self.family, &moving).await?)
     }
 
     pub async fn remove(&self, me: Asking, id: Uuid) -> Result<()> {

@@ -111,6 +111,7 @@ impl Known {
         let it = Occurrence {
             calendar,
             event: Some(Uuid::from_u128(100 + self.plans.len() as u128)),
+            audience: None,
             original: None,
             title: title.into(),
             when,
