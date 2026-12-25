@@ -44,6 +44,7 @@ mod glide;
 mod ground;
 mod icon;
 mod icon_choice;
+mod in_front;
 mod in_view;
 mod lasso;
 mod list_keys;
@@ -58,6 +59,7 @@ mod page;
 mod painting;
 mod parts;
 mod passing;
+mod peek;
 mod people;
 mod pull;
 mod region;
@@ -105,9 +107,10 @@ pub use file_kind::{is_markdown, is_text};
 pub use flow::{Flow, Shape, flow};
 pub use focus::{Reachable, ring_inside};
 pub use frame::{
-    Edge, KnownSides, Side, Toolbar, WindowMenu, drag_area, forget_window, page_bounds, page_width, screen, set_corner,
-    set_rail, set_strip, show_window_menu, side, side_heading, side_item, side_item_with, side_panel, side_title,
-    side_width, side_widths, status_bar, to_go_to, up_and_down, window_menu_arrow, window_menu_button,
+    Edge, KnownSides, Side, Toolbar, WindowMenu, drag_area, forget_window, list_title, page_bounds, page_width, screen,
+    set_corner, set_rail, set_strip, show_window_menu, side, side_heading, side_icon, side_item, side_item_with,
+    side_panel, side_title, side_width, side_widths, status_bar, to_go_to, up_and_down, window_menu_arrow,
+    window_menu_button,
 };
 pub use glass::{
     FLOATING_SHADOW, Glass, OnGlass, Touch, floating_sheet, glass, is_glass, melt, pane, panel, paper, raised, sheet,
@@ -117,6 +120,7 @@ pub use glide::{glides, takes_steps};
 pub use ground::ground;
 pub use icon::{Assets, Icon, logo};
 pub use icon_choice::{IconChoice, IconChosen, fitting_icon};
+pub use in_front::in_front;
 pub use in_view::InView;
 pub use lasso::{Lasso, Lassoed, begin as begin_lasso, give_up as give_up_lasso, lasso, on_scrolled};
 pub use list_keys::{ListKey, ListKeys, Rows};
@@ -132,6 +136,7 @@ pub use parts::{
     progress_ring, progress_ring_on, quiet_badge, sign, tile_words, two_lines, words_below,
 };
 pub use passing::passing;
+pub use peek::{Close, Peek};
 pub use people::{Avatar, Changeable, GROUP, Portrait, Profile, colors_of, home_sign, together};
 pub use pull::{pull_edge, pulled};
 pub use region::{Region, region};
@@ -143,8 +148,9 @@ pub use sign::Sign;
 pub use slider::Slider;
 pub use smooth::{Smooth, smooth};
 pub use style::{
-    ActiveStyle, Appearance, Follows, Letters, Metrics, Outlook, Platform, ReadingFont, Style, StyledText, TextSize,
-    font_for_pictures, has_scene, high, home_place, outlook, pt, set_night, set_place, set_weather, wear, wide, worn,
+    ActiveStyle, Appearance, Follows, Letters, Metrics, Outlook, Platform, READING_FONTS, ReadingFont, Style,
+    StyledText, TextSize, font_for_pictures, has_scene, high, home_place, outlook, pt, set_night, set_place,
+    set_weather, wear, wide, worn,
 };
 pub use taskbar::{
     Going, TaskbarGroup, TaskbarMarks, TaskbarTask, clock_icon, icon_file_changed, set_taskbar_group,

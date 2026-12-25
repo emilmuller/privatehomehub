@@ -217,8 +217,9 @@ impl Person {
             }
             None => looked_after_by(person, people, cx).or_else(|| Some("No account".to_owned())),
         };
-        let words =
-            words.into_iter().chain(is_me.then(|| "You".to_owned())).chain(role).collect::<Vec<_>>().join(" · ");
+        let relation = self.contacts.ready().and_then(|contacts| ways::relation(self.id, contacts));
+        let relation = if is_me { Some("You".to_owned()) } else { relation };
+        let words = relation.into_iter().chain(words).chain(role).collect::<Vec<_>>().join(" · ");
         let id = self.id;
         let write = (!is_me && can_write_to(id, cx)).then(|| {
             Button::new("write", "Message").primary().icon(Icon::Comment).on_click(move |_, _, cx| write_to(id, cx))
@@ -266,9 +267,11 @@ impl Person {
 
     /// How to reach them, for whoever lives here. Those who decide for them can change it.
     fn ways(&self, person: &PersonSummary, cx: &App) -> Option<AnyElement> {
-        let ways = ways::of_person(self.contacts.ready()?, self.id);
+        let contacts = self.contacts.ready()?;
+        let ways = ways::of_person(contacts, self.id);
         let decides = decides_for(person, cx);
-        if ways.is_empty() && !decides {
+        let is_me = cx.global::<Account>().me.person.id == self.id;
+        if ways.is_empty() && !decides && is_me {
             return None;
         }
         let (id, name) = (self.id, SharedString::from(person.person.name.clone()));
@@ -276,13 +279,15 @@ impl Person {
         let icon = if ways.is_empty() { Icon::Add } else { Icon::Edit };
         let change = decides.then(|| {
             let (name, ways) = (name.clone(), ways.clone());
-            let edit = Button::new("edit-ways", words).icon(icon).on_click(move |_, window, cx| {
+            Button::new("edit-ways", words).icon(icon).on_click(move |_, window, cx| {
                 ways::edit(Whose::Person { id, name: name.clone(), ways: ways.clone() }, window, cx);
-            });
-            div().flex().pt(px(6.)).child(edit)
+            })
         });
+        let relation = (!is_me).then(|| ways::relation_button(id, name.clone(), contacts));
         let lines = ways::lines(&name, &ways, cx).mx(px(-8.));
-        Some(div().flex().flex_col().child(lines).children(change).into_any_element())
+        let own = ways::own_lines(id, &name, contacts, cx).map(|own| own.mx(px(-8.)));
+        let buttons = div().flex().flex_wrap().gap(px(8.)).pt(px(6.)).children(change).children(relation);
+        Some(div().flex().flex_col().gap(px(2.)).child(lines).children(own).child(buttons).into_any_element())
     }
 
     /// The button for a birthday. It asks in a small sheet next to it, so that the page stays as it is.

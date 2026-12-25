@@ -13,9 +13,9 @@ use hub_app::{app_id, go_to, plain_frame};
 use hub_call_in::Waiting;
 use hub_calls::{CallView, Caller, Devices, Ending, Person, Place, Stage, Trouble};
 use hub_ui::{
-    ActiveStyle, Avatar, Button, CAN_STAY_ON_TOP, Faces, Follows, GROUP, Icon, Link, Picked, Sign, Style, StyledText,
-    TitleBar, app_window_options, by_night, colors_of, high, keep_on_top, motion::GLIDE, open_menu, pt, set_corner,
-    set_title, smooth,
+    ActiveStyle, Avatar, Button, CAN_STAY_ON_TOP, Faces, Follows, GROUP, Icon, Link, OnGlass, Picked, Sign, Style,
+    StyledText, TitleBar, app_window_options, by_night, colors_of, glass, high, keep_on_top, motion::GLIDE, open_menu,
+    pt, set_corner, set_title, smooth,
 };
 
 use crate::{
@@ -487,9 +487,7 @@ impl CallWindow {
                 .pr(px(8.))
                 .py(px(7.))
                 .rounded(px(14.))
-                .bg(c.flyout)
-                .border_1()
-                .border_color(hsla(0., 0., 1., 0.1))
+                .on_glass(glass(px(14.)).thick(0.6))
                 .when(!is_small, |this| this.child(Avatar::new(group[0].name.clone()).size(px(30.))))
                 .child(
                     div()
@@ -1032,7 +1030,7 @@ impl Render for CallWindow {
                             .px(px(14.))
                             .py(px(8.))
                             .rounded(px(10.))
-                            .bg(c.flyout)
+                            .on_glass(glass(px(10.)))
                             .text_body(&style)
                             .text_color(c.text)
                             .flex()

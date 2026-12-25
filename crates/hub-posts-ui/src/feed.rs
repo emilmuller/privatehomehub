@@ -17,7 +17,7 @@ use hub_app::{DraggedFiles, Loaded, every_minute, go_to_and, keep_in};
 use hub_client::{Source, protocol::Post};
 use hub_ui::{
     ActiveStyle, Card, Icon, Notice, StyledText, Tone, Toolbar, high, motion::Rise, page_width, progress_ring, screen,
-    smooth, with_bar,
+    smooth, wide, with_bar,
 };
 use uuid::Uuid;
 
@@ -300,7 +300,7 @@ impl Feed {
             .w_full()
             .flex()
             .justify_center()
-            .px(px(if page_width(window, cx) < NARROW { 12. } else { 24. }))
+            .px(px(if page_width(window, cx) < wide(NARROW) { 12. } else { 24. }))
             .child(div().w_full().max_w(WIDTH).child(inside))
             .into_any_element()
     }

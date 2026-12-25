@@ -18,7 +18,8 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, Asked, Button, Icon, Notice, PAGE_WIDTH, Scrolls, StyledText, Sure, Tone, motion::Rise, open_dialog,
+    ActiveStyle, Asked, Button, Icon, Notice, OnGlass, PAGE_WIDTH, Scrolls, StyledText, Sure, Tone, glass,
+    motion::Rise, open_dialog,
 };
 use serde_json::{Map, Value};
 
@@ -468,10 +469,7 @@ impl Live {
             .px(px(18.))
             .py(px(11.))
             .rounded(px(22.))
-            .bg(c.flyout)
-            .border_1()
-            .border_color(c.flyout_border)
-            .shadow_lg()
+            .on_glass(glass(px(22.)).thick(0.6))
             .text_body(&style)
             .child(icon.size(px(16.)).text_color(color))
             .child(div().min_w_0().child(said.words.clone()))

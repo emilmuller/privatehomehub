@@ -4,7 +4,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, div, px};
 use hub_app::seen_by_icon;
 use hub_client::protocol::{Audience, wiki::WikiCard};
-use hub_ui::{ActiveStyle, Icon, StyledText};
+use hub_ui::{ActiveStyle, Icon, Reachable, StyledText};
 use hub_wiki_ui::show_wiki_page;
 
 use super::first_name;
@@ -34,6 +34,7 @@ pub fn pages(name: &str, wiki: Option<&Vec<WikiCard>>, cx: &App) -> Option<AnyEl
             .rounded(style.metrics.control_radius)
             .hover(|this| this.bg(style.colors.subtle_hover))
             .active(|this| this.bg(style.colors.subtle_pressed))
+            .reachable(cx)
             .on_click(move |_, _, cx| show_wiki_page(of, id, cx))
             .child(front.size(px(18.)).text_color(style.colors.accent_text))
             .child(div().flex_1().min_w_0().text_body(&style).child(about))

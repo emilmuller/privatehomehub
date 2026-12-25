@@ -5,6 +5,7 @@ use gpui_kit::{
 
 use crate::{
     ActiveStyle, Button, StyledText,
+    glass::{OnGlass, glass},
     motion::{GLIDE, Leaving, Rise},
 };
 
@@ -22,7 +23,6 @@ pub fn passing(
 ) -> Option<AnyElement> {
     let left = leaving.map_or(Some(1.), |leaving| leaving.left(window, cx))?;
     let style = cx.style();
-    let c = &style.colors;
     let id = id.into();
     let place = ElementId::from((id.clone(), "above"));
     let line = div().absolute().left_0().right_0().px(px(12.)).flex().justify_center().opacity(left).child(
@@ -37,11 +37,8 @@ pub fn passing(
             .pl(px(18.))
             .pr(px(if action.is_some() { 7. } else { 18. }))
             .py(px(7.))
-            .rounded(style.metrics.card_radius)
-            .bg(c.flyout)
-            .border_1()
-            .border_color(c.flyout_border)
-            .shadow_lg()
+            .rounded(px(22.))
+            .on_glass(glass(px(22.)).thick(0.6))
             .text_body(&style)
             .child(div().min_w_0().line_clamp(3).child(words))
             .children(action.map(|action| div().flex_none().child(action)))

@@ -3,11 +3,11 @@ use axum::{
     extract::{DefaultBodyLimit, FromRef, Path, Query, State},
     http::{StatusCode, header},
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{get, post, put},
 };
 use hub_protocol::{
     Audience,
-    contacts::{self, Contact, EditContact, ImportContacts, ImportedContacts},
+    contacts::{self, Contact, EditContact, ImportContacts, ImportedContacts, Introduce, Known},
 };
 use hub_web::{ApiError, Body, Gate, SignedIn};
 use serde::Deserialize;
@@ -30,6 +30,7 @@ pub fn router(gate: Gate, contacts: Contacts) -> Router {
         .route("/contacts", get(all).post(add))
         .route("/contacts/find", get(find))
         .route("/contacts/{id}", get(one).put(save).delete(remove))
+        .route("/contacts/known", put(introduce))
         .route("/contacts/export/{audience}", get(export))
         .route("/contacts/import", post(import).layer(DefaultBodyLimit::max(LARGEST_FILE)))
         .with_state(RouterState { gate, contacts })
@@ -84,6 +85,14 @@ async fn save(
 async fn remove(State(contacts): State<Contacts>, me: SignedIn, Path(id): Path<Uuid>) -> Reply<StatusCode> {
     contacts.remove((&me).into(), id).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn introduce(
+    State(contacts): State<Contacts>,
+    me: SignedIn,
+    Body(whose): Body<Introduce>,
+) -> Reply<Json<Option<Known>>> {
+    Ok(Json(contacts.introduce((&me).into(), &whose).await?))
 }
 
 /// As a file that phones and other services can read.

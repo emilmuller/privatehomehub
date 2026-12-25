@@ -20,7 +20,9 @@ use crate::{
     button::{Button, OnClick},
     drawer::{self, WhereButton, list_folds},
     glass::{OnGlass, panel},
-    high, logo,
+    high,
+    icon::SizedIcon,
+    logo,
     pull::pull_edge,
     wide,
     window::window_buttons,
@@ -184,6 +186,7 @@ pub struct Toolbar {
     right: Vec<AnyElement>,
     bare: bool,
     inner: bool,
+    opens_list: bool,
     places: Option<SharedString>,
     on_title: Option<(SharedString, OnClick)>,
 }
@@ -208,6 +211,16 @@ impl Toolbar {
     ) -> Self {
         self.on_title = Some((name.into(), Rc::new(listener)));
         self
+    }
+
+    /// The name of what this is in, before the title and like the path of a folder: `Albums › Summer`. A click leads
+    /// there. A window has no button that leads back.
+    pub fn inside(
+        self,
+        name: impl Into<SharedString>,
+        on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.lead(Above { name: name.into(), on_click: Rc::new(on_click) })
     }
 
     /// Before the title, such as a button that leads back.
@@ -241,9 +254,15 @@ impl Toolbar {
     }
 
     /// Beside a list that reaches up to the top of the window, with a [`side_title`] of its own. In a narrow window the
-    /// title is a button that opens that list, unless there is a way back to it before the title.
+    /// title is a button that opens that list, unless there is something else before the title.
     pub fn inner(mut self) -> Self {
         self.inner = true;
+        self
+    }
+
+    /// The title always opens the list, see [`Side::under_title`].
+    pub fn opens_list(mut self) -> Self {
+        self.opens_list = true;
         self
     }
 
@@ -261,6 +280,44 @@ impl Toolbar {
     }
 }
 
+/// A step of the path to a page, see [`Toolbar::inside`].
+#[derive(IntoElement)]
+struct Above {
+    name: SharedString,
+    on_click: OnClick,
+}
+
+impl RenderOnce for Above {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let style = cx.style();
+        let c = &style.colors;
+        let on_click = self.on_click;
+        let name = div()
+            .id("above")
+            .role(Role::Link)
+            .aria_label(self.name.clone())
+            .occlude()
+            .px(px(6.))
+            .py(px(3.))
+            .ml(px(-6.))
+            .rounded(style.metrics.control_radius)
+            .text_subtitle(&style)
+            .text_color(c.text_secondary)
+            .hover(|this| this.bg(c.subtle_hover).text_color(c.text))
+            .active(|this| this.bg(c.subtle_pressed))
+            .on_click(move |event, window, cx| on_click(event, window, cx))
+            .reachable(cx)
+            .child(self.name);
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(2.))
+            .child(name)
+            .child(Icon::ChevronRight.size(px(14.)).text_color(c.text_tertiary))
+    }
+}
+
 impl RenderOnce for Toolbar {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         self.title = called_here(self.title, window, cx);
@@ -269,7 +326,7 @@ impl RenderOnce for Toolbar {
         let c = &style.colors;
         let active = window.is_window_active();
         // Its list opens from the title then, and nothing is left of it.
-        let folds = self.inner && list_folds(window, cx);
+        let folds = self.opens_list || (self.inner && list_folds(window, cx));
         // Before a path it is there as well, and a title makes way for a button that leads back.
         let (places, lead) = (self.places.filter(|_| folds), self.lead);
         let is_place = folds && lead.is_none() && !self.title.is_empty();
@@ -436,9 +493,13 @@ pub fn side_item(
     is_here: bool,
     cx: &App,
 ) -> Stateful<Div> {
+    side_item_with(id, side_icon(icon, is_here, cx), name, count, is_here, cx)
+}
+
+/// An icon in front of the name of such a row.
+pub fn side_icon(icon: Icon, is_here: bool, cx: &App) -> SizedIcon {
     let c = &cx.style().colors;
-    let icon = icon.size(wide(16.)).flex_none().text_color(if is_here { c.accent_text } else { c.text_secondary });
-    side_item_with(id, icon, name, count, is_here, cx)
+    icon.size(wide(16.)).flex_none().text_color(if is_here { c.accent_text } else { c.text_secondary })
 }
 
 /// The same with anything of 16 pixels in front of the name, such as the icon of a folder.
@@ -539,6 +600,22 @@ pub fn side_title(title: impl Into<SharedString>, tools: impl IntoElement, windo
         .child(div().relative().flex_none().occlude().child(tools))
 }
 
+/// The top of a second list between the first one and the page, such as the messages of a mailbox.
+pub fn list_title(title: impl Into<SharedString>, tools: impl IntoElement, cx: &App) -> Div {
+    let style = cx.style();
+    div()
+        .relative()
+        .flex()
+        .flex_none()
+        .items_center()
+        .h(style.metrics.title_bar_height)
+        .pl(px(16.))
+        .pr(px(10.))
+        .child(drag_area())
+        .child(div().relative().flex_1().min_w_0().truncate().text_subtitle(&style).child(title.into()))
+        .child(div().relative().flex().items_center().gap(px(4.)).occlude().child(tools))
+}
+
 /// Moves the window. Lies under what is on the title bar.
 pub fn drag_area() -> impl IntoElement {
     div()
@@ -625,7 +702,7 @@ pub fn side_panel(content: impl IntoElement) -> Div {
 
 /// A list beside a page. People can pull its edge, see [`Side::lay`].
 pub fn side(name: &'static str, edge: Edge, usual: f32, content: impl IntoElement, _: &App) -> Side {
-    Side { name, edge, usual, content: content.into_any_element(), is_clear: false }
+    Side { name, edge, usual, content: content.into_any_element(), under_title: false }
 }
 
 #[derive(IntoElement)]
@@ -634,14 +711,18 @@ pub struct Side {
     edge: Edge,
     usual: f32,
     content: AnyElement,
-    is_clear: bool,
+    under_title: bool,
 }
 
 impl Side {
-    /// For a list in front of a picture that fills the whole window. It has no ground of its own then, and no line where
-    /// it ends.
-    pub fn clear(self, is_clear: bool) -> Self {
-        Self { is_clear, ..self }
+    /// For a list that people seldom need. It leaves all of the room to the page and opens under its title like a menu, in
+    /// a wide window as well. The page has a [`Toolbar`] that [opens it](Toolbar::opens_list).
+    pub fn under_title(self) -> Self {
+        Self { under_title: true, ..self }
+    }
+
+    pub(crate) fn is_under_title(&self, window: &Window, cx: &App) -> bool {
+        self.edge == Edge::Left && (self.under_title || list_folds(window, cx))
     }
 
     /// Puts it beside `page`, which gets the rest of the room.
@@ -666,18 +747,16 @@ impl Side {
 
 impl RenderOnce for Side {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let Self { name, edge, usual, content, is_clear } = self;
-        let width = side_width(name, usual, cx);
+        let is_under_title = self.is_under_title(window, cx);
+        let Self { name, edge, usual, content, under_title } = self;
+        // Nobody can pull the edge of one that is never beside the page.
+        let width = if under_title { wide(usual).into() } else { side_width(name, usual, cx) };
         // It hangs under its name then, as high as what is in it, see `with_list`.
-        if edge == Edge::Left && list_folds(window, cx) {
+        if is_under_title {
             let width = px(width.max(LEAST_UNDER_NAME));
             return div().flex().flex_col().min_h_0().w(width).max_w_full().child(content);
         }
-        let list = div().flex_none().w(px(width)).h_full();
-        if is_clear {
-            return list.child(content);
-        }
-        let list = list.py(FLOATS).child(side_panel(content));
+        let list = div().flex_none().w(px(width)).h_full().py(FLOATS).child(side_panel(content));
         if edge == Edge::Left { list.pl(FLOATS) } else { list.pr(FLOATS) }
     }
 }

@@ -145,7 +145,7 @@ pub fn parties(text: &str) -> (Vec<Party>, String) {
             None => ("", part),
         };
         if is_address(address) {
-            found.push(Party { name: name.to_owned(), address: address.to_owned() });
+            found.push(Party::new(name, address));
         } else {
             left.push(part);
         }
@@ -371,7 +371,7 @@ mod tests {
     use super::*;
 
     fn party(name: &str, address: &str) -> Party {
-        Party { name: name.into(), address: address.into() }
+        Party::new(name, address)
     }
 
     #[test]

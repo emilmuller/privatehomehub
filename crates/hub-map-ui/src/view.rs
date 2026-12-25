@@ -12,7 +12,7 @@ use gpui_kit::{
     ScrollDelta, ScrollEvent, SharedString, Subscription, Task, Window, canvas, div, point, px, quad, rgb, size,
 };
 use hub_map::{Lettering, Sight, Spot, Tile, World};
-use hub_ui::{ActiveStyle, Icon, StyledText, progress_ring, takes_steps};
+use hub_ui::{ActiveStyle, Icon, OnGlass, StyledText, glass, progress_ring, takes_steps};
 use uuid::Uuid;
 
 use crate::{
@@ -607,17 +607,7 @@ impl MapView {
     fn buttons(&self, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
-        let sheet = || {
-            div()
-                .flex()
-                .flex_col()
-                .rounded(px(10.))
-                .overflow_hidden()
-                .bg(c.flyout)
-                .border_1()
-                .border_color(c.flyout_border)
-                .shadow(vec![gpui_kit::BoxShadow::new(px(0.), px(2.), c.shadow).blur_radius(px(8.))])
-        };
+        let sheet = || div().flex().flex_col().rounded(px(10.)).overflow_hidden().on_glass(glass(px(10.)).high(0.5));
         let button = |id: &'static str, icon: Icon, name: &'static str| {
             div()
                 .id(id)

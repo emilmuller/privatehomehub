@@ -1010,7 +1010,6 @@ struct DraggedTab {
 impl Render for DraggedTab {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
-        let c = &style.colors;
         // The window cannot draw beside itself, and a label that sticks to its edge says nothing.
         if is_outside(window.mouse_position(), window) {
             return div();
@@ -1023,10 +1022,7 @@ impl Render for DraggedTab {
             .max_w(px(220.))
             .px(px(12.))
             .rounded(style.metrics.control_radius)
-            .bg(c.flyout)
-            .border_1()
-            .border_color(c.control_border)
-            .shadow_md()
+            .on_glass(glass(style.metrics.control_radius).high(1.6))
             .font_family(style.text_font.clone())
             .text_body(&style)
             .child(self.sign.small())

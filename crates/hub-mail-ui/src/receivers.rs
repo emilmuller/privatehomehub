@@ -9,11 +9,11 @@ use gpui_kit::{
     AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, Role, SharedString, Task, Window, deferred,
     div, px,
 };
-use hub_app::{Account, HomePeople, online};
+use hub_app::{Account, online};
 use hub_client::protocol::mail::Party;
-use hub_ui::{ActiveStyle, Avatar, Icon, StyledText, high, motion::Rise};
+use hub_ui::{ActiveStyle, Icon, OnGlass, StyledText, glass, high, motion::Rise};
 
-use crate::words;
+use crate::{who, words};
 
 pub struct Receivers {
     label: &'static str,
@@ -163,7 +163,7 @@ impl Receivers {
             .bg(c.control)
             .border_1()
             .border_color(c.control_border)
-            .child(Avatar::new(name.clone()).of(HomePeople::called(&name, cx)).size(px(20.)))
+            .child(who::avatar(party, px(20.)))
             .child(div().min_w_0().truncate().text_body(&style).child(name))
             .child(remove)
             .into_any_element()
@@ -196,13 +196,13 @@ impl Receivers {
                         this.add(offer.clone(), window, cx);
                     }),
                 )
-                .child(Avatar::new(name.clone()).of(HomePeople::called(&name, cx)).size(px(28.)))
+                .child(who::avatar(party, px(28.)))
                 .child(
                     div()
                         .flex_1()
                         .min_w_0()
                         .child(div().truncate().text_body(&style).child(name))
-                        .when(!party.name.is_empty(), |this| {
+                        .when(party.called() != party.address, |this| {
                             this.child(div().truncate().text_caption(&style).child(party.address.clone()))
                         }),
                 )
@@ -211,11 +211,8 @@ impl Receivers {
             .occlude()
             .w(px(340.))
             .p(px(4.))
-            .rounded(px(8.))
-            .bg(c.flyout)
-            .border_1()
-            .border_color(c.flyout_border)
-            .shadow_lg()
+            .rounded(px(12.))
+            .on_glass(glass(px(12.)).thick(0.6))
             .children(rows.collect::<Vec<_>>())
             .rise("offers", 0);
         let place = div().absolute().top(px(34.)).left(px(48.)).child(list);

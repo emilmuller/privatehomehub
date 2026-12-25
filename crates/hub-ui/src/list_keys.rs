@@ -7,30 +7,50 @@ use std::{
 use gpui_kit::component::input::{Escape, MoveDown};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Div, ElementId, FocusHandle, KeyDownEvent, Pixels, Role, ScrollHandle, SharedString, Stateful, Window, canvas,
-    point, px,
+    App, BorderStyle, Bounds, Div, ElementId, FocusHandle, KeyDownEvent, Pixels, Point, Role, ScrollHandle,
+    SharedString, Stateful, UniformListScrollHandle, Window, canvas, point, px, quad, size,
 };
 
 use crate::{
     ActiveStyle, Icon,
-    frame::{item, marked},
+    choose::{is_for_menu, right_click},
+    focus::rings,
+    frame::{item, marked, side_icon},
     in_view::way_to,
-    wide,
 };
 
-/// What somebody wants from a list with the keyboard. Rows are counted from 0. A page leaves out what it has nothing for.
+/// What somebody wants from a list with the keyboard. Rows are counted from 0, or are what the page takes them for. A page
+/// leaves out what it has nothing for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ListKey {
+pub enum ListKey<Row = usize> {
     /// Selects this row, and shows beside the list what it is about.
-    Select(usize),
+    Select(Row),
     /// Enter on the selected row. It opens in a window of its own, or else the keyboard goes to what is beside the list.
-    Open(usize),
+    Open(Row),
     /// F2.
-    Rename(usize),
+    Rename(Row),
     /// Delete.
-    Delete(usize),
+    Delete(Row),
+    /// The arrow to the left, for a list with rows below others: hides what is below this one, or goes to the one above.
+    Fold(Row),
+    /// The arrow to the right: shows what is below this one, or goes there.
+    Unfold(Row),
     /// Escape. The first one closes what the row shows, and the next one selects nothing.
     Close,
+}
+
+impl ListKey {
+    fn of<Row>(self, row: impl FnOnce(usize) -> Option<Row>) -> Option<ListKey<Row>> {
+        Some(match self {
+            Self::Select(at) => ListKey::Select(row(at)?),
+            Self::Open(at) => ListKey::Open(row(at)?),
+            Self::Rename(at) => ListKey::Rename(row(at)?),
+            Self::Delete(at) => ListKey::Delete(row(at)?),
+            Self::Fold(at) => ListKey::Fold(row(at)?),
+            Self::Unfold(at) => ListKey::Unfold(row(at)?),
+            Self::Close => ListKey::Close,
+        })
+    }
 }
 
 /// The rows of a list at the moment. Headings between them are none.
@@ -63,8 +83,8 @@ type Typed = Option<(String, Instant)>;
 const PAUSE: Duration = Duration::from_millis(900);
 
 /// Makes a list work as in every program for a computer: arrow keys, Home, End and the page keys select a row, and so do
-/// the first letters of its name. Enter opens it, and Escape closes it again. The list itself stays as it is all the
-/// while. Which row is selected is for the page to know, and [`to_go_to`](crate::to_go_to) marks it.
+/// the first letters of its name. Enter opens it, the menu key opens its menu, and Escape closes it again. The list itself
+/// stays as it is all the while. Which row is selected is for the page to know, and [`to_go_to`](crate::to_go_to) marks it.
 ///
 /// Put [`Self::around`] around the page or only the list, [`Self::field`] around a field that searches it, and
 /// [`Self::row`] or [`Self::item`] make the rows. The whole list is one stop for the Tab key.
@@ -76,8 +96,8 @@ pub struct ListKeys {
     scroll: ScrollHandle,
     /// The selected row is another one, and may be out of view.
     is_new: Rc<Cell<bool>>,
-    /// How high the selected row is.
-    height: Rc<Cell<Pixels>>,
+    /// Where the selected row is.
+    spot: Rc<Cell<Bounds<Pixels>>>,
     typed: Rc<RefCell<Typed>>,
 }
 
@@ -87,9 +107,14 @@ impl ListKeys {
             focus: cx.focus_handle().tab_stop(true).tab_index(0),
             scroll: ScrollHandle::new(),
             is_new: Rc::default(),
-            height: Rc::new(Cell::new(px(30.))),
+            spot: Rc::new(Cell::new(Bounds::new(Point::default(), size(px(0.), px(30.))))),
             typed: Rc::default(),
         }
+    }
+
+    /// For a long list, whose rows are only drawn while they are in view. The page scrolls it to the selected row itself.
+    pub fn long(list: &UniformListScrollHandle, cx: &mut App) -> Self {
+        Self { scroll: list.0.borrow().base_handle.clone(), ..Self::new(cx) }
     }
 
     /// For `track_scroll` of what the rows are in.
@@ -100,6 +125,10 @@ impl ListKeys {
     /// From now on the keys go to the list, such as after a click in it.
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
         window.focus(&self.focus, cx);
+    }
+
+    pub fn is_focused(&self, window: &Window) -> bool {
+        self.focus.is_focused(window)
     }
 
     /// Scrolls to the selected row when it is drawn next.
@@ -120,6 +149,11 @@ impl ListKeys {
             if !keys.focus.is_focused(window) || with.control || with.alt || with.platform {
                 return;
             }
+            if is_for_menu(&event.keystroke) && rows.at.is_some() {
+                cx.stop_propagation();
+                right_click(keys.spot.get(), window, cx);
+                return;
+            }
             let meant = meant(&event.keystroke.key, rows.count, rows.at, keys.page());
             let meant = meant.or_else(|| keys.jump(event.keystroke.key_char.as_deref()?, &rows, cx));
             if let Some(key) = meant {
@@ -130,9 +164,63 @@ impl ListKeys {
         })
     }
 
+    /// The same as [`Self::around`] for a list that is drawn from `rows`: what each one stands for, and its name. `here` is
+    /// the selected one. While nothing is, the ring of the keyboard goes around the whole list.
+    pub fn over<E: InteractiveElement, Row: Clone + PartialEq + 'static>(
+        &self,
+        list: E,
+        rows: Vec<(Row, SharedString)>,
+        here: Option<&Row>,
+        on_key: impl Fn(ListKey<Row>, &mut Window, &mut App) + 'static,
+        cx: &App,
+    ) -> E {
+        let at = here.and_then(|here| rows.iter().position(|(row, _)| row == here));
+        let list = match at {
+            Some(_) => list,
+            None => {
+                let rings = rings(&cx.style());
+                list.focus_visible(move |this| this.shadow(rings))
+            }
+        };
+        let (count, rows): (_, Rc<[_]>) = (rows.len(), rows.into());
+        let names = rows.clone();
+        let known = Rows::new(count, at).named(move |row, _| names[row].1.clone());
+        self.around(list, known, move |key, window, cx| {
+            if let Some(key) = key.of(|at| rows.get(at).map(|(row, _)| row.clone())) {
+                on_key(key, window, cx);
+            }
+        })
+    }
+
+    /// Goes around the whole page of a list whose rows are something to write in, such as chats. There, the keys are mostly
+    /// in the text, and Alt with the arrow up or down goes to another row from everywhere.
+    pub fn from_anywhere<E: InteractiveElement, Row: Clone + PartialEq + 'static>(
+        &self,
+        page: E,
+        rows: Vec<Row>,
+        here: Option<&Row>,
+        select: impl Fn(Row, &mut Window, &mut App) + 'static,
+    ) -> E {
+        let at = here.and_then(|here| rows.iter().position(|row| row == here));
+        let keys = self.clone();
+        page.capture_key_down(move |event: &KeyDownEvent, window, cx| {
+            let with = event.keystroke.modifiers;
+            let is_step = matches!(event.keystroke.key.as_str(), "up" | "down");
+            if !is_step || !with.alt || with.control || with.shift || with.platform {
+                return;
+            }
+            let Some(ListKey::Select(to)) = meant(&event.keystroke.key, rows.len(), at, 1) else { return };
+            cx.stop_propagation();
+            if at != Some(to) {
+                keys.reveal();
+                select(rows[to].clone(), window, cx);
+            }
+        })
+    }
+
     /// How many rows are in view at once, if all are like the selected one.
     fn page(&self) -> usize {
-        ((self.scroll.bounds().size.height / self.height.get().max(px(1.))) as usize).max(1)
+        ((self.scroll.bounds().size.height / self.spot.get().size.height.max(px(1.))) as usize).max(1)
     }
 
     fn jump(&self, letter: &str, rows: &Rows, cx: &App) -> Option<ListKey> {
@@ -174,13 +262,43 @@ impl ListKeys {
             })
     }
 
+    /// The same as [`Self::field`] for a list that is drawn from `rows`, see [`Self::over`].
+    pub fn field_over<E: InteractiveElement, Row: Clone + 'static>(
+        &self,
+        field: E,
+        rows: Vec<(Row, SharedString)>,
+        on_key: impl Fn(ListKey<Row>, &mut Window, &mut App) + 'static,
+        clear: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> E {
+        let known = Rows::new(rows.len(), None);
+        let on_key = move |key: ListKey, window: &mut Window, cx: &mut App| {
+            if let Some(key) = key.of(|at| rows.get(at).map(|(row, _)| row.clone())) {
+                on_key(key, window, cx);
+            }
+        };
+        self.field(field, known, on_key, clear)
+    }
+
     /// Makes this one of the rows. The selected one looks like where somebody is in every other list.
     pub fn row(&self, row: Stateful<Div>, is_selected: bool, cx: &App) -> Stateful<Div> {
         let row = marked(row, is_selected, cx).role(Role::ListItem).aria_selected(is_selected);
-        if is_selected { row.child(self.mark()) } else { row }
+        if is_selected { row.child(self.mark(cx)) } else { row }
     }
 
-    /// The same as a [`side_item`](crate::side_item) for something that can be selected.
+    /// The same as a [`side_item_with`](crate::side_item_with) for something that can be selected.
+    pub fn item_with(
+        &self,
+        id: impl Into<ElementId>,
+        front: impl IntoElement,
+        name: impl Into<SharedString>,
+        count: Option<SharedString>,
+        is_selected: bool,
+        cx: &App,
+    ) -> Stateful<Div> {
+        self.row(item(id, front, name, count, is_selected, cx), is_selected, cx)
+    }
+
+    /// With an icon in front, and nothing to count.
     pub fn item(
         &self,
         id: impl Into<ElementId>,
@@ -189,18 +307,17 @@ impl ListKeys {
         is_selected: bool,
         cx: &App,
     ) -> Stateful<Div> {
-        let c = &cx.style().colors;
-        let color = if is_selected { c.accent_text } else { c.text_secondary };
-        let icon = icon.size(wide(16.)).flex_none().text_color(color);
-        self.row(item(id, icon, name, None, is_selected, cx), is_selected, cx)
+        self.item_with(id, side_icon(icon, is_selected, cx), name, None, is_selected, cx)
     }
 
-    /// Keeps the selected row in view.
-    fn mark(&self) -> impl IntoElement + use<> {
-        let (is_new, scroll, height) = (self.is_new.clone(), self.scroll.clone(), self.height.clone());
+    /// Keeps the selected row in view. It takes on some of the accent color while the keys go to its list, as in the file
+    /// managers of Windows and macOS, so that of several lists people see which one they are in.
+    fn mark(&self, cx: &App) -> impl IntoElement + use<> {
+        let (is_new, scroll, spot) = (self.is_new.clone(), self.scroll.clone(), self.spot.clone());
+        let (focus, style) = (self.focus.clone(), cx.style());
         canvas(
             move |bounds, window, _| {
-                height.set(bounds.size.height);
+                spot.set(bounds);
                 if !is_new.take() {
                     return;
                 }
@@ -211,7 +328,14 @@ impl ListKeys {
                     window.request_animation_frame();
                 }
             },
-            |_, (), _, _| {},
+            move |bounds, (), window, _| {
+                if focus.is_focused(window) {
+                    let accent = style.colors.accent;
+                    let edge = accent.opacity(if window.last_input_was_keyboard() { 0.8 } else { 0.3 });
+                    let (radius, tint) = (style.metrics.control_radius, accent.opacity(0.08));
+                    window.paint_quad(quad(bounds, radius, tint, px(1.), edge, BorderStyle::Solid));
+                }
+            },
         )
         .absolute()
         .inset_0()
@@ -233,6 +357,10 @@ fn meant(key: &str, count: usize, at: Option<usize>, page: usize) -> Option<List
         "enter" => ListKey::Open(at?),
         "f2" => ListKey::Rename(at?),
         "delete" => ListKey::Delete(at?),
+        // What a Mac has on its keyboard.
+        "backspace" if cfg!(target_os = "macos") => ListKey::Delete(at?),
+        "left" => ListKey::Fold(at?),
+        "right" => ListKey::Unfold(at?),
         _ => return None,
     })
 }

@@ -58,8 +58,7 @@ pub fn set_up(question: &str, turn: usize) -> Say {
         "ask_first": is_about_mail && words.contains("ask me"),
         "time": { "every_minutes": 2 },
         "only_when_changed": { "new": [if is_about_mail { "mail" } else { "event" }] },
-        "about": [if is_about_mail { "mail" } else { "event" }],
-        "routine": true
+        "about": [if is_about_mail { "mail" } else { "event" }]
     });
     Say { thinking: "When does this task have to run?", calls: vec![("change_schedule", input)], ..Say::default() }
 }
@@ -101,7 +100,7 @@ pub fn work(question: &str, turn: usize) -> Option<Say> {
     }
     if let Some(course) = course {
         let things = [json!({ "title": "Climbing course", "what": course })];
-        calls.push(("hand_over", json!({ "why": "It costs money, so they have to say yes.", "things": things })));
+        calls.push(("hand_over", json!({ "things": things })));
     }
     Some(Say { calls, ..Say::default() })
 }

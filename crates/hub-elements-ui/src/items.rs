@@ -7,8 +7,8 @@ use gpui_kit::{AnyElement, App, Context, Div, EntityId, FontWeight, Role, Shared
 use hub_app::HomePeople;
 use hub_client::protocol::screens::{Act, Column, Item, Tag};
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Nearby, Reachable, Scrolls, Style, StyledText, Tick, motion::Rise, together,
-    up_and_down,
+    ActiveStyle, Avatar, Button, Nearby, OnGlass, Reachable, Scrolls, Style, StyledText, Tick, glass, motion::Rise,
+    together, up_and_down,
 };
 use serde_json::{Map, Value};
 
@@ -38,10 +38,7 @@ impl Render for Ghost {
             .px(px(14.))
             .py(px(10.))
             .rounded(px(14.))
-            .bg(c.flyout)
-            .border_1()
-            .border_color(c.selected_border)
-            .shadow_lg()
+            .on_glass(glass(px(14.)).high(1.6))
             .font_family(style.text_font.clone())
             .text_color(c.text)
             .text_body(&style)

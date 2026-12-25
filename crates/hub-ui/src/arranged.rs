@@ -13,10 +13,11 @@ use crate::{
     Edge, Scrolls,
     frame::{side_panel, whole_page_width},
     side, side_width,
+    style::wide,
 };
 
 /// With less room than this for both, what is beside a page is under it.
-const BOTH: Pixels = px(860.);
+const BOTH: f32 = 860.;
 const BESIDE: &str = "beside";
 const WIDTH: f32 = 300.;
 
@@ -84,7 +85,7 @@ fn beside(window: &Window, cx: &App) -> Option<AnyView> {
 
 /// What it takes from the width of the page.
 pub(crate) fn width_beside(whole: Pixels, window: &Window, cx: &App) -> Pixels {
-    let is_beside = whole >= BOTH && beside(window, cx).is_some();
+    let is_beside = whole >= wide(BOTH) && beside(window, cx).is_some();
     if is_beside { px(side_width(BESIDE, WIDTH, cx)) } else { px(0.) }
 }
 
@@ -95,7 +96,7 @@ pub(crate) struct WithBeside(pub AnyElement);
 impl RenderOnce for WithBeside {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let Some(beside) = beside(window, cx) else { return self.0 };
-        let is_wide = whole_page_width(window, cx) >= BOTH;
+        let is_wide = whole_page_width(window, cx) >= wide(BOTH);
         let content = div().id("beside-page").scrolls().p(px(16.)).child(beside);
         let body = div().flex().flex_1().min_w_0().min_h_0().child(self.0);
         let both = div().flex().size_full();

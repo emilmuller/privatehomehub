@@ -12,22 +12,21 @@ use hub_scenes::small;
 use hub_themes::Theme;
 use image::{Frame, RgbaImage, imageops::thumbnail};
 
-use crate::{
-    ActiveStyle, Style,
-    colors::{GROUND_BY_DAY, GROUND_BY_NIGHT},
-};
+use crate::{ActiveStyle, Style};
 
 /// Paints the ground of a window where it is put in, which has to be `relative`. It hides what is behind it, for
 /// something that lies on a page and looks like one.
 pub fn ground() -> impl IntoElement {
-    canvas(|_, _, _| {}, |bounds, (), window, cx| paint(bounds, window, cx)).absolute().inset_0()
+    canvas(|_, _, _| {}, |bounds, (), window, cx| paint(bounds, Corners::default(), window, cx)).absolute().inset_0()
 }
 
-fn paint(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+pub(crate) fn paint(bounds: Bounds<Pixels>, corners: Corners<Pixels>, window: &mut Window, cx: &mut App) {
     let style = cx.style();
-    let Some(picture) = Grounds::of(&style, cx) else { return window.paint_quad(fill(bounds, style.ground())) };
+    let Some(picture) = Grounds::of(&style, cx) else {
+        return window.paint_quad(fill(bounds, style.ground()).corner_radii(corners));
+    };
     let whole = screen(window, cx);
-    if let Err(error) = window.paint_image(bounds, whole, Corners::default(), picture, 0, false) {
+    if let Err(error) = window.paint_image(bounds, whole, corners, picture, 0, false) {
         tracing::warn!(%error, "the ground of a window could not be painted");
     }
 }
@@ -103,21 +102,28 @@ impl Grounds {
 
 /// Red, green and blue as amounts of light, which can be added up.
 type Rays = [f32; 3];
+/// How bright a color looks, and how far it is from grey to red or green, and to yellow or blue. That is Oklab, where
+/// equal steps look equal.
+type Lab = [f32; 3];
 
 /// How large the picture is while it is blurred. Nothing finer than this is left afterwards anyway.
 const COARSE: (usize, usize) = (240, 150);
 const SHOWN: (u32, u32) = (960, 600);
-/// How far each pixel spreads while it is blurred, three times in a row.
-const REACH: usize = 7;
 
 fn make(What { theme, is_dark, accent }: What, tone: Hsla) -> Arc<RenderImage> {
-    let mut rays = small(theme.id).and_then(scene).unwrap_or_else(|| glow(rays_of(accent), rays_of(tone), is_dark));
+    let (tone, accent) = (rays_of(tone), rays_of(accent));
+    let mut rays = small(theme.id).and_then(scene).unwrap_or_else(|| glow(accent, tone, is_dark));
+    // How far each pixel spreads. At night a shape is seen more easily.
+    let reach = if is_dark { 15 } else { 12 };
     for _ in 0..3 {
-        rays = spread(&spread(&rays, COARSE.0, 1), COARSE.1, COARSE.0);
+        rays = spread(&spread(&rays, COARSE.0, 1, reach), COARSE.1, COARSE.0, reach);
     }
-    let middle = rays.iter().map(light_of).sum::<f32>() / rays.len() as f32;
-    let tone = rays_of(tone);
-    let calmed: Vec<Rays> = rays.iter().map(|it| calm(*it, middle, tone, is_dark).map(screen_of)).collect();
+    let seen: Vec<Lab> = rays.iter().map(|it| lab_of(*it)).collect();
+    let mut lights: Vec<f32> = seen.iter().map(|lab| lab[0]).collect();
+    lights.sort_unstable_by(f32::total_cmp);
+    let brightest = lights[lights.len() * 98 / 100].max(0.001);
+    let calms = Calms { brightest, tone: lab_of(tone), accent: lab_of(accent), is_dark };
+    let calmed: Vec<Rays> = seen.iter().map(|it| calms.calm(*it).map(screen_of)).collect();
     let picture = RgbaImage::from_fn(SHOWN.0, SHOWN.1, |x, y| {
         let at = |at: u32, shown: u32, coarse: usize| (at as f32 + 0.5) * coarse as f32 / shown as f32 - 0.5;
         let color = between(&calmed, at(x, SHOWN.0, COARSE.0), at(y, SHOWN.1, COARSE.1));
@@ -158,37 +164,62 @@ fn glow(accent: Rays, tone: Rays, is_dark: bool) -> Vec<Rays> {
     pixels.collect()
 }
 
-/// Brings the light into the range that words need, with the colors of the picture and a little of the tone of the theme.
-fn calm(color: Rays, middle: f32, tone: Rays, is_dark: bool) -> Rays {
-    const VIVID: f32 = 1.55;
-    const TONED: f32 = 0.3;
-    let light = light_of(&color);
-    // Compared to the rest of the picture, so that a dark scene and a bright one both make a calm ground.
-    let share = light / (light + middle.max(0.001));
-    let wanted = match is_dark {
-        true => GROUND_BY_NIGHT * (0.12 + 0.88 * share),
-        false => GROUND_BY_DAY + (1. - GROUND_BY_DAY) * (0.1 + 0.85 * share),
-    };
-    let vivid: Rays = color.map(|part| (light + (part - light) * VIVID).max(0.) / light.max(0.0001));
-    let toned = tone.map(|part| part / light_of(&tone).max(0.0001));
-    let mixed: Rays = std::array::from_fn(|i| wanted * (vivid[i] + (toned[i] - vivid[i]) * TONED));
-    // What is brighter than white gives up some of its color, and stays as bright.
-    let (now, most) = (light_of(&mixed), mixed.iter().copied().fold(0., f32::max));
-    let keeps = if most > 1. { (1. - now) / (most - now) } else { 1. };
-    mixed.map(|part| now + (part - now) * keeps)
+/// Brings a scene into the range that words need. What is dark there gets the tone of the theme, and the brighter it is,
+/// the more it has the colors of the scene.
+struct Calms {
+    brightest: f32,
+    tone: Lab,
+    accent: Lab,
+    is_dark: bool,
+}
+
+impl Calms {
+    fn calm(&self, [light, green, blue]: Lab) -> Rays {
+        let share = (light / self.brightest).clamp(0., 1.05);
+        let [tone, accent] = [self.tone, self.accent].map(|[_, green, blue]| [green, blue]);
+        // In the direction of the accent, and this far at most.
+        let toward = |most: f32| {
+            let far = accent[0].hypot(accent[1]);
+            accent.map(|part| part / far.max(0.0001) * far.min(most))
+        };
+        let (light, breath, seen, most) = match self.is_dark {
+            true => {
+                let own = toward(0.02);
+                let seen = [green, blue].map(|part| part * 0.5);
+                (0.19 + 0.112 * share.powf(1.4), toward(0.032), [seen[0] + own[0], seen[1] + own[1]], 0.062)
+            }
+            false => (0.925 + 0.06 * share, toward(0.019), [green, blue].map(|part| part * 0.75), 0.06),
+        };
+        let mixed: [f32; 2] = std::array::from_fn(|i| {
+            let dark = tone[i] + breath[i];
+            dark + (seen[i] + tone[i] * 0.3 - dark) * share.min(1.)
+        });
+        // Strong colors come closer to the strongest there may be, and never quite reach it.
+        let far = mixed[0].hypot(mixed[1]).max(0.0001);
+        let keeps = most * (far / most).tanh() / far;
+        within(rays_of_lab([light, mixed[0] * keeps, mixed[1] * keeps]))
+    }
+}
+
+/// What a screen can't show gives up some of its color, and stays as bright.
+fn within(rays: Rays) -> Rays {
+    let light = light_of(&rays);
+    let (least, most) = rays.iter().fold((0_f32, 1_f32), |(least, most), part| (least.min(*part), most.max(*part)));
+    let above = if most > 1. { (1. - light) / (most - light) } else { 1. };
+    let below = if least < 0. { light / (light - least) } else { 1. };
+    rays.map(|part| light + (part - light) * above.min(below))
 }
 
 /// The average of everything within reach, `step` apart in rows of this length.
-fn spread(pixels: &[Rays], long: usize, step: usize) -> Vec<Rays> {
+fn spread(pixels: &[Rays], long: usize, step: usize, reach: isize) -> Vec<Rays> {
     let across = pixels.len() / long;
     let mut result = vec![[0.; 3]; pixels.len()];
     for row in 0..across {
         let first = if step == 1 { row * long } else { row };
         let at = |i: isize| pixels[first + i.clamp(0, long as isize - 1) as usize * step];
-        let reach = REACH as isize;
         let mut sum = (-reach..=reach).fold([0.; 3], |sum: Rays, i| std::array::from_fn(|c| sum[c] + at(i)[c]));
         for i in 0..long as isize {
-            result[first + i as usize * step] = sum.map(|sum| sum / (2 * REACH + 1) as f32);
+            result[first + i as usize * step] = sum.map(|sum| sum / (2 * reach + 1) as f32);
             let (comes, goes) = (at(i + reach + 1), at(i - reach));
             sum = std::array::from_fn(|c| sum[c] + comes[c] - goes[c]);
         }
@@ -230,6 +261,28 @@ fn light_of(rays: &Rays) -> f32 {
     0.2126 * rays[0] + 0.7152 * rays[1] + 0.0722 * rays[2]
 }
 
+fn lab_of([red, green, blue]: Rays) -> Lab {
+    let long = (0.412_221_46 * red + 0.536_332_55 * green + 0.051_445_995 * blue).cbrt();
+    let middle = (0.211_903_5 * red + 0.680_699_5 * green + 0.107_396_96 * blue).cbrt();
+    let short = (0.088_302_46 * red + 0.281_718_85 * green + 0.629_978_7 * blue).cbrt();
+    [
+        0.210_454_26 * long + 0.793_617_8 * middle - 0.004_072_047 * short,
+        1.977_998_5 * long - 2.428_592_2 * middle + 0.450_593_7 * short,
+        0.025_904_037 * long + 0.782_771_77 * middle - 0.808_675_77 * short,
+    ]
+}
+
+fn rays_of_lab([light, green, blue]: Lab) -> Rays {
+    let long = (light + 0.396_337_78 * green + 0.215_803_76 * blue).powi(3);
+    let middle = (light - 0.105_561_346 * green - 0.063_854_17 * blue).powi(3);
+    let short = (light - 0.089_484_18 * green - 1.291_485_5 * blue).powi(3);
+    [
+        4.076_741_7 * long - 3.307_711_6 * middle + 0.230_969_94 * short,
+        -1.268_438 * long + 2.609_757_4 * middle - 0.341_319_38 * short,
+        -0.004_196_086_3 * long - 0.703_418_6 * middle + 1.707_614_7 * short,
+    ]
+}
+
 fn ray_of(part: f32) -> f32 {
     if part <= 0.04045 { part / 12.92 } else { ((part + 0.055) / 1.055).powf(2.4) }
 }
@@ -246,7 +299,7 @@ fn rays_of(color: Hsla) -> Rays {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::colors::rgb;
+    use crate::colors::{GROUND_BY_DAY, GROUND_BY_NIGHT, rgb};
 
     /// Words are checked against the brightest ground at night and the darkest by day, see `colors.rs`.
     #[test]

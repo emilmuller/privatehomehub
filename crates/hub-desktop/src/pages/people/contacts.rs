@@ -1,13 +1,14 @@
 //! Everybody outside the home that people want to reach. Whoever adds one is the only one who can see them, until they
-//! share them. A click on one opens it right in the list.
+//! share them. They are in a list, with the selected one beside it.
 
-use std::path::PathBuf;
+use std::{cell::Cell, ops::Range, path::PathBuf};
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, App, ClickEvent, Context, Entity, MouseButton, MouseDownEvent, Role, SharedString, Toggled,
-    Window, div, px,
+    Anchor, AnyElement, App, ClickEvent, Context, ElementId, Entity, EventEmitter, FocusHandle, KeyDownEvent,
+    MouseButton, MouseDownEvent, Role, ScrollStrategy, SharedString, Toggled, UniformListScrollHandle, Window, div, px,
+    uniform_list,
 };
 use hub_app::{
     Account, HomePeople, Loaded, Offer, ToShare, ask_files, did_not_work, each, each_of, failure, gone, keep_in,
@@ -24,8 +25,9 @@ use hub_client::{
 };
 use hub_day_ui::{Today, noticed_by};
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Card, Chosen, Field, Icon, Kind, Notice, Picked, Scrolls, StyledText, Tone, Toolbar,
-    chosen_bar, menu, open_menu, screen, smooth,
+    ActiveStyle, Avatar, Button, Chosen, Edge, Field, Icon, Kind, ListKey, ListKeys, Notice, Picked, Scrolls,
+    StyledText, Tone, Toolbar, chosen_bar, high, list_room, list_title, menu, motion::Rise, open_menu, page_width,
+    screen, shortcut, side, smooth, with_bar,
 };
 use uuid::Uuid;
 
@@ -34,17 +36,39 @@ use super::{
     wiki,
 };
 
+const LIST: f32 = 300.;
+const ROW: f32 = 54.;
+/// How many of those that somebody has chosen are there to see.
+const FACES: usize = 5;
+/// With less room than this, there is either the list or one contact.
+const BOTH: f32 = 620.;
+
 pub struct ContactsPage {
     all: Loaded<Contacts>,
     wiki: Loaded<Vec<WikiCard>>,
     search: Entity<InputState>,
-    open: Option<Uuid>,
+    keys: ListKeys,
+    /// Around what is known about the selected one.
+    page: FocusHandle,
+    scroll: UniformListScrollHandle,
+    /// The one in the list that somebody went to last.
+    here: Option<Uuid>,
+    /// Which row that was. Once it is deleted, the next one takes its place.
+    row: Cell<usize>,
+    /// Whether that one takes the place of the list, where there is no room for both.
+    is_open: bool,
+    has_both: bool,
     chosen: Chosen,
     is_importing: bool,
     /// What came of a file.
     imported: Option<SharedString>,
     trouble: Option<SharedString>,
 }
+
+/// Somebody goes back to the list on the left with the keyboard.
+pub struct ToPeople;
+
+impl EventEmitter<ToPeople> for ContactsPage {}
 
 impl ContactsPage {
     pub fn of(window: &mut Window, cx: &mut App) -> Entity<Self> {
@@ -58,17 +82,26 @@ impl ContactsPage {
         let today = Today::of(cx);
         cx.observe(&today, |_, _, cx| cx.notify()).detach();
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search contacts"));
-        cx.subscribe(&search, |_, _, event: &InputEvent, cx| {
+        cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
+                this.row.set(0);
+                this.scroll.scroll_to_item(0, ScrollStrategy::Top);
                 cx.notify();
             }
         })
         .detach();
+        let scroll = UniformListScrollHandle::new();
         Self {
             all: Loaded::Loading,
             wiki: Loaded::Loading,
             search,
-            open: None,
+            keys: ListKeys::long(&scroll, cx),
+            page: cx.focus_handle().tab_index(0),
+            scroll,
+            here: None,
+            row: Cell::default(),
+            is_open: false,
+            has_both: true,
             chosen: Chosen::default(),
             is_importing: false,
             imported: None,
@@ -80,10 +113,20 @@ impl ContactsPage {
         self.all.ready().map_or(0, |all| all.contacts.len())
     }
 
+    /// The keys go to the list from now on.
+    pub fn focus(&self, window: &mut Window, cx: &mut App) {
+        self.keys.focus(window, cx);
+    }
+
     /// Shows this one, whatever somebody looked for before.
     pub fn show(&mut self, contact: Uuid, window: &mut Window, cx: &mut Context<Self>) {
         self.search.update(cx, |search, cx| search.set_value("", window, cx));
-        self.open = Some(contact);
+        (self.here, self.is_open) = (Some(contact), true);
+        self.chosen.clear();
+        let shown = self.shown(cx);
+        if let Some(index) = shown.iter().position(|one| one.id == contact) {
+            self.scroll.scroll_to_item(index, ScrollStrategy::Center);
+        }
         cx.notify();
     }
 
@@ -131,8 +174,31 @@ impl ContactsPage {
     /// Those that fit what somebody looks for, in the order of the list.
     fn shown(&self, cx: &App) -> Vec<Contact> {
         let words = self.search.read(cx).value().trim().to_lowercase();
-        let all = self.all.ready().into_iter().flat_map(|all| &all.contacts);
-        all.filter(|contact| contact.words().to_lowercase().contains(&words)).cloned().collect()
+        let Some(all) = self.all.ready() else { return Vec::new() };
+        let fits = |contact: &&Contact| {
+            let relation = ways::relation(contact.id, all).unwrap_or_default();
+            relation.to_lowercase().contains(&words) || contact.words().to_lowercase().contains(&words)
+        };
+        all.contacts.iter().filter(fits).cloned().collect()
+    }
+
+    /// The selected one of these. Beside the list, that is the first one until somebody goes to another.
+    fn selected<'a>(&self, shown: &'a [Contact]) -> Option<&'a Contact> {
+        if let Some(row) = shown.iter().position(|contact| Some(contact.id) == self.here) {
+            self.row.set(row);
+        } else if !self.has_both {
+            return None;
+        }
+        shown.get(self.row.get()).or(shown.last())
+    }
+
+    fn select(&mut self, contact: Uuid, cx: &mut Context<Self>) {
+        self.here = Some(contact);
+        self.chosen.clear();
+        if let Some(index) = self.shown(cx).iter().position(|one| one.id == contact) {
+            self.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
+        }
+        cx.notify();
     }
 
     fn choose(&mut self, contact: Uuid, range: bool, cx: &mut Context<Self>) {
@@ -141,6 +207,77 @@ impl ContactsPage {
             self.chosen.choose(index, range, shown);
         }
         cx.notify();
+    }
+
+    fn choose_all(&mut self, cx: &mut Context<Self>) {
+        let shown = self.shown(cx);
+        self.chosen.choose_all(shown.iter().map(|contact| contact.id));
+        cx.notify();
+    }
+
+    fn on_click(&mut self, contact: Uuid, event: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.keys.focus(window, cx);
+        let with = event.modifiers();
+        if !with.shift && !with.secondary(cx) {
+            self.is_open = true;
+            return self.select(contact, cx);
+        }
+        // The selected one belongs to them, as it does in a list of files.
+        if self.chosen.is_empty()
+            && let Some(selected) = self.selected(&self.shown(cx)).map(|contact| contact.id)
+        {
+            self.chosen.only(selected);
+        }
+        self.choose(contact, with.shift, cx);
+    }
+
+    /// What the keys and the menu are about: everything that somebody has chosen, or the selected one.
+    fn meant(&self, cx: &App) -> Vec<Contact> {
+        let shown = self.shown(cx);
+        if self.chosen.is_empty() {
+            return self.selected(&shown).cloned().into_iter().collect();
+        }
+        let all = self.all.ready().into_iter().flat_map(|all| &all.contacts);
+        all.filter(|contact| self.chosen.contains(&contact.id)).cloned().collect()
+    }
+
+    fn on_key(&mut self, key: &ListKey<Uuid>, window: &mut Window, cx: &mut Context<Self>) {
+        match key {
+            ListKey::Select(contact) => self.select(*contact, cx),
+            ListKey::Open(contact) => {
+                let has_both = self.has_both;
+                self.select(*contact, cx);
+                self.is_open = true;
+                // On to what can be done with it.
+                if has_both {
+                    window.focus(&self.page, cx);
+                    window.focus_next(cx);
+                }
+            }
+            ListKey::Rename(_) => {
+                if let [contact] = &self.meant(cx)[..] {
+                    ways::edit(Whose::Contact(contact.clone()), window, cx);
+                }
+            }
+            ListKey::Delete(_) => {
+                delete(self.meant(cx), cx);
+                self.chosen.clear();
+                cx.notify();
+            }
+            ListKey::Fold(_) => cx.emit(ToPeople),
+            ListKey::Close if !self.chosen.is_empty() => {
+                self.chosen.clear();
+                cx.notify();
+            }
+            _ => {}
+        }
+    }
+
+    fn keys(cx: &Context<Self>) -> impl Fn(ListKey<Uuid>, &mut Window, &mut App) + use<> {
+        let this = cx.weak_entity();
+        move |key, window, cx| {
+            let _ = this.update(cx, |this, cx| this.on_key(&key, window, cx));
+        }
     }
 
     /// The picture, which a click puts a check on.
@@ -177,67 +314,213 @@ impl ContactsPage {
             .child(check)
     }
 
-    fn row(&self, contact: &Contact, first: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn row(&self, contact: &Contact, is_selected: bool, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
         let id = contact.id;
-        let is_open = self.open == Some(id);
+        let about = if self.chosen.contains(&id) { self.meant(cx) } else { vec![contact.clone()] };
         // What tells most about them, as long as it is one line.
         let words = contact.about.lines().next().filter(|line| !line.is_empty()).map(str::to_owned);
         let words = words.or_else(|| ways::all(&contact.ways).next().map(|way| way.value.clone()));
+        let words = [self.relation(id), words].into_iter().flatten().collect::<Vec<_>>().join(" · ");
         let shared = (contact.audience != Audience::Private).then(|| seen_by_icon(contact.audience));
-        let front =
-            div()
-                .id("contact")
-                .role(gpui_kit::Role::Button)
-                .aria_label(contact.name.clone())
-                .aria_expanded(is_open)
-                .flex()
-                .items_center()
-                .gap(px(12.))
-                .px(px(14.))
-                .py(px(9.))
-                .hover(|this| this.bg(c.subtle_hover))
-                .active(|this| this.bg(c.subtle_pressed))
-                .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
-                    if event.modifiers().shift || event.modifiers().secondary(cx) {
-                        return this.choose(id, event.modifiers().shift, cx);
-                    }
-                    this.open = Some(id).filter(|_| !is_open);
-                    cx.notify();
-                }))
-                .on_mouse_down(MouseButton::Right, contact_menu(contact.clone()))
-                .child(self.face(contact, cx))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(div().text_strong(&style).truncate().child(contact.name.clone()))
-                        .children(words.map(|words| {
-                            div().text_caption(&style).text_color(c.text_secondary).truncate().child(words)
-                        })),
-                )
-                .children(shared.map(|icon| icon.size(px(14.)).text_color(c.text_tertiary)))
-                .child(
-                    (if is_open { Icon::ChevronDown } else { Icon::ChevronRight })
-                        .size(px(14.))
-                        .text_color(c.text_tertiary),
-                );
-        let details = is_open.then(|| self.details(contact, cx));
-        div()
-            .id(gpui_kit::ElementId::Uuid(id))
-            .when(!first, |this| this.border_t_1().border_color(c.divider))
-            .child(front)
-            .child(smooth("details").children(details))
+        let row = div()
+            .id(ElementId::Uuid(id))
+            .aria_label(contact.name.clone())
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .w_full()
+            .h(high(ROW))
+            .px(px(10.))
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| this.on_click(id, event, window, cx)))
+            .on_mouse_down(MouseButton::Right, contact_menu(about))
+            .child(self.face(contact, cx))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().text_strong(&style).truncate().child(contact.name.clone()))
+                    .when(!words.is_empty(), |this| this.child(div().text_caption(&style).truncate().child(words))),
+            )
+            .children(shared.map(|icon| icon.size(px(14.)).text_color(c.text_tertiary)));
+        self.keys.row(row, is_selected, cx).into_any_element()
+    }
+
+    /// The rows, or why there are none.
+    fn rows(&self, shown: &[Contact], cx: &mut Context<Self>) -> AnyElement {
+        let style = cx.style();
+        if shown.is_empty() {
+            let none = div().px(px(16.)).pt(px(8.)).text_note(&style).child("No matching contacts");
+            return none.into_any_element();
+        }
+        let rows = cx.processor(|this: &mut Self, range: Range<usize>, _: &mut Window, cx: &mut Context<Self>| {
+            let shown = this.shown(cx);
+            let here = this.selected(&shown).filter(|_| this.chosen.is_empty()).map(|contact| contact.id);
+            let rows = shown.get(range).into_iter().flatten().map(|contact| {
+                let is_selected = here == Some(contact.id) || this.chosen.contains(&contact.id);
+                this.row(contact, is_selected, cx)
+            });
+            rows.collect::<Vec<_>>()
+        });
+        let list = uniform_list("contacts", shown.len(), rows).track_scroll(&self.scroll);
+        with_bar(list.size_full().px(px(6.)), &self.scroll).into_any_element()
+    }
+
+    /// Everybody, with what the hub has to say about them above. `is_alone` if there is nothing beside it.
+    fn list(&self, shown: &[Contact], is_alone: bool, cx: &mut Context<Self>) -> AnyElement {
+        let this = cx.entity();
+        let options = vec![
+            Picked::from("Select all").icon(Icon::Check).keys(shortcut("Ctrl+A")),
+            Picked::from("Import from a file").icon(Icon::Named("package")),
+        ];
+        let more = Button::icon_only("contacts-more", Icon::More, "More");
+        let more = menu("contacts-menu", more, Anchor::TopRight, options, move |index, window, cx| {
+            this.update(cx, |this, cx| match index {
+                0 => this.choose_all(cx),
+                _ => this.import(window, cx),
+            });
+        });
+        let head = match is_alone {
+            true => Toolbar::new("Contacts").inner().bare().right(more).right(add_button().folds()).into_any_element(),
+            false => {
+                let add = Button::icon_only("add-contact", Icon::PersonAdd, "Add contact")
+                    .on_click(|_, window, cx| add(window, cx));
+                list_title("Contacts", div().flex().gap(px(4.)).child(more).child(add), cx).into_any_element()
+            }
+        };
+        let rows: Vec<(Uuid, SharedString)> =
+            shown.iter().map(|contact| (contact.id, contact.name.clone().into())).collect();
+        let clear = cx.listener(|this, (): &(), window, cx| {
+            this.search.update(cx, |search, cx| search.set_value("", window, cx));
+        });
+        let clear = move |window: &mut Window, cx: &mut App| clear(&(), window, cx);
+        let search = Field::new(&self.search, "Search contacts").bare().icon(Icon::Search);
+        let search = self.keys.field_over(div().child(search), rows.clone(), Self::keys(cx), clear);
+        let noticed = noticed_by(&Today::of(cx), CONTACTS, cx);
+        let imported = self.imported.clone().map(|words| {
+            Notice::new(Tone::Success, words).text("Only you can see imported contacts. You can share each of them.")
+        });
+        let trouble = self.trouble.clone().map(|words| Notice::new(Tone::Critical, words));
+        let above = div()
+            .flex()
+            .flex_none()
+            .flex_col()
+            .gap(px(10.))
+            .px(px(12.))
+            .pb(px(8.))
+            .child(search)
+            .child(smooth("noticed").in_gap(px(10.)).children(noticed))
+            .child(smooth("said").in_gap(px(10.)).children(trouble.or(imported)));
+        let here = self.selected(shown).map(|contact| contact.id);
+        let list = div().size_full().flex().flex_col().child(head).child(above);
+        self.keys
+            .over(list, rows, here.as_ref(), Self::keys(cx), cx)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if this.keys.is_focused(window) && event.keystroke.key == "a" && event.keystroke.modifiers.secondary(cx)
+                {
+                    cx.stop_propagation();
+                    this.choose_all(cx);
+                }
+            }))
+            .child(div().flex_1().min_h_0().child(self.rows(shown, cx)))
             .into_any_element()
     }
 
-    /// Everything about one of them, and what can be done.
+    /// What is beside the list, or in its place.
+    fn beside(&self, shown: &[Contact], cx: &mut Context<Self>) -> AnyElement {
+        let style = cx.style();
+        let bare = || Toolbar::new("").inner().bare();
+        if self.chosen.len() > 1 {
+            let chosen = shown.iter().filter(|contact| self.chosen.contains(&contact.id));
+            let faces = chosen.take(FACES).enumerate().map(|(index, contact)| {
+                let face = Avatar::new(contact.name.clone()).of(contact.id).size(px(56.));
+                div()
+                    .when(index > 0, |this| this.ml(px(-16.)))
+                    .rounded_full()
+                    .border_2()
+                    .border_color(style.colors.pane)
+                    .child(face)
+            });
+            let faces: Vec<_> = faces.collect();
+            let several = div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(px(12.))
+                .pb(px(60.))
+                .child(div().flex().children(faces))
+                .child(div().text_title(&style).child(format!("{} contacts", self.chosen.len())));
+            return screen(bare(), several, cx).into_any_element();
+        }
+        let Some(contact) = self.selected(shown) else {
+            return screen(bare(), div(), cx).into_any_element();
+        };
+        let toolbar = match self.has_both {
+            true => bare(),
+            false => {
+                let back = cx.listener(|this, _: &ClickEvent, window, cx| {
+                    this.is_open = false;
+                    this.keys.focus(window, cx);
+                    cx.notify();
+                });
+                Toolbar::new(contact.name.clone()).inside("Contacts", back).inner().bare()
+            }
+        };
+        let (shared, changed, left) = (contact.clone(), contact.clone(), contact.clone());
+        let share = Button::new("share", "Share")
+            .icon(Icon::Named("share"))
+            .kind(Kind::Subtle)
+            .folds()
+            .on_click(move |_, window, cx| share_all(std::slice::from_ref(&shared), window, cx));
+        let edit = Button::new("edit", "Edit")
+            .icon(Icon::Edit)
+            .kind(Kind::Subtle)
+            .folds()
+            .on_click(move |_, window, cx| ways::edit(Whose::Contact(changed.clone()), window, cx));
+        let delete = Button::icon_only("delete", Icon::Delete, "Delete")
+            .on_click(move |_, _, cx| delete(vec![left.clone()], cx));
+        let toolbar = toolbar.right(share).right(edit).right(delete);
+        let page = div()
+            .id(("contact", contact.id.as_u64_pair().1))
+            .track_focus(&self.page)
+            .size_full()
+            .scrolls()
+            .child(div().max_w(px(600.)).mx_auto().px(px(24.)).pt(px(8.)).pb(px(36.)).child(self.details(contact, cx)))
+            .rise(ElementId::Uuid(contact.id), 0);
+        screen(toolbar, page, cx).into_any_element()
+    }
+
+    /// What somebody is to whoever looks.
+    fn relation(&self, contact: Uuid) -> Option<String> {
+        ways::relation(contact, self.all.ready()?)
+    }
+
+    /// Everything about one of them.
     fn details(&self, contact: &Contact, cx: &App) -> impl IntoElement + use<> {
         let style = cx.style();
         let c = &style.colors;
-        let is_long = contact.about.contains('\n') || contact.about.chars().count() > 60;
-        let about = is_long.then(|| div().px(px(8.)).pb(px(6.)).text_body(&style).child(contact.about.clone()));
+        let about = (!contact.about.is_empty()).then(|| div().text_note(&style).child(contact.about.clone()));
+        let head = div()
+            .flex()
+            .items_center()
+            .gap(px(18.))
+            .px(px(8.))
+            .pb(px(16.))
+            .child(Avatar::new(contact.name.clone()).of(contact.id).size(px(76.)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(div().text_title(&style).child(contact.name.clone()))
+                    .children(self.relation(contact.id).map(|words| div().text_note(&style).child(words)))
+                    .children(about),
+            );
         let born = contact.birthday.map(|day| {
             div()
                 .flex()
@@ -248,58 +531,24 @@ impl ContactsPage {
                 .child(Icon::Named("birthday").size(px(18.)).text_color(c.accent_text))
                 .child(
                     div()
-                        .child(div().text_caption(&style).text_color(c.text_secondary).child("Birthday"))
+                        .child(div().text_caption(&style).child("Birthday"))
                         .child(div().text_body(&style).child(day.strftime("%-d %B %Y").to_string())),
                 )
         });
-        let (shared, changed, left) = (contact.clone(), contact.clone(), contact.clone());
-        let share = Button::new("share", "Share")
-            .icon(Icon::Named("share"))
-            .on_click(move |_, window, cx| share_all(std::slice::from_ref(&shared), window, cx));
-        let edit = Button::new("edit", "Edit")
-            .icon(Icon::Edit)
-            .on_click(move |_, window, cx| ways::edit(Whose::Contact(changed.clone()), window, cx));
-        let delete =
-            Button::new("delete", "Delete").icon(Icon::Delete).on_click(move |_, _, cx| delete(vec![left.clone()], cx));
         div()
-            .pl(px(52.))
-            .pr(px(10.))
-            .pb(px(12.))
             .flex()
             .flex_col()
             .gap(px(2.))
-            .children(about)
+            .child(head)
             .child(ways::lines(&contact.name, &contact.ways, cx))
+            .children(self.all.ready().and_then(|all| ways::own_lines(contact.id, &contact.name, all, cx)))
             .children(born)
             .children(wiki::pages(&contact.name, self.wiki.ready(), cx))
             .child(who_sees(contact, cx))
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(px(8.))
-                    .px(px(8.))
-                    .pt(px(8.))
-                    .child(share)
-                    .child(edit)
-                    .child(delete),
-            )
-    }
-
-    fn list(&self, all: &Contacts, cx: &mut Context<Self>) -> AnyElement {
-        let style = cx.style();
-        let found = self.shown(cx);
-        if all.contacts.is_empty() {
-            return self.none_yet(cx).into_any_element();
-        }
-        if found.is_empty() {
-            let none = div().text_body(&style).text_color(style.colors.text_secondary).child("No matching contacts");
-            return none.into_any_element();
-        }
-        let rows = found.iter().enumerate().map(|(index, contact)| self.row(contact, index == 0, cx));
-        let rows: Vec<_> = rows.collect();
-        Card::new().flush().child(div().flex().flex_col().children(rows)).into_any_element()
+            .children(self.all.ready().map(|all| {
+                let relation = ways::relation_button(contact.id, contact.name.clone().into(), all);
+                div().flex().px(px(8.)).pt(px(10.)).child(relation)
+            }))
     }
 
     /// An empty page says what belongs there.
@@ -401,20 +650,26 @@ fn delete(contacts: Vec<Contact>, cx: &mut App) {
     .detach();
 }
 
-/// What can be done with one of them, with a right click.
-fn contact_menu(contact: Contact) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static {
+/// What can be done with one of them, or with several, with a right click.
+fn contact_menu(contacts: Vec<Contact>) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static {
     move |event, window, cx| {
         cx.stop_propagation();
-        let options = vec![
-            Picked::from("Edit").icon(Icon::Edit),
+        let mut options = vec![
             Picked::from("Share").icon(Icon::Named("share")),
-            Picked::from("Delete").icon(Icon::Delete).divided(),
+            Picked::from("Delete").icon(Icon::Delete).keys("Del").divided(),
         ];
-        let contact = contact.clone();
-        let pick = move |index: usize, window: &mut Window, cx: &mut App| match index {
-            0 => ways::edit(Whose::Contact(contact.clone()), window, cx),
-            1 => share_all(std::slice::from_ref(&contact), window, cx),
-            _ => delete(vec![contact.clone()], cx),
+        let one = match &contacts[..] {
+            [one] => Some(one.clone()),
+            _ => None,
+        };
+        if one.is_some() {
+            options.insert(0, Picked::from("Edit").icon(Icon::Edit).keys("F2"));
+        }
+        let contacts = contacts.clone();
+        let pick = move |index: usize, window: &mut Window, cx: &mut App| match (index, &one) {
+            (0, Some(one)) => ways::edit(Whose::Contact(one.clone()), window, cx),
+            (0, None) | (1, Some(_)) => share_all(&contacts, window, cx),
+            _ => delete(contacts.clone(), cx),
         };
         open_menu(event.position, options, pick, window, cx);
     }
@@ -449,44 +704,35 @@ impl ContactsPage {
 
 impl Render for ContactsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let body = match self.all.ready().cloned() {
-            Some(all) => self.list(&all, cx),
-            None => self.all.show(cx, |_| div().into_any_element()),
-        };
-        let imported = self.imported.clone().map(|words| {
-            Notice::new(Tone::Success, words).text("Only you can see imported contacts. You can share each of them.")
-        });
-        let trouble = self.trouble.clone().map(|words| Notice::new(Tone::Critical, words));
-        let this = cx.entity();
-        let more = Button::icon_only("contacts-more", Icon::More, "More");
-        let options = vec![
-            Picked::from("Select all").icon(Icon::Check),
-            Picked::from("Import from a file").icon(Icon::Named("package")),
-        ];
-        let more = menu("contacts-menu", more, Anchor::TopRight, options, move |index, window, cx| {
-            this.update(cx, |this, cx| match index {
-                0 => {
-                    let shown: Vec<Uuid> = this.shown(cx).iter().map(|contact| contact.id).collect();
-                    this.chosen.choose_all(shown);
-                    cx.notify();
+        let people = list_room(super::LIST, super::LIST_WIDTH, window, cx);
+        self.has_both = people > 0. && f32::from(page_width(window, cx)) - people >= BOTH;
+        // It says what can be done with those that somebody has chosen, beside the list or on it.
+        let mut choices = self.choices(window, cx);
+        let page = match self.all.ready() {
+            None => {
+                let waiting = self.all.show(cx, |_| div().into_any_element());
+                screen(Toolbar::new("Contacts").inner(), div().p(px(24.)).child(waiting), cx).into_any_element()
+            }
+            Some(all) if all.contacts.is_empty() => {
+                let trouble = self.trouble.clone().map(|words| Notice::new(Tone::Critical, words));
+                let page = div().max_w(px(620.)).mx_auto().p(px(24.)).children(trouble).child(self.none_yet(cx));
+                screen(Toolbar::new("Contacts").inner().bare(), page, cx).into_any_element()
+            }
+            Some(_) => {
+                let shown = self.shown(cx);
+                let is_open = self.is_open && self.chosen.is_empty() && self.selected(&shown).is_some();
+                match self.has_both {
+                    true => {
+                        let list = self.list(&shown, false, cx);
+                        let beside = self.beside(&shown, cx);
+                        let beside = div().relative().size_full().child(beside).children(choices.take());
+                        side("contacts", Edge::Left, LIST, list, cx).lay(beside, cx).into_any_element()
+                    }
+                    false if is_open => self.beside(&shown, cx),
+                    false => self.list(&shown, true, cx),
                 }
-                _ => this.import(window, cx),
-            });
-        });
-        let search = div().w(px(220.)).child(Field::new(&self.search, "Search contacts").bare().icon(Icon::Search));
-        let toolbar = Toolbar::new("Contacts").inner().right(search).right(more).right(add_button().folds());
-        let noticed = noticed_by(&Today::of(cx), CONTACTS, cx);
-        let choices = self.choices(window, cx);
-        let page = div()
-            .flex()
-            .flex_col()
-            .gap(px(12.))
-            .max_w(px(820.))
-            .mx_auto()
-            .child(smooth("noticed").in_gap(px(12.)).children(noticed))
-            .child(smooth("said").in_gap(px(12.)).children(trouble.or(imported)))
-            .child(body);
-        let list = div().id("contacts").size_full().scrolls().px(px(24.)).pt(px(16.)).pb(px(28.)).child(page);
-        screen(toolbar, div().relative().size_full().child(list).children(choices), cx)
+            }
+        };
+        div().relative().size_full().child(page).children(choices)
     }
 }

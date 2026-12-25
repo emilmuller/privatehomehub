@@ -13,7 +13,7 @@ use super::{
 };
 use crate::{
     books::Talk,
-    clock,
+    clock, recorder,
     secrecy::Secrecy,
     timer::{self, NewSchedule, Rework},
     unasked::Back,
@@ -194,11 +194,6 @@ pub struct CreateInput {
     /// That suits regular work.
     #[serde(default)]
     here: bool,
-    /// True for regular work that takes no judgement: looking something up, adding it up, telling it. A small model does it
-    /// then, from your instructions alone, and costs next to nothing. It can hand over to you when it is harder than it
-    /// looked. False when it takes good judgement or good writing, or when much depends on it.
-    #[serde(default)]
-    routine: bool,
     /// True when they want to see or approve what you send for this. The hub then shows them every single email and message
     /// before it goes out, also to people they always allow.
     #[serde(default)]
@@ -250,7 +245,7 @@ impl Job for CreateSchedule {
             secrecy,
             about: input.about,
             asks_first: input.ask_first,
-            model: who_does_it(work, input.routine).await?,
+            model: stays_at_home(work),
             project: work.talk.shown.project,
             asked_in: Some(work.talk.shown.id).filter(|id| !id.is_nil()),
         };
@@ -264,16 +259,11 @@ impl Job for CreateSchedule {
 #[derive(Deserialize, JsonSchema)]
 pub struct ListInput {}
 
-/// The name of the model for a task, if that is not the one that does everything else.
-async fn who_does_it(work: &Work, is_routine: bool) -> Result<Option<String>, Failure> {
-    let (account, talk) = (&work.account, &work.talk.shown);
-    // While a small model works on a task, that says nothing about other tasks.
-    let own = talk.model.clone().filter(|name| !account.hub.settings.is_for_routine(Some(name)));
-    if !is_routine {
-        return Ok(own);
-    }
-    let chosen = account.chosen(talk).await?;
-    Ok(account.hub.settings.routine(chosen.as_deref()).or(own))
+/// The model of this conversation, if that runs at home. What somebody plans there stays there as well, and all other tasks
+/// go to the model that was chosen for tasks.
+fn stays_at_home(work: &Work) -> Option<String> {
+    let model = work.talk.shown.model.clone();
+    model.filter(|name| work.account.hub.settings.is_at_home(name))
 }
 
 pub struct ListSchedules;
@@ -340,9 +330,6 @@ pub struct ChangeInput {
     time: Option<Time>,
     #[serde(default)]
     only_when_changed: Option<Watched>,
-    /// Whether a small model does it, as in create_schedule.
-    #[serde(default)]
-    routine: Option<bool>,
     /// Whether they see everything before it goes out, as in create_schedule. False only if they have said so.
     #[serde(default)]
     ask_first: Option<bool>,
@@ -392,12 +379,8 @@ impl Job for ChangeSchedule {
             Some(watched) => watched.read(work).await?,
             None => None,
         };
-        let model = match input.routine {
-            Some(is_routine) => Some(who_does_it(work, is_routine).await?),
-            None => None,
-        };
         let secrecy = work.secrecy().and(watches.as_ref().map(tells).unwrap_or_default());
-        let rework = Rework { watches, about: input.about, model, is_done: input.done, secrecy };
+        let rework = Rework { watches, about: input.about, is_done: input.done, secrecy };
         let change = ScheduleChange {
             title: input.title,
             instructions: input.instructions,
@@ -407,6 +390,7 @@ impl Job for ChangeSchedule {
             words: None,
         };
         let schedule = timer::change(account, input.id, change, Some(rework)).await?;
+        recorder::about([&*schedule.title]);
         if input.done {
             return Ok("The task is completed and won't run again.".into());
         }

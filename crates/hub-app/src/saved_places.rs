@@ -6,10 +6,10 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     App, ClickEvent, Context, Div, ElementId, Entity, EventEmitter, Focusable, SharedString, Stateful, Window,
-    anchored, deferred, div, px,
+    anchored, div, px, size,
 };
 use hub_client::protocol::{Location, NewPlace, SavedPlace};
-use hub_ui::{ActiveStyle, Icon, StyledText, floats, wide};
+use hub_ui::{ActiveStyle, Icon, StyledText, floats, in_front, wide};
 
 use crate::{Loaded, keep};
 
@@ -157,7 +157,7 @@ pub(crate) fn place_row(
 }
 
 impl Render for SavedPlaces {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
         let rows = self.shown(cx).into_iter().enumerate().map(|(index, saved)| {
             let picked = saved.clone();
@@ -178,7 +178,8 @@ impl Render for SavedPlaces {
             return list;
         }
         let list = floats().occlude().w(wide(340.)).p(px(5.)).pt(px(9.)).mt(px(4.)).child(list);
-        div().h_0().child(deferred(anchored().snap_to_window_with_margin(px(8.)).child(list)).beyond_window())
+        let list = anchored().snap_to_window_with_margin(px(8.)).child(list);
+        div().h_0().child(in_front(list, size(wide(340.), px(320.)), window))
     }
 }
 

@@ -32,7 +32,7 @@ use hub_client::{
 };
 use hub_map_ui::MapView;
 use hub_ui::{
-    ActiveStyle, Avatar, Button, EmojiPicker, Icon, Link, PickedEmoji, StyledText, colors_of, glass, high,
+    ActiveStyle, Avatar, Button, EmojiPicker, Icon, Link, OnGlass, PickedEmoji, StyledText, colors_of, glass, high,
     motion::Rise, pt,
 };
 use jiff::ZonedDateTime;
@@ -948,8 +948,7 @@ impl Conversation {
         let style = cx.style();
         let c = &style.colors;
         let radius = px(20.);
-        let surface =
-            || div().rounded(radius).bg(c.flyout).border_1().border_color(c.flyout_border).shadow_lg().occlude();
+        let surface = || div().rounded(radius).on_glass(glass(radius).thick(0.6)).occlude();
         let quick = QUICK.iter().enumerate().map(|(index, emoji)| {
             let message = message.clone();
             div()

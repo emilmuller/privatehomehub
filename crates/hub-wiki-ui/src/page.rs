@@ -9,8 +9,8 @@ use std::{
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, AnyView, App, Context, Entity, FocusHandle, KeyBinding, MouseButton, MouseDownEvent, Pixels, Point,
-    SharedString, Subscription, Task, Window, actions, div, px,
+    AnyElement, AnyView, App, ClickEvent, Context, Entity, FocusHandle, KeyBinding, Pixels, Point, SharedString,
+    Subscription, Task, Window, actions, div, px,
 };
 use hub_app::{
     Account, InTab, Loaded, ToShare, audiences, can_undo, faces, failure, keep_in, online, seen_by, seen_by_icon,
@@ -22,14 +22,16 @@ use hub_client::protocol::{
     wiki::{SaveWikiPage, WikiCard, WikiPage},
 };
 use hub_ui::{
-    ActiveStyle, AfterClick, Button, Edge, Field, Icon, Notice, Picked, Scrolls, Side, StyledText, Sure, Tone, badge,
-    high, open_menu, search_key, side, side_heading, side_item, side_title, smooth, to_go_to, turns, with_list,
+    ActiveStyle, AfterClick, Button, Edge, Field, Icon, ListKey, ListKeys, Notice, OnGlass, Picked, RightClickMenu,
+    Scrolls, Side, StyledText, Sure, Tone, badge, glass, high, search_key, side, side_heading, side_title, smooth,
+    turns, with_list,
 };
 use uuid::Uuid;
 
 use crate::{
     LIST, WIKI,
     change::{unchanged, undo},
+    deeds::{deeds, remove, rename, thing},
     editor::{Editor, EditorEvent},
     memories::Memories,
     overview::Overview,
@@ -76,6 +78,17 @@ impl Here {
     }
 }
 
+/// A row of the list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Line {
+    /// One memory is among the others here.
+    To(Here),
+    Folder(Audience, String),
+}
+
+/// The rows of the list and what they are called, as they are drawn.
+type Lines = Vec<(Line, SharedString)>;
+
 enum Shown {
     Overview(Entity<Overview>),
     Memories(Entity<Memories>),
@@ -94,6 +107,9 @@ pub struct WikiPages {
     searching: Option<Task<()>>,
     /// Folders whose pages are not shown.
     folded: HashMap<Audience, HashSet<String>>,
+    keys: ListKeys,
+    /// A folder that somebody went to with the arrow keys. Otherwise the selected row is what is shown.
+    folder: Option<(Audience, String)>,
     trouble: Option<SharedString>,
     /// What the tab says, so that it hears only of changes.
     told: Option<(SharedString, SharedString)>,
@@ -121,10 +137,7 @@ impl Render for Held {
                 .h(high(32.))
                 .px(px(12.))
                 .rounded(px(9.))
-                .bg(c.flyout)
-                .border_1()
-                .border_color(c.flyout_border)
-                .shadow_lg()
+                .on_glass(glass(px(9.)).high(1.6))
                 .font_family(style.text_font.clone())
                 .text_body(&style)
                 .child(Icon::Book.size(px(15.)).text_color(c.accent_text))
@@ -164,11 +177,14 @@ impl WikiPages {
             found: None,
             searching: None,
             folded: HashMap::new(),
+            keys: ListKeys::new(cx),
+            folder: None,
             trouble: None,
             told: None,
             focus: cx.focus_handle(),
         };
         this.show(here, window, cx);
+        this.keys.focus(window, cx);
         this
     }
 
@@ -200,7 +216,9 @@ impl WikiPages {
 
     fn show(&mut self, here: Here, window: &mut Window, cx: &mut Context<Self>) {
         self.here = here;
+        self.folder = None;
         self.trouble = None;
+        self.keys.reveal();
         match here {
             Here::Overview => {
                 let overview = cx.new(Overview::new);
@@ -217,7 +235,10 @@ impl WikiPages {
                 self.shown = Shown::Reading(reading);
             }
         }
-        window.focus(&self.focus, cx);
+        // Whoever goes through the list with the arrow keys is not done with it.
+        if !self.keys.is_focused(window) {
+            window.focus(&self.focus, cx);
+        }
         cx.notify();
     }
 
@@ -331,16 +352,30 @@ impl WikiPages {
         let new = Button::icon_only("new-page", Icon::Add, "New page")
             .on_click(cx.listener(|this, _, window, cx| this.new_page(window, cx)));
         let words = self.search.read(cx).value().trim().to_owned();
-        let content = if words.is_empty() { self.everything(cx) } else { self.results(&words, cx) };
+        let mut lines = Lines::new();
+        let content =
+            if words.is_empty() { self.everything(&mut lines, cx) } else { self.results(&words, &mut lines, cx) };
+        let at = self.selected();
+        let on_key = || {
+            let on_key = cx.listener(Self::on_key);
+            move |key: ListKey<Line>, window: &mut Window, cx: &mut App| on_key(&key, window, cx)
+        };
+        let search = self.search.downgrade();
+        let clear = move |window: &mut Window, cx: &mut App| {
+            let _ = search.update(cx, |search, cx| search.set_value("", window, cx));
+        };
+        let search = Field::new(&self.search, "Search the wiki").bare().icon(Icon::Search);
         let search = div()
             .flex_none()
             .px(px(8.))
             .pb(px(8.))
-            .child(Field::new(&self.search, "Search the wiki").bare().icon(Icon::Search));
+            .child(self.keys.field_over(div(), lines.clone(), on_key(), clear).child(search));
         let content =
             div().size_full().flex().flex_col().child(side_title(WIKI.name, new, window, cx)).child(search).child(
-                div()
+                self.keys
+                    .over(div(), lines, at.as_ref(), on_key(), cx)
                     .id("wiki-pages")
+                    .track_scroll(self.keys.scroll())
                     .flex_1()
                     .min_h_0()
                     .scrolls()
@@ -354,12 +389,86 @@ impl WikiPages {
         side(LIST.0, Edge::Left, LIST.1, content, cx)
     }
 
-    fn everything(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let is_reading = !matches!(self.shown, Shown::Editor(_));
-        let place = |id: &'static str, icon, name, here: Here, cx: &mut Context<Self>| {
-            // One memory is among the others.
-            let is_here = std::mem::discriminant(&self.here) == std::mem::discriminant(&here);
-            side_item(id, icon, name, None, is_reading && is_here, cx)
+    /// The selected row. A page that somebody writes has none yet.
+    fn selected(&self) -> Option<Line> {
+        if let Some((of, path)) = &self.folder {
+            return Some(Line::Folder(*of, path.clone()));
+        }
+        let here = if matches!(self.here, Here::Memories(_)) { Here::Memories(None) } else { self.here };
+        (!matches!(self.shown, Shown::Editor(_))).then_some(Line::To(here))
+    }
+
+    fn on_key(&mut self, key: &ListKey<Line>, window: &mut Window, cx: &mut Context<Self>) {
+        let card = |here: &Here| match here {
+            Here::Page(of, id) => self.card(*of, *id).cloned(),
+            _ => None,
+        };
+        match key {
+            ListKey::Select(Line::To(here)) => self.go(*here, window, cx),
+            ListKey::Select(Line::Folder(of, path)) => {
+                self.folder = Some((*of, path.clone()));
+                cx.notify();
+            }
+            ListKey::Open(Line::To(here)) => match card(here) {
+                Some(card) => hub_app::open_window(thing(&card), cx),
+                None => window.focus_next(cx),
+            },
+            ListKey::Open(Line::Folder(of, path)) => self.fold(*of, path, None, cx),
+            ListKey::Rename(Line::To(here)) => {
+                if let Some(card) = card(here) {
+                    rename(&card, window, cx);
+                }
+            }
+            ListKey::Delete(Line::To(here)) => {
+                if let Some(card) = card(here) {
+                    remove(&card, cx);
+                }
+            }
+            ListKey::Unfold(Line::Folder(of, path)) => self.fold(*of, path, Some(false), cx),
+            ListKey::Fold(Line::Folder(of, path)) if !self.is_folded(*of, path) => {
+                self.fold(*of, path, Some(true), cx);
+            }
+            // To the folder that it is in.
+            ListKey::Fold(line) => {
+                let above = match line {
+                    Line::Folder(of, path) => path.rsplit_once('/').map(|(above, _)| (*of, above.to_owned())),
+                    Line::To(here) => {
+                        card(here).filter(|card| !card.folder.is_empty()).map(|card| (card.of, card.folder))
+                    }
+                };
+                if let Some(above) = above {
+                    self.folder = Some(above);
+                    cx.notify();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn is_folded(&self, of: Audience, path: &str) -> bool {
+        self.folded.get(&of).is_some_and(|folded| folded.contains(path))
+    }
+
+    /// Hides what is in a folder, or shows it. `None` does whichever is not so.
+    fn fold(&mut self, of: Audience, path: &str, hides: Option<bool>, cx: &mut Context<Self>) {
+        let hides = hides.unwrap_or(!self.is_folded(of, path));
+        let folded = self.folded.entry(of).or_default();
+        if hides {
+            folded.insert(path.to_owned())
+        } else {
+            folded.remove(path)
+        };
+        cx.notify();
+    }
+
+    fn everything(&self, lines: &mut Lines, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let at = self.selected();
+        let mut place = |id: &'static str, icon, name: &'static str, here: Here, cx: &mut Context<Self>| {
+            let line = Line::To(here);
+            let is_here = at.as_ref() == Some(&line);
+            lines.push((line, name.into()));
+            self.keys
+                .item(id, icon, name, is_here, cx)
                 .on_click(cx.listener(move |this, _, window, cx| this.go(here, window, cx)))
                 .into_any_element()
         };
@@ -378,8 +487,14 @@ impl WikiPages {
             let rows = rows(own, self.folded.get(&of).unwrap_or(&none));
             for row in rows {
                 all.push(match row {
-                    Row::Folder { path, name, depth, is_open } => self.folder(of, path, name, depth, is_open, cx),
-                    Row::Page { card, depth } => self.line(card, depth, None, cx),
+                    Row::Folder { path, name, depth, is_open } => {
+                        lines.push((Line::Folder(of, path.clone()), name.clone().into()));
+                        self.folder(of, path, name, depth, is_open, cx)
+                    }
+                    Row::Page { card, depth } => {
+                        lines.push((Line::To(Here::Page(card.of, card.id)), card.name.clone().into()));
+                        self.line(card, depth, None, cx)
+                    }
                 });
             }
         }
@@ -425,7 +540,10 @@ impl WikiPages {
         let c = cx.style().colors.clone();
         let arrow = if is_open { Icon::ChevronDown } else { Icon::ChevronRight };
         let (folding, shared) = (path.clone(), path.clone());
-        side_item(format!("{of}-{path}"), arrow, name, None, false, cx)
+        let is_here = self.folder.as_ref().is_some_and(|(whose, at)| *whose == of && *at == path);
+        let page = cx.weak_entity();
+        self.keys
+            .item(format!("{of}-{path}"), arrow, name, is_here, cx)
             .pl(px(DEEPER * depth as f32 + 10.))
             .drag_over::<DraggedPage>(move |this, dragged, _, _| match dragged.0.of == of {
                 true => this.bg(c.selected).text_color(c.accent_text),
@@ -436,18 +554,18 @@ impl WikiPages {
                     this.move_page(card, path.clone(), cx);
                 }
             }))
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                    this.folder_menu(of, shared.clone(), event.position, window, cx);
-                }),
-            )
+            .right_click_menu(move |_, cx| {
+                let deeds = page.upgrade().map(|page| page.read(cx).folder_deeds(of, &shared));
+                let (options, run) = deeds.map_or((Vec::new(), None), |(options, run)| (options, Some(run)));
+                (options, move |index: usize, window: &mut Window, cx: &mut App| {
+                    if let Some(run) = &run {
+                        run(index, window, cx);
+                    }
+                })
+            })
             .on_click(cx.listener(move |this, _, _, cx| {
-                let folded = this.folded.entry(of).or_default();
-                if !folded.remove(&folding) {
-                    folded.insert(folding.clone());
-                }
-                cx.notify();
+                this.folder = Some((of, folding.clone()));
+                this.fold(of, &folding, None, cx);
             }))
             .into_any_element()
     }
@@ -457,14 +575,12 @@ impl WikiPages {
         let style = cx.style();
         let c = &style.colors;
         let here = Here::Page(card.of, card.id);
-        let is_here = self.here == here && !matches!(self.shown, Shown::Editor(_));
-        let (held, menu_of) = (card.clone(), card.clone());
+        let is_here = self.selected() == Some(Line::To(here));
+        let (held, menu_of, opens) = (card.clone(), card.clone(), card.clone());
         let is_result = text.is_some();
         div()
             .id(card.id)
-            .role(gpui_kit::Role::Tab)
             .aria_label(card.name.clone())
-            .aria_selected(is_here)
             .flex()
             .flex_none()
             .items_center()
@@ -473,14 +589,12 @@ impl WikiPages {
             .pl(px(DEEPER * depth as f32 + 10.))
             .pr(px(10.))
             .when(text.is_some(), |this| this.py(px(5.)))
-            .map(|this| to_go_to(this, is_here, cx))
-            .on_click(cx.listener(move |this, _, window, cx| this.go(here, window, cx)))
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                    this.menu(&menu_of, event.position, window, cx);
-                }),
-            )
+            .map(|this| self.keys.row(this, is_here, cx))
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| match event.click_count() {
+                2 => hub_app::open_window(thing(&opens), cx),
+                _ => this.go(here, window, cx),
+            }))
+            .right_click_menu(move |_, _| deeds(&menu_of))
             .on_drag(DraggedPage(held), |DraggedPage(card), at, _, cx| {
                 cx.new(|_| Held { name: card.name.clone().into(), at })
             })
@@ -504,29 +618,10 @@ impl WikiPages {
             .into_any_element()
     }
 
-    fn menu(&self, card: &WikiCard, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
-        let options = vec![
-            Picked::from("Open in new tab").icon(Icon::Named("tab-add")),
-            Picked::from("Open in new window").icon(Icon::Apart),
-            Picked::from("Share").icon(Icon::Named("share")).divided(),
-        ];
-        let (here, id) = (Here::Page(card.of, card.id), card.id);
-        let title = SharedString::from(card.name.clone());
-        let pick = move |index: usize, window: &mut Window, cx: &mut App| {
-            let thing = || crate::thing_at(here, title.clone());
-            match index {
-                0 => hub_app::open_tab(thing(), window, cx),
-                1 => hub_app::open_window(thing(), cx),
-                _ => share(ToShare::new(homes::WIKI, id, title.clone()), window, cx),
-            }
-        };
-        open_menu(at, options, pick, window, cx);
-    }
-
-    /// Shares the pages that are in the folder now. The folder is where they are, and nothing by itself.
-    fn folder_menu(&self, of: Audience, path: String, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+    /// What can be done with the pages that are in the folder now. The folder is where they are, and nothing by itself.
+    fn folder_deeds(&self, of: Audience, path: &str) -> (Vec<Picked>, impl Fn(usize, &mut Window, &mut App) + use<>) {
         let cards = self.cards.ready().map_or(&[][..], |cards| cards).iter();
-        let folder = search_key(&path);
+        let folder = search_key(path);
         let is_in = |card: &&WikiCard| {
             let there = search_key(&card.folder);
             let below = there.strip_prefix(folder.as_str());
@@ -534,14 +629,14 @@ impl WikiPages {
         };
         let pages: Vec<(Uuid, Audience)> = cards.filter(is_in).map(|card| (card.id, card.of)).collect();
         let name = path.rsplit('/').next().unwrap_or_default().to_owned();
-        let pick = move |_: usize, window: &mut Window, cx: &mut App| {
+        let run = move |_: usize, window: &mut Window, cx: &mut App| {
             let what = format!("“{name}” ({})", many(pages.len(), "page", "pages"));
             share(ToShare::all(homes::WIKI, pages.clone(), what), window, cx);
         };
-        open_menu(at, vec![Picked::from("Share").icon(Icon::Named("share"))], pick, window, cx);
+        (vec![Picked::from("Share").icon(Icon::Named("share"))], run)
     }
 
-    fn results(&self, words: &str, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn results(&self, words: &str, lines: &mut Lines, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let cards = self.cards.ready().map_or(&[][..], |cards| cards);
         let named: Vec<&WikiCard> = cards.iter().filter(|card| fits(card, words)).collect();
         let found = self.found.iter().flat_map(|(_, found)| found).filter_map(|found| {
@@ -557,7 +652,11 @@ impl WikiPages {
             return if is_done { vec![nothing.into_any_element()] } else { Vec::new() };
         }
         let named = named.into_iter().map(|card| (card, card.about.clone()));
-        named.chain(found).map(|(card, text)| self.line(card, 0, Some(text), cx)).collect()
+        let all = named.chain(found).map(|(card, text)| {
+            lines.push((Line::To(Here::Page(card.of, card.id)), card.name.clone().into()));
+            self.line(card, 0, Some(text), cx)
+        });
+        all.collect()
     }
 }
 

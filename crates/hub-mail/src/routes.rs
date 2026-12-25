@@ -10,10 +10,10 @@ use hub_protocol::{
     Destination, File, ProblemCode,
     accounts::{BeginSignIn, FinishSignIn, Service, SignInPage},
     mail::{
-        AnswerInvitation, Away, ChangeThreads, Counts, Draft, DraftContent, Erase, Erased, FileLook, FindNews,
-        FindThreads, FoundService, Invitation, LARGEST_MAIL, Label, MailNews, MailPage, Mailbox, MailboxDetails,
-        NewDraft, NewLabel, NewMailbox, NewRule, Overview, Party, Rule, RuleDetails, SendDraft, StopSubscription,
-        Subscription, Template, TemplateContent, Thread, Threads, TriedRule, Wish,
+        AboutAddress, AnswerInvitation, Away, ChangeThreads, Counts, Draft, DraftContent, Erase, Erased, FileLook,
+        FindNews, FindThreads, FoundService, Invitation, LARGEST_MAIL, Label, MailNews, MailPage, Mailbox,
+        MailboxDetails, NewDraft, NewLabel, NewMailbox, NewRule, Overview, Party, Rule, RuleDetails, SendDraft,
+        StopSubscription, Subscription, Template, TemplateContent, Thread, Threads, TriedRule, Wish,
     },
     papers::Paper,
 };
@@ -69,6 +69,7 @@ pub fn router(gate: Gate, mail: Mail) -> Router {
         .route("/mail/templates", get(templates).post(add_template))
         .route("/mail/templates/{id}", put(change_template).delete(remove_template))
         .route("/mail/people", get(people))
+        .route("/mail/about-address", get(about_address))
         .route("/mail/drafts", get(drafts).post(begin_draft))
         .route("/mail/drafts/{id}", get(draft).put(change_draft).delete(remove_draft))
         .route("/mail/drafts/{id}/write", post(write))
@@ -260,6 +261,21 @@ struct Beginning {
 
 async fn people(State(mail): State<Mail>, me: SignedIn, Query(query): Query<Beginning>) -> Reply<Vec<Party>> {
     Ok(Json(mail.people(reader(&me), &query.beginning).await?))
+}
+
+#[derive(Deserialize)]
+struct WhichAddress {
+    address: String,
+    #[serde(default)]
+    name: String,
+}
+
+async fn about_address(
+    State(mail): State<Mail>,
+    me: SignedIn,
+    Query(WhichAddress { address, name }): Query<WhichAddress>,
+) -> Reply<AboutAddress> {
+    Ok(Json(mail.about(reader(&me), &address, &name).await?))
 }
 
 async fn drafts(State(mail): State<Mail>, me: SignedIn) -> Reply<Vec<Draft>> {

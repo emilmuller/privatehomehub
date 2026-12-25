@@ -10,8 +10,8 @@ use gpui_kit::{
 use hub_app::{DraggedFiles, go_to, seen_by_icon, seen_by_whom, words};
 use hub_client::protocol::{File, FileKind};
 use hub_ui::{
-    ActiveStyle, Button, Field, FileIcon, Icon, Picked, StyledText, Toolbar, high, is_searching, menu, open_menu,
-    page_width, status_bar,
+    ActiveStyle, Button, Field, FileIcon, Icon, OnGlass, Picked, StyledText, Toolbar, glass, high, is_searching, menu,
+    open_menu, page_width, status_bar, wide,
 };
 
 use super::{Explorer, keys::keys, places::Where, spans, things};
@@ -32,7 +32,7 @@ const ROOM_FOR_WAYS: f32 = 480.;
 
 /// What the search takes of the room while nobody uses it.
 fn search_width(room: f32) -> f32 {
-    if room < ROOM_FOR_SEARCH { 40. } else { (room * 0.26).clamp(172., 340.) }
+    if room < wide(ROOM_FOR_SEARCH).as_f32() { 40. } else { (room * 0.26).clamp(172., 340.) }
 }
 
 impl Explorer {
@@ -47,7 +47,7 @@ impl Explorer {
             step("back", "back", &format!("Back ({})", keys("Alt+Left")), !self.back.is_empty())
                 .on_click(cx.listener(|this, _, window, cx| this.go_back(window, cx))),
         );
-        let ways = match room < ROOM_FOR_WAYS {
+        let ways = match room < wide(ROOM_FOR_WAYS).as_f32() {
             true => ways,
             false => ways
                 .child(
@@ -71,7 +71,7 @@ impl Explorer {
             .child(ways)
             .child(path);
         // With little room the search is a button, and takes the place of the path while somebody uses it.
-        let (is_tight, is_searching) = (room < ROOM_FOR_SEARCH, is_searching(&self.search, window, cx));
+        let (is_tight, is_searching) = (room < wide(ROOM_FOR_SEARCH).as_f32(), is_searching(&self.search, window, cx));
         let search = Field::new(&self.search, "Search").bare().icon(Icon::Search);
         // What can be done here comes below, and belongs to it.
         let toolbar = Toolbar::new("").inner().places("Folders").bare();
@@ -311,11 +311,8 @@ impl Explorer {
                 .w_full()
                 .min_w(px(320.))
                 .p(px(5.))
-                .rounded(px(9.))
-                .bg(c.flyout)
-                .border_1()
-                .border_color(c.card_border)
-                .shadow_lg()
+                .rounded(px(12.))
+                .on_glass(glass(px(12.)).thick(0.6))
                 .children(offers);
             deferred(list).with_priority(2)
         });

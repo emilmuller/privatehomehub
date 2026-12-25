@@ -6,7 +6,7 @@ use hub_protocol::Audience;
 use serde_json::Map;
 use uuid::Uuid;
 
-use crate::{Asking, FROM_THE_HUB, Kept, ScreenError, Screens, Task, list, run::run};
+use crate::{Asking, Kept, ScreenError, Screens, Task, list, run::run};
 
 /// Where a page comes from.
 pub(crate) struct Origin {
@@ -17,12 +17,10 @@ pub(crate) struct Origin {
 }
 
 pub(crate) async fn origin(kept: &Kept) -> Result<Origin, ScreenError> {
-    let query = "select coalesce(bool_or(why = any($2)), false), (array_agg(made_by order by id))[1] from screens where screen = $1";
-    let (is_included, made_by) = sqlx::query_as(query)
-        .bind(kept.row.screen)
-        .bind(&FROM_THE_HUB[..])
-        .fetch_one(&mut *kept.home.connection().await?)
-        .await?;
+    let query =
+        "select coalesce(bool_or(from_hub), false), (array_agg(made_by order by id))[1] from screens where screen = $1";
+    let (is_included, made_by) =
+        sqlx::query_as(query).bind(kept.row.screen).fetch_one(&mut *kept.home.connection().await?).await?;
     Ok(Origin { is_included, made_by })
 }
 

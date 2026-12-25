@@ -17,7 +17,7 @@ use hub_glass::{Light, Range, Shadow};
 use crate::{
     ActiveStyle, Style,
     colors::clear,
-    has_scene,
+    ground, has_scene,
     motion::{blend, settle},
     outside::{Foot, Frosted, MELTS},
     system::lets_through,
@@ -174,15 +174,22 @@ impl Glass {
         Shadow { down: (2. + 6. * height) * unit, blur: (4. + 10. * height) * unit, dark }
     }
 
-    fn paint(self, bounds: Bounds<Pixels>, window: &mut Window, cx: &App) {
+    fn paint(self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
         self.paint_in(bounds, &cx.style(), window, cx);
     }
 
-    fn paint_in(self, bounds: Bounds<Pixels>, style: &Style, window: &mut Window, cx: &App) {
+    fn paint_in(self, bounds: Bounds<Pixels>, style: &Style, window: &mut Window, cx: &mut App) {
         if !is_glass(window, cx) {
             return self.paint_paper(bounds, style, window);
         }
-        let material = self.material(window.scale_factor(), style);
+        // Something that has left its window lies on nothing that can be seen here. It gets the ground of the window, which
+        // is what glass this thick would show anyway.
+        let is_beyond = window.beyond_window_area().is_some();
+        if is_beyond && !self.is_clear {
+            ground::paint(bounds, self.corners, window, cx);
+        }
+        let mut material = self.material(window.scale_factor(), style);
+        material.sees_through &= !is_beyond;
         // Panes that are made of the same are the same to the renderer, wherever they are and however large.
         let name = ElementId::NamedInteger("glass".into(), material.fingerprint());
         window.with_global_id(name, |id, window| {

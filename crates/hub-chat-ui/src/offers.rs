@@ -184,6 +184,7 @@ pub fn step_in(settings: &mut AiSettings, name: String) {
 pub fn remove(settings: &mut AiSettings, name: &str) {
     settings.models.retain(|model| model.name != name);
     settings.standins.retain(|standin| standin != name);
+    settings.uses.retain(|_, model| model != name);
     if settings.small_model.as_deref() == Some(name) {
         settings.small_model = None;
     }
