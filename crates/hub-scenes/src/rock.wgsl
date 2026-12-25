@@ -98,7 +98,7 @@ fn ball(in: Corner) -> @location(0) vec4f {
     let lit = (dusty * mix(0.62, 0.44, is_mars) + into * mix(0.5, 0.62, is_mars)) * day;
     let warm = mix(vec3f(1.0, 0.985, 0.96), vec3f(1.0, 0.93, 0.85), is_mars);
     // The map of Mars has richer colors than cameras close to it see. Its dust is the brown of caramel.
-    let caramel = dot(base, vec3f(0.42, 0.50, 0.08)) * vec3f(1.42, 0.84, 0.51);
+    let caramel = dot(base, vec3f(0.42, 0.50, 0.08)) * vec3f(1.50, 0.79, 0.43);
     let ground = mix(base * 1.9, mix(base, caramel, 0.74) * 1.16, is_mars);
     var light = ground * lit * warm * 1.75;
     // Light from the earth, so that the rest is not only black.

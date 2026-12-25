@@ -44,7 +44,7 @@ pub fn themes() -> &'static [Theme] {
             },
             Theme {
                 when: Some(When::Season(Season::Autumn)),
-                ..theme("autumn", "Autumn", "Beeches in the mist", [0x1c130c, 0xf7efe4, 0xb4561f], Scene::Photo(AUTUMN))
+                ..theme("autumn", "Autumn", "Beeches in the mist", [0x1c130c, 0xf7efe4, 0xa5452f], Scene::Photo(AUTUMN))
             },
             Theme {
                 when: Some(When::Holiday(Holiday { day: "christmas-day", before: 24, after: 2 })),
@@ -52,7 +52,7 @@ pub fn themes() -> &'static [Theme] {
                     "christmas",
                     "Christmas",
                     "A church in the snow",
-                    [0x0d1828, 0xeaf0f7, 0xc08a2e],
+                    [0x0d1828, 0xeaf0f7, 0x2c7a54],
                     Scene::Photo(CHRISTMAS),
                 )
             },
@@ -62,7 +62,7 @@ pub fn themes() -> &'static [Theme] {
                     "diwali",
                     "Diwali",
                     "City Palace in Udaipur",
-                    [0x0b1530, 0xeef1fa, 0xc4701a],
+                    [0x0b1530, 0xeef1fa, 0x8449bd],
                     Scene::Photo(DIWALI),
                 )
             },
