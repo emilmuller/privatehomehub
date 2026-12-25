@@ -236,7 +236,7 @@ impl Noticed {
             let open = Button::new(("open", number), "Open chat");
             buttons.push(open.on_click(cx.listener(move |_, _, _, cx| cx.emit(ShowChat(conversation)))));
         }
-        let text = if text.is_empty() && idea.is_shared { "Nothing had to be done.".into() } else { text };
+        let text = if text.is_empty() && idea.is_shared { "No changes needed.".into() } else { text };
         let details = div()
             .flex()
             .flex_col()

@@ -1,7 +1,7 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, SharedString, Window, div, px};
 use hub_client::protocol::calendar::Occurrence;
-use hub_ui::{ActiveStyle, Icon, PAGE_WIDTH, StyledText, region};
+use hub_ui::{ActiveStyle, Icon, PAGE_WIDTH, Scrolls, StyledText, region};
 use jiff::civil::Date;
 
 use crate::{
@@ -46,7 +46,7 @@ pub fn draw(page: &CalendarPage, window: &mut Window, cx: &mut Context<CalendarP
     div()
         .id("agenda")
         .size_full()
-        .overflow_y_scroll()
+        .scrolls()
         .when(empty, |this| {
             this.child(
                 div()

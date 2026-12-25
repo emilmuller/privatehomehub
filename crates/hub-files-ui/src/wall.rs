@@ -122,6 +122,28 @@ impl Wall {
         })
     }
 
+    /// The photo above (`way` is negative) or below another one: the one that is closest to it in the next row, or in the
+    /// row that is at least so far away. None if there are no more rows.
+    pub fn beyond(&self, index: usize, way: f32) -> Option<usize> {
+        let (left, top, width, height) = self.find(index)?;
+        let middle = left + width / 2.;
+        let closest = |strip: &Strip| match &strip.what {
+            What::Photos(cells) => {
+                let away = |cell: &Cell| (cell.left + cell.width / 2. - middle).abs();
+                cells.iter().min_by(|a, b| away(a).total_cmp(&away(b))).map(|cell| cell.index)
+            }
+            What::Month(..) => None,
+        };
+        let there = top + height / 2. + way;
+        if way < 0. {
+            let above = |strip: &&Strip| strip.top < top && strip.top <= there;
+            self.strips.iter().rev().filter(above).find_map(closest)
+        } else {
+            let below = |strip: &&Strip| strip.top > top && strip.top + strip.height >= there;
+            self.strips.iter().filter(below).find_map(closest)
+        }
+    }
+
     /// The month at some height.
     pub fn month_at(&self, y: f32) -> Option<Date> {
         let end = self.strips.partition_point(|strip| strip.top <= y).max(1).min(self.strips.len());
@@ -184,6 +206,15 @@ mod tests {
         assert_eq!(seen, (0..photos.len()).collect::<Vec<_>>());
         let (left, top, width, height) = wall.find(4).unwrap();
         assert!((width / height - 1.5).abs() < 0.01 && left >= 0.0 && top >= 0.0);
+        // Every step down ends in the next row, near where it began, and the way up leads back.
+        let (mut at, mut rows) = (0, 1);
+        while let Some(next) = wall.beyond(at, 1.0) {
+            assert!(wall.find(next).unwrap().1 > wall.find(at).unwrap().1);
+            (at, rows) = (next, rows + 1);
+        }
+        assert_eq!(rows, wall.strips.len());
+        assert_eq!(wall.beyond(at, -5000.0), None);
+        assert_eq!(std::iter::successors(Some(at), |at| wall.beyond(*at, -1.0)).count(), rows);
         // A frame within one photo, one over everything, and one in the gap after a photo.
         let touched = |a, b| wall.touched(a, b).collect::<Vec<_>>();
         assert_eq!(touched((left + 1.0, top + 1.0), (left + 2.0, top + 2.0)), [4]);

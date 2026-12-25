@@ -8,6 +8,7 @@ use std::{
     time::Duration,
 };
 
+use gpui_kit::base::Theme as BaseTheme;
 use gpui_kit::component::{Theme, highlighter::HighlightTheme};
 use gpui_kit::{
     App, Background, ColorSpace, Context, FontWeight, Global, Hsla, Pixels, SharedString, Styled, Subscription, Window,
@@ -22,6 +23,7 @@ use crate::{
     colors::Colors,
     motion::blend,
     outside::{Place, Sky, Weather},
+    scroll::bars,
     system::{self, Accent, System},
 };
 
@@ -498,10 +500,8 @@ fn apply(system: WindowAppearance, cx: &mut App) {
         // The colors of changed lines.
         theme.colors.success = colors.added_line;
         theme.colors.danger = colors.removed_line;
-        theme.colors.scrollbar = gpui_kit::transparent_black();
-        theme.colors.scrollbar_thumb = colors.text_disabled;
-        theme.colors.scrollbar_thumb_hover = colors.text_tertiary;
     });
+    BaseTheme::global_mut(cx).scrollbar = bars(&style.colors);
     cx.set_global(ActiveStyleGlobal(Arc::new(style), RefCell::default()));
     cx.refresh_windows();
 }

@@ -51,7 +51,11 @@ pub fn line(facts: &str) -> String {
         [first, .., last] => format!("{first} is the first event {day}, and {last} is the last."),
     };
     if let Some((name, plan)) = child {
-        said += &format!(" {name} has {plan}.");
+        // Many plans already say whose they are.
+        said += &match plan.to_lowercase().contains(&name.to_lowercase()) {
+            true => format!(" {}.", plan.replacen(") at ", ") is at ", 1)),
+            false => format!(" {name} has {plan}."),
+        };
     }
     let weather = facts.lines().find_map(|line| line.strip_prefix("Weather: ")).unwrap_or_default();
     if weather.contains("snow") {
@@ -78,6 +82,9 @@ mod tests {
         let facts =
             "Thursday, 7 January. That is today.\nTheir child Leo, without them: [1] 16:30 to 17:45: Football\n";
         assert_eq!(line(facts), "Nothing planned for you today. Leo has [Football](1) at 16:30.");
+        let facts =
+            "Thursday, 7 January. That is today.\nTheir child Leo, without them: [1] 17:00 to 18:00: Judo with Leo\n";
+        assert_eq!(line(facts), "Nothing planned for you today. [Judo with Leo](1) is at 17:00.");
         assert_eq!(natures("1 football with leo\n2 lunch\n3 leo's class trip"), "1 O\n2 -\n3 H\n");
     }
 }

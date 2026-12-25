@@ -3,13 +3,14 @@
 //!
 //! - [`online`] runs a call to the hub and brings the answer back to the user interface.
 //! - [`Loaded`] is something that comes from the hub and may still be on its way. [`Loaded::follow`] keeps it up to date
-//!   when somebody else changes it.
+//!   when somebody else changes it, and [`could_not_load`] says that it did not come, with a way to try again.
 //! - A [`Thing`] is what a window or a tab shows, such as a section, a chat or a photo. [`show`] opens it, or finds the
 //!   window that has it already. [`now_showing`] says that a page shows something else now.
 //! - [`keep`] holds on to something for as long as somebody is signed in, and [`keep_in`] for as long as its tab is open.
 //! - [`keep_half_written`] remembers what somebody has begun to write, for when they come back to it.
 //! - [`own_folder`] is where the app keeps what belongs to whoever is signed in.
-//! - [`can_undo`] lets people take back what they did, and [`gone`] also says so.
+//! - [`can_undo`] lets people take back what they did, and [`gone`] also says so. [`did_not_work`] says that it didn't
+//!   work.
 //! - [`Account`] is who is signed in.
 //! - [`HubIs`] says whether the hub answers. While it does not, pages go on with what this computer kept of its answers.
 //! - [`HomeLocation`] is where the family lives, and [`HomeWeather`] what it is like outside.
@@ -73,13 +74,13 @@ pub use half_written::{half_written, keep_half_written};
 pub use hub_ui::Sign;
 pub use in_use::{StaysOn, begin_to_use, keep_screen_on, longest_pause, stay_on};
 pub use kept::{keep, keep_in, kept, let_go};
-pub use loaded::Loaded;
-pub use news::{HubIs, every_minute, last_heard, on_any_change, on_change};
+pub use loaded::{Loaded, TryAgain, could_not_load};
+pub use news::{HubIs, every_minute, fetch_again, last_heard, on_any_change, on_change, on_fetch_again};
 pub use nudge::{
     About, Line, Nudge, Reveals, Says, Watched, choose_to_reveal, chosen_to_reveal, line, nudge, nudge_all, nudges,
     others_watch, reveals, take_back, tell_about, tells_about,
 };
-pub use online::{Online, follow, online, run_with, runtime};
+pub use online::{Online, ask_hub, follow, online, run_with, runtime, soon};
 pub use own::{copies_of, forget_account, own_folder};
 pub use place_search::{PlacePicked, PlaceSearch};
 pub use reference::{Go, Reference, Ways, icon_of_kind};

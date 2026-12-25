@@ -32,8 +32,8 @@ impl Render for Welcome {
                 .child(ENVELOPE.size(px(76.)))
                 .child(div().text_title(&style).child("Your email, sorted for you"))
                 .child(div().text_body(&style).text_color(c.text_secondary).child(
-                    "Add your mailbox. Your assistant moves newsletters out of the way, summarizes messages and helps \
-                     you write replies.",
+                    "Add your mailbox. Your assistant separates newsletters from personal mail, summarizes messages \
+                     and helps you write replies.",
                 ))
                 .child(div().pt(px(10.)).w(px(470.)).child(service_tiles(&services, pick, cx)))
                 .child(

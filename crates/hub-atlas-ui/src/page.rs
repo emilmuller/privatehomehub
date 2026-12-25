@@ -22,7 +22,7 @@ use hub_files_ui::{Pictures, show_photos};
 use hub_map::{Palette, Sight, Spot};
 use hub_map_ui::{MapEvent, MapView, Marker, Wish, on_wish, show_on_map, symbol, take_wish};
 use hub_messages_ui::{FindOnMap, ShareWhere, Sharers, find_people_on_map};
-use hub_ui::{ActiveStyle, AfterClick, Icon, NameForm, Toolbar, ask_name, close_dialog, open_list, screen, with_list};
+use hub_ui::{ActiveStyle, AfterClick, AskName, Icon, Toolbar, open_list, screen, with_list};
 use jiff::{ToSpan, ZonedDateTime};
 use uuid::Uuid;
 
@@ -652,14 +652,11 @@ impl MapPage {
     pub(crate) fn rename(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
         let Some(saved) = self.saved.ready().and_then(|all| all.iter().find(|saved| saved.id == id)) else { return };
         let (now, this) = (saved.place.name.clone(), cx.entity().downgrade());
-        let make = move |window: &mut Window, cx: &mut Context<NameForm>| {
-            let form = NameForm::new("Name", "Save", window, cx, move |name, window, cx| {
-                close_dialog(window, cx);
-                let _ = this.update(cx, |this, cx| this.give_name(id, name, cx));
-            });
-            form.starting_with(&now, window, cx)
+        let save = move |name: String, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| this.give_name(id, name, cx));
+            Task::ready(Ok(()))
         };
-        ask_name("Rename place", make, window, cx);
+        AskName::new("Rename place", "Name", "Save").now(now).ask(save, |(), _, _| {}, window, cx);
     }
 
     fn give_name(&mut self, id: Uuid, name: String, cx: &mut Context<Self>) {

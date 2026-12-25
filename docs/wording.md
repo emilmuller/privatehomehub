@@ -59,7 +59,7 @@ One thing has one name, everywhere.
 | Tasks | What I do for you |
 | Fallback | Steps in when others don't answer |
 | Usage limit | It rests until next month |
-| Thinking: Low, Medium, High, Max | How much it thinks before it answers |
+| Thinking: Low, Medium, High, Max; Thought process | How much it thinks before it answers; Thought about it |
 | Context window, Base URL, API key | How much it reads at once, Address, Key |
 | Version history | How it came to this |
 | New window, New tab, Split view, Full screen, Always on top | Its own window, twice side by side, fill the screen, on top of everything else |
@@ -68,8 +68,9 @@ One thing has one name, everywhere.
 | Details, Info | More about, What to do with |
 | Owner | Whoever runs the hub |
 | Administrator | The hub's owner, for what every administrator can do |
+| Child account, Emergency contact, Passkey | (as they are) |
 | Managed by | Looked after by |
-| Visible to; Private; Everyone at home | Who sees it; Only you can see this; Everybody |
+| Visible to; Private; Everyone at home | Who sees it; Only you can see this, Only me; Everybody |
 | Members, Contact info | Who is in it, About this person |
 | Share location | Where you are |
 | Auto-organize | What it does by itself with photos |
@@ -80,7 +81,7 @@ One thing has one name, everywhere.
 | Couldn't load / save / send ... | could not be loaded, did not make it |
 | Loading, Sending, Uploading ... | On its way |
 
-Pages and settings are called: Home, Assistant, Calendar, Messages, Mail, Photos, Files, Posts, People, Map, Weather, Smart home and Other homes; under Settings the groups You, This computer, AI and Your hub, with Appearance, Sign-in and security, Files in Explorer, Remote access, Storage and backup (with the restore points) and Updates.
+Pages and settings are called: Home, Assistant, Calendar, Messages, Mail, Photos, Files, Posts, People, Map, Weather, Wiki, Smart home and Other homes; under Settings the groups You, This computer, AI and Your hub, with Appearance, Customize, Sign-in and security, Notifications, File Explorer, Your home (with remote access), AI models, Plugins, Connected apps, Storage and backup (with the restore points), Import, Export and Updates.
 
 ## The assistant
 

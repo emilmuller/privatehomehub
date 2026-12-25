@@ -17,7 +17,7 @@ An action can also switch something in the house: `use_device(id, "on")`, `use_d
 - `progress(0.4, { label, end: "4 of 10", color })`
 - `chart("line" | "bar" | "donut", labels, [{ name, values, color }], { unit })`
 - `empty(title, { icon, text, button: button(…) })` whenever there is nothing to show yet.
-- `button(label, act, { icon, primary, danger })`
+- `button(label, act, { icon, primary, danger, undo })`
 - `form([fields], act, { title, button })`. `field(name, label, { kind, value, options, placeholder, optional })`, kind is "text", "long", "number", "date", "time", "choice" or "switch". Options are texts or `{ value, label }`. Fields that are not optional have to be filled in.
 - `fields([fields], act)` the same without a button: it is saved as soon as someone changes something. For the details of one thing, such as what you add to an event.
 - `event(id, { day })` one event of the calendar, which people open and change right there. `day` says which one of those that repeat. `agenda(from, until, { calendars, text })` is what is on between two days. Both are always up to date, so do not write events out by hand.
@@ -27,7 +27,7 @@ An action can also switch something in the house: `use_device(id, "on")`, `use_d
 - `tabs(name, [options])` and `search(name, placeholder)` keep their value in `state[name]`, and `state[name]` is undefined until someone uses them.
 
 ## What a press does
-`act("name", { … }, { confirm: "Delete it for good?" })` runs an action. `dialog([fields], act(…), { title, button })` opens a form, for adding with many details and for changing. `set({ … })` changes the state. `screen("Name")` opens another screen. `share(id, name)` lets people choose who can see a thing, such as a list: it moves with everything that belongs to it, so give each thing that people could want to share an id in entities. `ask("…")` says something to the AI, such as "Suggest three dinners with what is in the pantry". As the act of a form or dialog it also passes on what was filled in.
+`act("name", { … }, { confirm: "Delete it for good?" })` runs an action. A button that deletes something needs a way back: `button("Delete", act("remove", { id }), { icon: "delete", undo: act("restore", { id, name, due }) })` with all it takes to put it back, and `remove` returns "“Milk” deleted", which appears next to Undo. Use `confirm` only for what cannot be put back. `dialog([fields], act(…), { title, button })` opens a form, for adding with many details and for changing. `set({ … })` changes the state. `screen("Name")` opens another screen. `share(id, name)` lets people choose who can see a thing, such as a list: it moves with everything that belongs to it, so give each thing that people could want to share an id in entities. `ask("…")` says something to the AI, such as "Suggest three dinners with what is in the pantry". As the act of a form or dialog it also passes on what was filled in.
 
 Colours: red, orange, yellow, green, teal, blue, purple, pink, gray.
 

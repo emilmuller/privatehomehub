@@ -21,7 +21,7 @@ use hub_client::protocol::search::{Find, Found};
 use hub_files_ui::Shelf;
 use hub_screens_ui::Screens;
 use hub_ui::{
-    ActiveStyle, FLOATING_SHADOW, Icon, Style, StyledText, floating_sheet, glides, high,
+    ActiveStyle, FLOATING_SHADOW, Icon, Scrolls, Style, StyledText, floating_sheet, glides, high,
     motion::{PAGE, settle},
     pt, remove_system_shadow, see_through, shortcut,
 };
@@ -738,7 +738,7 @@ impl Render for Finder {
                     .flex_col()
                     .min_h_0()
                     .p(px(6.))
-                    .overflow_y_scroll()
+                    .scrolls()
                     .track_scroll(&self.scroll)
                     .children(lines),
             );

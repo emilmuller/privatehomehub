@@ -5,12 +5,14 @@ use std::{rc::Rc, time::Duration};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Entity, Focusable, Pixels, Role, SharedString, Subscription, Task, Window, div, px,
-    uniform_list, white,
+    AnyElement, App, Context, Entity, Focusable, Pixels, Role, SharedString, Subscription, Task,
+    UniformListScrollHandle, Window, div, px, uniform_list, white,
 };
 use hub_app::{Account, Loaded, online, words};
 use hub_client::protocol::WallPhoto;
-use hub_ui::{ActiveStyle, Asked, Button, Field, Icon, StyledText, close_dialog, dialog_buttons, high, open_dialog};
+use hub_ui::{
+    ActiveStyle, Asked, Button, Field, Icon, StyledText, close_dialog, dialog_buttons, high, open_dialog, with_bar,
+};
 
 use crate::{
     cover::{follow, photo},
@@ -37,6 +39,7 @@ struct Choose {
     /// In the order in which they were picked.
     chosen: Vec<WallPhoto>,
     pictures: Entity<Pictures>,
+    scroll: UniformListScrollHandle,
     done: Done,
     _typing: Subscription,
 }
@@ -73,8 +76,8 @@ impl Choose {
             }
         });
         let pictures = follow(cx);
-        let newest = Loaded::Loading;
-        Self { newest, found: None, search, searching: None, chosen, pictures, done, _typing: typing }
+        let (newest, scroll) = (Loaded::Loading, UniformListScrollHandle::new());
+        Self { newest, found: None, search, searching: None, chosen, pictures, scroll, done, _typing: typing }
     }
 
     /// Searches once somebody stops typing for a moment.
@@ -185,7 +188,8 @@ impl Render for Choose {
                     });
                     rows.collect::<Vec<_>>()
                 });
-                uniform_list("photos", count.div_ceil(IN_A_ROW), rows).size_full().into_any_element()
+                let list = uniform_list("photos", count.div_ceil(IN_A_ROW), rows).track_scroll(&self.scroll);
+                with_bar(list.size_full(), &self.scroll).into_any_element()
             }
             other => other.show(cx, |_| div().into_any_element()),
         };

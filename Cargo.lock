@@ -7757,6 +7757,7 @@ version = "0.1.0"
 dependencies = [
  "blake3",
  "encoding_rs",
+ "futures",
  "gpui-kit",
  "hub-app",
  "hub-client",
@@ -8546,6 +8547,7 @@ dependencies = [
  "anyhow",
  "aws-lc-rs",
  "data-encoding",
+ "futures",
  "liblzma",
  "reqwest",
  "sqlx",

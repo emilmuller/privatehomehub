@@ -20,7 +20,7 @@ use hub_client::protocol::{Person, calendar::*, colors::GRAY, weather::Forecast}
 use hub_files_ui::Shelf;
 use hub_ui::{
     ActiveStyle, AfterClick, Button, Icon, Notice, Picked, Picture, Segmented, Tone, Toolbar, daylight::Days,
-    list_folds, list_room, menu, open_menu, page_width, region, screen, smooth, status_bar, with_list,
+    list_folds, list_room, menu, motion::Slides, open_menu, page_width, region, screen, smooth, status_bar, with_list,
 };
 use jiff::{
     ToSpan, ZonedDateTime,
@@ -36,7 +36,6 @@ use crate::{
     editor::Editor,
     layout,
     manage::CalendarEditor,
-    motion::slide_in,
     next,
     pull::Pull,
     quick::{Quick, QuickEvent},
@@ -948,7 +947,7 @@ impl Render for CalendarPage {
                     .relative()
                     .overflow_hidden()
                     .child(self.measure(cx))
-                    .child(slide_in(("view", count), from, content)),
+                    .child(div().size_full().child(content).slides(("view", count), from)),
             )
             .child(self.status(cx));
         let screen = screen(self.toolbar(shows_panel, folds, room, cx), body, cx);
