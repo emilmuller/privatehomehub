@@ -12,6 +12,7 @@ hub-accounts-ui.workspace = true
 hub-app.workspace = true
 hub-chat-ui.workspace = true
 hub-client.workspace = true
+hub-format.workspace = true
 hub-papers-ui.workspace = true
 hub-ui.workspace = true
 jiff.workspace = true

@@ -136,6 +136,19 @@ impl Post {
     fn put(&mut self, email: &str, folder: &str, raw: &[u8], flags: &[&str], came: Timestamp) -> Option<u32> {
         self.state += 1;
         let state = self.state;
+        let folders = &mut self.mailboxes.get_mut(email)?.folders;
+        // Where a folder has everything, it has each mail once, and the others are labels.
+        let is_all = |folder: &Folder| folder.mark.as_deref() == Some("\\All");
+        let is_left_out = |name: &str| ["Trash", "Spam"].iter().any(|left_out| name.ends_with(left_out));
+        if let Some(name) = folders.iter().find(|(_, folder)| is_all(folder)).map(|(name, _)| name.clone()) {
+            if let Some(known) = folders[&name].letters.iter().find(|letter| letter.raw == raw && name == folder) {
+                return Some(known.uid);
+            }
+            let is_there = folders[&name].letters.iter().any(|letter| letter.raw == raw);
+            if name != folder && !is_there && !is_left_out(folder) {
+                self.put(email, &name, raw, flags, came);
+            }
+        }
         let folder = self.mailboxes.get_mut(email)?.folders.get_mut(folder)?;
         let uid = folder.next_uid;
         folder.next_uid += 1;

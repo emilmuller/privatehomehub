@@ -25,8 +25,6 @@ use crate::{
 
 const SECONDS: u32 = 40;
 const FILM: Shape = Shape { width: WIDTH, height: HEIGHT, pace: PACE };
-/// As in the engine: when sound waits for longer than this, pictures wait for it.
-const TOGETHER: Duration = Duration::from_millis(70);
 
 struct Side {
     talk: Talk,
@@ -173,9 +171,8 @@ pub fn call(forecast: Forecast, film: &Path, said: &Path, results: &Path) {
                         println!("{:.2} s: a whole picture is wanted", (now - began.unwrap_or(now)).as_secs_f64());
                         camera.whole = true;
                     }
-                    Event::Picture(seat, kind, Picture { at: _, back, mut data }) => {
-                        let waits = Duration::from_millis(sides[n].talk.hearing(seat).waits.into());
-                        let due = (now + waits.saturating_sub(TOGETHER)).max(opened);
+                    Event::Picture(seat, kind, Picture { at: _, back, mut data }, shown) => {
+                        let due = shown.max(opened);
                         let number = data.split_off(data.len() - 4);
                         let number = u32::from_le_bytes(number.try_into().expect("four bytes"));
                         let work = Instant::now();

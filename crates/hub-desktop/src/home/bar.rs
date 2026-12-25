@@ -6,11 +6,12 @@ use gpui_kit::{Anchor, App, Context, SharedString, Window, div, px};
 use hub_app::{Account, all_doing};
 use hub_client::protocol::front::{HomeKind, HomeSize};
 use hub_files_ui::{PhotoOfTheDay, choose_picture};
-use hub_ui::{ActiveStyle, AssistantIcon, Busy, Button, Icon, Kind, Picked, Profile, StyledText, Toolbar, menu, pane};
+use hub_ui::{
+    ActiveStyle, AssistantIcon, Busy, Button, Icon, Kind, Picked, Profile, StyledText, Toolbar, menu, pane, shortcut,
+};
 
 use super::{Home, NARROW, Up};
 use crate::{
-    commands::keys,
     desktop::Going,
     remember::Person,
     search, share,
@@ -138,7 +139,7 @@ fn ask_field(window: f32, cx: &App) -> impl IntoElement + use<> {
                 .child("Search or ask anything"),
         )
         .when(window >= 900., |this| {
-            this.child(div().flex_none().text_caption(&style).text_color(c.text_tertiary).child(keys("Ctrl+K")))
+            this.child(div().flex_none().text_caption(&style).text_color(c.text_tertiary).child(shortcut("Ctrl+K")))
         })
 }
 

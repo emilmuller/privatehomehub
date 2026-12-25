@@ -149,6 +149,11 @@ const VOICE_ONLY: u32 = 100_000;
 /// When asking for a lost piece of a voice takes longer than this, the packets after it bring it sooner.
 const SHORT: Duration = Duration::from_millis(30);
 
+/// When asking for a lost piece of a picture takes longer than this, it needs spare ones.
+const QUICK: Duration = Duration::from_millis(120);
+/// ...and also when more than this share gets lost.
+const FEW: f64 = 0.04;
+
 /// How long a line looks for more room than it needs, see [`Line::look_for`].
 const FIRST: Duration = Duration::from_millis(1000);
 /// How often it looks for more in the first seconds, and later.
@@ -224,6 +229,7 @@ pub struct Line {
     told: f64,
     looks: Option<Looks>,
     now: Instant,
+    ends_there: bool,
     /// Whether everything that arrives is late.
     watch: Watch,
     /// What was sent piles up on the way.
@@ -454,6 +460,7 @@ impl Line {
             heard: BTreeMap::new(),
             repeats: VecDeque::new(),
             careful: None,
+            ends_there: false,
             sent: Sent { since: now, bytes: 0, new: 0, times: 1., rates: [0.; 2] },
             calm: None,
             losses: Losses::default(),
@@ -543,12 +550,13 @@ impl Line {
 
     /// Sends a packet. `time` is when it was recorded: in samples for sound, in 90,000ths of a second for pictures.
     pub fn send(&mut self, now: Instant, lane: Lane, time: u32, last: bool, data: Vec<u8>) {
+        let lost = self.loses_pictures();
         let number = self.numbers.entry(lane).or_insert_with(|| SeqNo::from(0));
         let kind = if lane.kind.is_picture() { PICTURE } else { SOUND };
         self.sent.add(now, data.len() + AROUND, !lane.again);
         let number = number.inc();
         let spares = if lane.kind.is_picture() && !lane.again {
-            self.spares.entry(lane).or_default().sent(*number as u16, time, &data, last, self.losses.now)
+            self.spares.entry(lane).or_default().sent(*number as u16, time, &data, last, lost)
         } else {
             Vec::new()
         };
@@ -565,6 +573,20 @@ impl Line {
         }
         // Among what is sent again, only spare packets are the last of something.
         spares.into_iter().for_each(|spare| self.send(now, Lane { again: true, ..lane }, time, true, spare));
+    }
+
+    /// The other end looks at the pictures itself. Nobody passes them on.
+    pub fn ends_there(&mut self) {
+        self.ends_there = true;
+    }
+
+    /// The share of the packets of pictures that gets lost and needs spare ones. When only a few get lost and the way is
+    /// short, asking for them is quick enough, because pictures wait a moment anyway to come evenly. Then all the room is
+    /// for what is new. If somebody else passes them on, that takes twice as long.
+    fn loses_pictures(&self) -> f64 {
+        let is_quick = self.round_trip.is_some_and(|trip| trip < QUICK);
+        let is_rare = self.losses.usual < FEW && self.losses.now < FEW * 4.;
+        if is_quick && is_rare && self.ends_there { 0. } else { self.losses.now }
     }
 
     /// Whether to say everything twice: things get lost, asking for them would take too long, and there is plenty of room.

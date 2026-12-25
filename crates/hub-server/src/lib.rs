@@ -365,6 +365,7 @@ impl Hub {
             live: live.clone(),
             sorter: mail_reader(agents.clone(), databases.vault.clone(), true),
             writer: mail_reader(agents.clone(), databases.vault.clone(), false),
+            tasks: tasks(agents.clone(), databases.vault.clone()),
             pretend: config.mail_service.clone(),
         })?;
         let posts = Posts::open(
@@ -707,6 +708,17 @@ fn mail_reader(agents: Agents, vault: Vault, is_small: bool) -> Box<hub_mail::As
                 Err(AskError::Ai(error)) => Err(error.into()),
                 other => Ok(other?),
             }
+        })
+    })
+}
+
+fn tasks(agents: Agents, vault: Vault) -> Box<hub_mail::AskTask> {
+    Box::new(move |user, task| {
+        let (agents, vault) = (agents.clone(), vault.clone());
+        Box::pin(async move {
+            let owner = vault.owners().await?.into_iter().find(|(known, _)| *known == user);
+            let (user, person) = owner.context("there is no such account")?;
+            agents.task(user, person, task).await
         })
     })
 }

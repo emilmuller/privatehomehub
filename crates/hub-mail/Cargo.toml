@@ -18,6 +18,7 @@ htmd.workspace = true
 hub-accounts.workspace = true
 hub-ai.workspace = true
 hub-files.workspace = true
+hub-format.workspace = true
 hub-home.workspace = true
 hub-index.workspace = true
 hub-internet.workspace = true

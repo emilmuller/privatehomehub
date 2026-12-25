@@ -2,6 +2,7 @@
 //!
 //! - [`voice`] carries sound through a network that loses things.
 //! - [`keys`] seals both on one device, to be opened on the others.
+//! - [`moment`] says when to show a picture.
 //! - [`budget`] splits what fits through between the voice and the pictures.
 //! - [`ring`] is how a call begins and ends.
 //! - [`guests`] is about people without an account, who join with a link.
@@ -17,6 +18,7 @@ pub use hub_line::{line, pieces, pretend, relay};
 pub mod budget;
 pub mod guests;
 pub mod keys;
+pub mod moment;
 mod opus;
 pub mod ring;
 pub mod talk;
