@@ -17,7 +17,7 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, Button, Card, Field, Icon, Notice, Picked, Reachable, RightClickMenu, Segmented, StyledText, Tone,
-    heading, page, pt, row,
+    heading, page, row,
 };
 use uuid::Uuid;
 
@@ -251,7 +251,7 @@ impl Mind {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .child(div().text_body(&style).line_height(pt(20.)).child(memo.text.clone()))
+                            .child(div().text_body(&style).child(memo.text.clone()))
                             .child(div().text_caption(&style).child(when)),
                     )
                     .child(

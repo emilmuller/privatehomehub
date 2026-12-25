@@ -6,7 +6,7 @@ use std::{
 
 use anyrender::ImageRenderer;
 use anyrender_vello_cpu::VelloCpuImageRenderer;
-use blitz_dom::{DocumentConfig, LocalName, NodeId, QualName, UserAgentStylesheet, ns};
+use blitz_dom::{DocumentConfig, LocalName, NodeData, NodeId, QualName, UserAgentStylesheet, ns};
 use blitz_html::HtmlDocument;
 use blitz_traits::{
     net::{NetHandler, NetProvider, Request},
@@ -33,7 +33,7 @@ const FAR: u32 = 6;
 
 /// What a page looks like if it does not say so.
 const PLAIN: &str = "
-    body { margin: 20px; font-family: 'Segoe UI', 'SF Pro Text', Inter, sans-serif; font-size: 14px; line-height: 1.45; }
+    body { margin: 20px; font-family: 'Segoe UI', 'SF Pro Text', Inter, sans-serif; font-size: 16px; line-height: 1.5; }
     img { max-width: 100%; }
     td, th { font-size: inherit; line-height: inherit; }
     /* The engine leaves out the room around words within a line, and most buttons in mails are such words. */
@@ -99,7 +99,7 @@ pub struct Drawing {
     document: HtmlDocument,
     pictures: Arc<Pictures>,
     look: Option<Look>,
-    /// How much smaller it is so that all of it fits.
+    /// How much larger it is for whoever reads it, or how much smaller so that all of it fits.
     zoom: f32,
     height: f32,
     /// Something changed that can make it look different.
@@ -174,18 +174,42 @@ impl Drawing {
     fn extent(&self) -> (f32, f32) {
         let root = self.document.root_element();
         let size = root.final_layout().size;
-        (size.width.max(root.scroll_width()), size.height.max(root.scroll_height()))
+        (self.right_edge(), size.height.max(root.scroll_height()))
+    }
+
+    /// How far to the right anything goes. The engine knows that for every box, but forgets it where a table is wider than
+    /// the cell around it, and many emails are a table of one width in the middle of another.
+    fn right_edge(&self) -> f32 {
+        let mut edge = 0_f32;
+        let mut left = vec![(self.document.root_element().id, 0.)];
+        while let Some((id, from)) = left.pop() {
+            let Some(node) = self.document.get_node(id) else { continue };
+            // Words belong to the box around them. What is placed freely does not begin where the box around it does.
+            let is_box = matches!(node.data, NodeData::Element(_) | NodeData::AnonymousBlock(_));
+            if !is_box || node.oof_containing_block.get().is_some() {
+                continue;
+            }
+            let layout = node.final_layout();
+            let from = from + layout.location.x;
+            edge = edge.max(from + layout.size.width);
+            // Nobody sees what such a box cuts off.
+            if !node.is_scroll_container() {
+                edge = edge.max(from + node.scroll_width());
+                left.extend(node.layout_children.borrow().iter().flatten().map(|child| (*child, from)));
+            }
+        }
+        edge
     }
 
     /// Says how high it is if it looks different now. None if it makes no sense.
     #[expect(clippy::option_option, reason = "nothing new is not a failure")]
     pub fn lay_out(&mut self) -> Option<Option<f32>> {
         let Some(look) = self.look.filter(|_| self.is_old) else { return Some(None) };
-        self.zoom = 1.;
+        self.zoom = look.text;
         self.set_width(&look);
         // Many pages are made for one width, and nobody wants to scroll to the side.
         let (width, _) = self.extent();
-        if width > look.width + 1. {
+        if width * self.zoom > look.width + 1. {
             self.zoom = (look.width / width).max(SMALLEST);
             self.set_width(&look);
         }
@@ -357,7 +381,7 @@ fn is_sane(document: &HtmlDocument) -> bool {
 mod tests {
     use super::*;
 
-    const LOOK: Look = Look { width: 600., scale: 1., paper: Paper::White, hides_earlier: false };
+    const LOOK: Look = Look { width: 600., scale: 1., text: 1., paper: Paper::White, hides_earlier: false };
 
     fn open(html: &str) -> Drawing {
         let mut drawing = Drawing::new(html).unwrap();
@@ -412,6 +436,30 @@ mod tests {
         let page =
             open("<body style='margin:0'><table width=1000 height=500 bgcolor=red><tr><td>Wide</td></tr></table>");
         assert!((page.zoom - 0.6).abs() < 0.01 && (page.height - 300.).abs() < 2., "{} {}", page.zoom, page.height);
+    }
+
+    #[test]
+    fn larger_text_makes_all_of_it_larger_as_far_as_it_fits() {
+        let html = "<body style='margin:0'><table width=400 height=100 bgcolor=red><tr><td>Narrow</td></tr></table>";
+        let mut page = open(html);
+        page.look(Look { text: 1.3, ..LOOK });
+        page.lay_out().unwrap().unwrap();
+        assert!((page.zoom - 1.3).abs() < 0.01 && (page.height - 130.).abs() < 2., "{} {}", page.zoom, page.height);
+        // Twice as large would be wider than there is room for.
+        page.look(Look { text: 2., ..LOOK });
+        page.lay_out().unwrap().unwrap();
+        assert!((page.zoom - 1.5).abs() < 0.01, "{}", page.zoom);
+    }
+
+    #[test]
+    fn a_table_inside_another_one_fits_as_well() {
+        let html = "<body style='margin:0'><table width='100%' cellspacing=0 cellpadding=0><tr><td align=center>
+            <table width=1000 height=500 bgcolor=red><tr><td>Wide</td></tr></table></td></tr></table>";
+        let page = open(html);
+        assert!((page.zoom - 0.6).abs() < 0.01, "{}", page.zoom);
+        // What a box cuts off does not count.
+        let page = open(&format!("<body style='margin:0'><div style='width:300px; overflow:hidden'>{html}</div>"));
+        assert!((page.zoom - 1.).abs() < 0.01, "{}", page.zoom);
     }
 
     #[test]

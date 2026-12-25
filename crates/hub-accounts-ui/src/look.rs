@@ -27,7 +27,7 @@ pub fn service_tile(service: &Service, size: Pixels, cx: &App) -> impl IntoEleme
         OTHER => Icon::Server.size(size * 0.48).plain().text_color(white()).into_any_element(),
         _ => {
             let letter = service.name.chars().take(1).collect::<String>();
-            div().text_size(size * 0.48).line_height(size).child(letter).into_any_element()
+            div().text_as_sign(0.48, size).child(letter).into_any_element()
         }
     };
     div()

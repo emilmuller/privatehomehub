@@ -8,7 +8,7 @@ use gpui_kit::{
 use hub_app::{HomePeople, drag_label};
 use hub_chat_ui::days::short_time;
 use hub_client::protocol::mail::{Draft, DraftState, Label, ThreadLine};
-use hub_ui::{ActiveStyle, Avatar, Icon, StyledText, high, pt};
+use hub_ui::{ActiveStyle, Avatar, Icon, StyledText, high};
 use jiff::ZonedDateTime;
 use uuid::Uuid;
 
@@ -76,14 +76,14 @@ fn sign(icon: Icon, color: Option<Hsla>) -> AnyElement {
 }
 
 fn state(words: &'static str, cx: &App) -> AnyElement {
-    let c = &cx.style().colors;
+    let style = cx.style();
+    let c = &style.colors;
     div()
         .flex_none()
         .px(px(7.))
         .rounded_full()
         .bg(c.waiting_background)
-        .text_size(pt(11.))
-        .line_height(pt(17.))
+        .text_fine(&style)
         .text_color(c.waiting_text)
         .child(words)
         .into_any_element()

@@ -136,8 +136,7 @@ impl Render for SkillWindow {
         let text = safe_links(TextView::new(&self.text))
             .selectable(true)
             .style(look::markdown(&style, cx))
-            .text_size(look::text_size(&style))
-            .line_height(look::line_height(&style))
+            .text_reading(&style)
             .text_color(style.colors.text);
         let history = self.history.show(cx, |all| {
             let rows = all.iter().enumerate().map(|(index, version)| {

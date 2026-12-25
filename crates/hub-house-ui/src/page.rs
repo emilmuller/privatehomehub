@@ -8,7 +8,7 @@ use hub_app::{Account, Hit, Loaded, could_not_load, go_to, keep_in};
 use hub_client::protocol::house::{Device, DeviceKind};
 use hub_ui::{
     ActiveStyle, AfterClick, Button, Edge, Icon, Kind, ListKey, ListKeys, Scrolls, Side, StyledText, Toolbar, Turn,
-    list_room, motion::Rise, page_width, paper, progress_ring, screen, side, side_heading, side_icon, side_item,
+    high, list_room, motion::Rise, page_width, paper, progress_ring, screen, side, side_heading, side_icon, side_item,
     side_title, smooth, with_list,
 };
 
@@ -287,7 +287,7 @@ fn readings(key: &str, devices: &[&Device], cx: &App) -> Option<Div> {
             .max_w_full()
             .items_center()
             .gap(px(8.))
-            .h(px(34.))
+            .h(high(34.))
             .pl(px(10.))
             .pr(px(13.))
             .rounded_full()
@@ -357,7 +357,7 @@ fn known(notes: Vec<Note>, all: &Rc<Vec<Device>>, cx: &App) -> Option<Div> {
             .max_w_full()
             .items_center()
             .gap(px(10.))
-            .h(px(44.))
+            .h(high(44.))
             .pl(px(14.))
             .pr(px(if has_button { 6. } else { 16. }))
             .rounded(px(12.))

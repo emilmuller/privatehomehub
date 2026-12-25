@@ -10,7 +10,7 @@ use gpui_kit::{
     ScrollEvent, ScrollStrategy, Task, UniformListScrollHandle, Window, canvas, div, px,
 };
 use hub_client::protocol::weather::{Forecast, WeatherHour};
-use hub_ui::{ActiveStyle, Button, Icon, Link, StyledText, over_photo, takes_steps};
+use hub_ui::{ActiveStyle, Button, Icon, Link, StyledText, high, over_photo, takes_steps};
 use jiff::{Timestamp, civil::Date, tz::TimeZone};
 
 use crate::{
@@ -23,13 +23,9 @@ use crate::{
 };
 
 const YR: &str = "https://www.yr.no";
-/// The line that says who made the forecast.
-const THANKS: f32 = 26.;
 const INSIDE: f32 = 8.;
 /// With less than this from side to side, only what has to be said about where the forecast is from has room.
 const ROOM_FOR_UNITS: f32 = 500.;
-/// The glass with everything in it.
-const GLASS: f32 = INSIDE + week::HEIGHT + 6. + strip::HEIGHT + THANKS;
 /// A window lower than this has no room for the facts, and one even lower none for the days either.
 const LOW: f32 = 610.;
 const LOWEST: f32 = 590.;
@@ -385,7 +381,7 @@ impl Stage {
             .flex()
             .items_center()
             .gap(px(4.))
-            .h(px(THANKS))
+            .h(px(thanks_high()))
             .px(px(14.))
             .text_caption(&style)
             .child(
@@ -431,8 +427,15 @@ impl Stage {
     }
 }
 
+/// The line that says who made the forecast.
+fn thanks_high() -> f32 {
+    high(26.).into()
+}
+
+/// The glass with everything in it.
 fn glass_height(has_days: bool) -> f32 {
-    if has_days { GLASS } else { strip::HEIGHT + THANKS }
+    let days = if has_days { INSIDE + week::height() + 6. } else { 0. };
+    days + strip::height() + thanks_high()
 }
 
 impl Focusable for Stage {

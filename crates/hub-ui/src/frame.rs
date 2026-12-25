@@ -32,9 +32,15 @@ use crate::{
 struct Around {
     /// How high the row of tabs is. It is the title bar then, with the buttons of the window.
     strip: Pixels,
-    /// What a list on the left takes that stays while pages change.
-    rail: Pixels,
+    /// What a list on the left takes that stays while pages change, at the usual text size.
+    rail: f32,
     has_menu: bool,
+}
+
+impl Around {
+    fn rail(&self) -> Pixels {
+        wide(self.rail)
+    }
 }
 
 #[derive(Default)]
@@ -67,9 +73,10 @@ pub fn set_strip(height: Pixels, window: &Window, cx: &mut App) {
     change_around(window, cx, |around| around.strip = height);
 }
 
-/// Says that the page in a window has a list on its left that is not part of it.
-pub fn set_rail(width: Pixels, window: &Window, cx: &mut App) {
-    change_around(window, cx, |around| around.rail = width);
+/// Says that the page in a window has a list on its left that is not part of it. It gets wider with larger text, as
+/// [`wide`] says.
+pub fn set_rail(usual: f32, window: &Window, cx: &mut App) {
+    change_around(window, cx, |around| around.rail = usual);
 }
 
 /// Forgets a window that is closed.
@@ -148,12 +155,13 @@ pub fn page_width(window: &Window, cx: &App) -> Pixels {
 
 /// The same with what is beside it, see [`Arranged`](crate::Arranged).
 pub(crate) fn whole_page_width(window: &Window, cx: &App) -> Pixels {
-    window.viewport_size().width - around(window, cx).rail
+    window.viewport_size().width - around(window, cx).rail()
 }
 
 /// Where the page is in its window.
 pub fn page_bounds(window: &Window, cx: &App) -> Bounds<Pixels> {
-    let Around { strip, rail, .. } = around(window, cx);
+    let around = around(window, cx);
+    let (strip, rail) = (around.strip, around.rail());
     let whole = window.viewport_size();
     Bounds { origin: point(rail, strip), size: size(whole.width - rail, whole.height - strip) }
 }
@@ -322,7 +330,7 @@ impl RenderOnce for Toolbar {
         let at_top = is_at_top(window, cx);
         let room = page_width(window, cx) - px(if inner { LIST } else { 0. });
         let is_stacked = self.detail.is_some() && name.is_none() && room < px(ROOM_FOR_ONE_LINE);
-        let menu = window_menu_button(window, cx).filter(|_| at_top && !inner && around(window, cx).rail <= px(0.));
+        let menu = window_menu_button(window, cx).filter(|_| at_top && !inner && around(window, cx).rail <= 0.);
         let sign = self.sign.filter(|_| menu.is_none() || !has_sign(window, cx));
         // In a narrow window a name that opens the list needs all of the room.
         let is_told = name.is_none() || room >= px(ROOM_FOR_ONE_LINE);
@@ -550,9 +558,9 @@ fn edge(window: &Window, cx: &App) -> Pixels {
     let at_top = around.strip <= px(0.);
     match cx.style().platform {
         // The traffic lights of macOS stand here.
-        Platform::MacOs if at_top && around.rail <= px(0.) => px(84.),
+        Platform::MacOs if at_top && around.rail <= 0. => px(84.),
         // The button in the corner has room of its own around it.
-        _ if at_top && around.has_menu && around.rail <= px(0.) => px(9.),
+        _ if at_top && around.has_menu && around.rail <= 0. => px(9.),
         _ => px(16.),
     }
 }
