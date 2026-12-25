@@ -202,8 +202,8 @@ impl Welcome {
             many => format!("The {many} latest backups are damaged, so this is an older one. "),
         };
         let text = format!(
-            "{damaged}Photos and files are restored in the background. Everyone signs in with the password they had. \
-             Keep the old hub turned off."
+            "{damaged}Photos and files are restored in the background. If someone has changed a password or signed out a \
+             device since then, they have to do it again. Keep the old hub turned off."
         );
         Some(Notice::new(Tone::Info, title).text(text))
     }

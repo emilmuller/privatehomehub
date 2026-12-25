@@ -82,7 +82,7 @@ async fn share_photos(kari: &Session, bob: &Session, bobs_home: Uuid, samples: &
 }
 
 /// What the first home has downloaded already.
-fn programs(folder: &Path) -> Option<PathBuf> {
+pub fn programs(folder: &Path) -> Option<PathBuf> {
     let versions = fs::read_dir(folder).ok()?.flatten().map(|entry| entry.path());
     versions.into_iter().find(|version| version.join("bin").is_dir())
 }

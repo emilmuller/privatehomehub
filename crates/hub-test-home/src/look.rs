@@ -49,6 +49,14 @@ const DETAILS: &[(&str, &str, &[&str])] = &[
 const FLEETING: &[&str] =
     &["cursor", "device_id", "last_seen_at", "seen_at", "here", "checked_at", "looked_at", "addresses", "is_looking"];
 
+/// The same in a single answer. These devices look at the home themselves, and what they do is numbered and counted.
+const FLEETING_IN: &[(&str, &[&str])] = &[
+    ("/chats", &["epoch", "last", "era", "devices"]),
+    ("/restore-points", &["size_bytes"]),
+    // The things in the house go on living.
+    ("/house", &["changed_at", "value", "level", "state"]),
+];
+
 const AT_ONCE: usize = 8;
 
 /// `folder` is for what their devices remember meanwhile.
@@ -66,7 +74,9 @@ pub async fn look(hub: SocketAddr, people: &[&str], folder: &Path) -> anyhow::Re
 
 async fn look_as(session: &Session, folder: &Path) -> anyhow::Result<Seen> {
     let mut seen = Seen::new();
-    for list in hub_server::first_questions().chain(LISTS.iter().copied()) {
+    // Nobody can read the archive like this, and what is in it is in the chats below.
+    let lists = hub_server::first_questions().filter(|list| *list != "/chats/archive");
+    for list in lists.chain(LISTS.iter().copied()) {
         seen.insert(list.into(), ask(session, list).await?);
     }
 
@@ -95,6 +105,12 @@ async fn look_as(session: &Session, folder: &Path) -> anyhow::Result<Seen> {
             let messages = session.old_page(chat.id, page.id).await?;
             seen.insert(format!("old chat {} page {}", chat.title, page.id), serde_json::to_value(messages)?);
         }
+    }
+    if let Some(Value::Array(devices)) = seen.get_mut("/devices") {
+        devices.retain(|device| device["current"] != true);
+    }
+    for (path, names) in FLEETING_IN {
+        seen.get_mut(*path).into_iter().for_each(|value| leave_out(names, value));
     }
     seen.values_mut().for_each(steady);
     Ok(seen)
@@ -266,13 +282,26 @@ async fn chats(session: &Session, folder: &Path) -> anyhow::Result<Seen> {
 
 /// Leaves out what is different each time somebody looks, and puts what has no order into one.
 fn steady(value: &mut Value) {
+    leave_out(FLEETING, value);
+    sort(value);
+}
+
+fn leave_out(names: &[&str], value: &mut Value) {
     match value {
         Value::Object(fields) => {
-            fields.retain(|name, _| !FLEETING.contains(&name.as_str()));
-            fields.values_mut().for_each(steady);
+            fields.retain(|name, _| !names.contains(&name.as_str()));
+            fields.values_mut().for_each(|value| leave_out(names, value));
         }
+        Value::Array(items) => items.iter_mut().for_each(|value| leave_out(names, value)),
+        _ => {}
+    }
+}
+
+fn sort(value: &mut Value) {
+    match value {
+        Value::Object(fields) => fields.values_mut().for_each(sort),
         Value::Array(items) => {
-            items.iter_mut().for_each(steady);
+            items.iter_mut().for_each(sort);
             if items.iter().all(|item| item["id"].is_string()) {
                 items.sort_by_key(|item| item["id"].as_str().and_then(|id| id.parse::<Uuid>().ok()));
             }

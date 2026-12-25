@@ -239,7 +239,7 @@ async fn an_older_version_from_a_backup_takes_the_place_of_nothing() {
 
     computer.disk.write("Only me/edited.txt", b"edited: new").unwrap();
     computer.disk.make_dir("Only me/Later").unwrap();
-    computer.disk.rename("Only me/moved.txt", "Only me/Later/renamed.txt").unwrap();
+    computer.disk.put("Only me/moved.txt", "Only me/Later/renamed.txt").unwrap();
     computer.disk.delete("Only me/deleted here.txt").unwrap();
     let kept = computer.hub.shelves().items.len();
     computer.sync().await;

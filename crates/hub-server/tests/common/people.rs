@@ -1,6 +1,9 @@
 //! People with an app that is open, for tests of chats.
 
-use std::{path::Path, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use hub_client::{
     Chats, Session,
@@ -17,9 +20,15 @@ pub struct Person {
     pub app: tokio::task::JoinHandle<()>,
 }
 
+/// What a device remembers of its chats. Each has a folder of its own, like on different computers, because the app only
+/// keeps those of the device that was signed in last.
+pub async fn device_folder(session: &Session, folder: &Path) -> PathBuf {
+    folder.join(session.me().await.unwrap().device_id.to_string())
+}
+
 impl Person {
     pub async fn open(session: &Session, folder: &Path) -> Self {
-        let chats = session.chats(folder).await.unwrap();
+        let chats = session.chats(&device_folder(session, folder).await).await.unwrap();
         let address = chats.me();
         let (session, chats) = (session.clone(), chats);
         let app = tokio::spawn({

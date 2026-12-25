@@ -21,6 +21,7 @@ mod newer;
 mod packing;
 mod photos;
 mod posts;
+mod practice;
 mod pretend_ai;
 mod pretend_yr;
 mod projects;
@@ -60,6 +61,9 @@ struct Arguments {
     /// Write down what everybody sees in the home that is running, or say what is different from what was written down.
     #[arg(long, value_name = "FILE")]
     look: Option<PathBuf>,
+    /// Back up a new home, restore it as a new hub, and say what is different there. Fails if anything is.
+    #[arg(long)]
+    practice_restore: bool,
     #[command(flatten)]
     ai: real_ai::RealAi,
 }
@@ -78,7 +82,10 @@ async fn start() -> anyhow::Result<()> {
         .with_target(false)
         .with_writer(std::io::stderr)
         .init();
-    let Arguments { mut config, fresh, pretend_weather, friends, look, ai } = Arguments::parse();
+    let Arguments { mut config, fresh, pretend_weather, friends, look, practice_restore, ai } = Arguments::parse();
+    // What changes by itself in the meantime would look like something that did not come back.
+    let (fresh, pretend_weather, friends) =
+        (fresh || practice_restore, pretend_weather || practice_restore, friends || practice_restore);
     if config.data.is_none() {
         config.data =
             Some(dirs::data_local_dir().context("please set --data")?.join("PrivateHomeHub").join("test-home"));
@@ -116,6 +123,15 @@ async fn start() -> anyhow::Result<()> {
         tracing::warn!("What is new cannot be tried in this home: {error:#}");
     }
     let friends = if friends { Some(friends::start(&config, hub.address, &data).await?) } else { None };
+    if practice_restore {
+        let (hub, differences) = practice::restore(hub, &config, &data.with_added_extension("practice")).await?;
+        hub.stop().await?;
+        if let Some(friends) = friends {
+            friends.stop().await?;
+        }
+        anyhow::ensure!(differences == 0, "Not everything came back");
+        return Ok(());
+    }
     chats::stay(hub.address, &data).await?;
     if hub.setup_link.is_some() || ai.is_wanted() {
         ai.take_over(hub.address).await?;

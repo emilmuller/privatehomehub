@@ -42,13 +42,12 @@ async fn is_put_away(hub: &TestHub, people: &[(&Person, i64)]) {
 #[tokio::test(flavor = "multi_thread")]
 async fn chats_go_on_after_a_restore() {
     let hub = TestHub::start().await;
-    // The app only keeps the chats of the device that was signed in last.
-    let [device_of_emil, device_of_anna, a_tablet, a_new_one] = [(); 4].map(|()| tempfile::tempdir().unwrap());
+    let devices = tempfile::tempdir().unwrap();
     let (emil, anna) = family(&hub).await;
     let tablet = another_device(&hub, "anna", "battery staple").await;
     let (emil, anna) =
-        (Person::open(&emil, device_of_emil.path()).await, Person::open(&anna, device_of_anna.path()).await);
-    let tablet = Person::open(&tablet, a_tablet.path()).await;
+        (Person::open(&emil, devices.path()).await, Person::open(&anna, devices.path()).await);
+    let tablet = Person::open(&tablet, devices.path()).await;
     emil.knows(2).await;
     let chat = emil.chats.start(ChatKind::Group, "Plans", "", &[anna.address], false).unwrap();
     emil.chats.say(chat, "one").unwrap();
@@ -83,9 +82,9 @@ async fn chats_go_on_after_a_restore() {
         })
         .await;
     }
-    let anna = Person::open(&anna, device_of_anna.path()).await;
-    let tablet = Person::open(&tablet, a_tablet.path()).await;
-    let new = Person::open(&another_device(&hub, "emil", "correct horse").await, a_new_one.path()).await;
+    let anna = Person::open(&anna, devices.path()).await;
+    let tablet = Person::open(&tablet, devices.path()).await;
+    let new = Person::open(&another_device(&hub, "emil", "correct horse").await, devices.path()).await;
     let all = ["one", "I read it", "two", "three", "four", "five", "six", "seven", "eight"];
     for (name, person) in [("anna", &anna), ("tablet", &tablet), ("new", &new)] {
         for text in all {

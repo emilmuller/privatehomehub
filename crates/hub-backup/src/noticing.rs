@@ -1,4 +1,5 @@
-//! Tells the owner when a backup has not worked for days, because nobody looks at a page where all was well last time.
+//! Tells the owner when there is no backup, or when it has not worked for days, because nobody looks at a page where all
+//! was well last time.
 
 use hub_notice::{Answer, Asked, Lookout};
 use hub_protocol::{
@@ -9,6 +10,9 @@ use hub_vault::Vault;
 use jiff::{SignedDuration, fmt::strtime};
 
 use crate::Backups;
+
+/// Nobody thinks of backups on the first evening. After that, there is something to lose.
+const SETTLED: SignedDuration = SignedDuration::from_hours(3 * 24);
 
 /// A disk that is taken along for a weekend, or a night without internet, is nothing to talk about.
 const PATIENCE: SignedDuration = SignedDuration::from_hours(3 * 24);
@@ -24,6 +28,11 @@ fn failing(backup: &Backup, asked: &Asked) -> Option<Notice> {
         None => format!("The backup to {} doesn't work", backup.name),
     };
     Some(notice(format!("failing:{}", backup.id), "failing", title, format!("{problem}.")))
+}
+
+fn missing() -> Notice {
+    let text = "If the hub breaks, everything on it is lost. Back it up to another disk or a cloud service.";
+    notice("none".into(), "none", "There is no backup of your home".into(), text.into())
 }
 
 fn lost(files: u64) -> Notice {
@@ -65,6 +74,9 @@ impl Watch {
         }
         let overview = self.backups.overview().await?;
         let mut found: Vec<Notice> = overview.backups.iter().filter_map(|backup| failing(backup, asked)).collect();
+        if overview.backups.is_empty() && asked.now.duration_since(self.backups.0.era.since) > SETTLED {
+            found.push(missing());
+        }
         if overview.lost > 0 && overview.returning.is_none() {
             found.push(lost(overview.lost));
         }
