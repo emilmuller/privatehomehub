@@ -8,7 +8,8 @@ use std::{
 
 use hub_browser::{Browsers, Internet, Reach, Size, Tab, View, is_this_computer};
 use hub_client::protocol::ai::{
-    ComputerResult, Freedom,
+    Freedom,
+    computers::ComputerResult,
     page::{Device, PageUse},
 };
 use percent_encoding::{AsciiSet, CONTROLS, percent_decode_str, utf8_percent_encode};

@@ -55,6 +55,7 @@ hub-emoji = { path = "crates/hub-emoji" }
 hub-home = { path = "crates/hub-home" }
 hub-away = { path = "crates/hub-away" }
 hub-bridge = { path = "crates/hub-bridge" }
+hub-python = { path = "crates/hub-python" }
 hub-reach = { path = "crates/hub-reach" }
 hub-homes = { path = "crates/hub-homes" }
 hub-homes-ui = { path = "crates/hub-homes-ui" }
@@ -103,6 +104,7 @@ hub-index = { path = "crates/hub-index" }
 hub-internet = { path = "crates/hub-internet" }
 hub-safe = { path = "crates/hub-safe" }
 hub-repeat-ui = { path = "crates/hub-repeat-ui" }
+hub-sandbox = { path = "crates/hub-sandbox" }
 hub-screens = { path = "crates/hub-screens" }
 hub-snapshot = { path = "crates/hub-snapshot" }
 hub-screens-ui = { path = "crates/hub-screens-ui" }
@@ -231,6 +233,8 @@ mail-builder = "2.0.2"
 mail-parser = "1.0.6"
 mail-send = { version = "0.7.0", default-features = false, features = ["aws_lc_rs", "tls12"] }
 mdns-sd = "0.23.1"
+landlock = "0.4.8"
+libc = "0.2.192"
 liblzma = { version = "0.4.9", features = ["static"] }
 mime_guess = "2.0.5"
 nom-exif = "3.8.0"
@@ -271,6 +275,7 @@ rustix = { version = "1.1.7", features = ["fs", "process"] }
 rustls-platform-verifier = "0.7.1"
 rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std", "logging"] }
 say-when = "0.1.3"
+seccompiler = "0.5.0"
 self-replace = "1.5.1"
 semver = { version = "1.0.28", features = ["serde"] }
 serde = { version = "1.0.230", features = ["derive"] }

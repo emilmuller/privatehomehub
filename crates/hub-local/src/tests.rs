@@ -1,15 +1,27 @@
-use hub_client::protocol::ai::computer::{ChangeKind, CommandState, Surroundings};
+use std::{path::PathBuf, sync::Arc, time::Duration};
+
+use hub_client::protocol::ai::{
+    computer::{ChangeKind, CommandState, Surroundings},
+    computers::{Ask, ComputerCall, Step, Undone},
+};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
-use super::*;
+use tokio::sync::mpsc;
+use uuid::Uuid;
+
+use super::{
+    commands::{Commands, Happened},
+    tools::Tools,
+    *,
+};
 
 /// A computer with one chosen folder, called `mine`.
 struct Computer {
     place: TempDir,
     folder: PathBuf,
     tools: Tools,
-    told: mpsc::UnboundedReceiver<Told>,
+    told: mpsc::UnboundedReceiver<Happened>,
 }
 
 fn computer() -> Computer {
@@ -25,6 +37,7 @@ fn computer() -> Computer {
         history: Some(Arc::new(history)),
         commands: Commands::new(tell),
         pages: Pages::new(place.path().join("browser")),
+        python: Arc::new(Python::new(place.path().join("python"))),
         desks: Mutex::default(),
     };
     Computer { place, folder, tools, told }
@@ -94,6 +107,7 @@ async fn it_works_in_chosen_folders_and_nowhere_else() {
         history: None,
         commands: Commands::new(tell),
         pages: Pages::new(here.place.path().join("other")),
+        python: Arc::new(Python::new(here.place.path().join("python"))),
         desks: Mutex::default(),
     };
     let call = ComputerCall {
@@ -406,8 +420,8 @@ async fn it_works_with_what_runs_in_the_background() {
     let mut seen = Vec::new();
     let news = loop {
         match tokio::time::timeout(Duration::from_secs(5), here.told.recv()).await.unwrap().unwrap() {
-            Told::Now(now) => seen.push((now.number, now.state, now.printed)),
-            Told::News(_, news) => break news,
+            Happened::Now(now, _) => seen.push((now.number, now.state, now.printed)),
+            Happened::News(_, news) => break news,
         }
     };
     assert!(news.now && news.text.contains("Command 2") && news.text.contains("ended. Exit code 4"), "{}", news.text);
@@ -417,7 +431,7 @@ async fn it_works_with_what_runs_in_the_background() {
 
     here.tools.commands.stop_for_the_person(Uuid::nil(), 1);
     let news = loop {
-        if let Told::News(_, news) = here.told.recv().await.unwrap() {
+        if let Happened::News(_, news) = here.told.recv().await.unwrap() {
             break news;
         }
     };
@@ -428,8 +442,8 @@ async fn it_works_with_what_runs_in_the_background() {
 async fn it_looks_around() {
     let here = computer();
     here.put("AGENTS.md", "Be kind");
-    let known = here.does(computer::LOOK_AROUND, json!({})).await.unwrap();
-    let known: Surroundings = serde_json::from_str(&known).unwrap();
+    let ask = Ask::LookAround { conversation: Uuid::nil(), folder: here.folder.to_str().unwrap().into() };
+    let known: Surroundings = serde_json::from_value(here.tools.answer(ask, false).await.unwrap()).unwrap();
     assert!(known.system.contains("Commands run in") && known.files == ["AGENTS.md"], "{known:?}");
     assert_eq!(known.rules[0].text, "Be kind");
 }
@@ -474,4 +488,45 @@ async fn it_sees_what_it_makes() {
     let nobody = here.step("", "use_page", json!({ "open": "localhost:47999" })).await.unwrap();
     assert!(nobody.output.contains("Connection refused by localhost:47999"), "{}", nobody.output);
     here.tools.pages.stop().await;
+}
+
+/// Needs the internet the first time, for Python itself.
+#[tokio::test]
+async fn it_draws_in_the_folder_of_a_conversation() {
+    let mut here = computer();
+    here.folder = here.place.path().join("own");
+    let make = || std::fs::create_dir(&here.folder).map(|()| here.folder.clone());
+    here.tools.folders.own(Uuid::nil(), make).unwrap();
+    here.tools.history.as_ref().unwrap().look(&here.folder);
+    let run = |code: &str| json!({ "purpose": "Drawing", "code": code, "packages": ["pillow"] });
+
+    let written = here.step("a", "write_file", json!({ "path": "color.txt", "text": "red" })).await.unwrap();
+    assert!(written.is_all_own);
+    let code =
+        "from PIL import Image\nImage.new('RGB', (3000, 1000), open('color.txt').read()).save('red.png')\nprint(1)";
+    let drawn = here.step("b", "run_python", run(code)).await.unwrap();
+    assert!(!drawn.failed && drawn.output.starts_with("1\n[Changed: red.png is new]"), "{}", drawn.output);
+    let [picture] = &drawn.pictures[..] else { panic!("{:?}", drawn.pictures.len()) };
+    assert_eq!((picture.file.as_deref(), drawn.changes.len()), (Some("red.png"), 1));
+    // People see that something is installed. The AI does not need to know.
+    let mut told = Vec::new();
+    while let Ok(Happened::Now(command, _)) = here.told.try_recv() {
+        told.push(command.printed);
+    }
+    assert!(told.iter().any(|told| told.contains("Installing")), "{told:?}");
+
+    let wrong = here.step("c", "run_python", run("import nowhere")).await.unwrap();
+    assert!(wrong.failed && wrong.output.contains("No module named 'nowhere'"), "{}", wrong.output);
+    if hub_sandbox::is_possible() {
+        assert!(drawn.is_all_own && wrong.is_all_own);
+        let secret = here.place.path().join("mine/secret.txt");
+        std::fs::write(&secret, "secret").unwrap();
+        let nosy = here.step("d", "run_python", run(&format!("print(open({secret:?}).read())"))).await.unwrap();
+        assert!(nosy.failed && !nosy.output.contains("secret\n"), "{}", nosy.output);
+    }
+    // Undoing is the same as before the step, and nobody else did that.
+    assert_eq!(here.undo(&["b"], false, false), Undone::Done(vec!["red.png".into()]));
+    assert!(here.step("", "list_files", json!({})).await.unwrap().is_all_own);
+    here.put("mine.txt", "from somewhere else");
+    assert!(!here.step("", "list_files", json!({})).await.unwrap().is_all_own);
 }

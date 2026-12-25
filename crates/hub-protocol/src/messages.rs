@@ -260,6 +260,9 @@ pub struct Device {
     pub id: Uuid,
     pub name: String,
     pub platform: String,
+    /// It only works for the assistant on its computer.
+    #[serde(default)]
+    pub is_helper: bool,
     pub signed_in_at: Timestamp,
     pub last_seen_at: Timestamp,
     /// True for the device asking.

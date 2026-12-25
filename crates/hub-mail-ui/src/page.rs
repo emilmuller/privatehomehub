@@ -11,7 +11,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, MouseButton, MouseDownEvent, Pixels, Point,
     ScrollStrategy, SharedString, Stateful, Subscription, Task, UniformListScrollHandle, Window, canvas, div, point,
-    px, uniform_list,
+    px, size, uniform_list,
 };
 use hub_accounts_ui::{service_tile, service_tiles};
 use hub_app::{
@@ -29,8 +29,8 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, AfterClick, Button, Edge, Field, Icon, Kind as Look, ListKey, ListKeys, Notice, PATIENCE, Picked,
-    RightClickMenu, Rows, Scrolls, Segmented, Side, StyledText, Tone, Toolbar, Turn, high, list_title, menu,
+    ActiveStyle, AfterClick, Button, Edge, Field, Icon, Kind as Look, ListKey, ListKeys, Notice, Order, PATIENCE,
+    Picked, RightClickMenu, Rows, Scrolls, Segmented, Side, StyledText, Tone, Toolbar, Turn, high, list_title, menu,
     motion::Rise, open_menu, page_bounds, page_width, progress_ring, screen, share_ring, side, side_heading, side_icon,
     side_item, side_item_with, side_title, smooth, wide, with_bar, with_list,
 };
@@ -111,9 +111,12 @@ pub struct MailPage {
     filters: BTreeSet<Filter>,
     /// Counts questions to the hub, so that a late answer does not replace a newer one.
     asked: usize,
-    /// Counts the places somebody went to, so that each list comes in anew.
     /// The list is still the one from before, because the next one is on its way.
     is_old: bool,
+    /// The next one is of another place. Nothing in it glides from where it was in this one.
+    goes_away: bool,
+    /// Where everything in the list is, so that it glides when something comes or goes.
+    order: Order<Uuid>,
     _patience: Option<Task<()>>,
     open: Option<Entity<Reading>>,
     _open: Option<Subscription>,
@@ -196,6 +199,8 @@ impl MailPage {
             filters: BTreeSet::new(),
             asked: 0,
             is_old: false,
+            goes_away: false,
+            order: Order::default(),
             _patience: None,
             open: None,
             _open: None,
@@ -268,6 +273,9 @@ impl MailPage {
                         }
                         this.has_more = has_more;
                         this.list = Loaded::Ready(lines);
+                        if std::mem::take(&mut this.goes_away) {
+                            this.order = Order::default();
+                        }
                         this.is_old = false;
                     }
                     Err(error) if this.is_old || this.list.ready().is_none() => {
@@ -364,6 +372,8 @@ impl MailPage {
         self.mailbox = mailbox;
         self.filters.clear();
         self.wait_for_list(cx);
+        self.goes_away = true;
+        self.order = Order::default();
         self.has_more = false;
         self.trouble = None;
         self.scroll.scroll_to_item(0, ScrollStrategy::Top);
@@ -931,14 +941,14 @@ impl Render for MailPage {
             _ if whole.is_some() && shows_one => self.pane(true, window, cx),
             _ if whole.is_some() => div().size_full().children(whole).into_any_element(),
             true => {
-                let list = self.list(&mailboxes, false, cx);
+                let list = self.list(&mailboxes, false, window, cx);
                 let pane = self.pane(false, window, cx);
                 side("mail-list", Edge::Left, LIST, list, cx).lay(pane, cx).into_any_element()
             }
             false if shows_one => self.pane(true, window, cx),
             false => {
                 let pane = cx.style().colors.pane;
-                div().size_full().bg(pane).child(self.list(&mailboxes, true, cx)).into_any_element()
+                div().size_full().bg(pane).child(self.list(&mailboxes, true, window, cx)).into_any_element()
             }
         };
         div().size_full().child(with_list(places, page, AfterClick::Goes, window, cx))

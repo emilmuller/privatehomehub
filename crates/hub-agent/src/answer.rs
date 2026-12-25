@@ -58,7 +58,7 @@ impl Composer {
         let mut last = None;
         loop {
             let is_new = match events.recv().await {
-                Ok(event) => match event.event {
+                Ok(event) => match event {
                     AiEvent::Entry { conversation, .. } if conversation == self.talk => true,
                     AiEvent::Text { conversation, .. }
                     | AiEvent::Thinking { conversation, .. }

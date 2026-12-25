@@ -614,7 +614,9 @@ async fn waiting(account: &Account, talk: &Talk) -> anyhow::Result<Option<Stored
 
 fn question(call: &StoredCall) -> Option<String> {
     match call.waits_for.as_ref()? {
-        WaitsFor::Approval { question, .. } | WaitsFor::Question { question, .. } => Some(question.clone()),
+        WaitsFor::Approval { question, .. }
+        | WaitsFor::Question { question, .. }
+        | WaitsFor::Folder { question, .. } => Some(question.clone()),
         WaitsFor::Preview { summary, .. } => Some(summary.clone()),
         WaitsFor::TakeOver { what, .. } => Some(what.clone()),
         WaitsFor::Computer { .. } => None,
@@ -649,7 +651,7 @@ pub async fn finished(account: &Arc<Account>, id: Uuid) -> anyhow::Result<Outcom
     account.nudge(id);
     loop {
         match events.recv().await {
-            Ok(event) if matches!(&event.event, AiEvent::Conversation { conversation } if conversation.id == id) => {}
+            Ok(event) if matches!(&event, AiEvent::Conversation { conversation } if conversation.id == id) => {}
             Err(RecvError::Lagged(_)) => {}
             Err(RecvError::Closed) => anyhow::bail!("the hub is being switched off"),
             Ok(_) => continue,

@@ -502,6 +502,9 @@ fn decide(messages: &[Value]) -> Say {
     if about("keep an eye") {
         return keep_an_eye(turn);
     }
+    if let Some(say) = coding::in_any_chat(&question, turn) {
+        return say;
+    }
     if about("folder") {
         return folder(turn);
     }
