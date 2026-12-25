@@ -15,6 +15,7 @@ use jiff::{Timestamp, tz::TimeZone};
 
 use crate::{
     front::arrow,
+    notes,
     track::{HOUR, Step, Track, seconds, timestamp},
     words,
 };
@@ -168,6 +169,15 @@ pub fn draw(
     let freezing = CURVE * (1. - scale.height(0.));
     let colors = [words::warmth(1., &style), words::warmth(-1., &style)];
     let curve = canvas(|_, _, _| (), move |bounds, (), window, _| curve(bounds, &points, freezing, colors, window));
+    // Along the upper edge, for as long as a warning is in force.
+    let ends = track.ends().unwrap_or_default();
+    let warned = track.more.warnings.iter().rev().filter_map(|warning| {
+        let until = warning.until.map_or(ends.1, seconds);
+        let (from, until) = (seconds(warning.from).max(ends.0), until.min(ends.1));
+        let (from, until) = (track.across(from), track.across(until));
+        let line = div().absolute().top_0().h(px(3.)).left(px(start + from)).w(px(until - from));
+        (until > from).then(|| line.bg(notes::colour(warning.level, &style)))
+    });
     // A light behind the moment that is shown, as wide as its hour.
     let wide = track.step(shown).map_or(HOUR, |step| step.width);
     let hand = div()
@@ -189,6 +199,7 @@ pub fn draw(
         .children(shades.collect::<Vec<_>>())
         .children(midnights.collect::<Vec<_>>())
         .child(hand)
+        .children(warned.collect::<Vec<_>>())
         .children(cells.collect::<Vec<_>>())
         .children(bars.collect::<Vec<_>>())
         .child(curve.absolute().left_0().right_0().top(px(top())).h(px(CURVE)))
