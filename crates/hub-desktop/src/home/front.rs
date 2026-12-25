@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use gpui_kit::{App, Context, Entity, Task};
 use hub_app::{Account, can_undo, did_not_work, gone, keep, on_any_change, online};
 use hub_client::protocol::front::{
-    ChosenBy, HomeKind, HomeOpened, HomePage, HomePlaced, HomeSize, HomeThing, HomeWish, Wish,
+    ChosenBy, HomeKind, HomePage, HomePlaced, HomeSize, HomeThing, HomeWish, Wish,
 };
 use hub_ui::region;
 
@@ -171,12 +171,6 @@ impl Front {
         self.carried.clone()
     }
 
-    /// Somebody opened something, which helps the hub to choose.
-    pub fn opened(&self, thing: HomeThing, cx: &App) {
-        let session = Account::session(cx);
-        online(cx, async move { session.opened_on_home(&HomeOpened { thing }).await }).detach();
-    }
-
     /// Changes what somebody decided about one thing. They see it before the hub has answered.
     pub fn want(&mut self, thing: HomeThing, change: impl FnOnce(&mut Wish), cx: &mut Context<Self>) {
         let before = self.wish(&thing);
@@ -323,9 +317,16 @@ pub fn why(placed: &HomePlaced) -> String {
     }
 }
 
+/// Tells the hub what somebody opened, which helps it to choose.
+pub fn opened(key: &str, cx: &App) {
+    let Some(thing) = thing_of(key) else { return };
+    let session = Account::session(cx);
+    online(cx, async move { session.opened_on_home(&thing).await }).detach();
+}
+
 /// What a section or a screen is on Home, by the key of what somebody opened.
-pub fn thing_of(key: &str) -> Option<HomeThing> {
-    if let Some(screen) = key.strip_prefix("screen:") {
+fn thing_of(key: &str) -> Option<HomeThing> {
+    if let Some((hub_screens_ui::SCREEN, screen)) = key.split_once(':') {
         return Some(HomeThing::new(HomeKind::Screen, screen));
     }
     Some(

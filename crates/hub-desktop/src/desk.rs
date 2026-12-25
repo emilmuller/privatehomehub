@@ -15,6 +15,7 @@ use hub_ui::close_dialogs;
 use crate::{
     NAME,
     desktop::{self, Desktop},
+    home::front::opened,
     menus,
     remember::{self, Known},
     search, sections,
@@ -186,6 +187,7 @@ pub fn open(key: &str, cx: &mut App) {
     if let Some(section) = section(key).filter(|section| section.setting || section.within.is_some()) {
         go(Goal::Section(section.id), None, cx);
     } else if let Some(thing) = thing(key, cx) {
+        opened(key, cx);
         show(thing, cx);
     } else {
         show_home(cx);
@@ -220,6 +222,7 @@ fn go(goal: Goal, then: Option<Then>, cx: &mut App) {
         }
     };
     if let Some(thing) = thing {
+        opened(&thing.key, cx);
         show_and(thing, then, cx);
     }
 }

@@ -176,6 +176,11 @@ impl PhotoOfTheDay {
         }
     }
 
+    /// Whether there is none, which is not known at first.
+    pub fn is_empty(&self) -> bool {
+        self.home.ready().is_some_and(|home| home.photos.is_empty())
+    }
+
     pub fn has_others(&self) -> bool {
         self.home.ready().is_some_and(|home| home.photos.len() > 1)
     }
@@ -321,7 +326,7 @@ impl PhotoOfTheDay {
         let height = (width / 1.5).min(HIGHEST).round();
         let open = {
             let photo = this.clone();
-            move |_: &ClickEvent, _: &mut Window, cx: &mut App| photo.read(cx).open_apart(cx)
+            move |_: &ClickEvent, _: &mut Window, cx: &mut App| photo.update(cx, |photo, cx| photo.open_apart(cx))
         };
         let shade = linear_gradient(
             180.,

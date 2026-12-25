@@ -1,17 +1,12 @@
 //! The next thing that is on: over the calendar, on the page of a person, and on Home.
 
-use std::time::Duration;
-
 use gpui_kit::prelude::*;
-use gpui_kit::{App, ClickEvent, Context, Task, Window, div, px};
-use hub_app::{Account, Loaded, go_to, on_change, online};
+use gpui_kit::{App, ClickEvent, Window, div, px};
 use hub_client::protocol::{Person, calendar::*};
-use hub_ui::{
-    ActiveStyle, Avatar, Icon, Picture, StyledText, Tile, front, glance, plate, region, two_lines, words_below,
-};
-use jiff::{Timestamp, ZonedDateTime, civil::Date, tz::TimeZone};
+use hub_ui::{ActiveStyle, Avatar, Icon, Picture, StyledText, Tile, plate, region, words_below};
+use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
 
-use crate::{CALENDAR, TOPICS, layout, open_event, tint::Tint, words};
+use crate::{layout, open_event, tint::Tint, words};
 
 /// What is on now or comes next. Things that take whole days only count if there is nothing else.
 pub fn next(occurrences: &[Occurrence], now: Timestamp) -> Option<&Occurrence> {
@@ -50,59 +45,6 @@ pub(crate) struct Known {
     pub occurrences: Vec<Occurrence>,
     pub calendars: Vec<Calendar>,
     pub people: Vec<Person>,
-}
-
-impl Next {
-    pub fn new(cx: &mut Context<Self>) -> Self {
-        let clock = cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(Duration::from_secs(20)).await;
-                let there = this.update(cx, |this: &mut Self, cx| {
-                    if this.today != ZonedDateTime::now().date() {
-                        this.load(cx);
-                    }
-                    cx.notify();
-                });
-                if there.is_err() {
-                    return;
-                }
-            }
-        });
-        let mut next = Self { known: Loaded::Loading, today: Date::default(), asked: 0, _clock: clock };
-        next.load(cx);
-        on_change(cx, TOPICS, |this, cx| this.load(cx));
-        next
-    }
-
-    fn load(&mut self, cx: &mut Context<Self>) {
-        self.today = ZonedDateTime::now().date();
-        self.asked += 1;
-        let asked = self.asked;
-        let request = AgendaRequest {
-            from: self.today,
-            to: words::days_after(self.today, 14),
-            time_zone: hub_client::time_zone(),
-            calendars: vec![],
-        };
-        let session = Account::session(cx);
-        let call =
-            online(
-                cx,
-                async move { tokio::try_join!(session.agenda(&request), session.calendars(), session.people()) },
-            );
-        cx.spawn(async move |this, cx| {
-            // Without an answer, what was there stays. The page itself says what is wrong.
-            let Ok((agenda, calendars, people)) = call.await else { return };
-            let people = people.into_iter().map(|person| person.person).collect();
-            let _ = this.update(cx, |this, cx| {
-                if this.asked == asked {
-                    this.known = Loaded::Ready(Known { occurrences: agenda.occurrences, calendars, people });
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
-    }
 }
 
 pub(crate) struct Found {

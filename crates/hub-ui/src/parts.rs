@@ -107,25 +107,6 @@ impl RenderOnce for Tile {
     }
 }
 
-/// What Home shows of one part of the app: quiet words, and under them a few [`Tile`]s.
-pub fn glance(words: impl Into<SharedString>, cx: &App) -> gpui_kit::Div {
-    glance_with(words, None, cx)
-}
-
-/// The same with something at the other end of the quiet words, such as a small button that shows the rest.
-pub fn glance_with(words: impl Into<SharedString>, end: Option<AnyElement>, cx: &App) -> gpui_kit::Div {
-    let style = cx.style();
-    let words = div()
-        .min_w_0()
-        .truncate()
-        .text_caption(&style)
-        .text_color(style.colors.text_tertiary)
-        .font_weight(FontWeight::MEDIUM)
-        .child(words.into());
-    let heading = div().flex().items_center().justify_between().gap(px(8.)).h(px(24.)).pl(px(12.)).pr(px(4.));
-    div().flex().flex_col().w_full().child(heading.child(words).children(end))
-}
-
 /// What a [`Tile`] says: a picture as large as [`FRONT`], and two lines of words beside it. The first one stands out if it
 /// is new. More goes at the other end, such as a [`badge`].
 pub fn two_lines(

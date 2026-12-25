@@ -39,7 +39,6 @@ mod words;
 mod world;
 
 pub use element::element;
-use gpui_kit::prelude::*;
 use hub_app::{Part, Section};
 use hub_ui::Icon;
 use jiff::ZonedDateTime;
