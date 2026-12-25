@@ -726,8 +726,8 @@ pub static DEEDS: &[Deed] = &[
         "PUT",
         "/shares/{area:word}/{item}/audience",
         Shared,
-        "{ area: \"calendars\" | \"photos\" | \"files\" | \"screens\" | \"things\", item: string /* the id of a calendar, an album, a folder or file, a screen, or of anything else in entities, such as a list */, audience: \"home\" | \"private\" | names of the others }",
-        "Shows something to these people at home and to nobody else, with everything in it. A screen takes along the tables that were made for it, and a thing what belongs to it in other tables. So never copy or make it again for that. Undo it by showing it to those who saw it before.",
+        "{ area: \"calendars\" | \"photos\" | \"files\" | \"screens\" | \"things\" | \"wiki\", item: string /* the id of a calendar, an album, a folder or file, a screen, of anything else in entities, such as a list, or of a page or a memo of the wiki */, audience: \"home\" | \"private\" | names of the others }",
+        "Shows something to these people at home and to nobody else, with everything in it. A screen takes along the tables that were made for it, and a thing what belongs to it in other tables. A page keeps its sources that the others can't see to itself. So never copy or make it again for that. Undo it by showing it to those who saw it before.",
     )
     .so_far("/shares/{area:word}/{item}"),
     deed(

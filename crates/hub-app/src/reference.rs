@@ -79,6 +79,7 @@ pub fn icon_of_kind(kind: &str) -> Icon {
         "memo" => Icon::Notes,
         "web" => Icon::Globe,
         "hand" => Icon::Edit,
+        "shared" => Icon::Named("share"),
         "skill" => Icon::Idea,
         "place" => Icon::Place,
         // The AI may have made a table for it, and its icon may be called like that.

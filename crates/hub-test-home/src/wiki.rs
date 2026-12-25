@@ -273,10 +273,20 @@ async fn save(who: &Session, page: &WikiPage, text: String) -> anyhow::Result<()
     Ok(())
 }
 
+/// The id at the end of a line of a list.
+fn id_in(line: &str) -> Option<String> {
+    line.rsplit_once("id ").map(|(_, id)| id.trim_end_matches([')', ' ']).to_owned())
+}
+
 /// What the keeper does: whose wiki it looks after, what is new, what the tools said, and how often it was asked since.
 pub fn keep(of: Audience, new: &str, results: &str, turn: usize) -> Say {
-    if new.contains("no line of the wiki rests on these memos") {
-        return Say { text: "They don't belong on a page.", ..Say::default() };
+    if new.contains("no line of the wiki rests on these yet") {
+        let ids = new.lines().filter(|line| line.starts_with("- ")).filter_map(id_in);
+        let input = json!({ "ids": ids.collect::<Vec<_>>(), "reason": "passing" });
+        return match turn {
+            0 => Say { calls: vec![("leave_out", input)], ..Say::default() },
+            _ => Say { text: "The other ones don't belong on a page.", ..Say::default() },
+        };
     }
     let is_missing =
         |page: &&Page| page.of == of && !new.contains(&format!("- {}/{}: ", page.folder, page.name).to_lowercase());
@@ -290,11 +300,10 @@ pub fn keep(of: Audience, new: &str, results: &str, turn: usize) -> Say {
     }
     let id = |source: &str| -> Option<String> {
         // Memos are listed with what is new, and documents were searched for.
-        let id = |line: &str| line.rsplit_once("id ").map(|(_, id)| id.trim_end_matches([')', ' ']).to_owned());
         new.lines()
             .find(|line| line.starts_with(&format!("- {}", source.to_lowercase())))
             .or_else(|| results.lines().find(|line| line.contains(&format!("“{source}”"))))
-            .and_then(id)
+            .and_then(id_in)
     };
     let sources = |(_, source, quote): &Line| -> Option<Value> {
         match *source {

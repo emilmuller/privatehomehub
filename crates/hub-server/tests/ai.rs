@@ -1776,7 +1776,7 @@ async fn what_it_knows_rests_on_what_was_said_and_on_what_is_there() {
     let failed: Vec<bool> = results.iter().map(|(_, failed)| *failed).collect();
     assert_eq!(failed, [false, false, false, true, true], "{results:?}");
     assert!(results[3].0.contains("Nobody has said that"), "{results:?}");
-    let memos = emil.wiki_memos(Audience::Private, 0).await.unwrap();
+    let memos = emil.wiki_memos(Audience::Private, None).await.unwrap();
     assert_eq!((memos.len(), memos[0].quote.as_str(), memos[0].talk), (1, "I like tea", Some(id)));
 
     // The next conversation knows it, and Anna only has what everybody may know.
@@ -1851,7 +1851,7 @@ async fn what_it_knows_rests_on_what_was_said_and_on_what_is_there() {
     let open = open.expect("the part that is not private");
     assert_eq!(open.iter().map(|(_, failed)| *failed).collect::<Vec<_>>(), [false, true, false], "{open:?}");
     assert!(!open[2].0.contains("Anna likes"), "{open:?}");
-    let memos = emil.wiki_memos(Audience::Private, 0).await.unwrap();
+    let memos = emil.wiki_memos(Audience::Private, None).await.unwrap();
     let on: Vec<&[String]> = memos.iter().map(|memo| &memo.pages[..]).collect();
     assert_eq!(on, [["Anna"], ["Emil"]]);
 
@@ -1868,7 +1868,7 @@ async fn what_it_knows_rests_on_what_was_said_and_on_what_is_there() {
     assert!(!forgot[0].1, "{forgot:?}");
     tell(talk, "And now?", vec![]).await;
     assert!(last_seen().all().contains("not always in mind any more, or gone"));
-    assert!(emil.wiki_memos(Audience::Private, 0).await.unwrap().iter().all(|memo| memo.id != tea));
+    assert!(emil.wiki_memos(Audience::Private, None).await.unwrap().iter().all(|memo| memo.id != tea));
     hub.running.stop().await.unwrap();
 }
 
@@ -1889,12 +1889,19 @@ async fn the_keeper_has_to_do_what_it_says() {
                                "why": "It was new" });
             Say { calls: vec![("write_page", page)], ..Say::default() }
         }
-        _ if seen.last_is_result() => {
+        letter if letter.contains("Written (") => {
             let [rain, service] = ["It rains today", "Service.txt"].map(|words| id_in(&seen.all(), words));
-            say(&format!(
-                "The plate is on the page now.\n- No page: {rain}, only true today\n- No page: {service}, old"
-            ))
+            let old = json!({ "ids": [service], "reason": "said_already", "page": "Service", "line": 1 });
+            let calls = vec![("leave_out", json!({ "ids": [rain], "reason": "passing" })), ("leave_out", old)];
+            Say { calls, ..Say::default() }
         }
+        // What it says has to be true.
+        letter if letter.contains("There is no page called “Service”") => {
+            let service = id_in(&seen.all(), "Service.txt");
+            let calls = vec![("leave_out", json!({ "ids": [service], "reason": "of_no_use" }))];
+            Say { calls, ..Say::default() }
+        }
+        _ if seen.last_is_result() => say("The plate is on the page now."),
         _ => say("I made the page The car and wrote down the plate."),
     })
     .await;
@@ -1931,7 +1938,7 @@ async fn the_keeper_has_to_do_what_it_says() {
     tokio::time::sleep(Duration::from_secs(1)).await;
     let seen = model.seen.lock().unwrap();
     let of_the_keeper = seen.iter().filter(|seen| seen.to_string().contains("you maintain the wiki of a family"));
-    assert_eq!(of_the_keeper.count(), 4);
+    assert_eq!(of_the_keeper.count(), 6);
     drop(seen);
     hub.running.stop().await.unwrap();
 }
@@ -2181,7 +2188,7 @@ async fn an_answer_that_is_cut_off_does_not_pass_for_a_no() {
     assert!(format!("{error:#}").contains("cut off"), "{error:#}");
     has_room.store(true, Ordering::SeqCst);
     agents.look_over(room.clone()).await.unwrap();
-    let kept = emil.wiki_memos(Audience::Home, 0).await.unwrap();
+    let kept = emil.wiki_memos(Audience::Home, None).await.unwrap();
     assert_eq!(kept.iter().map(|memo| &*memo.text).collect::<Vec<_>>(), ["The key is under the flower pot"]);
     hub.running.stop().await.unwrap();
 }
