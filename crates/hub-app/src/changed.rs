@@ -1,11 +1,18 @@
 //! What is different about things, for people: what each one said before, and what it says now.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Div, HighlightStyle, StrikethroughStyle, StyledText as Marked, div, px};
-use hub_client::protocol::changes::{ChangedThing, Field, How, Said};
-use hub_ui::{ActiveStyle, Colors, Region, StyledText, region};
+use gpui_kit::{
+    AnyElement, App, ClickEvent, Div, HighlightStyle, SharedString, StrikethroughStyle, StyledText as Marked, Window,
+    div, px,
+};
+use hub_client::{
+    Error, Session,
+    protocol::changes::{Change, ChangedThing, Field, How, Said},
+};
+use hub_ui::{ActiveStyle, Button, Colors, Icon, Kind, Region, StyledText, region};
+use uuid::Uuid;
 
-use crate::{icon_of_kind, words::capital};
+use crate::{Account, icon_of_kind, words::capital};
 
 /// Wide enough for the names that most fields have, so that what they say begins at the same place.
 const NAMES: f32 = 76.;
@@ -56,6 +63,45 @@ pub fn changed_things(things: &[ChangedThing], more: usize, cx: &App) -> Div {
     let more = (more > 0)
         .then(|| div().pl(px(26.)).text_caption(&style).text_color(c.text_secondary).child(format!("And {more} more")));
     div().flex().flex_col().gap(px(10.)).children(things.collect::<Vec<_>>()).children(more)
+}
+
+/// All that is different after a change, with the way back for whoever may go it. `turn` undoes it, or does it again.
+pub fn change_details(
+    change: &Change,
+    is_busy: bool,
+    turn: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> AnyElement {
+    let style = cx.style();
+    let (words, icon) = if change.undone.is_some() { ("Redo", Icon::Refresh) } else { ("Undo", Icon::Undo) };
+    let button = change.can_undo.then(|| {
+        let id = SharedString::from(format!("turn-{}", change.id));
+        Button::new(id, words).icon(icon).kind(Kind::Subtle).busy(is_busy).on_click(turn)
+    });
+    let undone = change.undone.as_ref().map(|undone| {
+        let words = match &undone.by {
+            Some(by) if by.id != cx.global::<Account>().me.person.id => format!("Undone by {}", by.name),
+            _ => "Undone".into(),
+        };
+        div().pl(px(26.)).text_caption(&style).text_color(style.colors.text_secondary).child(words)
+    });
+    let things = changed_things(&change.things, change.more, cx);
+    div()
+        .flex()
+        .items_start()
+        .gap(px(12.))
+        .child(div().flex_1().min_w_0().flex().flex_col().gap(px(4.)).child(things).children(undone))
+        .children(button)
+        .into_any_element()
+}
+
+/// Undoes a change, or does it again if it is undone. Comes back with what to say if not all of it went back.
+pub async fn turn_back(session: Session, change: Uuid, is_undone: bool) -> Result<Option<SharedString>, Error> {
+    let reverted = match is_undone {
+        true => session.redo_change(change).await?,
+        false => session.undo_change(change).await?,
+    };
+    Ok((reverted.stayed > 0).then(|| "Parts of it stayed, because someone has changed them since.".into()))
 }
 
 /// All of it in one line, such as `Start: 6 January at 14:15 → 7 January at 10:00`.

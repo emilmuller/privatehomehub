@@ -10,7 +10,9 @@ use hub_chat_ui::days::short_time;
 use hub_client::protocol::mail::{
     AnswerInvitation, Change, Invitation, MAIL, MailAccess, Overview as Found, OverviewLine, ReplyIdea, ThreadLine,
 };
-use hub_ui::{ActiveStyle, AssistantIcon, Avatar, Field, Icon, StyledText, Tick, motion::Rise, smooth, to_go_to};
+use hub_ui::{
+    ActiveStyle, AssistantIcon, Avatar, Field, Icon, Scrolls, StyledText, Tick, motion::Rise, smooth, to_go_to,
+};
 use jiff::ZonedDateTime;
 use uuid::Uuid;
 
@@ -388,7 +390,7 @@ impl Overview {
         div()
             .id("mail-overview")
             .size_full()
-            .overflow_y_scroll()
+            .scrolls()
             .child(div().w_full().max_w(px(WIDEST)).mx_auto().px(px(28.)).pt(px(18.)).pb(px(40.)).child(this.clone()))
             .into_any_element()
     }

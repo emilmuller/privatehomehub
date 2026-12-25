@@ -1,10 +1,10 @@
-use std::{collections::HashSet, sync::OnceLock};
+use std::{collections::HashSet, rc::Rc, sync::OnceLock};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, FontWeight, Global, Hsla, MouseButton, Pixels, Role, SharedString, Size, TitlebarOptions, Window,
-    WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowDecorations, WindowId, WindowOptions, div,
-    point, px, rgb,
+    AnyElement, App, FontWeight, Global, Hsla, MouseButton, Pixels, PlatformDisplay, Role, SharedString, Size,
+    TitlebarOptions, Window, WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowDecorations, WindowId,
+    WindowOptions, div, point, px, rgb,
 };
 
 use crate::{ActiveStyle, Icon, Platform, Style, StyledText, frame::is_at_top};
@@ -138,6 +138,25 @@ pub fn set_title(title: &str, window: &mut Window) {
 
 fn marked(title: &str) -> SharedString {
     MARK.get().map_or_else(|| title.to_owned().into(), |mark| format!("{mark}: {title}").into())
+}
+
+/// The screen that somebody works on: the one with the window in front, whichever program that belongs to.
+pub fn screen_in_use(cx: &App) -> Option<Rc<dyn PlatformDisplay>> {
+    #[cfg(target_os = "windows")]
+    {
+        use gpui_kit::DisplayId;
+        use windows::Win32::{
+            Graphics::Gdi::{MONITOR_DEFAULTTOPRIMARY, MonitorFromWindow},
+            UI::WindowsAndMessaging::GetForegroundWindow,
+        };
+        // SAFETY: both only ask Windows, which answers with the main screen if there is no window in front.
+        #[allow(unsafe_code)]
+        let screen = unsafe { MonitorFromWindow(GetForegroundWindow(), MONITOR_DEFAULTTOPRIMARY) };
+        if let Some(display) = cx.find_display(DisplayId::new(screen.0 as u64)) {
+            return Some(display);
+        }
+    }
+    cx.primary_display()
 }
 
 /// How every window of the app opens: with room for our own title bar.

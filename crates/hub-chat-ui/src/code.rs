@@ -38,6 +38,11 @@ impl Code {
         Self { language: language.map(str::to_owned), text: text.into(), first_line: 1 }
     }
 
+    /// Words, whatever they look like.
+    pub fn plain(text: impl Into<SharedString>) -> Self {
+        Self::new(None, text)
+    }
+
     /// In the language that the text itself looks like.
     pub fn of(text: &str) -> Self {
         match kind_of(text) {

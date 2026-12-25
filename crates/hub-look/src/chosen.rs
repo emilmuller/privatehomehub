@@ -73,8 +73,9 @@ impl Chosen {
 
     pub async fn choose(&self, choice: &Choice) -> Result<()> {
         let before = self.choice().await?;
-        // Whoever turns something off does not ask for another theme.
-        let is_new = choice.theme != before.theme
+        // Whoever turns something off does not ask for another theme. Whoever chooses the same one again asks for that.
+        let is_new = *choice == before
+            || choice.theme != before.theme
             || (choice.seasons && !before.seasons)
             || (choice.holidays && !before.holidays);
         sqlx::query(

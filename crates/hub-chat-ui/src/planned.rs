@@ -10,7 +10,7 @@ use hub_client::protocol::{
     ai::{Answer, Call, Preview, WaitsFor},
     notices::{self, Weight},
 };
-use hub_ui::{ActiveStyle, Button, Icon, Kind, Notice, Picture, StyledText, Tone, paper, region, smooth};
+use hub_ui::{ActiveStyle, Button, Icon, Kind, Notice, Picture, Scrolls, StyledText, Tone, paper, region, smooth};
 
 use crate::{code::Code, look};
 
@@ -226,7 +226,7 @@ impl Render for Planned {
             look::exact(&style)
                 .id("exactly")
                 .max_h(px(220.))
-                .overflow_y_scroll()
+                .scrolls()
                 .child(Code::asked(&self.call.name, &details).draw(("details", id), cx))
         });
         let what = div()

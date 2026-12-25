@@ -3,10 +3,7 @@
 //!
 //! What is in it has its full size from the first moment, so a click or a key never waits for the movement.
 
-use std::{
-    cell::Cell,
-    time::{Duration, Instant},
-};
+use std::{cell::Cell, time::Instant};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -14,10 +11,11 @@ use gpui_kit::{
     Length, Pixels, Size, Style, Window, div, point, px, relative,
 };
 
-use crate::{motion::settle, pull::pulls};
+use crate::{
+    motion::{FOLD, settle},
+    pull::pulls,
+};
 
-/// Long enough to follow with the eyes, and short enough not to be waited for.
-const GLIDES: Duration = Duration::from_millis(180);
 /// What is this close is there.
 const THERE: Pixels = px(0.5);
 
@@ -84,7 +82,7 @@ struct Glide {
 
 impl Glide {
     fn now(&self) -> Pixels {
-        let t = (self.since.elapsed().as_secs_f32() / GLIDES.as_secs_f32()).min(1.);
+        let t = (self.since.elapsed().as_secs_f32() / FOLD.as_secs_f32()).min(1.);
         self.from + (self.to - self.from) * settle(t)
     }
 
@@ -97,7 +95,7 @@ impl Glide {
     }
 
     fn is_there(&self) -> bool {
-        self.from == self.to || self.since.elapsed() >= GLIDES
+        self.from == self.to || self.since.elapsed() >= FOLD
     }
 }
 
