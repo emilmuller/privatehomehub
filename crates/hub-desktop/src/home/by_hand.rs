@@ -193,7 +193,6 @@ fn thing_menu(
     if let Some((first, _)) = offers.first_mut() {
         *first = first.clone().heading(why(placed));
     }
-    offers.push(full_screen());
     offers.push(customize());
     split(offers)
 }
@@ -286,5 +285,6 @@ pub(super) fn page_menu(
         }
     }
     offers.push(customize());
+    offers.push(full_screen());
     split(offers)
 }
