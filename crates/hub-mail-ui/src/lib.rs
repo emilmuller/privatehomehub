@@ -4,6 +4,7 @@
 //! - [`page`] is the whole page, with the [`shelf`](page) somebody looks at. [`lines`] draws the conversations on it.
 //! - [`reading`] is one conversation, and [`composer`] where people write.
 //! - [`connect`] lets the hub into a mailbox, and [`access`] says how much of it the assistant gets.
+//! - [`who`] is about the people behind the addresses.
 //! - [`words`] has everything that is only about words, so that it can be tested without a window.
 
 mod access;
@@ -32,6 +33,7 @@ mod subscriptions;
 mod templates;
 mod viewer;
 mod when;
+mod who;
 mod words;
 
 use std::rc::Rc;

@@ -4212,7 +4212,7 @@ async fn it_does_with_a_mailbox_only_what_its_owner_allows() {
     assert_eq!(allowed.iter().map(|one| one.key.as_str()).collect::<Vec<_>>(), ["mail:to:kari@friends.example"]);
     let begin_with = async |text: &str, to: &[&str], begins: Option<Begins>| {
         let draft = emil.begin_mail(&NewDraft { mailbox: Some(own.id), begins }).await.unwrap();
-        let to = to.iter().map(|address| Party { name: String::new(), address: (*address).into() }).collect();
+        let to = to.iter().map(|address| Party::new("", *address)).collect();
         let content = DraftContent { to, subject: "Hello".into(), text: text.into(), ..draft.content.clone() };
         emil.change_mail_draft(draft.id, &content).await.unwrap()
     };

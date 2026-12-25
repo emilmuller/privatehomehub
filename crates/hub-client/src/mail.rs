@@ -2,10 +2,10 @@ use hub_protocol::{
     Destination, File,
     accounts::{FinishSignIn, Service},
     mail::{
-        AnswerInvitation, Away, Change, ChangeThreads, Counts, Draft, DraftContent, Erase, Erased, FileLook, FindNews,
-        FindThreads, FoundService, Invitation, Label, MailNews, MailPage, Mailbox, MailboxDetails, NewDraft, NewLabel,
-        NewMailbox, NewRule, Overview, Party, Rule, RuleDetails, SendDraft, StopSubscription, Subscription, Template,
-        TemplateContent, Thread, Threads, TriedRule, Wish,
+        AboutAddress, AnswerInvitation, Away, Change, ChangeThreads, Counts, Draft, DraftContent, Erase, Erased,
+        FileLook, FindNews, FindThreads, FoundService, Invitation, Label, MailNews, MailPage, Mailbox, MailboxDetails,
+        NewDraft, NewLabel, NewMailbox, NewRule, Overview, Party, Rule, RuleDetails, SendDraft, StopSubscription,
+        Subscription, Template, TemplateContent, Thread, Threads, TriedRule, Wish,
     },
     papers::Paper,
 };
@@ -213,6 +213,12 @@ impl Session {
         let response =
             self.send(Method::GET, "/mail/people", |request| request.query(&[("beginning", beginning)])).await?;
         Ok(response.json().await?)
+    }
+
+    /// What the hub knows about an address. `name` is what a mail from there says.
+    pub async fn about_mail_address(&self, address: &str, name: &str) -> Result<AboutAddress, Error> {
+        let query = [("address", address), ("name", name)];
+        Ok(self.send(Method::GET, "/mail/about-address", |request| request.query(&query)).await?.json().await?)
     }
 
     pub async fn mail_drafts(&self) -> Result<Vec<Draft>, Error> {

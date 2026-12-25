@@ -5,17 +5,22 @@ use std::collections::BTreeSet;
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, Context, EventEmitter, SharedString, Window, div, px};
 use hub_app::{
-    Account, HomePeople, Loaded, failure, gone, on_change, online,
+    Account, Loaded, failure, gone, on_change, online,
     words::{ago, many},
 };
 use hub_client::{
     Error, Session,
-    protocol::mail::{FolderRole, MAIL, NewRule, RuleDetails, StopSubscription, Subscription, Unsubscribe},
+    protocol::{
+        contacts::{CONTACTS, KNOWN},
+        mail::{FolderRole, MAIL, NewRule, RuleDetails, StopSubscription, Subscription, Unsubscribe},
+    },
 };
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Card, FRONT, Icon, Kind, Notice, Picked, StyledText, Sure, Tick, Tone, menu,
-    progress_ring, row, side_heading, smooth,
+    ActiveStyle, Button, Card, FRONT, Icon, Kind, Notice, Picked, StyledText, Sure, Tick, Tone, menu, progress_ring,
+    row, side_heading, smooth,
 };
+
+use crate::who;
 
 pub struct Subscriptions {
     all: Loaded<Vec<Subscription>>,
@@ -31,7 +36,7 @@ impl EventEmitter<SharedString> for Subscriptions {}
 
 impl Subscriptions {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        on_change(cx, &[MAIL], |_, cx| Self::load(cx));
+        on_change(cx, &[MAIL, CONTACTS, KNOWN], |_, cx| Self::load(cx));
         Self::load(cx);
         Self { all: Loaded::Loading, chosen: BTreeSet::new(), busy: BTreeSet::new(), trouble: None }
     }
@@ -124,8 +129,7 @@ impl Subscriptions {
             None if one.read == 0 => format!("{address}. {count} in 6 months, none of them read"),
             None => format!("{address}. {count} in 6 months, {share}% read"),
         };
-        let picture =
-            Avatar::new(one.from.called().to_owned()).of(HomePeople::called(one.from.called(), cx)).size(FRONT);
+        let picture = who::avatar(&one.from, FRONT);
         let is_chosen = self.chosen.contains(&address);
         let this = cx.weak_entity();
         let choose = {
