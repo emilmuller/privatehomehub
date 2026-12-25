@@ -180,6 +180,8 @@ impl Scheme {
     pub fn paint(&self, ink: Ink, for_: Use, on: &Surface) -> Rgba {
         let color = self.look(ink, for_, on).faded(ink.opacity);
         let least = match for_ {
+            // A photo is never calm enough for words that are only half there.
+            Use::Words | Use::LargeWords if on.unknown => return color.faded((0.95 / color.0[3].max(0.01)).max(1.)),
             _ if on.unknown => return color,
             Use::Words if matches!(ink.tone, Tone::Role(Role::Faint)) => 3.9,
             Use::Words if is_faint(ink) => 3.6,
@@ -494,12 +496,13 @@ mod tests {
     }
 
     #[test]
-    fn words_on_a_photo_stay_as_they_are() {
+    fn words_on_a_photo_keep_their_color_and_are_solid() {
         let scheme = Scheme::usual(false);
         let stop = |name: &str, at| Stop { ink: ink(name), at };
         let shade = Fill::Line { angle: 0., stops: vec![stop("black/70", 0.), stop("black/0", 1.)] };
         let on = scheme.behind(&Paint { back: Some(shade), ..Paint::default() }, &Surface::photo());
         assert!(on.unknown);
-        assert_eq!(scheme.paint(ink("white/80"), Use::Words, &on), Rgba::hex(0xffffff).faded(0.8));
+        assert_eq!(scheme.paint(ink("white/80"), Use::Words, &on), Rgba::hex(0xffffff).faded(0.95));
+        assert_eq!(scheme.paint(ink("white/80"), Use::Back, &on).0[3], 0.8);
     }
 }
