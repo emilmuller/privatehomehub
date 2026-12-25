@@ -2,13 +2,13 @@
 //! of a Mac.
 
 use gpui_kit::{Action, App, MenuItem};
-use hub_app::{Quick, fill_taskbar_menus};
+use hub_app::{Account, Quick, arrangement, fill_taskbar_menus, when_arranged};
 use hub_ui::Icon;
 use serde::Deserialize;
 
 use crate::{
     commands, desk,
-    sections::{SETTINGS, places},
+    sections::{SETTINGS, creates, listed},
 };
 
 /// What the program takes to make something new, before the id of the section.
@@ -23,11 +23,22 @@ struct MakeNew(&'static str);
 
 pub fn init(cx: &mut App) {
     cx.on_action(|MakeNew(section): &MakeNew, cx| desk::make_new(section, cx));
+    when_arranged(
+        |cx| {
+            if Account::is_in(cx) {
+                fill(cx);
+            }
+        },
+        cx,
+    );
 }
 
 /// Offers what whoever is signed in can do.
-pub fn fill(cx: &App) {
-    let new: Vec<_> = places(cx).into_iter().filter_map(|section| Some((section, section.create?.name))).collect();
+pub fn fill(cx: &mut App) {
+    let sections = listed(cx).filter(|section| section.within.is_none() && !arrangement(cx).is_hidden(section.id));
+    let sections: Vec<_> = sections.collect();
+    let new = sections.into_iter().filter_map(|section| Some((section, creates(section, cx)?.name)));
+    let new: Vec<_> = new.collect();
     if cfg!(target_os = "macos") {
         let mut menu: Vec<_> = new.iter().map(|(section, name)| MenuItem::action(*name, MakeNew(section.id))).collect();
         menu.push(MenuItem::separator());

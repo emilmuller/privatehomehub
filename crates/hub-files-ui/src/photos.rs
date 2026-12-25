@@ -799,7 +799,7 @@ impl Photos {
             }
         }
         let to = Showing::Order;
-        let item = side_item("order", Icon::Sparkle, "Auto-organize", None, is_exactly(&to), cx);
+        let item = side_item("order", Icon::Assistant, "Auto-organize", None, is_exactly(&to), cx);
         items.push(at(is_exactly(&to), to, item, cx));
         let content = div().size_full().flex().flex_col().child(side_title("Photos", div(), window, cx)).child(
             div()

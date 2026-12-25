@@ -20,9 +20,9 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, Asked, Button, Field, FileIcon, Icon, IconChoice, Light, LongField, NameForm, Notice, Picked, Picture,
-    Segmented, StyledText, Sure, Tone, ask_name, close_dialog, dialog_buttons, dialog_content, open_dialog, open_menu,
-    smooth,
+    ActiveStyle, Asked, AssistantIcon, Button, Field, FileIcon, Icon, IconChoice, LongField, NameForm, Notice, Picked,
+    Picture, Segmented, StyledText, Sure, Tone, ask_name, close_dialog, dialog_buttons, dialog_content, open_dialog,
+    open_menu, smooth,
 };
 use jiff::ZonedDateTime;
 use uuid::Uuid;
@@ -395,7 +395,7 @@ impl Page {
         let icon = icon.size(px(16.)).text_color(c.text_tertiary).into_any_element();
         let (front, state): (AnyElement, SharedString) = match chat.state {
             ConversationState::Working => {
-                (Light::new(("row-light", number), px(14.)).working(true).into_any_element(), "Working".into())
+                (AssistantIcon::new(("row-light", number), px(14.)).working(true).into_any_element(), "Working".into())
             }
             ConversationState::Waiting => (icon, "Waiting for your reply".into()),
             ConversationState::Failed => (icon, "Stopped with an error".into()),

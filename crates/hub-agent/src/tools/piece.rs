@@ -86,6 +86,9 @@ impl Job for Show {
             work.mark_private().await?;
         }
         let ran = hub_screens::run(reach, &input.code, &viewer, Map::new(), task).await?;
+        if !ran.brings.page {
+            return Err(Failure("It needs a view. Additions and rules belong into save_screen".into()));
+        }
         if ran.doubts.is_empty() && input.last {
             return Ok(Output { text: COMPLETE.into(), private });
         }

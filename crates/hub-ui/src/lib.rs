@@ -14,6 +14,8 @@
 //! To see the app in another light, start it with `HUB_THEME` set to `light` or `dark`. `HUB_STYLE` set to `windows`,
 //! `macos` or `gnome` shows how it looks on another system.
 
+mod arranged;
+mod assistant_icon;
 mod busy;
 mod button;
 mod choose;
@@ -35,7 +37,6 @@ mod icon;
 mod icon_choice;
 mod in_view;
 mod lasso;
-mod light;
 pub mod live;
 pub mod motion;
 mod name;
@@ -61,11 +62,13 @@ mod tick;
 mod window;
 mod window_icon;
 
+pub use arranged::{Arranged, set_arranged};
+pub use assistant_icon::AssistantIcon;
 pub use busy::{Busy, share_ring};
 pub use button::{Button, Kind, Link};
 pub use choose::{
-    Choice, DateField, Picked, Pictured, RightClickMenu, Segmented, date_state, flyout, menu, menu_at, menu_layer,
-    on_off, open_menu, options, switch,
+    Choice, DateField, ON_OFF, Picked, Pictured, RightClickMenu, Segmented, date_state, flyout, menu, menu_at,
+    menu_layer, on_off, open_menu, options, switch,
 };
 pub use code_colors::code_colors;
 pub use code_field::CodeField;
@@ -89,7 +92,6 @@ pub use icon::{Assets, Icon, logo};
 pub use icon_choice::{IconChoice, IconChosen, fitting_icon};
 pub use in_view::InView;
 pub use lasso::{Lasso, Lassoed, begin as begin_lasso, give_up as give_up_lasso, lasso, on_scrolled};
-pub use light::{Light, glow, shine};
 pub use name::{NameForm, ask_name};
 pub use on_photo::{OnPhoto, by_night, on_photo, over_photo};
 pub use outside::{Backdrop, Place, Scene, Sky, Weather};

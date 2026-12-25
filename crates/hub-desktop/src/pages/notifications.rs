@@ -15,7 +15,7 @@ const KINDS: [(About, Icon, &str, &str); 6] = [
     (About::Messages, Icon::Named("messages"), "Messages", "New messages in chats that aren't open."),
     (About::Mail, Icon::Named("mail"), "Mail", "Mail from people. Newsletters and receipts don't notify you."),
     (About::Reminders, Icon::Calendar, "Reminders", "Reminders for calendar events."),
-    (About::Assistant, Icon::Sparkle, "Your assistant", "When it has something to tell you or needs an answer."),
+    (About::Assistant, Icon::Assistant, "Your assistant", "When it has something to tell you or needs an answer."),
     (About::Posts, Icon::Named("posts"), "Posts and comments", "New posts, and comments on yours."),
     (About::Homes, Icon::Named("homes"), "Other homes", "When a home connects or disconnects."),
 ];

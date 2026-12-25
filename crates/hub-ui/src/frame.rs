@@ -16,6 +16,7 @@ use gpui_kit::{
 
 use crate::{
     ActiveStyle, Icon, Platform, Sign, StyledText,
+    arranged::{self, WithBeside, called_here, width_beside},
     button::{Button, OnClick},
     drawer::{self, WhereButton, list_folds},
     logo,
@@ -72,6 +73,7 @@ pub fn set_rail(width: Pixels, window: &Window, cx: &mut App) {
 pub fn forget_window(window: WindowId, cx: &mut App) {
     cx.default_global::<Windows>().0.remove(&window);
     cx.default_global::<Corners>().0.remove(&window);
+    arranged::forget(window, cx);
     drawer::forget(window, cx);
 }
 
@@ -137,6 +139,12 @@ pub(crate) fn is_at_top(window: &Window, cx: &App) -> bool {
 
 /// The room that a page has from left to right.
 pub fn page_width(window: &Window, cx: &App) -> Pixels {
+    let whole = whole_page_width(window, cx);
+    whole - width_beside(whole, window, cx)
+}
+
+/// The same with what is beside it, see [`Arranged`](crate::Arranged).
+pub(crate) fn whole_page_width(window: &Window, cx: &App) -> Pixels {
     window.viewport_size().width - around(window, cx).rail
 }
 
@@ -237,7 +245,9 @@ impl Toolbar {
 }
 
 impl RenderOnce for Toolbar {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        self.title = called_here(self.title, window, cx);
+        self.places = self.places.map(|places| called_here(places, window, cx));
         let style = cx.style();
         let c = &style.colors;
         let active = window.is_window_active();
@@ -439,9 +449,10 @@ fn edge(window: &Window, cx: &App) -> Pixels {
 /// The top of a list that reaches up to the top of the window. It moves the window like the rest of the title bar.
 pub fn side_title(title: impl Into<SharedString>, tools: impl IntoElement, window: &Window, cx: &App) -> Div {
     let style = cx.style();
+    let title = called_here(title.into(), window, cx);
     // The list hangs under its name then, which is on the title bar.
     if list_folds(window, cx) {
-        let title = div().flex_1().min_w_0().truncate().text_caption(&style).child(title.into());
+        let title = div().flex_1().min_w_0().truncate().text_caption(&style).child(title);
         let title = title.text_color(style.colors.text_tertiary);
         return div().flex().flex_none().items_center().h(px(40.)).pl(px(18.)).pr(px(8.)).child(title).child(tools);
     }
@@ -458,7 +469,7 @@ pub fn side_title(title: impl Into<SharedString>, tools: impl IntoElement, windo
         .pr(px(8.))
         .child(drag_area())
         .children(menu)
-        .child(div().relative().flex_1().min_w_0().truncate().text_subtitle(&style).child(title.into()))
+        .child(div().relative().flex_1().min_w_0().truncate().text_subtitle(&style).child(title))
         .child(div().relative().flex_none().occlude().child(tools))
 }
 
@@ -490,7 +501,7 @@ pub fn screen(toolbar: Toolbar, body: impl IntoElement, cx: &App) -> Div {
         .flex_col()
         .bg(style.colors.pane)
         .child(toolbar)
-        .child(div().flex().flex_1().min_h_0().w_full().child(body))
+        .child(div().flex().flex_1().min_h_0().w_full().child(WithBeside(body.into_any_element())))
 }
 
 /// A line at the bottom that says how much there is, or what just happened.

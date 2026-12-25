@@ -10,7 +10,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Animation, AnimationExt, AnyElement, AnyWindowHandle, App, Bounds, Context, Entity, FontWeight, Global,
-    HighlightStyle, KeyBinding, MouseButton, Pixels, Role, ScrollHandle, Subscription, Task, Window,
+    HighlightStyle, KeyBinding, MouseButton, Pixels, Role, ScrollHandle, SharedString, Subscription, Task, Window,
     WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, actions, div, point, px, size,
 };
 use hub_app::{
@@ -19,6 +19,7 @@ use hub_app::{
 };
 use hub_client::protocol::search::{Find, Found};
 use hub_files_ui::Shelf;
+use hub_screens_ui::Screens;
 use hub_ui::{
     ActiveStyle, FLOATING_SHADOW, Icon, Style, StyledText, floating_sheet,
     motion::{PAGE, settle},
@@ -28,7 +29,12 @@ use hub_ui::{
 use jiff::{Timestamp, ZonedDateTime, civil::Time, tz::TimeZone};
 use uuid::Uuid;
 
-use crate::{commands::keys, desk, dock, sections::sections, window_menu};
+use crate::{
+    commands::keys,
+    desk, dock,
+    sections::{all_places, creates, sections},
+    window_menu,
+};
 
 actions!(finder, [Up, Down, Take, Leave, NextFilter, LastFilter]);
 
@@ -145,7 +151,7 @@ pub fn open(cx: &mut App) {
 /// What was found in one section.
 #[derive(Clone)]
 struct Group {
-    name: &'static str,
+    name: SharedString,
     hits: Vec<Hit>,
 }
 
@@ -245,9 +251,10 @@ impl Finder {
         for section in sections().filter(|section| self.filter == 0 && section.is_for_me(cx)) {
             let Some(find) = section.find else { continue };
             // Until the answer is there, the last one stays, so that nothing flickers.
-            let hits = before.iter().find(|group| group.name == section.name).map(|group| group.hits.clone());
+            let name = section.name_here(cx);
+            let hits = before.iter().find(|group| group.name == name).map(|group| group.hits.clone());
             let at = self.sections.len();
-            self.sections.push(Group { name: section.name, hits: hits.unwrap_or_default() });
+            self.sections.push(Group { name, hits: hits.unwrap_or_default() });
             let words = small.clone();
             self.asking.push(cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(PAUSE).await;
@@ -341,26 +348,26 @@ impl Finder {
     /// whole sentence, because that is what Enter does.
     fn groups(&self, cx: &App) -> Vec<Group> {
         let words = self.words.read(cx).value().trim().to_owned();
-        let mut groups = vec![Group { name: "Go to", hits: self.known.clone() }];
+        let mut groups = vec![Group { name: "Go to".into(), hits: self.known.clone() }];
         if words.is_empty() {
             return groups;
         }
         let results = self.results.finds.iter().map(|found| hit(found, cx)).collect();
         let others = self.sections.iter().map(|group| {
             let hits = group.hits.iter().take(FROM_SECTION).cloned().collect();
-            Group { name: group.name, hits }
+            Group { name: group.name.clone(), hits }
         });
-        groups.push(Group { name: RESULTS, hits: results });
+        groups.push(Group { name: RESULTS.into(), hits: results });
         groups.extend(others);
         groups.retain(|group| !group.hits.is_empty());
 
         let is_place = self.known.iter().any(|hit| hit.title.to_lowercase() == words.to_lowercase());
         let at = if is_said_to_somebody(&words) && !is_place { 0 } else { groups.len() };
-        let mut ask = Hit::new(Icon::Sparkle, format!("Ask your assistant: {words}"), "", move |_, cx| {
+        let mut ask = Hit::new(Icon::Assistant, format!("Ask your assistant: {words}"), "", move |_, cx| {
             hub_chat_ui::ask(words.clone(), cx);
         });
         ask.color = Some(cx.style().colors.accent_text);
-        groups.insert(at, Group { name: "", hits: vec![ask] });
+        groups.insert(at, Group { name: "".into(), hits: vec![ask] });
         groups
     }
 
@@ -585,34 +592,45 @@ fn known(with_parts: bool, cx: &mut App) -> Vec<Hit> {
         let key = entry.key;
         known.push(Hit::new(entry.icon, entry.name, note, move |_, cx| desk::open(&key, cx)));
     }
-    for section in sections().filter(|section| section.unlisted && section.is_for_me(cx)) {
-        let go = move |_: &mut Window, cx: &mut App| hub_app::go_to(section.id, cx);
+    // What is hidden can still be found.
+    for place in all_places(cx).into_iter().filter(|place| place.is_hidden) {
+        let key = place.key;
+        known.push(Hit::new(place.icon, place.name, "Hidden", move |_, cx| desk::open(&key, cx)));
+    }
+    let mine: Vec<_> = sections().filter(|section| section.is_for_me(cx)).collect();
+    for section in mine.iter().filter(|section| section.unlisted) {
+        let id = section.id;
+        let go = move |_: &mut Window, cx: &mut App| hub_app::go_to(id, cx);
         known.push(Hit::new(section.icon, section.name, "", go));
     }
-    let mine = || sections().filter(|section| section.is_for_me(cx));
-    for section in mine() {
-        if let Some(create) = section.create {
+    for section in &mine {
+        if let Some(create) = creates(section, cx) {
             let id = section.id;
             let make = move |_: &mut Window, cx: &mut App| {
                 go_to_and(id, move |window, cx| (create.make)(window, cx), cx);
             };
-            known.push(Hit::new(Icon::Add, create.name, section.name, make));
+            known.push(Hit::new(Icon::Add, create.name, section.name_here(cx), make));
         }
     }
-    for section in mine().filter(|_| with_parts) {
-        for part in section.parts {
+    for section in mine.iter().filter(|_| with_parts) {
+        // What stands in for a page has parts of its own.
+        let is_ours = Screens::all(cx).read(cx).instead_of(section.id).is_none();
+        for part in section.parts.iter().filter(|_| is_ours) {
             let id = section.id;
             let go = move |_: &mut Window, cx: &mut App| match part.enter {
                 Some(enter) => go_to_and(id, enter, cx),
                 None => hub_app::go_to(id, cx),
             };
-            let place = if section.setting { format!("Settings › {}", section.name) } else { section.name.into() };
+            let place = match section.setting {
+                true => format!("Settings › {}", section.name).into(),
+                false => section.name_here(cx),
+            };
             known.push(Hit::new(part.icon, part.name, place, go));
         }
     }
-    let settings: Vec<_> = mine().filter(|section| section.setting).copied().collect();
-    for section in settings {
-        let go = move |_: &mut Window, cx: &mut App| hub_app::go_to(section.id, cx);
+    for section in mine.iter().filter(|section| section.setting) {
+        let id = section.id;
+        let go = move |_: &mut Window, cx: &mut App| hub_app::go_to(id, cx);
         known.push(Hit::new(section.icon, section.name, "Settings", go));
     }
     for name in window_sets(cx) {
@@ -647,7 +665,7 @@ impl Render for Finder {
                     .pb(px(4.))
                     .text_caption(&style)
                     .text_color(c.text_tertiary)
-                    .child(group.name)
+                    .child(group.name.clone())
                     .into_any_element()
             });
             lines.extend(name);

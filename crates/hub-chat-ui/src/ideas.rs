@@ -186,7 +186,7 @@ impl Noticed {
         let is_open = idea.outcome.is_none() && idea.suggestion.as_ref().is_some_and(|one| one.call.is_some());
         let can_undo = idea.outcome == Some(IdeaOutcome::Done) && idea.report.as_ref().is_some_and(|one| one.can_undo);
         let (icon, color, state): (Icon, Hsla, &str) = match idea.outcome {
-            None if is_open => (Icon::Sparkle, c.accent_text, "New"),
+            None if is_open => (Icon::Idea, c.accent_text, "New"),
             None => (Icon::Search, c.accent_text, "Checking"),
             Some(IdeaOutcome::Wanted) => (Icon::Success, c.accent_text, "Accepted"),
             Some(IdeaOutcome::NotWanted) => (Icon::Close, c.text_tertiary, "Dismissed"),

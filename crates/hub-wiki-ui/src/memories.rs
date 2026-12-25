@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, Entity, SharedString, Subscription, Window, div, px};
+use gpui_kit::{AnyElement, Context, Entity, ScrollAnchor, ScrollHandle, SharedString, Subscription, Window, div, px};
 use hub_app::{
     Account, Loaded, every_minute, failure, on_change, online, show, thing,
     words::{ago, capital},
@@ -32,12 +32,19 @@ pub struct Memories {
     new: Entity<InputState>,
     /// On their way out.
     gone: HashSet<Uuid>,
+    /// The one that somebody came for.
+    chosen: Option<Uuid>,
+    /// It has not been in view yet.
+    is_sought: bool,
+    scroll: ScrollHandle,
+    place: ScrollAnchor,
     trouble: Option<SharedString>,
     _typing: Subscription,
 }
 
 impl Memories {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    /// All of them, with this one in view.
+    pub fn new(one: Option<(WikiOf, Uuid)>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let new = cx.new(|cx| InputState::new(window, cx).placeholder("Add a memory"));
         let typing = cx.subscribe_in(&new, window, |this, _, event, window, cx| {
             if matches!(event, InputEvent::PressEnter { .. }) {
@@ -46,13 +53,18 @@ impl Memories {
         });
         on_change(cx, &["wiki"], |this, cx| this.load(0, cx));
         every_minute(cx);
+        let scroll = ScrollHandle::new();
         let mut this = Self {
-            of: WikiOf::Home,
+            of: one.map_or(WikiOf::Home, |(of, _)| of),
             memos: Loaded::Loading,
             has_more: false,
             is_loading: false,
             new,
             gone: HashSet::new(),
+            chosen: one.map(|(_, id)| id),
+            is_sought: one.is_some(),
+            place: ScrollAnchor::for_handle(scroll.clone()),
+            scroll,
             trouble: None,
             _typing: typing,
         };
@@ -88,6 +100,14 @@ impl Memories {
                     (Err(error), Loaded::Ready(_)) => this.trouble = Some(failure(&error, cx)),
                     (Err(error), _) => this.memos = Loaded::Failed(failure(&error, cx)),
                 }
+                // It may be an old one.
+                if let Loaded::Ready(memos) = &this.memos
+                    && this.is_sought
+                    && this.has_more
+                    && !memos.iter().any(|memo| Some(memo.id) == this.chosen)
+                {
+                    this.load(memos.len(), cx);
+                }
                 cx.notify();
             })
         })
@@ -96,7 +116,7 @@ impl Memories {
 
     fn turn_to(&mut self, of: WikiOf, cx: &mut Context<Self>) {
         if self.of != of {
-            (self.of, self.memos, self.trouble) = (of, Loaded::Loading, None);
+            (self.of, self.memos, self.trouble, self.is_sought) = (of, Loaded::Loading, None, false);
             self.load(0, cx);
             cx.notify();
         }
@@ -165,7 +185,10 @@ impl Memories {
                 }
             })
         });
+        let is_chosen = self.chosen == Some(id);
         div()
+            .id(("memory", id.as_u64_pair().1))
+            .when(is_chosen, |this| this.anchor_scroll(Some(self.place.clone())).bg(c.selected))
             .flex()
             .items_center()
             .gap(px(8.))
@@ -233,8 +256,15 @@ impl Memories {
 }
 
 impl Render for Memories {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
+        let is_there = |memos: &Vec<WikiMemo>| memos.iter().any(|memo| Some(memo.id) == self.chosen);
+        if self.is_sought && matches!(&self.memos, Loaded::Ready(memos) if is_there(memos)) {
+            self.is_sought = false;
+            // Where it is, is known once it has been drawn.
+            self.place.scroll_to(window, cx);
+            window.on_next_frame(|window, _| window.refresh());
+        }
         let this = cx.weak_entity();
         let selected = usize::from(self.of == WikiOf::Mine);
         let parts = Segmented::new("whose-memories", &PARTS, selected, move |part, _, cx| {
@@ -254,8 +284,15 @@ impl Render for Memories {
             }
         };
         let trouble = self.trouble.clone().map(|words| Notice::new(Tone::Caution, "Something went wrong").text(words));
-        let content =
-            div().id("wiki-memories").size_full().overflow_y_scroll().px(px(28.)).pt(px(18.)).pb(px(48.)).child(
+        let content = div()
+            .id("wiki-memories")
+            .size_full()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .px(px(28.))
+            .pt(px(18.))
+            .pb(px(48.))
+            .child(
                 div()
                     .flex()
                     .flex_col()
