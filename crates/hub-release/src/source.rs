@@ -64,6 +64,14 @@ impl Source {
         }
     }
 
+    /// Who hears that somebody asks. `None` for a folder.
+    pub fn host(&self) -> Option<&str> {
+        match self {
+            Self::GitHub(url) | Self::Web(url) => url.host_str(),
+            Self::Folder(_) => None,
+        }
+    }
+
     /// The newest release, still sealed.
     pub async fn newest(&self) -> Result<Sealed> {
         self.sealed(None).await

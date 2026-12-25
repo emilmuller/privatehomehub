@@ -13,7 +13,7 @@ async fn open(admin: &PgConnectOptions, name: &'static str) -> Home {
     let administrator = PgPool::connect_with(admin.clone()).await.unwrap();
     database.ensure(&administrator).await.unwrap();
     administrator.close().await;
-    let restore_points = RestorePoints::new(admin.clone(), &database);
+    let restore_points = RestorePoints::new(admin.clone(), &database, &Live::default(), To::Everyone);
     Home::open(database.pool(admin), &restore_points, &Live::default(), To::Everyone).await.unwrap()
 }
 

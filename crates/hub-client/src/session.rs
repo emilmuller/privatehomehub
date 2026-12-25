@@ -621,6 +621,10 @@ impl Session {
         self.post("/restore-points", &NewRestorePoint { label: label.into() }).await
     }
 
+    pub async fn delete_restore_point(&self, id: Uuid) -> Result<(), Error> {
+        self.send(Method::DELETE, &format!("/restore-points/{id}"), |request| request).await.map(drop)
+    }
+
     /// Goes back to a restore point. Returns the one that now holds the version it replaced.
     pub async fn go_back_to(&self, restore_point: Uuid) -> Result<RestorePoint, Error> {
         self.post(&format!("/restore-points/{restore_point}/restore"), &()).await

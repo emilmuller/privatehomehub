@@ -43,6 +43,9 @@ pub struct Item {
     pub title: String,
     /// How often it happened that day.
     pub times: u32,
+    /// How many there were of what it is about, all in all.
+    #[serde(default)]
+    pub amount: Option<Amount>,
     pub state: State,
     /// What went wrong, or what it waits for.
     pub status: Option<String>,
@@ -61,6 +64,14 @@ pub struct Item {
     pub conversation: Option<Uuid>,
     /// How many requests to a model can be looked at, see [`ModelRequest`].
     pub requests: u32,
+}
+
+/// How many there are of something, with the words for one and for more, such as `photo` and `photos`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Amount {
+    pub number: u64,
+    pub one: String,
+    pub more: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
