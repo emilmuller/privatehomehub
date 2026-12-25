@@ -3,7 +3,7 @@ use std::{collections::BTreeMap, rc::Rc};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, FontWeight, SharedString, Window, div, px, transparent_black};
-use hub_app::{OtherHomes, ToShare, audiences, hide_shared, seen_by, seen_by_icon, share};
+use hub_app::{OtherHomes, ToShare, audiences, faces, hide_shared, seen_by, seen_by_icon, share};
 use hub_client::protocol::{
     calendar::{Calendar, CalendarContent},
     homes::CALENDARS,
@@ -39,14 +39,15 @@ pub fn draw(page: &CalendarPage, window: &Window, cx: &mut Context<CalendarPage>
     let is_theirs = |calendar: &Calendar| matches!(calendar.details.content, CalendarContent::Shared { .. });
     let is_combined = |calendar: &Calendar| matches!(calendar.details.content, CalendarContent::Combined { .. });
     let mut groups: Vec<AnyElement> = Vec::new();
-    let mut kinds: Vec<(SharedString, Icon, Vec<&Calendar>)> = Vec::new();
+    let mut kinds: Vec<(SharedString, Icon, Option<AnyElement>, Vec<&Calendar>)> = Vec::new();
     for audience in audiences(cx) {
         let seen = page.calendars.iter().filter(|calendar| calendar.audience == audience);
         let seen = seen.filter(|calendar| !is_combined(calendar) && !is_theirs(calendar)).collect();
-        kinds.push((seen_by(audience, cx), seen_by_icon(audience), seen));
+        let faces = faces(audience, 14., style.colors.side, cx).map(IntoElement::into_any_element);
+        kinds.push((seen_by(audience, cx), seen_by_icon(audience), faces, seen));
     }
     let combined = page.calendars.iter().filter(|calendar| is_combined(calendar)).collect();
-    kinds.push(("Combined".into(), Icon::Eye, combined));
+    kinds.push(("Combined".into(), Icon::Eye, None, combined));
     // After our own, those of each home that shares some.
     let mut theirs: BTreeMap<(SharedString, Uuid), Vec<&Calendar>> = BTreeMap::new();
     for calendar in page.calendars.iter() {
@@ -54,8 +55,8 @@ pub fn draw(page: &CalendarPage, window: &Window, cx: &mut Context<CalendarPage>
             theirs.entry((OtherHomes::name(home, cx), home)).or_default().push(calendar);
         }
     }
-    kinds.extend(theirs.into_iter().map(|((name, _), list)| (name, Icon::Named("homes"), list)));
-    for (name, icon, list) in kinds {
+    kinds.extend(theirs.into_iter().map(|((name, _), list)| (name, Icon::Named("homes"), None, list)));
+    for (name, icon, faces, list) in kinds {
         if list.is_empty() {
             continue;
         }
@@ -74,7 +75,8 @@ pub fn draw(page: &CalendarPage, window: &Window, cx: &mut Context<CalendarPage>
                         .pb(px(4.))
                         .text_caption(&style)
                         .child(icon.size(px(12.)))
-                        .child(div().min_w_0().truncate().child(name)),
+                        .child(div().flex_1().min_w_0().truncate().child(name))
+                        .children(faces),
                 )
                 .children(rows)
                 .into_any_element(),

@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use crate::{
     code::Code,
-    exactly::{draw, editor},
+    exactly::{draw, editor, height},
     made::in_full,
 };
 
@@ -163,7 +163,11 @@ impl Render for ModelInput {
             .gap(px(12.))
             .children(which.map(|which| div().flex().child(which)))
             .child(div().flex().child(names))
-            .children(self.parts.get(self.shown).map(|(_, code, state)| draw(code, state, cx)))
+            .children(
+                self.parts
+                    .get(self.shown)
+                    .map(|(.., state)| draw(state, height(self.parts.iter().map(|(_, code, _)| code), cx), cx)),
+            )
             .child(div().flex().items_center().gap(px(16.)).child(made).child(copy))
     }
 }

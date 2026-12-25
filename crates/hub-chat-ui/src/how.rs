@@ -10,7 +10,7 @@ use hub_ui::{Button, DetailRows, Icon, Kind, Notice, Tone, smooth};
 use uuid::Uuid;
 
 use crate::{
-    made::{in_full, read_elsewhere, sent_in_full},
+    made::{costs, in_full, read_elsewhere, sent_in_full},
     model_input::{self, Of},
     talk::Turn,
 };
@@ -75,7 +75,7 @@ impl Render for How {
                 change_details(change, self.busy.contains(&id), turn, cx)
             })
             .collect();
-        let rows = DetailRows::new().changes(changes).model(in_full(&self.turn.made));
+        let rows = DetailRows::new().changes(changes).model(in_full(&self.turn.made)).cost(costs(&self.turn.made));
         let mut sent = self.turn.sent.clone();
         sent.extend(read_elsewhere(&self.turn.made));
         // In a chat between people, each step says it for itself.

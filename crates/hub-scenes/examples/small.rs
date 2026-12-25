@@ -7,7 +7,7 @@
 use std::{fs, path::Path};
 
 use anyhow::Result;
-use hub_gpu::Picture;
+use hub_gpu::{Picture, Scene as _};
 use hub_scenes::{Shot, Spot, Stage};
 use hub_themes::{Scene, themes};
 use image::{Rgb, RgbImage, codecs::jpeg::JpegEncoder, imageops};
@@ -29,7 +29,7 @@ fn main() -> Result<()> {
     };
     for theme in themes().iter().filter(|theme| theme.scene != Scene::None) {
         let Picture { size: (width, height), bytes, stride } =
-            Stage::new(&theme.scene, shot.moment, None)?.draw(&shot)?;
+            Stage::new(&theme.scene, shot.moment, None)?.picture(&shot)?;
         let pixel = |x, y| {
             let at = (y * stride + x * 4) as usize;
             Rgb([bytes[at + 2], bytes[at + 1], bytes[at]])

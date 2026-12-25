@@ -12,18 +12,10 @@ use hub_client::{
         contacts::{Contact, Way, Ways},
     },
 };
-use uuid::Uuid;
 
 fn contact(name: &str, audience: Audience, phone: &str) -> Contact {
     let phones = vec![Way { label: String::new(), value: phone.into() }];
-    Contact {
-        id: Uuid::now_v7(),
-        audience,
-        name: name.into(),
-        about: String::new(),
-        birthday: None,
-        ways: Ways { phones, ..Ways::default() },
-    }
+    Contact { audience, name: name.into(), ways: Ways { phones, ..Ways::default() }, ..Contact::new() }
 }
 
 /// Such as `Anna changed Kari Lund`, with the newest first.

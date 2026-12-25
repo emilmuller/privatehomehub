@@ -13,10 +13,9 @@ use crate::{
 
 #[derive(Deserialize, JsonSchema)]
 pub struct RememberInput {
-    /// One fact in one sentence that says everything by itself, such as "Anna is allergic to nuts". Names instead of I
-    /// and she. Numbers and days as they were said.
+    /// One sentence that says everything by itself, with names instead of I and she.
     text: String,
-    /// The words of the person that say so, copied exactly from their message.
+    /// Their words that say so, copied exactly.
     #[serde(default)]
     quote: String,
     /// Who may know it. Only the people of this conversation when left out.
@@ -32,11 +31,9 @@ pub struct Remember;
 impl Job for Remember {
     type Input = RememberInput;
     const NAME: &'static str = "remember";
-    const ABOUT: &'static str = "Keeps something that a person said for all later conversations, with their words as the \
-        source: facts, wishes, habits, plans and decisions that will matter again. Do that right away and without being \
-        asked. One fact for each call. It is not for lists, appointments and other data, which belong in a database, not for \
-        what belongs on the page of someone at home, such as a personal number or a shoe size (facts.add in use_hub), nor \
-        for what you found out or think yourself.";
+    const ABOUT: &'static str = "Keeps a fact, wish, habit, plan or decision that a person told you and that will matter again, one \
+        for each call. Not for appointments, lists and other data, not for details of someone at home such as a \
+        personal number or a shoe size (facts.add in the group app), and not for what you found out or think yourself.";
     const CHANGES: bool = true;
 
     fn title(input: &Self::Input) -> String {

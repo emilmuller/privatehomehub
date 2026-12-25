@@ -63,9 +63,36 @@ pub struct Made {
     pub remembered: u64,
     pub written: u64,
     pub milliseconds: u64,
+    /// What the money went to. Empty if it was free.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub costs: Vec<Cost>,
     /// Set when it stepped in for the model that was chosen.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instead: Option<Instead>,
+    /// The model for small tasks answered, because the message needed nothing else.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_simple: bool,
+}
+
+/// A part of what an answer cost.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Cost {
+    pub of: CostOf,
+    pub tokens: u64,
+    pub dollars: f64,
+}
+
+/// What a model gets paid for. The first four are what it reads, as in the parts of a
+/// [`ModelRequest`](crate::activity::ModelRequest).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CostOf {
+    Instructions,
+    Tools,
+    Background,
+    Conversation,
+    Output,
+    WebSearch,
 }
 
 /// For whom a model stepped in.

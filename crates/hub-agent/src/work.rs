@@ -9,7 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use hub_ai::{Error, Model, Part, Piece, Reply, Stop, Usage};
+use hub_ai::{Error, Model, Part, Piece, Reply, Request, Stop, Usage};
 use hub_home::{Applied, Entry as Happened};
 use hub_protocol::ai::{
     Absence, AiEvent, Answer, ComputerCall, ComputerResult, ConversationKind, ConversationState, Instead, Made,
@@ -33,7 +33,7 @@ use crate::{
     previews::consequences,
     recorder::Recorder,
     secrecy::Secrecy,
-    show,
+    show, simple, spending,
     standins::{self, Candidate, Turn},
     tasks, tidy,
     tools::{self, AnswerFor, Failure, Work, consent::SAID_NO},
@@ -68,7 +68,7 @@ enum Next {
 
 /// Works on a conversation until there is nothing left to do.
 pub async fn work(account: &Arc<Account>, id: Uuid, news: &mut watch::Receiver<()>) {
-    let mut thread = Thread { account: account.clone(), path: None, shift: Shift::default() };
+    let mut thread = Thread { account: account.clone(), path: None, told: None, shift: Shift::default() };
     loop {
         if account.hub.is_stopping() {
             return;
@@ -95,6 +95,8 @@ struct Thread {
     account: Arc<Account>,
     /// The conversation as it is in the books. Only this task adds to it.
     path: Option<Vec<Entry>>,
+    /// Who may know the conversation and which tools were open when the AI last heard what it should have in mind.
+    told: Option<(Secrecy, HashSet<String>)>,
     shift: Shift,
 }
 
@@ -106,6 +108,8 @@ struct Shift {
     standin: Option<(String, Instead)>,
     /// Those who cannot do something with this conversation, such as a model that knows no pictures.
     failed: HashSet<String>,
+    /// Whether the small model has had a look at the message.
+    was_tried: bool,
 }
 
 impl Thread {
@@ -239,7 +243,9 @@ impl Thread {
         if context::differs(self.path(), &setup) {
             bodies.push(setup);
         }
-        bodies.extend(context::news(&account, talk, &secrecy, &scene, self.path()).await?);
+        let in_use = context::in_use(self.path());
+        bodies.extend(context::news(&account, talk, &secrecy, &scene, self.path(), &in_use).await?);
+        self.told = Some((secrecy.clone(), in_use));
         let note = context::note(Timestamp::now(), &account.time_zone().await?);
         bodies.extend(letters.iter().map(|letter| match letter.notice {
             true => Body::Notice { text: text_of(&letter.content), note: note.clone() },
@@ -334,11 +340,22 @@ impl Thread {
         if run.origin() != Origin::Person && books.tokens_today().await? >= hub.settings.daily_tokens() {
             return self.wait_for_room(talk, run, &DAY).await;
         }
-        if talk.shown.computer.is_none() && !context::knows_background(&account, self.path(), &talk.secrecy).await? {
+        if run.steps == 0 && !std::mem::replace(&mut self.shift.was_tried, true) {
+            // In a box, because it happens only once.
+            let answer = Box::pin(simple::answer(&account, talk, self.path())).await?;
+            if let Some((reply, made)) = answer {
+                self.take_answer(talk, run, reply, made).await?;
+                return Ok(Next::Again);
+            }
+        }
+        let now = (talk.secrecy.clone(), context::in_use(self.path()));
+        if talk.shown.computer.is_none() && self.told.as_ref() != Some(&now) {
             let scene = Scene::of(&account, talk).await?;
-            if let Some(news) = context::news(&account, talk, &talk.secrecy, &scene, self.path()).await? {
+            let news = context::news(&account, talk, &talk.secrecy, &scene, self.path(), &now.1).await?;
+            if let Some(news) = news {
                 self.append(talk, vec![news], async |_| Ok(())).await?;
             }
+            self.told = Some(now);
         }
 
         let pause = context::pause(self.path(), Timestamp::now());
@@ -368,28 +385,40 @@ impl Thread {
         let request = seen.request(job, &conversation, account.chat().is_some());
         let draft = std::sync::Mutex::new(String::new());
         let is_calling = std::sync::atomic::AtomicBool::new(false);
+        // How much it has written so far, or thought, once it has begun.
+        let output = std::sync::Mutex::new(None);
         let mut words = None;
-        let on_piece = |piece| match piece {
-            Piece::Thinking(text) => {
-                account.think(id, text);
-            }
-            Piece::Text(text) => {
-                crate::account::lock(&draft).push_str(&text);
-                account.write(id, text);
-            }
-            Piece::Call(name) => {
-                is_calling.store(true, std::sync::atomic::Ordering::Relaxed);
-                words = (name == tools::SHOW).then(tools::Words::default);
-            }
-            Piece::Input(bit) => {
-                if let Some(text) = words.as_mut().and_then(|words| words.hear(&bit)) {
+        let on_piece = |piece| {
+            let long = match &piece {
+                Piece::Thinking(text) | Piece::Text(text) | Piece::Input(text) => context::tokens(text) as u64,
+                Piece::Call(_) => 0,
+            };
+            *crate::account::lock(&output).get_or_insert_default() += long;
+            match piece {
+                Piece::Thinking(text) => {
+                    account.think(id, text);
+                }
+                Piece::Text(text) => {
+                    crate::account::lock(&draft).push_str(&text);
                     account.write(id, text);
+                }
+                Piece::Call(name) => {
+                    is_calling.store(true, std::sync::atomic::Ordering::Relaxed);
+                    words = (name == tools::SHOW).then(tools::Words::default);
+                }
+                Piece::Input(bit) => {
+                    if let Some(text) = words.as_mut().and_then(|words| words.hear(&bit)) {
+                        account.write(id, text);
+                    }
                 }
             }
             Piece::Web(_) => {}
         };
         let began = Instant::now();
-        let made = |usage: Usage| journal::made(&who, usage, began.elapsed().as_millis() as u64, instead.clone());
+        let made = |usage| Made {
+            instead: instead.clone(),
+            ..journal::made(&who, &request, usage, began.elapsed().as_millis() as u64)
+        };
         let answer = {
             let answer = hub.reply(&who, &request, on_piece);
             tokio::pin!(answer);
@@ -422,15 +451,22 @@ impl Thread {
                 return self.handle_error(talk, run, &line, &who, error).await;
             }
             None => {
-                let usage = Usage { output: context::tokens(&written) as u64, ..Default::default() };
+                // The provider wants to be paid for what it has done until now.
+                let output = crate::account::lock(&output).take();
+                let usage = output.map(|output| Usage { output, ..spending::asked(&request) });
+                let made = usage.map(made);
+                if let Some(made) = &made {
+                    let running = account.work_in(&talk.shown).running();
+                    account.note(Happened { models: vec![made.clone()], ..running }).await;
+                }
                 let parts = match written.trim() {
                     "" => vec![],
                     text => vec![Part::Text { text: text.into() }],
                 };
                 account.drop_draft(id);
                 if !parts.is_empty() {
-                    let reply = Reply { parts, stop: Stop::Interrupted, usage, original: None };
-                    let made = Some(made(usage));
+                    let reply =
+                        Reply { parts, stop: Stop::Interrupted, usage: usage.unwrap_or_default(), original: None };
                     self.append(talk, vec![Body::Ai { reply, made }], async |_| Ok(())).await?;
                 }
             }
@@ -585,13 +621,14 @@ impl Thread {
                 return Ok(false);
             }
         };
-        let made = journal::made(who, reply.usage, began.elapsed().as_millis() as u64, None);
+        let made = journal::made(who, &Request::default(), reply.usage, began.elapsed().as_millis() as u64);
         let part = self.account.part(&talk.shown, "Summarized a long conversation");
         self.account.note(Happened { models: vec![made], ..part }).await;
         let mut bodies = vec![body];
         // The older part contained the background, and with it everything the AI should have in mind.
         let scene = Scene::of(&self.account, talk).await?;
-        bodies.extend(context::news(&self.account, talk, &talk.secrecy, &scene, &[]).await?);
+        let in_use = context::in_use(self.path());
+        bodies.extend(context::news(&self.account, talk, &talk.secrecy, &scene, &[], &in_use).await?);
         let id = run.id;
         self.append(talk, bodies, async |tx| {
             sqlx::query("update runs set tokens = tokens + $2 where id = $1")
@@ -757,7 +794,8 @@ impl Thread {
             // Everything it has read by then would have to be read again, and what matters of it stands in the plan.
             bodies.push(Body::Summary { text: plan, keeps_from: None });
             let scene = Scene::of(&self.account, talk).await?;
-            bodies.extend(context::news(&self.account, talk, &talk.secrecy, &scene, &[]).await?);
+            let in_use = context::in_use(self.path());
+            bodies.extend(context::news(&self.account, talk, &talk.secrecy, &scene, &[], &in_use).await?);
         }
         self.append(talk, bodies, async |tx| {
             sqlx::query("delete from calls where conversation_id = $1").bind(id).execute(tx).await?;

@@ -16,7 +16,7 @@ use jiff::Timestamp;
 
 use crate::{
     home_place,
-    live::{DRIFTING, FALLING, Good, KEEP, Live, TURNING},
+    live::{DRIFTING, Good, KEEP, Live, Scene as _, TURNING},
     outside::Place,
 };
 
@@ -52,13 +52,20 @@ impl Down {
     }
 }
 
-/// Shows a scene. Look at [`Down`] for when it comes closer.
-pub(crate) fn show(scene: Scene, down: Down, window: &mut Window, cx: &mut App) -> Entity<Live<Stage>> {
-    let pace = Good::Moving(match &scene {
-        Scene::Photo(photo) if photo.snow > 0. => FALLING,
-        Scene::Photo(_) => DRIFTING,
-        _ => TURNING,
-    });
+/// Shows a scene. Look at [`Down`] for when it comes closer. `with` is for what else it should do.
+pub(crate) fn show(
+    scene: Scene,
+    down: Down,
+    window: &mut Window,
+    cx: &mut App,
+    with: impl FnOnce(Live<Stage>) -> Live<Stage>,
+) -> Entity<Live<Stage>> {
+    let pace = match &scene {
+        Scene::Photo(photo) if photo.snow > 0. => Good::Never,
+        Scene::Photo(_) => Good::Moving(DRIFTING),
+        _ => Good::Moving(TURNING),
+    };
+    let instead = scene.clone();
     let set_up = move |card| set_up(scene.clone(), card);
     let direct = move |beat: crate::live::Beat, _: &mut Window, cx: &mut App| {
         let part = |since: f32, takes: f32| if beat.moves { (since / takes).min(1.) } else { 1. };
@@ -77,7 +84,7 @@ pub(crate) fn show(scene: Scene, down: Down, window: &mut Window, cx: &mut App) 
         let flies = arrived < 1. || (down > 0. && down < 1.);
         (shot, if flies { Good::Never } else { pace })
     };
-    cx.new(|cx| Live::new(set_up, direct, window, cx))
+    cx.new(|cx| with(Live::new(set_up, direct, window, cx).or_show(move || hub_scenes::still(&instead))))
 }
 
 /// A scene that was begun before there was a window for it.
@@ -109,7 +116,7 @@ fn set_up(scene: Scene, card: Option<String>) -> BoxFuture<'static, anyhow::Resu
     async move {
         if let Some(expected) = expected(&scene)
             && let Ok(stage) = expected.await
-            && card.as_ref().is_none_or(|card| stage.card() == card)
+            && card.as_ref().is_none_or(|card| stage.gpu().name == *card)
         {
             return Ok(stage);
         }

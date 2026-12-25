@@ -6,8 +6,9 @@ use gpui_kit::{
     Window, black, canvas, div, linear_color_stop, linear_gradient, point, px, size, transparent_black,
 };
 use hub_client::protocol::{Face, PreviewSize, WallPhoto};
+use hub_ui::motion::mix;
 
-use crate::{motion::mix, pictures::Pictures};
+use crate::pictures::Pictures;
 
 /// How long a picture takes to come out of its blur.
 const FADE: f32 = 0.22;

@@ -20,7 +20,7 @@ use crate::{
     books::{Body, Entry},
     chat::QUIET,
     context::Seen,
-    hidden, journal, tools,
+    hidden, journal, simple, tools,
 };
 
 /// In characters.
@@ -262,7 +262,10 @@ pub async fn request(account: &Account, talk: Uuid, answer: Uuid) -> anyhow::Res
     let path = entries(account, talk).await?;
     let Some(at) = path.iter().position(|entry| entry.id == answer) else { return Ok(None) };
     let Body::Ai { reply, made: Some(made) } = &path[at].body else { return Ok(None) };
-    let input = journal::input(&Seen::of(&path[..at]).request("look", "", false));
+    let input = match made.is_simple {
+        true => simple::looked_at(account, &path[..at]).await?,
+        false => journal::input(&Seen::of(&path[..at]).request("look", "", false)),
+    };
     Ok(Some(ModelRequest { at: path[at].created_at, made: made.clone(), input, output: journal::output(reply) }))
 }
 

@@ -14,7 +14,7 @@ use gpui_kit::{
     deferred, div, hsla, linear_color_stop, linear_gradient, point, px, size, transparent_black, white,
 };
 use hub_app::{
-    Account, InTab, Loaded, OtherHomes, Thing, ToShare, failure, on_change, online, seen_by, share, show, words,
+    Account, InTab, Loaded, OtherHomes, Thing, ToShare, failure, on_change, online, seen_by_whom, share, show, words,
 };
 use hub_client::{
     Error, Session, Topic,
@@ -27,7 +27,9 @@ use hub_client::{
 use hub_talk_ui::Conversation;
 use hub_ui::{
     ActiveStyle, Avatar, Button, Icon, Kind, Picked, Platform, Scrolls, Style, StyledText, TitleBar, details_row, high,
-    menu_at, on_photo, open_menu, page_bounds, progress_ring_on, smooth, window_menu_button,
+    menu_at,
+    motion::{Glide, Ramp, mix, spring},
+    on_photo, open_menu, page_bounds, progress_ring_on, smooth, window_menu_button,
 };
 use jiff::tz::TimeZone;
 use uuid::Uuid;
@@ -38,7 +40,6 @@ use crate::{
     edit::{Editor, EditorEvent},
     files::{as_photo, habits::Habits, open_document, show_document},
     film::{self, Film, FilmEvent},
-    motion::{Glide, Rise, mix, spring},
     on_home::show_on_home,
     photos::out_of_the_trash,
     pick,
@@ -90,11 +91,11 @@ pub struct Viewer {
     /// The details are still those of the photo before.
     stale: bool,
     opened: Instant,
-    opening: Rise,
+    opening: Ramp,
     from: Option<Bounds<Pixels>>,
-    closing: Option<Rise>,
+    closing: Option<Ramp>,
     /// The photo before, and to which side it leaves.
-    turning: Option<(Rise, usize, f32)>,
+    turning: Option<(Ramp, usize, f32)>,
     along: Glide,
     sheet: Glide,
     /// 1 when it has the whole screen for itself.
@@ -167,7 +168,7 @@ impl Viewer {
             details: Loaded::Loading,
             stale: false,
             opened: Instant::now(),
-            opening: Rise::now(300),
+            opening: Ramp::now(300),
             from: from.map(|from| from - page_bounds(window, cx).origin),
             closing: None,
             turning: None,
@@ -453,7 +454,7 @@ impl Viewer {
             return;
         }
         let side = if index > self.index { 1. } else { -1. };
-        self.turning = Some((Rise::now(280), self.index, side));
+        self.turning = Some((Ramp::now(280), self.index, side));
         self.along.send(index as f32, 320, cx);
         self.index = index;
         self.zoom = Glide::still(1.);
@@ -706,7 +707,7 @@ impl Viewer {
         if self.alone {
             cx.emit(ViewerEvent::Closed);
         } else if self.closing.is_none() {
-            self.closing = Some(Rise::now(240));
+            self.closing = Some(Ramp::now(240));
             cx.emit(ViewerEvent::Closing(self.current()));
             cx.notify();
         }
@@ -1488,7 +1489,7 @@ impl Viewer {
                 },
             );
             let albums = self.albums.ready().into_iter().flatten().filter(|album| details.albums.contains(&album.id));
-            let mut visible_to = vec![seen_by(file.space, cx)];
+            let mut visible_to = vec![seen_by_whom(file.space, cx)];
             let albums_of_it = details.albums.iter().map(|album| (ALBUMS, *album));
             for (area, id) in albums_of_it.chain([(FILES, file.id)]).chain(file.parent.map(|folder| (FILES, folder))) {
                 let homes = OtherHomes::who_see(area, id, cx);
