@@ -3,6 +3,7 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, App, Context, Entity, FontWeight, SharedString, Window, div, px};
 use hub_app::{show, thing};
+use hub_calls_ui::MeetingLink;
 use hub_client::messenger::{Address, ChatKind, ChatView, MemberRole, MemberView, Reach, Wish};
 use hub_ui::{
     ActiveStyle, Button, Icon, Kind, Picked, RightClickMenu, StyledText, Sure, dialog_content, menu, open_one_beside,
@@ -125,6 +126,7 @@ impl Render for Details {
             this.child(ai_switch(chat.has_ai(), cx, move |this: &mut Self, on, cx| {
                 this.chats.read(cx).change(id, Wish::Ai(on));
             }))
+            .child(MeetingLink::new(&chat))
         });
         let below = (is_group && can_change).then(|| {
             let add = Button::new("add-people", "Add people").icon(Icon::PersonAdd);

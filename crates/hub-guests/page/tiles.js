@@ -7,14 +7,32 @@ const GAP = 8;
 /** Above this, somebody speaks. */
 const SPEAKS = 0.35;
 
-/** Two letters and a color that stand for somebody without a picture. */
-export function dress(face, name) {
+/** The colors that stand for people, light and deep. They are the same as in the app, see `colors_of` in `hub-ui`. */
+const PORTRAITS = [
+  ["#c26a50", "#b35c43"],
+  ["#3f8580", "#357772"],
+  ["#7b68b3", "#6d5aa5"],
+  ["#5675b8", "#4867aa"],
+  ["#b4627c", "#a5546e"],
+  ["#9c7a32", "#8d6c27"],
+  ["#658548", "#58773c"],
+  ["#3f7f9f", "#347191"],
+  ["#b05a5a", "#a14c4d"],
+  ["#8f7059", "#80634d"],
+  ["#98609a", "#89528b"],
+  ["#65738c", "#58667e"],
+];
+
+/** Two letters and a color that stand for somebody without a picture. `around` gets the color as well. */
+export function dress(face, name, around = face) {
   const words = name.trim().split(/\s+/).filter(Boolean);
   const letters = [words[0], words.length > 1 ? words.at(-1) : ""].map((word) => [...(word ?? "")][0] ?? "");
   face.textContent = letters.join("").toUpperCase();
-  let hash = 0;
-  for (const char of name) hash = (hash * 31 + char.codePointAt(0)) >>> 0;
-  face.style.setProperty("--hue", hash % 360);
+  let hash = 0x811c9dc5;
+  for (const byte of new TextEncoder().encode(name)) hash = Math.imul(hash ^ byte, 0x01000193) >>> 0;
+  const [light, deep] = PORTRAITS[hash % PORTRAITS.length];
+  around.style.setProperty("--light", light);
+  around.style.setProperty("--deep", deep);
 }
 
 /** How wide and high every tile can be, and in how many columns. */
@@ -53,12 +71,14 @@ function place(element, x, y, wide, high) {
 class Tile {
   #sound;
   #meter;
+  #gives = false;
 
   constructor(isScreen) {
     this.isScreen = isScreen;
     this.video = element("video", "");
     // The sound comes out of its own element, so that it goes on while the camera is off.
     Object.assign(this.video, { playsInline: true, autoplay: true, muted: true });
+    this.video.onloadeddata = () => this.#light();
     this.face = element("span", "face");
     this.label = element("span", "name");
     this.muted = icon("mic-off");
@@ -70,14 +90,14 @@ class Tile {
     const { name, gives } = person;
     if (this.label.textContent !== name) {
       this.label.textContent = this.isScreen ? `${name}'s screen` : name;
-      dress(this.face, name);
+      dress(this.face, name, this.root);
     }
     this.muted.toggleAttribute("hidden", this.isScreen || gives.voice);
     const picture = slot && (this.isScreen ? slot.screen?.picture : slot.picture);
-    const has = !!picture && (this.isScreen || gives.camera);
-    this.root.classList.toggle("dark", !has);
+    this.#gives = !!picture && (this.isScreen || gives.camera);
     this.root.classList.toggle("lost", !this.isScreen && !slot);
     if (this.video.srcObject !== (picture ?? null)) this.video.srcObject = picture ?? null;
+    this.#light();
     const sound = slot && (this.isScreen ? slot.screen?.sound : slot.sound);
     if (sound && sound !== this.#sound?.srcObject) {
       this.#sound ??= Object.assign(new Audio(), { autoplay: true });
@@ -85,6 +105,11 @@ class Tile {
       this.#sound.play().catch(() => {});
       this.#meter = this.isScreen ? null : new Meter(context, sound);
     }
+  }
+
+  /** The face stays until there is something to see. */
+  #light() {
+    this.root.classList.toggle("dark", !this.#gives || this.video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA);
   }
 
   listen() {

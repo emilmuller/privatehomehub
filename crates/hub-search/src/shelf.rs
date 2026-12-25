@@ -77,6 +77,14 @@ pub(crate) struct Card {
     pub labels: Vec<String>,
 }
 
+/// See [`Shelf::name_of`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Name {
+    pub kind: String,
+    pub title: String,
+    pub labels: Vec<String>,
+}
+
 impl Card {
     pub fn when(&self) -> Option<Timestamp> {
         self.at.and_then(|at| Timestamp::from_second(at).ok())
@@ -374,13 +382,13 @@ impl Shelf {
         addresses.map(|address| Ok(self.card(&searcher, address)?.part)).collect()
     }
 
-    /// The kind and the title of something that stands here.
-    pub fn name_of(&self, key: &Key) -> Result<Option<(String, String)>> {
+    /// What is left to say about something that is gone, as long as it still stands here.
+    pub fn name_of(&self, key: &Key) -> Result<Option<Name>> {
         let searcher = self.searcher();
         let term = Term::from_field_text(self.fields.key, &key.to_text());
         let found = searcher.search(&TermQuery::new(term, IndexRecordOption::Basic), &DocSetCollector)?;
         let card = found.into_iter().next().map(|address| self.card(&searcher, address)).transpose()?;
-        Ok(card.map(|card| (card.kind, card.title)))
+        Ok(card.map(|card| Name { kind: card.kind, title: card.title, labels: card.labels }))
     }
 
     pub(crate) fn signs(&self) -> Result<Arc<Signs>> {

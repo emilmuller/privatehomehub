@@ -39,6 +39,7 @@ fn event(calendar: Uuid, title: &str, day: Date, rule: Option<&str>) -> EventDet
         reminders: vec![],
         people: vec![],
         about: vec![],
+        meeting: None,
     }
 }
 

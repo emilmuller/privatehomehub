@@ -191,6 +191,7 @@ fn found(thing: &Thing, written: Option<Date>, known: &Known) -> Option<Found> {
         reminders: vec![],
         people: people.into_iter().map(|person| Participant { person, reply: Answer::Waiting }).collect(),
         about: vec![],
+        meeting: None,
     };
     if let Some(amount) = &thing.amount {
         doubt = doubt.or_else(|| pay::doubt(amount));

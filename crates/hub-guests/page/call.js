@@ -93,7 +93,9 @@ export class Call extends EventTarget {
 
   /** What the hub has to know to answer. */
   async offer() {
-    await this.#line.setLocalDescription();
+    const { type, sdp } = await this.#line.createOffer();
+    // The computer that shares its screen sends what it plays in stereo. Browsers make mono of it unless they are told.
+    await this.#line.setLocalDescription({ type, sdp: sdp.replaceAll("useinbandfec=1", "useinbandfec=1;stereo=1") });
     await new Promise((done) => {
       const look = () => this.#line.iceGatheringState === "complete" && done();
       this.#line.addEventListener("icegatheringstatechange", look);

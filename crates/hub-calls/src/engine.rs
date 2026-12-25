@@ -24,7 +24,7 @@ use crate::{
     CallView, Chats, Devices, Entered, Entering, Person, Present, Quality, Setup, ToGuest, Trouble, Views,
     pictures::{self, Opening, Sending, Source},
     sound::{Along, Looking, Opened, Playing, Saying},
-    tones::Tone,
+    tones::{KNOCK_LASTS, Tone},
 };
 
 #[cfg_attr(not(windows), expect(dead_code, reason = "pictures only come where there are cameras"))]
@@ -54,6 +54,8 @@ pub enum Input {
     Ring {
         call: Uuid,
     },
+    /// Lets it be heard that a guest asks to join.
+    Knock,
     /// The hub is gone, so nobody hears what others say.
     OutOfTouch,
     Speak(bool),
@@ -104,6 +106,8 @@ const SELDOM: Duration = Duration::from_millis(20);
 const TELL: Duration = Duration::from_millis(500);
 /// How long two devices look for each other again after the line broke.
 const PATIENCE: Duration = Duration::from_secs(30);
+/// A new chat is there after a moment. If it takes longer than this, whoever wanted to call does not expect it any more.
+const EARLY: Duration = Duration::from_secs(10);
 /// After this long without a line, it is worth trying another way, and again after each of those pauses.
 const ANEW: Duration = Duration::from_secs(1);
 const NEXT_TRY: Duration = Duration::from_secs(5);
@@ -111,7 +115,8 @@ const NEXT_TRY: Duration = Duration::from_secs(5);
 const TOGETHER: Duration = Duration::from_millis(70);
 /// How long nobody else is in the call of a group before it ends.
 const ALONE: Duration = Duration::from_secs(8);
-/// The same when others can still come with a link. It has an end, so that nobody forgets that the camera is on.
+/// The same in a meeting that others have yet to join, or can join with a link. It has an end, so that nobody forgets
+/// that the camera is on.
 const WAITS: Duration = Duration::from_secs(30 * 60);
 /// The bits a second a camera is likely to want, until it says so itself.
 const EXPECTED: u32 = 8_000_000;
@@ -163,6 +168,8 @@ struct Group {
     is_in: bool,
     /// Since when nobody else is.
     alone: Option<Instant>,
+    /// Somebody else has been there.
+    met: bool,
     /// The last time this device asked to be let in. What the hub said to earlier ones does not matter any more.
     asked: Uuid,
     hosting: Hosting<Vec<Present>>,
@@ -210,6 +217,10 @@ pub struct Engine {
     rings: Rings,
     /// The calls that may be heard while they ring here.
     loud: Vec<Uuid>,
+    /// A call in a chat that the hub does not know yet, because it was only just started, and since when it waits.
+    early: Option<(Instant, Input)>,
+    /// When a guest asked to join, as long as that is still heard.
+    knocked: Option<Instant>,
     going: Option<Going>,
     /// The camera while the person only looks at themselves.
     preview: Option<Sending>,
@@ -232,6 +243,8 @@ impl Engine {
             views,
             rings,
             loud: Vec::new(),
+            early: None,
+            knocked: None,
             going: None,
             preview: None,
             playing,
@@ -270,7 +283,7 @@ impl Engine {
 
     /// How long nothing has to be done, unless something comes. `None` is forever.
     fn next(&self, now: Instant) -> Option<Duration> {
-        if self.rings.calls().is_empty() && self.going.is_none() {
+        if self.rings.calls().is_empty() && self.going.is_none() && self.knocked.is_none() {
             return None;
         }
         let Some(going) = &self.going else { return Some(SELDOM) };
@@ -280,6 +293,10 @@ impl Engine {
 
     fn take(&mut self, now: Instant, input: Input) {
         match input {
+            Input::Call { chat, .. } | Input::Meet { chat, .. } if !self.has_key(chat) => {
+                tracing::debug!("There is no key for a call in {chat} yet");
+                self.early = Some((now, input));
+            }
             Input::Call { chat, video } => self.call(now, chat, video),
             Input::Meet { chat, video } => self.meet_in(now, chat, video),
             Input::Answer { call, video } => self.answer(now, call, video),
@@ -297,10 +314,14 @@ impl Engine {
                 self.meet();
                 self.show(now);
             }
-            Input::Keys => self.renew(now),
+            Input::Keys => {
+                self.renew(now);
+                self.begin_early(now);
+            }
             Input::Moved => self.moved(now),
             Input::Entered(asked, entered) => self.entered(now, asked, entered),
             Input::Ring { call } => self.loud.push(call),
+            Input::Knock => self.knocked = Some(now),
             Input::OutOfTouch => {
                 let acts = self.rings.out_of_touch();
                 self.act(now, acts);
@@ -337,6 +358,24 @@ impl Engine {
                     tracing::debug!("Something in a call went wrong: {error}");
                 }
             }
+        }
+    }
+
+    fn has_key(&self, chat: Uuid) -> bool {
+        self.chats.key(chat, Uuid::nil()).is_some()
+    }
+
+    /// Begins what had to wait for a new chat.
+    fn begin_early(&mut self, now: Instant) {
+        self.early = self.early.take().filter(|(since, _)| now.duration_since(*since) < EARLY);
+        let chat = match &self.early {
+            Some((_, Input::Call { chat, .. } | Input::Meet { chat, .. })) => *chat,
+            _ => return,
+        };
+        if self.has_key(chat)
+            && let Some((_, input)) = self.early.take()
+        {
+            self.take(now, input);
         }
     }
 
@@ -417,7 +456,7 @@ impl Engine {
         let id = Uuid::new_v4();
         let Some((going, joining)) = self.prepare(now, id, chat, video, true) else { return };
         if self.chats.goes_through_hub(chat) {
-            let acts = self.rings.call_group(now, id, chat, video, !self.chats.is_group(chat));
+            let acts = self.rings.call_group(now, id, chat, video, self.chats.is_between_two(chat));
             self.act(now, acts);
             return self.enter(now, going, joining);
         }
@@ -874,7 +913,9 @@ impl Engine {
     }
 
     fn sound(&mut self, now: Instant) {
-        if self.rings.calls().is_empty() {
+        // The speakers need a moment before anything is heard.
+        self.knocked = self.knocked.filter(|since| now < *since + Duration::from_secs_f32(KNOCK_LASTS + 1.));
+        if self.rings.calls().is_empty() && self.knocked.is_none() {
             self.playing.close();
             self.loud.clear();
             return;
@@ -883,6 +924,7 @@ impl Engine {
             self.playing.need(&self.setup.devices, &self.inputs);
         }
         let tone = match self.rings.active().map(|call| call.stage) {
+            _ if self.knocked.is_some() => Some(Tone::Knock),
             // Somebody who talks should see that another one calls, and not hear it over the voice.
             Some(Stage::Calling) => Some(Tone::Calling),
             Some(_) => None,
@@ -986,7 +1028,9 @@ impl Engine {
             let talks = matches!(self.rings.active(), Some(Call { stage: Stage::Talking { .. }, .. }));
             let is_alone = talks && going.connected && going.talk.others().next().is_none();
             group.alone = is_alone.then(|| group.alone.unwrap_or(now));
-            let patience = if self.rings.active().is_some_and(|call| call.is_open) { WAITS } else { ALONE };
+            group.met |= !is_alone && talks && going.connected;
+            let waits = |call: &Call| call.is_open || call.is_meeting && !group.met;
+            let patience = if self.rings.active().is_some_and(waits) { WAITS } else { ALONE };
             if group.alone.is_some_and(|since| now >= since + patience) {
                 return Some(call);
             }

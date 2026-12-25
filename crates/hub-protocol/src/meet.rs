@@ -22,11 +22,11 @@ pub struct GuestDoor {
     pub relay: String,
 }
 
-/// When a link works.
+/// When there is a meeting, as somebody planned it in the calendar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct OpenTime {
-    pub opens: Timestamp,
-    pub closes: Timestamp,
+pub struct MeetingTime {
+    pub starts: Timestamp,
+    pub ends: Timestamp,
 }
 
 /// What the hub gets to know about a link, which is not enough to join with it.
@@ -38,8 +38,10 @@ pub struct NewGuestLink {
     /// What guests see before they join. Only they can open it.
     pub card: Bytes,
     pub relay: String,
-    /// In order. A meeting that repeats has several.
-    pub times: Vec<OpenTime>,
+    /// When it stops working. A link without that belongs to the calendar: it works around the time of every event with
+    /// a meeting in this chat, and while somebody from the chat is in the call.
+    #[serde(default)]
+    pub until: Option<Timestamp>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

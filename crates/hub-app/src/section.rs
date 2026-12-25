@@ -1,4 +1,7 @@
-use std::{collections::HashMap, rc::Rc};
+use std::{
+    collections::{BTreeMap, HashMap},
+    rc::Rc,
+};
 
 use gpui_kit::{AnyView, App, BorrowAppContext, Global, Hsla, SharedString, Task, Window};
 use hub_client::protocol::Role;
@@ -246,6 +249,24 @@ type Then = Box<dyn FnOnce(&mut Window, &mut App)>;
 pub struct Destination(pub Option<(Goal, Option<Then>)>);
 
 impl Global for Destination {}
+
+/// See [`offer_access`].
+#[derive(Default)]
+struct AccessRows(BTreeMap<&'static str, fn(&mut App) -> AnyView>);
+
+impl Global for AccessRows {}
+
+/// Adds something to the page where people say how much the assistant does: what it may do in this section, as a
+/// [`row`](hub_ui::row). Call it when the section [starts](Section::starts).
+pub fn offer_access(section: &'static str, make: fn(&mut App) -> AnyView, cx: &mut App) {
+    cx.default_global::<AccessRows>().0.insert(section, make);
+}
+
+/// What the sections have offered.
+pub fn access_rows(cx: &mut App) -> Vec<AnyView> {
+    let all: Vec<_> = cx.default_global::<AccessRows>().0.values().copied().collect();
+    all.into_iter().map(|make| make(cx)).collect()
+}
 
 /// How many things wait in each section. Home shows it.
 #[derive(Default)]

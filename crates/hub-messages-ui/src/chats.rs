@@ -286,6 +286,11 @@ impl Chats {
         self.act(|client| client.start(kind, title, emoji, others, with_ai))
     }
 
+    /// A chat with a name of its own, also with only one other person or with nobody yet.
+    pub fn start_group(&self, others: &[Address], title: &str, emoji: &str) -> Option<Uuid> {
+        self.act(|client| client.start(ChatKind::Group, title, emoji, others, false))
+    }
+
     pub fn say(&self, chat: Uuid, content: impl Into<Content>) {
         self.act(|client| client.say(chat, content));
     }

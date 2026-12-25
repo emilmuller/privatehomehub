@@ -186,6 +186,7 @@ pub mod tests {
             status: EventStatus::Confirmed,
             people: vec![],
             reminders: vec![],
+            meeting: None,
         }
     }
 
