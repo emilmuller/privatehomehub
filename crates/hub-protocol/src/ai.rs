@@ -249,9 +249,9 @@ pub enum Autonomy {
     /// It looks for things to help with, and changes nothing before someone says yes.
     #[default]
     Suggests,
-    /// It does what can be undone and says so. It asks before anything else.
+    /// It adds things and fills in what is empty, as far as that can be undone, and says so. It asks before anything else.
     HelpsOut,
-    /// The same, as often as there is something to do.
+    /// It also changes what is there already, as often as there is something to do.
     WorksFreely,
 }
 
@@ -265,7 +265,7 @@ pub enum Area {
     Files,
     /// Where it is, and drafts. Without being asked it never sends one.
     Mail,
-    /// To people at home.
+    /// Questions to people at home, when nobody else knows. What it has to tell them stands in its report.
     Messages,
     Devices,
 }

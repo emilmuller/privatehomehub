@@ -2,7 +2,8 @@
 //!
 //! Code decides this and not the model. A tool that changes something only runs without being asked if it says in which
 //! [`Area`] and if the hub can undo the call. The way back is written down before the change counts. Everything else is
-//! something to suggest, see [`crate::ideas`].
+//! something to suggest, see [`crate::ideas`]. Below the highest level it also leaves what people entered as it is, so it
+//! only adds things and fills in what is empty.
 //!
 //! The rules about private things stay the same. The AI of a person knows what only they may know, so without being asked
 //! it changes nothing that others see. What everyone shares is up to the AI of the household, which knows nothing private.
@@ -97,6 +98,26 @@ impl Work {
     /// Whether nobody has asked for this.
     pub fn is_unasked(&self) -> bool {
         self.talk.shown.kind == ConversationKind::Idea
+    }
+
+    /// Whether this may change what people entered themselves. Otherwise it only adds things and fills in what is empty.
+    pub fn may_replace(&self) -> bool {
+        !self.is_unasked() || self.account.autonomy() >= Autonomy::WorksFreely
+    }
+
+    /// The rows that it has changed in this conversation so far.
+    pub async fn recorded(&self) -> sqlx::Result<Vec<Recorded>> {
+        let backs: Vec<Json<Back>> = sqlx::query_scalar(
+            "select back from backs where conversation_id = $1 and back->>'type' = 'rows' order by id",
+        )
+        .bind(self.talk.shown.id)
+        .fetch_all(&self.account.books.pool)
+        .await?;
+        let rows = |Json(back)| match back {
+            Back::Rows { recorded, .. } => Some(recorded),
+            _ => None,
+        };
+        Ok(backs.into_iter().filter_map(rows).collect())
     }
 
     /// Writes down how to undo something. Call it before the change counts, or right after if there is no other way.
