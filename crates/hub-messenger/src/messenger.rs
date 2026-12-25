@@ -15,7 +15,7 @@ use hub_crypto::account::AccountKey;
 use hub_protocol::{
     Changed,
     ai::ChatAnswer,
-    chats::{CHATS, CONTACTS, ChatOptions, POSITIONS, SIGNALS, Sealed, SealedSignal, Writing},
+    chats::{ARCHIVE, CHATS, CONTACTS, ChatOptions, POSITIONS, SIGNALS, Sealed, SealedSignal, Writing},
     homes::HOMES,
 };
 use jiff::Timestamp;
@@ -96,6 +96,8 @@ struct News {
     read: HashMap<Uuid, i64>,
     /// How the person wants to have their chats, for their other devices.
     options: HashMap<Uuid, ChatOptions>,
+    /// Another device of this person remembered something.
+    archive: bool,
     /// Another device has something to say that cannot wait.
     signals: bool,
     /// Somebody moved.
@@ -388,11 +390,12 @@ impl<P: Post> Messenger<P> {
             let mut news = lock(&self.0.news);
             news.chats |= changed.concerns(&[CHATS, "devices"]);
             news.contacts |= changed.concerns(PEOPLE);
+            news.archive |= changed.concerns(&[ARCHIVE]);
             news.positions |= changed.concerns(&[POSITIONS]);
             news.signals |= changed.concerns(&[SIGNALS]);
             // The hub may have started again, and it writes no position down.
             news.here |= changed.topics.is_none();
-            if news.chats || news.contacts || news.positions || news.here || news.signals {
+            if news.chats || news.contacts || news.archive || news.positions || news.here || news.signals {
                 self.0.wake.notify_one();
             }
         }
@@ -481,7 +484,7 @@ impl<P: Post> Messenger<P> {
     }
 
     async fn round(&self) -> Result<(), PostError> {
-        let News { contacts, mut chats, read, options, positions, here, ended, signals } =
+        let News { contacts, mut chats, archive, read, options, positions, here, ended, signals } =
             std::mem::take(&mut *lock(&self.0.news));
         // First, because somebody may be waiting for an answer.
         let early = if signals { or_without(self.fetch_signals().await)? } else { Vec::new() };
@@ -534,11 +537,11 @@ impl<P: Post> Messenger<P> {
         if here || !is_told {
             or_without(self.tell_position().await)?;
         }
-        if chats || contacts {
+        if chats || contacts || archive {
             or_without(self.read_archive().await)?;
         }
         // A new device only knows from the archive who shares where they are, so this comes after it.
-        if positions || chats || contacts {
+        if positions || chats || contacts || archive {
             or_without(self.fetch_positions().await)?;
         }
         if chats || contacts {

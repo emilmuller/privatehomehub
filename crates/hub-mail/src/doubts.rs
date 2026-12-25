@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 use crate::{
     Result,
-    store::{MailRow, Store, refresh},
+    store::{Store, refresh},
 };
 
 /// Whoever wrote this often is no stranger.
@@ -108,40 +108,77 @@ fn doubts(from: &Party, is_proven: Option<bool>, is_automatic: bool, is_vouched:
     doubts
 }
 
+/// What is looked at closely, and what was found the last time.
+#[derive(FromRow)]
+struct Recent {
+    id: Uuid,
+    thread: Uuid,
+    sender: Json<Party>,
+    is_proven: Option<bool>,
+    is_automatic: bool,
+    doubts: Json<Vec<Doubt>>,
+    /// Whether the person said that this address is fine.
+    is_fine: bool,
+}
+
 impl Store {
-    /// Everybody whose mail is nothing new.
-    pub async fn acquainted(&self) -> Result<Vec<Known>> {
+    /// Everybody whose mail is nothing new. Whoever only came with a wrong name or a wrong address is not among them, not
+    /// even after the person fell for it and answered.
+    async fn acquainted(&self) -> Result<Vec<Known>> {
         Ok(sqlx::query_as(
-            "select address, (array_agg(name order by name <> '' desc, last_at desc))[1] as name,
+            "with strangers as (
+                 select lower(sender ->> 'address') as address, min(at) as since from mails
+                 where doubts <> '[]' and not is_vouched and not is_mine
+                     and doubts @? '$[*] ? (@.why == \"looks_like\" || @.why == \"other_name\" || @.why == \"new_address\")'
+                 group by 1
+             )
+             select address, (array_agg(name order by name <> '' desc, last_at desc))[1] as name,
                  sum(written) > 0 as is_friend
-             from acquaintances group by address having sum(written) > 0 or sum(heard) >= $1",
+             from acquaintances left join strangers using (address)
+             group by address, since
+             having (sum(written) > 0 or sum(heard) >= $1) and (since is null or min(first_at) < since)",
         )
         .bind(OFTEN)
         .fetch_all(&self.pool)
         .await?)
     }
 
-    /// Looks closely at a mail that came in.
-    pub async fn look_closely(&self, mail: &MailRow, known: &[Known]) -> Result<()> {
-        let address = mail.sender.address.to_lowercase();
-        let is_vouched = sqlx::query_scalar("select exists (select from vouched where address = $1)")
-            .bind(&address)
-            .fetch_one(&self.pool)
-            .await?;
-        let from = Party { address, ..mail.sender.0.clone() };
-        let doubts = doubts(&from, mail.is_proven, mail.is_automatic, is_vouched, known);
-        if doubts.is_empty() {
-            return Ok(());
+    /// Looks closely at the mail of the last days, and says whether anything about it is different now. The hub knows whom
+    /// the person knows only after all mail of a new mailbox is here, so it looks more than once.
+    pub async fn look_closely(&self) -> Result<bool> {
+        let recent: Vec<Recent> = sqlx::query_as(
+            "select id, thread, sender, is_proven, is_automatic, doubts,
+                 exists (select from vouched where address = lower(sender ->> 'address')) as is_fine
+             from mails where not is_mine and not is_vouched and at > now() - interval '3 days'",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        if recent.is_empty() {
+            return Ok(false);
         }
+        let known = self.acquainted().await?;
         let mut tx = self.pool.begin().await?;
-        sqlx::query("update mails set doubts = $2 where id = $1")
-            .bind(mail.id)
-            .bind(Json(doubts))
-            .execute(&mut *tx)
-            .await?;
-        refresh(&mut tx, &[mail.thread]).await?;
+        let mut threads = vec![];
+        for mail in recent {
+            let from = Party { address: mail.sender.address.to_lowercase(), ..mail.sender.0 };
+            let mut found = doubts(&from, mail.is_proven, mail.is_automatic, mail.is_fine, &known);
+            // That comes from the AI.
+            if mail.doubts.contains(&Doubt::Scam) {
+                found.insert(0, Doubt::Scam);
+            }
+            if found == mail.doubts.0 {
+                continue;
+            }
+            sqlx::query("update mails set doubts = $2 where id = $1")
+                .bind(mail.id)
+                .bind(Json(found))
+                .execute(&mut *tx)
+                .await?;
+            threads.push(mail.thread);
+        }
+        refresh(&mut tx, &threads).await?;
         tx.commit().await?;
-        Ok(())
+        Ok(!threads.is_empty())
     }
 
     /// Whether a draft would go to somebody who most likely pretends to be somebody else: it answers such a mail, or goes to

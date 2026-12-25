@@ -453,16 +453,18 @@ impl Mail {
         let store = self.store(user).await?;
         loop {
             let fresh = store.fresh().await?;
+            let has_changed = store.look_closely().await?;
             if fresh.is_empty() {
+                if has_changed {
+                    self.tell(user, MAIL);
+                }
                 return Ok(());
             }
             let mut rules = self.rules_in(user, &store).await?;
             rules.retain(|rule| rule.details.is_on && !rule.is_paused);
             let mailboxes = store.mailboxes().await?;
-            let known = store.acquainted().await?;
             let mut touched = vec![];
             for mail in &fresh {
-                store.look_closely(mail, &known).await?;
                 let Some(mailbox) = mailboxes.iter().find(|mailbox| mailbox.id == mail.mailbox) else { continue };
                 let mut is_gone = false;
                 for rule in &rules {
