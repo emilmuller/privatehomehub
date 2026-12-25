@@ -70,7 +70,8 @@ impl Job for SaveDetail {
         let learnt =
             hub_facts::learn(&account.home.home, &home, learned).await.map_err(|error| Failure(error.to_string()))?;
         if let Ok(source) = id.parse() {
-            tidy::saved(account, work.talk.shown.id, source).await?;
+            // Nobody asks on which page it belongs any more.
+            tidy::decided(account, work.talk.shown.id, &[source]).await?;
         }
         let text = match learnt {
             Learnt::Added(_) => "Saved.".into(),

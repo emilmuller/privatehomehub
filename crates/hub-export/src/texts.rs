@@ -72,13 +72,11 @@ impl Export<'_> {
     pub async fn memos(&mut self, to: &Path) -> Result<(), Error> {
         for (of, top) in &self.tops().await? {
             let mut lines = String::new();
-            let mut skip = 0;
+            let mut before = None;
             loop {
-                let memos = self.session.wiki_memos(*of, skip).await?;
-                if memos.is_empty() {
-                    break;
-                }
-                skip += memos.len() as u32;
+                let memos = self.session.wiki_memos(*of, before).await?;
+                let Some(last) = memos.last() else { break };
+                before = Some(last.id);
                 memos
                     .iter()
                     .for_each(|memo| lines.push_str(&format!("- {}: {}\n", day(memo.at), one_line(&memo.text))));
