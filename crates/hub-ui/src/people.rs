@@ -93,6 +93,18 @@ impl RenderOnce for Avatar {
     }
 }
 
+/// Two people in the place of one, the first in front. `behind` is the colour they stand on.
+pub fn together(first: Avatar, second: Avatar, size: Pixels, behind: Hsla) -> impl IntoElement {
+    let small = size * 0.66;
+    let front = div().p(px(1.5)).rounded_full().bg(behind).child(first.size(small));
+    div()
+        .relative()
+        .flex_none()
+        .size(size)
+        .child(div().absolute().top_0().right_0().child(second.size(small)))
+        .child(front.absolute().left(px(-1.)).bottom(px(-1.)))
+}
+
 /// The picture of somebody that can be changed. A pencil appears on it when the pointer comes near.
 #[derive(IntoElement)]
 pub struct Changeable {

@@ -297,9 +297,8 @@ impl Calendars {
             return invalid("In this calendar, only events can be changed");
         };
         let zone = hub_dates::time_zone(&touch.time_zone)?;
-        self.providers
-            .touch(&Touched { viewer, by, with: touch.with, title: touch.title, when: touch.when, zone })
-            .await
+        let TouchProvided { with, title, when, repeat, .. } = touch;
+        self.providers.touch(&Touched { viewer, by, with, title, when, repeat, zone }).await
     }
 
     pub async fn add_calendar(&self, viewer: Viewer, new: NewCalendar) -> Result<Calendar> {

@@ -3,7 +3,7 @@
 use aws_lc_rs::{constant_time::verify_slices_are_equal, digest};
 use axum::{
     Extension, Form, Json, Router,
-    extract::{FromRef, Path, State},
+    extract::{Path, State},
     http::StatusCode,
     response::{IntoResponse, Response},
     routing::post,
@@ -16,12 +16,8 @@ use serde_json::{Value, json};
 
 use crate::{Apps, door::Reached};
 
-pub fn router<S>() -> Router<S>
-where
-    S: Clone + Send + Sync + 'static,
-    Apps: FromRef<S>,
-{
-    Router::new().route("/oauth/token", post(token)).route("/oauth/revoke", post(revoke))
+pub fn router(apps: Apps) -> Router {
+    Router::new().route("/oauth/token", post(token)).route("/oauth/revoke", post(revoke)).with_state(apps)
 }
 
 /// RFC 8414. There is no registration: apps are known by the address of their description.

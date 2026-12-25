@@ -10,7 +10,7 @@ use std::{
 use gpui_kit::component::Sizable;
 use gpui_kit::component::input::{Editor, EditorState, LineDecoration, LineDecorationProvider, Position, TabSize};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, ClipboardItem, Context, Div, Entity, SharedString, Window, div, px};
+use gpui_kit::{App, ClipboardItem, Context, Div, Entity, Pixels, SharedString, Window, div, px};
 use hub_local::{CodeEditor, code_editor};
 use hub_ui::{ActiveStyle, Button, Icon, Segmented, StyledText, open_beside};
 
@@ -134,17 +134,23 @@ pub fn editor(code: &Code, window: &mut Window, cx: &mut App) -> Entity<EditorSt
     })
 }
 
-pub fn draw(code: &Code, state: &Entity<EditorState>, cx: &App) -> Div {
+/// High enough for the longest of these texts, but never higher than what fits on every screen. So the window keeps its size
+/// when somebody goes from one to the other.
+pub fn height<'a>(all: impl Iterator<Item = &'a Code>, cx: &App) -> Pixels {
+    let lines = |code: &Code| code.text.lines().map(|line| 1 + line.chars().count() / 110).sum::<usize>();
+    let most = all.map(lines).max().unwrap_or_default();
+    (cx.style().metrics.code.line * (most as f32 + 1.)).clamp(px(120.), px(520.))
+}
+
+pub fn draw(state: &Entity<EditorState>, height: Pixels, cx: &App) -> Div {
     let style = cx.style();
-    // As high as its lines, but never higher than what fits on every screen.
-    let lines: usize = code.text.lines().map(|line| 1 + line.chars().count() / 110).sum();
     let editor = Editor::new(state)
         .readonly(true)
         .appearance(false)
         .bordered(false)
         // With as little around it as there can be, so that a marked line goes from edge to edge.
         .xsmall()
-        .h((style.metrics.code.line * (lines as f32 + 1.)).clamp(px(120.), px(520.)))
+        .h(height)
         .text_code(&style);
     div().rounded(px(10.)).overflow_hidden().bg(style.colors.code).py(px(12.)).child(editor)
 }
@@ -182,7 +188,10 @@ impl Render for Exactly {
             })
         });
         let left = div().flex().gap(px(8.)).children(names).children(program).children(folder);
-        let editor = self.parts.get(self.shown).map(|(_, code, state)| draw(code, state, cx));
+        let editor = self
+            .parts
+            .get(self.shown)
+            .map(|(.., state)| draw(state, height(self.parts.iter().map(|(_, code, _)| code), cx), cx));
         div()
             .flex()
             .flex_col()

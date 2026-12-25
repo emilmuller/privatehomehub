@@ -23,7 +23,7 @@ use serde_json::json;
 use uuid::Uuid;
 
 use crate::{
-    Mail, MailError, Reader, Result,
+    Mail, MailError, Purpose, Reader, Result,
     content::{self, bare_subject},
     digest::told,
     invalid, is_address,
@@ -581,8 +581,8 @@ impl Mail {
                 "required": ["text"],
             }),
         };
-        let title = "Drafted an email";
-        let reply = (self.0.setup.writer)(reader.user, title, WRITER, &[tool], &[Message::user(facts)]).await;
+        let purpose = Purpose { title: "Drafted an email", reason: Some("Someone asked for a draft") };
+        let reply = (self.0.setup.writer)(reader.user, purpose, WRITER, &[tool], &[Message::user(facts)]).await;
         let reply = reply.map_err(|error| {
             tracing::warn!("The AI could not write a mail: {error:#}");
             MailError::Service("The AI isn't available right now".into())

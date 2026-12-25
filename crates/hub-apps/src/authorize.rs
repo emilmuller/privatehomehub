@@ -3,7 +3,7 @@
 
 use axum::{
     Extension, Json, Router,
-    extract::{FromRef, Path, Query, State},
+    extract::{Path, Query, State},
     http::{
         HeaderName, StatusCode,
         header::{CONTENT_SECURITY_POLICY, LOCATION, REFERRER_POLICY},
@@ -19,12 +19,8 @@ use serde::Serialize;
 
 use crate::{Apps, door::Reached, requests::Wish};
 
-pub fn router<S>() -> Router<S>
-where
-    S: Clone + Send + Sync + 'static,
-    Apps: FromRef<S>,
-{
-    Router::new().route("/oauth/authorize", get(ask)).route("/oauth/waiting/{page}", get(waiting))
+pub fn router(apps: Apps) -> Router {
+    Router::new().route("/oauth/authorize", get(ask)).route("/oauth/waiting/{page}", get(waiting)).with_state(apps)
 }
 
 /// The query as pairs, because some of it may be there more than once.
