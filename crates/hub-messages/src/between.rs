@@ -38,7 +38,7 @@ use uuid::Uuid;
 use crate::{
     GuestWish, Messages, MessagesError, PAGE, Result, Sender,
     calls::FarJoin,
-    chats::{Copied, LetterRow, MEMBERS, MemberRow, members_of, put_copy, put_letter, touch},
+    chats::{Copied, LetterRow, MEMBERS, MemberRow, hold_archives, members_of, put_copy, put_letter, touch},
     hub_key,
     now::{Now, Queues},
     routes::LARGEST_LETTER,
@@ -516,6 +516,9 @@ impl Messages {
             .bind(kept.era.as_ref().map(Written))
             .execute(&mut *tx)
             .await?;
+        let copied = kept.letters.iter().filter(|passed| passed.copy.is_some()).flat_map(|passed| &passed.keys);
+        let copied = copied.map(|(account, _)| *account).filter(|account| mine.contains(account)).collect();
+        hold_archives(&mut tx, copied).await?;
         for Passed { letter, copy, keys } in &kept.letters {
             put_letter(&mut tx, chat, letter).await?;
             let Some(copy) = copy else { continue };

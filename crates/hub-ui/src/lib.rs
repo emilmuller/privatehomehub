@@ -105,7 +105,7 @@ pub use page::{PAGE_WIDTH, heading, page, row};
 pub use painting::Painting;
 pub use parts::{
     Card, Door, FRONT, Launcher, Notice, Tile, Tone, badge, details_row, front, head, name_and_time, plate,
-    progress_ring, progress_ring_on, sign, tile_words, two_lines, words_below,
+    progress_ring, progress_ring_on, quiet_badge, sign, tile_words, two_lines, words_below,
 };
 pub use passing::passing;
 pub use people::{Avatar, Changeable, Portrait, Profile, colors_of, home_sign};

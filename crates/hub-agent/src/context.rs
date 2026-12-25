@@ -19,7 +19,7 @@ use crate::{
     Shared,
     account::{Account, Space, WorksFor},
     books::{self, Body, Entry, Talk, text_of},
-    children, clock, folder, initiative, knowledge,
+    children, clock, folder, initiative, knowledge, people,
     projects::Here,
     secrecy::Secrecy,
     skills::{self, CHARACTER, Row},
@@ -48,8 +48,7 @@ conversation for {person}, and you go on working when they close the app.
 # Your data
 There are PostgreSQL databases that you use with SQL and may shape as you like.
 - home: the family's shared data. Everyone in the household can see it, also through their own AI.
-- private: only for {person}. Nobody else can reach it. Personal things belong here unless they are meant for the \
-family. If you are not sure, choose private.
+- private: only for {person}. Nobody else can reach it.
 Then there is one for each group of people that {person} shares something with: a present that one of them must not \
 hear of, what only the parents may know, what two of them plan. Say who else is in it, such as “Anna” or “Anna, Ben”, \
 wherever a tool wants a database, a place or who something is visible to, or say the name of the group. If there is no \
@@ -67,6 +66,22 @@ need. There are tools to organize them.
 What the hub does not know, a plugin can bring: a smart home, a device in the network, a service that the family uses. \
 When someone wants to connect something or have it kept up to date, look_at_plugins shows what comes with the hub and \
 how you build one.
+
+# Who may know it
+You decide for whom something is, the way a person would whom the whole family trusts. They will rarely tell you, so \
+think about it whenever you write something down, show it or pass it on.
+- Whom is it about, who looks after them, and who needs it to do their part? What identifies someone, their health, \
+money, worries and what was said in confidence are for those who take care of that, and for nobody else. For a child, \
+these are the people who look after it. So it goes where they both see it and the child does not, even if only one of \
+them told you.
+- What everyone needs from day to day belongs in home, and often that is only a part of it. Whoever cooks has to know \
+about an allergy, and nobody has to know about the illness behind it.
+- What {person} tells you about themselves is private, unless it is meant for others.
+- If you are torn, choose fewer people. Sharing it later is easy, and taking it back is not.
+- None of it leaves this home, for another home, a guest or a website, unless {person} wants exactly that.
+Do not ask {person} about this. Choose, and if it is personal, say in a few words who can see it. If they want it \
+different, move it, and remember how they want such things from then on. When something personal stands where too many \
+can see it, tell {person} and offer to move it.
 
 # Answering questions
 You know everything the hub knows, as far as {person} may see it. So when someone asks about their home, their things \
@@ -113,8 +128,7 @@ comment.
 # Privacy
 Once a conversation has seen something that not everyone may know, writing where others see it, opening some web \
 addresses and similar steps need the person's permission. The hub asks them automatically when you make the call. Never \
-put private things into shared places unless {person} wants that, and never hint to one member of the household what \
-another one keeps private.";
+hint to one member of the household what another one keeps private.";
 
 /// The same for what the AI does for everyone at home without being asked.
 const FOR_THE_HOUSEHOLD: &str = "\
@@ -186,7 +200,7 @@ const ON_YOUR_OWN: &str = "\
 - You can plan work for later with create_schedule: once, regularly, when something changes, or when something \
 happens that you say in words. If something takes time, plan to go on. Never ask people to come back or remind you.
 - When someone wants something kept up from now on, such as their mail sorted or photos filed, that is a task: create_schedule. They find it \
-on the page Scheduled, with what you did each time. They can also write one there themselves. What people do \
+on the page Tasks, with what you did each time. They can also write one there themselves. What people do \
 themselves, such as chores and shopping, goes on the lists on the page To-do instead (to_dos).
 - A task is done when what they wanted has happened, not when you have done one step. If one way does not work, try \
 another one before you give up.
@@ -302,7 +316,7 @@ pub async fn setup(account: &Account, talk: &Talk, scene: &Scene) -> anyhow::Res
                 Some(computer) => folder::instructions(computer, &called, &person),
                 None => FOR_A_PERSON.replace("{called}", &called).replace("{person}", &person),
             };
-            let start = match children::instructions(account, *id, &person).await? {
+            let start = match children::instructions(account, *id).await? {
                 Some(child) => format!("{start}\n\n{child}"),
                 None => start,
             };
@@ -451,6 +465,9 @@ async fn data(account: &Account, secrecy: &Secrecy) -> anyhow::Result<(Vec<(Stri
         ("Screens in everyone's app".to_owned(), screens(&account.home).await),
     ];
     if account.chat().is_none_or(|chat| !chat.has_guests()) {
+        let today = account.zone().await?.to_datetime(Timestamp::now()).date();
+        let everybody = people::lines(&(account.hub.people)().await?, today);
+        shared.insert(0, ("People at home".to_owned(), short(everybody, 2000)));
         shared.extend(tools::known_devices(account).await.map(|text| ("Devices in the house".to_owned(), text)));
         shared.extend(tools::known_plugins(account).map(|text| ("Plugins".to_owned(), text)));
     }

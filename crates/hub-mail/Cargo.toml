@@ -30,6 +30,7 @@ hub-postgres.workspace = true
 hub-media.workspace = true
 hub-protocol.workspace = true
 hub-reader.workspace = true
+hub-sites.workspace = true
 hub-search.workspace = true
 hub-web.workspace = true
 jiff.workspace = true

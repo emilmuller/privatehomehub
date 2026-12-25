@@ -169,6 +169,10 @@ impl Post for HubPost {
         self.0.tell(Method::POST, &format!("/chats/{chat}/read"), &ReadUpTo { number }).await
     }
 
+    async fn set_options(&self, chat: Uuid, options: ChatOptions) -> Result<(), PostError> {
+        self.0.tell(Method::PUT, &format!("/chats/{chat}/options"), &options).await
+    }
+
     async fn writing(&self, chat: Uuid) -> Result<(), PostError> {
         self.0.tell(Method::POST, &format!("/chats/{chat}/writing"), &()).await
     }

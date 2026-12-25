@@ -7,9 +7,14 @@
 //! - `engine` is the one thread that decides. Everything else sends it something.
 //! - `sound` is about what is heard and `pictures` about what is seen, each on threads of their own.
 //!
-//! The microphone and the camera are only on while the person is in a call and wants them to be, or while they try them
-//! out (`testing`).
+//! - `alone` records and plays when there is no call, for the two that follow.
+//! - `testing` is for trying out the microphone and the speakers.
+//! - `voice_message` records something to send and plays what others sent. `voice_file` is what it is sent as.
+//!
+//! The microphone and the camera are only on while the person is in a call and wants them to be, while they try them out
+//! (`testing`), or while they record a voice message.
 
+mod alone;
 #[cfg(windows)]
 mod dressing;
 mod engine;
@@ -25,6 +30,8 @@ mod sizing;
 mod sound;
 mod testing;
 mod tones;
+mod voice_file;
+mod voice_message;
 
 use std::{
     collections::HashMap,
@@ -53,6 +60,8 @@ use serde::{Deserialize, Serialize};
 pub use testing::{SoundTest, Testing};
 use tokio::sync::watch;
 use uuid::Uuid;
+pub use voice_file::VoiceFile;
+pub use voice_message::{Playing, Recorder, Recording, VoiceMessage, VoicePlayer};
 use zeroize::Zeroizing;
 
 use engine::{Engine, Input};

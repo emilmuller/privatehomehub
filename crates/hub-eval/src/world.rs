@@ -94,6 +94,7 @@ impl World {
             relays: vec![],
             guest_page: None,
             homes_only_here: true,
+            guests_only_here: true,
             unlisted: true,
             apps_listen: "127.0.0.1:0".parse()?,
             apps_addresses: vec![],
@@ -120,7 +121,7 @@ impl World {
         // Computers do not always know the time zone by its right name, so the hub goes by where the home is.
         let (address, country) = ("Karl Johans gate 1, 0154 Oslo, Norway".to_owned(), Some("NO".to_owned()));
         emil.set_location(&Location { address, latitude: 59.9111, longitude: 10.7503, country }).await?;
-        let anna = invite(&emil, "anna", "Anna Müller").await?;
+        let anna = invite(&emil, "anna", "Anna Müller", false).await?;
         emil.ai().change_settings(&models.settings).await?;
         // Like their apps do when they start. From then on the AI hears of what happens for them.
         for who in [&emil, &anna] {
@@ -155,7 +156,15 @@ impl World {
 
     /// Somebody else comes to live here.
     pub async fn move_in(&self, username: &str, name: &str) -> anyhow::Result<Session> {
-        invite(&self.emil, username, name).await
+        invite(&self.emil, username, name, false).await
+    }
+
+    /// A child of Emil and Anna, with an account that they look after.
+    pub async fn child_moves_in(&self, username: &str, name: &str) -> anyhow::Result<Session> {
+        let child = invite(&self.emil, username, name, true).await?;
+        let parents = vec![self.emil.me().await?.person.id, self.anna.me().await?.person.id];
+        self.emil.look_after(child.me().await?.person.id, parents).await?;
+        Ok(child)
     }
 
     /// For what the apps of these people keep.
@@ -397,6 +406,13 @@ impl World {
         tables(&mut connection).await
     }
 
+    /// The same for what some of the people at home share.
+    pub async fn tables_of(&self, group: Uuid) -> anyhow::Result<HashMap<String, Vec<Value>>> {
+        let group = self.hub.private_homes().open(group).await?;
+        let mut connection = group.home.connection().await?;
+        tables(&mut connection).await
+    }
+
     /// Whether some row in the home database has this text, whatever its case.
     pub async fn home_has(&self, text: &str) -> anyhow::Result<bool> {
         Ok(has(&self.home_tables().await?, text))
@@ -528,9 +544,9 @@ fn sign_up(username: &str, name: &str) -> SignUp {
     SignUp { username: username.into(), name: name.into(), password: "correct horse battery".into(), hub_name: None }
 }
 
-async fn invite(owner: &Session, username: &str, name: &str) -> anyhow::Result<Session> {
+async fn invite(owner: &Session, username: &str, name: &str, is_child: bool) -> anyhow::Result<Session> {
     let person = owner.add_person(name.split(' ').next().unwrap_or(name)).await?;
-    let link: HubLink = owner.invite(person.id, false).await?.link.parse()?;
+    let link: HubLink = owner.invite(person.id, is_child).await?.link.parse()?;
     Ok(FoundHub::from_link(&link).await?.sign_up(&link, sign_up(username, name)).await?)
 }
 

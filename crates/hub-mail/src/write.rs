@@ -228,6 +228,13 @@ impl Mail {
         if let Some(wrong) = everybody.iter().find(|party| !is_address(&party.address)) {
             return invalid(format!("{} isn't an email address", wrong.address));
         }
+        if reader.is_assistant {
+            // Its words could have talked the assistant into it.
+            let to: Vec<_> = everybody.iter().map(|party| party.address.clone()).collect();
+            if store.goes_to_suspicious(store.draft_row(id).await?.answers, &to).await? {
+                return invalid("This email looks suspicious, so only the user can reply to it");
+            }
+        }
         let soon = Timestamp::now() + SECOND_THOUGHTS.seconds();
         let until = how.at.unwrap_or(soon).max(soon);
         if how.remind_at.is_some_and(|at| at <= until) {

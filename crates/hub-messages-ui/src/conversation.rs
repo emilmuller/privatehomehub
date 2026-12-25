@@ -17,7 +17,7 @@ use gpui_kit::{
     MouseDownEvent, Pixels, Point, Role, SharedString, StyleRefinement, Subscription, Window, anchored, deferred, div,
     point, px,
 };
-use hub_app::{Account, DraggedFiles, HomeAssistant, failure, online};
+use hub_app::{Account, DraggedFiles, HomeAssistant, did_not_work, failure, gone, online};
 use hub_chat_ui::{
     InChat, Moved, Transcript,
     bubble::{self, Side, WIDTH},
@@ -28,7 +28,7 @@ use hub_chat_ui::{
 use hub_client::{
     Source,
     messenger::{Body, ChatKind, ChatView, Content, Delivery, Kept, Message, Quote},
-    protocol::ai::ChatAnswer,
+    protocol::{Audience, ai::ChatAnswer, wiki::NewWikiMemo},
 };
 use hub_map_ui::MapView;
 use hub_ui::{
@@ -1000,6 +1000,12 @@ impl Conversation {
                     }
                     this.close_popup(cx);
                 }));
+                acts.push((Icon::Named("book"), "Add to memories", false, |this, message, _, cx| {
+                    if let Body::Text { text, .. } = &message.body {
+                        add_to_memories(text.clone(), cx);
+                    }
+                    this.close_popup(cx);
+                }));
             }
             if !files.is_empty() {
                 acts.push((Icon::Download, "Save", false, |this, message, _, cx| {
@@ -1090,6 +1096,23 @@ fn new_line(cx: &App) -> AnyElement {
         .child(div().text_caption(&style).font_weight(FontWeight::SEMIBOLD).text_color(c.waiting_text).child("New"))
         .child(line())
         .into_any_element()
+}
+
+/// Keeps the words of a message in the wiki of whoever selects this, where only they and their assistant see them.
+fn add_to_memories(text: String, cx: &mut App) {
+    const OF: Audience = Audience::Private;
+    let session = Account::session(cx);
+    let memo = online(cx, async move { session.add_wiki_memo(&NewWikiMemo { of: OF, text }).await });
+    cx.spawn(async move |cx| {
+        let memo = memo.await;
+        cx.update(|cx| match memo {
+            Ok(memo) => {
+                gone("Added to your memories", async move |session| session.forget_wiki_memo(OF, memo.id).await, cx)
+            }
+            Err(error) => did_not_work("Couldn't add this to your memories.", &error, cx),
+        });
+    })
+    .detach();
 }
 
 impl Render for Conversation {
