@@ -20,6 +20,7 @@ use crate::{
     people::colors_of,
     style::Platform,
     system::{Accent, Shades},
+    window_glass::Transparency,
 };
 
 #[derive(Debug, Clone, PartialEq)]
@@ -77,11 +78,11 @@ pub struct Colors {
 
     /// The tone that everything else is made from.
     pub window: Hsla,
-    /// What a page looks like on average, and solid, for whoever has to know what is behind something. Pages don't paint
-    /// it: windows are made of the [`ground`](crate::ground), which shows through all that lies on it.
+    /// Where people read and work, on the [`ground`](crate::ground) of a window. It is calmer there, see
+    /// [`page_fill`](crate::page_fill).
+    pub page: Hsla,
+    /// What a page looks like on average, and solid, for whoever has to know what is behind something.
     pub pane: Hsla,
-    /// What a list beside a page is made of, on the ground.
-    pub side: Hsla,
     /// What stands in front of a few that are like it, such as the tab that is open.
     pub in_front: Hsla,
     /// What belongs together on a page.
@@ -94,6 +95,9 @@ pub struct Colors {
 
     pub focus_outer: Hsla,
     pub focus_inner: Hsla,
+
+    /// The ground on which words are the hardest to read.
+    hardest: Hsla,
 }
 
 const WHITE: u32 = 0xffffff;
@@ -105,45 +109,40 @@ pub(crate) const GROUND_BY_NIGHT: f32 = 0.03;
 /// And never darker than this by day.
 pub(crate) const GROUND_BY_DAY: f32 = 0.78;
 
-/// The ground on which words are the hardest to read, which they are all checked against.
-fn hardest(dark: bool) -> Hsla {
-    let grey = |light: f32| {
-        let part = 1.055 * light.powf(1. / 2.4) - 0.055;
-        Hsla::from(Rgba { r: part, g: part, b: part, a: 1. })
-    };
-    if dark { over(side(true), grey(GROUND_BY_NIGHT)) } else { grey(GROUND_BY_DAY) }
+/// The ground on which words are the hardest to read, which they are all checked against: white behind a window at night,
+/// or black by day. Without anything to see through it, that is the ground of a scene.
+fn hardest(tone: Hsla, dark: bool, through: Option<Transparency>) -> Hsla {
+    if let Some(much) = through {
+        return over(tone.opacity(much.tone(dark)), rgb(if dark { WHITE } else { BLACK }));
+    }
+    let light = if dark { GROUND_BY_NIGHT } else { GROUND_BY_DAY };
+    let part = 1.055 * light.powf(1. / 2.4) - 0.055;
+    Rgba { r: part, g: part, b: part, a: 1. }.into()
 }
 
 /// What words stand on, at its worst. A theme can have a tone that is even harder than the ground.
-fn words_stand_on(pane: Hsla, dark: bool) -> Hsla {
-    let hardest = hardest(dark);
+fn words_stand_on(pane: Hsla, hardest: Hsla, dark: bool) -> Hsla {
     if (luminance(pane) > luminance(hardest)) == dark { pane } else { hardest }
-}
-
-/// A list beside a page is a little lighter than what is around it.
-fn side(dark: bool) -> Hsla {
-    clear(WHITE, if dark { 0.045 } else { 0.5 })
 }
 
 /// The greys that a system uses for its own apps.
 struct Greys {
     window: Hsla,
-    pane: Hsla,
     flyout: Hsla,
 }
 
 impl Greys {
     fn of(platform: Platform, dark: bool) -> Self {
-        let [window, pane, flyout] = match (platform, dark) {
-            (Platform::Windows, true) => [0x202020, 0x272727, 0x2c2c2c],
-            (Platform::Windows, false) => [0xebeef2, 0xf3f5f8, 0xfcfcfc],
-            (Platform::MacOs, true) => [0x2a2a2c, 0x1e1e20, 0x2e2e30],
-            (Platform::MacOs, false) => [0xececee, 0xf6f6f8, 0xfafafa],
-            (Platform::Gnome, true) => [0x2e2e32, 0x1d1d20, 0x36363a],
-            (Platform::Gnome, false) => [0xebebed, 0xf6f6f8, WHITE],
+        let [window, flyout] = match (platform, dark) {
+            (Platform::Windows, true) => [0x202020, 0x2c2c2c],
+            (Platform::Windows, false) => [0xebeef2, 0xfcfcfc],
+            (Platform::MacOs, true) => [0x2a2a2c, 0x2e2e30],
+            (Platform::MacOs, false) => [0xececee, 0xfafafa],
+            (Platform::Gnome, true) => [0x2e2e32, 0x36363a],
+            (Platform::Gnome, false) => [0xebebed, WHITE],
         }
         .map(rgb);
-        Self { window, pane, flyout }
+        Self { window, flyout }
     }
 
     /// The same layers in the tone of a theme: the closer, the lighter. People and the AI write themes, so a tone that is
@@ -153,12 +152,10 @@ impl Greys {
             let window = legible(rgb(tones.night.0), rgb(WHITE), 14.);
             // Half white and half the tone itself, so that the layers stay as colorful.
             let light = blend(rgb(WHITE), Hsla { l: 0.6, ..window }, 0.5);
-            let [pane, flyout] = [0.05, 0.09].map(|amount| blend(window, light, amount));
-            Self { window, pane, flyout }
+            Self { window, flyout: blend(window, light, 0.09) }
         } else {
             let window = legible(rgb(tones.day.0), rgb(BLACK), 14.);
-            let [pane, flyout] = [0.5, 0.9].map(|amount| blend(window, rgb(WHITE), amount));
-            Self { window, pane, flyout }
+            Self { window, flyout: blend(window, rgb(WHITE), 0.9) }
         }
     }
 }
@@ -169,7 +166,7 @@ impl Colors {
     pub fn of_name(&self, name: &str) -> Hsla {
         let dark = luminance(self.pane) <= 0.18;
         let (light, deep) = colors_of(name);
-        legible(if dark { light } else { deep }, words_stand_on(self.pane, dark), 5.)
+        legible(if dark { light } else { deep }, self.hardest, 5.)
     }
 
     /// How a see-through color looks on a page. For parts of a text, whose colors would otherwise lie on each other.
@@ -178,12 +175,24 @@ impl Colors {
     }
 
     /// `accent` is the one of the system. The tones of a theme bring another one.
-    pub(crate) fn new(platform: Platform, dark: bool, accent: Accent, tones: Option<&Tones>) -> Self {
+    pub(crate) fn new(
+        platform: Platform,
+        dark: bool,
+        accent: Accent,
+        tones: Option<&Tones>,
+        through: Option<Transparency>,
+    ) -> Self {
         let (greys, accent) = match tones {
             Some(tones) => (Greys::toned(tones, dark), Accent::from_one(rgb(tones.accent.0))),
             None => (Greys::of(platform, dark), accent),
         };
-        let ground = words_stand_on(greys.pane, dark);
+        let page = match dark {
+            // Darker than what is around it, as in the apps of macOS, and by day lighter.
+            true => blend(greys.window, rgb(BLACK), 0.3).opacity(0.6),
+            false => clear(WHITE, 0.66),
+        };
+        let pane = over(page, greys.window);
+        let ground = words_stand_on(pane, hardest(greys.window, dark, through), dark);
         // Lines and shades are the text colour, seen through.
         let ink = |opacity| clear(if dark { WHITE } else { BLACK }, opacity);
         let either = |light: Hsla, night: Hsla| if dark { night } else { light };
@@ -209,9 +218,9 @@ impl Colors {
             on_said: if dark { rgb(WHITE) } else { on_accent },
             waiting: rgb(0xffb02e),
             on_waiting: rgb(0x2b1700),
-            waiting_text: either(rgb(0x8f4e00), rgb(0xffc766)),
+            waiting_text: legible(either(rgb(0x8f4e00), rgb(0xffc766)), ground, 4.55),
             waiting_background: either(clear(0xffb02e, 0.2), clear(0xffb02e, 0.13)),
-            critical: either(rgb(0xb3261e), rgb(CRITICAL_BY_NIGHT)),
+            critical: legible(either(rgb(0xb3261e), rgb(CRITICAL_BY_NIGHT)), ground, 4.55),
             danger: rgb(0xb3261e),
             critical_background: either(clear(0xc42b1c, 0.08), clear(0xff5f6d, 0.15)),
             added: either(rgb(0x12733a), rgb(0x6fdc95)),
@@ -230,8 +239,9 @@ impl Colors {
             subtle_pressed: ink(either_f(dark, 0.03, 0.045)),
             divider: ink(either_f(dark, 0.08, 0.085)),
             window: greys.window,
-            pane: greys.pane,
-            side: side(dark),
+            page,
+            pane,
+            hardest: ground,
             in_front: clear(WHITE, either_f(dark, 0.85, 0.11)),
             card: either(clear(WHITE, 0.7), ink(0.05)),
             card_border: ink(either_f(dark, 0.075, 0.075)),
@@ -337,8 +347,11 @@ mod tests {
 
     use super::*;
 
-    fn reads_well(c: &Colors, dark: bool, what: &str) {
-        for (ground, which) in [(c.pane, "usual"), (hardest(dark), "hardest")] {
+    const THROUGH: [Option<Transparency>; 4] =
+        [None, Some(Transparency::High), Some(Transparency::Medium), Some(Transparency::Low)];
+
+    fn reads_well(c: &Colors, what: &str) {
+        for (ground, which) in [(c.pane, "usual"), (c.hardest, "hardest")] {
             reads_well_on(ground, c, &format!("{what} on the {which} ground"));
         }
     }
@@ -370,9 +383,9 @@ mod tests {
     fn everything_reads_well_with_any_accent() {
         for accent in [0x0078d4, 0xffb900, 0xe81123, 0x00cc6a, 0x000000, 0xffffff, 0x767676, 0xff8cff] {
             for platform in [Platform::Windows, Platform::MacOs, Platform::Gnome] {
-                for dark in [false, true] {
-                    let colors = Colors::new(platform, dark, Accent::from_one(rgb(accent)), None);
-                    reads_well(&colors, dark, &format!("with {accent:06x} on {platform:?}, dark {dark}"));
+                for (dark, through) in [false, true].into_iter().flat_map(|dark| THROUGH.map(|it| (dark, it))) {
+                    let colors = Colors::new(platform, dark, Accent::from_one(rgb(accent)), None, through);
+                    reads_well(&colors, &format!("with {accent:06x} on {platform:?}, dark {dark}, through {through:?}"));
                 }
             }
         }
@@ -386,9 +399,9 @@ mod tests {
             .map(|[night, day, accent]| ("odd", Tones { night: Color(night), day: Color(day), accent: Color(accent) }));
         let own = themes().iter().filter_map(|theme| Some((theme.id, theme.tones?)));
         for (id, tones) in own.chain(odd) {
-            for dark in [false, true] {
-                let colors = Colors::new(Platform::Windows, dark, accent, Some(&tones));
-                reads_well(&colors, dark, &format!("in {id}, dark {dark}"));
+            for (dark, through) in [false, true].into_iter().flat_map(|dark| THROUGH.map(|it| (dark, it))) {
+                let colors = Colors::new(Platform::Windows, dark, accent, Some(&tones), through);
+                reads_well(&colors, &format!("in {id}, dark {dark}, through {through:?}"));
             }
         }
     }

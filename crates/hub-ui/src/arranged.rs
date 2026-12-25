@@ -11,7 +11,7 @@ use gpui_kit::{AnyElement, AnyView, App, Context, Entity, Global, Pixels, Shared
 
 use crate::{
     Edge, Scrolls,
-    frame::{side_panel, whole_page_width},
+    frame::{on_page, whole_page_width},
     side, side_width,
     style::wide,
 };
@@ -107,7 +107,7 @@ impl RenderOnce for WithBeside {
         let most = window.viewport_size().height * 0.4;
         both.flex_col()
             .child(body.w_full())
-            .child(div().flex_none().w_full().h(most).p(px(8.)).pt_0().child(side_panel(content.size_full())))
+            .child(div().flex_none().w_full().h(most).child(on_page(content.size_full())))
             .into_any_element()
     }
 }

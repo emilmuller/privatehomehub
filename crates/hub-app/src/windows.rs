@@ -23,7 +23,7 @@ use gpui_kit::{
 use hub_ui::{
     ActiveStyle, Arranged, Arrival, Button, Faces, Follows, Icon, OnGlass, Picked, Sign, Style, StyledText,
     app_window_options, drag_area, face_icon, forget_window, glass, glides, ground, high, keep_on_top, mark_windows,
-    menu_layer, open_menu, panel, progress_ring, set_arranged, set_corner, set_rail, set_strip, set_title,
+    menu_layer, open_menu, progress_ring, set_arranged, set_corner, set_rail, set_strip, set_title,
     set_window_face, set_window_icon, show_window_menu, smooth, turns, window_buttons, window_menu_arrow,
 };
 use serde::{Deserialize, Serialize};
@@ -1357,8 +1357,7 @@ impl HubWindow {
             .rounded(TAB_RADIUS)
             .text_body(&style)
             .map(|this| match is_active {
-                // It floats like the lists below it, and is brighter than they are.
-                true => this.child(panel(TAB_RADIUS).tinted(c.in_front)),
+                true => this.bg(c.in_front),
                 false => this.text_color(c.text_secondary).hover(|this| this.bg(c.subtle_hover)),
             })
             .on_mouse_down(

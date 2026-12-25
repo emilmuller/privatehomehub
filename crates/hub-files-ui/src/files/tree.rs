@@ -249,7 +249,7 @@ impl Explorer {
                 self.tree_keys.item_with(id, FileIcon::folder(), name, None, is_here, cx).children(sign)
             }
             Where::Top(space) => {
-                let faces = faces(space, 16., c.on_pane(c.side), cx);
+                let faces = faces(space, 16., c.window, cx);
                 self.tree_keys.item(id, place.icon(), name, is_here, cx).children(faces)
             }
             _ => self.tree_keys.item(id, place.icon(), name, is_here, cx),

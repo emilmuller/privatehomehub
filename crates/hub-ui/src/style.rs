@@ -25,6 +25,7 @@ use crate::{
     outside::{Place, Sky, Weather},
     scroll::bars,
     system::{self, Accent, System},
+    window_glass::{Transparency, seen_through},
 };
 
 /// The system the app is at home on. Decides about greys, fonts, sizes, corners and window buttons.

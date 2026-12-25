@@ -463,7 +463,7 @@ impl Render for Person {
                 .child(part("Photos", smooth("photos").child(self.photos.clone()).into_any_element()))
                 .into_any_element(),
         };
-        let toolbar = Toolbar::new("").bare();
+        let toolbar = Toolbar::new("");
         let toolbar = match self.is_inner {
             true => toolbar.inner().places(HomePeople::name(self.id, cx).unwrap_or(PEOPLE.name).to_owned()),
             false => toolbar,

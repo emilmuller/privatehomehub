@@ -75,7 +75,7 @@ fn learn(system: System, cx: &mut App) {
 }
 
 /// Whether things may be seen through. People can turn that off for their whole system.
-pub(crate) fn lets_through(cx: &App) -> bool {
+pub fn lets_through(cx: &App) -> bool {
     cx.global::<System>().transparency
 }
 

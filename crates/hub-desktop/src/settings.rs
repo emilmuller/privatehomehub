@@ -4,7 +4,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyView, Context, SharedString, Window, div, px};
 use hub_app::{InTab, Section};
 use hub_ui::{
-    ActiveStyle, Icon, ListKey, ListKeys, Platform, Scrolls, StyledText, page_bounds, side_heading, side_panel, turns,
+    ActiveStyle, Icon, ListKey, ListKeys, Platform, Scrolls, StyledText, page_bounds, side_heading, turns,
     wide, window_menu_button,
 };
 
@@ -74,7 +74,7 @@ impl Render for Settings {
             .flex()
             .size_full()
             .child(
-                div().flex_none().w(wide(LIST)).h_full().py(px(8.)).pl(px(8.)).child(side_panel(
+                div().flex_none().w(wide(LIST)).h_full().pb(px(8.)).pl(px(8.)).child(
                     div()
                         .size_full()
                         .flex()
@@ -114,7 +114,7 @@ impl Render for Settings {
                                 .pb(px(12.))
                                 .children(groups),
                         ),
-                )),
+                ),
             )
             .child(div().flex_1().min_w_0().h_full().child(turns("setting", self.page.clone(), window, cx)))
     }

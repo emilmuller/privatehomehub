@@ -391,7 +391,7 @@ impl ContactsPage {
             });
         });
         let head = match is_alone {
-            true => Toolbar::new("Contacts").inner().bare().right(more).right(add_button().folds()).into_any_element(),
+            true => Toolbar::new("Contacts").inner().right(more).right(add_button().folds()).into_any_element(),
             false => {
                 let add = Button::icon_only("add-contact", Icon::PersonAdd, "Add contact")
                     .on_click(|_, window, cx| add(window, cx));
@@ -439,7 +439,7 @@ impl ContactsPage {
     /// What is beside the list, or in its place.
     fn beside(&self, shown: &[Contact], cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
-        let bare = || Toolbar::new("").inner().bare();
+        let bare = || Toolbar::new("").inner();
         if self.chosen.len() > 1 {
             let chosen = shown.iter().filter(|contact| self.chosen.contains(&contact.id));
             let faces = chosen.take(FACES).enumerate().map(|(index, contact)| {
@@ -475,7 +475,7 @@ impl ContactsPage {
                     this.keys.focus(window, cx);
                     cx.notify();
                 });
-                Toolbar::new(contact.name.clone()).inside("Contacts", back).inner().bare()
+                Toolbar::new(contact.name.clone()).inside("Contacts", back).inner()
             }
         };
         let (shared, changed, left) = (contact.clone(), contact.clone(), contact.clone());
@@ -725,7 +725,7 @@ impl Render for ContactsPage {
             Some(all) if all.contacts.is_empty() => {
                 let trouble = self.trouble.clone().map(|words| Notice::new(Tone::Critical, words));
                 let page = div().max_w(px(620.)).mx_auto().p(px(24.)).children(trouble).child(self.none_yet(cx));
-                screen(Toolbar::new("Contacts").inner().bare(), page, cx).into_any_element()
+                screen(Toolbar::new("Contacts").inner(), page, cx).into_any_element()
             }
             Some(_) => {
                 let shown = self.shown(cx);

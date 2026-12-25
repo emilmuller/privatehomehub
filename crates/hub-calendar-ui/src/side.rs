@@ -44,7 +44,7 @@ pub fn draw(page: &CalendarPage, window: &Window, cx: &mut Context<CalendarPage>
         let seen = page.calendars.iter().filter(|calendar| calendar.audience == audience);
         let seen = seen.filter(|calendar| !is_combined(calendar) && !is_theirs(calendar)).collect();
         let faces =
-            faces(audience, 14., style.colors.on_pane(style.colors.side), cx).map(IntoElement::into_any_element);
+            faces(audience, 14., style.colors.window, cx).map(IntoElement::into_any_element);
         kinds.push((seen_by(audience, cx), seen_by_icon(audience), faces, seen));
     }
     let combined = page.calendars.iter().filter(|calendar| is_combined(calendar)).collect();

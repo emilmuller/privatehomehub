@@ -110,7 +110,7 @@ pub use file_kind::{is_markdown, is_text};
 pub use flow::{Flow, Shape, flow};
 pub use focus::{Reachable, ring_inside};
 pub use frame::{
-    Edge, KnownSides, Side, Toolbar, WindowMenu, drag_area, forget_window, list_title, page_bounds, page_width, screen,
+    Edge, KnownSides, Side, Toolbar, WindowMenu, drag_area, forget_window, list_title, on_page, page_bounds, page_width, screen,
     set_corner, set_rail, set_strip, show_window_menu, side, side_heading, side_icon, side_item, side_item_with,
     side_title, side_width, side_widths, status_bar, to_go_to, up_and_down, window_menu_arrow,
     window_menu_button,
@@ -157,6 +157,7 @@ pub use style::{
     StyledText, TextSize, font_for_pictures, has_scene, high, home_place, outlook, pt, set_night, set_place,
     set_weather, wear, wide, worn,
 };
+pub use system::lets_through;
 pub use taskbar::{
     Going, TaskbarGroup, TaskbarMarks, TaskbarTask, clock_icon, icon_file_changed, set_taskbar_group,
     set_taskbar_marks, set_taskbar_tasks,

@@ -8,6 +8,7 @@
 use std::{
     cell::{Cell, RefCell},
     collections::BTreeMap,
+    f32::consts::FRAC_PI_2,
     future::poll_fn,
     rc::Rc,
     task::Poll,
@@ -26,7 +27,6 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, AnyView, App, AsyncApp, Context, Div, ElementId, Global, Task, WeakEntity, Window, div};
 
 use crate::{
-    ground::ground,
     motion::{TURN, settle},
 };
 
@@ -204,12 +204,11 @@ impl<W: Clone + PartialEq + 'static> Turn<W> {
         let part = self.before.as_ref().map_or(1., |(_, part)| *part);
         // Nobody can press what is about to be gone.
         let before = self.before.map(|(before, _)| one(&before).child(div().absolute().inset_0().occlude()));
-        let shown = one(&self.shown);
-        // On the ground of the window, so that it covers the one before bit by bit.
-        let shown = match part < 1. {
-            true => div().absolute().inset_0().child(ground()).child(shown).opacity(part),
-            false => div().size_full().child(shown),
-        };
+        // One sees through both, so one goes while the other one comes. What is the same on both stays about as strong
+        // that way.
+        let (comes, goes) = (part * FRAC_PI_2).sin_cos();
+        let before = before.map(|before| before.opacity(goes));
+        let shown = one(&self.shown).when(part < 1., |this| this.opacity(comes));
         div().relative().size_full().children(before).child(shown)
     }
 }

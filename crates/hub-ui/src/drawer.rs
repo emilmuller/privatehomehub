@@ -15,9 +15,8 @@ use crate::{
     ActiveStyle, Icon, Side, StyledText,
     choose::{floats, is_menu_open},
     focus::KeyboardFocus,
-    ground::ground,
     motion::{Leaving, Opens, PAGE},
-    page_width, side_width,
+    page_bounds, page_width, side_width,
     style::wide,
 };
 
@@ -183,7 +182,7 @@ pub fn with_list(content: Side, page: impl IntoElement, after: AfterClick, windo
         return whole.child(page);
     };
     let away = |_: &ClickEvent, window: &mut Window, cx: &mut App| close_list(window, cx);
-    let (all, rail) = (window.viewport_size(), window.viewport_size().width - page_width(window, cx));
+    let (all, rail) = (window.viewport_size(), page_bounds(window, cx).left());
     let top = under.bottom() + px(4.);
     let rest = all.height - top;
     // A click beside it only closes it, as with every menu. The title bar goes on working.
@@ -263,14 +262,15 @@ impl Beside {
         if self.is_alone { 0. } else { self.now }
     }
 
-    /// Puts both where they belong. `more` paints the ground that it has beside the page itself.
+    /// Puts both where they belong.
     pub fn lay(self, page: impl IntoElement, more: Option<impl IntoElement>) -> Div {
         let whole = div().relative().size_full().flex().overflow_hidden();
         let page = div().flex_1().min_w_0().h_full().child(page);
         let Some(more) = more else { return whole.child(page) };
         if self.is_alone {
-            let more = div().absolute().inset_0().occlude().child(ground()).child(more);
-            return whole.child(page).child(more.opacity(self.strength));
+            // One goes while the other one comes, because nothing would hide the page.
+            let more = div().absolute().inset_0().occlude().child(more).opacity(self.strength);
+            return whole.when(self.strength < 1., |this| this.child(page.opacity(1. - self.strength))).child(more);
         }
         let more = div().w(px(self.usual)).h_full().child(more);
         let more = div().flex_none().w(px(self.now)).h_full().overflow_hidden().opacity(self.strength).child(more);

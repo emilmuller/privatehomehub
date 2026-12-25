@@ -36,7 +36,7 @@ impl Home {
             Button::icon_only("ask-anything", Icon::Search, "Search or ask anything")
                 .on_click(|_, _, cx| search::open(cx))
         });
-        let bar = Toolbar::new("").bare();
+        let bar = Toolbar::new("");
         let bar = caption.into_iter().fold(bar, Toolbar::left);
         let bar = field.into_iter().fold(bar, Toolbar::middle);
         let bar = search.into_iter().fold(bar, Toolbar::right);
