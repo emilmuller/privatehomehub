@@ -2,10 +2,11 @@
 
 use std::collections::{HashMap, HashSet};
 
-use hub_search::{Key, Thing};
+use hub_protocol::search::{Entry, EntryPart, Found};
+use hub_search::{Key, Part, Thing};
 use uuid::Uuid;
 
-use crate::{Audience, HIDDEN, Index, Reader, Source, source::is_private};
+use crate::{Audience, HIDDEN, Index, Reader, Source, called, source::is_private};
 
 impl Index {
     /// The whole of these things as they are now, for whoever may see them. The others are missing.
@@ -22,11 +23,42 @@ impl Index {
                 }));
             }
         }
-        let is_hidden = |thing: &Thing| thing.labels.iter().any(|label| label == HIDDEN);
-        things.retain(|(_, thing)| {
-            (!reader.only_open || !is_private(thing)) && (reader.with_hidden || !is_hidden(thing))
-        });
+        things.retain(|(_, thing)| is_for(reader, thing));
         Ok(things)
+    }
+
+    /// Everything that there is to read about one of them, for a person.
+    pub async fn entry(&self, reader: &Reader, key: &Key) -> anyhow::Result<Option<Entry>> {
+        let Some(source) = self.source(&key.source) else { return Ok(None) };
+        for audience in self.audiences(reader) {
+            let Some(mut thing) = source.read_out(audience, key.id).await? else { continue };
+            self.label(audience, &mut thing);
+            if !is_for(reader, &thing) {
+                continue;
+            }
+            let private = is_private(&thing);
+            let parts = thing.parts.into_iter().filter(|part| !part.text.is_empty());
+            return Ok(Some(Entry {
+                parts: parts.map(|Part { name, text, .. }| EntryPart { name, text }).collect(),
+                about: Found {
+                    source: thing.key.source.into_owned(),
+                    id: thing.key.id,
+                    kind: thing.kind.into(),
+                    title: thing.title,
+                    within: thing.within,
+                    at: thing.at,
+                    page: None,
+                    part: None,
+                    part_id: None,
+                    text: String::new(),
+                    marks: Vec::new(),
+                    audience: called(reader, audience),
+                    private,
+                    score: 1.,
+                },
+            }));
+        }
+        Ok(None)
     }
 
     /// The thing with this id, whatever part of the hub keeps it. The AI knows things by nothing but that.
@@ -48,6 +80,12 @@ impl Index {
         });
         futures::future::join_all(asked).await.into_iter().flatten().collect()
     }
+}
+
+/// Whether this reader may see something that is on one of their shelves.
+fn is_for(reader: &Reader, thing: &Thing) -> bool {
+    let is_hidden = thing.labels.iter().any(|label| label == HIDDEN);
+    (!reader.only_open || !is_private(thing)) && (reader.with_hidden || !is_hidden)
 }
 
 /// Leaves out what is hidden from this reader. If nobody can say, all of it is.

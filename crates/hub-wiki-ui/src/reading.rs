@@ -35,7 +35,7 @@ use uuid::Uuid;
 
 use crate::{
     blocks::{Block, Change, Piece, Target, mark, next_mark, pieces, rewritten, target},
-    change::{unchanged, undo},
+    change::{note, unchanged, undo},
     deeds::deeds,
     source::{self, Preview, changed_since},
     words::{edited, path},
@@ -90,8 +90,8 @@ struct LineEdit {
     /// What the line begins with, such as the sign of a list. Nobody has to know about it to write something.
     mark: String,
     text: Entity<TextareaState>,
-    /// The sources that it keeps.
-    notes: Vec<u32>,
+    /// What it rests on, without what somebody has just taken away.
+    sources: Vec<WikiSource>,
     in_view: InView,
     _typing: Subscription,
 }
@@ -335,7 +335,8 @@ impl Reading {
             }
             _ => Default::default(),
         };
-        let notes = line.map(|line| line.sources.iter().map(|cite| cite.source).collect()).unwrap_or_default();
+        let cites = line.iter().flat_map(|line| &line.sources);
+        let sources = cites.filter_map(|cite| self.laid.ready()?.source(cite.source).cloned()).collect();
         let text = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(1, 12)
@@ -348,18 +349,21 @@ impl Reading {
             InputEvent::PressEnter { shift: false, .. } => this.write_done(cx),
             _ => cx.notify(),
         });
-        self.line = Some(LineEdit { what, mark, text, notes, in_view: InView::default(), _typing: typing });
+        self.line = Some(LineEdit { what, mark, text, sources, in_view: InView::default(), _typing: typing });
         cx.notify();
     }
 
     fn write_done(&mut self, cx: &mut Context<Self>) {
-        let Some(edit) = &self.line else { return };
+        let (Some(edit), Some(laid)) = (&self.line, self.laid.ready()) else { return };
+        // The page may have come again since then, with its sources in another order.
+        let mut save = unchanged(&laid.page);
+        let notes: Vec<u32> = edit.sources.iter().map(|source| note(&mut save.sources, source.id)).collect();
         // What is one line on the page stays one.
         let text = edit.text.read(cx).value().split_whitespace().collect::<Vec<_>>().join(" ");
         let with = (!text.is_empty()).then(|| {
             // Somebody who writes a sign knows what it does.
             let mark = if mark(&text).0.is_empty() { edit.mark.as_str() } else { "" };
-            with_notes(&format!("{mark}{text}"), edit.notes.iter().copied())
+            with_notes(&format!("{mark}{text}"), notes)
         });
         let change = match (edit.what, with) {
             (Edited::Line(line), with) => Change::Replace { line, with },
@@ -369,7 +373,22 @@ impl Reading {
                 return cx.notify();
             }
         };
-        self.change(&change, cx);
+        save.text = rewritten(&laid.page, &change);
+        self.save(save, cx);
+    }
+
+    fn ask_source(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let this = cx.weak_entity();
+        let then = move |source: WikiSource, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| {
+                let Some(edit) = &mut this.line else { return };
+                if edit.sources.iter().all(|known| known.id != source.id) {
+                    edit.sources.push(source);
+                }
+                cx.notify();
+            });
+        };
+        source::ask(self.of, then, window, cx);
     }
 
     /// Ticks or unticks something in a list.
@@ -472,7 +491,7 @@ impl Reading {
         if let [line] = block.lines[..]
             && let Some(edit) = self.line.as_ref().filter(|edit| edit.what == Edited::Line(line))
         {
-            return whole.child(self.writing(laid, edit, cx)).into_any_element();
+            return whole.child(self.writing(edit, cx)).into_any_element();
         }
         let style = cx.style();
         let last = block.lines.last().copied();
@@ -506,10 +525,7 @@ impl Reading {
             })
             .children(tools);
         let added = self.line.as_ref().filter(|edit| last.is_some() && edit.what == Edited::After(last));
-        whole
-            .child(text)
-            .children(added.map(|edit| div().pt(px(5.)).child(self.writing(laid, edit, cx))))
-            .into_any_element()
+        whole.child(text).children(added.map(|edit| div().pt(px(5.)).child(self.writing(edit, cx)))).into_any_element()
     }
 
     fn tools(&self, name: &SharedString, block: &Block, cx: &mut Context<Self>) -> AnyElement {
@@ -555,14 +571,15 @@ impl Reading {
     }
 
     /// The field for a line, with the sources that stay behind it.
-    fn writing(&self, laid: &Laid, edit: &LineEdit, cx: &mut Context<Self>) -> AnyElement {
+    fn writing(&self, edit: &LineEdit, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
         let sources: Vec<AnyElement> = edit
-            .notes
+            .sources
             .iter()
-            .filter_map(|note| {
-                let (note, source) = (*note, laid.source(*note)?);
+            .enumerate()
+            .map(|(at, source)| {
+                let id = source.id;
                 let chip = div()
                     .flex()
                     .items_center()
@@ -576,22 +593,32 @@ impl Reading {
                     .text_caption(&style)
                     .child(source::icon(source).size(px(13.)).flex_none())
                     .child(div().min_w_0().truncate().child(source::title(source)))
-                    .child(
-                        Button::icon_only(("without", note as usize), Icon::Close, "Remove source").small().on_click(
-                            cx.listener(move |this, _, _, cx| {
-                                if let Some(edit) = &mut this.line {
-                                    edit.notes.retain(|other| *other != note);
-                                    cx.notify();
-                                }
-                            }),
-                        ),
-                    );
-                Some(chip.into_any_element())
+                    .child(Button::icon_only(("without", at), Icon::Close, "Remove source").small().on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            if let Some(edit) = &mut this.line {
+                                edit.sources.retain(|other| other.id != id);
+                                cx.notify();
+                            }
+                        }),
+                    ));
+                chip.into_any_element()
             })
             .collect();
+        let add_source = Button::new("add-source", "Add source")
+            .icon(Icon::Add)
+            .kind(Kind::Subtle)
+            .small()
+            .on_click(cx.listener(|this, _, window, cx| this.ask_source(window, cx)));
         let field =
             Textarea::new(&edit.text).appearance(false).px(px(0.)).py(px(0.)).text_reading(&style).aria_label("Text");
-        let is_line = matches!(edit.what, Edited::Line(_));
+        let cancel = Button::new("cancel-line", "Cancel").kind(Kind::Subtle).small();
+        let cancel = cancel.on_click(cx.listener(|this, _, _, cx| {
+            this.line = None;
+            cx.notify();
+        }));
+        let done = if matches!(edit.what, Edited::Line(_)) { "Save" } else { "Add" };
+        let done = Button::new("save-line", done).primary().small().busy(self.is_busy);
+        let done = done.on_click(cx.listener(|this, _, _, cx| this.write_done(cx)));
         div()
             .relative()
             .flex()
@@ -608,24 +635,20 @@ impl Reading {
             .child(
                 div()
                     .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(px(6.))
-                    .children(sources)
-                    .child(div().flex_1())
-                    .child(Button::new("cancel-line", "Cancel").kind(Kind::Subtle).small().on_click(cx.listener(
-                        |this, _, _, cx| {
-                            this.line = None;
-                            cx.notify();
-                        },
-                    )))
+                    .items_end()
+                    .gap(px(12.))
                     .child(
-                        Button::new("save-line", if is_line { "Save" } else { "Add" })
-                            .primary()
-                            .small()
-                            .busy(self.is_busy)
-                            .on_click(cx.listener(|this, _, _, cx| this.write_done(cx))),
-                    ),
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(px(6.))
+                            .children(sources)
+                            .child(add_source),
+                    )
+                    .child(div().flex_none().flex().gap(px(6.)).child(cancel).child(done)),
             )
             .rise("writing", 0)
             .into_any_element()

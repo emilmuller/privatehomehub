@@ -7,6 +7,7 @@ use std::collections::HashSet;
 
 use hub_search::Folded;
 use jiff::civil::Date;
+use uuid::Uuid;
 
 /// What a line rests on.
 pub struct Ground<'a> {
@@ -106,6 +107,13 @@ const DENIALS: &[&str] = &[
     "sin",
 ];
 
+/// Whether an id stands in these words.
+pub fn has_id(text: &str) -> bool {
+    const LENGTH: usize = 36;
+    let mut words = text.split(|letter: char| !letter.is_ascii_hexdigit() && letter != '-');
+    words.any(|word| word.len() == LENGTH && word.parse::<Uuid>().is_ok())
+}
+
 /// Says what is wrong with the line, in words for whoever wrote it.
 pub fn proven(line: &str, grounds: &[Ground]) -> Result<(), String> {
     if grounds.is_empty() {
@@ -133,8 +141,11 @@ pub fn proven(line: &str, grounds: &[Ground]) -> Result<(), String> {
     if !has_quote {
         return Err("Quote the words of the source that say it".into());
     }
-    let line = Folded::new(line).text;
-    if let Some(number) = numbers_in(&line).find(|number| !numbers.contains(number)) {
+    let folded = Folded::new(line).text;
+    if let Some(number) = numbers_in(&folded).find(|number| !numbers.contains(number)) {
+        if has_id(line) {
+            return Err("There is an id in the text. Ids only belong into sources".into());
+        }
         return Err(format!(
             "The number {number} is in none of the sources. Write numbers and days as they were said, such as “next \
              Friday”, said on 3 March"
@@ -237,6 +248,10 @@ mod tests {
             assert!(proven(line, &ground(quote)).is_err(), "{line} {quote}");
         }
         assert!(proven("Anything", &[]).is_err());
+        let id = "019b3c5e-7a41-7f02-9d3e-5b1c2f4a6e80";
+        let why = proven(&format!("The check is on 3 March ({id})."), &ground("The check is on 3 March")).unwrap_err();
+        assert!(why.contains("an id in the text"), "{why}");
+        assert!(has_id(id) && !has_id("a-b-c 019b3c5e") && !has_id(&"a".repeat(36)));
     }
 
     #[test]

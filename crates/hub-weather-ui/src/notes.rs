@@ -12,7 +12,7 @@ use hub_client::protocol::weather::{Soon, Warning, WarningLevel};
 use hub_ui::{ActiveStyle, Button, Icon, Link, Style, StyledText, close_dialog, dialog_content, high, open_one_beside};
 use jiff::{SignedDuration, Timestamp, tz::TimeZone};
 
-use crate::words;
+use crate::{lines, words};
 
 /// The colour that all of Europe uses for it, light enough for a dark ground and dark enough for a light one.
 pub fn colour(level: WarningLevel, style: &Style) -> Hsla {
@@ -198,16 +198,10 @@ fn paint(bounds: Bounds<Pixels>, heights: &[f32], steps: usize, water: Hsla, win
     };
     let points: Vec<_> = heights.iter().enumerate().map(at).collect();
     let (Some(first), Some(last)) = (points.first(), points.last()) else { return };
-    let along = |path: &mut PathBuilder| {
-        for pair in points.windows(2) {
-            let half = (pair[1].x - pair[0].x) / 2.;
-            path.cubic_bezier_to(pair[1], point(pair[0].x + half, pair[0].y), point(pair[1].x - half, pair[1].y));
-        }
-    };
     let mut area = PathBuilder::fill();
     area.move_to(point(first.x, bounds.bottom()));
     area.line_to(*first);
-    along(&mut area);
+    lines::along(&mut area, &points);
     area.line_to(point(last.x, bounds.bottom()));
     area.close();
     if let Ok(area) = area.build() {
@@ -220,7 +214,7 @@ fn paint(bounds: Bounds<Pixels>, heights: &[f32], steps: usize, water: Hsla, win
     }
     let mut line = PathBuilder::stroke(px(2.));
     line.move_to(*first);
-    along(&mut line);
+    lines::along(&mut line, &points);
     if let Ok(line) = line.build() {
         window.paint_path(line, water);
     }
