@@ -51,7 +51,7 @@ pub use ask_files::{Offer, PICTURES, ask_file, ask_files, ask_folder, ask_folder
 pub use doing::{Doing, all_doing, done_doing, now_doing, on_doing};
 pub use dragged::{DraggedFiles, for_a_moment};
 pub use faces::forget_face;
-pub use facts::{HomeAssistant, HomeLocation, HomePeople, HomeWeather};
+pub use facts::{HomeAssistant, HomeLocation, HomePeople, HomeWeather, weather_icon};
 pub use half_written::{half_written, keep_half_written};
 pub use hub_ui::Sign;
 pub use in_use::{StaysOn, begin_to_use, longest_pause, stay_on};
@@ -66,8 +66,8 @@ pub use online::{Online, follow, online, run_with, runtime};
 pub use own::{forget_account, own_folder};
 pub use place_search::{PlacePicked, PlaceSearch};
 pub use section::{
-    BRING, Badges, Create, Destination, Find, Goal, Hit, Section, go_to, go_to_and, go_to_screen, go_to_screen_called,
-    set_badge, when_badges,
+    BRING, Badges, Create, Destination, Find, Goal, Hit, Part, Section, access_rows, go_to, go_to_and, go_to_screen,
+    go_to_screen_called, offer_access, set_badge, when_badges,
 };
 pub use taskbar::{OPEN, Quick, fill_taskbar_menus};
 pub use themes::HomeThemes;

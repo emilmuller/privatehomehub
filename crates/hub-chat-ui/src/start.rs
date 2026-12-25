@@ -62,7 +62,7 @@ impl Page {
         self.has_seen(&news, window, cx);
         let ideas = IDEAS.into_iter().map(|(icon, name, words)| self.idea(icon, name, words, cx));
         // Nobody would guess that a photo of a letter becomes events and reminders.
-        let letter = chip(Icon::Mail, "Add a letter", cx).on_click(cx.listener(|this, _, window, cx| {
+        let letter = chip(Icon::Named("mail-open"), "Add a letter", cx).on_click(cx.listener(|this, _, window, cx| {
             if let Some(composer) = &this.composer {
                 composer.update(cx, |composer, cx| composer.choose_files(window, cx));
             }

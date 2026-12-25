@@ -84,11 +84,12 @@ impl Attached {
 
 /// Whether models can look at it as it is.
 pub fn is_picture(name: &str, size: u64) -> bool {
-    format_of(name).is_some() && size <= LARGEST_PICTURE
+    format_of(Path::new(name)).is_some() && size <= LARGEST_PICTURE
 }
 
-fn format_of(name: &str) -> Option<ImageFormat> {
-    match Path::new(name).extension()?.to_str()?.to_lowercase().as_str() {
+/// What kind of picture it is, if models can look at that kind.
+pub fn format_of(path: &Path) -> Option<ImageFormat> {
+    match path.extension()?.to_str()?.to_lowercase().as_str() {
         "jpg" | "jpeg" => Some(ImageFormat::Jpeg),
         "png" => Some(ImageFormat::Png),
         "gif" => Some(ImageFormat::Gif),
@@ -103,7 +104,7 @@ pub fn read(paths: Vec<PathBuf>) -> Vec<Found> {
     let found = files.map(|path| {
         let name = path.to_string_lossy();
         let size = std::fs::metadata(&path).map_or(u64::MAX, |about| about.len());
-        let picture = format_of(&name).filter(|_| is_picture(&name, size));
+        let picture = format_of(&path).filter(|_| is_picture(&name, size));
         match picture.and_then(|format| Some((format, std::fs::read(&path).ok()?))) {
             Some((format, bytes)) => Found::Picture(Arc::new(Image::from_bytes(format, bytes))),
             None => Found::File(path),

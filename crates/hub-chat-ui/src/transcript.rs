@@ -38,7 +38,7 @@ use hub_client::{
 use hub_elements_ui::{Live, Program, Room, ready, with_figures};
 use hub_papers_ui::Suggestions;
 use hub_ui::{
-    ActiveStyle, Button, Icon, Kind, Light, Notice, StyledText, Tone, dialog_content, open_beside, paper, smooth,
+    ActiveStyle, Button, Icon, Kind, Light, Notice, Style, StyledText, Tone, dialog_content, open_beside, paper, smooth,
 };
 use jiff::Timestamp;
 use uuid::Uuid;
@@ -1328,20 +1328,21 @@ impl Transcript {
         let card =
             div().relative().rounded(radius).child(paper(radius)).w_full().flex().flex_col().gap(px(14.)).p(px(18.));
         match call.waits_for {
-            Some(WaitsFor::Approval { question, details, can_always, always }) => {
+            Some(WaitsFor::Approval { question, details, can_always, always, can_repeat }) => {
                 let button = |name: &'static str, label: SharedString, answer: Answer| {
                     Button::new((name, id.as_u128() as u64), label)
                         .on_click(cx.listener(move |this, _, _, cx| this.answer(id, answer.clone(), cx)))
                 };
                 card.child(head(Icon::Shield, question))
                     .when(!details.trim().is_empty(), |this| {
-                        this.child(
-                            look::exact(&style)
+                        let exactly = match call.name.as_str() {
+                            "send_mail" => email(&details, &style).id("details").max_h(px(320.)),
+                            _ => look::exact(&style)
                                 .id("details")
                                 .max_h(px(180.))
-                                .overflow_y_scroll()
                                 .child(Code::asked(&call.name, &details).draw(("details", id.as_u128() as u64), cx)),
-                        )
+                        };
+                        this.child(exactly.overflow_y_scroll())
                     })
                     .child(
                         div()
@@ -1350,7 +1351,9 @@ impl Transcript {
                             .items_center()
                             .gap(px(8.))
                             .child(button("once", "Allow".into(), Answer::AllowOnce).primary())
-                            .child(button("here", "Allow in this chat".into(), Answer::AllowInConversation))
+                            .when(can_repeat, |this| {
+                                this.child(button("here", "Allow in this chat".into(), Answer::AllowInConversation))
+                            })
                             .when(can_always, |this| {
                                 let words = always.map_or("Always allow".into(), |what| format!("Always allow {what}"));
                                 this.child(button("always", words.into(), Answer::AllowAlways))
@@ -1428,6 +1431,46 @@ impl Transcript {
             )
             .into_any_element()
     }
+}
+
+/// An email that wants to go out, the way a mail program shows it: who and what about on top, then what it says.
+fn email(whole: &str, style: &Style) -> Div {
+    let c = &style.colors;
+    let (head, text) = whole.split_once("\n\n").unwrap_or(("", whole));
+    let lines = head.lines().filter_map(|line| line.split_once(": ")).map(|(name, what)| {
+        div()
+            .flex()
+            .gap(px(8.))
+            .child(div().flex_none().w(px(56.)).text_color(c.text_tertiary).child(name.to_owned()))
+            .child(div().flex_1().min_w_0().text_color(c.text).child(what.to_owned()))
+    });
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .rounded(px(10.))
+        .bg(c.subtle_hover)
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(3.))
+                .px(px(14.))
+                .py(px(10.))
+                .border_b_1()
+                .border_color(c.divider)
+                .text_caption(style)
+                .children(lines.collect::<Vec<_>>()),
+        )
+        .child(
+            div()
+                .px(px(14.))
+                .py(px(12.))
+                .text_body(style)
+                .line_height(px(21.))
+                .text_color(c.text)
+                .child(text.trim_end().to_owned()),
+        )
 }
 
 /// The command that the AI waits for right now.

@@ -7,7 +7,7 @@ use axum::{
     routing::{delete, get, post, put},
 };
 use hub_protocol::{
-    Destination, File,
+    Destination, File, ProblemCode,
     accounts::{BeginSignIn, FinishSignIn, Service, SignInPage},
     mail::{
         ChangeThreads, Counts, Draft, DraftContent, FindNews, FindThreads, FoundService, LARGEST_MAIL, MailNews,
@@ -65,6 +65,9 @@ impl From<MailError> for ApiError {
             MailError::Accounts(hub_accounts::Error::SignIn(why) | hub_accounts::Error::Later(why)) => {
                 Self::bad_request(why)
             }
+            MailError::NotAllowed { address, access } => {
+                Self::new(ProblemCode::NotAllowed, access.refusal(&address))
+            }
             MailError::Accounts(error) => Self::internal(error),
             MailError::Files(error) => error.into(),
             MailError::Papers(error) => error.into(),
@@ -78,7 +81,7 @@ type Reply<T> = Result<Json<T>, ApiError>;
 type Done = Result<StatusCode, ApiError>;
 
 fn reader(me: &SignedIn) -> Reader {
-    Reader { user: me.user_id, person: me.person_id }
+    Reader { user: me.user_id, person: me.person_id, is_assistant: me.is_assistant }
 }
 
 async fn services(State(mail): State<Mail>, _: SignedIn) -> Json<Vec<Service>> {

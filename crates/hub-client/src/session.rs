@@ -4,8 +4,8 @@ use futures::Stream;
 use hub_crypto::{account::AccountKey, away::AwayKey, device::DeviceKey, locker::Locker, password::Registration};
 use hub_protocol::{
     AllowWeather, Bytes, Carers, CodeFinish, CodeStart, CodeStarted, Device, FromAnywhere, HubKey, InviteCreated,
-    Location, Me, NewHubName, NewPerson, NewRestorePoint, NewWay, Outside, Person, PersonPicture, PersonSummary, Place,
-    ProblemCode, RestorePoint, SignedIn, StartByItself, WayHome, weather::Forecast,
+    Location, MapPlace, Me, NewHubName, NewPerson, NewRestorePoint, NewWay, Outside, Person, PersonPicture,
+    PersonSummary, Place, ProblemCode, RestorePoint, SignedIn, StartByItself, WayHome, weather::Forecast,
 };
 use reqwest::{Method, RequestBuilder, Response, header::AUTHORIZATION};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -324,6 +324,21 @@ impl Session {
     pub async fn map_piece(&self, piece: hub_map::Piece) -> Result<bytes::Bytes, Error> {
         let path = format!("/map/{}/{}/{}", piece.level, piece.x, piece.y);
         Ok(self.send(Method::GET, &path, |request| request).await?.bytes().await?)
+    }
+
+    /// The addresses and businesses in one of the squares of [`hub_map::Town::LEVEL`]. They come all at once for the same
+    /// reason. `None` if what came is broken.
+    pub async fn map_town(&self, square: hub_map::Tile) -> Result<Option<hub_map::Town>, Error> {
+        let path = format!("/map/towns/{}/{}", square.x, square.y);
+        let packed = self.send(Method::GET, &path, |request| request).await?.bytes().await?;
+        Ok(tokio::task::spawn_blocking(move || hub_map::Town::unpack(&packed)).await.ok().flatten())
+    }
+
+    /// Addresses, businesses and towns, the best first. `latitude` and `longitude` are where somebody looks now.
+    pub async fn search_map(&self, words: &str, latitude: f64, longitude: f64) -> Result<Vec<MapPlace>, Error> {
+        let (latitude, longitude) = (latitude.to_string(), longitude.to_string());
+        let query = [("words", words), ("latitude", &latitude), ("longitude", &longitude)];
+        read(self.send(Method::GET, "/map/search", |request| request.query(&query)).await?).await
     }
 
     /// Everybody can change their own name, and the name of those they look after.

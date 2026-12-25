@@ -7,8 +7,13 @@
 //! The map is one file of 130 GB that Protomaps makes from OpenStreetMap and Source Cooperative hosts for everybody.
 //! It is a PMTiles archive, which can be read in parts: directories say where each tile is, and the tiles of a piece
 //! lie next to each other.
+//!
+//! What a map does not say, such as the address of every house, comes from Overture in the same way: a [`Town`] at a time.
+//! Searching happens here, in the towns that somebody has looked at, so no search engine hears of it either.
 
 mod archive;
+mod overture;
+mod search;
 
 use std::{
     collections::HashMap,
@@ -19,18 +24,21 @@ use std::{
 };
 
 use axum::{
-    Router,
-    extract::{FromRef, Path, State},
+    Json, Router,
+    extract::{FromRef, Path, Query, State},
     http::header::CONTENT_TYPE,
     response::{IntoResponse, Response},
     routing::get,
 };
 use bytes::Bytes;
-use hub_map::{Map, Pack, Piece, Spot, Tile};
+use hub_map::{Map, Pack, Piece, Spot, Tile, Town};
+use hub_protocol::MapPlace;
 use hub_web::{ApiError, Gate, SignedIn};
+use serde::Deserialize;
 use tokio::sync::Mutex as Slow;
 
 use archive::Archive;
+use overture::Overture;
 
 /// Streets and houses change slowly. An older piece is still shown while a new one is fetched.
 const RENEW_AFTER: Duration = Duration::from_secs(120 * 24 * 60 * 60);
@@ -44,33 +52,59 @@ pub struct Atlas(Arc<Inner>);
 struct Inner {
     folder: PathBuf,
     archive: Archive,
-    /// Several people often want the same piece at the same time. It is fetched once.
-    fetching: Mutex<HashMap<Piece, Arc<Slow<()>>>>,
+    overture: Overture,
+    /// Several people often want the same part at the same time. It is fetched once.
+    fetching: Mutex<HashMap<Part, Arc<Slow<()>>>>,
+    /// The towns that were searched last, ready to be searched again.
+    towns: Mutex<Vec<(Tile, Arc<Town>)>>,
+}
+
+/// Something that is fetched and kept as a whole.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Part {
+    Piece(Piece),
+    /// The houses in this square, as JSON packed with gzip.
+    Town(Tile),
 }
 
 impl Atlas {
     /// `folder` is for this alone. Nothing in it is worth a backup. `map` is the address of another map than usual.
     pub fn new(folder: PathBuf, map: Option<String>) -> anyhow::Result<Self> {
         fs::create_dir_all(&folder)?;
+        let overture = Overture::new(folder.join("overture.json"))?;
         Ok(Self(Arc::new(Inner {
             folder,
+            overture,
+            towns: Mutex::default(),
             archive: Archive::new(map.unwrap_or_else(|| archive::MAP.into()))?,
             fetching: Mutex::default(),
         })))
     }
 
-    fn file(&self, piece: Piece) -> PathBuf {
-        self.0.folder.join(format!("{}-{}-{}.map", piece.level, piece.x, piece.y))
+    fn file(&self, part: Part) -> PathBuf {
+        self.0.folder.join(match part {
+            Part::Piece(Piece { level, x, y }) => format!("{level}-{x}-{y}.map"),
+            Part::Town(Tile { x, y, .. }) => format!("{x}-{y}.town"),
+        })
     }
 
     pub async fn piece(&self, piece: Piece) -> anyhow::Result<Bytes> {
-        let file = self.file(piece);
+        self.part(Part::Piece(piece)).await
+    }
+
+    /// The houses in one of the squares of [`Town::LEVEL`], packed the way an app gets it.
+    pub async fn town(&self, square: Tile) -> anyhow::Result<Bytes> {
+        self.part(Part::Town(square)).await
+    }
+
+    async fn part(&self, part: Part) -> anyhow::Result<Bytes> {
+        let file = self.file(part);
         if let Ok(kept) = tokio::fs::read(&file).await {
             let age = fs::metadata(&file).and_then(|about| about.modified()).ok().and_then(|at| at.elapsed().ok());
             if age.is_some_and(|age| age > RENEW_AFTER) {
                 let this = self.clone();
                 tokio::spawn(async move {
-                    if let Err(error) = this.fetch(piece, true).await {
+                    if let Err(error) = this.fetch(part, true).await {
                         tracing::debug!("An old piece of the map could not be renewed: {error:#}");
                     }
                 });
@@ -79,16 +113,16 @@ impl Atlas {
         }
         // Goes on when the app that asked is closed in the meantime. The next one gets it at once.
         let this = self.clone();
-        tokio::spawn(async move { this.fetch(piece, false).await }).await?
+        tokio::spawn(async move { this.fetch(part, false).await }).await?
     }
 
     /// Says in words where something is, such as `Storgata, Grønland`. Looks at the map here, so nobody is asked. `unsure` is how many
     /// metres away from there it may be.
     pub async fn describe(&self, spot: Spot, unsure: f64) -> Option<String> {
-        let tile = Tile::at(spot.on_map(), Tile::CLOSEST);
+        let tile = Tile::at(spot.on_map(), Tile::STREETS);
         let map = Map::default();
         // Far from every town, the names are only on the maps with less detail.
-        for z in [Tile::CLOSEST, 11, 8] {
+        for z in [Tile::STREETS, 11, 8] {
             let piece = Piece::with(tile.above(z));
             match self.piece(piece).await.and_then(|bytes| Ok(Pack::open(bytes)?)) {
                 Ok(pack) => map.add(piece, pack, usize::MAX),
@@ -98,18 +132,24 @@ impl Atlas {
         tokio::task::spawn_blocking(move || hub_map::describe(&map, spot, unsure)).await.ok()?
     }
 
-    async fn fetch(&self, piece: Piece, again: bool) -> anyhow::Result<Bytes> {
+    async fn fetch(&self, part: Part, again: bool) -> anyhow::Result<Bytes> {
         let turn = {
             let mut fetching = self.0.fetching.lock().unwrap_or_else(PoisonError::into_inner);
-            fetching.entry(piece).or_default().clone()
+            fetching.entry(part).or_default().clone()
         };
         let _turn = turn.lock().await;
-        let file = self.file(piece);
+        let file = self.file(part);
         if !again && let Ok(kept) = tokio::fs::read(&file).await {
             return Ok(kept.into());
         }
-        let fetched = self.0.archive.piece(piece).await;
-        self.0.fetching.lock().unwrap_or_else(PoisonError::into_inner).remove(&piece);
+        let fetched = match part {
+            Part::Piece(piece) => self.0.archive.piece(piece).await,
+            Part::Town(square) => match self.0.overture.town(square).await {
+                Ok(town) => tokio::task::spawn_blocking(move || town.pack()).await.map_err(Into::into),
+                Err(error) => Err(error),
+            },
+        };
+        self.0.fetching.lock().unwrap_or_else(PoisonError::into_inner).remove(&part);
         let fetched = Bytes::from(fetched?);
         let (this, bytes) = (self.clone(), fetched.clone());
         tokio::task::spawn_blocking(move || {
@@ -130,6 +170,10 @@ impl Atlas {
         let mut kept = Vec::new();
         for entry in fs::read_dir(&self.0.folder)? {
             let entry = entry?;
+            // The index of all addresses is small, and it takes long to make.
+            if entry.path().extension().is_some_and(|kind| kind == "json") {
+                continue;
+            }
             let about = entry.metadata()?;
             // Some disks do not note when something was read. Then the oldest piece goes.
             let used = about.accessed().or_else(|_| about.modified()).unwrap_or(SystemTime::UNIX_EPOCH);
@@ -154,7 +198,37 @@ where
     Gate: FromRef<S>,
     Atlas: FromRef<S>,
 {
-    Router::new().route("/map/{level}/{x}/{y}", get(piece))
+    Router::new()
+        .route("/map/{level}/{x}/{y}", get(piece))
+        .route("/map/towns/{x}/{y}", get(town))
+        .route("/map/search", get(search))
+}
+
+async fn town(State(atlas): State<Atlas>, _: SignedIn, Path((x, y)): Path<(u32, u32)>) -> Result<Response, ApiError> {
+    if x >> Town::LEVEL != 0 || y >> Town::LEVEL != 0 {
+        return Err(ApiError::not_found());
+    }
+    let bytes = atlas.town(Tile { z: Town::LEVEL, x, y }).await?;
+    Ok(([(CONTENT_TYPE, "application/octet-stream")], bytes).into_response())
+}
+
+#[derive(Deserialize)]
+struct Search {
+    words: String,
+    /// Where whoever searches looks at the moment.
+    latitude: f64,
+    longitude: f64,
+}
+
+async fn search(
+    State(atlas): State<Atlas>,
+    _: SignedIn,
+    Query(Search { words, latitude, longitude }): Query<Search>,
+) -> Result<Json<Vec<MapPlace>>, ApiError> {
+    if words.len() > 200 || !(-90.0..=90.0).contains(&latitude) || !(-180.0..=180.0).contains(&longitude) {
+        return Err(ApiError::bad_request("a search needs a few words and a place on Earth"));
+    }
+    Ok(Json(atlas.search(&words, Spot { latitude, longitude }).await))
 }
 
 async fn piece(
