@@ -23,8 +23,8 @@ use std::{
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnimationExt, AnyElement, App, Context, DragMoveEvent, Entity, EventEmitter, FocusHandle, KeyDownEvent, Pixels,
-    Point, ScrollHandle, SharedString, Size, SpringAnimation, Task, Window, black, div, linear_color_stop,
+    AnimationExt, AnyElement, App, BoxShadow, Context, DragMoveEvent, Entity, EventEmitter, FocusHandle, KeyDownEvent,
+    Pixels, Point, ScrollHandle, SharedString, Size, SpringAnimation, Task, Window, black, div, linear_color_stop,
     linear_gradient, px, size,
 };
 use hub_app::{Account, Badges, keep_clear, on_arrangement, on_doing, on_windows_change};
@@ -304,7 +304,7 @@ impl Home {
             let corner = self.corner(placed, cx);
             let content = self.headline(placed.size, corner, window.viewport_size().width, cx);
             let content = self.by_hand(placed, None, content, window, cx);
-            let content = content.min_w_0();
+            let content = div().relative().min_w_0().children(self.is_on_picture.then(dusk)).child(content);
             div().flex().w(room.width).pl(px(4.)).pb(px(18.)).child(content).rise_for(ARRIVE, 14., "headline", 0)
         });
         Some(div().flex().flex_col().children(headline).child(page).into_any_element())
@@ -422,6 +422,13 @@ fn shade() -> impl IntoElement {
     };
     let top = div().absolute().top_0().left_0().right_0().h(px(150.)).bg(dark(0., 0., 0.34));
     div().absolute().inset_0().child(top).child(div().absolute().inset_0().bg(dark(180., 0.2, 0.42)))
+}
+
+/// And a little more right behind the greeting, for pictures with small lights or branches there. It has no edge that
+/// anybody could see.
+fn dusk() -> impl IntoElement {
+    let dark = BoxShadow::new(px(0.), px(0.), black().opacity(0.34)).blur_radius(px(56.));
+    div().absolute().top(px(20.)).bottom(px(4.)).left(px(-20.)).right(px(8.)).rounded(px(40.)).shadow(vec![dark])
 }
 
 /// How many tiles fit beside each other.
