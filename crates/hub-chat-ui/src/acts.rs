@@ -282,7 +282,8 @@ fn one(at: usize, act: &Act, words: SharedString, place: &Place<'_>, cx: &mut Ap
         }
         _ => {}
     }
-    let problem = act.problem.clone().map(|problem| div().text_caption(&style).text_color(c.waiting_text).child(problem));
+    let problem =
+        act.problem.clone().map(|problem| div().text_caption(&style).text_color(c.waiting_text).child(problem));
     let still = match &act.did {
         Did::Opened { picture, .. } | Did::Used { picture, .. } => picture.as_ref().zip(place.of),
         _ => None,
@@ -410,9 +411,7 @@ fn draw_still(
         .bg(c.subtle_hover)
         .cursor_pointer()
         .hover(|this| this.border_color(c.accent_text))
-        .children(picture.clone().map(|picture| {
-            img(picture).size_full().object_fit(ObjectFit::Cover).rounded(radius)
-        }))
+        .children(picture.clone().map(|picture| img(picture).size_full().object_fit(ObjectFit::Cover).rounded(radius)))
         .on_click(move |_, window, cx| {
             let Some(picture) = picture.clone() else { return };
             let make = move |_: &mut Window, cx: &mut App| cx.new(|_| Larger(picture));
@@ -459,7 +458,8 @@ pub fn draw_sources(key: &str, pages: &[WebPage], cx: &App) -> Option<Div> {
             .child(page.site().to_owned())
     };
     let more = pages.len().saturating_sub(MOST);
-    let more = (more > 0).then(|| div().text_caption(&style).text_color(c.text_tertiary).child(format!("+ {more} more")));
+    let more =
+        (more > 0).then(|| div().text_caption(&style).text_color(c.text_tertiary).child(format!("+ {more} more")));
     (!pages.is_empty()).then(|| {
         let shown = pages.iter().take(MOST).enumerate().map(one);
         div().flex().flex_wrap().items_center().gap(px(6.)).children(shown.collect::<Vec<_>>()).children(more)
@@ -499,9 +499,7 @@ impl Headline {
                 let now = [Some(now), running(step.began)].into_iter().flatten().collect::<Vec<_>>();
                 Self { words: last.words(), facts: facts(&did), now: Some(now.join(" · ").into()) }
             }
-            (Some(step), None) => {
-                Self { words: step.words(), facts: running(step.began), now: thought(step) }
-            }
+            (Some(step), None) => Self { words: step.words(), facts: running(step.began), now: thought(step) },
             (None, Some(last)) => Self { words: last.words(), facts: facts(&did), now: None },
             (None, None) => Self { words: "Thought process".into(), ..Self::default() },
         }

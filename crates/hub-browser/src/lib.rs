@@ -56,6 +56,7 @@ pub type Result<T> = std::result::Result<T, BrowserError>;
 
 struct Open {
     tab: Arc<Mutex<Tab>>,
+    view: View,
     used: Instant,
 }
 
@@ -103,6 +104,11 @@ impl Browsers {
         Some(open.tab.clone())
     }
 
+    /// To look on, also while the AI works with the page.
+    pub async fn view(&self, conversation: Uuid) -> Option<View> {
+        self.inner.lock().await.open.get(&conversation).map(|open| open.view.clone())
+    }
+
     /// The same, with an empty page if there is none yet.
     pub async fn tab(&self, conversation: Uuid) -> Result<Arc<Mutex<Tab>>> {
         let mut inner = self.inner.lock().await;
@@ -116,8 +122,9 @@ impl Browsers {
             return Ok(open.tab.clone());
         }
         let connection = inner.program.as_ref().ok_or(BrowserError::Gone)?.connection.clone();
-        let tab = Arc::new(Mutex::new(Tab::open(connection, self.reach.clone()).await?));
-        inner.open.insert(conversation, Open { tab: tab.clone(), used: Instant::now() });
+        let tab = Tab::open(connection, self.reach.clone()).await?;
+        let (view, tab) = (tab.view(), Arc::new(Mutex::new(tab)));
+        inner.open.insert(conversation, Open { tab: tab.clone(), view, used: Instant::now() });
         Ok(tab)
     }
 

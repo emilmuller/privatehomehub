@@ -471,7 +471,7 @@ impl Preview {
 }
 
 /// In the order of the bytes that the screen wants.
-fn for_screen(picture: &[u8]) -> Option<Arc<RenderImage>> {
+pub fn for_screen(picture: &[u8]) -> Option<Arc<RenderImage>> {
     let mut pixels = image::load_from_memory(picture).ok()?.into_rgba8();
     pixels.chunks_exact_mut(4).for_each(|pixel| pixel.swap(0, 2));
     Some(Arc::new(RenderImage::new(vec![Frame::new(pixels)])))

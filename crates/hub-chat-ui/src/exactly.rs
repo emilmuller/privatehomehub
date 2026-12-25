@@ -11,12 +11,14 @@ use gpui_kit::component::Sizable;
 use gpui_kit::component::input::{Editor, EditorState, LineDecoration, LineDecorationProvider, Position, TabSize};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, ClipboardItem, Context, Div, Entity, SharedString, Window, div, px};
+use hub_app::{Account, online};
 use hub_local::{CodeEditor, code_editor};
 use hub_ui::{ActiveStyle, Button, Icon, Segmented, open_beside, pt};
 
 use crate::{
     code::{Code, Given},
     json,
+    model_input::Of,
     talk::Step,
 };
 
@@ -36,7 +38,8 @@ struct Exactly {
     is_copied: bool,
 }
 
-pub fn open(step: &Step, window: &mut Window, cx: &mut App) {
+/// `of` is where the hub finds the whole output, if the model got only a part of it.
+pub fn open(step: &Step, of: Option<Of>, window: &mut Window, cx: &mut App) {
     let given = Given::of(step);
     let mut parts = given.codes.clone();
     if let [(name, _)] = &mut parts[..] {
@@ -51,13 +54,33 @@ pub fn open(step: &Step, window: &mut Window, cx: &mut App) {
         }
         parts.push((step.kind.output_name().into(), output));
     }
+    let whole = of.zip(step.record.whole.as_ref().map(|kept| kept.id));
+    let (known, output) = (step.given.clone(), parts.len().saturating_sub(1));
     let make = move |window: &mut Window, cx: &mut App| {
         let parts = parts.into_iter().map(|(name, code)| {
             let state = editor(&code, window, cx);
             (name, code, state)
         });
         let view = Exactly { given, parts: parts.collect(), shown, ..Exactly::default() };
-        cx.new(|_| view)
+        cx.new(|cx: &mut Context<Exactly>| {
+            if let Some((of, whole)) = whole {
+                let ai = Account::session(cx).ai();
+                let answer = online(cx, async move { of.kept(&ai, whole).await });
+                cx.spawn_in(window, async move |this, cx| {
+                    let Ok(whole) = answer.await else { return };
+                    let _ = this.update_in(cx, |this, window, cx| {
+                        let code = Code::output(&known, &String::from_utf8_lossy(&whole));
+                        let state = editor(&code, window, cx);
+                        if let Some(part) = this.parts.get_mut(output) {
+                            (part.1, part.2) = (code, state);
+                        }
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
+            view
+        })
     };
     open_beside(step.words(), px(860.), make, window, cx);
 }

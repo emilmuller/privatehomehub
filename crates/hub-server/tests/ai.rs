@@ -435,8 +435,11 @@ async fn somebody_else_searches_the_web_for_it() {
     // People can look up who was asked, and everything that was said to it.
     let record = records(&details).pop().unwrap();
     assert!(record.milliseconds.is_some());
-    let [record::Act { did: Did::Asked { made: Some(_), request: Some(kept), .. }, took: Some(_), problem: None, .. }] =
-        &record.acts[..]
+    let [
+        record::Act {
+            did: Did::Asked { made: Some(_), request: Some(kept), .. }, took: Some(_), problem: None, ..
+        },
+    ] = &record.acts[..]
     else {
         panic!("{record:?}");
     };

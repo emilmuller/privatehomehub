@@ -15,7 +15,7 @@ use hub_client::protocol::{
         self as protocol, AiEvent, AiPart, AnswerPart, Call, ChatAnswer, ChatStep, Content, Conversation,
         ConversationDetails, ConversationKind, ConversationState, Draft, Entry, EntryBody, Made, Queued, WaitsFor,
         computer::{ChangeKind, CommandState, FileChange, Picture, RunningCommand},
-        record::{Did, Record},
+        record::{Did, Record, WebPage},
     },
     screens::Look,
 };
@@ -83,6 +83,8 @@ pub struct Turn {
     pub sent: Vec<Sent>,
     /// What it may have changed.
     pub deeds: Vec<Uuid>,
+    /// The web pages that the answer is based on.
+    pub sources: Vec<WebPage>,
 }
 
 /// What the AI did to files between two things that somebody said.
@@ -265,6 +267,8 @@ pub enum StepKind {
     Thinking,
     Data,
     Web,
+    /// The browser on the hub.
+    Browser,
     Knowledge,
     Computer,
     Calendar,
@@ -777,10 +781,8 @@ impl Talk {
                         None => came.record,
                     };
                     // What models did inside of a step is a part of what the answer took.
-                    rows.turn.made.extend(record.acts.iter().filter_map(|act| match &act.did {
-                        Did::Asked { made, .. } => made.clone(),
-                        _ => None,
-                    }));
+                    rows.turn.made.extend(record.requests().cloned());
+                    rows.look_up(&record);
                     rows.turn.sent.extend(came.sent.iter().cloned());
                     rows.turn.deeds.extend(came.deed.filter(|deed| !rows.turn.deeds.contains(deed)));
                     let step = Step {
@@ -945,6 +947,9 @@ struct Rows {
     /// The steps since then that did something to files.
     did: Vec<Step>,
     has_answered: bool,
+    /// What it said since then, and the pages that it saw, with whether it used each of them for certain.
+    said: String,
+    pages: Vec<(WebPage, bool)>,
     turns: usize,
     /// When what comes next was said, and when the rows before it were.
     at: Timestamp,
@@ -975,7 +980,10 @@ impl Rows {
         if !changed.is_empty() {
             self.push(Row::Changed { number: self.turns, changed: Arc::new(changed) });
         }
-        let turn = std::mem::take(&mut self.turn);
+        let mut turn = std::mem::take(&mut self.turn);
+        let (said, pages) = (std::mem::take(&mut self.said), std::mem::take(&mut self.pages));
+        let used = pages.into_iter().filter(|(page, is_used)| *is_used || said.contains(&page.address));
+        turn.sources = used.map(|(page, _)| page).collect();
         if std::mem::take(&mut self.has_answered) || !turn.steps.is_empty() || !turn.made.is_empty() {
             self.push(Row::Foot { number: self.turns, turn: Arc::new(turn) });
             self.turns += 1;
@@ -987,8 +995,26 @@ impl Rows {
         self.all.push(row);
     }
 
+    /// An answer is based on the pages that were quoted for it or opened. What a search only found may be about something
+    /// else, unless the answer leads there.
+    fn look_up(&mut self, record: &Record) {
+        let opened = record.acts.iter().filter_map(|act| match &act.did {
+            Did::Opened { page, .. } | Did::Used { page, .. } if act.problem.is_none() => Some(&page.address),
+            _ => None,
+        });
+        let opened: Vec<&String> = opened.collect();
+        for page in record.pages() {
+            let is_used = !page.quotes.is_empty() || opened.contains(&&page.address);
+            match self.pages.iter_mut().find(|(known, _)| known.address == page.address) {
+                Some((_, known)) => *known |= is_used,
+                None => self.pages.push((page, is_used)),
+            }
+        }
+    }
+
     fn answer(&mut self, text: SharedString, is_writing: bool) {
         self.has_answered = true;
+        self.said.push_str(&text);
         self.all.push(Row::Answer { number: self.answers, text, is_writing });
         self.answers += 1;
     }
@@ -1096,7 +1122,8 @@ impl StepKind {
         match tool {
             "agenda" => Self::Calendar,
             "describe_data" | "query" | "change_data" | "run_script" => Self::Data,
-            "search_web" | "web_fetch" | "browser_open" | "browser_use" | "browser_look" => Self::Web,
+            "search_web" | "web_fetch" => Self::Web,
+            "browser_open" | "browser_use" | "browser_look" => Self::Browser,
             "read_page" | "write_page" | "save_detail" | "save_skill" | "remove_skill" | "search" | "remember"
             | "forget" | "read_conversation" => Self::Knowledge,
             "create_schedule" | "list_schedules" | "change_schedule" | "notify" => Self::Time,
@@ -1123,7 +1150,7 @@ impl StepKind {
         match self {
             Self::Thinking => Icon::Idea,
             Self::Data => Icon::Table,
-            Self::Web => Icon::Globe,
+            Self::Web | Self::Browser => Icon::Globe,
             Self::Knowledge => Icon::Book,
             Self::Computer => Icon::Laptop,
             Self::Calendar => Icon::Calendar,

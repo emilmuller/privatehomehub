@@ -112,13 +112,17 @@ impl Record {
         self.acts.iter().rev().find(|act| act.took.is_none())
     }
 
-    /// What the requests to models cost that the step made itself. None if there weren't any.
-    pub fn dollars(&self) -> Option<f64> {
-        let made = self.acts.iter().filter_map(|act| match &act.did {
-            Did::Asked { made: Some(made), .. } => Some(made.dollars),
+    /// What the requests to models took that the step made itself.
+    pub fn requests(&self) -> impl Iterator<Item = &Made> {
+        self.acts.iter().filter_map(|act| match &act.did {
+            Did::Asked { made, .. } => made.as_ref(),
             _ => None,
-        });
-        made.fold(None, |sum, dollars| Some(sum.unwrap_or_default() + dollars))
+        })
+    }
+
+    /// What these requests cost. None if there weren't any.
+    pub fn dollars(&self) -> Option<f64> {
+        self.requests().fold(None, |sum, made| Some(sum.unwrap_or_default() + made.dollars))
     }
 
     /// Every page that it found or opened, each once. Those that an answer is based on know their words.

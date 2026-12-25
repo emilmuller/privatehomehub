@@ -42,7 +42,7 @@ use crate::{
     hidden, ideas, mcp,
     projects::ProjectError,
     secrecy::Secrecy,
-    settings, show, skills, tasks, tidy, timer, tools, work,
+    settings, show, skills, tasks, tidy, timer, tools, watching, work,
 };
 
 type Reply<T> = Result<Json<T>, ApiError>;
@@ -71,6 +71,7 @@ where
         .route("/conversations/{id}/answers/{answer}/request", get(model_request))
         .route("/conversations/{id}/pieces/{call}", post(touch_piece))
         .route("/conversations/{id}/kept/{kept}", get(kept))
+        .route("/conversations/{id}/browser", get(browser))
         .route("/conversations/{id}/stop", post(stop))
         .route("/conversations/{id}/continue", post(go_on))
         .route("/projects", get(all_projects).post(make_project))
@@ -332,6 +333,14 @@ async fn conversation(mine: Mine, Path(id): Path<Uuid>) -> Reply<ConversationDet
 async fn kept(mine: Mine, Path((id, kept)): Path<(Uuid, Uuid)>) -> Result<impl IntoResponse, ApiError> {
     let (media_type, content) = mine.account.books.kept(id, kept).await?.ok_or_else(ApiError::not_found)?;
     Ok(([(CONTENT_TYPE, media_type)], content))
+}
+
+/// The page that is open for this conversation, live for as long as somebody looks on.
+async fn browser(mine: Mine, Path(id): Path<Uuid>) -> Result<impl IntoResponse, ApiError> {
+    mine.talk(id).await?;
+    let view = mine.account.hub.browsers.view(id).await.ok_or_else(ApiError::not_found)?;
+    let content = axum::body::Body::from_stream(watching::watch(view).map(Ok::<_, Infallible>));
+    Ok(([(CONTENT_TYPE, "application/octet-stream")], content))
 }
 
 /// Exactly what a model got to read before it wrote this, and what it wrote.
