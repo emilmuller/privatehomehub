@@ -105,7 +105,7 @@ pub use dialog::{
 };
 pub use drawer::{AfterClick, Beside, close_list, list_folds, list_room, open_list, with_list};
 pub use emoji::{EmojiPicker, PickedEmoji, PickedNone, Picture, languages};
-pub use faces::{Face, Faces, face_icon};
+pub use faces::{Face, Faces};
 pub use field::{Field, LongField, go_on_with, is_searching};
 pub use file_icon::FileIcon;
 pub use file_kind::{is_markdown, is_text};
