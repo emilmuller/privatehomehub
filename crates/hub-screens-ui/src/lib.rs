@@ -53,7 +53,8 @@ impl Shown {
                 let (name, icon) = name_of(&screen);
                 now_showing(format!("{SCREEN}:{}", self.id), name, icon, window, cx);
                 if self.page.is_none() {
-                    self.page = Some(cx.new(|cx| ScreenPage::new(screen, cx)));
+                    let id = self.id;
+                    self.page = Some(cx.new(|cx| ScreenPage::new(screen, id, cx)));
                     cx.notify();
                 }
             }

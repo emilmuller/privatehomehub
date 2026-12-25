@@ -22,6 +22,8 @@ pub const ALBUMS: &str = "photos";
 pub const FILES: &str = "files";
 /// Pages that the assistant builds.
 pub const SCREENS: &str = "screens";
+/// Anything else that has a row in `entities`, such as a list. Only for the people at home.
+pub const THINGS: &str = "things";
 
 /// How long an invitation can be used.
 pub const INVITATION_DAYS: i64 = 7;

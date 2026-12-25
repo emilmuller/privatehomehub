@@ -8,6 +8,7 @@ mod assistant;
 pub mod changes;
 mod circles;
 mod doer;
+mod moving;
 mod place;
 mod preview;
 mod private;
@@ -20,6 +21,7 @@ pub mod undo;
 pub use assistant::{ASSISTANT, NAME as ASSISTANT_NAME};
 pub use circles::Circles;
 pub use doer::Doer;
+pub use moving::{Moving, move_between, own_tables};
 pub use place::time_zone_at;
 pub use preview::{Applied, Draft, Preview};
 pub use private::{Asking, Furnish, PrivateHome, PrivateHomes};
@@ -27,7 +29,7 @@ pub use restore::RestorePoints;
 pub use tables::Tables;
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     ops::{Deref, DerefMut},
     sync::{Arc, RwLock},
     time::Duration,
@@ -50,6 +52,9 @@ pub enum HomeError {
     /// In words for whoever asked for it.
     #[error("{0}")]
     Circle(String),
+    /// Something cannot be moved to other people. Says why in words for them.
+    #[error("{0}")]
+    Stays(String),
     #[error(transparent)]
     Database(#[from] sqlx::Error),
     #[error(transparent)]
@@ -62,6 +67,8 @@ type Result<T> = std::result::Result<T, HomeError>;
 pub struct Home {
     pool: PgPool,
     needed: Arc<RwLock<Vec<&'static [Part]>>>,
+    /// Tables that every database has, although the hub does not rely on them.
+    brought: Arc<RwLock<HashSet<&'static str>>>,
     in_use: restore::Gate,
     /// Go on until the last copy of this is gone.
     _tasks: Arc<Tasks>,
@@ -116,6 +123,9 @@ pub type Part = (&'static str, &'static str, &'static str);
 const NEEDED: &[Part] =
     &[("entities", "id", "uuid"), ("entities", "kind", "text"), ("entities", "name", "text"), ("people", "id", "uuid")];
 
+/// What else every database has from the beginning.
+const BROUGHT: [&str; 3] = ["links", "pages", "skills"];
+
 impl Home {
     /// Opens the database, creating or updating its first tables. Knows about its restore points, so that making one
     /// waits for whoever is using the database. `to` hears about it whenever something in the database changes.
@@ -132,7 +142,13 @@ impl Home {
         let listening = tokio::spawn(announce::listen(pool.clone(), live.clone(), to, in_use.clone()));
         let forgetting = tokio::spawn(changes::forget(pool.clone(), in_use.clone()));
         let needed = Arc::new(RwLock::new(vec![NEEDED, place::NEEDED]));
-        let home = Self { pool, needed, in_use, _tasks: Arc::new(Tasks([listening, forgetting])) };
+        let home = Self {
+            pool,
+            needed,
+            brought: Arc::new(RwLock::new(HashSet::from(BROUGHT))),
+            in_use,
+            _tasks: Arc::new(Tasks([listening, forgetting])),
+        };
         for part in home.missing_parts().await? {
             tracing::error!("The home database has changed in a way the server cannot work with: {part} is missing");
         }
@@ -211,6 +227,20 @@ impl Home {
         }
     }
 
+    /// Says that every database has these tables, although the AI can do with them what it wants.
+    pub fn brings(&self, tables: &[&'static str]) {
+        self.brought.write().unwrap_or_else(|e| e.into_inner()).extend(tables);
+    }
+
+    /// Whether every database has this table from the hub. All others were made by the AI, for what somebody wanted.
+    pub fn is_from_hub(&self, table: &str) -> bool {
+        let needed = self.needed.read().unwrap_or_else(|e| e.into_inner());
+        let is_needed = needed.iter().copied().flatten().any(|(one, ..)| *one == table);
+        let is_brought = || self.brought.read().unwrap_or_else(|e| e.into_inner()).contains(table);
+        // Each feature keeps a list of what it has done, and calls it something like `_calendar_migrations`.
+        is_needed || is_brought() || table.starts_with('_')
+    }
+
     /// The parts the server needs that are gone, such as `people.id`. Check this after changing the structure and
     /// bring back a restore point if it is not empty.
     pub async fn missing_parts(&self) -> Result<Vec<String>> {
@@ -254,7 +284,6 @@ impl Home {
         Ok(Person { id, name })
     }
 
-    /// Does nothing if they are not in this database.
     /// Calls the people it knows by these names. The others stay unknown.
     pub async fn rename_people(&self, people: &[Person]) -> Result<()> {
         let (ids, names): (Vec<Uuid>, Vec<&str>) =
