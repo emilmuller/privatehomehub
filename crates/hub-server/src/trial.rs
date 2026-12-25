@@ -73,6 +73,7 @@ const FIRST_QUESTIONS: &[(&str, &[&str])] = &[
     ("hub-papers", &["/papers"]),
     ("hub-plugins", &["/house", "/plugins"]),
     ("hub-posts", &["/posts"]),
+    ("hub-projects", &["/ai/projects"]),
     ("hub-screens", &["/screens"]),
     ("hub-sources", &["/sources"]),
     ("hub-vault", &["/me", "/devices", "/people/pictures"]),
