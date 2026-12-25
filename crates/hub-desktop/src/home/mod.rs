@@ -208,16 +208,18 @@ impl Home {
         }
         let things = self.front.read(cx).things();
         let behind = things.iter().find(|placed| placed.size == HomeSize::Background).map(|placed| placed.thing.kind);
+        let behind = match behind {
+            // The last photo is gone, and the hub has not said yet what takes its place.
+            Some(HomeKind::Photo) if self.photo.read(cx).is_empty() => Some(HomeKind::Theme),
+            behind => behind,
+        };
         look::set_scene_on_home(behind == Some(HomeKind::Theme), cx);
         let pixels = window.viewport_size().width.as_f32() * window.scale_factor();
         let photo = match behind {
             Some(HomeKind::Photo) => match self.photo.update(cx, |photo, cx| photo.scene(pixels, cx)) {
                 Some(scene) => Some(scene),
                 // It is on its way.
-                None if !self.photo.read(cx).is_empty() => {
-                    return self.backdrop.update(cx, |backdrop, cx| backdrop.wait_for_photo(window, cx));
-                }
-                None => None,
+                None => return self.backdrop.update(cx, |backdrop, cx| backdrop.wait_for_photo(window, cx)),
             },
             _ => None,
         };

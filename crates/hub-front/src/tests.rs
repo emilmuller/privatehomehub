@@ -82,6 +82,26 @@ fn there_is_more_to_read_without_a_picture() {
 }
 
 #[test]
+fn there_is_always_something_in_the_background() {
+    // The assistant left it out, or the page was kept without it.
+    let mut table = usual();
+    let chosen = [pick("day", Large), pick("weather", Medium), pick("upcoming", Medium), pick("house", Small)];
+    let behind = |table: &Table| table.settle(&chosen).0.last().map(|last| (last.name.clone(), last.size)).unwrap();
+    assert_eq!(behind(&table), ("Photo".into(), Background));
+    // What was there before stays, if it is worth the same.
+    table.offers[5].worth = Worth::Usual;
+    table.last.picks = vec![pick("theme", Background)];
+    assert_eq!(behind(&table), ("Theme".into(), Background));
+    // Somebody wants the photo in front, or none of them.
+    let wish = |show, size| Wish { show, size, place: None };
+    table.last.picks.clear();
+    table.wishes = HashMap::from([("photo".into(), wish(None, Some(Medium)))]);
+    assert_eq!(behind(&table), ("Theme".into(), Background));
+    table.wishes = ["photo", "theme"].map(|name| (name.into(), wish(Some(false), None))).into();
+    assert_eq!(behind(&table), ("House".into(), Small));
+}
+
+#[test]
 fn danger_is_above_everything() {
     let mut table = usual();
     table.offers.push(notice("Late", Worth::Urgent));
@@ -124,13 +144,13 @@ fn only_news_changes_a_page_until_there_is_a_new_choice() {
         ..Last::default()
     };
     // The assistant left out the day, and that is no news.
-    assert_eq!(names(&table.settle(&table.until_chosen()).0), ["Upcoming", "Weather", "House"]);
+    assert_eq!(names(&table.settle(&table.until_chosen()).0), ["Upcoming", "Weather", "House", "Photo"]);
     table.offers.push(notice("Bins", Worth::Matters));
     table.offers.push(offer(HomeKind::SetUp, Worth::Useful, &[Small]));
     table.offers[2].worth = Worth::Usual;
     table.offers.remove(3);
     let (things, _) = table.settle(&table.until_chosen());
-    assert_eq!(names(&things), ["Bins", "Upcoming", "Weather", "SetUp"]);
+    assert_eq!(names(&things), ["Bins", "Upcoming", "Weather", "SetUp", "Photo"]);
     let why = |index: usize| (things[index].why.as_str(), things[index].by);
     assert_eq!(why(1), ("Because", ChosenBy::Assistant));
     assert_eq!(why(2), ("Weather is there", ChosenBy::Assistant));
@@ -144,7 +164,7 @@ fn what_is_urgent_is_there_whatever_was_chosen() {
     let mut table = usual();
     table.offers.push(notice("a", Worth::Urgent));
     let (things, _) = table.settle(&[pick("day", Large), pick("weather", Small)]);
-    assert_eq!(names(&things), ["Day", "a", "Weather"]);
+    assert_eq!(names(&things), ["Day", "a", "Weather", "Photo"]);
     assert!(things[1].urgent);
 }
 
