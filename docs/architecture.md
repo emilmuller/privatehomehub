@@ -943,7 +943,7 @@ A plugin connects the hub with something else (`hub-plugins`). It is one program
 
 **One order.** The hub numbers the letters of a chat and only takes those sealed for the current epoch. Whoever was slower catches up and seals again. Sending a letter twice is harmless, because it has an id. So keys can be deleted as soon as they are used.
 
-**The archive** lets a new device show old messages. Each device puts what it could open there, sealed with a key from the account key. Somebody who has no device in the chat at the moment gets a signed copy into their archive. The price is that whoever has the hub's data *and* somebody's account key can read their old messages. Signal has the same trade-off with its backups. After recovering an account with a link, the archive stays closed.
+**The archive** lets a new device show old messages. Each device puts what it could open there, sealed with a key from the account key. The hub tells the other devices of the person when something arrives there, because it can be older than what they have read: after a restore from a backup, one device brings back what the hub has lost, and a new device knows it only from there. Somebody who has no device in the chat at the moment gets a signed copy into their archive. The price is that whoever has the hub's data *and* somebody's account key can read their old messages. Signal has the same trade-off with its backups. After recovering an account with a link, the archive stays closed.
 
 **What a device remembers** is one file, sealed as well. Letters and the keys that opened them are written together, because a key moves on with every letter. Everything a person does is written down first and sent by one loop (`Messenger::run`), so it works offline too.
 

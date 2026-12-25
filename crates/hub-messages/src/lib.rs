@@ -344,8 +344,10 @@ impl Messages {
     /// Adds messages this device could open. Its own version replaces a copy from somebody else.
     pub async fn put_away(&self, me: Sender, items: &[Archived]) -> Result<()> {
         let mut tx = self.0.pool.begin().await?;
+        chats::hold_archives(&mut tx, vec![me.address.account]).await?;
+        let mut new = 0;
         for item in items {
-            sqlx::query(
+            let put = sqlx::query(
                 "insert into archive (account, chat, letter, number, at, data, device)
                  values ($1, $2, $3, $4, $5, $6, $7)
                  on conflict (account, chat, letter) do update set data = excluded.data, key = null
@@ -360,8 +362,13 @@ impl Messages {
             .bind(me.device)
             .execute(&mut *tx)
             .await?;
+            new += put.rows_affected();
         }
         tx.commit().await?;
+        if new > 0 {
+            // Such as a new device, which knows only from the archive what was said before it came.
+            self.0.live.tell(To::User(me.address.account), ARCHIVE);
+        }
         Ok(())
     }
 }

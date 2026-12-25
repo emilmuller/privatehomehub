@@ -3,7 +3,7 @@
 
 mod common;
 
-use std::time::Duration;
+use std::{pin::pin, time::Duration};
 
 use common::{
     TestHub, back_up, connect, family,
@@ -11,11 +11,13 @@ use common::{
     people::Person,
     role,
 };
+use futures::StreamExt;
 use hub_client::{
     Hub as FoundHub, Session,
     messenger::{ChatKind, Content, Wish},
-    protocol::Audience,
+    protocol::{Audience, Changed, chats::ARCHIVE},
 };
+use uuid::Uuid;
 
 /// Signs in on one more device.
 async fn another_device(hub: &TestHub, username: &str, password: &str) -> Session {
@@ -37,6 +39,73 @@ async fn is_put_away(hub: &TestHub, people: &[(&Person, i64)]) {
         };
         tokio::time::timeout(Duration::from_secs(10), is_there).await.expect("the archive misses messages");
     }
+}
+
+/// Until the hub has it.
+async fn says(person: &Person, chat: Uuid, text: &str) {
+    person.chats.say(chat, text).unwrap();
+    person
+        .sees("it is sent", |view| {
+            view.chat(chat)?.messages.iter().all(|message| message.number.is_some()).then_some(())
+        })
+        .await;
+}
+
+/// Such as when the old one notices only later that the hub went back.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_device_sees_what_another_one_brings_back() {
+    let hub = TestHub::start().await;
+    let devices = tempfile::tempdir().unwrap();
+    let (emil, anna) = family(&hub).await;
+    let anna = Person::open(&anna, devices.path()).await;
+    let old = Person::open_without_news(&emil, devices.path()).await;
+    anna.knows(2).await;
+    let chat = anna.chats.start(ChatKind::Group, "Plans", "", &[old.address], false).unwrap();
+    says(&anna, chat, "one").await;
+    old.looks();
+    old.reads(chat, "one").await;
+    is_put_away(&hub, &[(&old, 1)]).await;
+    let disk = tempfile::tempdir().unwrap();
+    let key = back_up(&old.session, disk.path()).await;
+    let lost = ["two", "three"];
+    for text in lost {
+        says(&anna, chat, text).await;
+        old.looks();
+        old.reads(chat, text).await;
+    }
+    is_put_away(&hub, &[(&old, 3)]).await;
+    // She would send her messages once more.
+    anna.close().await;
+
+    let hub = hub.restore_from(disk.path(), &key).await;
+    old.chats.say(chat, "four").unwrap();
+    is_put_away(&hub, &[(&old, 2)]).await;
+    let new = Person::open_without_news(&another_device(&hub, "emil", "correct horse").await, devices.path()).await;
+    for text in ["one", "four"] {
+        new.reads(chat, text).await;
+    }
+    let mut changes = pin!(new.session.changes());
+    // It is connected.
+    changes.next().await.unwrap();
+    old.looks();
+    let hears = async {
+        while let Some(changed) = changes.next().await {
+            // Other news come before the messages are in the archive, or not at all.
+            if changed.topics.is_some() && changed.concerns(&[ARCHIVE]) {
+                new.chats.hear(&Changed { topics: Some(vec![ARCHIVE.into()]) });
+            }
+        }
+    };
+    let reads = async {
+        for text in lost {
+            new.reads(chat, text).await;
+        }
+    };
+    tokio::select! {
+        () = reads => {}
+        () = hears => panic!("the connection is gone"),
+    }
+    hub.running.stop().await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -75,11 +144,7 @@ async fn chats_go_on_after_a_restore() {
     // Emil is the first one back, and writes more than there was.
     let hub = hub.restore_from(disk.path(), &key).await;
     for text in ["four", "five", "six", "seven", "eight"] {
-        emil.chats.say(chat, text).unwrap();
-        emil.sees("it is sent", |view| {
-            view.chat(chat)?.messages.iter().all(|message| message.number.is_some()).then_some(())
-        })
-        .await;
+        says(&emil, chat, text).await;
     }
     let anna = Person::open(&anna, devices.path()).await;
     let tablet = Person::open(&tablet, devices.path()).await;

@@ -391,6 +391,8 @@ impl Messages {
             // Somebody without a device in the chat could never open the letter, so they need a copy.
             let copies: HashMap<Address, &hub_protocol::Bytes> =
                 letter.copy.iter().flat_map(|copy| &copy.keys).map(|key| (key.address, &key.key)).collect();
+            let here = copies.keys().filter(|who| self.lives_here(**who)).map(|who| who.account).collect();
+            hold_archives(&mut tx, here).await?;
             for (who, devices) in &before {
                 let is_here = self.lives_here(*who);
                 match (copies.get(who), &letter.copy) {
@@ -500,6 +502,21 @@ pub(crate) async fn members_of(tx: &mut PgConnection, chat: Uuid) -> Result<Vec<
     let rows: Vec<(Vec<u8>, Uuid)> =
         sqlx::query_as("select home, account from members where chat = $1").bind(chat).fetch_all(tx).await?;
     Ok(rows.into_iter().map(|(home, account)| Address { home: hub_key(home), account }).collect())
+}
+
+/// Has to come before anything goes into the archives of these people. A device remembers up to which number it has read
+/// its archive, so nothing with a lower number may appear there later.
+pub(crate) async fn hold_archives(tx: &mut PgConnection, mut accounts: Vec<Uuid>) -> Result<()> {
+    // Always in the same order, so that nobody waits for each other.
+    accounts.sort();
+    accounts.dedup();
+    sqlx::query(
+        "select pg_advisory_xact_lock(hashtextextended('hub: archive ' || account, 0)) from unnest($1) as account",
+    )
+    .bind(accounts)
+    .execute(tx)
+    .await?;
+    Ok(())
 }
 
 /// A message for one person who lives here.
