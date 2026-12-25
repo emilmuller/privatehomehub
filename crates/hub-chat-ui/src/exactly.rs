@@ -161,7 +161,7 @@ impl Render for Exactly {
             Button::new("folder", "Show in folder").icon(Icon::Folder).on_click(move |_, _, cx| cx.reveal_path(&file))
         });
         let program = self.program.zip(self.file.clone()).map(|(program, (file, line))| {
-            Button::new("program", format!("Open in {}", program.name)).icon(Icon::Edit).on_click(move |_, _, cx| {
+            Button::new("program", format!("Open in {}", program.name)).icon(Icon::Apart).on_click(move |_, _, cx| {
                 if let Err(error) = program.open(&file, line) {
                     tracing::warn!("{} couldn't be started: {error}", program.name);
                     cx.reveal_path(&file);
