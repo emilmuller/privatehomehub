@@ -20,7 +20,7 @@ use hub_client::{
     Session,
     protocol::{
         Audience,
-        ai::{AiModel, AiProtocol, AiProvider, AiSettings, ConversationState, NewConversation},
+        ai::{AiModel, AiPrice, AiProtocol, AiProvider, AiSettings, ConversationState, NewConversation},
     },
 };
 use jiff::ToSpan;
@@ -96,13 +96,18 @@ pub async fn connect(owner: &Session, hub: SocketAddr) -> anyhow::Result<()> {
     let outside = AiProvider {
         name: ELSEWHERE.into(),
         address: provider.address.as_ref().map(|address| address.replace("127.0.0.1", "0.0.0.0")),
+        // Who wants a key wants money, so there are costs and limits to look at.
+        key: Some("pretend".into()),
+        has_key: true,
         ..provider.clone()
     };
     settings.providers.extend([provider, outside]);
     let quick = AiModel { name: format!("{NAME}, quick"), model: "pretend-quick".into(), ..model.clone() };
     let broke =
         AiModel { name: format!("{NAME}, broke"), provider: ELSEWHERE.into(), model: BROKE.into(), ..model.clone() };
-    settings.models.splice(0..0, [model, quick, broke]);
+    let price = Some(AiPrice { input: 4., cached: 0.2, output: 20. });
+    let paid = AiModel { name: format!("{NAME}, paid"), provider: ELSEWHERE.into(), price, ..model.clone() };
+    settings.models.splice(0..0, [model, quick, broke, paid]);
     settings.standins = vec![format!("{NAME}, quick")];
     let small_model = Some(NAME.into());
     ai.change_settings(&AiSettings { small_model, ..settings }).await?;

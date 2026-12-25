@@ -343,7 +343,7 @@ impl Setup {
                 .child(self.services(settings, cx))
                 .child(heading("Add a model", "From a provider or your own computer.", cx))
                 .child(self.sources(0, cx))
-                .child(heading("Usage and limits", "Set a monthly limit to control costs.", cx))
+                .child(heading("Usage and limits", "Costs this month, and limits for everyone at home.", cx))
                 .children(self.limit(settings, cx))
                 .child(self.allowance(settings, cx))
                 .child(self.advanced(cx)),

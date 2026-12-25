@@ -12,8 +12,8 @@ use std::{
 use hub_ai::{Error, Model, Part, Piece, Reply, Request, Stop, Usage};
 use hub_home::{Applied, Entry as Happened};
 use hub_protocol::ai::{
-    Absence, AiEvent, Answer, ComputerCall, ComputerResult, ConversationKind, ConversationState, Instead, Made,
-    WaitsFor, record::Record,
+    Absence, AiEvent, Answer, BUDGET_USED_UP, ComputerCall, ComputerResult, ConversationKind, ConversationState, Instead,
+    Made, WaitsFor, record::Record,
 };
 use jiff::{SignedDuration, Timestamp};
 use tokio::sync::watch;
@@ -331,7 +331,7 @@ impl Thread {
         let (model, choice) = who;
         if hub.absence(who) == Some(Absence::LimitReached) {
             return match run.origin() {
-                Origin::Person => self.fail(talk, run, MONTH_IS_USED_UP).await,
+                Origin::Person => self.fail(talk, run, BUDGET_USED_UP).await,
                 Origin::Schedule => self.wait_for_room(talk, run, &MONTH).await,
             };
         }
@@ -1359,12 +1359,10 @@ const DAY: Limit = Limit {
 };
 
 const MONTH: Limit = Limit {
-    problem: "Paused: this month's AI budget is used up",
-    title: "This month's AI budget is used up",
+    problem: BUDGET_USED_UP,
+    title: BUDGET_USED_UP,
     text: "The assistant is paused until next month, or until an administrator raises the budget in the AI settings.",
 };
-
-const MONTH_IS_USED_UP: &str = "This month's AI budget is used up. An administrator can raise it in the AI settings";
 
 /// What a day's limit counts. Providers charge about a tenth for what they remembered.
 fn spent(usage: Usage) -> i64 {
