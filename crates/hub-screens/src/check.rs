@@ -54,11 +54,21 @@ pub fn read(seen: Seen, doubt: bool) -> std::result::Result<Result, ScreenError>
     let dated = dated.map_err(|error| ScreenError::Broken(format!("calendar: {error}")))?.unwrap_or_default();
     let noticed = seen.noticed.map(serde_json::from_value).transpose();
     let noticed = noticed.map_err(|error| ScreenError::Broken(format!("notices: {error}")))?.unwrap_or_default();
-    Ok(Result { looks, glance, dated, noticed, doubts, additions, brings: seen.brings, has_changed: seen.has_changed })
+    Ok(Result {
+        looks,
+        glance,
+        dated,
+        noticed,
+        doubts,
+        additions,
+        brings: seen.brings,
+        has_changed: seen.has_changed,
+        used: seen.used,
+    })
 }
 
 /// A drawing is lines and shapes. Whatever would make an app fetch or run something is not one.
-fn drawings(parts: &[Part]) -> std::result::Result<(), String> {
+pub(crate) fn drawings(parts: &[Part]) -> std::result::Result<(), String> {
     let refused = |why: &str| Err(format!("drawing: {why}"));
     for part in parts {
         match part {

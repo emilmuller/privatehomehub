@@ -13,6 +13,7 @@ mod brings;
 mod check;
 mod for_home;
 mod heal;
+mod homes;
 mod noticing;
 mod on_calendar;
 mod outline;
@@ -24,6 +25,7 @@ mod versions;
 pub use brings::{Brings, Every, Rules};
 pub use check::{is_icon, no_icon};
 pub use heal::Watch;
+pub use homes::{SeenPage, between_homes, tables_named_in};
 pub use outline::outline;
 pub use routes::router;
 use run::On;
@@ -35,6 +37,8 @@ pub use versions::{
 use std::sync::LazyLock;
 
 use hub_home::{Home, HomeError, PrivateHomes};
+use hub_homes::{Homes, HomesError};
+use hub_live::Live;
 use hub_plugins::Plugins;
 use hub_protocol::{
     ProblemCode,
@@ -82,6 +86,9 @@ pub enum ScreenError {
     Home(#[from] HomeError),
     #[error("{0}")]
     Database(#[from] sqlx::Error),
+    /// Something with another home.
+    #[error("{0}")]
+    Homes(#[from] HomesError),
 }
 
 /// Whether people take these for the same name.
@@ -165,6 +172,8 @@ pub struct Screens {
     family: Home,
     private: PrivateHomes,
     plugins: Plugins,
+    homes: Homes,
+    live: Live,
 }
 
 /// The account and the person who looks.
@@ -175,8 +184,8 @@ struct Asking {
 }
 
 impl Screens {
-    pub fn new(family: Home, private: PrivateHomes, plugins: Plugins) -> Self {
-        Self { family, private, plugins }
+    pub fn new(family: Home, private: PrivateHomes, plugins: Plugins, homes: Homes, live: Live) -> Self {
+        Self { family, private, plugins, homes, live }
     }
 
     async fn list(&self, asking: Asking) -> Result<Vec<Screen>, ScreenError> {
@@ -197,13 +206,17 @@ impl Screens {
                 None => all.push(own),
             }
         }
+        all.extend(self.shared_with_us().await?);
         Ok(all)
     }
 
     async fn touch(&self, asking: Asking, id: Uuid, touch: Touch) -> Result<Look, ScreenError> {
         let own = self.private.open(asking.user).await?.home;
         let viewer = self.viewer(asking, touch.time_zone.as_deref()).await?;
-        let (reach, row) = self.find(&own, id).await?;
+        let (reach, row) = match self.find(&own, id).await {
+            Err(ScreenError::NotFound) => return self.visit(asking, id, touch).await,
+            found => found?,
+        };
         let Touch { state, act, on, .. } = touch;
         let on = match on {
             Some(subject) if row.brings().adds.contains(&subject.spot) => match thing(reach, subject).await? {
@@ -328,6 +341,7 @@ impl From<ScreenError> for ApiError {
             ScreenError::Forbidden(words) => Self::new(ProblemCode::NotAllowed, words),
             ScreenError::Home(error) => Self::internal(error),
             ScreenError::Database(error) => Self::internal(error),
+            ScreenError::Homes(error) => error.into(),
         }
     }
 }

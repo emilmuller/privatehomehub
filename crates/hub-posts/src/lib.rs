@@ -373,8 +373,15 @@ impl Posts {
     async fn share_with(&self, me: &Me, id: Uuid, text: &str, homes: &[Uuid]) -> Result<()> {
         let (item, label) = (id.to_string(), title(text));
         for home in homes {
-            let share =
-                Share { area: POSTS, item: &item, label: &label, by: me.user, is_open: true, access: Access::Read };
+            let share = Share {
+                area: POSTS,
+                item: &item,
+                label: &label,
+                by: me.user,
+                is_open: true,
+                access: Access::Read,
+                shows: &[],
+            };
             self.0.homes.share(*home, share).await?;
         }
         Ok(())

@@ -111,6 +111,7 @@ pub struct Hub {
     shared_calendar_work: JoinHandle<()>,
     meeting_work: JoinHandle<()>,
     weather_work: JoinHandle<()>,
+    page_work: JoinHandle<()>,
     rule_work: JoinHandle<()>,
     file_work: JoinHandle<()>,
     agents: Agents,
@@ -248,7 +249,13 @@ impl Hub {
             !config.allow_local_web,
         )
         .await?;
-        let screens = Screens::new(databases.home.clone(), databases.private_homes.clone(), plugins.clone());
+        let screens = Screens::new(
+            databases.home.clone(),
+            databases.private_homes.clone(),
+            plugins.clone(),
+            homes.clone(),
+            live.clone(),
+        );
         let calendar_providers = hub_calendar::Providers::new(vec![
             Arc::new(screens.clone()),
             Arc::new(weather.clone()),
@@ -289,6 +296,8 @@ impl Hub {
                 })
             },
             plugins: plugins.clone(),
+            homes: homes.clone(),
+            screens: screens.clone(),
             index: index.clone(),
             wikis: wikis.clone(),
             notices: notices.clone(),
@@ -531,6 +540,7 @@ impl Hub {
             Arc::new(calendars.clone()),
             Arc::new(SharedAlbums(files.clone())),
             Arc::new(SharedFiles(files.clone())),
+            Arc::new(screens.clone()),
         ]);
         agents.give_hands(inside.clone());
         away.start(router.clone()).await?;
@@ -575,6 +585,7 @@ impl Hub {
                 live.clone(),
             )),
             weather_work: tokio::spawn(weather.keep_up()),
+            page_work: tokio::spawn(screens.clone().hear_from_homes()),
             rule_work: tokio::spawn(screens.keep_rules(live.clone(), databases.vault.clone())),
             calendars,
             file_work: tokio::spawn(files.work()),
@@ -648,6 +659,7 @@ impl Hub {
         self.shared_calendar_work.abort();
         self.meeting_work.abort();
         self.weather_work.abort();
+        self.page_work.abort();
         self.rule_work.abort();
         self.file_work.abort();
         self.ai_work.abort();

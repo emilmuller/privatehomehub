@@ -3,19 +3,22 @@
 mod common;
 
 use common::{
+    TestHub,
     friends::{Friends, friends, until, upload},
-    refusal,
+    hears, refusal,
 };
 use hub_client::{
-    Session,
+    Error, Session,
     protocol::{
         ChangeFile, Destination, File, FileKind, NewAlbum, NewFolder, NewUpload, PreviewSize, ProblemCode, Replaces,
         Space, UploadState,
         calendar::*,
-        homes::{ALBUMS, Access, FILES, OtherHome, Received},
+        homes::{ALBUMS, Access, FILES, OtherHome, Received, SCREENS},
+        screens::{Act, Doing, Item, Look, Part, Touch},
     },
 };
 use jiff::civil::{Date, date};
+use serde_json::json;
 use uuid::Uuid;
 
 const HOME: &str = "Europe/Copenhagen";
@@ -488,4 +491,134 @@ async fn two_homes_fill_an_album() {
     kari.delete_album(theirs.id).await.unwrap();
     until("nothing", || async { kari.albums().await.unwrap().is_empty().then_some(()) }).await;
     assert_eq!(emil.albums().await.unwrap().len(), 1);
+}
+
+/// Saves a page the way the assistant does. It is about what is on the packing lists, because those are there.
+async fn build(hub: &TestHub, screen: Uuid, view: &str) {
+    let code = format!(
+        "const things = () => sql`select id, name, packed_at is not null as done from packing_items order by id`;
+        const actions = {{
+            add: ({{ name }}) => {{ if (!name) throw new Error('What is it?'); sql`insert into packing_items (name) values (${{name}})`; return me.name + ' added ' + name; }},
+            tick: ({{ id }}) => {{ sql`update packing_items set packed_at = now() where id = ${{id}}`; }},
+        }};
+        const view = () => [{view}];"
+    );
+    let save =
+        "insert into screens (screen, name, icon, about, code) values ($1, 'Wishes', 'gift', 'What we want', $2)";
+    sqlx::query(save).bind(screen).bind(code).execute(&mut hub.home().await).await.unwrap();
+}
+
+fn why(answer: Result<Look, Error>) -> String {
+    match answer {
+        Err(Error::Refused(problem)) => problem.title,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn listed(look: &Look) -> Vec<&Item> {
+    let lists =
+        look.parts.iter().filter_map(|part| if let Part::List { items, .. } = part { Some(items) } else { None });
+    lists.flatten().collect()
+}
+
+fn wishes(look: &Look) -> Vec<&str> {
+    listed(look).into_iter().map(|item| item.title.as_str()).collect()
+}
+
+/// Presses what runs this action, as an app does.
+fn press(act: &Act) -> Touch {
+    let Act::Run { action, with, .. } = act else { panic!("{act:?}") };
+    let doing = Doing { action: action.clone(), with: with.clone(), values: serde_json::Map::new() };
+    Touch { act: Some(doing), ..Touch::default() }
+}
+
+fn add(name: &str) -> Touch {
+    press(&serde_json::from_value(json!({ "run": { "action": "add", "with": { "name": name } } })).unwrap())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_the_assistant_built_is_live_in_both_homes() {
+    let friends = friends().await;
+    let Friends { hub, emil, anna, kari, kari_home, .. } = &friends;
+    let wish = Uuid::now_v7();
+    let plain =
+        "list(things().map(t => ({ title: t.name, checked: t.done, check: act('tick', { id: t.id }) }))), ask_us()";
+    let plain = plain.replace("ask_us()", "button('Ideas', ask('Think of something')), agenda(today, today)");
+    build(hub, wish, &plain).await;
+    emil.screen(wish, &add("A kite")).await.unwrap();
+
+    // With read only they see it, and nothing that anybody could press.
+    emil.share_with_home(SCREENS, &wish.to_string(), *kari_home, Access::Read).await.unwrap();
+    let id = gets(kari, "Wishes").await.id;
+    let page = kari.screens().await.unwrap().into_iter().find(|screen| screen.id == id).unwrap();
+    assert!(page.page && page.home.as_ref().is_some_and(|home| !home.can_edit), "{page:?}");
+    let seen = kari.screen(id, &Touch::default()).await.unwrap();
+    assert_eq!((wishes(&seen), seen.parts.len()), (vec!["A kite"], 1), "{seen:?}");
+    assert!(listed(&seen)[0].check.is_none());
+    let tick = press(listed(&anna.screen(wish, &Touch::default()).await.unwrap())[0].check.as_ref().unwrap());
+    assert_eq!(refusal(kari.screen(id, &tick).await.unwrap_err()), ProblemCode::NotAllowed);
+
+    // What changes here is there right away, and the other way round.
+    let mut changes = std::pin::pin!(kari.changes());
+    emil.screen(wish, &add("A drum")).await.unwrap();
+    assert!(hears(&mut changes, "screens").await);
+    let two = |look: Look| (wishes(&look) == ["A kite", "A drum"]).then_some(());
+    until("the drum", || async { two(kari.screen(id, &Touch::default()).await.unwrap()) }).await;
+    emil.share_with_home(SCREENS, &wish.to_string(), *kari_home, Access::Edit).await.unwrap();
+    until("something to press", || async {
+        listed(&kari.screen(id, &Touch::default()).await.unwrap())[0].check.is_some().then_some(())
+    })
+    .await;
+    assert_eq!(why(kari.screen(id, &add("")).await), "What is it?");
+    let done = kari.screen(id, &add("A boat")).await.unwrap();
+    assert_eq!(done.say.as_deref(), Some("Kari added A boat"));
+    assert_eq!(kari.screen(id, &tick).await.unwrap().parts.len(), 1);
+    let here = anna.screen(wish, &Touch::default()).await.unwrap();
+    assert_eq!((wishes(&here), listed(&here)[0].checked), (vec!["A kite", "A drum", "A boat"], Some(true)));
+
+    // Whoever may not see a thing cannot find out about it either.
+    assert_eq!(refusal(kari.screen(wish, &Touch::default()).await.unwrap_err()), ProblemCode::NotFound);
+    emil.unshare_with_home(SCREENS, &wish.to_string(), *kari_home).await.unwrap();
+    assert_eq!(refusal(kari.screen(id, &tick).await.unwrap_err()), ProblemCode::NotFound);
+    until("the end of it", || async {
+        kari.screens().await.unwrap().iter().all(|screen| screen.name != "Wishes").then_some(())
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_that_shows_more_waits_for_a_new_yes() {
+    let friends = friends().await;
+    let Friends { hub, emil, kari, kari_home, .. } = &friends;
+    let wish = Uuid::now_v7();
+    let plain = "list(things().map(t => t.name))";
+    build(hub, wish, plain).await;
+    emil.screen(wish, &add("A kite")).await.unwrap();
+    emil.share_with_home(SCREENS, &wish.to_string(), *kari_home, Access::Edit).await.unwrap();
+    let id = gets(kari, "Wishes").await.id;
+    let look = async || kari.screen(id, &Touch::default()).await.unwrap();
+    let waits = |look: &Look| matches!(&look.parts[..], [Part::Empty { button: None, .. }]);
+    assert_eq!(wishes(&look().await), ["A kite"]);
+
+    // The assistant puts something on it that nobody has agreed to.
+    build(hub, wish, &format!("{plain}, list(sql`select name from entities where kind = 'person'`.map(p => p.name))"))
+        .await;
+    assert!(waits(&look().await));
+    assert!(waits(&kari.screen(id, &add("A drum")).await.unwrap()), "nothing can be done there either");
+    let sharing = emil.sharing(SCREENS, &wish.to_string()).await.unwrap();
+    assert!(sharing.with[0].shows_more);
+    emil.share_with_home(SCREENS, &wish.to_string(), *kari_home, Access::Edit).await.unwrap();
+    assert_eq!(wishes(&look().await).len(), 3, "a wish, and two people");
+
+    // Hiding the name of a table does not help.
+    let hidden =
+        format!("{plain}, list(sql(['select id::text as name from cal' + 'endars']).map(p => p.name)), text('Hi')");
+    build(hub, wish, &hidden).await;
+    assert!(waits(&look().await));
+    let caught =
+        "(() => { try { sql(['select 1 / (count(*) - count(*)) from cal' + 'endars']); } catch { return 'No'; } })()";
+    build(hub, wish, &format!("{plain}, {caught}")).await;
+    assert!(kari.screen(id, &Touch::default()).await.is_err());
+    build(hub, wish, plain).await;
+    assert_eq!(wishes(&look().await), ["A kite"]);
 }

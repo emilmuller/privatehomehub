@@ -214,7 +214,8 @@ pub fn between_homes(app: App) -> Router {
         .merge(hub_messages::between_homes())
         .merge(hub_files::between_homes())
         .merge(hub_posts::between_homes())
-        .merge(hub_calendar::between_homes());
+        .merge(hub_calendar::between_homes())
+        .merge(hub_screens::between_homes());
     hub_homes::between_homes(features).layer(TraceLayer::new_for_http()).with_state(app)
 }
 

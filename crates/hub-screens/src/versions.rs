@@ -55,6 +55,7 @@ impl Row {
             page: brings.page,
             adds: adds.collect(),
             replaces: brings.replaces,
+            home: None,
         }
     }
 }

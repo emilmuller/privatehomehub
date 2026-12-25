@@ -11,6 +11,7 @@ mod commands;
 mod computer;
 mod data;
 mod delegate;
+mod elsewhere;
 mod find;
 mod house;
 mod hub;

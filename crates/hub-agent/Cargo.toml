@@ -20,6 +20,7 @@ hub-browser.workspace = true
 hub-calendar.workspace = true
 hub-files.workspace = true
 hub-home.workspace = true
+hub-homes.workspace = true
 hub-emoji = { workspace = true, features = ["pictures"] }
 hub-index.workspace = true
 hub-internet.workspace = true

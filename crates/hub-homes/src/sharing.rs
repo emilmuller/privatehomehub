@@ -9,7 +9,7 @@
 //! [`crate::between_homes`], and asks [`Homes::given`] in every one of them.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     sync::{Arc, PoisonError},
     time::Duration,
 };
@@ -24,7 +24,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{HomeNews, Homes, HomesError, Result, Share, store::ShareRow};
+use crate::{FromHome, HomeNews, Homes, HomesError, Result, Share, store::ShareRow};
 
 /// What homes tell each other when the list itself is another one.
 pub(crate) const SHARED: &str = "shared";
@@ -55,6 +55,10 @@ pub struct Thing {
     pub is_open: bool,
     /// Another one whenever something in it is another one. The homes that see it hear of that, as a change of the area.
     pub state: String,
+    /// What it is made of, for things that can be made of anything, such as the tables that a page reads. A change of a
+    /// topic with one of these names is a change of the thing. And if it shows more than when somebody shared it, the
+    /// other homes wait until somebody has agreed to that too, see [`Given::knows`].
+    pub shows: Vec<String>,
 }
 
 /// A part of the hub with things that people can share with other homes.
@@ -72,10 +76,31 @@ pub trait Shareable: Send + Sync + 'static {
 }
 
 /// What a home may do with something, and on whose behalf.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Given {
     pub access: Access,
     pub by: Sharer,
+    /// [`Thing::shows`] at the moment when it was shared.
+    pub shows: Vec<String>,
+}
+
+impl Given {
+    /// Whether whoever shared it knew that it shows all of this.
+    pub fn knows(&self, shows: &[String]) -> bool {
+        is_known(&self.shows, shows)
+    }
+}
+
+fn is_known(known: &[String], shows: &[String]) -> bool {
+    shows.iter().all(|one| known.contains(one))
+}
+
+/// Something that a connected home may see.
+#[derive(Debug, Clone)]
+pub struct Shared {
+    pub home: FromHome,
+    pub item: String,
+    pub given: Given,
 }
 
 /// Something that another home shares with this one.
@@ -180,6 +205,7 @@ impl Homes {
             access: share.access.0,
             by: people.get(&share.by).map(|by| by.person),
             since: share.since.to_jiff(),
+            shows_more: !is_known(&share.shows, &thing.shows),
         });
         Ok(Sharing { name: thing.name, ways: thing.ways, with: with.collect() })
     }
@@ -194,7 +220,8 @@ impl Homes {
             };
             return Err(HomesError::Refused(why.into()));
         }
-        self.share(home, Share { area, item, label: &thing.name, by: account, is_open: thing.is_open, access }).await
+        let (label, shows) = (&thing.name, &thing.shows);
+        self.share(home, Share { area, item, label, by: account, is_open: thing.is_open, access, shows }).await
     }
 
     pub async fn stop_sharing_thing(&self, account: Uuid, home: Uuid, area: &str, item: &str) -> Result<()> {
@@ -204,9 +231,10 @@ impl Homes {
 
     /// What a home may do with something. Everything that nobody shared is a no.
     pub async fn given(&self, home: Uuid, area: &str, item: &str) -> Result<Option<Given>> {
-        let Some((access, by)) = self.0.store.given(home, area, item).await? else { return Ok(None) };
+        let Some(share) = self.0.store.given(home, area, item).await? else { return Ok(None) };
         // An account that is gone cannot let anybody see anything.
-        Ok(self.sharers().await?.remove(&by).map(|by| Given { access: access.0, by }))
+        let by = self.sharers().await?.remove(&share.by);
+        Ok(by.map(|by| Given { access: share.access.0, by, shows: share.shows }))
     }
 
     /// Everything of one area that a home may see, with what it may do there.
@@ -215,7 +243,23 @@ impl Homes {
         let shares = self.0.store.shares().await?.into_iter();
         let shares = shares.filter(|share| share.home == home && share.area == area);
         Ok(shares
-            .filter_map(|share| Some((share.item, Given { access: share.access.0, by: *sharers.get(&share.by)? })))
+            .filter_map(|share| {
+                let given = Given { access: share.access.0, by: *sharers.get(&share.by)?, shows: share.shows };
+                Some((share.item, given))
+            })
+            .collect())
+    }
+
+    /// Everything of one area that any connected home may see.
+    pub async fn all_shared(&self, area: &str) -> Result<Vec<Shared>> {
+        let (sharers, connected) = (self.sharers().await?, self.connected());
+        let shares = self.0.store.shares().await?.into_iter().filter(|share| share.area == area);
+        Ok(shares
+            .filter_map(|share| {
+                let home = connected.iter().find(|home| home.id == share.home)?.clone();
+                let given = Given { access: share.access.0, by: *sharers.get(&share.by)?, shows: share.shows };
+                Some(Shared { home, item: share.item, given })
+            })
             .collect())
     }
 
@@ -246,18 +290,23 @@ impl Homes {
         let mut listening = self.0.live.listen_for_all();
         let mut told: HashMap<(Uuid, String, String), String> = HashMap::new();
         let mut concerned: Option<HashSet<&'static str>> = None;
+        let mut topics: Option<BTreeSet<Arc<str>>> = Some(BTreeSet::new());
         loop {
             let kinds = self.kinds();
             for (area, kind) in &kinds {
                 if concerned.as_ref().is_some_and(|concerned| !concerned.contains(area)) {
                     continue;
                 }
-                if let Err(error) = self.look_after(kind.as_ref(), &mut told).await {
+                if let Err(error) = self.look_after(kind.as_ref(), topics.as_ref(), &mut told).await {
                     tracing::warn!(%error, area, "the list of what other homes may see is behind");
                 }
             }
             let Some(changed) = listening.next().await else { return };
             tokio::time::sleep(PAUSE).await;
+            topics = match &changed {
+                Changed::Everything => None,
+                Changed::Topics(topics) => Some(topics.clone()),
+            };
             concerned = match changed {
                 Changed::Everything => None,
                 Changed::Topics(topics) => {
@@ -271,7 +320,13 @@ impl Homes {
         }
     }
 
-    async fn look_after(&self, kind: &dyn Shareable, told: &mut HashMap<(Uuid, String, String), String>) -> Result<()> {
+    /// `topics` is what has changed. Nothing means that anything may have.
+    async fn look_after(
+        &self,
+        kind: &dyn Shareable,
+        topics: Option<&BTreeSet<Arc<str>>>,
+        told: &mut HashMap<(Uuid, String, String), String>,
+    ) -> Result<()> {
         let area = kind.area();
         let shares: Vec<ShareRow> =
             self.0.store.shares().await?.into_iter().filter(|share| share.area == area).collect();
@@ -310,7 +365,8 @@ impl Homes {
                 self.tell(share.home, SHARED);
             }
             let state = told.insert((share.home, area.to_owned(), share.item), thing.state.clone());
-            if state.is_some_and(|state| state != thing.state) {
+            let is_touched = topics.is_none_or(|topics| thing.shows.iter().any(|one| topics.contains(one.as_str())));
+            if state.is_some_and(|state| state != thing.state || is_touched && !thing.shows.is_empty()) {
                 self.tell(share.home, area);
             }
         }
