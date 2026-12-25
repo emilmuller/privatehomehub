@@ -20,5 +20,8 @@ tracing.workspace = true
 uuid.workspace = true
 zip.workspace = true
 
+[dev-dependencies]
+futures.workspace = true
+
 [lints]
 workspace = true

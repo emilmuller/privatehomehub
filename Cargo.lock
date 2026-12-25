@@ -8546,6 +8546,7 @@ dependencies = [
  "anyhow",
  "aws-lc-rs",
  "data-encoding",
+ "futures",
  "liblzma",
  "reqwest",
  "sqlx",
