@@ -89,6 +89,16 @@ const DAY_REMINDERS: [(&str, Option<i32>); 5] = [
     ("1 week before", Some(7 * 24 * 60 - 9 * 60)),
 ];
 
+/// A calendar in a list to choose from, with whoever else can see it.
+pub fn as_option(calendar: &Calendar, cx: &App) -> hub_ui::Picked {
+    let name = match calendar.audience {
+        Audience::Home => calendar.details.name.clone(),
+        Audience::Private => format!("{} (private)", calendar.details.name),
+        space => format!("{} ({})", calendar.details.name, seen_by(space, cx)),
+    };
+    hub_ui::Picked::from(name).color(Tint::of(&calendar.details.color, &cx.style()).solid)
+}
+
 /// Such as `30 minutes before`. Other calendar programs know more kinds than the form has.
 pub fn reminder(minutes: i32, whole_days: bool) -> String {
     let known: &[(&str, Option<i32>)] = if whole_days { &DAY_REMINDERS } else { &REMINDERS };
@@ -500,19 +510,10 @@ impl Editor {
     }
 
     fn form(&self, cx: &mut Context<Self>) -> AnyElement {
-        let style = cx.style();
         let own: Vec<&Calendar> =
             self.known.calendars.iter().filter(|calendar| calendar.details.content.can_change()).collect();
         let ids: Vec<Uuid> = own.iter().map(|calendar| calendar.id).collect();
-        let options = own.iter().map(|calendar| {
-            let name = match calendar.audience {
-                Audience::Home => calendar.details.name.clone(),
-                Audience::Private => format!("{} (private)", calendar.details.name),
-                space => format!("{} ({})", calendar.details.name, seen_by(space, cx)),
-            };
-            hub_ui::Picked::from(name).color(Tint::of(&calendar.details.color, &style).solid)
-        });
-        let options: Vec<_> = options.collect();
+        let options = own.iter().map(|calendar| as_option(calendar, cx)).collect();
         let selected = ids.iter().position(|id| *id == self.details.calendar);
         let pick_calendar = cx.listener(move |this, index: &usize, _, cx| {
             this.details.calendar = ids[*index];

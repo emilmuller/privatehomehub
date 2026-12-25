@@ -847,6 +847,21 @@ pub struct ReadyMade {
     pub icon: String,
 }
 
+/// What is in a calendar file, for somebody who decides whether they want it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CalendarFile {
+    /// What it calls itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// How many there are.
+    pub count: usize,
+    /// The first ones of them. They are in no calendar yet.
+    pub events: Vec<EventDetails>,
+    /// How many could not be read.
+    #[serde(default)]
+    pub skipped: usize,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Imported {
     /// Where they are now. `None` if there was nothing to import.

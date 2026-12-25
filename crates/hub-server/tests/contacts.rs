@@ -591,6 +591,9 @@ async fn a_file_from_a_phone_can_come_twice() {
     let import = async |text: String| emil.import_contacts(&ImportContacts { audience: Audience::Home, text }).await;
     let text = card("Per Holm", "TEL;TYPE=CELL:900 11 222") + &card("Oslo Rørlegger", "EMAIL:post@pipes.example");
     let counts = |added, updated, known| ImportedContacts { added, updated, known };
+    let looked =
+        emil.look_into_contacts(&ImportContacts { audience: Audience::Home, text: text.clone() }).await.unwrap();
+    assert_eq!((looked.count, looked.contacts[0].name.as_str()), (2, "Per Holm"));
     assert_eq!(import(text.clone()).await.unwrap(), counts(2, 0, 0));
     assert_eq!(import(text).await.unwrap(), counts(0, 0, 2));
     assert_eq!(import(card("per holm", "EMAIL:per@holm.example")).await.unwrap(), counts(0, 1, 0));

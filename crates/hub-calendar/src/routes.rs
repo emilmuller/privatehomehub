@@ -16,7 +16,7 @@ use jiff::{Timestamp, civil::Date, tz::TimeZone};
 use serde::Deserialize;
 use uuid::Uuid;
 
-use crate::{CalendarError, Calendars, Viewer, dav, preview, special_days};
+use crate::{CalendarError, Calendars, Viewer, dav, import, preview, special_days};
 
 /// Years of a busy calendar are a few megabytes.
 const LARGEST_FILE: usize = 32 * 1024 * 1024;
@@ -36,6 +36,7 @@ pub fn router(gate: Gate, calendars: Calendars) -> Router {
         .route("/calendars/{id}/touch", post(touch))
         .route("/calendars/{id}/export", get(export))
         .route("/calendars/{id}/import", post(import).layer(DefaultBodyLimit::max(LARGEST_FILE)))
+        .route("/calendar/look", post(look_into).layer(DefaultBodyLimit::max(LARGEST_FILE)))
         .route("/calendar/bring", post(bring).layer(DefaultBodyLimit::max(LARGEST_FILE)))
         .route("/calendar/agenda", post(agenda))
         .route("/calendar/search", get(search))
@@ -268,6 +269,10 @@ async fn import(
     file: String,
 ) -> Result<Json<Imported>> {
     Ok(Json(calendars.import(viewer(&me), id, &file, &place.time_zone).await?))
+}
+
+async fn look_into(me: SignedIn, Query(place): Query<Place>, file: String) -> Result<Json<CalendarFile>> {
+    Ok(Json(import::look_into(viewer(&me), &file, &place.time_zone)?))
 }
 
 #[derive(Deserialize)]

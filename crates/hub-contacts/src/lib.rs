@@ -21,7 +21,7 @@ use hub_home::{Asking, Home, HomeError, Moving, PrivateHomes, may_move, move_bet
 use hub_protocol::{
     Audience, NameError, clean_name,
     contacts::{
-        self, Contact, EditContact, ImportContacts, ImportedContacts, Introduce, Known, KnownAs, PersonWays, Way, Ways,
+        self, Contact, ContactsFile, EditContact, ImportContacts, ImportedContacts, Introduce, Known, KnownAs, PersonWays, Way, Ways,
         Whom,
     },
 };
@@ -141,6 +141,14 @@ impl Everybody {
         all.dedup();
         all
     }
+}
+
+fn cards_in(file: &ImportContacts) -> Result<Vec<Contact>> {
+    let cards = cards::read(&file.text, file.audience);
+    if cards.is_empty() {
+        return Err(ContactsError::Refused("There are no contacts in this file. Choose a vCard file (.vcf)"));
+    }
+    Ok(cards)
 }
 
 impl Contacts {
@@ -276,12 +284,18 @@ impl Contacts {
         }
     }
 
+    /// Says who is in a file, and changes nothing.
+    pub fn look_into(file: &ImportContacts) -> Result<ContactsFile> {
+        const SHOWN: usize = 100;
+        let mut contacts = cards_in(file)?;
+        let count = contacts.len();
+        contacts.truncate(SHOWN);
+        Ok(ContactsFile { count, contacts })
+    }
+
     /// Reads the contacts of a phone or another service. Whoever is there already only gets what is new about them.
     pub async fn import(&self, me: Asking, file: &ImportContacts) -> Result<ImportedContacts> {
-        let cards = cards::read(&file.text, file.audience);
-        if cards.is_empty() {
-            return Err(ContactsError::Refused("There are no contacts in this file. Choose a vCard file (.vcf)"));
-        }
+        let cards = cards_in(file)?;
         self.store(me, file.audience).await?.import(cards).await
     }
 

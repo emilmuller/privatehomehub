@@ -237,6 +237,13 @@ pub struct Form {
 }
 
 /// Opens it. For a new contact it has an empty name.
+/// Somebody who is not among the contacts yet, but whose card somebody has got.
+pub fn add_from_card(contact: Contact, window: &mut Window, cx: &mut App) {
+    let key = format!("contact:{}", contact.id);
+    let make = move |window: &mut Window, cx: &mut App| cx.new(|cx| Form::new(Whose::Contact(contact), window, cx));
+    open_one_beside(key, "Add contact", px(480.), make, window, cx);
+}
+
 pub fn edit(whose: Whose, window: &mut Window, cx: &mut App) {
     let (key, title) = match &whose {
         Whose::Contact(contact) if contact.name.is_empty() => ("new".to_owned(), "Add contact".to_owned()),
