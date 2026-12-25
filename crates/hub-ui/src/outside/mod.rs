@@ -239,6 +239,13 @@ impl Backdrop {
         cx.notify();
     }
 
+    /// A photo is about to come, so nobody needs a scene until then.
+    pub fn wait_for_photo(&mut self) {
+        if self.scene.is_none() {
+            self.turning = Task::ready(());
+        }
+    }
+
     /// Takes everything away, so that the window looks like all others.
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         if std::mem::replace(&mut self.is_clear, true) {
@@ -376,13 +383,20 @@ impl Backdrop {
 impl Render for Backdrop {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.size = window.viewport_size();
+        let end = self.end();
+        let above = move || match end {
+            Some(end) => div().absolute().top_0().left_0().right_0().h(end).overflow_hidden(),
+            None => div().absolute().inset_0().overflow_hidden(),
+        };
+        let night = cx.style().by_night(cx).colors.window;
         let fill = |Scene { picture, people, .. }: Scene| {
             let size = picture.size(0);
             let (wide, high) = ((size.width.0 as f32).max(1.), (size.height.0 as f32).max(1.));
             let Cover { zoom, left, top } = self.lie(people).cover((wide, high));
             let picture = img(picture).object_fit(ObjectFit::Fill);
             let picture = picture.absolute().left(px(-left)).top(px(-top)).w(px(wide * zoom)).h(px(high * zoom));
-            div().absolute().inset_0().overflow_hidden().child(picture)
+            // What is below it is dark, whether the app is light or not.
+            div().absolute().inset_0().bg(night).child(above().child(picture))
         };
         let (whole, wait) = (self.wait + ARRIVE, self.wait.as_secs_f32() / (self.wait + ARRIVE).as_secs_f32());
         let comes = move |t: f32| ease_in_out(((t - wait) / (1. - wait)).max(0.));
@@ -426,17 +440,11 @@ impl Render for Backdrop {
         ));
         div()
             .absolute()
-            .top_0()
-            .left_0()
-            .right_0()
-            .map(|this| match self.end() {
-                Some(end) => this.h(end),
-                None => this.bottom_0(),
-            })
+            .inset_0()
             .overflow_hidden()
             // A scene takes a moment. A photo without one behind it fades in over the page.
-            .when(has_scene(cx), |this| this.bg(cx.style().by_night(cx).colors.window))
-            .children(scenes)
+            .when(has_scene(cx), |this| this.bg(night))
+            .child(above().children(scenes))
             .children(before)
             .children(photo)
             .child(shade)
