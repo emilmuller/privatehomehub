@@ -1,8 +1,9 @@
 //! Somebody signs in to a made-up shop, and the AI uses it afterwards. Skipped where there is no browser.
 
 use std::{
+    io,
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicU32, Ordering},
     },
     time::Duration,
@@ -15,7 +16,8 @@ use axum::{
     response::{Html, IntoResponse, Redirect},
     routing::{get, post},
 };
-use hub_browser::{Along, BrowserError, Browsers, Deed, Held, Internet, Press, Profile, Reach, Step, Tab};
+use futures::future::BoxFuture;
+use hub_browser::{Along, BrowserError, Browsers, Deed, Held, Internet, Keep, Press, Profile, Reach, Step, Tab};
 use uuid::Uuid;
 
 const HERE: Reach = Reach { this_computer: true, internet: Internet::Only(Vec::new()) };
@@ -113,6 +115,22 @@ impl Along for Careful {
     }
 }
 
+#[derive(Default)]
+struct Shelf(Mutex<Option<Vec<u8>>>);
+
+impl Keep for Shelf {
+    fn read(&self) -> BoxFuture<'_, io::Result<Option<Vec<u8>>>> {
+        Box::pin(async { Ok(self.0.lock().unwrap().clone()) })
+    }
+
+    fn write(&self, encrypted: Vec<u8>) -> BoxFuture<'_, io::Result<()>> {
+        Box::pin(async {
+            *self.0.lock().unwrap() = Some(encrypted);
+            Ok(())
+        })
+    }
+}
+
 /// Types like somebody at a keyboard.
 fn type_in(view: &hub_browser::View, text: &str) {
     for letter in text.chars().map(String::from) {
@@ -130,11 +148,12 @@ async fn a_sign_in_stays_with_its_person_and_its_website() {
     let place = tempfile::tempdir().unwrap();
     let folder = place.path().join("browser");
     let (address, evil, shop) = shop().await;
+    let shelf = Arc::new(Shelf::default());
     let profile = Profile {
         id: Uuid::now_v7(),
-        site: hub_sites::site(&address).unwrap(),
-        file: place.path().join("kept/shop"),
+        sites: vec![hub_sites::site(&address).unwrap()],
         key: [3; 32].into(),
+        keep: shelf.clone(),
     };
     let browsers = Browsers::new(folder.clone(), HERE);
     let me = Uuid::now_v7();
@@ -167,7 +186,7 @@ async fn a_sign_in_stays_with_its_person_and_its_website() {
 
     // It is written down encrypted, and is there again after the hub has started anew.
     browsers.stop().await;
-    assert!(profile.file.exists() && std::fs::read_dir(&folder).unwrap().next().is_none());
+    assert!(shelf.0.lock().unwrap().is_some() && std::fs::read_dir(&folder).unwrap().next().is_none());
     let browsers = Browsers::new(folder.clone(), HERE);
     let tab = browsers.kept(me, &profile).await.unwrap();
     let mut tab = tab.lock().await;
@@ -243,8 +262,8 @@ async fn a_sign_in_stays_with_its_person_and_its_website() {
     drop(clean);
     assert!(browsers.current(me).await.unwrap().lock().await.site().is_none());
 
-    browsers.forget(&profile).await;
-    assert!(!profile.file.exists());
+    browsers.forget(profile.id).await;
+    shelf.0.lock().unwrap().take();
     let tab = browsers.kept(me, &profile).await.unwrap();
     let mut tab = tab.lock().await;
     tab.go_to(&address).await.unwrap();

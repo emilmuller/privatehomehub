@@ -1,17 +1,19 @@
-//! What a browser remembers for one person on one website, so that they stay signed in there.
+//! What a browser remembers for one person, so that they stay signed in on a website.
 //!
-//! While the browser runs, this is a folder in the form that the browser wants. Afterwards it is one encrypted file, and
-//! the folder is gone. Whoever has the key can use the website as that person, so the key belongs in the hub's safe.
+//! While the browser runs, this is a folder in the form that the browser wants. Afterwards it is one encrypted piece of
+//! data that a [`Keep`] takes, and the folder is gone. Whoever has the key can use the website as that person, so the key
+//! belongs in a safe.
 //!
 //! Where the person has been is not kept.
 
 use std::{
     fs, io,
-    io::Write,
     path::{Path, PathBuf},
+    sync::Arc,
     time::Duration,
 };
 
+use futures::future::BoxFuture;
 use hub_crypto::locker::Locker;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -19,15 +21,23 @@ use zeroize::Zeroizing;
 
 use crate::cdp::Connection;
 
-/// Cheap enough to clone.
+/// Cheap to clone.
 #[derive(Clone)]
 pub struct Profile {
     pub id: Uuid,
-    /// Whose website it is, such as `example.com`. The AI uses it nowhere else.
-    pub site: String,
-    /// Where it is kept while no browser uses it. It need not be there yet.
-    pub file: PathBuf,
+    /// The websites that the person is signed in to with it, such as `example.com`. The AI uses it nowhere else. Usually
+    /// there is one, and more only if it leads to another of the same company.
+    pub sites: Vec<String>,
     pub key: Zeroizing<[u8; 32]>,
+    pub keep: Arc<dyn Keep>,
+}
+
+/// Where the encrypted data of one profile stays while no browser uses it.
+pub trait Keep: Send + Sync {
+    /// Nothing if nobody has signed in yet.
+    fn read(&self) -> BoxFuture<'_, io::Result<Option<Vec<u8>>>>;
+    /// It is safely there once this returns.
+    fn write(&self, encrypted: Vec<u8>) -> BoxFuture<'_, io::Result<()>>;
 }
 
 /// Which browser has made it.
@@ -79,63 +89,61 @@ fn is_left_out(name: &str) -> bool {
 }
 
 /// Makes the folder ready for a browser, and says which one has used it before.
-pub fn open(profile: &Profile, folder: &Path) -> io::Result<Option<PathBuf>> {
-    // One that is still there is from a hub that stopped at a bad moment, and newer than the file.
-    if !folder.exists() {
-        match fs::read(&profile.file) {
-            Ok(sealed) => {
-                let opened = Locker::new(&profile.key).open(profile.id.as_bytes(), &sealed);
-                let opened = Zeroizing::new(opened.map_err(io::Error::other)?);
-                make_private(folder)?;
-                let done = tar::Archive::new(opened.as_slice()).unpack(folder);
-                if done.is_err() {
-                    let _ = fs::remove_dir_all(folder);
-                }
-                done?;
+pub async fn open(profile: &Profile, folder: &Path) -> io::Result<Option<PathBuf>> {
+    // One that is still there is from a hub that stopped at a bad moment, and newer than what is kept.
+    let encrypted = if folder.exists() { None } else { profile.keep.read().await? };
+    let (id, key, folder) = (profile.id, profile.key.clone(), folder.to_owned());
+    let open = move || {
+        if let Some(encrypted) = encrypted {
+            let all = Locker::new(&key).open(id.as_bytes(), &encrypted).map_err(io::Error::other)?;
+            let all = Zeroizing::new(all);
+            make_private(&folder)?;
+            if let Err(error) = tar::Archive::new(all.as_slice()).unpack(&folder) {
+                let _ = fs::remove_dir_all(&folder);
+                return Err(error);
             }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => make_private(folder)?,
-            Err(error) => return Err(error),
         }
-    }
-    for lock in ["SingletonLock", "SingletonSocket", "SingletonCookie", "lockfile"] {
-        let _ = fs::remove_file(folder.join(lock));
-    }
-    Ok(fs::read_to_string(folder.join(PROGRAM)).ok().map(PathBuf::from))
+        make_private(&folder)?;
+        for lock in ["SingletonLock", "SingletonSocket", "SingletonCookie", "lockfile"] {
+            let _ = fs::remove_file(folder.join(lock));
+        }
+        Ok(fs::read_to_string(folder.join(PROGRAM)).ok().map(PathBuf::from))
+    };
+    tokio::task::spawn_blocking(open).await.map_err(io::Error::other)?
 }
 
-/// Turns the folder into the encrypted file again.
-pub fn close(profile: &Profile, folder: &Path) -> io::Result<()> {
-    patiently(|| seal(profile, folder))?;
-    patiently(|| match fs::remove_dir_all(folder) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
-        _ => Ok(()),
-    })
+/// Encrypts the folder, gives it to whoever keeps it, and removes it.
+pub async fn close(profile: &Profile, folder: &Path) -> io::Result<()> {
+    let (id, key, from) = (profile.id, profile.key.clone(), folder.to_owned());
+    let pack = move || patiently(|| pack(&from).map(|all| Locker::new(&key).seal(id.as_bytes(), &all)));
+    let encrypted = tokio::task::spawn_blocking(pack).await.map_err(io::Error::other)??;
+    profile.keep.write(encrypted).await?;
+    let folder = folder.to_owned();
+    let remove = move || {
+        patiently(|| match fs::remove_dir_all(&folder) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
+        })
+    };
+    tokio::task::spawn_blocking(remove).await.map_err(io::Error::other)?
 }
 
 /// On Windows, the helpers of a browser hold on to its files for a moment longer than the browser itself.
-fn patiently(mut work: impl FnMut() -> io::Result<()>) -> io::Result<()> {
+fn patiently<T>(mut work: impl FnMut() -> io::Result<T>) -> io::Result<T> {
     for pause in [100, 400, 1500] {
-        if work().is_ok() {
-            return Ok(());
+        if let Ok(done) = work() {
+            return Ok(done);
         }
         std::thread::sleep(Duration::from_millis(pause));
     }
     work()
 }
 
-fn seal(profile: &Profile, folder: &Path) -> io::Result<()> {
+fn pack(folder: &Path) -> io::Result<Zeroizing<Vec<u8>>> {
     let mut all = tar::Builder::new(Vec::new());
     all.follow_symlinks(false);
     add(&mut all, folder, Path::new(""))?;
-    let all = Zeroizing::new(all.into_inner()?);
-    let sealed = Locker::new(&profile.key).seal(profile.id.as_bytes(), &all);
-    let place = profile.file.parent().ok_or_else(|| io::Error::other("the file is in no folder"))?;
-    make_private(place)?;
-    let mut new = tempfile::NamedTempFile::new_in(place)?;
-    new.write_all(&sealed)?;
-    new.as_file().sync_all()?;
-    new.persist(&profile.file)?;
-    Ok(())
+    Ok(Zeroizing::new(all.into_inner()?))
 }
 
 fn add(all: &mut tar::Builder<Vec<u8>>, folder: &Path, inside: &Path) -> io::Result<()> {
@@ -212,17 +220,34 @@ fn as_new(cookie: &Value) -> Option<Value> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_folder_is_encrypted_and_comes_back() {
+    #[derive(Default)]
+    struct Shelf(std::sync::Mutex<Option<Vec<u8>>>);
+
+    impl Keep for Shelf {
+        fn read(&self) -> BoxFuture<'_, io::Result<Option<Vec<u8>>>> {
+            Box::pin(async { Ok(self.0.lock().unwrap().clone()) })
+        }
+
+        fn write(&self, encrypted: Vec<u8>) -> BoxFuture<'_, io::Result<()>> {
+            Box::pin(async {
+                *self.0.lock().unwrap() = Some(encrypted);
+                Ok(())
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_folder_is_encrypted_and_comes_back() {
         let place = tempfile::tempdir().unwrap();
+        let shelf = Arc::new(Shelf::default());
         let profile = Profile {
             id: Uuid::now_v7(),
-            site: "example.com".into(),
-            file: place.path().join("kept/one"),
+            sites: vec!["example.com".into()],
             key: Zeroizing::new([7; 32]),
+            keep: shelf.clone(),
         };
         let folder = folder(place.path(), profile.id);
-        assert_eq!(open(&profile, &folder).unwrap(), None);
+        assert_eq!(open(&profile, &folder).await.unwrap(), None);
         fs::create_dir_all(folder.join("Default/Network")).unwrap();
         for (name, text) in [
             ("Default/Network/Cookies", "signed in"),
@@ -233,17 +258,16 @@ mod tests {
         ] {
             fs::write(folder.join(name), text).unwrap();
         }
-        close(&profile, &folder).unwrap();
+        close(&profile, &folder).await.unwrap();
         assert!(!folder.exists());
-        let sealed = fs::read(&profile.file).unwrap();
-        assert!(!String::from_utf8_lossy(&sealed).contains("signed in"));
+        assert!(!String::from_utf8_lossy(shelf.0.lock().unwrap().as_ref().unwrap()).contains("signed in"));
 
-        assert_eq!(open(&profile, &folder).unwrap(), Some("/usr/bin/chrome".into()));
+        assert_eq!(open(&profile, &folder).await.unwrap(), Some("/usr/bin/chrome".into()));
         assert_eq!(fs::read_to_string(folder.join("Default/Network/Cookies")).unwrap(), "signed in");
         assert!(folder.join("Default/Device Bound Sessions").exists() && !folder.join("Default/History").exists());
         fs::remove_dir_all(&folder).unwrap();
         // It is of no use to another profile, and nothing half opened stays behind.
-        assert!(open(&Profile { id: Uuid::now_v7(), ..profile.clone() }, &folder).is_err() && !folder.exists());
+        assert!(open(&Profile { id: Uuid::now_v7(), ..profile }, &folder).await.is_err() && !folder.exists());
     }
 
     #[test]

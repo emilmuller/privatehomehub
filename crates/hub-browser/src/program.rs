@@ -103,12 +103,9 @@ impl Program {
     pub async fn start(how: Start<'_>) -> Result<Self> {
         let mut programs: Vec<PathBuf> = find().collect();
         if let Some((profile, _)) = how.profile {
-            let folder = kept::folder(how.folder, profile.id);
-            let (profile, folder_there) = (profile.clone(), folder.clone());
-            let used = tokio::task::spawn_blocking(move || kept::open(&profile, &folder_there)).await;
-            let used = used.map_err(|error| error.to_string()).and_then(|used| used.map_err(|error| error.to_string()));
+            let used = kept::open(profile, &kept::folder(how.folder, profile.id)).await;
             // Only the browser that made it surely understands all of it.
-            let used = used.map_err(BrowserError::Start)?;
+            let used = used.map_err(|error| BrowserError::Start(error.to_string()))?;
             programs.sort_by_key(|program| Some(program) != used.as_ref());
         }
         Self::start_first(programs.into_iter(), how).await
@@ -209,10 +206,8 @@ impl Program {
             let _ = tokio::fs::remove_dir_all(&self.folder).await;
             return;
         };
-        let folder = self.folder.clone();
         // If it cannot be encrypted, it stays as it is, and the next start of the hub tries again.
-        let closed = tokio::task::spawn_blocking(move || kept::close(&profile, &folder)).await;
-        if let Ok(Err(error)) = closed {
+        if let Err(error) = kept::close(&profile, &self.folder).await {
             tracing::error!("What a browser remembers couldn't be encrypted: {error}");
         }
     }

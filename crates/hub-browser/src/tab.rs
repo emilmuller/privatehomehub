@@ -59,17 +59,17 @@ struct Page {
 pub(crate) enum Home {
     /// It knows nobody and forgets everything when it closes.
     Clean(Reach),
-    /// It shares what the browser remembers, and so belongs to one website.
-    Kept { gate: Arc<Gate>, site: String },
+    /// It shares what the browser remembers, and so belongs to the websites that somebody is signed in to with it.
+    Kept { gate: Arc<Gate>, sites: Vec<String> },
 }
 
 pub struct Tab {
     connection: Connection,
     /// What it shares with no other tab, if there is something.
     context: Option<String>,
-    /// The website that somebody is signed in to here. The AI neither reads nor uses any other here, because what stands
-    /// there could be meant to misuse the sign-in.
-    site: Option<String>,
+    /// The websites that somebody is signed in to here. The AI neither reads nor uses any other here, because what stands
+    /// there could be meant to misuse the sign-in. Empty for a clean one, which may go anywhere.
+    sites: Vec<String>,
     /// The last one is in front. Links can open new ones.
     pages: Vec<Page>,
     /// Frames with something in them, in the order they were read. Their numbers begin at [`FRAME`] times their place.
@@ -155,7 +155,7 @@ impl Drop for Tab {
 
 impl Tab {
     pub(crate) async fn open(connection: Connection, home: Home) -> Result<Self> {
-        let (gate, context, site) = match home {
+        let (gate, context, sites) = match home {
             Home::Clean(reach) => {
                 let gate = Gate::open(reach).await.map_err(|error| BrowserError::Start(error.to_string()))?;
                 // Addresses on this computer would go around the proxy otherwise.
@@ -165,9 +165,9 @@ impl Tab {
                 });
                 let made = connection.call(None, "Target.createBrowserContext", apart).await?;
                 let context = made["browserContextId"].as_str().unwrap_or_default().to_owned();
-                (Arc::new(gate), Some(context), None)
+                (Arc::new(gate), Some(context), Vec::new())
             }
-            Home::Kept { gate, site } => (gate, None, Some(site)),
+            Home::Kept { gate, sites } => (gate, None, sites),
         };
         let mut deny = json!({ "behavior": "deny" });
         let mut blank = json!({ "url": "about:blank", "width": 1280, "height": 900, "newWindow": true });
@@ -179,7 +179,7 @@ impl Tab {
         let news = Arc::<Mutex<News>>::default();
         let shown = Arc::new(Shown {
             is_private: AtomicBool::new(false),
-            says_yes: AtomicBool::new(site.is_none()),
+            says_yes: AtomicBool::new(sites.is_empty()),
             front: watch::Sender::default(),
             size: watch::Sender::default(),
             sights: broadcast::Sender::new(64),
@@ -191,7 +191,7 @@ impl Tab {
         let mut tab = Self {
             connection,
             context,
-            site,
+            sites,
             pages: vec![],
             frames: vec![],
             text: String::new(),
@@ -224,7 +224,19 @@ impl Tab {
 
     /// The website that somebody is signed in to here.
     pub fn site(&self) -> Option<&str> {
-        self.site.as_deref()
+        self.sites.first().map(String::as_str)
+    }
+
+    /// Whether the AI may read and use this address here.
+    pub fn may_use(&self, address: &str) -> bool {
+        self.sites.is_empty() || hub_sites::site(address).is_some_and(|site| self.sites.contains(&site))
+    }
+
+    /// Another website belongs to what somebody is signed in to here.
+    pub fn add_site(&mut self, site: String) {
+        if !self.sites.is_empty() && !self.sites.contains(&site) {
+            self.sites.push(site);
+        }
     }
 
     /// Only the person uses the page and sees it, until this is taken back. Meanwhile, the AI gets nothing from it.
@@ -245,9 +257,11 @@ impl Tab {
 
     /// Where the page is, if that is another website than the one this tab belongs to.
     async fn strange_host(&self) -> Result<Option<String>> {
-        let Some(site) = &self.site else { return Ok(None) };
+        if self.sites.is_empty() {
+            return Ok(None);
+        }
         let address = self.address().await?;
-        Ok(if address.scheme() == "about" || is_of(site, address.as_str()) {
+        Ok(if address.scheme() == "about" || self.may_use(address.as_str()) {
             None
         } else {
             Some(address.host_str().unwrap_or(address.scheme()).to_owned())
@@ -322,8 +336,9 @@ impl Tab {
         if !matches!(url.scheme(), "http" | "https") {
             return Err(BrowserError::Page("Only web pages can be opened".into()));
         }
-        if let Some(site) = self.site.as_ref().filter(|site| !is_of(site, address)) {
-            return Err(BrowserError::Page(format!("This browser is signed in to {site} and opens nothing else")));
+        if !self.may_use(address) {
+            let sites = self.sites.join(", ");
+            return Err(BrowserError::Page(format!("This browser is signed in to {sites} and opens nothing else")));
         }
         let session = self.front()?.session.clone();
         self.is_anew = true;
@@ -729,7 +744,7 @@ impl Tab {
             .map_err(|error| BrowserError::Protocol(error.to_string()))?;
         let mut sessions: HashMap<String, Page> =
             self.frames.drain(..).map(|frame| (frame.target.clone(), frame)).collect();
-        if self.site.as_ref().is_some_and(|site| !is_of(site, &seen.address)) {
+        if !self.may_use(&seen.address) && !seen.address.starts_with("about:") {
             // It has just gone somewhere else.
             return Ok(Seen { address: seen.address, ..Seen::default() });
         }
@@ -738,7 +753,7 @@ impl Tab {
                 break;
             }
             // Advertisements, for example, could tell the AI to do something with the sign-in.
-            if self.site.as_ref().is_some_and(|site| !is_of(site, &target.url)) {
+            if !self.may_use(&target.url) {
                 continue;
             }
             let frame = match sessions.remove(&target.id) {
@@ -763,11 +778,6 @@ impl Tab {
         self.is_anew = false;
         Ok(seen)
     }
-}
-
-/// Whether an address belongs to a website.
-fn is_of(site: &str, address: &str) -> bool {
-    hub_sites::site(address).as_deref() == Some(site)
 }
 
 /// The number that a step is about.

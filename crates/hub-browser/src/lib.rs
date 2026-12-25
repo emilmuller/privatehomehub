@@ -34,7 +34,7 @@ use uuid::Uuid;
 pub use deed::{Alone, Along, Deed, Plan, Target};
 pub use gate::{Internet, Reach, is_this_computer};
 pub use hub_protocol::ai::page::{Step, Way};
-pub use kept::Profile;
+pub use kept::{Keep, Profile};
 pub use keys::Held;
 use program::{Program, Start};
 use tab::Home;
@@ -160,7 +160,7 @@ impl Browsers {
         }
         let running = program.as_ref().ok_or(BrowserError::Gone)?;
         let home = match profile {
-            Some(profile) => Home::Kept { gate: running.gate.clone(), site: profile.site.clone() },
+            Some(profile) => Home::Kept { gate: running.gate.clone(), sites: profile.sites.clone() },
             None => Home::Clean(self.reach.clone()),
         };
         let tab = Arc::new(Mutex::new(Tab::open(running.connection.clone(), home).await?));
@@ -201,17 +201,16 @@ impl Browsers {
         let program = slot.lock().await;
         let folder = kept::folder(&self.folder, profile.id);
         if program.is_none() && folder.exists() {
-            let profile = profile.clone();
-            if let Ok(Err(error)) = tokio::task::spawn_blocking(move || kept::close(&profile, &folder)).await {
+            if let Err(error) = kept::close(profile, &folder).await {
                 tracing::error!("What a browser remembers couldn't be encrypted: {error}");
             }
         }
     }
 
-    /// Ends the browser of a profile and removes everything it remembers. Its key is up to whoever has it.
-    pub async fn forget(&self, profile: &Profile) {
+    /// Ends the browser of a profile and removes everything it has on the disk. What is kept is up to whoever keeps it.
+    pub async fn forget(&self, profile: Uuid) {
         let mut inner = self.inner.lock().await;
-        let whose = Some(profile.id);
+        let whose = Some(profile);
         inner.open.retain(|(_, its), _| *its != whose);
         inner.front.retain(|_, its| *its != whose);
         let slot = inner.programs.entry(whose).or_default().clone();
@@ -220,8 +219,7 @@ impl Browsers {
         if let Some(program) = program.take() {
             program.forget().await;
         }
-        let _ = tokio::fs::remove_dir_all(kept::folder(&self.folder, profile.id)).await;
-        let _ = tokio::fs::remove_file(&profile.file).await;
+        let _ = tokio::fs::remove_dir_all(kept::folder(&self.folder, profile)).await;
     }
 
     pub async fn stop(&self) {
