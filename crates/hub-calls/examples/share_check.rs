@@ -1,6 +1,7 @@
 //! Shares the windows that have a word in their title, and saves what people see when they choose one and what others would
-//! see: `cargo run -p hub-calls --example share_check -- word folder-for-results`. Says how soon it notices that such a
-//! window was closed. Nothing leaves this computer, and it neither looks at other windows nor names them.
+//! see: `cargo run -p hub-calls --example share_check -- word folder-for-results`. Says how loud the program of the window
+//! is for others, and how soon it notices that the window was closed. Nothing leaves this computer, and it neither looks at
+//! other windows nor names them.
 
 #[cfg(not(windows))]
 fn main() {
@@ -14,6 +15,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         time::{Duration, Instant},
     };
 
+    use hub_audio::{Playback, Plays};
     use hub_video::{Gpu, Image, Screen, VideoError, glimpse, offers};
 
     let mut words = std::env::args().skip(1);
@@ -55,6 +57,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("  others see {}x{} after {:?}", first.width, first.height, began.elapsed());
         save(gpu.show(&first, first.width, first.height)?, format!("{n}-shared.png"))?;
         drop(first);
+        if let Some(program) = offer.program {
+            let mut playback = Playback::open(Plays::Program(program))?;
+            let (began, mut loudest) = (Instant::now(), 0_f32);
+            while began.elapsed() < Duration::from_secs(2) {
+                let sound = playback.next()?.into_iter().flatten().flatten();
+                loudest = sound.fold(loudest, |loudest, it| loudest.max(it.abs()));
+            }
+            println!("  loudest sound for others: {loudest:.5} of 1");
+        }
         println!("  close it now");
         let began = Instant::now();
         let gone = loop {
