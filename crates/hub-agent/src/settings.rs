@@ -1,11 +1,13 @@
 use std::{
-    collections::HashSet,
+    collections::{BTreeMap, HashSet},
     path::PathBuf,
     sync::{Arc, RwLock},
 };
 
-use hub_ai::{Effort, Endpoint, Model, Price, Protocol};
-use hub_protocol::ai::{AiChoice, AiEffort, AiModel, AiProtocol, AiProvider, AiSettings, HouseholdAutonomy};
+use hub_ai::{Effort, Endpoint, Model, Price, Protocol, Usage};
+use hub_protocol::ai::{
+    AiChoice, AiEffort, AiModel, AiProtocol, AiProvider, AiSettings, AiUse, ChosenBy, HouseholdAutonomy,
+};
 use hub_safe::{Safe, write_file};
 
 use crate::standins::Candidate;
@@ -18,6 +20,14 @@ const DAILY_TOKENS: u64 = 2_000_000;
 
 /// Below this there is no room for instructions, tools and a conversation.
 const SMALLEST_WINDOW: u32 = 12_000;
+
+/// What somebody has chosen. The owner decides about the rest, and then the hub.
+#[derive(Debug, Clone, Default)]
+pub struct Wishes {
+    /// For everything without a choice of its own. When it runs at home, their small jobs stay there as well.
+    pub model: Option<String>,
+    pub uses: BTreeMap<AiUse, String>,
+}
 
 /// Which AI the hub uses. It lives in a file of its own and not in a database that an AI can change. The keys of the
 /// providers are not in it but in the safe.
@@ -126,80 +136,86 @@ impl Settings {
         Ok(())
     }
 
-    /// The model with this name, or the default one.
-    pub fn model(&self, name: Option<&str>) -> Option<Model> {
-        self.line(name).into_iter().next().map(|(model, _)| model)
-    }
-
-    /// What people may know about the model with this name, or about the default one.
-    pub fn choice(&self, name: Option<&str>) -> Option<AiChoice> {
-        self.line(name).into_iter().next().map(|(_, choice)| choice)
+    /// Whether the owner has chosen an AI.
+    pub fn has_models(&self) -> bool {
+        !self.choices().is_empty()
     }
 
     /// Whether somebody who chose this model wants what they say to stay at home.
     pub fn is_at_home(&self, name: &str) -> bool {
-        self.choice(Some(name)).is_some_and(|choice| choice.at_home)
+        self.choices().iter().any(|choice| choice.name == name && choice.at_home)
     }
 
     pub fn choices(&self) -> Vec<AiChoice> {
         candidates(&self.get()).into_iter().map(|(_, choice)| choice).collect()
     }
 
-    /// Who can work on something: the model with this name or else the default one, and after it those that step in for
-    /// it. What was meant for a model at home stays there, so only others at home step in for that.
-    pub fn line(&self, name: Option<&str>) -> Vec<Candidate> {
-        let (settings, all) = self.both();
-        let Some(chosen) = named(&all, name).or(all.first()) else { return Vec::new() };
-        let standins = settings.standins.iter().filter_map(|name| named(&all, Some(name)));
-        line_up(chosen.1.at_home, [chosen].into_iter().chain(standins))
+    /// About how many dollars a hundred messages cost, by the name of the model. Free ones are not in it.
+    pub fn cost_of_a_hundred(&self) -> BTreeMap<String, f64> {
+        // A new chat begins with a few thousand tokens, and most answers are a paragraph or two.
+        let one = Usage { input: 4_000, output: 300, ..Usage::default() };
+        let cost = |(model, choice): Candidate| (choice.name, 100. * hub_ai::cost(&model, one));
+        candidates(&self.get()).into_iter().map(cost).filter(|(_, dollars)| *dollars > 0.).collect()
     }
 
-    /// Who does a small job that is about something meant for the model with this name, or else for the default one.
-    pub fn small_line(&self, about: Option<&str>) -> Vec<Candidate> {
-        let (settings, all) = self.both();
-        let Some(chosen) = named(&all, about).or(all.first()) else { return Vec::new() };
-        let small = named(&all, settings.small_model.as_deref());
-        let standins = settings.standins.iter().filter_map(|name| named(&all, Some(name)));
-        with_effort(Effort::Low, line_up(chosen.1.at_home, small.into_iter().chain(standins).chain([chosen])))
+    /// Who can do this kind of work: the model that was chosen for it, and after it those that step in. What was meant for a
+    /// model at home stays there, so only others at home step in for that.
+    pub fn line(&self, what: AiUse, wishes: &Wishes) -> Vec<Candidate> {
+        self.line_and_why(what, wishes).0
     }
 
-    /// Who puts the notes in order: whoever does small jobs, if they can read that much at once.
-    pub fn tidying_line(&self, about: Option<&str>) -> Vec<Candidate> {
-        let small = self.small_line(about).into_iter().filter(|(model, _)| model.context_window >= MUCH);
-        match with_effort(Effort::Medium, small.collect()) {
-            line if line.is_empty() => self.line(about),
-            line => line,
-        }
-    }
-
-    /// The name of the model that does regular work which needs nobody better. None if that is the one that does everything.
-    pub fn routine(&self, about: Option<&str>) -> Option<String> {
-        let first = |line: Vec<Candidate>| line.into_iter().next().map(|(_, choice)| choice.name);
-        let mut small = self.small_line(about);
-        small.retain(|(model, _)| model.context_window >= MUCH);
-        first(small).filter(|small| Some(small) != first(self.line(about)).as_ref())
-    }
-
-    /// Whether this is a small model that has a stronger one behind it.
-    pub fn is_for_routine(&self, name: Option<&str>) -> bool {
+    pub fn line_and_why(&self, what: AiUse, wishes: &Wishes) -> (Vec<Candidate>, ChosenBy) {
         let settings = self.get();
-        let first = settings.models.first().map(|model| &*model.name);
-        name.is_some() && settings.small_model.as_deref() == name && first != name
+        let all = candidates(&settings);
+        let find = |name: Option<&String>| named(&all, name.map(String::as_str));
+        let usual = find(wishes.model.as_ref());
+        let Some(chosen) = usual.or(all.first()) else { return (Vec::new(), ChosenBy::Hub) };
+        let own = (find(wishes.uses.get(&what)), ChosenBy::Person);
+        let home = (find(settings.uses.get(&what)), ChosenBy::Home);
+        let picks = match what.is_small() {
+            true => [
+                own,
+                home,
+                (settings.small_model.as_ref().map_or(Some(chosen), |name| find(Some(name))), ChosenBy::Hub),
+            ],
+            false => [own, (usual, ChosenBy::Default), home],
+        };
+        // Whoever wants something done at home does not want it anywhere else when that model is busy.
+        let is_at_home = |one: Option<&Candidate>| one.is_some_and(|(_, choice)| choice.at_home);
+        let stays = match own.0 {
+            Some(own) => own.1.at_home,
+            None if what.is_small() || usual.is_none() => chosen.1.at_home || is_at_home(home.0),
+            None => chosen.1.at_home,
+        };
+        let fits = |one: &&Candidate| one.1.at_home || !stays;
+        let picked = picks.into_iter().find_map(|(pick, by)| Some((pick.filter(fits)?, by)));
+        let picked = picked.or((!what.is_small()).then_some((chosen, ChosenBy::Hub)));
+        let by = picked.map_or(ChosenBy::Hub, |(_, by)| by);
+        let standins = settings.standins.iter().filter_map(|name| find(Some(name)));
+        // Someone has to do the small jobs, so the usual one is behind all the others there.
+        let last = Some(chosen).filter(|_| what.is_small());
+        let line = line_up(stays, picked.map(|(pick, _)| pick).into_iter().chain(standins).chain(last));
+        let line = match what {
+            // It reads a lot, and nobody waits for it.
+            AiUse::Suggestions | AiUse::Wiki => {
+                let has_room = line.iter().any(|(model, _)| model.context_window >= MUCH);
+                let line = line.into_iter().filter(|(model, _)| !has_room || model.context_window >= MUCH);
+                with_effort(Effort::Medium, line.collect())
+            }
+            what if what.is_small() => with_effort(Effort::Low, line),
+            _ => line,
+        };
+        (line, by)
     }
 
     /// Who searches the web for the others: the small one if it can, because there is a lot to read.
     pub fn searching_line(&self) -> Vec<Candidate> {
-        let (settings, all) = self.both();
+        let settings = self.get();
+        let all = candidates(&settings);
         let small = named(&all, settings.small_model.as_deref());
         let standins = settings.standins.iter().filter_map(|name| named(&all, Some(name)));
         let line = line_up(false, small.into_iter().chain(all.first()).chain(standins));
         with_effort(Effort::Medium, line.into_iter().filter(|(model, _)| model.web_search).collect())
-    }
-
-    fn both(&self) -> (Arc<AiSettings>, Vec<Candidate>) {
-        let settings = self.get();
-        let all = candidates(&settings);
-        (settings, all)
     }
 
     /// In dollars.
@@ -325,6 +341,9 @@ fn check(settings: &AiSettings) -> Result<(), String> {
     if settings.standins.iter().any(|name| !models.contains(name)) {
         return Err("A fallback model isn't in the list".into());
     }
+    if settings.uses.values().any(|name| !models.contains(name)) {
+        return Err("A model that was chosen for a task isn't in the list".into());
+    }
     Ok(())
 }
 
@@ -413,23 +432,57 @@ mod lines {
         line.into_iter().map(|(_, choice)| choice.name).collect()
     }
 
+    fn wants(model: Option<&str>, uses: &[(AiUse, &str)]) -> Wishes {
+        let uses = uses.iter().map(|(what, name)| (*what, name.to_string())).collect();
+        Wishes { model: model.map(Into::into), uses }
+    }
+
     #[test]
     fn what_was_meant_for_a_model_at_home_stays_at_home() {
         let settings = settings("Haiku", &["Haiku", "Little", "Opus"]);
-        assert_eq!(names(settings.line(None)), ["Opus", "Haiku", "Little"]);
-        assert_eq!(names(settings.line(Some("Haiku"))), ["Haiku", "Little", "Opus"]);
-        assert_eq!(names(settings.line(Some("Big"))), ["Big", "Little"]);
+        let line = |what, model| names(settings.line(what, &wants(model, &[])));
+        assert_eq!(line(AiUse::Assistant, None), ["Opus", "Haiku", "Little"]);
+        assert_eq!(line(AiUse::Assistant, Some("Haiku")), ["Haiku", "Little", "Opus"]);
+        assert_eq!(line(AiUse::Assistant, Some("Big")), ["Big", "Little"]);
         // Finding a title means reading what was said.
-        assert_eq!(names(settings.small_line(None)), ["Haiku", "Little", "Opus"]);
-        assert_eq!(names(settings.small_line(Some("Big"))), ["Little", "Big"]);
-        assert_eq!(names(settings.tidying_line(Some("Big"))), ["Little", "Big"]);
+        assert_eq!(line(AiUse::Small, None), ["Haiku", "Little", "Opus"]);
+        assert_eq!(line(AiUse::Small, Some("Big")), ["Little", "Big"]);
+        assert_eq!(line(AiUse::Wiki, Some("Big")), ["Little", "Big"]);
     }
 
     #[test]
     fn nobody_steps_in_unless_the_owner_wants_it() {
         let settings = settings("Haiku", &[]);
-        assert_eq!(names(settings.line(None)), ["Opus"]);
-        assert_eq!(names(settings.small_line(None)), ["Haiku", "Opus"]);
-        assert_eq!(names(settings.line(Some("Little"))), ["Little"]);
+        let line = |what, model| names(settings.line(what, &wants(model, &[])));
+        assert_eq!(line(AiUse::Assistant, None), ["Opus"]);
+        assert_eq!(line(AiUse::Small, None), ["Haiku", "Opus"]);
+        assert_eq!(line(AiUse::Assistant, Some("Little")), ["Little"]);
+    }
+
+    #[test]
+    fn each_kind_of_work_can_have_a_model_of_its_own() {
+        let settings = settings("Haiku", &[]);
+        let mut home = (*settings.get()).clone();
+        home.uses = [(AiUse::Reading, "Little".into()), (AiUse::Coding, "Haiku".into())].into();
+        *settings.current.write().unwrap() = Arc::new(home);
+        let first = |what, wishes: &Wishes| {
+            let (line, by) = settings.line_and_why(what, wishes);
+            (names(line), by)
+        };
+        let nothing = Wishes::default();
+        assert_eq!(first(AiUse::Assistant, &nothing), (vec!["Opus".into()], ChosenBy::Hub));
+        assert_eq!(first(AiUse::Coding, &nothing), (vec!["Haiku".into()], ChosenBy::Home));
+        // The owner wants mail to be read at home, so it isn't read elsewhere when that model is away.
+        assert_eq!(first(AiUse::Reading, &nothing), (vec!["Little".into()], ChosenBy::Home));
+        // What a person wants comes before what the home wants, first for this kind of work and then for everything.
+        let own = wants(Some("Opus"), &[(AiUse::Tasks, "Haiku")]);
+        assert_eq!(first(AiUse::Tasks, &own), (vec!["Haiku".into()], ChosenBy::Person));
+        assert_eq!(first(AiUse::Coding, &own), (vec!["Opus".into()], ChosenBy::Default));
+        assert_eq!(first(AiUse::Reading, &own).1, ChosenBy::Home, "a better one for chats is not meant for this");
+        let at_home = wants(Some("Big"), &[]);
+        assert_eq!(first(AiUse::Small, &at_home), (vec!["Big".into()], ChosenBy::Hub));
+        assert_eq!(first(AiUse::Reading, &at_home), (vec!["Little".into(), "Big".into()], ChosenBy::Home));
+
+        assert_eq!(first(AiUse::Tasks, &nothing), (vec!["Opus".into()], ChosenBy::Hub), "nobody else is picked for it");
     }
 }
