@@ -95,10 +95,7 @@ pub fn happens_at(when: &When, repeat: &Repeat, start: DateTime, viewer: &TimeZo
 /// event really happens: "every full moon" from today on does not begin today.
 pub fn tidy_rule(when: &When, repeat: &Repeat, viewer: &TimeZone) -> Result<(When, Repeat)> {
     check_repeat(when, repeat)?;
-    let repeat = match repeat {
-        Repeat::Rule { rule } => Repeat::Rule { rule: local_until(rule, when)? },
-        other => other.clone(),
-    };
+    let repeat = tidy_end(when, repeat)?;
     let first = next(when, &repeat, 1, viewer)?.into_iter().next();
     let first = first.ok_or_else(|| DateError::Repeat("it never happens".into()))?;
     Ok((first.when, repeat))
@@ -182,10 +179,41 @@ pub fn move_rule(repeat: &Repeat, from: Date, to: Date) -> Repeat {
     moved().unwrap_or_else(|| repeat.clone())
 }
 
+/// The repeat without its last day, and that day if it has one.
+pub fn without_end(repeat: &Repeat) -> (Repeat, Option<Date>) {
+    match repeat {
+        Repeat::Days { days, until } => (Repeat::Days { days: days.clone(), until: None }, *until),
+        Repeat::Rule { rule } => {
+            let until = part(rule, "UNTIL").and_then(|until| until.get(..8)?.parse().ok());
+            (Repeat::Rule { rule: if until.is_some() { without_part(rule, "UNTIL") } else { rule.clone() } }, until)
+        }
+    }
+}
+
+/// Lets it end on this day, whatever ended it before.
+pub fn end_on(when: &When, repeat: &Repeat, last: Date) -> Repeat {
+    match repeat {
+        Repeat::Days { days, .. } => Repeat::Days { days: days.clone(), until: Some(last) },
+        Repeat::Rule { rule } => {
+            let end = match when {
+                When::Days { .. } => basic_date(last),
+                When::Times { .. } => basic_time(last.at(23, 59, 59, 0)),
+            };
+            Repeat::Rule { rule: with_part(&without_part(&without_part(rule, "COUNT"), "UNTIL"), "UNTIL", &end) }
+        }
+    }
+}
+
 type Start = (DateTime, Option<Timestamp>);
 
 /// When an event starts by its rule, from one time up to but not including another, on the clocks of its own zone.
-fn starts(when: &When, repeat: &Repeat, from: DateTime, to: DateTime, viewer: &TimeZone) -> Result<Vec<Start>> {
+pub(crate) fn starts(
+    when: &When,
+    repeat: &Repeat,
+    from: DateTime,
+    to: DateTime,
+    viewer: &TimeZone,
+) -> Result<Vec<Start>> {
     let first = when.start();
     let (from, to) = (from.max(first), to.min(LATEST.to_datetime(Time::midnight())));
     if from >= to {
@@ -244,6 +272,13 @@ fn parse_raw(rule: &str) -> std::result::Result<Rule, occur::Error> {
 
 pub(crate) fn parse(rule: &str) -> Result<Rule> {
     parse_raw(rule).map_err(wrong)
+}
+
+pub(crate) fn tidy_end(when: &When, repeat: &Repeat) -> Result<Repeat> {
+    Ok(match repeat {
+        Repeat::Rule { rule } => Repeat::Rule { rule: local_until(rule, when)? },
+        days @ Repeat::Days { .. } => days.clone(),
+    })
 }
 
 /// Rewrites the end of a rule to the clocks of the event: a date for whole days and a local time for the rest. Other

@@ -102,6 +102,7 @@ hub-import-ui = { path = "crates/hub-import-ui" }
 hub-index = { path = "crates/hub-index" }
 hub-internet = { path = "crates/hub-internet" }
 hub-safe = { path = "crates/hub-safe" }
+hub-repeat-ui = { path = "crates/hub-repeat-ui" }
 hub-screens = { path = "crates/hub-screens" }
 hub-screens-ui = { path = "crates/hub-screens-ui" }
 hub-meaning = { path = "crates/hub-meaning" }
@@ -146,7 +147,7 @@ async-stream = "0.3.6"
 async-trait = "0.1.92"
 aws-lc-rs = "1"
 auto-launch = "0.6.1"
-axum = "0.8.9"
+axum = { version = "0.8.9", features = ["macros"] }
 axum-server = { version = "0.9.2", features = ["tls-rustls-no-provider"] }
 base64 = "0.23.1"
 # Draws what others designed in HTML, without a browser.

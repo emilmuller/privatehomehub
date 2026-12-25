@@ -16,16 +16,19 @@ use uuid::Uuid;
 
 use crate::ChatAi;
 
-pub fn router<S>() -> Router<S>
-where
-    S: Clone + Send + Sync + 'static,
-    Gate: FromRef<S>,
-    ChatAi: FromRef<S>,
-{
+/// What the routes work with.
+#[derive(Clone, FromRef)]
+struct RouterState {
+    gate: Gate,
+    chat_ai: ChatAi,
+}
+
+pub fn router(gate: Gate, chat_ai: ChatAi) -> Router {
     Router::new()
         .route("/chats/{id}/ai/steps/{call}", get(step))
         .route("/chats/{id}/ai/answers/{answer}/request", get(model_request))
         .route("/chats/{id}/ai/pieces/{call}", post(touch_piece))
+        .with_state(RouterState { gate, chat_ai })
 }
 
 type Result<T> = std::result::Result<Json<T>, ApiError>;

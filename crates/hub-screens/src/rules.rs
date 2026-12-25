@@ -10,7 +10,7 @@ use std::{
     time::Duration,
 };
 
-use hub_home::Home;
+use hub_home::{Entry, Home, Journal};
 use hub_live::{Changed, Live};
 use hub_protocol::Audience;
 use hub_vault::Vault;
@@ -51,6 +51,18 @@ impl Known {
 
     fn cares_about(&self, topics: &BTreeSet<Arc<str>>) -> bool {
         self.rules.when.iter().any(|table| topics.contains(table.as_str()))
+    }
+
+    /// Why it ran, for people.
+    fn reason(&self) -> String {
+        let every = self.rules.every.map(|every| match every {
+            Every::Minute => "every minute",
+            Every::Hour => "every hour",
+            Every::Day => "every day",
+        });
+        let when = (!self.rules.when.is_empty()).then_some("whenever its data changes");
+        let times: Vec<_> = every.into_iter().chain(when).collect();
+        format!("{} is checked automatically {}", self.row.name, times.join(" and "))
     }
 
     /// The minute, hour or day it is now, if it cares about that.
@@ -194,7 +206,15 @@ impl Screens {
         if let Err(ScreenError::Refused(words)) = &ran {
             tracing::info!("The rule of {} did nothing: {words}", rule.row.name);
         }
-        Ok(ran?.has_changed)
+        let ran = ran?;
+        if ran.has_changed {
+            let name = &rule.row.name;
+            let title = ran.said.unwrap_or_else(|| format!("{name} changed its data"));
+            let entry = Entry::hub(format!("rule:{}", rule.row.screen), title).because(rule.reason());
+            let journal = Journal::new(self.family.clone(), self.private.clone());
+            journal.write(rule.owner.map(|(owner, _)| owner), entry).await;
+        }
+        Ok(ran.has_changed)
     }
 
     /// Rules are about the home, so its days begin at midnight there.

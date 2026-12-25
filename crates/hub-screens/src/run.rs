@@ -32,7 +32,7 @@ use sqlx::{Connection, PgConnection, postgres::types::Oid};
 use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
 
-use crate::{Brings, ScreenError, check};
+use crate::{Brings, ScreenError, check, dates};
 
 /// People wait for it, so a screen that takes longer is broken.
 const LONGEST: Duration = Duration::from_secs(10);
@@ -113,6 +113,8 @@ pub struct Result {
     pub brings: Brings,
     /// Whether [`Task::Rule`] had anything to put right.
     pub has_changed: bool,
+    /// What that was, in its own words.
+    pub said: Option<String>,
     /// The tables that it used, if somebody wanted to know that.
     pub used: BTreeSet<String>,
 }
@@ -312,6 +314,7 @@ fn about(viewer: &Viewer, audience: Audience, state: &Map<String, Value>) -> Val
         "me": (!viewer.name.is_empty())
             .then(|| json!({ "id": (!viewer.id.is_nil()).then_some(viewer.id), "name": viewer.name })),
         "today": now.to_zoned_datetime(viewer.zone.clone()).date().to_string(),
+        "zone": viewer.zone.iana_name().unwrap_or("UTC"),
         "now": now.to_string(),
         "shared": audience == Audience::Home,
         "audience": whose,
@@ -626,6 +629,10 @@ fn start<'js>(
     queries: mpsc::UnboundedSender<Query>,
 ) -> rquickjs::Result<Seen> {
     let call = move |ctx: Ctx<'js>, place: String, input: String| -> rquickjs::Result<String> {
+        // Nobody has to be asked for these.
+        if place == "dates" {
+            return dates::answer(&input).map_err(|problem| Exception::throw_message(&ctx, &problem));
+        }
         let (reply, answer) = oneshot::channel();
         let sent = queries.send(Query { place, input, reply });
         match sent.ok().and_then(|()| answer.blocking_recv().ok()) {
@@ -669,13 +676,16 @@ fn start<'js>(
         let seen: String = evaluate(ctx, "hub", &ask)?;
         Ok(serde_json::from_str(&seen).unwrap_or_default())
     };
-    let rule = || evaluate::<()>(ctx, "hub", "__hub.rule(typeof rules === 'undefined' ? null : rules)");
+    let rule = || -> rquickjs::Result<Option<String>> {
+        let said: String = evaluate(ctx, "hub", "__hub.rule(typeof rules === 'undefined' ? null : rules)")?;
+        Ok(serde_json::from_str(&said).unwrap_or_default())
+    };
     let changed = || evaluate::<f64>(ctx, "hub", "__hub.changes()");
     let mut seen = Seen::default();
     match task {
         Task::Look if !has_page => return Err(no("It has no page of its own")),
         Task::Rule => {
-            rule()?;
+            seen.said = rule()?;
             seen.has_changed = changed()? > 0.;
         }
         Task::Add(on, doing) => {
@@ -960,6 +970,43 @@ mod tests {
         let dated = check::read(seen, false).unwrap().dated;
         assert_eq!((dated[0].item.title.as_str(), dated[0].day.to_string()), ("2026-12-01", "2026-12-31".into()));
         assert!(dated[0].time.is_some_and(|time| time.hour() == 17) && dated[0].to_move.is_some());
+    }
+
+    #[test]
+    fn what_repeats_is_not_added_only_once() {
+        let planned = |takes: &str| {
+            let code = format!("const view = () => []; const actions = {{ plan({takes}) {{ return 'Added' }} }};");
+            let values = json!({ "title": "Bins", "repeat": { "type": "rule", "rule": "FREQ=WEEKLY" } });
+            let doing = Doing { action: "plan".into(), with: Map::new(), values: values.as_object().cloned().unwrap() };
+            let task = Task::Try(vec![Attempt { doing, on: None }]);
+            let seen = execute(&code, "{}", &task, &[], mpsc::unbounded_channel().0, Arc::default()).unwrap();
+            seen.looks[1]["say"].clone()
+        };
+        assert_eq!(planned("{ title, repeat }"), "Added");
+        assert_eq!(planned("{ title, day }"), "This calendar doesn't support repeats");
+    }
+
+    #[test]
+    fn a_program_knows_when_something_is_due_again() {
+        let title = |code: &str| {
+            let about = r#"{"today":"2026-12-25","zone":"Europe/Oslo"}"#;
+            let code = format!("text([{code}].flat().join(' '))");
+            let seen = execute(&code, about, &Task::Look, &[], mpsc::unbounded_channel().0, Arc::default())?;
+            Ok::<_, String>(seen.looks[0]["parts"][0]["text"].as_str().unwrap_or_default().to_owned())
+        };
+        let saturday = "{ type: 'rule', rule: 'FREQ=WEEKLY;BYDAY=SA' }";
+        assert_eq!(title(&format!("next_day({saturday}, today)")).unwrap(), "2026-12-26");
+        assert_eq!(title(&format!("next_day({saturday}, '2026-12-26', '2026-12-26')")).unwrap(), "2027-01-02");
+        let done = saturday.replace(" }", ", after_done: true }");
+        assert_eq!(
+            title(&format!("next_day({done}, '2026-12-19', today), repeat_text({done})")).unwrap(),
+            "2027-01-01 1 week after completion"
+        );
+        let days = title(&format!("repeat_days({saturday}, '2026-12-19', today, '2027-01-02')"));
+        assert_eq!(days.unwrap(), "2026-12-26 2027-01-02");
+        let twice = "{ type: 'rule', rule: 'FREQ=DAILY;COUNT=2' }";
+        assert_eq!(title(&format!("String(next_day({twice}, today, '2026-12-26'))")).unwrap(), "null");
+        assert!(title("next_day({ type: 'rule', rule: 'now and then' }, today)").unwrap_err().contains("not valid"));
     }
 
     #[test]

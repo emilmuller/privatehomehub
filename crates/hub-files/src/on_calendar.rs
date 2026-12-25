@@ -20,8 +20,8 @@ use crate::{Files, FilesError, Result, Viewer, home_photos::is_screenshot};
 const ALBUM: &str = "album";
 const PERSON: &str = "person";
 
-/// Of each day, when somebody looks at many of them.
-const FEW: usize = 6;
+/// Of each day, when somebody looks at many of them. A large screen has room for so many beside each other.
+const FEW: usize = 12;
 /// When somebody looks at one day. More than this in a day is a photographer.
 const MOST: usize = 1000;
 /// Among how many of the best ones of a day the model looks for what does not belong there.
@@ -142,7 +142,7 @@ impl Files {
         }
         let looked_at = days.values().flat_map(|rows| rows.iter().take(LOOKED_AT));
         let taste = self.taste(looked_at.map(|row| row.blob.as_slice()).collect()).await?;
-        let most = if asked.from.saturating_add(1.day()) >= asked.to { MOST } else { FEW };
+        let is_one_day = asked.from.saturating_add(1.day()) >= asked.to;
         let days = days.into_iter().filter_map(|(day, rows)| {
             let count = rows.len();
             let mut best: Vec<Row> = Vec::new();
@@ -159,7 +159,9 @@ impl Files {
             if best.is_empty() {
                 return None;
             }
-            let photos = best.into_iter().chain(others).take(most).map(|row| row.show(viewer)).collect();
+            // Among many days, nobody looks for screenshots or for the same thing twice. The count includes them.
+            let others = others.into_iter().take(if is_one_day { MOST - best.len() } else { 0 });
+            let photos = best.into_iter().chain(others).map(|row| row.show(viewer)).collect();
             let title = if count == 1 { "1 photo".into() } else { format!("{count} photos") };
             let look = Look::Photos { photos, count: count as u32 };
             Some(Provided { look, ..Provided::new(title, When::Days { first: day, last: day }) })
