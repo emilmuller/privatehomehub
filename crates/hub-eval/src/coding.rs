@@ -17,7 +17,7 @@ use hub_client::protocol::{
     },
     projects::NewProject,
 };
-use hub_local::{Folders, Hands, Pages};
+use hub_local::{Folders, Hands, Pages, Python};
 use include_dir::{Dir, include_dir};
 use tempfile::TempDir;
 use tokio::task::JoinHandle;
@@ -73,7 +73,8 @@ impl Desk {
         folders.choose(&folder)?;
         let chosen = folders.set_freedom(&folder, Freedom::Files)?;
         let computer = Some(hub_local::this_computer(me.device_id, &chosen));
-        let hands = Hands::new(world.emil.ai(), me.device_id, folders, None, Pages::new(place.path().join("browser")));
+        let (pages, python) = (Pages::new(place.path().join("browser")), Python::new(place.path().join("python")));
+        let hands = Hands::new(world.emil.worker(), folders, None, pages, python);
         let app = tokio::spawn(hands.work());
         let project = NewProject { name: name.into(), private: true, computer, ..NewProject::default() };
         let project = Some(world.emil.ai().make_project(&project).await?.id);

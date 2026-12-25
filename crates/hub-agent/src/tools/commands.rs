@@ -9,7 +9,7 @@ use regex_lite::Regex;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Reach {
-    /// It only reads in the folder.
+    /// It only reads in the folder, or tells what the computer is like.
     Looks,
     /// It works in the folder, where changes can be undone.
     Works,
@@ -236,9 +236,6 @@ const LOOKS: &[&str] = &[
     "false",
     "column",
     "pwd",
-    "whoami",
-    "uname",
-    "df",
     "cd",
     "echo",
     "printf",
@@ -280,6 +277,60 @@ const LOOKS: &[&str] = &[
     "out-string",
     "resolve-path",
     "get-filehash",
+];
+
+/// They tell something about the computer and change nothing, whatever they are given.
+const TELL_ABOUT_IT: &[&str] = &[
+    "df",
+    "free",
+    "nproc",
+    "arch",
+    "uname",
+    "uptime",
+    "whoami",
+    "id",
+    "groups",
+    "lscpu",
+    "lsblk",
+    "lsusb",
+    "lspci",
+    "sensors",
+    "sw_vers",
+    "system_profiler",
+    "vm_stat",
+    // Windows
+    "ver",
+    "systeminfo",
+    "get-psdrive",
+    "get-volume",
+    "get-disk",
+    "get-physicaldisk",
+    "get-partition",
+    "get-process",
+    "get-service",
+    "get-computerinfo",
+    "get-netadapter",
+    "get-netipaddress",
+    "get-package",
+    "get-appxpackage",
+    "get-hotfix",
+    "get-pnpdevice",
+    "get-printer",
+];
+
+/// What Windows can be asked for without telling anything secret or starting anything.
+const HARMLESS_CLASSES: &[&str] = &[
+    "win32_logicaldisk",
+    "win32_diskdrive",
+    "win32_operatingsystem",
+    "win32_computersystem",
+    "win32_processor",
+    "win32_physicalmemory",
+    "win32_videocontroller",
+    "win32_battery",
+    "win32_bios",
+    "win32_baseboard",
+    "win32_networkadapter",
 ];
 
 /// The first thing they are given is text and not a file.
@@ -525,6 +576,7 @@ fn reach_of_the_known(words: &[String], is_fed: bool) -> Reach {
         },
         script if RUN_SCRIPTS.contains(&script) && is_fed && first.is_empty() => Reach::Far,
         "find" if goes_far() => Reach::Far,
+        program if tells_about_the_computer(program, given) => Reach::Looks,
         _ if LOOKS.contains(&program.as_str()) => {
             let starts = |starts: &[&str]| given.iter().any(|word| starts.iter().any(|start| word.starts_with(start)));
             let does_more = match program.as_str() {
@@ -555,6 +607,38 @@ fn reach_of_the_known(words: &[String], is_fed: bool) -> Reach {
             if does_more || hides || files.any(leaves) { Reach::Works } else { Reach::Looks }
         }
         _ => Reach::Works,
+    }
+}
+
+/// Whether it only tells something about this computer: how full it is, what is in it, what runs on it.
+fn tells_about_the_computer(program: &str, given: &[String]) -> bool {
+    let is_elsewhere = |word: &String| {
+        let word = word.to_lowercase();
+        ["-computername", "-cimsession", "/s", "//s", "-s"].contains(&word.as_str()) && program != "uname"
+    };
+    if given.iter().any(|word| word.contains('$') || is_elsewhere(word)) {
+        return false;
+    }
+    let only = |allowed: &dyn Fn(&str) -> bool| given.iter().all(|word| allowed(&word.to_lowercase()));
+    match program {
+        "hostname" => given.is_empty(),
+        "ipconfig" => only(&|word| ["/all", "//all"].contains(&word)),
+        "ifconfig" => only(&|word| word == "-a"),
+        "nvidia-smi" => {
+            given.iter().all(|word| word == "-L" || word.starts_with("--query-gpu") || word.starts_with("--format"))
+        }
+        "tasklist" => only(&|word| word.starts_with('/')),
+        // With an `e` between its letters it tells the settings of every program too, and those can be secret.
+        "ps" => !given.iter().any(|word| match is_flag(word) {
+            true => word.contains('E'),
+            false => !word.contains(',') && word.contains('e'),
+        }),
+        "get-ciminstance" | "gcim" | "get-wmiobject" | "gwmi" => {
+            let class = |word: &String| HARMLESS_CLASSES.contains(&word.to_lowercase().as_str());
+            let mut named = given.iter().filter(|word| !is_flag(word)).peekable();
+            named.peek().is_some() && named.all(class)
+        }
+        _ => TELL_ABOUT_IT.contains(&program),
     }
 }
 
@@ -707,6 +791,13 @@ mod tests {
             "Get-ChildItem -Recurse src | Select-String todo",
             "cd web && ls",
             "ls missing 2>&1",
+            "df -h /; free -h",
+            "ps aux --sort=-%mem | head -20",
+            "ps -eo pid,comm,%mem",
+            "hostname && uname -a && nvidia-smi",
+            "Get-PSDrive C | Format-List",
+            "Get-CimInstance -ClassName Win32_VideoController | Select-Object Name",
+            "ipconfig /all",
         ] {
             let judged = judge(command);
             // `npm -v` is one of the few that is not known.
@@ -736,6 +827,11 @@ mod tests {
             ("find . -name '*.tmp' -delete", None),
             ("cat ~/.ssh/config", None),
             ("sed -i s/a/b/ x.txt", None),
+            ("hostname other", Some(vec!["hostname"])),
+            ("ps auxe", Some(vec!["ps"])),
+            ("ipconfig /release", Some(vec!["ipconfig"])),
+            ("Get-CimInstance Win32_Product", Some(vec!["get-ciminstance"])),
+            ("Get-Process -ComputerName other", Some(vec!["get-process"])),
         ] {
             let judged = judge(command);
             assert_eq!(judged.reach, Reach::Works, "{command}");

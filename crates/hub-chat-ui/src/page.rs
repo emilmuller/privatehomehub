@@ -10,12 +10,18 @@ use std::{
 
 use gpui_kit::base::motion::transition;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Entity, ExternalPaths, Pixels, SharedString, Subscription, Window, div, px};
+use gpui_kit::{
+    App, AsyncWindowContext, Context, Entity, ExternalPaths, Pixels, SharedString, Subscription, Task, WeakEntity,
+    Window, div, px,
+};
 use hub_app::{
     Account, DraggedFiles, InTab, Loaded, Thing, failure, go_to_and, keep_in, online, own_window, show as show_thing,
 };
 use hub_client::protocol::{
-    ai::{AiEvent, Answer, Begun, Computer, Content, ConversationState, NewConversation, NewMessage, Notification},
+    ai::{
+        AiEvent, Answer, Begun, Computer, Content, ConversationChange, ConversationState, NewConversation, NewMessage,
+        Notification,
+    },
     projects::{Project, ProjectChange},
 };
 use hub_ui::{
@@ -28,9 +34,9 @@ use uuid::Uuid;
 use crate::{
     ASSISTANT,
     assistant::{Assistant, InView, Trouble, conversation_of},
-    composer::{self, Composer, Said, WIDEST, Where},
+    composer::{self, Composer, Said, WIDEST},
     details::Details,
-    hands,
+    hands::{self, Where},
     jobs::{self, Jobs},
     list::{self, List},
     model::ModelInUse,
@@ -486,23 +492,58 @@ impl Page {
         self.hear(cx);
     }
 
-    /// Lets the AI work in a folder on this computer. That is what a project can have, so a chat without one gets one.
-    fn work_in(&mut self, at: Where, window: &mut Window, cx: &mut Context<Self>) {
-        let chat = self.open_id(cx);
-        match (self.project(cx), at) {
-            (Some(project), Where::New) => self.make_folder_for(&project, cx),
-            (Some(project), Where::Folder(folder)) => self.set_folder(project.id, &folder, cx),
-            (None, Where::New) => {
-                let name = chat.and_then(|chat| self.assistant.read(cx).title_of(chat)).unwrap_or_default();
-                self.ask_new_project(name, Folder::New, chat, window, cx);
+    /// Lets the AI work in a folder. That is what a project can have, so a chat without one gets one.
+    pub(crate) fn work_in(&mut self, at: Where, window: &mut Window, cx: &mut Context<Self>) {
+        let (chat, project) = (self.open_id(cx), self.project(cx));
+        match at {
+            Where::Other => hands::show_computers(cx),
+            Where::Existing(computer) => {
+                let chosen = hands::pick_folder(computer, window, cx);
+                cx.spawn_in(window, async move |this, cx| {
+                    let Some(folder) = chosen.await else { return };
+                    let at = Where::Folder(computer, folder);
+                    let _ = this.update_in(cx, |this, window, cx| this.work_in(at, window, cx));
+                })
+                .detach();
             }
-            (None, Where::Folder(folder)) => self.enter(folder, chat, window, cx),
+            Where::New(computer) => match project {
+                Some(project) => {
+                    let made = hands::new_folder(computer, &project.name, cx);
+                    self.set_folder(project.id, made, cx);
+                }
+                None => {
+                    let name = chat.and_then(|chat| self.assistant.read(cx).title_of(chat)).unwrap_or_default();
+                    self.ask_new_project(name, Folder::New(computer), chat, window, cx);
+                }
+            },
+            Where::Folder(computer, folder) => match project {
+                Some(project) => {
+                    let chosen = hands::choose(computer, folder, cx);
+                    self.set_folder(project.id, chosen, cx);
+                }
+                None => self.enter(computer, folder, chat, window, cx),
+            },
         }
     }
 
     /// Opens the project of a folder, and makes one if there is none. A chat goes along.
-    pub(crate) fn enter(&mut self, folder: PathBuf, chat: Option<Uuid>, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(computer) = hands::choose(&folder, cx) else { return };
+    pub(crate) fn enter(
+        &mut self,
+        computer: Uuid,
+        folder: String,
+        chat: Option<Uuid>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let chosen = hands::choose(computer, folder, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let Some(computer) = Self::or_say(&this, chosen.await, cx) else { return };
+            let _ = this.update_in(cx, |this, window, cx| this.enter_chosen(computer, chat, window, cx));
+        })
+        .detach();
+    }
+
+    fn enter_chosen(&mut self, computer: Computer, chat: Option<Uuid>, window: &mut Window, cx: &mut Context<Self>) {
         let is_it = |project: &&Project| project.computer.as_ref().is_some_and(|other| other.is_same_place(&computer));
         let known = self.assistant.read(cx).projects().find(is_it).map(|project| project.id);
         if let Some(project) = known {
@@ -518,6 +559,12 @@ impl Page {
         .detach();
     }
 
+    /// What a computer answered, or nothing after saying what went wrong.
+    fn or_say<T>(this: &WeakEntity<Self>, answer: hands::Told<T>, cx: &mut AsyncWindowContext) -> Option<T> {
+        let say = |why| this.update(cx, |this, cx| this.assistant.update(cx, |assistant, cx| assistant.fails(why, cx)));
+        answer.map_err(say).ok()
+    }
+
     /// Shows a project that somebody has just made or opened, with the chat that they made it for.
     pub(crate) fn go_on_in(&mut self, project: Uuid, chat: Option<Uuid>, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(chat) = chat {
@@ -530,15 +577,36 @@ impl Page {
         self.write(window, cx);
     }
 
-    pub(crate) fn set_folder(&mut self, project: Uuid, folder: &std::path::Path, cx: &mut Context<Self>) {
-        if let Some(computer) = hands::choose(folder, cx) {
-            self.set_computer(project, computer, cx);
-        }
+    /// Lets a project use a folder as soon as its computer has it ready.
+    fn set_folder(&self, project: Uuid, ready: Task<hands::Told<Computer>>, cx: &mut Context<Self>) {
+        let assistant = self.assistant.clone();
+        cx.spawn(async move |_, cx| {
+            let ready = ready.await;
+            assistant.update(cx, |assistant, cx| match ready {
+                Ok(computer) => {
+                    let change = ProjectChange { computer: Some(computer), ..Default::default() };
+                    assistant.change_project(project, change, cx);
+                }
+                Err(why) => assistant.fails(why, cx),
+            });
+        })
+        .detach();
     }
 
-    pub(crate) fn set_computer(&self, project: Uuid, computer: Computer, cx: &mut Context<Self>) {
-        let change = ProjectChange { computer: Some(computer), ..Default::default() };
-        self.assistant.update(cx, |assistant, cx| assistant.change_project(project, change, cx));
+    /// The same for a chat that works on its own.
+    fn set_workplace(&self, chat: Uuid, ready: Task<hands::Told<Computer>>, cx: &mut Context<Self>) {
+        let assistant = self.assistant.clone();
+        cx.spawn(async move |_, cx| {
+            let ready = ready.await;
+            assistant.update(cx, |assistant, cx| match ready {
+                Ok(computer) => {
+                    let change = ConversationChange { computer: Some(computer), ..Default::default() };
+                    assistant.change(chat, change, cx);
+                }
+                Err(why) => assistant.fails(why, cx),
+            });
+        })
+        .detach();
     }
 
     // Drawing
@@ -564,15 +632,16 @@ impl Page {
                 let composer = cx.new(|cx| Composer::new(place.clone(), window, cx));
                 self.subscriptions.push(cx.subscribe_in(&composer, window, |this, _, said, window, cx| match said {
                     Said::Send(content) => this.say(content.clone(), window, cx),
-                    Said::WorkIn(Where::New) => this.work_in(Where::New, window, cx),
-                    Said::WorkIn(Where::Folder(folder)) => this.work_in(Where::Folder(folder.clone()), window, cx),
+                    Said::WorkIn(place) => this.work_in(place.clone(), window, cx),
                     Said::Freely(freedom) => {
-                        let Some((project, computer)) = this.project(cx).map(|one| one.id).zip(this.computer(cx))
-                        else {
-                            return;
-                        };
-                        if let Some(computer) = hands::set_freedom(&PathBuf::from(&computer.folder), *freedom, cx) {
-                            this.set_computer(project, computer, cx);
+                        let Some(computer) = this.computer(cx) else { return };
+                        let set = hands::set_freedom(&computer, *freedom, cx);
+                        // The folder is that of the project, or else of the chat itself.
+                        let project = this.project(cx).filter(|project| project.computer.is_some());
+                        match (project, this.open_id(cx)) {
+                            (Some(project), _) => this.set_folder(project.id, set, cx),
+                            (None, Some(chat)) => this.set_workplace(chat, set, cx),
+                            (None, None) => {}
                         }
                     }
                     Said::Stop => {

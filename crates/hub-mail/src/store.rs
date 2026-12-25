@@ -306,6 +306,10 @@ pub struct DraftRow {
     pub event_for: Option<Uuid>,
     pub answer: Option<String>,
     pub sent_by_assistant: bool,
+    /// Whether somebody chose when it goes out.
+    pub scheduled: bool,
+    /// Since when it cannot be sent.
+    pub failing_since: Option<SqlTimestamp>,
     pub changed_at: SqlTimestamp,
     /// The conversation of the mail it answers.
     pub thread: Option<Uuid>,
@@ -314,9 +318,10 @@ pub struct DraftRow {
 impl DraftRow {
     pub fn state(&self) -> DraftState {
         match self.state.as_str() {
-            "waiting" => {
-                DraftState::Waiting { until: self.until.map_or(Timestamp::UNIX_EPOCH, |until| until.to_jiff()) }
-            }
+            "waiting" => DraftState::Waiting {
+                until: self.until.map_or(Timestamp::UNIX_EPOCH, |until| until.to_jiff()),
+                problem: self.problem.clone(),
+            },
             "sending" => DraftState::Sending,
             "failed" => DraftState::Failed { reason: self.problem.clone().unwrap_or_default() },
             _ => DraftState::Writing,
@@ -1651,7 +1656,7 @@ impl Store {
     ) -> Result<bool> {
         let (state, until, problem) = match to {
             DraftState::Writing => ("writing", None, None),
-            DraftState::Waiting { until } => ("waiting", Some(until.to_sqlx()), None),
+            DraftState::Waiting { until, problem } => ("waiting", Some(until.to_sqlx()), problem.as_ref()),
             DraftState::Sending => ("sending", None, None),
             DraftState::Failed { reason } => ("failed", None, Some(reason)),
         };
@@ -1670,18 +1675,29 @@ impl Store {
         Ok(changed.rows_affected() > 0)
     }
 
-    /// Whoever sends a draft agrees to what is in it.
-    pub async fn is_sent_by(&self, id: Uuid, reader: Reader) -> Result<()> {
+    /// Whoever sends a draft agrees to what is in it. `scheduled` says whether they chose when it goes out.
+    pub async fn is_sent_by(&self, id: Uuid, reader: Reader, scheduled: bool) -> Result<()> {
         sqlx::query(
-            "update drafts set sent_by_assistant = $3,
+            "update drafts set sent_by_assistant = $3, scheduled = $4, failing_since = null,
                  event_for = case when event is not null or answer is not null then $2 end
              where id = $1",
         )
         .bind(id)
         .bind(reader.person)
         .bind(reader.is_assistant)
+        .bind(scheduled)
         .execute(&self.pool)
         .await?;
+        Ok(())
+    }
+
+    /// Remembers since when it can't be sent.
+    pub async fn is_failing_since(&self, id: Uuid, since: Timestamp) -> Result<()> {
+        sqlx::query("update drafts set failing_since = $2 where id = $1")
+            .bind(id)
+            .bind(since.to_sqlx())
+            .execute(&self.pool)
+            .await?;
         Ok(())
     }
 

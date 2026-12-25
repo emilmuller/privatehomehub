@@ -4,7 +4,7 @@ use std::ops::Range;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Div, ElementId, FontWeight, HighlightStyle, Role, Stateful, div, px};
-use hub_app::{Hit, Reference, words::ago};
+use hub_app::{Hit, Reference, kind_in_words, words::ago};
 use hub_client::protocol::search::Found;
 use hub_files_ui::Shelf;
 use hub_ui::{ActiveStyle, StyledText, high};
@@ -66,7 +66,8 @@ pub fn hit(found: &Found, cx: &App) -> Hit {
     let thing = Reference::from(found);
     let title = if found.title.is_empty() { &found.text } else { &found.title };
     let mut note: Vec<String> = found.page.map(|page| format!("Page {page}")).into_iter().collect();
-    note.extend(Some(&found.within).filter(|within| !within.is_empty()).cloned());
+    // Where it is tells what it is. Without that, an album could pass for the event with the same name.
+    note.push(if found.within.is_empty() { kind_in_words(&found.kind) } else { found.within.clone() });
     note.extend(found.at.map(|at| if found.kind == "event" { on(at) } else { ago(at) }));
     let way = thing.way(cx);
     let mut hit = Hit::new(thing.icon(), title.clone(), note.join(" · "), move |window, cx| {

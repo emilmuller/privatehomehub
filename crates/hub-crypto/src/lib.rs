@@ -11,6 +11,7 @@
 //! Only well reviewed implementations are used: `opaque-ke` and `argon2` for passwords, AWS-LC for the rest.
 
 pub mod account;
+pub mod arrival;
 pub mod away;
 pub mod device;
 pub mod locker;

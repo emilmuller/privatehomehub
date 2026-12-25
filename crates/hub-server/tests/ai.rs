@@ -24,10 +24,10 @@ use common::{
 use data_encoding::BASE64;
 use futures::{Stream, StreamExt};
 use hub_client::{
-    Ai, Chats, Error, Hub as FoundHub, Session,
+    Ai, Arriving, Chats, Error, Hub as FoundHub, Session, Worker,
     messenger::{ChatKind, Position},
     protocol::{
-        Audience, KeepsOrder, Location, ProblemCode,
+        Audience, Bytes, KeepsOrder, Location, ProblemCode,
         about::Fact,
         accounts::NewAccount,
         activity::{By, Filter, ModelRequest, State as Happened},
@@ -39,6 +39,7 @@ use hub_client::{
             Schedule, ScheduleChange, SearchEngine, SkillGoBack, SkillName, WaitsFor, Watch, WebSearch, When,
             browser::{BrowserNews, Glimpse, Hand},
             computer::CommandState,
+            computers::{Ask, FoldersThere, Step, StepsThere, Undone},
             record::{self, Did, Record},
         },
         apps::{Access, Allowed},
@@ -3216,6 +3217,16 @@ async fn it_uses_websites_and_asks_first_once_it_knows_something_private() {
     assert!(anna.ai().browser(chat).await.is_err());
 }
 
+fn hands_in(
+    place: &std::path::Path,
+    worker: hub_client::Worker,
+    folders: Arc<hub_local::Folders>,
+    history: Option<Arc<hub_local::History>>,
+) -> Arc<hub_local::Hands> {
+    let (pages, python) = (hub_local::Pages::new(place.join("browser")), hub_local::Python::new(place.join("python")));
+    hub_local::Hands::new(worker, folders, history, pages, python)
+}
+
 /// A shop where Kari has an account. Returns its address and how often somebody has ordered or deleted something there.
 async fn shop() -> (String, Arc<Mutex<Vec<&'static str>>>) {
     use axum::{
@@ -3428,8 +3439,7 @@ impl TheirComputer {
         let me = owner.me().await.unwrap();
         let folders = Arc::new(hub_local::Folders::open(place.path().join("folders.json"), me.user_id));
         let computer = hub_local::this_computer(me.device_id, &folders.choose(folder).unwrap());
-        let pages = hub_local::Pages::new(place.path().join("browser"));
-        (computer, hub_local::Hands::new(owner.ai(), me.device_id, folders, None, pages))
+        (computer, hands_in(place.path(), owner.worker(), folders, None))
     }
 
     /// A conversation in a project with the folder. Returns both.
@@ -3478,7 +3488,7 @@ async fn it_works_in_a_folder_on_the_persons_own_computer() {
     // Nobody can offer a computer that is not theirs.
     let elsewhere = Computer { device_id: Uuid::now_v7(), ..there.computer.clone() };
     let new = NewProject { name: "Theirs".into(), computer: Some(elsewhere), ..Default::default() };
-    assert_eq!(refusal(ai.make_project(&new).await.unwrap_err()), ProblemCode::BadRequest);
+    assert_eq!(refusal(ai.make_project(&new).await.unwrap_err()), ProblemCode::NotFound);
 
     // The app only comes when the AI is already waiting for it.
     let (project, id) = there.start(&ai, Freedom::Ask).await;
@@ -3488,7 +3498,7 @@ async fn it_works_in_a_folder_on_the_persons_own_computer() {
             && details.conversation.state == ConversationState::Waiting
     })
     .await;
-    assert!(details.conversation.problem.unwrap().contains("Waiting for your computer"));
+    assert!(details.conversation.problem.unwrap().contains("Waiting for “"));
     let app = tokio::spawn(there.hands.clone().work());
 
     // Looking needs no yes, but it would come too early while the change before it still waits for one.
@@ -3621,11 +3631,257 @@ async fn the_person_decides_how_freely_it_works_in_a_folder() {
     let details = until_idle(&ai, id).await;
     assert_eq!(answers(&details).last().unwrap(), "Still waiting.");
     assert!(results(&details).last().unwrap().0.contains("Still running in the background"), "{details:?}");
-    there.hands.stop_command(id, details.commands[0].number);
+    let stop = Ask::StopCommand { conversation: id, number: details.commands[0].number };
+    let () = there.hands.answer(stop).await.unwrap();
     until(&ai, id, "the end of the command", |details| details.commands[0].state == CommandState::Stopped).await;
     // That is no reason to begin to work again.
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!(answers(&ai.conversation(id).await.unwrap()).last().unwrap(), "Still waiting.");
+    app.abort();
+}
+
+/// Somebody starts the helper on another computer and types the code that it shows into their app.
+async fn connect(hub: &TestHub, owner: &Session) -> Worker {
+    let there = FoundHub::find(&hub.running.address.to_string()).await.unwrap();
+    let arriving = Arriving::at(&there).await.unwrap();
+    let id = owner.arriving_computers().await.unwrap()[0].id;
+    let (wanted, choosing) = tokio::join!(arriving.wanted(), owner.choose_computer(id));
+    let (wanted, choosing) = (wanted.unwrap().unwrap(), choosing.unwrap());
+    assert!(
+        wanted.by.starts_with("Emil") && choosing.is_code(&wanted.code) && !choosing.is_code("12"),
+        "{} {}",
+        wanted.by,
+        wanted.code
+    );
+    assert_eq!(owner.arriving_computers().await.unwrap(), []);
+    let (worker, allowed) = tokio::join!(arriving.allowed(), choosing.allow());
+    allowed.unwrap();
+    worker.unwrap().unwrap()
+}
+
+#[tokio::test]
+async fn it_works_on_a_computer_that_somebody_chooses_from_another_one() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let command = "echo building; sleep 2; echo built > app.txt; sleep 30; echo late";
+    model(&emil, 100_000, move |seen| match seen.last().as_str() {
+        last if last.contains("Build it") => call("run_command", json!({ "command": command, "purpose": "Building" })),
+        last if last.contains("late") || last.contains("Stopped") => {
+            call("write_file", json!({ "path": "app.txt", "text": "better" }))
+        }
+        _ => say("It's built."),
+    })
+    .await;
+
+    // The computer belongs to whoever types its code, and can do nothing but work.
+    let worker = connect(&hub, &emil).await;
+    let saved = serde_json::to_value(worker.save()).unwrap();
+    let as_app = json!({
+        "addresses": saved["addresses"], "hub_key": saved["hub_key"], "device_key": saved["device_key"],
+        "username": "emil", "open": { "token": saved["token"], "account_key": Bytes(vec![7; 32]) },
+    });
+    let as_app = Session::restore(serde_json::from_value(as_app).unwrap()).await.unwrap();
+    assert_eq!(refusal(as_app.me().await.unwrap_err()), ProblemCode::NotAllowed);
+    assert_eq!(refusal(as_app.ai().projects().await.unwrap_err()), ProblemCode::NotAllowed);
+    let place = tempfile::tempdir().unwrap();
+    let projects = place.path().join("work");
+    std::fs::create_dir_all(projects.join("shop")).unwrap();
+    std::fs::write(projects.join("shop/index.html"), "<p>").unwrap();
+    let folders = Arc::new(hub_local::Folders::open(place.path().join("folders.json"), Uuid::nil()));
+    let history = Arc::new(hub_local::History::open(&place.path().join("history.redb")).unwrap());
+    let hands = hands_in(place.path(), worker, folders.clone(), Some(history));
+    let work = tokio::spawn(hands.work());
+
+    // Only its owner sees it, and only sees into it if they have allowed that there.
+    let on = async |ai: &Ai| {
+        for _ in 0..100 {
+            if let Some(there) = ai.computers().await.unwrap().into_iter().find(|computer| computer.is_on) {
+                return there;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("the computer never came");
+    };
+    let ai = emil.ai();
+    let there = on(&ai).await;
+    assert!(there.is_helper && !there.about.is_shared && !there.about.system.is_empty(), "{there:?}");
+    assert_eq!(anna.ai().computers().await.unwrap(), []);
+    let look = Ask::Folders { folder: Some(projects.to_str().unwrap().into()) };
+    let refused = anna.ai().ask_computer::<FoldersThere>(there.id, &look).await.unwrap_err();
+    assert_eq!(refusal(refused), ProblemCode::NotFound);
+    let refused = ai.ask_computer::<FoldersThere>(there.id, &look).await.unwrap_err();
+    assert!(refused.to_string().contains("can't be used from your other devices"), "{refused}");
+    folders.share(true).unwrap();
+    let seen: FoldersThere = ai.ask_computer(there.id, &look).await.unwrap();
+    assert!(seen.folders[0].name == "shop" && seen.folders[0].is_project, "{seen:?}");
+
+    // They choose a folder there and close the app while it works.
+    let computer = Computer {
+        device_id: there.id,
+        name: String::new(),
+        folder: seen.folders[0].path.clone(),
+        platform: String::new(),
+        freedom: Freedom::Everything,
+        is_own: false,
+    };
+    let new = NewProject { name: "Shop".into(), private: true, computer: Some(computer), ..Default::default() };
+    let project = ai.make_project(&new).await.unwrap();
+    assert_eq!(project.computer.as_ref().unwrap().name, there.name);
+    let id = ai.start(&NewConversation { project: Some(project.id), ..Default::default() }).await.unwrap().id;
+    ai.say(id, "Build it").await.unwrap();
+    until(&ai, id, "a running command", |details| !details.commands.is_empty()).await;
+    drop((ai, emil));
+    let app = projects.join("shop/app.txt");
+    for _ in 0..100 {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        if app.exists() {
+            break;
+        }
+    }
+    assert_eq!(std::fs::read_to_string(&app).unwrap(), "built\n");
+
+    // On another device they see how it goes, stop it, and undo what came of it.
+    let found = FoundHub::find(&hub.running.address.to_string()).await.unwrap();
+    let phone = found.sign_in("emil", "correct horse").await.unwrap();
+    let ai = phone.ai();
+    let details = ai.conversation(id).await.unwrap();
+    let running = &details.commands[0];
+    assert!(running.state == CommandState::Running && running.printed.contains("building"), "{details:?}");
+    let stop = Ask::StopCommand { conversation: id, number: running.number };
+    let () = ai.ask_computer(there.id, &stop).await.unwrap();
+    let details = until_idle(&ai, id).await;
+    assert_eq!(answers(&details).last().unwrap(), "It's built.");
+    let calls = details.entries.iter().filter_map(|entry| match &entry.body {
+        EntryBody::Result { call, .. } => Some(Step { conversation: id, call: call.clone() }),
+        _ => None,
+    });
+    let steps: Vec<_> = calls.collect();
+    let changed: StepsThere = ai.ask_computer(there.id, &Ask::Steps { steps: steps.clone() }).await.unwrap();
+    assert!(changed.changes[0].path == "app.txt" && changed.is_undone == Some(false), "{changed:?}");
+    let undo = Ask::Undo { folder: seen.folders[0].path.clone(), steps, again: false, anyway: false };
+    let undone: Undone = ai.ask_computer(there.id, &undo).await.unwrap();
+    assert!(undone == Undone::Done(vec!["app.txt".into()]) && !app.exists());
+
+    // Once it is signed out it stops, and it is not theirs any more.
+    phone.sign_out_device(there.id).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(10), work).await.unwrap().unwrap();
+    assert_eq!(ai.computers().await.unwrap(), []);
+}
+
+/// Needs the internet for Python itself.
+#[tokio::test]
+async fn it_makes_things_in_any_conversation() {
+    let hub = TestHub::start().await;
+    let emil = owner(&hub).await;
+    // Two dots, without any package.
+    let code = "import zlib, struct\n\
+        part = lambda kind, data: struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data))\n\
+        head = struct.pack('>IIBBBBB', 2, 1, 8, 2, 0, 0, 0)\n\
+        rows = zlib.compress(b'\\0' + b'\\xff\\0\\0' * 2)\n\
+        open('red.png', 'wb').write(b'\\x89PNG\\r\\n\\x1a\\n' + part(b'IHDR', head) + part(b'IDAT', rows) + part(b'IEND', b''))";
+    let draw = call("run_python", json!({ "purpose": "Drawing", "code": code }));
+    model(&emil, 100_000, move |seen| match seen.last().as_str() {
+        last if last.contains("Draw") => draw.clone(),
+        last if last.contains("no commands") => call("open_tools", json!({ "groups": ["computer"] })),
+        last if last.contains("ready to use") => call("run_command", json!({ "command": "echo two > two.txt" })),
+        last if last.contains("Mac") => {
+            call("use_computer", json!({ "their_folder": true, "why": "Where is the app?" }))
+        }
+        last if last.contains("The person has chosen") => call("list_files", json!({})),
+        last if last.contains("Nowhere") => {
+            call("use_computer", json!({ "computer": "Fridge", "their_folder": true, "why": "Cooling." }))
+        }
+        _ => say("Here it is."),
+    })
+    .await;
+    let ai = emil.ai();
+
+    // Without a computer it says what would help.
+    let id = new_chat(&ai).await;
+    ai.say(id, "Draw something red").await.unwrap();
+    let details = until_idle(&ai, id).await;
+    let (output, failed) = results(&details).pop().unwrap();
+    assert!(failed && output.contains("open the hub's app on a computer"), "{output}");
+
+    let place = tempfile::tempdir().unwrap();
+    let me = emil.me().await.unwrap();
+    let folders = hub_local::Folders::open(place.path().join("folders.json"), me.user_id);
+    let folders = Arc::new(folders.with_documents(place.path().join("Documents")));
+    let history = Arc::new(hub_local::History::open(&place.path().join("history.redb")).unwrap());
+    let app = tokio::spawn(hands_in(place.path(), emil.worker(), folders.clone(), Some(history)).work());
+    while !ai.computers().await.unwrap().iter().any(|computer| computer.is_on) {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    // With one it gets a folder and Python, and nobody has to do anything for that.
+    ai.say(id, "Draw it again").await.unwrap();
+    let details = until_idle(&ai, id).await;
+    let (output, failed) = results(&details).pop().unwrap();
+    assert!(!failed && output.contains("red.png is new"), "{output}");
+    let drawn = details.entries.iter().find_map(|entry| match &entry.body {
+        EntryBody::Result { pictures, changes, .. } if !pictures.is_empty() => Some((pictures, changes)),
+        _ => None,
+    });
+    let (pictures, changes) = drawn.unwrap();
+    assert_eq!((pictures[0].file.as_deref(), changes[0].path.as_str()), (Some("red.png"), "red.png"));
+    let own = details.conversation.computer.unwrap();
+    assert!(own.is_own && own.device_id == me.device_id, "{own:?}");
+    assert_eq!(std::path::Path::new(&own.folder), place.path().join("Documents/Assistant/A fitting title"));
+    // It has made all of that itself, so the conversation knows nothing private.
+    let mut books = common::books(&hub, emil.me().await.unwrap().user_id).await;
+    assert!(!is_private(&mut books, id).await);
+
+    // Commands can reach more than the folder, so they need a yes. It counts for the same command in every chat.
+    ai.say(id, "Why no commands?").await.unwrap();
+    let details = until(&ai, id, "a question", asks).await;
+    let opened = results(&details).pop().unwrap().0;
+    assert!(opened.contains(&format!("You work in {}", own.folder)) && opened.contains("red.png"), "{opened}");
+    ai.answer(details.calls[0].id, &Answer::AllowAlways).await.unwrap();
+    until_idle(&ai, id).await;
+    assert_eq!(
+        std::fs::read_to_string(place.path().join("Documents/Assistant/A fitting title/two.txt")).unwrap(),
+        "two\n"
+    );
+    let other = new_chat(&ai).await;
+    ai.say(other, "Why no commands?").await.unwrap();
+    let details = until_idle(&ai, other).await;
+    // It gets its folder with the first command and not before.
+    assert!(results(&details)[0].0.contains("in a new folder for this conversation"), "{details:?}");
+    assert_eq!(std::fs::read_dir(place.path().join("Documents/Assistant")).unwrap().count(), 2);
+
+    // One of their folders needs a click, and then everything works there.
+    let mine = place.path().join("app");
+    std::fs::create_dir(&mine).unwrap();
+    std::fs::write(mine.join("main.swift"), "print(1)").unwrap();
+    ai.say(id, "Now on my Mac").await.unwrap();
+    let details =
+        until(&ai, id, "a question", |details| details.calls.iter().any(|call| call.waits_for.is_some())).await;
+    let Some(WaitsFor::Folder { question, computer }) = &details.calls[0].waits_for else { panic!("{details:?}") };
+    assert_eq!((question.as_str(), computer.as_deref()), ("Where is the app?", None));
+    let chosen = hub_local::this_computer(me.device_id, &folders.choose(&mine).unwrap());
+    ai.answer(details.calls[0].id, &Answer::Folder { computer: chosen.clone() }).await.unwrap();
+    let details = until_idle(&ai, id).await;
+    assert_eq!(details.conversation.computer, Some(chosen));
+    assert!(results(&details).pop().unwrap().0.contains("main.swift"), "{details:?}");
+    assert!(is_private(&mut books, id).await);
+    ai.say(id, "Nowhere").await.unwrap();
+    let details = until_idle(&ai, id).await;
+    assert!(results(&details).pop().unwrap().0.contains("No computer of the person is called “Fridge”"), "{details:?}");
+
+    // Another device of theirs can only use this one once that is allowed here.
+    let found = FoundHub::find(&hub.running.address.to_string()).await.unwrap();
+    let phone = found.sign_in("emil", "correct horse").await.unwrap().ai();
+    let id = new_chat(&phone).await;
+    phone.say(id, "Draw from my phone").await.unwrap();
+    let details = until_idle(&phone, id).await;
+    let (output, failed) = results(&details).pop().unwrap();
+    assert!(failed && output.contains("not allowed for this chat"), "{output}");
+    folders.share(true).unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    phone.say(id, "Draw it now").await.unwrap();
+    let details = until_idle(&phone, id).await;
+    let (output, failed) = results(&details).pop().unwrap();
+    assert!(!failed && output.contains("red.png is new"), "{output}");
     app.abort();
 }
 

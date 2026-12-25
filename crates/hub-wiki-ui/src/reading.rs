@@ -78,6 +78,8 @@ pub struct Reading {
 /// A page, ready to be drawn.
 struct Laid {
     page: Arc<WikiPage>,
+    /// What each source is called on the page.
+    numbers: Vec<u32>,
     pieces: Vec<Piece>,
     targets: Arc<Vec<Target>>,
     /// By what is written in them, so that nothing flickers when another line changes.
@@ -105,7 +107,8 @@ enum Edited {
 
 impl Laid {
     fn new(page: WikiPage, before: Option<&Self>, cx: &mut App) -> Self {
-        let (pieces, targets) = pieces(&page);
+        let numbers = source::numbers(&page.sources);
+        let (pieces, targets) = pieces(&page, &numbers);
         let mut texts = HashMap::new();
         let blocks = pieces.iter().flat_map(|piece| match piece {
             Piece::Block(block) => std::slice::from_ref(block),
@@ -116,7 +119,7 @@ impl Laid {
             let text = known.unwrap_or_else(|| cx.new(|cx| TextViewState::markdown(&ready(&block.markdown), cx)));
             texts.insert(block.markdown.clone(), text);
         }
-        Self { page: Arc::new(page), pieces, targets: Arc::new(targets), texts }
+        Self { page: Arc::new(page), numbers, pieces, targets: Arc::new(targets), texts }
     }
 
     fn line(&self, number: u32) -> Option<&WikiLine> {
@@ -617,7 +620,9 @@ impl Reading {
             cx.notify();
         }));
         let done = if matches!(edit.what, Edited::Line(_)) { "Save" } else { "Add" };
-        let done = Button::new("save-line", done).primary().small().busy(self.is_busy);
+        // A line that has no words any more goes away, but there is nothing to add without any.
+        let is_nothing = matches!(edit.what, Edited::After(_)) && edit.text.read(cx).value().trim().is_empty();
+        let done = Button::new("save-line", done).primary().small().busy(self.is_busy).disabled(is_nothing);
         let done = done.on_click(cx.listener(|this, _, _, cx| this.write_done(cx)));
         div()
             .relative()
@@ -720,17 +725,20 @@ impl Reading {
         }
         let style = cx.style();
         let c = &style.colors;
+        let lit = self.lit.and_then(|lit| laid.numbers.get(lit as usize - 1));
         let rows: Vec<AnyElement> = laid
             .page
             .sources
             .iter()
+            .zip(&laid.numbers)
             .enumerate()
-            .map(|(at, source)| {
+            .filter(|(at, (_, number))| !laid.numbers[..*at].contains(number))
+            .map(|(at, (source, shown))| {
                 let number = at as u32 + 1;
                 let leads = source.kind == "memo" || source::way(source, cx).is_some();
                 let row = div()
                     .id(("source", at))
-                    .when(self.lit == Some(number), |this| this.anchor_scroll(Some(self.lit_at.clone())).bg(c.selected))
+                    .when(lit == Some(shown), |this| this.anchor_scroll(Some(self.lit_at.clone())).bg(c.selected))
                     .flex()
                     .items_center()
                     .gap(px(12.))
@@ -744,7 +752,7 @@ impl Reading {
                             .text_right()
                             .text_caption(&style)
                             .text_color(c.text_tertiary)
-                            .child(SharedString::from(number.to_string())),
+                            .child(SharedString::from(shown.to_string())),
                     )
                     .child(source::icon(source).size(px(17.)).flex_none().text_color(c.text_secondary))
                     .child(

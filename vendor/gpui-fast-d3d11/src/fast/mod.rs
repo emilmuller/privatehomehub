@@ -22,6 +22,7 @@ pub(crate) mod occlusion;
 pub(crate) mod opaque_tiles;
 pub(crate) mod partial;
 pub mod popup_surface;
+pub mod ready_textures;
 pub(crate) mod rounded_clip;
 pub mod shared_textures;
 pub mod written_textures;
@@ -99,6 +100,7 @@ pub(crate) fn on_device_removed(status: i32) {
 /// headless (`fast::dynamic_textures::release_device`).
 pub fn release_dynamic_texture_device() {
     dynamic_textures::release_device();
+    ready_textures::clear();
 }
 
 /// The current back-buffer dimensions reported by the window's DXGI swap chain,

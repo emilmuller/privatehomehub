@@ -512,6 +512,7 @@ impl D3D11Renderer {
         if !crate::fast::partial::draw(self, scene, background_appearance)? {
             self.render(scene, clear_color(background_appearance))?;
         }
+        crate::fast::ready_textures::sweep();
         self.present()
     }
 

@@ -10,6 +10,11 @@ use image::{ImageFormat, ImageReader, codecs::jpeg::JpegEncoder, imageops::Filte
 const LONGEST_SIDE: u32 = 1568;
 const LARGEST: usize = 1_500_000;
 
+/// By its name.
+pub fn is_one(path: &str) -> bool {
+    ImageFormat::from_path(path).is_ok_and(|format| format.can_read())
+}
+
 /// Nothing when it is not a picture. With its real size.
 pub fn read(bytes: &[u8]) -> Option<Result<(Picture, u32, u32), String>> {
     let format = image::guess_format(bytes).ok()?;
@@ -25,7 +30,7 @@ pub fn read(bytes: &[u8]) -> Option<Result<(Picture, u32, u32), String>> {
     };
     if is_known && width.max(height) <= LONGEST_SIDE && bytes.len() <= LARGEST {
         let data = BASE64_STANDARD.encode(bytes);
-        return Some(Ok((Picture { media_type: media_type.into(), data }, width, height)));
+        return Some(Ok((Picture { media_type: media_type.into(), data, file: None }, width, height)));
     }
     let picture = image::load_from_memory_with_format(bytes, format).map_err(|error| error.to_string());
     Some(picture.and_then(|picture| Ok((shrink(&picture)?, width, height))))
@@ -36,12 +41,12 @@ pub fn of_a_page(jpeg: &[u8], width: u32) -> Result<Picture, String> {
     let wrong = |error: image::ImageError| error.to_string();
     let picture = image::load_from_memory_with_format(jpeg, ImageFormat::Jpeg).map_err(wrong)?;
     if picture.width() <= width && picture.height() <= LONGEST_SIDE {
-        return Ok(Picture { media_type: "image/jpeg".into(), data: BASE64_STANDARD.encode(jpeg) });
+        return Ok(Picture { media_type: "image/jpeg".into(), data: BASE64_STANDARD.encode(jpeg), file: None });
     }
     let small = picture.resize(width.min(LONGEST_SIDE), LONGEST_SIDE, FilterType::Triangle);
     let mut out = Cursor::new(Vec::new());
     small.write_with_encoder(JpegEncoder::new_with_quality(&mut out, 85)).map_err(wrong)?;
-    Ok(Picture { media_type: "image/jpeg".into(), data: BASE64_STANDARD.encode(out.into_inner()) })
+    Ok(Picture { media_type: "image/jpeg".into(), data: BASE64_STANDARD.encode(out.into_inner()), file: None })
 }
 
 fn shrink(picture: &image::DynamicImage) -> Result<Picture, String> {
@@ -58,5 +63,5 @@ fn shrink(picture: &image::DynamicImage) -> Result<Picture, String> {
         small.to_rgb8().write_to(&mut out, ImageFormat::Jpeg).map_err(|error| error.to_string())?;
         media_type = "image/jpeg";
     }
-    Ok(Picture { media_type: media_type.into(), data: BASE64_STANDARD.encode(out.into_inner()) })
+    Ok(Picture { media_type: media_type.into(), data: BASE64_STANDARD.encode(out.into_inner()), file: None })
 }

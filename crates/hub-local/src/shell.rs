@@ -1,6 +1,8 @@
 //! What commands run in.
 
 use std::path::{Path, PathBuf};
+#[cfg(unix)]
+use std::{collections::HashMap, ffi::OsString, process::Stdio, sync::LazyLock, time::Duration};
 
 use tokio::process::Command;
 
@@ -107,6 +109,8 @@ impl Shell {
             Self::PowerShell(place) => power_shell(place.clone(), &names, text),
             Self::WindowsPowerShell => power_shell("powershell.exe".into(), &names, text),
         };
+        #[cfg(unix)]
+        command.envs(&*OF_THE_PERSON);
         command.envs(NOBODY_IS_THERE);
         command
     }
@@ -123,8 +127,43 @@ impl Shell {
     }
 }
 
+/// What the person has set up for their own commands, such as where Homebrew, Node.js or Rust are. A program that was not
+/// started in a terminal does not know any of it.
+#[cfg(unix)]
+static OF_THE_PERSON: LazyLock<HashMap<OsString, OsString>> = LazyLock::new(|| {
+    use std::os::unix::ffi::OsStringExt;
+    /// What the files of the person print by themselves comes before this.
+    const BEGIN: &str = "--- hub ---";
+    /// Only true for the shell that was asked.
+    const NOT_THEIRS: [&str; 5] = ["PWD", "OLDPWD", "SHLVL", "_", "TERM"];
+    let usual = if cfg!(target_os = "macos") { "/bin/zsh" } else { "/bin/bash" };
+    let shell = std::env::var_os("SHELL").filter(|shell| !shell.is_empty()).unwrap_or_else(|| usual.into());
+    let mut asked = std::process::Command::new(shell);
+    asked.args(["-ilc", &format!("echo '{BEGIN}'; env -0")]);
+    asked.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+    // It must not take over the terminal that this was started in.
+    std::os::unix::process::CommandExt::process_group(&mut asked, 0);
+    let said = crate::about::output_within(&mut asked, Duration::from_secs(10)).unwrap_or_default();
+    let begin = [BEGIN.as_bytes(), b"\n"].concat();
+    let Some(at) = said.windows(begin.len()).position(|part| part == begin) else { return HashMap::new() };
+    let all = said[at + begin.len()..].split(|byte| *byte == 0).filter_map(|one| {
+        let (name, value) = one.split_at(one.iter().position(|byte| *byte == b'=')?);
+        Some((OsString::from_vec(name.to_vec()), OsString::from_vec(value[1..].to_vec())))
+    });
+    all.filter(|(name, _)| NOT_THEIRS.iter().all(|not| name != not)).collect()
+});
+
+/// Where a program is that commands can use.
+pub fn find(program: &str) -> Option<PathBuf> {
+    #[cfg(unix)]
+    if let Some(path) = OF_THE_PERSON.get(std::ffi::OsStr::new("PATH")) {
+        return which::which_in(program, Some(path), "/").ok();
+    }
+    which::which(program).ok()
+}
+
 pub fn is_installed(program: &str) -> bool {
-    which::which(program).is_ok_and(|place| !(program.starts_with("python") && only_opens_the_store(&place)))
+    find(program).is_some_and(|place| !(program.starts_with("python") && only_opens_the_store(&place)))
 }
 
 /// Windows has something called python that is none. The real one can lie in the same folder, but never alone.
