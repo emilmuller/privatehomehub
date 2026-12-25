@@ -1,7 +1,7 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Entity, Subscription, Window, div, px};
 use hub_client::protocol::ai::ConversationState;
-use hub_ui::{ActiveStyle, Light, StyledText};
+use hub_ui::{ActiveStyle, AssistantIcon, StyledText};
 
 use crate::{assistant::Assistant, page};
 
@@ -44,7 +44,7 @@ impl Render for AtHand {
                 .rounded(style.metrics.control_radius)
                 .hover(|this| this.bg(c.subtle_hover))
                 .on_click(move |_, _, cx| page::show(id, cx))
-                .child(Light::new("at-hand-light", px(12.)).working(is_working))
+                .child(AssistantIcon::new("at-hand-light", px(12.)).working(is_working))
                 .child(div().flex_1().min_w_0().truncate().text_body(&style).child(words))
         }))
     }

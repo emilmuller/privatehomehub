@@ -16,8 +16,8 @@ use hub_house_ui::{AtHome, HOUSE};
 use hub_messages_ui::SharingPill;
 use hub_screens_ui::Screens;
 use hub_ui::{
-    ActiveStyle, Backdrop, Busy, Icon, Light, Outlook, Picked, Profile, Scene, StyledText, Tile, Toolbar, front,
-    glance, has_scene, melt, menu, motion::Rise, outlook, over_photo, pane, smooth, two_lines,
+    ActiveStyle, AssistantIcon, Backdrop, Busy, Icon, Outlook, Picked, Profile, Scene, StyledText, Tile, Toolbar,
+    front, glance, has_scene, melt, menu, motion::Rise, outlook, over_photo, pane, smooth, two_lines,
 };
 use jiff::ZonedDateTime;
 
@@ -301,7 +301,7 @@ impl Home {
         if let NewVersion::Here { news, .. } = cx.global::<NewVersion>() {
             let small = news.first().cloned().unwrap_or_else(|| "Your open windows will be restored".into());
             let use_it = |_: &ClickEvent, _: &mut Window, cx: &mut App| updates::use_it(cx);
-            lines.push(line("new-version", Icon::Sparkle, "Update the app", small, use_it, cx));
+            lines.push(line("new-version", Icon::Refresh, "Update the app", small, use_it, cx));
         }
         // The hub works without it, but much of what it says about the day only fits once it knows.
         let nobody_said = *cx.global::<HomeLocation>() == HomeLocation::Nowhere;
@@ -401,7 +401,7 @@ fn ask_field(has_room: bool, cx: &App) -> impl IntoElement {
                 .hover(move |this| this.bg(over))
                 .active(move |this| this.bg(pressed)),
         )
-        .child(Light::new("ask-light-itself", px(18.)))
+        .child(AssistantIcon::new("ask-light-itself", px(18.)))
         .child(
             div()
                 .flex_1()

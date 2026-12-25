@@ -19,7 +19,7 @@ use gpui_kit::{
 use hub_app::online;
 use hub_client::protocol::ai::page::Device;
 use hub_local::{Held, Press, Sight, Size, View, size};
-use hub_ui::{ActiveStyle, Button, Icon, Light, StyledText};
+use hub_ui::{ActiveStyle, AssistantIcon, Button, Icon, StyledText};
 use image::Frame;
 use tokio::sync::broadcast::error::RecvError;
 use uuid::Uuid;
@@ -368,7 +368,9 @@ impl Preview {
         let c = &style.colors;
         let Some(image) = self.image.clone() else {
             let waits = div().size_full().flex().items_center().justify_center();
-            return waits.child(Light::new("comes", px(22.)).working(self.trouble.is_none())).into_any_element();
+            return waits
+                .child(AssistantIcon::new("comes", px(22.)).working(self.trouble.is_none()))
+                .into_any_element();
         };
         let page = self.view.as_ref().map_or_else(Size::default, View::size);
         let place = self.place.clone();
@@ -385,7 +387,7 @@ impl Preview {
                 .left(px(x - 11.))
                 .top(px(y - 11.))
                 .opacity(strength)
-                .child(Light::new("points", px(22.)).working(true))
+                .child(AssistantIcon::new("points", px(22.)).working(true))
         });
         // A picture that is a pixel off would be scaled, which makes every letter soft.
         let drawn = image.size(0).map(|pixels| pixels.0 as f32 / window.scale_factor());

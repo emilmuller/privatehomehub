@@ -15,7 +15,7 @@ const LONGEST: usize = 280;
 pub fn icon(source: &WikiSource) -> Icon {
     match source.kind.as_str() {
         "memo" if source.is_chat => Icon::Comment,
-        "memo" if source.talk.is_some() => Icon::Sparkle,
+        "memo" if source.talk.is_some() => Icon::Assistant,
         kind => icon_of_kind(kind),
     }
 }
@@ -76,7 +76,7 @@ pub fn way(source: &WikiSource, cx: &App) -> Option<Go> {
         kind: source.kind.clone(),
         part: None,
         at: source.at,
-        is_private: false,
+        is_own: false,
     };
     reference.way(cx)
 }

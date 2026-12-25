@@ -318,7 +318,7 @@ impl Live {
         };
         let notice = Notice::new(Tone::Caution, what)
             .text("The assistant can fix it.")
-            .child(div().flex().pt(px(8.)).child(Button::new("repair", "Fix it").icon(Icon::Sparkle).on_click(fix)));
+            .child(div().flex().pt(px(8.)).child(Button::new("repair", "Fix it").icon(Icon::Assistant).on_click(fix)));
         Some(div().pb(px(18.)).child(notice).rise(("broken", self.sayings), 0))
     }
 

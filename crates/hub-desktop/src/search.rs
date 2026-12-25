@@ -356,7 +356,7 @@ impl Finder {
 
         let is_place = self.known.iter().any(|hit| hit.title.to_lowercase() == words.to_lowercase());
         let at = if is_said_to_somebody(&words) && !is_place { 0 } else { groups.len() };
-        let mut ask = Hit::new(Icon::Sparkle, format!("Ask your assistant: {words}"), "", move |_, cx| {
+        let mut ask = Hit::new(Icon::Assistant, format!("Ask your assistant: {words}"), "", move |_, cx| {
             hub_chat_ui::ask(words.clone(), cx);
         });
         ask.color = Some(cx.style().colors.accent_text);

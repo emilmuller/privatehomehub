@@ -278,7 +278,7 @@ impl Index {
                 (hits.into_iter().skip(skip).take(most).collect(), total)
             }
         };
-        Ok(Finds { finds: hits.into_iter().map(found).collect(), total: total as u32 })
+        Ok(Finds { finds: hits.into_iter().map(|hit| found(hit, audiences)).collect(), total: total as u32 })
     }
 
     /// What is on these shelves and still there, from the best but so many, and how much there is in all.
@@ -415,7 +415,7 @@ impl Index {
     }
 }
 
-fn found(hit: Hit) -> Found {
+fn found(hit: Hit, audiences: &[Audience]) -> Found {
     Found {
         source: hit.key.source.into_owned(),
         id: hit.key.id,
@@ -428,6 +428,7 @@ fn found(hit: Hit) -> Found {
         part_id: hit.part.id,
         text: hit.part.text,
         marks: hit.marks.into_iter().map(|mark| (mark.start as u32, mark.end as u32)).collect(),
+        own: audiences[hit.shelf] != Audience::Home,
         private: hit.labels.iter().any(|label| label == PRIVATE),
         score: hit.score,
     }
