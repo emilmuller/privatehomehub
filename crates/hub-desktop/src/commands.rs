@@ -56,15 +56,6 @@ const PLACES: [&str; 9] = [
     main_key!("9"),
 ];
 
-/// How this system writes a shortcut.
-pub fn keys(windows: &str) -> String {
-    if cfg!(target_os = "macos") {
-        windows.replace("Ctrl+", "⌘").replace("Shift+", "⇧").replace("Alt+", "⌥")
-    } else {
-        windows.to_owned()
-    }
-}
-
 pub fn init(cx: &mut App) {
     let mut bindings = vec![
         KeyBinding::new(main_key!("k"), Search, None),

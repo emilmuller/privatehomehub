@@ -22,13 +22,13 @@ use hub_files_ui::Shelf;
 use hub_ui::{
     ActiveStyle, FLOATING_SHADOW, Icon, Style, StyledText, floating_sheet,
     motion::{PAGE, settle},
-    remove_system_shadow, see_through,
+    remove_system_shadow, see_through, shortcut,
 };
 
 use jiff::{Timestamp, ZonedDateTime, civil::Time, tz::TimeZone};
 use uuid::Uuid;
 
-use crate::{commands::keys, desk, dock, sections::sections, window_menu};
+use crate::{desk, dock, sections::sections, window_menu};
 
 actions!(finder, [Up, Down, Take, Leave, NextFilter, LastFilter]);
 
@@ -574,13 +574,13 @@ fn is_said_to_somebody(words: &str) -> bool {
 /// Every place to go and everything that can be made, whoever looks for it.
 fn known(cx: &mut App) -> Vec<Hit> {
     let mut known = Vec::new();
-    known.push(Hit::new(Icon::Home, "Home", keys("Ctrl+1"), |_, cx| desk::show_home(cx)));
+    known.push(Hit::new(Icon::Home, "Home", shortcut("Ctrl+1"), |_, cx| desk::show_home(cx)));
     // What is pinned comes first and has a number. The others say what they are for.
     let pinned = dock::pinned(cx);
     let has_keys = |index: usize| index < pinned.len().min(8);
     let others = dock::all(cx).into_iter().filter(|entry| pinned.iter().all(|other| other.key != entry.key));
     for (index, entry) in pinned.iter().cloned().chain(others).enumerate() {
-        let note = if has_keys(index) { keys(&format!("Ctrl+{}", index + 2)).into() } else { entry.about };
+        let note = if has_keys(index) { shortcut(&format!("Ctrl+{}", index + 2)).into() } else { entry.about };
         let key = entry.key;
         known.push(Hit::new(entry.icon, entry.name, note, move |_, cx| desk::open(&key, cx)));
     }
@@ -618,8 +618,8 @@ fn known(cx: &mut App) -> Vec<Hit> {
         let open = move |_: &mut Window, cx: &mut App| open_window_set(&name, cx);
         known.push(Hit::new(Icon::Named("window-set"), title, "Saved layout", open));
     }
-    let mut command = |icon, title: &'static str, shortcut: &str, open: fn(&mut Window, &mut App)| {
-        known.push(Hit::new(icon, title, keys(shortcut), open));
+    let mut command = |icon, title: &'static str, keys: &str, open: fn(&mut Window, &mut App)| {
+        known.push(Hit::new(icon, title, shortcut(keys), open));
     };
     command(Icon::Window, "Duplicate window", "Ctrl+Shift+N", show_twice);
     command(Icon::Undo, "Reopen closed tab", "Ctrl+Shift+T", |_, cx| bring_back(cx));

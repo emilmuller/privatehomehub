@@ -312,14 +312,6 @@ pub static DEEDS: &[Deed] = &[
          rest, see letters.list.",
     )
     .harmless(),
-    deed(
-        "mail.unsubscribe",
-        "POST",
-        "/mail/threads/{id}/unsubscribe",
-        Final,
-        "{ id }",
-        "Tells whoever sends a newsletter to stop.",
-    ),
     deed("letters.share", "POST", "/papers/{id}/share", Final, "{ id }", "Shows a letter to everyone at home."),
     // Photos and files, for which there are also tools that take many at once
     deed("photos.order", "GET", "/photos/order/spaces", Looks, "", "Whether the hub organizes photos automatically."),

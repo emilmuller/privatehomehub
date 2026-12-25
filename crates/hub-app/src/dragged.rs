@@ -65,39 +65,43 @@ pub(crate) fn clean() {
 
 impl Render for DraggedFiles {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let style = cx.style();
-        let c = &style.colors;
-        let count = self.ids.len();
-        let label = div()
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .h(px(34.))
-            .max_w(px(260.))
-            .px(px(12.))
-            .rounded(style.metrics.control_radius)
-            .bg(c.flyout)
-            .border_1()
-            .border_color(c.control_border)
-            .shadow_md()
-            .font_family(style.text_font.clone())
-            .text_body(&style)
-            .child(self.icon.size(px(16.)).flex_none().text_color(c.text_secondary))
-            .child(div().truncate().child(self.name.clone()))
-            .when(count > 1, |this| {
-                this.child(
-                    div()
-                        .flex_none()
-                        .px(px(6.))
-                        .rounded_full()
-                        .bg(c.accent)
-                        .text_color(c.on_accent)
-                        .text_caption(&style)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(count.to_string()),
-                )
-            });
-        // A photo is much larger than this, so without it the label would be where the photo has its corner.
-        div().pl(self.held.x + px(14.)).pt(self.held.y + px(10.)).child(label)
+        drag_label(self.icon, self.name.clone(), self.ids.len(), self.held, cx)
     }
+}
+
+/// What goes with the pointer while somebody drags one or more things. `held` is where the pointer took hold.
+pub fn drag_label(icon: Icon, name: SharedString, count: usize, held: Point<Pixels>, cx: &App) -> impl IntoElement {
+    let style = cx.style();
+    let c = &style.colors;
+    let label = div()
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .h(px(34.))
+        .max_w(px(260.))
+        .px(px(12.))
+        .rounded(style.metrics.control_radius)
+        .bg(c.flyout)
+        .border_1()
+        .border_color(c.control_border)
+        .shadow_md()
+        .font_family(style.text_font.clone())
+        .text_body(&style)
+        .child(icon.size(px(16.)).flex_none().text_color(c.text_secondary))
+        .child(div().truncate().child(name))
+        .when(count > 1, |this| {
+            this.child(
+                div()
+                    .flex_none()
+                    .px(px(6.))
+                    .rounded_full()
+                    .bg(c.accent)
+                    .text_color(c.on_accent)
+                    .text_caption(&style)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(count.to_string()),
+            )
+        });
+    // A photo is much larger than this, so without it the label would be where the photo has its corner.
+    div().pl(held.x + px(14.)).pt(held.y + px(10.)).child(label)
 }

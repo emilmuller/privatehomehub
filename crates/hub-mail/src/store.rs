@@ -3,8 +3,8 @@
 use std::collections::{HashMap, HashSet};
 
 use hub_protocol::mail::{
-    Change, Counts, Draft, DraftContent, DraftState, FindNews, FindThreads, Folder, FolderRole, Kind, Mail, MailAccess,
-    MailFile, MailNews, MailboxDetails, NewMail, Party, Place, Thread, ThreadLine, Threads,
+    Away, Change, Counts, Draft, DraftContent, DraftState, FindNews, FindThreads, Folder, FolderRole, Kind, Mail,
+    MailAccess, MailFile, MailNews, MailboxDetails, NewMail, Party, Place, Thread, ThreadLine, Threads,
 };
 use hub_search::Folded;
 use jiff::Timestamp;
@@ -15,6 +15,8 @@ use uuid::Uuid;
 
 use crate::{
     MailError, Result,
+    asked::{Asked, as_part},
+    care::{labels_of_service, put_label},
     content::{Content, Stop, bare_subject},
 };
 
@@ -57,6 +59,10 @@ pub enum Errand {
     },
     /// Puts a mail that was sent into a folder.
     Keep { folder: String },
+    /// Gives a folder its new name, by its id here.
+    Rename { folder: String, name: String },
+    /// Removes a folder that is only a label. The mails in it stay.
+    RemoveLabel { folder: String },
 }
 
 #[derive(FromRow)]
@@ -74,9 +80,10 @@ pub struct MailboxRow {
     pub name: String,
     pub signature: String,
     pub access: String,
+    pub away: Option<Json<Away>>,
 }
 
-const MAILBOX: &str = "id, address, name, signature, access";
+const MAILBOX: &str = "id, address, name, signature, access, away";
 
 impl MailboxRow {
     pub fn access(&self) -> MailAccess {
@@ -101,7 +108,10 @@ pub struct FolderRow {
     pub next_uid: Option<i64>,
     pub state: Option<i64>,
     pub there: i32,
+    pub label: Option<Uuid>,
 }
+
+const FOLDER: &str = "id, path, name, role, has_all, validity, next_uid, state, there, label";
 
 impl FolderRow {
     pub fn role(&self) -> Option<FolderRole> {
@@ -154,10 +164,19 @@ struct ThreadRow {
     flagged: bool,
     has_files: bool,
     folders: Vec<Uuid>,
+    labels: Vec<Uuid>,
+    snoozed_until: Option<SqlTimestamp>,
+    is_back: bool,
+    muted: bool,
+    rule: Option<Uuid>,
 }
 
-const THREAD: &str = "t.id, t.mailbox, t.subject, t.at, t.kind, t.gist, t.to_answer, t.to_remember, t.mails, t.unread, \
-                      t.flagged, t.has_files, t.folders";
+const THREAD: &str = "t.id, t.mailbox, t.subject, t.shown_at as at, t.kind, t.gist, t.to_answer, t.to_remember, \
+                      t.mails, t.unread, t.flagged, t.has_files, t.folders, t.labels, t.snoozed_until, \
+                      t.back_at is not null as is_back, t.muted, (select id from rules where id = t.rule) as rule";
+
+/// What is in the inbox: what the service has there, and what came back, without what somebody has put off.
+const IN_INBOX: &str = "((t.roles @> '{inbox}' or t.back_at is not null) and t.snoozed_until is null)";
 
 #[derive(FromRow)]
 pub struct MailRow {
@@ -176,16 +195,19 @@ pub struct MailRow {
     pub files: Json<Vec<MailFile>>,
     pub has_page: bool,
     pub unsubscribe: Option<Json<Stop>>,
+    pub is_automatic: bool,
     pub is_mine: bool,
     pub seen: bool,
     pub flagged: bool,
+    pub thread: Uuid,
 }
 
-const MAIL: &str = "m.id, m.mailbox, m.message_id, m.refs, m.sender, m.receivers, m.copied, m.reply_to, m.subject, \
-                    m.at, m.body, m.quoted, m.files, m.has_page, m.unsubscribe, m.is_mine, m.seen, m.flagged";
+pub const MAIL: &str = "m.id, m.mailbox, m.message_id, m.refs, m.sender, m.receivers, m.copied, m.reply_to, \
+                        m.subject, m.at, m.body, m.quoted, m.files, m.has_page, m.unsubscribe, m.is_automatic, \
+                        m.is_mine, m.seen, m.flagged, m.thread";
 
 /// Nobody looks for spam, or for what they threw away.
-const FINDABLE: &str = "exists (select from copies c join folders f on f.id = c.folder
+pub const FINDABLE: &str = "exists (select from copies c join folders f on f.id = c.folder
                                 where c.mail = m.id and coalesce(f.role, '') not in ('trash', 'spam'))";
 
 impl MailRow {
@@ -222,6 +244,7 @@ pub struct DraftRow {
     pub until: Option<SqlTimestamp>,
     pub problem: Option<String>,
     pub by_ai: bool,
+    pub remind_at: Option<SqlTimestamp>,
     pub changed_at: SqlTimestamp,
     /// The conversation of the mail it answers.
     pub thread: Option<Uuid>,
@@ -264,11 +287,20 @@ pub struct Sorted {
 /// PostgreSQL keeps at most a megabyte of words for one mail.
 const MOST_WORDS: usize = 300_000;
 
-/// The words of a search, for PostgreSQL. The beginning of a word is enough.
-fn search_words(words: &str) -> Option<String> {
-    let words = Folded::new(words).text;
-    let words: Vec<_> = words.split_whitespace().map(|word| format!("{word}:*")).collect();
-    (!words.is_empty()).then(|| words.join(" & "))
+/// Which mails an [`Asked`] is about, with its parts from the sixteenth on.
+const FITTING: &str = "where ($16::text is null or m.words @@ to_tsquery('simple', $16))
+    and not exists (select from unnest($17::text[]) as wanted
+        where not (concat_ws(' ', m.sender ->> 'name', m.sender ->> 'address') ilike wanted))
+    and not exists (select from unnest($18::text[]) as wanted
+        where not ((m.receivers || m.copied)::text ilike wanted))
+    and not exists (select from unnest($19::text[]) as wanted where not (m.subject ilike wanted))
+    and not exists (select from unnest($20::text[]) as wanted where not exists (
+        select from jsonb_array_elements(m.files) as file where file ->> 'name' ilike wanted))
+    and ($21::boolean is null or (m.files <> '[]') = $21)
+    and ($22::timestamptz is null or m.at >= $22) and ($23::timestamptz is null or m.at < $23)";
+
+fn parts(all: &[String]) -> Vec<String> {
+    all.iter().map(|text| as_part(text)).collect()
 }
 
 /// What a search looks at, in the same letters as the question. Names of files count as well.
@@ -285,9 +317,9 @@ fn searchable(content: &Content, everybody: &[&Party]) -> String {
 /// Cheap to clone.
 #[derive(Clone)]
 pub struct Store {
-    pool: PgPool,
+    pub pool: PgPool,
     /// Only the mail in these mailboxes. Nothing says that there is more.
-    only: Option<Vec<Uuid>>,
+    pub only: Option<Vec<Uuid>>,
 }
 
 impl Store {
@@ -343,6 +375,21 @@ impl Store {
         Ok(())
     }
 
+    /// Everybody can hear it again after it was off.
+    pub async fn set_away(&self, id: Uuid, away: Option<&Away>) -> Result<()> {
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("update mailboxes set away = $2 where id = $1")
+            .bind(id)
+            .bind(away.map(Json))
+            .execute(&mut *tx)
+            .await?;
+        if away.is_none() {
+            sqlx::query("delete from told_away where mailbox = $1").bind(id).execute(&mut *tx).await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
     pub async fn remove_mailbox(&self, id: Uuid) -> Result<()> {
         sqlx::query("delete from mailboxes where id = $1").bind(id).execute(&self.pool).await?;
         Ok(())
@@ -351,13 +398,8 @@ impl Store {
     // Folders
 
     pub async fn folders(&self, mailbox: Uuid) -> Result<Vec<FolderRow>> {
-        Ok(sqlx::query_as(
-            "select id, path, name, role, has_all, validity, next_uid, state, there from folders
-             where mailbox = $1 order by role is null, name",
-        )
-        .bind(mailbox)
-        .fetch_all(&self.pool)
-        .await?)
+        let query = format!("select {FOLDER} from folders where mailbox = $1 order by role is null, name");
+        Ok(sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(mailbox).fetch_all(&self.pool).await?)
     }
 
     pub async fn show_folders(&self, mailbox: Uuid) -> Result<Vec<Folder>> {
@@ -375,6 +417,7 @@ impl Store {
                 role: folder.role(),
                 name: folder.name,
                 unread: unread.get(&folder.id).map_or(0, |count| *count as u32),
+                label: folder.label,
             })
             .collect())
     }
@@ -400,12 +443,17 @@ impl Store {
         for folder in there {
             let role = folder.role.map(word);
             // One that the hub wanted to have is there now.
-            sqlx::query("update folders set path = $2 where mailbox = $1 and path is null and role = $3")
-                .bind(mailbox)
-                .bind(&folder.path)
-                .bind(&role)
-                .execute(&mut *tx)
-                .await?;
+            sqlx::query(
+                "update folders f set path = $2 where mailbox = $1 and path is null
+                     and (role = $3 or (role is null and $3::text is null and name = $4))
+                     and not exists (select from folders where mailbox = $1 and path = $2)",
+            )
+            .bind(mailbox)
+            .bind(&folder.path)
+            .bind(&role)
+            .bind(&folder.name)
+            .execute(&mut *tx)
+            .await?;
             sqlx::query(
                 "insert into folders (mailbox, path, name, role, has_all) values ($1, $2, $3, $4, $5)
                  on conflict (mailbox, path) do update
@@ -419,6 +467,33 @@ impl Store {
             .execute(&mut *tx)
             .await?;
         }
+        if there.iter().any(|folder| folder.has_all) {
+            labels_of_service(&mut tx, mailbox).await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// A folder has another name at the service now. What still has to be done in it goes there.
+    pub async fn folder_moved(&self, mailbox: Uuid, from: &str, to: &str) -> Result<()> {
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("update folders set path = $3 where mailbox = $1 and path = $2")
+            .bind(mailbox)
+            .bind(from)
+            .bind(to)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(
+            "update errands set what = what || case what ->> 'do'
+                 when 'move' then jsonb_build_object('from', $3::text)
+                 else jsonb_build_object('folder', $3::text) end
+             where mailbox = $1 and coalesce(what ->> 'from', what ->> 'folder') = $2",
+        )
+        .bind(mailbox)
+        .bind(from)
+        .bind(to)
+        .execute(&mut *tx)
+        .await?;
         tx.commit().await?;
         Ok(())
     }
@@ -613,29 +688,30 @@ impl Store {
     // Conversations
 
     pub async fn counts(&self) -> Result<Counts> {
-        let rows: (i64, i64, i64, i64) = sqlx::query_as(
-            "select count(*) filter (where unread and kind = 'for_you'), count(*) filter (where unread and kind = 'updates'),
-                    count(*) filter (where unread and kind = 'news'), count(*) filter (where to_answer)
-             from threads where roles @> '{inbox}' and ($1::uuid[] is null or mailbox = any($1))",
-        )
-        .bind(&self.only)
-        .fetch_one(&self.pool)
-        .await?;
+        let query = format!(
+            "select count(*) filter (where unread and kind = 'for_you'),
+                 count(*) filter (where unread and kind = 'updates'), count(*) filter (where unread and kind = 'news'),
+                 count(*) filter (where to_answer)
+             from threads t where {IN_INBOX} and ($1::uuid[] is null or mailbox = any($1))"
+        );
+        let rows: (i64, i64, i64, i64) =
+            sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(&self.only).fetch_one(&self.pool).await?;
         let [for_you, updates, news, to_answer] = [rows.0, rows.1, rows.2, rows.3].map(|count| count as u32);
         Ok(Counts { for_you, updates, news, to_answer })
     }
 
-    pub async fn find(&self, find: &FindThreads) -> Result<Threads> {
-        let (mut folders, mut roles): (Vec<Uuid>, Vec<String>) = Default::default();
+    pub async fn find(&self, find: &FindThreads, asked: &Asked) -> Result<Threads> {
+        let (mut folders, mut labels, mut roles): (Vec<Uuid>, Vec<Uuid>, Vec<String>) = Default::default();
         let (mut not, mut kind, mut to_answer, mut flagged, mut is_gone) = (None, None, false, false, None);
-        match find.place {
-            Place::Inbox(part) => {
-                roles.push("inbox".into());
-                kind = part.map(word);
-            }
-            Place::ToAnswer => {
-                roles.push("inbox".into());
-                to_answer = true;
+        let mut is = "true";
+        let place = asked.place_in(find.place);
+        match place {
+            Place::Inbox(part) => (is, kind) = (IN_INBOX, part.map(word)),
+            Place::ToAnswer => (is, to_answer) = (IN_INBOX, true),
+            Place::Snoozed => is = "t.snoozed_until is not null",
+            Place::Label(label) => {
+                labels.push(label);
+                is_gone = Some(false);
             }
             Place::Flagged => (flagged, is_gone) = (true, Some(false)),
             Place::Sent => roles.push("sent".into()),
@@ -648,17 +724,19 @@ impl Store {
             Place::Folder(folder) => folders.push(folder),
             Place::Everywhere => is_gone = Some(false),
         }
-        let words = search_words(&find.words);
         let query = format!(
             "select {THREAD} from threads t
-             where t.folders @> $1 and t.roles @> $2 and ($3::text is null or not $3 = any(t.roles))
+             where {is} and t.labels @> $15 and t.folders @> $1 and t.roles @> $2 and ($3::text is null or not $3 = any(t.roles))
                  and ($4::text is null or t.kind = $4) and (not $5 or t.to_answer) and (not $6 or t.flagged)
                  and ($7::boolean is null or t.is_gone = $7) and ($8::uuid is null or t.mailbox = $8)
                  and ($14::uuid[] is null or t.mailbox = any($14))
-                 and (not $9 or t.unread) and ($10::timestamptz is null or (t.at, t.id) < ($10, $13))
-                 and ($11::text is null
-                     or t.id in (select m.thread from mails m where m.words @@ to_tsquery('simple', $11)))
-             order by t.at desc, t.id desc limit $12",
+                 and (not $9 or t.unread) and ($10::timestamptz is null or (t.shown_at, t.id) < ($10, $13))
+                 and (not $11 or t.id in (select m.thread from mails m {FITTING}))
+                 and ($24::boolean is null or t.unread = $24) and ($25::boolean is null or t.flagged = $25)
+                 and ($26::boolean is null or t.muted = $26)
+                 and not exists (select from unnest($27::text[]) as wanted where not exists (
+                     select from labels l where t.labels @> array[l.id] and lower(l.name) = wanted))
+             order by t.shown_at desc, t.id desc limit $12",
         );
         let mut rows: Vec<ThreadRow> = sqlx::query_as(sqlx::AssertSqlSafe(query))
             .bind(folders)
@@ -671,14 +749,31 @@ impl Store {
             .bind(find.mailbox)
             .bind(find.unread)
             .bind(find.after.map(|last| last.at.to_sqlx()))
-            .bind(words)
+            .bind(asked.is_about_mails())
             .bind(PAGE + 1)
             .bind(find.after.map(|last| last.id))
             .bind(&self.only)
+            .bind(labels)
+            .bind(&asked.words)
+            .bind(parts(&asked.from))
+            .bind(parts(&asked.to))
+            .bind(parts(&asked.subject))
+            .bind(parts(&asked.files))
+            .bind(asked.has_files)
+            .bind(asked.since.map(|at| at.to_sqlx()))
+            .bind(asked.until.map(|at| at.to_sqlx()))
+            .bind(asked.unread)
+            .bind(asked.flagged)
+            .bind(asked.muted)
+            .bind(&asked.labels)
             .fetch_all(&self.pool)
             .await?;
         let has_more = rows.len() as i64 > PAGE;
         rows.truncate(PAGE as usize);
+        if place == Place::Snoozed && !has_more {
+            // What comes back first.
+            rows.sort_by_key(|row| row.snoozed_until.map(|until| until.to_jiff()));
+        }
         Ok(Threads { threads: self.lines(rows).await?, has_more })
     }
 
@@ -701,7 +796,9 @@ impl Store {
         let mut news: Vec<News> = sqlx::query_as(
             "select m.id, m.thread, m.sender, m.subject, left(m.body, 300) as beginning, t.kind, m.seen
              from mails m join threads t on t.id = m.thread
-             where m.id > $1 and not m.is_mine and m.at > now() - interval '2 days'
+             where m.id > $1 and not m.is_mine and m.at > now() - interval '2 days' and t.roles @> '{inbox}'
+                 -- A rule can still put it somewhere else.
+                 and not exists (select from mails f where f.is_fresh and f.id <= m.id)
                  and ($3::uuid[] is null or m.mailbox = any($3))
                  -- What people send to themselves is no news, and what only says so even less.
                  and m.sender ->> 'address' <> (select address from mailboxes where id = m.mailbox)
@@ -751,6 +848,7 @@ impl Store {
         let lines = rows.into_iter().map(|row| {
             let mails = by_thread.remove(&row.id).unwrap_or_default();
             let beginning = mails.last().map(|mail| crate::text::beginning(&mail.beginning, 200)).unwrap_or_default();
+            let is_answered = mails.last().is_some_and(|mail| mail.is_mine);
             let mut people: Vec<Party> = vec![];
             for mail in mails.iter().filter(|mail| !mail.is_mine) {
                 people.retain(|party| party.address != mail.sender.address);
@@ -774,6 +872,11 @@ impl Store {
                 kind: from_word(&row.kind).unwrap_or(Kind::ForYou),
                 to_answer: row.to_answer,
                 to_remember: row.to_remember,
+                labels: row.labels,
+                snoozed_until: row.snoozed_until.map(|until| until.to_jiff()),
+                is_back: row.is_back,
+                is_answered,
+                muted: row.muted,
             }
         });
         Ok(lines.collect())
@@ -787,7 +890,7 @@ impl Store {
         let row: Option<ThreadRow> =
             sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(id).fetch_optional(&self.pool).await?;
         let row = row.filter(|row| self.has(row.mailbox)).ok_or(MailError::NotFound)?;
-        let (id, folders) = (row.id, row.folders.clone());
+        let (id, folders, rule) = (row.id, row.folders.clone(), row.rule);
         let mails = self.mails_of(id).await?;
         let unsubscribe = mails.iter().rev().find_map(|mail| mail.unsubscribe.as_ref().map(|stop| stop.for_people()));
         let line = self.lines(vec![row]).await?.pop().ok_or(MailError::NotFound)?;
@@ -804,7 +907,7 @@ impl Store {
         .collect();
         let shows_all = thrown_away.len() == mails.len();
         let mails = mails.into_iter().filter(|mail| shows_all || !thrown_away.contains(&mail.id));
-        Ok(Thread { line, mails: mails.map(MailRow::show).collect(), folders, unsubscribe })
+        Ok(Thread { line, mails: mails.map(MailRow::show).collect(), folders, unsubscribe, rule })
     }
 
     pub async fn mails_of(&self, thread: Uuid) -> Result<Vec<MailRow>> {
@@ -881,6 +984,13 @@ impl Store {
     /// Changes conversations here at once, and writes down what the services have to be told.
     pub async fn change(&self, threads: &[Uuid], change: Change) -> Result<()> {
         let mut tx = self.pool.begin().await?;
+        if matches!(change, Change::Move(_) | Change::MoveTo(_) | Change::Mute(true)) {
+            // It has a place again.
+            sqlx::query("update threads set snoozed_until = null, back_at = null where id = any($1)")
+                .bind(threads)
+                .execute(&mut *tx)
+                .await?;
+        }
         match change {
             Change::Read(on) => mark(&mut tx, threads, "seen", "\\Seen", on).await?,
             Change::Flag(on) => mark(&mut tx, threads, "flagged", "\\Flagged", on).await?,
@@ -890,6 +1000,27 @@ impl Store {
                     .bind(on)
                     .execute(&mut *tx)
                     .await?;
+            }
+            Change::Snooze(until) => {
+                sqlx::query(
+                    "update threads set snoozed_until = $2, back_at = case when $2 is null then back_at end
+                     where id = any($1)",
+                )
+                .bind(threads)
+                .bind(until.map(|until| until.to_sqlx()))
+                .execute(&mut *tx)
+                .await?;
+            }
+            Change::Label { label, on } => put_label(&mut tx, threads, label, on).await?,
+            Change::Mute(on) => {
+                sqlx::query("update threads set muted = $2, to_answer = to_answer and not $2 where id = any($1)")
+                    .bind(threads)
+                    .bind(on)
+                    .execute(&mut *tx)
+                    .await?;
+                if on {
+                    archive(&mut tx, threads).await?;
+                }
             }
             Change::Sort(kind) => {
                 let senders: Vec<String> = sqlx::query_scalar(
@@ -916,17 +1047,7 @@ impl Store {
                 .execute(&mut *tx)
                 .await?;
             }
-            Change::Move(role) => {
-                let mailboxes: Vec<Uuid> =
-                    sqlx::query_scalar("select distinct mailbox from threads where id = any($1)")
-                        .bind(threads)
-                        .fetch_all(&mut *tx)
-                        .await?;
-                for mailbox in mailboxes {
-                    let folder = folder_for(&mut tx, mailbox, role).await?;
-                    move_to(&mut tx, threads, mailbox, folder, Some(role)).await?;
-                }
-            }
+            Change::Move(role) => move_to_role(&mut tx, threads, role).await?,
             Change::MoveTo(folder) => {
                 let known: Option<(Uuid, Option<String>)> =
                     sqlx::query_as("select mailbox, role from folders where id = $1")
@@ -984,7 +1105,8 @@ impl Store {
     pub async fn unsorted(&self, most: i64) -> Result<Vec<Uuid>> {
         Ok(sqlx::query_scalar(
             "select t.id from threads t join mailboxes b on b.id = t.mailbox
-             where b.access in ('organize', 'send') and t.sorted_at is null and t.roles @> '{inbox}' and t.at > now() - interval '7 days'
+             where b.access in ('organize', 'send') and t.sorted_at is null and t.roles @> '{inbox}'
+                 and t.at > now() - interval '7 days'
                  and exists (select from mails m where m.thread = t.id and not m.is_mine)
              order by t.at desc limit $1",
         )
@@ -1075,6 +1197,7 @@ impl Store {
             state: row.state(),
             quotes: row.answers.or(row.passes_on),
             by_ai: row.by_ai,
+            remind_at: row.remind_at.map(|at| at.to_jiff()),
             changed_at: row.changed_at.to_jiff(),
         })
     }
@@ -1165,6 +1288,15 @@ impl Store {
         Ok(changed.rows_affected() > 0)
     }
 
+    pub async fn remind_draft(&self, id: Uuid, at: Option<Timestamp>) -> Result<()> {
+        sqlx::query("update drafts set remind_at = $2 where id = $1")
+            .bind(id)
+            .bind(at.map(|at| at.to_sqlx()))
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
     pub async fn add_draft_file(&self, draft: Uuid, name: &str, mime: &str, content: &[u8]) -> Result<()> {
         sqlx::query(
             "with touched as (update drafts set changed_at = now() where id = $1)
@@ -1202,12 +1334,8 @@ impl Store {
     pub async fn sent(&self, draft: Uuid, mailbox: &MailboxRow, content: Content, keep: Option<&[u8]>) -> Result<Uuid> {
         let mut tx = self.pool.begin().await?;
         let folder = folder_for(&mut tx, mailbox.id, FolderRole::Sent).await?;
-        let folder: FolderRow = sqlx::query_as(
-            "select id, path, name, role, has_all, validity, next_uid, state, there from folders where id = $1",
-        )
-        .bind(folder)
-        .fetch_one(&mut *tx)
-        .await?;
+        let query = format!("select {FOLDER} from folders where id = $1");
+        let folder: FolderRow = sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(folder).fetch_one(&mut *tx).await?;
         let (mail, thread) = add_mail(&mut tx, mailbox, &folder, content, true, false).await?;
         sqlx::query("insert into copies (folder, mail, uid, seen, flagged) values ($1, $2, null, true, false)")
             .bind(folder.id)
@@ -1217,11 +1345,39 @@ impl Store {
         if let (Some(raw), Some(path)) = (keep, folder.path) {
             add_errand(&mut tx, mailbox.id, &Errand::Keep { folder: path }, Some(raw)).await?;
         }
-        sqlx::query("delete from drafts where id = $1").bind(draft).execute(&mut *tx).await?;
+        sqlx::query(
+            "with gone as (delete from drafts where id = $1 returning remind_at)
+             update threads set snoozed_until = remind_at, back_at = null from gone
+             where threads.id = $2 and remind_at > now()",
+        )
+        .bind(draft)
+        .bind(thread)
+        .execute(&mut *tx)
+        .await?;
         refresh(&mut tx, &[thread]).await?;
         tx.commit().await?;
         Ok(thread)
     }
+}
+
+async fn archive(tx: &mut PgConnection, threads: &[Uuid]) -> Result<()> {
+    let threads: Vec<Uuid> = sqlx::query_scalar("select id from threads where id = any($1) and roles @> '{inbox}'")
+        .bind(threads)
+        .fetch_all(&mut *tx)
+        .await?;
+    move_to_role(tx, &threads, FolderRole::Archive).await
+}
+
+async fn move_to_role(tx: &mut PgConnection, threads: &[Uuid], role: FolderRole) -> Result<()> {
+    let mailboxes: Vec<Uuid> = sqlx::query_scalar("select distinct mailbox from threads where id = any($1)")
+        .bind(threads)
+        .fetch_all(&mut *tx)
+        .await?;
+    for mailbox in mailboxes {
+        let folder = folder_for(tx, mailbox, role).await?;
+        move_to(tx, threads, mailbox, folder, Some(role)).await?;
+    }
+    Ok(())
 }
 
 async fn has_errands(tx: &mut PgConnection, mailbox: Uuid) -> Result<bool> {
@@ -1230,7 +1386,7 @@ async fn has_errands(tx: &mut PgConnection, mailbox: Uuid) -> Result<bool> {
     Ok(sqlx::query_scalar("select exists (select from errands where mailbox = $1)").bind(mailbox).fetch_one(tx).await?)
 }
 
-async fn add_errand(tx: &mut PgConnection, mailbox: Uuid, what: &Errand, raw: Option<&[u8]>) -> Result<()> {
+pub async fn add_errand(tx: &mut PgConnection, mailbox: Uuid, what: &Errand, raw: Option<&[u8]>) -> Result<()> {
     sqlx::query("insert into errands (mailbox, what, raw) values ($1, $2, $3)")
         .bind(mailbox)
         .bind(Json(what))
@@ -1293,7 +1449,7 @@ async fn mark(tx: &mut PgConnection, threads: &[Uuid], column: &str, flag: &str,
 }
 
 /// See [`has_errands`].
-async fn lock_mailboxes(tx: &mut PgConnection, threads: &[Uuid]) -> Result<()> {
+pub async fn lock_mailboxes(tx: &mut PgConnection, threads: &[Uuid]) -> Result<()> {
     sqlx::query(
         "select from mailboxes where id in (select mailbox from threads where id = any($1)) order by id for update",
     )
@@ -1478,6 +1634,17 @@ async fn add_mail(
         .execute(&mut *tx)
         .await?;
     }
+    // A mailbox that is new here brings many old ones, which had their time.
+    let is_fresh = !is_mine
+        && folder.role() == Some(FolderRole::Inbox)
+        && now.duration_since(at) < jiff::SignedDuration::from_hours(48);
+    if is_fresh {
+        // Whoever put it off wanted to hear if somebody writes.
+        sqlx::query("update threads set snoozed_until = null, back_at = null where id = $1")
+            .bind(thread)
+            .execute(&mut *tx)
+            .await?;
+    }
     let everybody: Vec<&Party> = [&content.from].into_iter().chain(&content.to).chain(&content.cc).collect();
     for party in &everybody {
         let is_me = party.address == mailbox.address;
@@ -1503,8 +1670,9 @@ async fn add_mail(
     }
     let mail = sqlx::query_scalar(
         "insert into mails (mailbox, thread, message_id, refs, sender, receivers, copied, reply_to, subject, at, body,
-             quoted, files, has_page, unsubscribe, is_mine, seen, flagged, words)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, to_tsvector('simple', $19))
+             quoted, files, has_page, unsubscribe, is_mine, seen, flagged, words, is_automatic, is_fresh)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18,
+             to_tsvector('simple', $19), $20, $21)
          on conflict (mailbox, message_id) do update set thread = excluded.thread, refs = excluded.refs,
              sender = excluded.sender, receivers = excluded.receivers, copied = excluded.copied,
              reply_to = excluded.reply_to, subject = excluded.subject, at = excluded.at, body = excluded.body,
@@ -1531,13 +1699,15 @@ async fn add_mail(
     .bind(seen)
     .bind(flagged)
     .bind(searchable(&content, &everybody))
+    .bind(content.is_automatic)
+    .bind(is_fresh)
     .fetch_one(tx)
     .await?;
     Ok((mail, thread))
 }
 
 /// Lets go of mails that are nowhere any more, and brings their conversations up to date.
-async fn tidy_up(tx: &mut PgConnection, mails: &[Uuid]) -> Result<()> {
+pub async fn tidy_up(tx: &mut PgConnection, mails: &[Uuid]) -> Result<()> {
     if mails.is_empty() {
         return Ok(());
     }
@@ -1553,7 +1723,7 @@ async fn tidy_up(tx: &mut PgConnection, mails: &[Uuid]) -> Result<()> {
 }
 
 /// Works out again what conversations look like in lists.
-async fn refresh(tx: &mut PgConnection, threads: &[Uuid]) -> Result<()> {
+pub async fn refresh(tx: &mut PgConnection, threads: &[Uuid]) -> Result<()> {
     if threads.is_empty() {
         return Ok(());
     }
@@ -1563,7 +1733,8 @@ async fn refresh(tx: &mut PgConnection, threads: &[Uuid]) -> Result<()> {
         .await?;
     sqlx::query(
         "update threads t set at = s.at, begun_at = s.begun_at, subject = s.subject, mails = s.mails, unread = s.unread,
-             flagged = s.flagged, has_files = s.has_files, folders = p.folders, roles = p.roles, is_gone = p.is_gone
+             flagged = s.flagged, has_files = s.has_files, folders = p.folders, roles = p.roles, is_gone = p.is_gone,
+             labels = p.labels || array(select label from thread_labels where thread = t.id and label <> all(p.labels))
          from (
              select thread, max(at) as at, min(at) as begun_at, count(*)::int as mails, bool_or(not seen) as unread,
                  bool_or(flagged) as flagged, bool_or(files <> '[]') as has_files,
@@ -1573,6 +1744,7 @@ async fn refresh(tx: &mut PgConnection, threads: &[Uuid]) -> Result<()> {
          ) s left join lateral (
              select coalesce(array_agg(distinct f.id), '{}') as folders,
                  coalesce(array_agg(distinct f.role) filter (where f.role is not null), '{}') as roles,
+                 coalesce(array_agg(distinct f.label) filter (where f.label is not null), '{}') as labels,
                  coalesce(bool_and(coalesce(f.role, '') in ('spam', 'trash')), true) as is_gone
              from copies c join mails m on m.id = c.mail join folders f on f.id = c.folder where m.thread = s.thread
          ) p on true

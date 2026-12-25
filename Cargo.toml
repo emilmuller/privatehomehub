@@ -65,6 +65,7 @@ hub-live = { path = "crates/hub-live" }
 hub-looks = { path = "crates/hub-looks" }
 hub-elements-ui = { path = "crates/hub-elements-ui" }
 hub-figures = { path = "crates/hub-figures" }
+hub-format = { path = "crates/hub-format" }
 hub-files = { path = "crates/hub-files" }
 hub-meet = { path = "crates/hub-meet" }
 hub-guests = { path = "crates/hub-guests" }

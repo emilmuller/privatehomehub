@@ -17,13 +17,12 @@ use hub_messages_ui::SharingPill;
 use hub_screens_ui::Screens;
 use hub_ui::{
     ActiveStyle, Backdrop, Busy, Icon, Light, Outlook, Picked, Profile, Scene, StyledText, Tile, Toolbar, front,
-    glance, has_scene, melt, menu, motion::Rise, outlook, over_photo, pane, smooth, two_lines,
+    glance, has_scene, melt, menu, motion::Rise, outlook, over_photo, pane, shortcut, smooth, two_lines,
 };
 use jiff::ZonedDateTime;
 
 use crate::{
     apps,
-    commands::keys,
     desktop::Going,
     dock::Dock,
     locate,
@@ -411,7 +410,9 @@ fn ask_field(has_room: bool, cx: &App) -> impl IntoElement {
                 .text_color(c.text_secondary)
                 .child("Search or ask anything"),
         )
-        .when(has_room, |this| this.child(div().text_caption(&style).text_color(c.text_tertiary).child(keys("Ctrl+K"))))
+        .when(has_room, |this| {
+            this.child(div().text_caption(&style).text_color(c.text_tertiary).child(shortcut("Ctrl+K")))
+        })
 }
 
 fn line(

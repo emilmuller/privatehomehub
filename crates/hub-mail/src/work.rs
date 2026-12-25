@@ -36,6 +36,18 @@ pub enum Job {
     Keep(Uuid, Uuid),
     /// Send a draft of a person at some moment.
     Send(Uuid, Uuid, Timestamp),
+    /// Bring back what a person has snoozed until then.
+    BringBack(Uuid, Timestamp),
+}
+
+/// Waits until some moment. The clock of the computer can change meanwhile, for example because it slept.
+async fn until(at: Timestamp) {
+    const LONGEST: Duration = Duration::from_secs(60);
+    while let Ok(left) = Duration::try_from(at.duration_since(Timestamp::now())).map(|left| left.min(LONGEST))
+        && !left.is_zero()
+    {
+        tokio::time::sleep(left).await;
+    }
 }
 
 /// What the rest of the hub sees of the task for a mailbox. The task ends with it.
@@ -67,13 +79,17 @@ struct Signals {
 impl Mail {
     /// Has everything up to date, for as long as the hub runs.
     pub async fn work(self) {
-        for account in self.accounts().all().unwrap_or_default() {
-            if crate::servers_of(&account).is_some() {
-                let _ = self.0.jobs.send(Job::Keep(account.user, account.id));
-                self.sort_soon(account.user);
-                if let Err(error) = self.go_on_sending(account.user).await {
-                    tracing::error!("Mail that should have been sent has to wait: {error}");
-                }
+        let mut accounts = self.accounts().all().unwrap_or_default();
+        accounts.retain(|account| crate::servers_of(account).is_some());
+        for account in &accounts {
+            let _ = self.0.jobs.send(Job::Keep(account.user, account.id));
+        }
+        let users: std::collections::BTreeSet<Uuid> = accounts.iter().map(|account| account.user).collect();
+        for user in users {
+            self.bring_back(user).await;
+            self.sort_soon(user);
+            if let Err(error) = self.go_on_sending(user).await {
+                tracing::error!("Mail that should have been sent has to wait: {error}");
             }
         }
         tokio::join!(self.keep_all(), self.keep_sorting());
@@ -97,12 +113,18 @@ impl Mail {
                 Job::Send(user, draft, at) => {
                     let mail = self.clone();
                     working.spawn(async move {
-                        let wait = at.duration_since(Timestamp::now());
-                        tokio::time::sleep(wait.try_into().unwrap_or_default()).await;
+                        until(at).await;
                         if let Err(error) = mail.deliver(user, draft).await {
                             tracing::error!("A mail could not be sent: {error}");
                         }
                         mail.tell(user, DRAFTS);
+                    });
+                }
+                Job::BringBack(user, at) => {
+                    let mail = self.clone();
+                    working.spawn(async move {
+                        until(at).await;
+                        mail.bring_back(user).await;
                     });
                 }
             }
@@ -130,6 +152,10 @@ impl Mail {
     pub(crate) fn send_later(&self, user: Uuid, draft: Uuid, at: Timestamp) {
         // The receiver lives as long as this does.
         let _ = self.0.jobs.send(Job::Send(user, draft, at));
+    }
+
+    pub(crate) fn wake_at(&self, user: Uuid, at: Timestamp) {
+        let _ = self.0.jobs.send(Job::BringBack(user, at));
     }
 
     /// Something was done here.

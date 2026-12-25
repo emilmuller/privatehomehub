@@ -1,4 +1,4 @@
-//! Turns the colour of a calendar into the shades that go with the app's look.
+//! Turns the color of a calendar or a label into the shades that go with the app's look.
 
 use gpui_kit::prelude::*;
 use gpui_kit::{

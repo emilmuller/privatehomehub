@@ -428,7 +428,24 @@ impl Visit {
                 tokio::time::timeout(PATIENCE * 5, keep).await??;
                 Ok(())
             }
+            Errand::Rename { folder, name } => {
+                self.leave(folder).await?;
+                let path = written_name(name);
+                tokio::time::timeout(PATIENCE, self.room.rename(folder, &path)).await??;
+                self.store.folder_moved(self.mailbox.id, folder, &path).await?;
+                Ok(())
+            }
+            Errand::RemoveLabel { folder } => {
+                self.leave(folder).await?;
+                tokio::time::timeout(PATIENCE, self.room.delete(folder)).await??;
+                Ok(())
+            }
         }
+    }
+
+    /// Services do not let go of a folder that is open.
+    async fn leave(&mut self, folder: &str) -> Result<(), Stopped> {
+        if self.open.as_deref() == Some(folder) { self.enter("INBOX").await.map(drop) } else { Ok(()) }
     }
 
     async fn store_flags(&mut self, uid: i64, what: &str) -> Result<(), Stopped> {
@@ -444,10 +461,11 @@ impl Visit {
         if folder.path.is_some() {
             return Ok(folder.path.clone());
         }
+        let path = written_name(&folder.name);
         let make = async {
-            self.room.create(&folder.name).await?;
+            self.room.create(&path).await?;
             // Some programs only show the folders that somebody wants to see.
-            let _ = self.room.subscribe(&folder.name).await;
+            let _ = self.room.subscribe(&path).await;
             Ok::<_, async_imap::error::Error>(())
         };
         tokio::time::timeout(PATIENCE, make).await??;
@@ -652,10 +670,15 @@ fn folders(there: Vec<Listed>) -> Vec<FolderThere> {
             role.filter(|role| taken.insert(*role))
         })
         .collect();
+    // A label is known by all of its name, because there can be a 2026 below Work and below Home.
+    let has_labels = there.iter().any(|folder| has(folder, "all"));
     let names: Vec<String> = there
         .iter()
         .map(|folder| {
             let path = readable_name(&folder.path);
+            if has_labels && !path.starts_with('[') {
+                return path;
+            }
             let short =
                 folder.delimiter.as_deref().and_then(|delimiter| path.rsplit(delimiter).next().map(str::to_owned));
             short.filter(|name| !name.is_empty()).unwrap_or(path)
@@ -687,14 +710,41 @@ fn folders(there: Vec<Listed>) -> Vec<FolderThere> {
         .collect()
 }
 
+static LETTERS: std::sync::LazyLock<Encoding> = std::sync::LazyLock::new(|| {
+    let mut how = data_encoding::Specification::new();
+    how.symbols.push_str("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+,");
+    how.check_trailing_bits = false;
+    how.encoding().expect("the letters are right")
+});
+
+/// The opposite of [`readable_name`].
+fn written_name(name: &str) -> String {
+    let mut path = String::new();
+    let mut special = String::new();
+    let write = |special: &mut String, path: &mut String| {
+        if !special.is_empty() {
+            let bytes: Vec<u8> = special.encode_utf16().flat_map(u16::to_be_bytes).collect();
+            *path += &format!("&{}-", LETTERS.encode(&bytes));
+            special.clear();
+        }
+    };
+    for letter in name.chars() {
+        if matches!(letter, ' '..='~') {
+            write(&mut special, &mut path);
+            path.push(letter);
+            if letter == '&' {
+                path.push('-');
+            }
+        } else {
+            special.push(letter);
+        }
+    }
+    write(&mut special, &mut path);
+    path
+}
+
 /// Folders have their names in a writing of their own (RFC 3501, 5.1.3), such as `Entw&APw-rfe`.
 fn readable_name(path: &str) -> String {
-    static LETTERS: std::sync::LazyLock<Encoding> = std::sync::LazyLock::new(|| {
-        let mut how = data_encoding::Specification::new();
-        how.symbols.push_str("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+,");
-        how.check_trailing_bits = false;
-        how.encoding().expect("the letters are right")
-    });
     let mut name = String::new();
     let mut rest = path;
     while let Some((before, after)) = rest.split_once('&') {
@@ -745,6 +795,14 @@ mod tests {
                 ("Cafés", None, false),
             ]
         );
+    }
+
+    #[test]
+    fn names_of_folders_can_be_written_and_read() {
+        assert_eq!(written_name("Entwürfe"), "Entw&APw-rfe");
+        for name in ["Work", "Skole & barn", "Økonomi 2026", "家族", "Reise ✈️ nå", "ü"] {
+            assert_eq!(readable_name(&written_name(name)), name);
+        }
     }
 
     #[test]

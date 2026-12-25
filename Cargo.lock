@@ -7427,6 +7427,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-format"
+version = "0.1.0"
+dependencies = [
+ "ammonia",
+ "markdown",
+]
+
+[[package]]
 name = "hub-gpu"
 version = "0.1.0"
 dependencies = [
@@ -7742,6 +7750,7 @@ dependencies = [
  "hub-accounts",
  "hub-ai",
  "hub-files",
+ "hub-format",
  "hub-home",
  "hub-index",
  "hub-internet",
@@ -7784,6 +7793,7 @@ dependencies = [
  "hub-app",
  "hub-chat-ui",
  "hub-client",
+ "hub-format",
  "hub-papers-ui",
  "hub-ui",
  "jiff 1.1.1",

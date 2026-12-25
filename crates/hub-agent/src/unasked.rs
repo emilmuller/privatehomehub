@@ -38,6 +38,7 @@ pub enum Back {
     Rows { place: Place, recorded: Recorded },
     Draft { id: Uuid },
     Mail { changes: Vec<ChangeThreads> },
+    MailRule { id: Uuid },
     Schedule { id: Uuid },
     RenameFile { id: Uuid, name: String },
     MoveFile { id: Uuid, to: Destination },
@@ -187,6 +188,10 @@ async fn go_back(account: &Arc<Account>, back: Back) -> anyhow::Result<usize> {
                 let request = deeds::HubRequest { method: "POST", path: "/mail/threads/change".into(), body };
                 stayed += usize::from(ask(account, request).await.is_err());
             }
+        }
+        Back::MailRule { id } => {
+            let path = format!("/mail/rules/{id}");
+            ask(account, deeds::HubRequest { method: "DELETE", path, body: None }).await?;
         }
         Back::Schedule { id } => stayed = usize::from(!timer::remove(account, id).await?),
         Back::RenameFile { id, name } => {

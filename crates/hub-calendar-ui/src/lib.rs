@@ -31,7 +31,6 @@ mod side;
 mod special;
 mod tasks;
 mod ticks;
-mod tint;
 mod week;
 mod who;
 mod words;
@@ -41,7 +40,7 @@ pub use element::element;
 use std::rc::Rc;
 
 use gpui_kit::prelude::*;
-use hub_app::{Part, Section};
+use hub_app::{Part, Section, tint};
 use hub_ui::Icon;
 use jiff::{ZonedDateTime, tz::TimeZone};
 pub use open::{open_event, open_event_of, open_event_on};

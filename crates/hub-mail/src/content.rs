@@ -35,6 +35,8 @@ pub struct Content {
     pub was_delivered: bool,
     /// What it most likely is, going by how it was sent.
     pub kind: Kind,
+    /// A program sent it, or it went to many people, so nobody should answer it automatically.
+    pub is_automatic: bool,
 }
 
 /// How to tell whoever sends something to stop.
@@ -252,6 +254,7 @@ impl Content {
             unsubscribe: None,
             was_delivered: true,
             kind: Kind::Updates,
+            is_automatic: true,
         }
     }
 }
@@ -308,6 +311,8 @@ pub fn read(raw: &[u8]) -> Option<Content> {
             mail.headers().get("Precedence").and_then(|value| value.value().as_text().map(str::to_lowercase));
         precedence.is_some_and(|precedence| ["bulk", "list", "junk"].contains(&precedence.trim()))
     };
+    let is_by_program = has("Auto-Submitted") || has("X-Autoreply") || has("X-Auto-Response-Suppress");
+    let is_automatic = is_bulk || is_by_program || NOBODY.is_match(&from.address);
     let kind = if is_bulk {
         Kind::News
     } else if NOBODY.is_match(&from.address) || has("Auto-Submitted") && !has("In-Reply-To") {
@@ -338,6 +343,7 @@ pub fn read(raw: &[u8]) -> Option<Content> {
         from,
         subject,
         kind,
+        is_automatic,
     })
 }
 

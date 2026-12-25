@@ -1,6 +1,8 @@
 use gpui_kit::SharedString;
-use hub_client::protocol::mail::{Change, FolderRole, Kind, Party, Place};
+use hub_client::protocol::mail::{Change, Fits, FolderRole, Kind, Party, Place};
 use hub_ui::Icon;
+
+use crate::when;
 
 pub const KINDS: [Kind; 3] = [Kind::ForYou, Kind::Updates, Kind::News];
 
@@ -96,7 +98,9 @@ pub fn place(place: Place) -> (&'static str, Icon) {
     match place {
         Place::Inbox(_) => ("Inbox", Icon::Named("mail")),
         Place::ToAnswer => ("Needs reply", Icon::Reply),
-        Place::Flagged => ("Flagged", Icon::Named("flag")),
+        Place::Flagged => ("Flagged", Icon::Named("flag-it")),
+        Place::Snoozed => ("Snoozed", Icon::Clock),
+        Place::Label(_) => ("Label", Icon::Named("tag")),
         Place::Sent => ("Sent", Icon::Send),
         Place::Archive => ("Archive", Icon::Archive),
         Place::Spam => ("Spam", Icon::Named("not-allowed")),
@@ -122,6 +126,8 @@ pub fn nothing(place: Place) -> (&'static str, &'static str) {
         Place::Inbox(_) => ("All caught up", "No new mail."),
         Place::ToAnswer => ("No emails need a reply", "Emails that need a reply show up here."),
         Place::Flagged => ("No flagged emails", "Flag emails to find them here."),
+        Place::Snoozed => ("Nothing is snoozed", "Snoozed emails come back to the inbox at the time you choose."),
+        Place::Label(_) => ("No emails with this label", "Drag emails here, or press L to label them."),
         Place::Sent => ("No sent emails", ""),
         Place::Archive => ("The archive is empty", "Archived emails show up here."),
         Place::Spam => ("No spam", ""),
@@ -141,8 +147,52 @@ pub fn done(change: Change, count: usize) -> Option<String> {
         Change::Move(FolderRole::Inbox) => Some(what("Moved to inbox")),
         Change::Move(_) | Change::MoveTo(_) => Some(what("Moved")),
         Change::Sort(to) => Some(format!("New mail from this sender will show up in “{}”", kind(to))),
-        Change::Read(_) | Change::Flag(_) | Change::ToAnswer(_) => None,
+        Change::Snooze(Some(until)) => Some(format!("{} until {}", what("Snoozed"), when::said_of(until))),
+        Change::Snooze(None) => Some(what("Unsnoozed")),
+        Change::Mute(true) => Some(what("Muted")),
+        Change::Mute(false) => Some(what("Unmuted")),
+        Change::Read(_) | Change::Flag(_) | Change::ToAnswer(_) | Change::Label { .. } => None,
     }
+}
+
+/// The same for a label.
+pub fn labeled(name: &str, on: bool, count: usize) -> String {
+    let what = if on { format!("Labeled “{name}”") } else { format!("Removed “{name}”") };
+    if count == 1 { what } else { format!("{what}: {count} conversations") }
+}
+
+/// Which mail a rule is for, such as `from @shop.example, subject contains “sale”`.
+pub fn fitting(fits: &Fits) -> String {
+    let any = |all: &[String]| match all {
+        [first @ .., last] if !first.is_empty() => format!("{} or {last}", first.join(", ")),
+        all => all.join(", "),
+    };
+    let quoted = |all: &[String]| any(&all.iter().map(|one| format!("“{one}”")).collect::<Vec<_>>());
+    let mut parts = vec![];
+    if !fits.from.is_empty() {
+        parts.push(format!("from {}", any(&fits.from)));
+    }
+    if fits.from_stranger == Some(true) {
+        parts.push("from someone new".into());
+    }
+    if !fits.to.is_empty() {
+        parts.push(format!("to {}", any(&fits.to)));
+    }
+    if !fits.subject.is_empty() {
+        parts.push(format!("subject contains {}", quoted(&fits.subject)));
+    }
+    if !fits.words.is_empty() {
+        parts.push(format!("contains {}", quoted(&fits.words)));
+    }
+    match fits.has_files {
+        Some(true) => parts.push("has attachments".into()),
+        Some(false) => parts.push("has no attachments".into()),
+        None => {}
+    }
+    if !fits.about.trim().is_empty() {
+        parts.push(format!("is about {}", fits.about.trim()));
+    }
+    parts.join(", ")
 }
 
 /// Whether a conversation leaves the place it is seen in when somebody does this.
@@ -153,7 +203,11 @@ pub fn leaves(place: Place, change: Change) -> bool {
         (Place::Spam, Change::Move(to)) => to != FolderRole::Spam,
         (Place::Trash, Change::Move(to)) => to != FolderRole::Trash,
         (Place::Inbox(_), Change::Move(to)) => to != FolderRole::Inbox,
-        (Place::Flagged | Place::ToAnswer | Place::Sent, Change::Move(to)) => {
+        (Place::Snoozed, Change::Move(_) | Change::MoveTo(_) | Change::Snooze(None) | Change::Mute(true)) => true,
+        (Place::Inbox(_) | Place::ToAnswer, Change::Snooze(until)) => until.is_some(),
+        (Place::Inbox(_) | Place::ToAnswer, Change::Mute(on)) => on,
+        (Place::Label(here), Change::Label { label, on }) => here == label && !on,
+        (Place::Flagged | Place::ToAnswer | Place::Sent | Place::Label(_), Change::Move(to)) => {
             matches!(to, FolderRole::Spam | FolderRole::Trash)
         }
         (Place::Folder(_), Change::Move(_)) => true,
@@ -167,6 +221,8 @@ pub fn leaves(place: Place, change: Change) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use uuid::Uuid;
+
     use super::*;
 
     fn party(name: &str, address: &str) -> Party {
@@ -199,10 +255,27 @@ mod tests {
     }
 
     #[test]
+    fn rules_read_like_sentences() {
+        let fits = Fits {
+            from: vec!["kari@x.example".into(), "@shop.example".into()],
+            subject: vec!["sale".into()],
+            has_files: Some(true),
+            ..Fits::default()
+        };
+        assert_eq!(fitting(&fits), "from kari@x.example or @shop.example, subject contains “sale”, has attachments");
+        let about = Fits { about: "invitations for the kids".into(), ..Fits::default() };
+        assert_eq!(fitting(&about), "is about invitations for the kids");
+    }
+
+    #[test]
     fn what_is_done_with_leaves_the_place_it_was_in() {
         let inbox = Place::Inbox(Some(Kind::ForYou));
         assert!(leaves(inbox, Change::Move(FolderRole::Archive)) && leaves(inbox, Change::Sort(Kind::News)));
         assert!(!leaves(inbox, Change::Read(true)) && !leaves(Place::ToAnswer, Change::Move(FolderRole::Archive)));
+        let label = Uuid::from_u128(1);
+        assert!(leaves(Place::Label(label), Change::Label { label, on: false }));
+        assert!(!leaves(Place::Label(label), Change::Label { label: Uuid::nil(), on: false }));
+        assert!(leaves(Place::Snoozed, Change::Snooze(None)) && !leaves(inbox, Change::Snooze(None)));
         assert!(leaves(Place::ToAnswer, Change::ToAnswer(false)) && !leaves(Place::Everywhere, Change::Flag(false)));
     }
 }
