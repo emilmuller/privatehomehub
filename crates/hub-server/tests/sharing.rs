@@ -615,6 +615,10 @@ async fn a_page_that_shows_more_waits_for_a_new_yes() {
         format!("{plain}, list(sql(['select id::text as name from cal' + 'endars']).map(p => p.name)), text('Hi')");
     build(hub, wish, &hidden).await;
     assert!(waits(&look().await));
+    // What was changed lately says what is in other tables.
+    build(hub, wish, &format!("{plain}, list(sql`select became::text as name from hub.changes`.map(c => c.name))"))
+        .await;
+    assert!(waits(&look().await));
     let caught =
         "(() => { try { sql(['select 1 / (count(*) - count(*)) from cal' + 'endars']); } catch { return 'No'; } })()";
     build(hub, wish, &format!("{plain}, {caught}")).await;
