@@ -148,7 +148,7 @@ impl Python {
 }
 
 /// Where a Python that was found is.
-async fn look(uv: &Uv, file: &str) -> Result<Found, Trouble> {
+async fn look(uv: &Uv<'_>, file: &str) -> Result<Found, Trouble> {
     let file = PathBuf::from(file.trim());
     let root = uv::output(&file, ["-I", "-c", "import sys; print(sys.base_prefix)"], uv.place()).await;
     Ok(Found { root: root.map_err(Trouble::Python)?.trim().into(), file })
@@ -156,7 +156,7 @@ async fn look(uv: &Uv, file: &str) -> Result<Found, Trouble> {
 
 impl Ready {
     /// The program that runs a script, and the folder that has to be there until it is over.
-    pub fn script(&self, script: &Script) -> io::Result<(Program, TempDir)> {
+    pub fn script(&self, script: &Script<'_>) -> io::Result<(Program, TempDir)> {
         let home = tempfile::Builder::new().prefix("python-").tempdir()?;
         // What the packages have already found out, such as which fonts there are.
         if let Some(packages) = &self.packages {
@@ -165,7 +165,7 @@ impl Ready {
         Ok((self.program(script, home.path())?, home))
     }
 
-    fn program(&self, script: &Script, home: &Path) -> io::Result<Program> {
+    fn program(&self, script: &Script<'_>, home: &Path) -> io::Result<Program> {
         let file = home.join("script.py");
         fs::write(&file, script.code)?;
         let lib = self.packages.as_ref().map(|packages| packages.join("lib"));
