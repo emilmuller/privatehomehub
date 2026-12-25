@@ -7,8 +7,8 @@ use std::{
 use gpui_kit::component::input::{Escape, MoveDown};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, BorderStyle, Bounds, Div, ElementId, FocusHandle, Hsla, KeyDownEvent, Pixels, Point, Role, ScrollHandle,
-    SharedString, Stateful, UniformListScrollHandle, Window, canvas, point, px, quad, size, transparent_black,
+    App, BorderStyle, Bounds, Div, ElementId, FocusHandle, KeyDownEvent, Pixels, Point, Role, ScrollHandle,
+    SharedString, Stateful, UniformListScrollHandle, Window, canvas, point, px, quad, size,
 };
 
 use crate::{
@@ -310,15 +310,11 @@ impl ListKeys {
         self.item_with(id, side_icon(icon, is_selected, cx), name, None, is_selected, cx)
     }
 
-    /// Keeps the selected row in view, and shows whoever uses the keyboard that the keys go to it.
+    /// Keeps the selected row in view. It takes on some of the accent color while the keys go to its list, as in the file
+    /// managers of Windows and macOS, so that of several lists people see which one they are in.
     fn mark(&self, cx: &App) -> impl IntoElement + use<> {
         let (is_new, scroll, spot) = (self.is_new.clone(), self.scroll.clone(), self.spot.clone());
         let (focus, style) = (self.focus.clone(), cx.style());
-        let ring = move |bounds: Bounds<Pixels>, width: f32, color: Hsla| {
-            let radius = style.metrics.control_radius;
-            quad(bounds, radius, transparent_black(), px(width), color, BorderStyle::Solid)
-        };
-        let colors = cx.style().colors.clone();
         canvas(
             move |bounds, window, _| {
                 spot.set(bounds);
@@ -333,9 +329,11 @@ impl ListKeys {
                 }
             },
             move |bounds, (), window, _| {
-                if focus.is_focused(window) && window.last_input_was_keyboard() {
-                    window.paint_quad(ring(bounds, 3., colors.focus_inner));
-                    window.paint_quad(ring(bounds, 2., colors.focus_outer));
+                if focus.is_focused(window) {
+                    let accent = style.colors.accent;
+                    let edge = accent.opacity(if window.last_input_was_keyboard() { 0.8 } else { 0.3 });
+                    let (radius, tint) = (style.metrics.control_radius, accent.opacity(0.08));
+                    window.paint_quad(quad(bounds, radius, tint, px(1.), edge, BorderStyle::Solid));
                 }
             },
         )
