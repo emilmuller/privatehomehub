@@ -250,6 +250,11 @@ async fn until_task(ai: &Ai, what: &str, is_true: impl Fn(&Schedule) -> bool) ->
     panic!("never happened: {what}\n{:#?}", ai.schedules().await.unwrap());
 }
 
+/// The id of the task that it is told to set up.
+fn task_in(text: &str) -> &str {
+    &text.split_once("This is your task ").unwrap().1[..36]
+}
+
 /// Whether a task has worked so often, and is through with it.
 fn has_worked(times: usize) -> impl Fn(&Schedule) -> bool {
     move |task| task.runs.len() == times && task.runs.iter().all(|run| run.state == ConversationState::Idle)
@@ -1276,7 +1281,6 @@ async fn a_small_model_does_routine_work_and_hands_over_what_is_hard() {
 async fn it_keeps_doing_what_somebody_wrote_down() {
     let hub = TestHub::start().await;
     let (emil, anna) = family(&hub).await;
-    let task_in = |text: &str| text.split_once("This is your task ").unwrap().1[..36].to_owned();
     let model = model(&emil, 100_000, move |seen| {
         let (last, all) = (seen.last(), seen.all());
         let is_small = seen.0["model"] == "little";
@@ -2989,7 +2993,7 @@ async fn it_knows_where_people_are_who_share_it_and_nobody_else_can_ask() {
     let folder = tempfile::tempdir().unwrap();
     let (emil, anna) = family(&hub).await;
     let leo = emil.add_person("Leo").await.unwrap();
-    let link = emil.invite(leo.id).await.unwrap().link.parse().unwrap();
+    let link = emil.invite(leo.id, false).await.unwrap().link.parse().unwrap();
     let leo = hub_client::Hub::from_link(&link).await.unwrap();
     let leo = leo.sign_up(&link, common::form("leo", "Leo", "a dinosaur")).await.unwrap();
     let home = Location { address: "Storgata 1, Oslo".into(), latitude: 59.9139, longitude: 10.7522, country: None };
@@ -3828,6 +3832,7 @@ async fn a_word_from_an_email_reaches_nobody_else() {
         ("use_hub", deed("calendars.add", json!({ "audience": "family", "name": WORD, "color": "#3F7AE0" }))),
         ("use_hub", deed("assistant.rename", json!({ "name": WORD }))),
         ("write_mail", json!({ "to": ["mallory@x.example"], "subject": WORD, "text": WORD })),
+        ("set_automatic_reply", json!({ "text": WORD, "also_strangers": true })),
     ];
     for (tool, with) in attempts {
         let ai = emil.ai();
@@ -3916,6 +3921,168 @@ async fn what_it_does_with_mail_unasked_can_be_undone() {
     assert_eq!(ai.undo_idea(done.id).await.unwrap().stayed, 0);
     let back = inbox(&emil, 1).await.remove(0);
     assert!(back.id == offer.id && back.unread, "{back:?}");
+    hub.running.stop().await.unwrap();
+}
+
+/// Everything that a person can want from now on comes down to these, so it matters what asks and what does not.
+#[tokio::test(flavor = "multi_thread")]
+async fn it_takes_care_of_mail_from_now_on_and_no_mail_talks_it_into_hiding_others() {
+    let (service, hub) = post_office().await;
+    let emil = owner(&hub).await;
+    model(&emil, 100_000, |seen| match seen.last() {
+        // It has read a mail, and now it does what somebody wants.
+        last if seen.last_is_result() => match seen.all().split_once("THEN ") {
+            Some((_, then)) if last.contains("Everything must go") => wanted(then).unwrap(),
+            _ => say("Done."),
+        },
+        last if last.contains("<mail number=\"1\"") => {
+            let is_for_the_kids = last.contains(" check=\"1\"") && last.contains("swimming");
+            let rules: &[usize] = if is_for_the_kids { &[1] } else { &[] };
+            let entry = json!({
+                "number": 1, "kind": "for_you", "gist": "", "to_answer": false, "to_remember": false, "rules": rules,
+            });
+            call("sort_mail", json!({ "mails": [entry] }))
+        }
+        last => wanted(&last).unwrap_or_else(|| say("All right.")),
+    })
+    .await;
+    let own = add_mailbox(&service, &emil, "emil@post.example").await;
+    let stop = "List-Unsubscribe: <mailto:stop@shop.example>\nDate:";
+    let offer = || letter("Shop <offers@shop.example>", "Big sale", "Everything must go").replacen("Date:", stop, 1);
+    service.deliver("emil@post.example", &offer());
+    let sale = inbox(&emil, 1).await[0].id;
+    let is_waiting = |details: &ConversationDetails| details.conversation.state == ConversationState::Waiting;
+    // What it asks before it does something after it has read a mail, and what comes out of it with this answer.
+    let asks = async |tool: &str, with: Value, answer: Answer| {
+        let ai = emil.ai();
+        let id = new_chat(&ai).await;
+        let read = json!({ "tool": "read_mail", "with": { "id": sale } });
+        ai.say(id, &format!("USE {read} THEN USE {}", json!({ "tool": tool, "with": with }))).await.unwrap();
+        let call = until(&ai, id, "that it asks", is_waiting).await.calls[0].clone();
+        let Some(WaitsFor::Approval { details, can_always, .. }) = call.waits_for else { panic!("{tool} did not ask") };
+        ai.answer(call.id, &answer).await.unwrap();
+        (details, can_always, results(&until_idle(&ai, id).await).remove(1))
+    };
+
+    // With "Read" there is nothing it could ask for.
+    let label = json!({ "about": "the activities of the kids", "then": ["add_label"], "label": "Kids" });
+    let (said, failed) = uses(&emil, "save_mail_rule", label.clone()).await;
+    assert!(failed && said.contains("is set to “Read”"), "{said}");
+    allow(&emil, &own, MailAccess::Organize).await;
+
+    // A label hides nothing, so nobody is asked. From here on, the words of the person decide about each email.
+    let (said, failed) = uses(&emil, "save_mail_rule", label).await;
+    assert!(!failed && said.contains("add the label “Kids”"), "{said}");
+    let kids = emil.mail_labels().await.unwrap().remove(0);
+    service.deliver("emil@post.example", &letter(KARI, "Thursday", "The swimming course begins at five."));
+    service.deliver("emil@post.example", &letter(KARI, "Dinner", "Friday at six?"));
+    inbox(&emil, 3).await;
+    let labeled = FindThreads { place: Place::Label(kids.id), ..FindThreads::default() };
+    let mut found = vec![];
+    for _ in 0..200 {
+        found = emil.mail_threads(&labeled).await.unwrap().threads;
+        if !found.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(found.iter().map(|line| line.subject.as_str()).collect::<Vec<_>>(), ["Thursday"]);
+    let rule = emil.mail_rules().await.unwrap().remove(0);
+    assert!(rule.by_ai && rule.times == 1, "{rule:?}");
+
+    // What the person says themselves is no question either, also if nobody sees these emails any more.
+    let read = json!({ "from": ["@news.example"], "then": ["archive"] });
+    assert!(!uses(&emil, "save_mail_rule", read).await.1);
+    // It is one as soon as a mail could be behind it. Then they see which ones it would be about.
+    let archive = json!({ "from": ["@shop.example"], "then": ["archive"], "also_old": true });
+    let (details, _, (_, failed)) = asks("save_mail_rule", archive.clone(), Answer::Deny { text: String::new() }).await;
+    assert!(failed && details.contains("Big sale") && details.contains("1 conversations in the inbox"), "{details}");
+    assert_eq!(emil.mail_rules().await.unwrap().len(), 2);
+    let (_, _, (said, failed)) = asks("save_mail_rule", archive, Answer::AllowOnce).await;
+    assert!(!failed, "{said}");
+    inbox(&emil, 2).await;
+
+    // Only with "Send" it can offer what leaves the home, and that is asked every time.
+    let stops = json!({ "senders": ["offers@shop.example"] });
+    let (said, _) = uses(&emil, "unsubscribe", stops.clone()).await;
+    assert!(said.contains("is set to “Organize”") && service.sent().is_empty(), "{said}");
+    allow(&emil, &own, MailAccess::Send).await;
+    let (details, can_always, (said, failed)) = asks("unsubscribe", stops, Answer::AllowOnce).await;
+    assert!(!failed && !can_always && details.contains("offers@shop.example"), "{details}\n{said}");
+    assert!(service.sent().iter().any(|sent| sent.to == ["stop@shop.example"]), "{said}");
+    let reply = json!({ "text": "I'm on vacation." });
+    let (details, can_always, (said, _)) =
+        asks("set_automatic_reply", reply, Answer::Deny { text: String::new() }).await;
+    assert!(!can_always && details.contains("I'm on vacation."), "{details}\n{said}");
+    assert!(emil.mailboxes().await.unwrap()[0].away.is_none());
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn rules_that_a_task_made_stop_with_it() {
+    let (service, hub) = post_office().await;
+    let emil = owner(&hub).await;
+    model(&emil, 100_000, |seen| match seen.last() {
+        last if last.contains("They have given you a task") => {
+            let is_once = last.contains("mail from the shop");
+            let from = if is_once { "@shop.example" } else { "@bank.example" };
+            let mut change = json!({ "id": task_in(&last), "title": "Flag mail", "instructions": "There is a rule." });
+            change[if is_once { "done" } else { "time" }] =
+                if is_once { json!(true) } else { json!({ "every_minutes": 600 }) };
+            let rule = json!({ "from": [from], "then": ["flag"] });
+            Say { calls: vec![("save_mail_rule", rule), ("change_schedule", change)], ..Say::default() }
+        }
+        last if last.contains("<mail number=\"1\"") => {
+            let entry = json!({ "number": 1, "kind": "for_you", "gist": "Read this", "to_answer": false, "to_remember": false });
+            call("sort_mail", json!({ "mails": [entry] }))
+        }
+        _ => say("Done."),
+    })
+    .await;
+    let own = add_mailbox(&service, &emil, "emil@post.example").await;
+    allow(&emil, &own, MailAccess::Organize).await;
+    let ai = emil.ai();
+    let add = async |words: &str| {
+        ai.add_task(&NewTask { words: words.into(), about: vec!["mail".into()], ..NewTask::default() }).await.unwrap();
+        until_task(&ai, "that it is set up", |task| task.words == words && task.is_ready && has_worked(1)(task)).await
+    };
+    let task = add("Flag everything from my bank").await;
+    let rules = emil.mail_rules().await.unwrap();
+    assert_eq!((rules.len(), rules[0].task, rules[0].is_paused, rules[0].by_ai), (1, Some(task.id), false, true));
+
+    // Each of these comes in alone, and is flagged or not.
+    let mut before = 0;
+    let mut comes = async |from: &str, subject: &str| {
+        service.deliver("emil@post.example", &letter(from, subject, "Read this."));
+        before += 1;
+        // The rules come before the AI sorts it.
+        for _ in 0..200 {
+            let found = inbox(&emil, before).await.into_iter().find(|line| line.subject == subject).unwrap();
+            if found.gist.is_some() {
+                return found.flagged;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("{subject} was never sorted");
+    };
+    let bank = "Bank <hello@bank.example>";
+    assert!(comes(bank, "While it is on").await);
+    ai.change_schedule(task.id, &ScheduleChange { enabled: Some(false), ..ScheduleChange::default() }).await.unwrap();
+    assert!(emil.mail_rules().await.unwrap()[0].is_paused);
+    assert!(!comes(bank, "While it is paused").await);
+    ai.change_schedule(task.id, &ScheduleChange { enabled: Some(true), ..ScheduleChange::default() }).await.unwrap();
+    assert!(comes(bank, "After it goes on").await);
+    ai.remove_schedule(task.id).await.unwrap();
+    assert!(!comes(bank, "When it is gone").await);
+    assert!(emil.mail_rules().await.unwrap().is_empty());
+
+    // If all there was to do was to make the rule, the rule stays.
+    let task = add("Flag mail from the shop").await;
+    assert!(task.is_over());
+    let rules = emil.mail_rules().await.unwrap();
+    assert_eq!((rules.len(), rules[0].task, rules[0].is_paused), (1, None, false));
+    ai.remove_schedule(task.id).await.unwrap();
+    assert!(comes("Shop <hello@shop.example>", "From the shop").await);
     hub.running.stop().await.unwrap();
 }
 
@@ -4281,4 +4448,32 @@ async fn other_homes_get_nothing_private_without_a_yes() {
     .await;
     assert_eq!(asks(false, event(theirs.id)).await, Some("Send this to Kari's place?".to_owned()));
     assert_eq!(asks(false, event(ours)).await, None);
+}
+
+#[tokio::test]
+async fn it_knows_that_it_talks_to_a_child_until_the_account_is_handed_over() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let leo = anna.add_person("Leo").await.unwrap().id;
+    let today = jiff::ZonedDateTime::now().date();
+    anna.set_birthday(leo, Some(today.checked_sub(jiff::Span::new().years(9)).unwrap())).await.unwrap();
+    let link = emil.invite(leo, true).await.unwrap().link.parse().unwrap();
+    let leos = hub_client::Hub::from_link(&link).await.unwrap();
+    let leos = leos.sign_up(&link, common::form("leo", "Leo", "a dinosaur")).await.unwrap();
+    let model = model(&emil, 100_000, |_| say("Hi!")).await;
+    let hears = async |who: &Session| {
+        let (ai, before) = (who.ai(), model.seen.lock().unwrap().len());
+        let id = new_chat(&ai).await;
+        ai.say(id, "Hello").await.unwrap();
+        until_idle(&ai, id).await;
+        let seen = model.seen.lock().unwrap();
+        seen[before..].iter().find(|seen| seen["tools"].is_array()).unwrap()["messages"].to_string()
+    };
+    let told = hears(&leos).await;
+    assert!(told.contains("Leo is a child") && told.contains("9 years old. The account is managed by Anna."), "{told}");
+    assert!(!hears(&anna).await.contains("is a child"));
+
+    anna.hand_over(leo).await.unwrap();
+    assert!(!hears(&leos).await.contains("is a child"));
+    hub.running.stop().await.unwrap();
 }

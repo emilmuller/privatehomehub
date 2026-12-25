@@ -153,13 +153,15 @@ impl Known {
     }
 
     pub fn is_grown_up(&self, person: &Somebody) -> bool {
-        person.has_account && person.age(self.asked.today()).is_none_or(|age| age >= GROWN_UP)
+        let is_child = !person.has_account || !person.carers.is_empty();
+        !is_child && person.age(self.asked.today()).is_none_or(|age| age >= GROWN_UP)
     }
 
     /// Whether somebody has to take them where they are going.
     pub fn is_little(&self, person: &Somebody) -> bool {
         let is_young = person.age(self.asked.today()).is_some_and(|age| age <= LITTLE);
-        !person.has_account && (is_young || !person.carers.is_empty())
+        // Whoever has an account and is not that young gets there alone, also if a parent manages it.
+        is_young || (!person.has_account && !person.carers.is_empty())
     }
 
     /// Who takes a child where it has to go: those who look after it, or every grown-up if nobody said who that is.

@@ -2,23 +2,31 @@
 
 use std::{path::PathBuf, time::Duration};
 
-use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
+use gpui_kit::component::{
+    Selectable as _,
+    input::{Input, InputEvent, InputState, Textarea, TextareaState},
+};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClipboardEntry, ClipboardItem, Context, Entity, EventEmitter, ExternalPaths, Focusable, Role,
-    SharedString, Subscription, Task, Window, div, px,
+    Anchor, AnyElement, App, ClipboardEntry, ClipboardItem, Context, Entity, EventEmitter, ExternalPaths, Focusable,
+    Role, SharedString, Subscription, Task, Window, div, px,
 };
 use hub_app::{Account, DraggedFiles, HomeAssistant, ask_files, failure, gone, online, words::size};
 use hub_chat_ui::look;
 use hub_client::{
     Error, Session,
-    protocol::mail::{Draft, DraftContent, DraftState, LARGEST_MAIL, MailAccess, Mailbox, Wish},
+    protocol::mail::{Draft, DraftContent, DraftState, LARGEST_MAIL, MailAccess, Mailbox, SendDraft, Wish},
 };
 use hub_ui::{
-    ActiveStyle, AssistantIcon, Button, Choice, FileIcon, Icon, Kind, Notice, StyledText, Sure, Tone, progress_ring,
-    smooth,
+    ActiveStyle, AssistantIcon, Button, Choice, FileIcon, Icon, Kind, Notice, Picked, StyledText, Sure, Tone, menu,
+    progress_ring, shortcut, smooth,
 };
+use jiff::Timestamp;
 use uuid::Uuid;
+
+mod format;
+mod leaving;
+mod template;
 
 use crate::{
     post::Post,
@@ -32,6 +40,15 @@ const QUICK: [(&str, &str); 3] = [
     ("Accept", "Yes, gladly. Keep it short."),
     ("Decline", "No, sorry. Friendly and short."),
     ("Ask for time", "I will come back to this in a few days."),
+];
+
+/// What the assistant can do with a text that is there, without another word.
+const CHANGES: [(&str, &str); 5] = [
+    ("Proofread", "Correct the spelling and the grammar, and change nothing else."),
+    ("Make shorter", "Say the same in fewer words."),
+    ("Add detail", "Say a little more, but only with what is known from the conversation."),
+    ("Make friendlier", "Say the same in a friendlier tone."),
+    ("Make more formal", "Say the same in a more formal tone."),
 ];
 
 pub struct Composer {
@@ -58,6 +75,11 @@ pub struct Composer {
     saved: DraftContent,
     /// It was begun here, and nobody wrote anything yet.
     is_untouched: bool,
+    /// When it comes back to the inbox if nobody answers.
+    remind_at: Option<Timestamp>,
+    /// The bar with the buttons for formatting is there, and which of them are on where somebody writes.
+    shows_formats: bool,
+    formats_on: [bool; 6],
     trouble: Option<SharedString>,
     _changes: Vec<Subscription>,
 }
@@ -115,12 +137,15 @@ impl Composer {
         }));
         changes.push(cx.subscribe_in(&text, window, |this, _, event: &InputEvent, window, cx| match event {
             InputEvent::Change => {
+                this.draw_formats(cx);
                 this.ask_for_words(window, cx);
                 this.save_soon(cx);
             }
             InputEvent::PressEnter { secondary: true, .. } => this.send(window, cx),
+            InputEvent::PressEnter { .. } => this.go_on_with_list(window, cx),
             _ => {}
         }));
+        changes.push(cx.observe(&text, |this, _, cx| this.look_at_selection(cx)));
         changes.push(cx.subscribe_in(&wish, window, |this, _, event: &InputEvent, window, cx| match event {
             InputEvent::PressEnter { .. } => {
                 let words = this.wish.read(cx).value().trim().to_owned();
@@ -133,9 +158,8 @@ impl Composer {
             DraftState::Failed { reason } => Some(reason.clone().into()),
             _ => None,
         };
-        Self {
+        let this = Self {
             shows_more: !content.cc.is_empty() || !content.bcc.is_empty(),
-            draft,
             post,
             to,
             cc,
@@ -150,9 +174,15 @@ impl Composer {
             saves: None,
             saved: content,
             is_untouched: is_new,
+            remind_at: draft.remind_at,
+            shows_formats: false,
+            formats_on: [false; 6],
+            draft,
             trouble,
             _changes: changes,
-        }
+        };
+        this.draw_formats(cx);
+        this
     }
 
     /// Once it is drawn.
@@ -207,6 +237,7 @@ impl Composer {
         }
         if self.text.read(cx).value() != content.text {
             self.text.update(cx, |state, cx| state.set_value(content.text, window, cx));
+            self.draw_formats(cx);
         }
         cx.notify();
     }
@@ -312,44 +343,10 @@ impl Composer {
     fn go_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(before) = self.before.take() {
             self.text.update(cx, |text, cx| text.set_value(before, window, cx));
+            self.draw_formats(cx);
             self.ask_for_words(window, cx);
             self.save_soon(cx);
         }
-    }
-
-    pub fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.is_sending || self.is_writing {
-            return;
-        }
-        for receivers in [&self.to, &self.cc, &self.bcc] {
-            receivers.update(cx, |receivers, cx| receivers.take_typed(window, cx));
-        }
-        let all = [&self.to, &self.cc, &self.bcc];
-        let left = all.iter().map(|one| one.read(cx).left(cx)).find(|left| !left.is_empty());
-        let nobody = all.iter().all(|one| one.read(cx).chosen().is_empty());
-        self.trouble = match left {
-            Some(left) => Some(format!("“{left}” isn't an email address.").into()),
-            None if nobody => Some("Add a recipient.".into()),
-            None if !self.coming.is_empty() => Some("A file is still uploading. Try again in a moment.".into()),
-            None => None,
-        };
-        if self.trouble.is_some() {
-            self.is_sending = false;
-            return cx.notify();
-        }
-        self.is_sending = true;
-        let done = |this: &mut Self, answer: Result<Draft, Error>, _: &mut Window, cx: &mut Context<Self>| {
-            this.is_sending = false;
-            match answer {
-                Ok(draft) => {
-                    let id = draft.id;
-                    cx.emit(Done::Sent(id));
-                    gone("Sending…", async move |session| session.stop_mail(id).await.map(drop), cx);
-                }
-                Err(error) => this.trouble = Some(failure(&error, cx)),
-            }
-        };
-        self.work(async move |session, id| session.send_mail(id).await, done, window, cx);
     }
 
     fn ask_to_discard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -587,13 +584,26 @@ impl Composer {
             .text_color(c.text)
             .text_size(style.metrics.body)
             .line_height(px(20.));
-        let write = Button::new("write", if has_text { "Rewrite" } else { "Write" })
-            .kind(if has_words { Kind::Primary } else { Kind::Standard })
-            .disabled(self.is_writing || (has_text && !has_words))
-            .on_click(cx.listener(|this, _, window, cx| {
-                let words = this.wish.read(cx).value().trim().to_owned();
-                this.have_written(words, window, cx);
-            }));
+        let write = match has_text && !has_words {
+            // What people want most often once something is there.
+            true => {
+                let options = CHANGES.iter().map(|(name, _)| Picked::from(*name)).collect();
+                let this = cx.weak_entity();
+                let button = Button::new("rewrite", "Rewrite").opens_menu();
+                menu("rewrite-menu", button, Anchor::TopRight, options, move |index, window, cx| {
+                    let words = CHANGES[index].1.to_owned();
+                    let _ = this.update(cx, |this, cx| this.have_written(words, window, cx));
+                })
+                .into_any_element()
+            }
+            false => Button::new("write", if has_text { "Rewrite" } else { "Write" })
+                .kind(if has_words { Kind::Primary } else { Kind::Standard })
+                .on_click(cx.listener(|this, _, window, cx| {
+                    let words = this.wish.read(cx).value().trim().to_owned();
+                    this.have_written(words, window, cx);
+                }))
+                .into_any_element(),
+        };
         let quick = (self.draft.thread.is_some() && !has_text && !self.is_writing).then(|| {
             let chips = QUICK.iter().enumerate().map(|(index, (label, words))| {
                 Button::new(("quick", index), *label)
@@ -710,7 +720,6 @@ impl Render for Composer {
             (_, true) => "",
             _ => "Draft saved",
         };
-        let send_hint = if cfg!(target_os = "macos") { "Cmd+Enter" } else { "Ctrl+Enter" };
         let bar = div()
             .flex()
             .items_center()
@@ -720,14 +729,26 @@ impl Render for Composer {
                     .primary()
                     .large()
                     .icon(Icon::Send)
-                    .hint(send_hint)
+                    .hint(shortcut("Ctrl+Enter"))
                     .busy(self.is_sending)
                     .on_click(cx.listener(|this, _, window, cx| this.send(window, cx))),
+            )
+            .child(self.send_later_button(cx))
+            .child(
+                Button::icon_only("formatting", Icon::Named("format"), "Formatting")
+                    .selected(self.shows_formats)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.shows_formats = !this.shows_formats;
+                        this.look_at_selection(cx);
+                        cx.notify();
+                    })),
             )
             .child(
                 Button::icon_only("attach", Icon::Attach, "Attach files")
                     .on_click(cx.listener(|this, _, window, cx| this.choose_files(window, cx))),
             )
+            .child(self.templates_button(cx))
+            .child(self.remind_button(cx))
             .child(div().flex_1().text_caption(&style).text_color(c.text_tertiary).child(state))
             .child(
                 Button::icon_only("discard", Icon::Delete, "Discard")
@@ -746,10 +767,12 @@ impl Render for Composer {
             .on_drop(cx.listener(|this, files: &DraggedFiles, window, cx| this.drop_from_hub(files, window, cx)))
             .child(self.head(cx))
             .children(self.helper(cx))
-            .child(text)
+            .child(self.with_format_keys(text, cx))
             .child(smooth("by-ai").in_gap(px(12.)).children(by_ai))
             .child(smooth("files").in_gap(px(12.)).children(self.files(cx)))
+            .child(smooth("reminder").in_gap(px(12.)).children(self.reminder(cx)))
             .child(smooth("trouble").in_gap(px(12.)).children(trouble))
+            .child(smooth("formats").in_gap(px(12.)).children(self.format_bar(cx)))
             .child(bar)
     }
 }

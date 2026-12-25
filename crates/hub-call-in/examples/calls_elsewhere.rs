@@ -50,7 +50,7 @@ async fn home(folder: &Path) -> Outcome {
     let link = hub_client::local_setup_link().ok_or("there is no new hub here")?;
     let emil = Hub::from_link(&link).await?.sign_up(&link, form("emil", "Emil")).await?;
     let anna = emil.add_person("Anna").await?;
-    let link = emil.invite(anna.id).await?.link.parse()?;
+    let link = emil.invite(anna.id, false).await?.link.parse()?;
     let anna = Hub::from_link(&link).await?.sign_up(&link, form("anna", "Anna")).await?;
     emil.open_from_anywhere(true).await?;
     let mut changes = Box::pin(emil.changes());

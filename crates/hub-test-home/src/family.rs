@@ -16,7 +16,7 @@ pub struct Family {
     pub bob: Session,
     /// Takes care of it as well.
     pub alice: Session,
-    /// Their daughter.
+    /// Their daughter. They manage her account.
     pub emma: Session,
     /// Their son, who is too young for an account.
     pub leo: Person,
@@ -30,9 +30,9 @@ impl Family {
         let form = SignUp { hub_name: Some("The Bergs".into()), ..form("bob", "Bob Berg") };
         let bob = hub.sign_up(link, form).await?;
         let family = Self {
-            alice: invite(&hub, &bob, "alice", "Alice Berg").await?,
-            emma: invite(&hub, &bob, "emma", "Emma Berg").await?,
-            rose: invite(&hub, &bob, "rose", "Rose Hill").await?,
+            alice: invite(&hub, &bob, "alice", "Alice Berg", false).await?,
+            emma: invite(&hub, &bob, "emma", "Emma Berg", true).await?,
+            rose: invite(&hub, &bob, "rose", "Rose Hill", false).await?,
             leo: bob.add_person("Leo Berg").await?,
             bob,
         };
@@ -48,6 +48,7 @@ impl Family {
         // Somebody has to take him where he has to be. Rose is only asked when they both cannot.
         let parents = [family.bob.me().await?.person.id, family.alice.me().await?.person.id];
         family.bob.look_after(family.leo.id, parents.into()).await?;
+        family.bob.look_after(family.emma.me().await?.person.id, parents.into()).await?;
         family.bob.change_role(parents[1], Role::Administrator).await?;
         Ok(family)
     }
@@ -96,9 +97,9 @@ pub async fn sign_in_again(hub: SocketAddr, saved: &SavedSession) -> anyhow::Res
     hub.sign_in_again(saved, PASSWORD).await.with_context(|| format!("{} cannot sign in again", saved.username()))
 }
 
-pub async fn invite(hub: &Hub, owner: &Session, username: &str, name: &str) -> anyhow::Result<Session> {
+pub async fn invite(hub: &Hub, owner: &Session, username: &str, name: &str, is_child: bool) -> anyhow::Result<Session> {
     let person = owner.add_person(name).await?;
-    let link: HubLink = owner.invite(person.id).await?.link.parse()?;
+    let link: HubLink = owner.invite(person.id, is_child).await?.link.parse()?;
     Ok(hub.sign_up(&link, form(username, name)).await?)
 }
 

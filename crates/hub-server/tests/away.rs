@@ -107,7 +107,7 @@ async fn somebody_who_lives_elsewhere_can_use_an_invitation() {
     let emil = owner(&hub).await;
     emil.open_from_anywhere(true).await.unwrap();
     let kari = emil.add_person("Kari").await.unwrap();
-    let link: HubLink = emil.invite(kari.id).await.unwrap().link.parse().unwrap();
+    let link: HubLink = emil.invite(kari.id, false).await.unwrap().link.parse().unwrap();
     let link = HubLink { addresses: vec!["127.0.0.1:1".into()], ..link };
 
     let found = FoundHub::from_link(&link).await.unwrap();

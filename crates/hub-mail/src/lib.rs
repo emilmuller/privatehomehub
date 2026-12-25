@@ -13,10 +13,13 @@
 //! What a mail says comes from outside and could try to talk the AI into something. So the models that look at mails by
 //! themselves can do nothing but fill in a form.
 
+mod asked;
+mod care;
 mod content;
 mod finding;
 mod noticing;
 mod routes;
+mod rules;
 mod server;
 mod sort;
 mod store;
@@ -47,17 +50,20 @@ use hub_postgres::{AccountDatabases, PerAccount};
 use hub_protocol::{
     Destination, Era,
     accounts::{BeginSignIn, FinishSignIn, Service, SignIn, SignInPage},
+    ai::Schedule,
     mail::{
-        ChangeThreads, Counts, FindNews, FindThreads, FoundService, MAIL, MailAccess, MailFile, MailNews, Mailbox,
-        MailboxDetails, MailboxState, NewMailbox, Party, Thread, Threads,
+        Away, Change, ChangeThreads, Counts, FindNews, FindThreads, FoundService, MAIL, MailAccess, MailFile, MailNews,
+        Mailbox, MailboxDetails, MailboxState, NewMailbox, Party, Thread, Threads,
     },
     notices::{Thing, ThingKind},
     papers::Paper,
 };
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
+use asked::Asked;
 use content::Stop;
 use server::{IMAP_PORT, Leads, Lines, SMTP_PORT, Server, Servers, Trouble};
 use store::{MailboxRow, Store};
@@ -121,6 +127,10 @@ impl From<Stopped> for MailError {
     }
 }
 
+/// Asks about a task of somebody, by their id and that of the task.
+pub type AskTask =
+    dyn Fn(Uuid, Uuid) -> futures::future::BoxFuture<'static, anyhow::Result<Option<Schedule>>> + Send + Sync;
+
 pub type Result<T, E = MailError> = std::result::Result<T, E>;
 
 fn invalid<T>(why: impl Into<String>) -> Result<T> {
@@ -150,6 +160,8 @@ pub struct Setup {
     /// A small model is enough to sort mail.
     pub sorter: Box<Ask>,
     pub writer: Box<Ask>,
+    /// None if the task is gone.
+    pub tasks: Box<AskTask>,
     /// Only to try things out: `host:port/host:port` of servers on this computer that have the mail of made-up addresses,
     /// such as `me@post.example`.
     pub pretend: Option<String>,
@@ -439,6 +451,7 @@ impl Mail {
                 service: self.accounts().about(account, Part::Mail).service,
                 address: row.address,
                 details: MailboxDetails { name: row.name, signature: row.signature, access },
+                away: row.away.map(|away| away.0),
                 state: state.unwrap_or(MailboxState::Fetching { done: 0, all: 0 }),
                 folders: if is_closed { vec![] } else { store.show_folders(row.id).await? },
             });
@@ -462,6 +475,18 @@ impl Mail {
             self.0.setup.index.look_again(finding::SOURCE, Audience::Own(reader.user));
         }
         self.sort_soon(reader.user);
+        self.tell(reader.user, MAIL);
+        self.mailbox(reader, id).await
+    }
+
+    /// Turns automatic replies on or off. They go out in the name of the person, so the assistant needs to be allowed that.
+    pub async fn set_away(&self, reader: Reader, id: Uuid, away: Option<&Away>) -> Result<Mailbox> {
+        if away.is_some_and(|away| away.text.trim().is_empty()) {
+            return invalid("Enter a text for the automatic reply");
+        }
+        let store = self.open(reader).await?;
+        self.allow(reader, &store, &[id], MailAccess::Send).await?;
+        store.set_away(id, away).await?;
         self.tell(reader.user, MAIL);
         self.mailbox(reader, id).await
     }
@@ -493,7 +518,9 @@ impl Mail {
         if !self.is_used_by(reader.user) {
             return Ok(Threads { threads: vec![], has_more: false });
         }
-        self.open(reader).await?.find(find).await
+        let store = self.open(reader).await?;
+        let asked = Asked::of(&find.words, Timestamp::now(), &self.zone().await);
+        store.find(find, &asked).await
     }
 
     pub async fn news(&self, reader: Reader, find: &FindNews) -> Result<MailNews> {
@@ -510,6 +537,12 @@ impl Mail {
         // Asked before, because an empty conversation has no mailbox.
         let mailboxes = store.mailboxes_of(&threads).await?;
         self.allow(reader, &store, &mailboxes, MailAccess::Organize).await?;
+        if let Change::Snooze(Some(until)) = change.change {
+            if until <= Timestamp::now() {
+                return invalid("This time has passed");
+            }
+            self.wake_at(reader.user, until);
+        }
         store.change(&threads, change.change).await?;
         self.wake(&mailboxes);
         self.tell(reader.user, MAIL);
@@ -698,6 +731,8 @@ impl Mail {
             }
             Stop::Visit(_) => return invalid("You can only unsubscribe on their page"),
         }
+        store.unsubscribed(&mail.sender.address).await?;
+        self.tell(reader.user, MAIL);
         Ok(())
     }
 }

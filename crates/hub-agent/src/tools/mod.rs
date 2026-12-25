@@ -18,6 +18,7 @@ mod hub;
 mod letter;
 mod library;
 mod mail;
+mod mail_care;
 mod map;
 mod memory;
 mod message;
@@ -365,6 +366,10 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<mail::ChangeMail>(),
         hidden::<mail::WriteMail>(),
         hidden::<mail::SendMail>(),
+        hidden::<mail_care::LookAtMailSettings>(),
+        hidden::<mail_care::SaveMailRule>(),
+        hidden::<mail_care::UnsubscribeFrom>(),
+        hidden::<mail_care::SetAutomaticReply>(),
         hidden::<message::ReadChat>(),
         hidden::<message::SendMessage>(),
         hidden::<ask::Notify>(),
@@ -480,6 +485,10 @@ const OF_THE_MAIL: &[&str] = &[
     <mail::ChangeMail as Job>::NAME,
     <mail::WriteMail as Job>::NAME,
     <mail::SendMail as Job>::NAME,
+    <mail_care::LookAtMailSettings as Job>::NAME,
+    <mail_care::SaveMailRule as Job>::NAME,
+    <mail_care::UnsubscribeFrom as Job>::NAME,
+    <mail_care::SetAutomaticReply as Job>::NAME,
 ];
 
 pub const ASK_PERSON: &str = <ask::AskPerson as Job>::NAME;
@@ -724,6 +733,7 @@ mod tests {
         "change_schedule",
         "use_hub",
         "send_mail",
+        "set_automatic_reply",
         "send_message",
         "run_command",
         "use_page",
@@ -752,6 +762,7 @@ mod tests {
         "list_files",
         "list_schedules",
         "look_at_command",
+        "look_at_mail_settings",
         "look_at_plugins",
         "look_at_projects",
         "notify",
@@ -768,11 +779,13 @@ mod tests {
         "remove_screen",
         "remove_skill",
         "report",
+        "save_mail_rule",
         "run_script",
         "search",
         "search_files",
         "stop_command",
         "suggest",
+        "unsubscribe",
         "whereabouts",
         "write_file",
         "write_mail",

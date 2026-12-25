@@ -30,6 +30,9 @@ pub struct Mailbox {
     /// The email address.
     pub address: String,
     pub details: MailboxDetails,
+    /// Answers everybody who writes, while this is set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub away: Option<Away>,
     pub state: MailboxState,
     pub folders: Vec<Folder>,
 }
@@ -44,6 +47,24 @@ pub struct MailboxDetails {
     pub signature: String,
     #[serde(default)]
     pub access: MailAccess,
+}
+
+/// An automatic reply, for a vacation. Everybody gets it once in a few days, and newsletters and programs never.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Away {
+    pub from: Timestamp,
+    /// It goes on until somebody turns it off if there is no end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<Timestamp>,
+    pub text: String,
+    /// Not to strangers, who would learn that nobody is at home.
+    pub only_known: bool,
+}
+
+impl Away {
+    pub fn is_on(&self, now: Timestamp) -> bool {
+        self.from <= now && self.until.is_none_or(|until| now < until)
+    }
 }
 
 /// What the assistant may do with the mail in a mailbox. Each of these includes those before it.
@@ -103,6 +124,28 @@ pub struct Folder {
     pub role: Option<FolderRole>,
     /// Conversations with something new.
     pub unread: u32,
+    /// The label that this folder is, at a service where a mail can be in several of them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<Uuid>,
+}
+
+/// Something that people put on conversations, in any of their mailboxes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Label {
+    pub id: Uuid,
+    pub name: String,
+    /// As `#3f7ae0`.
+    pub color: String,
+    /// Conversations with something new.
+    pub unread: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewLabel {
+    pub name: String,
+    /// The hub chooses one if there is none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
 }
 
 /// What a folder is for, whatever its name is.
@@ -155,7 +198,8 @@ pub struct FindThreads {
     /// Only those of one mailbox.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mailbox: Option<Uuid>,
-    /// Words that all have to be somewhere in it.
+    /// Words that all have to be somewhere in it, and what people know from other mail programs, such as
+    /// `from:kari has:attachment newer_than:30d`.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub words: String,
     #[serde(default)]
@@ -180,11 +224,14 @@ pub enum Place {
     /// Waiting for an answer from the person.
     ToAnswer,
     Flagged,
+    /// Out of the inbox until some moment.
+    Snoozed,
     Sent,
     Archive,
     Spam,
     Trash,
     Folder(Uuid),
+    Label(Uuid),
     /// Everywhere except for spam and the trash.
     #[default]
     Everywhere,
@@ -219,6 +266,7 @@ pub struct ThreadLine {
     /// What it is about in a line, if the AI said so.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gist: Option<String>,
+    /// When the newest one came, or when it came back from being snoozed.
     pub at: Timestamp,
     pub mails: u32,
     pub unread: bool,
@@ -229,6 +277,20 @@ pub struct ThreadLine {
     pub to_answer: bool,
     /// It has a date or a bill in it that belongs into the calendar.
     pub to_remember: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub labels: Vec<Uuid>,
+    /// Not in the inbox until then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snoozed_until: Option<Timestamp>,
+    /// It was snoozed, and that is over.
+    #[serde(default)]
+    pub is_back: bool,
+    /// The last word is the person's own.
+    #[serde(default)]
+    pub is_answered: bool,
+    /// What comes in it goes past the inbox.
+    #[serde(default)]
+    pub muted: bool,
 }
 
 /// Asks for mail that came lately.
@@ -289,6 +351,9 @@ pub struct Thread {
     /// Whether whoever sends this can be told to stop.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unsubscribe: Option<Unsubscribe>,
+    /// The rule that last did something with it, if that is still there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rule: Option<Uuid>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -352,6 +417,172 @@ pub enum Change {
     Sort(Kind),
     /// Nobody waits for an answer, or somebody does.
     ToAnswer(bool),
+    /// Out of the inbox until then. It comes back before that if somebody writes in it. Right away with no time.
+    Snooze(Option<Timestamp>),
+    Label {
+        label: Uuid,
+        on: bool,
+    },
+    /// Out of the inbox, together with whatever else comes in it.
+    Mute(bool),
+}
+
+/// What happens with everything like it that comes in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Rule {
+    pub id: Uuid,
+    pub details: RuleDetails,
+    pub by_ai: bool,
+    /// The task that the assistant made it for. It is gone when that is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<Uuid>,
+    /// Somebody has paused that task, and this rule with it.
+    #[serde(default)]
+    pub is_paused: bool,
+    /// How often it did something, and when that was the last time.
+    pub times: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_at: Option<Timestamp>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RuleDetails {
+    /// Only for this mailbox.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mailbox: Option<Uuid>,
+    pub fits: Fits,
+    /// Everything that can be done to a conversation, except for snoozing it.
+    pub changes: Vec<Change>,
+    #[serde(default = "yes")]
+    pub is_on: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// Which mail a rule is for. Whatever is said here has to be true, and one of each list is enough.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Fits {
+    /// Addresses, everything after the @ such as `@shop.example`, or parts of a name.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub from: Vec<String>,
+    /// The same for whoever it went to.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub to: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub subject: Vec<String>,
+    /// Anywhere in it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub words: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub has_files: Option<bool>,
+    /// The person has never written to them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from_stranger: Option<bool>,
+    /// Said in plain words, such as "invitations to things for the children". The AI judges it, after everything else.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub about: String,
+}
+
+impl Fits {
+    /// Everything fits this, which nobody means.
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Whether it stops everything from one or more senders.
+    pub fn only_from(&self) -> Option<&[String]> {
+        let rest = Self { from: vec![], ..self.clone() };
+        (!self.from.is_empty() && rest.is_empty()).then_some(&self.from)
+    }
+}
+
+impl RuleDetails {
+    /// What a person calls blocking somebody.
+    pub fn block(address: &str) -> Self {
+        Self {
+            mailbox: None,
+            fits: Fits { from: vec![address.into()], ..Fits::default() },
+            changes: vec![Change::Move(FolderRole::Spam)],
+            is_on: true,
+        }
+    }
+
+    /// Whom it blocks, if it does nothing else.
+    pub fn blocks(&self) -> Option<&[String]> {
+        let blocks = matches!(self.changes[..], [Change::Move(FolderRole::Spam | FolderRole::Trash)]);
+        self.fits.only_from().filter(|_| blocks)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewRule {
+    pub details: RuleDetails,
+    /// Also does it to what is in the inbox already.
+    #[serde(default)]
+    pub also_old: bool,
+    /// What the assistant makes it for. It does not count for what a person makes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<Uuid>,
+}
+
+/// What a rule would have done with the mail that is here.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TriedRule {
+    /// How many conversations in the inbox fit, not counting what only the AI can judge.
+    pub in_inbox: u32,
+    /// The newest that fit, from anywhere.
+    pub newest: Vec<ThreadLine>,
+}
+
+/// Somebody who sends newsletters or the like.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Subscription {
+    pub from: Party,
+    /// In the last half year, and how much of that somebody read.
+    pub mails: u32,
+    pub read: u32,
+    pub last_at: Timestamp,
+    /// Where the newest one came, and its conversation.
+    pub mailbox: Uuid,
+    pub thread: Uuid,
+    pub how: Unsubscribe,
+    /// When the person told them to stop.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stopped_at: Option<Timestamp>,
+}
+
+impl Subscription {
+    /// Some need a few days until they stop.
+    pub fn goes_on(&self) -> bool {
+        self.stopped_at.is_some_and(|at| self.last_at.duration_since(at).as_hours() > 24 * 3)
+    }
+}
+
+/// Tells somebody who sends newsletters to stop.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StopSubscription {
+    pub address: String,
+    /// Where to put everything that came from there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moves_old: Option<FolderRole>,
+}
+
+/// Something that a person writes again and again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Template {
+    pub id: Uuid,
+    pub content: TemplateContent,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TemplateContent {
+    pub name: String,
+    #[serde(default)]
+    pub subject: String,
+    pub text: String,
 }
 
 /// What somebody is writing. It is on the hub, so they can go on with it on another device.
@@ -369,7 +600,24 @@ pub struct Draft {
     pub quotes: Option<Uuid>,
     /// Whether the AI wrote it and nobody changed it since.
     pub by_ai: bool,
+    /// When the conversation comes back to the inbox if nobody answers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remind_at: Option<Timestamp>,
     pub changed_at: Timestamp,
+}
+
+/// Lets a draft go out.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SendDraft {
+    /// Only if it is still the one that somebody has seen, by its `changed_at`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version: Option<Timestamp>,
+    /// In a moment if there is none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at: Option<Timestamp>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub remind_at: Option<Timestamp>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -450,5 +698,18 @@ mod tests {
             r#"{"do":"move","to":"trash"}"#
         );
         assert_eq!(json(serde_json::to_value(Change::Read(true)).unwrap()), r#"{"do":"read","to":true}"#);
+        let label = Change::Label { label: Uuid::nil(), on: true };
+        let text = json(serde_json::to_value(label).unwrap());
+        assert_eq!(text, r#"{"do":"label","to":{"label":"00000000-0000-0000-0000-000000000000","on":true}}"#);
+        assert_eq!(serde_json::from_str::<Change>(&text).unwrap(), label);
+        assert_eq!(json(serde_json::to_value(Change::Snooze(None)).unwrap()), r#"{"do":"snooze","to":null}"#);
+    }
+
+    #[test]
+    fn blocking_somebody_is_a_rule() {
+        let rule = RuleDetails::block("shop@x.example");
+        assert_eq!(rule.blocks(), Some(&["shop@x.example".to_owned()][..]));
+        let quiet = RuleDetails { changes: vec![Change::Move(FolderRole::Archive)], ..rule };
+        assert_eq!(quiet.blocks(), None);
     }
 }

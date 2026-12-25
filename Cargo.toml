@@ -69,6 +69,7 @@ hub-elements-ui = { path = "crates/hub-elements-ui" }
 hub-figures = { path = "crates/hub-figures" }
 hub-export = { path = "crates/hub-export" }
 hub-export-ui = { path = "crates/hub-export-ui" }
+hub-format = { path = "crates/hub-format" }
 hub-files = { path = "crates/hub-files" }
 hub-front = { path = "crates/hub-front" }
 hub-meet = { path = "crates/hub-meet" }

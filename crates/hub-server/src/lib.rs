@@ -288,6 +288,13 @@ impl Hub {
                 let accounts = outside_accounts.clone();
                 Box::new(move |user| hub_mail::is_used_by(&accounts, user))
             },
+            carers: {
+                let vault = databases.vault.clone();
+                Box::new(move |person| {
+                    let vault = vault.clone();
+                    Box::pin(async move { Ok(vault.carers_of_child(person).await?) })
+                })
+            },
             plugins: plugins.clone(),
             homes: homes.clone(),
             screens: screens.clone(),
@@ -367,6 +374,7 @@ impl Hub {
             live: live.clone(),
             sorter: mail_reader(agents.clone(), databases.vault.clone(), true),
             writer: mail_reader(agents.clone(), databases.vault.clone(), false),
+            tasks: tasks(agents.clone(), databases.vault.clone()),
             pretend: config.mail_service.clone(),
         })?;
         let posts = Posts::open(
@@ -716,6 +724,17 @@ fn mail_reader(agents: Agents, vault: Vault, is_small: bool) -> Box<hub_mail::As
     })
 }
 
+fn tasks(agents: Agents, vault: Vault) -> Box<hub_mail::AskTask> {
+    Box::new(move |user, task| {
+        let (agents, vault) = (agents.clone(), vault.clone());
+        Box::pin(async move {
+            let owner = vault.owners().await?.into_iter().find(|(known, _)| *known == user);
+            let (user, person) = owner.context("there is no such account")?;
+            agents.task(user, person, task).await
+        })
+    })
+}
+
 /// Everybody who may have handed in something before the hub was started.
 async fn readers(databases: &Databases) -> anyhow::Result<Vec<Reader>> {
     let mut readers = Vec::new();
@@ -843,7 +862,7 @@ impl Maintenance {
     /// A link to choose a new password, for someone who forgot theirs.
     pub async fn recover(&self, username: &str) -> anyhow::Result<HubLink> {
         let username = normalize_username(username).map_err(|error| anyhow::anyhow!("the username {error}"))?;
-        let (secret, _) = self.databases.vault.recover_link(&username).await.map_err(|error| match error {
+        let (secret, _) = self.databases.vault.recover_link(&username, None).await.map_err(|error| match error {
             VaultError::NotFound => anyhow::anyhow!("there's no account with the username {username}"),
             other => other.into(),
         })?;

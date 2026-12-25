@@ -351,10 +351,6 @@ impl Account {
         self.emit(AiEvent::SchedulesChanged);
     }
 
-    pub fn is_of(&self, somebody: Uuid) -> bool {
-        matches!(self.works_for, WorksFor::Person { user, .. } if user == somebody)
-    }
-
     /// Whose shelf in the search has what this account keeps.
     pub fn audience(&self) -> Audience {
         match &self.works_for {

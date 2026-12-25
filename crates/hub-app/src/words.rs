@@ -86,6 +86,14 @@ pub fn until(moment: Timestamp) -> String {
     moment.to_zoned_datetime(TimeZone::system()).strftime("%A %-d %B at %H:%M").to_string()
 }
 
+/// Such as “Alice, Bob and Leo”. `None` if there is nobody.
+pub fn and(names: &[impl AsRef<str>]) -> Option<String> {
+    let (last, others) = names.split_last()?;
+    let others: Vec<_> = others.iter().map(AsRef::as_ref).collect();
+    let last = last.as_ref();
+    Some(if others.is_empty() { last.to_owned() } else { format!("{} and {last}", others.join(", ")) })
+}
+
 /// How many there are of something, such as `1 photo` or `12,431 photos`.
 pub fn many(count: usize, one: &str, more: &str) -> String {
     let digits = count.to_string();

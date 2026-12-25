@@ -191,7 +191,7 @@ pub fn refusal(error: Error) -> ProblemCode {
 pub async fn family(hub: &TestHub) -> (Session, Session) {
     let emil = owner(hub).await;
     let anna = emil.add_person("Anna").await.unwrap();
-    let link: HubLink = emil.invite(anna.id).await.unwrap().link.parse().unwrap();
+    let link: HubLink = emil.invite(anna.id, false).await.unwrap().link.parse().unwrap();
     let found = FoundHub::from_link(&link).await.unwrap();
     let anna = found.sign_up(&link, form("anna", "Anna", "battery staple")).await.unwrap();
     (emil, anna)

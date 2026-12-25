@@ -8,8 +8,8 @@ use std::{
 use gpui_kit::component::text::{TextView, TextViewState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, App, Context, Entity, EventEmitter, Role, ScrollHandle, SharedString, StyleRefinement,
-    Subscription, Window, div, px,
+    Anchor, AnyElement, App, ClipboardItem, Context, Entity, EventEmitter, Role, ScrollHandle, SharedString,
+    StyleRefinement, Subscription, Window, div, px,
 };
 use hub_app::{Account, HomePeople, Loaded, failure, on_change, online, open, words::ago, words::size};
 use hub_chat_ui::{days::short_time, links::safe_links, look};
@@ -17,7 +17,7 @@ use hub_client::{
     Error, Session,
     protocol::{
         Destination, Space,
-        mail::{Begins, Change, Draft, DraftState, Mail, MailFile, NewDraft, Thread, Unsubscribe},
+        mail::{Begins, Change, Draft, DraftState, Mail, MailFile, NewDraft, Party, Thread, Unsubscribe},
         notices::{Thing, ThingKind},
         papers::Paper,
     },
@@ -27,13 +27,14 @@ use hub_ui::{
     ActiveStyle, AssistantIcon, Avatar, Button, FileIcon, Icon, Kind, Notice, Picked, StyledText, Sure, Tone, menu,
     motion::Rise, progress_ring, smooth,
 };
-use jiff::ZonedDateTime;
+use jiff::{Timestamp, ToSpan, ZonedDateTime};
 use uuid::Uuid;
 
 use crate::{
     composer::{Composer, Done},
+    labels,
     post::Post,
-    words,
+    when, words,
 };
 
 /// Lines of text are easier to follow when they are not longer than this.
@@ -78,6 +79,16 @@ pub enum Wants {
     /// Its mails have been seen.
     Seen,
     Sent(Uuid),
+    /// Something that waits for its time should not leave after all, because somebody wants to change it.
+    Edit(Uuid),
+    SendNow(Uuid),
+    /// To what a search finds.
+    Find(SharedString),
+    /// Makes a rule for them.
+    Rule(Party),
+    Block(Party),
+    /// To the rules that there are.
+    Rules,
 }
 
 impl EventEmitter<Wants> for Reading {}
@@ -476,6 +487,58 @@ impl Reading {
         )
     }
 
+    /// Its labels, and why it is where it is. Each can be taken off here.
+    fn states(&self, thread: &Thread, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let style = cx.style();
+        let c = &style.colors;
+        let line = &thread.line;
+        let post = self.post.read(cx);
+        let mut chips: Vec<AnyElement> = Vec::new();
+        for (index, label) in line.labels.iter().filter_map(|id| post.label(*id)).enumerate() {
+            let id = label.id;
+            let remove = Button::icon_only(("no-label", index), Icon::Close, format!("Remove “{}”", label.name))
+                .small()
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    cx.emit(Wants::Change(Change::Label { label: id, on: false }));
+                }));
+            chips.push(labels::large_chip(label, cx).child(remove).into_any_element());
+        }
+        let state = |icon: Icon, words: String, deed: Option<(&'static str, Change)>| {
+            let undo = deed.map(|(name, change)| {
+                Button::new(name, name)
+                    .kind(Kind::Subtle)
+                    .on_click(cx.listener(move |_, _, _, cx| cx.emit(Wants::Change(change))))
+            });
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .text_body(&style)
+                .text_color(c.text_secondary)
+                .child(icon.size(px(16.)))
+                .child(words)
+                .children(undo)
+                .into_any_element()
+        };
+        if let Some(until) = line.snoozed_until {
+            let words = format!("Snoozed until {}", when::said_of(until));
+            chips.push(state(Icon::Clock, words, Some(("Unsnooze", Change::Snooze(None)))));
+        }
+        if line.muted {
+            let words = "New emails here skip the inbox".to_owned();
+            chips.push(state(Icon::Named("mute"), words, Some(("Unmute", Change::Mute(false)))));
+        }
+        if thread.rule.is_some() {
+            let rules = Button::new("its-rule", "Sorted by a rule")
+                .kind(Kind::Subtle)
+                .icon(Icon::Named("filter"))
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(Wants::Rules)));
+            chips.push(rules.into_any_element());
+        }
+        (!chips.is_empty())
+            .then(|| div().flex().flex_wrap().items_center().gap(px(8.)).children(chips).into_any_element())
+    }
+
     /// One line for a mail that somebody knows already.
     fn small(&self, mail: &Mail, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
@@ -507,14 +570,46 @@ impl Reading {
     }
 
     /// The answers that are on their way out. They stand where they will be in a moment.
-    fn leaving(&self, cx: &App) -> Vec<AnyElement> {
+    fn leaving(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let style = cx.style();
         let c = &style.colors;
         let post = self.post.read(cx);
         let name = cx.global::<Account>().me.person.name.clone();
         let drafts = post.drafts.iter().filter(|draft| draft.thread == Some(self.id));
         let drafts = drafts.filter(|draft| matches!(draft.state, DraftState::Waiting { .. } | DraftState::Sending));
+        let soon = Timestamp::now() + 30.seconds();
         let show = |draft: &Draft| {
+            let id = draft.id;
+            let state = match draft.state {
+                DraftState::Waiting { until } if until > soon => {
+                    let edit = Button::new(("edit-scheduled", id.as_u64_pair().1), "Edit")
+                        .kind(Kind::Subtle)
+                        .on_click(cx.listener(move |_, _, _, cx| cx.emit(Wants::Edit(id))));
+                    let now = Button::new(("send-scheduled", id.as_u64_pair().1), "Send now")
+                        .kind(Kind::Subtle)
+                        .on_click(cx.listener(move |_, _, _, cx| cx.emit(Wants::SendNow(id))));
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(4.))
+                        .child(Icon::Clock.size(px(14.)).text_color(c.accent_text))
+                        .child(
+                            div()
+                                .pr(px(6.))
+                                .text_caption(&style)
+                                .text_color(c.accent_text)
+                                .child(format!("Scheduled for {}", when::said_of(until))),
+                        )
+                        .child(edit)
+                        .child(now)
+                }
+                _ => div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(progress_ring(("leaving", id.as_u64_pair().1), px(12.), cx))
+                    .child(div().text_caption(&style).child("Sending")),
+            };
             div()
                 .flex()
                 .gap(px(12.))
@@ -532,8 +627,7 @@ impl Reading {
                                 .items_center()
                                 .gap(px(8.))
                                 .child(div().flex_1().text_strong(&style).child("You"))
-                                .child(progress_ring(("leaving", draft.id.as_u64_pair().1), px(12.), cx))
-                                .child(div().text_caption(&style).child("Sending")),
+                                .child(state),
                         )
                         .child(
                             div()
@@ -541,7 +635,7 @@ impl Reading {
                                 .text_body(&style)
                                 .line_height(px(24.))
                                 .text_color(c.text_secondary)
-                                .child(draft.content.text.trim().to_owned()),
+                                .child(hub_format::to_plain(draft.content.text.trim())),
                         ),
                 )
                 .rise("leaving", 0)
@@ -560,16 +654,32 @@ impl Reading {
         // Whoever pretends to be somebody else has another address.
         let shows_address = !mail.is_mine && !mail.from.name.is_empty();
         let more = {
-            let options = vec![
+            let mut options = vec![
                 Picked::from("Reply").icon(Icon::Reply),
                 Picked::from("Reply all").icon(Icon::People),
                 Picked::from("Forward").icon(Icon::Forward),
             ];
-            let this = cx.weak_entity();
+            if !mail.is_mine {
+                options.extend([
+                    Picked::from("Show all emails").icon(Icon::Search).heading(name.clone()).divided(),
+                    Picked::from("Copy address").icon(Icon::Copy),
+                    Picked::from("Create rule").icon(Icon::Named("filter")),
+                    Picked::from("Block").icon(Icon::Shield),
+                ]);
+            }
+            let (this, from) = (cx.weak_entity(), mail.from.clone());
             let button = Button::icon_only(("mail-more", turn), Icon::More, "More");
             menu(("mail-menu", turn), button, Anchor::TopRight, options, move |index, window, cx| {
-                let begins = [Begins::Answer(id), Begins::AnswerAll(id), Begins::PassOn(id)][index];
-                let _ = this.update(cx, |this, cx| this.begin(begins, window, cx));
+                let from = from.clone();
+                let _ = this.update(cx, |this, cx| match index {
+                    0 => this.begin(Begins::Answer(id), window, cx),
+                    1 => this.begin(Begins::AnswerAll(id), window, cx),
+                    2 => this.begin(Begins::PassOn(id), window, cx),
+                    3 => cx.emit(Wants::Find(format!("from:{}", from.address).into())),
+                    4 => cx.write_to_clipboard(ClipboardItem::new_string(from.address)),
+                    5 => cx.emit(Wants::Rule(from)),
+                    _ => cx.emit(Wants::Block(from)),
+                });
             })
         };
         let page = mail.has_page.then(|| {
@@ -849,6 +959,7 @@ impl Render for Reading {
                         .pt(px(4.))
                         .pb(px(40.))
                         .child(div().text_title(&style).child(subject))
+                        .child(smooth("states").children(self.states(&thread, cx)))
                         .child(smooth("advice").children(self.advice(&thread, cx)))
                         .child(smooth("letter").in_gap(px(12.)).children(letter))
                         .child(smooth("said").in_gap(px(12.)).children(said.map(IntoElement::into_any_element)))

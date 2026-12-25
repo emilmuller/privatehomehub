@@ -19,7 +19,7 @@ use crate::{
     Shared,
     account::{Account, Space, WorksFor},
     books::{self, Body, Entry, Talk, text_of},
-    clock, folder, initiative, knowledge,
+    children, clock, folder, initiative, knowledge,
     projects::Here,
     skills::{self, CHARACTER, Row},
     standins::Candidate,
@@ -294,6 +294,10 @@ pub async fn setup(account: &Account, talk: &Talk, scene: &Scene) -> anyhow::Res
             let start = match &talk.shown.computer {
                 Some(computer) => folder::instructions(computer, &called, &person),
                 None => FOR_A_PERSON.replace("{called}", &called).replace("{person}", &person),
+            };
+            let start = match children::instructions(account, *id, &person).await? {
+                Some(child) => format!("{start}\n\n{child}"),
+                None => start,
             };
             (person, start)
         }

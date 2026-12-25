@@ -4,7 +4,7 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, App, Context, Entity, SharedString, Subscription, Task, Window, div, px};
-use hub_app::{Account, failure, online};
+use hub_app::{Account, failure, online, words::and};
 use hub_calendar_ui::set_birthday;
 use hub_client::{
     Error,
@@ -18,17 +18,19 @@ use super::{
     one_line::{OneLine, Saved},
 };
 
-/// Whether the one who uses this app decides for somebody.
+/// Whether the one who uses this app decides for somebody. Nobody but the people named for it does for a child that has an
+/// account.
 pub fn decides_for(person: &PersonSummary, cx: &App) -> bool {
     let me = &cx.global::<Account>().me;
-    let looks_after = me.role.is_in_charge() || person.carers.contains(&me.person.id);
-    person.person.id == me.person.id || (person.account.is_none() && looks_after)
+    let is_carer = person.carers.contains(&me.person.id);
+    person.person.id == me.person.id || is_carer || (person.account.is_none() && me.role.is_in_charge())
 }
 
 /// Whether the one who uses this app says what somebody may do on the hub.
 fn decides_role_of(person: &PersonSummary, cx: &App) -> bool {
     let me = &cx.global::<Account>().me;
-    me.role == Role::Owner && person.person.id != me.person.id && person.account.is_some()
+    let role = person.account.as_ref().map(|account| account.role);
+    me.role == Role::Owner && matches!(role, Some(Role::Member | Role::Administrator))
 }
 
 /// Whether the one who uses this app can remove the account of somebody. Nobody removes the owner, and only the owner an
@@ -38,7 +40,7 @@ fn removes_account_of(person: &PersonSummary, cx: &App) -> bool {
     let role = person.account.as_ref().map(|account| account.role);
     person.person.id != me.person.id
         && match role {
-            Some(Role::Member) => me.role.is_in_charge(),
+            Some(Role::Member | Role::Child) => me.role.is_in_charge(),
             Some(Role::Administrator) => me.role == Role::Owner,
             Some(Role::Owner) | None => false,
         }
@@ -55,10 +57,7 @@ pub fn looked_after_by(person: &PersonSummary, people: &[PersonSummary], cx: &Ap
     let carers = people.iter().filter(|other| person.carers.contains(&other.person.id));
     let (mine, others): (Vec<_>, Vec<_>) = carers.partition(|other| other.person.id == me);
     let names = mine.iter().map(|_| "you").chain(others.iter().map(|other| first_name(&other.person.name)));
-    let names: Vec<_> = names.collect();
-    let (last, before) = names.split_last()?;
-    let names = if before.is_empty() { (*last).to_owned() } else { format!("{} and {last}", before.join(", ")) };
-    Some(format!("Managed by {names}"))
+    Some(format!("Managed by {}", and(&names.collect::<Vec<_>>())?))
 }
 
 /// Asks for the day somebody was born.
@@ -230,11 +229,13 @@ impl Care {
         cx.notify();
     }
 
-    /// Everybody with an account can look after somebody.
+    /// Everybody with an account can look after somebody, except children.
     fn ask_carers(this: &Entity<Self>, person: &PersonSummary, people: &[PersonSummary], cx: &App) -> impl IntoElement {
         let style = cx.style();
         let name = first_name(&person.person.name);
-        let can: Vec<_> = people.iter().filter(|other| other.account.is_some()).collect();
+        let is_grown_up =
+            |other: &&PersonSummary| other.account.as_ref().is_some_and(|account| account.role != Role::Child);
+        let can: Vec<_> = people.iter().filter(is_grown_up).collect();
         let rows: Vec<_> = can
             .iter()
             .map(|other| {
@@ -247,16 +248,22 @@ impl Care {
         let turn = move |index: usize, window: &mut Window, cx: &mut App| {
             this.update(cx, |this, cx| this.turn_carer(ids[index], carers.clone(), window, cx));
         };
+        let words = match person.account {
+            Some(_) => format!(
+                "They can change the name, picture and birthday, reset the password, sign out devices, and decide who \
+                 in other homes can contact {name}."
+            ),
+            None => format!(
+                "They can change the name, picture and birthday until {name} has an account. Administrators always can."
+            ),
+        };
         div()
             .flex()
             .flex_col()
             .gap(px(10.))
             .child(div().text_strong(&style).child(format!("Who manages {name}?")))
             .child(options(&rows, turn, cx))
-            .child(div().text_caption(&style).text_color(style.colors.text_secondary).child(format!(
-                "They can change the name, picture and birthday until {name} has an account. Administrators \
-                 always can."
-            )))
+            .child(div().text_caption(&style).text_color(style.colors.text_secondary).child(words))
     }
 
     /// A question with its answers. `yes` is the button that does it.
@@ -354,8 +361,13 @@ impl Care {
             (decides && !is_me, Change::Carers, Icon::Heart, format!("Change who manages {name}")),
             (decides_role_of(&person, cx), Change::Role(role.0), Icon::Shield, role.1.to_owned()),
             (removes_account_of(&person, cx), Change::RemoveAccount, Icon::Delete, "Remove account".to_owned()),
-            // What is in it is still theirs.
-            (decides && !is_me && person.removed.is_none(), Change::Remove, Icon::Delete, format!("Remove {name}")),
+            // What is in an account is still theirs.
+            (
+                decides && !is_me && person.account.is_none() && person.removed.is_none(),
+                Change::Remove,
+                Icon::Delete,
+                format!("Remove {name}"),
+            ),
         ];
         let can: Vec<_> = can.into_iter().filter(|(can, ..)| *can).collect();
         let rows: Vec<_> = can
