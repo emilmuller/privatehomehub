@@ -66,14 +66,6 @@ impl Layer {
         self.value(feature, key).is_some()
     }
 
-    pub fn is_true(&self, feature: &Feature, key: &str) -> bool {
-        match self.value(feature, key) {
-            Some(Value::Number(number)) => *number != 0.,
-            Some(Value::Text(text)) => text == "yes" || text == "true",
-            _ => false,
-        }
-    }
-
     pub fn kind<'a>(&'a self, feature: &Feature) -> &'a str {
         self.text(feature, "kind").unwrap_or_default()
     }
