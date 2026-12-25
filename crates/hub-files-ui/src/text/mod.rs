@@ -21,7 +21,7 @@ use hub_client::{
 use hub_elements_ui::{look, ready, with_figures};
 use hub_ui::{
     ActiveStyle, Button, Icon, Notice, Picked, StyledText, Tone, Toolbar, is_markdown, menu, page_width, progress_ring,
-    screen, smooth,
+    pt, screen, smooth,
 };
 use uuid::Uuid;
 
@@ -487,7 +487,7 @@ impl Reader {
                             .bordered(false)
                             .h(relative(1.))
                             .font_family(style.mono_font.clone())
-                            .text_size(px(13.))
+                            .text_size(pt(13.))
                     });
                     let beside = if is_code { px(8.) } else { beside - px(12.) };
                     div().size_full().px(beside).pt(px(8.)).children(editor).into_any_element()

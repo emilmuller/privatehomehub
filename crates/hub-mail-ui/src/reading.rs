@@ -34,8 +34,8 @@ use hub_client::{
 };
 use hub_papers_ui::Suggestions;
 use hub_ui::{
-    ActiveStyle, AssistantIcon, Avatar, Button, Icon, Kind, Notice, Picked, StyledText, Sure, Tone, menu, motion::Rise,
-    progress_ring, smooth,
+    ActiveStyle, AssistantIcon, Avatar, Button, Icon, Kind, Notice, Picked, StyledText, Sure, Tone, high, menu,
+    motion::Rise, progress_ring, pt, smooth,
 };
 use jiff::{Timestamp, ToSpan, ZonedDateTime};
 use uuid::Uuid;
@@ -565,7 +565,7 @@ impl Reading {
             .flex()
             .items_center()
             .gap(px(12.))
-            .h(px(46.))
+            .h(high(46.))
             .px(px(12.))
             .mx(px(-12.))
             .rounded(style.metrics.card_radius)
@@ -645,7 +645,7 @@ impl Reading {
                             div()
                                 .pt(px(8.))
                                 .text_body(&style)
-                                .line_height(px(24.))
+                                .line_height(pt(24.))
                                 .text_color(c.text_secondary)
                                 .child(hub_format::to_plain(draft.content.text.trim())),
                         ),

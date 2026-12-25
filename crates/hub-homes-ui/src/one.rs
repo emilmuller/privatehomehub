@@ -7,7 +7,7 @@ use gpui_kit::{Anchor, App, Context, Div, Role as Aria, SharedString, WeakEntity
 use hub_app::{HomePeople, ToShare, access_words, hide_shared, words::ago};
 use hub_client::protocol::homes::{ALBUMS, Access, CALENDARS, FILES, HomeState, Homes, OtherHome, PEOPLE};
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Card, Icon, Kind, Picked, StyledText, Sure, Toolbar, heading, home_sign, menu,
+    ActiveStyle, Avatar, Button, Card, Icon, Kind, Picked, StyledText, Sure, Toolbar, heading, home_sign, menu, pt,
 };
 use uuid::Uuid;
 
@@ -127,7 +127,7 @@ pub fn page(home: &OtherHome, all: &Homes, is_owner: bool, cx: &mut Context<Home
             .flex_1()
             .min_w_0()
             .gap(px(3.))
-            .child(div().heading(&style, px(28.)).truncate().child(home.name.clone()))
+            .child(div().heading(&style, pt(28.)).truncate().child(home.name.clone()))
             .child(how_it_is(home, cx)),
     );
     let page = div().flex().flex_col().gap(px(18.));

@@ -6,7 +6,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Div, EntityId, FontWeight, SharedString, Stateful, Window, div, px};
 use hub_app::HomePeople;
 use hub_client::protocol::screens::{Act, Column, Item, Tag};
-use hub_ui::{ActiveStyle, Avatar, Button, Style, StyledText, Tick, motion::Rise};
+use hub_ui::{ActiveStyle, Avatar, Button, Style, StyledText, Tick, motion::Rise, pt};
 use serde_json::{Map, Value};
 
 use crate::{
@@ -360,7 +360,7 @@ fn title(item: &Item, done: bool, style: &Style) -> Div {
     let c = &style.colors;
     div()
         .text_body(style)
-        .text_size(px(14.5))
+        .text_size(pt(14.5))
         .font_weight(FontWeight::MEDIUM)
         .when(done, |this| this.text_color(c.text_tertiary).line_through())
         .child(item.title.clone())

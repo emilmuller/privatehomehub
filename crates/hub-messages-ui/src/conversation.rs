@@ -32,7 +32,8 @@ use hub_client::{
 };
 use hub_map_ui::MapView;
 use hub_ui::{
-    ActiveStyle, Avatar, Button, EmojiPicker, Icon, Link, PickedEmoji, StyledText, colors_of, glass, motion::Rise,
+    ActiveStyle, Avatar, Button, EmojiPicker, Icon, Link, PickedEmoji, StyledText, colors_of, glass, high,
+    motion::Rise, pt,
 };
 use jiff::ZonedDateTime;
 use uuid::Uuid;
@@ -442,7 +443,7 @@ impl Conversation {
             .pt(px(36.))
             .pb(px(12.))
             .child(face(chat, px(84.), cx))
-            .child(div().mt(px(16.)).text_subtitle(&style).text_as_large_as(px(27.)).child(chat.title.clone()))
+            .child(div().mt(px(16.)).text_subtitle(&style).text_as_large_as(pt(27.)).child(chat.title.clone()))
             .child(div().mt(px(6.)).text_body(&style).text_color(c.text_secondary).child(who))
             .child(
                 div()
@@ -492,7 +493,7 @@ impl Conversation {
         let lit = self.lit(message.id, window);
         let name = said.is_named.then(|| {
             div()
-                .h(px(22.))
+                .h(high(22.))
                 .pl(px(16.))
                 .text_caption(&style)
                 .font_weight(FontWeight::SEMIBOLD)
@@ -569,7 +570,7 @@ impl Conversation {
                 .px(px(8.))
                 .pt(px(if has_reactions { 2. } else { 5. }))
                 .text_caption(&style)
-                .text_size(px(11.5))
+                .text_size(pt(11.5))
                 .text_color(if has_failed { c.critical } else { c.text_tertiary })
                 .child(note)
                 .when(has_failed, |this| {
@@ -714,8 +715,8 @@ impl Conversation {
         if files.is_empty() && answers.is_none() && is_only_emoji(text) {
             return frame
                 .text_emoji()
-                .text_size(px(46.))
-                .line_height(px(58.))
+                .text_size(pt(46.))
+                .line_height(pt(58.))
                 .px(px(4.))
                 .on_click(love)
                 .child(text.trim().to_owned())
@@ -737,7 +738,7 @@ impl Conversation {
                 words.map(|words| {
                     div().px(px(15.)).py(px(9.)).child(words).when(edited, |this| {
                         this.child(
-                            div().text_caption(&style).text_size(px(11.)).text_color(ink.opacity(0.6)).child("edited"),
+                            div().text_caption(&style).text_size(pt(11.)).text_color(ink.opacity(0.6)).child("edited"),
                         )
                     })
                 }),
@@ -776,8 +777,8 @@ impl Conversation {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .text_size(px(13.))
-                    .line_height(px(18.))
+                    .text_size(pt(13.))
+                    .line_height(pt(18.))
                     .child(div().font_weight(FontWeight::SEMIBOLD).child(first_name(&quote.name).to_owned()))
                     .child(
                         div()
@@ -842,7 +843,7 @@ impl Conversation {
                 .flex()
                 .items_center()
                 .gap(px(5.))
-                .h(px(26.))
+                .h(high(26.))
                 .px(px(8.))
                 .rounded_full()
                 .bg(c.flyout)
@@ -854,7 +855,7 @@ impl Conversation {
                     cx.stop_propagation();
                     this.react(&message, &chosen, cx);
                 }))
-                .child(div().text_emoji().text_size(px(15.)).line_height(px(20.)).child(emoji.clone()))
+                .child(div().text_emoji().text_size(pt(15.)).line_height(pt(20.)).child(emoji.clone()))
                 .when(people.len() > 1, |this| {
                     this.child(div().text_caption(&style).text_color(c.text).child(people.len().to_string()))
                 })
@@ -959,9 +960,9 @@ impl Conversation {
                 .size(px(42.))
                 .rounded_full()
                 .text_emoji()
-                .text_size(px(25.))
-                .line_height(px(42.))
-                .hover(|this| this.bg(c.subtle_hover).text_size(px(30.)))
+                .text_size(pt(25.))
+                .line_height(pt(42.))
+                .hover(|this| this.bg(c.subtle_hover).text_size(pt(30.)))
                 .active(|this| this.bg(c.subtle_pressed))
                 .on_click(cx.listener(move |this, _, _, cx| this.react(&message, emoji, cx)))
                 .child(*emoji)
@@ -1031,7 +1032,7 @@ impl Conversation {
                 .flex()
                 .items_center()
                 .gap(px(12.))
-                .h(px(38.))
+                .h(high(38.))
                 .px(px(13.))
                 .rounded(px(14.))
                 .text_body(&style)
@@ -1155,7 +1156,7 @@ impl Render for Conversation {
         let silence = (shown > 0.).then(|| {
             div().w_full().h(px(26.) * shown).overflow_hidden().opacity(shown).child(
                 div()
-                    .h(px(26.))
+                    .h(high(26.))
                     .flex()
                     .justify_center()
                     .gap(px(7.))

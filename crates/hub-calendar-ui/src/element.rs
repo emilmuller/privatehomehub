@@ -10,7 +10,7 @@ use hub_client::{
     protocol::{Person, ProblemCode, calendar::*, colors::GRAY, screens::Part},
 };
 use hub_elements_ui::Live;
-use hub_ui::{ActiveStyle, Icon, Style, StyledText, region};
+use hub_ui::{ActiveStyle, Icon, Style, StyledText, pt, region};
 use jiff::{ZonedDateTime, civil::Date, tz::TimeZone};
 use uuid::Uuid;
 
@@ -127,7 +127,7 @@ impl Seen {
             .rounded(px(12.))
             .bg(tint.soft)
             .text_color(tint.text)
-            .child(div().heading(style, px(22.)).text_color(tint.text).child(day.day().to_string()))
+            .child(div().heading(style, pt(22.)).text_color(tint.text).child(day.day().to_string()))
             .child(div().text_caption(style).text_color(tint.text).child(day.strftime("%b").to_string()));
         let is_off = occurrence.status == EventStatus::Cancelled;
         let when = words::when(&occurrence.when, self.known.today);

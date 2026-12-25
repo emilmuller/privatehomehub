@@ -5,7 +5,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, EventEmitter, SharedString, Window, anchored, deferred, div, px};
 use hub_app::{Account, failure, online, seen_by_icon};
 use hub_client::protocol::{Audience, Person, calendar::*};
-use hub_ui::{ActiveStyle, Avatar, Button, Icon, Picture, StyledText, fitting_icon, progress_ring, region};
+use hub_ui::{ActiveStyle, Avatar, Button, Icon, Picture, StyledText, fitting_icon, high, progress_ring, region};
 use jiff::{ZonedDateTime, civil::Date};
 use uuid::Uuid;
 
@@ -182,7 +182,7 @@ impl Quick {
                 .flex()
                 .items_center()
                 .gap(px(8.))
-                .h(px(30.))
+                .h(high(30.))
                 .px(px(11.))
                 .rounded_full()
                 .bg(c.selected)
@@ -217,7 +217,7 @@ impl Quick {
                 .flex()
                 .items_center()
                 .gap(px(7.))
-                .h(px(28.))
+                .h(high(28.))
                 .px(px(10.))
                 .rounded_full()
                 .border_1()

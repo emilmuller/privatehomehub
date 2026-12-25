@@ -71,7 +71,7 @@ pub use assistant_icon::AssistantIcon;
 pub use busy::{Busy, share_ring};
 pub use button::{Button, Kind, Link};
 pub use choose::{
-    Choice, DateField, ON_OFF, Picked, Pictured, RightClickMenu, Segmented, date_state, flyout, menu, menu_at,
+    Choice, DateField, ON_OFF, Picked, Pictured, RightClickMenu, Segmented, date_state, floats, flyout, menu, menu_at,
     menu_layer, on_off, open_menu, options, switch,
 };
 pub use code_colors::code_colors;
@@ -118,8 +118,8 @@ pub use sign::Sign;
 pub use slider::Slider;
 pub use smooth::{Smooth, smooth};
 pub use style::{
-    ActiveStyle, Appearance, Metrics, Outlook, Platform, Style, StyledText, font_for_pictures, has_scene, home_place,
-    outlook, set_night, set_place, set_weather, wear, worn,
+    ActiveStyle, Appearance, Metrics, Outlook, Platform, Style, StyledText, TextSize, font_for_pictures, has_scene,
+    high, home_place, outlook, pt, set_night, set_place, set_weather, wear, wide, worn,
 };
 pub use system::has_material;
 pub use taskbar::{

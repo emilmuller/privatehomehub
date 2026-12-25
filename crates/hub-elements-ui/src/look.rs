@@ -3,7 +3,7 @@
 use gpui_kit::component::text::TextViewStyle;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Div, FontWeight, HighlightStyle, Overflow, Pixels, StyleRefinement, div, px, rems};
-use hub_ui::{Style, code_colors};
+use hub_ui::{Style, code_colors, pt};
 
 /// A little larger than elsewhere in the app, because this is for reading.
 pub fn text_size(style: &Style) -> Pixels {
@@ -11,7 +11,7 @@ pub fn text_size(style: &Style) -> Pixels {
 }
 
 pub fn line_height(_: &Style) -> Pixels {
-    px(24.)
+    pt(24.)
 }
 
 /// For what has to be read letter by letter.
@@ -23,8 +23,8 @@ pub fn exact(style: &Style) -> Div {
         .rounded(px(10.))
         .bg(style.colors.subtle_hover)
         .font_family(style.mono_font.clone())
-        .text_size(px(12.))
-        .line_height(px(18.))
+        .text_size(pt(12.))
+        .line_height(pt(18.))
         .text_color(style.colors.text_secondary)
 }
 
@@ -37,8 +37,8 @@ pub fn bare(style: &Style) -> StyleRefinement {
         .border_0()
         .bg(gpui_kit::transparent_black())
         .font_family(style.mono_font.clone())
-        .text_size(px(12.))
-        .line_height(px(18.))
+        .text_size(pt(12.))
+        .line_height(pt(18.))
 }
 
 /// The same, in the colors of its language.
@@ -61,8 +61,8 @@ pub fn markdown(style: &Style, _: &App) -> TextViewStyle {
         .border_color(edge)
         .bg(c.field)
         .font_family(style.mono_font.clone())
-        .text_size(px(13.))
-        .line_height(px(20.));
+        .text_size(pt(13.))
+        .line_height(pt(20.));
     code.overflow.x = Some(Overflow::Scroll);
     // Not scrollable: gpui-base would paint over the corners then, which shows on glass. Cells wrap instead.
     let table = StyleRefinement::default()

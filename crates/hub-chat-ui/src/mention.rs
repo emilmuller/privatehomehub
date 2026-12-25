@@ -5,7 +5,7 @@ use std::{ops::Range, sync::Arc};
 use gpui_kit::component::input::{InlineToken, InlineTokenContext, InputContent};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, MouseButton, Pixels, SharedString, Window, deferred, div, px, relative};
-use hub_ui::{ActiveStyle, FileIcon, StyledText, motion::Rise};
+use hub_ui::{ActiveStyle, FileIcon, StyledText, high, motion::Rise};
 use nucleo_matcher::{
     Config, Matcher,
     pattern::{AtomKind, CaseMatching, Normalization, Pattern},
@@ -14,7 +14,7 @@ use nucleo_matcher::{
 use crate::composer::Composer;
 
 const MOST: usize = 8;
-const ROW: Pixels = px(32.);
+const ROW: f32 = 32.;
 
 /// An @ behind which nothing is certain yet.
 pub struct Mention {
@@ -120,7 +120,7 @@ impl Mention {
                 .flex()
                 .items_center()
                 .gap(px(10.))
-                .h(ROW)
+                .h(high(ROW))
                 .px(px(10.))
                 .rounded(style.metrics.control_radius)
                 .when(index == self.at, |this| this.bg(c.subtle_hover))
@@ -157,7 +157,7 @@ impl Mention {
             .children(rows.collect::<Vec<_>>())
             .rise("offers", 0);
         let place = div().absolute().left(px(12.)).max_w_full().child(list);
-        let place = match top > px(80.) + ROW * MOST {
+        let place = match top > px(80.) + high(ROW) * MOST {
             true => place.bottom(relative(1.)).pb(px(6.)),
             false => place.top(relative(1.)).pt(px(6.)),
         };

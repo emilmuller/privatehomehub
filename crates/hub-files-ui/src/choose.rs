@@ -10,7 +10,7 @@ use gpui_kit::{
 };
 use hub_app::{Account, Loaded, online, words};
 use hub_client::protocol::WallPhoto;
-use hub_ui::{ActiveStyle, Asked, Button, Field, Icon, StyledText, close_dialog, dialog_buttons, open_dialog};
+use hub_ui::{ActiveStyle, Asked, Button, Field, Icon, StyledText, close_dialog, dialog_buttons, high, open_dialog};
 
 use crate::{
     cover::{follow, photo},
@@ -144,7 +144,7 @@ impl Choose {
                     .items_center()
                     .justify_center()
                     .min_w(px(22.))
-                    .h(px(22.))
+                    .h(high(22.))
                     .px(px(5.))
                     .rounded_full()
                     .bg(c.accent)

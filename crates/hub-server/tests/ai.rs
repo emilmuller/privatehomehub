@@ -1325,7 +1325,10 @@ async fn it_keeps_doing_what_somebody_wrote_down() {
             () if last.contains("Take care of this one thing") => {
                 call("ask_person", json!({ "question": "Need a card?" }))
             }
-            () if last.contains("is due") && last.contains("): Dentist") && is_small => call(
+            () if last.contains("is due") && last.contains("): Dentist") && is_small => {
+                call("ask_person", json!({ "question": "Is a card needed?" }))
+            }
+            () if last.contains("A better model writes mail and asks questions") => call(
                 "hand_over",
                 json!({
                     "why": "It is important.", "things": [{ "title": "Dentist", "what": "The dentist is on Friday." }],

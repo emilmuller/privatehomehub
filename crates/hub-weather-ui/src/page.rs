@@ -129,7 +129,9 @@ impl WeatherPage {
         on_change(cx, &["weather"], |this, cx| this.fetch_visited(cx));
         cx.observe_global::<HomeLocation>(|_, cx| cx.notify()).detach();
         cx.observe_global::<HomeWeather>(|_, cx| cx.notify()).detach();
-        let finder = cx.new(|cx| PlaceSearch::new("Search for a city", "Search for a city", None, window, cx).bare());
+        let finder = cx.new(|cx| {
+            PlaceSearch::new("Search for a city", "Search for a city", None, window, cx).with_saved(window, cx).bare()
+        });
         cx.subscribe_in(&finder, window, |this, _, PlacePicked(place), window, cx| {
             if let Some(place) = place {
                 this.take_keys(window, cx);

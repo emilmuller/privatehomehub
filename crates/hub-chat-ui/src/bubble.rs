@@ -2,7 +2,7 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, BorderStyle, BoxShadow, Corners, Hsla, Pixels, canvas, div, px, quad, transparent_black};
-use hub_ui::ActiveStyle;
+use hub_ui::{ActiveStyle, high};
 
 /// As wide as a chat gets, however wide the window is.
 pub const WIDTH: f32 = 880.;
@@ -61,7 +61,7 @@ pub fn background(side: Side, corners: Corners<Pixels>, lit: f32, cx: &App) -> i
 
 /// Three dots that rise one after the other, for somebody who is writing. `time` is in seconds.
 pub fn dots(color: Hsla, time: f32) -> impl IntoElement {
-    div().flex().items_center().gap(px(5.)).h(px(20.)).children((0..3).map(move |index| {
+    div().flex().items_center().gap(px(5.)).h(high(20.)).children((0..3).map(move |index| {
         let phase = (time * 1.25 - index as f32 * 0.16).rem_euclid(1.);
         // Up and down in the first half, then a rest.
         let up = if phase < 0.5 { (phase * 2. * std::f32::consts::PI).sin() } else { 0. };

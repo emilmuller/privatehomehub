@@ -21,8 +21,8 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, Asked, AssistantIcon, Button, Field, FileIcon, Icon, IconChoice, LongField, NameForm, Notice, Picked,
-    Picture, Segmented, StyledText, Sure, Tone, ask_name, close_dialog, dialog_buttons, dialog_content, open_dialog,
-    open_menu, smooth,
+    Picture, Segmented, StyledText, Sure, Tone, ask_name, close_dialog, dialog_buttons, dialog_content, high,
+    open_dialog, open_menu, smooth,
 };
 use jiff::ZonedDateTime;
 use uuid::Uuid;
@@ -407,7 +407,7 @@ impl Page {
             .flex()
             .items_center()
             .gap(px(12.))
-            .h(px(40.))
+            .h(high(40.))
             .px(px(12.))
             .rounded(style.metrics.control_radius)
             .hover(|this| this.bg(c.subtle_hover))

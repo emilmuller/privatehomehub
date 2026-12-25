@@ -247,7 +247,7 @@ impl MailPage {
             }
             let rows = range.map(|at| {
                 let Some(line) = this.list.ready().and_then(|lines| lines.get(at)) else {
-                    let more = div().h(px(lines::HEIGHT)).flex().items_center().justify_center();
+                    let more = div().h(high(lines::HEIGHT)).flex().items_center().justify_center();
                     return more.child(progress_ring("more-mail", px(20.), cx)).into_any_element();
                 };
                 let is_chosen = this.chosen.contains(&line.id);

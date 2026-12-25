@@ -1,7 +1,10 @@
 use std::{
     borrow::{Borrow, Cow},
     cell::RefCell,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicU32, Ordering::Relaxed},
+    },
     time::Duration,
 };
 
@@ -57,6 +60,60 @@ pub enum Appearance {
 }
 
 impl Global for Appearance {}
+
+/// How large text is, in percent of the usual. Everything that holds text grows with it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct TextSize(Option<u16>);
+
+impl Global for TextSize {}
+
+impl TextSize {
+    /// As large as everywhere else on this computer.
+    pub const SYSTEM: Self = Self(None);
+    /// Larger text no longer fits next to other things.
+    const MOST: f32 = 1.5;
+
+    pub fn percent(percent: u16) -> Self {
+        Self(Some(percent))
+    }
+
+    fn scale(self, cx: &App) -> f32 {
+        let wanted = self.0.map_or(cx.global::<System>().text, |percent| f32::from(percent) / 100.);
+        wanted.clamp(1., Self::MOST)
+    }
+}
+
+/// As the bits of an f32, because a size is needed in places that know neither the app nor its style.
+static TEXT_SCALE: AtomicU32 = AtomicU32::new(1_f32.to_bits());
+
+/// The size of letters, or the height of a line of them, for whoever wants larger text. Everything that is not in the type
+/// ramp ([`StyledText`]) goes through this.
+pub fn pt(size: f32) -> Pixels {
+    grown(size, f32::from_bits(TEXT_SCALE.load(Relaxed)))
+}
+
+/// How high something with text in it is, such as a row. The room around its text does not grow.
+pub fn high(size: f32) -> Pixels {
+    around_text(size, 0.75)
+}
+
+/// How wide something with text in it is, such as the list beside a page. It grows less than its text does, because the
+/// window is as wide as before.
+pub fn wide(size: f32) -> Pixels {
+    around_text(size, 0.5)
+}
+
+fn around_text(size: f32, part: f32) -> Pixels {
+    let scale = f32::from_bits(TEXT_SCALE.load(Relaxed));
+    px((size * (1. + (scale - 1.) * part)).round())
+}
+
+/// What is large already grows less, because everybody can read it.
+fn grown(size: f32, scale: f32) -> Pixels {
+    let part = 1. - ((size - 16.) / 32.).clamp(0., 0.5);
+    px((size * (1. + (scale - 1.) * part) * 2.).round() / 2.)
+}
 
 /// The theme that the app wears.
 pub(crate) struct Worn(&'static Look);
@@ -157,25 +214,25 @@ pub struct Metrics {
 }
 
 impl Metrics {
-    /// As large and as round as the controls of the system.
-    fn of(platform: Platform) -> Self {
+    /// As large and as round as the controls of the system, with text that is so many times larger.
+    fn of(platform: Platform, text: f32) -> Self {
         let [control, radius, card, row, body, title] = match platform {
             Platform::Windows => [32., 4., 8., 34., 14., 24.],
             Platform::MacOs => [28., 6., 10., 30., 13., 22.],
             Platform::Gnome => [34., 8., 12., 36., 14.5, 23.],
         };
         Self {
-            control_height: px(control),
+            control_height: grown(control, text),
             control_radius: px(radius),
             button_radius: px(radius),
             card_radius: px(card),
-            row_height: px(row),
+            row_height: grown(row, text),
             title_bar_height: px(46.),
-            caption: px(12.),
-            body: px(body),
-            subtitle: px(body + 2.),
-            title: px(title),
-            display: px(48.),
+            caption: grown(12., text),
+            body: grown(body, text),
+            subtitle: grown(body + 2., text),
+            title: grown(title, text),
+            display: grown(48., text),
         }
     }
 }
@@ -249,6 +306,7 @@ pub(crate) fn init(cx: &mut App) {
         tracing::error!(%error, "the fonts of the app could not be loaded");
     }
     cx.set_global(Appearance::default());
+    cx.set_global(TextSize::default());
     cx.set_global(Worn(&hub_themes::themes()[0]));
     cx.set_global(Outside::default());
     cx.set_global(Night::default());
@@ -279,7 +337,7 @@ fn every_window(cx: &mut App) {
 
 impl Style {
     /// Keeps a window in step with the system and with the sky. Lasts as long as what it returns.
-    pub fn follow_system<V: 'static>(window: &mut Window, cx: &mut Context<V>) -> [Subscription; 5] {
+    pub fn follow_system<V: 'static>(window: &mut Window, cx: &mut Context<V>) -> [Subscription; 6] {
         let again = |_: &mut V, window: &mut Window, cx: &mut Context<V>| {
             apply(window.appearance(), cx);
             system::dress(cx.style().dark, window, cx);
@@ -295,6 +353,7 @@ impl Style {
                 }
             }),
             cx.observe_global_in::<Appearance>(window, again),
+            cx.observe_global_in::<TextSize>(window, again),
             cx.observe_global_in::<Outside>(window, again),
             cx.observe_global_in::<System>(window, again),
         ]
@@ -322,7 +381,7 @@ impl Style {
             colors: Colors::new(platform, dark, accent, theme.tones.as_ref()),
             lead: lead(theme.tones.as_ref()),
             theme,
-            metrics: Metrics::of(platform),
+            metrics: Metrics::of(platform, 1.),
             text_font: installed(text).unwrap_or("Onest").into(),
             display_font: installed(display).unwrap_or("Onest").into(),
             mono_font: installed(&mono).unwrap_or(".SystemUIFont").into(),
@@ -340,6 +399,11 @@ fn lead(tones: Option<&Tones>) -> Lead {
 }
 
 impl Style {
+    /// The same style with text that is so many times larger.
+    fn with_text(self, scale: f32) -> Self {
+        Self { metrics: Metrics::of(self.platform, scale), ..self }
+    }
+
     /// The same style when it is dark.
     pub(crate) fn by_night(&self, cx: &App) -> Self {
         self.wearing(self.theme, true, cx)
@@ -395,7 +459,10 @@ fn apply(system: WindowAppearance, cx: &mut App) {
         Appearance::Sky => is_dark || Sky::at(&jiff::ZonedDateTime::now(), Outside::get(cx).place).is_dark(),
     };
     let accent = cx.global::<System>().accent;
+    let scale = cx.global::<TextSize>().scale(cx);
+    TEXT_SCALE.store(scale.to_bits(), Relaxed);
     let style = Style::new(Platform::current(), dark, accent, worn(cx), &cx.text_system().all_font_names());
+    let style = style.with_text(scale);
     if cx.try_global::<ActiveStyleGlobal>().is_some_and(|current| *current.0 == style) {
         return;
     }
@@ -442,11 +509,11 @@ fn apply(system: WindowAppearance, cx: &mut App) {
 /// The type ramp. Sizes, weights and fonts that belong together.
 pub trait StyledText: Styled + Sized {
     fn text_caption(self, style: &Style) -> Self {
-        self.text_size(style.metrics.caption).line_height(px(16.)).text_color(style.colors.text_secondary)
+        self.text_size(style.metrics.caption).line_height(pt(16.)).text_color(style.colors.text_secondary)
     }
 
     fn text_body(self, style: &Style) -> Self {
-        self.text_size(style.metrics.body).line_height(px(20.)).text_color(style.colors.text)
+        self.text_size(style.metrics.body).line_height(pt(20.)).text_color(style.colors.text)
     }
 
     /// What a field is called, above it.

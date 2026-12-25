@@ -8,7 +8,7 @@ use gpui_kit::{
 };
 use hub_client::protocol::calendar::{EventStatus, Occurrence};
 use hub_files_ui::Fill;
-use hub_ui::{ActiveStyle, StyledText, region};
+use hub_ui::{ActiveStyle, StyledText, pt, region};
 use jiff::civil::Date;
 
 use crate::{
@@ -120,7 +120,7 @@ fn week(
             .pt(px(9.))
             .text_center()
             .text_caption(&style)
-            .text_size(px(10.5))
+            .text_size(pt(10.5))
             .text_color(c.text_tertiary)
             .child(words::week_number(words::days_after(start, 3)).to_string()),
     );
@@ -321,7 +321,7 @@ fn day_cell(
                 .when(words.len() > 2, |this| this.w(px(42.)).px_0())
                 .when(words.len() <= 2, |this| this.w(px(22.)).px_0())
                 .text_body(&style)
-                .text_size(px(13.))
+                .text_size(pt(13.))
                 .text_color(color)
                 .when(is_today, |this| this.bg(c.accent).font_weight(gpui_kit::FontWeight::SEMIBOLD))
                 .when(!is_today, |this| this.hover(|this| this.bg(c.subtle_hover)))
@@ -407,7 +407,7 @@ fn chip(
             crate::tint::name(&occurrence.title, tint.soft, tint.soft_hover).font_weight(gpui_kit::FontWeight::MEDIUM),
         )
         .when(page.room.get().0 / 7. > ROOM_FOR_TIMES, |this| {
-            this.child(div().flex_none().text_size(px(11.)).opacity(0.75).child(time))
+            this.child(div().flex_none().text_size(pt(11.)).opacity(0.75).child(time))
         })
         .into_any_element()
 }

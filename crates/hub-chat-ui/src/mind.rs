@@ -17,7 +17,9 @@ use hub_client::{
     },
 };
 use hub_elements_ui::links::safe_links;
-use hub_ui::{ActiveStyle, Button, Card, Field, Icon, Kind, Notice, Segmented, StyledText, Tone, heading, page, row};
+use hub_ui::{
+    ActiveStyle, Button, Card, Field, Icon, Kind, Notice, Segmented, StyledText, Tone, heading, page, pt, row,
+};
 use uuid::Uuid;
 
 use crate::{
@@ -283,7 +285,7 @@ impl Mind {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .child(div().text_body(&style).line_height(px(20.)).child(memo.text.clone()))
+                            .child(div().text_body(&style).line_height(pt(20.)).child(memo.text.clone()))
                             .child(div().text_caption(&style).child(when)),
                     )
                     .child(

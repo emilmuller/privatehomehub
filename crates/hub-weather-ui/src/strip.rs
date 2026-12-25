@@ -10,7 +10,7 @@ use gpui_kit::{
 };
 use hub_client::protocol::weather::{SunDay, WeatherHour};
 use hub_dates::sun_on;
-use hub_ui::{ActiveStyle, StyledText, region};
+use hub_ui::{ActiveStyle, StyledText, pt, region};
 use jiff::{Timestamp, tz::TimeZone};
 
 use crate::{
@@ -60,12 +60,16 @@ pub fn draw(
         .filter(is_midnight)
         .map(|step| div().absolute().top_0().bottom_0().left(px(start + step.left)).w(px(1.)).bg(c.control_border));
 
+    // Large text has no room for every hour.
+    let is_crowded = style.metrics.caption > px(HOUR * 0.32);
     let cells = steps.iter().map(|step| {
         let hour = &step.hour;
         let is_now = hour.from.as_second() as f64 <= now && now < seconds(hour.until());
+        let is_silent = is_crowded && hour.hours == 1 && zone.to_datetime(hour.from).hour() % 2 == 1;
         let is_over = seconds(hour.until()) <= now;
         let time = match (is_now, hour.hours) {
             (true, _) => "Now".into(),
+            _ if is_silent => String::new(),
             (false, 1) => words::clock(hour.from, zone),
             // Six hours have a start and an end.
             (false, _) => span(hour, zone),
@@ -87,7 +91,9 @@ pub fn draw(
             .child(
                 div()
                     .h(px(24.))
-                    .pt(px(6.))
+                    .flex()
+                    .items_end()
+                    .whitespace_nowrap()
                     .text_caption(&style)
                     .when(is_now, |this| this.text_color(c.text).font_weight(FontWeight::SEMIBOLD))
                     .child(time),
@@ -116,7 +122,7 @@ pub fn draw(
                 .top(px(TOP + CURVE * (1. - scale.height(step.hour.temperature)) - 23.))
                 .text_center()
                 .text_strong(&style)
-                .text_size(px(12.5))
+                .text_size(pt(12.5))
                 .child(region().temperature(step.hour.temperature))
         });
 
@@ -135,7 +141,7 @@ pub fn draw(
             .flex_col()
             .items_center()
             .justify_end()
-            .child(div().text_caption(&style).text_size(px(10.5)).line_height(px(14.)).child(amount))
+            .child(div().text_caption(&style).text_size(pt(10.5)).line_height(pt(14.)).child(amount))
             .child(div().w(px(step.width - 22.)).h(px(high.max(2.))).rounded_t(px(3.)).bg(water))
     });
 

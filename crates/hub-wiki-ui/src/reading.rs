@@ -25,7 +25,7 @@ use hub_elements_ui::{
     look, ready, with_figures,
 };
 use hub_ui::{
-    ActiveStyle, Beside, Button, Icon, InView, Kind, Notice, Picked, StyledText, Tone, Toolbar, menu,
+    ActiveStyle, Beside, Button, Icon, InView, Kind, Notice, Picked, StyledText, Tone, Toolbar, high, menu,
     motion::{Fades, Rise},
     progress_ring, screen, smooth,
 };
@@ -581,7 +581,7 @@ impl Reading {
                     .items_center()
                     .gap(px(6.))
                     .max_w(px(260.))
-                    .h(px(24.))
+                    .h(high(24.))
                     .pl(px(8.))
                     .pr(px(2.))
                     .rounded(px(7.))
@@ -778,7 +778,7 @@ impl Reading {
                     .flex()
                     .items_center()
                     .gap(px(7.))
-                    .h(px(30.))
+                    .h(high(30.))
                     .px(px(11.))
                     .rounded(px(9.))
                     .bg(c.subtle_hover)
@@ -1019,7 +1019,7 @@ impl Reading {
                     .items_center()
                     .pl(px(20.))
                     .pr(px(8.))
-                    .h(px(44.))
+                    .h(high(44.))
                     .child(div().flex_1().text_strong(&style).child("Version history"))
                     .child(
                         Button::icon_only("close-history", Icon::Close, "Close")

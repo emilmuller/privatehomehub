@@ -13,7 +13,7 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, Asked, AssistantIcon, Avatar, Button, EmojiPicker, Field, Icon, Kind, PickedEmoji, StyledText,
-    close_dialog, dialog_buttons, dialog_content, flyout, open_dialog, switch,
+    close_dialog, dialog_buttons, dialog_content, flyout, open_dialog, pt, switch,
 };
 use uuid::Uuid;
 
@@ -556,7 +556,7 @@ impl Render for SafetyNumber {
                     .border_color(c.selected_border)
                     .font_family(style.mono_font.clone())
                     .font_weight(FontWeight::MEDIUM)
-                    .text_as_large_as(px(18.))
+                    .text_as_large_as(pt(18.))
                     .children(lines.collect::<Vec<_>>()),
             )
             .child(dialog_buttons(

@@ -374,8 +374,7 @@ pub async fn setup(account: &Account, talk: &Talk, scene: &Scene) -> anyhow::Res
         system.push_str(&format!("\n\n{}", initiative::instructions(account, &person)));
     }
     if talk.shown.task.is_some() {
-        let here = if talk.is_run() { tasks::ONE_TIME } else { tasks::SETTING_UP };
-        system.push_str(&format!("\n\n{}", here.replace("{person}", &person)));
+        system.push_str(&format!("\n\n{}", tasks::instructions(account, talk, &person)));
     }
     Ok(Body::Setup { system, tools })
 }

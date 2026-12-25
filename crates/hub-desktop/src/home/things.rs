@@ -8,7 +8,7 @@ use hub_calendar_ui::{board::faces, show_family};
 use hub_client::protocol::front::{HomeKind, HomePlaced, HomeSize, HomeThing};
 use hub_day_ui::{day_line, in_words, private_tile};
 use hub_files_ui::PhotoOfTheDay;
-use hub_ui::{ActiveStyle, Icon, Outlook, StyledText, Tile, outlook, sign, tile_words};
+use hub_ui::{ActiveStyle, Icon, Outlook, StyledText, Tile, outlook, pt, sign, tile_words, wide};
 use jiff::ZonedDateTime;
 
 use super::{Home, INNER, NARROW, SLIM, Up, WIDE};
@@ -97,10 +97,10 @@ impl Home {
         let (letters, height) = if is_large { (16., 24.) } else { (14., 21.) };
         // Its line is there before it is, because it comes a moment later and nothing should move for it.
         let brief = div()
-            .max_w(px(680.))
-            .min_h(px(height))
-            .text_size(px(letters))
-            .line_height(px(height))
+            .max_w(wide(680.))
+            .min_h(pt(height))
+            .text_size(pt(letters))
+            .line_height(pt(height))
             .children((!brief.pieces.is_empty()).then(|| in_words(brief, style.colors.text)));
         div()
             .flex()

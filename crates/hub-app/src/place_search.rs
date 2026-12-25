@@ -5,13 +5,16 @@ use std::time::Duration;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Context, Entity, EventEmitter, FocusHandle, Focusable, SharedString, Task, Window, div, px,
+    AnyElement, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable, SharedString, Task, Window, div, px,
 };
 use hub_client::protocol::Location;
 use hub_ui::{ActiveStyle, Field, Icon, Notice, StyledText, Tone, progress_ring, smooth};
 use jiff::Timestamp;
 
-use crate::{Account, failure, online};
+use crate::{
+    Account, SavedPicked, SavedPlaces, failure, online,
+    saved_places::{location_of, place_row},
+};
 
 /// Somebody who stops typing for this long wants to see what there is.
 const PAUSE: Duration = Duration::from_millis(600);
@@ -27,6 +30,7 @@ pub struct PlaceSearch {
     bare: bool,
     /// Only looks for towns, which the hub knows by itself.
     towns: Option<Timestamp>,
+    saved: Option<Entity<SavedPlaces>>,
 }
 
 /// Another place was picked, or the field was made empty.
@@ -52,10 +56,14 @@ impl PlaceSearch {
         let address = chosen.as_ref().map(|chosen| chosen.address.clone()).unwrap_or_default();
         let words = cx.new(|cx| InputState::new(window, cx).placeholder(example).default_value(address));
         cx.subscribe_in(&words, window, |this, _, event: &InputEvent, window, cx| match event {
-            InputEvent::PressEnter { .. } => match this.found.as_deref() {
-                Some([first, ..]) => this.choose(first.clone(), window, cx),
-                _ => this.search(Duration::ZERO, cx),
-            },
+            InputEvent::PressEnter { .. } => {
+                let saved = this.saved.as_ref().and_then(|saved| saved.read(cx).first(cx));
+                match (saved, this.found.as_deref()) {
+                    (Some(saved), _) => this.choose(location_of(saved), window, cx),
+                    (None, Some([first, ..])) => this.choose(first.clone(), window, cx),
+                    _ => this.search(Duration::ZERO, cx),
+                }
+            }
             InputEvent::Change => this.search(PAUSE, cx),
             _ => {}
         })
@@ -69,7 +77,23 @@ impl PlaceSearch {
             trouble: None,
             bare: false,
             towns: None,
+            saved: None,
         }
+    }
+
+    /// Shows the places that people saved on the map as well.
+    pub fn with_saved(mut self, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let saved = cx.new(|cx| SavedPlaces::below(&self.words, window, cx));
+        let pick = |this: &mut Self,
+                    _: &Entity<SavedPlaces>,
+                    picked: &SavedPicked,
+                    window: &mut Window,
+                    cx: &mut Context<Self>| {
+            this.choose(location_of(picked.0.clone()), window, cx);
+        };
+        cx.subscribe_in(&saved, window, pick).detach();
+        self.saved = Some(saved);
+        self
     }
 
     /// Without a label, and empty again once a place was picked: a way to go somewhere, and not something to fill in.
@@ -157,29 +181,8 @@ impl PlaceSearch {
             let is_words = |(first, _): &(&str, &str)| first.chars().any(char::is_alphabetic);
             let (first, others) = location.address.split_once(", ").filter(is_words).unwrap_or(whole);
             let choice = location.clone();
-            div()
-                .id(("location", index))
-                .flex()
-                .items_center()
-                .gap(px(14.))
-                .px(px(14.))
-                .py(px(8.))
-                .rounded(style.metrics.control_radius)
-                .hover(|this| this.bg(c.subtle_hover))
-                .active(|this| this.bg(c.subtle_pressed))
-                .on_click(cx.listener(move |this, _, window, cx| this.choose(choice.clone(), window, cx)))
-                .child(Icon::Place.size(px(20.)).text_color(c.accent_text))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_w_0()
-                        .child(div().text_strong(&style).truncate().child(first.to_owned()))
-                        .when(!others.is_empty(), |this| {
-                            this.child(div().text_caption(&style).truncate().child(others.to_owned()))
-                        }),
-                )
+            let choose = cx.listener(move |this, _: &ClickEvent, window, cx| this.choose(choice.clone(), window, cx));
+            place_row(("location", index), Icon::Place, first.to_owned(), others.to_owned(), choose, cx)
         });
         // What is there before anybody has typed needs a word about where it comes from.
         let is_guess = self.towns.is_some() && self.words.read(cx).value().trim().is_empty();
@@ -212,6 +215,7 @@ impl Render for PlaceSearch {
                     .in_gap(px(10.))
                     .children(self.trouble.clone().map(|words| Notice::new(Tone::Caution, words))),
             )
+            .children(self.saved.clone())
             .children(below)
     }
 }
