@@ -7512,8 +7512,10 @@ dependencies = [
 name = "hub-front"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "axum",
  "futures",
+ "hub-ai",
  "hub-home",
  "hub-notice",
  "hub-protocol",

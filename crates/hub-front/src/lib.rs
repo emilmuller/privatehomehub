@@ -38,6 +38,15 @@ use uuid::Uuid;
 pub use offer::{Ask, Offer, Offers, Worth};
 pub use routes::router;
 
+/// For `examples/choices.rs`, which measures how well a model chooses.
+#[doc(hidden)]
+pub mod choosing {
+    pub use crate::{
+        ask::{QUESTION, facts, read},
+        choose::{Last, Pick, Table},
+    };
+}
+
 use choose::{Pick, Table};
 use part::Part;
 use store::Store;
