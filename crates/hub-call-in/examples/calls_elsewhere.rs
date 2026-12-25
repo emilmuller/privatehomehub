@@ -16,7 +16,7 @@ use hub_calls::{CallView, Ending, Setup, Stage};
 use hub_client::{
     Chats, Hub, Session, SignUp,
     messenger::{ChatKind, View},
-    protocol::Space,
+    protocol::Audience,
 };
 use tokio::{runtime::Handle, sync::mpsc::UnboundedReceiver};
 
@@ -150,9 +150,9 @@ async fn away(folder: &Path) -> Outcome {
     let files = tokio::spawn(async move {
         tokio::time::sleep_until((start + FILES_FROM).into()).await;
         let begin = Instant::now();
-        let sent = session.upload(&photo, Space::Private, None, |_| {}).await.map(|_| begin.elapsed());
+        let sent = session.upload(&photo, Audience::Private, None, |_| {}).await.map(|_| begin.elapsed());
         println!("        {PHOTO} bytes sent in {sent:?}");
-        let files = session.files(Space::Private, None, 0).await.unwrap_or_default();
+        let files = session.files(Audience::Private, None, 0).await.unwrap_or_default();
         let Some(file) = files.first() else { return };
         let begin = Instant::now();
         let came = session.download(file.id, &own.join("photo.bin")).await.map(|_| begin.elapsed());

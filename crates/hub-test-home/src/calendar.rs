@@ -3,7 +3,7 @@
 use anyhow::Context;
 use hub_client::{
     Session,
-    protocol::{Location, calendar::*},
+    protocol::{Audience, Location, calendar::*},
 };
 use jiff::{ToSpan, ZonedDateTime, civil::Date};
 use serde_json::json;
@@ -91,13 +91,13 @@ const ICONS: &[(&str, &str)] = &[
 pub async fn fill(family: &Family) -> anyhow::Result<()> {
     let (bob, alice) = (&family.bob, &family.alice);
     let home = named(bob, "Family").await?;
-    let kids = add(bob, Audience::Family, "Kids", "#F0803C", None, CalendarContent::Events).await?;
-    let work = add(alice, Audience::Family, "Alice's work", "#12A383", Some("💼"), CalendarContent::Events).await?;
+    let kids = add(bob, Audience::Home, "Kids", "#F0803C", None, CalendarContent::Events).await?;
+    let work = add(alice, Audience::Home, "Alice's work", "#12A383", Some("💼"), CalendarContent::Events).await?;
     let sky = ["full-moon", "new-moon", "hanukkah", "eid-al-fitr", "easter-sunday", "lunar-new-year", "diwali"];
     let sky = CalendarContent::SpecialDays { days: sky.map(Into::into).into() };
-    add(bob, Audience::Family, "Moon and feasts", "#6D66E3", Some("🌙"), sky).await?;
+    add(bob, Audience::Home, "Moon and feasts", "#6D66E3", Some("🌙"), sky).await?;
     let both = CalendarContent::Combined { calendars: vec![home, kids] };
-    add(bob, Audience::Family, "Family and kids", "#7A8794", None, both).await?;
+    add(bob, Audience::Home, "Family and kids", "#7A8794", None, both).await?;
 
     weather(bob, "Weather", None).await?;
     // Where Alice was for work, and somewhere without any sun this time of the year.
@@ -132,8 +132,8 @@ pub async fn fill(family: &Family) -> anyhow::Result<()> {
         kind: kind.map(Into::into),
     };
     let there = ready("IN", Some("RJ"), None);
-    add(bob, Audience::Family, "Holidays in Rajasthan", "#F0803C", Some("🇮🇳"), there).await?;
-    add(bob, Audience::Family, "Flag days", "#E5534B", Some("🇳🇴"), ready("NO", None, Some("flag-days"))).await?;
+    add(bob, Audience::Home, "Holidays in Rajasthan", "#F0803C", Some("🇮🇳"), there).await?;
+    add(bob, Audience::Home, "Flag days", "#E5534B", Some("🇳🇴"), ready("NO", None, Some("flag-days"))).await?;
     to_do::fill(bob).await
 }
 
@@ -141,7 +141,7 @@ pub async fn fill(family: &Family) -> anyhow::Result<()> {
 async fn weather(session: &Session, name: &str, place: Option<Location>) -> anyhow::Result<Uuid> {
     let options = place.map_or_else(|| json!({}), |place| json!({ "place": place }));
     let content = CalendarContent::Provided { by: "weather".into(), options };
-    add(session, Audience::Family, name, "#2F7FE0", Some("🌤"), content).await
+    add(session, Audience::Home, name, "#2F7FE0", Some("🌤"), content).await
 }
 
 pub async fn named(session: &Session, name: &str) -> anyhow::Result<Uuid> {

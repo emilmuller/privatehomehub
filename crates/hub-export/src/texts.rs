@@ -4,9 +4,9 @@ use data_encoding::BASE64;
 use hub_client::{
     Error,
     protocol::{
+        Audience,
         ai::{AiPart, Content, Conversation, EntryBody},
-        calendar::{Audience, CalendarContent},
-        wiki::WikiOf,
+        calendar::CalendarContent,
     },
 };
 use jiff::{Timestamp, tz::TimeZone};
@@ -23,7 +23,7 @@ impl Export<'_> {
         let mut calendars = self.session.calendars().await?;
         calendars.retain(|calendar| {
             matches!(calendar.details.content, CalendarContent::Events | CalendarContent::Connected { .. })
-                && (calendar.audience == Audience::OnlyMe || self.wanted.shared)
+                && (calendar.audience == Audience::Private || self.wanted.shared)
         });
         let mut names = Names::default();
         for (done, calendar) in calendars.iter().enumerate() {
@@ -37,7 +37,7 @@ impl Export<'_> {
     /// Every page as Markdown, and what the assistant noted down for them.
     pub async fn wiki(&mut self, to: &Path) -> Result<(), Error> {
         let mut cards = self.session.wiki().await?;
-        cards.retain(|card| card.of == WikiOf::Mine || self.wanted.shared);
+        cards.retain(|card| card.of == Audience::Private || self.wanted.shared);
         let mut folders = std::collections::HashMap::<_, Names>::new();
         for (done, card) in cards.iter().enumerate() {
             self.tell(Part::Wiki, done, cards.len());
@@ -50,7 +50,9 @@ impl Export<'_> {
             let name = folders.entry(folder.clone()).or_default().file(&format!("{}.md", card.name));
             self.write(folder.join(name), format!("# {}\n\n{}\n", card.name, page.text.trim())).await?;
         }
-        for of in [WikiOf::Mine, WikiOf::Home].into_iter().filter(|of| *of == WikiOf::Mine || self.wanted.shared) {
+        for of in
+            [Audience::Private, Audience::Home].into_iter().filter(|of| *of == Audience::Private || self.wanted.shared)
+        {
             let mut lines = String::new();
             let mut skip = 0;
             loop {
@@ -134,10 +136,10 @@ impl Export<'_> {
     }
 }
 
-fn top(of: WikiOf) -> &'static str {
+fn top(of: Audience) -> &'static str {
     match of {
-        WikiOf::Home => FOR_EVERYONE,
-        WikiOf::Mine => ONLY_ME,
+        Audience::Home => FOR_EVERYONE,
+        Audience::Private => ONLY_ME,
     }
 }
 

@@ -6,7 +6,9 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, App, Context, Div, Role as Aria, SharedString, WeakEntity, Window, div, px};
 use hub_app::{HomePeople, ToShare, access_words, hide_shared, words::ago};
 use hub_client::protocol::homes::{ALBUMS, Access, CALENDARS, FILES, HomeState, Homes, OtherHome, PEOPLE};
-use hub_ui::{ActiveStyle, Avatar, Button, Card, Icon, Kind, Picked, StyledText, Sure, Toolbar, heading, home_sign, menu};
+use hub_ui::{
+    ActiveStyle, Avatar, Button, Card, Icon, Kind, Picked, StyledText, Sure, Toolbar, heading, home_sign, menu,
+};
 use uuid::Uuid;
 
 use crate::{

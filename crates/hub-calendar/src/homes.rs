@@ -19,7 +19,8 @@ use axum::{
 use futures::future::BoxFuture;
 use hub_homes::{FromHome, HomeNews, Homes, Shareable, Sharer, Thing};
 use hub_protocol::{
-    calendar::{Audience, Calendar, CalendarContent, CalendarDetails, EventStatus},
+    Audience,
+    calendar::{Calendar, CalendarContent, CalendarDetails, EventStatus},
     colors,
     homes::{Access, CALENDARS},
 };
@@ -74,10 +75,11 @@ impl Shareable for Calendars {
             };
             Ok(Some(Thing {
                 ways: ways(&calendar.details.content),
-                is_open: calendar.audience == Audience::Family,
+                is_open: calendar.audience == Audience::Home,
                 name: calendar.details.name,
                 icon: calendar.details.icon,
                 state,
+                shows: vec![],
             }))
         })
     }
@@ -188,7 +190,7 @@ impl Calendars {
 
     /// Makes the calendars here the ones that other homes share.
     async fn learn_shared(&self) -> Result<()> {
-        let store = Store::open(self.family.clone(), Audience::Family).await?;
+        let store = Store::open(self.family.clone(), Audience::Home).await?;
         let mut got = self.homes.got(CALENDARS).await?;
         got.retain(|got| !got.hidden);
         let there = store.calendars().await?;

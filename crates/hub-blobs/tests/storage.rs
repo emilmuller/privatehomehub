@@ -136,11 +136,13 @@ async fn archive_story(place: &PlaceConfig, dir: &Path) {
     let candidates: Vec<_> = photos.iter().map(|(c, _)| *c).collect();
     damage(&dir.join("main"), &candidates[1].id);
 
+    let nothing = archive.run(&main, &candidates, 10 * DAY, || false).await.unwrap();
+    assert_eq!((nothing.files, nothing.waiting, nothing.is_cut_short), (0, 10, true));
     // On day 10, the photos of days 9 and later still wait at home.
-    let report = archive.run(&main, &candidates, 10 * DAY).await.unwrap();
+    let report = archive.run(&main, &candidates, 10 * DAY, || true).await.unwrap();
     assert_eq!(report.skipped, [candidates[1].id]);
     assert_eq!((report.files, report.packs, report.waiting), (7, 2, 2));
-    let again = archive.run(&main, &candidates, 10 * DAY).await.unwrap();
+    let again = archive.run(&main, &candidates, 10 * DAY, || true).await.unwrap();
     assert_eq!(again.files, 0);
 
     let names = dir.join("names");

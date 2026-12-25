@@ -11,7 +11,7 @@ use std::{
 };
 
 use futures::StreamExt;
-use hub_client::{Hub, Session, SignUp, protocol::Space};
+use hub_client::{Hub, Session, SignUp, protocol::Audience};
 
 const PHOTO: usize = 8_000_000;
 
@@ -47,7 +47,7 @@ async fn home(folder: &Path) -> Outcome {
     }
     session.me().await?; // Says at which addresses it is at home.
     fs::write(folder.join("photo.bin"), noise(PHOTO))?;
-    session.upload(&folder.join("photo.bin"), Space::Private, None, |_| {}).await?;
+    session.upload(&folder.join("photo.bin"), Audience::Private, None, |_| {}).await?;
     fs::write(folder.join("session.new"), serde_json::to_vec(&session.save())?)?;
     fs::rename(folder.join("session.new"), folder.join("session.json"))?;
     Ok(())
@@ -60,14 +60,14 @@ async fn away(folder: &Path) -> Outcome {
     println!("the hub answers after {} ms, away: {}", begin.elapsed().as_millis(), session.hub().address().is_none());
     println!("asking something takes {}", waits(&session, 20).await);
 
-    let photo = session.files(Space::Private, None, 0).await?.into_iter().next().ok_or("no photo")?;
+    let photo = session.files(Audience::Private, None, 0).await?.into_iter().next().ok_or("no photo")?;
     let there = folder.join("downloaded.bin");
     let (seconds, meanwhile) = during(&session, session.download(photo.id, &there)).await?;
     println!("a photo comes with {:.1} Mbit/s, asking meanwhile takes {meanwhile}", megabits(seconds));
 
     let path = folder.join("new.bin");
     fs::write(&path, noise(PHOTO))?;
-    let (seconds, meanwhile) = during(&session, session.upload(&path, Space::Private, None, |_| {})).await?;
+    let (seconds, meanwhile) = during(&session, session.upload(&path, Audience::Private, None, |_| {})).await?;
     println!("a photo goes with {:.1} Mbit/s, asking meanwhile takes {meanwhile}", megabits(seconds));
     Ok(())
 }

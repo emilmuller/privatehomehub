@@ -47,9 +47,10 @@ pub(crate) struct ShareRow {
     pub since: SqlTimestamp,
     #[sqlx(try_from = "String")]
     pub access: Granted,
+    pub shows: Vec<String>,
 }
 
-const SHARE: &str = "select id, home, area, item, label, by, is_open, since, access from shares";
+const SHARE: &str = "select id, home, area, item, label, by, is_open, since, access, shows from shares";
 
 #[derive(Debug, Clone, FromRow)]
 pub(crate) struct PersonRow {
@@ -229,16 +230,10 @@ impl Store {
         Ok(some.bind(area).bind(item).fetch_all(&self.0).await?)
     }
 
-    /// What a home may do with something, and the account that lets it.
-    pub async fn given(&self, home: Uuid, area: &str, item: &str) -> Result<Option<(Granted, Uuid)>> {
-        let share: Option<ShareRow> =
-            sqlx::query_as(AssertSqlSafe(format!("{SHARE} where home = $1 and area = $2 and item = $3")))
-                .bind(home)
-                .bind(area)
-                .bind(item)
-                .fetch_optional(&self.0)
-                .await?;
-        Ok(share.map(|share| (share.access, share.by)))
+    /// What lets a home see something, if anything does.
+    pub async fn given(&self, home: Uuid, area: &str, item: &str) -> Result<Option<ShareRow>> {
+        let share = sqlx::query_as(AssertSqlSafe(format!("{SHARE} where home = $1 and area = $2 and item = $3")));
+        Ok(share.bind(home).bind(area).bind(item).fetch_optional(&self.0).await?)
     }
 
     /// Follows what became of the thing itself. Answers whether the other home sees a difference.
@@ -254,10 +249,10 @@ impl Store {
     /// Whether this is new.
     pub async fn share(&self, home: Uuid, share: &crate::Share<'_>) -> Result<bool> {
         let shared = sqlx::query(
-            "insert into shares (id, home, area, item, label, by, is_open, access)
-             select $1, id, $3, $4, $5, $6, $7, $8 from homes where id = $2 and ended_at is null
-             on conflict (home, area, item) do update set label = $5, access = $8
-             where (shares.label, shares.access) is distinct from ($5, $8)",
+            "insert into shares (id, home, area, item, label, by, is_open, access, shows)
+             select $1, id, $3, $4, $5, $6, $7, $8, $9 from homes where id = $2 and ended_at is null
+             on conflict (home, area, item) do update set label = $5, access = $8, shows = $9
+             where (shares.label, shares.access, shares.shows) is distinct from ($5, $8, $9)",
         )
         .bind(Uuid::now_v7())
         .bind(home)
@@ -267,6 +262,7 @@ impl Store {
         .bind(share.by)
         .bind(share.is_open)
         .bind(Granted(share.access).word())
+        .bind(share.shows)
         .execute(&self.0)
         .await?;
         Ok(shared.rows_affected() > 0)

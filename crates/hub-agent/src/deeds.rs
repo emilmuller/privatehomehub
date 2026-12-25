@@ -202,7 +202,7 @@ pub static DEEDS: &[Deed] = &[
         "POST",
         "/calendars",
         Shared,
-        "{ audience: \"family\" | \"only_me\", name: string, description?: string, color: \"#3F7AE0\", icon?: one emoji, content?: \
+        "{ audience: \"home\" | \"private\", name: string, description?: string, color: \"#3F7AE0\", icon?: one emoji, content?: \
          { type: \"events\" } | { type: \"followed\", address: string } | { type: \"combined\", calendars: id[] } | \
          { type: \"special_days\", days: id[] } | { type: \"holidays\", country?: \"NO\", region?: string } }",
         "Undo it with calendars.delete.",
@@ -220,7 +220,7 @@ pub static DEEDS: &[Deed] = &[
         "POST",
         "/calendars/{id}/share",
         Shared,
-        "{ id, audience: \"family\" | \"only_me\" }",
+        "{ id, audience: \"home\" | \"private\" }",
         "Shows a calendar with all its events to the family, or keeps it to the person again.",
     ),
     deed("calendars.delete", "DELETE", "/calendars/{id}", Final, "{ id }", "With all events in it."),
@@ -599,7 +599,7 @@ pub static DEEDS: &[Deed] = &[
         "GET",
         "/shares/{area:word}/{item}",
         Looks,
-        "{ area: \"calendars\" | \"photos\" | \"files\", item: string /* the id of a calendar, an album, or a folder or file */ }",
+        "{ area: \"calendars\" | \"photos\" | \"files\" | \"screens\", item: string /* the id of a calendar, an album, a folder or file, or a screen */ }",
         "Which homes see something, and what they can be allowed to do with it (`ways`).",
     ),
     deed(
@@ -607,8 +607,8 @@ pub static DEEDS: &[Deed] = &[
         "PUT",
         "/shares/{area:word}/{item}/homes/{home}",
         Final,
-        "{ area: \"calendars\" | \"photos\" | \"files\", item: string /* the id of a calendar, an album, or a folder or file */, home: string, access: \"busy\" | \"read\" | \"edit\" }",
-        "Lets another home see something, with everything that is added later, or changes what it may do. \"busy\" is for calendars and says only when there is something. \"edit\" lets everyone there change it too. Where photos were taken is never shared. homes.list knows the homes.",
+        "{ area: \"calendars\" | \"photos\" | \"files\" | \"screens\", item: string /* the id of a calendar, an album, a folder or file, or a screen */, home: string, access: \"busy\" | \"read\" | \"edit\" }",
+        "Lets another home see something, with everything that is added later, or changes what it may do. \"busy\" is for calendars and says only when there is something. \"edit\" lets everyone there change it too. Where photos were taken is never shared. A screen is shared with what it shows, but without events, photos, files and devices on it. homes.list knows the homes.",
     ),
     deed(
         "homes.stop_sharing",

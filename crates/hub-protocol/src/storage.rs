@@ -151,7 +151,7 @@ pub struct BackupState {
     pub databases_at: Option<Timestamp>,
     pub files: u64,
     pub bytes: u64,
-    /// Files that are too new for this place or still lack company for a bundle.
+    /// Files that are not there yet. Some are too new for a frozen place, or still lack company for a bundle.
     pub waiting: u64,
 }
 

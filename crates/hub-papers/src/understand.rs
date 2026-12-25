@@ -3,9 +3,8 @@
 use futures::future::BoxFuture;
 use hub_ai::{Content, Message, Reply, Stop, ToolDefinition};
 use hub_protocol::{
-    calendar::{
-        Audience, Calendar, CalendarContent, EventDetails, EventStatus, Participant, Repeat, Reply as Answer, When,
-    },
+    Audience,
+    calendar::{Calendar, CalendarContent, EventDetails, EventStatus, Participant, Repeat, Reply as Answer, When},
     papers::{NewChore, Suggested},
 };
 use jiff::{ToSpan, civil::Date};
@@ -40,11 +39,11 @@ impl Known {
     /// The calendars that a proposal can go into. What is in an email only goes where others see it if its owner says so.
     fn offered(&self) -> impl Iterator<Item = &Calendar> {
         let only_own = self.is_email && !self.is_shared_email();
-        self.calendars.iter().filter(move |calendar| !only_own || calendar.audience == Audience::OnlyMe)
+        self.calendars.iter().filter(move |calendar| !only_own || calendar.audience == Audience::Private)
     }
 
     fn is_shared_email(&self) -> bool {
-        self.is_email && self.calendars.iter().all(|calendar| calendar.audience != Audience::OnlyMe)
+        self.is_email && self.calendars.iter().all(|calendar| calendar.audience != Audience::Private)
     }
 
     /// Everyone at home sees the chores.
@@ -155,8 +154,8 @@ fn about_home(known: &Known) -> String {
     let mut text = format!("Today is {}.\nPeople at home: {}.\nCalendars:", known.today, people.join(", "));
     for calendar in known.offered() {
         let who = match calendar.audience {
-            Audience::Family => "everyone at home sees it",
-            Audience::OnlyMe => "only the person who handed in the letter sees it",
+            Audience::Home => "everyone at home sees it",
+            Audience::Private => "only the person who handed in the letter sees it",
         };
         text += &format!("\n- {}: {who}. {}", calendar.details.name, calendar.details.description);
     }
@@ -315,7 +314,7 @@ fn calendar(thing: &Thing, known: &Known) -> Option<Uuid> {
         .calendar
         .as_deref()
         .and_then(|name| known.offered().find(|calendar| calendar.details.name.eq_ignore_ascii_case(name.trim())));
-    let private = || known.calendars.iter().find(|calendar| calendar.audience == Audience::OnlyMe);
+    let private = || known.calendars.iter().find(|calendar| calendar.audience == Audience::Private);
     chosen.or_else(private).or(known.calendars.first()).map(|calendar| calendar.id)
 }
 
@@ -362,7 +361,7 @@ mod tests {
             today: date(2027, 1, 6),
             time_zone: "Europe/Oslo".into(),
             people: vec![(Uuid::from_u128(1), "Emma Berg".into()), (Uuid::from_u128(2), "Leo Berg".into())],
-            calendars: vec![calendar("Family", Audience::Family), calendar("Personal", Audience::OnlyMe)],
+            calendars: vec![calendar("Family", Audience::Home), calendar("Personal", Audience::Private)],
             has_chores: true,
             is_email: false,
         }

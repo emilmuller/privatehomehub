@@ -1,7 +1,5 @@
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    App, Context, FontWeight, SharedString, Window, div, linear_color_stop, linear_gradient, px, rgb,
-};
+use gpui_kit::{App, Context, FontWeight, SharedString, Window, div, linear_color_stop, linear_gradient, px, rgb};
 use hub_app::{
     About, Account, Line, Loaded, Part, Reveals, Says, Section, choose_to_reveal, chosen_to_reveal, go_to, tell_about,
     tells_about,

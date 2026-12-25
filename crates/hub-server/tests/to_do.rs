@@ -6,7 +6,8 @@ use common::{TestHub, family};
 use hub_client::{
     Error, Session,
     protocol::{
-        calendar::{Audience, EventDetails, EventStatus, When},
+        Audience,
+        calendar::{EventDetails, EventStatus, When},
         notices::{Does, Notice, PressNotice, TakeBack, Weight},
         screens::{Act, Doing, Item, Look, Part, Screen, Touch},
     },
@@ -106,7 +107,7 @@ async fn each_trip_has_a_list() {
 
     // A trip in the calendar offers itself, and its list moves with it.
     let home = emil.calendars().await.unwrap();
-    let home = home.into_iter().find(|calendar| calendar.audience == Audience::Family).unwrap().id;
+    let home = home.into_iter().find(|calendar| calendar.audience == Audience::Home).unwrap().id;
     let mut trip = EventDetails {
         calendar: home,
         title: "Skiing".into(),

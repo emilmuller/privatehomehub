@@ -6,7 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use hub_protocol::{calendar::Audience, homes::CALENDARS};
+use hub_protocol::{Audience, homes::CALENDARS};
 use tokio::{
     sync::{Notify, OwnedMutexGuard},
     task::JoinSet,
@@ -203,7 +203,7 @@ impl Calendars {
         for got in
             self.homes.got(CALENDARS).await?.into_iter().filter(|got| !got.hidden && self.homes.is_here(got.home))
         {
-            let store = Store::open(self.family.clone(), Audience::Family).await?;
+            let store = Store::open(self.family.clone(), Audience::Home).await?;
             let state = store.state_of(got.id).await?;
             let Some(look) = self.worker.is_due(got.id, state, true) else { continue };
             let calendars = self.clone();

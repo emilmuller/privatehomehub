@@ -10,7 +10,7 @@ use axum::{
     routing::{get, put},
 };
 use hub_home::{Home, PrivateHomes};
-use hub_protocol::{Location, NewPerson, NewPlace, SavePlace, SavedPlace, calendar::Audience};
+use hub_protocol::{Audience, Location, NewPerson, NewPlace, SavePlace, SavedPlace};
 use hub_web::{Administrator, ApiError, SignedIn};
 use reqwest::Client;
 use serde::Deserialize;
@@ -50,9 +50,9 @@ async fn places(
     State(private): State<PrivateHomes>,
     SignedIn { device: me, .. }: SignedIn,
 ) -> Result<Json<Vec<SavedPlace>>, ApiError> {
-    let family = home.places().await?.into_iter().map(|place| (Audience::Family, place));
+    let family = home.places().await?.into_iter().map(|place| (Audience::Home, place));
     let mine = private.open(me.user_id).await?.home.places().await?;
-    let all = family.chain(mine.into_iter().map(|place| (Audience::OnlyMe, place)));
+    let all = family.chain(mine.into_iter().map(|place| (Audience::Private, place)));
     let mut all: Vec<_> = all.map(|(audience, (id, place))| SavedPlace { id, audience, place }).collect();
     all.sort_by_key(|saved| saved.place.name.to_lowercase());
     Ok(Json(all))
@@ -71,8 +71,8 @@ async fn save_place(
         return Err(ApiError::bad_request("a place needs coordinates on Earth"));
     }
     let home = match audience {
-        Audience::Family => home,
-        Audience::OnlyMe => private.open(me.user_id).await?.home,
+        Audience::Home => home,
+        Audience::Private => private.open(me.user_id).await?.home,
     };
     Ok(Json(SavedPlace { id: home.add_place(&place).await?, audience, place }))
 }

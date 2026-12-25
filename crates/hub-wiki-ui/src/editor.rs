@@ -8,7 +8,10 @@ use gpui_kit::{
 use hub_app::{Account, can_undo, failure, online};
 use hub_client::{
     Session,
-    protocol::wiki::{SaveWikiPage, WikiOf, WikiPage, WikiSource},
+    protocol::{
+        Audience,
+        wiki::{SaveWikiPage, WikiPage, WikiSource},
+    },
 };
 use hub_ui::{
     ActiveStyle, Button, Choice, Field, Icon, Kind, NameForm, Notice, Picked, Segmented, StyledText, Tone, Toolbar,
@@ -24,7 +27,7 @@ use crate::{
 
 pub enum EditorEvent {
     /// It is saved, and stands there now.
-    Done(WikiOf, Uuid),
+    Done(Audience, Uuid),
     Cancel,
 }
 
@@ -33,7 +36,7 @@ impl EventEmitter<EditorEvent> for Editor {}
 pub struct Editor {
     /// What the page was like when somebody began.
     before: SaveWikiPage,
-    of: WikiOf,
+    of: Audience,
     folder: String,
     /// Those of the family, and those of this person.
     folders: [Vec<String>; 2],
@@ -57,7 +60,7 @@ impl Editor {
 
     /// A new page.
     pub fn blank(
-        of: WikiOf,
+        of: Audience,
         folder: String,
         name: &str,
         folders: [Vec<String>; 2],
@@ -132,7 +135,7 @@ impl Editor {
             name: self.name.read(cx).value().trim().to_owned(),
             about: self.about.read(cx).value().trim().to_owned(),
             text: self.text.read(cx).value().to_string(),
-            private: self.is_private && self.of == WikiOf::Mine,
+            private: self.is_private && self.of == Audience::Private,
             ..self.before.clone()
         }
     }
@@ -179,7 +182,7 @@ impl Editor {
     }
 
     fn folders(&self) -> &[String] {
-        &self.folders[usize::from(self.of == WikiOf::Mine)]
+        &self.folders[usize::from(self.of == Audience::Private)]
     }
 
     /// Asks for the name of a folder that is not there yet. It is there as soon as a page is in it.
@@ -227,10 +230,10 @@ impl Editor {
     fn whose(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let this = cx.weak_entity();
         if self.before.id.is_none() {
-            let selected = usize::from(self.of == WikiOf::Mine);
+            let selected = usize::from(self.of == Audience::Private);
             let pick = move |part: usize, _: &mut Window, cx: &mut App| {
                 let _ = this.update(cx, |this, cx| {
-                    this.of = if part == 0 { WikiOf::Home } else { WikiOf::Mine };
+                    this.of = if part == 0 { Audience::Home } else { Audience::Private };
                     cx.notify();
                 });
             };
@@ -345,7 +348,7 @@ impl Render for Editor {
                     "Markdown works: ## for a heading, - for a list, [[Page name]] for a link to another page.",
                 ));
         let (whose, place, sources) = (self.whose(cx), self.place(cx), self.sources(cx));
-        let private = (self.of == WikiOf::Mine).then(|| {
+        let private = (self.of == Audience::Private).then(|| {
             let this = cx.weak_entity();
             switch("keep-private", "Don't use new facts in shared chats", self.is_private, cx, move |on, _, cx| {
                 let _ = this.update(cx, |this, cx| {

@@ -390,10 +390,22 @@ impl BackupsPage {
                 "The next backup is on {}, in case the old hub is still on. If you've turned it off, select Back up now",
                 words::until(from)
             ),
+            (Some(problem), Some(then)) if state.waiting > 0 => {
+                let left = match state.waiting {
+                    1 => "1 file isn't".into(),
+                    many => format!("{} files aren't", words::count(many)),
+                };
+                format!("{left} backed up. {problem}. Last backup {}", words::ago(then))
+            }
             (Some(problem), Some(then)) => format!("{problem}. Last backup {}", words::ago(then)),
             (Some(problem), None) => problem.clone(),
             (None, Some(then)) if state.waiting > 0 => {
-                format!("{}, {} pending. Last backup {}", copied(state.files), state.waiting, words::ago(then))
+                format!(
+                    "{}, {} pending. Last backup {}",
+                    copied(state.files),
+                    words::count(state.waiting),
+                    words::ago(then)
+                )
             }
             (None, Some(then)) => format!("{}. Last backup {}", copied(state.files), words::ago(then)),
             (None, None) => format!("{} so far", copied(state.files)),

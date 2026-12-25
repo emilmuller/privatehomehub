@@ -49,7 +49,8 @@ function glance() {
 - It works when there is nothing yet and when there are a thousand rows (use limit, search or tabs).
 - Everything people add can be changed and removed again. Ask with `confirm` only before something that is lost for good.
 - Connect it to what is there already: people instead of names typed again, the calendar for what has a date.
-- When people want something both together and each for themselves, make a shared and a private screen with the same name. In the app they are one place with a switch between “Everyone” and “Only me”. They are still two programs with tables of their own: a change to one leaves the other as it is, so change both if it is good for both.
+- When people want something both together and each for themselves, make a shared and a private screen with the same name. In the app they are one place with a switch between “Everyone at home” and “Private”. They are still two programs with tables of their own: a change to one leaves the other as it is, so change both if it is good for both.
+- People can share a page with other homes. Everyone there sees what it shows, and a new version that reads other tables only after someone has shared it again. So do not show more than the page needs, and leave out events in the calendars of other homes (`calendars.content->>'type' = 'shared'`) unless it is about them.
 
 ## Changing the rest of the app
 A program does not need a page of its own. Leave out `view` when something belongs to what the app shows already, or happens in the background.

@@ -3,7 +3,7 @@ use gpui_kit::{AnyElement, App, Context, Entity, Role, SharedString, WeakEntity,
 use hub_app::{Account, Loaded, OtherHomes, failure, go_to_screen, gone, online, show, thing};
 use hub_astronomy_ui::SkyPicture;
 use hub_calls_ui::MeetingLink;
-use hub_client::protocol::{calendar::*, homes::CALENDARS};
+use hub_client::protocol::{Audience, calendar::*, homes::CALENDARS};
 use hub_elements_ui::{Additions, additions};
 use hub_ui::{
     ActiveStyle, Avatar, Button, Icon, Kind, Notice, Picture, StyledText, Tone, close_dialog, dialog_buttons,
@@ -222,8 +222,8 @@ impl Details {
             let name = calendar.details.name.clone();
             let who = match (&calendar.details.content, calendar.audience) {
                 (CalendarContent::Shared { home, .. }, _) => format!("Shared by {}", OtherHomes::name(*home, cx)),
-                (_, Audience::OnlyMe) => "Private".into(),
-                (_, Audience::Family) => "Visible to everyone at home".into(),
+                (_, Audience::Private) => "Private".into(),
+                (_, Audience::Home) => "Visible to everyone at home".into(),
             };
             let seen = OtherHomes::who_see(CALENDARS, calendar.id, cx);
             let who = if seen.is_empty() { who } else { format!("{who}. Shared with {}", seen.join(", ")) };

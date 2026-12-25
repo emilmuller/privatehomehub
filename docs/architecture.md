@@ -1114,7 +1114,7 @@ What a feature gets from `Homes`:
 | `tell` | Says that something changed. Cheap, merged when it comes quickly, and said again until the home has heard it. Lost if the home is away: `HomeNews::Came` is the moment to ask for everything again. |
 | `learn` | Asks how something is now after such news, to keep a copy of it. Never twice at the same time, so an old answer does not replace a newer one, once more if there was news meanwhile, and again if it fails while the home is there. |
 | `flow` | Packets that may get lost, for calls. Both hubs open a flow with the same number. |
-| `offers`, `given`, `got` | The things that can be shared, what a home may do with one of them, and what other homes have shared with this one. |
+| `offers`, `given`, `all_shared`, `got` | The things that can be shared, what a home may do with one of them, everything that homes see, and what other homes have shared with this one. |
 
 People of another home have an id here that this hub gave them, so an id from elsewhere never collides with somebody's here, whatever the other hub says.
 
@@ -1131,8 +1131,11 @@ People of another home have an id here that this hub gave them, so an id from el
 
 - *Calendars* (`hub-calendar/src/homes.rs`) become calendars of the kind `shared`, with their events in the same tables. The two hubs talk CalDAV about them, like any other calendar program, only over the connection between the homes. A home that may only see when something is on gets no titles, places, notes or people.
 - *Albums* and *folders* (`hub-files/src/lending.rs` gives, `elsewhere.rs` receives): `/files/{id}/content` and all the other routes for looking at files fetch them from the other home, also in parts, so apps hardly notice the difference. What is in a folder is asked for when somebody opens it. Whoever may change a folder can do everything in it, but the folder itself keeps its name and place. Photos that others add to an album are kept in a folder with the name of their home.
+- *Pages* that the assistant builds (`hub-screens/src/homes.rs`) run in the home they belong to. The other hub passes on what somebody does there and gets what is to be seen, so a page can be shared whatever it is for. Events, photos, files and devices on it have rules of their own and are left out, and so is everything that would speak to the assistant of the other home or open something there. Both hubs leave that out.
 - Moving something between two homes would leave one of them without it. So dragging copies.
-- The assistant may work with things of other homes, and with ours that others see. It asks before anything it writes reaches another home (`reaching_homes` in `hub-agent`).
+- The assistant may work with things of other homes, and with ours that others see. It asks before anything it writes reaches another home (`reaching_homes` in `hub-agent`). For changes to the data, the hub makes them once and takes them back, to see which rows they are and who sees those (`tools/elsewhere.rs`).
+
+**A page can change after it was shared**, and its program can read everything in its database. So the share remembers which tables the page read when somebody agreed (`shares.shows`). When a new version reads another one, the other home waits until somebody selects *Share new version*, which is in the Share dialog and on Home. The names of tables in the program say that early (`shown_by`), but a program could hide them. So for another home PostgreSQL says after each run what was really read (`run_watched`), and if that is more, nothing of it leaves the hub.
 
 Where somebody was is nobody's business:
 
@@ -1166,7 +1169,9 @@ What somebody wants to tell everybody is a post. What others say about it is a c
 `hub-backup` copies everything to each place the owner adds. One place and the recovery key are enough to bring back the whole hub on a new computer (`homehub-server restore`), including accounts, permissions and private data. Apps stay signed in, because the hub keeps its identity.
 
 - Places that are quick to read (a disk, S3, WebDAV) get whole files. Frozen ones (Amazon Deep Archive) get bundles, because every object and every early deletion costs money there.
-- A snapshot holds all databases and `secrets/`, sealed with the recovery key. It is a PostgreSQL base backup, so it needs no knowledge of what the AI has built. It is made every six hours, within the hour when files were added or deleted, and whenever the owner asks for a backup. The app shows its time as the time of the last backup, because that is what a restore goes back to. The last thing a run stores is the snapshot, so whatever it mentions is there. Its name says when it was made and in which era of the hub, and the first thing in it says which version made it.
+- A snapshot holds all databases and `secrets/`, sealed with the recovery key. It is a PostgreSQL base backup, so it needs no knowledge of what the AI has built. It is made every six hours, within the hour when files were added or deleted, and whenever the owner asks for a backup. The app shows its time as the time of the last backup, because that is what a restore goes back to. Its name says when it was made and in which era of the hub, and the first thing in it says which version made it.
+- A run stores the snapshot first and then the files, the newest first. Copying files for the first time can take days, and without the databases they are worth nothing. So a snapshot may mention files that are not there yet, and a hub that is restored from it says which ones are missing. After half an hour with the files of one place, the run ends and the next one begins at once, so neither the databases nor the other places wait for a long copy.
+- On a disk, files leave room for the snapshots of a year. When it is full, chats, calendars and accounts are still backed up.
 - Every part of the hub that keeps files has a `Ledger` (in `hub-blobs`), which says what is in use and what was deleted. All of them share one store, so photos, files and what people send in chats get the same backups.
 - Where the files themselves are is decided here too (`main_place.rs`), because it needs the same places, prices and disks. The setting is in `secrets/files.json`, so it is part of the snapshots: a hub that is brought back finds files it kept with a service right where they were. On a disk that is not connected, the hub writes nothing and calls nothing lost.
 - An address outside of the home has to start with `https://`. The files are sealed anyway, but the login is not.
@@ -1198,7 +1203,7 @@ A new hub that nobody has set up yet can become the one that was lost. In the ap
 2. The hub stops and starts over in the same process. `finish` runs at every start and puts what is ready in place. It can be interrupted at any moment, such as by a power cut, and goes on with the next start.
 3. The hub starts under its old identity, so the apps of the family find it and are still signed in. Files come back in the background, the newest first. What somebody looks at doesn't wait for that: previews are not in a backup, and are made when they are asked for.
 
-The new computer may have another system or another processor. So nothing in a snapshot may depend on the old one: the databases sort text with rules that are part of PostgreSQL, the hub writes the whole `postgresql.conf` at every start, and the key of the safe is sealed with the recovery key.
+The new computer may have another system or another processor. So nothing in a snapshot may depend on the old one: the databases sort text and compress long values with what is part of every PostgreSQL, the hub writes the whole `postgresql.conf` at every start, and the key of the safe is sealed with the recovery key.
 
 Until the restored hub has started once, it can be replaced again. After that it belongs to its owner.
 

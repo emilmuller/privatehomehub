@@ -142,7 +142,7 @@ fn shape(photo: &WallPhoto) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use hub_client::protocol::Space;
+    use hub_client::protocol::Audience;
     use uuid::Uuid;
 
     use super::*;
@@ -150,7 +150,7 @@ mod tests {
     fn photo(taken: &str, width: u32, height: u32) -> WallPhoto {
         WallPhoto {
             id: Uuid::from_u128(1),
-            space: Space::Household,
+            space: Audience::Home,
             video: false,
             seconds: None,
             width: Some(width),

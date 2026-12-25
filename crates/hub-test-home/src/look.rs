@@ -339,10 +339,16 @@ fn differ(what: &str, one: &Value, other: &Value, differences: &mut Vec<String>)
                 differ(&format!("{what} [{n}]"), a, b, differences);
             }
         }
-        _ if one == other => {}
+        _ if one == other || is_as_good_as(one, other) => {}
         _ => {
             let short = |value: &Value| value.to_string().chars().take(300).collect::<String>();
             differences.push(format!("{what}: {} became {}", short(one), short(other)));
         }
     }
+}
+
+/// Where the moon is differs in the last digits between two systems, because each has its own sine.
+fn is_as_good_as(one: &Value, other: &Value) -> bool {
+    let (Some(one), Some(other)) = (one.as_f64(), other.as_f64()) else { return false };
+    (one - other).abs() <= one.abs() * 1e-12
 }

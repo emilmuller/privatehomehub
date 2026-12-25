@@ -14,6 +14,7 @@ use common::{TestHub, family};
 use hub_client::{
     Error, Session,
     protocol::{
+        Audience,
         ai::{AiModel, AiProtocol, AiProvider, AiSettings},
         calendar::*,
         customize::{Customize, PINNED},
@@ -95,7 +96,7 @@ async fn each_day_is_put_together_from_what_its_person_can_see() {
         people: vec![],
         content: CalendarContent::Events,
     };
-    let work = anna.add_calendar(&NewCalendar { audience: Audience::Family, details: work }).await.unwrap();
+    let work = anna.add_calendar(&NewCalendar { audience: Audience::Home, details: work }).await.unwrap();
     assert_eq!(work.details.people, [she]);
 
     // Both are busy when Leo has to be at the dentist. Emil's reason is his own.

@@ -35,7 +35,7 @@ use dav_server::{
 };
 use futures::TryStreamExt;
 use hub_blobs::ByteStream;
-use hub_protocol::{Destination, FileKind, NewFolder, NewUpload, Space};
+use hub_protocol::{Audience, Destination, FileKind, NewFolder, NewUpload};
 use hub_web::{ApiError, Area, Gate, OutsideApp};
 use jiff::{Timestamp, ToSpan, civil::Date, tz::TimeZone};
 use jiff_sqlx::ToSqlx;
@@ -151,11 +151,11 @@ enum Inside {
     Folder(Uuid),
 }
 
-const TOPS: [(&str, Space, Inside); 4] = [
-    ("For everyone", Space::Household, Inside::Files),
-    ("Only me", Space::Private, Inside::Files),
-    ("Photos for everyone", Space::Household, Inside::Photos),
-    ("Photos only for me", Space::Private, Inside::Photos),
+const TOPS: [(&str, Audience, Inside); 4] = [
+    ("For everyone", Audience::Home, Inside::Files),
+    ("Only me", Audience::Private, Inside::Files),
+    ("Photos for everyone", Audience::Home, Inside::Photos),
+    ("Photos only for me", Audience::Private, Inside::Photos),
 ];
 
 impl Inside {
@@ -166,7 +166,7 @@ impl Inside {
 
 fn is_private(path: &DavPath) -> bool {
     let first = path.as_bytes().split(|b| *b == b'/').find(|part| !part.is_empty()).unwrap_or_default();
-    TOPS.iter().any(|(name, space, _)| *space == Space::Private && name.as_bytes() == first)
+    TOPS.iter().any(|(name, space, _)| *space == Audience::Private && name.as_bytes() == first)
 }
 
 /// What an address leads to.
@@ -224,7 +224,7 @@ struct Drive {
 impl Drive {
     fn tops(&self) -> impl Iterator<Item = (&'static str, Folder)> + '_ {
         TOPS.iter()
-            .filter(|(_, space, _)| self.private || *space == Space::Household)
+            .filter(|(_, space, _)| self.private || *space == Audience::Home)
             .map(|(name, space, inside)| (*name, Folder { audience: self.me.audience(*space), inside: *inside }))
     }
 

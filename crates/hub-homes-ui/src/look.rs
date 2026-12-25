@@ -3,7 +3,7 @@
 use std::{collections::HashSet, rc::Rc};
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Div, SharedString, Window, div, px};
+use gpui_kit::{AnyElement, App, Window, div, px};
 use hub_app::HomePeople;
 use hub_client::protocol::homes::PEOPLE;
 use hub_ui::{ActiveStyle, Avatar, Icon, StyledText, switch};
@@ -16,6 +16,7 @@ pub fn area(id: &str) -> (Icon, &'static str) {
         "calendar" | "calendars" => (Icon::Calendar, "Calendar"),
         "photos" => (Icon::Photos, "Photos"),
         "files" => (Icon::Folder, "Files"),
+        "screens" => (Icon::Named("screen"), "Page"),
         "posts" => (Icon::Named("posts"), "Posts"),
         "chats" | "messages" => (Icon::Named("messages"), "Messages"),
         _ => (Icon::Link, "Shared"),

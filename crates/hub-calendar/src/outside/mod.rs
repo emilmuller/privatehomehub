@@ -20,10 +20,11 @@ use std::collections::BTreeMap;
 
 use hub_accounts::{Account, Part, typed_name, typed_passwords};
 use hub_protocol::{
+    Audience,
     accounts::{BeginSignIn, FinishSignIn, NewAccount, Registration, SignIn, SignInPage},
     calendar::{
-        AccountCalendars, AgendaRequest, Audience, Calendar, CalendarContent, CalendarDetails, ConnectCalendars,
-        FoundCalendar, Occurrence, OutsideCalendar,
+        AccountCalendars, AgendaRequest, Calendar, CalendarContent, CalendarDetails, ConnectCalendars, FoundCalendar,
+        Occurrence, OutsideCalendar,
     },
     colors,
 };
@@ -329,7 +330,7 @@ impl Calendars {
         let (events, changed): (Vec<_>, Vec<_>) = rows.into_iter().partition(|row| row.series_id.is_none());
         let rows = events.into_iter().chain(changed).map(Change::Add).collect();
         let mut details = calendar.details.clone();
-        if audience == Audience::Family && details.people.is_empty() {
+        if audience == Audience::Home && details.people.is_empty() {
             // As long as only they could see it, nobody had to say so.
             details.people = vec![viewer.person];
         }
@@ -352,8 +353,8 @@ impl Calendars {
 
     async fn store_of(&self, user: Uuid, audience: Audience) -> Result<Store> {
         let home = match audience {
-            Audience::Family => self.family.clone(),
-            Audience::OnlyMe => self.private.open(user).await?.home,
+            Audience::Home => self.family.clone(),
+            Audience::Private => self.private.open(user).await?.home,
         };
         Store::open(home, audience).await
     }

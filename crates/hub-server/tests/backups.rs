@@ -9,7 +9,7 @@ use hub_client::{
     Session,
     messenger::{ChatKind, View},
     protocol::{
-        BackupOverview, Folder, MoveFiles, NewBackup, NewFolder, PlaceConfig, ProblemCode, Space,
+        Audience, BackupOverview, Folder, MoveFiles, NewBackup, NewFolder, PlaceConfig, ProblemCode,
         ai::{AiProtocol, AiProvider, AiSettings},
     },
 };
@@ -52,7 +52,7 @@ async fn a_hub_survives_the_loss_of_its_computer() {
     let (emil, anna) = family(&hub).await;
     let device = tempfile::tempdir().unwrap();
     let mut files = Vec::new();
-    for (n, space) in [Space::Household, Space::Private, Space::Private].into_iter().enumerate() {
+    for (n, space) in [Audience::Home, Audience::Private, Audience::Private].into_iter().enumerate() {
         let path = device.path().join(format!("{n}.txt"));
         std::fs::write(&path, format!("content {n} ").repeat(50_000)).unwrap();
         files.push(anna.upload(&path, space, None, |_| ()).await.unwrap());
@@ -159,7 +159,7 @@ async fn a_hub_survives_the_loss_of_its_computer() {
     let content = anna.content(files[1].id, 0..u64::MAX).await.unwrap();
     assert_eq!(content, "content 1 ".repeat(50_000).as_bytes());
     assert_eq!(anna.chat_file(chat, &sent).await.unwrap(), b"a photo for you");
-    let folder = NewFolder { space: Space::Private, parent: None, name: "New".into(), keep_out_of_photos: false };
+    let folder = NewFolder { space: Audience::Private, parent: None, name: "New".into(), keep_out_of_photos: false };
     anna.create_folder(&folder).await.unwrap();
     running.stop().await.unwrap();
 }
@@ -184,7 +184,7 @@ async fn all_files_move_to_another_disk_and_back() {
     for n in 0..5 {
         let path = device.path().join(format!("{n}.txt"));
         std::fs::write(&path, format!("content {n} ").repeat(20_000)).unwrap();
-        files.push(anna.upload(&path, Space::Private, None, |_| ()).await.unwrap().id);
+        files.push(anna.upload(&path, Audience::Private, None, |_| ()).await.unwrap().id);
     }
     let home = emil.backups().await.unwrap().home;
     assert!(home.own && home.on_a_disk && home.moving.is_none());
@@ -216,7 +216,7 @@ async fn all_files_move_to_another_disk_and_back() {
     assert!(finished(&emil).await.home.problem.is_some());
     assert!(anna.content(files[0], 0..9).await.is_err());
     let path = device.path().join("0.txt");
-    assert!(anna.upload(&path, Space::Household, None, |_| ()).await.is_err());
+    assert!(anna.upload(&path, Audience::Home, None, |_| ()).await.is_err());
     assert!(!there.exists());
     std::fs::rename(&away, &there).unwrap();
     emil.run_backups().await.unwrap();

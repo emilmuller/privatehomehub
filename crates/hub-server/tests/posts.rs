@@ -11,7 +11,7 @@ use futures::StreamExt;
 use hub_client::{
     Hub as FoundHub, Session, SignUp, Topic, Topics,
     protocol::{
-        ChangeFile, ChangePost, Changed, Destination, NewPost, Post, PreviewSize, ProblemCode, Space,
+        Audience, ChangeFile, ChangePost, Changed, Destination, NewPost, Post, PreviewSize, ProblemCode,
         search::{Find, Found},
     },
 };
@@ -48,8 +48,8 @@ async fn posts_at_home() {
     let start = anna.said_since(Topics::Posts, None).await.unwrap().now;
 
     // A photo that was only Emil's belongs to everybody once it is in a post.
-    let photo = upload(&emil, Space::Private, "beach.jpg", PHOTO).await;
-    let video = upload(&emil, Space::Household, "waves.mov", VIDEO).await;
+    let photo = upload(&emil, Audience::Private, "beach.jpg", PHOTO).await;
+    let video = upload(&emil, Audience::Home, "waves.mov", VIDEO).await;
     let mut news = Box::pin(anna.changes());
     assert_eq!(news.next().await, Some(Changed::EVERYTHING));
     let first = new(" We are at the beach! ", &[video.id, photo.id], &[]);
@@ -65,7 +65,7 @@ async fn posts_at_home() {
     let there = &seen.posts[0];
     assert_eq!((there.author.name.as_str(), there.is_mine, there.is_new), ("Emil Müller", false, true));
     assert_eq!(there.photos.iter().map(|photo| photo.id).collect::<Vec<_>>(), [video.id, photo.id]);
-    assert_eq!(anna.file(photo.id).await.unwrap().space, Space::Household);
+    assert_eq!(anna.file(photo.id).await.unwrap().space, Audience::Home);
     anna.saw_posts().await.unwrap();
     let seen = anna.posts(20).await.unwrap();
     assert_eq!((seen.unseen, seen.posts[0].is_new), (0, false));
@@ -121,11 +121,11 @@ async fn posts_at_home() {
     assert_eq!(refusal(emil.change_post(post.id, &nothing).await.unwrap_err()), ProblemCode::BadRequest);
 
     // Nobody puts a photo into a post that they do not see, and one that its owner takes back is gone from it.
-    let secret = upload(&emil, Space::Private, "gift.jpg", &[PHOTO, b"!"].concat()).await;
+    let secret = upload(&emil, Audience::Private, "gift.jpg", &[PHOTO, b"!"].concat()).await;
     let stolen = anna.write_post(&new("Look", &[secret.id], &[])).await.unwrap_err();
     assert_eq!(refusal(stolen), ProblemCode::NotFound);
     let quiet = emil.write_post(&new("", &[photo.id], &[])).await.unwrap();
-    let mine = Destination { space: Space::Private, parent: None };
+    let mine = Destination { space: Audience::Private, parent: None };
     emil.change_file(photo.id, &ChangeFile { move_to: Some(mine), ..ChangeFile::default() }).await.unwrap();
     let seen = anna.posts(20).await.unwrap().posts;
     assert_eq!((texts(&seen), seen[0].photos.len()), (vec!["We were at the beach"], 0));
@@ -180,7 +180,7 @@ async fn posts_for_friends() {
 
     kari.posts(20).await.unwrap();
     let start = kari.said_since(Topics::Posts, None).await.unwrap().now;
-    let photo = upload(&emil, Space::Household, "beach.jpg", PHOTO).await;
+    let photo = upload(&emil, Audience::Home, "beach.jpg", PHOTO).await;
     emil.write_post(&new("Only for us", &[], &[])).await.unwrap();
     let post = emil.write_post(&new("For friends", &[photo.id], &[kari_home])).await.unwrap();
     assert_eq!((&post.homes, &post.talk.homes), (&vec![kari_home], &vec!["Kari's place".to_owned()]));

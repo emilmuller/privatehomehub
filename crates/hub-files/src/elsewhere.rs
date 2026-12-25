@@ -15,7 +15,7 @@ use futures::{FutureExt, TryStreamExt, future::BoxFuture};
 use hub_homes::{Got, HomeNews, HomesError};
 use hub_live::To;
 use hub_protocol::{
-    Album, ChangeFile, Destination, File, FileKind, FolderPlace, HomeOf, NewFolder, NewUpload, PreviewSize, Space,
+    Album, Audience, ChangeFile, Destination, File, FileKind, FolderPlace, HomeOf, NewFolder, NewUpload, PreviewSize,
     WallPhoto, clean_name,
     homes::{ALBUMS, Access, FILES},
 };
@@ -120,7 +120,7 @@ impl LentPhoto {
         File {
             id,
             home: Some(home),
-            space: Space::Household,
+            space: Audience::Home,
             parent,
             kind: self.kind,
             name: self.name,
@@ -376,7 +376,7 @@ impl Files {
             let home = HomeOf { can_edit, ..self.home_of(home)? };
             let photo = cover.zip(about).map(|(cover, about)| about.0.show(cover, None, home.clone()));
             let front = photo.and_then(|photo| WallPhoto::of(&photo));
-            Some(Album { id, home: Some(home), space: Space::Household, name, count: count as u64, cover, front })
+            Some(Album { id, home: Some(home), space: Audience::Home, name, count: count as u64, cover, front })
         };
         Ok(rows.into_iter().filter_map(show).collect())
     }
@@ -640,7 +640,7 @@ impl Files {
             let away = self.away_to_edit(folder).await?;
             if item.kind == "folder" {
                 let new = NewFolder {
-                    space: Space::Household,
+                    space: Audience::Home,
                     parent: Some(folder),
                     name: item.name,
                     keep_out_of_photos: false,

@@ -11,8 +11,9 @@ use hub_app::{
 use hub_client::{
     Error,
     protocol::{
+        Audience,
         ai::{AiEvent, Permission, Skill, SkillGoBack, SkillName, SkillVersion},
-        wiki::{NewWikiMemo, WikiMemo, WikiOf},
+        wiki::{NewWikiMemo, WikiMemo},
     },
 };
 use hub_elements_ui::links::safe_links;
@@ -93,7 +94,7 @@ impl Mind {
 
     fn load_memos(&mut self, cx: &mut Context<Self>) {
         let session = Account::session(cx);
-        let memos = async move { session.wiki_memos(WikiOf::Mine, 0).await };
+        let memos = async move { session.wiki_memos(Audience::Private, 0).await };
         Loaded::fetch(cx, |this: &mut Self| &mut this.memos, memos);
     }
 
@@ -150,7 +151,7 @@ impl Mind {
         }
         self.new_memo.update(cx, |state, cx| state.set_value("", window, cx));
         let session = Account::session(cx);
-        let memo = NewWikiMemo { of: WikiOf::Mine, text };
+        let memo = NewWikiMemo { of: Audience::Private, text };
         self.ask(async move { session.add_wiki_memo(&memo).await.map(drop) }, cx);
     }
 
@@ -159,7 +160,7 @@ impl Mind {
             all.retain(|memo| memo.id != id);
         }
         let session = Account::session(cx);
-        self.ask(async move { session.forget_wiki_memo(WikiOf::Mine, id).await }, cx);
+        self.ask(async move { session.forget_wiki_memo(Audience::Private, id).await }, cx);
     }
 
     fn take(&mut self, key: String, cx: &mut Context<Self>) {

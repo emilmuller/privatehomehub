@@ -8,9 +8,9 @@ use common::{TestHub, family, people::Person};
 use hub_client::{
     messenger::{Attachment, ChatKind, Content, Text},
     protocol::{
-        NewFolder, Space,
-        calendar::{Audience, EventDetails, EventStatus, When},
-        wiki::{SaveWikiPage, WikiOf},
+        Audience, NewFolder,
+        calendar::{EventDetails, EventStatus, When},
+        wiki::SaveWikiPage,
     },
 };
 use hub_export::{Outcome, Part, Wanted, export};
@@ -46,7 +46,7 @@ async fn people_take_their_things_along() {
 
     let taxes = emil
         .create_folder(&NewFolder {
-            space: Space::Private,
+            space: Audience::Private,
             parent: None,
             name: "Taxes".into(),
             keep_out_of_photos: false,
@@ -54,12 +54,12 @@ async fn people_take_their_things_along() {
         .await
         .unwrap();
     for (name, space, parent) in
-        [("letter.txt", Space::Private, Some(taxes.id)), ("recipe.txt", Space::Household, None)]
+        [("letter.txt", Audience::Private, Some(taxes.id)), ("recipe.txt", Audience::Home, None)]
     {
         emil.upload(&on_disk(name, name), space, parent, |_| {}).await.unwrap();
     }
-    anna.upload(&on_disk("secret.txt", "for nobody"), Space::Private, None, |_| {}).await.unwrap();
-    let personal = emil.calendars().await.unwrap().into_iter().find(|it| it.audience == Audience::OnlyMe).unwrap();
+    anna.upload(&on_disk("secret.txt", "for nobody"), Audience::Private, None, |_| {}).await.unwrap();
+    let personal = emil.calendars().await.unwrap().into_iter().find(|it| it.audience == Audience::Private).unwrap();
     let day = date(2027, 5, 3);
     let dentist = EventDetails {
         calendar: personal.id,
@@ -79,7 +79,7 @@ async fn people_take_their_things_along() {
     };
     emil.add_event(&dentist).await.unwrap();
     emil.save_wiki_page(&SaveWikiPage {
-        of: WikiOf::Mine,
+        of: Audience::Private,
         id: None,
         folder: "Money".into(),
         name: "Tax: 2026".into(),

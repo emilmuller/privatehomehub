@@ -4,7 +4,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, EventEmitter, SharedString, Window, anchored, deferred, div, px};
 use hub_app::{Account, failure, online};
-use hub_client::protocol::{Person, calendar::*};
+use hub_client::protocol::{Audience, Person, calendar::*};
 use hub_ui::{ActiveStyle, Avatar, Button, Icon, Picture, StyledText, fitting_icon, progress_ring, region};
 use jiff::{ZonedDateTime, civil::Date};
 use uuid::Uuid;
@@ -205,15 +205,13 @@ impl Quick {
             let words = if count == 1 { "1 person".to_owned() } else { format!("{count} people") };
             parts.push(part(Icon::Person, words).into_any_element());
         }
-        let own: Vec<(Uuid, String, Tint)> = self
-            .calendars
-            .iter()
-            .filter(|calendar| takes_new(calendar))
-            .map(|calendar| (calendar.id, calendar.details.name.clone(), Tint::of(&calendar.details.color, &style)))
-            .collect();
+        let own: Vec<&Calendar> = self.calendars.iter().filter(|calendar| takes_new(calendar)).collect();
         let target = self.target().map(|calendar| calendar.id);
-        let calendars = own.into_iter().map(|(id, name, tint)| {
+        let calendars = own.into_iter().map(|calendar| {
+            let (id, tint) = (calendar.id, Tint::of(&calendar.details.color, &style));
             let picked = target == Some(id);
+            // Everyone at home and each person can have one with the same name, such as To-do.
+            let is_private = calendar.audience == Audience::Private;
             div()
                 .id(SharedString::from(format!("into-{id}")))
                 .flex()
@@ -233,7 +231,8 @@ impl Quick {
                     cx.notify();
                 }))
                 .child(div().size(px(8.)).rounded_full().bg(tint.solid))
-                .child(name)
+                .child(calendar.details.name.clone())
+                .children(is_private.then(|| Icon::Lock.size(px(12.)).text_color(c.text_tertiary)))
                 .into_any_element()
         });
         let calendars: Vec<_> = calendars.collect();

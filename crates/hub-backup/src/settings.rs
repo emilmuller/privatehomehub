@@ -1,6 +1,7 @@
-use std::{fs, io::Write, path::Path};
+use std::{collections::HashMap, fs, io::Write, path::Path};
 
 use anyhow::{Context, ensure};
+use hub_blobs::BlobId;
 use hub_protocol::{Backup, BackupState, PlaceConfig};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use uuid::Uuid;
@@ -95,6 +96,12 @@ impl Target {
             beside_the_hub: self.beside_the_hub,
             state: self.state.clone(),
         }
+    }
+
+    /// Says which files are there, with their sizes, and how many are not.
+    pub fn count(&mut self, copies: &HashMap<BlobId, u64>, waiting: u64) {
+        let state = &mut self.state;
+        (state.files, state.bytes, state.waiting) = (copies.len() as u64, copies.values().sum(), waiting);
     }
 
     /// Marks a folder as the place of this backup.
