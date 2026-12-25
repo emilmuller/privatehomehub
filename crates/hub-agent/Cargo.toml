@@ -18,6 +18,7 @@ hub-ai.workspace = true
 hub-atlas.workspace = true
 hub-browser.workspace = true
 hub-calendar.workspace = true
+hub-facts.workspace = true
 hub-files.workspace = true
 hub-home.workspace = true
 hub-homes.workspace = true

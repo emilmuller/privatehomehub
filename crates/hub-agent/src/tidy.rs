@@ -22,7 +22,7 @@ use uuid::Uuid;
 
 use crate::{
     account::{Account, WorksFor},
-    books::{Body, Books, NewLetter, Origin, text_of},
+    books::{Body, Books, NewLetter, Origin, Talk, text_of},
     clock, knowledge, tools, writing,
 };
 
@@ -67,7 +67,7 @@ is read again and again, by people and by their AI before it answers. So it has 
 What people come back to: who someone is and what to keep in mind about them, the house and what is in it, the car, \
 health, school, work, trips, plans, and what was decided and why. Not small talk, and nothing that is only true for a day. \
 Lists, appointments and documents stay where they are, because the search finds them there. A page says what they mean \
-together and where to look. Never write down passwords, codes or the numbers of cards.
+together and where to look.{details} Never write down passwords, codes or the numbers of cards.
 
 # What it rests on
 Every line except headings rests on a source: something that someone said, a document, an event, an entry in the data. \
@@ -96,6 +96,11 @@ look_again_on.
 - If something has changed, replace the line. The earlier one stays in the history.
 - If it is not clear what is right, add the line against the other one, and ask in questions.
 - What a person wrote on a page stays as it is. If something else says otherwise, add a line against it.";
+
+/// Only for those whose readers can also see something on the pages of people in the app.
+const DETAILS: &str = " \
+What someone looks up and copies about a person, such as a personal number, a size or an allergy, goes on the page of that \
+person in the app with save_detail. Write it here as well only if it matters in conversations, like an allergy.";
 
 const SKILLS: &str = "
 
@@ -182,8 +187,20 @@ pub async fn instructions(account: &Account) -> anyhow::Result<String> {
         .replace("{writing}", writing::RULES)
         .replace("{wiki}", &wiki)
         .replace("{readers}", &readers)
-        .replace("{always}", &always);
+        .replace("{always}", &always)
+        .replace("{details}", if account.chat().is_none() { DETAILS } else { "" });
     Ok(if matches!(account.works_for, WorksFor::Home | WorksFor::Group(_)) { text } else { text + SKILLS })
+}
+
+pub fn is_tidying(talk: &Talk) -> bool {
+    talk.shown.kind == ConversationKind::Tidying
+}
+
+/// Something of this source is a detail about somebody now, so nobody asks which page it belongs on.
+pub async fn saved(account: &Account, talk: Uuid, source: Uuid) -> sqlx::Result<()> {
+    let query = "update tidying set details = details || $2 where conversation_id = $1 and $2 <> all(details)";
+    sqlx::query(query).bind(talk).bind(source).execute(&account.books.pool).await?;
+    Ok(())
 }
 
 /// Runs for as long as the hub does.
@@ -277,23 +294,24 @@ async fn go_on(account: &Arc<Account>, turn: Uuid) -> anyhow::Result<()> {
 /// what was written. Says whether there is something to ask.
 async fn ask_again(account: &Arc<Account>, talk: Uuid) -> anyhow::Result<bool> {
     let mut tx = account.books.pool.begin().await?;
-    let go: Option<(Vec<Uuid>, Vec<i64>, i32, bool)> = sqlx::query_as(
+    let go: Option<(Vec<Uuid>, Vec<i64>, Vec<Uuid>, i32, bool)> = sqlx::query_as(
         "update tidying t set times_asked = times_asked + 1 from conversations c
          where t.conversation_id = $1 and c.id = $1 and t.went_well is null and t.times_asked < $2
-         returning t.memos, t.happenings, t.times_asked, c.private",
+         returning t.memos, t.happenings, t.details, t.times_asked, c.private",
     )
     .bind(talk)
     .bind(MOST_QUESTIONS)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((memos, happenings, time, is_private)) = go else { return Ok(false) };
+    let Some((memos, happenings, details, time, is_private)) = go else { return Ok(false) };
     let said: Option<String> = sqlx::query_scalar(
         "select text from entries where conversation_id = $1 and kind = 'ai' order by id desc limit 1",
     )
     .bind(talk)
     .fetch_optional(&mut *tx)
     .await?;
-    let decided = left_out(&said.unwrap_or_default());
+    let mut decided = left_out(&said.unwrap_or_default());
+    decided.extend(details);
     let shelf = account.own_shelf(is_private).await?;
     let mut left = shelf.wiki.waiting_memos(shelf.sight, MOST_MEMOS).await?;
     left.retain(|memo| memos.contains(&memo.id) && memo.pages.is_empty() && !decided.contains(&memo.id));
@@ -575,11 +593,11 @@ struct Came {
 }
 
 /// What is new or different in the hub since the last time, each thing once, as it was the last time.
-async fn what_came_in(account: &Account, is_private: Option<bool>) -> sqlx::Result<Vec<Came>> {
+async fn what_came_in(account: &Account, is_private: Option<bool>) -> anyhow::Result<Vec<Came>> {
     if account.chat().is_some() {
         return Ok(Vec::new());
     }
-    sqlx::query_as(
+    let mut came: Vec<Came> = sqlx::query_as(
         "select array_agg(id) as ids, thing, (array_agg(text order by id desc))[1] as text from happenings
          where not tidied and thing is not null and is_own = $1 and kind <> all($2) and ($3 is null or private = $3)
          group by thing order by max(id) limit $4",
@@ -590,7 +608,15 @@ async fn what_came_in(account: &Account, is_private: Option<bool>) -> sqlx::Resu
     .bind(is_private)
     .bind(MOST_THINGS)
     .fetch_all(&account.books.pool)
-    .await
+    .await?;
+    // What it has saved itself is no news to it.
+    let things: Vec<Uuid> = came.iter().map(|came| came.thing).collect();
+    if !things.is_empty() {
+        let home = account.space(account.own_shelf(true).await?.audience).await?.home;
+        let own = home.changed_by_assistant(&things).await?;
+        came.retain(|came| !own.contains(&came.thing));
+    }
+    Ok(came)
 }
 
 #[cfg(test)]

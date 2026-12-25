@@ -10,6 +10,10 @@ const HEAD = 5;
 const PROOF = 16;
 /** Whose it is, what it is and when it was recorded, in the open. */
 const NOTE = 8;
+/** Behind every picture is how it is compressed. The same numbers as in `hub-video/src/coding.rs`. */
+const H264 = 0;
+
+const isPicture = (kind) => kind === Kind.Camera || kind === Kind.Screen || kind === Kind.Small;
 
 const START = [0, 0, 0, 1];
 const SEQUENCE = [0x67, 0x42, 0xe0, 0x1f, 0xda, 0x01, 0x40, 0x16, 0xe4];
@@ -62,6 +66,27 @@ function nonce(number) {
   const nonce = new Uint8Array(12);
   new DataView(nonce.buffer).setUint32(8, number);
   return nonce;
+}
+
+function followed(frame, byte) {
+  const all = new Uint8Array(frame.byteLength + 1);
+  all.set(new Uint8Array(frame));
+  all[frame.byteLength] = byte;
+  return all;
+}
+
+/**
+ * Reads the time on the frames of one stream. Browsers begin to count anywhere, and somewhere else for each stream. The
+ * others want one time for all of them, which begins at zero.
+ */
+export function clock() {
+  let start = null;
+  return (stamp) => {
+    // Whatever took the least time to get here says best when that was.
+    const began = (stamp - Math.round(performance.now() * 90)) | 0;
+    if (start === null || ((began - start) | 0) > 0) start = began;
+    return (stamp - start) >>> 0;
+  };
 }
 
 /** What cannot be changed on the way although everybody can read it. */
@@ -131,7 +156,8 @@ export class Keys {
     const number = this.#numbers.get(kind) ?? 0;
     this.#numbers.set(kind, number + 1);
     const how = { name: "AES-GCM", iv: nonce(number), additionalData: label(epoch, number, time, back) };
-    const sealed = new Uint8Array(await crypto.subtle.encrypt(how, key, frame));
+    const packed = isPicture(kind) ? followed(frame, H264) : frame;
+    const sealed = new Uint8Array(await crypto.subtle.encrypt(how, key, packed));
     const all = new Uint8Array(NOTE + HEAD + sealed.length);
     const view = new DataView(all.buffer);
     view.setUint8(2, kind);
@@ -157,7 +183,9 @@ export class Keys {
       const frame = await crypto.subtle.decrypt(how, key, all.subarray(NOTE + HEAD));
       const stream = `${kind} ${part}`;
       if (!this.#seen.has(stream)) this.#seen.set(stream, new Seen());
-      return this.#seen.get(stream).add(number) ? frame : null;
+      if (!this.#seen.get(stream).add(number)) return null;
+      if (!isPicture(kind)) return frame;
+      return new Uint8Array(frame).at(-1) === H264 ? frame.slice(0, -1) : null;
     } catch {
       return null;
     }

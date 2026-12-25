@@ -1851,6 +1851,99 @@ async fn the_keeper_has_to_do_what_it_says() {
     hub.running.stop().await.unwrap();
 }
 
+/// What people look up about somebody gets from a memo to the page of that person in the app, for those who can read the memo.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_keeper_saves_details_about_people() {
+    let hub = TestHub::start().await;
+    let (emil, anna, leo) = family_with_leo(&hub).await;
+    let detail = |name: &str, value: &str, id: String, quote: &str| {
+        let input =
+            json!({ "about": "Leo", "name": name, "value": value, "category": "Health", "source": id, "quote": quote });
+        ("save_detail", input)
+    };
+    let model = model(&emil, 100_000, move |seen| match seen.last() {
+        _ if !seen.all().contains("you maintain") || seen.last_is_result() => say("Done."),
+        letter if letter.contains("Leo's personal number") => {
+            let number = "Leo's personal number is 010120-1234";
+            let (name, input) = detail("Personal number", "010120-1234", id_in(&letter, number), number);
+            call(name, input)
+        }
+        letter if letter.contains("shoe size") => {
+            let (size, nuts) = (id_in(&letter, "shoe size 34"), id_in(&letter, "allergic to nuts"));
+            let calls = vec![
+                detail("Shoe size", "35", size.clone(), "shoe size 34 now"),
+                detail("shoe size", "34", size, "shoe size 34 now"),
+                detail("Allergy", "Nuts", nuts, "Leo is allergic to nuts"),
+            ];
+            Say { calls, ..Say::default() }
+        }
+        _ => say("There is nothing to do."),
+    })
+    .await;
+    let child = leo.me().await.unwrap().person.id;
+    let by_hand = |name: &str, value: &str| Fact {
+        id: Uuid::now_v7(),
+        audience: Audience::Home,
+        about: child,
+        name: name.into(),
+        value: value.into(),
+        category: String::new(),
+    };
+    let memo = |of: Audience, text: &str| NewWikiMemo { of, text: text.into() };
+    anna.save_fact(&by_hand("Shoe size", "33")).await.unwrap();
+    for text in ["Leo wears shoe size 34 now", "Leo is allergic to nuts"] {
+        emil.add_wiki_memo(&memo(Audience::Home, text)).await.unwrap();
+    }
+    emil.add_wiki_memo(&memo(Audience::Private, "Leo's personal number is 010120-1234")).await.unwrap();
+    // What Anna writes after that counts.
+    anna.save_fact(&by_hand("Allergy", "Peanuts, has a pen")).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    emil.ai().tidy().await.unwrap();
+
+    let there = async |session: &Session| -> Vec<(Audience, String, String)> {
+        let facts = session.facts(child).await.unwrap();
+        let mut facts: Vec<_> = facts.into_iter().map(|fact| (fact.audience, fact.name, fact.value)).collect();
+        facts.sort_by(|a, b| a.1.cmp(&b.1));
+        facts
+    };
+    let of_all = [("Allergy", "Peanuts, has a pen"), ("Shoe size", "34")]
+        .map(|(name, value)| (Audience::Home, name.to_owned(), value.to_owned()));
+    let number = (Audience::Private, "Personal number".to_owned(), "010120-1234".to_owned());
+    let emils = [of_all[0].clone(), number, of_all[1].clone()];
+    for _ in 0..100 {
+        if there(&emil).await == emils {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let letters: String = model.seen.lock().unwrap().iter().cloned().map(|seen| Seen(seen).all()).collect();
+    assert_eq!(there(&emil).await, emils, "{letters}");
+    for other in [&anna, &leo] {
+        assert_eq!(there(other).await, of_all);
+    }
+    // The keeper hears why something is not so, and of what people write down themselves.
+    for text in
+        ["The number 35 is in none of the sources", "It was “33” before", "“Peanuts, has a pen” is saved there since"]
+    {
+        assert!(letters.contains(text), "{text}: {letters}");
+    }
+    // What it has saved belongs on no page, and is no news to it.
+    emil.add_wiki_memo(&memo(Audience::Home, "The boiler is from 2019")).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    emil.ai().tidy().await.unwrap();
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let letters: Vec<String> = model.seen.lock().unwrap().iter().cloned().map(|seen| Seen(seen).last()).collect();
+    let is_asked = |letter: &&String| letter.contains("No line of the wiki rests on these");
+    let asked: String = letters.iter().filter(is_asked).cloned().collect();
+    assert!(asked.contains("The boiler is from 2019") && !asked.contains("Leo"), "{asked}");
+    let letters = letters.concat();
+    assert!(letters.contains("value: Peanuts, has a pen"), "{letters}");
+    for saved in ["value: 34", "value: 010120-1234"] {
+        assert!(!letters.contains(saved), "{saved}: {letters}");
+    }
+    hub.running.stop().await.unwrap();
+}
+
 /// What only Anna and Emil know ends up on the pages of the wiki that they share. Whoever keeps it sees nothing else that is
 /// not for everybody, and nobody else hears of it.
 #[tokio::test(flavor = "multi_thread")]

@@ -11,6 +11,7 @@ mod commands;
 mod computer;
 mod data;
 mod delegate;
+mod detail;
 mod elsewhere;
 mod find;
 mod house;
@@ -100,8 +101,9 @@ pub struct Work {
 impl Work {
     pub fn new(account: Arc<Account>, talk: Talk, origin: Origin) -> Self {
         let person = match &account.works_for {
-            WorksFor::Person { person, .. } => Some(*person),
-            WorksFor::Chat(_) | WorksFor::Home | WorksFor::Group(_) => None,
+            // Nobody has asked for what it does while it looks after the wiki.
+            WorksFor::Person { person, .. } if talk.shown.kind != ConversationKind::Tidying => Some(*person),
+            _ => None,
         };
         Self {
             account,
@@ -369,6 +371,7 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<memory::Forget>(),
         hidden::<page::ReadPage>(),
         hidden::<page::WritePage>(),
+        hidden::<detail::SaveDetail>(),
         hidden::<skill::SaveSkill>(),
         hidden::<skill::RemoveSkill>(),
         hidden::<piece::Show>(),
@@ -431,6 +434,7 @@ const FOR_TIDYING: &[&str] = &[
     <memory::Remember as Job>::NAME,
     <page::ReadPage as Job>::NAME,
     <page::WritePage as Job>::NAME,
+    <detail::SaveDetail as Job>::NAME,
     <past::ReadConversation as Job>::NAME,
     <skill::SaveSkill as Job>::NAME,
     <skill::RemoveSkill as Job>::NAME,
@@ -554,6 +558,7 @@ pub fn is_offered(tool: &dyn Tool, account: &Account, talk: &Talk) -> bool {
     let is_notice = tool.name() == <ask::Notify as Job>::NAME;
     let is_search = tool.name() == <web::SearchWeb as Job>::NAME;
     let is_piece = tool.name() == <piece::Show as Job>::NAME;
+    let is_detail = tool.name() == <detail::SaveDetail as Job>::NAME;
     let is_for_one = [
         <hub::UseHub as Job>::NAME,
         <letter::ReadLetter as Job>::NAME,
@@ -583,6 +588,8 @@ pub fn is_offered(tool: &dyn Tool, account: &Account, talk: &Talk) -> bool {
         && (!(is_calendar || is_reading || is_house) || account.chat().is_none_or(|chat| !chat.has_guests()))
         // What it says there is the notification.
         && (!is_notice || account.chat().is_none() || talk.shown.kind != ConversationKind::Chat)
+        // People have one page for everyone at home, and it does not say what is only known in one chat.
+        && (!is_detail || account.chat().is_none())
         && (!is_piece || account.chat().is_none() || talk.shown.kind == ConversationKind::Chat)
         && (!is_house || !account.hub.plugins.is_empty())
         && (!(is_question || is_for_one || is_plugin || is_project) || account.chat().is_none())
@@ -810,6 +817,7 @@ mod tests {
         "remove_screen",
         "remove_skill",
         "report",
+        "save_detail",
         "save_mail_rule",
         "run_script",
         "search",

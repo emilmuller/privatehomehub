@@ -148,6 +148,7 @@ flowchart LR
     server --> changes[hub-changes]
     server --> wiki[hub-wiki]
     agent --> wiki
+    agent --> facts
     wiki --> index
     posts --> index
     reader --> vision
@@ -465,6 +466,8 @@ The index can be made again at any time. It is in no backup and no restore point
 **What people say to each other** (`minutes.rs`). In a chat that the AI is a member of, a small model looks once at what is new, as soon as the chat has been quiet for a minute and a half. It picks what somebody will want to know in a few months, which is rarely anything, and names the messages that say so. A second question makes sure that they really do, and the same checks as for the wiki refuse numbers and days that nobody said. Everybody sees the memo at the message, and whoever is in the chat can take it back. The chat and the wiki are brought together by comparing them (`Agents::agree`), whichever of them has changed and whatever was missed while the hub was off. In a chat, only the AI's own word counts for what it keeps, and only for messages that were said while everybody was there. When the AI is sent away from a chat, the wiki of that chat goes, and the memos of the people stay.
 
 **The keepers** (`tidy.rs`). About once a day, when it is quiet, the AI puts each wiki in order: that of the family, that of each person, that of each group at home and that of each chat that is not the whole family. It gets the memos that no page has yet, what was said, what is new in the hub, the lines that have to be looked at again, and what a program finds wrong with the pages (`hub-wiki/src/care.rs`). What it was given only counts as done when it is over. Private conversations have a go of their own and lead to private lines. What was said to a model at home is only read by that model. Mail is left out, because most of it is from strangers. The keeper of the family works for nobody in particular (`WorksFor::Home`) and sees what everybody at home sees. The one of a group (`WorksFor::Group`) sees the same and what is in that group, and nothing else of the people in it. It begins once something is in the group, and only changes the wiki of the group. When one of these people has chosen a model at home, it uses that one.
+
+What people look up and copy about someone, such as a shoe size, a keeper saves as a detail on the page of that person (`tools/detail.rs`, `hub_facts::learn`), in the same database as its wiki, so for the same people. The source is checked as for a line (`Wiki::vouch`). A detail that is there only changes if the source is newer, so what someone writes by hand stays until something newer is said. The change is in Recent changes, where it can be undone.
 
 ## Everything is live
 
@@ -1090,7 +1093,7 @@ Whoever begins a call goes to the hub first and then rings. The hub has one call
 - *Meetings do not ring.* Whoever starts or joins one waits up to half an hour for the others.
 - *The page* (`hub-guests/page`) is plain files without a build. It opens and seals what is said in a worker of its own, with the same formats as the apps, and `hub-guests/tests/page.rs` compares them (it needs Node.js). A browser that cannot do that is told so and gets no further. `.github/workflows/meet.yml` publishes the page from `main`, so newer pages have to understand older hubs. `--guest-page` leads links somewhere else.
 
-`cargo run -p hub-guests --example pretend` is a family to try the page with. The test home with `--relay` and `--guest-page` does the whole way.
+`cargo run -p hub-guests --example pretend` is a family to try the page with, and with a folder behind it, it keeps the pictures of guests there as the app gets them. The test home with `--relay` and `--guest-page` does the whole way.
 
 **Not at home.** A device that is somewhere else only reaches its hub, over the way of `hub-away`. So all its calls go through the hub, also those between two people. `hub-call-in` does on the device what a hub does for a call in another home: it stands in for the hub, hides the addresses of the device, and passes packets on as they are. The hub gives them to its own `hub-relay`, or on to the hub that keeps the chat.
 

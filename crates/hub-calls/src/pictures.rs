@@ -67,14 +67,6 @@ pub fn opens() -> Vec<Coding> {
     abilities().map(|all| all.opens.clone()).unwrap_or_default()
 }
 
-fn code(coding: Coding) -> u8 {
-    coding as u8
-}
-
-fn coding(code: u8) -> Option<Coding> {
-    Coding::ALL.into_iter().find(|coding| *coding as u8 == code)
-}
-
 pub enum Source {
     Camera(Option<String>),
     Screen(String),
@@ -450,14 +442,13 @@ impl Making {
                 return Ok(());
             }
         };
-        let Compressed { at, back, mut data } = compressed;
+        let Compressed { at, back, data } = compressed;
         if back == 0 {
             // Each of them is a little less sharp than its neighbors, so there should be hardly any.
             let why = if whole { "someone needs it" } else { "it wanted to" };
             tracing::debug!("{:?} in {}p{} begins anew, because {why}", self.kind, shape.height, shape.pace);
         }
-        data.push(code(coding));
-        out(Picture { at, back, data });
+        out(Picture { at, back, coding, data });
         Ok(())
     }
 }
@@ -505,10 +496,21 @@ fn open(
     // The large and the small picture of a camera are streams of their own, and each only builds on itself.
     let mut openers: [Option<Opener>; 2] = [None, None];
     let mut newest = Duration::ZERO;
-    while let Ok((kind, Picture { at, back, mut data }, due)) = arrived.recv() {
+    // One picture after the other often fails for the same reason.
+    let mut last = String::new();
+    let mut complain = |trouble: String| {
+        if trouble != last {
+            tracing::warn!("Pictures of {place:?} do not open: {trouble}");
+            last = trouble;
+        }
+    };
+    while let Ok((kind, Picture { at, back, coding, data }, due)) = arrived.recv() {
         let opener = &mut openers[usize::from(kind == Kind::Small)];
         thread::sleep(due.saturating_duration_since(Instant::now()));
-        let Some(coding) = data.pop().and_then(coding) else { continue };
+        if coding == Coding::Unknown {
+            complain("the app does not know how they are compressed".into());
+            continue;
+        }
         let show = || {
             if back == 0 && opener.as_ref().is_none_or(|opener| opener.coding != coding) {
                 *opener = Some(Opener::new(gpu, coding)?);
@@ -525,7 +527,10 @@ fn open(
             Ok(())
         };
         if let Err(error) = show() {
-            tracing::debug!("A picture does not open: {error}");
+            // Nobody has to know that a beginning is missing. There is one soon.
+            if !matches!(error, VideoError::None) {
+                complain(format!("{coding:?}, {kind:?}: {error}"));
+            }
             *opener = None;
             _ = inputs.send(Input::Broken(call, seat, kind));
         }
