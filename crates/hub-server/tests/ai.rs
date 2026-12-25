@@ -29,7 +29,7 @@ use hub_client::{
         ai::{
             Absence, AiEvent, AiModel, AiPart, AiProtocol, AiProvider, AiSettings, Answer, AnswerPart, Area, Autonomy,
             AutonomySettings, Computer, Content, ConversationChange, ConversationDetails, ConversationKind,
-            ConversationState, EntryBody, Freedom, HouseholdAutonomy, Idea, IdeaOutcome, Instead, NOT_NOW,
+            ConversationState, CostOf, EntryBody, Freedom, HouseholdAutonomy, Idea, IdeaOutcome, Instead, NOT_NOW,
             NewConversation, NewMessage, NewTask, Preview, Schedule, ScheduleChange, SkillGoBack, SkillName, WaitsFor,
             Watch, When,
             computer::CommandState,
@@ -378,9 +378,9 @@ async fn it_builds_something_for_the_family_and_everything_is_shown_live() {
         sqlx::query_scalar("select name from entities join groceries using (id)").fetch_one(&mut home).await.unwrap();
     assert_eq!(milk, "Milk");
 
-    // The next conversation knows about the new table without looking.
+    // The next conversation knows about the new table as soon as it is about data.
     let id = new_chat(&ai).await;
-    ai.say(id, "Hello").await.unwrap();
+    ai.say(id, "What else is there?").await.unwrap();
     until_idle(&ai, id).await;
     let seen =
         model.seen.lock().unwrap().iter().filter(|seen| !Seen((*seen).clone()).is_title()).last().unwrap().clone();
@@ -1348,6 +1348,87 @@ async fn by_itself_it_adds_screens_and_leaves_those_that_people_use() {
     hub.running.stop().await.unwrap();
 }
 
+/// What is sent with the first message of every chat is paid for again and again, so it has to stay small. Prints what it
+/// consists of, which `cargo test -- --nocapture` shows.
+#[tokio::test]
+async fn a_first_message_is_small() {
+    /// In characters. Four of them are about one token.
+    const MOST: usize = 16_000;
+    let hub = TestHub::start().await;
+    let (emil, _) = family(&hub).await;
+    let model = model(&emil, 100_000, |_| say("Hello!")).await;
+    let chat = new_chat(&emil.ai()).await;
+    emil.ai().say(chat, "hello").await.unwrap();
+    until_idle(&emil.ai(), chat).await;
+    let seen = model.seen.lock().unwrap().iter().cloned().map(Seen).find(|seen| !seen.is_title()).unwrap();
+    let mut parts = vec![];
+    for tool in seen.0["tools"].as_array().unwrap() {
+        parts.push((format!("Tool {}", tool["function"]["name"].as_str().unwrap()), tool.to_string().len()));
+    }
+    for message in seen.messages() {
+        let (role, text) = (message["role"].as_str().unwrap(), Seen::text(message));
+        let sections = text.split("\n# ").flat_map(|part| part.split("\n## "));
+        parts.extend(sections.map(|part| (format!("{role}: {}", part.lines().next().unwrap_or_default()), part.len())));
+    }
+    parts.sort_by_key(|(_, size)| std::cmp::Reverse(*size));
+    let all: usize = parts.iter().map(|(_, size)| size).sum();
+    for (name, size) in &parts {
+        println!("{size:>6} {name:.80}");
+    }
+    println!("{all:>6} in all");
+    assert!(all <= MOST, "{all} characters go with every first message, more than {MOST}");
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_small_model_answers_simple_messages_and_hands_on_the_others() {
+    let hub = TestHub::start().await;
+    let emil = owner(&hub).await;
+    let model = model(&emil, 100_000, |seen| match seen.0["model"] == "little" {
+        true if seen.is_title() => say("Hello"),
+        true if seen.last().ends_with("hello") => say("Hello, Emil!"),
+        true => say("[more]"),
+        false => say("The dentist, at ten."),
+    })
+    .await;
+    let mut settings = emil.ai().settings().await.unwrap();
+    let small = AiModel { name: "Little".into(), model: "little".into(), ..settings.models[0].clone() };
+    settings.models.push(small);
+    settings.small_model = Some("Little".into());
+    emil.ai().change_settings(&settings).await.unwrap();
+    let ai = emil.ai();
+    let chat = new_chat(&ai).await;
+    ai.say(chat, "hello").await.unwrap();
+    let entries = until_idle(&ai, chat).await.entries;
+    let EntryBody::Ai { made: Some(made), .. } = &entries.last().unwrap().body else { panic!("{entries:?}") };
+    assert_eq!((made.by.name.as_str(), made.is_simple), ("Little", true));
+    let read = ai.model_request(chat, entries.last().unwrap().id).await.unwrap().input;
+    assert!(read.iter().any(|part| part.text.contains("only answer what needs nothing but a few words")), "{read:?}");
+    assert!(!format!("{read:?}").contains("open_tools"), "it gets no tools");
+
+    ai.say(chat, "What is on tomorrow?").await.unwrap();
+    let entries = until_idle(&ai, chat).await.entries;
+    let EntryBody::Ai { made: Some(made), .. } = &entries.last().unwrap().body else { panic!("{entries:?}") };
+    assert_eq!((made.by.name.as_str(), made.is_simple), ("Fake", false));
+    let shown = format!("{entries:?}");
+    assert!(shown.contains("The dentist, at ten.") && !shown.contains("[more]"), "{shown}");
+    let worked = |name: &str| model.seen.lock().unwrap().iter().filter(|seen| seen["model"] == name).count();
+    assert_eq!(worked("fake"), 1, "the best model only answers what needs it");
+
+    // Whoever chooses a model for a conversation gets answers from that one.
+    settings = emil.ai().settings().await.unwrap();
+    let other = AiModel { name: "Other".into(), model: "other".into(), ..settings.models[0].clone() };
+    settings.models.push(other);
+    emil.ai().change_settings(&settings).await.unwrap();
+    let chat = new_chat(&ai).await;
+    let change = ConversationChange { model: Some("Other".into()), ..ConversationChange::default() };
+    ai.change(chat, &change).await.unwrap();
+    ai.say(chat, "hello").await.unwrap();
+    until_idle(&ai, chat).await;
+    assert_eq!(worked("other"), 1);
+    hub.running.stop().await.unwrap();
+}
+
 #[tokio::test]
 async fn a_small_model_does_routine_work_and_hands_over_what_is_hard() {
     let hub = TestHub::start().await;
@@ -1610,13 +1691,21 @@ async fn it_opens_the_tools_it_needs() {
     until_idle(&ai, id).await;
     let (before, after) = (known(0), known(1));
     let has = |tools: &[String], name: &str| tools.iter().any(|tool| tool == name);
-    assert!(has(&before, "query") && !has(&before, "save_screen") && !has(&before, "use_hub"), "{before:?}");
+    assert!(has(&before, "search") && !has(&before, "save_screen") && !has(&before, "use_hub"), "{before:?}");
     assert!(has(&after, "save_screen") && has(&after, "browse_files") && !has(&after, "use_hub"), "{after:?}");
 
     // They stay, and what does not exist is said.
     ai.say(id, "open_everything").await.unwrap();
     until_idle(&ai, id).await;
     assert_eq!(known(2), after);
+    let all = model.seen.lock().unwrap().iter().cloned().map(Seen).rfind(|seen| !seen.is_title()).unwrap().all();
+    let told = |title: &str| all.matches(&format!("## {title}\n")).count();
+    // What it has to know about them comes with them, once.
+    assert_eq!(
+        ["How you build what is missing", "Tables in home", "Devices in the house"].map(told),
+        [1, 1, 0],
+        "{all}"
+    );
     let details = ai.conversation(id).await.unwrap();
     assert_eq!(answers(&details).last().unwrap(), "No such thing.");
     hub.running.stop().await.unwrap();
@@ -1714,7 +1803,7 @@ async fn long_conversations_are_shortened() {
     assert!(matches!(&details.entries[0].body, EntryBody::Person { .. }));
     let seen = Seen(model.seen.lock().unwrap().last().unwrap().clone());
     assert!(seen.all().contains("## Goal") && !seen.all().contains("Round 0"));
-    assert!(seen.all().contains("Tables in home"));
+    assert!(seen.all().contains("People at home"));
 
     // A model that has less room than it says.
     let id = new_chat(&ai).await;
@@ -1784,7 +1873,8 @@ async fn what_it_knows_rests_on_what_was_said_and_on_what_is_there() {
     };
     let last_seen = || {
         let seen = model.seen.lock().unwrap();
-        let of_a_person = |seen: &&Value| !Seen((*seen).clone()).is_title() && seen.to_string().contains("Your data");
+        let of_a_person =
+            |seen: &&Value| !Seen((*seen).clone()).is_title() && seen.to_string().contains("How you work");
         Seen(seen.iter().filter(of_a_person).last().unwrap().clone())
     };
 
@@ -3245,7 +3335,11 @@ async fn it_sees_the_calendar_with_everything_that_repeats() {
 async fn it_stops_at_the_limit_of_the_owner() {
     let hub = TestHub::start().await;
     let owner = owner(&hub).await;
-    model(&owner, 100_000, |_| say("Hello there")).await;
+    model(&owner, 100_000, |seen| Say {
+        slowly: seen.last().contains("a long story").then_some(Duration::from_secs(60)),
+        ..say("Hello there, how are you?")
+    })
+    .await;
     let ai = owner.ai();
     // A provider that wants a key wants money. This model is not in the list of prices, so it counts as an expensive one.
     let mut settings = ai.settings().await.unwrap();
@@ -3253,10 +3347,27 @@ async fn it_stops_at_the_limit_of_the_owner() {
     ai.change_settings(&settings).await.unwrap();
     let id = new_chat(&ai).await;
     ai.say(id, "Hi").await.unwrap();
-    assert_eq!(until_idle(&ai, id).await.conversation.problem, None);
+    let details = until_idle(&ai, id).await;
+    assert_eq!(details.conversation.problem, None);
+    let EntryBody::Ai { made: Some(made), .. } = &details.entries.last().unwrap().body else { panic!("{details:?}") };
+    let parts: Vec<_> = made.costs.iter().map(|cost| cost.of).collect();
+    use CostOf::{Background, Conversation, Instructions, Output, Tools};
+    assert_eq!(parts, [Tools, Instructions, Background, Conversation, Output]);
+    assert!((made.costs.iter().map(|cost| cost.dollars).sum::<f64>() - made.dollars).abs() < 1e-9, "{made:?}");
+
+    // An answer that nobody waits for costs money too.
+    let mut events = Box::pin(ai.events());
+    next_event(&mut events, |event| *event == AiEvent::Reload).await;
+    ai.say(id, "Tell me a long story").await.unwrap();
+    next_event(&mut events, |event| matches!(event, AiEvent::Text { .. })).await;
+    ai.stop(id).await.unwrap();
+    until_idle(&ai, id).await;
     // The title is made after the answer.
     tokio::time::sleep(Duration::from_millis(300)).await;
     let spent = ai.spending().await.unwrap();
+    let known = owner.activity(None, Filter::Everything).await.unwrap().items;
+    let known: f64 = known.iter().flat_map(|item| &item.models).map(|made| made.dollars).sum();
+    assert!((known - spent.dollars).abs() < 1e-6, "Activity knows of ${known}, but it was ${}", spent.dollars);
     assert!(spent.dollars > 0. && spent.dollars < 1. && spent.models.len() == 1, "{spent:?}");
 
     settings.monthly_dollars = Some(0);

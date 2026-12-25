@@ -7,7 +7,7 @@ mod scene;
 use std::thread;
 
 use anyhow::{Context, Result};
-use hub_gpu::{COLOUR, Gpu, LIGHT, Painter, Print, wgpu};
+use hub_gpu::{COLOUR, Gpu, LIGHT, Painter, Paper, Scene, wgpu};
 
 pub use hub_gpu::Picture;
 pub use scene::{Glass, Shot, Weather};
@@ -18,7 +18,7 @@ const FINE: u32 = 128;
 const AIR: (u32, u32) = (128, 96);
 
 /// Everything that is needed to draw it, on the graphics card. It takes a moment to get there, so do this and
-/// [`Sky::draw`] in the background.
+/// [`Scene::draw`] in the background.
 pub struct Sky {
     gpu: Gpu,
     air: Painter,
@@ -39,7 +39,7 @@ struct Canvas {
     behind: wgpu::TextureView,
     /// The clouds of the last picture and of this one, in turns.
     clouds: [wgpu::TextureView; 2],
-    print: Print,
+    size: (u32, u32),
     /// The last picture on it.
     last: Option<Shot>,
 }
@@ -93,7 +93,7 @@ impl Sky {
         const BROKEN: &str = "a shader of the sky does not work";
         let (air, on_clouds) = air.ok().context(BROKEN)?;
         let block = gpu.volume(&gpu.shader(include_str!("noise.wgsl")), "fill", FINE);
-        Ok(Self {
+        let sky = Self {
             air,
             on_clouds,
             clouds: clouds.ok().context(BROKEN)?,
@@ -107,28 +107,32 @@ impl Sky {
             lights: gpu.sheet((2, 1), LIGHT),
             canvas: None,
             gpu,
-        })
+        };
+        sky.gpu.finish()?;
+        Ok(sky)
+    }
+}
+
+impl Scene for Sky {
+    type Shot = Shot;
+
+    fn gpu(&self) -> &Gpu {
+        &self.gpu
     }
 
-    /// What the graphics card that draws it is called.
-    pub fn card(&self) -> &str {
-        &self.gpu.name
+    fn size(shot: &Shot) -> (u32, u32) {
+        shot.size
     }
 
-    /// Whether a graphics card draws it. The processor can as well, but needs all of its strength for it.
-    pub fn is_light_work(&self) -> bool {
-        self.gpu.is_real
-    }
-
-    pub fn draw(&mut self, shot: &Shot) -> Result<Picture> {
+    fn draw(&mut self, shot: &Shot, onto: &Paper) {
         let gpu = &self.gpu;
-        let mut canvas = self.canvas.take().filter(|canvas| canvas.print.size == shot.size).unwrap_or_else(|| {
+        let mut canvas = self.canvas.take().filter(|canvas| canvas.size == shot.size).unwrap_or_else(|| {
             // Clouds have no sharp edges, so a quarter of the pixels is enough.
             let small = (shot.size.0.div_ceil(2), shot.size.1.div_ceil(2));
             Canvas {
                 behind: gpu.sheet(shot.size, LIGHT),
                 clouds: [gpu.sheet(small, LIGHT), gpu.sheet(small, LIGHT)],
-                print: Print::new(gpu, shot.size),
+                size: shot.size,
                 last: None,
             }
         });
@@ -141,8 +145,7 @@ impl Sky {
         let (view, sky) = (view.as_entire_binding(), sky.as_entire_binding());
         let (around, edge) = (wgpu::BindingResource::Sampler(&self.around), wgpu::BindingResource::Sampler(&self.edge));
         let [before, now] = &canvas.clouds;
-        let picture = canvas.print.paint(
-            gpu,
+        gpu.paint(
             &[
                 (&self.airs, &[(&self.air, std::slice::from_ref(&view))]),
                 (&self.lights, &[(&self.on_clouds, std::slice::from_ref(&view))]),
@@ -172,11 +175,11 @@ impl Sky {
                     ],
                 ),
             ],
+            onto,
             &[(&self.finish, &[view.clone(), seen(&canvas.behind), seen(now), edge, seen(&self.block), around])],
         );
         canvas.clouds.swap(0, 1);
         canvas.last = Some(*shot);
         self.canvas = Some(canvas);
-        picture
     }
 }

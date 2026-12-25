@@ -7,7 +7,7 @@ use gpui_kit::{
     Anchor, AnyElement, App, ClickEvent, Context, Entity, ExternalPaths, Role, SharedString, Subscription, Window,
     deferred, div, px,
 };
-use hub_app::{DraggedFiles, go_to, words};
+use hub_app::{DraggedFiles, go_to, seen_by_icon, seen_by_whom, words};
 use hub_client::protocol::{File, FileKind};
 use hub_ui::{
     ActiveStyle, Button, Field, FileIcon, Icon, Picked, StyledText, Toolbar, high, is_searching, menu, open_menu,
@@ -388,6 +388,13 @@ impl Explorer {
                 false => format!("{} selected, {bytes}", self.chosen.len()),
             }
         });
+        // Whoever puts something here wants to know who finds it.
+        let space = self.folders.read(cx).target(&self.here).map(|target| target.space);
+        let seen = space.map(|space| {
+            let icon = seen_by_icon(space).size(px(13.)).flex_none();
+            let whom = div().min_w_0().truncate().child(seen_by_whom(space, cx));
+            div().flex().min_w_0().items_center().gap(px(5.)).child(icon).child(whom)
+        });
         let said = self.said.clone().map(|words| div().min_w_0().truncate().child(words));
         let more = match self.here {
             Where::Trash => Some(div().child("Items are deleted after 30 days.").into_any_element()),
@@ -407,6 +414,7 @@ impl Explorer {
         status_bar(cx)
             .child(div().flex_none().child(things(files.len())))
             .children(chosen.map(|chosen| div().flex_none().child(chosen)))
+            .children(seen)
             .child(div().flex_1())
             .children(match said {
                 Some(said) => Some(said.into_any_element()),

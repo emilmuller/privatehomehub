@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use crate::{
     acts::draw_page,
-    made::{in_full, read_elsewhere, sent_in_full},
+    made::{costs, in_full, read_elsewhere, sent_in_full},
     model_input::{self, Of},
     talk::Turn,
 };
@@ -78,7 +78,11 @@ impl Render for How {
             .collect();
         let sources = self.turn.sources.iter().enumerate();
         let sources: Vec<_> = sources.map(|(at, page)| draw_page(("source".into(), at), page, cx)).collect();
-        let rows = DetailRows::new().row("Sources", sources).changes(changes).model(in_full(&self.turn.made));
+        let rows = DetailRows::new()
+            .row("Sources", sources)
+            .changes(changes)
+            .model(in_full(&self.turn.made))
+            .cost(costs(&self.turn.made));
         let mut sent = self.turn.sent.clone();
         sent.extend(read_elsewhere(&self.turn.made));
         // In a chat between people, each step says it for itself.

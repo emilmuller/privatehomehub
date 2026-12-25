@@ -79,7 +79,6 @@ pub struct Conversation {
     new_after: Option<i64>,
     popup: Option<Popup>,
     shining: Option<(Uuid, Instant)>,
-    since: Instant,
     _changes: [Subscription; 4],
 }
 
@@ -147,7 +146,6 @@ impl Conversation {
             new_after: None,
             popup: None,
             shining: None,
-            since: Instant::now(),
             room: px(WIDTH),
             _changes: changes,
         };
@@ -405,7 +403,7 @@ impl Conversation {
                 self.answered(&said, next, window, cx)
             }
             Row::Said(said) => self.said(&said, window, cx),
-            Row::Writing(writers) => self.writing(&writers, window, cx),
+            Row::Writing(writers) => self.writing(&writers, cx),
         };
         let line = div().w_full().flex().justify_center().px(px(24.)).pt(px(gap));
         let block = div().w_full().max_w(px(WIDTH)).child(content);
@@ -909,9 +907,8 @@ impl Conversation {
             .into_any_element()
     }
 
-    fn writing(&self, writers: &[Writer], window: &Window, cx: &Context<Self>) -> AnyElement {
+    fn writing(&self, writers: &[Writer], cx: &Context<Self>) -> AnyElement {
         let style = cx.style();
-        window.request_animation_frame();
         let is_ai = writers.iter().all(|writer| writer.is_ai);
         let side = if is_ai { Side::Ai } else { Side::Theirs };
         let names: Vec<&str> = writers.iter().map(|writer| first_name(&writer.name)).collect();
@@ -928,7 +925,6 @@ impl Conversation {
                 Avatar::new(name).of(writer.and_then(|writer| writer.person)).size(FACE).into_any_element()
             }
         };
-        let time = if cx.reduce_motion() { 0. } else { self.since.elapsed().as_secs_f32() };
         div()
             .w_full()
             .flex()
@@ -941,7 +937,7 @@ impl Conversation {
                     .px(px(16.))
                     .py(px(10.))
                     .child(bubble::background(side, bubble::corners(side, true, true), 0., cx))
-                    .child(div().relative().child(bubble::dots(style.colors.text_secondary, time))),
+                    .child(div().relative().child(bubble::dots(style.colors.text_secondary))),
             )
             .child(div().text_caption(&style).text_color(style.colors.text_tertiary).child(words))
             .into_any_element()

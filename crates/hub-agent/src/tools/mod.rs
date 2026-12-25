@@ -54,7 +54,7 @@ pub use piece::{SHOW, is_end, title as shown_title, touch, words as shown_words}
 pub use place::{NOTHING_YET, Place, Spot};
 pub use plugin::known as known_plugins;
 pub use suggest::{ReportInput, SuggestInput};
-pub use toolbox::{OPEN_TOOLS, definitions, opened_by};
+pub use toolbox::{DATA, HOUSE, OPEN_TOOLS, Open, PLUGINS, SCREENS, definitions, opened_by};
 pub use web::Web;
 pub use words::Words;
 
@@ -311,6 +311,46 @@ pub trait Tool: Send + Sync {
 
 struct Hidden<J>(PhantomData<fn() -> J>);
 
+/// A schema without what tells the model nothing, because it is paid for with every conversation: that something may also
+/// be null, what it is when left out, and how large numbers are.
+fn in_short(mut schema: Value) -> Value {
+    match &mut schema {
+        Value::Object(all) => {
+            let is_null = |one: &Value| *one == "null" || one.get("type").is_some_and(|kind| kind == "null");
+            if let Some(Value::Array(kinds)) = all.get_mut("type") {
+                kinds.retain(|kind| !is_null(kind));
+                if let [kind] = &kinds[..] {
+                    all["type"] = kind.clone();
+                }
+            }
+            if let Some(Value::Array(kinds)) = all.get_mut("anyOf") {
+                kinds.retain(|kind| !is_null(kind));
+                if let [Value::Object(kind)] = &kinds[..] {
+                    let mut kind = kind.clone();
+                    all.remove("anyOf");
+                    // What the field is for says more than what all of its kind are.
+                    kind.append(all);
+                    *all = kind;
+                }
+            }
+            let is_a_schema = all.contains_key("type") || all.contains_key("anyOf") || all.contains_key("$schema");
+            if is_a_schema {
+                for key in ["format", "minimum", "default", "$schema", "title"] {
+                    if !all.get(key).is_some_and(Value::is_object) {
+                        all.remove(key);
+                    }
+                }
+            }
+            for value in all.values_mut() {
+                *value = in_short(value.take());
+            }
+        }
+        Value::Array(all) => all.iter_mut().for_each(|one| *one = in_short(one.take())),
+        _ => {}
+    }
+    schema
+}
+
 /// What stands where a text stops being JSON.
 fn near<'a>(text: &'a str, error: &serde_json::Error) -> &'a str {
     let line: usize = text.split_inclusive('\n').take(error.line().saturating_sub(1)).map(str::len).sum();
@@ -349,7 +389,8 @@ impl<J: Job> Tool for Hidden<J> {
         // Models get along best with schemas that do not refer to other parts of themselves.
         let settings = schemars::generate::SchemaSettings::draft2020_12().with(|s| s.inline_subschemas = true);
         let schema = settings.into_generator().into_root_schema_for::<J::Input>();
-        ToolDefinition { name: J::NAME.into(), description: J::about(), input: schema.to_value(), on_request: false }
+        let input = in_short(schema.to_value());
+        ToolDefinition { name: J::NAME.into(), description: J::about(), input, on_request: false }
     }
 
     fn title(&self, input: &Value) -> String {
