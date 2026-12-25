@@ -30,6 +30,8 @@ const ONLY_SETS: &[&str] = &["field", "checkbox", "radio", "choice", "combobox",
 pub struct Deed {
     /// Its place among the steps, beginning with 0.
     pub number: usize,
+    /// The page it happens on.
+    pub address: String,
     pub step: Step,
     /// What it uses. For a key that is what has the focus.
     pub target: Option<Target>,
@@ -59,35 +61,29 @@ impl Deed {
         }
     }
 
-    /// In words for people, such as `Select “Search”`.
+    /// In words for people while it goes on, such as `Clicking “Search”`.
     pub fn words(&self) -> String {
         let name = self.target.as_ref().map(|target| target.name.trim()).filter(|name| !name.is_empty());
-        let quoted = name.map(|name| format!("“{name}”"));
-        let is_secret = self.target.as_ref().is_some_and(|target| target.is_secret);
+        let inside = name.map(|name| format!(" in “{name}”")).unwrap_or_default();
         match &self.step {
-            Step::Click(_) => {
-                format!("Select {}", quoted.unwrap_or_else(|| "something without a name".into()))
-            }
+            Step::Click(_) => name.map_or("Clicking on the page".into(), |name| format!("Clicking “{name}”")),
             Step::Type { text, enter, .. } => {
-                let into = quoted.map(|name| format!(" in {name}")).unwrap_or_default();
-                let enter = if *enter { " and press Enter" } else { "" };
-                match (is_secret, text.is_empty()) {
-                    (true, _) => format!("Type something hidden{into}{enter}"),
-                    (false, true) => {
-                        format!("Clear {}{enter}", name.map_or("a field".into(), |name| format!("“{name}”")))
-                    }
-                    (false, false) => format!("Type “{text}”{into}{enter}"),
-                }
+                let enter = if *enter { " and pressing Enter" } else { "" };
+                // Nobody gets to read a password, also when it isn't known what the field is for.
+                let what = match text.as_str() {
+                    _ if self.target.as_ref().is_none_or(|target| target.is_secret) => "Typing".to_owned(),
+                    "" => "Clearing the text".into(),
+                    text => format!("Typing “{text}”"),
+                };
+                format!("{what}{inside}{enter}")
             }
-            Step::Choose { option, .. } => {
-                format!("Choose “{option}”{}", quoted.map(|name| format!(" in {name}")).unwrap_or_default())
-            }
-            Step::Press(key) => format!("Press {key}"),
-            Step::Scroll(Way::Down) => "Scroll down".into(),
-            Step::Scroll(Way::Up) => "Scroll up".into(),
-            Step::Scroll(Way::End) => "Scroll to the end".into(),
-            Step::Back => "Go back".into(),
-            Step::Wait(seconds) => format!("Wait {seconds} seconds"),
+            Step::Choose { option, .. } => format!("Choosing “{option}”{inside}"),
+            Step::Press(key) => format!("Pressing {key}"),
+            Step::Scroll(Way::Down) => "Scrolling down".into(),
+            Step::Scroll(Way::Up) => "Scrolling up".into(),
+            Step::Scroll(Way::End) => "Scrolling to the end".into(),
+            Step::Back => "Going back".into(),
+            Step::Wait(seconds) => format!("Waiting {seconds} s"),
         }
     }
 }
@@ -104,7 +100,8 @@ impl Plan {
     /// Whether this is still what somebody has seen. Words may have changed since, such as how long something is
     /// reserved, but no amount.
     pub(crate) fn is_still(&self, now: &Self) -> bool {
-        self.deed == now.deed && amounts(&self.around) == amounts(&now.around)
+        let of = |plan: &Self| (hub_sites::host(&plan.deed.address), plan.deed.step.clone(), plan.deed.target.clone());
+        of(self) == of(now) && amounts(&self.around) == amounts(&now.around)
     }
 }
 
@@ -186,7 +183,7 @@ mod tests {
             leads_to: leads_to.map(Into::into),
             ..Target::default()
         };
-        Deed { number: 0, step, target: Some(target) }
+        Deed { number: 0, address: "https://example.com/tea".into(), step, target: Some(target) }
     }
 
     #[test]
@@ -226,12 +223,13 @@ mod tests {
 
     #[test]
     fn steps_are_said_in_words() {
-        assert_eq!(deed(Step::Click(3), "button", None).words(), "Select “Search”");
+        assert_eq!(deed(Step::Click(3), "button", None).words(), "Clicking “Search”");
         let kind = |text: &str, enter| Step::Type { into: 1, text: text.into(), enter };
-        assert_eq!(deed(kind("tea", true), "field", None).words(), "Type “tea” in “Search” and press Enter");
+        assert_eq!(deed(kind("tea", true), "field", None).words(), "Typing “tea” in “Search” and pressing Enter");
         let mut secret = deed(kind("1234", false), "field", None);
         secret.target.as_mut().unwrap().is_secret = true;
-        assert_eq!(secret.words(), "Type something hidden in “Search”");
-        assert_eq!(Deed { target: None, ..deed(Step::Click(3), "", None) }.words(), "Select something without a name");
+        assert_eq!(secret.words(), "Typing in “Search”");
+        assert_eq!(Deed { target: None, ..secret }.words(), "Typing");
+        assert_eq!(Deed { target: None, ..deed(Step::Click(3), "", None) }.words(), "Clicking on the page");
     }
 }

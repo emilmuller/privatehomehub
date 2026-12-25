@@ -68,6 +68,8 @@ type Whose = Option<Uuid>;
 
 struct Open {
     tab: Arc<Mutex<Tab>>,
+    /// The same for whoever looks on, who must not wait until the AI is done with a step.
+    view: View,
     used: Instant,
 }
 
@@ -133,6 +135,36 @@ impl Browsers {
         inner.find(conversation, whose)
     }
 
+    /// The same page for whoever looks on. It never waits for the AI.
+    pub async fn view(&self, conversation: Uuid) -> Option<View> {
+        let inner = self.inner.lock().await;
+        let whose = *inner.front.get(&conversation)?;
+        inner.open.get(&(conversation, whose)).map(|open| open.view.clone())
+    }
+
+    /// The person has pressed something on the page, which can have opened another one. Then that one is in front.
+    pub async fn follow(&self, conversation: Uuid) {
+        let Some(tab) = self.current(conversation).await else { return };
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        // While the AI does a step, it follows new pages itself.
+        if let Ok(mut tab) = tab.try_lock()
+            && let Err(error) = tab.follow().await
+        {
+            tracing::debug!("A new page couldn't be shown: {error}");
+        }
+    }
+
+    /// Nobody is asked about a step on this page any more, so it does not have to stay open for that.
+    pub async fn drop_plan(&self, conversation: Uuid) {
+        let inner = self.inner.lock().await;
+        let tabs: Vec<_> = inner.open.iter().filter(|((its, _), _)| *its == conversation).collect();
+        for (_, open) in tabs {
+            if let Ok(mut tab) = open.tab.try_lock() {
+                tab.drop_plan();
+            }
+        }
+    }
+
     /// The page of a conversation in a browser that knows nobody. It is empty if there was none yet.
     pub async fn tab(&self, conversation: Uuid) -> Result<Arc<Mutex<Tab>>> {
         self.open(conversation, None).await
@@ -163,9 +195,11 @@ impl Browsers {
             Some(profile) => Home::Kept { gate: running.gate.clone(), sites: profile.sites.clone() },
             None => Home::Clean(self.reach.clone()),
         };
-        let tab = Arc::new(Mutex::new(Tab::open(running.connection.clone(), home).await?));
+        let tab = Tab::open(running.connection.clone(), home).await?;
+        let view = tab.view();
+        let tab = Arc::new(Mutex::new(tab));
         let mut inner = self.inner.lock().await;
-        inner.open.insert((conversation, whose), Open { tab: tab.clone(), used: Instant::now() });
+        inner.open.insert((conversation, whose), Open { tab: tab.clone(), view, used: Instant::now() });
         inner.front.insert(conversation, whose);
         if !std::mem::replace(&mut inner.is_tidied, true) {
             tokio::spawn(close_when_idle(Arc::downgrade(&self.inner)));
@@ -195,26 +229,45 @@ impl Browsers {
         }
     }
 
-    /// Encrypts what a profile has left in the folder, if the hub was switched off at a bad moment.
-    pub async fn tidy(&self, profile: &Profile) {
-        let slot = self.inner.lock().await.programs.entry(Some(profile.id)).or_default().clone();
-        let program = slot.lock().await;
-        let folder = kept::folder(&self.folder, profile.id);
-        if program.is_none() && folder.exists() {
-            if let Err(error) = kept::close(profile, &folder).await {
-                tracing::error!("What a browser remembers couldn't be encrypted: {error}");
+    /// Encrypts what profiles have left in the folder, if the hub was switched off at a bad moment. What belongs to none
+    /// of these is removed.
+    pub async fn tidy(&self, all: &[Profile]) {
+        for id in kept::left_in(&self.folder) {
+            let slot = self.inner.lock().await.programs.entry(Some(id)).or_default().clone();
+            let program = slot.lock().await;
+            if program.is_some() {
+                continue;
+            }
+            let folder = kept::folder(&self.folder, id);
+            let result = match all.iter().find(|profile| profile.id == id) {
+                Some(profile) => kept::close(profile, &folder).await,
+                None => tokio::fs::remove_dir_all(&folder).await,
+            };
+            if let Err(error) = result {
+                tracing::error!("What a browser has left couldn't be put away: {error}");
             }
         }
     }
 
-    /// Ends the browser of a profile and removes everything it has on the disk. What is kept is up to whoever keeps it.
-    pub async fn forget(&self, profile: Uuid) {
+    /// Ends the browser of a profile, so that everything it remembers is encrypted. It can be used again.
+    pub async fn put_away(&self, profile: Uuid) {
+        if let Some(program) = self.take(profile).await.lock().await.take() {
+            program.stop().await;
+        }
+    }
+
+    /// Closes all pages in the browser of a profile and returns where the browser itself is.
+    async fn take(&self, profile: Uuid) -> Arc<Mutex<Option<Program>>> {
         let mut inner = self.inner.lock().await;
         let whose = Some(profile);
         inner.open.retain(|(_, its), _| *its != whose);
         inner.front.retain(|_, its| *its != whose);
-        let slot = inner.programs.entry(whose).or_default().clone();
-        drop(inner);
+        inner.programs.entry(whose).or_default().clone()
+    }
+
+    /// Ends the browser of a profile and removes everything it has on the disk. What is kept is up to whoever keeps it.
+    pub async fn forget(&self, profile: Uuid) {
+        let slot = self.take(profile).await;
         let mut program = slot.lock().await;
         if let Some(program) = program.take() {
             program.forget().await;

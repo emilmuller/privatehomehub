@@ -25,13 +25,15 @@ use hub_client::{
         Audience, KeepsOrder, Location, ProblemCode,
         about::Fact,
         accounts::NewAccount,
-        activity::{By, Filter, State as Happened},
+        activity::{By, Filter, ModelRequest, State as Happened},
         ai::{
             Absence, AiEvent, AiModel, AiPart, AiProtocol, AiProvider, AiSettings, Answer, AnswerPart, Area, Autonomy,
             AutonomySettings, Computer, Content, ConversationChange, ConversationDetails, ConversationKind,
             ConversationState, EntryBody, Freedom, HouseholdAutonomy, Idea, IdeaOutcome, Instead, NOT_NOW,
             NewConversation, NewMessage, NewTask, Preview, Schedule, ScheduleChange, SkillGoBack, SkillName, WaitsFor,
-            Watch, When, computer::CommandState,
+            Watch, When,
+            computer::CommandState,
+            record::{self, Did, Record},
         },
         apps::{Access, Allowed},
         calendar::{Calendar, CalendarContent, CalendarDetails, EventDetails, NewCalendar},
@@ -302,6 +304,15 @@ fn results(details: &ConversationDetails) -> Vec<(String, bool)> {
     results.collect()
 }
 
+/// What the steps did on the way.
+fn records(details: &ConversationDetails) -> Vec<Record> {
+    let records = details.entries.iter().filter_map(|entry| match &entry.body {
+        EntryBody::Result { record, .. } => Some(record.clone()),
+        _ => None,
+    });
+    records.collect()
+}
+
 /// Conversations in which this was said.
 async fn said(session: &Session, text: &str) -> Vec<Found> {
     let find = Find { text: text.into(), kinds: vec!["conversation".into()], most: 10, ..Find::default() };
@@ -390,7 +401,7 @@ async fn it_builds_something_for_the_family_and_everything_is_shown_live() {
 #[tokio::test]
 async fn somebody_else_searches_the_web_for_it() {
     let hub = TestHub::start().await;
-    let emil = owner(&hub).await;
+    let (emil, anna) = family(&hub).await;
     let model = model(&emil, 30_000, |seen| match () {
         () if seen.all().starts_with("You search the web") => say("It is 7 degrees, says https://example.com/oslo."),
         () if seen.last_is_result() => say(&format!("I heard: {}", seen.last())),
@@ -419,6 +430,20 @@ async fn somebody_else_searches_the_web_for_it() {
     let search = search.unwrap();
     assert_eq!(search.messages().len(), 2);
     assert!(!search.all().contains("And now?"));
+    drop(seen);
+
+    // People can look up who was asked, and everything that was said to it.
+    let record = records(&details).pop().unwrap();
+    assert!(record.milliseconds.is_some());
+    let [record::Act { did: Did::Asked { made: Some(_), request: Some(kept), .. }, took: Some(_), problem: None, .. }] =
+        &record.acts[..]
+    else {
+        panic!("{record:?}");
+    };
+    let request: ModelRequest = serde_json::from_slice(&ai.kept(id, kept.id).await.unwrap()).unwrap();
+    assert!(request.input.iter().any(|part| part.text.contains("How warm is it in Oslo?")), "{request:?}");
+    assert!(request.output.contains("7 degrees"));
+    assert_eq!(refusal(anna.ai().kept(id, kept.id).await.unwrap_err()), ProblemCode::NotFound);
 }
 
 /// Who answered, and for whom.
@@ -2889,6 +2914,18 @@ async fn it_uses_websites_and_asks_first_once_it_knows_something_private() {
     assert!(results[2].0.contains("[1 field: To"), "{results:?}");
     let Some(WaitsFor::Approval { question, details, .. }) = &waiting.calls[0].waits_for else { panic!("{waiting:?}") };
     assert!(question.contains("127.0.0.1") && details.contains("Types: surprise"), "{question} {details}");
+
+    // Every step on a page is there in words, with a picture of what came of it.
+    let steps = records(&waiting);
+    let (Did::Opened { page, picture }, Did::Used { picture: Some(kept), .. }) =
+        (&steps[0].acts[0].did, &steps[1].acts[1].did)
+    else {
+        panic!("{steps:?}");
+    };
+    assert!(page.title == "Trains" && picture.is_some(), "{page:?}");
+    let used = steps[1].acts.iter().map(|act| if let Did::Used { what, .. } = &act.did { what } else { "" });
+    assert_eq!(used.collect::<Vec<_>>(), ["Typing “Oslo” in “To”", "Clicking “Search”"]);
+    assert!(ai.kept(chat, kept.id).await.unwrap().starts_with(&[0xff, 0xd8]));
 }
 
 /// An app on somebody's computer with a small project in a folder.

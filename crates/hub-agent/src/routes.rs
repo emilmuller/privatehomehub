@@ -3,8 +3,11 @@ use std::{convert::Infallible, sync::Arc, time::Duration};
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, FromRef, FromRequestParts, Path, Query, State, rejection::JsonRejection},
-    http::request::Parts,
-    response::sse::{Event as Sse, KeepAlive, Sse as Stream},
+    http::{header::CONTENT_TYPE, request::Parts},
+    response::{
+        IntoResponse,
+        sse::{Event as Sse, KeepAlive, Sse as Stream},
+    },
     routing::{any, delete, get, patch, post, put},
 };
 use futures::StreamExt;
@@ -67,6 +70,7 @@ where
         .route("/conversations/{id}", get(conversation).patch(change).delete(remove))
         .route("/conversations/{id}/answers/{answer}/request", get(model_request))
         .route("/conversations/{id}/pieces/{call}", post(touch_piece))
+        .route("/conversations/{id}/kept/{kept}", get(kept))
         .route("/conversations/{id}/stop", post(stop))
         .route("/conversations/{id}/continue", post(go_on))
         .route("/projects", get(all_projects).post(make_project))
@@ -309,17 +313,25 @@ async fn begin(mine: &Mine, new: NewConversation) -> Result<Conversation, ApiErr
 async fn conversation(mine: Mine, Path(id): Path<Uuid>) -> Reply<ConversationDetails> {
     let account = &mine.account;
     let look = account.books.look_at(id).await?.ok_or_else(ApiError::not_found)?;
-    let open = look.calls.iter().filter(|call| call.state != CallState::Done);
+    let (done, open): (Vec<_>, Vec<_>) = look.calls.iter().partition(|call| call.state == CallState::Done);
+    let result = |call: &StoredCall| show::result(&call.call.id, &call.output, call.failed, &call.extras);
     // Whatever was answered goes on in a moment, and cannot be answered twice.
     let waits_for = |call: &StoredCall| call.waits_for.clone().filter(|_| call.answer.is_none());
     Ok(Json(ConversationDetails {
         entries: look.path.iter().filter_map(show::entry).collect(),
-        calls: open.map(|call| show::call(call, waits_for(call))).collect(),
+        calls: open.iter().map(|call| show::call(call, waits_for(call), account.running.record(call.id))).collect(),
+        results: done.into_iter().map(result).collect(),
         queued: account::queued(look.letters),
         draft: account.draft(id),
         commands: account.commands(id),
         conversation: look.talk.shown,
     }))
+}
+
+/// Something that is too large for the conversation itself, see [`Kept`](hub_protocol::ai::record::Kept).
+async fn kept(mine: Mine, Path((id, kept)): Path<(Uuid, Uuid)>) -> Result<impl IntoResponse, ApiError> {
+    let (media_type, content) = mine.account.books.kept(id, kept).await?.ok_or_else(ApiError::not_found)?;
+    Ok(([(CONTENT_TYPE, media_type)], content))
 }
 
 /// Exactly what a model got to read before it wrote this, and what it wrote.

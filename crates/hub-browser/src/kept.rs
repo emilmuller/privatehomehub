@@ -82,6 +82,12 @@ pub fn is_folder(name: &str) -> bool {
     name.starts_with(FOLDER)
 }
 
+/// The profiles that have a folder there.
+pub fn left_in(all: &Path) -> Vec<Uuid> {
+    let entries = fs::read_dir(all).into_iter().flatten().flatten();
+    entries.filter_map(|entry| entry.file_name().to_str()?.strip_prefix(FOLDER)?.parse().ok()).collect()
+}
+
 fn is_left_out(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
     // Not the sign-ins that are bound to this computer, which Chrome calls sessions too.

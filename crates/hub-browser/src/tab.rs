@@ -332,6 +332,7 @@ impl Tab {
 
     pub async fn go_to(&mut self, address: &str) -> Result<()> {
         self.check_private()?;
+        self.planned = None;
         let url = Url::parse(address).map_err(|_| BrowserError::Page(format!("{address} isn't a web address")))?;
         if !matches!(url.scheme(), "http" | "https") {
             return Err(BrowserError::Page("Only web pages can be opened".into()));
@@ -395,6 +396,7 @@ impl Tab {
     /// The same with somebody who sees each step before it happens and can stop it.
     pub async fn act_with(&mut self, steps: &[Step], along: &mut impl Along) -> Result<()> {
         self.check_private()?;
+        self.planned = None;
         if self.is_anew && !steps.is_empty() {
             let before = std::mem::take(&mut self.text);
             self.rest().await?;
@@ -448,12 +450,16 @@ impl Tab {
         };
         let target: Option<Used> =
             serde_json::from_value(target).map_err(|error| BrowserError::Protocol(error.to_string()))?;
-        Ok(Deed { number, step: step.clone(), target })
+        Ok(Deed { number, address: self.address().await?.into(), step: step.clone(), target })
     }
 
-    /// What this step would do, for somebody who has to allow it. The page stays open for them for a long time.
+    /// What this step would do, for somebody who has to allow it. The page stays open for them for a long time, and this
+    /// stays the same until something is done with the page.
     pub async fn plan(&mut self, step: &Step) -> Result<Plan> {
         self.check_private()?;
+        if let Some(plan) = self.planned.as_ref().filter(|plan| plan.deed.step == *step) {
+            return Ok(plan.clone());
+        }
         if let Some(host) = self.strange_host().await? {
             return Err(BrowserError::Page(format!("The page is on {host} now, where only the person can go on")));
         }
@@ -487,6 +493,11 @@ impl Tab {
         let result = self.act_with(std::slice::from_ref(&plan.deed.step), along).await;
         self.shown.says_yes.store(before, Ordering::Relaxed);
         result
+    }
+
+    /// Nobody is asked about it any more.
+    pub(crate) fn drop_plan(&mut self) {
+        self.planned = None;
     }
 
     /// Somebody may still say yes to what is planned here.
@@ -678,6 +689,17 @@ impl Tab {
         Ok(mine)
     }
 
+    /// Where an address leads now that somebody has signed in, if that is another website. Many companies have several and
+    /// send people from one to the other. One that still wants somebody to sign in is none of them.
+    pub async fn leads_to(&mut self, address: &str) -> Result<Option<String>> {
+        self.go_to(address).await?;
+        self.rest().await?;
+        let now = self.address().await?;
+        let Some(site) = hub_sites::site(now.as_str()).filter(|_| !self.may_use(now.as_str())) else { return Ok(None) };
+        let asks = self.ask(self.front()?, "!!document.querySelector('input[type=password]')").await?;
+        Ok(Some(site).filter(|_| asks == false && !is_to_sign_in(&now)))
+    }
+
     async fn follow_new_pages(&mut self) -> Result<()> {
         let there = self.targets("page").await?;
         self.pages.retain(|page| there.iter().any(|target| target.id == page.target));
@@ -700,6 +722,17 @@ impl Tab {
             }
         }
         if self.pages.is_empty() { Err(BrowserError::Gone) } else { Ok(()) }
+    }
+
+    /// Brings a page to the front that the person has just opened from this one, such as the window of a sign-in.
+    pub(crate) async fn follow(&mut self) -> Result<()> {
+        let there = self.targets("page").await?;
+        if there.len() != self.pages.len()
+            || !self.pages.iter().all(|page| there.iter().any(|target| target.id == page.target))
+        {
+            self.follow_new_pages().await?;
+        }
+        Ok(())
     }
 
     /// The page in front as text, once it is ready.
@@ -778,6 +811,35 @@ impl Tab {
         self.is_anew = false;
         Ok(seen)
     }
+}
+
+/// Whether an address looks like one where people sign in, or say who may use their account.
+fn is_to_sign_in(address: &Url) -> bool {
+    const WORDS: &[&str] = &[
+        "login",
+        "logon",
+        "signin",
+        "signon",
+        "auth",
+        "oauth",
+        "oauth2",
+        "authorize",
+        "sso",
+        "saml",
+        "idp",
+        "id",
+        "identity",
+        "account",
+        "accounts",
+        "session",
+        "sessions",
+        "consent",
+        "challenge",
+    ];
+    let text = format!("{}{}", address.host_str().unwrap_or_default(), address.path()).to_ascii_lowercase();
+    // `sign-in` and `sign_in` are the same.
+    let text = text.replace(['-', '_'], "");
+    text.split(['.', '/']).any(|part| WORDS.contains(&part))
 }
 
 /// The number that a step is about.

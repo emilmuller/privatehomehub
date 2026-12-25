@@ -57,7 +57,7 @@ pub fn read_elsewhere(made: &[Made]) -> Vec<Sent> {
     all
 }
 
-fn price(dollars: f64) -> String {
+pub fn price(dollars: f64) -> String {
     if dollars < 0.01 { "less than $0.01".into() } else { format!("${dollars:.2}") }
 }
 

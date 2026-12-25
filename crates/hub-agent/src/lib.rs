@@ -28,6 +28,7 @@ mod people;
 mod post;
 mod previews;
 mod projects;
+mod recorder;
 mod routes;
 mod secrecy;
 mod settings;
@@ -176,11 +177,25 @@ impl Shared {
     /// Asks a model, within the limit of the owner, and remembers whether it answered.
     async fn reply(
         &self,
-        (model, choice): &Candidate,
+        who @ (model, choice): &Candidate,
         request: &Request<'_>,
-        on_piece: impl FnMut(Piece) + Send,
+        mut on_piece: impl FnMut(Piece) + Send,
     ) -> hub_ai::Result<Reply> {
+        // People can see what a step asks a model for, and what that model does.
+        let mut recorded = recorder::Request::begin(choice);
+        let began = Instant::now();
+        let on_piece = |piece| {
+            if let Some(recorded) = &mut recorded {
+                recorded.hear(&piece);
+            }
+            on_piece(piece);
+        };
         let reply = self.spending.reply(self.settings.monthly_limit(), model, request, on_piece).await;
+        if let Some(recorded) = recorded {
+            let took = began.elapsed().as_millis() as u64;
+            let answer = reply.as_ref().map(|reply| (reply, journal::made(who, reply.usage, took, None)));
+            recorded.end(request, answer.map_err(ToString::to_string)).await;
+        }
         match &reply {
             Ok(_) => self.standins.answered(choice),
             Err(error) => self.standins.failed(choice, error),
