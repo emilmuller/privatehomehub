@@ -8,12 +8,13 @@ use gpui_kit::{
 use hub_app::{Account, HubIs, failure, online, seen_by_icon};
 use hub_client::protocol::{Audience, Person, calendar::*};
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Icon, Picture, Style, StyledText, fitting_icon, high, progress_ring, region,
+    ActiveStyle, Avatar, Button, Icon, Picture, Style, StyledText, fitting_icon, high, motion::Opens, progress_ring,
+    region,
 };
 use jiff::{ZonedDateTime, civil::Date};
 use uuid::Uuid;
 
-use crate::{motion::drop_in, tint::Tint, words};
+use crate::{tint::Tint, words};
 
 pub enum QuickEvent {
     Added(Box<Event>),
@@ -402,7 +403,7 @@ impl Render for Quick {
             )
             .children(understood.or(trouble).map(|panel| {
                 // Wherever the field is, all of it stays inside the window.
-                let panel = div().w(px(440.)).child(drop_in("understood-in", panel));
+                let panel = div().w(px(440.)).child(div().child(panel).opens(false));
                 let panel = anchored().snap_to_window_with_margin(px(10.)).child(panel);
                 deferred(div().absolute().top(height + px(6.)).left_0().child(panel)).with_priority(1).beyond_window()
             }))

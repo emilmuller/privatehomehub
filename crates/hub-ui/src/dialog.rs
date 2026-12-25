@@ -1,7 +1,7 @@
 //! Questions and forms. Each is a small window of its own, so it can be moved away from what it is about, and it is as
 //! high as what is in it.
 
-use std::{collections::HashMap, rc::Rc};
+use std::{cell::Cell, collections::HashMap, rc::Rc};
 
 use gpui_kit::component::{ActiveTheme as _, WindowExt as _};
 use gpui_kit::prelude::*;
@@ -12,8 +12,8 @@ use gpui_kit::{
 };
 
 use crate::{
-    ActiveStyle, Button, Kind, Platform, Style, StyledText, choose::menu_layer, frame::drag_area, glide::glides,
-    smooth::take_to_come, style::wide, system::has_material, window::close_button,
+    ActiveStyle, Button, Kind, Platform, Scrolls, Style, StyledText, choose::menu_layer, frame::drag_area,
+    glide::glides, smooth::take_to_come, style::wide, system::has_material, window::close_button,
 };
 
 actions!(dialog, [CloseDialog]);
@@ -147,6 +147,8 @@ fn open<A: Into<Asked>>(
         is_minimizable: false,
         display_id: display.map(|display| display.id()),
         window_decorations: Some(WindowDecorations::Client),
+        // It shows itself once it knows how high it is, so nobody sees it change its size.
+        show: false,
         ..Default::default()
     };
     let opening = gpui_kit::open_window(options, cx, move |window, cx| {
@@ -177,6 +179,8 @@ struct DialogWindow {
     title: SharedString,
     view: AnyView,
     here: FocusHandle,
+    /// Whether it was measured and can be seen.
+    is_shown: Rc<Cell<bool>>,
     _follows: [Subscription; 6],
 }
 
@@ -190,8 +194,7 @@ impl DialogWindow {
     ) -> Self {
         let here = cx.focus_handle();
         window.focus(focus.as_ref().unwrap_or(&here), cx);
-        window.activate_window();
-        Self { title, view, here, _follows: Style::follow_system(window, cx) }
+        Self { title, view, here, is_shown: Rc::default(), _follows: Style::follow_system(window, cx) }
     }
 }
 
@@ -209,19 +212,20 @@ impl Render for DialogWindow {
         // Other windows are none of its business.
         take_to_come();
         let most = most(window, cx);
+        let is_shown = self.is_shown.clone();
         // Tells how high everything is, and makes the window fit.
         let measure = canvas(
             move |bounds: Bounds<Pixels>, window, cx| {
                 // It makes room at once for what glides open, and only gives it back when that is done.
                 let to_come = take_to_come();
-                if to_come < px(0.) {
-                    return;
-                }
                 let wanted = (bounds.size.height + to_come).ceil().min(most);
                 let now = window.viewport_size();
-                if (now.height - wanted).abs() > px(1.) {
+                if to_come >= px(0.) && (now.height - wanted).abs() > px(1.) {
                     cx.default_global::<Heights>().0.insert(title, wanted);
                     window.defer(cx, move |window, _| window.resize(size(now.width, wanted)));
+                }
+                if !is_shown.replace(true) {
+                    window.defer(cx, |window, _| window.activate_window());
                 }
             },
             |_, (), _, _| (),
@@ -241,7 +245,7 @@ impl Render for DialogWindow {
                 }
             }))
             .size_full()
-            .overflow_y_scroll()
+            .scrolls()
             // Made of the same as the pages, where the system lets something of the desktop through.
             .bg(if has_material(cx) { c.pane } else { c.flyout })
             .font_family(style.text_font.clone())
@@ -287,7 +291,7 @@ pub fn dialog_content(content: impl IntoElement, window: &Window, cx: &App) -> i
     // The title, the buttons and a line that says what went wrong.
     let most = most(window, cx) - px(170.);
     // Rings around whatever has the focus need a little room at the sides.
-    div().id("dialog-content").max_h(most).mx(px(-6.)).px(px(6.)).overflow_y_scroll().child(content)
+    div().id("dialog-content").max_h(most).mx(px(-6.)).px(px(6.)).scrolls().child(content)
 }
 
 /// The buttons at the end of a dialog: `main` does it, `other` leaves it. Windows has the main one first, macOS and
@@ -319,8 +323,8 @@ impl Sure {
     pub fn ask(
         title: impl Into<SharedString>,
         words: impl Into<SharedString>,
-        yes: &'static str,
-        no: &'static str,
+        yes: impl Into<SharedString>,
+        no: impl Into<SharedString>,
         act: impl Fn(&mut App) + 'static,
         window: &mut Window,
         cx: &mut App,

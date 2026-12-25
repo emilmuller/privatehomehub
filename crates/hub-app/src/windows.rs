@@ -22,7 +22,7 @@ use hub_ui::{
     ActiveStyle, Arranged, AssistantIcon, Button, Faces, Icon, Picked, Sign, Style, StyledText, app_window_options,
     drag_area, face_icon, forget_window, glides, has_material, high, keep_on_top, mark_windows, menu_layer, open_menu,
     set_arranged, set_corner, set_rail, set_strip, set_title, set_window_face, set_window_icon, show_window_menu,
-    smooth, window_buttons, window_menu_arrow,
+    smooth, turns, window_buttons, window_menu_arrow,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -1439,9 +1439,13 @@ impl Render for HubWindow {
         let here = window.window_handle().window_id();
         let comes = cx.has_active_drag() && cx.global::<Open>().dragged.is_some_and(|(from, _)| from != here);
         let place = comes.then(|| self.place_for_tab(cx));
-        let content = div().size_full().flex().flex_col().children(strip).child(
-            div().id(("page", self.shown().id)).relative().flex_1().min_h_0().w_full().child(page).children(place),
-        );
+        let page = turns("tab", page, window, cx);
+        let content = div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .children(strip)
+            .child(div().relative().flex_1().min_h_0().w_full().child(page).children(place));
         frame(content, window, cx)
     }
 }

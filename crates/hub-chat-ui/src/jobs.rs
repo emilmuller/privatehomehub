@@ -3,7 +3,7 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, EventEmitter, Pixels, Window, div, px};
-use hub_ui::{ActiveStyle, Card, Icon, Style, StyledText};
+use hub_ui::{ActiveStyle, Card, Icon, Scrolls, Style, StyledText};
 
 use crate::{
     bubble::WIDTH,
@@ -57,7 +57,7 @@ impl Render for Jobs {
                 .child(div().text_subtitle(&style).child(title))
                 .child(div().text_body(&style).text_color(style.colors.text_secondary).child(words))
         };
-        div().id("jobs").size_full().overflow_y_scroll().child(
+        div().id("jobs").size_full().scrolls().child(
             div().flex().justify_center().px(px(24.)).pt(px(16.)).pb(px(48.)).child(
                 div()
                     .w_full()
