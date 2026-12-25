@@ -131,7 +131,7 @@ struct Former {
     name: &'static str,
     /// How its tables begin.
     tables: &'static str,
-    /// Moves what is in them.
+    /// Moves what is in them, and puts them away without losing anything.
     moves: &'static str,
 }
 
@@ -203,7 +203,7 @@ async fn take_over(connection: &mut PgConnection) -> Result<Option<Uuid>, Screen
             continue;
         }
         sqlx::raw_sql(former.moves).execute(&mut *connection).await?;
-        // Nobody can go back to these, because their tables are gone.
+        // Nobody can go back to these, because their tables are somewhere else now.
         sqlx::query("update screens set broken = 'Its lists are part of To-do now' where screen = $1")
             .bind(screen)
             .execute(&mut *connection)

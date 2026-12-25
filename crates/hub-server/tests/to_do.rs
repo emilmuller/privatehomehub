@@ -296,6 +296,13 @@ async fn a_newer_hub_moves_the_former_pages_into_one() {
     let hub = TestHub::start().await;
     let emil = common::owner(&hub).await;
     sqlx::raw_sql(BEFORE).execute(&mut hub.home().await).await.unwrap();
+    // The assistant has added something to them.
+    let more = "alter table chores add column room text;
+        update chores set room = 'Kitchen';
+        create table watering (chore uuid references chores on delete cascade);
+        insert into watering select id from chores;
+        insert into packing_items (name) values ('On no list')";
+    sqlx::raw_sql(more).execute(&mut hub.home().await).await.unwrap();
     let hub = hub.restart().await;
     let screens = emil.screens().await.unwrap();
     assert_eq!(screens.iter().map(|screen| screen.name.as_str()).collect::<Vec<_>>(), ["To-do"]);
@@ -311,6 +318,15 @@ async fn a_newer_hub_moves_the_former_pages_into_one() {
             .await
             .unwrap();
     assert_eq!(left, None);
+
+    // What nobody but the family knows of is kept, and goes when they delete what it belongs to.
+    let kept = "select concat_ws(', ', (select string_agg(entity_name || ': ' || room, ', ') from former.chores),
+        (select string_agg(name, ', ' order by name) from former.packing_items), (select count(*) from watering))";
+    let kept = async || sqlx::query_scalar::<_, String>(kept).fetch_one(&mut hub.home().await).await.unwrap();
+    assert_eq!(kept().await, "Water the plants: Kitchen, On no list, Passports, 1");
+    let delete = "delete from to_dos where name = 'Water the plants'; delete from entities where name = 'Lisbon'";
+    sqlx::raw_sql(delete).execute(&mut hub.home().await).await.unwrap();
+    assert_eq!(kept().await, "On no list, 0");
 }
 
 #[tokio::test(flavor = "multi_thread")]
