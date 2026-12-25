@@ -4,7 +4,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, Div, Window, div, px};
 use hub_app::{Account, HomePeople};
 use hub_client::protocol::mail::{Draft, DraftState};
-use hub_ui::{ActiveStyle, Avatar, Button, Icon, Kind, StyledText, progress_ring, pt};
+use hub_ui::{ActiveStyle, Avatar, Button, Icon, Kind, StyledText, progress_ring};
 use jiff::{Timestamp, ToSpan, ZonedDateTime};
 
 use crate::{when, words};
@@ -99,8 +99,8 @@ pub fn card(draft: &Draft, act: impl Fn(Act, &mut Window, &mut App) + Clone + 's
                 .child(
                     div()
                         .pt(px(8.))
-                        .text_body(&style)
-                        .line_height(pt(24.))
+                        .text_reading(&style)
+                        .max_w(style.metrics.measure)
                         .text_color(c.text_secondary)
                         .child(hub_format::to_plain(content.text.trim())),
                 )

@@ -17,9 +17,7 @@ use hub_client::{
     },
 };
 use hub_elements_ui::links::safe_links;
-use hub_ui::{
-    ActiveStyle, Button, Card, Field, Icon, Kind, Notice, Segmented, StyledText, Tone, heading, page, pt, row,
-};
+use hub_ui::{ActiveStyle, Button, Card, Field, Icon, Kind, Notice, Segmented, StyledText, Tone, heading, page, row};
 use uuid::Uuid;
 
 use crate::{
@@ -285,7 +283,7 @@ impl Mind {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .child(div().text_body(&style).line_height(pt(20.)).child(memo.text.clone()))
+                            .child(div().text_body(&style).child(memo.text.clone()))
                             .child(div().text_caption(&style).child(when)),
                     )
                     .child(
@@ -336,8 +334,7 @@ impl Mind {
         let text = safe_links(TextView::new(&open.text))
             .selectable(true)
             .style(look::markdown(&style, cx))
-            .text_size(look::text_size(&style))
-            .line_height(look::line_height(&style))
+            .text_reading(&style)
             .text_color(c.text);
         let removed = skill.name.clone();
         let history = open.history.show(cx, |all| {

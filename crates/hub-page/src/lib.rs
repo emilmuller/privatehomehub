@@ -28,6 +28,8 @@ pub struct Look {
     pub width: f32,
     /// How many pixels a point has.
     pub scale: f32,
+    /// How many times larger than the sender made it, for people who want larger text.
+    pub text: f32,
     pub paper: Paper,
     /// Without the parts that whoever hands it over has marked with `data-earlier`.
     pub hides_earlier: bool,

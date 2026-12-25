@@ -13,7 +13,7 @@ use hub_client::{
     Error, Session,
     protocol::{Crop, Edit, Edited, File, MOST_TILT, PreviewSize},
 };
-use hub_ui::{ActiveStyle, Button, Icon, Kind, Segmented, StyledText, TitleBar, high, on_photo, page_bounds, pt};
+use hub_ui::{ActiveStyle, Button, Icon, Kind, Segmented, StyledText, TitleBar, high, on_photo, page_bounds};
 use image::DynamicImage;
 use uuid::Uuid;
 
@@ -405,8 +405,7 @@ impl Editor {
                     .right_0()
                     .flex()
                     .justify_center()
-                    .text_size(pt(12.))
-                    .line_height(pt(14.))
+                    .text_fine(&cx.style())
                     .text_color(white().opacity(0.86))
                     .child(if tilt == 0. { "0°".to_owned() } else { format!("{tilt:+.1}°") }),
             )

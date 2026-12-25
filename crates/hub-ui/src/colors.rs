@@ -162,9 +162,10 @@ impl Colors {
         let on_accent = rgb(if contrast(rgb(WHITE), fill) >= 4.4 { WHITE } else { BLACK });
         let said = if dark { legible(blend(ground, fill, 0.52), rgb(WHITE), 5.) } else { fill };
         Self {
-            text: either(clear(BLACK, 0.9), rgb(WHITE)),
-            text_secondary: ink(either_f(dark, 0.62, 0.78)),
-            text_tertiary: ink(either_f(dark, 0.55, 0.56)),
+            // Pure white glows on a dark page, and a little less of it is read just as fast.
+            text: ink(either_f(dark, 0.9, 0.93)),
+            text_secondary: ink(readable(dark, ground, either_f(dark, 0.62, 0.78), 7.)),
+            text_tertiary: ink(readable(dark, ground, either_f(dark, 0.55, 0.56), 5.)),
             text_disabled: ink(0.36),
             accent: fill,
             accent_hover: blend(fill, ground, 0.1),
@@ -252,6 +253,17 @@ impl Colors {
     }
 }
 
+/// How much of black or white it takes for text to be read that well on the ground, at least `opacity`. The smaller the
+/// letters, the more contrast they need, and it is small text that is grey.
+fn readable(dark: bool, ground: Hsla, opacity: f32, least: f32) -> f32 {
+    let ink = if dark { WHITE } else { BLACK };
+    let mut opacity = opacity;
+    while opacity < 0.9 && contrast(over(clear(ink, opacity), ground), ground) < least {
+        opacity += 0.01;
+    }
+    opacity
+}
+
 fn either_f(dark: bool, light: f32, night: f32) -> f32 {
     if dark { night } else { light }
 }
@@ -304,9 +316,10 @@ mod tests {
         let ground = over(c.pane, c.window);
         let pairs = [
             (over(c.text, ground), ground, 7.),
-            (over(c.text_secondary, ground), ground, 4.5),
-            (over(c.text_tertiary, ground), ground, 4.),
-            (over(c.text_secondary, c.window), c.window, 4.5),
+            (over(c.text_secondary, ground), ground, 6.95),
+            (over(c.text_tertiary, ground), ground, 4.95),
+            (over(c.text_secondary, c.window), c.window, 5.5),
+            (over(c.text_tertiary, c.window), c.window, 4.),
             (over(c.text, c.flyout), c.flyout, 7.),
             (c.accent_text, ground, 4.45),
             (c.on_accent, c.accent, 4.4),

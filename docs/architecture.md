@@ -353,7 +353,8 @@ A user interface crate depends on `hub-app` and `hub-ui` and exports a `Section`
 - `Section::finds` adds what only the app knows to the search for everything, such as chats, which the hub cannot read. The index of the hub finds the rest, `creates` says what Ctrl+N makes, and `reopens` brings back the smaller windows of a section, such as one chat, when the app starts again.
 - `failure(&error, cx)` turns an error into words and notices when the user was signed out. `words` also has dates and sizes.
 - `cx.style()` has the colours, sizes and fonts of the platform. Use them and the controls in `hub-ui` instead of your own, and add what is missing there, so that it exists once and suits Windows, macOS and GNOME.
-- Everyone can choose how large text is (`TextSize`), so a size of text or a line in the code goes through `pt`, and the height or width of what is around text through `high` and `wide`. `px` is for everything else.
+- Text has a name from the type ramp, such as `text_body`, and never a size of its own. What people read from beginning to end is `text_reading`, in a column no wider than `metrics.measure`. [reading.md](reading.md) has the rules and the research behind them, and `cargo test -p hub-wording` checks them.
+- Everyone can choose how large text is (`TextSize`) and in which font they read (`ReadingFont`), so the size of an icon beside text goes through `pt`, and the height or width of what is around text through `high` and `wide`. `px` is for everything else.
 - `PlaceSearch` finds a place on the map, and `SavedPlaces` offers those that are saved already below any field that asks for one.
 - `gpui-kit` brings the matching `gpui`. Never add `gpui` on its own.
 

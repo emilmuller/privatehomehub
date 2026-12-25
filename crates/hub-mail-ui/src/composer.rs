@@ -12,7 +12,6 @@ use gpui_kit::{
     Role, SharedString, Subscription, Task, Window, div, px,
 };
 use hub_app::{Account, DraggedFiles, HomeAssistant, ask_files, failure, gone, online, words::size};
-use hub_chat_ui::look;
 use hub_client::{
     Error, Session,
     protocol::{
@@ -22,7 +21,7 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, AssistantIcon, Button, Choice, FileIcon, Icon, Kind, Notice, Picked, StyledText, Tone, high, menu,
-    progress_ring, pt, shortcut, smooth,
+    progress_ring, shortcut, smooth,
 };
 use jiff::Timestamp;
 use uuid::Uuid;
@@ -595,8 +594,7 @@ impl Composer {
             .px(px(0.))
             .py(px(0.))
             .text_color(c.text)
-            .text_size(style.metrics.subtitle)
-            .line_height(pt(22.));
+            .letters(style.metrics.subtitle);
         let copies = self
             .shows_more
             .then(|| div().child(Self::line(self.cc.clone(), cx)).child(Self::line(self.bcc.clone(), cx)));
@@ -632,8 +630,7 @@ impl Composer {
             .px(px(0.))
             .py(px(0.))
             .text_color(c.text)
-            .text_size(style.metrics.body)
-            .line_height(pt(20.));
+            .letters(style.metrics.body);
         let write = match has_text && !has_words {
             // What people want most often once something is there.
             true => {
@@ -761,8 +758,7 @@ impl Render for Composer {
             .on_paste(move |item, window, cx| this.update(cx, |this, cx| this.paste(item, window, cx)).unwrap_or(false))
             .px(px(0.))
             .py(px(0.))
-            .text_size(look::text_size(&style))
-            .line_height(look::line_height(&style));
+            .text_reading(&style);
         let by_ai = (self.draft.by_ai && self.before.is_some()).then(|| {
             div()
                 .flex()

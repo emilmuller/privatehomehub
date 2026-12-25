@@ -7,7 +7,7 @@ use gpui_kit::{AnyElement, App, Context, Div, EntityId, FontWeight, Role, Shared
 use hub_app::HomePeople;
 use hub_client::protocol::screens::{Act, Column, Item, Tag};
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Nearby, Reachable, Scrolls, Style, StyledText, Tick, motion::Rise, pt, up_and_down,
+    ActiveStyle, Avatar, Button, Nearby, Reachable, Scrolls, Style, StyledText, Tick, motion::Rise, up_and_down,
 };
 use serde_json::{Map, Value};
 
@@ -366,7 +366,6 @@ fn title(item: &Item, done: bool, style: &Style) -> Div {
     let c = &style.colors;
     div()
         .text_body(style)
-        .text_size(pt(14.5))
         .font_weight(FontWeight::MEDIUM)
         .when(done, |this| this.text_color(c.text_tertiary).line_through())
         .child(item.title.clone())

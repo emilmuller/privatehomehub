@@ -20,8 +20,7 @@ pub fn tile(name: &str, size: Pixels, cx: &App) -> impl IntoElement + use<> {
         .shadow(vec![BoxShadow::new(px(0.), px(1.), white().opacity(0.35)).inset()])
         .font_family(cx.style().text_font.clone())
         .font_weight(FontWeight::SEMIBOLD)
-        .text_size(size * 0.48)
-        .line_height(size)
+        .text_as_sign(0.48, size)
         .text_color(white())
         .child(letter)
 }

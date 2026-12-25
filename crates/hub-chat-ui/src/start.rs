@@ -9,7 +9,7 @@ use hub_ui::{ActiveStyle, Icon, Scrolls, StyledText, high, side_heading};
 use jiff::ZonedDateTime;
 use uuid::Uuid;
 
-use crate::{assistant::InView, composer::WIDEST, look, news::beginning, page::Page};
+use crate::{assistant::InView, composer::WIDEST, news::beginning, page::Page};
 
 impl Page {
     pub(crate) fn greeting(&self, cx: &App) -> AnyElement {
@@ -39,8 +39,7 @@ impl Page {
                     .child(div().text_title(&style).child(format!("{greeting}, {name}")))
                     .child(
                         div()
-                            .text_size(look::text_size(&style))
-                            .line_height(look::line_height(&style))
+                            .letters(style.metrics.subtitle)
                             .text_color(style.colors.text_secondary)
                             .child("How can I help?"),
                     ),
