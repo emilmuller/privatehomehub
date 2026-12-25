@@ -12,8 +12,8 @@ use hub_protocol::ai::ConversationKind;
 use serde_json::json;
 
 use super::{
-    Failure, Job, Output, Tool, Work, browser, find, hub, is_offered, library, map, memory, offered, page, piece,
-    plugin, project, schedule, screen, skill, whereabouts,
+    Failure, Job, Output, Tool, Work, browser, computer, find, hub, is_offered, library, map, memory, offered, page,
+    piece, plugin, project, schedule, screen, skill, whereabouts,
 };
 use crate::{account::Account, books::Talk};
 
@@ -33,14 +33,39 @@ impl Group {
         match talk.is_run() {
             true => self.kinds.iter().any(|kind| talk.about.iter().any(|one| one == kind)),
             // Setting up a task means changing it.
-            false => self.only_in_runs || self.name == TASKS && talk.shown.task.is_some(),
+            false => {
+                self.only_in_runs
+                    || self.name == TASKS && talk.shown.task.is_some()
+                    || self.name == COMPUTER && talk.is_in_a_folder
+            }
         }
     }
 }
 
 const TASKS: &str = "tasks";
+const COMPUTER: &str = "computer";
 
 const GROUPS: &[Group] = &[
+    Group {
+        name: COMPUTER,
+        about: "work on a computer of the person like a programmer: run commands and any installed program, write programs, \
+            games and websites, read and change files one by one, look at a page that you make. Also in a folder that the \
+            person already has, and on any of their computers",
+        tools: &[
+            <computer::ListFiles as Job>::NAME,
+            <computer::ReadFile as Job>::NAME,
+            <computer::SearchFiles as Job>::NAME,
+            <computer::WriteFile as Job>::NAME,
+            <computer::EditFile as Job>::NAME,
+            <computer::RunCommand as Job>::NAME,
+            <computer::LookAtRunning as Job>::NAME,
+            <computer::StopRunning as Job>::NAME,
+            <computer::UsePage as Job>::NAME,
+            <computer::UseComputer as Job>::NAME,
+        ],
+        kinds: &[],
+        only_in_runs: false,
+    },
     Group {
         name: "app",
         about: "what people do in the app themselves, for them: posts, comments and reactions, albums, calendars and who \
@@ -226,6 +251,12 @@ impl Job for OpenTools {
             }
             names.extend(there);
         }
-        Ok(format!("These are ready to use now: {}", names.join(", ")).into())
+        let mut text = format!("These are ready to use now: {}", names.join(", "));
+        if names.contains(&<computer::RunCommand as Job>::NAME) {
+            // How commands are written depends on the computer.
+            let computer = work.account.give_folder(&work.talk, None).await?;
+            text = format!("{text}\n\n{}", computer::described(work, &computer).await?);
+        }
+        Ok(text.into())
     }
 }

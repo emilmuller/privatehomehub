@@ -92,6 +92,9 @@ pub struct Extras {
     /// Only people see these. The AI knows what it did.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub changes: Vec<FileChange>,
+    /// Where those files are.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changed_on: Option<Computer>,
     /// The letter it is about, which people see with what the hub would add because of it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub paper: Option<Uuid>,
@@ -160,6 +163,11 @@ pub struct Talk {
     pub asks_first: bool,
     /// The kinds of things that its task is about.
     pub about: Vec<String>,
+    /// Its project is a folder on a computer, and this conversation is about what lies there. Others can also have a
+    /// [`Computer`], for what they make on the way.
+    pub is_in_a_folder: bool,
+    /// The device that somebody last wrote on.
+    pub written_on: Option<Uuid>,
 }
 
 impl Talk {
@@ -181,6 +189,9 @@ struct TalkRow {
     project_id: Option<Uuid>,
     /// Of the project.
     computer: Option<Json<Computer>>,
+    /// Its own.
+    workspace: Option<Json<Computer>>,
+    written_on: Option<Uuid>,
     state: String,
     problem: Option<String>,
     head_id: Option<Uuid>,
@@ -195,6 +206,7 @@ struct TalkRow {
 
 impl From<TalkRow> for Talk {
     fn from(row: TalkRow) -> Self {
+        let is_in_a_folder = row.computer.is_some();
         Self {
             shown: Conversation {
                 id: row.id,
@@ -207,7 +219,7 @@ impl From<TalkRow> for Talk {
                 problem: row.problem,
                 model: row.model,
                 project: row.project_id,
-                computer: row.computer.map(|computer| computer.0),
+                computer: row.computer.or(row.workspace).map(|computer| computer.0),
                 archived: row.archived,
                 created_at: row.created_at.to_jiff(),
                 updated_at: row.updated_at.to_jiff(),
@@ -216,6 +228,8 @@ impl From<TalkRow> for Talk {
             secrecy: Secrecy::read(row.private, row.groups),
             asks_first: row.asks_first,
             about: row.about,
+            is_in_a_folder,
+            written_on: row.written_on,
         }
     }
 }
@@ -517,6 +531,30 @@ impl Books {
         .fetch_one(&self.pool)
         .await?;
         self.talk(id).await?.ok_or(sqlx::Error::RowNotFound)
+    }
+
+    /// Where a conversation works from now on, unless its project decides that.
+    pub async fn set_workspace(&self, id: Uuid, computer: Option<&Computer>) -> Result<Talk> {
+        sqlx::query("update conversations set workspace = $2 where id = $1")
+            .bind(id)
+            .bind(computer.map(Json))
+            .execute(&self.pool)
+            .await?;
+        self.talk(id).await?.ok_or(sqlx::Error::RowNotFound)
+    }
+
+    /// Somebody writes in a conversation on this device.
+    pub async fn write_on(&self, id: Uuid, device: Uuid) -> Result<()> {
+        let query = "update conversations set written_on = $2 where id = $1";
+        sqlx::query(query).bind(id).bind(device).execute(&self.pool).await?;
+        Ok(())
+    }
+
+    /// Every conversation that works somewhere on its own.
+    pub async fn workspaces(&self) -> Result<Vec<(Uuid, Computer)>> {
+        let query = "select id, workspace from conversations where workspace is not null";
+        let rows: Vec<(Uuid, Json<Computer>)> = sqlx::query_as(query).fetch_all(&self.pool).await?;
+        Ok(rows.into_iter().map(|(id, computer)| (id, computer.0)).collect())
     }
 
     /// Remembers which call started this helper.

@@ -524,6 +524,9 @@ pub struct ConversationChange {
     /// Nil takes it out of its project.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub project: Option<Uuid>,
+    /// Where it works, and how freely. In a project with a folder, the project decides that.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub computer: Option<Computer>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub archived: Option<bool>,
 }
@@ -646,6 +649,9 @@ pub enum EntryBody {
         /// What it did to files on the person's computer.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         changes: Vec<FileChange>,
+        /// Where those files are. The conversation may work somewhere else by now.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        changed_on: Option<Computer>,
         /// The letter it read, which is shown with what the hub would add because of it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         paper: Option<Uuid>,
@@ -807,6 +813,14 @@ pub enum WaitsFor {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reaches: Option<String>,
     },
+    /// The AI needs a folder of the person, who chooses it on any of their computers. [`Answer::Folder`] says which.
+    Folder {
+        /// What it is for, in a sentence.
+        question: String,
+        /// The name of the computer that the AI has in mind.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        computer: Option<String>,
+    },
     /// That computer has to do it.
     Computer { device_id: Uuid },
 }
@@ -848,6 +862,10 @@ pub enum Answer {
     },
     Text {
         text: String,
+    },
+    /// From now on the conversation works there.
+    Folder {
+        computer: Computer,
     },
 }
 

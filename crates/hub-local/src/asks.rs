@@ -9,7 +9,7 @@ use std::{
 };
 
 use hub_client::protocol::ai::{
-    computer::ComputerNews,
+    computer::{ComputerNews, Surroundings},
     computers::{Ask, FileThere, FolderThere, FoldersThere, Step, StepsThere, Undone},
 };
 use serde::Serialize;
@@ -77,7 +77,15 @@ fn answer(folders: &Folders, history: Option<Arc<History>>, ask: Ask, is_here: b
     match ask {
         Ask::LookAround { folder, .. } => {
             let folder = chosen(folders, &folder)?;
-            let around = look_around(&folder)?;
+            let mut around = look_around(&folder)?;
+            if folders.is_own(&folder) {
+                if !history.is_some_and(|history| history.look(&folder)) {
+                    folders.has_others(&folder);
+                }
+                // A repository around it has nothing to do with it.
+                around = Surroundings { is_all_own: folders.is_all_own(&folder), branch: None, ..around };
+                return told(around);
+            }
             // The first look at a large folder takes a moment. The first command does not have to wait for it.
             std::thread::spawn(move || history.map(|history| history.look(&folder)));
             told(around)
@@ -88,7 +96,8 @@ fn answer(folders: &Folders, history: Option<Arc<History>>, ask: Ask, is_here: b
         }
         Ask::NewFolder { name, within } => {
             may_choose()?;
-            let folder = new_folder(&name, within.as_deref()).map_err(|error| in_words(&error))?;
+            let within = within.map_or_else(|| folders.documents().join(PROJECTS), PathBuf::from);
+            let folder = new_folder(&name, &within).map_err(|error| in_words(&error))?;
             told(folder.to_string_lossy())
         }
         Ask::OwnFolder { conversation, name, is_from_here } => {
@@ -100,7 +109,7 @@ fn answer(folders: &Folders, history: Option<Arc<History>>, ask: Ask, is_here: b
                 );
             }
             let make = || {
-                let folder = own_folder(&name)?;
+                let folder = own_folder(folders.documents(), &name)?;
                 // From now on, everything that somebody else puts there is noticed.
                 history.map(|history| history.look(&folder));
                 Ok(folder)
@@ -198,18 +207,10 @@ fn in_words(error: &io::Error) -> String {
 }
 
 /// Where the projects of somebody are who has not chosen anything else.
-fn projects() -> PathBuf {
-    documents().join("Projects")
-}
-
-/// Apple asks before a program gets into the documents, and nobody may be sitting there.
-fn documents() -> PathBuf {
-    let documents = dirs::document_dir().filter(|_| !cfg!(target_os = "macos"));
-    documents.or_else(dirs::home_dir).unwrap_or_else(std::env::temp_dir)
-}
+const PROJECTS: &str = "Projects";
 
 /// A new folder for one conversation, where the person finds it again.
-fn own_folder(name: &str) -> io::Result<PathBuf> {
+fn own_folder(documents: &Path, name: &str) -> io::Result<PathBuf> {
     /// Windows does not get along with long paths.
     const LONGEST: usize = 48;
     let mut name = tame(name);
@@ -220,7 +221,7 @@ fn own_folder(name: &str) -> io::Result<PathBuf> {
     if name.is_empty() {
         name = jiff::ZonedDateTime::now().date().to_string();
     }
-    let all = documents().join("Assistant");
+    let all = documents.join("Assistant");
     fs::create_dir_all(&all)?;
     let mut number = 1;
     loop {
@@ -234,9 +235,9 @@ fn own_folder(name: &str) -> io::Result<PathBuf> {
 }
 
 /// If there is one with that name already, it is meant.
-fn new_folder(name: &str, within: Option<&str>) -> io::Result<PathBuf> {
+fn new_folder(name: &str, within: &Path) -> io::Result<PathBuf> {
     let name = Some(tame(name)).filter(|name| !name.is_empty()).unwrap_or_else(|| "New project".into());
-    let folder = within.map_or_else(projects, PathBuf::from).join(name);
+    let folder = within.join(name);
     fs::create_dir_all(&folder)?;
     Ok(folder)
 }

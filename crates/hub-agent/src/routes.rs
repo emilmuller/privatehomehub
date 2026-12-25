@@ -340,6 +340,10 @@ async fn change(mine: Mine, Path(id): Path<Uuid>, change: Sent<ConversationChang
     if let Some(project) = change.project {
         mine.account.put_into_project(id, Some(project).filter(|project| !project.is_nil())).await?;
     }
+    if let Some(computer) = change.computer {
+        let computer = usable(&mine, computer).await?;
+        mine.account.work_there(id, Some(&computer).filter(|computer| !computer.folder.is_empty())).await?;
+    }
     sqlx::query(
         "update conversations set title = coalesce($2, title), title_by_person = title_by_person or $2 is not null,
              model = case when $3 is null then model else nullif($3, '') end, archived = coalesce($4, archived)
@@ -403,6 +407,7 @@ async fn put_in(mine: &Mine, id: Uuid, message: NewMessage) -> Result<Queued, Ap
         ideas::taken_over(&mine.account, id).await?;
     }
     let books = &mine.account.books;
+    books.write_on(id, mine.who.device_id).await?;
     if let Some(zone) = message.time_zone.filter(|zone| jiff::tz::TimeZone::get(zone).is_ok()) {
         mine.account.set_time_zone(&zone).await?;
     }
@@ -500,6 +505,14 @@ async fn answer(mine: Mine, Path(id): Path<Uuid>, answer: Sent<Answer>) -> Reply
         (Some(WaitsFor::Approval { .. }), _) => {}
         (Some(WaitsFor::Question { .. }), Answer::Text { .. } | Answer::Deny { .. }) => {}
         (Some(WaitsFor::Question { .. }), _) => return Err(ApiError::bad_request("Enter an answer")),
+        (Some(WaitsFor::Folder { .. }), Answer::Folder { computer }) => {
+            let computer = usable(&mine, computer.clone()).await?;
+            mine.account.work_there(call.conversation, Some(&computer)).await?;
+            let answer = Answer::Folder { computer };
+            return save_answer(&mine, id, &serde_json::to_value(answer).map_err(ApiError::internal)?).await;
+        }
+        (Some(WaitsFor::Folder { .. }), Answer::Text { .. } | Answer::Deny { .. }) => {}
+        (Some(WaitsFor::Folder { .. }), _) => return Err(ApiError::bad_request("Choose a folder")),
         (Some(WaitsFor::Preview { .. }), Answer::AllowOnce | Answer::Text { .. } | Answer::Deny { .. }) => {}
         (Some(WaitsFor::Preview { .. }), _) => return Err(ApiError::bad_request("Apply or discard this change")),
         _ => return Err(ApiError::not_found()),

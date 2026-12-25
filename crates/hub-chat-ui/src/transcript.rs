@@ -9,21 +9,20 @@ use std::{
     time::{Duration, Instant},
 };
 
-use base64::{Engine, engine::general_purpose::STANDARD};
 use futures::future::BoxFuture;
 use gpui_kit::base::motion::{MotionReveal, transition};
 use gpui_kit::component::text::{TextView, TextViewState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClipboardItem, Context, Div, Entity, EventEmitter, Image, ImageFormat, ObjectFit, SharedString,
+    AnyElement, App, ClipboardItem, Context, Div, ElementId, Entity, EventEmitter, ObjectFit, SharedString, Stateful,
     Subscription, Transformation, Window, div, img, percentage, px, svg,
 };
-use hub_app::{Account, Loaded, failure, go_to_screen_called, online};
+use hub_app::{Account, Loaded, failure, go_to_screen_called, kept, online};
 use hub_client::{
     Session,
     protocol::{
         ai::{
-            AiEvent, Answer, Begun, Call, ChatAnswer, ChatStep, Content, Conversation, ConversationChange,
+            AiEvent, Answer, Begun, Call, ChatAnswer, ChatStep, Computer, Content, Conversation, ConversationChange,
             ConversationKind, ConversationState, NewMessage, WaitsFor,
             computer::{CommandState, RunningCommand},
         },
@@ -45,7 +44,7 @@ use crate::{
     bubble::{self, Side},
     changes::{self, Card, Lines, Resizes},
     code::{Code, Given},
-    exactly,
+    exactly, hands,
     how::How,
     look,
     made::{in_short, sent_in_full},
@@ -136,7 +135,6 @@ pub struct Transcript {
     lines: HashMap<SharedString, Rc<[(SharedString, Option<Lines>)]>>,
     /// What went into the steps that were opened, and what came out.
     written: HashMap<SharedString, Rc<Written>>,
-    pictures: HashMap<SharedString, Rc<[Arc<Image>]>>,
     opened: HashSet<Fold>,
     /// The row that is opening or closing, and since when.
     folding: Option<(usize, Instant)>,
@@ -331,7 +329,6 @@ impl Transcript {
             changes: HashMap::new(),
             lines: HashMap::new(),
             written: HashMap::new(),
-            pictures: HashMap::new(),
             opened: HashSet::new(),
             folding: None,
             copied: None,
@@ -859,7 +856,10 @@ impl Transcript {
     /// What the AI did to files, with the way back.
     fn changed(&mut self, number: usize, changed: &Arc<Changed>, cx: &mut Context<Self>) -> AnyElement {
         let Some(id) = self.id else { return div().into_any_element() };
-        let computer = self.conversation().and_then(|conversation| conversation.computer.clone());
+        let now = self.conversation().and_then(|conversation| conversation.computer.clone());
+        // Whoever signs in again is another device, with the same folder.
+        let is_elsewhere = |on: &&Computer| now.as_ref().is_none_or(|now| now.folder != on.folder);
+        let computer = changed.on.as_ref().filter(is_elsewhere).cloned().or(now.clone());
         let (_, card) = self.changes.entry(number).or_insert_with(|| {
             let card = cx.new(|cx| Card::new(id, computer, changed, cx));
             cx.subscribe(&card, move |this, _, Resizes(since), cx| {
@@ -1299,8 +1299,8 @@ impl Transcript {
                 }
             }
         }
-        parts.extend(self.pictures_of(step).iter().map(|picture| {
-            let picture = img(picture.clone()).max_w_full().max_h(px(320.)).rounded(px(10.));
+        parts.extend(step.pictures.iter().map(|seen| {
+            let picture = img(seen.shot.picture.clone()).max_w_full().max_h(px(320.)).rounded(px(10.));
             div().flex().child(picture).into_any_element()
         }));
         for (name, lines) in self.lines_of(step, cx).iter() {
@@ -1341,20 +1341,6 @@ impl Transcript {
             lines.collect()
         };
         self.lines.entry(step.call.clone()).or_insert_with(make).clone()
-    }
-
-    fn pictures_of(&mut self, step: &Step) -> Rc<[Arc<Image>]> {
-        if step.pictures.is_empty() {
-            return Rc::default();
-        }
-        let make = || {
-            let pictures = step.pictures.iter().filter_map(|picture| {
-                let bytes = STANDARD.decode(&picture.data).ok()?;
-                Some(Arc::new(Image::from_bytes(ImageFormat::from_mime_type(&picture.media_type)?, bytes)))
-            });
-            pictures.collect()
-        };
-        self.pictures.entry(step.call.clone()).or_insert_with(make).clone()
     }
 
     /// One step, as a point on a line from the first to the last one.
@@ -1498,25 +1484,24 @@ impl Transcript {
                     )
                     .into_any_element()
             }
+            Some(WaitsFor::Folder { question, computer }) => {
+                let choices = self.folders_to_choose(id, computer.as_deref(), cx);
+                let none = Answer::Deny { text: String::new() };
+                let none = Button::new("no-folder", "Don't choose a folder")
+                    .kind(Kind::Subtle)
+                    .on_click(cx.listener(move |this, _, _, cx| this.answer(id, none.clone(), cx)));
+                card.child(head(Icon::Folder, question))
+                    .child(div().flex().flex_col().gap(px(8.)).children(choices))
+                    .child(div().flex().child(none))
+                    .into_any_element()
+            }
             Some(WaitsFor::Question { question, details, choices }) => {
                 let choices: Vec<_> = choices
                     .into_iter()
                     .enumerate()
                     .map(|(place, choice)| {
                         let words = SharedString::from(choice.clone());
-                        div()
-                            .id(("choice", place))
-                            .flex()
-                            .items_center()
-                            .gap(px(12.))
-                            .px(px(14.))
-                            .min_h(px(42.))
-                            .rounded(px(12.))
-                            .border_1()
-                            .border_color(c.control_border)
-                            .bg(c.control)
-                            .hover(|this| this.bg(c.control_hover).border_color(c.accent_text.opacity(0.5)))
-                            .active(|this| this.bg(c.control_pressed))
+                        choice_row(("choice", place), &style)
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.answer(id, Answer::Text { text: choice.clone() }, cx);
                             }))
@@ -1534,6 +1519,74 @@ impl Transcript {
             }
             _ => div().into_any_element(),
         }
+    }
+
+    /// The folders that the person may mean, those on the computer first that the AI has in mind.
+    fn folders_to_choose(&self, call: Uuid, wanted: Option<&str>, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        const MOST_PROJECTS: usize = 3;
+        let style = cx.style();
+        let c = &style.colors;
+        let (ready, others) = hands::computers(cx);
+        let wanted = wanted.map(str::to_lowercase);
+        let is_wanted = |name: &str| wanted.as_ref().is_some_and(|wanted| *wanted == name.to_lowercase());
+        let names: HashMap<_, _> = ready.iter().map(|(id, _)| (*id, hands::own_name(*id, cx))).collect();
+        let rank = |id: &Uuid| !names.get(id).is_some_and(|name| is_wanted(name));
+        let row = |number: usize, icon: Icon, name: SharedString, note: SharedString| {
+            choice_row(("folder", number), &style)
+                .child(icon.size(px(16.)).flex_none().text_color(c.text_secondary))
+                .child(div().min_w_0().truncate().text_body(&style).child(name))
+                .child(div().flex_1())
+                .child(div().flex_none().text_caption(&style).text_color(c.text_secondary).child(note))
+        };
+        let known = kept::<Assistant>(cx).map(|assistant| {
+            let projects = assistant.read(cx).projects().filter(|project| !project.archived);
+            let mut known: Vec<_> = projects.filter_map(|project| project.computer.clone()).collect();
+            known.retain(|computer| names.contains_key(&computer.device_id));
+            known.sort_by_key(|computer| rank(&computer.device_id));
+            known.truncate(MOST_PROJECTS);
+            known
+        });
+        let mut rows = Vec::new();
+        for computer in known.unwrap_or_default() {
+            let (name, note) = (hands::name(&computer.folder), hands::on_which(&computer, cx));
+            let folder = computer.folder.clone();
+            rows.push(row(rows.len(), Icon::Folder, name, note).on_click(cx.listener(move |this, _, _, cx| {
+                this.use_folder(call, computer.device_id, folder.clone(), cx);
+            })));
+        }
+        let mut ready = ready;
+        ready.sort_by_key(|(id, _)| rank(id));
+        for (computer, name) in ready {
+            let icon = if computer == hands::here(cx) { Icon::Search } else { Icon::Laptop };
+            rows.push(row(rows.len(), icon, "Select a folder".into(), name).on_click(cx.listener(
+                move |_, _, window, cx| {
+                    let chosen = hands::pick_folder(computer, window, cx);
+                    cx.spawn(async move |this, cx| {
+                        let Some(folder) = chosen.await else { return };
+                        let _ = this.update(cx, |this, cx| this.use_folder(call, computer, folder, cx));
+                    })
+                    .detach();
+                },
+            )));
+        }
+        for (name, why) in others.into_iter().filter(|(name, _)| is_wanted(name)) {
+            let row = row(rows.len(), Icon::Laptop, name, why.into());
+            rows.push(row.on_click(|_, _, cx| hands::show_computers(cx)));
+        }
+        rows.into_iter().map(IntoElement::into_any_element).collect()
+    }
+
+    /// Answers with a folder as soon as its computer has it ready.
+    fn use_folder(&mut self, call: Uuid, computer: Uuid, folder: String, cx: &mut Context<Self>) {
+        let chosen = hands::choose(computer, folder, cx);
+        cx.spawn(async move |this, cx| {
+            let chosen = chosen.await;
+            this.update(cx, |this, cx| match chosen {
+                Ok(computer) => this.answer(call, Answer::Folder { computer }, cx),
+                Err(why) => Assistant::listening(cx).update(cx, |assistant, cx| assistant.fails(why, cx)),
+            })
+        })
+        .detach();
     }
 
     fn problem(&mut self, problem: SharedString, cx: &mut Context<Self>) -> AnyElement {
@@ -1563,6 +1616,24 @@ impl Transcript {
             )
             .into_any_element()
     }
+}
+
+/// One of several answers to choose from.
+fn choice_row(id: impl Into<ElementId>, style: &Style) -> Stateful<Div> {
+    let c = &style.colors;
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .gap(px(12.))
+        .px(px(14.))
+        .min_h(px(42.))
+        .rounded(px(12.))
+        .border_1()
+        .border_color(c.control_border)
+        .bg(c.control)
+        .hover(|this| this.bg(c.control_hover).border_color(c.accent_text.opacity(0.5)))
+        .active(|this| this.bg(c.control_pressed))
 }
 
 /// An email that wants to go out, the way a mail program shows it: who and what about on top, then what it says.
@@ -1628,7 +1699,7 @@ pub fn said_bubble(
     let pictures = (!said.pictures.is_empty()).then(|| {
         // One is large enough to see what it is, and several stand next to each other.
         let (widest, highest) = if said.pictures.len() == 1 { (280., 320.) } else { (150., 150.) };
-        let shots = said.pictures.iter().map(move |Shot { picture, shape }| {
+        let shots = said.pictures.iter().map(move |Shot { picture, shape, .. }| {
             let width = f32::min(widest, highest * shape);
             div()
                 .flex_none()

@@ -4,8 +4,10 @@ use std::{collections::HashSet, time::Instant};
 
 use gpui_kit::component::diff::{Diff, DiffFile, DiffHunkSeparator, DiffState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Div, Entity, EventEmitter, Pixels, SharedString, Transformation, Window};
-use gpui_kit::{div, percentage, px, svg};
+use gpui_kit::{
+    AnyElement, App, ClickEvent, Context, Div, Entity, EventEmitter, ObjectFit, Pixels, Role, SharedString,
+    Transformation, Window, div, img, percentage, px, svg,
+};
 use hub_client::protocol::ai::{
     Computer,
     computer::{ChangeKind, FileChange},
@@ -17,7 +19,8 @@ use uuid::Uuid;
 use crate::{
     assistant::Assistant,
     exactly, hands,
-    talk::{Changed, ChangedFile},
+    talk::{Changed, ChangedFile, Shot},
+    transcript::WIDTH,
     workplace::Workplace,
 };
 
@@ -198,7 +201,12 @@ impl Card {
         .detach();
     }
 
-    fn take(&mut self, changed: Changed) {
+    fn take(&mut self, mut changed: Changed) {
+        // The computer only knows the files, and the conversation how the pictures look.
+        for file in changed.files.iter_mut().filter(|file| file.shot.is_none() && file.kind != ChangeKind::Deleted) {
+            let known = self.changed.files.iter().find(|known| known.path == file.path);
+            file.shot = known.and_then(|known| known.shot.clone());
+        }
         if self.changed != changed {
             self.lines = changed.files.iter().map(|_| None).collect();
             self.open.retain(|place| *place < changed.files.len());
@@ -238,15 +246,65 @@ impl Card {
         .detach();
     }
 
+    /// Whether the pictures already show everything that there is.
+    fn is_only_pictures(&self) -> bool {
+        self.changed.files.iter().all(|file| file.shot.is_some())
+    }
+
+    /// What was drawn, large enough to look at.
+    fn pictures(&self, cx: &mut Context<Self>) -> Option<Div> {
+        /// Around the pictures, and between them.
+        const ROOM: f32 = 6.;
+        const SMALLEST: f32 = 48.;
+        let style = cx.style();
+        let shots = self.changed.files.iter().enumerate().filter_map(|(place, file)| Some((place, file.shot.clone()?)));
+        let shots: Vec<_> = shots.collect();
+        let (widest, highest) = match shots.len() {
+            0 => return None,
+            1 => (WIDTH - 2. * ROOM, 460.),
+            _ => ((WIDTH - 3. * ROOM) / 2., 300.),
+        };
+        let has_names = shots.len() > 1;
+        let shots = shots.into_iter().map(|(place, Shot { picture, shape, width })| {
+            let width = width.max(SMALLEST).min(widest).min(highest * shape);
+            let name = self.changed.files[place].path.clone();
+            let opens = self.workplace(cx).map(|workplace| {
+                let path = name.clone();
+                move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                    exactly::open_result(&workplace, &path, window, cx);
+                }
+            });
+            let picture = div()
+                .id(("picture", place))
+                .max_w_full()
+                .w(px(width))
+                .h(px(width / shape))
+                .rounded(px(9.))
+                .overflow_hidden()
+                .aria_label(name.clone())
+                .child(img(picture).size_full().object_fit(ObjectFit::Contain).rounded(px(9.)))
+                .when_some(opens, |this, opens| this.role(Role::Button).cursor_pointer().on_click(opens));
+            let name = has_names.then(|| div().px(px(4.)).text_caption(&style).truncate().child(name));
+            div().flex().flex_col().gap(px(4.)).max_w_full().child(picture).children(name)
+        });
+        Some(div().flex().flex_wrap().justify_center().gap(px(ROOM)).p(px(ROOM)).pb(px(0.)).children(shots))
+    }
+
     fn head(&self, cx: &mut Context<Self>) -> Div {
         let style = cx.style();
         let c = &style.colors;
         let (files, is_undone) = (&self.changed.files, self.is_undone == Some(true));
-        let words: SharedString = match (&files[..], is_undone) {
-            ([_], false) => "Changed 1 file".into(),
-            (files, false) => format!("Changed {} files", files.len()).into(),
-            (_, true) => "Undone".into(),
+        let verb = match files.iter().all(|file| file.kind == ChangeKind::Created) {
+            true => "Created",
+            false => "Changed",
         };
+        let words: SharedString = match (&files[..], is_undone) {
+            (_, true) => "Undone".into(),
+            ([one], false) if one.shot.is_some() => one.path.clone(),
+            ([_], false) => format!("{verb} 1 file").into(),
+            (files, false) => format!("{verb} {} files", files.len()).into(),
+        };
+        let open = (files.len() == 1 && self.is_only_pictures() && !is_undone).then(|| self.open_button(0, true, cx));
         let (added, removed) = self.changed.lines();
         let undo = self.is_undone.map(|_| {
             let (words, icon) = if is_undone { ("Redo", Icon::Named("redo")) } else { ("Undo", Icon::Undo) };
@@ -262,9 +320,17 @@ impl Card {
             .h(high(40.))
             .pl(px(14.))
             .pr(px(6.))
-            .child(div().text_strong(&style).text_color(if is_undone { c.text_tertiary } else { c.text }).child(words))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_strong(&style)
+                    .text_color(if is_undone { c.text_tertiary } else { c.text })
+                    .child(words),
+            )
             .children(counts(added, removed, cx).filter(|_| !is_undone))
             .child(div().flex_1())
+            .children(open.flatten())
             .children(undo)
     }
 
@@ -324,10 +390,15 @@ impl Card {
         div().flex().flex_col().child(line).child(smooth(("lines", place)).children(more)).into_any_element()
     }
 
+    /// Where its files can be opened, as long as that computer is on.
+    fn workplace(&self, cx: &mut App) -> Option<Workplace> {
+        Some(Workplace::of(self.computer.as_ref().filter(|_| self.was_on)?, cx))
+    }
+
     /// Opens what is made to be looked at in the app that this computer has for it, and shows the text of the rest here.
     fn open_button(&self, place: usize, is_result: bool, cx: &mut Context<Self>) -> Option<Button> {
         let file = &self.changed.files[place];
-        let workplace = Workplace::of(self.computer.as_ref().filter(|_| self.was_on)?, cx);
+        let workplace = self.workplace(cx)?;
         let path = file.path.clone();
         let button = match is_result {
             true => Button::new(("open", place), "Open").kind(Kind::Subtle),
@@ -383,7 +454,7 @@ impl From<FileChange> for ChangedFile {
     fn from(change: FileChange) -> Self {
         let FileChange { path, kind, added, removed, diff } = change;
         let diffs = if diff.is_empty() { vec![] } else { vec![diff.into()] };
-        Self { path: path.into(), kind, added, removed, diffs }
+        Self { path: path.into(), kind, added, removed, diffs, shot: None }
     }
 }
 
@@ -393,7 +464,9 @@ impl Render for Card {
         let count = self.changed.files.len();
         let shown = if self.shows_all || count <= FEW + 1 { count } else { FEW };
         let is_undone = self.is_undone == Some(true);
-        let files: Vec<_> = (0..shown).map(|place| self.file(place, window, cx)).collect();
+        let has_list = !is_undone && !self.is_only_pictures();
+        let pictures = self.pictures(cx).filter(|_| !is_undone);
+        let files: Vec<_> = (0..shown).filter(|_| has_list).map(|place| self.file(place, window, cx)).collect();
         let more = (shown < count).then(|| {
             let words = format!("Show {} more", count - shown);
             div().px(px(4.)).child(Button::new("all", words).kind(Kind::Subtle).on_click(cx.listener(
@@ -409,10 +482,11 @@ impl Render for Card {
                 .relative()
                 .flex()
                 .flex_col()
+                .child(smooth("pictures").children(pictures))
                 .child(self.head(cx))
                 .child(smooth("warning").children(self.warning(cx)))
                 .child(smooth("files").children(
-                    (!is_undone).then(|| {
+                    has_list.then(|| {
                         div().flex().flex_col().pb(px(6.)).child(smooth("list").children(files).children(more))
                     }),
                 )),

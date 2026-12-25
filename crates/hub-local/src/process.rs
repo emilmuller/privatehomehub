@@ -60,6 +60,8 @@ impl Process {
     pub fn start_in_sandbox(program: &hub_sandbox::Program, home: TempDir) -> io::Result<Self> {
         let mut running = program.start()?;
         let (stdout, stderr) = (running.stdout.take(), running.stderr.take());
+        #[cfg(windows)]
+        let stderr = stderr.map(without_warning);
         Ok(Self { stdin: None, stdout, stderr, running: Running::InSandbox(running), _home: Some(home) })
     }
 
@@ -78,4 +80,21 @@ impl Process {
             Running::InSandbox(running) => running.stop(),
         }
     }
+}
+
+/// Python says on Windows that it cannot see where it really is. That is how it should be in a sandbox.
+#[cfg(windows)]
+fn without_warning(from: Output) -> Output {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    const WARNING: &[u8] = b"Failed to find real location of ";
+    let (mut to, rest) = tokio::io::duplex(16 * 1024);
+    tokio::spawn(async move {
+        let (mut from, mut line) = (BufReader::new(from), Vec::new());
+        from.read_until(b'\n', &mut line).await?;
+        if !line.starts_with(WARNING) {
+            to.write_all(&line).await?;
+        }
+        tokio::io::copy(&mut from, &mut to).await
+    });
+    Box::new(rest)
 }

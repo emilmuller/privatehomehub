@@ -184,6 +184,79 @@ pub fn turn(question: &str, turn: usize) -> Option<Say> {
     }
 }
 
+/// The same for a chat without a folder. It gets one when it needs one.
+pub fn in_any_chat(question: &str, turn: usize) -> Option<Say> {
+    match question {
+        words if words.contains("mandelbrot") => Some(mandelbrot(turn)),
+        words if words.contains("on my mac") => Some(on_the_mac(turn)),
+        words if words.contains("how much space") => Some(space(turn)),
+        _ => None,
+    }
+}
+
+const MANDELBROT: &str = r#"import numpy as np
+from PIL import Image
+
+WIDTH, HEIGHT, STEPS = 1600, 1000, 240
+x = np.linspace(-2.45, 1.0, WIDTH * 2)
+y = np.linspace(-1.08, 1.08, HEIGHT * 2)
+c = x + 1j * y[:, None]
+z = np.zeros_like(c)
+smooth = np.zeros(c.shape)
+inside = np.ones(c.shape, bool)
+for step in range(STEPS):
+    z[inside] = z[inside] ** 2 + c[inside]
+    gone = inside & (np.abs(z) > 16)
+    smooth[gone] = step + 1 - np.log2(np.log2(np.abs(z[gone])))
+    inside &= ~gone
+
+# Night blue, over violet and coral, to a warm light.
+stops = np.array([[11, 13, 38], [63, 32, 112], [190, 60, 110], [247, 140, 86], [255, 224, 160], [11, 13, 38]])
+at = (np.sqrt(np.maximum(smooth, 0)) * 0.62) % (len(stops) - 1)
+low = at.astype(int)
+share = (at - low)[..., None]
+colors = stops[low] * (1 - share) + stops[low + 1] * share
+colors[inside] = (6, 7, 18)
+picture = Image.fromarray(colors.astype("uint8")).resize((WIDTH, HEIGHT), Image.LANCZOS)
+picture.save("mandelbrot.png")
+print("Saved mandelbrot.png,", picture.size)
+"#;
+
+fn mandelbrot(turn: usize) -> Say {
+    match turn {
+        0 => {
+            let script = json!({ "purpose": "Drawing the Mandelbrot set", "code": MANDELBROT,
+                                 "packages": ["numpy", "pillow"] });
+            Say { thinking: "I'll draw it with Python.", calls: vec![("run_python", script)], ..Say::default() }
+        }
+        _ => Say {
+            text: "Here's the Mandelbrot set. The black part in the middle never escapes, and the colors show how \
+                   quickly everything around it does. Do you want to see a part of the edge up close?",
+            ..Say::default()
+        },
+    }
+}
+
+fn on_the_mac(turn: usize) -> Say {
+    match turn {
+        0 => Say { calls: vec![("open_tools", json!({ "groups": ["computer"] }))], ..Say::default() },
+        1 => {
+            let folder = json!({ "computer": "MacBook", "their_folder": true, "why": "Which folder is your app in?" });
+            Say { calls: vec![("use_computer", folder)], ..Say::default() }
+        }
+        2 => Say { calls: vec![("list_files", json!({ "depth": 2 }))], ..Say::default() },
+        _ => Say { text: "I found your app. What do you want to change?", ..Say::default() },
+    }
+}
+
+fn space(turn: usize) -> Say {
+    match turn {
+        0 => Say { calls: vec![("open_tools", json!({ "groups": ["computer"] }))], ..Say::default() },
+        1 => Say { calls: vec![run("df -h . > space.txt; cat space.txt", "Checking the disk")], ..Say::default() },
+        _ => Say { text: "There is plenty of space left on this computer.", ..Say::default() },
+    }
+}
+
 fn birthday(turn: usize) -> Say {
     match turn {
         0 => Say {

@@ -43,6 +43,7 @@ mod tools;
 mod unasked;
 mod whereabouts;
 mod work;
+mod workspace;
 mod writing;
 
 pub use chat::{Member, Room, Said, Spoken, TouchError, calls};

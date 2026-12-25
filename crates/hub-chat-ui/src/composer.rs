@@ -183,6 +183,12 @@ impl Composer {
         self.computer.as_ref().map(|computer| Workplace::of(computer, cx))
     }
 
+    /// Whether files go into the folder instead of along with the message. The one that a chat has got for itself is for what
+    /// the AI makes.
+    fn takes_files(&self) -> bool {
+        self.computer.as_ref().is_some_and(|computer| !computer.is_own)
+    }
+
     /// A draft is kept as plain text, so whoever comes back to it has its files looked up again.
     fn look_up_mentions(&mut self, cx: &mut Context<Self>) {
         let place = self.workplace(cx).map(|workplace| (self.place.name.clone(), workplace));
@@ -410,7 +416,7 @@ impl Composer {
 
     /// What is among the files of the hub already does not have to be uploaded again.
     pub fn add_known(&mut self, files: &DraggedFiles, window: &mut Window, cx: &mut Context<Self>) {
-        if self.computer.is_some() {
+        if self.takes_files() {
             let brought = files.bring(cx);
             cx.spawn_in(window, async move |this, cx| {
                 let Ok(paths) = brought.await else { return };
@@ -468,7 +474,9 @@ impl Composer {
             let folder = folder.to_string_lossy().into_owned();
             return cx.emit(Said::WorkIn(Where::Folder(hands::here(cx), folder)));
         }
-        let Some(workplace) = workplace else { return self.add_files(paths.to_vec(), window, cx) };
+        let Some(workplace) = workplace.filter(|_| self.takes_files()) else {
+            return self.add_files(paths.to_vec(), window, cx);
+        };
         let (pictures, others): (Vec<_>, Vec<_>) =
             paths.iter().cloned().partition(|path| attached::format_of(path).is_some());
         self.add_files(pictures, window, cx);
@@ -525,8 +533,10 @@ impl Composer {
             Work(Where),
         }
         let mut options = vec![(Picked::from("Add photos and files").icon(Icon::Attach), More::Files)];
-        let name = if self.computer.is_some() {
+        if self.computer.is_some() {
             options.push((Picked::from("Mention a file").icon(Icon::Named("at")).note("Or type @"), More::Mention));
+        }
+        let name = if self.takes_files() {
             "Add photos and files"
         } else {
             let places = hands::places_to_work(true, cx);
@@ -624,7 +634,9 @@ impl Composer {
         let icon = if is_here { Icon::Folder } else { Icon::Laptop };
         let off = (!hands::is_on(computer.device_id, cx))
             .then(|| div().flex_none().text_color(c.waiting_text).child(hands::OFF));
+        let folder = PathBuf::from(&computer.folder);
         div()
+            .id("place")
             .flex()
             .items_center()
             .max_w_full()
@@ -633,6 +645,13 @@ impl Composer {
             .px(px(11.))
             .rounded_full()
             .bg(c.selected)
+            .when(is_here, |this| {
+                this.role(Role::Button)
+                    .aria_label("Open the folder")
+                    .cursor_pointer()
+                    .hover(|this| this.bg(c.subtle_hover))
+                    .on_click(move |_, _, cx| cx.open_with_system(&folder))
+            })
             .text_size(style.metrics.body - px(1.))
             .child(icon.size(px(14.)).flex_none().text_color(c.accent_text))
             .child(div().truncate().text_color(c.text).child(name(&computer.folder)))

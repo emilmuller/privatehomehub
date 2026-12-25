@@ -218,6 +218,8 @@ pub struct Surroundings {
     /// What the people of this project want from whoever works on it.
     pub rules: Vec<Rules>,
     pub skills: Vec<Skill>,
+    /// See [`ComputerResult::is_all_own`](super::computers::ComputerResult::is_all_own).
+    pub is_all_own: bool,
 }
 
 /// The text of an `AGENTS.md`.

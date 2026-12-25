@@ -17,7 +17,9 @@ use hub_app::{
     Account, DraggedFiles, InTab, Loaded, Thing, failure, go_to_and, keep_in, online, own_window, show as show_thing,
 };
 use hub_client::protocol::{
-    ai::{AiEvent, Answer, Begun, Computer, Content, ConversationState, NewConversation, Notification},
+    ai::{
+        AiEvent, Answer, Begun, Computer, Content, ConversationChange, ConversationState, NewConversation, Notification,
+    },
     projects::{Project, ProjectChange},
 };
 use hub_ui::{
@@ -583,6 +585,22 @@ impl Page {
         .detach();
     }
 
+    /// The same for a chat that works on its own.
+    fn set_workplace(&self, chat: Uuid, ready: Task<hands::Told<Computer>>, cx: &mut Context<Self>) {
+        let assistant = self.assistant.clone();
+        cx.spawn(async move |_, cx| {
+            let ready = ready.await;
+            assistant.update(cx, |assistant, cx| match ready {
+                Ok(computer) => {
+                    let change = ConversationChange { computer: Some(computer), ..Default::default() };
+                    assistant.change(chat, change, cx);
+                }
+                Err(why) => assistant.fails(why, cx),
+            });
+        })
+        .detach();
+    }
+
     // Drawing
 
     /// Where what somebody writes here belongs.
@@ -608,12 +626,15 @@ impl Page {
                     Said::Send(content) => this.say(content.clone(), window, cx),
                     Said::WorkIn(place) => this.work_in(place.clone(), window, cx),
                     Said::Freely(freedom) => {
-                        let Some((project, computer)) = this.project(cx).map(|one| one.id).zip(this.computer(cx))
-                        else {
-                            return;
-                        };
+                        let Some(computer) = this.computer(cx) else { return };
                         let set = hands::set_freedom(&computer, *freedom, cx);
-                        this.set_folder(project, set, cx);
+                        // The folder is that of the project, or else of the chat itself.
+                        let project = this.project(cx).filter(|project| project.computer.is_some());
+                        match (project, this.open_id(cx)) {
+                            (Some(project), _) => this.set_folder(project.id, set, cx),
+                            (None, Some(chat)) => this.set_workplace(chat, set, cx),
+                            (None, None) => {}
+                        }
                     }
                     Said::Stop => {
                         if let Some(open) = this.open().cloned() {

@@ -88,7 +88,8 @@ async fn it_has_no_network() {
         return;
     }
     let (out, code) = run(folder.path(), &ask).await;
-    assert!(code.is_some_and(|code| code != 0 && code != 28 && code != 127), "{code:?} {out}");
+    // It is there but gets no answer. Some systems say no at once, and others let it wait.
+    assert!(code.is_some_and(|code| ![0, 127, 9009].contains(&code)), "{code:?} {out}");
     server.set_nonblocking(true).unwrap();
     assert!(server.accept().is_err());
 }

@@ -562,7 +562,9 @@ async fn waiting(account: &Account, talk: &Talk) -> anyhow::Result<Option<Stored
 
 fn question(call: &StoredCall) -> Option<String> {
     match call.waits_for.as_ref()? {
-        WaitsFor::Approval { question, .. } | WaitsFor::Question { question, .. } => Some(question.clone()),
+        WaitsFor::Approval { question, .. }
+        | WaitsFor::Question { question, .. }
+        | WaitsFor::Folder { question, .. } => Some(question.clone()),
         WaitsFor::Preview { summary, .. } => Some(summary.clone()),
         WaitsFor::Computer { .. } => None,
     }

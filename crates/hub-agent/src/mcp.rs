@@ -217,7 +217,15 @@ impl Server {
         // Whatever the app writes down may repeat something private it has seen.
         let mut work = Work::new(
             self.account.clone(),
-            Talk { shown, head: None, secrecy: Secrecy::Own, asks_first: false, about: vec![] },
+            Talk {
+                shown,
+                head: None,
+                secrecy: Secrecy::Own,
+                asks_first: false,
+                about: vec![],
+                is_in_a_folder: false,
+                written_on: None,
+            },
             Origin::Person,
         );
         work.is_outside = !self.user.private;

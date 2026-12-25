@@ -365,7 +365,9 @@ pub async fn runs(books: &Books) -> sqlx::Result<Vec<(Uuid, TaskRun)>> {
     .fetch_all(&books.pool)
     .await?;
     let question = |waits_for: WaitsFor| match waits_for {
-        WaitsFor::Approval { question, .. } | WaitsFor::Question { question, .. } => Some(question),
+        WaitsFor::Approval { question, .. }
+        | WaitsFor::Question { question, .. }
+        | WaitsFor::Folder { question, .. } => Some(question),
         WaitsFor::Preview { summary, .. } => Some(summary),
         WaitsFor::Computer { .. } => None,
     };

@@ -5,12 +5,12 @@
 use std::sync::Arc;
 
 use gpui_kit::{App, Context, Entity, SharedString, Task, Window};
-use hub_app::{Account, ask_folder, failure, go_to, keep, kept, online, own_folder};
+use hub_app::{Account, ask_folder, failure, folder, go_to, keep, kept, online, own_folder};
 use hub_client::protocol::ai::{
     Computer, Freedom,
     computers::{Ask, KnownComputer},
 };
-use hub_local::{Folders, History, Pages, this_computer};
+use hub_local::{Folders, History, Pages, Python, this_computer};
 use hub_ui::{Icon, Picked};
 use serde::de::DeserializeOwned;
 use tokio::sync::oneshot;
@@ -37,7 +37,9 @@ impl Hands {
         let history = History::open(&place.join("changes-by-the-ai.redb"));
         let history = history.inspect_err(|error| tracing::warn!("Nothing can be undone: {error}")).ok();
         let pages = Pages::new(place.join("browser"));
-        let works = hub_local::Hands::new(session.worker(), folders.clone(), history.map(Arc::new), pages);
+        // Everyone who uses this computer can share it.
+        let python = Python::new(folder().unwrap_or_else(std::env::temp_dir).join("python"));
+        let works = hub_local::Hands::new(session.worker(), folders.clone(), history.map(Arc::new), pages, python);
         let (work, end) = oneshot::channel();
         let working = works.clone().work();
         online(cx, async move {
@@ -93,6 +95,11 @@ pub fn name_of(computer: &Computer, cx: &App) -> SharedString {
     known(computer.device_id, cx).map_or(&computer.name, |known| &known.name).clone().into()
 }
 
+/// What the others call a computer, also the one that this app runs on.
+pub fn own_name(computer: Uuid, cx: &App) -> String {
+    known(computer, cx).map(|known| known.name.clone()).unwrap_or_default()
+}
+
 /// Such as `on this computer` or `on Emil's MacBook Air`.
 pub fn on_which(computer: &Computer, cx: &App) -> SharedString {
     if is_here(computer, cx) { "on this computer".into() } else { format!("on {}", name_of(computer, cx)).into() }
@@ -136,11 +143,11 @@ pub fn new_folder(computer: Uuid, project: &str, cx: &mut App) -> Task<Told<Comp
 
 /// Says how much the AI may do in a folder without a question.
 pub fn set_freedom(computer: &Computer, freedom: Freedom, cx: &mut App) -> Task<Told<Computer>> {
-    let (id, folder) = (computer.device_id, computer.folder.clone());
+    let (id, folder, is_own) = (computer.device_id, computer.folder.clone(), computer.is_own);
     let set = ask::<Freedom>(id, Ask::UseFolder { folder: folder.clone(), freedom: Some(freedom) }, cx);
     cx.spawn(async move |cx| {
         let freedom = set.await?;
-        Ok(cx.update(|cx| in_folder(id, folder, freedom, cx)))
+        Ok(cx.update(|cx| Computer { is_own, ..in_folder(id, folder, freedom, cx) }))
     })
 }
 

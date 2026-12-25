@@ -45,6 +45,7 @@ pub fn look_around(folder: &Path) -> Result<Surroundings, String> {
         branch: branch(&root),
         rules: rules.into_iter().collect(),
         skills: skills(&root),
+        is_all_own: false,
     })
 }
 

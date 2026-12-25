@@ -24,6 +24,8 @@ pub struct Folders {
     account: Uuid,
     kept: Mutex<Kept>,
     changed: Notify,
+    /// Where new folders go when nobody says anything else.
+    documents: PathBuf,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -61,11 +63,26 @@ struct Own {
 /// Every change to a file can be undone here, so nobody has to say yes to each of them unless they want to.
 const AT_FIRST: Freedom = Freedom::Files;
 
+/// Apple asks before a program gets into the documents, and nobody may be sitting there.
+fn documents() -> PathBuf {
+    let documents = dirs::document_dir().filter(|_| !cfg!(target_os = "macos"));
+    documents.or_else(dirs::home_dir).unwrap_or_else(std::env::temp_dir)
+}
+
 impl Folders {
     pub fn open(file: PathBuf, account: Uuid) -> Self {
         let text = fs::read_to_string(&file).unwrap_or_default();
         let kept = Mutex::new(serde_json::from_str(&text).unwrap_or_default());
-        Self { file, account, kept, changed: Notify::new() }
+        Self { file, account, kept, changed: Notify::new(), documents: documents() }
+    }
+
+    /// Makes new folders in another place than where people keep their documents.
+    pub fn with_documents(self, documents: PathBuf) -> Self {
+        Self { documents, ..self }
+    }
+
+    pub(crate) fn documents(&self) -> &Path {
+        &self.documents
     }
 
     /// Only for a folder that the person has picked just now.

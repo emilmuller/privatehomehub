@@ -39,6 +39,8 @@ pub struct Computers {
     /// One that comes back after a moment has two lines until the hub notices that the first one is dead.
     lines: Mutex<HashMap<Uuid, Vec<Line>>>,
     asked: Mutex<HashMap<Uuid, (Uuid, oneshot::Sender<Told>)>>,
+    /// Held while a conversation gets a folder.
+    pub giving: tokio::sync::Mutex<()>,
 }
 
 struct Line {
@@ -58,6 +60,9 @@ pub enum NotDone {
     /// The words of the computer.
     #[error("{0}")]
     Wrong(String),
+    /// Says what would help.
+    #[error("{0}")]
+    NoneIsReady(String),
     #[error(transparent)]
     Hub(#[from] anyhow::Error),
 }
@@ -147,18 +152,25 @@ impl Account {
     }
 
     /// Whoever signs in again is somebody new to the hub, on a computer that it knows. The same goes for somebody who has
-    /// the app and the helper on one computer. The projects with a folder there come along.
+    /// the app and the helper on one computer. The projects and conversations with a folder there come along.
     async fn come_back(self: &Arc<Self>, device: Uuid, folders: &[String]) -> anyhow::Result<()> {
         if folders.is_empty() {
             return Ok(());
         }
         let Some(here) = self.devices().await?.into_iter().find(|one| one.id == device) else { return Ok(()) };
-        for project in self.projects().await? {
-            let Some(was) = project.computer else { continue };
+        let moved = |was: Computer| {
             let is_here = was.name == here.name && was.platform == here.platform && folders.contains(&was.folder);
-            if is_here && was.device_id != device && !self.is_connected(was.device_id) {
-                let computer = Some(Computer { device_id: device, ..was });
-                self.change_project(project.id, ProjectChange { computer, ..Default::default() }, true).await?;
+            let moves = is_here && was.device_id != device && !self.is_connected(was.device_id);
+            moves.then_some(Computer { device_id: device, ..was })
+        };
+        for project in self.projects().await? {
+            let Some(computer) = project.computer.and_then(moved) else { continue };
+            let change = ProjectChange { computer: Some(computer), ..Default::default() };
+            self.change_project(project.id, change, true).await?;
+        }
+        for (conversation, computer) in self.books.workspaces().await? {
+            if let Some(computer) = moved(computer) {
+                self.work_there(conversation, Some(&computer)).await?;
             }
         }
         Ok(())
@@ -221,12 +233,12 @@ impl Account {
 
     /// Where the AI is going to work, after that computer has said that it may.
     pub async fn use_computer(&self, computer: Computer) -> Result<Computer, NotDone> {
-        let Computer { device_id, folder, freedom, .. } = computer;
+        let Computer { device_id, folder, freedom, is_own, .. } = computer;
         let device = self.devices().await?.into_iter().find(|device| device.id == device_id);
         let Device { name, platform, .. } = device.ok_or(NotDone::NoSuchComputer)?;
         let ask = Ask::UseFolder { folder: folder.clone(), freedom: Some(freedom) };
         let freedom: Freedom = understood(self.ask_computer(device_id, ask).await?)?;
-        Ok(Computer { device_id, name, folder, platform, freedom })
+        Ok(Computer { device_id, name, folder, platform, freedom, is_own })
     }
 
     /// What lies in the folder of a conversation. None when the computer does not answer.

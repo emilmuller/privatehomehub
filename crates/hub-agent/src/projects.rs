@@ -320,13 +320,14 @@ impl Books {
     }
 
     /// What another computer has not done yet is for the one that takes over.
-    async fn move_work_to(&self, project: Uuid, device: Uuid) -> sqlx::Result<()> {
+    /// It belongs to one conversation, or to all of a project.
+    pub async fn move_work_to(&self, whose: Uuid, device: Uuid) -> sqlx::Result<()> {
         sqlx::query(
             "update calls set waits_for = jsonb_set(waits_for::jsonb, '{device_id}', to_jsonb($2::text))::json
-             where conversation_id in (select id from conversations where project_id = $1)
+             where conversation_id in (select id from conversations where project_id = $1 or id = $1)
                  and state = 'waiting' and answer is null and waits_for->>'device_id' <> $2",
         )
-        .bind(project)
+        .bind(whose)
         .bind(device.to_string())
         .execute(&self.pool)
         .await?;

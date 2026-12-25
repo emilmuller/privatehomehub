@@ -26,7 +26,7 @@ use crate::{
     standins::Candidate,
     tasks, tidy,
     tools::{self, OPEN_TOOLS},
-    writing,
+    workspace, writing,
 };
 
 /// How long providers remember the beginning of a conversation. Until then, leaving something out of it costs more than
@@ -217,6 +217,24 @@ another one before you give up.
 {notify}- When you work by yourself, nobody may be there to answer. Decide what you can, and ask only what is really theirs.
 - How much you do without being asked is up to people. They choose it on the page of the assistant, and you cannot.";
 
+const MAKING: &str = "\
+# Making things
+You can make anything that a computer can make: pictures, charts, documents, spreadsheets, sounds, calculations, games, \
+websites, whole programs. You have a computer of {person} for it, and a folder there that is only for this \
+conversation. Nobody has to prepare that.
+- run_python draws, calculates and writes files without a question, because it reaches nothing but that folder. Give it \
+data from elsewhere as text in the script.
+- With the group computer from open_tools you work there like a programmer: run commands, write programs in any language, \
+build websites and look at them.
+- If the work is in a folder that {person} already has or belongs on another computer of theirs, such as an app for the \
+iPhone on a Mac, use_computer in that group changes to it.
+{person} sees the files and pictures that you make in the conversation automatically and opens them there. So say in a \
+sentence what there is now, without paths or steps. Look at a picture before you say that it is done, and make it \
+beautiful: large enough, with real type and colours that fit together.
+Never draw with letters instead, and never say that you cannot make or run something before you have tried. The only \
+thing you lack is a camera's eye: you draw with code, so when someone wants something that looks like a photo, say so and \
+offer what you can draw. If a call says that no computer is ready, tell {person} what it says would help.";
+
 /// The rest is the same for everybody.
 const HUB: &str = "\
 # What you know
@@ -301,9 +319,10 @@ impl Scene {
     }
 
     /// Whether the AI hears something private here before anybody says anything. Files on somebody's own computer are as
-    /// private as it gets.
+    /// private as it gets, unless the AI has made all of them here.
     pub fn is_private(&self) -> bool {
-        self.around.is_some() || self.project.as_ref().is_some_and(|project| project.is_private)
+        self.around.as_ref().is_some_and(|around| !around.is_all_own)
+            || self.project.as_ref().is_some_and(|project| project.is_private)
     }
 }
 
@@ -321,7 +340,7 @@ pub async fn setup(account: &Account, talk: &Talk, scene: &Scene) -> anyhow::Res
             };
             let name = account.home.home.assistant().await?.name;
             let called = if name == ASSISTANT_NAME { String::new() } else { format!("{name}, ") };
-            let start = match &talk.shown.computer {
+            let start = match talk.shown.computer.as_ref().filter(|_| talk.is_in_a_folder) {
                 Some(computer) => folder::instructions(computer, &called, &person),
                 None => FOR_A_PERSON.replace("{called}", &called).replace("{person}", &person),
             };
@@ -350,7 +369,7 @@ pub async fn setup(account: &Account, talk: &Talk, scene: &Scene) -> anyhow::Res
     let always = || open.iter().filter(|skill| skill.always);
     let character = always().find(|skill| skill.name == CHARACTER).map(|skill| skill.text.as_str());
 
-    let is_in_a_folder = talk.shown.computer.is_some();
+    let is_in_a_folder = talk.is_in_a_folder;
     let mut system = start;
     if let Some(project) = &scene.project {
         system.push_str(&format!("\n\n{}", project.instructions(&person)));
@@ -361,6 +380,9 @@ pub async fn setup(account: &Account, talk: &Talk, scene: &Scene) -> anyhow::Res
         // The AI of the household plans nothing ahead, because it looks around again soon.
         if !matches!(account.works_for, WorksFor::Home) {
             system.push_str(&format!("\n\n{}", ON_YOUR_OWN.replace("{notify}", notify)));
+        }
+        if tools::offered(account, talk).any(|tool| tool.name() == tools::RUN_PYTHON) {
+            system.push_str(&format!("\n\n{}", MAKING.replace("{person}", &person)));
         }
         system.push_str(&format!("\n\n{}", HUB.replace("{writing}", writing::RULES).replace("{person}", &person)));
     }
@@ -420,13 +442,16 @@ pub async fn news(
         return Ok(None);
     }
     let (mut topics, of_the_person) = match &talk.shown.computer {
-        Some(computer) => (folder::topics(computer, scene.around.as_ref()), vec![]),
-        None => data(account, secrecy).await?,
+        Some(computer) if talk.is_in_a_folder => (folder::topics(computer, scene.around.as_ref()), vec![]),
+        _ => data(account, secrecy).await?,
     };
+    if let Some(computer) = talk.shown.computer.as_ref().filter(|_| !talk.is_in_a_folder) {
+        topics.extend(workspace::topics(computer, scene.around.as_ref(), &account.known_computers().await?));
+    }
     if let Some(project) = &scene.project {
         topics.extend(project.topics(account, talk, private).await?);
     }
-    topics.extend(knowledge::topics(account, secrecy, talk.shown.computer.is_some()).await?);
+    topics.extend(knowledge::topics(account, secrecy, talk.is_in_a_folder).await?);
     let skills = skills::list(account).await?;
     let seen = skills::seen(&skills, private, false);
     let list = |skills: Vec<&&Row>| match skills.is_empty() {
