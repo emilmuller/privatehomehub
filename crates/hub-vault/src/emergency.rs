@@ -11,16 +11,17 @@ use hub_protocol::{
     notices::NOTICES,
 };
 use jiff::{SignedDuration, Timestamp};
+use jiff_sqlx::Timestamp as SqlTimestamp;
 use uuid::Uuid;
 
 use crate::{Result, SignedInDevice, Vault, VaultError, event};
 
 const HOURS_A_DAY: i32 = 24;
 
-/// The person, the days, and the hours that a request has waited.
-type Row = (Uuid, i16, Option<i32>);
+/// The person, the days, the hours that a request has waited, and when the contact made a copy.
+type Row = (Uuid, i16, Option<i32>, Option<SqlTimestamp>);
 
-fn contact((person, days, waited): Row) -> EmergencyContact {
+fn contact((person, days, waited, exported_at): Row) -> EmergencyContact {
     let left = |waited: i32| i64::from(i32::from(days) * HOURS_A_DAY - waited);
     let state = match waited.map(left) {
         None => EmergencyState::Off,
@@ -29,20 +30,20 @@ fn contact((person, days, waited): Row) -> EmergencyContact {
         }
         Some(_) => EmergencyState::Open,
     };
-    EmergencyContact { person, days: days.unsigned_abs(), state }
+    EmergencyContact { person, days: days.unsigned_abs(), state, exported_at: exported_at.map(SqlTimestamp::to_jiff) }
 }
 
 impl Vault {
     pub async fn emergency_access(&self, user: Uuid) -> Result<EmergencyAccess> {
         let contacts: Vec<Row> = sqlx::query_as(
-            "select accounts.person_id, days, waited_hours from emergency_contacts
+            "select accounts.person_id, days, waited_hours, exported_at from emergency_contacts
              join accounts on accounts.id = contact where user_id = $1 order by accounts.created_at, accounts.id",
         )
         .bind(user)
         .fetch_all(&self.pool)
         .await?;
         let chosen_by: Vec<Row> = sqlx::query_as(
-            "select accounts.person_id, days, waited_hours from emergency_contacts
+            "select accounts.person_id, days, waited_hours, exported_at from emergency_contacts
              join accounts on accounts.id = user_id where contact = $1 order by accounts.created_at, accounts.id",
         )
         .bind(user)
@@ -154,8 +155,30 @@ impl Vault {
         .fetch_optional(&self.pool)
         .await?;
         let Some(user) = user else { return Ok(None) };
+        self.note_export(user, contact).await?;
         let who = self.without_device(user).await?;
         Ok(who.map(|who| SignedInDevice { person_id: Uuid::nil(), role: Role::Member, ..who }))
+    }
+
+    /// Lets the person see that there is a copy. It takes many requests to make one, and the first of them says it.
+    async fn note_export(&self, user: Uuid, contact: Uuid) -> Result<()> {
+        let mut tx = self.pool.begin().await?;
+        let is_new = sqlx::query(
+            "update emergency_contacts set exported_at = now() where user_id = $1 and contact = $2
+             and (exported_at is null or exported_at < now() - interval '1 hour')",
+        )
+        .bind(user)
+        .bind(contact)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected()
+            > 0;
+        if is_new {
+            event(&mut tx, user, "emergency export", &contact.to_string()).await?;
+            tx.commit().await?;
+            self.tell_both(user, contact);
+        }
+        Ok(())
     }
 
     fn tell_both(&self, one: Uuid, other: Uuid) {

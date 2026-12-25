@@ -100,6 +100,10 @@ async fn a_contact_gets_a_copy_when_nobody_denies_it() {
     assert_eq!(copied, Outcome { files: COPY.len() + 1, left_out: vec![] });
     assert!(as_him.download(present.id, &folder.path().join("present")).await.is_err());
 
+    // He can see that she has a copy.
+    assert!(emil.emergency_access().await.unwrap().contacts[0].exported_at.is_some());
+    assert!(told(&emil).await[0].contains("exported"));
+
     // The rest stays closed: she is not him, and can change nothing. Neither can Leo use it.
     assert!(is_refused(as_him.me().await));
     assert!(is_refused(as_him.ai().conversations().await));
@@ -115,6 +119,7 @@ async fn a_contact_gets_a_copy_when_nobody_denies_it() {
     emil.deny_emergency_access(annas).await.unwrap();
     assert!(is_refused(as_him.tree(None).await));
     assert!(told(&emil).await.is_empty() && told(&anna).await.is_empty());
+    assert!(emil.emergency_access().await.unwrap().contacts[0].exported_at.is_some());
 
     // What she requested before her account was removed does not go on when it is restored.
     anna.request_emergency_access(emils).await.unwrap();

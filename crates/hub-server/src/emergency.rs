@@ -125,8 +125,17 @@ fn requested(one: &EmergencyContact, name: &str, asked: &Asked) -> Option<Notice
             notice(id, title, format!("{what} on {day} if you don't deny it."), Weight::Urgent, one.person)
         }
         EmergencyState::Open => {
-            let title = format!("{name} has emergency access");
-            notice(format!("has-{}", one.person), title, format!("{what}."), Weight::Matters, one.person)
+            // It is news again with every copy.
+            let (id, title, text) = match one.exported_at {
+                Some(at) => {
+                    let day = at.to_zoned_datetime(asked.zone.clone()).strftime("%-d %B");
+                    let text =
+                        format!("They made a copy on {day}, and can do so again until you end their emergency access.");
+                    (format!("exported-{}@{day}", one.person), format!("{name} exported your private data"), text)
+                }
+                None => (format!("has-{}", one.person), format!("{name} has emergency access"), format!("{what}.")),
+            };
+            notice(id, title, text, Weight::Matters, one.person)
         }
     };
     // Home only counts what is private until somebody asks for it, and this has to be seen in time.

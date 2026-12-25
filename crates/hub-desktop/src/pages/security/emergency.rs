@@ -139,7 +139,11 @@ impl Emergency {
                 };
                 let selected = WAITING_DAYS.iter().position(|count| *count == contact.days);
                 actions.push(Choice::new(id, options, selected).width(px(110.)).on_pick(pick).into_any_element());
-                format!("Can get access {} after requesting it, unless you deny it.", days(contact.days))
+                let terms = format!("Can get access {} after requesting it, unless you deny it.", days(contact.days));
+                match contact.exported_at {
+                    Some(at) => format!("Exported your private data on {}. {terms}", day(at)),
+                    None => terms,
+                }
             }
             EmergencyState::Requested { opens_at } => {
                 actions.push(deny("Deny", cx));
@@ -147,7 +151,10 @@ impl Emergency {
             }
             EmergencyState::Open => {
                 actions.push(deny("End access", cx));
-                "Has access and can export your private data.".into()
+                match contact.exported_at {
+                    Some(at) => format!("Has access. Exported your private data on {}.", day(at)),
+                    None => "Has access and can export your private data.".into(),
+                }
             }
         };
         let removes = name.clone();
@@ -181,7 +188,8 @@ impl Emergency {
                     .primary()
                     .icon(Icon::Download)
                     .on_click(move |_, window, cx| hub_export_ui::ask_for(person, asks.clone(), window, cx));
-                ("You can export their private files, photos, calendars, contacts and wiki.".into(), export)
+                let words = "You can export their private files, photos, calendars, contacts and wiki. They're notified when you do.";
+                (words.into(), export)
             }
         };
         let front = Avatar::new(name.clone()).of(person).size(px(32.));

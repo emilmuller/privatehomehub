@@ -31,6 +31,9 @@ pub struct EmergencyContact {
     /// How long they have to wait.
     pub days: u16,
     pub state: EmergencyState,
+    /// When the contact last made a copy, also if their access has ended since.
+    #[serde(default)]
+    pub exported_at: Option<Timestamp>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
