@@ -1,14 +1,17 @@
 name: Release
 
-# Builds a version for every system when somebody pushes a tag such as v0.2.0. All of it goes into a draft that only
-# the owner of this repository sees. No hub accepts it before it is signed, see scripts/release.ps1, with a key that
-# GitHub never gets.
+run-name: ${{ inputs.version && format('Version {0}', inputs.version) || 'Test build' }}
+
+# Builds a version for every system. All of it goes into a draft that only the owner of this repository sees. No hub
+# accepts it before it is signed, see scripts/release.ps1, with a key that GitHub never gets. GitHub adds the tag to the
+# commit when the draft is published.
 #
-# Started by hand, it builds and tests the same things and keeps nothing.
+# Without a version, it builds and tests the same things and keeps nothing.
 on:
-  push:
-    tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      version:
+        description: "Version, such as 0.2.0. Empty for a test build"
 
 permissions:
   contents: write
@@ -18,6 +21,7 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  VERSION: ${{ inputs.version }}
 
 jobs:
   # At the same time as the builds, which take as long. scripts/release.ps1 signs nothing before all of it has passed.
@@ -25,20 +29,33 @@ jobs:
     uses: ./.github/workflows/tests.yml
 
   draft:
-    if: github.ref_type == 'tag'
+    if: inputs.version
     runs-on: ubuntu-24.04
     steps:
+      - uses: actions/checkout@v7
+
       - name: Make a draft
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1 ||
-            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
-              --title "Private Home Hub ${GITHUB_REF_NAME#v}" --notes "Not signed yet."
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || ! grep -qxF "## $VERSION" NEWS.md; then
+            echo "::error::NEWS.md has no version $VERSION"
+            exit 1
+          fi
+          case "$(gh release view "v$VERSION" --json isDraft --jq .isDraft || true)" in
+            false)
+              echo "::error::Version $VERSION is public already"
+              exit 1
+              ;;
+            # From an earlier try, maybe of another commit.
+            true) gh release delete "v$VERSION" --yes ;;
+          esac
+          gh release create "v$VERSION" --draft --target "$GITHUB_SHA" \
+            --title "Private Home Hub $VERSION" --notes "Not signed yet."
 
   build:
     needs: draft
-    # There is no draft when somebody started this by hand.
+    # A test build has no draft.
     if: ${{ !cancelled() && needs.draft.result != 'failure' }}
     strategy:
       fail-fast: false
@@ -63,10 +80,7 @@ jobs:
           # A Windows that nobody installed anything on does not have the libraries of the compiler.
           CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
         run: |
-          case "$GITHUB_REF_TYPE" in
-            tag) export HOMEHUB_VERSION="${GITHUB_REF_NAME#v}" ;;
-            *) export HOMEHUB_VERSION=0.0.0-test ;;
-          esac
+          export HOMEHUB_VERSION="${VERSION:-0.0.0-test}"
           programs="--bin homehub-server --bin homehub-background"
           case "$TARGET" in *windows*) programs="$programs --bin homehub" ;; esac
           cargo build --release --locked $programs
@@ -137,12 +151,12 @@ jobs:
           if (Test-Path $app) { throw 'The app is still installed' }
 
       - uses: actions/attest-build-provenance@v4
-        if: github.ref_type == 'tag'
+        if: inputs.version
         with:
           subject-path: out/*
 
       - name: Put it into the draft
-        if: github.ref_type == 'tag'
+        if: inputs.version
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$GITHUB_REF_NAME" out/* --clobber
+        run: gh release upload "v$VERSION" out/* --clobber
