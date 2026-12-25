@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Pixels, div, linear_color_stop, linear_gradient, px};
+use gpui_kit::{AnyElement, App, Pixels, div, linear_color_stop, linear_gradient};
 use hub_client::messenger::{ChatKind, ChatView, Emblem, MemberRole, MemberView, Reach};
 use hub_ui::{ActiveStyle, Avatar, Faces, GROUP, Picture, colors_of, together};
 use uuid::Uuid;
