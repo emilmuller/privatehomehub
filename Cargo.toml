@@ -102,10 +102,7 @@ hub-import-ui = { path = "crates/hub-import-ui" }
 hub-index = { path = "crates/hub-index" }
 hub-internet = { path = "crates/hub-internet" }
 hub-safe = { path = "crates/hub-safe" }
-<<<<<<< HEAD
-=======
 hub-repeat-ui = { path = "crates/hub-repeat-ui" }
->>>>>>> main
 hub-sandbox = { path = "crates/hub-sandbox" }
 hub-screens = { path = "crates/hub-screens" }
 hub-screens-ui = { path = "crates/hub-screens-ui" }
