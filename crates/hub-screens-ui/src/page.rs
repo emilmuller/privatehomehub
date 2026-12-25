@@ -111,7 +111,7 @@ impl ScreenPage {
             ],
         };
         if self.screen.home.is_none() && self.screen.page {
-            all.insert(1, (Picked::from("Share with other homes").icon(Icon::Named("homes")), Act::Share));
+            all.insert(1, (Picked::from("Share").icon(Icon::Named("share")), Act::Share));
         }
         let (options, acts): (Vec<Picked>, Vec<Act>) = all.into_iter().unzip();
         let page = cx.weak_entity();

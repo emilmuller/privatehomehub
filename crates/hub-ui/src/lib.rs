@@ -71,8 +71,8 @@ pub use assistant_icon::AssistantIcon;
 pub use busy::{Busy, share_ring};
 pub use button::{Button, Kind, Link};
 pub use choose::{
-    Choice, DateField, ON_OFF, Picked, Pictured, RightClickMenu, Segmented, date_state, floats, flyout, menu, menu_at,
-    menu_layer, on_off, open_menu, options, switch,
+    Choice, DateField, Menu, ON_OFF, Picked, Pictured, RightClickMenu, Segmented, date_state, floats, flyout, menu,
+    menu_at, menu_layer, on_off, open_menu, options, switch,
 };
 pub use code_colors::code_colors;
 pub use code_field::CodeField;
@@ -133,7 +133,7 @@ pub use window::{
     CAN_STAY_ON_TOP, TitleBar, app_window_options, keep_on_top, let_others_come_to_front, remove_system_shadow,
     see_through, window_buttons,
 };
-pub use window_icon::{icon_file, icon_png, set_window_face, set_window_icon};
+pub use window_icon::{icon_png, keep_icon_file, set_window_face, set_window_icon};
 
 use gpui_kit::App;
 

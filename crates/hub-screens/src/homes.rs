@@ -13,15 +13,13 @@
 //! about who sees them. And nothing that comes from another home can speak to the assistant here, open something here, or
 //! pass for something of this home. Both hubs leave that out: one does not say it, and the other does not believe it.
 
-use std::collections::{BTreeSet, HashMap};
-
 use axum::{
     Json, Router,
     extract::{FromRef, Path, State},
     routing::post,
 };
 use futures::future::BoxFuture;
-use hub_home::Home;
+use hub_home::reads::tables_in;
 use hub_homes::{FromHome, Got, HomeNews, Homes, HomesError, Shareable, Shared, Sharer, Thing};
 use hub_live::To;
 use hub_protocol::{
@@ -67,7 +65,10 @@ impl Shareable for Screens {
             let shows = shown_by(kept.reach(self), &kept.row.code).await?;
             let Kept { audience, row, .. } = kept;
             let ways = if row.brings().page { vec![Access::Read, Access::Edit] } else { vec![] };
-            Ok(Some(Thing { ways, audience, shows, state: row.id.to_string(), name: row.name, icon: Some(row.icon) }))
+            // Its tables would have to come along, and others can use them. That takes the assistant.
+            let can_move = false;
+            let state = row.id.to_string();
+            Ok(Some(Thing { ways, audience, can_move, shows, state, name: row.name, icon: Some(row.icon) }))
         })
     }
 }
@@ -89,57 +90,11 @@ pub struct SeenPage {
 /// The tables that a program reads or changes, also by way of views and functions. It cannot name one without having its
 /// name somewhere. So this finds all of them, and at most a few more.
 async fn shown_by(reach: Reach<'_>, code: &str) -> Result<Vec<String>, ScreenError> {
-    let mut all = mentioned(reach.own, code).await?;
+    let mut all = tables_in(reach.own, code).await?;
     if let Some(family) = reach.family {
-        all.extend(mentioned(family, code).await?);
+        all.extend(tables_in(family, code).await?);
     }
     Ok(all.into_iter().collect())
-}
-
-/// The tables that something written in SQL or JavaScript is about, also by way of views and functions.
-pub async fn tables_named_in(home: &Home, text: &str) -> Result<Vec<String>, ScreenError> {
-    Ok(mentioned(home, text).await?.into_iter().collect())
-}
-
-async fn mentioned(home: &Home, code: &str) -> Result<BTreeSet<String>, ScreenError> {
-    const NAMES: &str = "
-        select c.relname::text, case when c.relkind = 'v' then pg_get_viewdef(c.oid) end
-        from pg_class c where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'p', 'f', 'v', 'm')
-        union all
-        select p.proname::text, p.prosrc from pg_proc p
-        where p.pronamespace = 'public'::regnamespace and not exists (
-            select from pg_depend d where d.objid = p.oid and d.deptype = 'e')";
-    let names: Vec<(String, Option<String>)> = sqlx::query_as(NAMES).fetch_all(&mut *home.connection().await?).await?;
-    let mut insides: HashMap<String, Vec<Option<String>>> = HashMap::new();
-    for (name, inside) in names {
-        insides.entry(name).or_default().push(inside);
-    }
-    let (mut tables, mut known, mut open) = (BTreeSet::new(), BTreeSet::new(), vec![code.to_owned()]);
-    while let Some(text) = open.pop() {
-        for name in names_in(&text, insides.keys()) {
-            if !known.insert(name.clone()) {
-                continue;
-            }
-            for inside in &insides[&name] {
-                match inside {
-                    Some(inside) => open.push(inside.clone()),
-                    None => drop(tables.insert(name.clone())),
-                }
-            }
-        }
-    }
-    Ok(tables)
-}
-
-fn names_in<'a>(text: &str, names: impl Iterator<Item = &'a String>) -> Vec<String> {
-    let is_plain = |c: char| c.is_alphanumeric() || c == '_';
-    // PostgreSQL does not care how a plain name is written.
-    let lower = text.to_lowercase();
-    let words: BTreeSet<&str> = lower.split(|c| !is_plain(c)).collect();
-    let is_there = |name: &&String| {
-        if name.chars().all(is_plain) { words.contains(name.to_lowercase().as_str()) } else { text.contains(*name) }
-    };
-    names.filter(is_there).cloned().collect()
 }
 
 pub fn between_homes<S>() -> Router<S>
@@ -430,14 +385,6 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-
-    #[test]
-    fn a_program_names_every_table_it_reads() {
-        let names = ["chores", "entities", "people", "Old list"].map(String::from);
-        let code =
-            "sql`select c.id from Chores c join entities t using (id)`; sql`select * from \"Old list\"`; peoples";
-        assert_eq!(names_in(code, names.iter()), ["chores", "entities", "Old list"]);
-    }
 
     #[test]
     fn only_what_is_harmless_goes_to_another_home() {

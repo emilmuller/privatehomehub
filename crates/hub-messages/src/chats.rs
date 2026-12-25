@@ -203,6 +203,16 @@ impl Messages {
         Ok(known.bind(&who.home.0[..]).bind(who.account).fetch_one(tx).await?)
     }
 
+    /// Whether this was an account of this home. The AI has none, but it has an identity.
+    async fn was_deleted(&self, tx: &mut PgConnection, who: Address) -> Result<bool> {
+        if !self.lives_here(who) || self.0.vault.has_account(who.account).await? {
+            return Ok(false);
+        }
+        let known = sqlx::query_scalar("select exists (select from identities where (home, account) = ($1, $2))");
+        let known: bool = known.bind(&who.home.0[..]).bind(who.account).fetch_one(tx).await?;
+        Ok(!known)
+    }
+
     /// Whether somebody who lives here lets people of that home find them.
     pub(crate) async fn can_be_found(&self, from: Uuid, account: Uuid) -> Result<bool> {
         let owners = self.0.vault.owners().await?;
@@ -221,10 +231,11 @@ impl Messages {
         for who in &change.members {
             if before.contains(who) || self.may_come_in(tx, me, *who).await? {
                 members.push(*who);
-            } else if self.home_with(who.home).is_ok() {
+            } else if self.home_with(who.home).is_ok() && !self.was_deleted(tx, *who).await? {
                 return Err(MessagesError::bad("Someone in this chat can't be reached"));
             }
-            // Whoever lives in a home that is not connected any more stays in the group, and gets nothing.
+            // Whoever lives in a home that is not connected any more stays in the group, and gets nothing. The same goes
+            // for an account that was deleted.
         }
         let keys: HashMap<Address, &[u8]> =
             change.door.keys.iter().map(|key| (key.address, key.key.0.as_slice())).collect();

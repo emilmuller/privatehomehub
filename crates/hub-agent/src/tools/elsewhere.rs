@@ -5,10 +5,10 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use hub_home::{Home, sql::Trouble, undo::Recorded};
+use hub_home::{Home, reads::tables_in, sql::Trouble, undo::Recorded};
 use hub_protocol::Audience;
 use hub_protocol::{calendar::CalendarContent, homes::CALENDARS};
-use hub_screens::{SeenPage, tables_named_in};
+use hub_screens::SeenPage;
 use serde_json::Value;
 use sqlx::{AssertSqlSafe, PgConnection, types::Json};
 use uuid::Uuid;
@@ -69,7 +69,7 @@ impl Elsewhere {
                         home: shared.home.name.clone(),
                         by: shared.given.by.account,
                         audience: place,
-                        shows: tables_named_in(home, view).await?,
+                        shows: tables_in(home, view).await?.into_iter().collect(),
                         code: view.clone(),
                     }),
                     _ => {}

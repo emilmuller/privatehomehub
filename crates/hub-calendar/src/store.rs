@@ -1,6 +1,6 @@
 //! Calendars and events in one database: the one of the family, or the private one of a person or a circle.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use hub_dates::read::KnownPerson;
 use hub_home::{Home, HomeConnection, Part, Preview};
@@ -763,6 +763,11 @@ impl Store {
             .execute(&mut *self.connection().await?)
             .await?;
         if changed.rows_affected() == 0 { Err(CalendarError::NotFound) } else { Ok(()) }
+    }
+
+    /// Every table that a view behind a live calendar reads, and at most a few more.
+    pub async fn tables_behind(&self, view: &str) -> Result<BTreeSet<String>> {
+        Ok(hub_home::reads::tables_in(&self.home, view).await?)
     }
 
     /// What a view behind a live calendar shows. The AI writes these views, so they can only read and not take long.

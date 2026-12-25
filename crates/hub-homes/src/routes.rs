@@ -12,7 +12,7 @@ use axum::{
 };
 use hub_protocol::{
     ProblemCode,
-    homes::{ConnectHome, HomeInvitation, InviteHome, LetFind, OtherHome, ShareWith, Sharing},
+    homes::{ConnectHome, HomeInvitation, InviteHome, LetFind, OtherHome, ShareWith, Sharing, ShowTo},
 };
 use hub_vault::SignedInDevice;
 use hub_web::{Administrator, ApiError, Body, Gate, SignedIn};
@@ -36,6 +36,7 @@ where
         .route("/homes/{id}/shares/{share}", delete(stop_sharing))
         .route("/homes/received/{id}", put(show_received).delete(hide_received))
         .route("/shares/{area}/{item}", get(sharing))
+        .route("/shares/{area}/{item}/audience", put(show_to))
         .route("/shares/{area}/{item}/homes/{home}", put(share).delete(unshare))
 }
 
@@ -131,6 +132,16 @@ async fn sharing(
     Path((area, item)): Path<(String, String)>,
 ) -> Reply<Json<Sharing>> {
     Ok(Json(homes.sharing(me.user_id, &area, &item).await?))
+}
+
+async fn show_to(
+    State(homes): State<Homes>,
+    me: SignedIn,
+    Path((area, item)): Path<(String, String)>,
+    Body(to): Body<ShowTo>,
+) -> Reply<StatusCode> {
+    homes.show_to(me.user_id, &area, &item, to.audience).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn share(

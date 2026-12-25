@@ -4,6 +4,7 @@ use gpui_kit::{
     SpringAnimation, SpringConfig, Window, black, div, linear_color_stop, linear_gradient, px, transparent_black,
     white,
 };
+use hub_app::seen_by_icon;
 use hub_client::protocol::{Audience, WallPhoto};
 use hub_ui::{ActiveStyle, Icon, pt};
 
@@ -160,7 +161,7 @@ impl RenderOnce for Inside {
                             None => badge(Icon::Play),
                         })
                     })
-                    .when(self.photo.space == Audience::Private, |this| this.child(badge(Icon::Lock))),
+                    .when(self.photo.space != Audience::Home, |this| this.child(badge(seen_by_icon(self.photo.space)))),
             )
     }
 }

@@ -48,6 +48,7 @@ const FIRST_QUESTIONS: &[(&str, &[&str])] = &[
     ("hub-calendar", &["/calendars", "/calendar/providers", "/calendar/accounts"]),
     ("hub-changes", &["/changes?time_zone=UTC"]),
     ("hub-contacts", &["/contacts"]),
+    ("hub-facts", &["/facts?person=00000000-0000-0000-0000-000000000000"]),
     // Asking for the day makes the AI write about it. What it is made of comes from the others.
     ("hub-day", &[]),
     (

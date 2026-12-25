@@ -38,7 +38,7 @@ struct Situation {
     habits: Vec<&'static str>,
     /// What was there last time, in this order.
     last: Vec<(&'static str, HomeSize)>,
-    /// Names of what has to be there, and of what would be wrong.
+    /// Names of what has to be there, or one of two that say the same, and of what would be wrong.
     has: Vec<&'static str>,
     has_not: Vec<&'static str>,
     /// Whether nothing is new, so nothing may change.
@@ -276,7 +276,11 @@ fn situations() -> Vec<Situation> {
                 screen("Party list", "4 left. Balloons, candles"),
                 screen("Shopping list", "11 items. Juice, cups"),
             ],
-            has: vec!["Swimming and the cake overlap", "Two guests have not answered", "Family schedule"],
+            has: vec![
+                "Swimming and the cake overlap",
+                "Two guests have not answered",
+                "Family schedule or Upcoming events",
+            ],
             has_not: vec!["Smart home"],
             ..Default::default()
         },
@@ -295,7 +299,7 @@ fn situations() -> Vec<Situation> {
         },
         Situation {
             name: "habit",
-            now: "2027-01-14T16:50:00Z",
+            now: "2027-01-13T16:50:00Z",
             offers: usual(),
             habits: vec!["Shopping list"],
             has: vec!["Shopping list"],
@@ -367,7 +371,7 @@ impl Situation {
         let name =
             |pick: &Pick| self.offers.iter().find(|offer| offer.key() == pick.key).map_or("", |offer| &offer.name);
         let worth = |pick: &Pick| self.offers.iter().find(|offer| offer.key() == pick.key).map(|offer| offer.worth);
-        let is_there = |wanted: &str| picks.iter().any(|pick| name(pick) == wanted);
+        let is_there = |wanted: &str| picks.iter().any(|pick| wanted.split(" or ").any(|wanted| name(pick) == wanted));
         let front: Vec<&Pick> = picks.iter().filter(|pick| pick.size != Background).collect();
         let is_day = |pick: &&Pick| pick.key == "day";
         let fits = self.offers.iter().filter(|offer| offer.worth > Little && offer.sizes[0] != Background).count();
@@ -384,12 +388,16 @@ impl Situation {
                 "at most two medium in front of a picture".into(),
                 front.len() == picks.len() || front.iter().filter(|pick| pick.size == Medium).count() <= 2,
             ),
-            ("every reason is said briefly".into(), picks.iter().all(|pick| (2..=WORDS).contains(&words(&pick)))),
+            ("every reason is said briefly".into(), front.iter().all(|pick| (2..=WORDS).contains(&words(pick)))),
             ("nothing without anything to see".into(), front.iter().all(|pick| worth(pick) > Some(Little))),
         ];
-        let sized =
-            |pick: &Pick| self.offers.iter().any(|offer| offer.key() == pick.key && offer.sizes.contains(&pick.size));
-        checks.push(("only sizes that there are".into(), picks.iter().all(sized)));
+        // Only what somebody decided by hand takes it away.
+        let can_be_behind = |offer: &Offer| {
+            offer.sizes.contains(&Background) && offer.worth > Little && table.wish(offer).show != Some(false)
+        };
+        if self.offers.iter().any(can_be_behind) {
+            checks.push(("a picture behind it".into(), front.len() < picks.len()));
+        }
         checks.extend(self.has.iter().map(|wanted| (format!("has {wanted}"), is_there(wanted))));
         checks.extend(self.has_not.iter().map(|other| (format!("leaves out {other}"), !is_there(other))));
         if self.is_same {

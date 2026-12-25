@@ -37,6 +37,7 @@ const LISTS: &[&str] = &[
 
 /// Where a list has its things, and what there is to ask about each of them.
 const DETAILS: &[(&str, &str, &[&str])] = &[
+    ("/people", "", &["/facts?person={}"]),
     ("/files/tree", "/items", &["/files/{}", "/files/{}/details", "/files/{}/tags"]),
     ("/albums", "", &["/albums/{}?after=0"]),
     ("/posts?count=100", "/posts", &["/posts/{}", "/posts/{}/talk"]),

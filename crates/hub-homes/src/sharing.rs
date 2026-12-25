@@ -17,7 +17,9 @@ use std::{
 use futures::future::BoxFuture;
 use hub_live::Changed;
 use hub_protocol::{
-    Audience, clean_name,
+    Audience,
+    about::FACTS,
+    clean_name,
     homes::{Access, HOMES, PEOPLE, SharedWith, Sharing},
 };
 use jiff::Timestamp;
@@ -53,6 +55,8 @@ pub struct Thing {
     pub ways: Vec<Access>,
     /// Who can see it here. The same people find it in the list of what is shared.
     pub audience: Audience,
+    /// Whether whoever asks can change that with [`Shareable::show_to`].
+    pub can_move: bool,
     /// Another one whenever something in it is another one. The homes that see it hear of that, as a change of the area.
     pub state: String,
     /// What it is made of, for things that can be made of anything, such as the tables that a page reads. A change of a
@@ -69,10 +73,19 @@ pub trait Shareable: Send + Sync + 'static {
     /// What this is, if whoever asks can see it. Nothing that is gone or belongs to somebody else now stays shared.
     fn thing<'a>(&'a self, sharer: Sharer, item: &'a str) -> BoxFuture<'a, anyhow::Result<Option<Thing>>>;
 
+    /// Lets these people at home see it from now on, and nobody else, with everything that is in it.
+    fn show_to<'a>(&'a self, _sharer: Sharer, _item: &'a str, _audience: Audience) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async { Err(cannot_move()) })
+    }
+
     /// Whether things can be another one after a change of this topic, see `hub_live`.
     fn concerns(&self, _topic: &str) -> bool {
         true
     }
+}
+
+fn cannot_move() -> HomesError {
+    HomesError::Refused("You can't change who sees this".into())
 }
 
 /// What a home may do with something, and on whose behalf.
@@ -85,9 +98,29 @@ pub struct Given {
 }
 
 impl Given {
-    /// Whether whoever shared it knew that it shows all of this.
+    /// Whether whoever shared it knew that it shows all of this, and could agree to it.
     pub fn knows(&self, shows: &[String]) -> bool {
-        is_known(&self.shows, shows)
+        is_known(&self.shows, shows) && !stays_here(shows)
+    }
+}
+
+/// What nobody can share with another home, whatever shows it: details about people, such as a personal number or an
+/// illness. Whoever wants to tell somebody there has to do it themselves.
+const STAYS_HERE: &[&str] = &[FACTS];
+
+/// Whether something with these [`Thing::shows`] has to stay in this home.
+pub fn stays_here(shows: &[String]) -> bool {
+    shows.iter().any(|one| STAYS_HERE.contains(&one.as_str()))
+}
+
+impl Thing {
+    /// Why no other home can see it, if that is so.
+    fn why_not(&self) -> Option<&'static str> {
+        match self.ways.is_empty() {
+            _ if stays_here(&self.shows) => Some("Details about people can't be shared with other homes"),
+            true => Some("Only the home it belongs to can share this"),
+            false => None,
+        }
     }
 }
 
@@ -189,9 +222,14 @@ impl Homes {
         Ok(all.map(|(account, person)| (account, Sharer { account, person })).collect())
     }
 
-    async fn thing(&self, account: Uuid, area: &str, item: &str) -> Result<Thing> {
+    async fn who_shares(&self, account: Uuid, area: &str) -> Result<(Arc<dyn Shareable>, Sharer)> {
         let kind = self.kinds().remove(area).ok_or(HomesError::NotFound)?;
         let sharer = self.sharers().await?.remove(&account).ok_or(HomesError::NotFound)?;
+        Ok((kind, sharer))
+    }
+
+    async fn thing(&self, account: Uuid, area: &str, item: &str) -> Result<Thing> {
+        let (kind, sharer) = self.who_shares(account, area).await?;
         kind.thing(sharer, item).await?.ok_or(HomesError::NotFound)
     }
 
@@ -207,18 +245,37 @@ impl Homes {
             since: share.since.to_jiff(),
             shows_more: !is_known(&share.shows, &thing.shows),
         });
-        Ok(Sharing { name: thing.name, ways: thing.ways, with: with.collect() })
+        let why_not = thing.why_not().map(str::to_owned);
+        let Thing { name, ways, audience, can_move, .. } = thing;
+        let ways = if why_not.is_some() { vec![] } else { ways };
+        Ok(Sharing { name, audience, can_move, ways, why_not, with: with.collect() })
+    }
+
+    /// Lets these people at home see something from now on, and nobody else. Other homes that see it go on doing so, as long
+    /// as whoever shared it with them can see it.
+    pub async fn show_to(&self, account: Uuid, area: &str, item: &str, audience: Audience) -> Result<()> {
+        let thing = self.thing(account, area, item).await?;
+        if thing.audience == audience {
+            return Ok(());
+        }
+        let (kind, sharer) = self.who_shares(account, area).await?;
+        if !thing.can_move {
+            return Err(cannot_move());
+        }
+        kind.show_to(sharer, item, audience).await?;
+        // The list says who can see it, too.
+        self.changed();
+        Ok(())
     }
 
     /// Lets a home see something, or changes what it can do with it.
     pub async fn share_thing(&self, account: Uuid, home: Uuid, area: &str, item: &str, access: Access) -> Result<()> {
         let thing = self.thing(account, area, item).await?;
-        if !thing.ways.contains(&access) {
-            let why = match thing.ways.is_empty() {
-                true => "Only the home it belongs to can share this",
-                false => "This can't be shared that way",
-            };
+        if let Some(why) = thing.why_not() {
             return Err(HomesError::Refused(why.into()));
+        }
+        if !thing.ways.contains(&access) {
+            return Err(HomesError::Refused("This can't be shared that way".into()));
         }
         let (label, shows) = (&thing.name, &thing.shows);
         self.share(home, Share { area, item, label, by: account, audience: thing.audience, access, shows }).await
@@ -354,7 +411,7 @@ impl Homes {
                 };
                 known.insert(of.clone(), thing);
             }
-            let Some(thing) = known[&of].as_ref().filter(|thing| !thing.ways.is_empty()) else {
+            let Some(thing) = known[&of].as_ref().filter(|thing| thing.why_not().is_none()) else {
                 self.stop_sharing(share.home, area, &share.item).await?;
                 continue;
             };

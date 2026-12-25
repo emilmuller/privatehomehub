@@ -579,7 +579,7 @@ mod tests {
 
     #[test]
     fn labels_come_back() {
-        for tag in ["files household", "item 0191f3b0-0000-7000-8000-000000000001"] {
+        for tag in ["files home", "item 0191f3b0-0000-7000-8000-000000000001"] {
             let tag: Tag = tag.parse().unwrap();
             let label = Label::read(&Label { tag, size: 12 }.write()).unwrap();
             assert_eq!((label.tag, label.size), (tag, 12));

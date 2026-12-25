@@ -53,7 +53,8 @@ only some of it, say in happens what. For something regular, use cron.
 - instructions: what their words leave open and you have worked out: what you decided, where things are, and what is worth telling them. \
 Their words are there every time, so do not repeat them.
 - ask_first: true if they want to see or approve what you send. The hub then shows them each email and message and waits, so \
-neither you nor the instructions have to take care of that.
+neither you nor the instructions have to take care of that. It replaces questions beforehand: each time, you write what fits best \
+with what you know, and they change it or say no.
 - routine: true, unless most of it takes judgement or good writing. The small model gives single things to you with hand_over.
 If it takes two different times, such as each new email and every morning, use create_schedule for the second one.
 
@@ -66,7 +67,7 @@ cannot do a part of it, build what is missing or say so plainly.
 At the end, tell them here in two or three short sentences what you have done and what you do from now on.";
 
 /// What the AI has to know where it sets up a task.
-pub const SETTING_UP: &str = "\
+const SETTING_UP: &str = "\
 # This conversation
 Here you set up a task for {person} that they have written down in their own words. From then on you do it by yourself. Each time is a \
 conversation of its own, which only knows their words, your instructions and what has happened, so whatever you will need belongs into \
@@ -74,7 +75,7 @@ the instructions. Keep their words as the measure: do all of what they say and n
 When they write here, they want something different about the task. Change it with change_schedule.";
 
 /// What the AI has to know each time that a task does its work.
-pub const ONE_TIME: &str = "\
+const ONE_TIME: &str = "\
 # This conversation
 You do one of {person}'s tasks here. Each time is a conversation of its own, and this is one of them. The first message has everything \
 that you know about it. Nobody is watching.
@@ -88,6 +89,34 @@ yourself. What belongs to one person or one thing never goes to another.
 there was nothing to do, answer only with the word none.
 When {person} writes here, they want something about this time changed. If it should be so from now on, put it into the instructions \
 of the task with change_schedule as well.";
+
+/// Added to that when they see everything before it goes out.
+const SEEN_FIRST: &str = "
+The hub shows {person} every email and message before it goes out, and they can change it or say no. That is the question, so ask \
+nothing beforehand. Write what fits best with what you know, such as a friendly no when the calendar is taken, and send it. Use \
+ask_person only if you could not even guess.";
+
+/// Added to that for a small model with a better one behind it.
+const REGULAR_PART: &str = "
+You are a small model that does the regular part. A better one writes the mail and asks {person} questions. As soon as you see that \
+something needs one of these, give it away with hand_over, with its id, and do not prepare it.";
+
+/// What the AI has to know in a conversation of a task.
+pub fn instructions(account: &Account, talk: &Talk, person: &str) -> String {
+    let mut text = if talk.is_run() { ONE_TIME.to_owned() } else { SETTING_UP.into() };
+    if is_regular_part(account, talk) {
+        text.push_str(REGULAR_PART);
+    } else if talk.is_run() && talk.asks_first {
+        text.push_str(SEEN_FIRST);
+    }
+    text.replace("{person}", person)
+}
+
+/// Whether a small model works on this, and can give away what is too hard for it.
+pub fn is_regular_part(account: &Account, talk: &Talk) -> bool {
+    let is_small = account.hub.settings.is_for_routine(talk.shown.model.as_deref());
+    is_small && talk.is_run() && talk.shown.call.is_none()
+}
 
 impl Agents {
     /// A task of this person, without what it did. None if it is gone.
