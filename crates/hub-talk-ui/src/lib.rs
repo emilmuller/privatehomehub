@@ -25,7 +25,7 @@ use hub_client::{
 use hub_elements_ui::written::Writings;
 use hub_ui::{
     ActiveStyle, Avatar, Button, EmojiPicker, Icon, Link, Nearby, PickedEmoji, Reachable, StyledText, Sure, flyout,
-    go_on_with, smooth, well,
+    go_on_with, in_order, smooth, well,
 };
 use jiff::Timestamp;
 use std::{
@@ -478,7 +478,7 @@ impl Render for Conversation {
             });
             div().flex().py(px(6.)).child(Link::new("earlier", words, unfold))
         });
-        let rows: Vec<AnyElement> = comments.iter().map(|comment| self.comment(comment, cx)).collect();
+        let rows: Vec<_> = comments.iter().map(|comment| (comment.id, self.comment(comment, cx))).collect();
         let homes = Some(&self.talk.homes).filter(|homes| self.is_beside && !homes.is_empty());
         let me = me(cx);
         div()
@@ -488,7 +488,7 @@ impl Render for Conversation {
             .w_full()
             .child(self.eyes(cx))
             .child(self.heart(cx))
-            .child(smooth("said").child(smooth("earlier").children(earlier)).children(rows))
+            .child(smooth("said").child(smooth("earlier").children(earlier)).child(in_order("comments", px(0.), rows)))
             .child(
                 div()
                     .flex()

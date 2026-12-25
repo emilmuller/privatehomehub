@@ -90,11 +90,11 @@ pub enum HomeKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HomeSize {
-    /// A picture and two lines.
+    /// One tile: a number, or a picture and two lines.
     Small,
-    /// As wide as a small one, with more to read.
+    /// Two tiles or more, with more to read.
     Medium,
-    /// As wide as the page.
+    /// Half of the page.
     Large,
     /// Behind everything else.
     Background,

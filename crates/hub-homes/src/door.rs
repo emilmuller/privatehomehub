@@ -14,7 +14,7 @@ use hub_web::{ApiError, Body};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{Homes, sharing::Gift};
+use crate::{Gave, Homes, sharing::Gift};
 
 /// A home that is connected with this one, and whose hub has proven who it is. Every route for other homes takes this,
 /// and asks [`Homes::given`] before it gives anything away.
@@ -35,8 +35,8 @@ where
         let caller = parts.extensions.get::<Caller>().map(|caller| caller.0);
         let home = caller.and_then(|key| Homes::from_ref(state).known(key));
         let home = home.ok_or_else(|| ApiError::new(ProblemCode::NotAllowed, "These homes aren't connected"))?;
-        // Nobody here knows more than that it was not one of them.
-        Doer::is(None, false);
+        // Nobody here knows more than that.
+        Doer::elsewhere(&home.name).is_it();
         Ok(home)
     }
 }
@@ -119,7 +119,11 @@ async fn shared(State(homes): State<Homes>, home: FromHome) -> Result<Json<Vec<G
 }
 
 async fn people(State(homes): State<Homes>, home: FromHome) -> Result<Json<Vec<Resident>>, ApiError> {
-    Ok(Json(homes.residents(home.id).await?))
+    let residents = homes.residents(home.id).await?;
+    for resident in &residents {
+        homes.gave(home.id, PEOPLE, &resident.id.to_string(), Gave::ItsState);
+    }
+    Ok(Json(residents))
 }
 
 async fn picture(State(homes): State<Homes>, home: FromHome, Path(id): Path<Uuid>) -> Result<Response, ApiError> {

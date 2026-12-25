@@ -2,7 +2,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Div, SharedString, Window, div, px};
 use hub_app::{Account, Loaded, failure, online, words::ago};
 use hub_client::protocol::Device;
-use hub_ui::{ActiveStyle, Button, Card, Details, Icon, Kind, Notice, Tone, heading, row, smooth};
+use hub_ui::{ActiveStyle, Button, Card, Details, Icon, Kind, Notice, Tone, heading, in_order, row, smooth};
 use uuid::Uuid;
 
 use crate::hub_details::hub_details;
@@ -42,7 +42,7 @@ impl Devices {
         cx.notify();
     }
 
-    fn device(&self, device: &Device, first: bool, cx: &mut Context<Self>) -> impl IntoElement {
+    fn device(&self, device: &Device, first: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let id = device.id;
         let button = (!device.current).then(|| {
             Button::new(SharedString::from(id.to_string()), "Sign out")
@@ -99,11 +99,9 @@ impl Render for Devices {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let list = match &self.devices {
             Loaded::Ready(devices) => {
-                let mut card = Card::new().flush();
-                for (i, device) in devices.iter().enumerate() {
-                    card = card.child(self.device(device, i == 0, cx));
-                }
-                card.into_any_element()
+                let rows = devices.iter().enumerate();
+                let rows: Vec<_> = rows.map(|(at, device)| (device.id, self.device(device, at == 0, cx))).collect();
+                Card::new().flush().child(in_order("devices", px(0.), rows)).into_any_element()
             }
             waiting => waiting.show(cx, |_| div().into_any_element()),
         };

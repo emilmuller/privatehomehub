@@ -68,6 +68,12 @@ impl Region {
         };
         strtime::format(format, time).unwrap_or_default()
     }
+
+    /// A full hour on a scale, such as `17`, or `5 pm`.
+    pub fn hour(&self, hour: i8) -> String {
+        let hour = hour.rem_euclid(24);
+        if self.clock_24 { hour.to_string() } else { self.time(Time::constant(hour, 0, 0, 0)) }
+    }
 }
 
 #[cfg(target_os = "windows")]

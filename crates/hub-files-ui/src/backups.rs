@@ -14,8 +14,8 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, Button, Card, DetailRows, Details, Field, Icon, Kind, Notice, Segmented, StyledText, Tone,
-    close_dialog, dialog_buttons, dialog_content, motion::Rise, open_dialog, page, page_width, paper, progress_ring,
-    pt, row, smooth,
+    close_dialog, dialog_buttons, dialog_content, in_order, motion::Rise, open_dialog, page, page_width, paper,
+    progress_ring, pt, row, smooth,
 };
 use uuid::Uuid;
 
@@ -376,7 +376,7 @@ impl BackupsPage {
                         this.call(cx, async move |session| session.remove_backup(id).await, |_, ()| {});
                     }))
                     .into_any_element(),
-                Button::new("stay", "Cancel")
+                Button::cancel("stay")
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.leaving = None;
                         cx.notify();
@@ -466,8 +466,9 @@ impl BackupsPage {
                     this.call(cx, async move |session: Session| session.run_backups().await, |_, ()| {});
                 },
             )));
-        let rows: Vec<_> =
-            overview.backups.iter().enumerate().map(|(n, it)| self.backup(it, n == 0, running, cx)).collect();
+        let rows = overview.backups.iter().enumerate();
+        let rows: Vec<_> = rows.map(|(n, it)| (it.id, self.backup(it, n == 0, running, cx))).collect();
+        let rows = in_order("backups", px(0.), rows);
         // A disk at home belongs to nobody else.
         let is_away = overview.backups.iter().any(|it| !it.on_a_disk);
         let details = DetailRows::new()
@@ -482,7 +483,7 @@ impl BackupsPage {
                 "Provider",
                 is_away.then_some("Sees the number, size and date of the encrypted files, and nothing else"),
             );
-        Some(Card::new().flush().child(head).children(rows).child(Details::new("details", details)).into_any_element())
+        Some(Card::new().flush().child(head).child(rows).child(Details::new("details", details)).into_any_element())
     }
 
     /// What happens to every file, wherever it is.
@@ -1054,7 +1055,7 @@ impl Render for DiskForm {
                     .busy(self.busy)
                     .disabled(self.place(cx).is_none())
                     .on_click(cx.listener(|this, _, window, cx| this.done(window, cx))),
-                Button::new("cancel", "Cancel").on_click(|_, window, cx| close_dialog(window, cx)),
+                Button::cancel("cancel").on_click(|_, window, cx| close_dialog(window, cx)),
                 None,
                 cx,
             ))

@@ -12,11 +12,10 @@ mod today;
 mod whole;
 mod words;
 
-pub use hub_calendar_ui::board::faces;
 pub use matters::{notice, notice_choices, noticed_by, private_tile};
 pub use open::{open, open_paper};
-pub use ribbon::day_line;
+pub use ribbon::{my_day, schedule};
 pub use tell::tell_what_cannot_wait;
 pub use today::Today;
-pub use whole::{Folded, Whole};
+pub use whole::{Closed, Whole};
 pub use words::in_words;

@@ -86,6 +86,7 @@ async fn a_service_cannot_read_what_it_keeps() {
         status: EventStatus::Confirmed,
         reminders: vec![],
         people: vec![],
+        guests: None,
         about: vec![],
         meeting: None,
     };

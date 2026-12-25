@@ -4,7 +4,7 @@
 
 use std::{
     collections::HashMap,
-    ffi::c_void,
+    ffi::{CString, c_void},
     ptr::{null_mut, with_exposed_provenance_mut},
     sync::atomic::{AtomicU64, Ordering},
     thread,
@@ -21,7 +21,7 @@ use windows::{
             },
             LibraryLoader::{
                 GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                GetModuleFileNameW, GetModuleHandleExW,
+                GetModuleFileNameW, GetModuleHandleExW, GetProcAddress,
             },
             Threading::{
                 GetCurrentThreadId, GetCurrentThreadStackLimits, OpenThread, ResumeThread, SuspendThread,
@@ -29,7 +29,7 @@ use windows::{
             },
         },
     },
-    core::PCWSTR,
+    core::{PCSTR, PCWSTR},
 };
 
 use super::{LATE, LOOKS, mark, now};
@@ -184,16 +184,17 @@ fn place(looked: &[u64], names: &mut HashMap<u64, Vec<Name>>) -> String {
 /// More than one if the compiler has put functions into each other.
 fn names_of(address: u64) -> Vec<Name> {
     let place = with_exposed_provenance_mut::<c_void>(address as usize);
-    let library = library_of(place);
     let mut names = Vec::new();
     backtrace::resolve(place, |symbol| {
         if let Some(function) = symbol.name() {
             names.push(format!("{function:#}"));
         }
     });
-    if library.is_some() {
-        // Without a name, the file has to be enough.
-        return vec![Name { library, function: names.pop().unwrap_or_else(|| "?".into()) }];
+    if let Some((library, file)) = library_of(place) {
+        // Windows only has names for what others may call, and gives the closest one for everything else.
+        let name = names.pop().filter(|name| begins(library, name) == function_at(address));
+        let function = name.unwrap_or_else(|| format!("{:#x}", address - library.0.addr() as u64));
+        return vec![Name { library: Some(file), function }];
     }
     // How Rust calls a closure is the same everywhere.
     let says_something =
@@ -202,8 +203,27 @@ fn names_of(address: u64) -> Vec<Name> {
     names.into_iter().map(|function| Name { library: None, function }).collect()
 }
 
-/// The file name of the library that the address is in, or nothing if it is in the program itself.
-fn library_of(address: *mut c_void) -> Option<String> {
+/// Where the function begins that this is a part of.
+fn function_at(address: u64) -> Option<u64> {
+    let mut base = 0;
+    // SAFETY: the table that this is read from stays for as long as the library is loaded, which it is while the thread is
+    // in it, and the libraries of a window stay until the end.
+    #[allow(unsafe_code)]
+    let function = unsafe { RtlLookupFunctionEntry(address, &raw mut base, None).as_ref() };
+    function.map(|function| base + u64::from(function.BeginAddress))
+}
+
+/// Where a function that others may call begins.
+fn begins(library: HMODULE, name: &str) -> Option<u64> {
+    let name = CString::new(name).ok()?;
+    // SAFETY: the name ends with a zero, and the library is loaded.
+    #[allow(unsafe_code)]
+    let function = unsafe { GetProcAddress(library, PCSTR(name.as_ptr().cast())) }?;
+    Some((function as *const c_void).addr() as u64)
+}
+
+/// The library that the address is in and the name of its file, or nothing if it is in the program itself.
+fn library_of(address: *mut c_void) -> Option<(HMODULE, String)> {
     let flags = GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT;
     let (mut library, mut program) = (HMODULE::default(), HMODULE::default());
     let mut path = [0; 512];
@@ -218,5 +238,5 @@ fn library_of(address: *mut c_void) -> Option<String> {
         return None;
     }
     let path = String::from_utf16_lossy(&path[..length as usize]);
-    Some(path.rsplit('\\').next().unwrap_or_default().to_owned())
+    Some((library, path.rsplit('\\').next().unwrap_or_default().to_owned()))
 }

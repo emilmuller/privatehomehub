@@ -168,7 +168,11 @@ pub const PARTS: [Part; 11] = [
         about: "the people at home, what is good to know about them, contacts and groups",
         names: &["people", "facts", "contacts", "groups"],
     },
-    Part { tool: "use_calendars", about: "whole calendars", names: &["calendars"] },
+    Part {
+        tool: "use_calendars",
+        about: "whole calendars, and with contacts who come to an event",
+        names: &["calendars", "guests"],
+    },
     Part { tool: "use_posts", about: "posts", names: &["posts"] },
     Part {
         tool: "use_photos",
@@ -372,15 +376,15 @@ pub static DEEDS: &[Deed] = &[
         "/arrangement/pages",
         Looks,
         "",
-        "All pages of the app with their keys. Those pinned to Home come first, in their order, and the others by name.",
+        "All pages of the app with their keys, in the order of the bar on Home.",
     ),
     deed(
         "app.change",
         "POST",
         "/customizations",
         Shared,
-        "{ pages?: { [key]: { pinned?: boolean /* to Home */, hidden?: boolean, name?: string /* empty for the usual one */, icon?: string } }, order?: string[] /* keys of everything pinned to Home; other pages are listed by name */, reset?: boolean /* back to how the app came */, for_everyone?: boolean, why: string }",
-        "Pins pages to Home, puts these in order, and hides or renames pages, for this person or for everyone, which only administrators can do. The keys are in app.pages. Every app follows at once. Take it back with app.undo and the id in the answer.",
+        "{ pages?: { [key]: { hidden?: boolean, name?: string /* empty for the usual one */, icon?: string } }, order?: string[] /* keys of the pages that come first; the others stay in their order after them */, reset?: boolean /* back to how the app came */, for_everyone?: boolean, why: string }",
+        "Puts the pages on the bar on Home in order, and hides or renames them, for this person or for everyone, which only administrators can do. The keys are in app.pages. Every app follows at once. Take it back with app.undo and the id in the answer.",
     )
     .tells(Tells::HomeIf("for_everyone")),
     deed(
@@ -464,6 +468,28 @@ pub static DEEDS: &[Deed] = &[
     )
     .tells(Tells::WhoeverSeesIt("/shares/calendars/{id}")),
     deed("calendars.delete", "DELETE", "/calendars/{id}", Final, "{ id }", "With all events in it."),
+    deed(
+        "guests.add",
+        "PUT",
+        "/calendar/events/{id}/guests/{contact}",
+        Shared,
+        "{ id: id of the event, contact: id from contacts.find }",
+        "Adds a contact to an event that is there already. Of one that repeats, it is every time. Only those who can see \
+         both the event and the contact see that they come. For people at home, use save_event instead. Undo it with \
+         guests.remove.",
+    )
+    .says_who()
+    .tells(Tells::WhoeverSeesIt("/calendar/events/{id}/guests/{contact}")),
+    deed(
+        "guests.remove",
+        "DELETE",
+        "/calendar/events/{id}/guests/{contact}",
+        Shared,
+        "{ id: id of the event, contact: id }",
+        "Undo it with guests.add.",
+    )
+    .says_who()
+    .tells(Tells::WhoeverSeesIt("/calendar/events/{id}/guests/{contact}")),
     // What the hub noticed
     deed(
         "notices.list",

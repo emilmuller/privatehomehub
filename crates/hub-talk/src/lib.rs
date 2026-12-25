@@ -35,7 +35,7 @@ mod show;
 
 use std::{collections::HashMap, sync::Arc};
 
-use hub_homes::{Homes, HomesError};
+use hub_homes::{Homes, HomesError, Parcel};
 use hub_live::Live;
 use hub_protocol::{Comment, HubKey, LONGEST_COMMENT, NewComment, ProblemCode, Who};
 use hub_web::ApiError;
@@ -190,10 +190,12 @@ pub async fn say<S: Subject>(subject: &S, me: &Me, thing: Uuid, new: NewComment)
             .execute(&books.pool)
             .await?;
             subject.books().tell_homes(&homes);
+            books.homes.sent(me.user, homes, &Parcel::Comment);
         }
         Thing::There { home, theirs } => {
             let word = Word { person: me.person, name, act: Act::Say { id, text, at } };
             between::send(subject, home, theirs, word).await?;
+            books.homes.sent(me.user, [home], &Parcel::Comment);
         }
     }
     Ok(comment)
@@ -247,9 +249,15 @@ pub async fn set_heart<S: Subject>(subject: &S, me: &Me, thing: Uuid, on: bool) 
             };
             query.execute(&books.pool).await?;
             subject.books().tell_homes(&homes);
+            if on {
+                books.homes.sent(me.user, homes, &Parcel::Comment);
+            }
         }
         Thing::There { home, theirs } => {
             between::send(subject, home, theirs, Word { person: me.person, name, act: Act::Heart { on } }).await?;
+            if on {
+                books.homes.sent(me.user, [home], &Parcel::Comment);
+            }
         }
     }
     Ok(())

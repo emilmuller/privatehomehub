@@ -579,6 +579,7 @@ impl Talk {
             call: None,
             state,
             problem: None,
+            asks: None,
             model: None,
             project: None,
             computer: None,

@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 
 use hub_home::{Home, activity::Kept};
 use hub_protocol::{
-    Audience,
+    Audience, Person,
     activity::{Activity, By, Filter, Item, ModelRequest, Sent, State},
     changes::Change,
 };
@@ -71,7 +71,11 @@ impl History {
                 .into_iter()
                 .partition(|change| alone.contains(&change.id));
             items.extend(own.into_iter().map(only_changes));
-            items.extend(kept.into_iter().map(|(audience, entry)| item(audience, entry, &mut came)));
+            let people: HashMap<Uuid, Person> = match kept.iter().any(|(_, entry)| entry.entry.person.is_some()) {
+                true => self.family.people().await?.into_iter().map(|person| (person.id, person)).collect(),
+                false => HashMap::new(),
+            };
+            items.extend(kept.into_iter().map(|(audience, entry)| item(audience, entry, &people, &mut came)));
             before = next;
             if next.is_none() || items.len() >= PAGE / 2 {
                 break;
@@ -138,7 +142,7 @@ fn only_changes(change: Change) -> Item {
     }
 }
 
-fn item(audience: Audience, kept: Kept, changes: &mut Vec<Change>) -> Item {
+fn item(audience: Audience, kept: Kept, people: &HashMap<Uuid, Person>, changes: &mut Vec<Change>) -> Item {
     let Kept { id, at, times, entry, requests } = kept;
     let mut sent = entry.sent;
     // What a model reads leaves the home as well, if it runs somewhere else.
@@ -155,8 +159,12 @@ fn item(audience: Audience, kept: Kept, changes: &mut Vec<Change>) -> Item {
     Item {
         id,
         at,
-        by: if entry.by_assistant { By::Assistant } else { By::Hub },
-        person: None,
+        by: match entry.person {
+            _ if entry.by_assistant => By::Assistant,
+            Some(_) => By::Person,
+            None => By::Hub,
+        },
+        person: entry.person.and_then(|person| people.get(&person).cloned()),
         title: entry.title,
         times,
         amount: entry.amount,

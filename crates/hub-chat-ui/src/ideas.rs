@@ -8,7 +8,7 @@ use hub_client::{
     Error,
     protocol::ai::{AiEvent, Answer, Idea, IdeaOutcome, Ideas, NOT_NOW, Report},
 };
-use hub_ui::{ActiveStyle, Button, Card, Icon, StyledText, fold_arrow, row, smooth};
+use hub_ui::{ActiveStyle, Button, Card, Icon, StyledText, fold_arrow, in_order, row, smooth};
 use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
 
@@ -143,7 +143,7 @@ impl Noticed {
         let shown: Vec<_> = ideas.ideas.iter().filter(matters).collect();
         let most = if self.shows_all { shown.len() } else { AT_FIRST };
         let is_more = shown.len() > most || (!self.shows_all && shown.len() < ideas.ideas.len());
-        let rows: Vec<_> = shown.iter().take(most).map(|idea| self.idea(idea, cx)).collect();
+        let rows: Vec<_> = shown.iter().take(most).map(|idea| (idea.id, self.idea(idea, cx))).collect();
 
         let is_looking = self.is_looking || ideas.is_looking;
         let said = match &self.looked {
@@ -171,7 +171,7 @@ impl Noticed {
                 },
             )))
         });
-        Card::new().flush().child(look).children(rows).children(more).into_any_element()
+        Card::new().flush().child(look).child(in_order("ideas", px(0.), rows)).children(more).into_any_element()
     }
 
     fn idea(&self, idea: &Idea, cx: &Context<Self>) -> AnyElement {
