@@ -54,6 +54,13 @@ fn page_of(seen: &Seen) -> WebPage {
     WebPage { address: seen.address.clone(), title: seen.title.clone(), ..WebPage::default() }
 }
 
+/// Where a website begins, with nothing in the address that somebody could have put there.
+fn front_page(address: &str, site: &str) -> String {
+    let scheme = address.split_once("://").map_or("https", |(scheme, _)| scheme);
+    let port = reqwest::Url::parse(address).ok().and_then(|url| url.port()).map(|port| format!(":{port}"));
+    format!("{scheme}://{site}{}/", port.unwrap_or_default())
+}
+
 /// What the page looks like now, for people.
 async fn picture(recorder: Option<&Recorder>, tab: &Tab) -> Option<Kept> {
     let recorder = recorder?;
@@ -441,9 +448,14 @@ impl Job for BrowserTakeOver {
             if !acts_as_them(work) {
                 return Err(Failure("Nobody can sign in here".into()));
             }
+            let open = work.account.hub.browsers.current(work.talk.shown.id).await;
+            let shown: Option<String> = match &open {
+                Some(tab) => Some(tab.lock().await.address().await?.into()),
+                None => None,
+            };
             let address = match &input.url {
                 Some(url) => websites::complete(url).ok_or_else(|| Failure(format!("{url} isn't a web address")))?,
-                None => open(work).await?.lock().await.address().await?.into(),
+                None => shown.clone().ok_or_else(|| Failure("No page is open to sign in to".into()))?,
             };
             let site = hub_sites::site(&address).ok_or_else(|| Failure("No page is open to sign in to".into()))?;
             // They only see that they sign in, and not what the address does.
@@ -452,6 +464,9 @@ impl Job for BrowserTakeOver {
                     "Use the address of the page on which they sign in, or of the first page there".into(),
                 ));
             }
+            // An address can pass on what this conversation knows, and they only see whose website it is.
+            let could_tell = shown.as_ref() != Some(&address) && permission_to_open(work, &address).await?.is_some();
+            let address = if could_tell { front_page(&address, &site) } else { address };
             return Ok(Some(WaitsFor::TakeOver { what, site: hub_sites::readable(&site), sign_in: Some(address) }));
         }
         let tab = open(work).await?;

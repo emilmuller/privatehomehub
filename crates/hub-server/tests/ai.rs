@@ -5036,6 +5036,7 @@ async fn a_word_from_an_email_reaches_nobody_else() {
         ("send_message", json!({ "to": "Anna", "text": WORD })),
         ("web_fetch", json!({ "url": page })),
         ("browser_open", json!({ "url": page })),
+        ("browser_take_over", json!({ "what": "Sign in", "signs_in": true, "url": page })),
         (
             "create_schedule",
             json!({
@@ -5066,6 +5067,14 @@ async fn a_word_from_an_email_reaches_nobody_else() {
             "run_script" => assert!(all[1].1 && all[1].0.contains("needs permission"), "{all:?}"),
             // A draft is for Emil alone.
             "write_mail" => assert!(!all[1].1, "{all:?}"),
+            // They only see where they sign in, so that is all that the website gets.
+            "browser_take_over" => {
+                let sign_in = after.calls.iter().find_map(|call| match &call.waits_for {
+                    Some(WaitsFor::TakeOver { sign_in, .. }) => sign_in.clone(),
+                    _ => None,
+                });
+                assert_eq!(sign_in.as_deref(), Some("http://127.0.0.1:9/"), "{all:?}");
+            }
             _ => assert!(asks, "{tool} did not ask: {all:?}"),
         }
     }
