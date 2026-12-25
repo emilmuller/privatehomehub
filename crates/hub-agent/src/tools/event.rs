@@ -112,7 +112,7 @@ impl Job for SaveEvent {
     type Input = EventInput;
     const NAME: &'static str = "save_event";
     const ABOUT: &'static str = "Adds an event to a calendar, or changes one. It tells you what that leads to, such as \
-        that somebody is somewhere else then.";
+        that someone is somewhere else then.";
     const CHANGES: bool = true;
     const UNASKED: Option<Area> = Some(Area::Plans);
 
@@ -536,7 +536,7 @@ mod tests {
         assert_eq!(read(&format!("RRULE:{rule}")), Ok(Some(Repeat::Rule { rule })));
         let when = When::Days { first: from, last: from };
         let words = |text| hub_calendar::describe(&when, &read(text).unwrap().unwrap());
-        assert_eq!(words("easter-sunday -3"), "Every year, 3 days before Easter Sunday");
+        assert_eq!(words("easter-sunday -10"), "Every year, 10 days before Easter Sunday");
         assert_eq!(words("full-moon"), "Every full moon");
         assert!(read("every tuesday").unwrap_err().contains("neither"));
     }

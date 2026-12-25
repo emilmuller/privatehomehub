@@ -42,7 +42,7 @@ use hub_client::{
             record::{self, Did, Record},
         },
         apps::{Access, Allowed},
-        calendar::{Calendar, CalendarContent, CalendarDetails, EventDetails, NewCalendar},
+        calendar::{Calendar, CalendarContent, CalendarDetails, EventDetails, NewCalendar, Participant, Reply},
         customize::{CustomizationState, Customize},
         homes::{self, CALENDARS, SCREENS},
         mail::{
@@ -1306,7 +1306,7 @@ async fn it_does_by_itself_only_what_can_be_undone() {
     assert!(!of_the_household.is_empty());
     let offered = of_the_household[0]["tools"].to_string();
     assert!(offered.contains("\"change_data\"") && offered.contains("\"report\""), "{offered}");
-    assert!(!offered.contains("\"use_hub\"") && !offered.contains("\"create_schedule\""), "{offered}");
+    assert!(!offered.contains("\"use_app\"") && !offered.contains("\"create_schedule\""), "{offered}");
     let refused = of_the_household.iter().any(|seen| seen.to_string().contains("can be undone, and not"));
     assert!(refused, "{of_the_household:#?}");
     let is_kept = of_the_household.iter().any(|seen| seen.to_string().contains("People have entered name in entities"));
@@ -4600,7 +4600,7 @@ async fn details_about_a_child_stay_with_its_parents() {
     assert_eq!(refusal(leo.remove_fact(known[0].id).await.unwrap_err()), ProblemCode::NotFound);
     let taken = Fact { audience: Audience::Home, ..known[0].clone() };
     leo.save_fact(&Fact { value: "Mine".into(), ..taken }).await.unwrap();
-    assert!(anna.facts(child).await.unwrap().contains(&known[0]), "what others write with its id changes nothing");
+    assert!(anna.facts(child).await.unwrap().contains(&changed_fact), "what others write with its id changes nothing");
     let (text, _) = uses(&leo, "use_people", deed("facts.list", json!({ "person": child }))).await;
     assert!(!text.contains(NUMBER) && !text.contains("Nuts"), "{text}");
     tokio::time::sleep(Duration::from_secs(3)).await;
