@@ -288,6 +288,7 @@ flowchart LR
 | `hub-day-ui` | The day on Home: a sentence, a line, and what needs somebody |
 | `hub-house-ui` | The page with the house, devices anywhere else, and the page where administrators add plugins |
 | `hub-papers-ui` | What came out of a letter, with the buttons to decide, for every page that shows one. |
+| `hub-find-ui` | What the hub has found, for every page that shows it: a line for each hit, the dialog that chooses a source, and an entry of the database that no page shows |
 | `hub-wiki-ui` | The wiki: the list of its pages, a page with its sources and earlier versions, the editor, and the memories. `blocks` turns the lines of a page into paragraphs and lists, and draws nothing. |
 | `hub-mail-ui` | The mail of whoever is signed in: conversations, writing, and letting the hub into a mailbox |
 | `hub-accounts-ui` | The form with which people let the hub into an account at another service, whatever it is for |
@@ -314,7 +315,8 @@ Everything in the hub can be found by its words and by what it means, by people 
 - `Home::leave_out_of_search` keeps out columns that nobody looks for, and those that change all the time, such as the state of a lamp. Call it where the feature brings its tables.
 - A feature with a database of its own implements `hub_index::Source` and hands it to `Index::add` in `hub-server/src/lib.rs`, before `add_homes`. It lists what there is, reads it out, and says what is still there. Whenever something changes, it calls `index.changed(source, audience, ids)`.
 - `Thing::with` has the ids of what a thing has to do with, such as the people and the album of a photo or the mailbox of a mail. A search can ask for any of them (`Find::with`), so there is no second search for one kind of thing. If something has others inside, such as a folder, `Source::inside` says which, and `Source::connected` says what somebody has connected with it, such as the things of a project.
-- `Section::opens` shows the thing in the app when somebody chooses it in the search, on a page of the wiki or in an answer of the AI. It gets a `Reference` (the source, the kind and the id) and says whether this section shows such things.
+- `Section::opens` shows the thing in the app when somebody chooses it in the search, on a page of the wiki or in an answer of the AI. It gets a `Reference` (the source, the kind and the id) and says whether this section shows such things. What no section shows, such as a row of a table that the AI made, opens in a dialog with everything that it says (`hub-find-ui/src/entry.rs`, `POST /v1/search/entry`). `Source::read_out` puts that into columns, and otherwise it is what the search reads.
+- Anything that can be found can also be a source in [the wiki](#the-wiki), without another line of code. `Source::is_evidence` says no for what the AI writes itself.
 
 ### Noticing something
 
@@ -481,7 +483,7 @@ The index can be made again at any time. It is in no backup and no restore point
 
 `hub-wiki` keeps what the family and each person know, after Andrej Karpathy's idea of an [LLM wiki](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f): the AI reads what comes in and keeps pages up to date, so that nobody has to work out the same thing twice. It does not cover everything. The search does that. The pages are about what people come back to, and they are a map: for anything that matters, the AI looks at the source.
 
-**Everything rests on something.** A source is a *memo* (what was kept from a talk, with the very words), a thing that another part of the hub keeps, named by its id and never by its path or name, a page on the web with a copy of what it said, or a person who wrote it down themselves. Pages, conversations with the AI and its skills are no sources, or it would prove itself right. When the keeper writes a line, it quotes the words of the source, and `check.rs` refuses a quote that is not there and a number or day that no source has.
+**Everything rests on something.** A source is a *memo* (what was kept from a talk, with the very words), a thing that another part of the hub keeps, named by its id and never by its path or name, a page on the web with a copy of what it said, or a person who wrote it down themselves. Pages, conversations with the AI and its skills are no sources, or it would prove itself right (`Source::is_evidence`). People add sources, too (`naming.rs`): they search for anything in the hub or paste the address of a web page, which the hub reads and keeps. They are only offered what everyone who sees the page can see (`Find::source_for`), and the hub checks that again when they choose it. When the keeper writes a line, it quotes the words of the source, and `check.rs` refuses a quote that is not there and a number or day that no source has.
 
 **A page is a list of lines.** A line never changes. It ends, and another one begins, each with the version of the page in which that happened. So every version can be shown, and nothing is ever written over. The keeper changes single lines, only its own, and cannot touch what a person wrote. If a source says otherwise, it adds a line *against* it, and a person says which one is right.
 

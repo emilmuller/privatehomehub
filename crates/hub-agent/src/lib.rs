@@ -77,6 +77,7 @@ use hub_files::Files;
 use hub_home::{Home, Journal, PrivateHomes, RestorePoints};
 use hub_homes::Homes;
 use hub_index::Index;
+use hub_internet::Internet;
 use hub_live::Live;
 use hub_notice::Notices;
 use hub_plugins::Plugins;
@@ -99,7 +100,6 @@ use post::Post;
 use settings::{Settings, Wishes};
 use spending::Spending;
 use standins::{Candidate, Standins};
-use tools::Web;
 use websites::Seal;
 use whereabouts::Whereabouts;
 
@@ -166,7 +166,7 @@ pub struct Shared {
     settings: Settings,
     spending: Spending,
     standins: Standins,
-    web: Web,
+    internet: Internet,
     engines: Engines,
     browsers: Browsers,
     seal: Seal,
@@ -353,7 +353,7 @@ impl Agents {
             seal: Seal::new(setup.safe.clone()),
             settings: Settings::open(setup.settings_file, setup.safe)?,
             standins: Standins::default(),
-            web: Web::new(setup.only_public_web)?,
+            internet: Internet::new(setup.only_public_web)?,
             engines: Engines::new()?,
             browsers: Browsers::new(
                 setup.browser_folder,

@@ -35,6 +35,10 @@ pub struct Find {
     /// The newest first, instead of the best.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub is_newest_first: bool,
+    /// Only what can be a source on a page of the wiki that these people read: all of them can see it, the assistant may
+    /// read it, and did not write it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_for: Option<Audience>,
 }
 
 fn is_zero(number: &u32) -> bool {
@@ -84,6 +88,31 @@ pub struct Found {
     pub private: bool,
     /// How good it is, from 0 to 1.
     pub score: f32,
+}
+
+/// Asks for one thing, which another part of the hub or a search has named.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Named {
+    /// The part of the hub that keeps it, as in [`Found::source`].
+    pub source: String,
+    pub id: Uuid,
+}
+
+/// Everything that the hub can tell about one thing.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Entry {
+    /// Without a text.
+    pub about: Found,
+    /// In the order in which people read them.
+    pub parts: Vec<EntryPart>,
+}
+
+/// A page of a document, a comment, or a column of a row in the database.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EntryPart {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    pub text: String,
 }
 
 /// Which models the search uses. The owner chooses them for the whole hub.
