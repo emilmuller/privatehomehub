@@ -206,7 +206,7 @@ impl Job for BrowseMail {
 
 #[derive(Deserialize, JsonSchema)]
 pub struct ReadMailInput {
-    /// The id of a conversation.
+    /// The id of a conversation, or of a mail in it.
     id: Uuid,
     /// The id of one mail in it, to read all of it, with the earlier mails that it repeats.
     #[serde(default)]
@@ -333,7 +333,7 @@ pub enum Deed {
 
 #[derive(Deserialize, JsonSchema)]
 pub struct ChangeMailInput {
-    /// The ids of the conversations.
+    /// The ids of the conversations, or of mails in them.
     ids: Vec<Uuid>,
     what: Deed,
     /// The name of a folder of that mailbox.
