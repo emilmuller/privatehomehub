@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use hub_browser::{Browsers, Onlooker, Seen, Step, Tab};
+use hub_browser::{Along, BrowserError, Browsers, Deed, Seen, Step, Tab};
 use hub_protocol::ai::{
     ConversationKind,
     record::{Did, Kept, WebPage},
@@ -35,7 +35,8 @@ fn page_of(seen: &Seen) -> WebPage {
 /// What the page looks like now, for people.
 async fn picture(recorder: Option<&Recorder>, tab: &Tab) -> Option<Kept> {
     let recorder = recorder?;
-    let picture = tab.still().await.inspect_err(|error| tracing::debug!("There is no picture of a page: {error}"));
+    // Small enough to keep one for every step.
+    let picture = tab.picture(60).await.inspect_err(|error| tracing::debug!("There is no picture of a page: {error}"));
     recorder.keep("image/jpeg", &picture.ok()?).await
 }
 
@@ -46,15 +47,16 @@ struct Watcher {
     place: Option<Place>,
 }
 
-impl Onlooker for Watcher {
-    async fn begins(&mut self, tab: &Tab, step: &Step) {
-        let Some(recorder) = &self.recorder else { return };
-        let address = tab.address().await.map(String::from).unwrap_or_default();
-        let page = WebPage { address, ..WebPage::default() };
-        self.place = Some(recorder.begin(Did::Used { what: tab.describe(step).await, page, picture: None }));
+impl Along for Watcher {
+    async fn before(&mut self, deed: &Deed) -> Result<(), BrowserError> {
+        if let Some(recorder) = &self.recorder {
+            let page = WebPage { address: deed.address.clone(), ..WebPage::default() };
+            self.place = Some(recorder.begin(Did::Used { what: deed.words(), page, picture: None }));
+        }
+        Ok(())
     }
 
-    async fn done(&mut self, tab: &Tab) {
+    async fn after(&mut self, _: &Deed, tab: &Tab) {
         let Some((recorder, place)) = self.recorder.as_deref().zip(self.place.take()) else { return };
         let kept = picture(Some(recorder), tab).await;
         recorder.change(place, |did| {
@@ -201,7 +203,7 @@ impl Job for BrowserUse {
         let tab = open(work).await?;
         let mut tab = tab.lock().await;
         let mut watcher = Watcher { recorder: recorder::current(), place: None };
-        let problem = tab.act_and_tell(&input.steps, &mut watcher).await.err();
+        let problem = tab.act_with(&input.steps, &mut watcher).await.err();
         // The one that didn't work is still open.
         if let Some((recorder, place)) = watcher.recorder.zip(watcher.place) {
             recorder.end(place, problem.as_ref().map(ToString::to_string));

@@ -1,16 +1,21 @@
 //! A browser without a window, for the AI.
 //!
 //! It uses a browser that is installed already, such as Chrome or Edge, and gives every conversation a clean one that
-//! forgets everything afterwards. The AI reads a page as text in which everything that can be used has a number, and
+//! forgets everything afterwards. Where somebody is signed in, a [`Profile`] remembers that: a browser of its own for one
+//! person and one website, which the AI can use nowhere else. The AI reads a page as text in which everything that can be used has a number, and
 //! uses it with a real pointer and real keys.
 //!
 //! - [`Browsers`] starts and stops the program.
 //! - [`Tab`] is what one conversation looks at, and [`View`] shows it to people while it is used.
+//! - [`Along`] sees every step before it happens and can stop it.
+//! - `kept` is what a profile remembers, encrypted while nobody uses it.
 //! - `gate` decides how far its pages may reach, which is never to other devices at home.
 //! - `page.js` reads pages.
 
 mod cdp;
+mod deed;
 mod gate;
+mod kept;
 mod keys;
 mod program;
 mod tab;
@@ -23,19 +28,23 @@ use std::{
     time::{Duration, Instant},
 };
 
-use serde_json::json;
 use tokio::sync::Mutex;
 use uuid::Uuid;
 
+pub use deed::{Alone, Along, Deed, Plan, Target};
 pub use gate::{Internet, Reach, is_this_computer};
 pub use hub_protocol::ai::page::{Step, Way};
+pub use kept::{Keep, Profile};
 pub use keys::Held;
-use program::Program;
-pub use tab::{Onlooker, Seen, Tab};
+use program::{Program, Start};
+use tab::Home;
+pub use tab::{Seen, Tab};
 pub use view::{Press, Sight, Size, View};
 
 /// Nobody comes back to a page after this, and a browser takes up a lot of memory.
 const IDLE: Duration = Duration::from_secs(10 * 60);
+/// Unless somebody is asked about it. People do not look at their phones all the time.
+const ASKED: Duration = Duration::from_secs(12 * 60 * 60);
 
 #[derive(Debug, thiserror::Error)]
 pub enum BrowserError {
@@ -54,17 +63,35 @@ pub enum BrowserError {
 
 pub type Result<T> = std::result::Result<T, BrowserError>;
 
+/// The profile a browser runs with, or nothing for the clean one.
+type Whose = Option<Uuid>;
+
 struct Open {
     tab: Arc<Mutex<Tab>>,
+    /// The same for whoever looks on, who must not wait until the AI is done with a step.
     view: View,
     used: Instant,
 }
 
 #[derive(Default)]
 struct Inner {
-    program: Option<Program>,
-    /// By conversation.
-    open: HashMap<Uuid, Open>,
+    /// Held on its own while a browser starts or ends, so that nobody waits for the browser of somebody else.
+    programs: HashMap<Whose, Arc<Mutex<Option<Program>>>>,
+    /// By conversation, which can have a page in several browsers.
+    open: HashMap<(Uuid, Whose), Open>,
+    /// Which of them a conversation is looking at.
+    front: HashMap<Uuid, Whose>,
+    is_tidied: bool,
+}
+
+impl Inner {
+    fn find(&mut self, conversation: Uuid, whose: Whose) -> Option<Arc<Mutex<Tab>>> {
+        let open = self.open.get_mut(&(conversation, whose))?;
+        open.used = Instant::now();
+        let tab = open.tab.clone();
+        self.front.insert(conversation, whose);
+        Some(tab)
+    }
 }
 
 /// Cheap to clone.
@@ -77,10 +104,15 @@ pub struct Browsers {
 }
 
 impl Browsers {
-    /// `folder` is emptied. `reach` is how far pages may go as long as nobody decides something else for a [`Tab`].
+    /// `folder` is emptied, except for what a profile left there, see [`Self::tidy`]. `reach` is how far pages may go as
+    /// long as nobody decides something else for a [`Tab`].
     pub fn new(folder: PathBuf, reach: Reach) -> Self {
         // Whatever is there is from a hub that was switched off at a bad moment.
-        let _ = std::fs::remove_dir_all(&folder);
+        for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
+            if !kept::is_folder(&entry.file_name().to_string_lossy()) {
+                let _ = std::fs::remove_dir_all(entry.path());
+            }
+        }
         Self { folder, reach, scale: 1., inner: Arc::default() }
     }
 
@@ -99,76 +131,199 @@ impl Browsers {
     /// The page a conversation is looking at, if it is looking at any.
     pub async fn current(&self, conversation: Uuid) -> Option<Arc<Mutex<Tab>>> {
         let mut inner = self.inner.lock().await;
-        let open = inner.open.get_mut(&conversation)?;
-        open.used = Instant::now();
-        Some(open.tab.clone())
+        let whose = *inner.front.get(&conversation)?;
+        inner.find(conversation, whose)
     }
 
-    /// To look on, also while the AI works with the page.
+    /// The same page for whoever looks on. It never waits for the AI.
     pub async fn view(&self, conversation: Uuid) -> Option<View> {
-        self.inner.lock().await.open.get(&conversation).map(|open| open.view.clone())
+        let inner = self.inner.lock().await;
+        let whose = *inner.front.get(&conversation)?;
+        inner.open.get(&(conversation, whose)).map(|open| open.view.clone())
     }
 
-    /// The same, with an empty page if there is none yet.
+    /// The person has pressed something on the page, which can have opened another one. Then that one is in front.
+    pub async fn follow(&self, conversation: Uuid) {
+        let Some(tab) = self.current(conversation).await else { return };
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        // While the AI does a step, it follows new pages itself.
+        if let Ok(mut tab) = tab.try_lock()
+            && let Err(error) = tab.follow().await
+        {
+            tracing::debug!("A new page couldn't be shown: {error}");
+        }
+    }
+
+    /// Nobody is asked about a step on this page any more, so it does not have to stay open for that.
+    pub async fn drop_plan(&self, conversation: Uuid) {
+        let inner = self.inner.lock().await;
+        let tabs: Vec<_> = inner.open.iter().filter(|((its, _), _)| *its == conversation).collect();
+        for (_, open) in tabs {
+            if let Ok(mut tab) = open.tab.try_lock() {
+                tab.drop_plan();
+            }
+        }
+    }
+
+    /// The page of a conversation in a browser that knows nobody. It is empty if there was none yet.
     pub async fn tab(&self, conversation: Uuid) -> Result<Arc<Mutex<Tab>>> {
+        self.open(conversation, None).await
+    }
+
+    /// The page of a conversation in the browser that remembers this.
+    pub async fn kept(&self, conversation: Uuid, profile: &Profile) -> Result<Arc<Mutex<Tab>>> {
+        self.open(conversation, Some(profile)).await
+    }
+
+    async fn open(&self, conversation: Uuid, profile: Option<&Profile>) -> Result<Arc<Mutex<Tab>>> {
+        let whose = profile.map(|profile| profile.id);
+        let slot = self.inner.lock().await.programs.entry(whose).or_default().clone();
+        let mut program = slot.lock().await;
+        if !program.as_mut().is_some_and(Program::is_running) {
+            self.inner.lock().await.open.retain(|(_, its), _| *its != whose);
+            let how = Start {
+                folder: &self.folder,
+                scale: self.scale,
+                profile: profile.map(|profile| (profile, &self.reach)),
+            };
+            *program = Some(Program::start(how).await?);
+        } else if let Some(tab) = self.inner.lock().await.find(conversation, whose) {
+            return Ok(tab);
+        }
+        let running = program.as_ref().ok_or(BrowserError::Gone)?;
+        let home = match profile {
+            Some(profile) => Home::Kept { gate: running.gate.clone(), sites: profile.sites.clone() },
+            None => Home::Clean(self.reach.clone()),
+        };
+        let tab = Tab::open(running.connection.clone(), home).await?;
+        let view = tab.view();
+        let tab = Arc::new(Mutex::new(tab));
         let mut inner = self.inner.lock().await;
-        if !inner.program.as_mut().is_some_and(Program::is_running) {
-            inner.open.clear();
-            inner.program = Some(Program::start(&self.folder, self.scale).await?);
+        inner.open.insert((conversation, whose), Open { tab: tab.clone(), view, used: Instant::now() });
+        inner.front.insert(conversation, whose);
+        if !std::mem::replace(&mut inner.is_tidied, true) {
             tokio::spawn(close_when_idle(Arc::downgrade(&self.inner)));
         }
-        if let Some(open) = inner.open.get_mut(&conversation) {
-            open.used = Instant::now();
-            return Ok(open.tab.clone());
-        }
-        let connection = inner.program.as_ref().ok_or(BrowserError::Gone)?.connection.clone();
-        let tab = Tab::open(connection, self.reach.clone()).await?;
-        let (view, tab) = (tab.view(), Arc::new(Mutex::new(tab)));
-        inner.open.insert(conversation, Open { tab: tab.clone(), view, used: Instant::now() });
         Ok(tab)
     }
 
-    /// Forgets the page of a conversation, and everything it has left behind.
+    /// Forgets the pages of a conversation, and everything they have left behind in the clean browser.
     pub async fn close(&self, conversation: Uuid) {
         let mut inner = self.inner.lock().await;
-        let Some(open) = inner.open.remove(&conversation) else { return };
-        if let Some(program) = &inner.program {
-            let context = open.tab.lock().await.context.clone();
-            let context = json!({ "browserContextId": context });
-            let _ = program.connection.call(None, "Target.disposeBrowserContext", context).await;
+        inner.front.remove(&conversation);
+        let closed: Vec<Open> =
+            inner.open.extract_if(|(its, _), _| *its == conversation).map(|(_, open)| open).collect();
+        drop(inner);
+        for open in closed {
+            open.tab.lock().await.close().await;
         }
+    }
+
+    /// Writes down now what a profile remembers, for example when somebody has just signed in.
+    pub async fn note(&self, profile: Uuid) {
+        let slot = self.inner.lock().await.programs.get(&Some(profile)).cloned();
+        if let Some(slot) = slot
+            && let Some(program) = slot.lock().await.as_ref()
+        {
+            program.note_cookies().await;
+        }
+    }
+
+    /// Encrypts what profiles have left in the folder, if the hub was switched off at a bad moment. What belongs to none
+    /// of these is removed.
+    pub async fn tidy(&self, all: &[Profile]) {
+        for id in kept::left_in(&self.folder) {
+            let slot = self.inner.lock().await.programs.entry(Some(id)).or_default().clone();
+            let program = slot.lock().await;
+            if program.is_some() {
+                continue;
+            }
+            let folder = kept::folder(&self.folder, id);
+            let result = match all.iter().find(|profile| profile.id == id) {
+                Some(profile) => kept::close(profile, &folder).await,
+                None => tokio::fs::remove_dir_all(&folder).await,
+            };
+            if let Err(error) = result {
+                tracing::error!("What a browser has left couldn't be put away: {error}");
+            }
+        }
+    }
+
+    /// Ends the browser of a profile, so that everything it remembers is encrypted. It can be used again.
+    pub async fn put_away(&self, profile: Uuid) {
+        if let Some(program) = self.take(profile).await.lock().await.take() {
+            program.stop().await;
+        }
+    }
+
+    /// Closes all pages in the browser of a profile and returns where the browser itself is.
+    async fn take(&self, profile: Uuid) -> Arc<Mutex<Option<Program>>> {
+        let mut inner = self.inner.lock().await;
+        let whose = Some(profile);
+        inner.open.retain(|(_, its), _| *its != whose);
+        inner.front.retain(|_, its| *its != whose);
+        inner.programs.entry(whose).or_default().clone()
+    }
+
+    /// Ends the browser of a profile and removes everything it has on the disk. What is kept is up to whoever keeps it.
+    pub async fn forget(&self, profile: Uuid) {
+        let slot = self.take(profile).await;
+        let mut program = slot.lock().await;
+        if let Some(program) = program.take() {
+            program.forget().await;
+        }
+        let _ = tokio::fs::remove_dir_all(kept::folder(&self.folder, profile)).await;
     }
 
     pub async fn stop(&self) {
         let mut inner = self.inner.lock().await;
         inner.open.clear();
-        if let Some(program) = inner.program.take() {
-            program.stop().await;
-        }
+        inner.front.clear();
+        let programs: Vec<_> = inner.programs.drain().map(|(_, slot)| slot).collect();
+        drop(inner);
+        let stop = async |slot: Arc<Mutex<Option<Program>>>| {
+            if let Some(program) = slot.lock().await.take() {
+                program.stop().await;
+            }
+        };
+        futures::future::join_all(programs.into_iter().map(stop)).await;
     }
 }
 
 async fn close_when_idle(inner: std::sync::Weak<Mutex<Inner>>) {
     loop {
         tokio::time::sleep(Duration::from_secs(30)).await;
-        let Some(inner) = inner.upgrade() else { return };
-        let mut inner = inner.lock().await;
-        let Some(connection) = inner.program.as_ref().map(|program| program.connection.clone()) else { return };
+        let Some(all) = inner.upgrade() else { return };
+        let mut inner = all.lock().await;
         // One that cannot be locked is being used right now.
-        let is_needed = |open: &Open| open.tab.try_lock().map_or(true, |tab| tab.is_watched());
-        let is_old = |open: &Open| open.used.elapsed() > IDLE && !is_needed(open);
-        let old: Vec<Uuid> = inner.open.iter().filter(|(_, open)| is_old(open)).map(|(id, _)| *id).collect();
-        for id in old {
-            if let Some(open) = inner.open.remove(&id) {
-                let context = open.tab.lock().await.context.clone();
-                let _ =
-                    connection.call(None, "Target.disposeBrowserContext", json!({ "browserContextId": context })).await;
+        let is_old = |open: &Open| match open.tab.try_lock() {
+            Ok(tab) => open.used.elapsed() > if tab.has_plan() { ASKED } else { IDLE } && !tab.is_watched(),
+            Err(_) => false,
+        };
+        let old: Vec<_> = inner.open.extract_if(|_, open| is_old(open)).collect();
+        for ((conversation, whose), _) in &old {
+            if inner.front.get(conversation) == Some(whose) {
+                inner.front.remove(conversation);
             }
         }
-        if inner.open.is_empty()
-            && let Some(program) = inner.program.take()
-        {
-            program.stop().await;
+        let programs: Vec<_> = inner.programs.iter().map(|(whose, slot)| (*whose, slot.clone())).collect();
+        drop(inner);
+        for (_, open) in old {
+            open.tab.lock().await.close().await;
+        }
+        for (whose, slot) in programs {
+            // While one starts, it has no page yet.
+            let Ok(mut program) = slot.try_lock() else { continue };
+            let is_used = all.lock().await.open.keys().any(|(_, its)| *its == whose);
+            if !is_used && let Some(program) = program.take() {
+                program.stop().await;
+            }
+        }
+        let mut inner = all.lock().await;
+        // Whoever else holds one is about to start its browser.
+        inner.programs.retain(|_, slot| Arc::strong_count(slot) > 1 || slot.try_lock().is_ok_and(|its| its.is_some()));
+        if inner.programs.is_empty() {
+            inner.is_tidied = false;
             return;
         }
     }

@@ -958,7 +958,7 @@ Nothing is hidden because of a doubt. The app shows it above the mail and in the
 - Passwords, codes and card numbers cannot be typed, whatever the AI wants. In a private conversation, using a page needs the person's permission for that website, because even the choice of a button tells it something.
 - `View` films a page for people while the AI uses it, and passes on what they do there with their own pointer and keys. Pictures only come when something on the page changes.
 - The person whose conversation it is sees the page live below the step (`watching.rs`, and `watch.rs` in `hub-chat-ui`). `/ai/conversations/{id}/browser` is an answer that stays open and brings pictures and news of the page. Whoever has a slow connection gets fewer pictures and no old ones, and nothing is filmed while nobody looks.
-- The browser listens on a port of the hub's computer while it runs. Somebody else with an account on that same computer could use it then, but would find nothing in it that belongs to anybody. Before it may be signed in somewhere, this has to become a pipe.
+- The hub speaks with the browser through a pipe. A port would let every other program on the hub's computer in.
 
 **For other AI apps** the hub speaks the Model Context Protocol at `/mcp`, behind the door for other apps (`mcp.rs`). They get a few of the tools our own AI has, and `ask_hub_ai`, which hands it a whole task that goes on when the other app is gone. What an app may do follows from what its person allowed, not from questions in between: without private things, the private database and the tools around it do not exist. Every request stands on its own, so there are no sessions to keep.
 
