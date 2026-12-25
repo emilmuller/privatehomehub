@@ -2,10 +2,10 @@
 
 use std::collections::HashMap;
 
-use hub_protocol::front::{ChosenBy, HomeOther, HomePlaced, HomeSize, Wish};
+use hub_protocol::front::{ChosenBy, HomeKind, HomeOther, HomePlaced, HomeSize, Wish};
 use serde::{Deserialize, Serialize};
 
-use crate::offer::{Offer, Worth, key};
+use crate::offer::{Offer, Worth, key, kind_name};
 
 /// More than this is no longer a page that somebody takes in at a glance.
 pub const MOST: usize = 6;
@@ -59,10 +59,10 @@ impl Table {
     pub fn by_rules(&self) -> Vec<Pick> {
         let before = |offer: &Offer| self.last.picks.iter().position(|pick| pick.key == offer.key()).unwrap_or(usize::MAX);
         let mut offers: Vec<&Offer> = self.offers.iter().filter(|offer| !offer.is_behind()).collect();
-        // The day itself is what people begin with, unless something cannot wait.
+        // The day itself is what people begin with. What cannot wait stands right beside it.
         let worth = |offer: &Offer| match offer.worth {
-            Worth::Urgent => 0,
-            _ if offer.thing.kind == hub_protocol::front::HomeKind::Day => 1,
+            _ if offer.thing.kind == HomeKind::Day => 0,
+            Worth::Urgent => 1,
             Worth::Matters => 2,
             Worth::Useful => 3,
             Worth::Usual => 4,
@@ -107,7 +107,11 @@ impl Table {
             Pick { why, ..pick.clone() }
         });
         let news = |offer: &Offer| Pick::by_rules(offer, offer.sizes[0]);
-        first.into_iter().map(news).chain(kept).chain(last.into_iter().map(news)).collect()
+        let mut picks: Vec<Pick> = kept.collect();
+        let at = after_the_day(picks.first().map(|pick| pick.key.as_str()));
+        picks.splice(at..at, first.into_iter().map(news));
+        picks.extend(last.into_iter().map(news));
+        picks
     }
 
     /// Puts together what is on Home. Whoever chose it can only choose what there is, in a size that it has. What
@@ -141,7 +145,7 @@ impl Table {
         // Whatever is urgent goes first. Nobody can say of it that they never want to see it.
         let is_missing = |offer: &&Offer| offer.worth == Worth::Urgent || self.wish(offer).show == Some(true);
         let (missing, rest): (Vec<_>, Vec<_>) = left.into_iter().partition(is_missing);
-        let mut first = 0;
+        let mut first = after_the_day(placed.first().map(|placed| kind_name(placed.thing.kind)));
         for offer in missing {
             if offer.worth == Worth::Urgent {
                 placed.insert(first, place(offer, None, "", ChosenBy::Rules));
@@ -179,6 +183,11 @@ impl Table {
         });
         (front, others.collect())
     }
+}
+
+/// Where something goes that has to be seen first.
+fn after_the_day(first: Option<&str>) -> usize {
+    usize::from(first == Some(kind_name(HomeKind::Day)))
 }
 
 pub fn may_be_behind(offer: &Offer) -> bool {

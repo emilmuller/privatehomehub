@@ -49,8 +49,10 @@ const NARROW: Pixels = px(620.);
 const SLIM: Pixels = px(960.);
 const WIDE: Pixels = px(1500.);
 /// The least and the most that a column is wide.
-const COLUMN: Pixels = px(280.);
+const COLUMN: Pixels = px(300.);
 const WIDEST: Pixels = px(420.);
+/// How much room the welcome needs.
+const HEADLINE: Pixels = px(560.);
 /// Between the columns, and between what is in them.
 const BETWEEN: Pixels = px(16.);
 const BELOW: Pixels = px(8.);
@@ -218,40 +220,66 @@ impl Home {
             placed.iter().enumerate().filter(|(_, placed)| placed.size != HomeSize::Background).collect();
         // What lights up under the pointer goes beyond the words, which begin where everything else does.
         let whole = room + INNER * 2.;
-        let side_by_side = on_page.iter().filter(|(_, placed)| placed.size != HomeSize::Large).count();
-        let (columns, column) = columns(whole, side_by_side);
+        let count = |is: fn(&HomePlaced) -> bool| on_page.iter().filter(|(_, placed)| is(placed)).count();
+        let has_day = count(is_headline) > 0;
+        let Columns { count: columns, width: column, day } =
+            Columns::new(whole, count(|placed| placed.size != HomeSize::Large), has_day);
         let mut is_all = true;
         let mut page = flow("things", whole)
             .gaps(BETWEEN, BELOW)
             .columns(columns, column)
             .from_bottom(self.is_on_picture);
         for (index, placed) in on_page {
-            let is_wide = placed.size == HomeSize::Large;
-            let width = if is_wide { whole } else { column };
+            let across = match placed.size {
+                HomeSize::Large if is_headline(placed) => day,
+                HomeSize::Large => columns,
+                _ => 1,
+            };
+            let width = if across >= columns { whole } else { (column + BETWEEN) * across as f32 - BETWEEN };
             let Some(content) = self.draw_thing(placed, width, window, cx) else {
                 is_all = false;
                 continue;
             };
             let content = self.by_hand(placed, index, width, content, cx);
-            let name = things::name(&placed.thing);
-            page = if is_wide { page.wide(name, content) } else { page.thing(name, content) };
+            page = page.thing(across, things::name(&placed.thing), content);
         }
         self.is_there |= self.front.read(cx).page().is_some() && (is_all || self.opened.elapsed() >= TOGETHER);
         self.is_there.then(|| page.into_any_element())
     }
 }
 
-/// How many columns there are, and how wide each one is. `count` is how many things are for them.
-fn columns(room: Pixels, count: usize) -> (usize, Pixels) {
-    let fit = (((room + BETWEEN) / (COLUMN + BETWEEN)).floor() as usize).clamp(1, 4);
-    let columns = match fit.min(count.max(1)) {
-        // One alone below the others looks lost.
-        fit if fit > 2 && count == fit + 1 => fit - 1,
-        fit => fit,
-    };
-    let width = (room + BETWEEN) / columns as f32 - BETWEEN;
-    // Where there is one because of a narrow window, it takes all of it.
-    (columns, if fit == 1 { width } else { width.min(WIDEST) }.floor())
+/// The welcome is as wide as its words, and something else can stand beside it.
+fn is_headline(placed: &HomePlaced) -> bool {
+    placed.thing.kind == HomeKind::Day && placed.size == HomeSize::Large
+}
+
+#[derive(Debug, PartialEq)]
+struct Columns {
+    count: usize,
+    /// How wide each one is.
+    width: Pixels,
+    /// How many of them the welcome takes.
+    day: usize,
+}
+
+impl Columns {
+    /// `things` is how many are for them, without the welcome.
+    fn new(room: Pixels, things: usize, has_day: bool) -> Self {
+        let fit = (((room + BETWEEN) / (COLUMN + BETWEEN)).floor() as usize).clamp(1, 4);
+        let wide = |count: usize| ((room + BETWEEN) / count as f32 - BETWEEN).floor();
+        // Where there is one because of a narrow window, it takes all of it.
+        let width = |count: usize| if fit == 1 { wide(1) } else { wide(count).min(WIDEST) };
+        let day = |count: usize| {
+            let takes = ((HEADLINE + BETWEEN) / (width(count) + BETWEEN)).ceil() as usize;
+            if has_day { takes.clamp(1, count) } else { 0 }
+        };
+        let count = match fit.min((things + day(fit)).max(1)) {
+            // One alone below the others looks lost.
+            count if count > 2 && !has_day && things == count + 1 => count - 1,
+            count => count,
+        };
+        Self { count, width: width(count), day: day(count) }
+    }
 }
 
 impl Render for Home {
@@ -329,14 +357,14 @@ impl Home {
                 this.pull(None, window, cx);
             }
         });
-        let home = cx.weak_entity();
+        let hands = self.hands();
         div()
             .id("home")
             .track_focus(&self.focus)
             .on_key_down(lets_go)
             // Whoever moves the pointer is looking.
             .on_mouse_move(cx.listener(|this, _, _, cx| this.front.update(cx, |front, _| front.touch())))
-            .right_click_menu(move |_, cx| by_hand::page_menu(&home, cx))
+            .right_click_menu(move |_, cx| by_hand::page_menu(&hands, cx))
             .on_drop(cx.listener(|this, held: &Held, _, cx| this.drop_it(held, cx)))
             .relative()
             .flex()
@@ -372,15 +400,26 @@ mod tests {
 
     #[test]
     fn there_are_as_many_columns_as_things_that_fill_them() {
-        let count = |room: f32, things: usize| columns(px(room), things).0;
-        assert_eq!(count(1200., 1), 1);
-        assert_eq!(count(1200., 3), 3);
-        assert_eq!(count(1200., 4), 4);
-        assert_eq!(count(900., 4), 2, "not three and one");
-        assert_eq!(count(1200., 5), 3, "not four and one");
+        let count = |room: f32, things: usize| Columns::new(px(room), things, false).count;
+        assert_eq!(count(1260., 1), 1);
+        assert_eq!(count(1260., 3), 3);
+        assert_eq!(count(1260., 4), 4);
+        assert_eq!(count(1000., 4), 2, "not three and one");
+        assert_eq!(count(1260., 5), 3, "not four and one");
         assert_eq!(count(500., 5), 1);
         // One thing in a wide window is not as wide as that.
-        assert_eq!(columns(px(1200.), 1).1, WIDEST);
-        assert_eq!(columns(px(500.), 1).1, px(500.));
+        assert_eq!(Columns::new(px(1200.), 1, false).width, WIDEST);
+        assert_eq!(Columns::new(px(500.), 1, false).width, px(500.));
+    }
+
+    #[test]
+    fn something_stands_beside_the_welcome_if_there_is_room() {
+        let columns = |room: f32| Columns::new(px(room), 4, true);
+        assert_eq!((columns(1800.).count, columns(1800.).day), (4, 2));
+        assert_eq!((columns(1184.).count, columns(1184.).day), (3, 2));
+        assert_eq!((columns(900.).count, columns(900.).day), (2, 2));
+        assert_eq!((columns(400.).count, columns(400.).day), (1, 1));
+        // A page with little on it does not have empty columns.
+        assert_eq!(Columns::new(px(1800.), 1, true).count, 3);
     }
 }

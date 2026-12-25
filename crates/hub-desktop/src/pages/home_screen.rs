@@ -2,7 +2,6 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Window, div, px};
 use hub_app::Section;
 use hub_client::protocol::front::{HomeKind, HomeThing, Wish};
-use hub_files_ui::PhotoOfTheDay;
 use hub_ui::{ActiveStyle, Card, Icon, Segmented, StyledText, page, row, switch};
 
 use crate::home::front::Front;
@@ -12,11 +11,8 @@ pub const HOME_SCREEN: Section = Section::new("home-screen", "Home screen", Icon
 })
 .setting();
 
-/// What is on Home: whether it is chosen automatically, what of it somebody always or never wants there, and the photo.
-struct HomeScreenPage {
-    front: Entity<Front>,
-    photo: Entity<PhotoOfTheDay>,
-}
+/// What is on Home: whether it is chosen automatically, and what of it somebody always or never wants there.
+struct HomeScreenPage(Entity<Front>);
 
 /// Something that can be on Home, whether it is there right now or not.
 struct Known {
@@ -29,18 +25,16 @@ impl HomeScreenPage {
     fn new(_: &mut Window, cx: &mut Context<Self>) -> Self {
         let front = Front::of(cx);
         cx.observe(&front, |_, _, cx| cx.notify()).detach();
-        let photo = cx.new(PhotoOfTheDay::new);
-        cx.observe(&photo, |_, _, cx| cx.notify()).detach();
-        Self { front, photo }
+        Self(front)
     }
 
     fn automatic(&self, cx: &mut Context<Self>) -> Card {
-        let is_on = self.front.read(cx).page().is_none_or(|page| page.automatic);
+        let is_on = self.0.read(cx).page().is_none_or(|page| page.automatic);
         let words = match is_on {
             true => "Home shows what matters at the moment. It doesn't change while you're looking at it.",
             false => "Home stays the same. Urgent items still show up.",
         };
-        let front = self.front.clone();
+        let front = self.0.clone();
         let turn = switch("automatic", if is_on { "On" } else { "Off" }, is_on, cx, move |is_on, _, cx| {
             front.update(cx, |front, cx| front.set_automatic(is_on, cx));
         });
@@ -51,7 +45,7 @@ impl HomeScreenPage {
 
     /// By name, so that nothing moves when something else is chosen.
     fn known(&self, cx: &App) -> Vec<Known> {
-        let Some(page) = self.front.read(cx).page() else { return vec![] };
+        let Some(page) = self.0.read(cx).page() else { return vec![] };
         let is_passing = |thing: &HomeThing| matches!(thing.kind, HomeKind::Notice | HomeKind::Private);
         let placed = page.things.iter().filter(|placed| !is_passing(&placed.thing)).map(|placed| Known {
             thing: placed.thing.clone(),
@@ -75,7 +69,7 @@ impl HomeScreenPage {
             let selected = CHOICES.iter().position(|choice| *choice == wish.show).unwrap_or(0);
             let id = SharedString::from(format!("show-{:?}-{}", thing.kind, thing.id));
             let (icon, words) = looks(thing.kind);
-            let front = self.front.clone();
+            let front = self.0.clone();
             let names = ["Automatic", "Always", "Never"].map(SharedString::from).to_vec();
             let pick = Segmented::of(id, names, selected, move |index, _, cx| {
                 front.update(cx, |front, cx| front.want(thing.clone(), |wish| wish.show = CHOICES[index], cx));
@@ -85,18 +79,6 @@ impl HomeScreenPage {
         });
         let rows: Vec<AnyElement> = rows.collect();
         rows.into_iter().fold(Card::new().flush(), Card::child)
-    }
-
-    fn photo(&self, cx: &App) -> Card {
-        const ROWS: [(Icon, &str, &str); 2] = [
-            (Icon::Photos, "Photos on Home", "Private photos aren't used unless you select them."),
-            (Icon::Clock, "Change photo", "To skip a photo, right-click it and select “Next photo”."),
-        ];
-        let color = cx.style().colors.text_secondary;
-        let choices = PhotoOfTheDay::choices(&self.photo, cx).into_iter().zip(ROWS).enumerate();
-        choices.fold(Card::new().flush(), |card, (index, (choice, (icon, title, words)))| {
-            card.child(row(icon.size(px(24.)).text_color(color), title, words, vec![choice], index == 0, cx))
-        })
     }
 }
 
@@ -134,8 +116,7 @@ impl Render for HomeScreenPage {
                 .child(automatic)
                 .when(has_things, |this| {
                     this.child(div().child(heading("Show on Home")).child(self.things(cx)))
-                })
-                .child(div().child(heading("Photos")).child(self.photo(cx))),
+                }),
             cx,
         )
     }

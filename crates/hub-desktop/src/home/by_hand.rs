@@ -5,13 +5,18 @@ use std::rc::Rc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, DragMoveEvent, Pixels, Point, SharedString, WeakEntity, Window, div, px,
+    AnyElement, App, Context, DragMoveEvent, Entity, Pixels, Point, SharedString, Window, div, px,
 };
-use hub_client::protocol::front::{HomeKind, HomePlaced, HomeSize, HomeThing};
+use hub_client::protocol::front::{HomeKind, HomePlaced, HomeSize, HomeThing, Wish};
+use hub_day_ui::Today;
 use hub_files_ui::PhotoOfTheDay;
 use hub_ui::{ActiveStyle, Button, Icon, Picked, RightClickMenu, StyledText, menu};
 
-use super::{Home, front::why, things::name};
+use super::{
+    Home,
+    front::{Front, why},
+    things::name,
+};
 use crate::{desk, pages::HOME_SCREEN, sections};
 
 /// Something on its way to another place.
@@ -46,7 +51,19 @@ type Run = Rc<dyn Fn(&mut Window, &mut App)>;
 /// What a menu offers, and what each of it does.
 type Offers = Vec<(Picked, Run)>;
 
+/// What the menus of Home need, which are also made while it is drawn.
+#[derive(Clone)]
+pub(super) struct Hands {
+    front: Entity<Front>,
+    photo: Entity<PhotoOfTheDay>,
+    today: Entity<Today>,
+}
+
 impl Home {
+    pub(super) fn hands(&self) -> Hands {
+        Hands { front: self.front.clone(), photo: self.photo.clone(), today: self.today.clone() }
+    }
+
     /// Lets somebody take hold of a thing, and puts what there is to do with it in a menu. `index` is where it stands.
     pub(super) fn by_hand(
         &self,
@@ -66,10 +83,9 @@ impl Home {
                 this.hold_over(thing, index, at, cx);
             }
         });
-        let home = cx.weak_entity();
         let options = {
-            let (home, placed) = (home.clone(), placed.clone());
-            move |cx: &mut App| thing_menu(&home, &placed, cx)
+            let (hands, placed) = (self.hands(), placed.clone());
+            move |cx: &mut App| thing_menu(&hands, &placed, cx)
         };
         // Whoever does not think of the right button finds the same here. A notice has a cross in this corner.
         let has_more = placed.thing.kind != HomeKind::Notice || placed.size == HomeSize::Small;
@@ -151,14 +167,14 @@ fn size_name(size: HomeSize) -> &'static str {
 
 /// Everything there is to do with one thing, and why it is there.
 fn thing_menu(
-    home: &WeakEntity<Home>,
+    hands: &Hands,
     placed: &HomePlaced,
     cx: &mut App,
 ) -> (Vec<Picked>, impl Fn(usize, &mut Window, &mut App) + 'static + use<>) {
-    let mut offers = of_its_own(home, placed, cx);
+    let mut offers = of_its_own(hands, placed, cx);
     // A notice is there until somebody does something about it, so there is nothing to choose.
     if placed.thing.kind != HomeKind::Notice {
-        offers.extend(wishes(home, placed));
+        offers.extend(wishes(hands, placed));
     }
     if let Some((first, _)) = offers.first_mut() {
         *first = first.clone().heading(why(placed));
@@ -168,20 +184,19 @@ fn thing_menu(
 }
 
 /// What only this kind of thing has.
-fn of_its_own(home: &WeakEntity<Home>, placed: &HomePlaced, cx: &mut App) -> Offers {
-    let Some(this) = home.upgrade() else { return vec![] };
+fn of_its_own(hands: &Hands, placed: &HomePlaced, cx: &mut App) -> Offers {
     match placed.thing.kind {
         HomeKind::Photo => {
-            let (options, act) = PhotoOfTheDay::offers(&this.read(cx).photo, cx);
+            let (options, act) = PhotoOfTheDay::offers(&hands.photo, cx);
             let act = Rc::new(act);
             let run = |index: usize| {
                 let act = act.clone();
-                does(move |window, cx| act(index, window.mouse_position(), window, cx))
+                does(move |_, cx| act(index, cx))
             };
             options.into_iter().enumerate().map(|(index, option)| (option, run(index))).collect()
         }
         HomeKind::Notice => {
-            let Some((options, choose)) = hub_day_ui::notice_choices(&this.read(cx).today, &placed.thing.id, cx) else {
+            let Some((options, choose)) = hub_day_ui::notice_choices(&hands.today, &placed.thing.id, cx) else {
                 return vec![];
             };
             let run = |index: usize| {
@@ -194,12 +209,10 @@ fn of_its_own(home: &WeakEntity<Home>, placed: &HomePlaced, cx: &mut App) -> Off
     }
 }
 
-fn wishes(home: &WeakEntity<Home>, placed: &HomePlaced) -> Offers {
-    let want = |change: fn(&mut hub_client::protocol::front::Wish)| {
-        let (home, thing) = (home.clone(), placed.thing.clone());
+fn wishes(hands: &Hands, placed: &HomePlaced) -> Offers {
+    let want = |change: fn(&mut Wish)| {
+        let (front, thing) = (hands.front.clone(), placed.thing.clone());
         does(move |_, cx| {
-            let Some(home) = home.upgrade() else { return };
-            let front = home.read(cx).front.clone();
             front.update(cx, |front, cx| front.want(thing.clone(), change, cx));
         })
     };
@@ -222,7 +235,7 @@ fn wishes(home: &WeakEntity<Home>, placed: &HomePlaced) -> Offers {
     offers.push((keep, if is_kept { want(|wish| wish.show = None) } else { want(|wish| wish.show = Some(true)) }));
     offers.push((
         Picked::from("Hide from Home").icon(Icon::Named("eye-off")),
-        want(|wish| *wish = hub_client::protocol::front::Wish { show: Some(false), ..Default::default() }),
+        want(|wish| *wish = Wish { show: Some(false), ..Default::default() }),
     ));
     if !placed.wish.is_empty() {
         let reset = Picked::from("Choose automatically").icon(Icon::Sparkle);
@@ -238,28 +251,26 @@ fn customize() -> (Picked, Run) {
 
 /// What a click beside everything offers: what there is to do with what is behind it all, and what else could be here.
 pub(super) fn page_menu(
-    home: &WeakEntity<Home>,
+    hands: &Hands,
     cx: &mut App,
 ) -> (Vec<Picked>, impl Fn(usize, &mut Window, &mut App) + 'static + use<>) {
-    let front = home.upgrade().map(|home| home.read(cx).front.clone());
-    let page = front.as_ref().and_then(|front| front.read(cx).page().cloned()).unwrap_or_default();
+    let page = hands.front.read(cx).page().cloned().unwrap_or_default();
     let mut offers = Offers::new();
     if let Some(behind) = page.things.iter().find(|placed| placed.size == HomeSize::Background) {
-        offers.extend(of_its_own(home, behind, cx));
-        offers.extend(wishes(home, behind));
+        offers.extend(of_its_own(hands, behind, cx));
+        offers.extend(wishes(hands, behind));
         if let Some((first, _)) = offers.first_mut() {
             *first = first.clone().heading(why(behind));
         }
     }
     let others = page.others.iter().filter(|other| !other.passing);
     for (index, other) in others.enumerate() {
-        let (front, thing) = (front.clone(), other.thing.clone());
+        let (front, thing) = (hands.front.clone(), other.thing.clone());
         let option = Picked::from(other.name.clone());
         let option = if index == 0 { option.heading("Add to Home").divided() } else { option };
         offers.push((
             option,
             does(move |_, cx| {
-                let Some(front) = &front else { return };
                 front.update(cx, |front, cx| front.want(thing.clone(), |wish| wish.show = Some(true), cx));
             }),
         ));

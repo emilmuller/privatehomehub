@@ -3,7 +3,7 @@
 use hub_front::{Offer, Offers, Worth};
 use hub_notice::{Answer, Asked};
 use hub_protocol::{
-    HomeShows, Space,
+    Space,
     front::{HomeKind, HomeSize},
 };
 use jiff::{ToSpan, civil::Date};
@@ -27,8 +27,8 @@ impl Files {
     async fn for_home(&self, asked: &Asked) -> Result<Option<Offer>> {
         let viewer = self.viewer(asked.user, asked.person, false).await?;
         let offer = Offer::new(HomeKind::Photo, "Photo", &[HomeSize::Background, HomeSize::Medium, HomeSize::Large]);
-        if self.home_choice(&viewer).await?.shows != HomeShows::Mix {
-            return Ok(Some(offer.facts("Photos that they chose").worth(Worth::Usual, "You chose photos for Home")));
+        if self.kept_on_home(viewer.user).await?.is_some() {
+            return Ok(Some(offer.facts("A photo that they chose").worth(Worth::Usual, "You chose this photo")));
         }
         let today = asked.today();
         let days: Vec<String> = (-AROUND..=AROUND)

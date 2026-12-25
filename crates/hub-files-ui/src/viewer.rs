@@ -17,7 +17,7 @@ use hub_app::{Account, Loaded, Thing, close_tab, failure, now_showing, on_change
 use hub_client::{
     Error, Session, Topic,
     protocol::{
-        Album, Destination, Face, File, FileDetails, HomeShows, Location, NewTag, Person, PreviewSize, Space, Tag,
+        Album, Destination, Face, File, FileDetails, Location, NewTag, Person, PreviewSize, Space, Tag,
         WallPhoto, Within,
     },
 };
@@ -953,7 +953,7 @@ impl Viewer {
             all.push((mine, |this, _, cx| this.keep(Space::Private, cx)));
         }
         if !self.photos[self.index].video && !fixed {
-            let show: Does = |this, _, cx| show_on_home(HomeShows::Photo(this.current()), cx);
+            let show: Does = |this, _, cx| show_on_home(this.current(), cx);
             all.push((Picked::from("Use on Home").icon(Icon::Home), show));
         }
         if self.outside.is_none() && self.photos[self.index].alike > 0 {

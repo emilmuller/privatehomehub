@@ -11,7 +11,7 @@ use gpui_kit::{
 use hub_app::{Account, DraggedFiles, ask_folder, can_undo, failure, gone, online, open};
 use hub_client::{
     Error, Session,
-    protocol::{ChangeFile, Destination, File, FileKind, HomeShows, NewFolder, Space},
+    protocol::{ChangeFile, Destination, File, FileKind, NewFolder, Space},
 };
 use hub_ui::{ActiveStyle, Button, Icon, Kind, Picked, StyledText, close_dialog, dialog_buttons, open_dialog};
 use uuid::Uuid;
@@ -283,7 +283,7 @@ impl Explorer {
             (Deed::Cut | Deed::Copy, _) => self.hold(files, deed == Deed::Cut, cx),
             (Deed::Share, _) => self.put(files, Target { space: Space::Household, folder: None }, false, cx),
             (Deed::Hide, _) => self.put(files, Target { space: Space::Private, folder: None }, false, cx),
-            (Deed::OnHome, [file, ..]) => show_on_home(HomeShows::Photo(file.id), cx),
+            (Deed::OnHome, [file, ..]) => show_on_home(file.id, cx),
             (Deed::OutOfPhotos | Deed::IntoPhotos, [file, ..]) => self.keep_out(file, deed == Deed::OutOfPhotos, cx),
             (Deed::Trash, _) => self.trash(files, cx),
             (Deed::BringBack, _) => self.bring_back(files, cx),

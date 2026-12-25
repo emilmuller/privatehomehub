@@ -1,7 +1,8 @@
 //! Puts things of different heights beside and below each other, the first ones first, and lets each glide to its new
 //! place when another one comes, goes or grows.
 //!
-//! Nobody says where something is: it goes into the column that has the most room, or takes all of them.
+//! Nobody says where something is: it goes into the column that has the most room, or takes several of them. What comes
+//! after something wide fills up what is left above that.
 
 use std::{collections::HashMap, time::Duration, time::Instant};
 
@@ -38,7 +39,8 @@ pub struct Flow {
 
 struct Thing {
     id: SharedString,
-    is_wide: bool,
+    /// How many columns it takes.
+    across: usize,
     content: AnyElement,
 }
 
@@ -61,43 +63,56 @@ impl Flow {
         self
     }
 
-    /// In one of the columns.
-    pub fn thing(self, id: impl Into<SharedString>, content: impl IntoElement) -> Self {
-        self.put(id, false, content)
-    }
-
-    /// As wide as the page.
-    pub fn wide(self, id: impl Into<SharedString>, content: impl IntoElement) -> Self {
-        self.put(id, true, content)
-    }
-
-    fn put(mut self, id: impl Into<SharedString>, is_wide: bool, content: impl IntoElement) -> Self {
-        self.things.push(Thing { id: id.into(), is_wide, content: content.into_any_element() });
+    /// As wide as so many columns with what is between them, or as the page if there are not that many.
+    pub fn thing(mut self, columns: usize, id: impl Into<SharedString>, content: impl IntoElement) -> Self {
+        self.things.push(Thing { id: id.into(), across: columns.max(1), content: content.into_any_element() });
         self
     }
 }
 
-/// Where everything goes, and how high all of it is. Takes the height of each thing, and whether it takes all columns.
-fn arrange(things: &[(Pixels, bool)], columns: usize, column: Pixels, gap: Size<Pixels>) -> (Vec<Point<Pixels>>, Pixels) {
-    let mut ends = vec![px(0.); columns];
-    let mut places = Vec::with_capacity(things.len());
-    for (height, is_wide) in things {
-        let at = if *is_wide {
-            0
-        } else {
-            // The first of those with the most room, so that things are read from left to right.
-            (0..columns).fold(0, |best, at| if ends[at] + px(0.5) < ends[best] { at } else { best })
-        };
-        let top = if *is_wide { ends.iter().copied().fold(px(0.), Pixels::max) } else { ends[at] };
-        places.push(point((column + gap.width) * at as f32, top));
-        // What has no height takes no room either.
-        let end = if *height > px(0.) { top + *height + gap.height } else { top };
-        match is_wide {
-            true => ends.fill(end),
-            false => ends[at] = end,
-        }
+/// How wide that many columns are.
+fn width(across: usize, columns: usize, column: Pixels, gap: Pixels, whole: Pixels) -> Pixels {
+    if across >= columns { whole } else { (column + gap) * across as f32 - gap }
+}
+
+/// Where everything goes, and how high all of it is. Takes the height of each thing, and how many columns it takes.
+fn arrange(
+    things: &[(Pixels, usize)],
+    columns: usize,
+    column: Pixels,
+    gap: Size<Pixels>,
+) -> (Vec<Point<Pixels>>, Pixels) {
+    /// Where the next thing would begin in each column, between two that take all of them.
+    struct Part {
+        ends: Vec<Pixels>,
+        /// Where the wide one below begins.
+        until: Option<Pixels>,
     }
-    let end = ends.into_iter().fold(px(0.), Pixels::max);
+    // The first of the places with the most room, so that things are read from left to right.
+    let most_room = |ends: &[Pixels], across: usize| {
+        let tops = ends.windows(across).map(|ends| ends.iter().copied().fold(px(0.), Pixels::max));
+        tops.enumerate().reduce(|best, next| if next.1 + px(0.5) < best.1 { next } else { best }).unwrap_or_default()
+    };
+    let mut parts = vec![Part { ends: vec![px(0.); columns], until: None }];
+    let mut places = Vec::with_capacity(things.len());
+    for (height, across) in things {
+        // What has no height takes no room either.
+        let after = |top: Pixels| if *height > px(0.) { top + *height + gap.height } else { top };
+        let last = parts.len() - 1;
+        if *across >= columns {
+            let top = parts[last].ends.iter().copied().fold(px(0.), Pixels::max);
+            parts[last].until = Some(top);
+            parts.push(Part { ends: vec![after(top); columns], until: None });
+            places.push(point(px(0.), top));
+            continue;
+        }
+        let fits = |part: &Part| part.until.is_none_or(|until| after(most_room(&part.ends, *across).1) <= until + px(0.5));
+        let part = parts.iter().position(fits).unwrap_or(last);
+        let (at, top) = most_room(&parts[part].ends, *across);
+        parts[part].ends[at..at + across].fill(after(top));
+        places.push(point((column + gap.width) * at as f32, top));
+    }
+    let end = parts.iter().flat_map(|part| &part.ends).copied().fold(px(0.), Pixels::max);
     (places, if end > px(0.) { end - gap.height } else { end })
 }
 
@@ -169,7 +184,7 @@ impl Element for Flow {
         let still = cx.reduce_motion();
         let mut heights = Vec::with_capacity(self.things.len());
         for thing in &mut self.things {
-            let width = if thing.is_wide { self.width } else { self.column };
+            let width = width(thing.across, self.columns, self.column, self.gap.width, self.width);
             // It is drawn for the first time in a moment, and nobody has seen it yet.
             let light = if still { 1. } else { known.get(&thing.id).map_or(0., Glide::light) };
             let inside = std::mem::replace(&mut thing.content, div().into_any_element());
@@ -181,7 +196,7 @@ impl Element for Flow {
                 .child(inside)
                 .into_any_element();
             let room = size(AvailableSpace::Definite(width), AvailableSpace::MinContent);
-            heights.push((thing.content.layout_as_root(room, window, cx).height, thing.is_wide));
+            heights.push((thing.content.layout_as_root(room, window, cx).height, thing.across));
         }
         let (places, height) = arrange(&heights, self.columns, self.column, self.gap);
         let style = Style {
@@ -267,22 +282,39 @@ impl Element for Flow {
 mod tests {
     use super::*;
 
-    fn places(things: &[(f32, bool)], columns: usize) -> (Vec<(f32, f32)>, f32) {
-        let things: Vec<_> = things.iter().map(|(height, is_wide)| (px(*height), *is_wide)).collect();
+    const ALL: usize = usize::MAX;
+
+    fn places(things: &[(f32, usize)], columns: usize) -> (Vec<(f32, f32)>, f32) {
+        let things: Vec<_> = things.iter().map(|(height, across)| (px(*height), *across)).collect();
         let (places, height) = arrange(&things, columns, px(100.), size(px(10.), px(4.)));
         (places.into_iter().map(|place| (place.x.as_f32(), place.y.as_f32())).collect(), height.as_f32())
     }
 
     #[test]
     fn everything_goes_where_there_is_the_most_room() {
-        let (all, height) = places(&[(50., true), (80., false), (30., false), (30., false), (20., true)], 2);
+        let (all, height) = places(&[(50., ALL), (80., 1), (30., 1), (30., 1), (20., ALL)], 2);
         assert_eq!(all, [(0., 0.), (0., 54.), (110., 54.), (110., 88.), (0., 138.)]);
         assert_eq!(height, 158.);
     }
 
     #[test]
+    fn something_can_stand_beside_what_takes_several_columns() {
+        let (all, height) = places(&[(60., 2), (80., 1), (20., 1), (10., 2)], 3);
+        assert_eq!(all, [(0., 0.), (220., 0.), (0., 64.), (110., 84.)]);
+        assert_eq!(height, 94.);
+        assert_eq!(places(&[(60., 2), (80., 1)], 2).0, [(0., 0.), (0., 64.)]);
+    }
+
+    #[test]
+    fn what_is_left_above_something_wide_is_filled_up() {
+        // The third one fits there, and the fourth one would push the wide one down.
+        let (all, _) = places(&[(60., 1), (10., ALL), (40., 1), (30., 1)], 2);
+        assert_eq!(all, [(0., 0.), (0., 64.), (110., 0.), (0., 78.)]);
+    }
+
+    #[test]
     fn one_column_is_a_list() {
-        let (all, height) = places(&[(50., false), (10., true), (30., false)], 1);
+        let (all, height) = places(&[(50., 1), (10., ALL), (30., 1)], 1);
         assert_eq!(all, [(0., 0.), (0., 54.), (0., 68.)]);
         assert_eq!(height, 98.);
         assert_eq!(places(&[], 3).1, 0.);
@@ -290,6 +322,6 @@ mod tests {
 
     #[test]
     fn what_is_empty_leaves_no_gap() {
-        assert_eq!(places(&[(50., false), (0., false), (30., false)], 1).1, 84.);
+        assert_eq!(places(&[(50., 1), (0., 1), (30., 1)], 1).1, 84.);
     }
 }

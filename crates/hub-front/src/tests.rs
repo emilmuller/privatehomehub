@@ -105,8 +105,8 @@ fn what_is_urgent_is_there_whatever_was_chosen() {
     let mut table = usual();
     table.offers.push(notice("a", Worth::Urgent));
     let (things, _) = table.settle(&[pick("day", Large), pick("weather", Small)]);
-    assert_eq!(names(&things), ["a", "Day", "Weather"]);
-    assert!(things[0].urgent);
+    assert_eq!(names(&things), ["Day", "a", "Weather"]);
+    assert!(things[1].urgent);
 }
 
 #[test]

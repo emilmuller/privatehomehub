@@ -1,11 +1,12 @@
 //! The top of Home: when the photo is from, the field for everything, and what goes on.
 
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, App, Context, Window, div, px};
+use gpui_kit::{Anchor, App, Context, SharedString, Window, div, px};
 use hub_app::{Account, all_doing};
 use hub_client::protocol::front::{HomeKind, HomeSize};
 use hub_files_ui::{PhotoOfTheDay, choose_picture};
-use hub_ui::{ActiveStyle, Busy, Button, Icon, Light, Picked, Profile, StyledText, Toolbar, menu, pane};
+use hub_ui::{ActiveStyle, Busy, Button, Icon, Kind, Light, Picked, Profile, StyledText, Toolbar, menu, pane};
 
 use super::{Home, NARROW, Up};
 use crate::{
@@ -56,8 +57,10 @@ impl Home {
             let up = (this.up != Some(Up::Notices)).then_some(Up::Notices);
             this.pull(up, window, cx);
         });
-        let words = if count == 1 { "1 more item".to_owned() } else { format!("{count} more items") };
-        Some(Button::icon_only("notices", Icon::Named("bell"), "Needs attention").hint(words).on_click(pull))
+        let bell = Button::new("notices", count.to_string()).icon(Icon::Named("bell")).kind(Kind::Subtle).small();
+        let words = SharedString::from(if count == 1 { "1 more item".into() } else { format!("{count} more items") });
+        let bell = div().id("notices-hint").child(bell.on_click(pull));
+        Some(bell.tooltip(move |window, cx| Tooltip::new(words.clone()).build(window, cx)))
     }
 
     /// Who is here, and everybody else who uses this computer.

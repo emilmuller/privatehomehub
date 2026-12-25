@@ -3,7 +3,7 @@ use std::{ops::Range, path::Path, time::Duration};
 use bytes::Bytes;
 use futures::{Stream, TryStreamExt};
 use hub_protocol::{
-    Album, ChangeFile, Deed, Destination, Edit, Face, File, FileDetails, FolderPlace, Found, HomeChoice, HomePhotos,
+    Album, ChangeFile, Deed, Destination, Edit, Face, File, FileDetails, FolderPlace, Found, HomePhotos, KeepPhoto,
     InPhotos, KeepsOrder, Location, NewAlbum, NewFolder, NewTag, NewUpload, PhotoFacts, PhotoSort, Photos, PreviewSize,
     Rename, Seen, Space, Tag, Tree, UploadState, WallPhoto,
 };
@@ -59,14 +59,14 @@ impl Session {
         read(self.send(Method::GET, "/photos/wall", |request| request.query(&query)).await?).await
     }
 
-    /// What somebody wants to see on Home, and the photos for today, the best one first. Changes are heard as
-    /// `home_photos`.
+    /// The photos for Home today, the best one first. Changes are heard as `home_photos`.
     pub async fn home_photos(&self) -> Result<HomePhotos, Error> {
         self.get(&format!("/photos/home?today={}", ZonedDateTime::now().date())).await
     }
 
-    pub async fn set_home_photos(&self, choice: &HomeChoice) -> Result<(), Error> {
-        self.send(Method::PUT, "/photos/home", |request| request.json(choice)).await.map(drop)
+    /// Keeps one photo on the Home of whoever asks, or lets the hub choose again.
+    pub async fn keep_on_home(&self, photo: Option<Uuid>) -> Result<(), Error> {
+        self.send(Method::PUT, "/photos/home", |request| request.json(&KeepPhoto { photo })).await.map(drop)
     }
 
     /// Keeps a photo away from the Home of whoever asks, or lets it come back.

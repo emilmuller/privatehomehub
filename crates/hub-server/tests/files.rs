@@ -9,8 +9,8 @@ use futures::StreamExt;
 use hub_client::{
     Session, Topic,
     protocol::{
-        ChangeFile, Changed, Crop, Deed, DeedKind, Destination, Edit, Face, FileKind, HomeChanges, HomeChoice,
-        HomeShows, InPhotos, KeepsOrder, NewAlbum, NewFolder, NewTag, Person, PhotoFacts, PhotoSort, PreviewSize,
+        ChangeFile, Changed, Crop, Deed, DeedKind, Destination, Edit, Face, FileKind,
+        InPhotos, KeepsOrder, NewAlbum, NewFolder, NewTag, Person, PhotoFacts, PhotoSort, PreviewSize,
         ProblemCode, Space, Talk, Who,
         calendar::{AgendaRequest, Audience, CalendarContent, CalendarDetails, Look, NewCalendar},
     },
@@ -902,7 +902,7 @@ async fn photos_for_home() {
     };
 
     // What everyone at home may see, and nothing that is private, upright or a picture of a screen.
-    assert_eq!(emil.home_photos().await.unwrap().choice, HomeChoice::default());
+    assert_eq!(emil.home_photos().await.unwrap().kept, None);
     for session in [&emil, &anna] {
         assert_eq!(sorted(ids(session).await), sorted(vec![busy, calm]));
     }
@@ -921,30 +921,24 @@ async fn photos_for_home() {
     assert!(hears(&mut news, "home_photos").await);
     assert_eq!((ids(&emil).await, ids(&anna).await), (vec![busy], vec![calm, busy]));
 
-    // An album of one's own, also a private one. While it is empty, the mix is there.
-    let album = emil.create_album(&album).await.unwrap();
-    let choice = HomeChoice { shows: HomeShows::Album(album.id), changes: HomeChanges::Hourly };
-    emil.set_home_photos(&choice).await.unwrap();
-    assert_eq!(ids(&emil).await, [busy]);
-    emil.add_to_album(album.id, secret).await.unwrap();
-    let home = emil.home_photos().await.unwrap();
-    assert_eq!((home.choice, home.photos.len(), home.photos[0].photo.id), (choice, 1, secret));
-    assert_eq!(refusal(anna.set_home_photos(&choice).await.unwrap_err()), ProblemCode::NotFound);
-
-    // One photo that stays, whatever it looks like. Choosing it also takes back that it should never be there.
-    let one = |id| HomeChoice { shows: HomeShows::Photo(id), changes: HomeChanges::Daily };
-    emil.set_home_photos(&one(upright)).await.unwrap();
-    assert_eq!(ids(&emil).await, [upright]);
-    emil.set_home_photos(&one(calm)).await.unwrap();
+    // One photo that stays, whatever it looks like, also a private one. Choosing it takes back that it should never be
+    // there.
+    emil.keep_on_home(Some(secret)).await.unwrap();
+    assert_eq!(ids(&emil).await, [secret]);
+    assert_eq!(refusal(anna.keep_on_home(Some(secret)).await.unwrap_err()), ProblemCode::NotFound);
+    emil.keep_on_home(Some(calm)).await.unwrap();
     assert_eq!(ids(&emil).await, [calm]);
-    assert_eq!(refusal(anna.set_home_photos(&one(secret)).await.unwrap_err()), ProblemCode::NotFound);
+    // While it is in the trash, the others are there.
     anna.move_to_trash(calm).await.unwrap();
     assert_eq!(ids(&emil).await, [busy]);
     anna.bring_back(calm).await.unwrap();
     assert_eq!(ids(&emil).await, [calm]);
     emil.never_on_home(calm, true).await.unwrap();
     let home = emil.home_photos().await.unwrap();
-    assert_eq!((home.choice.shows, home.photos.len()), (HomeShows::Mix, 1));
+    assert_eq!((home.kept, home.photos.len()), (None, 1));
+    emil.keep_on_home(Some(upright)).await.unwrap();
+    emil.keep_on_home(None).await.unwrap();
+    assert_eq!(ids(&emil).await, [busy]);
 }
 
 /// The best photos of each day in a calendar that everybody shares. Everybody sees only what they may see anyway.

@@ -303,7 +303,9 @@ fn meanwhile(shown: &HomePage, new: &HomePage) -> HomePage {
         .collect();
     let is_new = |placed: &&HomePlaced| placed.urgent && things.iter().all(|there| there.thing != placed.thing);
     let urgent: Vec<HomePlaced> = new.things.iter().filter(is_new).cloned().collect();
-    things.splice(0..0, urgent);
+    // The welcome stays at the top, and there is room beside it.
+    let first = things.iter().take_while(|placed| placed.thing.kind == HomeKind::Day).count();
+    things.splice(first..first, urgent);
     HomePage { things, others: new.others.clone(), automatic: new.automatic }
 }
 
@@ -387,10 +389,10 @@ mod tests {
         let new = page(vec![placed(Upcoming, Medium), placed(Weather, Large), urgent, placed(Day, Large)], &[Photo]);
         let now = meanwhile(&shown, &new);
         // The house has nothing to show any more. The photo was not chosen again, but nothing is wrong with it.
-        assert_eq!(kinds(&now), [Notice, Day, Weather, Photo]);
+        assert_eq!(kinds(&now), [Day, Notice, Weather, Photo]);
         assert_eq!(now.things[2].size, Small);
         // It comes once.
-        assert_eq!(kinds(&meanwhile(&now, &new)), [Notice, Day, Weather, Photo]);
+        assert_eq!(kinds(&meanwhile(&now, &new)), [Day, Notice, Weather, Photo]);
     }
 
     #[test]

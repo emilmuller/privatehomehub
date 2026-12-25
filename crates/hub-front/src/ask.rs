@@ -20,12 +20,14 @@ sees, in which order, and how large.
 Choose what is worth a look at this time of the day. In the morning that is what the day brings and what to take along. \
 In the evening it is what is left of today, and tomorrow. Three to five things are right for most moments, and fewer are \
 better than more. Leave out what has nothing to say, and what another thing says already. The most important comes \
-first.
+first. The summary of the day greets them. When it is there, it is large and comes before everything else, and the \
+next things stand beside it.
 
 Sizes: small is a picture and two lines. Medium shows more, and is for the one or two things they will read. Large takes \
-the whole width, so choose it once, or twice when one of them is only a line. Background fills the whole screen behind \
-everything else, and only one thing can be there. A photo or the scene of a theme is nice to look at, and in the \
-background it needs a calm page with few things. When there is a lot to read, leave the background out.
+the whole width, so apart from the summary choose it for one thing at most, or for two when one of them is only a line. \
+Background fills the whole screen behind everything else, and only one thing can be there. A photo or the scene of a \
+theme is nice to look at, and in the background it needs a calm page with few things. When there is a lot to read, leave \
+the background out.
 
 Nobody likes a home screen that changes for no reason. When you are told what was there last time, keep it as it is, with \
 the same sizes and the same order, and change only what the news calls for. What they have decided by hand is done for \
