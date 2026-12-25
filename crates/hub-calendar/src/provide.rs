@@ -5,7 +5,7 @@
 use std::{pin::Pin, sync::Arc, time::Duration};
 
 use hub_protocol::{
-    calendar::{Look, ProviderAbout, Repeat, When},
+    calendar::{Look, ProviderAbout, ProviderOption, Repeat, When},
     sky::SkyScene,
 };
 use jiff::{Timestamp, civil::Date, tz::TimeZone};
@@ -25,9 +25,15 @@ pub trait Provider: Send + Sync + 'static {
     /// Never changes, because calendars remember it. Such as `weather`.
     fn id(&self) -> &'static str;
 
-    /// What people see when they choose it. Some of the choices depend on who asks, such as their albums. A part can
-    /// offer several, with ids such as `screen:` and something after it.
+    /// What people see when they choose it. A part can offer several, with ids such as `screen:` and something after it.
+    /// It is asked whenever somebody looks at their calendars, so it should have the answer ready.
     fn about(&self, viewer: Viewer) -> Answer<'_, Vec<ProviderAbout>>;
+
+    /// More options of one of those, which take a moment to find, such as all albums of whoever asks. Only asked for when
+    /// somebody is about to choose.
+    fn options<'a>(&'a self, _: Viewer, _by: &'a str) -> Answer<'a, Vec<ProviderOption>> {
+        Box::pin(async { Ok(vec![]) })
+    }
 
     /// Everything between two days. It is asked again whenever somebody looks, so it should have the answer ready.
     fn days<'a>(&'a self, asked: &'a Asked) -> Answer<'a, Vec<Provided>>;
@@ -146,6 +152,19 @@ impl Providers {
             }
         }
         (all, silent)
+    }
+
+    /// The same with everything that can be set about each of them.
+    pub(crate) async fn with_options(&self, viewer: Viewer) -> Vec<ProviderAbout> {
+        let mut all = self.about(viewer).await.0;
+        for about in &mut all {
+            let Some(provider) = self.get(&about.id) else { continue };
+            match in_time(provider.options(viewer, &about.id)).await {
+                Ok(options) => about.options.extend(options),
+                Err(error) => tracing::warn!("{} cannot say what can be chosen: {error}", about.id),
+            }
+        }
+        all
     }
 
     pub(crate) async fn touch(&self, touched: &Touched) -> Result<()> {
