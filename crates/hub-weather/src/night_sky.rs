@@ -171,7 +171,7 @@ fn clear(forecast: &Forecast, event: &SkyEvent, place: &Place, now: Timestamp) -
 
 #[cfg(test)]
 mod tests {
-    use hub_protocol::weather::{Conditions, Sky, Strength, WeatherHour};
+    use hub_protocol::weather::{Sky, WeatherHour};
     use jiff::tz::TimeZone;
 
     use super::*;
@@ -184,25 +184,11 @@ mod tests {
         let event = &events[0];
         let before = event.from - SignedDuration::from_hours(24);
         let forecast = |clouds: fn(i64) -> f64| {
-            let hour = |ahead| WeatherHour {
-                from: event.from + SignedDuration::from_hours(ahead),
-                hours: 1,
-                sky: Conditions { kind: Sky::Clear, strength: Strength::default(), showers: false, thunder: false },
-                night: true,
-                temperature: 2.,
-                precipitation: 0.,
-                chance: None,
-                wind: 1.,
-                gusts: None,
-                wind_from: None,
-                clouds: clouds(ahead),
-                layers: None,
-                humidity: None,
-                uv: None,
-                range: None,
+            let hour = |ahead| {
+                let from = event.from + SignedDuration::from_hours(ahead);
+                WeatherHour { night: true, clouds: clouds(ahead), ..WeatherHour::new(from, 1, Sky::Clear, 2.) }
             };
-            let hours = (0..8).map(hour).collect();
-            Forecast { hours, days: vec![], made_at: before, time_zone: "Europe/Oslo".into() }
+            Forecast::new("Europe/Oslo", before, (0..8).map(hour).collect(), vec![])
         };
         let says = |clouds, now| clear(&forecast(clouds), event, &place, now);
         assert_eq!(says(|_| 0.1, before).as_deref(), Some("Clear sky"));

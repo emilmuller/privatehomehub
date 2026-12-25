@@ -5,14 +5,15 @@ use std::{collections::HashSet, time::Duration};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Div, Entity, EventEmitter, Role, SharedString, Window, div, px};
-use hub_app::{Account, HomeAssistant, HomePeople, Loaded, failure, on_change, online, words::many};
+use hub_app::{Account, HomeAssistant, Loaded, failure, on_change, online, words::many};
 use hub_chat_ui::days::short_time;
-use hub_client::protocol::mail::{
-    AnswerInvitation, Change, Invitation, MAIL, MailAccess, Overview as Found, OverviewLine, ReplyIdea, ThreadLine,
+use hub_client::protocol::{
+    contacts::{CONTACTS, KNOWN},
+    mail::{
+        AnswerInvitation, Change, Invitation, MAIL, MailAccess, Overview as Found, OverviewLine, ReplyIdea, ThreadLine,
+    },
 };
-use hub_ui::{
-    ActiveStyle, AssistantIcon, Avatar, Field, Icon, Scrolls, StyledText, Tick, motion::Rise, smooth, to_go_to,
-};
+use hub_ui::{ActiveStyle, AssistantIcon, Field, Icon, Scrolls, StyledText, Tick, motion::Rise, smooth, to_go_to};
 use jiff::ZonedDateTime;
 use uuid::Uuid;
 
@@ -21,7 +22,7 @@ use crate::{
     ideas::ideas,
     invitation::{self, Deed, Shown, Size},
     post::Post,
-    words,
+    who, words,
 };
 
 const WIDEST: f32 = 720.;
@@ -68,7 +69,7 @@ fn with_closing(new: Vec<OverviewLine>, old: &[OverviewLine]) -> (Vec<OverviewLi
 impl Overview {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         // What else somebody has at a time changes what fits.
-        on_change(cx, &[MAIL, "events"], |this, cx| this.load(cx));
+        on_change(cx, &[MAIL, CONTACTS, KNOWN, "events"], |this, cx| this.load(cx));
         let post = Post::of(cx);
         cx.observe(&post, |_, _, cx| cx.notify()).detach();
         let question = cx.new(|cx| InputState::new(window, cx).placeholder("Ask about your mail"));
@@ -271,7 +272,7 @@ impl Overview {
         let c = &style.colors;
         let mine = self.post.read(cx).addresses();
         let who = words::people(&line.people, &mine);
-        let face = line.people.last().map_or_else(String::new, |party| party.called().to_owned());
+        let face = line.people.last().map(|party| who::avatar(party, px(32.)));
         let id = line.id;
         let gist = line.gist.clone().unwrap_or_else(|| words::subject(&line.subject).to_string());
         let row = div()
@@ -285,7 +286,7 @@ impl Overview {
             .py(px(9.));
         to_go_to(row, false, cx)
             .on_click(cx.listener(move |_, _, _, cx| cx.emit(Go::Open(id))))
-            .child(Avatar::new(face.clone()).of(HomePeople::called(&face, cx)).size(px(32.)))
+            .children(face)
             .child(
                 div()
                     .flex_1()

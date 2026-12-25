@@ -5,7 +5,7 @@ use std::rc::Rc;
 use gpui_kit::component::{input::InputState, tooltip::Tooltip};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Div, Entity, FontWeight, Hsla, SharedString, Window, div, px};
-use hub_app::{Account, HomePeople, can_undo, did_not_work, gone, online};
+use hub_app::{Account, can_undo, did_not_work, gone, online};
 use hub_calendar_ui::{open_event_of, when as said_when};
 use hub_client::{
     Session,
@@ -14,7 +14,7 @@ use hub_client::{
         mail::{Answer, AnswerInvitation, DayPlan, Guest, Invitation, InvitationState, ReplyIdea, Told},
     },
 };
-use hub_ui::{ActiveStyle, Avatar, Button, Field, Icon, Kind, StyledText, region, smooth};
+use hub_ui::{ActiveStyle, Button, Field, Icon, Kind, StyledText, region, smooth};
 use jiff::ZonedDateTime;
 use uuid::Uuid;
 
@@ -353,7 +353,7 @@ fn guests(all: &[Guest], cx: &App) -> AnyElement {
             .id(index)
             .relative()
             .flex_none()
-            .child(Avatar::new(name.clone()).of(HomePeople::called(&name, cx)).size(px(26.)))
+            .child(crate::who::avatar(&guest.party, px(26.)))
             .children(mark)
             .tooltip(move |window, cx| Tooltip::new(said.clone()).build(window, cx))
     });
@@ -538,7 +538,7 @@ mod tests {
             when: details.when.clone(),
             details,
             repeats: None,
-            from: Some(Party { name: "Kari Holm".into(), address: "kari@holm.example".into() }),
+            from: Some(Party::new("Kari Holm", "kari@holm.example")),
             guests: vec![],
             link: None,
             answer: None,

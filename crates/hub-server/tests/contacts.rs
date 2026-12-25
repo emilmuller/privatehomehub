@@ -11,13 +11,14 @@ use hub_client::{
     protocol::{
         Audience, Changed, NewTag, ProblemCode, Tagged,
         calendar::AgendaRequest,
-        contacts::{CONTACTS, Contact, ImportContacts, ImportedContacts, Way, Ways},
+        contacts::{CONTACTS, Contact, ImportContacts, ImportedContacts, Introduce, KNOWN, Way, Ways, Whom},
         homes,
         notices::{Does, Notice, PressNotice, TakeBack, ThingKind},
         search::Find,
     },
 };
 use jiff::{ToSpan, civil::date};
+use uuid::Uuid;
 
 fn way(label: &str, value: &str) -> Way {
     Way { label: label.into(), value: value.into() }
@@ -270,6 +271,83 @@ async fn contacts_from_before_stay_the_way_they_are_until_somebody_decides() {
     assert_eq!((names(&emil).await.len(), names(&anna).await.len(), about(&emil).await), (2, 0, None));
     emil.take_back_press(&TakeBack { id: notice.id, with: pressed.back.unwrap() }).await.unwrap();
     assert_eq!(names(&anna).await.len(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_somebody_is_to_one_person_stays_with_them() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let say = |address: &str, who: Option<Whom>, relation: Option<&str>| Introduce {
+        address: Some(address.into()),
+        who,
+        relation: relation.map(Into::into),
+    };
+    let dentist = contact(
+        "Kari Lund",
+        Audience::Home,
+        Ways { emails: vec![way("Work", "kari@clinic.example")], ..Ways::default() },
+    );
+    emil.save_contact(&dentist).await.unwrap();
+    let dentist = Contact { added_by: Some(emil.me().await.unwrap().person.id), ..dentist };
+    let mut news = std::pin::pin!(anna.changes());
+    assert_eq!(news.next().await, Some(Changed::EVERYTHING));
+
+    // Another address of a contact that everybody sees.
+    let known = emil.introduce(&say("Kari@Home.example", Some(Whom::Known(dentist.id)), Some(" my  mother "))).await;
+    let known = known.unwrap().unwrap();
+    assert_eq!(
+        (known.id, &*known.name, &*known.relation, known.lives_here),
+        (dentist.id, "Kari Lund", "mother", false)
+    );
+    let theirs = emil.contacts().await.unwrap();
+    assert_eq!(theirs.contacts, std::slice::from_ref(&dentist));
+    assert_eq!((theirs.known[0].id, &theirs.known[0].emails[..]), (dentist.id, &[way("", "kari@home.example")][..]));
+    // Anna sees and hears nothing of it, and may say something else.
+    let seen = anna.contacts().await.unwrap();
+    assert_eq!((&seen.contacts[..], seen.known.len()), (std::slice::from_ref(&dentist), 0));
+    let known = anna.introduce(&say("kari@clinic.example", Some(Whom::Known(dentist.id)), Some("dentist"))).await;
+    assert_eq!(known.unwrap().unwrap().relation, "dentist");
+    assert_eq!(emil.contacts().await.unwrap().known[0].relation, "mother");
+    assert!(common::hears(&mut news, KNOWN).await);
+
+    // Somebody new, who is only in the contacts of whoever said it.
+    let id = Uuid::now_v7();
+    let new = Whom::New { id, name: "Tove".into() };
+    emil.introduce(&say("tove@post.example", Some(new.clone()), None)).await.unwrap().unwrap();
+    assert_eq!((names(&emil).await.len(), names(&anna).await.len()), (2, 1));
+    // An address is only ever that of one, and what was said about them stays when another address comes.
+    emil.introduce(&say("kari@home.example", Some(Whom::Known(id)), None)).await.unwrap();
+    let theirs = emil.contacts().await.unwrap();
+    let tove = theirs.contacts.iter().find(|contact| contact.id == id).unwrap();
+    assert_eq!(tove.ways.emails, [way("", "tove@post.example"), way("", "kari@home.example")]);
+    assert_eq!((theirs.known.len(), &*theirs.known[0].relation, theirs.known[0].emails.len()), (1, "mother", 0));
+    // It was a mistake.
+    assert_eq!(emil.introduce(&say("tove@post.example", None, None)).await.unwrap(), None);
+    // That is where everybody can see it, so it is not only for Emil to say.
+    let refused = emil.introduce(&say("kari@clinic.example", None, None)).await.unwrap_err();
+    assert_eq!(refusal(refused), ProblemCode::Refused);
+    // Nobody can name somebody whom they do not see.
+    let own = contact("Dr. Moe", Audience::Private, Ways::default());
+    emil.save_contact(&own).await.unwrap();
+    let refused = anna.introduce(&say("moe@post.example", Some(Whom::Known(own.id)), None)).await.unwrap_err();
+    assert_eq!(refusal(refused), ProblemCode::NotFound);
+
+    // Somebody who lives here, too.
+    let person = anna.me().await.unwrap().person.id;
+    let known = emil.introduce(&say("anna@work.example", Some(Whom::Known(person)), Some("wife"))).await;
+    assert!(known.unwrap().unwrap().lives_here);
+    assert!(anna.contacts().await.unwrap().people.is_empty());
+    // What she is to him has nothing to do with an address.
+    let only =
+        |relation: &str| Introduce { address: None, who: Some(Whom::Known(person)), relation: Some(relation.into()) };
+    assert_eq!(emil.introduce(&only("partner")).await.unwrap().unwrap().relation, "partner");
+    emil.introduce(&only("")).await.unwrap();
+    let theirs = emil.contacts().await.unwrap().known;
+    let of_her = theirs.iter().find(|known| known.id == person).unwrap();
+    assert_eq!((&*of_her.relation, &of_her.emails[..]), ("", &[way("", "anna@work.example")][..]));
+    // Without an address, there has to be somebody whom it is about.
+    let refused = emil.introduce(&Introduce { address: None, who: None, relation: None }).await.unwrap_err();
+    assert_eq!(refusal(refused), ProblemCode::Refused);
 }
 
 #[tokio::test(flavor = "multi_thread")]
