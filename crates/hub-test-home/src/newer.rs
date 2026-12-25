@@ -71,7 +71,7 @@ pub async fn bring(hub: SocketAddr, data: &Path, post: &PretendMail) -> anyhow::
         // pretend one is back, or with a new family.
         let is_free = pretend_ai::is_used(&family.bob).await?;
         if is_free && mail && lacks(data, MAIL)? {
-            mail::fill(&family, post).await?;
+            mail::fill(&family, post, &data.join("samples")).await?;
         }
         if keepsakes {
             keepsakes::keep(&family, &data.join("papers")).await?;

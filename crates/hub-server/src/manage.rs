@@ -167,8 +167,15 @@ async fn remove_person(State(app): State<App>, me: SignedIn, Path(person): Path<
     }
     app.vault.has_no_removed_account(person).await?;
     app.files.forget_person(person).await?;
-    for (user, _) in app.vault.owners().await? {
-        app.private_homes.open(user).await?.home.remove_person(person).await?;
+    let circles = app.private_homes.circles();
+    let owners = app.vault.owners().await?.into_iter().map(|(user, _)| user);
+    for owner in owners.chain(circles.all().into_iter().map(|circle| circle.id)) {
+        app.private_homes.open(owner).await?.home.remove_person(person).await?;
+    }
+    // Nobody could ever get to what is in these again.
+    for circle in circles.forget(person).await? {
+        circles.remove(circle).await?;
+        app.private_homes.remove(circle).await?;
     }
     app.home.remove_person(person).await?;
     app.vault.forget_person(person).await?;

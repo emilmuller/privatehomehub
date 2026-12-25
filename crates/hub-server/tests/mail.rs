@@ -903,3 +903,57 @@ async fn old_mail_is_read_again_when_the_hub_sees_more_in_it() {
     assert_eq!(files.iter().map(|file| file.name.as_str()).collect::<Vec<_>>(), ["sea.png"]);
     hub.running.stop().await.unwrap();
 }
+
+/// A letter with two pages, as small as a PDF can be. Readers find its parts even if nothing says where they are.
+fn pdf() -> String {
+    let page = |number: u32| format!("{number} 0 obj <</Type/Page/Parent 2 0 R/MediaBox[0 0 300 400]>> endobj\n");
+    format!(
+        "%PDF-1.4\n1 0 obj <</Type/Catalog/Pages 2 0 R>> endobj\n\
+         2 0 obj <</Type/Pages/Kids[3 0 R 4 0 R]/Count 2>> endobj\n{}{}trailer <</Root 1 0 R>>\n%%EOF\n",
+        page(3),
+        page(4)
+    )
+}
+
+#[tokio::test]
+async fn photos_and_letters_show_without_another_program() {
+    let (service, hub) = hub(Skills::ALL).await;
+    let (emil, anna) = family(&hub).await;
+    emil.add_mailbox(&mailbox(EMIL, "abcd efgh")).await.unwrap();
+    let part = |name: &str, mime: &str, content: &str| {
+        format!(
+            "--x\nContent-Type: {mime}; name={name}\nContent-Disposition: attachment; filename={name}\n\
+             Content-Transfer-Encoding: base64\n\n{content}\n"
+        )
+    };
+    let files = [
+        part("sea.png", "image/png", PIXELS),
+        part("letter.pdf", "application/pdf", &BASE64.encode(pdf().as_bytes())),
+        part("torn.pdf", "application/pdf", &BASE64.encode(b"%PDF-1.4 and then nothing")),
+        part("notes.txt", "text/plain", &BASE64.encode(b"Milk")),
+    ];
+    let text = format!("--x\nContent-Type: text/plain\n\nHere they are\n{}--x--", files.concat());
+    let whole = letter("Kari Berg <kari@friends.example>", "The sea", "sea", "", &text)
+        .replace("text/plain; charset=utf-8", "multipart/mixed; boundary=x");
+    service.deliver(EMIL, &whole);
+    let line = threads(&emil, INBOX, |found| found.len() == 1).await.remove(0);
+    let mail = emil.mail_thread(line.id).await.unwrap().mails.remove(0);
+    assert_eq!(mail.files.iter().map(MailFile::has_look).collect::<Vec<_>>(), [true, true, true, false]);
+
+    let photo = emil.mail_file_look(mail.id, 0).await.unwrap();
+    assert_eq!(photo.pages.len(), 1);
+    let pages = emil.mail_file_look(mail.id, 1).await.unwrap().pages;
+    assert_eq!(pages, [(300, 400), (300, 400)]);
+    for (page, large, height) in [(0, false, 560), (1, true, 2000)] {
+        let drawn = emil.mail_file_page(mail.id, 1, page, large).await.unwrap();
+        assert_eq!(hub_media::measure(&drawn), Some((height * 3 / 4, height)));
+    }
+    let not_found = |error: Error| refusal(error) == ProblemCode::NotFound;
+    assert!(not_found(emil.mail_file_page(mail.id, 1, 2, true).await.unwrap_err()));
+    assert_eq!(emil.mail_file_look(mail.id, 2).await.unwrap(), FileLook::default());
+    assert!(not_found(emil.mail_file_look(mail.id, 3).await.unwrap_err()));
+    // Nobody else at home sees any of it, not even with the ids.
+    assert!(not_found(anna.mail_file_look(mail.id, 0).await.unwrap_err()));
+    assert!(not_found(anna.mail_file_page(mail.id, 0, 0, false).await.unwrap_err()));
+    hub.running.stop().await.unwrap();
+}

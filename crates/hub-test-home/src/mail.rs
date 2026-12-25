@@ -1,6 +1,6 @@
 //! Mailboxes at a made-up service, and what the pretend AI says about the mail in them.
 
-use std::{path::Path, time::Duration};
+use std::{fs, path::Path, time::Duration};
 
 use anyhow::Context;
 use hub_client::{
@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 
 use crate::{
     family::{Family, PASSWORD},
+    photos,
     pretend_ai::Say,
 };
 
@@ -34,6 +35,8 @@ struct Letter {
     /// The page of a sender who has a designer.
     html: Option<&'static str>,
     file: Option<(&'static str, &'static str, &'static [u8])>,
+    /// Photos of this album come with it as well.
+    album: &'static str,
     is_news: bool,
     is_new: bool,
     is_flagged: bool,
@@ -56,6 +59,7 @@ const THOUGHTS: &[(&str, &str, &str, bool, bool)] = &[
     ("Lunch tomorrow?", "for_you", "Lunch at 12 at the harbour, already agreed", false, false),
     ("Minutes from the street meeting", "for_you", "Snow is cleared in turns now, and you have week 3", false, true),
     ("Bilder fra bursdagen", "for_you", "Sends the photos of the birthday and says thanks for coming", false, false),
+    ("Your boiler has been serviced", "for_you", "The pump is new, and the manual is attached", false, false),
     ("Your parcel is on its way", "updates", "Arrives tomorrow between 16 and 20", false, false),
     ("Receipt for your order 48213", "updates", "Two pairs of ski gloves, 698 kr", false, false),
     ("New sign-in to your account", "updates", "Someone signed in on Windows from Oslo", false, false),
@@ -147,7 +151,15 @@ const LETTERS: &[Letter] = &[
         talk: "bursdag", from: ("Mormor Rose", "rose@bergs.example"), to: &[BOB], subject: "Bilder fra bursdagen", at: (6, 11, 45),
         text: "Hei Bob!\n\nHer er bildene fra bursdagen. Tusen takk for at dere kom hele veien. Leo må ha vokst ti centimeter \
                siden sist.\n\nKlem fra Rose",
-        file: Some(("Kaken.jpg", "image/jpeg", include_bytes!("../../hub-papers/letters/made/friend-birthday.jpg"))),
+        album: "Leo's birthday",
+        ..EMPTY
+    },
+    Letter {
+        talk: "boiler", from: ("Vestby Heating", "service@vestby-heating.example"), to: &[BOB], subject: "Your boiler has been serviced",
+        at: (5, 15, 20),
+        text: "Hi Bob,\n\nThe boiler is fine again. We replaced the pump, so the humming should be gone. The manual you asked for \
+               is attached, and page 3 shows how to add water.\n\nBest regards,\nSilje, Vestby Heating",
+        file: Some(("Boiler manual.pdf", "application/pdf", include_bytes!("../papers/boiler-manual.pdf"))),
         ..EMPTY
     },
     Letter {
@@ -234,6 +246,7 @@ const EMPTY: Letter = Letter {
     text: "",
     html: None,
     file: None,
+    album: "",
     is_news: false,
     is_new: false,
     is_flagged: false,
@@ -248,7 +261,8 @@ pub async fn open(data: &Path) -> anyhow::Result<PretendMail> {
     Ok(PretendMail::start_with(Skills::ALL, &data.join(FILE)).await?)
 }
 
-pub async fn fill(family: &Family, post: &PretendMail) -> anyhow::Result<()> {
+/// `samples` has the photos that the family took.
+pub async fn fill(family: &Family, post: &PretendMail, samples: &Path) -> anyhow::Result<()> {
     for (_, address) in [BOB, ALICE] {
         post.add_mailbox(address, PASSWORD);
     }
@@ -259,7 +273,7 @@ pub async fn fill(family: &Family, post: &PretendMail) -> anyhow::Result<()> {
     let mut letters: Vec<_> = LETTERS.iter().map(|letter| (letter.came(&now), letter)).collect();
     letters.sort_by(|(one, _), (other, _)| one.cmp(other));
     for (index, (came, letter)) in letters.iter().enumerate() {
-        let raw = letter.raw(index, came)?;
+        let raw = letter.raw(index, came, samples)?;
         let mut flags = vec![];
         if !letter.is_new {
             flags.push("\\Seen");
@@ -275,7 +289,8 @@ pub async fn fill(family: &Family, post: &PretendMail) -> anyhow::Result<()> {
             let days = 9 + 7 * i64::try_from(week)?;
             let letter = Letter { talk, from: *from, to: &[BOB], subject, at: (days, 6, 0), is_news: true, ..EMPTY };
             let came = letter.came(&now);
-            let raw = Letter { text: "There is more about it on our page.", ..letter }.raw(EARLIER + week, &came)?;
+            let raw =
+                Letter { text: "There is more about it on our page.", ..letter }.raw(EARLIER + week, &came, samples)?;
             let flags: &[&str] = if *is_read { &["\\Seen"] } else { &[] };
             post.put(BOB.1, "Archive", &raw, flags, came.timestamp()).context("there is no archive")?;
         }
@@ -411,7 +426,7 @@ impl Letter {
         }
     }
 
-    fn raw(&self, index: usize, came: &ZonedDateTime) -> anyhow::Result<String> {
+    fn raw(&self, index: usize, came: &ZonedDateTime, samples: &Path) -> anyhow::Result<String> {
         let id = |index: usize| format!("{}-{index}@bergs.example", self.talk);
         let is_first = !self.subject.starts_with("Re: ");
         // An earlier newsletter does not belong to a conversation.
@@ -445,6 +460,9 @@ impl Letter {
         }
         if let Some((name, mime, content)) = self.file {
             mail = mail.attachment(mime, name, content);
+        }
+        for (name, photo) in photos::of(self.album, samples).into_iter().take(3) {
+            mail = mail.attachment("image/jpeg", name, fs::read(photo)?);
         }
         Ok(mail.write_to_string()?)
     }

@@ -10,9 +10,12 @@
 
 use std::sync::Arc;
 
-use hub_home::undo::{self, Recorded};
+use hub_home::{
+    HomeError,
+    undo::{self, Recorded},
+};
 use hub_protocol::{
-    ChangeFile, Destination,
+    Audience, ChangeFile, Destination,
     ai::{Area, Autonomy, AutonomySettings, ConversationKind, Undone},
     house::Command,
     mail::ChangeThreads,
@@ -25,7 +28,7 @@ use crate::{
     account::{Account, WorksFor},
     books::{Books, NewLetter, Origin, from_word, word},
     deeds, timer,
-    tools::{self, Place, Work},
+    tools::{self, Work},
 };
 
 /// How long something can be undone.
@@ -35,8 +38,8 @@ const DAYS_KEPT: i32 = 30;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Back {
-    Rows { place: Place, recorded: Recorded },
-    Screen { place: Place, version: Uuid },
+    Rows { place: Audience, recorded: Recorded },
+    Screen { place: Audience, version: Uuid },
     Draft { id: Uuid },
     Mail { changes: Vec<ChangeThreads> },
     MailRule { id: Uuid },
@@ -190,36 +193,46 @@ impl Work {
     }
 }
 
-/// Undoes everything that was done in this conversation, the last thing first. Returns how much had to stay, because
-/// someone has changed the same things since.
-async fn undo(account: &Arc<Account>, talk: Uuid) -> anyhow::Result<usize> {
+/// Undoes everything that was done in this conversation, the last thing first.
+async fn undo(account: &Arc<Account>, talk: Uuid) -> anyhow::Result<Undone> {
     let backs: Vec<(i64, Json<Back>)> =
         sqlx::query_as("select id, back from backs where conversation_id = $1 order by id desc")
             .bind(talk)
             .fetch_all(&account.books.pool)
             .await?;
-    let mut stayed = 0;
+    let mut undone = Undone { stayed: 0, out_of_reach: 0 };
     for (id, Json(back)) in backs {
-        stayed += go_back(account, back).await.unwrap_or_else(|error| {
-            tracing::warn!("Something that the AI did could not be undone: {error:#}");
-            1
-        });
+        match go_back(account, back).await {
+            Ok(stayed) => undone.stayed += stayed,
+            Err(error) if matches!(error.downcast_ref(), Some(HomeError::NoSuchCircle)) => undone.out_of_reach += 1,
+            Err(error) => {
+                tracing::warn!("Something that the AI did could not be undone: {error:#}");
+                undone.stayed += 1;
+            }
+        }
         // Never twice, also if the hub stops in the middle.
         sqlx::query("delete from backs where id = $1").bind(id).execute(&account.books.pool).await?;
     }
-    Ok(stayed)
+    Ok(undone)
 }
 
 /// The same, and lets the conversation know, for when somebody goes on with it.
 pub async fn undo_and_say(account: &Arc<Account>, talk: Uuid) -> anyhow::Result<Undone> {
-    let stayed = undo(account, talk).await?;
+    let undone = undo(account, talk).await?;
     let mut said = "Someone has undone what you did here.".to_owned();
-    if stayed > 0 {
-        said += &format!(" {stayed} of the changes stayed, because someone has changed the same things since.");
+    if undone.stayed > 0 {
+        said +=
+            &format!(" {} of the changes stayed, because someone has changed the same things since.", undone.stayed);
+    }
+    if undone.out_of_reach > 0 {
+        said += &format!(
+            " {} of the changes stayed, because they are in a group that the person is not in any more.",
+            undone.out_of_reach
+        );
     }
     let letter = NewLetter { quiet: true, ..NewLetter::notice(Origin::Person, said, false) };
     Books::post(&mut *account.books.pool.acquire().await?, talk, &letter).await?;
-    Ok(Undone { stayed })
+    Ok(undone)
 }
 
 async fn go_back(account: &Arc<Account>, back: Back) -> anyhow::Result<usize> {
@@ -231,7 +244,7 @@ async fn go_back(account: &Arc<Account>, back: Back) -> anyhow::Result<usize> {
     let mut stayed = 0;
     match back {
         Back::Rows { place, recorded } => {
-            let mut connection = place.space(account).home.connection().await?;
+            let mut connection = account.space(place).await?.home.connection().await?;
             let mut tx = connection.begin().await?;
             stayed = undo::undo(&mut tx, &recorded).await?;
             tx.commit().await?;
@@ -239,7 +252,7 @@ async fn go_back(account: &Arc<Account>, back: Back) -> anyhow::Result<usize> {
         Back::Screen { place, version } => {
             let by = tools::screen::maker(account);
             // It was allowed once, and going back to how it was needs no permission.
-            let undone = hub_screens::undo(&place.space(account).home, version, by, true).await;
+            let undone = hub_screens::undo(&account.space(place).await?.home, version, by, true).await;
             stayed = usize::from(!undone.unwrap_or_default());
         }
         Back::Draft { id } => {

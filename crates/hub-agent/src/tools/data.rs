@@ -6,21 +6,22 @@
 use std::{collections::BTreeSet, time::Duration};
 
 use hub_home::{
+    Home,
     sql::{self, Done, Trouble, check, is_disconnect, is_hard_to_undo, readable, starts_with},
     undo::{self, Recorded},
 };
-use hub_protocol::ai::Area;
+use hub_protocol::{Audience, ai::Area};
 use hub_screens::{Reach, ScreenError, Viewer, Watch, tables_named_in};
 use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer};
 use sqlx::{AssertSqlSafe, Connection, PgConnection};
 
 use super::{
-    Failure, Job, Output, Place, Request, Work,
+    Failure, Job, Output, Place, Request, Spot, Work,
     elsewhere::{Elsewhere, Reached},
     first_words, reaching_homes, screen, sharing,
 };
-use crate::{account::Space, context, unasked::Back};
+use crate::{account::Space, context, secrecy::Secrecy, unasked::Back};
 
 /// A program that needs longer than this is better off as several small ones.
 const LONGEST_STATEMENT: Duration = Duration::from_secs(30);
@@ -30,6 +31,9 @@ const MOST_ROWS: usize = 200;
 /// Making a restore point disconnects everybody for a moment. What was not finished then has not happened, so it is
 /// done again.
 const TRIES: u32 = 4;
+
+/// Instead of one database, all groups of the person.
+const GROUPS: &str = "groups";
 
 /// Looks at the shape of a database: its tables, columns and what they are for.
 #[derive(Deserialize, JsonSchema)]
@@ -47,18 +51,24 @@ impl Job for DescribeData {
     const NAME: &'static str = "describe_data";
     const ABOUT: &'static str = "Shows the tables of a database with their columns, rules, comments and number of \
         rows. You usually know the shape already from the start of the conversation. Use this when something is \
-        missing there, and name the tables.";
+        missing there, and name the tables. The database “groups” lists the groups that the person is in instead.";
 
     fn title(input: &Self::Input) -> String {
-        match input.database {
-            Place::Home => "Checking the family database".into(),
-            Place::Private => "Checking your private database".into(),
+        match &input.database {
+            Place::Group(name) if name == GROUPS => "Checking your groups".into(),
+            database => database.title("Checking"),
         }
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
+        let account = &work.account;
+        if input.database == Place::Group(GROUPS.into()) {
+            let groups = account.groups.all().into_iter().map(|group| Audience::Circle(group.id));
+            return Ok(Output::new(context::groups(account).await?, groups.collect::<Secrecy>()));
+        }
+        let database = input.database.there(account).await?;
         let wanted = (!input.tables.is_empty()).then_some(input.tables.as_slice());
-        let tables = shape(input.database.space(&work.account), wanted, true).await?;
+        let tables = shape(&account.space(database).await?, wanted, true).await?;
         let text = match wanted {
             _ if tables.is_empty() => "There are no such tables.".into(),
             Some(_) => tables.join("\n\n"),
@@ -66,7 +76,7 @@ impl Job for DescribeData {
             None => context::map(tables),
         };
         // Names and comments can say as much as the data itself.
-        Ok(Output { text, private: input.database == Place::Private })
+        Ok(Output::new(text, database))
     }
 }
 
@@ -112,15 +122,13 @@ impl Job for Query {
         JSON object per row, 200 rows at most, so let the database count, sum and filter.";
 
     fn title(input: &Self::Input) -> String {
-        match input.database {
-            Place::Home => "Querying the family database".into(),
-            Place::Private => "Querying your private database".into(),
-        }
+        input.database.title("Querying")
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
-        let text = look(input.database.space(&work.account), &input.sql).await?;
-        Ok(Output { text, private: input.database == Place::Private })
+        let database = input.database.there(&work.account).await?;
+        let text = look(&work.account.space(database).await?, &input.sql).await?;
+        Ok(Output::new(text, database))
     }
 }
 
@@ -198,24 +206,28 @@ impl Job for ChangeData {
     }
 
     async fn permission(work: &Work, input: &Self::Input) -> Result<Option<Request>, Failure> {
-        let question = format!("Share this with the whole family? {}", input.summary);
         let details = input.statements.join(";\n\n");
-        let reached = reached(work, input.database, &input.statements).await?;
-        let (owners, seen_by) = (Vec::from_iter(reached.owners), Vec::from_iter(reached.seen_by));
-        if let Some(request) = reaching_homes(work.is_private(), &owners, &seen_by, details.clone()) {
-            return Ok(Some(request));
+        let spot = input.database.find(&work.account).await?;
+        // Where there is nothing yet, no other home sees anything.
+        if let Spot::There(database) = spot {
+            let reached = reached(work, database, &input.statements).await?;
+            let (owners, seen_by) = (Vec::from_iter(reached.owners), Vec::from_iter(reached.seen_by));
+            if let Some(request) = reaching_homes(work.is_private(), &owners, &seen_by, details.clone()) {
+                return Ok(Some(request));
+            }
         }
-        Ok((input.database == Place::Home).then(|| sharing(work, &question, details)).flatten())
+        sharing(work, &[spot], |who| format!("Share this with {who}? {}", input.summary), details).await
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
-        let space = input.database.space(&work.account);
         if input.statements.is_empty() {
             return Err(Failure("There are no statements".into()));
         }
         for statement in &input.statements {
             check(statement)?;
         }
+        let database = input.database.find(&work.account).await?.made(&work.account).await?;
+        let space = work.account.space(database).await?;
         // Where nobody watches, every row is written down so that the change can be undone. Otherwise a restore point has
         // to do, which disconnects everyone for a moment.
         let mut is_recorded = work.is_unasked()
@@ -228,7 +240,7 @@ impl Job for ChangeData {
         let mut tries = 0;
         let results = loop {
             tries += 1;
-            match change(work, input.database, &input.statements, is_recorded).await {
+            match change(work, (database, &space), &input.statements, is_recorded).await {
                 Ok(Some(results)) => break results,
                 Ok(None) if work.is_unasked() => {
                     let why = "Nothing was changed. This is too much at once to do without being asked";
@@ -245,13 +257,14 @@ impl Job for ChangeData {
             }
         };
         // What rows come back can be private, and the AI wrote the rest itself.
-        Ok(Output { text: results.join("\n"), private: input.database == Place::Private })
+        Ok(Output::new(results.join("\n"), database))
     }
 }
 
 /// The other homes that see what these statements change. The hub runs them once to find out, and keeps nothing of it.
-async fn reached(work: &Work, place: Place, statements: &[String]) -> Result<Reached, Failure> {
-    let elsewhere = Elsewhere::of(work, place).await?;
+async fn reached(work: &Work, database: Audience, statements: &[String]) -> Result<Reached, Failure> {
+    let home = work.account.space(database).await?.home;
+    let elsewhere = Elsewhere::of(work, database, &home).await?;
     // Nobody is asked about what they see here as long as nothing private is involved.
     if elsewhere.is_empty() || elsewhere.is_ours() && !work.is_private() {
         return Ok(Reached::default());
@@ -262,15 +275,14 @@ async fn reached(work: &Work, place: Place, statements: &[String]) -> Result<Rea
     let mut tries = 0;
     loop {
         tries += 1;
-        match rehearse(work, place, statements, &elsewhere).await {
+        match rehearse(&home, statements, &elsewhere).await {
             Err(trouble) if trouble.is_disconnect() && tries < TRIES => {}
             other => return Ok(other?),
         }
     }
 }
 
-async fn rehearse(work: &Work, place: Place, statements: &[String], elsewhere: &Elsewhere) -> Result<Reached, Trouble> {
-    let home = &place.space(&work.account).home;
+async fn rehearse(home: &Home, statements: &[String], elsewhere: &Elsewhere) -> Result<Reached, Trouble> {
     // What changes the shape of a table changes everything in it.
     let mut reshaped = BTreeSet::new();
     for statement in statements.iter().filter(|statement| !undo::can_undo(statement)) {
@@ -310,14 +322,13 @@ async fn execute(tx: &mut PgConnection, statements: &[String]) -> Result<Vec<Str
 /// Changes nothing and returns nothing if it `is_recorded` and that would be too much to keep.
 async fn change(
     work: &Work,
-    place: Place,
+    (place, space): (Audience, &Space),
     statements: &[String],
     is_recorded: bool,
 ) -> Result<Option<Vec<String>>, Trouble> {
-    let space = place.space(&work.account);
     let mut connection = sql::connect(&space.home, LONGEST_STATEMENT).await?;
     let mut tx = connection.begin().await?;
-    let screens = Screens::begin(work, place, statements, &mut tx).await?;
+    let screens = Screens::begin(work, (place, space), statements, &mut tx).await?;
     let recording = if is_recorded { Some(undo::record(&mut tx).await?) } else { None };
     let mut results = execute(&mut tx, statements).await?;
     let missing = space.home.missing_parts_seen_by(&mut tx).await?;
@@ -368,7 +379,7 @@ impl<'a> Screens<'a> {
     /// Nothing if the statements leave the shape as it is.
     async fn begin(
         work: &'a Work,
-        place: Place,
+        (place, space): (Audience, &'a Space),
         statements: &[String],
         connection: &mut PgConnection,
     ) -> Result<Option<Self>, Trouble> {
@@ -379,7 +390,7 @@ impl<'a> Screens<'a> {
         if !statements.iter().any(words) {
             return Ok(None);
         }
-        let reach = screen::reach(&work.account, place);
+        let reach = screen::reach(&work.account, place, &space.home);
         let viewer = screen::viewer(&work.account).await.map_err(|failure| Trouble::Other(failure.0))?;
         let watch = Watch::begin(connection, reach, &viewer).await.map_err(unclear)?;
         Ok(Some(Self { reach, viewer, watch }))

@@ -10,7 +10,7 @@ use super::{
     Failure, Job, Output, Work,
     whereabouts::{Place, place_or_home},
 };
-use crate::whereabouts::distance;
+use crate::{secrecy::Secrecy, whereabouts::distance};
 
 #[derive(Deserialize, JsonSchema)]
 pub struct FindPlacesInput {
@@ -54,7 +54,7 @@ impl Job for FindPlaces {
             parts.extend(place.website.clone());
             parts.join(" · ")
         };
-        Ok(Output { text: found.iter().map(line).collect::<Vec<_>>().join("\n"), private: true })
+        Ok(Output::new(found.iter().map(line).collect::<Vec<_>>().join("\n"), Secrecy::Own))
     }
 }
 
@@ -110,6 +110,6 @@ impl Job for Directions {
             }
         });
         let text = format!("From {from} to {}\n{}", input.to.name, join_all(routes).await.join("\n"));
-        Ok(Output { text, private: true })
+        Ok(Output::new(text, Secrecy::Own))
     }
 }

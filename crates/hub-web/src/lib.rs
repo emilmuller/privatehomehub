@@ -11,5 +11,5 @@ mod outside;
 
 pub use body::Body;
 pub use error::{ApiError, Result};
-pub use gate::{Administrator, FromWithin, Gate, Owner, SignedIn, add_nonce};
+pub use gate::{Administrator, FromWithin, Gate, Owner, SignedIn, add_nonce, remember_who};
 pub use outside::{AppUser, Area, OutsideApp, Permission};

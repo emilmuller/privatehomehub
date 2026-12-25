@@ -5,17 +5,17 @@ mod common;
 use std::time::Duration;
 
 use common::{
-    TestHub, family, form,
+    TestHub, family_with_leo,
     friends::{until, upload},
     refusal,
 };
 use futures::{Stream, StreamExt};
 use hub_client::{
-    Hub as FoundHub, Session,
+    Session,
     protocol::{
-        Audience, ChangeFile, Changed, Circle, Destination, HubLink, NewAlbum, NewFolder, NewPlace, ProblemCode,
-        SavePlace,
+        Audience, ChangeFile, Changed, Circle, Destination, NewAlbum, NewFolder, NewPlace, ProblemCode, SavePlace,
         calendar::*,
+        changes::Change,
         contacts::{Contact, Ways},
         search::Find,
         wiki::{NewWikiMemo, SaveWikiPage},
@@ -23,16 +23,6 @@ use hub_client::{
 };
 use jiff::civil::date;
 use uuid::Uuid;
-
-/// Emil and Anna, and Leo, who is not supposed to find out.
-async fn home(hub: &TestHub) -> (Session, Session, Session) {
-    let (emil, anna) = family(hub).await;
-    let leo = emil.add_person("Leo").await.unwrap();
-    let link: HubLink = emil.invite(leo.id, false).await.unwrap().link.parse().unwrap();
-    let found = FoundHub::from_link(&link).await.unwrap();
-    let leo = found.sign_up(&link, form("leo", "Leo", "paper clips")).await.unwrap();
-    (emil, anna, leo)
-}
 
 async fn person(session: &Session) -> Uuid {
     session.me().await.unwrap().person.id
@@ -94,7 +84,7 @@ async fn quiet(changes: &mut (impl Stream<Item = Changed> + Unpin)) {
 #[tokio::test(flavor = "multi_thread")]
 async fn nobody_else_notices_a_surprise() {
     let hub = TestHub::start().await;
-    let (emil, anna, leo) = home(&hub).await;
+    let (emil, anna, leo) = family_with_leo(&hub).await;
     let (emil_id, anna_id) = (person(&emil).await, person(&anna).await);
 
     let circle = emil.choose_people(None, vec![anna_id]).await.unwrap();
@@ -147,6 +137,13 @@ async fn nobody_else_notices_a_surprise() {
     assert!(hears_something(&mut to_anna, Duration::from_secs(5)).await.is_some());
     assert!(sees_calendar(&anna, surprises.id).await);
     assert_eq!(anna.event(party.id).await.unwrap().details.title, "Party for Leo");
+    let of_the_circle = |changes: Vec<Change>| changes.into_iter().filter(|change| change.audience == of).collect();
+    let changes: Vec<Change> = of_the_circle(anna.recent_changes(None).await.unwrap().changes);
+    let baker_is_new = changes.iter().find(|change| change.things[0].name == "Baker Olsen").unwrap();
+    assert_eq!((baker_is_new.by.as_ref().map(|by| by.id), baker_is_new.can_undo), (Some(emil_id), true));
+    let of_leo = leo.recent_changes(None).await.unwrap().changes;
+    assert!(of_leo.iter().all(|change| change.audience == Audience::Home && change.id != baker_is_new.id));
+    assert_eq!(refusal(leo.undo_change(baker_is_new.id).await.unwrap_err()), ProblemCode::NotFound);
     assert_eq!(anna.file(cake.id).await.unwrap().space, of);
     assert_eq!(&anna.content(cake.id, 0..10).await.unwrap()[..], b"Three eggs");
     let into = Destination { space: of, parent: Some(presents.id) };
@@ -227,7 +224,7 @@ async fn own_calendar(session: &Session) -> Uuid {
 #[tokio::test(flavor = "multi_thread")]
 async fn whoever_leaves_a_group_sees_nothing_of_it_at_once() {
     let hub = TestHub::start().await;
-    let (emil, anna, leo) = home(&hub).await;
+    let (emil, anna, leo) = family_with_leo(&hub).await;
     let (emil_id, anna_id, leo_id) = (person(&emil).await, person(&anna).await, person(&leo).await);
 
     let Circle { id, name, .. } = emil.choose_people(Some("Football".into()), vec![leo_id]).await.unwrap();

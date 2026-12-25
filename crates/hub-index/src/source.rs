@@ -1,7 +1,11 @@
+use std::sync::PoisonError;
+
 use futures::future::BoxFuture;
 use hub_search::Thing;
 use jiff::Timestamp;
 use uuid::Uuid;
+
+use crate::Index;
 
 /// The people who may see something. Everything that can be found belongs to exactly one of these, and each has a shelf of
 /// its own.
@@ -15,7 +19,8 @@ pub enum Audience {
 }
 
 /// What stands on the shelf of one account is private, unless its source gives it this label. It says that the person does
-/// not mind when others hear of it, such as a memory that has nothing private in it.
+/// not mind when others hear of it, such as a memory that has nothing private in it. In a circle it says nothing, because
+/// nobody in there can say that for the others.
 pub const OPEN: &str = "open";
 /// The index gives this label to everything else there.
 pub(crate) const PRIVATE: &str = "private";
@@ -33,9 +38,18 @@ pub fn is_private(thing: &Thing) -> bool {
     thing.labels.iter().any(|label| label == PRIVATE)
 }
 
-pub(crate) fn mark(audience: Audience, thing: &mut Thing) {
-    if audience != Audience::Home && !thing.labels.iter().any(|label| label == OPEN) {
-        thing.labels.push(PRIVATE.into());
+impl Index {
+    /// Says of a thing whether it is private.
+    pub(crate) fn label(&self, audience: Audience, thing: &mut Thing) {
+        let circles = self.0.circles.read().unwrap_or_else(PoisonError::into_inner);
+        if let (Audience::Own(id), Some(circles)) = (audience, circles.as_ref())
+            && circles.is_there(id)
+        {
+            thing.labels.retain(|label| label != OPEN);
+        }
+        if audience != Audience::Home && !thing.labels.iter().any(|label| label == OPEN) {
+            thing.labels.push(PRIVATE.into());
+        }
     }
 }
 

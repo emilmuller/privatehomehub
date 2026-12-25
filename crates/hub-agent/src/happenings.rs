@@ -25,7 +25,9 @@ use uuid::Uuid;
 use crate::{
     Agents,
     account::{Account, WorksFor},
-    chat, tidy, tools,
+    chat,
+    secrecy::Secrecy,
+    tidy, tools,
 };
 
 /// Things rarely happen alone. This is how long to wait for the others.
@@ -90,14 +92,19 @@ impl Agents {
             return;
         }
         for account in self.opened() {
+            let group = match to {
+                To::User(id) => account.groups.get(id).map(|group| group.id),
+                _ => None,
+            };
             let may_know = match (to, &account.works_for) {
+                _ if group.is_some() => true,
                 (To::Everyone, WorksFor::Person { .. } | WorksFor::Home) => true,
                 (To::Everyone, WorksFor::Chat(chat)) => !chat.has_guests(),
                 (To::User(user), WorksFor::Person { user: own, .. }) => user == *own,
                 (To::User(memory), WorksFor::Chat(chat)) => chat.memory() == memory,
                 (To::User(_), WorksFor::Home) => false,
             };
-            if may_know && let Err(error) = note(&account, &what, to != To::Everyone).await {
+            if may_know && let Err(error) = note(&account, &what, to != To::Everyone, group).await {
                 tracing::error!("The AI has missed that something happened: {error:#}");
             }
         }
@@ -170,21 +177,22 @@ fn in_words(change: &Change, audience: Audience) -> Happening {
     }
 }
 
-/// Writes it down, so that nothing is lost when the hub is switched off right now. `is_own` says that only this account may
-/// know of it.
-async fn note(account: &Account, what: &[Happening], is_own: bool) -> sqlx::Result<()> {
+/// Writes it down, so that nothing is lost when the hub is switched off right now. `is_own` says that not everyone at home
+/// may know of it, but only this account or the `group` that it belongs to.
+async fn note(account: &Account, what: &[Happening], is_own: bool, group: Option<Uuid>) -> sqlx::Result<()> {
     // Only for a conversation that waits, for what the AI does by itself, see [`crate::initiative`], and for
     // whoever looks after the wiki that it belongs in, see [`crate::tidy`].
     let is_for_the_wiki = match account.works_for {
-        WorksFor::Person { .. } => is_own,
+        // What a group shares doesn't belong in the wiki of one of them.
+        WorksFor::Person { .. } => is_own && group.is_none(),
         WorksFor::Chat(_) => false,
         WorksFor::Home => true,
     };
     let looks_around = account.autonomy() > Autonomy::OnlyWhenAsked;
     let column = |text: fn(&Happening) -> String| what.iter().map(text).collect::<Vec<_>>();
     let done = sqlx::query(
-        "insert into happenings (kind, text, chat, private, thing, is_new, is_own)
-         select what.*, $6 from unnest($1::text[], $2::text[], $3::uuid[], $4::bool[], $5::uuid[], $10::bool[]) what (kind)
+        "insert into happenings (kind, text, chat, private, thing, is_new, is_own, groups, tidied)
+         select what.*, $6, $11, cardinality($11) > 0 from unnest($1::text[], $2::text[], $3::uuid[], $4::bool[], $5::uuid[], $10::bool[]) what (kind)
          where exists (select from schedules where enabled and watches::jsonb ?| array['happens', 'answer', 'new'])
              or $7 or $8 and what.kind <> all($9)",
     )
@@ -198,6 +206,7 @@ async fn note(account: &Account, what: &[Happening], is_own: bool) -> sqlx::Resu
     .bind(is_for_the_wiki)
     .bind(tidy::LEFT_OUT)
     .bind(what.iter().map(|one| one.is_new).collect::<Vec<_>>())
+    .bind(group.as_slice())
     .execute(&account.books.pool)
     .await?;
     if done.rows_affected() > 0 {
@@ -243,6 +252,7 @@ struct Happened {
     text: String,
     chat: Option<Uuid>,
     private: bool,
+    groups: Vec<Uuid>,
     thing: Option<Uuid>,
     is_new: bool,
 }
@@ -294,8 +304,8 @@ async fn compare(account: &Account) -> anyhow::Result<bool> {
     let compared = what_fits(account, &waiting, &happened).await?;
     for (waiting, fits) in new.into_iter().chain(compared) {
         let text = fits.iter().map(|one| tools::cut(&one.text, LONGEST)).collect::<Vec<_>>().join("\n\n");
-        let private = fits.iter().any(|one| one.private);
-        tell(account, waiting.id, &text, private).await?;
+        let secrecy = fits.iter().map(|one| Secrecy::read(one.private, one.groups.clone()));
+        tell(account, waiting.id, &text, &secrecy.fold(Secrecy::Open, Secrecy::and)).await?;
     }
     sqlx::query("update happenings set compared = true where id <= $1").bind(last).execute(pool).await?;
     sqlx::query(
@@ -364,9 +374,16 @@ fn read(answer: &str) -> BTreeMap<String, HashSet<usize>> {
 }
 
 /// Lets a schedule know what it waited for. It wakes up its conversation as soon as it may.
-pub async fn tell(account: &Account, schedule: Uuid, text: &str, private: bool) -> sqlx::Result<bool> {
+pub async fn tell(account: &Account, schedule: Uuid, text: &str, secrecy: &Secrecy) -> sqlx::Result<bool> {
     let done = sqlx::query(
-        "update schedules set seen = right(concat_ws(E'\\n\\n', seen, $2), $3), private = private or $4, enabled = enabled or not own,
+        "update schedules set seen = right(concat_ws(E'\\n\\n', seen, $2), $3), enabled = enabled or not own,
+             private = private or $4,
+             groups = case
+                 when not private then $5
+                 when not $4 then groups
+                 when groups = '{}' or $5 = '{}'::uuid[] then '{}'
+                 else array(select distinct unnest(groups || $5))
+             end,
              next_at = case
                  when rule::jsonb ? 'cron' then next_at
                  when rule::jsonb ? 'every_minutes' then
@@ -378,7 +395,8 @@ pub async fn tell(account: &Account, schedule: Uuid, text: &str, private: bool) 
     .bind(schedule)
     .bind(text)
     .bind(LONGEST_TOGETHER)
-    .bind(private)
+    .bind(!secrecy.is_open())
+    .bind(secrecy.groups())
     .execute(&account.books.pool)
     .await?;
     account.schedules_changed();

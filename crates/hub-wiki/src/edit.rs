@@ -131,6 +131,11 @@ impl Draft {
         self.lines.iter().find(|line| line.id == id)
     }
 
+    /// Whether anything will be different.
+    pub fn is_changed(&self) -> bool {
+        self.is_changed
+    }
+
     /// Whether it came with this change.
     pub fn is_new(&self, line: &Line) -> bool {
         line.made_in == self.version

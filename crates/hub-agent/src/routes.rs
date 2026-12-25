@@ -35,6 +35,7 @@ use crate::{
     finds::CONVERSATIONS,
     hidden, ideas, mcp,
     projects::ProjectError,
+    secrecy::Secrecy,
     settings, show, skills, tasks, tidy, timer, tools, work,
 };
 
@@ -288,7 +289,8 @@ async fn begin(mine: &Mine, new: NewConversation) -> Result<Conversation, ApiErr
         mine.account.project(project).await?;
     }
     let books = &mine.account.books;
-    let talk = books.new_talk(ConversationKind::Chat, None, &title, model.as_deref(), new.project, false).await?;
+    let talk =
+        books.new_talk(ConversationKind::Chat, None, &title, model.as_deref(), new.project, &Secrecy::Open).await?;
     if !title.is_empty() {
         sqlx::query("update conversations set title_by_person = true where id = $1")
             .bind(talk.shown.id)

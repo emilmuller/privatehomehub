@@ -5,6 +5,7 @@ use axum::{
     http::{header::AUTHORIZATION, request::Parts},
 };
 use data_encoding::BASE64;
+use hub_home::Doer;
 use hub_protocol::{
     ProblemCode,
     apps::{Access, AreaInfo},
@@ -87,6 +88,7 @@ impl OutsideApp {
         if !app.allowed.includes(permission.area, permission.access) {
             return Err(ApiError::app_may_not(permission));
         }
+        Doer::is(Some(app.person_id), false);
         Ok(AppUser { app_id: app.app_id, user_id: app.user_id, person_id: app.person_id, private: app.allowed.private })
     }
 }

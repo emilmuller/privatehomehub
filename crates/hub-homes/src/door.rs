@@ -8,6 +8,7 @@ use axum::{
     routing::{get, post},
 };
 use hub_bridge::{Caller, Place};
+use hub_home::Doer;
 use hub_protocol::{HubKey, ProblemCode, homes::PEOPLE};
 use hub_web::{ApiError, Body};
 use serde::{Deserialize, Serialize};
@@ -33,7 +34,10 @@ where
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiError> {
         let caller = parts.extensions.get::<Caller>().map(|caller| caller.0);
         let home = caller.and_then(|key| Homes::from_ref(state).known(key));
-        home.ok_or_else(|| ApiError::new(ProblemCode::NotAllowed, "These homes aren't connected"))
+        let home = home.ok_or_else(|| ApiError::new(ProblemCode::NotAllowed, "These homes aren't connected"))?;
+        // Nobody here knows more than that it was not one of them.
+        Doer::is(None, false);
+        Ok(home)
     }
 }
 

@@ -28,8 +28,10 @@ const QUIET: SignedDuration = SignedDuration::from_secs(90);
 /// When they do not stop, it is looked at in between.
 const LONGEST_WAIT: SignedDuration = SignedDuration::from_mins(10);
 
-/// How long until the next try when no model can be reached.
+/// How long until the next try when no model can be reached, or none has an answer. Every time it fails again, it takes twice
+/// as long, up to the longest.
 const AGAIN: Duration = Duration::from_mins(10);
+const LONGEST_AGAIN: Duration = Duration::from_hours(6);
 
 /// So many messages at once, and so many before them, to understand what is meant.
 const AT_ONCE: i64 = 60;
@@ -111,13 +113,19 @@ impl Line {
 /// Runs for as long as the AI follows a chat.
 pub async fn run(account: Arc<Account>) {
     let Some(chat) = account.chat().cloned() else { return };
+    let mut again = AGAIN;
     loop {
         let wait = match due_in(&account).await {
             Ok(Some(wait)) if wait.is_zero() => match look_over(&account, &chat).await {
-                Ok(()) => continue,
+                Ok(()) => {
+                    again = AGAIN;
+                    continue;
+                }
                 Err(error) => {
                     tracing::warn!("Nobody looked at whether something in a chat is worth keeping: {error:#}");
-                    Some(AGAIN)
+                    let wait = again;
+                    again = (again * 2).min(LONGEST_AGAIN);
+                    Some(wait)
                 }
             },
             Ok(wait) => wait,

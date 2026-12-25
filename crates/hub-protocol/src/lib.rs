@@ -9,6 +9,7 @@ mod audience;
 mod away;
 mod bytes;
 pub mod calendar;
+pub mod changes;
 pub mod chats;
 pub mod colors;
 pub mod contacts;

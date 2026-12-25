@@ -22,6 +22,7 @@ use super::{Failure, Job, Output, Work, mail::ask, reading::viewer};
 use crate::{
     books::{Body, Talk},
     clock,
+    secrecy::Secrecy,
 };
 
 /// After this, the AI goes on without knowing what is in it. People see it as soon as it is there.
@@ -64,7 +65,7 @@ impl Job for ReadLetter {
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
         // Also what goes wrong can tell something.
-        work.mark_private().await?;
+        work.mark(Secrecy::Own).await?;
         let account = &work.account;
         let mut files = input.files;
         files.extend(keep(work, &input.pictures, input.text).await?);
@@ -79,7 +80,7 @@ impl Job for ReadLetter {
             tokio::time::sleep(PAUSE).await;
             paper = ask(account, "GET", format!("/papers/{}", paper.id), None::<&()>).await?;
         }
-        Ok(Output { text: about(&paper), private: true })
+        Ok(Output::new(about(&paper), Secrecy::Own))
     }
 }
 

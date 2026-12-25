@@ -7,12 +7,14 @@ mod book;
 mod drawing;
 mod enclosed;
 mod flow;
+mod look;
 mod mail;
 mod office;
 mod pdf;
 mod web;
 
 pub use enclosed::{Contents, Enclosed, VERSION as TAKEN_WITH, can_enclose, enclosed, place};
+pub use look::Look;
 
 use hub_vision::{Words, text_of};
 use image::DynamicImage;

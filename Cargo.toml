@@ -89,6 +89,7 @@ hub-ai = { path = "crates/hub-ai" }
 hub-agent = { path = "crates/hub-agent" }
 hub-apps-ui = { path = "crates/hub-apps-ui" }
 hub-apps = { path = "crates/hub-apps" }
+hub-changes = { path = "crates/hub-changes" }
 hub-chat-ai = { path = "crates/hub-chat-ai" }
 hub-notice = { path = "crates/hub-notice" }
 hub-messenger = { path = "crates/hub-messenger" }

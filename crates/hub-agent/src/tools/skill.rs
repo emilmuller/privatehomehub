@@ -3,7 +3,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use uuid::Uuid;
 
-use super::{Failure, Job, Output, Request, Work, sharing};
+use super::{Failure, Job, Output, Request, Spot, Work, sharing};
 use crate::skills::{self, Change};
 
 #[derive(Deserialize, JsonSchema)]
@@ -63,8 +63,8 @@ impl Job for SaveSkill {
         let mut details = vec![input.about.as_deref().unwrap_or_default(), input.text.as_deref().unwrap_or_default()];
         details.extend(input.edits.iter().map(|edit| edit.new.as_str()));
         details.push(&input.why);
-        let question = format!("Share the skill “{}” with everyone at home?", input.name);
-        Ok(sharing(work, &question, details.join("\n\n")))
+        let question = |who: &str| format!("Share the skill “{}” with {who}?", input.name);
+        sharing(work, &[Spot::HOME], question, details.join("\n\n")).await
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
@@ -75,7 +75,7 @@ impl Job for SaveSkill {
             for private in [false, true] {
                 let name = SkillName { name: input.name.clone(), shared: input.shared, private };
                 if skills::go_back(account, &name, version).await? {
-                    return Ok(Output { text: "Restored.".into(), private });
+                    return Ok(Output::new("Restored.", private));
                 }
             }
             return Err(Failure("There is no such version".into()));
@@ -152,8 +152,11 @@ impl Job for RemoveSkill {
     }
 
     async fn permission(work: &Work, input: &Self::Input) -> Result<Option<Request>, Failure> {
-        let question = format!("Remove the shared skill “{}”?", input.name);
-        Ok(input.shared.then(|| sharing(work, &question, input.why.clone())).flatten())
+        if !input.shared {
+            return Ok(None);
+        }
+        let question = |_: &str| format!("Remove the shared skill “{}”?", input.name);
+        sharing(work, &[Spot::HOME], question, input.why.clone()).await
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {

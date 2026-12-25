@@ -290,7 +290,7 @@ impl Tasks {
             let answer = answer.await;
             this.update(cx, |this, cx| {
                 match answer {
-                    Ok(Undone { stayed: 0 }) => {}
+                    Ok(Undone { stayed: 0, out_of_reach: 0 }) => {}
                     Ok(undone) => drop(this.stayed.insert(id, undone.in_words().into())),
                     Err(error) => {
                         this.trouble = Some(failure(&error, cx));

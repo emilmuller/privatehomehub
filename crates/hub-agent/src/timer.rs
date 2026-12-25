@@ -11,7 +11,10 @@ use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use anyhow::{Context, bail, ensure};
 use hub_live::Listening;
-use hub_protocol::ai::{AiEvent, ConversationKind, Schedule, ScheduleChange, TaskRun, Watch, When};
+use hub_protocol::{
+    Audience,
+    ai::{AiEvent, ConversationKind, GroupWatch, Schedule, ScheduleChange, TaskRun, Watch, When},
+};
 use jiff::{SignedDuration, Timestamp};
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use sqlx::{FromRow, PgConnection, types::Json};
@@ -19,8 +22,10 @@ use uuid::Uuid;
 
 use crate::{
     account::Account,
-    books::{Books, NewLetter, Origin},
-    clock, show,
+    books::{self, Books, NewLetter, Origin},
+    clock,
+    secrecy::Secrecy,
+    show,
     tasks::{self, Brief},
     tools, whereabouts, work,
 };
@@ -41,7 +46,8 @@ pub struct NewSchedule {
     pub instructions: String,
     pub when: When,
     pub watches: Option<Watch>,
-    pub private: bool,
+    /// What its text and what it watches can tell.
+    pub secrecy: Secrecy,
     /// The kinds of things that it is about.
     pub about: Vec<String>,
     /// Whether they want to see everything that it sends to someone.
@@ -61,8 +67,8 @@ pub struct Rework {
     pub model: Option<Option<String>>,
     /// Whether there is nothing left to do.
     pub is_done: bool,
-    /// Whether the new text can repeat something private.
-    pub private: bool,
+    /// What the new text can repeat.
+    pub secrecy: Secrecy,
 }
 
 #[derive(FromRow)]
@@ -76,6 +82,7 @@ struct Row {
     seen: Option<String>,
     time_zone: String,
     private: bool,
+    groups: Vec<Uuid>,
     enabled: bool,
     next_at: Option<SqlTimestamp>,
     last_at: Option<SqlTimestamp>,
@@ -93,6 +100,10 @@ struct Row {
 }
 
 impl Row {
+    fn secrecy(&self) -> Secrecy {
+        Secrecy::read(self.private, self.groups.clone())
+    }
+
     fn brief(&self) -> Brief<'_> {
         Brief {
             task: self.id,
@@ -101,7 +112,7 @@ impl Row {
             words: &self.words,
             instructions: &self.instructions,
             model: self.model.as_deref(),
-            private: self.private,
+            secrecy: self.secrecy(),
         }
     }
 }
@@ -131,8 +142,8 @@ impl From<Row> for Schedule {
     }
 }
 
-/// All schedules, and whether their text says something private.
-pub async fn list(account: &Account) -> sqlx::Result<Vec<(Schedule, bool)>> {
+/// All schedules, and who may know what is in their text.
+pub async fn list(account: &Account) -> sqlx::Result<Vec<(Schedule, Secrecy)>> {
     let rows: Vec<Row> = sqlx::query_as(
         "select s.*, (
              select sum(coalesce((e.body->'made'->>'dollars')::float8, 0))
@@ -149,10 +160,10 @@ pub async fn list(account: &Account) -> sqlx::Result<Vec<(Schedule, bool)>> {
         runs.entry(task).or_default().push(run);
     }
     let mut shown = |row: Row| {
-        let private = row.private;
+        let secrecy = row.secrecy();
         let mut schedule = Schedule::from(row);
         schedule.runs = runs.remove(&schedule.id).unwrap_or_default();
-        (schedule, private)
+        (schedule, secrecy)
     };
     Ok(rows.into_iter().map(&mut shown).collect())
 }
@@ -186,15 +197,15 @@ pub async fn create(account: &Arc<Account>, new: NewSchedule, conversation: Opti
         Some(id) => id,
         None => {
             let kind = ConversationKind::Task;
-            let talk = account.books.new_talk(kind, None, &new.title, None, new.project, new.private).await?;
+            let talk = account.books.new_talk(kind, None, &new.title, None, new.project, &new.secrecy).await?;
             account.emit(AiEvent::Conversation { conversation: talk.shown.clone() });
             talk.shown.id
         }
     };
     let row: Row = sqlx::query_as(
         "insert into schedules (conversation_id, title, instructions, rule, watches, seen, time_zone, private, next_at,
-             about, model, own, asks_first)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) returning *",
+             about, model, own, asks_first, groups)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) returning *",
     )
     .bind(conversation)
     .bind(&new.title)
@@ -203,12 +214,13 @@ pub async fn create(account: &Arc<Account>, new: NewSchedule, conversation: Opti
     .bind(new.watches.as_ref().map(Json))
     .bind(seen)
     .bind(&time_zone)
-    .bind(new.private)
+    .bind(!new.secrecy.is_open())
     .bind(next.to_sqlx())
     .bind(&new.about)
     .bind(&new.model)
     .bind(own)
     .bind(new.asks_first)
+    .bind(new.secrecy.groups())
     .fetch_one(pool)
     .await?;
     account.schedules_changed();
@@ -230,6 +242,7 @@ pub async fn change(
     // As soon as the AI has set it up, it goes on.
     let is_set_up = is_by_the_ai && !row.is_ready;
     let enabled = !rework.is_done && change.enabled.unwrap_or(row.enabled || is_set_up);
+    let secrecy = row.secrecy().and(rework.secrecy);
     let when = if rework.is_done { When::Once(Timestamp::now()) } else { change.when.unwrap_or(row.rule.0) };
     let seen = match &rework.watches {
         Some(watch) => look(account, watch, None).await?,
@@ -239,7 +252,7 @@ pub async fn change(
     let next = if enabled { Some(first(&when, watches.is_some(), &row.time_zone)?) } else { None };
     let row: Row = sqlx::query_as(
         "update schedules set title = $2, instructions = $3, rule = $4, enabled = $5, next_at = $6,
-             private = private or $7, watches = $8, seen = $9, about = $10, model = $11, is_ready = is_ready or $12,
+             private = $7, groups = $15, watches = $8, seen = $9, about = $10, model = $11, is_ready = is_ready or $12,
              last_at = case when $13 then now() else last_at end,
              on_since = case when $5 and not enabled then now() else on_since end, asks_first = $14,
              failures = 0, problem = null
@@ -251,7 +264,7 @@ pub async fn change(
     .bind(Json(when))
     .bind(enabled)
     .bind(next.map(|next| next.to_sqlx()))
-    .bind(rework.private)
+    .bind(!secrecy.is_open())
     .bind(watches.map(Json))
     .bind(seen)
     .bind(rework.about.unwrap_or(row.about))
@@ -259,6 +272,7 @@ pub async fn change(
     .bind(is_by_the_ai)
     .bind(rework.is_done)
     .bind(change.asks_first.unwrap_or(row.asks_first))
+    .bind(secrecy.groups())
     .fetch_one(pool)
     .await?;
     if row.own {
@@ -286,12 +300,18 @@ pub async fn give_to(account: &Account, id: Uuid, model: Option<&str>) -> sqlx::
 }
 
 /// Lets a strong model do one thing of a task, in a conversation of its own.
-pub async fn give_away(account: &Arc<Account>, id: Uuid, title: &str, what: &str, private: bool) -> anyhow::Result<()> {
+pub async fn give_away(
+    account: &Arc<Account>,
+    id: Uuid,
+    title: &str,
+    what: &str,
+    secrecy: Secrecy,
+) -> anyhow::Result<()> {
     let row: Option<Row> =
         sqlx::query_as("select * from schedules where id = $1").bind(id).fetch_optional(&account.books.pool).await?;
     let row = row.context("There is no such task any more")?;
     let mut tx = account.books.pool.begin().await?;
-    let brief = Brief { model: None, private, ..row.brief() };
+    let brief = Brief { model: None, secrecy, ..row.brief() };
     let title = tools::first_words(title, 100);
     let text = format!("Take care of this one thing. Someone else does the rest.\n{what}");
     let talk = tasks::begin(&mut tx, &brief, &title, &text, Some(GIVEN_AWAY)).await?;
@@ -338,7 +358,7 @@ pub async fn run(account: Arc<Account>, mut news: Listening) {
                 if changed.is_none() {
                     return; // The hub stops.
                 }
-                if let Err(error) = look_at_data(&account, &["home", "private"]).await {
+                if let Err(error) = look_at_data(&account, &["home", "private", "group"]).await {
                     tracing::error!("Looking at what is watched failed: {error:#}");
                 }
             }
@@ -496,7 +516,10 @@ async fn wake(account: &Account, tx: &mut PgConnection, row: &Row, text: String)
         // If the AI has not even seen the last one, another one adds nothing.
         sqlx::query("delete from inbox where schedule_id = $1").bind(row.id).execute(&mut *tx).await?;
         let text = show::due(&row.title, &text);
-        let letter = NewLetter { schedule: Some(row.id), ..NewLetter::notice(Origin::Schedule, text, row.private) };
+        let secrecy = row.secrecy();
+        let notice = NewLetter::notice(Origin::Schedule, text, secrecy == Secrecy::Own);
+        let letter = NewLetter { schedule: Some(row.id), ..notice };
+        books::mark(&mut *tx, row.conversation_id, &secrecy).await?;
         Books::post(&mut *tx, row.conversation_id, &letter).await?;
         return Ok(Some(row.conversation_id));
     }
@@ -527,7 +550,7 @@ impl<'a> Waits<'a> {
             Watch::Happens(what) => Some(Self { what: Some(what), from: None }),
             Watch::New(_) => Some(Self { what: None, from: None }),
             Watch::Answer(answer) => Some(Self { what: Some(&answer.question), from: Some(&answer.from) }),
-            Watch::WebPage(_) | Watch::Home(_) | Watch::Private(_) | Watch::Person(_) => None,
+            Watch::WebPage(_) | Watch::Home(_) | Watch::Private(_) | Watch::Group(_) | Watch::Person(_) => None,
         }
     }
 }
@@ -595,6 +618,10 @@ async fn look(account: &Account, watch: &Watch, before: Option<&str>) -> anyhow:
         Watch::WebPage(address) => account.hub.web.text(address).await,
         Watch::Home(query) => tools::look(&account.home, query).await,
         Watch::Private(query) => tools::look(&account.private, query).await,
+        Watch::Group(GroupWatch { group, query }) => {
+            let there = account.space(Audience::Circle(*group)).await;
+            tools::look(&there.context("This person isn't in the group any more")?, query).await
+        }
         Watch::Person(watch) => return Ok(account.hub.whereabouts.look(account, watch, before).map(str::to_owned)),
         // Nothing to look at. The hub hears of it.
         Watch::Happens(_) | Watch::New(_) | Watch::Answer(_) => return Ok(None),

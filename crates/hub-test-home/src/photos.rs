@@ -3,7 +3,12 @@
 //! They come from Open Images (<https://storage.googleapis.com/openimages/web/index.html>). The people named in
 //! `photos.tab` took them and share them under CC BY 2.0. Nobody can be recognised in them.
 
-use std::{collections::HashMap, fs, path::Path, time::UNIX_EPOCH};
+use std::{
+    collections::HashMap,
+    fs,
+    path::{Path, PathBuf},
+    time::UNIX_EPOCH,
+};
 
 use anyhow::Context;
 use futures::{StreamExt, TryStreamExt};
@@ -39,6 +44,15 @@ fn photos() -> impl Iterator<Item = Photo> {
             id: next(),
         }
     })
+}
+
+/// Those of an album that are in `cache` already, with their names.
+pub fn of(album: &str, cache: &Path) -> Vec<(String, PathBuf)> {
+    let its = photos().filter(|photo| !album.is_empty() && photo.album == album);
+    its.map(|photo| (cache.join(&photo.name), photo.name))
+        .filter(|(path, _)| path.exists())
+        .map(|(path, name)| (name, path))
+        .collect()
 }
 
 /// Downloads go to `cache`, so that a fresh home has them right away.

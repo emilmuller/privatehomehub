@@ -2,8 +2,8 @@ use hub_protocol::{
     Destination, File,
     accounts::{FinishSignIn, Service},
     mail::{
-        Away, Change, ChangeThreads, Counts, Draft, DraftContent, FindNews, FindThreads, FoundService, Label, MailNews,
-        MailPage, Mailbox, MailboxDetails, NewDraft, NewLabel, NewMailbox, NewRule, Party, Rule, RuleDetails,
+        Away, Change, ChangeThreads, Counts, Draft, DraftContent, FileLook, FindNews, FindThreads, FoundService, Label,
+        MailNews, MailPage, Mailbox, MailboxDetails, NewDraft, NewLabel, NewMailbox, NewRule, Party, Rule, RuleDetails,
         SendDraft, StopSubscription, Subscription, Template, TemplateContent, Thread, Threads, TriedRule, Wish,
     },
     papers::Paper,
@@ -103,6 +103,19 @@ impl Session {
     /// Has the hub get the pictures of a mail that it holds back.
     pub async fn show_mail_pictures(&self, mail: Uuid) -> Result<(), Error> {
         self.send(Method::POST, &format!("/mail/mails/{mail}/pictures"), |request| request).await.map(drop)
+    }
+
+    /// What a file of a mail looks like. Ask [`MailFile::has_look`] first.
+    pub async fn mail_file_look(&self, mail: Uuid, index: u32) -> Result<FileLook, Error> {
+        self.get(&format!("/mail/mails/{mail}/files/{index}/look")).await
+    }
+
+    /// A JPEG of one of its pages, small for a list or large for a whole window.
+    pub async fn mail_file_page(&self, mail: Uuid, index: u32, page: u32, large: bool) -> Result<Vec<u8>, Error> {
+        let size = if large { "large" } else { "small" };
+        let path = format!("/mail/mails/{mail}/files/{index}/look/{page}/{size}");
+        let response = self.send(Method::GET, &path, |request| request).await?;
+        Ok(response.bytes().await?.to_vec())
     }
 
     pub async fn mail_file(&self, mail: Uuid, index: u32) -> Result<Vec<u8>, Error> {

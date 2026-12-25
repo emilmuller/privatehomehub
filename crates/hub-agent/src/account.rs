@@ -6,12 +6,15 @@ use std::{
     time::Duration,
 };
 
-use hub_home::{Home, PrivateHome, RestorePoints};
+use hub_home::{Home, HomeError, PrivateHome, RestorePoints};
 use hub_index::Audience;
 use hub_live::Listening;
-use hub_protocol::ai::{
-    AiEvent, AutonomySettings, ComputerCall, ComputerResult, Conversation, ConversationKind, Draft, Queued,
-    computer::{CommandState, LOOK_AROUND, RunningCommand, Surroundings},
+use hub_protocol::{
+    self as protocol,
+    ai::{
+        AiEvent, AutonomySettings, ComputerCall, ComputerResult, Conversation, ConversationKind, Draft, Queued,
+        computer::{CommandState, LOOK_AROUND, RunningCommand, Surroundings},
+    },
 };
 use tokio::{
     sync::{Notify, broadcast, oneshot, watch},
@@ -23,7 +26,9 @@ use crate::{
     Shared,
     books::{Books, Letter},
     chat::Chat,
-    clock, happenings, initiative, minutes,
+    clock,
+    groups::Groups,
+    happenings, initiative, minutes,
     standins::Candidate,
     tidy, timer, work,
 };
@@ -65,6 +70,8 @@ pub struct Account {
     pub books: Books,
     pub home: Space,
     pub private: Space,
+    /// What this person shares with only some of the people at home.
+    pub groups: Groups,
     pub schedules_changed: Notify,
     /// Something is written down that a conversation may wait for.
     pub something_happened: Notify,
@@ -98,7 +105,14 @@ struct Worker {
 }
 
 impl Account {
-    pub fn new(works_for: WorksFor, hub: Arc<Shared>, books: Books, private: Space, news: Listening) -> Arc<Self> {
+    pub fn new(
+        works_for: WorksFor,
+        hub: Arc<Shared>,
+        books: Books,
+        private: Space,
+        groups: Groups,
+        news: Listening,
+    ) -> Arc<Self> {
         let account = Arc::new(Self {
             home: match &works_for {
                 // With guests around, there is no way to the data of the home at all.
@@ -109,6 +123,7 @@ impl Account {
             hub,
             books,
             private,
+            groups,
             schedules_changed: Notify::new(),
             something_happened: Notify::new(),
             looking_around: tokio::sync::Mutex::default(),
@@ -129,6 +144,15 @@ impl Account {
             tokio::spawn(minutes::run(account.clone())),
         ]);
         account
+    }
+
+    /// The database that everyone who can see this has in common. Fails for a group that the person is not in.
+    pub async fn space(&self, audience: protocol::Audience) -> Result<Space, HomeError> {
+        match audience {
+            protocol::Audience::Home => Ok(self.home.clone()),
+            protocol::Audience::Private => Ok(self.private.clone()),
+            protocol::Audience::Circle(id) => self.groups.open(id).await,
+        }
     }
 
     pub fn chat(&self) -> Option<&Arc<Chat>> {

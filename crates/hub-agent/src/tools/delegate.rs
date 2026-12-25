@@ -79,7 +79,7 @@ impl Job for HandOver {
         if !input.things.is_empty() {
             let count = input.things.len();
             for thing in input.things.into_iter().take(MOST_THINGS) {
-                timer::give_away(account, task, &thing.title, &thing.what, work.is_private()).await?;
+                timer::give_away(account, task, &thing.title, &thing.what, work.secrecy()).await?;
             }
             let left = match count.saturating_sub(MOST_THINGS) {
                 0 => String::new(),
@@ -167,12 +167,12 @@ async fn start(work: &Work, title: &str, task: String, project: Option<Uuid>) ->
     }
     let (parent, model) = (Some(&work.talk), talk.model.as_deref());
     let mut helper =
-        account.books.new_talk(ConversationKind::Helper, parent, title, model, project, work.is_private()).await?;
+        account.books.new_talk(ConversationKind::Helper, parent, title, model, project, &work.secrecy()).await?;
     if let Ok(call) = CALL.try_with(String::clone) {
         account.books.set_call(helper.shown.id, &call).await?;
         helper.shown.call = Some(call);
     }
-    let letter = NewLetter::notice(work.origin, task, work.is_private());
+    let letter = NewLetter::notice(work.origin, task, work.is_own());
     let id = helper.shown.id;
     Books::post(&mut *account.books.pool.acquire().await?, id, &letter).await?;
     account.emit(AiEvent::Conversation { conversation: helper.shown });
