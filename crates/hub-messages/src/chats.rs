@@ -513,6 +513,7 @@ impl Messages {
     /// Something about a chat is different: everybody in it hears that, and so do the hubs of other homes if this one
     /// keeps it.
     pub(crate) async fn tell_chat(&self, chat: Uuid) -> Result<()> {
+        let is_kept_here = self.keeper(chat).await?.is_none();
         self.tell_members(self.members(chat).await?, chat, is_kept_here);
         Ok(())
     }
