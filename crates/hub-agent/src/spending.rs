@@ -143,7 +143,7 @@ impl Drop for Open<'_> {
 /// What people have from a [job](Request::job).
 fn what_for(job: &str) -> AiUse {
     match job {
-        "answer" | "helper" | "search" | "title" | "notes" => AiUse::Assistant,
+        "answer" | "helper" | "search" | "title" | "notes" | "the same question about many things" => AiUse::Assistant,
         "chat" | "whether to speak" | "whether it is a yes" => AiUse::Messages,
         "task" | "whether it waits for this" => AiUse::Tasks,
         "idea" | "whether there is something to do" => AiUse::Suggestions,
