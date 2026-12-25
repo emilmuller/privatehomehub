@@ -9,6 +9,7 @@ use std::collections::{HashMap, HashSet};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::{AssertSqlSafe, FromRow, PgConnection};
+use uuid::Uuid;
 
 use crate::sql::starts_with;
 
@@ -45,6 +46,15 @@ impl Recorded {
             }
         }
         first
+    }
+
+    /// The ids of the things that it is about.
+    pub fn things(&self) -> impl Iterator<Item = Uuid> {
+        let id = |row: &Change| -> Option<Uuid> {
+            let row: Value = serde_json::from_str(row.became.as_ref().or(row.was.as_ref())?).ok()?;
+            row["id"].as_str()?.parse().ok()
+        };
+        self.rows.iter().filter_map(id)
     }
 }
 

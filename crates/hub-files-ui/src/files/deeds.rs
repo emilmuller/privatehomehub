@@ -11,7 +11,7 @@ use gpui_kit::{
 use hub_app::{Account, DraggedFiles, ToShare, ask_folder, can_undo, failure, gone, hide_shared, online, open, share};
 use hub_client::{
     Error, Session,
-    protocol::{ChangeFile, Destination, File, FileKind, HomeShows, NewFolder, Space, homes::FILES},
+    protocol::{ChangeFile, Destination, File, FileKind, NewFolder, Space, homes::FILES},
 };
 use hub_ui::{ActiveStyle, Button, Icon, Kind, Picked, StyledText, close_dialog, dialog_buttons, is_text, open_dialog};
 use uuid::Uuid;
@@ -357,7 +357,7 @@ impl Explorer {
                 self.choose_next(files, cx);
                 hide_shared(files.iter().map(|file| file.id).collect(), named(files), cx);
             }
-            (Deed::OnHome, [file, ..]) => show_on_home(HomeShows::Photo(file.id), cx),
+            (Deed::OnHome, [file, ..]) => show_on_home(file.id, cx),
             (Deed::OutOfPhotos | Deed::IntoPhotos, [file, ..]) => self.keep_out(file, deed == Deed::OutOfPhotos, cx),
             (Deed::Trash, _) => self.trash(files, cx),
             (Deed::BringBack, _) => self.bring_back(files, cx),

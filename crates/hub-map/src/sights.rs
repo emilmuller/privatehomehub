@@ -363,6 +363,19 @@ pub(crate) fn sort(kind: &str) -> Option<Sort> {
     })
 }
 
+/// The group and icon for a kind that is written in words, such as "Japanese restaurant" or "Clothing store". The last
+/// word that is known decides.
+pub fn symbol(kind: &str) -> Option<(Group, &'static str)> {
+    let kind = kind.to_lowercase();
+    let rows = || SORTS.iter().flat_map(|(group, _, rows)| rows.iter().map(move |row| (*group, row)));
+    let is_called = |words: &str| {
+        rows().find(|(_, (key, label, ..))| label.to_lowercase() == words || key.replace('_', " ") == words)
+    };
+    let known = is_called(&kind).or_else(|| kind.rsplit([' ', '-']).find_map(is_called));
+    let known = known.map(|(group, (_, _, icon, _))| (group, *icon));
+    known.or_else(|| kind.ends_with("store").then_some((Group::Shop, "store")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -375,5 +388,14 @@ mod tests {
         }
         assert_eq!(sort("cafe").unwrap().label, "Café");
         assert_eq!(sort("railway_crossing"), None);
+    }
+
+    #[test]
+    fn words_have_an_icon_too() {
+        assert_eq!(symbol("Colombian restaurant"), Some((Group::Food, "food")));
+        assert_eq!(symbol("Art museum"), Some((Group::Culture, "museum")));
+        assert_eq!(symbol("Bus station"), Some((Group::Transport, "bus")));
+        assert_eq!(symbol("Eyewear store"), Some((Group::Shop, "store")));
+        assert_eq!(symbol("Street"), None);
     }
 }

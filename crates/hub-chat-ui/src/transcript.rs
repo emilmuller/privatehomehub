@@ -16,7 +16,7 @@ use gpui_kit::base::motion::{MotionReveal, transition};
 use gpui_kit::component::text::{TextView, TextViewState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClipboardItem, Context, Div, Entity, EventEmitter, Image, ImageFormat, SharedString,
+    AnyElement, App, ClipboardItem, Context, Div, Entity, EventEmitter, Image, ImageFormat, ObjectFit, SharedString,
     Transformation, Window, div, img, percentage, px, svg,
 };
 use hub_app::{Account, Loaded, failure, go_to_screen_called, online};
@@ -33,6 +33,7 @@ use hub_client::{
     },
 };
 use hub_elements_ui::{Live, Program, Room, ready, with_figures};
+use hub_papers_ui::Suggestions;
 use hub_ui::{
     ActiveStyle, AssistantIcon, Button, Icon, Kind, Notice, Style, StyledText, Tone, dialog_content, open_beside,
     paper, smooth,
@@ -48,7 +49,7 @@ use crate::{
     exactly, hands, look,
     motion::{FOLDING, appear, quick},
     places::{self, with_places},
-    talk::{Built, Changed, Effect, Row, Said, Shown, Step, StepKind, StepState, Talk, Turn},
+    talk::{Built, Changed, Effect, Row, Said, Shot, Shown, Step, StepKind, StepState, Talk, Turn},
     terminal,
     written::Writings,
 };
@@ -83,6 +84,15 @@ struct Written {
     came: SharedString,
 }
 
+const SAYS_COPIED: Duration = Duration::from_secs(2);
+
+#[derive(Debug, Clone, PartialEq)]
+enum Copied {
+    Answer(usize),
+    /// Of the step with this call.
+    Output(SharedString),
+}
+
 pub struct Transcript {
     within: Option<InChat>,
     /// The steps that somebody looked into, by their calls. Only [`InChat`], where answers come without them.
@@ -107,6 +117,8 @@ pub struct Transcript {
     writings: Writings,
     /// The pieces of answers that were in view, by the calls that made them.
     pieces: HashMap<SharedString, Entity<Live>>,
+    /// The letters that were in view, by the calls that read them.
+    letters: HashMap<SharedString, Entity<Suggestions>>,
     /// What the AI did to files, by the number of its row.
     changes: HashMap<usize, (Arc<Changed>, Entity<Card>)>,
     /// The same for the steps that somebody looked into, and what the AI looked at there.
@@ -117,7 +129,8 @@ pub struct Transcript {
     opened: HashSet<Fold>,
     /// The row that is opening or closing, and since when.
     folding: Option<(usize, Instant)>,
-    copied: Option<(usize, Instant)>,
+    /// The answer or the output that was copied last.
+    copied: Option<(Copied, Instant)>,
     /// Something that was found and should come into view once it is loaded.
     wanted: Option<Uuid>,
     /// The row that was found, lit up for a moment.
@@ -184,6 +197,7 @@ impl Transcript {
             model: None,
             project: project.map(|project| project.id),
             computer: project.and_then(|project| project.computer.clone()),
+            task: None,
             archived: false,
             created_at: now,
             updated_at: now,
@@ -298,6 +312,7 @@ impl Transcript {
             folder: None,
             writings: Writings::default(),
             pieces: HashMap::new(),
+            letters: HashMap::new(),
             changes: HashMap::new(),
             lines: HashMap::new(),
             written: HashMap::new(),
@@ -662,6 +677,10 @@ impl Transcript {
                 }
                 None => div().into_any_element(),
             },
+            Row::Letter { call, paper } => {
+                let letter = self.letter(call, paper, cx);
+                div().w_full().max_w(px(WIDTH)).py(px(6.)).child(letter).into_any_element()
+            }
             Row::Foot { number, turn } => self.foot(index, number, &turn, time, window, cx),
             Row::Built(built) => screen_card(index, built, cx).into_any_element(),
             Row::Wait(call) => div().max_w(px(WIDTH)).child(self.wait(call, cx)).into_any_element(),
@@ -742,6 +761,26 @@ impl Transcript {
         .detach();
         self.pieces.insert(shown.call.clone(), piece.clone());
         Some(piece)
+    }
+
+    /// What the hub would add because of a letter. It is loaded when it comes into view for the first time, and is always
+    /// as it is now.
+    fn letter(&mut self, call: SharedString, paper: Uuid, cx: &mut Context<Self>) -> Entity<Suggestions> {
+        if let Some(letter) = self.letters.get(&call) {
+            return letter.clone();
+        }
+        let letter = Suggestions::new(paper, cx);
+        let of = call.clone();
+        cx.observe(&letter, move |this, _, cx| {
+            let is_it = |row: &Row| matches!(row, Row::Letter { call, .. } if *call == of);
+            if let Some(row) = this.rows.iter().position(is_it) {
+                cx.emit(Moved::Rows(row..row + 1));
+            }
+        })
+        .detach();
+        cx.subscribe(&letter, |_, _, _: &hub_papers_ui::Resizes, cx| cx.emit(Moved::Hold)).detach();
+        self.letters.insert(call, letter.clone());
+        letter
     }
 
     /// What the AI did to files, with the way back.
@@ -833,21 +872,14 @@ impl Transcript {
             .text_size(look::text_size(&style))
             .line_height(look::line_height(&style))
             .text_color(style.colors.text);
-        let copied = self.copied.is_some_and(|(copied, at)| copied == number && at.elapsed().as_secs() < 2);
+        let copied = self.is_copied(&Copied::Answer(number));
         let copy = Button::icon_only(
             ("copy", number),
             if copied { Icon::Check } else { Icon::Copy },
             if copied { "Copied" } else { "Copy" },
         )
         .on_click(cx.listener(move |this, _, _, cx| {
-            cx.write_to_clipboard(ClipboardItem::new_string(text.to_string()));
-            this.copied = Some((number, Instant::now()));
-            cx.notify();
-            cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(std::time::Duration::from_secs(2)).await;
-                this.update(cx, |_, cx| cx.notify())
-            })
-            .detach();
+            this.copy(&text, Copied::Answer(number), cx);
         }));
         let group = SharedString::from(format!("answer-{}-{number}", cx.entity_id()));
         let corners = bubble::corners(Side::Ai, shape.opens, shape.closes);
@@ -1088,6 +1120,21 @@ impl Transcript {
         .detach();
     }
 
+    fn is_copied(&self, what: &Copied) -> bool {
+        self.copied.as_ref().is_some_and(|(copied, at)| copied == what && at.elapsed() < SAYS_COPIED)
+    }
+
+    fn copy(&mut self, text: &str, what: Copied, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
+        self.copied = Some((what, Instant::now()));
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SAYS_COPIED).await;
+            this.update(cx, |_, cx| cx.notify())
+        })
+        .detach();
+    }
+
     fn has_more(&self, step: &Step) -> bool {
         let is_known = !(step.input.is_empty() && step.output.is_empty() && step.changes.is_empty());
         // In a chat, what is behind a step comes when somebody wants to see it.
@@ -1115,11 +1162,24 @@ impl Transcript {
                 .child(div().flex().flex_col().gap(px(8.)).children(inside));
             div().flex().flex_col().gap(px(4.)).child(title).child(inside)
         };
-        let exactly = {
-            let step = step.clone();
-            Button::new(("exactly", place), "Show all")
+        let command = step.given["command"].as_str().filter(|_| step.kind == StepKind::Computer);
+        let is_all_there = command.is_some_and(|command| !terminal::is_cut(command, &step.output));
+        let exactly = if is_all_there {
+            let is_copied = self.is_copied(&Copied::Output(step.call.clone()));
+            let (call, output) = (step.call.clone(), step.output.clone());
+            let copy = Button::new(("copy-output", place), if is_copied { "Copied" } else { "Copy" })
+                .icon(if is_copied { Icon::Check } else { Icon::Copy })
                 .kind(Kind::Subtle)
-                .on_click(move |_, window, cx| exactly::open(&step, window, cx))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.copy(&output, Copied::Output(call.clone()), cx);
+                }));
+            (!step.output.trim().is_empty()).then_some(copy)
+        } else {
+            let step = step.clone();
+            let all = Button::new(("exactly", place), "Show all")
+                .kind(Kind::Subtle)
+                .on_click(move |_, window, cx| exactly::open(&step, window, cx));
+            Some(all)
         };
         let helper = (step.kind == StepKind::Helper && !step.call.is_empty() && self.id.is_some()).then(|| {
             let (call, title) = (step.call.clone(), step.title.clone());
@@ -1128,7 +1188,6 @@ impl Transcript {
             )
         });
         let mut parts: Vec<AnyElement> = Vec::new();
-        let command = step.given["command"].as_str().filter(|_| step.kind == StepKind::Computer);
         match command {
             Some(_) if step.state == StepState::Running => {}
             Some(command) => parts.push(terminal::done(command, &step.output, cx).into_any_element()),
@@ -1161,7 +1220,7 @@ impl Transcript {
             let lines = lines.as_ref().map(|lines| lines.draw(window, cx));
             parts.push(div().flex().flex_col().gap(px(4.)).children(name).children(lines).into_any_element());
         }
-        let links = div().flex().ml(px(-8.)).child(exactly).children(helper);
+        let links = div().flex().ml(px(-8.)).children(exactly).children(helper);
         Some(div().flex().flex_col().gap(px(6.)).children(parts).child(links))
     }
 
@@ -1330,7 +1389,10 @@ impl Transcript {
                             .gap(px(8.))
                             .child(button("once", "Allow".into(), Answer::AllowOnce).primary())
                             .when(can_repeat, |this| {
-                                this.child(button("here", "Allow in this chat".into(), Answer::AllowInConversation))
+                                // Each time that a task does its work is a chat of its own.
+                                let is_task = self.conversation().is_some_and(|chat| chat.task.is_some());
+                                let words = if is_task { "Allow for this task" } else { "Allow in this chat" };
+                                this.child(button("here", words.into(), Answer::AllowInConversation))
                             })
                             .when(can_always, |this| {
                                 let words = always.map_or("Always allow".into(), |what| format!("Always allow {what}"));
@@ -1470,34 +1532,66 @@ pub fn said_bubble(
     let words = (!said.text.is_empty()).then(|| writings.draw(id, &said.text, cx.style().colors.on_said, true, cx));
     let style = cx.style();
     let ink = style.colors.on_said;
-    let pictures = match said.images {
-        0 => None,
-        1 => Some("1 picture".to_owned()),
-        count => Some(format!("{count} pictures")),
-    };
+    let has_more = !said.text.is_empty() || !said.files.is_empty();
+    let pictures = (!said.pictures.is_empty()).then(|| {
+        // One is large enough to see what it is, and several stand next to each other.
+        let (widest, highest) = if said.pictures.len() == 1 { (280., 320.) } else { (150., 150.) };
+        let shots = said.pictures.iter().map(move |Shot { picture, shape }| {
+            let width = f32::min(widest, highest * shape);
+            div()
+                .flex_none()
+                .w(px(width))
+                .h(px(width / shape))
+                .rounded(px(9.))
+                .overflow_hidden()
+                .child(img(picture.clone()).size_full().object_fit(ObjectFit::Cover).rounded(px(9.)))
+        });
+        // As close to the edge of the bubble as it gets, which is where words have more room.
+        div()
+            .flex()
+            .flex_wrap()
+            .gap(px(4.))
+            .mx(px(-9.))
+            .mt(px(-3.))
+            .mb(px(if has_more { 7. } else { -3. }))
+            .children(shots)
+    });
+    let files = said.files.iter().enumerate().map(|(index, (file, name))| {
+        let key = format!("photos:{file}");
+        div()
+            .id(SharedString::from(format!("file-{id}-{index}")))
+            .role(gpui_kit::Role::Button)
+            .aria_label(name.clone())
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .px(px(10.))
+            .py(px(6.))
+            .rounded(px(10.))
+            .bg(ink.opacity(0.12))
+            .hover(|this| this.bg(ink.opacity(0.2)))
+            .cursor_pointer()
+            .text_body(&style)
+            .text_color(ink)
+            .child(Icon::File.size(px(16.)).flex_none())
+            .child(div().min_w_0().truncate().child(name.clone()))
+            .on_click(move |_, _, cx| {
+                if let Some(thing) = hub_app::thing(&key, cx) {
+                    hub_app::show(thing, cx);
+                }
+            })
+    });
+    let files = (!said.files.is_empty()).then(|| {
+        let below = !said.text.is_empty();
+        div().flex().flex_col().items_start().gap(px(4.)).when(below, |this| this.pb(px(7.))).children(files)
+    });
     div()
         .relative()
         .min_w_0()
         .max_w(px(bubble::WIDEST))
         .when(is_faint, |this| this.opacity(0.7))
         .child(bubble::background(Side::Mine, bubble::corners(Side::Mine, shape.opens, shape.closes), 0., cx))
-        .child(
-            div()
-                .relative()
-                .px(px(15.))
-                .py(px(9.))
-                .children(pictures.map(|words| {
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(6.))
-                        .text_caption(&style)
-                        .text_color(ink.opacity(0.75))
-                        .child(Icon::Attach.size(px(14.)))
-                        .child(words)
-                }))
-                .children(words),
-        )
+        .child(div().relative().px(px(15.)).py(px(9.)).children(pictures).children(files).children(words))
 }
 
 /// The small words under a message.

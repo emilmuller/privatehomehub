@@ -15,9 +15,9 @@ use axum::{
 use hub_blobs::ByteStream;
 use hub_homes::{FromHome, Homes};
 use hub_protocol::{
-    Album, Bytes, ChangeFile, Deed, Destination, Edit, Face, File, FileDetails, FolderPlace, Found, HomeChoice,
-    HomePhotos, InPhotos, KeepsOrder, Location, NewAlbum, NewFolder, NewTag, NewUpload, PhotoFacts, PhotoSort, Photos,
-    PreviewSize, Rename, Seen, Space, Tag, Tree, UploadState, WallPhoto, homes::ALBUMS,
+    Album, Bytes, ChangeFile, Deed, Destination, Edit, Face, File, FileDetails, FolderPlace, Found, HomePhotos,
+    InPhotos, KeepPhoto, KeepsOrder, Location, MapArea, NewAlbum, NewFolder, NewTag, NewUpload, PhotoFacts, PhotoSort,
+    Photos, PhotosThere, PreviewSize, Rename, Seen, Space, Tag, Tree, UploadState, WallPhoto, homes::ALBUMS,
 };
 use hub_web::{ApiError, Gate, SignedIn};
 use jiff::{Timestamp, civil::Date};
@@ -63,6 +63,8 @@ where
         .route("/folders", get(folders).post(create_folder))
         .route("/photos", get(photos))
         .route("/photos/wall", get(wall))
+        .route("/photos/map", get(photos_on_map))
+        .route("/photos/map/all", get(photos_from))
         .route("/photos/facts", put(set_facts))
         .route("/photos/towns", get(find_towns))
         .route("/photos/apart/{sort}", get(set_apart))
@@ -72,7 +74,7 @@ where
         .route("/photos/order/{id}/copies", axum::routing::delete(clear_copies))
         .route("/files/{id}/sort", put(sort_by_hand))
         .route("/files/{id}/alike", get(alike).put(choose_best).delete(stand_alone))
-        .route("/photos/home", get(home_photos).put(choose_for_home))
+        .route("/photos/home", get(home_photos).put(keep_on_home))
         .route("/photos/home/never/{id}", put(never_on_home).delete(allow_on_home))
         .route("/search", get(search))
         .route("/people/{id}/photos", get(photos_of))
@@ -215,6 +217,14 @@ async fn wall(As(files, me): As, Query(q): Query<WallQuery>) -> Reply<Photos> {
     Ok(Json(files.wall(&me, q.since.as_deref(), q.newest).await?))
 }
 
+async fn photos_from(As(files, me): As, Query(area): Query<MapArea>) -> Reply<Vec<WallPhoto>> {
+    Ok(Json(files.photos_from(&me, area).await?))
+}
+
+async fn photos_on_map(As(files, me): As, Query(area): Query<MapArea>) -> Reply<Vec<PhotosThere>> {
+    Ok(Json(files.photos_on_map(&me, area).await?))
+}
+
 #[derive(Deserialize)]
 struct DayQuery {
     /// Where the person is. The hub may be somewhere else.
@@ -225,8 +235,8 @@ async fn home_photos(As(files, me): As, Query(q): Query<DayQuery>) -> Reply<Home
     Ok(Json(files.home_photos(&me, q.today).await?))
 }
 
-async fn choose_for_home(As(files, me): As, body: Sent<HomeChoice>) -> Result<StatusCode, ApiError> {
-    files.choose_for_home(&me, body?.0).await?;
+async fn keep_on_home(As(files, me): As, body: Sent<KeepPhoto>) -> Result<StatusCode, ApiError> {
+    files.keep_on_home(&me, body?.photo).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

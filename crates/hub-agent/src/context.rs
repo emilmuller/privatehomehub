@@ -13,6 +13,7 @@ use hub_protocol::{
 };
 use jiff::{SignedDuration, Timestamp};
 use serde_json::Value;
+use uuid::Uuid;
 
 use crate::{
     Shared,
@@ -22,7 +23,7 @@ use crate::{
     projects::Here,
     skills::{self, CHARACTER, Row},
     standins::Candidate,
-    tidy,
+    tasks, tidy,
     tools::{self, OPEN_TOOLS},
     writing,
 };
@@ -178,6 +179,8 @@ const ON_YOUR_OWN: &str = "\
 # Working on your own
 - You can plan work for later with create_schedule: once, regularly, when something changes, or when something \
 happens that you say in words. If something takes time, plan to go on. Never ask people to come back or remind you.
+- When someone wants something kept up from now on, such as their mail sorted or photos filed, that is a task: create_schedule. They find it \
+on the page Tasks, with what you did each time. They can also write one there themselves.
 - A task is done when what they wanted has happened, not when you have done one step. If one way does not work, try \
 another one before you give up.
 - Give big independent parts of a task to helpers with delegate. Use run_script for many similar steps.
@@ -340,6 +343,10 @@ pub async fn setup(account: &Account, talk: &Talk, scene: &Scene) -> anyhow::Res
     }
     if talk.shown.kind == ConversationKind::Idea {
         system.push_str(&format!("\n\n{}", initiative::instructions(account, &person)));
+    }
+    if talk.shown.task.is_some() {
+        let here = if talk.is_run() { tasks::ONE_TIME } else { tasks::SETTING_UP };
+        system.push_str(&format!("\n\n{}", here.replace("{person}", &person)));
     }
     Ok(Body::Setup { system, tools })
 }
@@ -707,6 +714,11 @@ fn opens(body: &Body) -> Vec<String> {
     }
 }
 
+/// A file that came with a message. The AI reads it with a tool when it needs what is in it.
+fn about_file(id: Uuid, name: &str) -> String {
+    format!("[Attached: the file “{}”, id {id}]", tools::first_words(name, 200))
+}
+
 fn message(body: &Body) -> Option<Message> {
     match body {
         Body::Setup { .. } | Body::Summary { .. } | Body::Pause { .. } => None,
@@ -724,6 +736,7 @@ fn message(body: &Body) -> Option<Message> {
                 Content::Image { media_type, data } => {
                     hub_ai::Content::Image { media_type: media_type.clone(), data: data.clone() }
                 }
+                Content::File { id, name } => hub_ai::Content::Text { text: about_file(*id, name) },
             });
             Some(Message::User { content: std::iter::once(note).chain(content).collect() })
         }

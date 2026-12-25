@@ -1,23 +1,21 @@
-//! The next thing that is on: over the calendar, and on Home.
-
-use std::time::Duration;
+//! The next thing that is on: over the calendar, on the page of a person, and on Home.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, ClickEvent, Context, Task, Window, div, px};
-use hub_app::{Account, Loaded, go_to, on_change, online};
+use gpui_kit::{App, ClickEvent, Window, div, px};
 use hub_client::protocol::{Person, calendar::*};
-use hub_ui::{
-    ActiveStyle, Avatar, Icon, Picture, StyledText, Tile, front, glance, plate, region, two_lines, words_below,
-};
-use jiff::{Timestamp, ZonedDateTime, civil::Date, tz::TimeZone};
+use hub_ui::{ActiveStyle, Avatar, Icon, Picture, StyledText, Tile, plate, region, words_below};
+use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
 
-use crate::{CALENDAR, TOPICS, layout, open_event, tint::Tint, words};
+use crate::{layout, open_event, tint::Tint, words};
 
 /// What is on now or comes next. Things that take whole days only count if there is nothing else.
 pub fn next(occurrences: &[Occurrence], now: Timestamp) -> Option<&Occurrence> {
-    let ahead =
-        occurrences.iter().filter(|o| o.look.is_happening() && o.status != EventStatus::Cancelled && o.ends_at > now);
-    ahead.min_by_key(|o| (layout::is_bar(o), o.starts_at))
+    occurrences.iter().filter(|it| is_ahead(it, now)).min_by_key(|it| (layout::is_bar(it), it.starts_at))
+}
+
+/// Whether it still takes place, or does so now.
+pub(crate) fn is_ahead(it: &Occurrence, now: Timestamp) -> bool {
+    it.look.is_happening() && it.status != EventStatus::Cancelled && it.ends_at > now
 }
 
 /// When that is, seen from now, such as `in 20 minutes` or `tomorrow at 14:15`.
@@ -43,72 +41,10 @@ pub fn when(occurrence: &Occurrence, now: Timestamp, zone: &TimeZone) -> String 
     }
 }
 
-/// The part of Home about it.
-pub struct Next {
-    known: Loaded<Known>,
-    /// The day it was fetched on. A tablet on the wall can stay on Home for weeks.
-    today: Date,
-    asked: u64,
-    _clock: Task<()>,
-}
-
 pub(crate) struct Known {
     pub occurrences: Vec<Occurrence>,
     pub calendars: Vec<Calendar>,
     pub people: Vec<Person>,
-}
-
-impl Next {
-    pub fn new(cx: &mut Context<Self>) -> Self {
-        let clock = cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(Duration::from_secs(20)).await;
-                let there = this.update(cx, |this: &mut Self, cx| {
-                    if this.today != ZonedDateTime::now().date() {
-                        this.load(cx);
-                    }
-                    cx.notify();
-                });
-                if there.is_err() {
-                    return;
-                }
-            }
-        });
-        let mut next = Self { known: Loaded::Loading, today: Date::default(), asked: 0, _clock: clock };
-        next.load(cx);
-        on_change(cx, TOPICS, |this, cx| this.load(cx));
-        next
-    }
-
-    fn load(&mut self, cx: &mut Context<Self>) {
-        self.today = ZonedDateTime::now().date();
-        self.asked += 1;
-        let asked = self.asked;
-        let request = AgendaRequest {
-            from: self.today,
-            to: words::days_after(self.today, 14),
-            time_zone: hub_client::time_zone(),
-            calendars: vec![],
-        };
-        let session = Account::session(cx);
-        let call =
-            online(
-                cx,
-                async move { tokio::try_join!(session.agenda(&request), session.calendars(), session.people()) },
-            );
-        cx.spawn(async move |this, cx| {
-            // Without an answer, what was there stays. The page itself says what is wrong.
-            let Ok((agenda, calendars, people)) = call.await else { return };
-            let people = people.into_iter().map(|person| person.person).collect();
-            let _ = this.update(cx, |this, cx| {
-                if this.asked == asked {
-                    this.known = Loaded::Ready(Known { occurrences: agenda.occurrences, calendars, people });
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
-    }
 }
 
 pub(crate) struct Found {
@@ -135,20 +71,6 @@ impl Found {
 /// What a private one is called where anybody can read it.
 pub(crate) fn covered_title(occurrence: &Occurrence) -> &'static str {
     if matches!(occurrence.look, Look::Task { .. }) { "Private task" } else { "Private event" }
-}
-
-/// What is on now or comes next, and what comes after that, for Home.
-fn find(known: &Known, now: Timestamp) -> Vec<Found> {
-    let mut found = Vec::new();
-    if let Some(first) = next(&known.occurrences, now) {
-        found.push(first);
-        let rest: Vec<_> = known.occurrences.iter().filter(|other| !std::ptr::eq(*other, first)).cloned().collect();
-        let second = next(&rest, now).and_then(|second| {
-            known.occurrences.iter().find(|other| other.starts_at == second.starts_at && other.title == second.title)
-        });
-        found.extend(second);
-    }
-    found.into_iter().map(|occurrence| details(known, occurrence.clone()).covered()).collect()
 }
 
 pub(crate) fn details(known: &Known, occurrence: Occurrence) -> Found {
@@ -229,26 +151,6 @@ pub(crate) fn short_line(index: usize, found: Found, now: &ZonedDateTime, cx: &A
             .child(div().flex_1().min_w_0().truncate().text_body(&style).child(occurrence.title.clone()))
             .child(div().flex_none().text_caption(&style).text_color(c.text_secondary).child(when)),
     )
-}
-
-impl Render for Next {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let now = ZonedDateTime::now();
-        let found = self.known.ready().map(|known| find(known, now.timestamp()));
-        let is_free = found.as_ref().is_some_and(Vec::is_empty);
-        let go = |_: &ClickEvent, _: &mut Window, cx: &mut App| go_to(CALENDAR.id, cx);
-        let lines: Vec<_> = found
-            .into_iter()
-            .flatten()
-            .enumerate()
-            .map(|(index, found)| line(index, index == 0, found, &now, cx))
-            .collect();
-        glance("Upcoming", cx).children(lines).when(is_free, |this| {
-            let picture = front(CALENDAR.icon.size(px(32.)));
-            let words = two_lines(picture, "No events", "No events in the next two weeks", false, cx);
-            this.child(Tile::new("nothing", "No events", go).child(words))
-        })
-    }
 }
 
 #[cfg(test)]

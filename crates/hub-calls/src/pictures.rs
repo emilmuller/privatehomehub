@@ -486,10 +486,10 @@ impl Opening {
         Self { camera: start(Place::Camera(seat)), screen: start(Place::Screen(seat)) }
     }
 
-    /// `later` is how much later than now it should be seen, to fit what is heard.
-    pub fn open(&self, kind: Kind, picture: Picture, later: Duration) {
+    /// `shown` is when people should see it.
+    pub fn open(&self, kind: Kind, picture: Picture, shown: Instant) {
         let pictures = if kind == Kind::Screen { &self.screen } else { &self.camera };
-        _ = pictures.send((kind, picture, Instant::now() + later));
+        _ = pictures.send((kind, picture, shown));
     }
 }
 

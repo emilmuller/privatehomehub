@@ -31,6 +31,11 @@ flowchart LR
     screens --> position[hub-position]
     position --> messenger
     screens --> mapui[hub-map-ui]
+    desktop --> atlasui[hub-atlas-ui]
+    atlasui --> mapui
+    atlasui --> messagesui[hub-messages-ui]
+    atlasui --> calendarui
+    atlasui --> filesui
     mapui --> app
     mapui --> map
     messenger --> crypto
@@ -59,6 +64,9 @@ flowchart LR
     server --> messages[hub-messages]
     server --> day[hub-day]
     day --> notice[hub-notice]
+    server --> chooses[hub-front]
+    day --> chooses
+    chooses --> notice
     day --> calendar
     day --> weather
     agent --> notice
@@ -75,7 +83,7 @@ flowchart LR
     mail --> papers
     mail --> index
     mail --> notice
-    desktop --> papersui[hub-papers-ui]
+    chatui --> papersui[hub-papers-ui]
     desktop --> mailui[hub-mail-ui]
     mailui --> papersui
     mailui --> accountsui[hub-accounts-ui]
@@ -189,8 +197,8 @@ flowchart LR
 | `hub-dav` | The WebDAV that calendars, contacts and files have in common: what a program asks for, and how to answer. No I/O. |
 | `hub-weather` | The weather at home and elsewhere, from Yr, and the calendars that show it and the night sky |
 | `hub-astronomy` | Where the sun, the moon, the planets and the stars stand, and what there is to see in the sky. No I/O. |
-| `hub-map` | Reads the map, says in words where something is, and draws it. No I/O. |
-| `hub-atlas` | Gets the parts of the map that somebody looks at, and keeps them for the home |
+| `hub-map` | Reads the map, says in words where something is, finds the way from one place to another, and draws it. No I/O. |
+| `hub-atlas` | Gets the parts of the map that somebody looks at, with the addresses and businesses in them, keeps them for the home, and searches them |
 | `hub-calendar` | Calendars and events: where they are kept, what is on, changing one or all of a series, iCalendar files |
 | `hub-backup` | Copies the whole hub to other places, repairs damaged files from them, and brings a hub back |
 | `hub-vision` | Looks at pictures and reads searches, with a model that runs on the hub |
@@ -214,6 +222,7 @@ flowchart LR
 | `hub-posts` | Posts of the family, and those that friends show them |
 | `hub-notice` | The one place for what any part of the hub notices: asks them all, puts what matters first, remembers what somebody does not want to hear |
 | `hub-look` | The theme that each person chose, and when the themes of holidays are on |
+| `hub-front` | Chooses what is on each person's Home: asks all parts of the hub what they have for it, and the assistant what of it is worth a look now |
 | `hub-day` | Each person's day: what to think of in the days ahead, and the day in one or two sentences |
 | `hub-messages` | The post office for chats: keeps sealed letters in order and passes them on, without being able to open them |
 | `hub-sound` | Clean sound: takes out echo and noise, and makes everybody equally loud |
@@ -256,22 +265,23 @@ flowchart LR
 | `hub-themes` | What a theme is, all of them, and which one it is on a day. Only descriptions, for the hub and every app |
 | `hub-sky` | Draws the sky over a place with its weather, moving |
 | `hub-app` | What every screen builds on: the session, calls to the hub, wording |
-| `hub-map-ui` | A map to put anywhere, with people and places on it |
+| `hub-map-ui` | A map to put anywhere, with people and places on it, and opening the page with the map |
+| `hub-atlas-ui` | The page with the map: search, places, directions, and the people, events and photos on it |
 | `hub-import-ui` | The page where people bring things along, from files, folders and other systems |
 | `hub-files-ui` | The screens for photos, files and backups. `wall` works out where photos go and draws nothing. |
 | `hub-calendar-ui` | The screens of the calendar. Where everything goes is worked out in `layout`, which draws nothing. |
 | `hub-weather-ui` | The window with the weather: the sky, the days and hours in front of it, and the table |
 | `hub-astronomy-ui` | A picture of the night sky that shows where to look |
-| `hub-day-ui` | The day on Home: a sentence, what needs somebody, and everybody's day hour by hour |
+| `hub-day-ui` | The day on Home: a sentence, a line, and what needs somebody |
 | `hub-house-ui` | The page with the house, devices anywhere else, and the page where administrators add plugins |
-| `hub-papers-ui` | The screen of the letters: handing one in, looking at it, and deciding what to add. |
+| `hub-papers-ui` | What came out of a letter, with the buttons to decide, for every page that shows one. |
 | `hub-wiki-ui` | The wiki: the list of its pages, a page with its sources and earlier versions, the editor, and the memories. `blocks` turns the lines of a page into paragraphs and lists, and draws nothing. |
 | `hub-mail-ui` | The mail of whoever is signed in: conversations, writing, and letting the hub into a mailbox |
 | `hub-accounts-ui` | The form with which people let the hub into an account at another service, whatever it is for |
 | `hub-talk-ui` | Hearts and comments, wherever they are shown |
 | `hub-posts-ui` | The page with posts, and the place to write one |
 | `hub-chat-ui` | The screens for talking to the AI, for projects, and for choosing the AI |
-| `hub-messages-ui` | The screens for chats between people, and the map with those who share where they are. `rows` works out what stands where and draws nothing. |
+| `hub-messages-ui` | The screens for chats between people, and those who share where they are, for the page with the map. `rows` works out what stands where and draws nothing. |
 | `hub-elements-ui` | Draws what the AI makes, in a conversation or as a screen, and keeps it up to date. Events, photos, files and devices come from the crates they belong to. Also puts diagrams and formulas into any text. |
 | `hub-figures` | Draws diagrams from Mermaid and formulas from LaTeX as SVG, without a browser and in the colours it is given. Knows nothing of the desktop, so that phones can use it. |
 | `hub-screens-ui` | The pages of the screens that the AI builds |
@@ -467,7 +477,7 @@ There is one way to build something, and that is a program (`hub-screens`). Befo
 
 **On the taskbar** of Windows, each part of the app is like a program of its own (`taskbar.rs` in `hub-app` decides, the one in `hub-ui` talks to Windows): it can be pinned there, has its own icon, and starts again from there. A number on the icon says how many new things there are, from `set_badge`, and a line under it how far something is, from `now_doing`. Home speaks for everything that has no window, so nothing is said twice. A click with the right button offers what each section `creates`, and `menus.rs` in `hub-desktop` fills these menus and the one in the Dock of a Mac. The program takes `--open <key>`, `--new <section>` and `--search` for that, and hands them to the app that runs. An app with `HOMEHUB_APP_DATA` or `HOMEHUB_SIGN_IN` is another app to the system, so trying things out changes nothing that somebody pinned.
 
-**The look.** Home is about a photo of the family. As long as there is none to show, and for everybody who is not signed in, it is the scene of the theme instead (`Backdrop` in `hub-ui/src/outside`), so nobody's photos are on the screen before they have signed in. The picture fills the upper part of the window and melts into soft and dark colours of its own (`melt`, which `frost.rs` paints from the picture itself). They are never too light for white words, whatever the photo shows. So Home looks the same in a light and in a dark app, and is drawn as a whole with the colours for that (`over_photo`). Where the photo begins to melt goes by the line of the day and not by how much there is to say, so the photo never moves. If there are people in it, they stay in view in a window of any shape (`Scene::people`). A click with the right button on the photo offers what there is to do with it, like on a desktop. Home behaves like a program and not like a web page: it does not scroll at its usual size, buttons are buttons, and the arrow keys go through what there is to open. `hub-ui` holds the colours, sizes, fonts, controls and the movement. No other crate defines its own.
+**The look.** Behind Home is a photo of the family, the scene of the theme, or nothing, whatever was chosen for this moment (see below). For everybody who is not signed in it is the scene (`Backdrop` in `hub-ui/src/outside`), so nobody's photos are on the screen before they have signed in. A picture fills the upper part of the window and melts into soft and dark colours of its own (`melt`, which `frost.rs` paints from the picture itself). They are never too light for white words, whatever the photo shows. So a Home with a picture looks the same in a light and in a dark app, and is drawn as a whole with the colours for that (`over_photo`). If there are people in it, they stay in view in a window of any shape (`Scene::people`). Home behaves like a program and not like a web page: it does not scroll at its usual size, buttons are buttons, and the arrow keys go through what there is to open. `hub-ui` holds the colours, sizes, fonts, controls and the movement. No other crate defines its own.
 
 **A theme** (`hub-themes`) is a description of a few lines: a very dark tone, a very light one, an accent, and a scene. It never names the colour of a button. `Colors::new` works out all of them from the three tones, and makes a tone darker or lighter until everything on it can be read, so a new theme cannot make anything hard to read. The tests check the contrast for every theme and for some absurd ones. Orange still means that something waits and red that something is wrong, in every theme. Without tones a theme takes the colours and the material of the system. Painted icons follow the accent (`hub_icons::Lead`). Things only move behind the sign-in and Home, never where people read or work.
 
@@ -480,7 +490,13 @@ There is one way to build something, and that is a program (`hub-screens`). Befo
 
 **What there is to open** stands in the dock on Home, and "All apps" beside it lists the rest (`dock.rs` and `apps.rs` in `hub-desktop`). A family starts with the few apps that everybody uses, and each person pins, unpins and drags them as they like. That is part of the same `Arrangement` as everything else about the pages, so it is the same on all of their computers, their AI can do it, each pin can be undone, and an owner can pin something for everyone. `arrange` in `hub-app` shows a change at once and tells the hub. Every section says what it is for with `.about("…")`, which stands under its name in "All apps". A feature is listed there from the first day, even if it only becomes useful later, for example when another home is connected. Nobody should be surprised by something new in the app. What is new in an app that is not in the dock counts on "All apps".
 
-**Nothing personal is on Home**, because somebody else may look at the screen. A section shows nothing there that somebody wrote (`Section::glance`): no chats, emails, letters or posts, only how many there are. Something in a private calendar is a "Private event" (`Plan::covered` in the app, `brief.rs` on the hub), private notices are only counted, and the private screens of the AI say nothing there. A button in the family schedule shows the details until it is folded again.
+**What is on Home** is chosen anew when there is a reason, and only the dock has a place of its own. Every part of the hub that has something for it says so with `Offers` in a file called `for_home.rs`: what it is, in which sizes it can be, what it says right now, what that is worth, and why, in one sentence for people. A photo is such an offer like any other. To put something new on Home, add an offer, a `HomeKind` with a name in `hub-protocol/src/front.rs`, and a view in `home/things.rs` of `hub-desktop`.
+
+- `hub-front` puts the page together. The assistant (the small model) is asked once for each *situation*: the part of the day, weekend or not, and what the offers are worth. It is asked ahead of time and the answer is kept, so Home opens at once and looks the same as long as nothing important is different. Until there is an answer, and without an AI, plain rules choose (`by_rules`), or the last page stays and only news is added (`until_chosen`). What somebody opens at which time of the day helps to choose.
+- What somebody decided by hand (`Wish`: always, never, how large, where) counts more than any choice, and what is urgent is always there. A click with the right button says why something is there and offers all of that, and so do the deeds `home.page` and `home.wish` of the assistant. If "Update automatically" is off, the page stays as it is. A page that somebody has hidden from the app has nothing on Home either (`HomeThing::page`, `Screens::left_out`), and one that a screen of the AI stands in for leaves its place to that screen.
+- In the app, `home/front.rs` keeps the page still while somebody looks at it. What was chosen in the meantime waits until they come back to the window. Only what is no longer true goes at once, and what is urgent comes at once. `flow` in `hub-ui` puts things of different widths and heights where there is room, and lets them glide when something comes or goes. The greeting is as wide as its words, and something else stands beside it if the window has room for that. Without a picture there is more to read (medium instead of small).
+
+**Nothing personal is on Home**, because somebody else may look at the screen. No offer has anything in it that somebody wrote: no chats, emails, letters or posts. Something in a private calendar is a "Private event" (`Plan::covered` in the app, `brief.rs` on the hub), private notices are only counted, and the private screens of the AI say nothing there. "Needs attention", which can be pulled up over the page, shows them after a click, until it is folded again.
 
 **The icons** are our own (`hub-icons`). `drawings.txt` describes them on a grid of 24 by 24, a few words for each shape, and the program draws each one for the number of pixels it gets on this screen: edges and lines lie on whole pixels, and details that do not fit are left out. So they are as sharp at 150 % as at 100 %. Every icon is drawn in lines in the color of the text, with a detail in the accent color, for menus, buttons and lists. Things, such as a calendar, are also painted, and a large icon that is not given a color shows itself that way: on Home, and with `.painted()` also in the title of a page. On the taskbar they always are. The painted ones share one small family, blue in three depths with grey and white. Amber, red and green are only there where they say something, and a test keeps it at that. A theme can lead with another color than blue (`Style::lead`): then all the others turn with it and stay as light as they were, except those three. The icon of the app and those on the taskbar are blue in every theme. On a button that has a color itself the lines are all in one color, without anybody asking for it. A new icon is a few lines in `drawings.txt`, and `cargo run -p hub-icons --example sheet -- /tmp/icons.png 16,24,48 calendar` shows it. The hub uses the same list, so the AI knows which icons it can give the screens it makes.
 
@@ -509,6 +525,8 @@ There is one way to build something, and that is a program (`hub-screens`). Befo
 **Where home is.** The owner says it once. It is kept in `home`, where the AI can read it, and `HomeLocation` has it for the app. To find an address, the hub asks Photon, which searches OpenStreetMap, and only while the owner is looking for it. If Photon doesn't answer, coordinates alone are enough.
 
 **Who takes care of the hub.** Whoever sets the hub up is its owner, and there is always exactly one. The owner can make others administrators under **People** (`Role` in `hub-protocol`). Administrators invite people, look after those without an account, and change everything that belongs to the hub: settings, updates, backups, plugins and connections. Routes for that take `hub_web::Administrator`, and the app asks `me.role.is_in_charge()`. Only two things are for the owner alone and take `hub_web::Owner`: saying who the administrators are, so that none of them can shut out the others, and the recovery key, because a backup and that key together open everybody's private data. No role lets anybody see what is private to somebody else, and nothing in the hub may make an exception from that. Where this document says that the owner does something, administrators can do it too.
+
+**When somebody leaves**, an administrator removes the account under **People** (`removed.rs` in `hub-vault`). Nobody can sign in to it any more, every device and connected app is out at once, and the hub does nothing more for it: no mail comes in, no connected calendar or photo service is asked, and the assistant stops working (`remove_account` in `manage.rs`). Everything in it stays, so an administrator can restore it. In the database of the accounts, `users` has all of them and the view `accounts` only those in use. Whoever asks who lives here means the view. The owner cannot be removed, and only the owner removes an administrator.
 
 **What people look like.** Everybody chooses their own picture, and the owner chooses for those without an account. The hub cuts it to a square of 512 pixels without anything else that was in the file, and keeps it in the vault: the AI cannot change it, and going back to a restore point does not bring back an old one. `hub-app/src/faces.rs` holds the pictures of everybody in memory and hears at once when one changes. Only those of the people who use this computer are also in a folder, for the page to sign in. A page writes `Avatar::new(name).of(person)` and gets the picture, or the initials when there is none. It asks by id and never by name, because somebody in another home may have the same name. `hub_files_ui::choose_picture` is the window to choose one.
 
@@ -698,18 +716,22 @@ A part of the hub can have trouble for a moment, or take too long, such as on a 
 
 **The day in a sentence** is put together from the same facts (`brief.rs`), and is there at once. With an AI, the small model says it better, a few times a day at most, only when the facts have changed, and only for people who have looked at their day lately. What it wrote is only used if every number in it is in the facts. An app keeps the words that it shows for as long as the facts stay the same.
 
-**Home** shows it without a place of its own (`hub-day-ui`): the sentence is under the greeting, the one thing that matters most stands where the house and the screens have their lines otherwise, and between them is the day as a line (`day_line`): bright while the sun is up, with what is on and where it is now. A click on something opens it, and a click beside it pulls up everybody's day hour by hour and everything there is to look at (`matters`). The hours are the calendar's `board`, which it has as the view "Family" (`family`, with `hours` for where things go); `Hands` say what a press does in each of the two places. Nothing moves away under the pointer: what somebody is about to press keeps its place, better words wait until nobody is reading, and a card keeps its column.
+**Home** shows it (`hub-day-ui`): the sentence is under the greeting, notices are among the other things there, each on its own, and everyone's day is a line (`day_line`): bright while the sun is up, with what is on and where it is now. A click on something opens it, and a click beside it opens the view "Family" of the calendar (`board`, with `hours` for where things go). All notices are under "Needs attention" (`Whole`). Nothing moves away under the pointer: what somebody is about to press keeps its place, better words wait until nobody is reading, and a notice keeps its column.
 
-## Paperwork
+## Letters
 
-Somebody hands in photos, a file or an email, and `hub-papers` proposes events, reminders and chores. Nothing is added before that person says yes, and everything that was added can be taken back.
+Somebody gives the assistant a letter: photos, a file, an email or pasted text. `hub-papers` reads it and proposes events, reminders and chores. Nothing is added before that person says yes, and everything that was added can be taken back.
 
 - `letter` makes pictures and text out of files, because not every model reads PDFs: photos, PDFs page by page, Word files, saved emails with what is attached to them.
 - `form` is the only tool the model gets. A letter comes from a stranger and may try to give orders, and a form with mistakes in it is the worst that can come of it.
 - `settle` works out which day is meant. The model copies "Thursday 14 January" or "week 8", and code finds the year and notices a weekday that does not fit. `pay` does the same for account numbers and KIDs, which have a check digit. What does not add up is shown as a doubt next to the proposal.
 - `understand` puts this together, and an invoice becomes a reminder with its amount. Nothing is paid.
 
-The originals are ordinary files in a private folder, and the paper and its proposals are in the private database of whoever handed it in. After sharing, the originals are files of the household, and the events in the family's calendars are linked to them. `already` compares with the calendars somebody can see, because both parents get the same letter.
+**Where people see it.** There is no page for letters. The assistant has the tool `read_letter`, which hands the files over and hears what came out, and the result of that call names the paper. The app shows it in that place with `hub_papers_ui::Suggestions`: a card for each proposal, to add, change or dismiss. A press goes to the hub and never to the model, and the AI has no action to accept a proposal. Mail shows the same view above a conversation. `Paper::place` says where that is, so that a notice about a letter leads there.
+
+**Files in a message** are `Content::File`: the app uploads them to the private folder “Paperwork” first, and the message only names them. Pictures are in the message itself, and `read_letter` keeps them, and pasted text, in the same folder. So there is always an original to find in Files and through the search.
+
+The originals are ordinary files, and the paper and its proposals are in the private database of whoever handed it in. After sharing, the originals are files of the household, and the events in the family's calendars are linked to them. `already` compares with the calendars somebody can see, because both parents get the same letter.
 
 `crates/hub-papers/letters` has made-up letters with what should come out of them, and `cargo run -p hub-papers --example score` measures how often it does. Half of them are only for checking (`--held-out`), so do not look at them while improving the instructions.
 
@@ -735,7 +757,7 @@ People let the hub into the mailboxes they have elsewhere, and `hub-mail` keeps 
 
 **Sending** (`write`). A mail waits for ten seconds before it leaves, so that it can be taken back. The AI writes drafts. It can only send one after its person has seen exactly that version and said yes, or if they always allow mail to these people, see above.
 
-**What else it does.** A conversation can be handed to the [paperwork](#paperwork), which proposes events and reminders. What it finds in a mail goes only into calendars of the person's own, unless they choose another one. Newsletters stop with one press if they say how (RFC 8058, or a mail). Mail that waits for an answer is a `Notice`. The AI can wait for a certain mail and then do something, because it hears of everything that the index hears of.
+**What else it does.** A conversation can be handed to the [letters](#letters), which proposes events and reminders. What it finds in a mail goes only into calendars of the person's own, unless they choose another one. Newsletters stop with one press if they say how (RFC 8058, or a mail). Mail that waits for an answer is a `Notice`. The AI can wait for a certain mail and then do something, because it hears of everything that the index hears of.
 
 **Signing in.** `hub-accounts` knows which services take a password made for one program, and which want people to sign in on their own page. Google takes both: a password for one program works at once, and its page once the owner has made the hub known to Google. Microsoft only takes its page, and needs to know the hub as well. For everything else, the hub finds the servers by itself (what the domain or Thunderbird's list says about it, and the usual names) and asks only if it cannot.
 
@@ -761,6 +783,10 @@ People let the hub into the mailboxes they have elsewhere, and `hub-mail` keeps 
 
 **Its own work.** Schedules and watches put a notice into the inbox in the same transaction that plans the next time. A watch compares a query or web page without waking a model. Work that no person asked for has a daily limit of tokens. What is watched in a database is looked at as soon as the database says that something changed (`hub_live`), unless the schedule chose a fixed time of day. The AI may change what it watches, so changes wake it at most every five minutes in this way.
 
+**Tasks.** Anyone can write down what the AI should keep doing for them, in their own words (`tasks.rs`). A task is a schedule with a conversation of its own, in which the AI works out when it has to do what, and goes through what is there already. It never changes the words. Every time that the task does its work is another conversation, a run, which begins with the words, the AI's notes, what has happened, and what came of the last few runs. So a question that waits holds up nothing else, nothing from one mail gets into the answer to another, and a task that has run for a year costs no more than a new one. The small model does the regular part and gives single things to the better one, each in a run of its own (`hand_over`). Whatever a run changes is recorded and can be undone, like what the AI does without being asked. A task does not hear of what it changed itself (`touched`), and is paused when it runs unusually often. It is not a permission: sending mail, for instance, still depends on the mailbox and asks first. `Tasks` in `hub-chat-ui` shows the field and the list, in the assistant and in any section that wants the tasks about its kind of thing.
+
+**Everything new, and everything there is.** A schedule can watch for everything new of a kind, such as mail or photos. The hub compares nothing for that, so nothing is missed. For a thousand things that are there already, a script asks the small model the same question about each of them (`hub.ask_each`), in batches that see nothing but their own few things, and works with the answers.
+
 **Waiting and asking.** A schedule can also wait for something that is said in plain words, such as a mail from the garage or the day of the parents' evening. The hub writes down what the index hears of (`happenings.rs`), as far as that person may see it, and a small model says whether one of it is what somebody waits for. Only then the conversation goes on, with the same thread of thought as before. When somebody else at home knows the answer, the AI asks them in their own app, and their answer wakes the conversation in the same way, even days later.
 
 **Acting first.** Now and then a small model sees what is new, the calendar of the next four weeks, the few things that are planned for the half year after that, every day ahead in the tables of the home (`hub-index/src/ahead.rs`), and what is known about the person, and names one thing that is worth getting ready, or nothing (`initiative.rs`). The AI looks into it in a conversation where it can read everything, and ends with a suggestion with one button, with a report of what it did, or silently (`ideas.rs`). It may look up a few things on the web (a page counts once, a search twice, eight in all). A suggestion comes with a plan. After a press the AI goes on with that plan alone, without everything it has read. Suggestions and reports are a `Notice`, next to everything else that the hub noticed.
@@ -771,7 +797,7 @@ People let the hub into the mailboxes they have elsewhere, and `hub-mail` keeps 
 
 **The AI of the household.** What everyone shares is looked after once, by an account of the AI that belongs to nobody (`WorksFor::Home`). It has no access to anything private, so nothing that it says can give something private away. Everyone at home sees what it suggests and did, and can answer or undo it. The AI of a person leaves out what is only about shared things.
 
-**Routine work is cheap.** A plan that does the same every time is done by the small model. When something is harder than it looked, it hands the conversation over to the better one (`hand_over`), which goes on from the same place.
+**Routine work is cheap.** What is the same every time is done by the small model. When all of it is harder than it looked, it hands the conversation over to the better one (`hand_over`), which goes on from the same place.
 
 **Web.** Only addresses on the public internet can be opened, checked after the name was looked up and at every redirect. Otherwise a web page could send the AI to the router.
 
@@ -879,7 +905,7 @@ A plugin connects the hub with something else (`hub-plugins`). It is one program
 
 **What the AI knows about it.** With each position goes a second one, sealed for the AI of the home, unless the person has switched that off. Everybody in the chat sees whether it is on. The AI keeps the newest in memory (`hub-agent/src/whereabouts.rs`), and its tool `whereabouts` only answers about shares that everybody it is working for can see themselves. The tool says places and distances instead of coordinates, and makes the conversation private. A schedule can wait for somebody to come near a place or leave it, and ends with the share.
 
-**The map** is OpenStreetMap, as Protomaps publishes it. `hub-atlas` reads only the parts that are needed from one large file on the internet, and in pieces so large (a whole town) that they do not tell where in it somebody is. All apps get them from the hub. The app draws them itself, in its own colours (`hub-map`).
+**The map** is OpenStreetMap, as Protomaps publishes it. `hub-atlas` reads only the parts that are needed from one large file on the internet, and in pieces so large (a whole town) that they do not tell where in it somebody is. All apps get them from the hub. The app draws them itself, in its own colours (`hub-map`). House numbers and businesses that OpenStreetMap lacks come from Overture Maps, the same way: `hub-atlas` keeps an index of the large files and reads only the rows of the square, about 20 km wide. Searching the map is answered from what the hub has, so nobody outside learns what somebody looks for. Directions come from the same map (`route.rs` in `hub-map`): every street around both ends, and the larger roads in between. Places that somebody saves are rows of `places`, in the family's database or in a private one, where the AI finds and adds them too.
 
 **A group without an admin** goes to whoever has been in it for the longest time. Every device works that out by itself and refuses any other choice.
 
@@ -902,6 +928,17 @@ Two people talk directly from device to device, so what they say never makes a d
 
 **Sound** passes through three things before anybody hears it: echo of what the device itself plays (AEC3 from WebRTC), everything that is not a voice (DeepFilterNet3, the version with 10 ms of delay), and one loudness for quiet and loud people. The network was chosen by measuring four on real speech with vacuum cleaners, keyboards, babies and dogs. DPDFNet cleans a little better but adds 50 ms, and that is felt in every answer. There are two outputs: one for people, and one with only the echo removed, for the assistant.
 
+**Speakers and microphones have clocks of their own**, and the system hands their sound over a few milliseconds early or late. The echo filter needs both side by side, always equally far apart. `hub-sound/src/timeline.rs` goes by when something was recorded and not by when it arrived, finds out how much faster one clock is than the other, and stretches what was played by these few millionths. Before that, each hiccup moved the two 10 ms apart, and the filter had to learn the room again.
+
+`cargo run -p hub-sound --example clean_score` cleans recordings and can pretend all of that. The settings of the filter come from 54 recordings of real rooms and devices (the AEC Challenge of 2023), scored with AECMOS from 1 to 5:
+
+| | Echo, only they talk | Echo, both talk | The voice here, both talk | The voice here alone |
+| --- | --- | --- | --- | --- |
+| The filters of WebRTC, as in Chrome | 4.2 | 4.2 | 2.7 | 3.6 |
+| Ours | 4.1 | 4.2 | 3.5 | 4.0 |
+
+With 28 recordings of voices next to vacuum cleaners, keyboards, babies and dogs, those of WebRTC get 2.3 of 5 (DNSMOS) and 1.5 of 4.6 (PESQ), and ours 3.0 and 2.4. Without the timeline, a computer that is up to 3 ms late lets ten times as much echo through (10 dB).
+
 **The voice** is Opus with up to 96 kbit/s, in packets of 10 or 20 ms. NetEQ from WebRTC holds back as little as the network allows. When packets get lost, the ones after them bring the last second again in very few bits (DRED), so at 20 % loss only 2 % has to be made up instead of 17 %.
 
 **Music.** Somebody who turns noise cancellation off wants everything to be heard, such as an instrument. Then the voice uses the encoder of Opus for music, because the one for voices cuts deep notes.
@@ -915,6 +952,8 @@ Two people talk directly from device to device, so what they say never makes a d
 **The size of pictures** (`hub-calls/src/sizing.rs`) follows the room for them, and changes rarely, because each change is seen. In the beginning it may grow every quarter of a second. After it once had to shrink, it waits three seconds before it grows again. Size and pace are chosen together, so that more room never gives a smaller picture: 60 pictures a second only come once there is room for them at the same size. Another size takes a new compressor, which begins with a whole picture that is a little less sharp, but another pace does not (`hub-video/src/pacing.rs`). A new line, such as after the hub was started again, is a new beginning.
 
 **Pictures** say how many pictures back the one is that they build on. Nothing builds on every second one, so when one of those is lost, nobody notices, and nobody has to ask for a new beginning. When there is little room, there are fewer pictures instead of blurred ones.
+
+**When a picture is shown** is decided by `hub-call/src/moment.rs`. Shown as they arrive, pictures would jerk, and stand still after each lost piece. So each is shown as long after it was recorded as nearly all of the last ones needed, but at most 40 ms after the sound that belongs to it. When that changes, things move a tenth faster or slower for a moment, which nobody notices. That is also enough time to ask for a lost piece, so between two devices that lose up to 4 %, pictures need no spare packets and all the room is for what is new.
 
 **Keys.** DTLS around a call is not safe from quantum computers yet. That does not matter, because sound and pictures are sealed before they get there, with AES-256 and a key from the group of the chat (the MLS exporter, label and id of the call as context). Every device has a key of its own for each stream, made from a random number for each time it joins, so counting is enough for unique nonces. When somebody comes or goes, everything is sealed with the next key at once, and the last one opens what was on the way for three more seconds. Every member of a chat knows the key of a call: one of them who also controls the network could speak in the name of another. SFrame and Signal accept the same.
 
@@ -935,6 +974,8 @@ Whoever begins a call goes to the hub first and then rings. The hub has one call
 - *Resending lost pieces of the voice.* Over a long way they arrive when it is too late and make NetEQ wait for the next ones too: 142 ms instead of 84. It now depends on how long the way is.
 - *Resending with WebRTC's own lane (RTX).* As soon as a stream has one, `str0m` fills every quiet line with 50 kbit/s of packets that say nothing, to be able to measure. On a line with 60 kbit/s that left no room for a voice. So `again` and `pieces` do it by themselves.
 - *Believing WebRTC whenever it says that less fits.* It says so whenever packets come a little later than before, also when only a voice was sent, and then there was no room for pictures for many seconds. Now the other end says every half second whether anything waits, and that counts.
+- *Taking out the echo of whatever has just been played.* On a busy computer that is sometimes 10 ms of sound too few and then too many. See the clocks above.
+- *Choosing the settings of the echo filter with recordings that were made up.* They have perfect speakers. With real ones, the settings that were best let too much echo through while both people talked.
 - *Two noise filters in a row.* Windows and headsets have their own. Sound is asked for raw where the system allows it.
 
 **Backgrounds and effects** (`hub-looks`) happen before a picture is compressed or shown, so the preview, the mirror and the others always see the same. Everything runs on the graphics card of the person whose camera it is, because nobody else could: the pictures are sealed when they leave.
@@ -981,11 +1022,24 @@ A connection carries files and calls, and they need opposite things. QUIC holds 
 **When a line is bad**, pictures give way first and the voice last. Four things in `hub-line` do that, on every line by itself, so also separately for each person in a group:
 
 - *Too narrow* (`jam`). When a line suddenly gets slow, everything that was sent piles up in front of the narrow place. The end where things arrive sees within a tenth of a second that all of it is late together, and what still arrives is exactly what fits. It tells the other end, which sends nearly nothing until the pile is gone and then a little less than fits. WebRTC alone took six seconds for that. Afterwards a line only peeks whether there is more room: three small packets at once, once a second, which arrive further apart the slower the line is. So a line that is good again carries full quality after one to three seconds, and one that stays slow is not filled again and again by looking.
-- *Losing things* (`spare`, `again`). Pictures get spare packets (Reed-Solomon), as many as it takes for most pictures to be whole at once. On a short way a lost piece of the voice is asked for, on a long one all of it is sent twice if it is only a small part of what fits, and each packet of Opus also tells what was in the ones before (DRED). If more gets lost than usual, the line sends less for a second, and only keeps to that if it helped.
+- *Losing things* (`spare`, `again`). Pictures get spare packets (Reed-Solomon), as many as it takes for most pictures to be whole at once. On a short way a lost piece of the voice is asked for, on a long one all of it is sent twice if it is only a small part of what fits, and each packet of Opus also tells what was in the ones before (DRED). If more gets lost than usual, the line only sends a voice for a bit more than a second, to find out whether it was sending too much. It keeps to less only if that helped twice, because losses also come and go by chance, and then takes more again step by step until something gets lost. If it did not help, the network just loses things, and sending less would only make the picture worse. The next try is then after 4 s, later after up to 30.
 - *What a voice gets* (`budget`): 96 kbit/s in packets of 10 ms where there is room, down to 12 kbit/s in packets of 60 ms at 60 kbit/s, where the addresses around packets would otherwise need more than the voice. All packets of a voice are equally large, so nobody can guess from their sizes what is said.
 - *How long sound is held back* (`voice`). NetEQ remembers for half a minute how late things were. After a jam that would keep everybody half a second behind, so what a jam did is forgotten as soon as it is over.
 
 `cargo test -p hub-call --test group a_bad_line -- --nocapture` measures ten kinds of bad lines and shows the numbers. With 250 kbit/s the voice is 0.2 seconds late, with 120 kbit/s as well, and with 60 kbit/s 0.4. A line that loses every fifth packet still shows 40 to 55 pictures a second.
+
+**Compared with Chrome.** `tools/versus-chrome` sends the same speech and the same film through the same pretended networks, once with a call of ours and once with one of Chrome, both with AV1 on the processor. Ours comes first, then what every page gets from Chrome, then the most that a page can ask Chrome for. The voice has a score up to 4.6 (PESQ), pictures up to 100 (VMAF, and for each moment what was filmed then).
+
+| | Voice late, ms | Voice | Picture late, ms | Pictures |
+| --- | --- | --- | --- | --- |
+| At home | **36**, 70, 85 | **4.5**, 4.3, 4.2 | **33**, 54, 49 | **95**, 80, 97 |
+| Bad Wi-Fi | **70**, 86, 88 | **4.3**, 3.5, 4.0 | **42**, 68, 57 | **95**, 79, 97 |
+| Far away | **87**, 99, 117 | **4.5**, 4.3, 4.3 | **107**, 73, 122 | **95**, 80, 97 |
+| Mobile network, 2 Mbit/s and 3 % lost | **161**, 174, 223 | **3.6**, 3.7, 3.7 | **211**, 179, 210 | **88**, 72, 93 |
+| 400 kbit/s and 15 % lost | **243**, 331, 223 | **2.9**, 1.6, 2.1 | **283**, 367, 352 | **32**, 14, 23 |
+| Suddenly slow for 10 s | **256**, 521, 525 | **2.6**, 2.9, 2.7 | **118**, 297, 108 | **84**, 51, 64 |
+
+Each number is from one call of 40 seconds, and another one is a few points better or worse. Chrome uses more bits for pictures where there is room. We stay at what still makes a difference that people see.
 
 **Not built yet**: several people of one home in a call that another home keeps get everything several times through the line between the homes. Their hub could get it once and share it out. Two devices of different homes could also look for a direct way.
 

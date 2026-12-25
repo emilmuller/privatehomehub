@@ -95,6 +95,15 @@ impl Elsewhere {
         self.theirs.is_empty()
     }
 
+    /// All homes that something here can reach.
+    pub fn everyone(&self) -> Reached {
+        let of_pages = self.pages.iter().map(|page| &page.home);
+        Reached {
+            owners: self.theirs.values().cloned().collect(),
+            seen_by: self.calendars.values().flatten().chain(of_pages).cloned().collect(),
+        }
+    }
+
     /// Whom it reaches when all of this has changed. Call it before the changes are taken back.
     pub async fn reached(
         &self,

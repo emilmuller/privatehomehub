@@ -7,6 +7,7 @@
 mod area;
 mod calendar;
 mod days;
+mod for_home;
 mod night_sky;
 mod routes;
 mod yr;

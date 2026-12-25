@@ -29,6 +29,7 @@ fn its_style(cx: &App) -> Arc<Style> {
     style.colors = style.colors.on_photo();
     // Its words are white, so nothing below them may be.
     style.dark = true;
+    style.on_photo = true;
     Arc::new(style)
 }
 

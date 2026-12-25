@@ -211,17 +211,32 @@ impl Job for ChangeData {
         for statement in &input.statements {
             check(statement)?;
         }
-        // Every row is written down then, and a restore point would disconnect everyone for a moment.
-        if !work.is_unasked() && input.statements.iter().any(|statement| is_hard_to_undo(statement)) {
-            let label = format!("Before: {}", input.summary);
+        // Where nobody watches, every row is written down so that the change can be undone. Otherwise a restore point has
+        // to do, which disconnects everyone for a moment.
+        let mut is_recorded = work.is_unasked()
+            || work.is_recorded() && input.statements.iter().all(|statement| undo::can_undo(statement));
+        let needs_restore_point = input.statements.iter().any(|statement| is_hard_to_undo(statement));
+        let label = format!("Before: {}", input.summary);
+        if needs_restore_point && !is_recorded {
             space.restore_points.create_before_ai_change(&label).await?;
         }
         let mut tries = 0;
         let results = loop {
             tries += 1;
-            match change(work, input.database, &input.statements).await {
+            match change(work, input.database, &input.statements, is_recorded).await {
+                Ok(Some(results)) => break results,
+                Ok(None) if work.is_unasked() => {
+                    let why = "Nothing was changed. This is too much at once to do without being asked";
+                    return Err(Failure(why.into()));
+                }
+                Ok(None) => {
+                    is_recorded = false;
+                    if needs_restore_point {
+                        space.restore_points.create_before_ai_change(&label).await?;
+                    }
+                }
                 Err(trouble) if trouble.is_disconnect() && tries < TRIES => {}
-                other => break other?,
+                Err(trouble) => return Err(trouble.into()),
             }
         };
         // What rows come back can be private, and the AI wrote the rest itself.
@@ -261,13 +276,11 @@ async fn rehearse(work: &Work, place: Place, statements: &[String], elsewhere: &
     let mut tx = connection.begin().await?;
     let recording = undo::record(&mut tx).await?;
     execute(&mut tx, statements).await?;
-    let recorded = recording.end(&mut tx).await?;
-    let recorded = recorded.ok_or_else(|| {
-        let words =
-            "Nothing was changed. This is too much at once, because other homes may see it. Do it in smaller steps";
-        Trouble::Other(words.into())
-    })?;
-    let reached = elsewhere.reached(&mut tx, &recorded, &reshaped).await?;
+    let reached = match recording.end(&mut tx).await? {
+        Some(recorded) => elsewhere.reached(&mut tx, &recorded, &reshaped).await?,
+        // So much that nobody can look at all of it.
+        None => elsewhere.everyone(),
+    };
     tx.rollback().await?;
     Ok(reached)
 }
@@ -289,12 +302,18 @@ async fn execute(tx: &mut PgConnection, statements: &[String]) -> Result<Vec<Str
     Ok(results)
 }
 
-async fn change(work: &Work, place: Place, statements: &[String]) -> Result<Vec<String>, Trouble> {
+/// Changes nothing and returns nothing if it `is_recorded` and that would be too much to keep.
+async fn change(
+    work: &Work,
+    place: Place,
+    statements: &[String],
+    is_recorded: bool,
+) -> Result<Option<Vec<String>>, Trouble> {
     let space = place.space(&work.account);
     let mut connection = sql::connect(&space.home, LONGEST_STATEMENT).await?;
     let mut tx = connection.begin().await?;
     let screens = Screens::begin(work, place, statements, &mut tx).await?;
-    let recording = if work.is_unasked() { Some(undo::record(&mut tx).await?) } else { None };
+    let recording = if is_recorded { Some(undo::record(&mut tx).await?) } else { None };
     let mut results = execute(&mut tx, statements).await?;
     let missing = space.home.missing_parts_seen_by(&mut tx).await?;
     if !missing.is_empty() {
@@ -308,9 +327,7 @@ async fn change(work: &Work, place: Place, statements: &[String]) -> Result<Vec<
         screens.check(&mut tx).await?;
     }
     if let Some(recording) = recording {
-        let too_much =
-            || Trouble::Other("Nothing was changed. This is too much at once to do without being asked".into());
-        let recorded = recording.end(&mut tx).await?.ok_or_else(too_much)?;
+        let Some(recorded) = recording.end(&mut tx).await? else { return Ok(None) };
         if !work.may_replace()
             && let Some(what) = recorded.replaces(&work.recorded().await?)
         {
@@ -331,7 +348,7 @@ async fn change(work: &Work, place: Place, statements: &[String]) -> Result<Vec<
         results
             .push("Please describe new tables with COMMENT ON, so that you and others understand them later.".into());
     }
-    Ok(results)
+    Ok(Some(results))
 }
 
 /// Keeps an eye on the screens while the shape of the database changes. They are somebody's shopping list, and the AI

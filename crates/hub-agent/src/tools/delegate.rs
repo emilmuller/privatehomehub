@@ -4,9 +4,15 @@ use serde::Deserialize;
 use uuid::Uuid;
 
 use super::{CALL, Failure, Job, Output, Work, is_helper};
-use crate::books::{Books, NewLetter, Talk};
+use crate::{
+    books::{Books, NewLetter, Talk},
+    timer,
+};
 
 const MOST_HELPERS: i64 = 8;
+
+/// So much is given away at once.
+const MOST_THINGS: usize = 20;
 
 #[derive(Deserialize, JsonSchema)]
 pub struct DelegateInput {
@@ -19,27 +25,68 @@ pub struct DelegateInput {
 
 #[derive(Deserialize, JsonSchema)]
 pub struct HandOverInput {
-    /// What is too hard, in one sentence.
+    /// Why, in one sentence.
     why: String,
+    /// The things to give away, each to a conversation of its own, while you go on with the rest. Leave it out if all that
+    /// is left here is too hard for you.
+    #[serde(default)]
+    things: Vec<Matter>,
+    /// True if nearly every time of this task needs a stronger model, so that it does it right away from now on.
+    #[serde(default)]
+    every_time: bool,
 }
 
-/// Regular work begins with a small model, see [`CreateInput`](super::schedule::CreateInput).
+#[derive(Deserialize, JsonSchema)]
+pub struct Matter {
+    /// What it is, in a few words, such as "Kim asks about Friday".
+    title: String,
+    /// Everything that is known about this one thing, with its ids, and nothing about the others. The task itself is known
+    /// there.
+    what: String,
+}
+
+/// Regular work begins with a small model, see [`CreateInput`](super::schedule::CreateInput). It gives away what is too hard for
+/// it, one thing at a time, so that a question about one of them holds up nothing else.
 pub struct HandOver;
 
 impl Job for HandOver {
     type Input = HandOverInput;
     const NAME: &'static str = "hand_over";
-    const ABOUT: &'static str = "Gives this work to a stronger model, which goes on right here with everything you found, now \
-        and every other time. Use it as soon as you are not sure that you can do this well: when it takes judgement, when \
-        things contradict each other, when something keeps failing, or when a mistake would matter.";
+    const ABOUT: &'static str = "Gives single things of this task to conversations of their own, where a strong model does \
+        them. Use it as soon as something takes judgement or good writing, when things contradict each other, when a mistake \
+        would matter, and when a question to the person would hold up the rest. Without things, a stronger model goes on right \
+        here with everything you found.";
     const CHANGES: bool = true;
 
     fn title(input: &Self::Input) -> String {
-        format!("Switching to a stronger model: {}", input.why)
+        match input.things.as_slice() {
+            [] => format!("Switching to a stronger model: {}", input.why),
+            things => things.iter().map(|thing| thing.title.as_str()).collect::<Vec<_>>().join(", "),
+        }
     }
 
-    async fn run(work: &Work, _: Self::Input) -> Result<Output, Failure> {
+    /// Whatever was given away once is not given away again.
+    fn is_offered(talk: &Talk) -> bool {
+        talk.shown.task.is_some() && talk.shown.call.is_none()
+    }
+
+    async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
         let account = &work.account;
+        let task = work.task().ok_or_else(|| Failure("There is no task any more".into()))?;
+        if input.every_time {
+            timer::give_to(account, task, None).await?;
+        }
+        if !input.things.is_empty() {
+            let count = input.things.len();
+            for thing in input.things.into_iter().take(MOST_THINGS) {
+                timer::give_away(account, task, &thing.title, &thing.what, work.is_private()).await?;
+            }
+            let left = match count.saturating_sub(MOST_THINGS) {
+                0 => String::new(),
+                left => format!(" The last {left} were too many at once, so give them away next."),
+            };
+            return Ok(format!("Someone else takes care of that now, so leave it alone.{left}").into());
+        }
         sqlx::query("update conversations set model = null where id = $1")
             .bind(work.talk.shown.id)
             .execute(&account.books.pool)

@@ -1,5 +1,6 @@
 //! A calendar that looks like a family lives with it, around whatever day it is today.
 
+use anyhow::Context;
 use hub_client::{
     Session,
     protocol::{
@@ -236,6 +237,13 @@ async fn soon(session: &Session, calendar: Uuid, today: Date, plans: Plans, repl
         write_down(session, calendar, today + days.days(), text, reply).await?;
     }
     Ok(())
+}
+
+/// Somebody types `text` on `day` into the calendar with this name.
+pub async fn put(session: &Session, calendar: &str, day: Date, text: &str) -> anyhow::Result<()> {
+    let all = session.calendars().await?;
+    let calendar = all.iter().find(|one| one.details.name == calendar).context("there is no such calendar")?;
+    write_down(session, calendar.id, day, text, Reply::Yes).await
 }
 
 /// `text` is typed on `day`, and whoever is in it has said `reply`.

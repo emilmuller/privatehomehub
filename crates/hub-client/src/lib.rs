@@ -18,6 +18,7 @@ mod error;
 mod events;
 mod files;
 mod find;
+mod front;
 mod homes;
 mod hub;
 mod mail;

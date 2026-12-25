@@ -3,8 +3,16 @@
 use std::{fs, path::Path, time::Duration};
 
 use anyhow::Context;
-use hub_client::protocol::papers::{Accept, PaperState};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use hub_client::{
+    Session,
+    protocol::{
+        ai::{Content, ConversationState, EntryBody, NewConversation, NewMessage},
+        papers::Accept,
+    },
+};
 use serde_json::{Value, json};
+use uuid::Uuid;
 
 use crate::family::Family;
 
@@ -17,31 +25,76 @@ macro_rules! letter {
 const LETTERS: &[(&str, &[u8])] =
     &[letter!("engineer-visit.txt"), letter!("football-season.eml"), letter!("birthday-party.jpg")];
 
+/// Bob gives them to the assistant, each in a conversation of its own.
 pub async fn hand_in(family: &Family, scratch: &Path) -> anyhow::Result<()> {
     fs::create_dir_all(scratch)?;
     let bob = &family.bob;
+    let ai = bob.ai();
     let place = bob.papers_place().await?;
     for (name, content) in LETTERS {
-        let path = scratch.join(name);
-        fs::write(&path, content)?;
-        let file = bob.upload(&path, place.space, place.parent, |_| {}).await;
-        fs::remove_file(&path)?;
-        let mut paper = bob.hand_in(&[file.with_context(|| format!("{name} could not be added"))?.id]).await?;
-        for _ in 0..200 {
-            if paper.state != PaperState::Reading {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(100)).await;
-            paper = bob.paper(paper.id).await?;
-        }
+        let given = if name.ends_with(".jpg") {
+            Content::Image { media_type: "image/jpeg".into(), data: STANDARD.encode(content) }
+        } else {
+            let path = scratch.join(name);
+            fs::write(&path, content)?;
+            let file = bob.upload(&path, place.space, place.parent, |_| {}).await;
+            fs::remove_file(&path)?;
+            let file = file.with_context(|| format!("{name} could not be added"))?;
+            Content::File { id: file.id, name: file.name }
+        };
+        let talk = ai.start(&NewConversation::default()).await?.id;
+        ai.send(talk, &NewMessage { content: vec![given], ..NewMessage::default() }).await?;
+        let paper = read(bob, talk).await.with_context(|| format!("{name} was not read"))?;
         // One of them is dealt with already.
         if name.starts_with("engineer") {
+            let paper = bob.paper(paper).await?;
             let all: Vec<_> =
                 paper.proposals.iter().map(|proposal| Accept { proposal: proposal.id, changed: None }).collect();
             bob.accept_proposals(paper.id, &all).await?;
         }
     }
     Ok(())
+}
+
+/// The letter in a conversation, once the assistant has said something about it.
+async fn read(who: &Session, talk: Uuid) -> anyhow::Result<Uuid> {
+    for _ in 0..300 {
+        let details = who.ai().conversation(talk).await?;
+        let paper = details.entries.iter().find_map(|entry| match &entry.body {
+            EntryBody::Result { paper, .. } => *paper,
+            _ => None,
+        });
+        if let Some(paper) = paper.filter(|_| details.conversation.state == ConversationState::Idle) {
+            return Ok(paper);
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    anyhow::bail!("the assistant took too long")
+}
+
+/// What the assistant reads because of a message: the file that came with it, or its picture.
+pub fn given(message: &Value) -> Option<Value> {
+    let parts = message["content"].as_array()?;
+    let attached = parts.iter().filter_map(|part| part["text"].as_str()?.strip_prefix("[Attached: "));
+    let files: Vec<&str> = attached.filter_map(|about| about.rsplit_once(", id ")?.1.strip_suffix(']')).collect();
+    let pictures: Vec<usize> = (1..=parts.iter().filter(|part| part["type"] == "image_url").count()).collect();
+    (!files.is_empty() || !pictures.is_empty()).then(|| json!({ "files": files, "pictures": pictures }))
+}
+
+/// What the assistant says next to the suggestions.
+pub fn about(letter: &str) -> &'static str {
+    match () {
+        () if letter.contains("FibreNet") => {
+            "The engineer comes on Thursday 18 February between 8 and 12. Someone over 18 has to be home."
+        }
+        () if letter.contains("fotball") => {
+            "Emma's football starts again on Tuesday 12 January. The fee of 800 kr is due on 1 February."
+        }
+        () if letter.contains("Oliver") => {
+            "Emma is invited to Oliver's party on Saturday 23 January. Sarah wants to know by the 16th if she can come."
+        }
+        () => "These are the dates and tasks I found in it.",
+    }
 }
 
 /// The form that a model would fill in. The pretend one cannot see, so every picture is the same invitation to it.

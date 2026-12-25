@@ -10,9 +10,10 @@ use std::{
 
 use gpui_kit::base::motion::transition;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Entity, Pixels, SharedString, Subscription, Window, div, px};
+use gpui_kit::{App, Context, Entity, ExternalPaths, Pixels, SharedString, Subscription, Window, div, px};
 use hub_app::{
-    Account, Loaded, Thing, failure, go_to_and, keep_in, now_showing, online, own_window, show as show_thing,
+    Account, DraggedFiles, Loaded, Thing, failure, go_to_and, keep_in, now_showing, online, own_window,
+    show as show_thing,
 };
 use hub_client::protocol::{
     ai::{AiEvent, Answer, Begun, Computer, Content, ConversationState, NewConversation, Notification},
@@ -31,13 +32,14 @@ use crate::{
     composer::{self, Composer, Said, WIDEST, Where},
     details::Details,
     hands,
-    jobs::{self, Jobs, ShowChat},
+    jobs::{self, Jobs},
     list::{self, List},
     model::ModelInUse,
     motion::{quick, smooth},
     preview::Preview,
     project::{self, Folder},
     setup::Setup,
+    tasks::ShowChat,
     timeline::Timeline,
     transcript::{Transcript, message},
 };
@@ -53,7 +55,7 @@ pub struct Page {
     pub(crate) shown: Shown,
     /// Those that were opened since the window is there, so that going back to one is instant.
     known: HashMap<Uuid, Entity<Transcript>>,
-    composer: Option<Entity<Composer>>,
+    pub(crate) composer: Option<Entity<Composer>>,
     jobs: Option<Entity<Jobs>>,
     /// Open while the owner chooses the AI, or as long as there is none.
     setup: Option<Entity<Setup>>,
@@ -740,7 +742,19 @@ impl Page {
             div().w_full().pb(px(10.)).child(Notice::new(Tone::Critical, "Something went wrong").text(words))
         });
         let background = self.background(cx);
+        // A letter can be dropped anywhere, and nobody has to aim for the field.
+        let (paths_to, files_to) = (composer.clone(), composer.clone());
+        let dropped = cx.style().colors.subtle_hover;
         let talk = div()
+            .id("talk")
+            .drag_over::<ExternalPaths>(move |this, _, _, _| this.bg(dropped))
+            .on_drop(move |paths: &ExternalPaths, window, cx| {
+                paths_to.update(cx, |composer, cx| composer.drop_in(paths.paths(), window, cx));
+            })
+            .drag_over::<DraggedFiles>(move |this, _, _, _| this.bg(dropped))
+            .on_drop(move |files: &DraggedFiles, window, cx| {
+                files_to.update(cx, |composer, cx| composer.add_known(files, window, cx));
+            })
             .size_full()
             .flex()
             .flex_col()
@@ -769,9 +783,14 @@ impl Page {
             Some(project) if self.has_room_beside(window, cx) => {
                 let details = self.details_of(project, window, cx);
                 let side = div().flex_none().w(px(DETAILS)).h_full().pr(px(12.)).child(details);
-                div().size_full().flex().child(div().flex_1().min_w_0().h_full().child(talk)).child(side)
+                div()
+                    .size_full()
+                    .flex()
+                    .child(div().flex_1().min_w_0().h_full().child(talk))
+                    .child(side)
+                    .into_any_element()
             }
-            _ => talk,
+            _ => talk.into_any_element(),
         }
     }
 

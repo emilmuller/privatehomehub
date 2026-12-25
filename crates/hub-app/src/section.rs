@@ -64,7 +64,7 @@ impl Hit {
 /// ```ignore
 /// pub const PHOTOS: Section =
 ///     Section::new("photos", "Photos", Icon::Photos, |window, cx| cx.new(|cx| Photos::new(window, cx)).into())
-///         .glance(|_, cx| cx.new(NewestPhotos::new).into());
+///         .about("Photos and videos of the family");
 /// ```
 #[derive(Clone, Copy)]
 pub struct Section {
@@ -82,7 +82,6 @@ pub struct Section {
     pub unlisted: bool,
     /// Whether this system can do it.
     pub possible: bool,
-    pub glance: Option<Open>,
     pub start: Option<fn(&mut App)>,
     pub things: Option<fn(&str, &mut App) -> Option<Thing>>,
     pub opens: Option<fn(&Reference, &App) -> Option<Go>>,
@@ -138,7 +137,6 @@ impl Section {
             setting: false,
             unlisted: false,
             possible: true,
-            glance: None,
             start: None,
             things: None,
             opens: None,
@@ -180,14 +178,6 @@ impl Section {
     /// For what not every system can do.
     pub const fn if_possible(mut self, possible: bool) -> Self {
         self.possible = possible;
-        self
-    }
-
-    /// What Home shows of it: the one thing somebody wants to know without opening it. Made with [`hub_ui::glance`], and
-    /// about as high as two lines with two rows of text each. Anybody in the room can read it, so nothing in it may be
-    /// from a chat, a letter or anything else that is private. For those, [`set_badge`] says how many there are.
-    pub const fn glance(mut self, glance: Open) -> Self {
-        self.glance = Some(glance);
         self
     }
 

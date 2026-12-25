@@ -29,6 +29,7 @@ mod show;
 mod skills;
 mod spending;
 mod standins;
+mod tasks;
 mod tidy;
 mod timer;
 mod tools;
@@ -293,6 +294,15 @@ impl Agents {
             }
         }
         self.start_keeper().await;
+    }
+
+    /// Stops working for an account that was removed. What is not finished goes on when it is restored.
+    pub fn let_go(&self, user: Uuid) {
+        let account = lock(&self.0.accounts).remove(&user).and_then(|cell| cell.get().cloned());
+        if let Some(account) = account {
+            // Tools that are running get a moment.
+            tokio::spawn(async move { account.stop().await });
+        }
     }
 
     /// Lets the AI look after the wiki of the family, as soon as there is an AI.
