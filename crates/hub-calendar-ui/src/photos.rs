@@ -87,7 +87,7 @@ impl CalendarPage {
                     }
                     photos.sort_by_key(|photo| (photo.taken_at, photo.id));
                     photos.dedup_by_key(|photo| photo.id);
-                    show_photos(photos, first, this.people.to_vec(), cx);
+                    show_photos(photos, first, cx);
                 }
                 Err(error) => {
                     this.not_moved = Some(failure(&error, cx));

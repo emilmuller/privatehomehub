@@ -110,6 +110,20 @@ impl Contacts {
         Ok(all)
     }
 
+    /// What those in one database are called: the family's, or that of an account or a circle. Whoever calls this has made
+    /// sure that they may see it.
+    pub async fn names(&self, owner: Option<Uuid>) -> Result<Vec<(Uuid, String)>> {
+        let home = match owner {
+            None => self.family.clone(),
+            Some(owner) => match self.private.open_if_there(owner).await? {
+                Some(own) => own.home,
+                None => return Ok(Vec::new()),
+            },
+        };
+        let contacts = Store::open(home, Audience::Home).await?.contacts().await?;
+        Ok(contacts.into_iter().map(|contact| (contact.id, contact.name)).collect())
+    }
+
     /// Changes the contact with this id, or adds it. A new one is only for whoever adds it, unless they say otherwise.
     pub async fn save(&self, me: Asking, id: Uuid, edit: EditContact) -> Result<Contact> {
         let there = self.find(me, id).await?;

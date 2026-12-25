@@ -3,7 +3,7 @@ use std::{ops::Range, path::Path, time::Duration};
 use bytes::Bytes;
 use futures::{Stream, TryStreamExt};
 use hub_protocol::{
-    Album, Audience, ChangeFile, Deed, Destination, Edit, Face, File, FileDetails, FolderPlace, Found, HomePhotos,
+    Album, Audience, ChangeFile, ContactInPhotos, Deed, Destination, Edit, Face, File, FileDetails, FolderPlace, Found, HomePhotos,
     InPhotos, KeepPhoto, KeepsOrder, Location, NewAlbum, NewFolder, NewTag, NewUpload, PhotoFacts, PhotoSort, Photos,
     PhotosApart, PreviewSize, Rename, Replaces, Seen, Tag, Tree, UploadState, WallPhoto,
 };
@@ -74,6 +74,7 @@ impl Session {
         self.simple(if never { Method::PUT } else { Method::DELETE }, format!("/photos/home/never/{photo}")).await
     }
 
+    /// Photos and videos with somebody who lives here, or with a contact.
     pub async fn photos_of(&self, person: Uuid, after: usize) -> Result<Vec<File>, Error> {
         self.get(&format!("/people/{person}/photos?after={after}")).await
     }
@@ -492,6 +493,11 @@ impl Session {
     /// What photos know about everybody at home.
     pub async fn people_in_photos(&self) -> Result<Vec<InPhotos>, Error> {
         self.get("/photos/people").await
+    }
+
+    /// The contacts in photos, as far as whoever asks can see both.
+    pub async fn contacts_in_photos(&self) -> Result<Vec<ContactInPhotos>, Error> {
+        self.get("/photos/contacts").await
     }
 
     /// Says for somebody whether they want to be recognised in new photos.

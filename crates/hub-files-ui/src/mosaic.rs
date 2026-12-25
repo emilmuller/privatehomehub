@@ -198,7 +198,7 @@ pub(crate) fn open_photos(
         &shots,
         room,
         pictures,
-        move |at, _, cx| crate::show_photos(all.to_vec(), all[at].id, Vec::new(), cx),
+        move |at, _, cx| crate::show_photos(all.to_vec(), all[at].id, cx),
         window,
         cx,
     )

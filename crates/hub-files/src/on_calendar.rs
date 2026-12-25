@@ -78,7 +78,9 @@ impl Files {
         let viewer = self.viewer(viewer.user, viewer.person, false).await?;
         let choice = |(id, name): (Uuid, String)| OptionChoice { id: id.to_string(), name };
         let albums = self.albums(&viewer).await?.into_iter().map(|album| choice((album.id, album.name))).collect();
-        let people = self.0.home.people().await?.into_iter().map(|person| choice((person.id, person.name))).collect();
+        let mut people: Vec<_> =
+            self.0.home.people().await?.into_iter().map(|person| choice((person.id, person.name))).collect();
+        people.extend(self.contacts_to_find(&viewer).await?.into_iter().map(choice));
         let option = |id: &str, name: &str, any: &str, choices| ProviderOption {
             id: id.into(),
             name: name.into(),
@@ -104,6 +106,10 @@ impl Files {
             (Ok(album), Ok(person)) => (album, person),
             _ => return Ok(vec![]),
         };
+        let sees_contact = match person {
+            Some(person) => self.sees_contact(viewer, person).await?,
+            None => false,
+        };
         let rows: Vec<Row> = sqlx::query_as(
             "select i.id, i.audience, i.name, i.blob, i.kind = 'video' as video, i.seconds, i.width, i.height, i.taken_at,
                     p.glimpse, l.sharp, (select count(*) from hearts h where h.item = i.id) as hearts,
@@ -123,13 +129,15 @@ impl Files {
                        select from album_items ai join albums a on a.id = ai.album
                        where ai.album = $4 and ai.item = i.id and a.audience = any($1)))
                and ($5::uuid is null or exists (
-                       select from tags t where t.item = i.id and t.person = $5 and t.home is null))",
+                       select from tags t where t.item = i.id and t.person = $5 and t.home is null)
+                    or $6 and exists (select from contact_tags t where t.item = i.id and t.contact = $5))",
         )
         .bind(viewer.audiences())
         .bind(from.to_sqlx())
         .bind(to.to_sqlx())
         .bind(album)
         .bind(person)
+        .bind(sees_contact)
         .fetch_all(&self.0.pool)
         .await?;
 

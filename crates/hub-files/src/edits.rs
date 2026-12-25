@@ -164,8 +164,10 @@ impl Files {
         let before = taken.before.map(|before| before.edit).unwrap_or_default();
         let aspect = taken.aspect();
         let faces: Vec<(Uuid, f32, f32, f32, f32)> = sqlx::query_as(
-            "select id, face_x, face_y, face_w, face_h from tags where item = $1 and face_x is not null
-               and face_y is not null and face_w is not null and face_h is not null",
+            "select id, face_x, face_y, face_w, face_h
+             from (select id, item, face_x, face_y, face_w, face_h from tags
+                   union all select id, item, face_x, face_y, face_w, face_h from contact_tags) t
+             where item = $1 and face_x is not null and face_y is not null and face_w is not null and face_h is not null",
         )
         .bind(photo)
         .fetch_all(&mut *tx)
@@ -181,14 +183,19 @@ impl Files {
                 let (left, top) = (left.max(0.), top.max(0.));
                 [left, top, right.min(1.) - left, bottom.min(1.) - top]
             });
-            sqlx::query("update tags set face_x = $2, face_y = $3, face_w = $4, face_h = $5 where id = $1")
-                .bind(tag)
-                .bind(inside.map(|face| face[0]))
-                .bind(inside.map(|face| face[1]))
-                .bind(inside.map(|face| face[2]))
-                .bind(inside.map(|face| face[3]))
-                .execute(&mut *tx)
-                .await?;
+            // An id is in one of the two.
+            sqlx::query(
+                "with moved as (
+                     update contact_tags set face_x = $2, face_y = $3, face_w = $4, face_h = $5 where id = $1)
+                 update tags set face_x = $2, face_y = $3, face_w = $4, face_h = $5 where id = $1",
+            )
+            .bind(tag)
+            .bind(inside.map(|face| face[0]))
+            .bind(inside.map(|face| face[1]))
+            .bind(inside.map(|face| face[2]))
+            .bind(inside.map(|face| face[3]))
+            .execute(&mut *tx)
+            .await?;
         }
         Ok(())
     }

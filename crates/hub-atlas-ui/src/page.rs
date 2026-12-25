@@ -9,7 +9,7 @@ use std::{
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, Hsla, Pixels, SharedString, Subscription, Task, Window, div, px, rgb};
-use hub_app::{Account, Hit, HomeLocation, HomePeople, Loaded, can_undo, failure, gone, keep_in, on_change, online};
+use hub_app::{Account, Hit, HomeLocation, Loaded, can_undo, failure, gone, keep_in, on_change, online};
 use hub_calendar_ui::Tint;
 use hub_client::{
     Error, Session,
@@ -641,7 +641,7 @@ impl MapPage {
         cx.spawn(async move |this, cx| {
             let answer = call.await;
             let _ = this.update(cx, |this, cx| match answer {
-                Ok(photos) => show_photos(photos, first, HomePeople::all(cx).to_vec(), cx),
+                Ok(photos) => show_photos(photos, first, cx),
                 Err(error) => {
                     this.trouble = Some(failure(&error, cx));
                     cx.notify();

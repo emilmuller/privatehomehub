@@ -6,6 +6,7 @@
 
 mod access;
 mod albums;
+mod contacts;
 mod drive;
 mod edits;
 mod elsewhere;
@@ -42,6 +43,7 @@ use std::{collections::HashSet, panic::AssertUnwindSafe, path::PathBuf, sync::Ar
 
 use futures::FutureExt;
 use hub_blobs::{Key, Store};
+use hub_contacts::Contacts;
 use hub_home::{Home, PrivateHomes, RestorePoints};
 use hub_homes::Homes;
 use hub_index::Index;
@@ -79,6 +81,8 @@ struct Inner {
     key: Key,
     home: Home,
     homes: Homes,
+    /// Who else can be in a photo. Not everybody who sees the photo sees them.
+    contacts: Contacts,
     /// What people say about files.
     said: Books,
     private_homes: PrivateHomes,
@@ -134,6 +138,7 @@ impl Files {
             vault,
             store,
             key,
+            contacts: Contacts::new(home.clone(), private_homes.clone()),
             home,
             homes,
             said,

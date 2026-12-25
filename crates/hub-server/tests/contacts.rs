@@ -9,7 +9,7 @@ use futures::StreamExt;
 use hub_client::{
     Session,
     protocol::{
-        Audience, Changed, ProblemCode,
+        Audience, Changed, NewTag, ProblemCode, Tagged,
         calendar::AgendaRequest,
         contacts::{CONTACTS, Contact, ImportContacts, ImportedContacts, Way, Ways},
         homes,
@@ -161,6 +161,88 @@ async fn whoever_adds_a_contact_decides_who_sees_it() {
     share(&emil, Audience::Private).await.unwrap();
     sees(&emil).await;
     assert_eq!((seen(&anna).await, seen(&leo).await), (nothing, nothing));
+}
+
+/// A photo is for some people, and a contact for others. Whoever sees only one of them hears nothing of the other.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_contact_in_a_photo_is_for_those_who_see_both() {
+    let hub = TestHub::start().await;
+    let (emil, anna, leo) = family_with_leo(&hub).await;
+    let device = tempfile::tempdir().unwrap();
+    let upload = async |name: &str, color, audience| {
+        let path = device.path().join(name);
+        std::fs::write(&path, common::people::photo(color)).unwrap();
+        emil.upload(&path, audience, None, |_| ()).await.unwrap().id
+    };
+    let (party, desk) =
+        (upload("a.png", [200, 80, 40], Audience::Home).await, upload("b.png", [9, 80, 40], Audience::Private).await);
+    let maja = Contact { name: "Maja Strand".into(), ..Contact::new() };
+    emil.save_contact(&maja).await.unwrap();
+    let tag = NewTag::of(Tagged::Contact(maja.id));
+
+    // Whoever cannot see the contact cannot even find out that it exists.
+    assert_eq!(refusal(anna.add_tag(party, &tag).await.unwrap_err()), ProblemCode::NotFound);
+    let mut news = std::pin::pin!(anna.changes());
+    assert_eq!(news.next().await, Some(Changed::EVERYTHING));
+    let there = emil.add_tag(party, &tag).await.unwrap();
+    emil.add_tag(desk, &tag).await.unwrap();
+    assert_eq!((there.tag.name.as_str(), there.seen_by), ("Maja Strand", Some(Audience::Private)));
+    assert!(!common::hears(&mut news, "tags").await);
+
+    let seen = async |session: &Session| {
+        let tags = session.tags(party).await.unwrap().into_iter().map(|tag| tag.tag.name).collect::<Vec<_>>();
+        let details = session.details(party).await.unwrap().tags.len();
+        let known = session.contacts_in_photos().await.unwrap();
+        let known = known.into_iter().map(|one| (one.name, one.count)).collect::<Vec<_>>();
+        let of = session.photos_of(maja.id, 0).await.unwrap().len();
+        let found = session.search(None, "Maja", Some(true)).await.unwrap().files.len();
+        let everywhere = async |find: Find| {
+            let finds = session.find(&Find { most: 20, ..find }).await.unwrap().finds;
+            finds.iter().filter(|find| [party, desk].contains(&find.id)).count()
+        };
+        let named = everywhere(Find { text: "maja strand".into(), ..Find::default() }).await;
+        let with = everywhere(Find { with: vec![maja.id], ..Find::default() }).await;
+        assert_eq!(tags.len(), details);
+        (tags, known, [of, found, named, with])
+    };
+    let nothing = (vec![], vec![], [0; 4]);
+    let all = |photos: usize| {
+        (vec!["Maja Strand".to_owned()], vec![("Maja Strand".to_owned(), photos as u64)], [photos; 4])
+    };
+    // The search needs a moment for new photos.
+    let sees = async |session: &Session, photos| {
+        for _ in 0..100 {
+            if seen(session).await == all(photos) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert_eq!(seen(session).await, all(photos));
+    };
+    sees(&emil, 2).await;
+    assert_eq!((seen(&anna).await, seen(&leo).await), (nothing.clone(), nothing.clone()));
+    // Not even if somebody knows which tag it is.
+    anna.remove_tag(party, there.id).await.unwrap();
+    sees(&emil, 2).await;
+
+    // The tag follows the contact.
+    let person = async |session: &Session| session.me().await.unwrap().person.id;
+    let circle = emil.choose_people(None, vec![person(&emil).await, person(&anna).await]).await.unwrap();
+    let id = maja.id.to_string();
+    emil.show_to(homes::CONTACTS, &id, Audience::Circle(circle.id)).await.unwrap();
+    sees(&emil, 2).await;
+    sees(&anna, 1).await;
+    assert_eq!(seen(&leo).await, nothing);
+    emil.show_to(homes::CONTACTS, &id, Audience::Private).await.unwrap();
+    assert_eq!(seen(&anna).await, nothing);
+    emil.show_to(homes::CONTACTS, &id, Audience::Home).await.unwrap();
+    sees(&leo, 1).await;
+    leo.remove_tag(party, there.id).await.unwrap();
+    assert!(emil.tags(party).await.unwrap().is_empty());
+
+    // Once the contact is gone, so is what it was in.
+    emil.remove_contact(maja.id).await.unwrap();
+    assert!(emil.contacts_in_photos().await.unwrap().is_empty() && emil.tags(desk).await.unwrap().is_empty());
 }
 
 /// Everyone at home could see every new contact once. Whoever added one hears that this is different now.
