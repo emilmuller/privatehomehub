@@ -808,7 +808,8 @@ async fn site(asked: Arc<Mutex<Vec<String>>>) -> String {
 }
 
 /// A picture of 4 by 4 pixels.
-const PIXELS: &str = "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAEElEQVR4nGNQSFgARwzEcQDMQxIBsLSc1wAAAABJRU5ErkJggg==";
+const PIXELS: &str =
+    "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAEElEQVR4nGNQSFgARwzEcQDMQxIBsLSc1wAAAABJRU5ErkJggg==";
 
 #[tokio::test]
 async fn pictures_come_before_anybody_reads_the_mail() {
@@ -822,7 +823,8 @@ async fn pictures_come_before_anybody_reads_the_mail() {
             "<body bgcolor=red><table><tr><td><img src='{shop}/{id}.png'><img src='{shop}/{id}/open.gif'>
              <img src='{shop}/{id}-gone.jpg'></td></tr></table><img src='{shop}/{id}-count' width=1 height=1></body>"
         );
-        letter("Shop <offers@shop.example>", "Sale", id, "List-Id: <offers>\n", &html).replace("text/plain", "text/html")
+        letter("Shop <offers@shop.example>", "Sale", id, "List-Id: <offers>\n", &html)
+            .replace("text/plain", "text/html")
     };
     service.deliver(EMIL, &sale("one"));
     let line = threads(&emil, INBOX, |found| found.len() == 1).await.remove(0);
@@ -851,7 +853,8 @@ async fn pictures_come_before_anybody_reads_the_mail() {
     let details = MailboxDetails { loads_pictures: false, ..mailbox.details };
     emil.change_mailbox(mailbox.id, &details).await.unwrap();
     service.deliver(EMIL, &sale("two"));
-    let line = threads(&emil, INBOX, |found| found.iter().any(|line| line.mails == 2) || found.len() == 2).await.remove(0);
+    let line =
+        threads(&emil, INBOX, |found| found.iter().any(|line| line.mails == 2) || found.len() == 2).await.remove(0);
     let mail = emil.mail_thread(line.id).await.unwrap().mails.pop().unwrap();
     assert!(emil.mail_page(mail.id).await.unwrap().holds_back);
     assert!(not_found(emil.mail_picture(mail.id, 0).await.unwrap_err()));
