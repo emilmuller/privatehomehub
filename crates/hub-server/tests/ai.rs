@@ -3251,12 +3251,15 @@ async fn it_does_what_people_do_in_the_app_and_no_more() {
         results(&until_idle(&ai, id).await).remove(0)
     };
 
-    // Everything that only looks works without knowing more.
+    // Everything that only looks works without knowing more than whom it is about.
+    let person = emil.me().await.unwrap().person.id;
     let looks = |deed: &&hub_agent::Deed| deed.effect == hub_agent::Effect::Looks && !deed.path.contains('{');
     for deed in hub_agent::DEEDS.iter().filter(looks) {
-        let (said, failed) = does(&emil, deed.name, json!({})).await;
+        let (said, failed) = does(&emil, deed.name, json!({ "person": person })).await;
         assert!(!failed, "{}: {said}", deed.name);
     }
+    let (said, failed) = does(&emil, "facts.list", json!({})).await;
+    assert!(failed && said.contains("missing field `person`"), "{said}");
     assert!(does(&emil, "people.fly", json!({})).await.1);
 
     // It is the same as if they did it, for everybody else too.
@@ -4185,7 +4188,7 @@ async fn a_surprise_stays_with_those_who_share_it() {
     let look = |place: &str| json!({ "database": place, "sql": "select name from entities where kind = 'note'" });
     // Nothing is shared with only Anna yet. Looking makes no group, and writing does.
     let (text, failed) = uses(&emil, "query", look("Anna")).await;
-    assert!(failed && text.contains("Nothing is shared"), "{text}");
+    assert!(!failed && text.contains("Nothing is shared"), "{text}");
     assert_eq!(emil.circles().await.unwrap(), []);
     let (text, failed) = uses(&emil, "change_data", insert("Anna")).await;
     assert!(!failed, "{text}");
