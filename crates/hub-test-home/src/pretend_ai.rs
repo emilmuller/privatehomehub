@@ -511,8 +511,9 @@ fn shopping() -> Build {
             "create table if not exists shopping (id uuid primary key default uuidv7(), name text not null, bought \
              boolean not null default false)",
             "comment on table shopping is 'What the family has to buy.'",
-            "insert into shopping (name, bought) values ('Milk', false), ('Rye bread', false), ('Clementines', true), \
-             ('Light bulbs for the hall', false), ('Coffee', true)",
+            "insert into shopping (name, bought) select * from (values ('Milk', false), ('Rye bread', false), \
+             ('Clementines', true), ('Light bulbs for the hall', false), ('Coffee', true)) items \
+             where not exists (select from shopping)",
         ],
         screen: json!({
             "name": "Shopping", "place": "home", "icon": "basket", "why": "Things to buy",
