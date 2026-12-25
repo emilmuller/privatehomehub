@@ -143,6 +143,7 @@ use gpui_kit::App;
 pub fn init(cx: &mut App) {
     gpui_kit::init(cx);
     style::init(cx);
+    on_photo::init(cx);
     dialog::init(cx);
     // Before the menus, so that it knows whether Escape was for one of those.
     drawer::init(cx);
