@@ -1,5 +1,5 @@
 //! Glass over whatever a window has drawn, such as a photo, a video or a page that scrolls. It blurs what is behind it,
-//! bends the light at its edge like a lens, and lets only as much of it through as the words on it need.
+//! bends the light at its round edge like real glass, and lets only as much of it through as the words on it need.
 //!
 //! gpui can't look at what it has drawn so far, so this belongs into the middle of its renderer. To gpui a pane is a
 //! texture that somebody else fills in (`DynamicTexture::new_gpu`). It puts that in its place among everything else that
@@ -16,13 +16,15 @@ mod pane;
 mod on_direct3d;
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 mod on_wgpu;
+#[cfg(windows)]
+pub mod screen;
 
 use std::{
     collections::HashMap,
     sync::{Mutex, MutexGuard, PoisonError},
 };
 
-pub use pane::{Glass, Light, Pane, Range, Shadow};
+pub use pane::{Edge, Glass, INDEX, Light, Pane, Range, Shadow};
 
 #[cfg(windows)]
 pub use on_direct3d::Painter;

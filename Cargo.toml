@@ -315,6 +315,8 @@ windows = { version = "0.62.2", features = [
 windows-collections = "0.3.2"
 # What `windows` needs to let us be asked by it.
 windows-core = "0.62.2"
+# Points and sizes, as `windows` has them.
+windows-numerics = "0.3.1"
 windows-registry = "0.101.0"
 # The version that gpui brings along.
 x11rb = { version = "0.13.2", default-features = false, features = ["shape"] }

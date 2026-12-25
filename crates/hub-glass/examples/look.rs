@@ -28,7 +28,7 @@ mod looks {
     use std::sync::Arc;
 
     use anyhow::{Context as _, Result};
-    use hub_glass::{Glass, Light, Painter, Pane, Range, Shadow, Target};
+    use hub_glass::{Edge, Glass, Light, Painter, Pane, Range, Shadow, Target};
     use image::RgbaImage;
 
     const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -43,10 +43,7 @@ mod looks {
             ground: [0.12, 0.13, 0.16, 1.],
             range: Range::AtMost(0.115),
             vivid: 1.35,
-            bevel: 14. * unit,
-            bend: 28. * unit,
-            apart: 0.05,
-            shine: 0.75,
+            edge: Edge { width: 16., height: 18., base: 10., apart: 0.06, shine: 0.75, sky: 0.7 }.times(unit),
             outline: 0.18,
             shadow: Shadow { down: 10. * unit, blur: 16. * unit, dark: 0.42 },
             light: Light::default(),
@@ -58,7 +55,7 @@ mod looks {
             tint: [1., 1., 1., 0.12],
             ground: [0.97, 0.97, 0.98, 1.],
             range: Range::AtLeast(0.52),
-            shine: 0.9,
+            edge: Edge { shine: 0.9, sky: 1., ..dark(unit, radius).edge },
             outline: 0.10,
             shadow: Shadow { down: 8. * unit, blur: 14. * unit, dark: 0.22 },
             ..dark(unit, radius)
@@ -71,8 +68,9 @@ mod looks {
             let place = [left, top, left + width, top + height].map(|length| length * unit);
             Pane::new(&glass, place, [0., 0., 800. * unit, 500. * unit], 1.)
         };
-        let lens = Glass { blur: 0., range: Range::Whole, tint: [0.; 4], bend: 34. * unit, ..dark(unit, 60.) };
-        let lens = Glass { bevel: 40. * unit, vivid: 1.05, ..lens };
+        let lens = Glass { blur: 0., range: Range::Whole, tint: [0.; 4], ..dark(unit, 60.) };
+        let edge = Edge { width: 44., height: 46., base: 20., apart: 0.06, shine: 0.9, sky: 0.8 }.times(unit);
+        let lens = Glass { edge, vivid: 1.05, ..lens };
         let lit = Light { at: [30. * unit, 24. * unit], reach: 90. * unit, bright: 0.7, color: [1.; 3] };
         let button = Glass { light: lit, tint: [0.1, 0.45, 0.95, 0.55], ..dark(unit, 18.) };
         let first = vec![

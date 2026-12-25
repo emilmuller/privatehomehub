@@ -1,0 +1,483 @@
+//! Makes a whole window out of glass: the desktop and other windows are seen through it, soft in the middle, and clear
+//! and bent at its round edge.
+//!
+//! Windows does all of that while it puts together the screen, so it is live, it goes along when the window is moved,
+//! and nobody records anything. It lies below what the window draws. The window has to leave out what should be seen
+//! through, and adds the tone and the light on the edge itself.
+//!
+//! This rests on functions that Windows has for itself, see [`private`]. Where one of them is missing there is an error,
+//! and the window needs something else to lie on.
+#![allow(unsafe_code)]
+
+mod effects;
+mod private;
+mod rim;
+
+use std::{
+    cell::{OnceCell, RefCell},
+    rc::{Rc, Weak},
+};
+
+use windows::{
+    System::{DispatcherQueue, DispatcherQueueController},
+    UI::{
+        Color,
+        Composition::{
+            CompositionGradientBrush, CompositionMappingMode, CompositionRoundedRectangleGeometry, CompositionStretch,
+            CompositionSurfaceBrush, CompositionVisualSurface, Compositor, ContainerVisual,
+            Desktop::DesktopWindowTarget, SpriteVisual, Visual,
+        },
+    },
+    Win32::{
+        Foundation::{HMODULE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
+        Graphics::{
+            Direct2D::D2D1CreateDevice,
+            Direct3D::D3D_DRIVER_TYPE_HARDWARE,
+            Direct3D11::{D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION, D3D11CreateDevice},
+            DirectComposition::IDCompositionDesktopDevice,
+            Dxgi::IDXGIDevice,
+            Gdi::ClientToScreen,
+        },
+        System::WinRT::{
+            Composition::ICompositorDesktopInterop, CreateDispatcherQueueController, DQTAT_COM_NONE,
+            DQTYPE_THREAD_CURRENT, DispatcherQueueOptions,
+        },
+        UI::{
+            Accessibility::{HWINEVENTHOOK, SetWinEventHook},
+            Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
+            WindowsAndMessaging::{
+                EVENT_OBJECT_REORDER, EVENT_SYSTEM_FOREGROUND, GW_HWNDPREV, GetClientRect, GetDesktopWindow,
+                GetSystemMetrics, GetWindow, GetWindowRect, IsWindowVisible, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
+                SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SWP_NOMOVE, WINDOWPOS, WINEVENT_OUTOFCONTEXT, WM_DISPLAYCHANGE,
+                WM_NCDESTROY, WM_WINDOWPOSCHANGED, WM_WINDOWPOSCHANGING,
+            },
+        },
+    },
+    core::{Error, HSTRING, Interface, Result},
+};
+use windows_numerics::{Vector2, Vector3};
+
+use self::{
+    effects::{blur, factory, given, vivid},
+    private::Others,
+    rim::{Colors, Rim, as_it_is},
+};
+use crate::Edge;
+
+/// How the glass of a window looks. Lengths are in pixels of the screen.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Look {
+    /// How round the corners are. A window without round corners has no round edge.
+    pub radius: f32,
+    /// Its shape. It ends where the corners do.
+    pub edge: Edge,
+    /// How soft what is behind becomes, in the middle and at the edge, as the standard deviation of a blur.
+    pub blur: f32,
+    pub edge_blur: f32,
+    /// 1 leaves colors as they are, and 2 is the most there is.
+    pub vivid: f32,
+}
+
+/// The glass of one window. It goes when this is dropped.
+pub struct ScreenGlass(Rc<RefCell<Pane>>);
+
+impl ScreenGlass {
+    /// Has to be called on the thread of the window, and nothing else may put visuals below what the window draws.
+    pub fn new(window: HWND, look: Look) -> Result<Self> {
+        let pane = Rc::new(RefCell::new(Pane::new(window, look)?));
+        // SAFETY: the pane lives until the window forgets about it, which happens in `drop`.
+        unsafe { SetWindowSubclass(window, Some(listen), SUBCLASS, Rc::as_ptr(&pane) as usize).ok()? };
+        PANES.with_borrow_mut(|panes| panes.push(Rc::downgrade(&pane)));
+        Ok(Self(pane))
+    }
+
+    pub fn change(&self, look: Look) -> Result<()> {
+        let mut pane = self.0.borrow_mut();
+        if pane.look == look { Ok(()) } else { pane.build(look) }
+    }
+}
+
+impl Drop for ScreenGlass {
+    fn drop(&mut self) {
+        let window = self.0.borrow().window;
+        // SAFETY: takes away what `new` has added. It may have gone with the window already.
+        let _ = unsafe { RemoveWindowSubclass(window, Some(listen), SUBCLASS) };
+        PANES.with_borrow_mut(|panes| {
+            panes.retain(|pane| pane.upgrade().is_some_and(|pane| !Rc::ptr_eq(&pane, &self.0)))
+        });
+    }
+}
+
+/// What all windows on this thread share.
+struct Shared {
+    compositor: Compositor,
+    device: IDCompositionDesktopDevice,
+    colors: Colors,
+    _queue: Option<DispatcherQueueController>,
+}
+
+thread_local! {
+    static SHARED: OnceCell<Rc<Shared>> = const { OnceCell::new() };
+    static PANES: RefCell<Vec<Weak<RefCell<Pane>>>> = const { RefCell::new(Vec::new()) };
+}
+
+impl Shared {
+    fn get() -> Result<Rc<Self>> {
+        SHARED.with(|shared| {
+            if let Some(shared) = shared.get() {
+                return Ok(shared.clone());
+            }
+            let made = Rc::new(Self::new()?);
+            Ok(shared.get_or_init(|| made).clone())
+        })
+    }
+
+    fn new() -> Result<Self> {
+        // SAFETY: each of these only makes something new, out of what lives during the call.
+        let (queue, drawing) = unsafe {
+            let queue = match DispatcherQueue::GetForCurrentThread() {
+                Ok(_) => None,
+                Err(_) => Some(CreateDispatcherQueueController(DispatcherQueueOptions {
+                    dwSize: size_of::<DispatcherQueueOptions>() as u32,
+                    threadType: DQTYPE_THREAD_CURRENT,
+                    apartmentType: DQTAT_COM_NONE,
+                })?),
+            };
+            let mut device = None;
+            D3D11CreateDevice(
+                None,
+                D3D_DRIVER_TYPE_HARDWARE,
+                HMODULE::default(),
+                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                None,
+                D3D11_SDK_VERSION,
+                Some(&mut device),
+                None,
+                None,
+            )?;
+            let device: IDXGIDevice = device.ok_or_else(Error::empty)?.cast()?;
+            (queue, D2D1CreateDevice(&device, None)?)
+        };
+        let (compositor, device) = private::compositor(&drawing)?;
+        for event in [EVENT_SYSTEM_FOREGROUND, EVENT_OBJECT_REORDER] {
+            // SAFETY: the function is there for as long as the program, and is called on this thread.
+            unsafe { SetWinEventHook(event, event, None, Some(on_other_order), 0, 0, WINEVENT_OUTOFCONTEXT) };
+        }
+        Ok(Self { colors: Colors::new(&compositor)?, compositor, device, _queue: queue })
+    }
+}
+
+struct Pane {
+    window: HWND,
+    look: Look,
+    shared: Rc<Shared>,
+    others: Others,
+    layers: Option<Layers>,
+    root: ContainerVisual,
+    _target: DesktopWindowTarget,
+}
+
+impl Pane {
+    fn new(window: HWND, look: Look) -> Result<Self> {
+        let shared = Shared::get()?;
+        let interop: ICompositorDesktopInterop = shared.compositor.cast()?;
+        // SAFETY: the window lives during the call.
+        let target = unsafe { interop.CreateDesktopWindowTarget(window, false)? };
+        let root = shared.compositor.CreateContainerVisual()?;
+        root.SetRelativeSizeAdjustment(Vector2 { X: 1., Y: 1. })?;
+        target.SetRoot(&root)?;
+        let others = Others::new(window, &shared.device, screens(), in_front_of(window))?;
+        let mut pane = Self { window, look, shared, others, layers: None, root, _target: target };
+        pane.build(look)?;
+        Ok(pane)
+    }
+
+    fn build(&mut self, look: Look) -> Result<()> {
+        self.look = look;
+        let layers = Layers::new(&self.shared, &self.others.visual, look)?;
+        let children = self.root.Children()?;
+        children.RemoveAll()?;
+        children.InsertAtTop(&layers.all)?;
+        self.layers = Some(layers);
+        self.fit(place_of(self.window))
+    }
+
+    /// `at` is where on the screen the inside of the window begins.
+    fn fit(&self, at: POINT) -> Result<()> {
+        let mut inside = RECT::default();
+        // SAFETY: the window lives for as long as its pane.
+        unsafe { GetClientRect(self.window, &mut inside)? };
+        if let Some(layers) = &self.layers
+            && inside.right > 0
+            && inside.bottom > 0
+        {
+            layers.fit(at, (inside.right, inside.bottom), screens())?;
+        }
+        // SAFETY: there is nothing to it.
+        unsafe { self.shared.device.Commit() }
+    }
+
+    fn look_again(&mut self) -> Result<()> {
+        if self.others.show(screens(), in_front_of(self.window))? {
+            // SAFETY: there is nothing to it.
+            unsafe { self.shared.device.Commit()? };
+        }
+        Ok(())
+    }
+}
+
+/// How the glass is put together, from the back to the front.
+struct Layers {
+    all: ContainerVisual,
+    /// As large as the window, and with its corners.
+    shape: CompositionRoundedRectangleGeometry,
+    /// The part of the screen that is behind the window, and a little more for the blur.
+    screen: CompositionVisualSurface,
+    margin: i32,
+    /// The same twice, once for the edge and once for the middle.
+    seen: [SpriteVisual; 2],
+    soft: CompositionVisualSurface,
+    middle: Middle,
+    rim: Option<Rim>,
+}
+
+impl Layers {
+    fn new(shared: &Shared, others: &Visual, look: Look) -> Result<Self> {
+        let compositor = &shared.compositor;
+        let screen = compositor.CreateVisualSurface()?;
+        screen.SetSourceVisual(others)?;
+        let through = |by: f32| -> Result<(ContainerVisual, SpriteVisual)> {
+            let effect = blur("Blur", by.max(0.1), vivid("Vivid", look.vivid, given("Screen")));
+            let brush = factory(compositor, &effect)?.CreateBrush()?;
+            brush.SetSourceParameter(&HSTRING::from("Screen"), &as_it_is(compositor, &screen)?)?;
+            let sprite = compositor.CreateSpriteVisual()?;
+            sprite.SetBrush(&brush)?;
+            // A picture of something begins where that begins, but this begins somewhere around the window.
+            let around = compositor.CreateContainerVisual()?;
+            around.Children()?.InsertAtTop(&sprite)?;
+            Ok((around, sprite))
+        };
+        let (clear, clear_sprite) = through(look.edge_blur)?;
+        let (soft, soft_sprite) = through(look.blur)?;
+        let picture = compositor.CreateVisualSurface()?;
+        picture.SetSourceVisual(&soft)?;
+
+        let all = compositor.CreateContainerVisual()?;
+        let shape = compositor.CreateRoundedRectangleGeometry()?;
+        shape.SetCornerRadius(Vector2 { X: look.radius, Y: look.radius })?;
+        let band = look.edge.width.min(look.radius);
+        let rim = match band >= 1. {
+            true => Some(Rim::new(compositor, &shared.colors, &clear.cast()?, look.radius, &look.edge)?),
+            false => None,
+        };
+        if let Some(rim) = &rim {
+            all.Children()?.InsertAtTop(&rim.all)?;
+            all.SetClip(&compositor.CreateGeometricClipWithGeometry(&shape)?)?;
+        }
+        let middle = Middle::new(compositor, &picture, look.radius, band)?;
+        all.Children()?.InsertAtTop(&middle.all)?;
+        let margin = (look.blur.max(look.edge_blur) * 3.).ceil() as i32;
+        Ok(Self { all, shape, screen, margin, seen: [clear_sprite, soft_sprite], soft: picture, middle, rim })
+    }
+
+    fn fit(&self, at: POINT, (width, height): (i32, i32), screens: RECT) -> Result<()> {
+        let size = Vector2 { X: width as f32, Y: height as f32 };
+        // There is nothing beyond the screens, and a blur would make that dark.
+        let left = (at.x - self.margin).max(screens.left);
+        let top = (at.y - self.margin).max(screens.top);
+        let right = (at.x + width + self.margin).min(screens.right).max(left + 1);
+        let bottom = (at.y + height + self.margin).min(screens.bottom).max(top + 1);
+        let around = Vector2 { X: (right - left) as f32, Y: (bottom - top) as f32 };
+        self.screen.SetSourceOffset(Vector2 { X: (left - screens.left) as f32, Y: (top - screens.top) as f32 })?;
+        self.screen.SetSourceSize(around)?;
+        for sprite in &self.seen {
+            sprite.SetOffset(Vector3 { X: (left - at.x) as f32, Y: (top - at.y) as f32, Z: 0. })?;
+            sprite.SetSize(around)?;
+        }
+        self.soft.SetSourceSize(size)?;
+        self.all.SetSize(size)?;
+        self.shape.SetSize(size)?;
+        self.middle.fit(size)?;
+        self.rim.as_ref().map_or(Ok(()), |rim| rim.fit(size))
+    }
+}
+
+/// The soft part of the glass. It gets clear towards the edge.
+struct Middle {
+    all: ContainerVisual,
+    /// Each piece shows its part of the same picture, from this share of the window on.
+    pieces: Vec<(CompositionSurfaceBrush, Vector2, Vector2)>,
+}
+
+impl Middle {
+    /// The edge is `band` wide, and there is none with 0.
+    fn new(compositor: &Compositor, soft: &CompositionVisualSurface, radius: f32, band: f32) -> Result<Self> {
+        let all = compositor.CreateContainerVisual()?;
+        all.SetRelativeSizeAdjustment(Vector2 { X: 1., Y: 1. })?;
+        let mut pieces = Vec::new();
+        // Start and length of each third, in pixels and as a share of the window.
+        let corner = if band > 0. { radius } else { 0. };
+        let thirds = [(0., 0., corner, 0.), (corner, 0., -2. * corner, 1.), (-corner, 1., corner, 0.)];
+        for (row, (top, top_share, height, height_share)) in thirds.into_iter().enumerate() {
+            for (column, (left, left_share, width, width_share)) in thirds.into_iter().enumerate() {
+                let is_middle = (row, column) == (1, 1);
+                if corner <= 0. && !is_middle {
+                    continue;
+                }
+                let picture = as_it_is(compositor, soft)?;
+                let sprite = compositor.CreateSpriteVisual()?;
+                sprite.SetOffset(Vector3 { X: left, Y: top, Z: 0. })?;
+                sprite.SetRelativeOffsetAdjustment(Vector3 { X: left_share, Y: top_share, Z: 0. })?;
+                sprite.SetSize(Vector2 { X: width, Y: height })?;
+                sprite.SetRelativeSizeAdjustment(Vector2 { X: width_share, Y: height_share })?;
+                if is_middle {
+                    sprite.SetBrush(&picture)?;
+                } else {
+                    let brush = compositor.CreateMaskBrush()?;
+                    brush.SetSource(&picture)?;
+                    brush.SetMask(&fade(compositor, [column, row], radius, band)?)?;
+                    sprite.SetBrush(&brush)?;
+                }
+                all.Children()?.InsertAtTop(&sprite)?;
+                pieces.push((picture, Vector2 { X: left, Y: top }, Vector2 { X: left_share, Y: top_share }));
+            }
+        }
+        Ok(Self { all, pieces })
+    }
+
+    fn fit(&self, size: Vector2) -> Result<()> {
+        for (picture, from, share) in &self.pieces {
+            picture.SetOffset(Vector2 { X: -(from.X + share.X * size.X), Y: -(from.Y + share.Y * size.Y) })?;
+        }
+        Ok(())
+    }
+}
+
+/// How much there is of the soft part in one of the outer pieces: nothing at the very edge, and all of it where the glass
+/// is flat. Each of `at` is 0, 1 or 2, from left to right and from top to bottom.
+fn fade(compositor: &Compositor, at: [usize; 2], radius: f32, band: f32) -> Result<CompositionSurfaceBrush> {
+    let is_corner = !at.contains(&1);
+    let brush: CompositionGradientBrush = if is_corner {
+        // Around the middle of the corner.
+        let brush = compositor.CreateRadialGradientBrush()?;
+        let middle = |at| if at == 0 { radius } else { 0. };
+        brush.SetEllipseCenter(Vector2 { X: middle(at[0]), Y: middle(at[1]) })?;
+        brush.SetEllipseRadius(Vector2 { X: radius, Y: radius })?;
+        brush.cast()?
+    } else {
+        // From the inside to the outside.
+        let brush = compositor.CreateLinearGradientBrush()?;
+        let [from, to] = [0., radius].map(|outward| {
+            let place = |at| match at {
+                0 => radius - outward,
+                1 => 0.,
+                _ => outward,
+            };
+            Vector2 { X: place(at[0]), Y: place(at[1]) }
+        });
+        brush.SetStartPoint(from)?;
+        brush.SetEndPoint(to)?;
+        brush.cast()?
+    };
+    brush.SetMappingMode(CompositionMappingMode::Absolute)?;
+    const STEPS: usize = 6;
+    for step in 0..=STEPS {
+        let share = step as f32 / STEPS as f32;
+        let much = 1. - share * share * (3. - 2. * share);
+        let color = Color { A: (much * 255.) as u8, R: 255, G: 255, B: 255 };
+        let place = 1. - band / radius * (1. - share);
+        brush.ColorStops()?.Append(&compositor.CreateColorGradientStopWithOffsetAndColor(place, color)?)?;
+    }
+    // Only a picture can say how much there is of another.
+    let sprite = compositor.CreateSpriteVisual()?;
+    let size = Vector2 { X: radius, Y: radius };
+    sprite.SetSize(size)?;
+    sprite.SetBrush(&brush)?;
+    let picture = compositor.CreateVisualSurface()?;
+    picture.SetSourceVisual(&sprite)?;
+    picture.SetSourceSize(size)?;
+    let picture = compositor.CreateSurfaceBrushWithSurface(&picture)?;
+    picture.SetStretch(CompositionStretch::Fill)?;
+    Ok(picture)
+}
+
+/// Where all screens are together.
+fn screens() -> RECT {
+    // SAFETY: only asks.
+    let [left, top, width, height] = [SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN]
+        .map(|what| unsafe { GetSystemMetrics(what) });
+    RECT { left, top, right: left + width, bottom: top + height }
+}
+
+/// Where on the screen the inside of a window begins.
+fn place_of(window: HWND) -> POINT {
+    let mut at = POINT::default();
+    // SAFETY: only asks, and leaves the place as it is if the window is gone.
+    let _ = unsafe { ClientToScreen(window, &mut at) };
+    at
+}
+
+/// The window itself and all that are in front of it. Nobody sees those through it, and next to them they would shine
+/// through as if they were behind it.
+fn in_front_of(window: HWND) -> Vec<HWND> {
+    const MOST: usize = 256;
+    // SAFETY: only asks. The order can change in between, so this ends after a while in any case.
+    let next = |window: &HWND| unsafe { GetWindow(*window, GW_HWNDPREV) }.ok();
+    let in_front = std::iter::successors(next(&window), next).take(MOST);
+    // SAFETY: only asks.
+    std::iter::once(window).chain(in_front.filter(|window| unsafe { IsWindowVisible(*window) }.as_bool())).collect()
+}
+
+const SUBCLASS: usize = 0x676c_6173;
+
+/// Hears what happens to a window before it does itself.
+unsafe extern "system" fn listen(window: HWND, message: u32, a: WPARAM, b: LPARAM, _: usize, pane: usize) -> LRESULT {
+    // SAFETY: `ScreenGlass` takes this function away from the window before the pane goes.
+    let pane = unsafe { &*(pane as *const RefCell<Pane>) };
+    let done = match message {
+        // The picture moves before the window does, so that both are at the new place in the same frame.
+        WM_WINDOWPOSCHANGING => pane.try_borrow().map_or(Ok(()), |pane| {
+            // SAFETY: that is what comes with this message.
+            let wanted = unsafe { &*(b.0 as *const WINDOWPOS) };
+            let mut now = RECT::default();
+            // SAFETY: only asks.
+            if wanted.flags.contains(SWP_NOMOVE) || unsafe { GetWindowRect(window, &mut now) }.is_err() {
+                return Ok(());
+            }
+            let at = place_of(window);
+            pane.fit(POINT { x: at.x + wanted.x - now.left, y: at.y + wanted.y - now.top })
+        }),
+        WM_WINDOWPOSCHANGED => pane.try_borrow_mut().map_or(Ok(()), |mut pane| {
+            pane.fit(place_of(window))?;
+            pane.look_again()
+        }),
+        WM_DISPLAYCHANGE => pane.try_borrow_mut().map_or(Ok(()), |mut pane| {
+            pane.look_again()?;
+            pane.fit(place_of(window))
+        }),
+        // SAFETY: takes away what `ScreenGlass::new` has added.
+        WM_NCDESTROY => unsafe { RemoveWindowSubclass(window, Some(listen), SUBCLASS) }.ok(),
+        _ => Ok(()),
+    };
+    if let Err(error) = done {
+        // There is nobody to tell, and the next message tries again.
+        debug_assert!(false, "the glass of a window: {error}");
+    }
+    // SAFETY: passes on what has come.
+    unsafe { DefSubclassProc(window, message, a, b) }
+}
+
+/// Windows have changed their order, or there are others.
+unsafe extern "system" fn on_other_order(_: HWINEVENTHOOK, event: u32, of: HWND, _: i32, _: i32, _: u32, _: u32) {
+    // Everything that has parts tells about their order. Windows are the parts of the desktop.
+    // SAFETY: only asks.
+    if event == EVENT_OBJECT_REORDER && of != unsafe { GetDesktopWindow() } {
+        return;
+    }
+    let panes: Vec<_> = PANES.with_borrow(|panes| panes.iter().filter_map(Weak::upgrade).collect());
+    for pane in panes {
+        if let Ok(mut pane) = pane.try_borrow_mut() {
+            let _ = pane.look_again();
+        }
+    }
+}

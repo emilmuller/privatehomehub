@@ -25,14 +25,7 @@ pub struct Glass {
     pub range: Range,
     /// 1 leaves colours as they are, and more makes them more vivid.
     pub vivid: f32,
-    /// How wide the rounded edge is.
-    pub bevel: f32,
-    /// How far the edge bends light.
-    pub bend: f32,
-    /// How far the edge takes the colours of light apart, as a share of `bend`.
-    pub apart: f32,
-    /// How much the edge shines, from 0 to 1.
-    pub shine: f32,
+    pub edge: Edge,
     /// How dark the thin line around the glass is, which it needs in front of something as light as itself.
     pub outline: f32,
     pub shadow: Shadow,
@@ -47,6 +40,45 @@ impl Glass {
         hasher.finish()
     }
 }
+
+/// The round edge of a pane. Its shape alone decides how far it bends the light that comes through, as with real glass:
+/// a lot where it begins and is steep, and not at all where it is flat.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Edge {
+    /// How far the round part reaches.
+    pub width: f32,
+    /// How much higher the flat middle is than where the edge begins.
+    pub height: f32,
+    /// How far what is behind the glass is from where the edge begins.
+    pub base: f32,
+    /// How much more the glass slows down blue light than red. That takes the colours of light apart. For a window it is
+    /// about 0.01, and for a prism 0.05.
+    pub apart: f32,
+    /// How much it shines, from 0 to 1.
+    pub shine: f32,
+    /// How much of the sky above it reflects, from 0 to 1.
+    pub sky: f32,
+}
+
+impl Edge {
+    /// The same in glass that is this many times as large.
+    pub fn times(self, scale: f32) -> Self {
+        Self { width: self.width * scale, height: self.height * scale, base: self.base * scale, ..self }
+    }
+
+    /// How far light moves towards the middle that comes through `far` from where the edge begins, in glass that slows it
+    /// down by `index`. The same as in `glass.wgsl`, for whoever has to bend something without that shader.
+    pub fn bend(&self, far: f32, index: f32) -> f32 {
+        let left = 1. - (far / self.width.max(0.001)).clamp(0.004, 1.);
+        let round = 1. - left.powi(4);
+        let steep = self.height / self.width.max(0.001) * left.powi(3) * round.powf(-0.75);
+        let falls = steep.atan();
+        (self.base + self.height * round.powf(0.25)) * (falls - (falls.sin() / index).asin()).tan()
+    }
+}
+
+/// How much glass slows down light.
+pub const INDEX: f32 = 1.5;
 
 /// How much of the light behind the glass comes through, as relative luminance. It is what the contrast of words is
 /// worked out from, so words that read well on both ends read well on everything.
@@ -109,6 +141,7 @@ impl Pane {
         };
         let Shadow { down, blur, dark } = glass.shadow;
         let Light { at, reach, bright, color } = glass.light;
+        let edge = glass.edge;
         Self {
             place,
             clip,
@@ -116,11 +149,11 @@ impl Pane {
             tint: glass.tint,
             ground: glass.ground,
             tone: [most, least, glass.vivid, halved(glass.blur)],
-            edge: [glass.bevel, glass.bend, glass.apart, glass.shine],
+            edge: [edge.width.max(0.001), edge.height, edge.base, edge.shine],
             shadow: [down, blur.max(0.001), dark, glass.outline],
             light: [at[0], at[1], reach, bright],
             glow: [color[0], color[1], color[2], opacity],
-            unit: [glass.unit, if glass.sees_through { 0. } else { 1. }, 0., 0.],
+            unit: [glass.unit, if glass.sees_through { 0. } else { 1. }, edge.apart, edge.sky],
             room: [0.; 4],
         }
     }
@@ -149,8 +182,8 @@ impl Pane {
     /// The part of the window that can be seen through it, as left, top, right and bottom.
     pub(crate) fn sees(&self) -> [f32; 4] {
         let ([left, top, right, bottom], clip) = (self.place, self.clip);
-        // Taking colours apart looks a little further than the glass is large.
-        let over = self.edge[1] * self.edge[2] + 1.;
+        // The edge of something very small can show what is beyond its other end.
+        let over = (self.edge[1] + self.edge[2] - self.edge[0]).max(0.) + 1.;
         [left.max(clip[0]) - over, top.max(clip[1]) - over, right.min(clip[2]) + over, bottom.min(clip[3]) + over]
     }
 }
