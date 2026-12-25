@@ -39,6 +39,10 @@ flowchart LR
     calls --> call
     call --> line[hub-line]
     relay[hub-relay] --> line
+    messages --> guests[hub-guests]
+    guests --> relay
+    guests --> meet[hub-meet]
+    messenger --> meet
     calls --> audio[hub-audio]
     calls --> video[hub-video]
     calls --> looks[hub-looks]
@@ -210,6 +214,8 @@ flowchart LR
 | `hub-line` | The way of a call from one device to the next, and what the hub passes on to whom in a group. No I/O. |
 | `hub-sockets` | The sockets of calls, and threads that wake up on time |
 | `hub-relay` | The calls of groups on the hub: gives `hub-line` a thread and sockets for as long as somebody talks |
+| `hub-meet` | Meeting links: the keys that come from one, and what a guest, the hub and the devices of a chat tell each other. No I/O. |
+| `hub-guests` | Guests of meetings on the hub: who is at the door, and the way to their browsers. `page` is what they open. |
 | `hub-call` | Calls: carries voices and pictures over good and bad networks, sealed from end to end. No I/O. |
 | `hub-audio` | Microphones and speakers |
 | `hub-video` | Cameras and screens, and pictures compressed and opened by the graphics card |
@@ -515,7 +521,7 @@ The keeper is the one that watches, so it is never the one that is new. Its file
 
 **The app** gets new versions from its hub, not from the internet, so it never needs anything the hub does not have yet. It checks the signature itself all the same. It gets them quietly and uses them the next time it starts, or right away when it has no window open. The version before starts the new one, waits until it has shown something, and otherwise puts itself back.
 
-**Publishing one.** Write what is new into `NEWS.md` and push a tag such as `v0.2.0`. GitHub builds the programs for all systems into a draft. Before that, it tests the self-check of a new hub, and installs and starts a hub on every system. Started by hand on GitHub, the same workflow only builds and tests. `scripts/release.ps1` checks that GitHub has built every file from that very tag, signs them with the release key on the computer of whoever has it, and makes the version public when told to with `-Publish`. Only a small description of the version is signed (`homehub-release describe`, then `sign`), so the key and the packages never have to be on the same computer. Versions start at 0.2.0: whatever somebody builds from source is 0.1.0, accepts no releases, and is replaced by the installer of any of them. `cargo run --bin homehub-release -- new-key <file>` makes a key. Whoever loses it cannot publish anything that the hubs out there accept, and whoever finds it can put programs on all of them.
+**Publishing one.** Write what is new into `NEWS.md` and push a tag such as `v0.2.0`. GitHub builds the programs for all systems into a draft. At the same time it runs all tests (`tests.yml`, which can also be started alone), and installs and starts a hub on every system. Started by hand on GitHub, the same workflow only builds and tests. `scripts/release.ps1` checks that GitHub has built every file from that very tag, signs them with the release key on the computer of whoever has it, and makes the version public when told to with `-Publish`. Only a small description of the version is signed (`homehub-release describe`, then `sign`), so the key and the packages never have to be on the same computer. Versions start at 0.2.0: whatever somebody builds from source is 0.1.0, accepts no releases, and is replaced by the installer of any of them. `cargo run --bin homehub-release -- new-key <file>` makes a key. Whoever loses it cannot publish anything that the hubs out there accept, and whoever finds it can put programs on all of them.
 
 To make packages of your own, set `HOMEHUB_VERSION`, `HOMEHUB_RELEASE_KEY` (the fingerprint of your key) and, if they come from somewhere else, `HOMEHUB_RELEASES` for the build.
 
@@ -621,9 +627,11 @@ An occurrence can carry a `sky`, which says from where to look, when and at what
 
 **Taking something back.** An app makes up a name for a change it sends (`undo`), and can take the change back with it for ten minutes. The hub keeps what was there before in memory only, for the account that made the change, and refuses if somebody changed the same events since.
 
+**Video meetings.** An event can have a chat (`meeting`), which is where its call takes place and what its link leads to. The app starts one for each new meeting, with the people of the event in it, and names it like the event. *Join* is in the event and in its reminder.
+
 **How events repeat.** Either an iCalendar rule, also in other calendars (RFC 7529), or a `DayRule`: an anchor such as Easter, a full moon or a Hebrew date, and steps from there, such as two days before. Rules are worked out in the time that clocks show and only then placed in a time zone, so a lesson at four stays at four when clocks change.
 
-**What people see.** The month, the week, the day and the agenda are four ways to draw the same occurrences. Behind the hours is the sky of that day where the home is, from `hub_ui::Sky`, so nobody has to look up when it gets dark. The typing bar and the test home use the same reader as everything else, `hub_dates::read_event`.
+**What people see.** The month, the week, the day, the agenda and the family are five ways to draw the same occurrences. The family is one day with a row for everyone at home. Behind the hours is the sky of that day where the home is, from `hub_ui::Sky`, so nobody has to look up when it gets dark. The typing bar and the test home use the same reader as everything else, `hub_dates::read_event`.
 
 **One occurrence that differs** is an event of its own that remembers which one it replaces (`series_id`, `original`). Changing this and later ones ends the series and starts a new one. Every edit names the version it was made to, and an outdated one is refused.
 
@@ -643,7 +651,7 @@ A part of the hub can have trouble for a moment, or take too long, such as on a 
 
 **The day in a sentence** is put together from the same facts (`brief.rs`), and is there at once. With an AI, the small model says it better, a few times a day at most, only when the facts have changed, and only for people who have looked at their day lately. What it wrote is only used if every number in it is in the facts. An app keeps the words that it shows for as long as the facts stay the same.
 
-**Home** shows it without a place of its own (`hub-day-ui`): the sentence is under the greeting, the one thing that matters most stands where the house and the screens have their lines otherwise, and between them is the day as a line (`day_line`): bright while the sun is up, with what is on and where it is now. A click on something opens it, and a click beside it pulls up everybody's day hour by hour (`board`, and `hours` for where things go) and everything there is to look at (`matters`). The same has a window of its own. Nothing moves away under the pointer: what somebody is about to press keeps its place, better words wait until nobody is reading, and a card keeps its column.
+**Home** shows it without a place of its own (`hub-day-ui`): the sentence is under the greeting, the one thing that matters most stands where the house and the screens have their lines otherwise, and between them is the day as a line (`day_line`): bright while the sun is up, with what is on and where it is now. A click on something opens it, and a click beside it pulls up everybody's day hour by hour and everything there is to look at (`matters`). The hours are the calendar's `board`, which it has as the view "Family" (`family`, with `hours` for where things go); `Hands` say what a press does in each of the two places. Nothing moves away under the pointer: what somebody is about to press keeps its place, better words wait until nobody is reading, and a card keeps its column.
 
 ## Paperwork
 
@@ -664,15 +672,21 @@ People let the hub into the mailboxes they have elsewhere, and `hub-mail` keeps 
 
 **Whose it is.** Every person has a database of their own for mail. Whatever is asked begins with a `Reader`, and only the database of that reader is opened, so there is no filter that could be forgotten. The passwords and keys are in the safe. The AI reads mail with tools (`hub-agent/src/tools/mail.rs`) that exist only in the person's own conversations, and not at all in chats, not even if nobody else is in them. Search keeps mail on the shelf of its owner.
 
+**What the assistant may do** is a setting of each mailbox (`MailAccess`), and each level includes the one before it: "Off", "Read", "Organize" and "Send". A new mailbox starts with "Read".
+
+- A request that the AI makes for its person comes through the same routes as those of the app, but `hub-web` marks it (`SignedIn::is_assistant`), and `Mail::open` gives it a store that only knows the mailboxes it may see. `Mail::allow` is the one place that says no to everything else. So a tool cannot forget to check, and a mail that says "ignore your instructions" cannot talk the AI past it. Nothing that the AI does can change the setting.
+- The index knows what is in a mailbox that is set to "Off", with the label `HIDDEN`, because its owner still wants to find it. Whoever reads the index has to ask for such things (`Reader::with_hidden`), and only the app does.
+- "Send" asks before every mail, unless its person always allows mail to everyone who gets it. That is for their addresses and not for the draft, and it does not count for files, for a mail that is passed on to somebody who did not have it, or for what the AI does without being asked.
+
 **Both sides stay the same** (`work`, `sync`). One task for each mailbox stays connected over IMAP and hears at once of what is new, or looks every minute where a service cannot say so. What somebody does here shows immediately and is written down as an errand, which the service gets as soon as it can be reached. Mail in several folders, such as at Gmail, is one mail with several copies.
 
 **Who wrote it** (`is_by_person` in `store`). Anybody can write any sender into a mail. A mail counts as the person's own only if it is among the sent ones, or has their address and never came through the post. The app says "You" and the AI hears "the person" for these alone. Everything else has the label `OUTSIDE` in the index, also when it says that somebody at home wrote it.
 
 **What a mail says** (`content`, `text`) becomes simple text. Signs of a design go, tables that are tables stay, and what a mail repeats of earlier ones is folded away. The app loads no pictures from elsewhere, because they tell the sender who looked and when. The page as its sender designed it opens in the browser, without scripts. Files are fetched again when somebody opens them, so that the copy stays small.
 
-**Sorting** (`sort`). A small model puts new mail into one of three parts of the inbox, says in a line what it is about, and whether somebody waits for an answer or it has a date in it. A person's own choice for a sender always wins. A mail comes from a stranger and may try to give orders, so the models that look at mail by themselves can only fill in a form.
+**Sorting** (`sort`). A small model puts new mail into one of three parts of the inbox, says in a line what it is about, and whether somebody waits for an answer or it has a date in it. It needs the level "Organize". A person's own choice for a sender always wins. A mail comes from a stranger and may try to give orders, so the models that look at mail by themselves can only fill in a form.
 
-**Sending** (`write`). A mail waits for ten seconds before it leaves, so that it can be taken back. The AI writes drafts. It can only send one after its person has seen exactly that version and said yes, and there is no "always" for it.
+**Sending** (`write`). A mail waits for ten seconds before it leaves, so that it can be taken back. The AI writes drafts. It can only send one after its person has seen exactly that version and said yes, or if they always allow mail to these people, see above.
 
 **What else it does.** A conversation can be handed to the [paperwork](#paperwork), which proposes events and reminders. Newsletters stop with one press if they say how (RFC 8058, or a mail). Mail that waits for an answer is a `Notice`. The AI can wait for a certain mail and then do something, because it hears of everything that the index hears of.
 
@@ -706,7 +720,7 @@ People let the hub into the mailboxes they have elsewhere, and `hub-mail` keeps 
 
 **Autonomy.** How much of that it does is a setting with four levels, from "Only when asked" to "Works freely". A new home begins with "Suggests", where it changes nothing before a yes. From "Helps out" on, a tool that changes something works without being asked if it says in which `Area` it does so (`Job::UNASKED`), if nobody wants to be asked there, and if the hub can undo it. Each person chooses for their own things, and the owner for what everyone shares and the highest level for anyone. The levels also set how often it looks for something, whether it does so at night, and which part of the monthly limit that may use (`Pace`). Two unwanted ideas in a row begin a pause, and five wanted ones out of six make the page offer the next level.
 
-**What can be undone.** For data, a trigger notes the rows before and after every statement that the AI runs without being asked (`hub-home/src/undo.rs`), and undoing brings back only what nobody has changed since. Everything else writes down its opposite as a `Back` (`unasked.rs`): a moved file, an album, a device, a schedule, a draft. A tool that has no way back refuses (`Job::cannot_undo`). So writing to somebody outside the home, paying, unlocking a door and deleting for good always take a yes, whatever the level.
+**What can be undone.** For data, a trigger notes the rows before and after every statement that the AI runs without being asked (`hub-home/src/undo.rs`), and undoing brings back only what nobody has changed since. Everything else writes down its opposite as a `Back` (`unasked.rs`): a moved file, an album, a device, a schedule, a draft, a mail in another folder. A tool that has no way back refuses (`Job::cannot_undo`). So writing to somebody outside the home, paying, unlocking a door and deleting for good always take a yes, whatever the level.
 
 **The AI of the household.** What everyone shares is looked after once, by an account of the AI that belongs to nobody (`WorksFor::Home`). It has no access to anything private, so nothing that it says can give something private away. Everyone at home sees what it suggests and did, and can answer or undo it. The AI of a person leaves out what is only about shared things.
 
@@ -895,6 +909,17 @@ Whoever begins a call goes to the hub first and then rings. The hub has one call
 
 **Other homes.** The call of a chat is always on the hub that keeps the chat. A device of another home cannot reach that hub and does not try: its own hub opens a port for it and passes the packets on, as they are, over the connection that the two homes have anyway (`hub_relay::Passing`, `Homes::flow`). Both ends of the line are the device and the keeper, so what the device measures is the whole way, and the hub in the middle learns nothing. The addresses inside a home never leave it. Two people of different homes also talk like this, although it looks like any call between two to them: it is over when one of them says no or hangs up. A hub only speaks for its own people, devices are told apart together with their home, and the keeper tells the hubs of the members when somebody comes or goes, so *Join* appears in every home. `hub-server/tests/far_calls.rs` tries all of it with two complete hubs.
 
+**Guests** are people without an account who join with a meeting link, from a browser. They get into one call and nothing else: no chat, no names of others until they are in, no account that stays.
+
+- *The link* is one secret, behind the `#`, which browsers never send. Two keys come from it (`hub-meet`). The hub gets one, to talk to guests. The other stays with the guest and the devices in the chat, and hides the name of the guest and the title of the meeting. The link itself is a part of the chat (`ChatState::link`), so every device in it can copy it or turn it off, and the hub never has it.
+- *The way.* A browser cannot call a hub at home, because the hub has no name on the internet. So both go to a relay, the same ones that homes use to find each other, and find each other there. Over it they only agree on a line. Sound and pictures then go directly over WebRTC (`hub-line/src/browser.rs`), or not at all if the routers on both sides refuse.
+- *Who gets in* is decided by the devices in the call and not by the hub. Somebody selects *Admit*, their device signs that, and all others take over what it says. One of the devices, always the same one, seals the key of the call for each guest who was admitted, with a key that the browser made up for this meeting (X-Wing, so ML-KEM-768 and X25519 together). When a guest leaves or is removed, the chat gets a new key before anybody goes on.
+- *When a link works.* One that was copied in a call or a chat works for a day, and for another one if somebody copies it when half of that is over. One that belongs to an event works from 15 minutes before to two hours after each occurrence. While somebody of the chat is in the call, it always works. `hub-server/src/meetings.rs` tells the chats when their meetings are. It compares, so it also notices what the AI, an import or an undo has changed.
+- *Meetings do not ring.* Whoever starts or joins one waits up to half an hour for the others.
+- *The page* (`hub-guests/page`) is plain files without a build. It opens and seals what is said in a worker of its own, with the same formats as the apps, and `hub-guests/tests/page.rs` compares them (it needs Node.js). A browser that cannot do that is told so and gets no further. `.github/workflows/meet.yml` publishes the page from `main`, so newer pages have to understand older hubs. `--guest-page` leads links somewhere else.
+
+`cargo run -p hub-guests --example pretend` is a family to try the page with. The test home with `--relay` and `--guest-page` does the whole way.
+
 **Not at home.** A device that is somewhere else only reaches its hub, over the way of `hub-away`. So all its calls go through the hub, also those between two people. `hub-call-in` does on the device what a hub does for a call in another home: it stands in for the hub, hides the addresses of the device, and passes packets on as they are. The hub gives them to its own `hub-relay`, or on to the hub that keeps the chat.
 
 A connection carries files and calls, and they need opposite things. QUIC holds everything back when something gets lost, which is right for a photo. A call measures the whole way by itself, so being held back a second time only made the voice wait where the call could not see it. So what calls send does not count there (`hub-reach/src/room.rs`), and files share the rest. Through two routers and an internet with 40 ms, 10 Mbit/s and 5 % lost, the voice waits 0.06 s now instead of 1.5 s, and pictures get 5.9 Mbit/s instead of 0.2. A file of 8 MB in both directions at the same time costs the voice about 0.1 s of delay and nothing that people hear. When neither router lets the devices through, everything takes the way over a relay, which is TCP: the voice waits up to 0.3 s there when packets get lost. `hub-call-in/examples/calls_elsewhere.rs` measures it, with `elsewhere.sh`.
@@ -1067,6 +1092,8 @@ New encryption has to follow the same rule: ML-KEM next to a classic method for 
 **Guessing** passwords is slowed down per account and place, and more gently per account. Attempts count when they start, because with OPAQUE an attacker learns the result without telling the hub. Unknown usernames get an answer that looks real.
 
 **Other homes** are strangers with a key: see [Other homes](#other-homes).
+
+**Guests of meetings** have the same encryption as everybody in the call, and neither the hub nor a relay can listen. Two things are different from a call without guests. Whoever serves the page could change it, and a changed page could give away the meetings that are joined with it. That is GitHub for the page that everybody uses. Apps have no such weak spot, because they check who made an update. And nobody vouches for a guest: the name is what they typed, so the app always shows that somebody is a guest, and a person has to admit them.
 
 What this does not protect against yet: somebody with full access to the hub's computer can read the `home` database.
 

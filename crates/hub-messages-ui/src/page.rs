@@ -32,7 +32,7 @@ use crate::{
     faces::{face, others},
     old::{self, OldChats, OldTalk, old_face},
     rows::{first_name, in_short, last_words},
-    start::NewChat,
+    start::{NewChat, NewMeeting},
 };
 
 const LIST_WIDTH: f32 = 292.;
@@ -273,6 +273,9 @@ impl Messages {
         let is_empty = lines.is_empty();
         let new = Button::icon_only("new-chat", Icon::Compose, "New chat")
             .on_click(cx.listener(|this, _, window, cx| this.start(Vec::new(), window, cx)));
+        let new_meeting = Button::icon_only("new-meeting", Icon::Named("video-call"), "New meeting")
+            .on_click(|_, window, cx| NewMeeting::ask(window, cx));
+        let new = div().flex().when(*cx.global::<HubIs>() == HubIs::There, |this| this.child(new_meeting)).child(new);
         let title = match self.is_narrow {
             true => Toolbar::new(MESSAGES.name).bare().right(new).into_any_element(),
             false => side_title(MESSAGES.name, new, window, cx).into_any_element(),
@@ -536,6 +539,11 @@ impl Messages {
                     Button::icon_only("video-call", Icon::Named("video-call"), "Video call")
                         .on_click(move |_, _, cx| hub_calls_ui::call(id, true, cx)),
                 );
+        } else if hub_calls_ui::can_meet(chat, cx) {
+            toolbar = toolbar.right(
+                Button::icon_only("start-meeting", Icon::Named("video-call"), "Start meeting")
+                    .on_click(move |_, _, cx| hub_calls_ui::meet(id, true, cx)),
+            );
         }
         if self.only.is_none() {
             toolbar = toolbar.inner();
@@ -616,11 +624,20 @@ impl Messages {
             )
             .child(div().relative().mt(px(26.)).flex().flex_wrap().justify_center().gap(px(10.)).children(people))
             .child(
-                div().relative().mt(px(26.)).child(
-                    Button::new("start-group", "New group")
-                        .icon(Icon::People)
-                        .on_click(cx.listener(|this, _, window, cx| this.start(Vec::new(), window, cx))),
-                ),
+                div()
+                    .relative()
+                    .mt(px(26.))
+                    .flex()
+                    .gap(px(8.))
+                    .child(
+                        Button::new("start-group", "New group")
+                            .icon(Icon::People)
+                            .on_click(cx.listener(|this, _, window, cx| this.start(Vec::new(), window, cx))),
+                    )
+                    .when(*cx.global::<HubIs>() == HubIs::There, |this| {
+                        let meet = Button::new("start-meeting", "New meeting").icon(Icon::Named("video-call"));
+                        this.child(meet.on_click(|_, window, cx| NewMeeting::ask(window, cx)))
+                    }),
             )
             .when(is_new, |this| {
                 let bring = Button::new("bring", "Import chats").kind(Kind::Subtle);

@@ -972,6 +972,7 @@ impl Thread {
             details: request.details,
             can_always: request.can_always,
             always: request.always,
+            can_repeat: !request.keys.is_empty(),
         }))
     }
 

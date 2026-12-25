@@ -2,8 +2,9 @@
 
 use std::{collections::HashMap, rc::Rc, time::Duration};
 
-use gpui_kit::{App, Context, Task};
+use gpui_kit::{App, Context, SharedString, Task};
 use hub_app::{About, Account, Nudge, Says, keep, line, nudge, nudges, on_change, online, take_back};
+use hub_calls_ui::can_join;
 use hub_client::protocol::calendar::*;
 use jiff::{SignedDuration, Timestamp, ZonedDateTime, civil::Date, tz::TimeZone};
 use uuid::Uuid;
@@ -176,6 +177,11 @@ impl Reminders {
                 let _ = this.update(cx, |this, _| this.again.push(Due { at, ..due.clone() }));
             })
         };
+        // Joining is what somebody wants to do then.
+        let or: (SharedString, Rc<dyn Fn(&mut App)>) = match occurrence.meeting.filter(|chat| can_join(*chat, cx)) {
+            Some(chat) => ("Join".into(), Rc::new(move |cx: &mut App| hub_calls_ui::meet(chat, true, cx))),
+            None => ("Snooze for 10 minutes".into(), again),
+        };
         let calendar = self.calendars.as_ref().and_then(|calendars| calendars.get(&occurrence.calendar));
         nudge(
             Nudge {
@@ -183,7 +189,7 @@ impl Reminders {
                 about: About::Reminders,
                 says: says(occurrence, calendar, Timestamp::now(), &TimeZone::system()),
                 open,
-                or: Some(("Snooze for 10 minutes".into(), again)),
+                or: Some(or),
             },
             cx,
         );

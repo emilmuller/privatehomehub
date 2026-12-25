@@ -117,7 +117,11 @@ function show() {
   $("lobby").classList.toggle("waiting", asks);
   $("join").disabled = !stage || isEarly;
   $("join").textContent = stage ? "Ask to join" : "Connecting";
-  const starts = isEarly && hub.opens ? `The meeting starts ${when(hub.opens)}.` : "";
+  const early = Math.round((hub.starts - hub.opens) / 60);
+  const starts =
+    isEarly && hub.starts
+      ? `The meeting starts ${when(hub.starts)}. You can ask to join ${early} minutes before.`
+      : "";
   $("waits").textContent = !asks
     ? ""
     : isEarly

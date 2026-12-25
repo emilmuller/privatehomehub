@@ -98,6 +98,7 @@ async fn each_trip_has_a_list() {
         reminders: vec![],
         people: vec![],
         about: vec![],
+        meeting: None,
     };
     emil.add_event(&trip).await.unwrap();
     trip.title = "Dinner".into();

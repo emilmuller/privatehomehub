@@ -286,13 +286,18 @@ fn heading(page: &CalendarPage, day: Date, cx: &mut Context<CalendarPage>) -> An
             facts.push(format!("Sunrise {}, sunset {}", region().time(rise), region().time(set)));
         }
         facts.push(light.moon.name().to_owned());
+        let facts = facts.join("  \u{b7}  ");
+        // The weather matters more than the moon. This is what the hours and the date leave for both.
+        let room = page.room.get().0 - 290.;
+        let facts = Some(facts).filter(|facts| facts.chars().count() as f32 * 6.6 + 200. < room);
+        let room = room - facts.as_ref().map_or(0., |facts| facts.chars().count() as f32 * 6.6);
         return heading
             .px(px(10.))
             .child(number)
             .child(name)
-            .children(marks(page, day, 20., f32::MAX, cx))
+            .children(marks(page, day, 20., room, cx))
             .child(div().flex_1())
-            .child(div().text_caption(&style).child(facts.join("  \u{b7}  ")))
+            .children(facts.map(|facts| div().text_caption(&style).child(facts)))
             .child(moon)
             .into_any_element();
     }

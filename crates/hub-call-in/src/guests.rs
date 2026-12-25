@@ -13,7 +13,7 @@ use hub_client::{
     messenger::{ChatKind, ChatView, MeetingLink, Wish},
     protocol::{
         Bytes,
-        meet::{Decision, Guest as AtHub, GuestDoor, GuestStage, NewGuestLink, OpenTime},
+        meet::{Decision, Guest as AtHub, GuestDoor, GuestStage, NewGuestLink},
     },
 };
 use hub_meet::{
@@ -126,14 +126,15 @@ impl Guests {
     }
 
     /// The link with which people without an account join the calls of a chat. Makes one if there is none, and lets the
-    /// one there is work for longer if it is about to stop. `title` is what guests see before they join. `times` is there
-    /// for a meeting in the calendar.
-    pub async fn link(&self, chat: Uuid, title: &str, times: Option<Vec<OpenTime>>) -> Result<String, Error> {
+    /// one there is work for longer if it is about to stop. `title` is what guests see before they join.
+    ///
+    /// A link that is `planned` belongs to a meeting in the calendar, and the hub knows when that is.
+    pub async fn link(&self, chat: Uuid, title: &str, planned: bool) -> Result<String, Error> {
         let now = Timestamp::now();
         let view = self.chat(chat).ok_or(Error::Protocol)?;
         let before = link_of(&view);
-        let lasts = |link: &&MeetingLink| link.until.is_none_or(|until| until > now + LEFT);
-        if let Some(link) = before.filter(lasts).filter(|_| times.is_none()) {
+        let lasts = |link: &&MeetingLink| link.until.is_none_or(|until| !planned && until > now + LEFT);
+        if let Some(link) = before.filter(lasts) {
             return Ok(link.link.clone());
         }
         let GuestDoor { page, key, relay } = self.0.session.guest_door(chat).await?;
@@ -141,17 +142,8 @@ impl Guests {
         // One that people have already goes on.
         let known = before.and_then(|link| Link::read(&link.link).ok()).filter(|link| link.door == door);
         let link = known.unwrap_or_else(|| Link { secret: new_secret(), door, relay });
-        let keys = link.keys();
-        let host = view.me().map(|me| me.name.clone()).unwrap_or_default();
-        let until = times.is_none().then(|| now + WORKS);
-        let new = NewGuestLink {
-            id: keys.id,
-            key: keys.door.bytes(),
-            card: Card { title: title.into(), host }.seal(&keys.room),
-            relay: link.relay.clone(),
-            times: times.unwrap_or_else(|| vec![OpenTime { opens: now - WORKS, closes: now + WORKS }]),
-        };
-        self.0.session.keep_guest_link(chat, &new).await?;
+        let until = (!planned).then(|| now + WORKS);
+        self.tell_hub(&view, &link, title, until).await?;
         let text = link.write(page.as_deref().unwrap_or(PAGE));
         let link = MeetingLink { link: text.clone(), until };
         self.0.client.change(chat, Wish::Link(Some(link))).map_err(|error| {
@@ -159,6 +151,28 @@ impl Guests {
             Error::Protocol
         })?;
         Ok(text)
+    }
+
+    /// Guests see another title before they join. Does nothing if there is no link.
+    pub async fn rename(&self, chat: Uuid, title: &str) -> Result<(), Error> {
+        let view = self.chat(chat).ok_or(Error::Protocol)?;
+        let Some((link, until)) = link_of(&view).and_then(|it| Some((Link::read(&it.link).ok()?, it.until))) else {
+            return Ok(());
+        };
+        self.tell_hub(&view, &link, title, until).await
+    }
+
+    async fn tell_hub(&self, chat: &ChatView, link: &Link, title: &str, until: Option<Timestamp>) -> Result<(), Error> {
+        let keys = link.keys();
+        let host = chat.me().map(|me| me.name.clone()).unwrap_or_default();
+        let new = NewGuestLink {
+            id: keys.id,
+            key: keys.door.bytes(),
+            card: Card { title: title.into(), host }.seal(&keys.room),
+            relay: link.relay.clone(),
+            until,
+        };
+        self.0.session.keep_guest_link(chat.id, &new).await
     }
 
     /// Nobody can ask to join with the link of a chat any more. Guests who are in a call stay in it.

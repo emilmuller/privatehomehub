@@ -64,10 +64,10 @@ impl Gate {
         Some(BASE64URL_NOPAD.encode(hmac::sign(&self.0.nonce_key, &period.to_be_bytes()).as_ref()))
     }
 
-    async fn check(&self, parts: &Parts) -> Result<SignedInDevice, ApiError> {
+    async fn check(&self, parts: &Parts) -> Result<SignedIn, ApiError> {
         // Nothing that comes over the network can carry this.
         if let Some(FromWithin(who)) = parts.extensions.get() {
-            return Ok(who.clone());
+            return Ok(SignedIn { device: who.clone(), is_assistant: true });
         }
         let signed_out = || ApiError::new(ProblemCode::SignedOut, "Please sign in");
         let token =
@@ -88,7 +88,7 @@ impl Gate {
         if device.key_thumbprint != proof.key.thumbprint() || !self.first_use(proof.id) {
             return Err(signed_out());
         }
-        Ok(device)
+        Ok(SignedIn { device, is_assistant: false })
     }
 
     /// Only called for valid signatures of signed-in devices, so strangers cannot fill the list.
@@ -114,19 +114,23 @@ fn url(parts: &Parts) -> Option<String> {
     Some(format!("https://{host}{}", uri.path()))
 }
 
-/// Goes along with a request that the hub makes itself, for somebody who has an account. There is no device behind it, so
+/// Goes along with a request that the assistant makes for somebody who has an account. There is no device behind it, so
 /// only for what does not depend on one.
 #[derive(Clone)]
 pub struct FromWithin(pub SignedInDevice);
 
 /// The signed-in user and device behind a request.
-pub struct SignedIn(pub SignedInDevice);
+pub struct SignedIn {
+    pub device: SignedInDevice,
+    /// The assistant asks for them. It may do what they can, except where they have allowed it less.
+    pub is_assistant: bool,
+}
 
 impl Deref for SignedIn {
     type Target = SignedInDevice;
 
     fn deref(&self) -> &SignedInDevice {
-        &self.0
+        &self.device
     }
 }
 
@@ -137,7 +141,7 @@ where
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiError> {
-        Gate::from_ref(state).check(parts).await.map(Self)
+        Gate::from_ref(state).check(parts).await
     }
 }
 
@@ -159,7 +163,7 @@ where
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiError> {
-        let SignedIn(device) = SignedIn::from_request_parts(parts, state).await?;
+        let SignedIn { device, .. } = SignedIn::from_request_parts(parts, state).await?;
         if device.role == Role::Owner {
             Ok(Self(device))
         } else {

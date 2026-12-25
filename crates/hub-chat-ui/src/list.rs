@@ -350,7 +350,7 @@ impl Page {
             .child(div().min_w_0().truncate().text_body(&style).child(project.name.clone()))
             .children(whose)
             .child(div().flex_1())
-            .children(mark)
+            .children(mark.map(|mark| at_rest(group.clone(), mark)))
             .child(tools(group, [begin, more], cx));
         let all = self.list.shows_all_of.contains(&id);
         let most = if all { chats.len() } else { IN_A_PROJECT };
@@ -398,7 +398,7 @@ impl Page {
         };
         let time = mark.is_none().then(|| {
             let at = short_time(chat.updated_at, &ZonedDateTime::now());
-            div().text_size(px(11.)).text_color(c.text_tertiary).child(at)
+            div().text_size(px(11.)).text_color(c.text_tertiary).child(at).into_any_element()
         });
         let group = SharedString::from(format!("line-{id}"));
         let more = Button::icon_only(("more", number), Icon::More, "More").small().on_click(cx.listener(
@@ -440,8 +440,8 @@ impl Page {
                 }),
             )
             .children(task)
-            .child(name_and_time(name, time).flex_1())
-            .children(mark)
+            .child(name_and_time(name, time.map(|time| at_rest(group.clone(), time))).flex_1())
+            .children(mark.map(|mark| at_rest(group.clone(), mark)))
             .child(tools(group, [more], cx))
             .into_any_element()
     }
@@ -735,6 +735,11 @@ enum Deed {
     TakeOut,
     Archive(bool),
     Delete,
+}
+
+/// What the end of a row shows until the pointer is over it and its buttons take the place.
+fn at_rest(group: SharedString, mark: AnyElement) -> Div {
+    div().flex_none().group_hover(group, |this| this.opacity(0.)).child(mark)
 }
 
 /// Buttons at the end of a row, which are there while the pointer is over it.

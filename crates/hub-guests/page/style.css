@@ -123,7 +123,7 @@ video {
   font-size: 2.1rem;
   font-weight: 600;
   color: #fff;
-  background: linear-gradient(140deg, hsl(var(--hue, 210) 62% 56%), hsl(calc(var(--hue, 210) + 25) 60% 38%));
+  background: linear-gradient(145deg, var(--light, #5675b8), var(--deep, #4867aa));
 }
 .buttons {
   display: flex;
@@ -326,6 +326,7 @@ input::placeholder {
   overflow: hidden;
   border-radius: 1rem;
   background: #1a1d23;
+  container-type: size;
   transition:
     left var(--quick),
     top var(--quick),
@@ -358,10 +359,21 @@ input::placeholder {
   object-fit: contain;
 }
 .tile > .face {
+  --size: clamp(2rem, 46cqh, 14rem);
   display: none;
+  width: var(--size);
+  height: var(--size);
+  font-size: calc(var(--size) * 0.38);
   position: absolute;
   inset: 0;
   margin: auto;
+}
+.tile.dark:not(.mine) {
+  background: linear-gradient(
+    170deg,
+    hsl(from var(--light) h calc(s * 0.9) 24%),
+    hsl(from var(--deep) h calc(s * 0.8) 7%)
+  );
 }
 .tile.dark > .face {
   display: grid;

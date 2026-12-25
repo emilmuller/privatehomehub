@@ -1,4 +1,4 @@
-//! Starting a chat, and adding people to one.
+//! Starting a chat or a meeting, and adding people to a chat.
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
@@ -23,6 +23,8 @@ use crate::{chats::Chats, faces::emblem, rows::first_name};
 pub const WITH_AI: &str = "It can read this chat on your hub, replies when it can help, and remembers what's worth keeping \
      for the people in it. Everyone can see and delete what it remembers.";
 pub const WITHOUT_AI: &str = "Only the people in the chat can read the messages.";
+
+const MEETING: &str = "Meeting";
 
 pub struct NewChat {
     chats: Entity<Chats>,
@@ -170,6 +172,74 @@ impl Render for NewChat {
             Button::new("start", label)
                 .primary()
                 .disabled(self.chosen.is_empty())
+                .on_click(cx.listener(|this, _, window, cx| this.start(window, cx))),
+            Button::new("cancel", "Cancel").kind(Kind::Subtle).on_click(|_, window, cx| close_dialog(window, cx)),
+            None,
+            cx,
+        ))
+    }
+}
+
+/// A meeting is a call in a chat of its own, to which people without an account can be invited with a link.
+pub struct NewMeeting {
+    chats: Entity<Chats>,
+    chosen: Vec<Address>,
+    name: Entity<InputState>,
+    _changes: [Subscription; 2],
+}
+
+impl NewMeeting {
+    pub fn ask(window: &mut Window, cx: &mut App) {
+        let make = |window: &mut Window, cx: &mut App| {
+            let view = cx.new(|cx: &mut Context<Self>| {
+                let chats = Chats::of(cx);
+                let name = cx.new(|cx| InputState::new(window, cx).placeholder(MEETING));
+                let changes = [
+                    cx.observe(&chats, |_, _, cx| cx.notify()),
+                    cx.subscribe_in(&name, window, |this: &mut Self, _, event, window, cx| {
+                        if let InputEvent::PressEnter { .. } = event {
+                            this.start(window, cx);
+                        }
+                    }),
+                ];
+                Self { chats, chosen: Vec::new(), name, _changes: changes }
+            });
+            let focus = view.read(cx).name.read(cx).focus_handle(cx);
+            Asked::focused(view, focus)
+        };
+        open_dialog("New meeting", px(440.), make, window, cx);
+    }
+
+    fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let name = self.name.read(cx).value().trim().to_owned();
+        let name = if name.is_empty() { MEETING.to_owned() } else { name };
+        let Some(chat) = self.chats.read(cx).start_group(&self.chosen, &name, "🎥") else { return };
+        close_dialog(window, cx);
+        cx.defer(move |cx| hub_calls_ui::meet(chat, true, cx));
+    }
+}
+
+impl Render for NewMeeting {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let style = cx.style();
+        let chats = self.chats.read(cx);
+        let me = chats.me();
+        let contacts = chats.view().contacts.clone();
+        let others = contacts.iter().filter(|contact| !contact.is_ai() && Some(contact.address) != me);
+        let people = to_choose(others, me, &self.chosen, cx, |this: &mut Self| &mut this.chosen);
+        let words = "Copy the meeting link during the call to invite anyone else. They join from a browser, without \
+                     an account, once you admit them.";
+        let content = div()
+            .flex()
+            .flex_col()
+            .gap(px(18.))
+            .child(Field::new(&self.name, "Name"))
+            .child(div().flex().flex_col().gap(px(2.)).children(people))
+            .child(div().text_caption(&style).text_color(style.colors.text_secondary).child(words));
+        div().flex().flex_col().gap(px(18.)).child(dialog_content(content, window, cx)).child(dialog_buttons(
+            Button::new("start", "Start meeting")
+                .icon(Icon::Named("video-call"))
+                .primary()
                 .on_click(cx.listener(|this, _, window, cx| this.start(window, cx))),
             Button::new("cancel", "Cancel").kind(Kind::Subtle).on_click(|_, window, cx| close_dialog(window, cx)),
             None,
