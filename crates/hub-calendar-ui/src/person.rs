@@ -151,7 +151,7 @@ pub struct Plan {
     pub whose: Vec<Uuid>,
     /// Something about the day itself, such as a holiday or a birthday, that takes nobody's time.
     pub is_mark: bool,
-    /// Whether only the one who is signed in can see it.
+    /// Whether not everybody at home can see it.
     pub is_private: bool,
 }
 
@@ -197,7 +197,7 @@ pub(crate) fn plans_on(
             color,
             icon,
             is_mark,
-            is_private: calendar.is_some_and(|calendar| calendar.audience == Audience::Private),
+            is_private: calendar.is_some_and(|calendar| calendar.audience != Audience::Home),
         })
     };
     // Something without a length is on, too.

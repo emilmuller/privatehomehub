@@ -12,7 +12,7 @@ use hub_web::{ApiError, Body, Gate, SignedIn};
 use serde::Deserialize;
 use uuid::Uuid;
 
-use crate::{Asking, Maker, Screens};
+use crate::{Maker, Screens};
 
 pub fn router<S>() -> Router<S>
 where
@@ -29,12 +29,6 @@ where
         .route("/customizations", get(customizations).post(customize))
         .route("/customizations/{id}/undo", post(undo))
         .route("/customizations/{id}/restore", post(restore))
-}
-
-impl From<&SignedIn> for Asking {
-    fn from(who: &SignedIn) -> Self {
-        Self { user: who.user_id, person: who.person_id }
-    }
 }
 
 async fn list(State(screens): State<Screens>, who: SignedIn) -> Result<Json<Vec<Screen>>, ApiError> {

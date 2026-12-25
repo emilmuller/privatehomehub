@@ -16,6 +16,8 @@ use crate::{ENVELOPE, labels, when, words};
 
 /// Every line is as high as the others, so that a list of thousands scrolls as easily as a short one.
 pub const HEIGHT: f32 = 84.;
+/// How much of the words the tools take.
+const TOOLS: f32 = 134.;
 
 /// Conversations that somebody drags to another place.
 #[derive(Clone)]
@@ -91,8 +93,6 @@ pub fn draw(
             .text_size(px(11.))
             .line_height(px(17.))
             .text_color(c.waiting_text)
-            // The tools need the place.
-            .group_hover(group.clone(), |this| this.invisible())
             .child(words)
     };
     let state = match line {
@@ -101,12 +101,28 @@ pub fn draw(
         _ if line.to_answer && look.says_to_answer => Some(state("Needs reply")),
         _ => None,
     };
-    let chips: Vec<_> = look
-        .labels
-        .iter()
-        .take(2)
-        .map(|label| labels::chip(label, cx).group_hover(group.clone(), |this| this.invisible()))
-        .collect();
+    let chips: Vec<_> = look.labels.iter().take(2).map(|label| labels::chip(label, cx)).collect();
+    let subject_line = || div().flex_1().min_w_0().truncate().text_body(&style).font_weight(weight).child(subject.clone());
+    let about_line = || div().truncate().text_body(&style).text_color(c.text_secondary).child(about.clone());
+    let below = div()
+        .relative()
+        .child(
+            div()
+                .group_hover(group.clone(), |this| this.invisible())
+                .child(div().flex().items_center().gap(px(6.)).child(subject_line()).children(chips).children(state))
+                .child(about_line()),
+        )
+        // While the pointer is over it, the tools stand there, and the words end before them.
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .pr(px(TOOLS))
+                .invisible()
+                .group_hover(group.clone(), |this| this.visible())
+                .child(div().flex().child(subject_line()))
+                .child(about_line()),
+        );
     let row = div()
         .id(ElementId::Uuid(line.id))
         .group(group.clone())
@@ -179,18 +195,8 @@ pub fn draw(
                         .when(line.flagged, |this| this.child(sign(Icon::Named("flag"))))
                         .child(time),
                 )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(6.))
-                        .child(div().flex_1().min_w_0().truncate().text_body(&style).font_weight(weight).child(subject))
-                        .children(chips)
-                        .children(state),
-                )
-                .child(div().truncate().text_body(&style).text_color(c.text_secondary).child(about)),
+                .child(below),
         )
-        // Only while the pointer is over it, and over the words.
         .child(
             div()
                 .absolute()

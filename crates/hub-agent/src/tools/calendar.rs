@@ -111,7 +111,11 @@ async fn look_into(
         WorksFor::Chat(_) | WorksFor::Home => None,
     };
     let providers = account.hub.calendar_providers.clone();
-    let own = Own { home: account.private.home.clone(), is_shown: database == Place::Private, viewer };
+    let homes = match database {
+        Place::Home => vec![],
+        Place::Private => vec![(Audience::Private, account.private.home.clone())],
+    };
+    let own = Own { viewer: viewer.filter(|_| !homes.is_empty()), homes };
     Ok((overview(account.home.home.clone(), own, providers, request).await?, zone))
 }
 

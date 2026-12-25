@@ -3,7 +3,9 @@ use std::path::PathBuf;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, Focusable, SharedString, Window, div, px};
-use hub_app::{Account, Loaded, Offer, OtherHomes, ToShare, access_words, ask_file, failure, online, share};
+use hub_app::{
+    Account, Loaded, Offer, OtherHomes, ToShare, access_words, ask_file, failure, online, share, visible_to, who,
+};
 use hub_client::protocol::{Audience, calendar::*, colors, homes::CALENDARS};
 use hub_ui::{
     ActiveStyle, Asked, Button, Choice, Field, Icon, IconChoice, Kind, Notice, Picture, StyledText, Tone, close_dialog,
@@ -22,7 +24,6 @@ use crate::{
     special,
     ticks::Ticks,
     tint::{Tint, color_dots},
-    who::who,
 };
 
 const KINDS: [(&str, &str, Icon); 5] = [
@@ -693,10 +694,6 @@ impl Render for CalendarEditor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.prepare_choices(window, cx);
         let is_new = self.existing.is_none();
-        let pick = cx.listener(|this, index: &usize, _, cx| {
-            this.audience = [Audience::Home, Audience::Private][*index];
-            cx.notify();
-        });
         let content = self.content(cx);
         if let Some(elsewhere) = &self.elsewhere {
             let begins = elsewhere.read(cx).begins();
@@ -724,20 +721,16 @@ impl Render for CalendarEditor {
                     .child(self.icon.clone())
                     .child(div().flex_1().min_w_0().child(Field::new(&self.name, "Name")))
                     .when(has_audience, |this| {
-                        this.child(
-                            Choice::new(
-                                "audience",
-                                vec!["Everyone at home".into(), "Private".into()],
-                                Some(usize::from(self.audience == Audience::Private)),
-                            )
-                            .label("Visible to")
-                            .width(px(190.))
-                            .on_pick(move |index, window, cx| pick(&index, window, cx)),
-                        )
+                        let pick = cx.listener(|this, audience: &Audience, _, cx| {
+                            this.audience = *audience;
+                            cx.notify();
+                        });
+                        let pick = move |audience, window: &mut Window, cx: &mut App| pick(&audience, window, cx);
+                        this.child(visible_to("audience", self.audience, cx, pick).width(px(190.)))
                     }),
             )
             .child(self.colors(cx))
-            .when(self.content.has_events() && self.audience == Audience::Home, |this| {
+            .when(self.content.has_events() && self.audience != Audience::Private, |this| {
                 let pick = cx.listener(|this, id: &Uuid, _, cx| {
                     match this.people.iter().position(|person| person == id) {
                         Some(index) => _ = this.people.remove(index),

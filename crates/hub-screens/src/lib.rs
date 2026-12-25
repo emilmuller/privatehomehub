@@ -5,8 +5,8 @@
 //! with a restore point, and moves with a backup.
 //!
 //! **Privacy.** A shared screen only reaches the home database, whoever looks at it. Otherwise somebody's AI could
-//! make one that shows it what others keep to themselves. A private screen belongs to one person, is kept in their
-//! private database and can change only that.
+//! make one that shows it what others keep to themselves. A private screen belongs to one person or to a circle, is kept in
+//! their private database and can change only that.
 
 mod arrange;
 mod brings;
@@ -36,7 +36,8 @@ pub use versions::{
 
 use std::sync::LazyLock;
 
-use hub_home::{Home, HomeError, PrivateHomes};
+use futures::future::try_join_all;
+use hub_home::{Asking, Home, HomeError, PrivateHomes};
 use hub_homes::{Homes, HomesError};
 use hub_live::Live;
 use hub_plugins::Plugins;
@@ -150,6 +151,12 @@ const BETTER: &str = "Replaced by the version from a hub update";
 /// with every version of the hub.
 pub async fn move_in(home: &Home, whose: Audience) -> Result<(), ScreenError> {
     furnish(home).await?;
+    let lists: &[&str] = match whose {
+        Audience::Home => &["Chores", "Shopping"],
+        Audience::Private => &["Tasks"],
+        // Whoever is in it has the page already.
+        Audience::Circle(_) => return Ok(()),
+    };
     let First { name, icon, about, tables, code } = TO_DO;
     let mut connection = home.connection().await?;
     let query = "select exists (select 1 from screens where name = $1)";
@@ -165,10 +172,6 @@ pub async fn move_in(home: &Home, whose: Audience) -> Result<(), ScreenError> {
     } else {
         let mut tx = connection.begin().await?;
         sqlx::raw_sql(tables).execute(&mut *tx).await?;
-        let lists: &[&str] = match whose {
-            Audience::Home => &["Chores", "Shopping"],
-            Audience::Private => &["Tasks"],
-        };
         sqlx::query(FIRST_LISTS).bind(lists).execute(&mut *tx).await?;
         let former = take_over(&mut tx).await?;
         tx.commit().await?;
@@ -235,11 +238,17 @@ pub struct Screens {
     live: Live,
 }
 
-/// The account and the person who looks.
-#[derive(Clone, Copy)]
-struct Asking {
-    user: Uuid,
-    person: Uuid,
+/// A screen and where it is kept.
+struct Kept {
+    audience: Audience,
+    home: Home,
+    row: Row,
+}
+
+impl Kept {
+    fn reach<'a>(&'a self, screens: &'a Screens) -> Reach<'a> {
+        screens.reach_of(self.audience, &self.home)
+    }
 }
 
 impl Screens {
@@ -247,14 +256,32 @@ impl Screens {
         Self { family, private, plugins, homes, live }
     }
 
+    /// Every database with screens that somebody may see: that of the family, their own and those of their circles.
+    async fn databases(&self, asking: Asking) -> Result<Vec<(Audience, Home)>, ScreenError> {
+        let own = self.private.reach(asking.user, asking.person).await?.into_iter();
+        let family = (Audience::Home, self.family.clone());
+        Ok(std::iter::once(family).chain(own.map(|(audience, own)| (audience, own.home))).collect())
+    }
+
+    /// Everything that somebody may see, by where it is kept.
+    async fn all(&self, asking: Asking) -> Result<Vec<Kept>, ScreenError> {
+        let databases = self.databases(asking).await?;
+        let lists = try_join_all(databases.iter().map(|(_, home)| list(home))).await?;
+        let all = databases.into_iter().zip(lists).flat_map(|((audience, home), rows)| {
+            rows.into_iter().map(move |row| Kept { audience, home: home.clone(), row })
+        });
+        Ok(all.collect())
+    }
+
     async fn list(&self, asking: Asking) -> Result<Vec<Screen>, ScreenError> {
-        let own = self.private.open(asking.user).await?.home;
-        let (shared, private) = tokio::try_join!(list(&self.family), list(&own))?;
-        let mut all: Vec<Screen> = shared.into_iter().map(|row| row.shown(false)).collect();
-        for own in private.into_iter().map(|row| row.shown(true)) {
+        let kept = self.all(asking).await?.into_iter().map(|kept| kept.row.shown(kept.audience));
+        let (private, mut all): (Vec<Screen>, Vec<Screen>) =
+            kept.partition(|screen| screen.audience == Audience::Private);
+        for own in private {
             // Two that stand in for different pages, or are none, are not the two halves of one place.
             let is_other_half = |screen: &&mut Screen| {
-                let has_room = !screen.private && screen.mine.is_none() && screen.page && own.page;
+                let is_shared = screen.audience == Audience::Home;
+                let has_room = is_shared && screen.mine.is_none() && screen.page && own.page;
                 has_room && screen.replaces == own.replaces && is_same(&screen.name, &own.name)
             };
             match all.iter_mut().find(is_other_half) {
@@ -270,12 +297,12 @@ impl Screens {
     }
 
     async fn touch(&self, asking: Asking, id: Uuid, touch: Touch) -> Result<Look, ScreenError> {
-        let own = self.private.open(asking.user).await?.home;
         let viewer = self.viewer(asking, touch.time_zone.as_deref()).await?;
-        let (reach, row) = match self.find(&own, id).await {
+        let kept = match self.find(asking, id).await {
             Err(ScreenError::NotFound) => return self.visit(asking, id, touch).await,
             found => found?,
         };
+        let (reach, row) = (kept.reach(self), &kept.row);
         let Touch { state, act, on, .. } = touch;
         let on = match on {
             Some(subject) if row.brings().adds.contains(&subject.spot) => match thing(reach, subject).await? {
@@ -287,23 +314,21 @@ impl Screens {
             None => None,
         };
         let mut ran = match (act, on) {
-            (None, None) => heal::show(reach, &row, &viewer, &state, || Task::Look).await?,
-            (None, Some(on)) => heal::show(reach, &row, &viewer, &state, || Task::Add(on.clone(), None)).await?,
-            (Some(doing), None) => heal::show(reach, &row, &viewer, &state, || Task::Act(doing.clone())).await?,
+            (None, None) => heal::show(reach, row, &viewer, &state, || Task::Look).await?,
+            (None, Some(on)) => heal::show(reach, row, &viewer, &state, || Task::Add(on.clone(), None)).await?,
+            (Some(doing), None) => heal::show(reach, row, &viewer, &state, || Task::Act(doing.clone())).await?,
             (Some(doing), Some(on)) => {
-                heal::show(reach, &row, &viewer, &state, || Task::Add(on.clone(), Some(doing.clone()))).await?
+                heal::show(reach, row, &viewer, &state, || Task::Add(on.clone(), Some(doing.clone()))).await?
             }
         };
         ran.looks.pop().ok_or(ScreenError::NotFound)
     }
 
     /// The screens that put something into the calendar, for somebody with this account.
-    async fn with_calendar(&self, user: Uuid) -> Result<Vec<(Screen, Brings)>, ScreenError> {
-        let own = self.private.open(user).await?.home;
-        let (shared, private) = tokio::try_join!(list(&self.family), list(&own))?;
-        let all = shared.into_iter().map(|row| (row, false)).chain(private.into_iter().map(|row| (row, true)));
-        let dated = all.filter(|(row, _)| row.brings().calendar);
-        Ok(dated.map(|(row, private)| (row.clone().shown(private), row.brings())).collect())
+    async fn with_calendar(&self, user: Uuid, person: Uuid) -> Result<Vec<(Screen, Brings)>, ScreenError> {
+        let all = self.all(Asking { user, person }).await?.into_iter().map(|kept| (kept.row.brings(), kept));
+        let dated = all.filter(|(brings, _)| brings.calendar);
+        Ok(dated.map(|(brings, kept)| (kept.row.shown(kept.audience), brings)).collect())
     }
 
     /// What a screen puts into the calendar from the first to the last day, both included, for whoever looks.
@@ -314,10 +339,10 @@ impl Screens {
         (from, to): (Date, Date),
         zone: Option<&str>,
     ) -> Result<Vec<Dated>, ScreenError> {
-        let own = self.private.open(user).await?.home;
-        let (reach, row) = self.find(&own, screen).await?;
-        let viewer = self.viewer(Asking { user, person }, zone).await?;
-        Ok(heal::show(reach, &row, &viewer, &Map::new(), || Task::Calendar(from, to)).await?.dated)
+        let asking = Asking { user, person };
+        let kept = self.find(asking, screen).await?;
+        let viewer = self.viewer(asking, zone).await?;
+        Ok(heal::show(kept.reach(self), &kept.row, &viewer, &Map::new(), || Task::Calendar(from, to)).await?.dated)
     }
 
     /// Runs an action of a screen from outside of it, such as a tick in the calendar.
@@ -336,7 +361,7 @@ impl Screens {
     /// does one that fails.
     async fn glances(&self, asking: Asking, zone: Option<&str>) -> Result<Glances, ScreenError> {
         let viewer = self.viewer(asking, zone).await?;
-        let reach = Reach { own: &self.family, family: None, house: Some(&self.plugins) };
+        let reach = self.reach_of(Audience::Home, &self.family);
         let mut glances = Glances::new();
         for row in list(&self.family).await?.into_iter().filter(|row| row.brings().glance) {
             match heal::show(reach, &row, &viewer, &Map::new(), || Task::Glance).await {
@@ -349,19 +374,24 @@ impl Screens {
     }
 
     async fn remove(&self, asking: Asking, id: Uuid) -> Result<(), ScreenError> {
-        let own = self.private.open(asking.user).await?.home;
-        let (reach, _) = self.find(&own, id).await?;
-        remove(reach.own, id, "Deleted in the app", Maker { person: Some(asking.person), assistant: false })
-            .await
-            .map(drop)
+        let kept = self.find(asking, id).await?;
+        let by = Maker { person: Some(asking.person), assistant: false };
+        remove(&kept.home, id, "Deleted in the app", by).await.map(drop)
     }
 
-    async fn find<'a>(&'a self, own: &'a Home, id: Uuid) -> Result<(Reach<'a>, Row), ScreenError> {
-        if let Some(row) = list(&self.family).await?.into_iter().find(|row| row.screen == id) {
-            return Ok((Reach { own: &self.family, family: None, house: Some(&self.plugins) }, row));
+    async fn find(&self, asking: Asking, id: Uuid) -> Result<Kept, ScreenError> {
+        for (audience, home) in self.databases(asking).await? {
+            if let Some(row) = list(&home).await?.into_iter().find(|row| row.screen == id) {
+                return Ok(Kept { audience, home, row });
+            }
         }
-        let row = list(own).await?.into_iter().find(|row| row.screen == id).ok_or(ScreenError::NotFound)?;
-        Ok((Reach { own, family: Some(&self.family), house: Some(&self.plugins) }, row))
+        Err(ScreenError::NotFound)
+    }
+
+    /// What a screen gets to that is kept there. Whoever sees a private one also sees what belongs to the family.
+    fn reach_of<'a>(&'a self, audience: Audience, own: &'a Home) -> Reach<'a> {
+        let family = (audience != Audience::Home).then_some(&self.family);
+        Reach { own, family, house: Some(&self.plugins) }
     }
 
     async fn viewer(&self, asking: Asking, zone: Option<&str>) -> Result<Viewer, ScreenError> {

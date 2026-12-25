@@ -103,7 +103,7 @@ impl ChatAi {
     }
 
     async fn keep_up(&self) {
-        let mut changes = self.0.live.listen(self.0.messenger.me().account);
+        let mut changes = self.0.live.listen(self.0.messenger.me().account, None);
         while let Some(changed) = changes.next().await {
             let changed = match changed {
                 hub_live::Changed::Topics(topics) => {

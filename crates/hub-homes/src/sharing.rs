@@ -17,7 +17,7 @@ use std::{
 use futures::future::BoxFuture;
 use hub_live::Changed;
 use hub_protocol::{
-    clean_name,
+    Audience, clean_name,
     homes::{Access, HOMES, PEOPLE, SharedWith, Sharing},
 };
 use jiff::Timestamp;
@@ -51,8 +51,8 @@ pub struct Thing {
     /// What another home can be allowed to do with it, from the least to the most. Nothing if it is not theirs to share,
     /// such as a calendar of yet another home.
     pub ways: Vec<Access>,
-    /// Whether everybody at home can see it. If not, only whoever shares it finds it in the list of what is shared.
-    pub is_open: bool,
+    /// Who can see it here. The same people find it in the list of what is shared.
+    pub audience: Audience,
     /// Another one whenever something in it is another one. The homes that see it hear of that, as a change of the area.
     pub state: String,
     /// What it is made of, for things that can be made of anything, such as the tables that a page reads. A change of a
@@ -221,7 +221,7 @@ impl Homes {
             return Err(HomesError::Refused(why.into()));
         }
         let (label, shows) = (&thing.name, &thing.shows);
-        self.share(home, Share { area, item, label, by: account, is_open: thing.is_open, access, shows }).await
+        self.share(home, Share { area, item, label, by: account, audience: thing.audience, access, shows }).await
     }
 
     pub async fn stop_sharing_thing(&self, account: Uuid, home: Uuid, area: &str, item: &str) -> Result<()> {
@@ -360,7 +360,7 @@ impl Homes {
             };
             // Somebody else could have been allowed more than is possible now.
             let access = thing.ways.iter().rev().find(|way| **way <= share.access.0).unwrap_or(&thing.ways[0]);
-            if self.0.store.update_share(share.id, &thing.name, thing.is_open, Granted(*access)).await? {
+            if self.0.store.update_share(share.id, &thing.name, thing.audience, Granted(*access)).await? {
                 self.changed();
                 self.tell(share.home, SHARED);
             }

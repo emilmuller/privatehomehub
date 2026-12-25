@@ -445,7 +445,12 @@ impl Agents {
             WorksFor::Home => self.0.shared.home.clone(),
             _ => self.0.private_homes.open(id).await?.into(),
         };
-        let account = Account::new(works_for, self.0.shared.clone(), books, private, self.0.live.listen(id));
+        let person = match works_for {
+            WorksFor::Person { person, .. } => Some(person),
+            WorksFor::Chat(_) | WorksFor::Home => None,
+        };
+        let news = self.0.live.listen(id, person);
+        let account = Account::new(works_for, self.0.shared.clone(), books, private, news);
         account.load_autonomy().await?;
         account.resume().await?;
         Ok(account)

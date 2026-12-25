@@ -10,6 +10,8 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::Audience;
+
 /// A page that the apps bring along.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BuiltIn {
@@ -227,7 +229,8 @@ pub struct Customization {
     /// What it is about, such as the name of a page.
     pub title: String,
     pub why: String,
-    pub for_everyone: bool,
+    /// For whom the app is different now.
+    pub audience: Audience,
     /// Whoever wanted it. Nobody if the hub did it automatically.
     #[serde(default)]
     pub by: Option<Uuid>,

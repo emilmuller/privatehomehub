@@ -32,9 +32,16 @@ pub struct Shelf<'a> {
     /// Whether that includes what only this person can see.
     private: bool,
     /// The only calendar on it, and what can be done with that, if this is for another home. See [`homes`].
-    lent: Option<(Uuid, Access)>,
+    lent: Option<Lent>,
     /// Programs do not say where they are. The hub is at home, so its time zone is a good guess.
     zone: TimeZone,
+}
+
+struct Lent {
+    calendar: Uuid,
+    access: Access,
+    /// Who can see it here. What it shows from other calendars must be for the same people, or for everybody at home.
+    audience: Audience,
 }
 
 /// An event and the occurrences of it that are different.
@@ -89,26 +96,34 @@ impl Calendars {
 impl Shelf<'_> {
     /// Leaves nothing on it but what another home may see of one calendar.
     pub async fn lend(&mut self, calendar: Uuid, access: Access) -> Result<()> {
-        self.lent = Some((calendar, access));
-        // What everybody at home can see must not show anything that only one of them can.
-        self.private = self.stores.calendar(calendar).await.is_ok_and(|found| found.audience == Audience::Private);
+        let audience = self.stores.calendar(calendar).await.map_or(Audience::Home, |found| found.audience);
+        self.private = audience == Audience::Private;
+        self.lent = Some(Lent { calendar, access, audience });
         Ok(())
     }
 
-    pub fn store(&self, calendar: &Calendar) -> &Store {
+    pub fn store(&self, calendar: &Calendar) -> Result<&Store> {
         self.stores.of(calendar.audience)
+    }
+
+    /// Whether calendars for these people can be seen here.
+    fn shows(&self, audience: Audience) -> bool {
+        audience == Audience::Home
+            || match &self.lent {
+                Some(lent) => audience == lent.audience,
+                None => self.private,
+            }
     }
 
     /// Combined calendars are left out, because programs would show everything in them twice.
     pub async fn calendars(&self) -> Result<Vec<Calendar>> {
         let mut all = self.stores.calendars().await?;
-        if let Some((lent, _)) = self.lent {
-            all.retain(|calendar| calendar.id == lent);
+        if let Some(lent) = &self.lent {
+            all.retain(|calendar| calendar.id == lent.calendar);
             return Ok(all);
         }
         all.retain(|calendar| {
-            (self.private || calendar.audience == Audience::Home)
-                && !matches!(calendar.details.content, CalendarContent::Combined { .. })
+            self.shows(calendar.audience) && !matches!(calendar.details.content, CalendarContent::Combined { .. })
         });
         Ok(all)
     }
@@ -118,13 +133,13 @@ impl Shelf<'_> {
     }
 
     pub async fn items(&self, calendar: &Calendar) -> Result<Vec<Item>> {
-        let Some((_, access)) = self.lent else { return self.all_items(calendar).await };
+        let Some(Lent { access, .. }) = self.lent else { return self.all_items(calendar).await };
         let all = self.stores.calendars().await?.into_iter().map(|calendar| (calendar.id, calendar)).collect();
         let mut items = vec![];
         for part in agenda::real_calendars(&all, vec![calendar.id]) {
             // What yet another home shares with this one is not ours to show.
             let is_theirs = matches!(part.details.content, CalendarContent::Shared { .. });
-            if !is_theirs && (self.private || part.audience == Audience::Home) {
+            if !is_theirs && self.shows(part.audience) {
                 items.extend(self.all_items(part).await?.into_iter().flat_map(|item| homes::shown(item, access)));
             }
         }
@@ -135,7 +150,7 @@ impl Shelf<'_> {
         if !calendar.details.content.has_events() {
             return self.found_days(calendar).await;
         }
-        let rows = self.stores.of(calendar.audience).events_of(calendar.id).await?;
+        let rows = self.stores.of(calendar.audience)?.events_of(calendar.id).await?;
         let (events, changed): (Vec<_>, Vec<_>) = rows.into_iter().partition(|row| row.series_id.is_none());
         let mut items: Vec<_> = events.into_iter().map(Item::new).collect();
         let places: HashMap<Uuid, usize> =
@@ -280,7 +295,7 @@ impl Shelf<'_> {
         for row in events {
             changes.push(Change::Add(checked(Row { uid: None, ..like(row, &event) })?));
         }
-        self.calendars.save(self.stores.of(calendar.audience), changes).await.map(drop)
+        self.calendars.save(self.stores.of(calendar.audience)?, changes).await.map(drop)
     }
 
     /// An event that another home sees, with everything it does not see.
@@ -293,7 +308,7 @@ impl Shelf<'_> {
 
     pub async fn delete(&self, calendar: &Calendar, item: Item) -> Result<()> {
         let calendar = self.stores.writable(calendar.id).await?;
-        self.stores.of(calendar.audience).apply(vec![Change::Delete(item.event.id)]).await
+        self.stores.of(calendar.audience)?.apply(vec![Change::Delete(item.event.id)]).await
     }
 
     /// Gives a calendar another name or color.

@@ -67,7 +67,10 @@ async fn each_trip_has_a_list() {
     let (emil, anna) = family(&hub).await;
     let page = to_do(&emil).await;
     let screen = page.id;
-    assert!(!page.private && page.mine.is_some(), "the shared one and the own one are one place: {page:?}");
+    assert!(
+        page.audience == Audience::Home && page.mine.is_some(),
+        "the shared one and the own one are one place: {page:?}"
+    );
     let nothing = Map::new();
     let today = ZonedDateTime::now().date();
     let on = |days: i32| today.saturating_add(days.days());

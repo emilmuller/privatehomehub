@@ -25,7 +25,7 @@ use hub_home::Home;
 use hub_homes::{FromHome, Got, HomeNews, Homes, HomesError, Shareable, Shared, Sharer, Thing};
 use hub_live::To;
 use hub_protocol::{
-    HomeOf, ProblemCode, clean_name,
+    Audience, HomeOf, ProblemCode, clean_name,
     homes::{Access, SCREENS},
     screens::{Act, Button, Column, Form, Item, Look, Part, Screen, TableRow, Tag, Touch},
 };
@@ -35,7 +35,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast::error::RecvError;
 use uuid::Uuid;
 
-use crate::{Asking, Reach, Row, ScreenError, Screens, Task, Viewer, check::drawings, run, run::run_watched};
+use crate::{Asking, Kept, Reach, Row, ScreenError, Screens, Task, Viewer, check::drawings, run, run::run_watched};
 
 /// In letters, for what another home says about why something could not be done.
 const LONGEST_REFUSAL: usize = 200;
@@ -48,10 +48,8 @@ struct Visit {
     name: String,
 }
 
-impl From<Sharer> for Asking {
-    fn from(sharer: Sharer) -> Self {
-        Self { user: sharer.account, person: sharer.person }
-    }
+fn for_sharer(sharer: Sharer) -> Asking {
+    Asking { user: sharer.account, person: sharer.person }
 }
 
 impl Shareable for Screens {
@@ -62,20 +60,14 @@ impl Shareable for Screens {
     fn thing<'a>(&'a self, sharer: Sharer, item: &'a str) -> BoxFuture<'a, anyhow::Result<Option<Thing>>> {
         Box::pin(async move {
             let Ok(id) = item.parse() else { return Ok(None) };
-            let own = self.private.open(sharer.account).await?.home;
-            let (reach, row) = match self.find(&own, id).await {
+            let kept = match self.find(for_sharer(sharer), id).await {
                 Err(ScreenError::NotFound) => return Ok(None),
                 found => found?,
             };
+            let shows = shown_by(kept.reach(self), &kept.row.code).await?;
+            let Kept { audience, row, .. } = kept;
             let ways = if row.brings().page { vec![Access::Read, Access::Edit] } else { vec![] };
-            Ok(Some(Thing {
-                ways,
-                is_open: reach.family.is_none(),
-                shows: shown_by(reach, &row.code).await?,
-                state: row.id.to_string(),
-                name: row.name,
-                icon: Some(row.icon),
-            }))
+            Ok(Some(Thing { ways, audience, shows, state: row.id.to_string(), name: row.name, icon: Some(row.icon) }))
         })
     }
 }
@@ -87,8 +79,8 @@ pub struct SeenPage {
     pub home: String,
     /// The account of whoever shared it.
     pub by: Uuid,
-    /// Whether it is a page that only they have. Then it can read their private data too.
-    pub private: bool,
+    /// Who has it at home. If that is not everyone, it can read what is private to those as well.
+    pub audience: Audience,
     /// The tables it reads.
     pub shows: Vec<String>,
     pub code: String,
@@ -181,8 +173,9 @@ impl Screens {
         if on.is_some() || (act.is_some() && !can_edit) {
             return Err(ScreenError::Forbidden("Only the home this page belongs to can do that".into()));
         }
-        let own = self.private.open(given.by.account).await?.home;
-        let (reach, row) = self.find(&own, id).await?;
+        // Whoever shared it may not be in the circle any more that it belongs to.
+        let kept = self.find(for_sharer(given.by), id).await?;
+        let (reach, row) = (kept.reach(self), &kept.row);
         if !row.brings().page {
             return Err(ScreenError::NotFound);
         }
@@ -230,7 +223,7 @@ impl Screens {
                     name: got.name,
                     icon: got.icon.unwrap_or_default(),
                     about: format!("Shared by {}", home.name),
-                    private: false,
+                    audience: Audience::Home,
                     mine: None,
                     page: true,
                     adds: vec![],
@@ -273,10 +266,10 @@ impl Screens {
 
     /// What other homes see of all pages, private ones too.
     pub async fn seen_elsewhere(&self) -> Result<Vec<SeenPage>, ScreenError> {
-        let seen = |(shared, row, shows, private): (Shared, Row, Vec<String>, bool)| SeenPage {
+        let seen = |(shared, row, shows, audience): (Shared, Row, Vec<String>, Audience)| SeenPage {
             home: shared.home.name,
             by: shared.given.by.account,
-            private,
+            audience,
             shows,
             code: row.code,
         };
@@ -294,18 +287,17 @@ impl Screens {
         Ok(homes)
     }
 
-    /// Every page that another home sees, as it is now, with the tables it reads and whether it is a private one.
-    pub(crate) async fn shared(&self) -> Result<Vec<(Shared, Row, Vec<String>, bool)>, ScreenError> {
+    /// Every page that another home sees, as it is now, with the tables it reads and who has it at home.
+    pub(crate) async fn shared(&self) -> Result<Vec<(Shared, Row, Vec<String>, Audience)>, ScreenError> {
         let mut all = Vec::new();
         for shared in self.homes.all_shared(SCREENS).await? {
             let Ok(id) = shared.item.parse() else { continue };
-            let own = self.private.open(shared.given.by.account).await?.home;
-            let (reach, row) = match self.find(&own, id).await {
+            let kept = match self.find(for_sharer(shared.given.by), id).await {
                 Err(ScreenError::NotFound) => continue,
                 found => found?,
             };
-            let shows = shown_by(reach, &row.code).await?;
-            all.push((shared, row, shows, reach.family.is_some()));
+            let shows = shown_by(kept.reach(self), &kept.row.code).await?;
+            all.push((shared, kept.row, shows, kept.audience));
         }
         Ok(all)
     }

@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, Context, Entity, MouseButton, MouseDownEvent, SharedString, Window, div, px};
-use hub_app::{Account, Loaded, Offer, ask_files, did_not_work, failure, gone, keep_in, online};
+use hub_app::{Account, Loaded, Offer, ask_files, did_not_work, failure, gone, keep_in, online, seen_by_icon};
 use hub_client::protocol::{
     Audience,
     contacts::{Contact, Contacts, ImportContacts, ImportedContacts, Ways},
@@ -120,7 +120,7 @@ impl ContactsPage {
         // What tells most about them, as long as it is one line.
         let words = contact.about.lines().next().filter(|line| !line.is_empty()).map(str::to_owned);
         let words = words.or_else(|| ways::all(&contact.ways).next().map(|way| way.value.clone()));
-        let is_own = contact.audience == Audience::Private;
+        let limited = (contact.audience != Audience::Home).then(|| seen_by_icon(contact.audience));
         let front =
             div()
                 .id("contact")
@@ -149,7 +149,7 @@ impl ContactsPage {
                             div().text_caption(&style).text_color(c.text_secondary).truncate().child(words)
                         })),
                 )
-                .children(is_own.then(|| Icon::Lock.size(px(14.)).text_color(c.text_tertiary)))
+                .children(limited.map(|icon| icon.size(px(14.)).text_color(c.text_tertiary)))
                 .child(
                     (if is_open { Icon::ChevronDown } else { Icon::ChevronRight })
                         .size(px(14.))
@@ -187,6 +187,7 @@ impl ContactsPage {
         let who = match contact.audience {
             Audience::Home => "Everyone at home can see and change this contact.",
             Audience::Private => "Only you can see this contact.",
+            Audience::Circle(_) => "Everyone in the group can see and change this contact.",
         };
         let (changed, left) = (contact.clone(), contact.clone());
         let edit = Button::new("edit", "Edit")
@@ -307,7 +308,7 @@ fn contact_menu(contact: Contact) -> impl Fn(&MouseDownEvent, &mut Window, &mut 
         cx.stop_propagation();
         let (audience, words, icon) = match contact.audience {
             Audience::Home => (Audience::Private, "Make private", Icon::Lock),
-            Audience::Private => (Audience::Home, "Share with everyone at home", Icon::Home),
+            _ => (Audience::Home, "Share with everyone at home", Icon::Home),
         };
         let options = vec![
             Picked::from("Edit").icon(Icon::Edit),

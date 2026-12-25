@@ -215,6 +215,7 @@ flowchart LR
 | `hub-index` | Everything in the hub that can be found, on a shelf for each group of people that may see it. Every part of the hub tells it what it has. |
 | `hub-reader` | Gets the words out of PDFs, office documents, mails, scans and photos |
 | `hub-papers` | Letters, invoices and invitations: reads them and proposes what to remember because of them |
+| `hub-page` | Draws an email as its sender designed it, light or dark, without a browser and without any way into the internet |
 | `hub-mail` | The mailboxes people have elsewhere: keeps a copy at home, sends, and has the AI sort what comes in |
 | `hub-pretend-mail` | A mail service that is only made up, for tests and the test home |
 | `hub-pretend-storage` | A made-up storage service that speaks S3 (with Deep Archive) and WebDAV, and remembers everything it was sent, for tests |
@@ -756,7 +757,15 @@ People let the hub into the mailboxes they have elsewhere, and `hub-mail` keeps 
 
 **Who wrote it** (`is_by_person` in `store`). Anybody can write any sender into a mail. A mail counts as the person's own only if it is among the sent ones, or has their address and never came through the post. The app says "You" and the AI hears "the person" for these alone. Everything else has the label `OUTSIDE` in the index, also when it says that somebody at home wrote it.
 
-**What a mail says** (`content`, `text`) becomes simple text. Signs of a design go, tables that are tables stay, and what a mail repeats of earlier ones is folded away. The app loads no pictures from elsewhere, because they tell the sender who looked and when. The page as its sender designed it opens in the browser, without scripts. Files are fetched again when somebody opens them, so that the copy stays small.
+**What a mail says** (`content`, `text`) becomes simple text. Signs of a design go, tables that are tables stay, and what a mail repeats of earlier ones is folded away. This is what the index, the AI and every list see. Files are fetched again when somebody opens them, so that the copy stays small. When the hub learns to see more in a mail, `READING` goes up, and it reads what it already has again: the last year by itself, and older mail when somebody opens it.
+
+**What a mail looks like** (`page`, `pictures`, `hub-page`). Mail that somebody designed, such as a newsletter, is shown as it was designed. What people write to each other is shown as text, in the style of the app.
+
+- The hub cleans the page first: no scripts, no forms, nothing that reaches out into the internet. Its pictures only have numbers, and the marks that say who follows a link are gone.
+- The hub gets the pictures when the mail comes in, and after the rules went through it. So whoever sent it learns that a hub took it, and not whether, when or where somebody reads it. Pictures that are only there to count readers are left out, and the app says whose they were. Spam never gets any. Each mailbox has a switch to be asked first (`loads_pictures`).
+- `hub-page` draws the page in the app with [Blitz](https://github.com/DioxusLabs/blitz), an engine written in Rust, so there is no browser inside the app. Each page has a thread of its own, limits for how large and deep it may be, and no way to the hub or the internet. The app only gets pictures of its parts.
+- In the dark, light plain surfaces become dark and the ink on them light (`dark.rs`). Photos and strong colours stay as they are.
+- Pages and pictures are only a cache in the mail database of their owner. Everything in it can be made again.
 
 **Sorting** (`sort`). A small model puts new mail into one of three parts of the inbox, says in a line what it is about, and whether somebody waits for an answer or it has a date in it. It needs the level "Organize". A person's own choice for a sender always wins. A mail comes from a stranger and may try to give orders, so the models that look at mail by themselves can only fill in a form.
 

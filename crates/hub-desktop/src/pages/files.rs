@@ -28,7 +28,7 @@ const HOW: [(Icon, &str, &str); 4] = [
     (
         Icon::People,
         "Shared and private folders",
-        "Files in “For everyone” are shared with your home. Only you can see “Only me”.",
+        "Everyone at home can see what is in “Everyone at home”. Only you can see “Private”. Each of your groups has a folder too.",
     ),
     (
         Icon::Shield,

@@ -8,10 +8,12 @@ use mail_parser::{AddressList, Message, MessageParser, MessagePart};
 use regex_lite::Regex;
 use serde::{Deserialize, Serialize};
 
-use crate::text;
+use crate::{page::Page, text};
 
 /// More of a mail than this is not kept, in bytes.
 const MOST_TEXT: usize = 200_000;
+/// Goes up when there is more to see in a mail than before. The hub then reads again what it already has.
+pub const READING: i16 = 1;
 /// Nobody answers a conversation this long, and some programs repeat every mail that ever was.
 const MOST_REFS: usize = 60;
 
@@ -30,6 +32,11 @@ pub struct Content {
     pub quoted: String,
     pub files: Vec<MailFile>,
     pub has_page: bool,
+    /// None if nobody needs it now. It can be made again from the mail.
+    pub page: Option<Page>,
+    /// The ids of the pictures that it shows, of those that came with it.
+    pub shown: Vec<String>,
+    pub is_designed: bool,
     pub unsubscribe: Option<Stop>,
     /// Whether a service brought it. Each one on the way writes that into the mail, and whoever sent it cannot prevent it.
     pub was_delivered: bool,
@@ -104,13 +111,25 @@ fn mime_of(part: &MessagePart<'_>) -> String {
     kind.unwrap_or_else(|| "application/octet-stream".into()).to_lowercase()
 }
 
-/// The files of a mail, and whether each is only a picture within its page, such as the logo in a signature.
-fn attached<'m>(mail: &'m Message<'m>) -> Vec<(MessagePart<'m>, bool)> {
-    let is_in_page = |part: &MessagePart<'_>| {
-        let is_picture = part.content_type().is_some_and(|kind| kind.ctype().eq_ignore_ascii_case("image"));
-        is_picture && part.content_id().is_some() && (part.is_inline() || part.attachment_name().is_none())
-    };
-    mail.attachments().map(|part| (part, is_in_page(&part))).collect()
+static CID: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"(?i)["'(=]\s*cid:([^"'()<>\s]+)"#).expect("the pattern is right"));
+
+/// The ids of the pictures that a page shows, of those that came with it.
+fn shown(html: &str) -> Vec<String> {
+    CID.captures_iter(html).map(|found| found[1].replace("%40", "@")).collect()
+}
+
+/// Whether something that came with a mail is only there for its page, such as the logo in a signature. Some programs give
+/// an id to everything, so what counts is that the page has it.
+pub fn is_in_page(mime: &str, id: Option<&str>, shown: &[String]) -> bool {
+    let id = id.map(|id| id.trim().trim_matches(['<', '>']));
+    mime.starts_with("image/") && id.is_some_and(|id| shown.iter().any(|known| known == id))
+}
+
+/// Everything in a mail besides its words, in order. Pictures that stand between the words are part of the text for some
+/// programs, and of the files for people.
+fn attached<'m>(mail: &'m Message<'m>) -> Vec<MessagePart<'m>> {
+    mail.parts().filter(|part| !part.is_multipart() && (part.is_attachment() || !part.is_text())).collect()
 }
 
 /// The content of one of its files, by its [`MailFile::index`]. The service may have counted them in another way when it
@@ -118,9 +137,9 @@ fn attached<'m>(mail: &'m Message<'m>) -> Vec<(MessagePart<'m>, bool)> {
 pub fn file(raw: &[u8], index: u32, name: &str) -> Option<(MailFile, Vec<u8>)> {
     let mail = MessageParser::default().parse(raw)?;
     let parts = attached(&mail);
-    let is_it = |at: &usize| parts.get(*at).is_some_and(|(part, _)| name_of(part, *at) == name);
+    let is_it = |at: &usize| parts.get(*at).is_some_and(|part| name_of(part, *at) == name);
     let at = Some(index as usize).filter(is_it).or_else(|| (0..parts.len()).find(is_it)).unwrap_or(index as usize);
-    let (part, _) = parts.into_iter().nth(at)?;
+    let part = parts.into_iter().nth(at)?;
     let content = match part.nested() {
         Some(nested) => nested.raw().to_vec(),
         None => part.decoded().into_owned(),
@@ -129,47 +148,39 @@ pub fn file(raw: &[u8], index: u32, name: &str) -> Option<(MailFile, Vec<u8>)> {
     Some((MailFile { index, name, mime, size: content.len() as u64 }, content))
 }
 
-/// The page of a mail as its sender designed it, with its own pictures and nothing from anywhere else.
-pub fn page(raw: &[u8]) -> Option<String> {
-    let mail = MessageParser::default().parse(raw)?;
+/// The page of a mail as its sender designed it.
+pub fn page(raw: &[u8]) -> Option<Page> {
+    page_of(&MessageParser::default().parse(raw)?).map(|(page, _)| page)
+}
+
+/// Also the ids of the pictures that it shows, of those that came with it.
+fn page_of(mail: &Message<'_>) -> Option<(Page, Vec<String>)> {
     mail.html_body().find(|part| part.is_content_type("text", "html"))?;
-    let mut html = mail.html_bodies().collect::<Vec<_>>().join("<hr>");
-    for (part, _) in attached(&mail) {
-        let (Some(id), mime) = (part.content_id(), mime_of(&part)) else { continue };
-        if mime.starts_with("image/") && !mime.contains("svg") && html.contains(id) {
-            let data = format!("data:{mime};base64,{}", data_encoding::BASE64.encode(&part.decoded()));
-            html = html.replace(&format!("cid:{id}"), &data);
-        }
+    let html = mail.html_bodies().collect::<Vec<_>>().join("<hr>");
+    let shown = shown(&html);
+    let pictures = attached(mail).into_iter().filter_map(|part| {
+        let (id, mime) = (part.content_id()?.trim_matches(['<', '>']), mime_of(&part));
+        let is_shown = is_in_page(&mime, Some(id), &shown) && !mime.contains("svg");
+        is_shown.then(|| (id.to_owned(), part.decoded().into_owned()))
+    });
+    Some((Page::new(&html, pictures.collect())?, shown))
+}
+
+/// Whether a picture within a page is one that somebody wanted to show, and not the logo below their name. Whoever only sees
+/// the words finds it among the files.
+pub fn is_pasted(is_designed: bool, size: u64) -> bool {
+    !is_designed && size >= 20_000
+}
+
+/// Whether somebody designed it, so that its words alone are not what they wanted to show. What people write to each other
+/// also has a page, in which their program put nothing but a font.
+fn is_designed(page: &Page, is_automatic: bool, is_answer: bool) -> bool {
+    let tables = page.html.matches("<table").count();
+    let has_looks = !page.pictures.is_empty() || page.html.contains("bgcolor") || page.html.contains("background");
+    match is_automatic {
+        true => tables > 0 && has_looks || page.html.contains("<img"),
+        false => !is_answer && tables > 2 && has_looks,
     }
-    let mut cleaner = ammonia::Builder::default();
-    cleaner
-        .rm_clean_content_tags(["style"])
-        .add_tags(["style", "font", "center"])
-        .add_generic_attributes([
-            "style",
-            "class",
-            "id",
-            "align",
-            "valign",
-            "width",
-            "height",
-            "bgcolor",
-            "color",
-            "face",
-            "border",
-            "cellpadding",
-            "cellspacing",
-        ])
-        .add_url_schemes(["data"])
-        .link_rel(Some("noopener noreferrer nofollow"));
-    let html = cleaner.clean(&html);
-    // Pictures from elsewhere would tell the sender that somebody reads this, when and where.
-    Some(format!(
-        "<!doctype html><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src \
-         'none'; img-src data:; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'\"><meta \
-         name=\"referrer\" content=\"no-referrer\"><title>{}</title>{html}",
-        ammonia::clean_text(&line(mail.subject().unwrap_or_default()))
-    ))
 }
 
 /// Addresses that nobody reads.
@@ -247,10 +258,13 @@ impl Content {
             reply_to: vec![],
             subject: String::new(),
             at: None,
-            text: "This mail is damaged and cannot be read.".into(),
+            text: "This email is damaged and can't be read.".into(),
             quoted: String::new(),
             files: vec![],
             has_page: false,
+            page: None,
+            shown: vec![],
+            is_designed: false,
             unsubscribe: None,
             was_delivered: true,
             kind: Kind::Updates,
@@ -282,7 +296,7 @@ pub fn read(raw: &[u8]) -> Option<Content> {
         format!("{}@made-up.homehub", &blake3::hash(head).to_hex()[..32])
     });
 
-    let page = mail
+    let html = mail
         .html_body()
         .any(|part| part.is_content_type("text", "html"))
         .then(|| mail.html_bodies().collect::<Vec<_>>().join("\n"));
@@ -293,7 +307,7 @@ pub fn read(raw: &[u8]) -> Option<Content> {
             });
         text::from_plain(&mail.text_bodies().collect::<Vec<_>>().join("\n\n"), is_flowed)
     };
-    let from_page = page.as_deref().map(text::from_page).filter(|text| !text.is_empty());
+    let from_page = html.as_deref().map(text::from_page).filter(|text| !text.is_empty());
     let whole = from_page.unwrap_or_else(plain);
     let (mut text, mut quoted) = whole.split();
     if PASSED_ON.is_match(&subject) || text.is_empty() {
@@ -320,8 +334,15 @@ pub fn read(raw: &[u8]) -> Option<Content> {
     } else {
         Kind::ForYou
     };
-    let files = attached(&mail).into_iter().enumerate().filter(|(_, (_, is_in_page))| !is_in_page);
-    let files = files.map(|(index, (part, _))| MailFile {
+    let (page, shown) = page_of(&mail).unzip();
+    let shown = shown.unwrap_or_default();
+    let is_answer = mail.in_reply_to().is_some() || !quoted.is_empty();
+    let is_designed = page.as_ref().is_some_and(|page| is_designed(page, is_automatic, is_answer));
+    let is_file = |part: &MessagePart<'_>| {
+        !is_in_page(&mime_of(part), part.content_id(), &shown) || is_pasted(is_designed, part.decoded_len() as u64)
+    };
+    let files = attached(&mail).into_iter().enumerate().filter(|(_, part)| is_file(part));
+    let files = files.map(|(index, part)| MailFile {
         index: index as u32,
         name: name_of(&part, index),
         mime: mime_of(&part),
@@ -338,6 +359,9 @@ pub fn read(raw: &[u8]) -> Option<Content> {
         quoted: cut(quoted),
         files: files.collect(),
         has_page: page.is_some(),
+        page,
+        shown,
+        is_designed,
         unsubscribe: unsubscribe(&mail),
         was_delivered: ["Received", "Delivered-To", "Return-Path"].into_iter().any(has),
         from,
@@ -408,11 +432,42 @@ mod tests {
     }
 
     #[test]
-    fn a_page_reaches_nowhere() {
-        let raw = "From: a@b.example\r\nSubject: </title><script>\r\nContent-Type: text/html\r\n\r\n\
-            <meta http-equiv=refresh content='0;url=https://spy.example'><script>x()</script><p style='color:red' onclick='x()'>Hi</p>";
-        let page = page(raw.as_bytes()).unwrap();
-        assert!(!page.contains("<script") && !page.contains("refresh") && !page.contains("onclick"), "{page}");
-        assert!(page.contains("color:red") && page.contains("default-src 'none'"));
+    fn pictures_that_came_with_a_mail_are_in_its_page() {
+        let raw = "From: a@b.example\r\nSubject: Sale\r\nContent-Type: multipart/related; boundary=x\r\n\r\n--x\r\n\
+            Content-Type: text/html\r\n\r\n<img src=\"cid:sea@b\"><p style=\"background:url('cid:sky@b')\">Hi</p>\r\n--x\r\n\
+            Content-Type: image/png\r\nContent-Disposition: inline\r\nContent-ID: <sea@b>\r\n\
+            Content-Transfer-Encoding: base64\r\n\r\nc2Vh\r\n--x\r\n\
+            Content-Type: image/png; name=sky.png\r\nContent-ID: <sky@b>\r\n\
+            Content-Transfer-Encoding: base64\r\n\r\nc2t5\r\n--x--\r\n";
+        for kind in ["related", "mixed"] {
+            let raw = raw.replace("related", kind);
+            let page = page(raw.as_bytes()).unwrap();
+            let own: Vec<_> = page.own.iter().map(|(_, content)| content.as_slice()).collect();
+            assert_eq!(own, [b"sea", b"sky"], "{kind}: {}", page.html);
+            assert_eq!(read(raw.as_bytes()).unwrap().files, []);
+        }
+    }
+
+    #[test]
+    fn photos_between_the_words_are_files() {
+        // This is how phones send them.
+        let raw = "From: a@b.example\r\nSubject: The sea\r\nContent-Type: multipart/mixed; boundary=x\r\n\r\n--x\r\n\
+            Content-Type: text/plain\r\n\r\nLook!\r\n--x\r\n\
+            Content-Type: image/jpeg; name=IMG_1.jpeg\r\nContent-Disposition: inline; filename=IMG_1.jpeg\r\n\
+            Content-Id: <0A1B@icloud.example>\r\nContent-Transfer-Encoding: base64\r\n\r\nc2Vh\r\n--x\r\n\
+            Content-Type: text/plain\r\n\r\nSent from my phone\r\n--x--\r\n";
+        let read = read(raw.as_bytes()).unwrap();
+        assert_eq!(read.files.iter().map(|file| file.name.as_str()).collect::<Vec<_>>(), ["IMG_1.jpeg"]);
+        assert_eq!(file(raw.as_bytes(), read.files[0].index, "IMG_1.jpeg").unwrap().1, b"sea");
+        assert!(read.text.contains("Look!") && read.text.contains("Sent from my phone"), "{}", read.text);
+    }
+
+    #[test]
+    fn what_somebody_designed_is_told_apart() {
+        let html = |head: &str, html: &str| mail(&format!("From: a@b.example\nSubject: Hi\n{head}Content-Type: text/html"), html);
+        let table = "<table bgcolor=#eeeeee><tr><td>Sale</td></tr></table>";
+        assert!(html("List-Id: <news>\n", table).is_designed && !html("", table).is_designed);
+        assert!(html("", &table.repeat(3)).is_designed && !html("In-Reply-To: <x@y>\n", &table.repeat(3)).is_designed);
+        assert!(!html("List-Id: <news>\n", "<p>Hi<img width=1 height=1 src='https://x.example/a.gif'></p>").is_designed);
     }
 }

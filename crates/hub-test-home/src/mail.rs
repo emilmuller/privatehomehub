@@ -11,7 +11,6 @@ use hub_pretend_mail::{PretendMail, Skills};
 use jiff::{Span, ToSpan, ZonedDateTime, civil::time};
 use mail_builder::{MessageBuilder, headers::message_id::MessageId, headers::raw::Raw};
 use serde_json::{Value, json};
-use uuid::Uuid;
 
 use crate::{
     family::{Family, PASSWORD},
@@ -72,6 +71,11 @@ const SOUPS: &str = include_str!("mail/soups.html");
 const INVOICE: &str = include_str!("mail/invoice.html");
 const PARCEL: &str = include_str!("mail/parcel.html");
 const SLOPES: &str = include_str!("mail/slopes.html");
+/// What is in those pages, by the names that they have for it.
+const PICTURES: &[(&str, &str, &[u8])] = &[
+    ("logo@fjellco", "image/png", include_bytes!("mail/logo.png")),
+    ("slopes@fjellco", "image/jpeg", include_bytes!("mail/slopes.jpg")),
+];
 
 const KARI: (&str, &str) = ("Kari Holm", "kari@holm.example");
 const ERIK: (&str, &str) = ("Erik Lund", "erik.lund@havna.example");
@@ -285,6 +289,11 @@ pub async fn fill(family: &Family, post: &PretendMail) -> anyhow::Result<()> {
 /// What somebody has who uses mail every day: labels, rules, templates, and something that waits. Only in a new home:
 /// these would also touch a real mailbox that somebody has added.
 async fn arrange(bob: &Session, now: &ZonedDateTime) -> anyhow::Result<()> {
+    let all = bob.mail_threads(&FindThreads::default()).await?.threads;
+    let about = |subject: &str| {
+        let found = all.iter().find(|line| line.subject.ends_with(subject));
+        found.map(|line| line.id).with_context(|| format!("there is no mail about “{subject}”"))
+    };
     let mut labels = vec![];
     for name in ["Family", "School", "House", "Travel"] {
         labels.push(bob.add_mail_label(&NewLabel { name: name.into(), color: None }).await?.id);
@@ -298,7 +307,7 @@ async fn arrange(bob: &Session, now: &ZonedDateTime) -> anyhow::Result<()> {
         ("The window in the hall", house),
         ("Your train to Bergen", travel),
     ] {
-        bob.change_mail(vec![about(subject, bob).await?], Change::Label { label, on: true }).await?;
+        bob.change_mail(vec![about(subject)?], Change::Label { label, on: true }).await?;
     }
     let rules = [
         (
@@ -343,8 +352,7 @@ async fn arrange(bob: &Session, now: &ZonedDateTime) -> anyhow::Result<()> {
         let day = now.date().saturating_add(Span::new().days(days));
         anyhow::Ok(day.to_datetime(time(8, 0, 0, 0)).to_zoned_datetime(now.time_zone().clone())?.timestamp())
     };
-    let library = about("The library misses three books", bob).await?;
-    bob.change_mail(vec![library], Change::Snooze(Some(morning(3)?))).await?;
+    bob.change_mail(vec![about("The library misses three books")?], Change::Snooze(Some(morning(3)?))).await?;
     let mailbox = bob.mailboxes().await?.first().context("bob has a mailbox")?.id;
     let person = |(name, address): (&str, &str)| Party { name: name.into(), address: address.into() };
     let drafts = [
@@ -377,24 +385,13 @@ async fn connect(person: &Session, address: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Until the pretend AI has looked at all of it.
-/// The mail with this subject, as soon as it has come. Every folder is fetched by itself, and the inbox may be ready first.
-async fn about(subject: &str, person: &Session) -> anyhow::Result<Uuid> {
-    for _ in 0..150 {
-        let threads = person.mail_threads(&FindThreads::default()).await?.threads;
-        if let Some(found) = threads.iter().find(|line| line.subject.ends_with(subject)) {
-            return Ok(found.id);
-        }
-        tokio::time::sleep(Duration::from_millis(200)).await;
-    }
-    anyhow::bail!("there is no mail about “{subject}”")
-}
-
+/// Until all of it is here, and the pretend AI has looked at the inbox.
 async fn wait_for_sorting(person: &Session) -> anyhow::Result<()> {
     for _ in 0..150 {
+        let is_here = person.mailboxes().await?.iter().all(|mailbox| mailbox.state == MailboxState::Current);
         let find = FindThreads { place: Place::Inbox(None), ..Default::default() };
         let found = person.mail_threads(&find).await?.threads;
-        if found.len() > 12 && found.iter().all(|line| line.gist.is_some()) {
+        if is_here && found.len() > 12 && found.iter().all(|line| line.gist.is_some()) {
             return Ok(());
         }
         tokio::time::sleep(Duration::from_millis(200)).await;
@@ -442,6 +439,9 @@ impl Letter {
         }
         if let Some(html) = self.html {
             mail = mail.html_body(html);
+            for (name, mime, content) in PICTURES.iter().filter(|(name, ..)| html.contains(name)) {
+                mail = mail.inline(*mime, *name, *content);
+            }
         }
         if let Some((name, mime, content)) = self.file {
             mail = mail.attachment(mime, name, content);

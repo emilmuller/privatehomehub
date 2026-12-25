@@ -575,6 +575,7 @@ mod tests {
             quoted: String::new(),
             files: Json(vec![]),
             has_page: false,
+            is_designed: false,
             unsubscribe: None,
             is_automatic: false,
             is_mine: false,

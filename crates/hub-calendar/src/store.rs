@@ -1,4 +1,4 @@
-//! Calendars and events in one database: the one of the family or the private one of a person.
+//! Calendars and events in one database: the one of the family, or the private one of a person or a circle.
 
 use std::collections::{HashMap, HashSet};
 
@@ -349,6 +349,8 @@ impl Store {
             Audience::Private => {
                 self.add_calendar(calendar("Personal", "#7B61D9", None, CalendarContent::Events)).await?;
             }
+            // Somebody puts one here when they need it.
+            Audience::Circle(_) => {}
         }
         Ok(())
     }

@@ -22,10 +22,10 @@ impl Export<'_> {
     /// Photos, videos and files, in the folders that people know from Explorer.
     pub async fn files(&mut self, to: &Path) -> Result<(), Error> {
         let tree = self.session.tree(None).await?;
-        let wanted = |item: &TreeItem| item.space == Audience::Private || self.wanted.shared;
+        let wanted = |item: &TreeItem| item.space != Audience::Home || self.wanted.shared;
         let mut items: HashMap<Uuid, TreeItem> =
             tree.items.into_iter().filter(wanted).map(|item| (item.id, item)).collect();
-        let layout = Layout::new(&items, |_| None, &HashMap::new(), &HashSet::new());
+        let layout = Layout::new(&items, &tree.spaces, |_| None, &HashMap::new(), &HashSet::new());
         let mut places: Vec<(PathBuf, Uuid)> = items.keys().map(|id| (place(&layout, *id), *id)).collect();
         places.sort();
 

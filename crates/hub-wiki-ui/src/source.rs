@@ -5,7 +5,7 @@ use std::rc::Rc;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, SharedString, Window, div, px};
 use hub_app::{Go, Reference, icon_of_kind, words::capital};
-use hub_client::protocol::wiki::WikiSource;
+use hub_client::protocol::{Audience, wiki::WikiSource};
 use hub_elements_ui::links::is_safe;
 use hub_ui::{ActiveStyle, Icon, StyledText};
 use jiff::tz::TimeZone;
@@ -63,7 +63,7 @@ pub fn details(source: &WikiSource) -> SharedString {
 pub fn said(talk: Uuid, message: Option<Uuid>, is_chat: bool, cx: &App) -> Option<Go> {
     let (source, kind) = if is_chat { ("messages", "chat") } else { ("conversations", "conversation") };
     let (source, kind) = (source.into(), kind.into());
-    Reference { source, id: talk, kind, part: message, at: None, is_own: false }.way(cx)
+    Reference { source, id: talk, kind, part: message, at: None, audience: Audience::Home }.way(cx)
 }
 
 /// Opens it. `None` for what there is only in the wiki.
@@ -80,7 +80,7 @@ pub fn way(source: &WikiSource, cx: &App) -> Option<Go> {
         kind: source.kind.clone(),
         part: None,
         at: source.at,
-        is_own: false,
+        audience: Audience::Home,
     };
     reference.way(cx)
 }
