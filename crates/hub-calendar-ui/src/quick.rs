@@ -6,7 +6,7 @@ use gpui_kit::{App, Context, Div, Entity, EventEmitter, SharedString, Stateful, 
 use hub_app::{Account, HubIs, failure, online, seen_by, seen_by_icon};
 use hub_client::protocol::{Audience, Person, calendar::*};
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Icon, OnGlass, Picture, Style, StyledText, fitting_icon, glass, high, in_front,
+    ActiveStyle, Avatar, Button, Icon, OnGlass, Picture, StyledText, fitting_icon, glass, high, in_front,
     motion::Opens, progress_ring, region,
 };
 use jiff::{ZonedDateTime, civil::Date};

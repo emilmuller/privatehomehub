@@ -105,8 +105,6 @@ impl Shown {
 /// The picture out of focus, for whatever is made of glass.
 pub(crate) struct Glazed {
     pub picture: Arc<RenderImage>,
-    /// How large the picture is in the window.
-    pub size: Size<Pixels>,
     /// What the picture melts into, and what the one before it did.
     pub foot: Option<Foot>,
     pub before: Option<Foot>,
@@ -391,9 +389,9 @@ impl Backdrop {
                 let scene = this.photo.as_ref().map(|scene| (scene.picture.clone(), scene.people));
                 let still = || Some((this.scene.as_ref()?.live.read(cx).still()?, None));
                 let (picture, people) = scene.or_else(still)?;
-                Some((picture, this.lie(people), this.size, this.count))
+                Some((picture, this.lie(people), this.count))
             });
-            let Ok(Some((picture, lie, size, turn))) = asked else { return };
+            let Ok(Some((picture, lie, turn))) = asked else { return };
             let painted = cx.background_executor().spawn(async move { frost(&picture, lie) });
             let Frost { picture: glazed, foot, shade } = painted.await;
             this.update(cx, |this, cx| {
@@ -403,7 +401,7 @@ impl Backdrop {
                 // Another picture melts softly into the place of the one before. The same one at another size is there.
                 let before =
                     old.as_mut().and_then(|old| if old.turn == turn { old.before.take() } else { old.foot.take() });
-                let glazed = Glazed { picture: glazed, size, foot, before, turn };
+                let glazed = Glazed { picture: glazed, foot, before, turn };
                 cx.default_global::<Frosted>().0.insert(this.window, glazed);
                 if let Some(old) = old {
                     old.gone(cx);
