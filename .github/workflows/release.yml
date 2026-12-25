@@ -1,51 +1,166 @@
 name: Release
 
-run-name: Space
+run-name: ${{ inputs.version && format('Version {0}', inputs.version) || 'Test build' }}
 
+# Builds a version for every system. All of it goes into a draft that only the owner of this repository sees. No hub
+# accepts it before it is signed, see scripts/release.ps1, with a key that GitHub never gets. GitHub adds the tag to the
+# commit when the draft is published.
+#
+# Without a version, it builds and tests the same things and keeps nothing.
 on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Not used here"
+        description: "Version, such as 0.2.0. Empty for a test build"
 
 permissions:
-  contents: read
+  contents: write
+  # For the proof that this workflow has built a file, and from what.
+  id-token: write
+  attestations: write
+
+env:
+  CARGO_TERM_COLOR: always
+  VERSION: ${{ inputs.version }}
 
 jobs:
-  space:
+  # At the same time as the builds, which take as long. scripts/release.ps1 signs nothing before all of it has passed.
+  test:
+    uses: ./.github/workflows/tests.yml
+
+  draft:
+    if: inputs.version
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Make a draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || ! grep -qxF "## $VERSION" NEWS.md; then
+            echo "::error::NEWS.md has no version $VERSION"
+            exit 1
+          fi
+          case "$(gh release view "v$VERSION" --json isDraft --jq .isDraft || true)" in
+            false)
+              echo "::error::Version $VERSION is public already"
+              exit 1
+              ;;
+            # From an earlier try, maybe of another commit.
+            true) gh release delete "v$VERSION" --yes ;;
+          esac
+          gh release create "v$VERSION" --draft --target "$GITHUB_SHA" \
+            --title "Private Home Hub $VERSION" --notes "Not signed yet."
+
+  build:
+    needs: draft
+    # A test build has no draft.
+    if: ${{ !cancelled() && needs.draft.result != 'failure' }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: "3", level: "3", panic: unwind, config: "profile.release.lto=\"thin\"" }
-          - { name: "2", level: "2", panic: unwind, config: "profile.release.lto=\"thin\"" }
-          - { name: "2 and abort", level: "2", panic: abort, config: "profile.release.lto=\"thin\"" }
-          - { name: "2, others s", level: "2", panic: unwind, config: "profile.release.package.\"*\".opt-level=\"s\"" }
-          - { name: "s", level: s, panic: unwind, config: "profile.release.lto=\"thin\"" }
-    name: ${{ matrix.name }}
-    runs-on: windows-2025
+          - { on: windows-2025, target: x86_64-pc-windows-msvc }
+          # The oldest ones, so that the programs also start on systems that are a few years old.
+          - { on: ubuntu-22.04, target: x86_64-unknown-linux-gnu }
+          - { on: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu }
+    runs-on: ${{ matrix.on }}
     timeout-minutes: 150
+    env:
+      HOMEHUB_VERSION: ${{ inputs.version || '0.0.0-test' }}
+      # A Windows that nobody installed anything on does not have the libraries of the compiler.
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
     defaults:
       run:
         shell: bash
-    env:
-      CARGO_TERM_COLOR: never
-      HOMEHUB_VERSION: 0.0.0-test
-      CARGO_PROFILE_RELEASE_OPT_LEVEL: ${{ matrix.level }}
-      CARGO_PROFILE_RELEASE_PANIC: ${{ matrix.panic }}
-      CONFIG: ${{ matrix.config }}
     steps:
       - uses: actions/checkout@v7
+
+      # Without a cache, so that nothing but this version gets into it.
       - name: Build
+        env:
+          TARGET: ${{ matrix.target }}
         run: |
-          export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS="-C target-feature=+crt-static -C link-arg=/map:$(cygpath -m "$RUNNER_TEMP")/app.map"
-          cargo build --release --locked --bin homehub --config "$CONFIG"
-          ls -l target/release/homehub.exe
+          programs="--bin homehub-server --bin homehub-background"
+          case "$TARGET" in *windows*) programs="$programs --bin homehub" ;; esac
+          cargo build --release --locked $programs
+          # It packs with the highest level, which takes long without this.
+          cargo build --release --locked --bin homehub-release
+
+      - name: Get the libraries of Microsoft that PostgreSQL needs
+        if: runner.os == 'Windows'
+        run: |
+          studio="$("/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe" -latest -products '*' -property installationPath)"
+          libraries="$(ls -d "$(cygpath "$studio")"/VC/Redist/MSVC/*/x64/Microsoft.VC*.CRT | sort -V | tail -1)"
+          cp "$libraries"/{msvcp140,vcruntime140,vcruntime140_1}.dll target/release/
+
+      # On a computer that never had one, the way people do it.
+      - name: Install, start and stop a hub
+        env:
+          HOMEHUB_PROGRAMS: ${{ runner.temp }}/hub/programs
+          HOMEHUB_DATA: ${{ runner.temp }}/hub/data
+          HOMEHUB_UNLISTED: "true"
+          HOMEHUB_HOMES_ONLY_HERE: "true"
+        run: |
+          # Not shown, because it has the link that makes somebody the owner.
+          if ! target/release/homehub-server install --no-automatic-start > "$RUNNER_TEMP/output" 2>&1; then
+            grep -v homehub: "$RUNNER_TEMP/output"
+            cat "$HOMEHUB_DATA"/logs/*
+            exit 1
+          fi
+          cat "$HOMEHUB_DATA"/logs/*
+          "$HOMEHUB_PROGRAMS/homehub-server" stop
+
       - name: Pack
+        env:
+          TARGET: ${{ matrix.target }}
         run: |
-          cargo build --locked --bin homehub-release
-          target/debug/homehub-release pack --target x86_64-pc-windows-msvc --from target/release --to out --part app
+          pack="target/release/homehub-release pack --target $TARGET --from target/release --to out"
+          $pack --part hub
+          case "$TARGET" in
+            *windows*)
+              $pack --part app
+              # The installer has the package in it.
+              HOMEHUB_APP_PACKAGE="$(cygpath -m "$PWD/out/private-home-hub-app-$TARGET.tar.zst")" \
+                cargo build --release --locked --bin homehub-setup
+              cp target/release/homehub-setup.exe out/PrivateHomeHubSetup.exe
+              ;;
+            *)
+              gzip -9 < target/release/homehub-server > "out/homehub-server-$TARGET.gz"
+              ;;
+          esac
           ls -l out
-      - name: Space
-        if: always()
-        run: python .github/space.py target/release/homehub.exe "$(cygpath -m "$RUNNER_TEMP")/app.map"
+
+      - name: Install, open and uninstall the app
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          HOMEHUB_PROGRAMS: ${{ runner.temp }}\app\programs
+          HOMEHUB_APP_DATA: ${{ runner.temp }}\app\data
+        run: |
+          $app = "$env:HOMEHUB_PROGRAMS\homehub.exe"
+          Start-Process out\PrivateHomeHubSetup.exe
+          $window = $null
+          foreach ($second in 1..60) {
+              Start-Sleep 1
+              $window = Get-Process homehub -ErrorAction Ignore | Where-Object { $_.Path -eq $app -and $_.MainWindowHandle }
+              if ($window) { break }
+          }
+          Get-ChildItem $env:HOMEHUB_PROGRAMS | Format-Table Name, Length
+          if (-not $window) { throw 'The app did not open' }
+          Write-Host "The window was there after $second s"
+          Start-Process $app '--quit' -Wait
+          Start-Process $app '--uninstall', '--quiet' -Wait
+          if (Test-Path $app) { throw 'The app is still installed' }
+
+      - uses: actions/attest-build-provenance@v4
+        if: inputs.version
+        with:
+          subject-path: out/*
+
+      - name: Put it into the draft
+        if: inputs.version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "v$VERSION" out/* --clobber
