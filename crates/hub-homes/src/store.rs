@@ -144,6 +144,13 @@ impl Store {
         Ok(())
     }
 
+    pub async fn silent_for(&self, days: i32) -> Result<Vec<Uuid>> {
+        Ok(sqlx::query_scalar("select id from homes where seen_at < now() - make_interval(days => $1)")
+            .bind(days)
+            .fetch_all(&self.0)
+            .await?)
+    }
+
     /// They ended it. What was shared with them is over, and what waits for them will not go anywhere.
     pub async fn ended(&self, home: Uuid) -> Result<()> {
         let mut tx = self.0.begin().await?;

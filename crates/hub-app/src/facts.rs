@@ -145,6 +145,11 @@ impl OtherHomes {
         found.map_or("Another home".into(), |home| home.name.clone().into())
     }
 
+    /// Whether the hub of the home with this name doesn't respond at the moment.
+    pub fn is_offline(name: &str, cx: &App) -> bool {
+        Self::all(cx).iter().any(|home| home.name == name && matches!(home.state, HomeState::Away { .. }))
+    }
+
     /// The names of those that see something of this home, as far as whoever is signed in may know.
     pub fn who_see(area: &str, item: Uuid, cx: &App) -> Vec<SharedString> {
         let item = item.to_string();
