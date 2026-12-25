@@ -7,7 +7,7 @@ use hub_protocol::{
     ai::SkillName,
     wiki::{WikiPage, WikiSource},
 };
-use hub_wiki::{Ask, Cite, Evidence, Place, Sight, Step, WikiError, Write};
+use hub_wiki::{Ask, Cite, Evidence, Place, Sight, Step, WikiError, Write, has_id};
 use jiff::{civil::Date, tz::TimeZone};
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -474,10 +474,30 @@ fn cleared(steps: Vec<StepInput>, is_new: bool) -> Vec<StepInput> {
         if let Some(line) = step.line.filter(|_| matches!(step.r#do, Do::Replace)) {
             step.text = step.text.strip_prefix(&format!("{line}: ")).map(str::to_owned).unwrap_or(step.text);
         }
-        step.text.truncate(without_marks(&step.text).len());
+        step.text = without_marks(&without_ids(&step.text)).to_owned();
         cleared.push(step);
     }
     cleared
+}
+
+/// Without the ids of sources in brackets, as in `Allergic to nuts (memo 019b…)`. They belong into the sources of the step.
+fn without_ids(line: &str) -> String {
+    let mut clean = String::new();
+    let mut rest = line;
+    while let Some(at) = rest.find(['[', '(']) {
+        let (before, group) = rest.split_at(at);
+        clean += before;
+        let end = group.find(if group.starts_with('[') { ']' } else { ')' }).map_or(group.len(), |end| end + 1);
+        // Behind words in brackets, it is the address that they lead to.
+        if has_id(&group[..end]) && !clean.ends_with(']') {
+            clean.truncate(clean.trim_end().len());
+            rest = &group[end..];
+        } else {
+            clean += &group[..1];
+            rest = &group[1..];
+        }
+    }
+    clean + rest
 }
 
 /// Without the numbers of sources at the end, as in `Allergic to nuts [1][2]`.
@@ -537,6 +557,16 @@ mod tests {
             ("[1]", "[1]"),
         ] {
             assert_eq!(without_marks(line), clean);
+        }
+        let id = "019b3c5e-7a41-7f02-9d3e-5b1c2f4a6e80";
+        for (line, clean) in [
+            ("Allergic to nuts [ID].", "Allergic to nuts."),
+            ("- Allergic (memo ID) to [[nuts]] (all of them)", "- Allergic to [[nuts]] (all of them)"),
+            ("Allergic to nuts [ID, ID", "Allergic to nuts"),
+            ("See [the form](https://a.example/ID)", "See [the form](https://a.example/ID)"),
+            ("The number is ID", "The number is ID"),
+        ] {
+            assert_eq!(without_ids(&line.replace("ID", id)), clean.replace("ID", id));
         }
         let step = |r#do, line, text: &str| StepInput {
             r#do,

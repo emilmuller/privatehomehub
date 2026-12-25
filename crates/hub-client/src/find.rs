@@ -1,4 +1,5 @@
-use hub_protocol::search::{Find, Finds, ModelServer, SearchModels, SearchStatus};
+use hub_protocol::search::{Entry, Find, Finds, ModelServer, Named, SearchModels, SearchStatus};
+use uuid::Uuid;
 
 use crate::{Error, Session};
 
@@ -6,6 +7,11 @@ impl Session {
     /// Looks through everything in the hub that this person may see.
     pub async fn find(&self, find: &Find) -> Result<Finds, Error> {
         self.post("/search", find).await
+    }
+
+    /// Everything that the hub can tell about one thing.
+    pub async fn entry(&self, source: &str, id: Uuid) -> Result<Entry, Error> {
+        self.ask("/search/entry", &Named { source: source.to_owned(), id }).await
     }
 
     /// Which models the search uses, and how far they are. Only for administrators.

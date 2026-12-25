@@ -615,6 +615,7 @@ fn question(call: &StoredCall) -> Option<String> {
     match call.waits_for.as_ref()? {
         WaitsFor::Approval { question, .. } | WaitsFor::Question { question, .. } => Some(question.clone()),
         WaitsFor::Preview { summary, .. } => Some(summary.clone()),
+        WaitsFor::TakeOver { what, .. } => Some(what.clone()),
         WaitsFor::Computer { .. } => None,
     }
 }

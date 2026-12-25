@@ -15,6 +15,7 @@ mod delegate;
 mod detail;
 mod element;
 mod elsewhere;
+mod event;
 mod find;
 mod house;
 mod hub;
@@ -28,6 +29,7 @@ mod mail_invitation;
 mod map;
 mod memory;
 mod message;
+mod needs_yes;
 mod page;
 mod past;
 mod piece;
@@ -46,6 +48,7 @@ mod whereabouts;
 mod words;
 
 pub use ask::AnswerFor;
+pub use browser::BrowserTakeOver;
 pub use calendar::coming_up;
 pub use data::{look, shape};
 pub use element::{known as known_elements, tag_of as element_tag};
@@ -56,8 +59,7 @@ pub use piece::{SHOW, is_end, title as shown_title, touch, words as shown_words}
 pub use place::{NOTHING_YET, Place, Spot};
 pub use plugin::known as known_plugins;
 pub use suggest::{ReportInput, SuggestInput};
-pub use toolbox::{DATA, HOUSE, OPEN_TOOLS, Open, PLUGINS, SCREENS, definitions, opened_by};
-pub use web::Web;
+pub use toolbox::{BROWSER, DATA, HOUSE, OPEN_TOOLS, Open, PLUGINS, SCREENS, definitions, opened_by};
 pub use words::Words;
 
 use std::{
@@ -82,6 +84,7 @@ use uuid::Uuid;
 use crate::{
     account::{Account, WorksFor, lock},
     books::{Extras, Origin, Talk},
+    deeds,
     groups::listed,
     hidden,
     previews::Planned,
@@ -286,8 +289,8 @@ trait Job: Send + Sync + 'static {
     }
 
     /// Set when somebody else does the job. Then `run` is not called and their answer is the result.
-    fn waits_for(_work: &Work, _input: &Self::Input) -> Option<WaitsFor> {
-        None
+    fn waits_for(_work: &Work, _input: &Self::Input) -> impl Future<Output = Result<Option<WaitsFor>, Failure>> + Send {
+        async { Ok(None) }
     }
 
     /// What leaves the home with it, for the page Activity. Asked right before it runs.
@@ -311,7 +314,7 @@ pub trait Tool: Send + Sync {
     fn look<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Option<Look>, Failure>>;
     fn unasked(&self) -> Option<Area>;
     fn cannot_undo(&self, work: &Work, input: &Value) -> Result<Option<String>, Failure>;
-    fn waits_for(&self, work: &Work, input: &Value) -> Result<Option<WaitsFor>, Failure>;
+    fn waits_for<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Option<WaitsFor>, Failure>>;
     fn preview<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Option<Shown>, Failure>>;
     fn sent<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Vec<Sent>, Failure>>;
     fn run<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Output, Failure>>;
@@ -421,8 +424,8 @@ impl<J: Job> Tool for Hidden<J> {
         Ok(J::cannot_undo(work, &read(input)?))
     }
 
-    fn waits_for(&self, work: &Work, input: &Value) -> Result<Option<WaitsFor>, Failure> {
-        Ok(J::waits_for(work, &read(input)?))
+    fn waits_for<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Option<WaitsFor>, Failure>> {
+        Box::pin(async move { J::waits_for(work, &read(input)?).await })
     }
 
     fn preview<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Option<Shown>, Failure>> {
@@ -449,6 +452,8 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<data::Query>(),
         hidden::<data::ChangeData>(),
         hidden::<calendar::LookAtAgenda>(),
+        hidden::<event::SaveEvent>(),
+        hidden::<event::DeleteEvent>(),
         hidden::<whereabouts::WhereAreThey>(),
         hidden::<map::FindPlaces>(),
         hidden::<reading::ReadDocument>(),
@@ -482,10 +487,23 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<browser::BrowserOpen>(),
         hidden::<browser::BrowserUse>(),
         hidden::<browser::BrowserLook>(),
+        hidden::<browser::BrowserConfirm>(),
+        hidden::<browser::BrowserTakeOver>(),
+        hidden::<browser::BrowserSites>(),
         hidden::<schedule::CreateSchedule>(),
         hidden::<schedule::ListSchedules>(),
         hidden::<schedule::ChangeSchedule>(),
-        hidden::<hub::UseHub>(),
+        hidden::<hub::Use<{ deeds::PEOPLE }>>(),
+        hidden::<hub::Use<{ deeds::CALENDARS }>>(),
+        hidden::<hub::Use<{ deeds::POSTS }>>(),
+        hidden::<hub::Use<{ deeds::PHOTOS }>>(),
+        hidden::<hub::Use<{ deeds::SHARING }>>(),
+        hidden::<hub::Use<{ deeds::PLACES }>>(),
+        hidden::<hub::Use<{ deeds::HISTORY }>>(),
+        hidden::<hub::Use<{ deeds::LETTERS }>>(),
+        hidden::<hub::Use<{ deeds::MAILBOXES }>>(),
+        hidden::<hub::Use<{ deeds::HOUSE }>>(),
+        hidden::<hub::Use<{ deeds::APP }>>(),
         hidden::<mail::BrowseMail>(),
         hidden::<mail::ReadMail>(),
         hidden::<mail::KeepMailFile>(),
@@ -545,12 +563,13 @@ const FOR_PEOPLE: &[&str] = &[
 
 /// What the AI of the household does without, because it takes somebody whom it is for.
 const ONLY_OF_SOMEBODY: &[&str] = &[
-    <hub::UseHub as Job>::NAME,
     <message::ReadChat as Job>::NAME,
     <schedule::CreateSchedule as Job>::NAME,
     <schedule::ListSchedules as Job>::NAME,
     <schedule::ChangeSchedule as Job>::NAME,
     <ask::AskPerson as Job>::NAME,
+    <browser::BrowserTakeOver as Job>::NAME,
+    <browser::BrowserSites as Job>::NAME,
     <delegate::Delegate as Job>::NAME,
     <delegate::AskHome as Job>::NAME,
     <delegate::HandOver as Job>::NAME,
@@ -627,6 +646,7 @@ const OF_THE_MAILBOX: &[&str] = &[
     <mail_care::SaveMailRule as Job>::NAME,
     <mail_care::UnsubscribeFrom as Job>::NAME,
     <mail_care::SetAutomaticReply as Job>::NAME,
+    deeds::PARTS[deeds::MAILBOXES].tool,
 ];
 
 pub const READ_DOCUMENT: &str = <reading::ReadDocument as Job>::NAME;
@@ -661,14 +681,18 @@ pub fn is_offered(tool: &dyn Tool, account: &Account, talk: &Talk) -> bool {
     let is_notice = tool.name() == <ask::Notify as Job>::NAME;
     let is_piece = [<piece::Show as Job>::NAME, <element::PreviewDesign as Job>::NAME].contains(&tool.name());
     let is_detail = tool.name() == <detail::SaveDetail as Job>::NAME;
+    let is_deed = deeds::is_part(tool.name());
     let is_for_one = [
-        <hub::UseHub as Job>::NAME,
         <letter::ReadLetter as Job>::NAME,
         <message::ReadChat as Job>::NAME,
         <message::SendMessage as Job>::NAME,
+        <browser::BrowserTakeOver as Job>::NAME,
+        <browser::BrowserSites as Job>::NAME,
     ]
     .contains(&tool.name());
-    let is_house = [<house::UseDevices as Job>::NAME, <plugin::UsePlugin as Job>::NAME].contains(&tool.name());
+    let is_house =
+        [<house::UseDevices as Job>::NAME, <plugin::UsePlugin as Job>::NAME, deeds::PARTS[deeds::HOUSE].tool]
+            .contains(&tool.name());
     // Only administrators can change plugins, and a chat has none.
     let is_plugin = [<plugin::LookAtPlugins as Job>::NAME, <plugin::SavePlugin as Job>::NAME].contains(&tool.name());
     let is_question = tool.name() == <ask::AskPerson as Job>::NAME;
@@ -683,7 +707,7 @@ pub fn is_offered(tool: &dyn Tool, account: &Account, talk: &Talk) -> bool {
         && (!is_tidying || FOR_TIDYING.contains(&tool.name()))
         && (!is_in_a_folder || tool.is_on_the_computer() || IN_A_FOLDER.contains(&tool.name()))
         && (!matches!(account.works_for, WorksFor::Home | WorksFor::Group(_))
-            || !FOR_PEOPLE.contains(&tool.name()) && (is_tidying || !ONLY_OF_SOMEBODY.contains(&tool.name())))
+            || !FOR_PEOPLE.contains(&tool.name()) && (is_tidying || !is_deed && !ONLY_OF_SOMEBODY.contains(&tool.name())))
         && (!is_idea || !tool.changes() || FOR_IDEAS.contains(&tool.name()) || may_change())
         && (!is_screen || screen::can_build(account, talk.shown.kind))
         && (!(is_calendar || is_reading || is_house) || account.chat().is_none_or(|chat| !chat.has_guests()))
@@ -693,7 +717,7 @@ pub fn is_offered(tool: &dyn Tool, account: &Account, talk: &Talk) -> bool {
         && (!is_detail || account.chat().is_none())
         && (!is_piece || account.chat().is_none() || talk.shown.kind == ConversationKind::Chat)
         && (!is_house || !account.hub.plugins.is_empty())
-        && (!(is_question || is_for_one || is_plugin || is_project) || account.chat().is_none())
+        && (!(is_question || is_for_one || is_deed || is_plugin || is_project) || account.chat().is_none())
 }
 
 /// Never in a chat, also if everybody in it has a mailbox.
@@ -702,7 +726,12 @@ fn has_mail(account: &Account) -> bool {
 }
 
 pub fn title(name: &str, input: &Value) -> String {
-    find(name).map(|tool| tool.title(input)).filter(|title| !title.is_empty()).unwrap_or_else(|| name.replace('_', " "))
+    let title = match find(name) {
+        Some(tool) => tool.title(input),
+        // It was a tool once, and said what it did.
+        None => input["what"].as_str().unwrap_or_default().to_owned(),
+    };
+    if title.is_empty() { name.replace('_', " ") } else { title }
 }
 
 /// Helpers do their one job and report back. They do not plan ahead or hand on work.
@@ -909,9 +938,23 @@ mod tests {
         "web_fetch",
         "browser_open",
         "browser_use",
+        "browser_confirm",
+        "browser_take_over",
         "create_schedule",
         "change_schedule",
-        "use_hub",
+        "save_event",
+        "delete_event",
+        "use_people",
+        "use_calendars",
+        "use_posts",
+        "use_photos",
+        "use_sharing",
+        "use_places",
+        "use_history",
+        "use_letters",
+        "use_mailboxes",
+        "use_house",
+        "use_app",
         "send_mail",
         "answer_invitation",
         "set_automatic_reply",
@@ -934,6 +977,7 @@ mod tests {
         "describe_data",
         "edit_file",
         "browse_mail",
+        "browser_sites",
         "find_places",
         "find_photos_and_files",
         "find_text",

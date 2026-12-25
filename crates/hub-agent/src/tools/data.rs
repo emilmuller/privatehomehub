@@ -39,6 +39,9 @@ const LONGEST_STATEMENT: Duration = Duration::from_secs(30);
 
 const MOST_ROWS: usize = 200;
 
+/// How long the shape of a whole database can get, when the AI asks for it.
+const MOST_OF_A_SHAPE: usize = 9_000;
+
 /// Making a restore point disconnects everybody for a moment. What was not finished then has not happened, so it is
 /// done again.
 const TRIES: u32 = 4;
@@ -84,7 +87,7 @@ impl Job for DescribeData {
             _ if tables.is_empty() => "There are no such tables.".into(),
             Some(_) => tables.join("\n\n"),
             // All of it would be long, and mostly about something else.
-            None => context::map(tables),
+            None => context::map(tables, MOST_OF_A_SHAPE),
         };
         // Names and comments can say as much as the data itself.
         Ok(Output::new(text, database))
@@ -113,7 +116,7 @@ pub async fn shape(space: &Space, only: Option<&[String]>, count: bool) -> Resul
             and c.relname not in ('pages', 'screens', 'customizations') and c.relname !~ '_migrations$'
             and ($1::text[] is null or c.relname = any($1))
         group by c.oid order by c.relname";
-    let mut connection = sql::connect(&space.home, LONGEST_STATEMENT).await?;
+    let mut connection = sql::connect(&space.home, LONGEST_STATEMENT, "UTC").await?;
     Ok(sqlx::query_scalar(SHAPE).bind(only).bind(count).fetch_all(&mut *connection).await?)
 }
 
@@ -138,20 +141,20 @@ impl Job for Query {
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
         let Spot::There(database) = input.database.find(&work.account).await? else { return Ok(NOTHING_YET.into()) };
-        let text = look(&work.account.space(database).await?, &input.sql).await?;
+        let text = look(&work.account.space(database).await?, &input.sql, &work.account.time_zone().await?).await?;
         Ok(Output::new(text, database))
     }
 }
 
 /// Runs one query in a transaction that cannot change anything.
-pub async fn look(space: &Space, sql: &str) -> Result<String, Failure> {
+pub async fn look(space: &Space, sql: &str, zone: &str) -> Result<String, Failure> {
     let sql = sql.trim().trim_end_matches(';');
     // Sent as a single statement, so nothing can follow or end the transaction.
     let statement = format!("with q as ({sql}\n) select row_to_json(q)::text from q limit {}", MOST_ROWS + 1);
     let mut tries = 0;
     let rows = loop {
         tries += 1;
-        match rows(space, &statement).await {
+        match rows(space, &statement, zone).await {
             Err(trouble) if trouble.is_disconnect() && tries < TRIES => {}
             other => break other?,
         }
@@ -163,8 +166,8 @@ pub async fn look(space: &Space, sql: &str) -> Result<String, Failure> {
     })
 }
 
-async fn rows(space: &Space, statement: &str) -> Result<Vec<String>, Trouble> {
-    let mut connection = sql::connect(&space.home, LONGEST_STATEMENT).await?;
+async fn rows(space: &Space, statement: &str, zone: &str) -> Result<Vec<String>, Trouble> {
+    let mut connection = sql::connect(&space.home, LONGEST_STATEMENT, zone).await?;
     let mut tx = connection.begin_with("begin read only").await?;
     Ok(sqlx::query_scalar(AssertSqlSafe(statement.to_owned())).persistent(false).fetch_all(&mut *tx).await?)
 }
@@ -184,7 +187,7 @@ pub struct ChangeInput {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
-enum Mode {
+pub enum Mode {
     /// Makes the change. The result also says what it leads to, such as that nobody is free to pick up a child.
     #[default]
     Now,
@@ -236,50 +239,90 @@ impl Job for ChangeData {
     }
 
     async fn permission(work: &Work, input: &Self::Input) -> Result<Option<Request>, Failure> {
-        // Nobody sees anything of what is only tried out, and a preview asks for all of it at once.
-        if input.mode != Mode::Now {
-            return Ok(None);
-        }
-        let details = input.statements.join(";\n\n");
-        let spot = input.database.find(&work.account).await?;
-        // Where there is nothing yet, no other home sees anything.
-        if let Spot::There(database) = spot {
-            let reached = reached(work, database, &input.statements).await?;
-            let (owners, seen_by) = (Vec::from_iter(reached.owners), Vec::from_iter(reached.seen_by));
-            if let Some(request) = reaching_homes(work.is_private(), &owners, &seen_by, details.clone()) {
-                return Ok(Some(request));
-            }
-        }
-        sharing(work, &[spot], |who| format!("Share this with {who}? {}", input.summary), details).await
+        change_of(work, input).await?.permission(work).await
     }
 
     async fn preview(work: &Work, input: &Self::Input) -> Result<Option<Shown>, Failure> {
-        if input.mode != Mode::Preview {
+        change_of(work, input).await?.preview(work).await
+    }
+
+    async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
+        change_of(work, &input).await?.run(work).await
+    }
+}
+
+async fn change_of(work: &Work, input: &ChangeInput) -> Result<Change, Failure> {
+    Ok(Change {
+        spot: input.database.find(&work.account).await?,
+        summary: input.summary.clone(),
+        details: input.statements.join(";\n\n"),
+        statements: input.statements.clone(),
+        mode: input.mode,
+        says: None,
+        is_small: false,
+    })
+}
+
+/// A change to one database, whether the AI wrote the statements or a tool that knows better how.
+pub struct Change {
+    pub spot: Spot,
+    pub summary: String,
+    pub statements: Vec<String>,
+    /// What it does, for whoever has to say yes.
+    pub details: String,
+    pub mode: Mode,
+    /// What the AI hears once it is done. What the database says if there is nothing.
+    pub says: Option<String>,
+    /// The history of changes is enough to undo it, so it needs no restore point.
+    pub is_small: bool,
+}
+
+impl Change {
+    pub async fn permission(&self, work: &Work) -> Result<Option<Request>, Failure> {
+        // Nobody sees anything of what is only tried out, and a preview asks for all of it at once.
+        if self.mode != Mode::Now {
             return Ok(None);
         }
-        let database = input.database.there(&work.account).await?;
-        let tried = try_out(work, database, &input.statements).await?;
+        // Where there is nothing yet, no other home sees anything.
+        if let Spot::There(database) = self.spot {
+            let reached = reached(work, database, &self.statements).await?;
+            let (owners, seen_by) = (Vec::from_iter(reached.owners), Vec::from_iter(reached.seen_by));
+            if let Some(request) = reaching_homes(work.is_private(), &owners, &seen_by, self.details.clone()) {
+                return Ok(Some(request));
+            }
+        }
+        let question = |who: &str| format!("Share this with {who}? {}", self.summary);
+        sharing(work, std::slice::from_ref(&self.spot), question, self.details.clone()).await
+    }
+
+    pub async fn preview(&self, work: &Work) -> Result<Option<Shown>, Failure> {
+        if self.mode != Mode::Preview {
+            return Ok(None);
+        }
+        let database = self.there()?;
+        let tried = try_out(work, database, &self.statements).await?;
         let preview = tried.planned.preview(&work.account).await?;
         if preview.things.is_empty() {
             return Err(Failure("There is nothing to show, because this changes nothing that people would see".into()));
         }
         let reaches = whom_it_reaches(work, database, tried.reached).await?;
-        let (summary, details) = (input.summary.clone(), input.statements.join(";\n\n"));
+        let (summary, details) = (self.summary.clone(), self.details.clone());
         Ok(Some(Shown { card: WaitsFor::Preview { summary, preview, details, reaches }, planned: tried.planned }))
     }
 
-    async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
-        match input.mode {
+    pub async fn run(self, work: &Work) -> Result<Output, Failure> {
+        match self.mode {
             Mode::Now => {}
             Mode::Try => {
-                let database = input.database.there(&work.account).await?;
-                let tried = try_out(work, database, &input.statements).await?;
+                let database = self.there()?;
+                let tried = try_out(work, database, &self.statements).await?;
                 let preview = tried.planned.preview(&work.account).await?;
                 let leads_to = match consequences(&preview, true) {
                     nothing if nothing.is_empty() => "It leads to nothing else that the hub knows of.".into(),
                     text => text,
                 };
-                let text = format!("Nothing was changed. This is what would happen:\n{}\n{leads_to}", tried.results);
+                let what = self.says.unwrap_or(tried.results);
+                let text = format!("Nothing was changed. This is what would happen:\n{what}\n{leads_to}");
                 return Ok(Output::new(text, Secrecy::from(database).and(preview.is_private().into())));
             }
             Mode::Preview => {
@@ -288,28 +331,28 @@ impl Job for ChangeData {
                 return Err(Failure(why.into()));
             }
         }
-        if input.statements.is_empty() {
+        if self.statements.is_empty() {
             return Err(Failure("There are no statements".into()));
         }
-        for statement in &input.statements {
+        for statement in &self.statements {
             check(statement)?;
         }
-        let database = input.database.find(&work.account).await?.made(&work.account).await?;
+        let database = self.spot.made(&work.account).await?;
         let space = work.account.space(database).await?;
-        let foreseen = foresee(work, database, &input.statements).await;
+        let foreseen = foresee(work, database, &self.statements).await;
         // Where nobody watches, every row is written down so that the change can be undone. Otherwise a restore point has
         // to do, which disconnects everyone for a moment.
         let mut is_recorded = work.is_unasked()
-            || work.is_recorded() && input.statements.iter().all(|statement| undo::can_undo(statement));
-        let needs_restore_point = input.statements.iter().any(|statement| is_hard_to_undo(statement));
-        let label = format!("Before: {}", input.summary);
+            || work.is_recorded() && self.statements.iter().all(|statement| undo::can_undo(statement));
+        let needs_restore_point = !self.is_small && self.statements.iter().any(|statement| is_hard_to_undo(statement));
+        let label = format!("Before: {}", self.summary);
         if needs_restore_point && !is_recorded {
             space.restore_points.create_before_ai_change(&label).await?;
         }
         let mut tries = 0;
-        let mut results = loop {
+        let results = loop {
             tries += 1;
-            match change(work, (database, &space), &input.statements, is_recorded).await {
+            match change(work, (database, &space), &self.statements, is_recorded).await {
                 Ok(Some(results)) => break results,
                 Ok(None) if work.is_unasked() => {
                     let why = "Nothing was changed. This is too much at once to do without being asked";
@@ -325,10 +368,19 @@ impl Job for ChangeData {
                 Err(trouble) => return Err(trouble.into()),
             }
         };
+        let mut results = self.says.map_or(results, |says| vec![says]);
         // What rows come back can be private, and the AI wrote the rest itself.
         let is_told_all = database == Audience::Private || work.is_own();
         results.extend(foreseen.map(|preview| consequences(&preview, is_told_all)));
         Ok(Output::new(results.join("\n").trim_end(), database))
+    }
+
+    /// For looking, which makes nothing.
+    fn there(&self) -> Result<Audience, Failure> {
+        match self.spot {
+            Spot::There(database) => Ok(database),
+            Spot::New(_) => Err(Failure(NOTHING_YET.into())),
+        }
     }
 }
 
@@ -343,7 +395,7 @@ async fn reached(work: &Work, database: Audience, statements: &[String]) -> Resu
     for statement in statements {
         check(statement)?;
     }
-    Ok(rehearsed(&home, statements, &elsewhere).await?.reached)
+    Ok(rehearsed(&home, statements, &elsewhere, &work.account.time_zone().await?).await?.reached)
 }
 
 /// What became of statements that were run once and taken back.
@@ -354,24 +406,29 @@ struct Rehearsed {
     reached: Reached,
 }
 
-async fn rehearsed(home: &Home, statements: &[String], elsewhere: &Elsewhere) -> Result<Rehearsed, Trouble> {
+async fn rehearsed(
+    home: &Home,
+    statements: &[String],
+    elsewhere: &Elsewhere,
+    zone: &str,
+) -> Result<Rehearsed, Trouble> {
     let mut tries = 0;
     loop {
         tries += 1;
-        match rehearse(home, statements, elsewhere).await {
+        match rehearse(home, statements, elsewhere, zone).await {
             Err(trouble) if trouble.is_disconnect() && tries < TRIES => {}
             other => return other,
         }
     }
 }
 
-async fn rehearse(home: &Home, statements: &[String], elsewhere: &Elsewhere) -> Result<Rehearsed, Trouble> {
+async fn rehearse(home: &Home, statements: &[String], elsewhere: &Elsewhere, zone: &str) -> Result<Rehearsed, Trouble> {
     // What changes the shape of a table changes everything in it.
     let mut reshaped = BTreeSet::new();
     for statement in statements.iter().filter(|statement| !undo::can_undo(statement)) {
         reshaped.extend(tables_in(home, statement).await.map_err(Trouble::Home)?);
     }
-    let mut connection = sql::connect(home, LONGEST_STATEMENT).await?;
+    let mut connection = sql::connect(home, LONGEST_STATEMENT, zone).await?;
     let mut tx = connection.begin().await?;
     let recording = undo::record(&mut tx).await?;
     let results = execute(&mut tx, statements).await?;
@@ -406,7 +463,8 @@ async fn try_out(work: &Work, place: Audience, statements: &[String]) -> Result<
     }
     let home = work.account.space(place).await?.home;
     let elsewhere = Elsewhere::of(work, place, &home).await?;
-    let Rehearsed { results, recorded, reached } = rehearsed(&home, statements, &elsewhere).await?;
+    let zone = work.account.time_zone().await?;
+    let Rehearsed { results, recorded, reached } = rehearsed(&home, statements, &elsewhere, &zone).await?;
     let recorded = recorded.ok_or("This is too much at once to try out. Do it in smaller parts")?;
     if !recorded.tables.is_empty() {
         return Err(Failure(format!("{ONLY_ROWS}, and this also makes the table {}", recorded.tables.join(", "))));
@@ -466,7 +524,8 @@ async fn change(
     statements: &[String],
     is_recorded: bool,
 ) -> Result<Option<Vec<String>>, Trouble> {
-    let mut connection = sql::connect(&space.home, LONGEST_STATEMENT).await?;
+    let zone = work.account.time_zone().await?;
+    let mut connection = sql::connect(&space.home, LONGEST_STATEMENT, &zone).await?;
     let mut tx = connection.begin().await?;
     let screens = Screens::begin(work, (place, space), statements, &mut tx).await?;
     let recording = if is_recorded { Some(undo::record(&mut tx).await?) } else { None };

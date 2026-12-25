@@ -165,7 +165,7 @@ impl Job for SaveElement {
         let home = account.space(place).await?.home;
         let all = hub_screens::list(&home).await?;
         let before = all.iter().find(|row| tag_of(row).as_deref() == Some(&*tag));
-        let code = screen::program(&home, before, input.code, &input.edits, input.go_back_to).await?;
+        let code = screen::program(work, &home, &tag, before, input.code, &input.edits, input.go_back_to).await?;
         if !hub_screens::is_element(&code) {
             return Err(Failure(
                 "An element is a program with draw(props, state) and const example = { … }, and without view".into(),
@@ -197,7 +197,8 @@ impl Job for SaveElement {
             let reach = screen::reach(account, place, &home);
             hub_screens::run(reach, code, &viewer, Map::new(), Task::Try(vec![])).await
         };
-        let mut ran = look(&code).await?;
+        let reach = screen::reach(account, place, &home);
+        let mut ran = screen::tried(work, reach, &tag, &code, vec![]).await?;
         if let Some(element) = &mut ran.brings.element {
             element.tag.clone_from(&tag);
         }
@@ -213,6 +214,7 @@ impl Job for SaveElement {
             from_hub: false,
         };
         let version = hub_screens::save(&home, &change).await?;
+        screen::keep_draft(work, &tag, None);
         work.can_go_back(Back::Screen { place, version }).await?;
 
         let mut text = format!("Saved. Every program and answer can use it now: {}", call(&tag, &ran.brings.element));

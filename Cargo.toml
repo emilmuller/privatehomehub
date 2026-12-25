@@ -137,6 +137,7 @@ hub-plugins = { path = "crates/hub-plugins" }
 hub-chat-ui = { path = "crates/hub-chat-ui" }
 hub-app = { path = "crates/hub-app" }
 hub-files-ui = { path = "crates/hub-files-ui" }
+hub-find-ui = { path = "crates/hub-find-ui" }
 
 ammonia = "4.2.7"
 anthropic = { version = "0.5.0", default-features = false, features = ["rustls", "http2"] }
@@ -191,6 +192,7 @@ calamine = "0.40.0"
 cfb = "0.17.0"
 emf-core = { version = "0.1.2", default-features = false, features = ["svg"] }
 hayro = "0.10.0"
+html-escape = "0.2.15"
 htmd = "0.8.1"
 raw-window-handle = "0.6.2"
 roxmltree = "0.21.3"

@@ -82,12 +82,12 @@ impl Job for Suggest {
         talk.shown.kind == ConversationKind::Idea
     }
 
-    fn waits_for(_: &Work, input: &Self::Input) -> Option<WaitsFor> {
-        Some(WaitsFor::Question {
+    async fn waits_for(_: &Work, input: &Self::Input) -> Result<Option<WaitsFor>, Failure> {
+        Ok(Some(WaitsFor::Question {
             question: input.title.trim().into(),
             details: input.text.trim().into(),
             choices: vec![input.button.trim().into(), NOT_NOW.into()],
-        })
+        }))
     }
 
     async fn run(_: &Work, _: Self::Input) -> Result<Output, Failure> {

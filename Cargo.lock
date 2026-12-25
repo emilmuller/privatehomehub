@@ -6883,14 +6883,15 @@ dependencies = [
  "base64 0.23.1",
  "blake3",
  "croner",
+ "data-encoding",
  "futures",
- "htmd",
  "hub-ai",
  "hub-atlas",
  "hub-blobs",
  "hub-browser",
  "hub-calendar",
  "hub-changes",
+ "hub-crypto",
  "hub-dates",
  "hub-emoji",
  "hub-facts",
@@ -6908,6 +6909,7 @@ dependencies = [
  "hub-protocol",
  "hub-safe",
  "hub-screens",
+ "hub-sites",
  "hub-snapshot",
  "hub-web",
  "hub-wiki",
@@ -6927,6 +6929,7 @@ dependencies = [
  "tokio-stream",
  "tracing",
  "uuid",
+ "zeroize",
 ]
 
 [[package]]
@@ -7192,6 +7195,7 @@ dependencies = [
  "hub-protocol",
  "hub-sites",
  "image",
+ "percent-encoding",
  "serde",
  "serde_json",
  "tar",
@@ -7398,6 +7402,7 @@ dependencies = [
  "hub-files-ui",
  "hub-local",
  "hub-papers-ui",
+ "hub-sites",
  "hub-ui",
  "image",
  "jiff 1.1.1",
@@ -7592,6 +7597,7 @@ dependencies = [
  "hub-elements-ui",
  "hub-export-ui",
  "hub-files-ui",
+ "hub-find-ui",
  "hub-homes-ui",
  "hub-house-ui",
  "hub-import-ui",
@@ -7832,6 +7838,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-find-ui"
+version = "0.1.0"
+dependencies = [
+ "gpui-kit",
+ "hub-app",
+ "hub-client",
+ "hub-elements-ui",
+ "hub-files-ui",
+ "hub-ui",
+ "jiff 1.1.1",
+ "serde_json",
+ "uuid",
+]
+
+[[package]]
 name = "hub-format"
 version = "0.1.0"
 dependencies = [
@@ -8060,6 +8081,8 @@ name = "hub-internet"
 version = "0.1.0"
 dependencies = [
  "bytes",
+ "htmd",
+ "html-escape",
  "hub-sites",
  "reqwest",
  "tokio",
@@ -9455,6 +9478,7 @@ dependencies = [
  "hub-home",
  "hub-homes",
  "hub-index",
+ "hub-internet",
  "hub-live",
  "hub-postgres",
  "hub-protocol",
@@ -9481,6 +9505,7 @@ dependencies = [
  "hub-app",
  "hub-client",
  "hub-elements-ui",
+ "hub-find-ui",
  "hub-ui",
  "jiff 1.1.1",
  "uuid",

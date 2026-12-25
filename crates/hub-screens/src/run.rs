@@ -244,9 +244,10 @@ async fn once(
     watched: bool,
 ) -> std::result::Result<Seen, Failure> {
     let changes = task.changes();
-    let mut own = open(reach.own).await?;
+    let clocks = zone.iana_name().unwrap_or("UTC");
+    let mut own = open(reach.own, clocks).await?;
     let mut family = match reach.family {
-        Some(home) => Some(open(home).await?),
+        Some(home) => Some(open(home, clocks).await?),
         None => None,
     };
     let mut own_tx = own.begin_with(if changes { "begin" } else { "begin read only" }).await?;
@@ -287,7 +288,7 @@ pub(crate) async fn still_works(
 ) -> std::result::Result<(), ScreenError> {
     let away = |trouble: Trouble| ScreenError::Slow(trouble.to_string());
     let mut family = match reach.family {
-        Some(home) => Some(open(home).await.map_err(away)?),
+        Some(home) => Some(open(home, viewer.zone.iana_name().unwrap_or("UTC")).await.map_err(away)?),
         None => None,
     };
     let mut family_tx = match &mut family {
@@ -522,8 +523,8 @@ fn referred_to(shown: &Value, found: &mut Vec<Uuid>) {
     }
 }
 
-async fn open(home: &Home) -> std::result::Result<HomeConnection, Trouble> {
-    let mut connection = sql::connect(home, LONGEST_STATEMENT).await?;
+async fn open(home: &Home, zone: &str) -> std::result::Result<HomeConnection, Trouble> {
+    let mut connection = sql::connect(home, LONGEST_STATEMENT, zone).await?;
     // The values below are written the way this setting has it.
     sqlx::raw_sql("set standard_conforming_strings = on").execute(&mut *connection).await?;
     Ok(connection)

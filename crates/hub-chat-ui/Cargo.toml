@@ -17,6 +17,7 @@ hub-elements-ui.workspace = true
 hub-files-ui.workspace = true
 hub-local.workspace = true
 hub-papers-ui.workspace = true
+hub-sites.workspace = true
 hub-ui.workspace = true
 image.workspace = true
 jiff.workspace = true

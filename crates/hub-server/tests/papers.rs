@@ -65,7 +65,7 @@ async fn answer(State((form, seen)): State<(Value, Seen)>, Json(request): Json<V
     let (name, arguments) = match for_the_assistant(&request) {
         None => ("sort_letter", form),
         Some(None) => return say("The trip is on 14 January."),
-        Some(Some(input)) => ("read_letter", input),
+        Some(Some(call)) => call,
     };
     seen.lock().await.push(request);
     let function = json!({ "name": name, "arguments": arguments.to_string() });
@@ -89,24 +89,33 @@ fn say(text: &str) -> Sse<Events> {
     stream(events)
 }
 
-/// What the assistant does, in contrast to the model that sorts letters: it reads whatever came with a message, and then
-/// says something about it.
-fn for_the_assistant(request: &Value) -> Option<Option<Value>> {
+/// What the assistant does, in contrast to the model that sorts letters: it opens the tools for letters, reads whatever
+/// came with a message, and then says something about it.
+fn for_the_assistant(request: &Value) -> Option<Option<(&'static str, Value)>> {
     let tools = request["tools"].as_array().map(Vec::as_slice).unwrap_or_default();
     if tools.iter().any(|tool| tool["function"]["name"] == "sort_letter") {
         return None;
     }
-    let last = request["messages"].as_array()?.last()?;
-    if last["role"] != "user" || !tools.iter().any(|tool| tool["function"]["name"] == "read_letter") {
+    let messages = request["messages"].as_array()?;
+    let asked = messages.iter().rposition(|message| message["role"] == "user")?;
+    let has_called = |name: &str| {
+        let calls = messages[asked..].iter().filter_map(|message| message["tool_calls"].as_array()).flatten();
+        calls.into_iter().any(|call| call["function"]["name"] == name)
+    };
+    if has_called("read_letter") || !tools.iter().any(|tool| tool["function"]["name"] == "open_tools") {
         return Some(None);
     }
-    let words = last.to_string();
+    if !tools.iter().any(|tool| tool["function"]["name"] == "read_letter") {
+        return Some((!has_called("open_tools")).then(|| ("open_tools", json!({ "groups": ["letters"] }))));
+    }
+    let words = messages[asked].to_string();
     let file = words.split_once("[Attached: ").and_then(|(_, file)| file.split_once(", id "));
-    Some(Some(match file {
+    let input = match file {
         Some((_, id)) => json!({ "files": [id[..36]] }),
         None if words.contains("image_url") => json!({ "pictures": [1] }),
         None => json!({ "text": true }),
-    }))
+    };
+    Some(Some(("read_letter", input)))
 }
 
 fn trip_and_bill() -> Value {
@@ -305,10 +314,12 @@ async fn give(session: &Session, content: Vec<Content>) -> (Uuid, String, Option
     ai.send(talk, &NewMessage { content, ..NewMessage::default() }).await.unwrap();
     for _ in 0..300 {
         let details = ai.conversation(talk).await.unwrap();
-        let heard = details.entries.iter().find_map(|entry| match &entry.body {
+        // The one before says that the tools for letters are open.
+        let mut results = details.entries.iter().filter_map(|entry| match &entry.body {
             EntryBody::Result { paper, output, .. } => Some((output.clone(), *paper)),
             _ => None,
         });
+        let heard = results.nth(1);
         if let Some((output, paper)) = heard.filter(|_| details.conversation.state == ConversationState::Idle) {
             return (talk, output, paper);
         }

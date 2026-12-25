@@ -269,6 +269,32 @@ fn kinds_and_times_limit_what_is_found() {
 }
 
 #[test]
+fn parts_of_the_hub_can_be_left_out() {
+    let folder = tempfile::tempdir().unwrap();
+    let shelf = Shelf::open(folder.path()).unwrap();
+    let sources = ["mail", "mails", "wiki", "wiki0", "a"];
+    let from = |(n, source): (usize, &&'static str)| Thing {
+        key: Key::new(*source, Uuid::from_u128(n as u128)),
+        at: Some(Timestamp::UNIX_EPOCH),
+        ..thing(n as u128, source, "About the school trip")
+    };
+    shelf.change(&sources.iter().enumerate().map(from).collect::<Vec<_>>(), &[]).unwrap();
+    for text in ["school trip", ""] {
+        let question = Question {
+            text,
+            without_sources: &["wiki", "mail"],
+            from: Some(Timestamp::UNIX_EPOCH),
+            most: 10,
+            ..Question::default()
+        };
+        let hits = search(&[&shelf], &question, &[]).unwrap().hits;
+        let mut left = titles(&hits);
+        left.sort_unstable();
+        assert_eq!(left, ["a", "mails", "wiki0"], "{text}");
+    }
+}
+
+#[test]
 fn what_it_has_to_do_with_limits_what_is_found() {
     let folder = tempfile::tempdir().unwrap();
     let shelf = Shelf::open(folder.path()).unwrap();

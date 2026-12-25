@@ -318,6 +318,9 @@ fn decide(messages: &[Value]) -> Say {
             .any(|word| last.contains(word));
         return Say { text: if is_for_me { "speak" } else { "quiet" }, ..Say::default() };
     }
+    if is_told("Decide whether that needs a yes") {
+        return Say { text: if about("order") { "yes" } else { "no" }, ..Say::default() };
+    }
     if is_told("Somebody writes to their assistant") {
         return Say { text: goes_to(&question), ..Say::default() };
     }
@@ -390,6 +393,7 @@ fn decide(messages: &[Value]) -> Say {
     }
     if about("write its title") {
         let text = match () {
+            () if about("order the stroller") => "Order the stroller",
             () if about("stroller") => "Price of a travel stroller",
             () if about("engineer-visit") => "Engineer visit from FibreNet",
             () if about("football-season") => "Football in spring",
@@ -456,6 +460,11 @@ fn decide(messages: &[Value]) -> Say {
     }
     if about("electricity") {
         return piece("This is best shown as a chart.", ELECTRICITY, "Electricity", ELECTRICITY_CODE);
+    }
+    if about("order the stroller") {
+        // The hub may add a note after the result.
+        let result = messages[since..].iter().rfind(|message| message["role"] == "tool").map(text);
+        return pretend_web::order(result.as_deref());
     }
     if about("in the shop") {
         return pretend_web::in_the_shop(turn);

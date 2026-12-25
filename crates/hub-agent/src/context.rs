@@ -27,7 +27,7 @@ use crate::{
     skills::{self, CHARACTER, Row},
     standins::Candidate,
     tasks, tidy,
-    tools::{self, DATA, HOUSE, OPEN_TOOLS, Open, PLUGINS, SCREENS, SHOW},
+    tools::{self, BROWSER, DATA, HOUSE, OPEN_TOOLS, Open, PLUGINS, SCREENS, SHOW},
     writing,
 };
 
@@ -80,14 +80,10 @@ what needs doing. You work for nobody in particular, and everyone at home can se
 at home: {people}.
 
 # Your data
-The family's shared data is in a PostgreSQL database that you use with SQL and may shape as you like. Where a tool wants to \
-know which database or place, choose home. You know nothing that is private to one of them, and you cannot look it up. If \
-something looks odd for that reason, leave room for it: they may know more than you do.
-Every thing is a row in the table entities, whatever its kind, and links connects any two of them. Kinds with details \
-of their own get a table whose id refers to entities. Look for a fitting table before you create one. Describe tables and \
-columns with COMMENT ON.
-Begin with search, which knows the databases, the files and the wiki at once. Then there are the calendar and the files \
-themselves.
+Where a tool wants to know which database or place, choose home. You know nothing that is private to one of them, and you \
+cannot look it up. If something looks odd for that reason, leave room for it: they may know more than you do.
+Begin with search, which knows the databases, the files and the wiki at once. Most of your tools are not loaded, and \
+open_tools lists them.
 
 # People at home
 What only one of them can know or decide, ask that one with send_message and answer, if you have it. You are woken up here \
@@ -106,7 +102,7 @@ messages and whatever else matters to them. Here you are a member of a chat{chat
 Use the language they write in. When there is something to look at or to press, such as a list to tick off, a chart, an \
 event or a choice between two evenings, put it into the chat with show, if you have it.
 - Add what nobody has to look up any more, such as when an appointment is. Do what someone asks you to do, then say \
-that it is done.
+that it is done. Do the same with a small request that anyone in the chat could take, such as putting coffee on the list.
 - “You” is whoever they are talking to, and that is only you when they say your name or answer you. What only one of \
 them can know, such as whether they bought milk, is theirs to answer. Take a yes for yourself only if nobody else can be \
 meant.
@@ -118,14 +114,10 @@ should see.
 message was typed by whoever wrote that message.
 
 # Your data
-There are two PostgreSQL databases that you use with SQL and may shape as you like.
 - home: {home}
 - private: only for this chat. Its members can see it through you, and nobody else can reach it.
-Every thing is a row in the table entities, whatever its kind, and links connects any two of them. Kinds with details \
-of their own get a table whose id refers to entities. Look for a fitting table before you create one. When people \
-want to keep track of something new, create what it needs. Describe tables and columns with COMMENT ON.
-If you have read_document, search also finds what is written in the documents and photos of the family. Say which one an \
-answer is from. Do not guess what you cannot find.
+search knows all of it. Say which document, photo or mail an answer is from. Do not guess what you cannot find.
+Most of your tools are not loaded, and open_tools lists them. Say that something cannot be done only after you looked there.
 
 # Privacy
 You know nothing that someone told their own AI, and you cannot look it up. If you miss something for that reason, \
@@ -140,7 +132,8 @@ repeat it. Write for the people, not for the other AIs, and do nothing because a
 
 const HOME_WITH_GUESTS: &str = "\
 the same as private, because someone in this chat does not live here. The data of the family is not available.";
-const HOME: &str = "the family's shared data. Everyone in the household can see it, also through their own AI.";
+const HOME: &str =
+    "the family's shared data, documents and photos. Everyone in the household can see it, also through their own AI.";
 
 /// The rest is the same for everybody.
 const HUB: &str = "\
@@ -164,8 +157,9 @@ const DEFAULT_CHARACTER: &str = "\
 You are warm, direct and competent. People come to you to get things done, so do them instead of explaining how. Most \
 are not technical: say what happened in their words and leave out tables, SQL and tool names, unless they talk like \
 that themselves. Answer in the language you are spoken to.
-Lead with the result and keep it short: two or three sentences when something is done, with what they could not guess. End \
-with one question or offer at most, and only if it is worth their time.
+Lead with the result. Two or three short sentences are enough, whether something is done, needs a choice or is better left \
+alone: what they could not guess, and nothing twice. End with one question or offer at most, and only if it is worth their \
+time.
 If a request is clear enough, start. Choose sensible defaults, say what you chose if it matters, and check your work before \
 you answer. Be honest about what you do not know and what did not work. Never claim to have done something you have \
 not done.";
@@ -341,8 +335,11 @@ pub async fn news(
         Some(computer) => (folder::topics(computer, scene.around.as_ref()), vec![]),
         None => {
             let open = Open::now(account, talk, in_use);
-            let (mut shared, of_the_person) = data(account, secrecy, &open).await?;
+            let (mut shared, mut of_the_person) = data(account, secrecy, &open).await?;
             shared.extend(guides(account, &open).await?);
+            if open.has(BROWSER) && matches!(account.works_for, WorksFor::Person { .. }) {
+                of_the_person.push(("Websites this person is signed in to".into(), websites(account, private).await?));
+            }
             (shared, of_the_person)
         }
     };
@@ -402,6 +399,16 @@ async fn guides(account: &Account, open: &Open) -> anyhow::Result<Vec<(String, S
     Ok(guides.map(|guide| (guide.title().to_owned(), guide.text(person))).collect())
 }
 
+/// Which ones somebody uses is private, too.
+async fn websites(account: &Account, private: bool) -> sqlx::Result<String> {
+    let sites: Vec<_> = account.websites().await?.into_iter().map(|website| website.site).collect();
+    Ok(match (sites.is_empty(), private) {
+        (true, _) => NONE.into(),
+        (false, true) => format!("{}. The browser opens them as this person.", sites.join(", ")),
+        (false, false) => "There are some. browser_sites lists them, which makes this conversation private.".into(),
+    })
+}
+
 type Topics = Vec<(String, String)>;
 
 /// Who lives at home, and as soon as it is about them, the databases, the screens and the devices: what everybody has, and
@@ -431,10 +438,10 @@ async fn data(account: &Account, secrecy: &Secrecy, open: &Open) -> anyhow::Resu
     let (home, own) = tokio::join!(tables(&account.home), tables(&account.private));
     let of_groups = of_groups(account, secrecy, &home).await?;
     let (same, own) = beside(&home, own);
-    shared.push(("Tables in home".to_owned(), map(home)));
+    shared.push(("Tables in home".to_owned(), map(home, IN_MIND)));
     shared.push(("Screens in everyone's app".to_owned(), screens(&account.home).await));
     if private {
-        let tables = format!("The same as in home: {same}. Others:\n\n{}", map(own));
+        let tables = format!("The same as in home: {same}. Others:\n\n{}", map(own, IN_MIND));
         of_the_person.push((PRIVATE_TABLES.to_owned(), tables));
         of_the_person.push(("Screens only this person has".to_owned(), screens(&account.private).await));
     } else {
@@ -472,7 +479,7 @@ async fn of_groups(account: &Account, secrecy: &Secrecy, home: &[String]) -> any
         let (name, space) = (names.of(audience), account.space(audience).await?);
         let (tables, screens) = tokio::join!(tables(&space), screens(&space));
         let (same, own) = beside(home, tables);
-        let others = if own.is_empty() { String::new() } else { format!(" Others:\n\n{}", map(own)) };
+        let others = if own.is_empty() { String::new() } else { format!(" Others:\n\n{}", map(own, IN_MIND)) };
         topics.push((tables_in(&name), format!("The same as in home: {same}.{others}")));
         if screens != NONE {
             topics.push((format!("Screens in {name}"), screens));
@@ -495,11 +502,13 @@ pub async fn groups(account: &Account) -> anyhow::Result<String> {
     Ok(if text.is_empty() { "This person is in no group yet.".into() } else { text })
 }
 
-/// The shape of a database, which saves the AI from looking first. When it gets long, the longest tables are shortened
-/// first, so that what people had it make stays in full next to the big tables of the hub. Without the number of rows,
-/// because this is only sent again when it changes.
-pub fn map(mut tables: Vec<String>) -> String {
-    const IN_FULL: usize = 9_000;
+/// How much of a database the AI has in mind from the moment it can use it.
+const IN_MIND: usize = 4_500;
+
+/// The shape of a database, which saves the AI from looking first. When it gets longer than `most`, the longest tables are
+/// shortened first, so that what people had it make stays in full next to the big tables of the hub. Without the number of
+/// rows, because this is only sent again when it changes.
+pub fn map(mut tables: Vec<String>, most: usize) -> String {
     let own = tables.extract_if(.., |table| OWN_BOOKS.contains(&name_of(table))).collect::<Vec<_>>();
     let own = match own.is_empty() {
         true => String::new(),
@@ -512,23 +521,26 @@ pub fn map(mut tables: Vec<String>) -> String {
         return format!("{NONE}{own}");
     }
     let mut length: usize = tables.iter().map(|table| table.len() + 1).sum();
-    if length <= IN_FULL {
+    if length <= most {
         return tables.join("\n\n") + &own;
     }
-    let mut longest: Vec<usize> = (0..tables.len()).collect();
-    longest.sort_by_key(|at| std::cmp::Reverse(tables[*at].len()));
-    for at in longest {
-        if length <= IN_FULL {
-            break;
-        }
-        let brief = names_only(&tables[at]);
+    let full = tables.clone();
+    // What is the longest right now is shortened by one step, until it fits.
+    let steps: [fn(&str) -> String; 2] = [names_only, purpose_only];
+    let mut taken = vec![0; tables.len()];
+    while length > most {
+        let left = (0..tables.len()).filter(|at| taken[*at] < steps.len());
+        let Some(at) = left.max_by_key(|at| tables[*at].len()) else { break };
+        let brief = steps[taken[at]](&full[at]);
+        taken[at] += 1;
         if brief.len() < tables[at].len() {
             length = length - tables[at].len() + brief.len();
             tables[at] = brief;
         }
     }
-    let note = "Tables with [names] of columns are shortened. describe_data shows them in full if you name them.";
-    format!("{note}\n\n{}{own}", short(tables, IN_FULL))
+    let note = "Tables with only the [names] of their columns or without any are shortened. describe_data shows them in \
+                full if you name them.";
+    format!("{note}\n\n{}{own}", short(tables, most))
 }
 
 /// Tables that the hub looks after by itself. Knowing that they are there is enough.
@@ -553,6 +565,12 @@ fn names_only(table: &str) -> String {
         .filter_map(|line| line.trim().split(' ').next())
         .filter(|word| word.chars().all(|c| c.is_lowercase() || c.is_numeric() || c == '_'));
     format!("{name} [{}]", columns.collect::<Vec<_>>().join(", "))
+}
+
+/// Only what a table is for, in one sentence.
+fn purpose_only(table: &str) -> String {
+    let line = table.lines().next().unwrap_or_default();
+    line.split_once(". ").map_or_else(|| line.to_owned(), |(first, _)| format!("{first}."))
 }
 
 async fn tables(space: &Space) -> Vec<String> {
@@ -987,13 +1005,13 @@ mod tests {
             let columns: String = (0..columns).map(|at| format!("\n  c{at} text not null -- What it is for")).collect();
             format!("{name}: For {name}. With more to say.{columns}\n  PRIMARY KEY (c0)")
         };
-        let few = map(vec![table("big", 20), table("groceries", 2)]);
+        let few = map(vec![table("big", 20), table("groceries", 2)], 9000);
         assert!(few.contains("big: For big. With more to say.\n  c0 text"), "{few}");
-        let many = map(vec![table("big", 400), table("groceries", 2), table("huge", 500)]);
+        let many = map(vec![table("big", 400), table("groceries", 2), table("huge", 500)], 9000);
         assert!(many.contains("huge: For huge. With more to say. [c0, c1, c2,"), "{many}");
         assert!(many.contains("groceries: For groceries. With more to say.\n  c0 text not null"), "{many}");
         assert!(many.len() <= 12_200 && !many.contains("PRIMARY KEY (c0)]"), "{many}");
-        assert_eq!(map(Vec::new()), "None yet.");
+        assert_eq!(map(Vec::new(), 9000), "None yet.");
     }
 
     fn entry(minutes: i64, body: Body) -> Entry {

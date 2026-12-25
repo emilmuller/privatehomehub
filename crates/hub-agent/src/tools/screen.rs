@@ -1,5 +1,7 @@
 //! Screens that appear in the apps of the family. See `hub-screens`.
 
+use std::sync::Mutex;
+
 use hub_home::Home;
 use hub_protocol::{
     Audience,
@@ -16,7 +18,7 @@ use uuid::Uuid;
 
 use super::{Failure, Job, Output, Place, Request, Spot, Work, element, sharing, skill::Edit, skill::edited};
 use crate::{
-    account::{Account, WorksFor},
+    account::{Account, WorksFor, lock},
     clock,
     deeds::HubRequest,
     unasked::Back,
@@ -40,14 +42,18 @@ async fn find(home: &Home, name: &str) -> Result<Option<Row>, Failure> {
 
 /// The program that a call to save something means: a new one, the one there is with changes, or an earlier one.
 pub async fn program(
+    work: &Work,
     home: &Home,
+    name: &str,
     before: Option<&Row>,
     code: Option<String>,
     edits: &[Edit],
     go_back_to: Option<Uuid>,
 ) -> Result<String, Failure> {
+    let draft = draft(work, name);
     match (before, code, go_back_to, edits.is_empty()) {
         (_, Some(code), None, true) => Ok(code),
+        (_, None, None, false) if draft.is_some() => edited(&draft.unwrap_or_default(), edits),
         (Some(row), None, Some(version), true) => {
             let code = hub_screens::code_of(home, row.screen, version).await?;
             code.ok_or_else(|| Failure("There is no such version".into()))
@@ -73,10 +79,24 @@ pub async fn sample(
     let Spot::There(place) = place.find(account).await? else { return Ok(None) };
     let home = account.space(place).await?.home;
     let before = find(&home, name).await?;
-    let code = program(&home, before.as_ref(), code, edits, go_back_to).await?;
-    let viewer = viewer(account).await?;
-    let ran = hub_screens::run(reach(account, place, &home), &code, &viewer, Map::new(), Task::Try(Vec::new())).await?;
+    let code = program(work, &home, name, before.as_ref(), code, edits, go_back_to).await?;
+    let ran = tried(work, reach(account, place, &home), name, &code, vec![]).await?;
     Ok(ran.looks.into_iter().next())
+}
+
+/// Runs a program before it is saved. If it does not work, it stays as a draft that the AI can correct.
+pub async fn tried(
+    work: &Work,
+    reach: Reach<'_>,
+    name: &str,
+    code: &str,
+    attempts: Vec<Attempt>,
+) -> Result<Ran, Failure> {
+    let viewer = viewer(&work.account).await?;
+    hub_screens::run(reach, code, &viewer, Map::new(), Task::Try(attempts)).await.map_err(|problem| {
+        keep_draft(work, name, Some(code.to_owned()));
+        Failure(format!("{problem}\nNothing was saved. Correct it with edits, without the whole code"))
+    })
 }
 
 pub async fn viewer(account: &Account) -> Result<Viewer, Failure> {
@@ -186,7 +206,7 @@ pub struct SaveInput {
     /// The whole program. Needed for a new one.
     #[serde(default)]
     code: Option<String>,
-    /// Instead of the code, replaces parts of the program there is.
+    /// Instead of the code, replaces parts of the program there is, or of the one that you gave last and that did not work.
     #[serde(default)]
     edits: Vec<Edit>,
     /// Instead of the code, brings back this earlier version.
@@ -258,7 +278,8 @@ impl Job for SaveScreen {
         if before.as_ref().is_some_and(|row| element::tag_of(row).is_some()) {
             return Err(Failure(format!("“{}” is an element. Change it with save_element", input.name)));
         }
-        let code = program(&home, before.as_ref(), input.code, &input.edits, input.go_back_to).await?;
+        let code =
+            program(work, &home, &input.name, before.as_ref(), input.code, &input.edits, input.go_back_to).await?;
         if hub_screens::is_element(&code) {
             return Err(Failure("This is an element, which people do not open. Save it with save_element".into()));
         }
@@ -283,8 +304,7 @@ impl Job for SaveScreen {
             doing: Doing { action: trial.action.clone(), with: trial.input.clone(), values: Map::new() },
             on: trial.on.clone(),
         });
-        let task = Task::Try(doings.collect());
-        let ran = hub_screens::run(reach, &code, &viewer(account).await?, Map::new(), task).await?;
+        let ran = tried(work, reach, &input.name, &code, doings.collect()).await?;
         if place == Audience::Home && ran.brings.replaces.is_some() && !is_administrator(account).await? {
             return Err(Failure(format!(
                 "{ONLY_ADMINISTRATORS_REPLACE} Say so, and offer both: private for only this person, or asking an administrator."
@@ -316,6 +336,7 @@ impl Job for SaveScreen {
             by: maker(account),
         };
         let version = hub_screens::save(reach.own, &change).await?;
+        keep_draft(work, &input.name, None);
         work.can_go_back(Back::Screen { place, version }).await?;
 
         let mut text = format!("Saved. {}\n\nWhat it shows:\n", whereabouts(&ran.brings));
@@ -335,6 +356,28 @@ impl Job for SaveScreen {
             text.push_str(&format!("\nPlease correct:\n- {}", ran.doubts.join("\n- ")));
         }
         Ok(Output::new(text, place))
+    }
+}
+
+/// The programs that did not work, by conversation and name, so that the AI need not write all of one again to correct a
+/// word. They are gone after a restart, and then it has to.
+static DRAFTS: Mutex<Vec<(Uuid, String, String)>> = Mutex::new(Vec::new());
+const MOST_DRAFTS: usize = 30;
+
+fn draft(work: &Work, name: &str) -> Option<String> {
+    let (talk, name) = (work.talk.shown.id, name.trim().to_lowercase());
+    lock(&DRAFTS).iter().find(|(of, called, _)| *of == talk && *called == name).map(|(.., code)| code.clone())
+}
+
+pub fn keep_draft(work: &Work, name: &str, code: Option<String>) {
+    let (talk, name) = (work.talk.shown.id, name.trim().to_lowercase());
+    let mut drafts = lock(&DRAFTS);
+    drafts.retain(|(of, called, _)| *of != talk || *called != name);
+    if let Some(code) = code {
+        if drafts.len() >= MOST_DRAFTS {
+            drafts.remove(0);
+        }
+        drafts.push((talk, name, code));
     }
 }
 

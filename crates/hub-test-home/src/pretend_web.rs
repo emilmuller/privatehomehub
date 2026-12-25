@@ -6,8 +6,9 @@ use std::{convert::Infallible, net::SocketAddr, sync::OnceLock, time::Duration};
 use axum::{
     Json, Router,
     extract::Query,
+    http::{HeaderMap, header},
     response::{
-        Html,
+        Html, IntoResponse, Redirect, Response,
         sse::{Event, KeepAlive, Sse},
     },
     routing::{get, post},
@@ -26,7 +27,13 @@ static SHOP: OnceLock<String> = OnceLock::new();
 
 pub fn router(address: SocketAddr) -> Router {
     SHOP.get_or_init(|| format!("http://{address}/shop"));
-    Router::new().route("/v1/messages", post(search)).route("/shop", get(shop)).route("/shop/basket", get(basket))
+    Router::new()
+        .route("/v1/messages", post(search))
+        .route("/shop", get(shop))
+        .route("/shop/basket", get(basket))
+        .route("/shop/checkout", get(checkout))
+        .route("/shop/sign-in", get(sign_in).post(signed_in))
+        .route("/shop/order", post(ordered))
 }
 
 /// What it finds, whatever it looks for: address, title, age and what the page says.
@@ -188,6 +195,43 @@ pub fn in_the_shop(turn: usize) -> Say {
     }
 }
 
+/// The same up to the order, for which they have to be signed in. How it goes on depends on what the page says by now.
+pub fn order(last: Option<&str>) -> Say {
+    let checkout = SHOP.get().map(|shop| format!("{shop}/checkout")).unwrap_or_default();
+    let Some(last) = last else {
+        return Say {
+            thinking: "The stroller is in the basket already, so I'll go to the checkout.",
+            calls: vec![("browser_open", json!({ "url": checkout }))],
+            ..Say::default()
+        };
+    };
+    // Every thing on a page has a number, such as [7 button: Place order].
+    let number = |name: &str| -> Option<u32> {
+        let (before, _) = last.split_once(&format!(" button: {name}]"))?;
+        before.rsplit_once('[')?.1.parse().ok()
+    };
+    if let Some(button) = number("Place order") {
+        let order = json!({ "step": { "click": button },
+            "summary": "Order the Bugaboo Butterfly 2 from Babyhuset for 4 999 kr, delivered tomorrow between 10 and 12" });
+        return Say { calls: vec![("browser_confirm", order)], ..Say::default() };
+    }
+    if number("Sign in").is_some() {
+        return Say {
+            text: "Babyhuset wants to know who's ordering.",
+            calls: vec![(
+                "browser_take_over",
+                json!({ "what": "Sign in to Babyhuset", "signs_in": true, "url": checkout }),
+            )],
+            ..Say::default()
+        };
+    }
+    let text = match last.contains("Thank you") {
+        true => "The stroller is ordered. It cost 4 999 kr and arrives tomorrow between 10 and 12.",
+        false => "I haven't ordered anything. The stroller is still in your basket.",
+    };
+    Say { text, ..Say::default() }
+}
+
 const STYLE: &str = "<style>
     body { margin: 0; font: 17px system-ui, sans-serif; color: #1d2430; background: #f5f3ee }
     header { display: flex; gap: 24px; align-items: center; padding: 20px 48px; background: #fff; box-shadow: 0 1px #0001 }
@@ -199,6 +243,8 @@ const STYLE: &str = "<style>
     article { padding: 20px; background: #fff; border-radius: 16px; box-shadow: 0 2px 12px #0001 }
     .picture { height: 180px; margin-bottom: 16px; border-radius: 10px }
     p { margin: 6px 0 20px; color: #5a6372 }
+    .narrow { display: block; max-width: 440px; margin: 0 auto } .narrow form { flex-direction: column; gap: 14px }
+    .narrow input { flex: none } label { display: grid; gap: 6px; font-size: 15px }
 </style>";
 
 /// What the shop sells: name, price and the color that stands for its picture.
@@ -237,7 +283,50 @@ async fn basket() -> Html<String> {
     tokio::time::sleep(Duration::from_millis(200)).await;
     Html(page(
         "Your basket – Babyhuset",
-        "<main><article><b>Bugaboo Butterfly 2</b><p>1 × 4 999 kr</p></article></main>",
+        "<main><article><b>Bugaboo Butterfly 2</b><p>1 × 4 999 kr</p><a class=add href='/shop/checkout'>Go to \
+         checkout</a></article></main>",
+    ))
+}
+
+const CUSTOMER: &str = "customer=bob";
+
+async fn checkout(headers: HeaderMap) -> Response {
+    pause(200).await;
+    let cookies = headers.get(header::COOKIE).and_then(|cookies| cookies.to_str().ok()).unwrap_or_default();
+    if !cookies.contains(CUSTOMER) {
+        return Redirect::to("/shop/sign-in").into_response();
+    }
+    let order = page(
+        "Checkout – Babyhuset",
+        "<main class=narrow><article><b>Bugaboo Butterfly 2</b><p>1 × 4 999 kr</p><b>Delivery</b><p>Tomorrow, 10:00 to \
+         12:00</p><b>Payment</b><p>Your saved card ending in 4242</p><b>Total</b><p>4 999 kr</p>\
+         <form method=post action='/shop/order'><button>Place order</button></form></article></main>",
+    );
+    Html(order).into_response()
+}
+
+async fn sign_in() -> Html<String> {
+    Html(page(
+        "Sign in – Babyhuset",
+        "<main class=narrow><article><h2>Welcome back</h2><form method=post action='/shop/sign-in'>\
+         <label>Email <input name=email type=email autocomplete=username autofocus></label>\
+         <label>Password <input name=password type=password autocomplete=current-password></label>\
+         <button>Sign in</button></form></article></main>",
+    ))
+}
+
+/// Everybody is welcome, whatever they enter.
+async fn signed_in() -> impl IntoResponse {
+    let cookie = format!("{CUSTOMER}; Path=/shop; HttpOnly; Max-Age=31536000");
+    ([(header::SET_COOKIE, cookie)], Redirect::to("/shop/checkout"))
+}
+
+async fn ordered() -> Html<String> {
+    pause(400).await;
+    Html(page(
+        "Thank you – Babyhuset",
+        "<main class=narrow><article><h2>Thank you, Bob!</h2><p>Your order 20418 arrives tomorrow between 10:00 and \
+         12:00.</p></article></main>",
     ))
 }
 

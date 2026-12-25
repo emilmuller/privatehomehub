@@ -938,7 +938,10 @@ impl Talk {
 
     fn waiting(&self) -> impl Iterator<Item = &Call> {
         let is_for_people = |waits_for: &WaitsFor| match waits_for {
-            WaitsFor::Approval { .. } | WaitsFor::Question { .. } | WaitsFor::Preview { .. } => true,
+            WaitsFor::Approval { .. }
+            | WaitsFor::Question { .. }
+            | WaitsFor::Preview { .. }
+            | WaitsFor::TakeOver { .. } => true,
             WaitsFor::Computer { .. } => false,
         };
         self.calls.iter().filter(move |call| call.waits_for.as_ref().is_some_and(is_for_people))
@@ -1146,21 +1149,23 @@ fn readable(input: &Value) -> String {
 impl StepKind {
     fn of(tool: &str) -> Self {
         match tool {
-            "agenda" => Self::Calendar,
+            "agenda" | "save_event" | "delete_event" | "use_calendars" => Self::Calendar,
             "describe_data" | "query" | "change_data" | "run_script" => Self::Data,
             "search_web" | "web_fetch" => Self::Web,
-            "browser_open" | "browser_use" | "browser_look" => Self::Browser,
+            "browser_open" | "browser_use" | "browser_look" | "browser_confirm" | "browser_take_over"
+            | "browser_sites" => Self::Browser,
             "search" => Self::Search,
             "read_page" | "write_page" | "leave_out" | "save_detail" | "save_skill" | "remove_skill" | "remember"
-            | "forget" | "read_conversation" => Self::Knowledge,
+            | "forget" | "read_conversation" | "use_people" | "use_history" => Self::Knowledge,
             "create_schedule" | "list_schedules" | "change_schedule" | "notify" => Self::Time,
             "open_screen" | "save_screen" | "remove_screen" | "save_element" | "preview_design" => Self::Screen,
             "show" => Self::Showing,
             "delegate" | "ask_home" | "ask_person" => Self::Helper,
             "read_chat" | "send_message" => Self::Chats,
-            "browse_files" | "change_files" | "arrange_photos" | "read_document" | "read_letter" => Self::Files,
-            "find_places" | "whereabouts" => Self::Places,
-            "use_devices" => Self::Devices,
+            "browse_files" | "change_files" | "arrange_photos" | "read_document" | "read_letter" | "use_letters"
+            | "use_photos" => Self::Files,
+            "find_places" | "whereabouts" | "use_places" => Self::Places,
+            "use_devices" | "use_house" => Self::Devices,
             "look_at_plugins" | "save_plugin" | "use_plugin" => Self::Plugins,
             "look_at_projects" | "save_project" => Self::Projects,
             "answer_invitation" | "unsubscribe" | "set_automatic_reply" => Self::Mail,

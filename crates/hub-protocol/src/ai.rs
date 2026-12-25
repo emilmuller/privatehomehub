@@ -956,8 +956,42 @@ pub enum WaitsFor {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reaches: Option<String>,
     },
+    /// The person goes on with a web page themselves, because it needs something that only they may enter, such as a password
+    /// or the number of a card. The AI sees nothing of it. [`Answer::AllowOnce`] gives the page back.
+    TakeOver {
+        /// What there is to do, such as `Enter the code from your phone`.
+        what: String,
+        /// The website, such as `example.com`.
+        site: String,
+        /// Where they sign in, see [`BeginSignIn`]. None if they go on with the page that the AI has open, which belongs to
+        /// this conversation.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sign_in: Option<String>,
+    },
     /// The app on that computer has to do it.
     Computer { device_id: Uuid },
+}
+
+/// A website that the person has signed in to for the AI. It belongs to them alone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Website {
+    pub id: Uuid,
+    /// As people read it, such as `example.com`.
+    pub site: String,
+    /// Where they signed in.
+    pub address: String,
+    /// None until they are done.
+    pub signed_in_at: Option<Timestamp>,
+    /// When the AI used it last.
+    pub used_at: Option<Timestamp>,
+}
+
+/// Opens a page on which the person signs in. It can be seen and used under the id of the [`Website`], in the place of a
+/// conversation.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BeginSignIn {
+    /// People can leave out `https://`.
+    pub address: String,
 }
 
 /// What a change would do that nobody has made yet.
@@ -1337,6 +1371,8 @@ pub enum AiEvent {
     /// What this person has of a project is different, such as its folder. What everybody has of it is a topic of
     /// [`Changed`](crate::Changed).
     ProjectsChanged,
+    /// The person has signed in to a website or removed one, or the AI has used one.
+    WebsitesChanged,
     /// Only sent to the computer that should do it.
     ComputerCall {
         call: ComputerCall,
