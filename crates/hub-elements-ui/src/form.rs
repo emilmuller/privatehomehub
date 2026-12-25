@@ -285,7 +285,8 @@ impl FormView {
     /// Just one line to add something, the way most lists begin, perhaps with something to pick beside it.
     fn is_quick(&self) -> bool {
         let is_plain = self.form.fields.iter().skip(1).all(|field| field.label.is_empty());
-        let kinds = matches!(self.fields.as_slice(), [Entry::Line(_)] | [Entry::Line(_), Entry::Choice(_)]);
+        let kinds =
+            matches!(self.fields.as_slice(), [Entry::Line(_)] | [Entry::Line(_), Entry::Choice(_) | Entry::Date(_)]);
         !self.in_dialog && self.form.title.is_none() && is_plain && kinds
     }
 

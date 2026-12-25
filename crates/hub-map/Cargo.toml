@@ -30,9 +30,6 @@ serde_json.workspace = true
 [[example]]
 name = "map"
 required-features = ["draw"]
-[[example]]
-name = "way"
-required-features = ["read"]
 
 
 [lints]

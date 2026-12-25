@@ -8,55 +8,21 @@ use windows::{
         SizeInt32,
     },
     Win32::{
-        Foundation::{LPARAM, RECT},
-        Graphics::{
-            Direct3D11::ID3D11Texture2D,
-            Dxgi::IDXGIDevice,
-            Gdi::{EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO, MONITORINFOEXW},
-        },
+        Graphics::{Direct3D11::ID3D11Texture2D, Dxgi::IDXGIDevice},
         System::WinRT::{
             Direct3D11::{CreateDirect3D11DeviceFromDXGIDevice, IDirect3DDxgiInterfaceAccess},
             Graphics::Capture::IGraphicsCaptureItemInterop,
         },
     },
-    core::{BOOL, Interface, factory},
+    core::{Interface, factory},
 };
 
-use super::{gpu, gpu::Texture};
-use crate::{Choice, Gpu, Result, VideoError};
+use super::{gpu, gpu::Texture, offers::Source};
+use crate::{Gpu, Result, VideoError};
 
-fn monitors() -> Vec<HMONITOR> {
-    unsafe extern "system" fn found(monitor: HMONITOR, _: HDC, _: *mut RECT, all: LPARAM) -> BOOL {
-        // SAFETY: `all` is the list below, which lives until every monitor was reported.
-        unsafe { (*(all.0 as *mut Vec<HMONITOR>)).push(monitor) };
-        true.into()
-    }
-    let mut all: Vec<HMONITOR> = Vec::new();
-    // SAFETY: the list lives longer than the call.
-    unsafe {
-        _ = EnumDisplayMonitors(None, None, Some(found), LPARAM(&raw mut all as isize));
-    }
-    all
-}
-
-fn name(monitor: HMONITOR) -> Option<String> {
-    let mut about = MONITORINFOEXW::default();
-    about.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
-    // SAFETY: the size says that there is room for the name.
-    unsafe { GetMonitorInfoW(monitor, (&raw mut about).cast::<MONITORINFO>()) }.as_bool().then(|| {
-        let text = String::from_utf16_lossy(&about.szDevice);
-        text.trim_end_matches('\0').to_owned()
-    })
-}
-
-/// All screens of the computer.
-pub fn screens() -> Vec<Choice> {
-    let name = |(n, monitor)| Some(Choice { id: name(monitor)?, name: format!("Screen {}", n + 1) });
-    monitors().into_iter().enumerate().filter_map(name).collect()
-}
-
-/// Films a screen for as long as it exists. Windows draws a border around what others can see.
+/// Films a screen or a window for as long as it exists. Windows draws a border around what others can see.
 pub struct Screen {
+    id: String,
     session: GraphicsCaptureSession,
     pool: Direct3D11CaptureFramePool,
     device: IDirect3DDevice,
@@ -66,19 +32,19 @@ pub struct Screen {
 }
 
 impl Screen {
-    /// Never call this before the person has chosen to share this screen.
+    /// Never call this before the person has chosen to share this, by the id of an [`Offer`](crate::Offer).
     pub fn open(gpu: &Gpu, id: &str) -> Result<Self> {
         gpu::begin()?;
-        let monitor = monitors().into_iter().find(|monitor| name(*monitor).as_deref() == Some(id));
-        let monitor = monitor.ok_or(VideoError::None)?;
-        // SAFETY: the monitor was reported by Windows just now, and an error is returned if it is gone already.
-        let item: GraphicsCaptureItem =
-            unsafe { factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?.CreateForMonitor(monitor)? };
-        Self::of(gpu, &item)
-    }
-
-    /// Something the person picked in the window that Windows has for it: a screen or the window of an app.
-    pub fn of(gpu: &Gpu, item: &GraphicsCaptureItem) -> Result<Self> {
+        let source = Source::find(id).ok_or(VideoError::Gone)?;
+        source.unfold();
+        let maker = factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
+        // SAFETY: Windows reported both just now, and returns an error if it is gone already.
+        let item: GraphicsCaptureItem = unsafe {
+            match source {
+                Source::Monitor(monitor) => maker.CreateForMonitor(monitor)?,
+                Source::Window(window) => maker.CreateForWindow(window)?,
+            }
+        };
         // SAFETY: only wraps the device in another interface.
         let device: IDirect3DDevice =
             unsafe { CreateDirect3D11DeviceFromDXGIDevice(&gpu.device.cast::<IDXGIDevice>()?)?.cast()? };
@@ -94,15 +60,16 @@ impl Screen {
             _ = tell.try_send(());
             Ok(())
         }))?;
-        let session = pool.CreateCaptureSession(item)?;
+        let session = pool.CreateCaptureSession(&item)?;
         session.StartCapture()?;
-        Ok(Self { session, pool, device, news, size, started: None })
+        Ok(Self { id: id.to_owned(), session, pool, device, news, size, started: None })
     }
 
-    /// The newest picture, or none if nothing on the screen has changed for so long.
+    /// The newest picture, or none if nothing on the screen has changed for so long. [`VideoError::Gone`] once the
+    /// window was closed or the screen unplugged.
     pub fn wait(&mut self, wait: Duration) -> Result<Option<(Duration, Texture)>> {
         if self.news.recv_timeout(wait).is_err() {
-            return Ok(None);
+            return if Source::find(&self.id).is_some() { Ok(None) } else { Err(VideoError::Gone) };
         }
         let mut newest = None;
         while let Ok(frame) = self.pool.TryGetNextFrame() {

@@ -264,6 +264,12 @@ fn customize() -> (Picked, Run) {
     (Picked::from("Customize Home…").icon(Icon::Settings).divided(), open)
 }
 
+/// For a screen on the wall. The display stays on as long as Home fills it.
+fn full_screen() -> (Picked, Run) {
+    let run = does(|window, _| window.toggle_fullscreen());
+    (Picked::from("Full screen").icon(Icon::Named("fullscreen")).keys("F11"), run)
+}
+
 /// What a click beside everything offers: what there is to do with what is behind it all, and with the whole page.
 pub(super) fn page_menu(
     hands: &Hands,
@@ -279,5 +285,6 @@ pub(super) fn page_menu(
         }
     }
     offers.push(customize());
+    offers.push(full_screen());
     split(offers)
 }

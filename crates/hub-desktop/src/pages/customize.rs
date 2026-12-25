@@ -289,10 +289,11 @@ impl Customizing {
         }
         let screens = Screens::all(cx);
         let program = match place.is {
-            Is::Screen(id) => screens.read(cx).get(id).map(|screen| Half::of(screen, false)),
-            Is::Ours(section) => screens.read(cx).instead_of(section.id).map(|screen| Half::of(screen, false)),
+            Is::Screen(id) => screens.read(cx).get(id),
+            Is::Ours(section) => screens.read(cx).instead_of(section.id),
             Is::Settings => None,
         };
+        let program = program.map(|screen| Half::of(screen, screen.id, cx));
         let is_renamed = place.name != place.usual_name;
         let can_change = !matches!(place.is, Is::Settings);
         let mut all = Vec::new();

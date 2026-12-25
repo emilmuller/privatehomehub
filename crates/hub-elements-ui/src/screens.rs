@@ -60,7 +60,7 @@ impl Screens {
     }
 
     pub fn get(&self, id: Uuid) -> Option<&Screen> {
-        self.list().iter().find(|screen| screen.id == id || screen.mine == Some(id))
+        self.list().iter().find(|screen| screen.has(id))
     }
 
     /// Where to find this one. One that is not known yet is on its way, so it gets its own page.

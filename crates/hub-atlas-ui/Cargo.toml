@@ -1,6 +1,6 @@
 [package]
 name = "hub-atlas-ui"
-description = "The page with the map: search, places, directions, and what the family has on it"
+description = "The page with the map: search, places, and what the family has on it"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

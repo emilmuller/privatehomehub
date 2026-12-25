@@ -6873,6 +6873,8 @@ dependencies = [
  "hub-blobs",
  "hub-browser",
  "hub-calendar",
+ "hub-changes",
+ "hub-dates",
  "hub-emoji",
  "hub-facts",
  "hub-files",
@@ -7323,6 +7325,7 @@ name = "hub-changes"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "futures",
  "hub-dates",
  "hub-home",
  "hub-protocol",
@@ -7674,6 +7677,7 @@ dependencies = [
  "hub-ui",
  "jiff 1.1.1",
  "tokio",
+ "uuid",
 ]
 
 [[package]]

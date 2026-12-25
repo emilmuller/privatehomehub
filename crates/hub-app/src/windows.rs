@@ -20,9 +20,9 @@ use gpui_kit::{
 };
 use hub_ui::{
     ActiveStyle, Arranged, AssistantIcon, Button, Faces, Icon, Picked, Sign, Style, StyledText, app_window_options,
-    drag_area, face_icon, forget_window, glides, has_material, high, keep_on_top, menu_layer, open_menu, set_arranged,
-    set_corner, set_rail, set_strip, set_window_face, set_window_icon, show_window_menu, smooth, window_buttons,
-    window_menu_arrow,
+    drag_area, face_icon, forget_window, glides, has_material, high, keep_on_top, mark_windows, menu_layer, open_menu,
+    set_arranged, set_corner, set_rail, set_strip, set_title, set_window_face, set_window_icon, show_window_menu,
+    smooth, window_buttons, window_menu_arrow,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -32,8 +32,20 @@ use crate::{Account, HubIs, in_use::notice_use, kept, last_heard, taskbar, test_
 /// How the system knows the app. One that keeps its files apart from the real one is another app to it, so that trying
 /// things out changes nothing about what somebody pinned or allowed.
 pub fn app_id() -> &'static str {
-    let is_apart = std::env::var_os("HOMEHUB_APP_DATA").is_some() || test_account().is_some();
-    if is_apart { "PrivateHomeHub.Test" } else { "PrivateHomeHub" }
+    if is_apart() { "PrivateHomeHub.Test" } else { "PrivateHomeHub" }
+}
+
+fn is_apart() -> bool {
+    std::env::var_os("HOMEHUB_APP_DATA").is_some() || test_account().is_some()
+}
+
+/// Several copies of the app may run on a computer where somebody lives with one of them, so the others say what they
+/// are. `HOMEHUB_MARK` is what they say instead, and nothing if it is `off`.
+fn mark() -> Option<SharedString> {
+    match std::env::var("HOMEHUB_MARK") {
+        Ok(mark) => (mark != "off").then(|| mark.into()),
+        Err(_) => (cfg!(target_os = "windows") && is_apart()).then(|| "Test copy".into()),
+    }
 }
 
 /// How high the row of tabs is.
@@ -260,6 +272,9 @@ struct Open {
 impl Global for Open {}
 
 pub(crate) fn init(cx: &mut App) {
+    if let Some(mark) = mark() {
+        mark_windows(mark);
+    }
     let read = || serde_json::from_slice::<Places>(&fs::read(file()?).ok()?).ok();
     let places = read().unwrap_or_default();
     cx.set_global(hub_ui::KnownSides(places.sides.clone()));
@@ -1047,7 +1062,7 @@ impl HubWindow {
             Some(whole) => format!("{title} - {}", whole.title),
             None => title.to_string(),
         };
-        window.set_window_title(&title);
+        set_title(&title, window);
         self.show_sign(window, cx);
     }
 

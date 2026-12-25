@@ -27,11 +27,13 @@
 //! - [`Reference::way`] opens anything that the search found or the wiki names.
 //! - [`open`] shows a file in the program somebody likes to use for it.
 //! - [`PlaceSearch`] is a field for a place on the map, and [`SavedPlaces`] offers those that people saved there.
+//! - [`changed_things`] shows what is different about something, such as what the assistant has changed.
 //! - [`words`] says things the way the whole app says them.
 
 mod arranged;
 mod ask_files;
 mod audience;
+mod changed;
 mod doing;
 mod dragged;
 mod faces;
@@ -62,13 +64,14 @@ pub mod words;
 pub use arranged::{arrange, arrangement, follow_arrangement, hide_page, is_arranged, on_arrangement, when_arranged};
 pub use ask_files::{Offer, PICTURES, ask_file, ask_files, ask_folder, ask_folders};
 pub use audience::{Circles, audiences, seen_by, seen_by_icon, seen_by_means};
+pub use changed::{changed_things, told};
 pub use doing::{Doing, all_doing, done_doing, now_doing, on_doing};
 pub use dragged::{DraggedFiles, drag_label, for_a_moment};
 pub use faces::forget_face;
 pub use facts::{HomeAssistant, HomeLocation, HomePeople, HomeWeather, OtherHomes, weather_icon};
 pub use half_written::{half_written, keep_half_written};
 pub use hub_ui::Sign;
-pub use in_use::{StaysOn, begin_to_use, longest_pause, stay_on};
+pub use in_use::{StaysOn, begin_to_use, keep_screen_on, longest_pause, stay_on};
 pub use kept::{keep, keep_in, kept, let_go};
 pub use loaded::Loaded;
 pub use news::{HubIs, every_minute, last_heard, on_any_change, on_change};

@@ -6,6 +6,7 @@ mod compressor;
 mod film;
 mod gpu;
 mod lent;
+mod offers;
 mod opener;
 mod screen;
 
@@ -14,8 +15,9 @@ pub use compressor::Compressor;
 pub use film::{FilmOpener, Plain};
 pub use gpu::{Gpu, Texture};
 pub use lent::{Handles, Lent, Turn};
+pub use offers::{glimpse, offers};
 pub use opener::Opener;
-pub use screen::{Screen, screens};
+pub use screen::Screen;
 
 use windows::{
     Win32::Media::MediaFoundation::*,

@@ -9,7 +9,7 @@ use aws_lc_rs::hmac;
 use axum::{
     extract::{FromRef, FromRequestParts, OriginalUri, Request, State},
     http::{
-        HeaderName, HeaderValue,
+        HeaderName, HeaderValue, Method, Uri,
         header::{AUTHORIZATION, HOST},
         request::Parts,
     },
@@ -19,7 +19,7 @@ use axum::{
 use data_encoding::BASE64URL_NOPAD;
 use hub_crypto::{device::Proof, secret::random_bytes};
 use hub_home::{Asking, Doer};
-use hub_protocol::{ProblemCode, Role};
+use hub_protocol::{ProblemCode, Role, emergency::EMERGENCY_HEADER};
 use hub_vault::{SignedInDevice, Vault};
 use uuid::Uuid;
 
@@ -27,6 +27,7 @@ use crate::ApiError;
 
 const PROOF: HeaderName = HeaderName::from_static("dpop");
 const NONCE: HeaderName = HeaderName::from_static("dpop-nonce");
+const EMERGENCY: HeaderName = HeaderName::from_static(EMERGENCY_HEADER);
 
 /// A nonce is accepted for at least this long and at most twice as long.
 const NONCE_PERIOD: Duration = Duration::from_secs(5 * 60);
@@ -90,8 +91,30 @@ impl Gate {
         if device.key_thumbprint != proof.key.thumbprint() || !self.first_use(proof.id) {
             return Err(signed_out());
         }
+        let device = match header(parts, &EMERGENCY) {
+            Some(person) => self.in_an_emergency(&device, person, parts).await?,
+            None => device,
+        };
         Doer::is(Some(device.person_id), false);
         Ok(SignedIn { device, is_assistant: false })
+    }
+
+    /// A contact who has emergency access reads what is private to somebody else. That is only for a copy of their things,
+    /// so nothing else can be asked this way, and nothing changed.
+    async fn in_an_emergency(
+        &self,
+        contact: &SignedInDevice,
+        person: &str,
+        parts: &Parts,
+    ) -> Result<SignedInDevice, ApiError> {
+        let not_allowed = || ApiError::new(ProblemCode::NotAllowed, "You don't have emergency access");
+        let person = person.parse().map_err(|_| not_allowed())?;
+        let is_for_copy = parts.method == Method::GET && is_in_copy(uri(parts).path());
+        let who = match is_for_copy {
+            true => self.0.vault.in_an_emergency(contact.user_id, person).await?,
+            false => None,
+        };
+        who.ok_or_else(not_allowed)
     }
 
     /// Only called for valid signatures of signed-in devices, so strangers cannot fill the list.
@@ -109,12 +132,32 @@ fn header<'a>(parts: &'a Parts, name: &HeaderName) -> Option<&'a str> {
     parts.headers.get(name)?.to_str().ok()
 }
 
+/// Routers for a part of the site see a shortened address. This is the full one.
+fn uri(parts: &Parts) -> &Uri {
+    parts.extensions.get::<OriginalUri>().map_or(&parts.uri, |uri| &uri.0)
+}
+
 /// The address the app asked for, without the query.
 fn url(parts: &Parts) -> Option<String> {
-    // Routers for a part of the site see a shortened address. This is the full one.
-    let uri = parts.extensions.get::<OriginalUri>().map_or(&parts.uri, |uri| &uri.0);
+    let uri = uri(parts);
     let host = uri.authority().map(|host| host.as_str()).or_else(|| header(parts, &HOST))?;
     Some(format!("https://{host}{}", uri.path()))
+}
+
+/// What `hub-export` asks for in an emergency: files, calendars, contacts and the wiki. Emails, messages and chats with
+/// the assistant stay private.
+fn is_in_copy(path: &str) -> bool {
+    let parts: Vec<_> = path.split('/').collect();
+    matches!(
+        parts[..],
+        ["", "v1", "files", "tree"]
+            | ["", "v1", "files", _, "content"]
+            | ["", "v1", "calendars"]
+            | ["", "v1", "calendars", _, "export"]
+            | ["", "v1", "contacts", "export", _]
+            | ["", "v1", "wiki"]
+            | ["", "v1", "wiki", _, "pages", _]
+    )
 }
 
 /// Goes along with a request that the assistant makes for somebody who has an account. There is no device behind it, so

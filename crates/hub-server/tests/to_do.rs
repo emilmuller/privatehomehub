@@ -68,7 +68,7 @@ async fn each_trip_has_a_list() {
     let page = to_do(&emil).await;
     let screen = page.id;
     assert!(
-        page.audience == Audience::Home && page.mine.is_some(),
+        page.audience == Audience::Home && page.mine().is_some(),
         "the shared one and the own one are one place: {page:?}"
     );
     let nothing = Map::new();
@@ -145,7 +145,7 @@ async fn each_trip_has_a_list() {
     assert!(trips[1].text.as_ref().is_some_and(|text| text.ends_with("Hemsedal")), "{seen:?}");
 
     // What only Anna takes along for the same trip stays with Anna.
-    let mine = async |session: &Session| to_do(session).await.mine.unwrap();
+    let mine = async |session: &Session| to_do(session).await.mine().unwrap();
     let (hers, his) = (mine(&anna).await, mine(&emil).await);
     assert_ne!(hers, his);
     let own = act(&anna, hers, &nothing, "begin", begin).await.state;
@@ -267,7 +267,7 @@ async fn it_says_what_is_left_to_pack_the_day_before() {
 
     // Waving it off is only for oneself, and what is on somebody's own list is only said to them.
     emil.wave_off_notice(&lisbon.id).await.unwrap();
-    trip(page.mine.unwrap(), "Secret trip", 0, "Ring").await;
+    trip(page.mine().unwrap(), "Secret trip", 0, "Ring").await;
     let his = leaving(&emil).await;
     assert_eq!((his.len(), his[0].title.as_str(), his[0].weight), (1, "Secret trip is today", Weight::Urgent));
     assert_eq!(his[0].text, "1 item on your private list is not packed: Ring");

@@ -94,12 +94,8 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: "map",
-        about: "find places and businesses, how to get there, and where people are at the moment",
-        tools: &[
-            <map::FindPlaces as Job>::NAME,
-            <map::Directions as Job>::NAME,
-            <whereabouts::WhereAreThey as Job>::NAME,
-        ],
+        about: "find places and businesses, link to directions, and see where people are at the moment",
+        tools: &[<map::FindPlaces as Job>::NAME, <whereabouts::WhereAreThey as Job>::NAME],
         kinds: &["event", "place"],
         only_in_runs: true,
     },

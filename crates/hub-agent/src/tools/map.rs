@@ -1,7 +1,7 @@
-//! Finding places and the way there. The hub answers both from the map it keeps, so nobody outside hears of it.
+//! Finding places. The hub answers from the map it keeps, so nobody outside hears of it. The way there is for the map app
+//! that people use, which knows the traffic and the buses.
 
-use futures::future::join_all;
-use hub_map::{Spot, Way};
+use hub_map::Spot;
 use hub_protocol::MapPlace;
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -28,7 +28,9 @@ impl Job for FindPlaces {
     const NAME: &'static str = "find_places";
     const ABOUT: &'static str = "Finds addresses, streets, towns, shops, restaurants and other businesses on the map \
         of the hub, with their coordinates, phone number and website. It knows no opening hours: look at the website \
-        for those. The places the family saved are in the table places, the private ones in the private places.";
+        for those. It knows no routes or travel times either: look those up on the web. For directions, link to \
+        https://www.google.com/maps/dir/?api=1&destination=LATITUDE%2CLONGITUDE, or to the map app they prefer. The \
+        places the family saved are in the table places, the private ones in the private places.";
 
     fn title(input: &Self::Input) -> String {
         format!("Searching the map for {}", input.words)
@@ -55,61 +57,5 @@ impl Job for FindPlaces {
             parts.join(" · ")
         };
         Ok(Output::new(found.iter().map(line).collect::<Vec<_>>().join("\n"), Secrecy::Own))
-    }
-}
-
-#[derive(Deserialize, JsonSchema)]
-pub struct DirectionsInput {
-    /// Without it, the way begins at home.
-    #[serde(default)]
-    from: Option<Place>,
-    to: Place,
-    /// Lists every turn as well, not only how long it takes.
-    #[serde(default)]
-    steps: bool,
-}
-
-pub struct Directions;
-
-impl Job for Directions {
-    type Input = DirectionsInput;
-    const NAME: &'static str = "directions";
-    const ABOUT: &'static str = "Says how far it is from one place to another and how long it takes on foot, by bike \
-        and by car. It needs coordinates: get them from find_places, whereabouts or the table places. It knows neither \
-        traffic nor public transport, so say that the time is without traffic when it matters, and look up buses and \
-        trains on the web.";
-
-    fn title(input: &Self::Input) -> String {
-        format!("Getting directions to {}", input.to.name)
-    }
-
-    async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
-        let Some((from, start)) = place_or_home(work, input.from).await? else {
-            return Ok("The hub does not know where the home is, so say where the way begins.".into());
-        };
-        let goal = Spot { latitude: input.to.latitude, longitude: input.to.longitude };
-        let ways = [(Way::Walk, "On foot"), (Way::Bike, "By bike"), (Way::Drive, "By car")];
-        let routes = ways.map(|(way, name)| async move {
-            match work.account.hub.atlas.route(start, goal, way).await {
-                Ok(Some(route)) => {
-                    let mut text =
-                        format!("{name}: {:.0} min, {}", (route.seconds / 60.).max(1.), distance(route.metres));
-                    if input.steps {
-                        for step in &route.steps {
-                            let street = if step.street.is_empty() { "a road without a name" } else { &step.street };
-                            text.push_str(&format!("\n  {:?}: {street}, {}", step.turn, distance(step.metres)));
-                        }
-                    }
-                    text
-                }
-                Ok(None) => format!("{name}: no way, or too far"),
-                Err(error) => {
-                    tracing::debug!("no directions: {error:#}");
-                    format!("{name}: the map is not available right now")
-                }
-            }
-        });
-        let text = format!("From {from} to {}\n{}", input.to.name, join_all(routes).await.join("\n"));
-        Ok(Output::new(text, Secrecy::Own))
     }
 }

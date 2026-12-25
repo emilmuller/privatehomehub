@@ -31,8 +31,8 @@ use axum::{
     routing::{get, post},
 };
 use bytes::Bytes;
-use futures::{StreamExt, TryStreamExt, stream};
-use hub_map::{Map, Pack, Piece, Route, Spot, Tile, Town, Way};
+use futures::{StreamExt, stream};
+use hub_map::{Map, Pack, Piece, Spot, Tile, Town};
 use hub_protocol::{FindPlaces, MapPlace};
 use hub_web::{ApiError, Gate, SignedIn};
 use serde::Deserialize;
@@ -134,22 +134,6 @@ impl Atlas {
         tokio::task::spawn_blocking(move || hub_map::describe(&map, spot, unsure)).await.ok()?
     }
 
-    /// The way from one place to another, found here on the map. `None` if there is none, or if it is too far.
-    pub async fn route(&self, from: Spot, to: Spot, way: Way) -> anyhow::Result<Option<Route>> {
-        let Some(needed) = hub_map::needed(from, to, way) else { return Ok(None) };
-        let pieces = stream::iter(needed).map(async |piece| {
-            let pack = Pack::open(self.piece(piece).await?)?;
-            anyhow::Ok((piece, pack))
-        });
-        let pieces: Vec<_> = pieces.buffer_unordered(4).try_collect().await?;
-        let find = move || {
-            let map = Map::default();
-            pieces.into_iter().for_each(|(piece, pack)| map.add(piece, pack, usize::MAX));
-            hub_map::route(&map, from, to, way)
-        };
-        Ok(tokio::task::spawn_blocking(find).await?)
-    }
-
     async fn fetch(&self, part: Part, again: bool) -> anyhow::Result<Bytes> {
         let turn = {
             let mut fetching = self.0.fetching.lock().unwrap_or_else(PoisonError::into_inner);
@@ -222,7 +206,6 @@ where
         .route("/map/search", get(search))
         .route("/map/at", get(what_is_at))
         .route("/map/find", post(find))
-        .route("/map/route", get(route))
 }
 
 async fn town(State(atlas): State<Atlas>, _: SignedIn, Path((x, y)): Path<(u32, u32)>) -> Result<Response, ApiError> {
@@ -291,27 +274,6 @@ async fn find(
         async move { atlas.find(&words, here).await }
     });
     Ok(Json(found.buffered(3).collect().await))
-}
-
-#[derive(Deserialize)]
-struct Directions {
-    /// Latitude and longitude.
-    from: String,
-    to: String,
-    way: Way,
-}
-
-async fn route(
-    State(atlas): State<Atlas>,
-    _: SignedIn,
-    Query(Directions { from, to, way }): Query<Directions>,
-) -> Result<Json<Option<Route>>, ApiError> {
-    let spot = |text: &str| {
-        let parts = text.split_once(',').and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?)));
-        let (latitude, longitude) = parts.ok_or_else(|| ApiError::bad_request("a way needs two places"))?;
-        on_earth(latitude, longitude)
-    };
-    Ok(Json(atlas.route(spot(&from)?, spot(&to)?, way).await?))
 }
 
 async fn piece(

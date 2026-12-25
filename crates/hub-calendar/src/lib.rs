@@ -29,7 +29,7 @@ pub use routes::{AREA, outside_router, router};
 use futures::future::try_join_all;
 use hub_accounts::Accounts;
 use hub_dates::{DateError, catalogue, holidays, read::KnownPerson};
-use hub_home::{Home, HomeError, PrivateHomes};
+use hub_home::{Home, HomeError, Preview, PrivateHomes};
 use hub_homes::{Homes, HomesError};
 use hub_internet::Internet;
 use hub_live::Live;
@@ -245,22 +245,8 @@ impl Calendars {
     pub async fn calendars(&self, viewer: Viewer) -> Result<Vec<Calendar>> {
         let stores = self.stores(viewer).await?;
         let (offers, silent) = self.providers.about(viewer).await;
-        for (offer, audience) in offers.iter().filter_map(|about| Some((about, about.offer?))) {
-            // Somebody may have been taken out of a circle in this very moment.
-            let Ok(store) = stores.of(audience) else { continue };
-            if store.is_first_offer(&offer.id, &offer.name).await? {
-                let there = stores.calendars().await?;
-                let details = CalendarDetails {
-                    name: offer.name.clone(),
-                    description: String::new(),
-                    color: colors::free(there.iter().map(|calendar| calendar.details.color.as_str())).into(),
-                    icon: Some(offer.icon.clone()).filter(|icon| !icon.is_empty()),
-                    people: vec![],
-                    content: CalendarContent::Provided { by: offer.id.clone(), options: Value::Null },
-                };
-                store.add_calendar(check_calendar(details)?).await?;
-            }
-        }
+        // They are there from then on, whatever is shown to whoever asks first.
+        Preview::none(take_offers(&stores, &offers)).await?;
         let mut calendars = stores.calendars().await?;
         // What filled it is gone, such as a screen that somebody deleted. It comes back together with that.
         calendars.retain(|calendar| match &calendar.details.content {
@@ -588,6 +574,27 @@ fn move_between(before: Series, changes: Vec<Change>, target: Uuid) -> (Vec<Chan
         leave.push(Change::Update(series));
     }
     (arrive, leave)
+}
+
+/// Adds the calendars that fill themselves and have not been offered here before.
+async fn take_offers(stores: &Stores, offers: &[ProviderAbout]) -> Result<()> {
+    for (offer, audience) in offers.iter().filter_map(|about| Some((about, about.offer?))) {
+        // Somebody may have been taken out of a circle in this very moment.
+        let Ok(store) = stores.of(audience) else { continue };
+        if store.is_first_offer(&offer.id, &offer.name).await? {
+            let there = stores.calendars().await?;
+            let details = CalendarDetails {
+                name: offer.name.clone(),
+                description: String::new(),
+                color: colors::free(there.iter().map(|calendar| calendar.details.color.as_str())).into(),
+                icon: Some(offer.icon.clone()).filter(|icon| !icon.is_empty()),
+                people: vec![],
+                content: CalendarContent::Provided { by: offer.id.clone(), options: Value::Null },
+            };
+            store.add_calendar(check_calendar(details)?).await?;
+        }
+    }
+    Ok(())
 }
 
 fn check_color(color: &str) -> Result<()> {

@@ -74,6 +74,10 @@ To add sample data for a feature, add a module to `crates/hub-test-home`.
 
 Open **Assistant** to ask about anything. For something that takes longer, such as a holiday or a new bathroom, create a **project**. It has its own chats, instructions that the assistant follows in all of them, and files and photos. A project is private, or shared with everyone at home. Your chats in a shared project stay private.
 
+### Previews
+
+For a change that affects other plans, the assistant shows a **preview** with what the change leads to, such as a schedule conflict or a child that nobody can pick up. It updates when something changes, and nothing happens until you select **Apply**.
+
 ### Projects with a folder
 
 Connect a project to a folder on your computer, and the assistant works there. Describe what you want, such as a birthday page, a game for the kids or a program that sorts your invoices. The assistant writes the files, tests them and shows a preview next to the chat. It also works with existing code: it follows the rules in `AGENTS.md` and runs the tests.
@@ -108,7 +112,7 @@ To connect anything else, describe it on the same page. The AI writes the plugin
 
 ### Meeting links
 
-Select **New meeting** in **Messages**, or turn on **Video meeting** in a calendar event, and copy the meeting link. Whoever has the link can ask to join in a browser, without an account. Someone in the call has to admit them.
+Select **New meeting** in **Messages**, or turn on **Video meeting** in a calendar event, and copy the meeting link. Whoever has the link can ask to join in a browser, without an account. Someone in the call has to admit them. In Chrome, Edge and Firefox, guests can keep the call in a mini window while they use or share another tab.
 
 Meeting links open a page at `https://emilmuller.github.io/privatehomehub/meet/`, which `.github/workflows/meet.yml` publishes from `crates/hub-guests/page`. To host the page yourself, copy that folder to a web server with HTTPS and start the hub with `--guest-page https://meet.example.com/`.
 

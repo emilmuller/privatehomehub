@@ -25,6 +25,7 @@ mod mcp;
 mod minutes;
 mod people;
 mod post;
+mod previews;
 mod projects;
 mod routes;
 mod secrecy;

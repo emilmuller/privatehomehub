@@ -10,10 +10,10 @@ use gpui_kit::{
 };
 use hub_app::{app_id, go_to, plain_frame};
 use hub_call_in::Waiting;
-use hub_calls::{CallView, Caller, Devices, Ending, Person, Place, Stage, Trouble, screens};
+use hub_calls::{CallView, Caller, Devices, Ending, Person, Place, Stage, Trouble};
 use hub_ui::{
     ActiveStyle, Avatar, Button, CAN_STAY_ON_TOP, Icon, Link, Picked, Sign, Style, StyledText, TitleBar,
-    app_window_options, by_night, colors_of, keep_on_top, motion::GLIDE, open_menu, pt, set_corner, smooth,
+    app_window_options, by_night, colors_of, keep_on_top, motion::GLIDE, open_menu, pt, set_corner, set_title, smooth,
 };
 
 use crate::{
@@ -25,6 +25,7 @@ use crate::{
     picture::{Fit, Moving},
     ringing::{GREEN, RED, round},
     settings::CALL_SETTINGS,
+    share::{SOUND, open_share},
     time,
 };
 
@@ -107,6 +108,26 @@ struct CallWindow {
     moved: (Instant, Point<Pixels>),
     is_over_bar: bool,
     _follows: [Subscription; 6],
+}
+
+/// How large the row of buttons is. In a narrow window it is smaller, so that it never touches the edges.
+#[derive(Clone, Copy)]
+struct Row {
+    button: Pixels,
+    gap: Pixels,
+    edge: Pixels,
+    size: Size<Pixels>,
+}
+
+impl Row {
+    fn new(is_small: bool, room: Pixels) -> Self {
+        let (buttons, button, gap, edge) = if is_small { (3., 34., 7., 6.) } else { (7., 48., 12., 9.) };
+        const LINE: f32 = 1.;
+        let wide = button * buttons + gap * (buttons - 1.) + (edge + LINE) * 2.;
+        let part = ((room - px(24.)) / px(wide)).min(1.);
+        let of = |length: f32| px(length * part);
+        Self { button: of(button), gap: of(gap), edge: of(edge), size: size(of(wide), of(button + (edge + LINE) * 2.)) }
+    }
 }
 
 struct Seen {
@@ -195,7 +216,7 @@ impl CallWindow {
         if let Some((call, other, people, invited, waiting)) = active {
             if other != self.other {
                 let person = other.person.filter(|_| other.group.is_none());
-                window.set_window_title(other.title());
+                set_title(other.title(), window);
                 set_corner(Sign::Face { name: other.title().to_owned().into(), person }, window, cx);
                 self.other = other;
             }
@@ -251,10 +272,11 @@ impl CallWindow {
         })
     }
 
-    /// Whoever shares a screen should know it, also when the buttons are out of the way.
+    /// Whoever shares something should know it, also when the buttons are out of the way.
     fn sharing(&self, view: Size<Pixels>, cx: &App) -> Option<AnyElement> {
         let caller = self.seen.as_ref()?.caller.clone();
-        self.call.as_ref().filter(|call| call.giving.screen && self.goodbye.is_none())?;
+        let shared = self.call.as_ref().filter(|_| self.goodbye.is_none())?.sharing.as_ref()?;
+        let words = if shared.is_window { "You're sharing a window" } else { "You're sharing your screen" };
         let style = cx.style();
         let stop = div()
             .id("stop-sharing")
@@ -269,7 +291,7 @@ impl CallWindow {
             .hover(|this| this.bg(hsla(0., 0., 0.88, 1.)))
             .text_color(hsla(0.62, 0.3, 0.16, 1.))
             .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-            .on_click(move |_, _, _| caller.share_screen(None))
+            .on_click(move |_, _, _| caller.share(None))
             .child("Stop");
         let sign = div()
             .occlude()
@@ -285,7 +307,7 @@ impl CallWindow {
             .text_caption(&style)
             .text_color(gpui_kit::white())
             .child(Icon::Named("screen-share").size(px(15.)).plain().text_color(gpui_kit::white()))
-            .when(!self.is_small, |this| this.child("You're sharing your screen"))
+            .when(!self.is_small, |this| this.child(words))
             .child(stop);
         // Beside the title if there is room for both.
         let top = px(if self.is_small || view.width < px(720.) { 44. } else { 6. });
@@ -317,29 +339,13 @@ impl CallWindow {
         cx.notify();
     }
 
-    fn share_screen(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some(seen), Some(call)) = (&self.seen, &self.call) else { return };
-        let caller = seen.caller.clone();
+    /// Asks which screen or window others should see, or stops sharing.
+    fn share(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(calls), Some(call)) = (self.calls.upgrade(), &self.call) else { return };
         if call.giving.screen {
-            return caller.share_screen(None);
+            return calls.read(cx).caller.share(None);
         }
-        let all = cx.background_executor().spawn(async { screens() });
-        cx.spawn_in(window, async move |_, cx| {
-            let all = all.await;
-            let _ = cx.update(|window, cx| match all.as_slice() {
-                [only] => caller.share_screen(Some(only.id.clone())),
-                _ => {
-                    let options =
-                        all.iter().map(|screen| Picked::from(screen.name.clone()).icon(Icon::Named("screen-share")));
-                    let options = options.collect();
-                    let pick = move |index: usize, _: &mut Window, _: &mut App| {
-                        caller.share_screen(all.get(index).map(|screen| screen.id.clone()));
-                    };
-                    open_menu(at, options, pick, window, cx);
-                }
-            });
-        })
-        .detach();
+        open_share(calls, window, cx);
     }
 
     /// Lets somebody choose the microphone, the speakers and the camera.
@@ -360,7 +366,7 @@ impl CallWindow {
                         choices.push((part, id));
                     }
                 }
-                let sound = Picked::from("Share computer sound").icon(Icon::Named("screen-share"));
+                let sound = Picked::from(SOUND).icon(Icon::Named("screen-share"));
                 options.push(sound.chosen(!used.mute_screen).heading("Screen sharing"));
                 options.push(Picked::from("Call settings").icon(Icon::Settings).divided());
                 let pick = move |index: usize, _: &mut Window, cx: &mut App| {
@@ -526,9 +532,9 @@ impl CallWindow {
         }
     }
 
-    fn bar(&self, is_tight: bool, cx: &mut Context<Self>) -> Option<Div> {
+    fn bar(&self, row: Row, cx: &mut Context<Self>) -> Option<Div> {
         let (seen, call) = (self.seen.as_ref()?, self.call.as_ref()?);
-        let width = px(if is_tight { 34. } else { 48. });
+        let width = row.button;
         let giving = call.giving;
         let glass = hsla(0., 0., 1., 0.16);
         // What is off is white, so that nobody talks for long without being heard.
@@ -555,9 +561,8 @@ impl CallWindow {
                 .on_click(move |_, _, _| films.film(!giving.camera));
         let share_color = if giving.screen { cx.style().colors.accent } else { glass };
         let share_name = if giving.screen { "Stop sharing" } else { "Share screen" };
-        let share = round("screen", Icon::Named("screen-share"), share_name, share_color, width).on_click(
-            cx.listener(|this, event: &ClickEvent, window, cx| this.share_screen(event.position(), window, cx)),
-        );
+        let share = round("screen", Icon::Named("screen-share"), share_name, share_color, width)
+            .on_click(cx.listener(|this, _, window, cx| this.share(window, cx)));
         let devices = round("devices", Icon::Named("adjust"), "Audio and video settings", glass, width).on_click(
             cx.listener(|this, event: &ClickEvent, window, cx| this.choose_devices(event.position(), window, cx)),
         );
@@ -576,8 +581,8 @@ impl CallWindow {
             div()
                 .flex()
                 .items_center()
-                .gap(px(if is_tight { 7. } else { 12. }))
-                .p(px(if is_tight { 6. } else { 9. }))
+                .gap(row.gap)
+                .p(row.edge)
                 .rounded_full()
                 .bg(hsla(0.62, 0.25, 0.09, 0.72))
                 .border_1()
@@ -884,7 +889,7 @@ impl Render for CallWindow {
         let trouble: Vec<Trouble> =
             self.call.iter().flat_map(|call| call.trouble.clone()).filter(|_| self.goodbye.is_none()).collect();
         let is_small = self.is_small;
-        let is_tight = is_small || view.width < px(380.);
+        let row = Row::new(is_small, view.width);
         // A picture of one's own is a quarter as wide as the window, within reason.
         let tile_size = |ratio: f32| {
             let wide = (view.width * ratio).clamp(px(92.), px(260.));
@@ -946,7 +951,9 @@ impl Render for CallWindow {
                 && self.call.as_ref().is_some_and(|call| {
                     call.group && call.others.is_empty() && matches!(call.stage, Stage::Talking { .. })
                 });
-            let copy_link = (is_alone && !is_small).then(|| {
+            // In a low window it would cover the name. The link is behind a button of the row as well.
+            let has_room = !is_small && view.height >= px(360.);
+            let copy_link = (is_alone && has_room).then(|| {
                 let copy = Button::new("copy-link", "Copy meeting link").icon(Icon::Link).busy(self.is_copying);
                 div().occlude().mt(px(18.)).child(copy.on_click(cx.listener(|this, _, _, cx| this.copy_link(cx))))
             });
@@ -1017,16 +1024,17 @@ impl Render for CallWindow {
                     )
                     .into_any_element()
             });
+            let below = px(if is_small { 10. } else { 22. });
             let bottom = div()
                 .absolute()
                 .left_0()
                 .right_0()
-                .bottom(px(if is_small { 10. } else { 22. }))
+                .bottom(below)
                 .flex()
                 .flex_col()
                 .child(smooth("notes").children(notes.filter(|_| !is_small)))
                 .child(smooth("asks").children(self.asks(cx)))
-                .children(self.bar(is_tight, cx).filter(|_| self.goodbye.is_none()).map(|bar| {
+                .children(self.bar(row, cx).filter(|_| self.goodbye.is_none()).map(|bar| {
                     let over = cx.listener(|this, over: &bool, _, cx| {
                         this.is_over_bar = *over;
                         cx.notify();
@@ -1035,14 +1043,12 @@ impl Render for CallWindow {
                 }));
             // Out of the way of the buttons while they are there.
             let mirror = tile_size(if is_small { 0.28 } else { 0.22 });
-            let bar = px(if is_tight { 230. } else { 330. });
-            let is_beside = !is_small && view.width >= bar + (mirror.width + px(28.)) * 2.;
-            let above = px(match (shows, is_beside) {
-                (false, _) => 14.,
-                (true, true) => 24.,
-                (true, false) if is_small => 62.,
-                (true, false) => 96.,
-            });
+            let is_beside = !is_small && view.width >= row.size.width + (mirror.width + px(28.)) * 2.;
+            let above = match (shows, is_beside) {
+                (false, _) => px(14.),
+                (true, true) => px(24.),
+                (true, false) => below + row.size.height + px(6.),
+            };
             let content = div()
                 .id("call")
                 .relative()

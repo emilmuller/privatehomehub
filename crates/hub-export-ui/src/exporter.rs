@@ -4,12 +4,15 @@ use std::{path::PathBuf, pin::pin, rc::Rc, sync::Arc, time::Duration};
 
 use futures::Stream;
 use gpui_kit::{App, Context, SharedString, Task, Window};
-use hub_app::{Account, Doing, ask_folder, done_doing, failure, follow, go_to, keep, now_doing, words};
+use hub_app::{
+    Account, Doing, ask_folder, done_doing, failure, follow, go_to, keep, now_doing, open::safe_name, words,
+};
 use hub_client::{Error, Session, messenger::ChatView};
-use hub_export::{Outcome, Part, Progress, Wanted, export};
+use hub_export::{Outcome, Part, Progress, Wanted, export, export_in_an_emergency};
 use hub_messages_ui::all_chats;
 use jiff::ZonedDateTime;
 use tokio::sync::watch;
+use uuid::Uuid;
 
 use crate::EXPORT;
 
@@ -33,6 +36,14 @@ pub struct Exporter {
     work: Option<Task<()>>,
 }
 
+/// What is copied.
+enum What {
+    /// Everything that belongs to whoever is signed in, with the messages that this device knows.
+    Own { chats: Vec<Arc<ChatView>>, shared: bool },
+    /// What is private to somebody who has chosen them for emergencies.
+    InAnEmergency(Uuid),
+}
+
 enum Step {
     Now(Progress),
     Ended(Result<Outcome, Error>),
@@ -43,21 +54,25 @@ impl Exporter {
         Self { now: Now::Nothing, trouble: None, shared: false, work: None }
     }
 
-    fn start(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
-        let Some(chats) = all_chats(cx) else {
-            self.trouble = Some("Your messages are still loading. Try again in a moment.".into());
-            cx.notify();
-            return;
-        };
+    fn start_own(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
+        match all_chats(cx) {
+            Some(chats) => self.start(What::Own { chats, shared: self.shared }, folder, cx),
+            None => {
+                self.trouble = Some("Your messages are still loading. Try again in a moment.".into());
+                cx.notify();
+            }
+        }
+    }
+
+    fn start(&mut self, what: What, folder: PathBuf, cx: &mut Context<Self>) {
         self.trouble = None;
         self.tell(None, cx);
-        let wanted = Wanted { folder, shared: self.shared };
-        let mut steps = follow(cx, steps(Account::session(cx), chats, wanted.clone()));
+        let mut steps = follow(cx, steps(Account::session(cx), what, folder.clone()));
         self.work = Some(cx.spawn(async move |this, cx| {
             while let Some(step) = steps.recv().await {
                 let told = this.update(cx, |this, cx| match step {
                     Step::Now(progress) => this.tell(Some(progress), cx),
-                    Step::Ended(outcome) => this.ended(outcome, wanted.folder.clone(), cx),
+                    Step::Ended(outcome) => this.ended(outcome, folder.clone(), cx),
                 });
                 if told.is_err() {
                     return;
@@ -103,26 +118,49 @@ impl Exporter {
     }
 }
 
-/// Asks where to, and begins. The copy gets a folder of its own there, the same one all day, so that another try goes
-/// on with it.
+/// Asks where to, and begins.
 pub fn ask(window: &Window, cx: &mut App) {
+    ask_where("Private Home Hub", window, cx, |exporter, folder, cx| exporter.start_own(folder, cx));
+}
+
+/// The same for what is private to somebody who has chosen whoever is signed in for emergencies.
+pub fn ask_for(person: Uuid, name: SharedString, window: &Window, cx: &mut App) {
+    ask_where(&name, window, cx, move |exporter, folder, cx| {
+        exporter.start(What::InAnEmergency(person), folder, cx);
+        go_to(EXPORT.id, cx);
+    });
+}
+
+/// The copy gets a folder of its own, the same one all day, so that another try goes on with it.
+fn ask_where(
+    name: &str,
+    window: &Window,
+    cx: &mut App,
+    start: impl FnOnce(&mut Exporter, PathBuf, &mut Context<Exporter>) + 'static,
+) {
     let asked = ask_folder("Choose where to save the copy", window);
     let exporter = keep(cx, Exporter::new);
+    let name = format!("{} {}", safe_name(name), ZonedDateTime::now().strftime("%Y-%m-%d"));
     cx.spawn(async move |cx| {
         if let Some(folder) = asked.await {
-            let folder = folder.join(ZonedDateTime::now().strftime("Private Home Hub %Y-%m-%d").to_string());
-            exporter.update(cx, |exporter, cx| exporter.start(folder, cx));
+            exporter.update(cx, |exporter, cx| start(exporter, folder.join(name), cx));
         }
     })
     .detach();
 }
 
 /// Runs for as long as somebody reads it.
-fn steps(session: Session, chats: Vec<Arc<ChatView>>, wanted: Wanted) -> impl Stream<Item = Step> + Send {
+fn steps(session: Session, what: What, folder: PathBuf) -> impl Stream<Item = Step> + Send {
     async_stream::stream! {
         let (say, mut progress) = watch::channel(None);
         let mut tick = tokio::time::interval(TELL);
-        let mut run = pin!(export(&session, &chats, &wanted, move |now| _ = say.send_replace(Some(now))));
+        let tell = move |now| _ = say.send_replace(Some(now));
+        let mut run = pin!(async move {
+            match what {
+                What::Own { chats, shared } => export(&session, &chats, &Wanted { folder, shared }, tell).await,
+                What::InAnEmergency(person) => export_in_an_emergency(&session, person, folder, tell).await,
+            }
+        });
         loop {
             tokio::select! {
                 outcome = &mut run => {

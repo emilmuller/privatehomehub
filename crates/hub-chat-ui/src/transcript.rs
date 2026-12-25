@@ -49,6 +49,7 @@ use crate::{
     exactly, hands, look,
     motion::{FOLDING, appear, quick},
     places::{self, with_places},
+    planned::{Planned, PlannedEvent},
     talk::{Built, Changed, Effect, Row, Said, Shot, Shown, Step, StepKind, StepState, Talk, Turn},
     terminal,
     written::Writings,
@@ -104,8 +105,9 @@ pub struct Transcript {
     talk: Loaded<Talk>,
     /// What was said before it had an id.
     later: Vec<Vec<Content>>,
-    /// What came while the conversation was being loaded.
-    missed: Vec<AiEvent>,
+    /// How often it is being loaded right now, and what came since the first of them began.
+    loads: usize,
+    since: Vec<AiEvent>,
     rows: Vec<Row>,
     /// When each of them came.
     dates: Vec<Timestamp>,
@@ -119,6 +121,8 @@ pub struct Transcript {
     pieces: HashMap<SharedString, Entity<Live>>,
     /// The letters that were in view, by the calls that read them.
     letters: HashMap<SharedString, Entity<Suggestions>>,
+    /// The changes that the AI shows before it makes them, for as long as nobody has answered.
+    planned: HashMap<Uuid, Entity<Planned>>,
     /// What the AI did to files, by the number of its row.
     changes: HashMap<usize, (Arc<Changed>, Entity<Card>)>,
     /// The same for the steps that somebody looked into, and what the AI looked at there.
@@ -304,7 +308,8 @@ impl Transcript {
             id,
             talk,
             later: Vec::new(),
-            missed: Vec::new(),
+            loads: 0,
+            since: Vec::new(),
             rows: Vec::new(),
             dates: Vec::new(),
             born: HashMap::new(),
@@ -313,6 +318,7 @@ impl Transcript {
             writings: Writings::default(),
             pieces: HashMap::new(),
             letters: HashMap::new(),
+            planned: HashMap::new(),
             changes: HashMap::new(),
             lines: HashMap::new(),
             written: HashMap::new(),
@@ -366,17 +372,21 @@ impl Transcript {
         let Some(id) = self.id else { return };
         let ai = Account::session(cx).ai();
         let answer = online(cx, async move { ai.conversation(id).await });
+        self.loads += 1;
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
             this.update(cx, |this, cx| {
+                this.loads -= 1;
+                // The answers can overtake each other, so each of them needs all of it.
+                let since = if this.loads == 0 { std::mem::take(&mut this.since) } else { this.since.clone() };
                 match answer {
                     Ok(details) => {
-                        let is_first = this.talk.ready().is_none();
-                        let mut talk = Talk::new(details);
-                        for event in std::mem::take(&mut this.missed) {
-                            talk.apply(event);
-                        }
-                        this.talk = Loaded::Ready(talk);
+                        let before = match std::mem::replace(&mut this.talk, Loaded::Loading) {
+                            Loaded::Ready(talk) => Some(talk),
+                            _ => None,
+                        };
+                        let is_first = before.is_none();
+                        this.talk = Loaded::Ready(Talk::again(details, since, before));
                         this.arrange(!is_first, cx);
                         this.bring_into_view(cx);
                     }
@@ -395,14 +405,14 @@ impl Transcript {
     }
 
     pub fn apply(&mut self, event: AiEvent, cx: &mut Context<Self>) {
-        let Loaded::Ready(talk) = &mut self.talk else {
-            self.missed.push(event);
-            return;
-        };
+        if self.loads > 0 {
+            self.since.push(event.clone());
+        }
+        let Loaded::Ready(talk) = &mut self.talk else { return };
         match talk.apply(event) {
-            Effect::Nothing => {}
             Effect::Changed => self.arrange(true, cx),
-            Effect::Stale => self.load(cx),
+            Effect::Stale if self.loads == 0 => self.load(cx),
+            Effect::Nothing | Effect::Stale => {}
         }
     }
 
@@ -575,6 +585,8 @@ impl Transcript {
             }
         }
         self.rows = rows;
+        let waits = |id: &Uuid| self.rows.iter().any(|row| matches!(row, Row::Wait(call) if call.id == *id));
+        self.planned.retain(|id, _| waits(id));
         cx.emit(Moved::Rows(start..new));
         cx.notify();
     }
@@ -781,6 +793,29 @@ impl Transcript {
         cx.subscribe(&letter, |_, _, _: &hub_papers_ui::Resizes, cx| cx.emit(Moved::Hold)).detach();
         self.letters.insert(call, letter.clone());
         letter
+    }
+
+    /// A change that waits for somebody to apply or discard it.
+    fn planned(&mut self, call: Call, cx: &mut Context<Self>) -> Entity<Planned> {
+        let id = call.id;
+        if let Some(planned) = self.planned.get(&id) {
+            return planned.clone();
+        }
+        let planned = cx.new(|cx| Planned::new(call, cx));
+        cx.observe(&planned, move |this, _, cx| {
+            let is_it = |row: &Row| matches!(row, Row::Wait(call) if call.id == id);
+            if let Some(row) = this.rows.iter().position(is_it) {
+                cx.emit(Moved::Rows(row..row + 1));
+            }
+        })
+        .detach();
+        cx.subscribe(&planned, move |this, _, event, cx| match event {
+            PlannedEvent::Answered(answer) => this.answer(id, answer.clone(), cx),
+            PlannedEvent::Resizes => cx.emit(Moved::Hold),
+        })
+        .detach();
+        self.planned.insert(id, planned.clone());
+        planned
     }
 
     /// What the AI did to files, with the way back.
@@ -1365,6 +1400,7 @@ impl Transcript {
         let card =
             div().relative().rounded(radius).child(paper(radius)).w_full().flex().flex_col().gap(px(14.)).p(px(18.));
         match call.waits_for {
+            Some(WaitsFor::Preview { .. }) => self.planned(call, cx).into_any_element(),
             Some(WaitsFor::Approval { question, details, can_always, always, can_repeat }) => {
                 let button = |name: &'static str, label: SharedString, answer: Answer| {
                     Button::new((name, id.as_u128() as u64), label)

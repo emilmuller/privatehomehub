@@ -6,11 +6,12 @@ use futures::future::BoxFuture;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyView, App, Context, Entity, Pixels, Point, ScrollHandle, SharedString, Task, Window, div, px};
-use hub_app::{Account, Loaded, failure, go_to_screen_called, on_any_change, online};
+use hub_app::{Account, Loaded, ToShare, failure, go_to_screen_called, on_any_change, online, share};
 use hub_client::{
     Error, Session,
     protocol::{
         ProblemCode,
+        homes::THINGS,
         screens::{Act, Doing, Look, Part, Subject, Touch},
     },
 };
@@ -276,6 +277,7 @@ impl Live {
             }
             Act::Ask(words) => (self.program.ask)(with_answers(words, &values), cx),
             Act::Screen(name) => go_to_screen_called(name.clone().into(), cx),
+            Act::Share { id, name } => share(ToShare::new(THINGS, id, name.clone()), window, cx),
         }
     }
 

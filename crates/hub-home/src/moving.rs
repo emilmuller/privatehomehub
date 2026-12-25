@@ -1,0 +1,601 @@
+//! Moves things from the database of some people into that of others: whole tables that the AI made, and single things
+//! with everything that belongs to them.
+//!
+//! What belongs to what is in the database already. Whatever would be deleted together with a thing goes along with it.
+//! What only refers to something that stays is empty afterwards, and people are known everywhere. A table that the others
+//! don't have yet is made there the way it is here. Either all of it arrives, or nothing changes.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+use futures::TryStreamExt;
+use sqlx::{AssertSqlSafe, Connection, FromRow, PgConnection};
+use uuid::Uuid;
+
+use crate::{
+    Home, HomeError, Result, announce,
+    reads::{Named, named_in},
+};
+
+/// What should be with other people.
+#[derive(Debug, Default)]
+pub struct Moving<'a> {
+    /// These go with everything in them, and are gone here afterwards. See [`own_tables`].
+    pub tables: BTreeSet<String>,
+    /// Rows of tables that both have: the table, one of its columns, and what stands there.
+    pub rows: Vec<(&'a str, &'a str, Uuid)>,
+    /// A program that works with it. The views and functions that it names go along.
+    pub code: &'a str,
+}
+
+/// The tables that a program works with and that only exist for that, because the AI made them. Those that they are
+/// connected with belong to them. What every database has from the hub is not among them.
+pub async fn own_tables(home: &Home, code: &str) -> Result<BTreeSet<String>> {
+    let mut connection = home.connection().await?;
+    let mut own = named_in(&mut connection, code).await?.tables;
+    own.retain(|table| !home.is_from_hub(table));
+    let ties = ties(&mut connection).await?;
+    loop {
+        let before = own.len();
+        for Tie { child, parent, .. } in &ties {
+            if own.contains(child) || own.contains(parent) {
+                own.extend([child, parent].into_iter().filter(|table| !home.is_from_hub(table)).cloned());
+            }
+        }
+        if own.len() == before {
+            return Ok(own);
+        }
+    }
+}
+
+/// Something in one table that refers to a row of another one.
+#[derive(Debug, Clone, FromRow)]
+struct Tie {
+    child: String,
+    parent: String,
+    columns: Vec<String>,
+    keys: Vec<String>,
+    /// The row is deleted together with what it refers to.
+    goes_along: bool,
+    /// Both rows are about the same thing.
+    is_itself: bool,
+    can_be_empty: bool,
+}
+
+impl Tie {
+    fn on(&self) -> String {
+        let pairs = self.columns.iter().zip(&self.keys);
+        pairs.map(|(column, key)| format!("c.{} = p.{}", quoted(column), quoted(key))).collect::<Vec<_>>().join(" and ")
+    }
+
+    /// What it refers to, as one text.
+    fn key(of: &str, columns: &[String]) -> String {
+        let columns: Vec<String> = columns.iter().map(|column| format!("{of}.{}", quoted(column))).collect();
+        format!("jsonb_build_array({})::text", columns.join(", "))
+    }
+
+    fn refers(&self) -> String {
+        let columns = self.columns.iter().map(|column| format!("c.{} is not null", quoted(column)));
+        columns.collect::<Vec<_>>().join(" and ")
+    }
+}
+
+const TIES: &str = "
+    select c.relname::text as child, p.relname::text as parent,
+        array(select a.attname::text from unnest(k.conkey) with ordinality n (number, place)
+              join pg_attribute a on a.attrelid = k.conrelid and a.attnum = n.number order by n.place) as columns,
+        array(select a.attname::text from unnest(k.confkey) with ordinality n (number, place)
+              join pg_attribute a on a.attrelid = k.confrelid and a.attnum = n.number order by n.place) as keys,
+        k.confdeltype = 'c' as goes_along,
+        exists (select from pg_constraint i where i.conrelid = k.conrelid and i.contype = 'p'
+                and i.conkey <@ k.conkey and k.conkey <@ i.conkey) as is_itself,
+        not exists (select from pg_attribute a
+                    where a.attrelid = k.conrelid and a.attnum = any(k.conkey) and a.attnotnull) as can_be_empty
+    from pg_constraint k join pg_class c on c.oid = k.conrelid join pg_class p on p.oid = k.confrelid
+    where k.contype = 'f' and c.relnamespace = 'public'::regnamespace and p.relnamespace = 'public'::regnamespace
+    order by k.oid";
+
+async fn ties(connection: &mut PgConnection) -> Result<Vec<Tie>> {
+    Ok(sqlx::query_as(TIES).fetch_all(connection).await?)
+}
+
+/// What stands where a row referred to something that stays.
+struct Emptied {
+    columns: Vec<String>,
+    keys: Vec<String>,
+}
+
+fn quoted(name: &str) -> String {
+    format!("\"{}\"", name.replace('"', "\"\""))
+}
+
+fn stays(why: impl Into<String>) -> HomeError {
+    HomeError::Stays(why.into())
+}
+
+const UNUSUAL: &str = "This can't be moved automatically. Ask the assistant to do it";
+
+/// Whatever goes wrong because of how something is made is a no, and everything else a mistake of ours.
+fn in_words(error: sqlx::Error) -> HomeError {
+    let code = error.as_database_error().and_then(|error| error.code()).unwrap_or_default().into_owned();
+    match code.as_str() {
+        // It exists already, or other rows have the same key.
+        "42P07" | "42710" | "42723" | "23505" => stays(HAS_ONE),
+        "2BP01" | "23503" | "23001" => stays("Something else uses the same data, so it can't be moved on its own"),
+        "40001" | "40P01" => stays("Someone is changing this right now. Try again"),
+        _ if code.starts_with("42") || code.starts_with("23") || code.starts_with("0A") => {
+            tracing::warn!("Something cannot be moved: {error}");
+            stays(UNUSUAL)
+        }
+        _ => error.into(),
+    }
+}
+
+const HAS_ONE: &str = "There is already data with the same name there. Ask the assistant to combine them";
+
+async fn run(connection: &mut PgConnection, statement: String) -> Result<u64> {
+    let done = sqlx::raw_sql(AssertSqlSafe(statement)).execute(connection).await.map_err(in_words)?;
+    Ok(done.rows_affected())
+}
+
+/// Moves it from one database to another. `family` is the database that knows everyone who lives here.
+pub async fn move_between(from: &Home, to: &Home, family: &Home, what: &Moving<'_>) -> Result<()> {
+    let everyone: BTreeSet<Uuid> = family.people().await?.into_iter().map(|person| person.id).collect();
+    let (mut here, mut there) = (from.connection().await?, to.connection().await?);
+    let mut here = here.begin_with("begin isolation level repeatable read").await?;
+    let mut there = there.begin().await?;
+    for side in [&mut *here, &mut *there] {
+        // Row by row, it would look as if somebody had deleted all of it. And JSON shows times in the zone of the
+        // connection.
+        let alone = "set local hub.doer = ''; set local timezone = 'UTC'; set local check_function_bodies = off";
+        run(side, alone.into()).await?;
+    }
+
+    let ties = ties(&mut here).await?;
+    choose(&mut here, what, &ties).await?;
+    let emptied = cut_loose(&mut here, &mut there, what, &ties, &everyone).await?;
+
+    let mut tables: Vec<String> =
+        sqlx::query_scalar("select distinct tab from pg_temp.hub_moving").fetch_all(&mut *here).await?;
+    tables.extend(what.tables.iter().cloned());
+    let tables = in_order(tables.into_iter().collect(), &ties)?;
+    let known = tables_of(&mut there).await?;
+    if what.tables.iter().any(|table| known.contains(table)) {
+        return Err(stays(HAS_ONE));
+    }
+    let new = lacking(&tables, &known, &ties);
+    let plan = plan(&mut here, &new).await?;
+    let helpers = named_in(&mut here, what.code).await?.and(named_in(&mut here, &plan.words()).await?);
+
+    let mut statements = definitions(&mut here, &mut there, &plan.types, TYPES).await?;
+    statements.extend(definitions(&mut here, &mut there, &helpers.functions, FUNCTIONS).await?);
+    for statement in statements.into_iter().chain(plan.tables).chain(plan.rules) {
+        run(&mut there, statement).await?;
+    }
+    for table in tables.iter().filter(|table| !new.contains(*table)) {
+        add_columns(&mut here, &mut there, table).await?;
+    }
+    for table in &tables {
+        carry(&mut here, &mut there, table, emptied.get(table).map_or(&[], Vec::as_slice)).await?;
+    }
+    let views = definitions(&mut here, &mut there, &helpers.views, VIEWS).await?;
+    for statement in views.into_iter().chain(plan.triggers) {
+        run(&mut there, statement).await?;
+    }
+    announce::give_voice(&mut there).await?;
+
+    take_away(&mut here, what, &helpers, &tables).await?;
+    // An interruption between these two leaves it twice, but never loses it.
+    there.commit().await.map_err(in_words)?;
+    here.commit().await.map_err(in_words)
+}
+
+/// Notes the rows that go along.
+async fn choose(here: &mut PgConnection, what: &Moving<'_>, ties: &[Tie]) -> Result<()> {
+    let list =
+        "create temp table hub_moving (tab text not null, at tid not null, primary key (tab, at)) on commit drop";
+    run(here, list.into()).await?;
+    for table in &what.tables {
+        let all = format!("insert into pg_temp.hub_moving select $1, t.ctid from public.{} t", quoted(table));
+        sqlx::query(AssertSqlSafe(all)).bind(table).execute(&mut *here).await.map_err(in_words)?;
+    }
+    for (table, column, value) in &what.rows {
+        let some = format!(
+            "insert into pg_temp.hub_moving select $1, t.ctid from public.{} t where t.{} = $2 on conflict do nothing",
+            quoted(table),
+            quoted(column)
+        );
+        sqlx::query(AssertSqlSafe(some)).bind(table).bind(value).execute(&mut *here).await.map_err(in_words)?;
+    }
+    loop {
+        let mut found = 0;
+        for tie in ties.iter().filter(|tie| tie.parent != PEOPLE) {
+            let (child, parent, on) = (quoted(&tie.child), quoted(&tie.parent), tie.on());
+            if tie.goes_along {
+                let query = format!(
+                    "insert into pg_temp.hub_moving select $1, c.ctid from public.{child} c join public.{parent} p on {on}
+                     join pg_temp.hub_moving m on m.tab = $2 and m.at = p.ctid on conflict do nothing"
+                );
+                let query = sqlx::query(AssertSqlSafe(query)).bind(&tie.child).bind(&tie.parent);
+                found += query.execute(&mut *here).await.map_err(in_words)?.rows_affected();
+            }
+            if tie.is_itself {
+                // Somebody's shoe size can go somewhere else, but they can't.
+                let but = if tie.parent == ENTITIES { "where p.kind <> 'person'" } else { "" };
+                let query = format!(
+                    "insert into pg_temp.hub_moving select $2, p.ctid from public.{child} c join public.{parent} p on {on}
+                     join pg_temp.hub_moving m on m.tab = $1 and m.at = c.ctid {but} on conflict do nothing"
+                );
+                let query = sqlx::query(AssertSqlSafe(query)).bind(&tie.child).bind(&tie.parent);
+                found += query.execute(&mut *here).await.map_err(in_words)?.rows_affected();
+            }
+        }
+        if found == 0 {
+            return Ok(());
+        }
+    }
+}
+
+const ENTITIES: &str = "entities";
+const PEOPLE: &str = "people";
+
+/// Looks at everything that refers to something that stays. People get to know those who live here. What can be empty
+/// will be. What only connects two things ends here, as if one of them were deleted. And everything else has to stay.
+async fn cut_loose(
+    here: &mut PgConnection,
+    there: &mut PgConnection,
+    what: &Moving<'_>,
+    ties: &[Tie],
+    everyone: &BTreeSet<Uuid>,
+) -> Result<HashMap<String, Vec<Emptied>>> {
+    let known = tables_of(there).await?;
+    let mut emptied: HashMap<String, Vec<Emptied>> = HashMap::new();
+    loop {
+        let mut has_dropped = false;
+        emptied.clear();
+        for tie in ties {
+            let (child, parent) = (quoted(&tie.child), quoted(&tie.parent));
+            let left = format!(
+                "select distinct {key}, {id} from public.{child} c join pg_temp.hub_moving m on m.tab = $1 and m.at = c.ctid
+                 where {refers} and not exists (select from public.{parent} p
+                     join pg_temp.hub_moving o on o.tab = $2 and o.at = p.ctid where {on})",
+                key = Tie::key("c", &tie.columns),
+                id = if tie.columns.len() == 1 { format!("c.{}::text", quoted(&tie.columns[0])) } else { "null".into() },
+                refers = tie.refers(),
+                on = tie.on(),
+            );
+            let left: Vec<(String, Option<String>)> =
+                sqlx::query_as(AssertSqlSafe(left)).bind(&tie.child).bind(&tie.parent).fetch_all(&mut *here).await?;
+            if left.is_empty() {
+                continue;
+            }
+            if tie.parent == ENTITIES || tie.parent == PEOPLE {
+                let ids = left.iter().filter_map(|(_, id)| id.as_ref()?.parse().ok());
+                introduce(here, there, ids.filter(|id| everyone.contains(id)).collect()).await?;
+            }
+            let mut left: Vec<String> = left.into_iter().map(|(key, _)| key).collect();
+            if known.contains(&tie.parent) {
+                let missing = format!(
+                    "select k.key from unnest($1::text[]) k (key)
+                     where not exists (select from public.{parent} p where {} = k.key)",
+                    Tie::key("p", &tie.keys)
+                );
+                left = sqlx::query_scalar(AssertSqlSafe(missing)).bind(&left).fetch_all(&mut *there).await?;
+            }
+            if left.is_empty() {
+                continue;
+            }
+            if tie.can_be_empty {
+                let one = Emptied { columns: tie.columns.clone(), keys: left };
+                emptied.entry(tie.child.clone()).or_default().push(one);
+                continue;
+            }
+            let is_a_thing = ties.iter().any(|other| other.child == tie.child && other.is_itself);
+            if is_a_thing || what.tables.contains(&tie.child) || what.rows.iter().any(|(table, ..)| *table == tie.child)
+            {
+                return Err(stays("Some of this belongs to something that stays where it is"));
+            }
+            let end = format!(
+                "delete from pg_temp.hub_moving m using public.{child} c where m.tab = $1 and m.at = c.ctid and {} = any($2)",
+                Tie::key("c", &tie.columns)
+            );
+            sqlx::query(AssertSqlSafe(end)).bind(&tie.child).bind(&left).execute(&mut *here).await?;
+            has_dropped = true;
+        }
+        if !has_dropped {
+            return Ok(emptied);
+        }
+    }
+}
+
+/// Makes sure that a database knows these people.
+async fn introduce(here: &mut PgConnection, there: &mut PgConnection, people: Vec<Uuid>) -> Result<()> {
+    let names = "select id, name from entities where id = any($1)";
+    let known: Vec<(Uuid, String)> = sqlx::query_as(names).bind(people).fetch_all(here).await?;
+    let (ids, names): (Vec<Uuid>, Vec<String>) = known.into_iter().unzip();
+    let entities = "insert into entities (id, kind, name) select id, 'person', name from unnest($1::uuid[], $2::text[]) n (id, name)
+         on conflict (id) do nothing";
+    sqlx::query(entities).bind(&ids).bind(names).execute(&mut *there).await?;
+    let people = "insert into people (id) select unnest($1::uuid[]) on conflict (id) do nothing";
+    sqlx::query(people).bind(ids).execute(there).await?;
+    Ok(())
+}
+
+async fn tables_of(connection: &mut PgConnection) -> Result<BTreeSet<String>> {
+    let names = "select relname::text from pg_class where relnamespace = 'public'::regnamespace
+        and relkind in ('r', 'p', 'v', 'm', 'f')";
+    Ok(sqlx::query_scalar(names).fetch_all(connection).await?.into_iter().collect())
+}
+
+/// What others refer to comes first.
+fn in_order(mut left: BTreeSet<String>, ties: &[Tie]) -> Result<Vec<String>> {
+    let mut order = Vec::new();
+    while !left.is_empty() {
+        let waits = |table: &&String| {
+            ties.iter().any(|tie| tie.child == **table && tie.parent != tie.child && left.contains(&tie.parent))
+        };
+        let next: Vec<String> = left.iter().filter(|table| !waits(table)).cloned().collect();
+        if next.is_empty() {
+            return Err(stays(UNUSUAL));
+        }
+        left.retain(|table| !next.contains(table));
+        order.extend(next);
+    }
+    Ok(order)
+}
+
+/// The tables that have to be made, also those that these refer to without anything of them going along.
+fn lacking(tables: &[String], known: &BTreeSet<String>, ties: &[Tie]) -> BTreeSet<String> {
+    let mut new: BTreeSet<String> = tables.iter().filter(|table| !known.contains(*table)).cloned().collect();
+    loop {
+        let parents = ties.iter().filter(|tie| new.contains(&tie.child) && !known.contains(&tie.parent));
+        let more: Vec<String> = parents.map(|tie| tie.parent.clone()).filter(|parent| !new.contains(parent)).collect();
+        if more.is_empty() {
+            return new;
+        }
+        new.extend(more);
+    }
+}
+
+/// How the tables are made.
+#[derive(Default)]
+struct Plan {
+    /// The names of the lists of words that a column can have one of.
+    types: BTreeSet<String>,
+    tables: Vec<String>,
+    /// Keys, checks, indexes and descriptions, with what refers to other tables at the end.
+    rules: Vec<String>,
+    triggers: Vec<String>,
+}
+
+impl Plan {
+    fn words(&self) -> String {
+        [&self.tables, &self.rules, &self.triggers]
+            .into_iter()
+            .flatten()
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+}
+
+/// What a column is, in the words of PostgreSQL. A number that counts up by itself does so there too.
+const COLUMN: &str = "format('%I %s%s%s%s', a.attname, format_type(a.atttypid, a.atttypmod),
+    case when a.attcollation <> t.typcollation then format(' collate %s', a.attcollation::regcollation) else '' end,
+    case
+        when a.attgenerated = 's' then format(' generated always as (%s) stored', pg_get_expr(d.adbin, d.adrelid))
+        when a.attgenerated = 'v' then format(' generated always as (%s) virtual', pg_get_expr(d.adbin, d.adrelid))
+        when a.attidentity = 'a' then ' generated always as identity'
+        when pg_get_serial_sequence(format('public.%I', c.relname), a.attname) is not null
+            then ' generated by default as identity'
+        when d.adbin is not null then format(' default %s', pg_get_expr(d.adbin, d.adrelid))
+        else ''
+    end,
+    case when a.attnotnull then ' not null' else '' end)";
+
+const COLUMNS: &str = "pg_class c join pg_attribute a on a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped
+    join pg_type t on t.oid = a.atttypid left join pg_attrdef d on d.adrelid = c.oid and d.adnum = a.attnum";
+
+async fn plan(here: &mut PgConnection, new: &BTreeSet<String>) -> Result<Plan> {
+    if new.is_empty() {
+        return Ok(Plan::default());
+    }
+    let new: Vec<String> = new.iter().cloned().collect();
+    let mut ask = async |query: String| -> Result<Vec<String>> {
+        Ok(sqlx::query_scalar(AssertSqlSafe(query)).bind(&new).fetch_all(&mut *here).await?)
+    };
+    const THESE: &str = "c.relnamespace = 'public'::regnamespace and c.relname = any($1)";
+    let types = ask(format!(
+        "select e.typname::text from pg_type e where e.typtype = 'e' and e.typnamespace = 'public'::regnamespace and e.oid in (
+             select unnest(array[t.oid, t.typelem]) from {COLUMNS} where {THESE})"
+    ));
+    let types = types.await?.into_iter().collect();
+    // A view or a table in parts is made in another way, and this would lose that.
+    let odd =
+        ask(format!("select c.relname::text from pg_class c where {THESE} and (c.relkind <> 'r' or c.relispartition)"));
+    if !odd.await?.is_empty() {
+        return Err(stays(UNUSUAL));
+    }
+    let tables = ask(format!(
+        "select format('create table public.%I (%s)', c.relname, string_agg({COLUMN}, ', ' order by a.attnum))
+         from {COLUMNS} where {THESE} group by c.oid, c.relname"
+    ));
+    let tables = tables.await?;
+    let mut rules = ask(format!(
+        "select format('alter table public.%I add constraint %I %s', c.relname, k.conname, pg_get_constraintdef(k.oid))
+         from pg_constraint k join pg_class c on c.oid = k.conrelid
+         where {THESE} and k.contype in ('p', 'u', 'c', 'x', 'f') order by k.contype = 'f', k.oid"
+    ))
+    .await?;
+    let looks = ask(format!(
+        "select pg_get_indexdef(i.indexrelid) from pg_index i join pg_class c on c.oid = i.indrelid
+         where {THESE} and not exists (
+             select from pg_constraint k where k.conindid = i.indexrelid and k.conrelid = c.oid and k.contype <> 'f')
+         union all
+         select case when d.objsubid = 0 then format('comment on table public.%I is %L', c.relname, d.description)
+             else format('comment on column public.%I.%I is %L', c.relname, a.attname, d.description) end
+         from pg_description d join pg_class c on c.oid = d.objoid and d.classoid = 'pg_class'::regclass
+         left join pg_attribute a on a.attrelid = c.oid and a.attnum = d.objsubid where {THESE}"
+    ));
+    rules.extend(looks.await?);
+    let triggers = ask(format!(
+        "select pg_get_triggerdef(g.oid) from pg_trigger g join pg_class c on c.oid = g.tgrelid
+         where {THESE} and not g.tgisinternal and g.tgname not like 'hub\\_%' order by g.oid"
+    ));
+    let triggers = triggers.await?;
+    Ok(Plan { types, tables, rules, triggers })
+}
+
+/// Finds a type, a function or a view by its name, and says how it is made.
+const TYPES: &str = "select e.typname::text, format('create type public.%I as enum (%s)', e.typname,
+        (select string_agg(quote_literal(l.enumlabel), ', ' order by l.enumsortorder) from pg_enum l where l.enumtypid = e.oid))
+    from pg_type e where e.typtype = 'e' and e.typnamespace = 'public'::regnamespace and e.typname = any($1)";
+const FUNCTIONS: &str = "select p.oid::regprocedure::text, pg_get_functiondef(p.oid) from pg_proc p
+    where p.pronamespace = 'public'::regnamespace and p.prokind in ('f', 'p') and p.proname = any($1) order by p.oid";
+const VIEWS: &str =
+    "select c.relname::text, format('create view public.%I as %s', c.relname, pg_get_viewdef(c.oid)) from pg_class c
+    where c.relnamespace = 'public'::regnamespace and c.relkind = 'v' and c.relname = any($1) order by c.oid";
+
+/// The statements that make those that the others don't have yet.
+async fn definitions(
+    here: &mut PgConnection,
+    there: &mut PgConnection,
+    names: &BTreeSet<String>,
+    query: &'static str,
+) -> Result<Vec<String>> {
+    let names: Vec<String> = names.iter().cloned().collect();
+    let ours: Vec<(String, String)> = sqlx::query_as(query).bind(&names).fetch_all(here).await?;
+    let theirs: BTreeMap<String, String> =
+        sqlx::query_as(query).bind(&names).fetch_all(there).await?.into_iter().collect();
+    let mut new = Vec::new();
+    for (name, made) in ours {
+        match theirs.get(&name) {
+            Some(same) if *same == made => {}
+            Some(_) => return Err(stays(HAS_ONE)),
+            None => new.push(made),
+        }
+    }
+    Ok(new)
+}
+
+/// Adds the columns to a table there that only the one here has.
+async fn add_columns(here: &mut PgConnection, there: &mut PgConnection, table: &str) -> Result<()> {
+    let known = columns(there, table).await?;
+    let made = format!(
+        "select a.attname::text, {COLUMN} from {COLUMNS} where c.oid = to_regclass(format('public.%I', $1::text)) order by a.attnum"
+    );
+    let ours: Vec<(String, String)> = sqlx::query_as(AssertSqlSafe(made)).bind(table).fetch_all(here).await?;
+    for (_, made) in ours.iter().filter(|(name, _)| !known.contains(name)) {
+        run(there, format!("alter table public.{} add column {made}", quoted(table))).await?;
+    }
+    Ok(())
+}
+
+async fn columns(connection: &mut PgConnection, table: &str) -> Result<Vec<String>> {
+    let names = "select attname::text from pg_attribute where attrelid = to_regclass(format('public.%I', $1::text))
+        and attnum > 0 and not attisdropped order by attnum";
+    Ok(sqlx::query_scalar(names).bind(table).fetch_all(connection).await?)
+}
+
+/// Brings the rows of one table over.
+async fn carry(here: &mut PgConnection, there: &mut PgConnection, table: &str, emptied: &[Emptied]) -> Result<()> {
+    const AT_ONCE: usize = 500;
+    let written = "select attname::text from pg_attribute where attrelid = to_regclass(format('public.%I', $1::text))
+        and attnum > 0 and not attisdropped and attgenerated = '' order by attnum";
+    let written: Vec<String> = sqlx::query_scalar(written).bind(table).fetch_all(&mut *here).await?;
+    let name = quoted(table);
+    let mut row = "to_jsonb(c)".to_owned();
+    for (number, Emptied { columns, .. }) in emptied.iter().enumerate() {
+        let nothing: Vec<String> =
+            columns.iter().map(|column| format!("'{}', null", column.replace('\'', "''"))).collect();
+        let key = Tie::key("c", columns);
+        row += &format!(
+            " || case when {key} = any(${}) then jsonb_build_object({}) else '{{}}' end",
+            number + 2,
+            nothing.join(", ")
+        );
+    }
+    run(there, "create temp table if not exists hub_arriving (it jsonb not null) on commit drop".into()).await?;
+    let rows =
+        format!("select ({row})::text from public.{name} c join pg_temp.hub_moving m on m.tab = $1 and m.at = c.ctid");
+    let mut rows = sqlx::query_scalar::<_, String>(AssertSqlSafe(rows)).bind(table);
+    for Emptied { keys, .. } in emptied {
+        rows = rows.bind(keys);
+    }
+    let mut rows = std::pin::pin!(rows.fetch(&mut *here).try_chunks(AT_ONCE));
+    while let Some(some) = rows.try_next().await.map_err(|error| error.1)? {
+        let note = "insert into pg_temp.hub_arriving select it::jsonb from unnest($1::text[]) n (it)";
+        sqlx::query(note).bind(some).execute(&mut *there).await?;
+    }
+    let written = written.iter().map(|column| quoted(column)).collect::<Vec<_>>().join(", ");
+    // All at once, because they can refer to each other.
+    run(
+        there,
+        format!(
+            "insert into public.{name} ({written}) overriding system value
+             select {written} from pg_temp.hub_arriving a, jsonb_populate_record(null::public.{name}, a.it)"
+        ),
+    )
+    .await?;
+    run(there, "truncate pg_temp.hub_arriving".into()).await?;
+    let counting =
+        "select a.attname::text from pg_attribute a where a.attrelid = to_regclass(format('public.%I', $1::text))
+        and a.attnum > 0 and not a.attisdropped
+        and pg_get_serial_sequence(format('public.%I', $1::text), a.attname) is not null";
+    let counting: Vec<String> = sqlx::query_scalar(counting).bind(table).fetch_all(&mut *there).await?;
+    for column in counting {
+        let next = format!(
+            "select setval(pg_get_serial_sequence(format('public.%I', $1::text), $2),
+                 (select coalesce(max({}), 0) + 1 from public.{name}), false)",
+            quoted(&column)
+        );
+        sqlx::query(AssertSqlSafe(next)).bind(table).bind(&column).execute(&mut *there).await?;
+    }
+    Ok(())
+}
+
+/// Removes all of it where it was.
+async fn take_away(here: &mut PgConnection, what: &Moving<'_>, helpers: &Named, tables: &[String]) -> Result<()> {
+    if !what.tables.is_empty() {
+        // What is made of them has no use without them. Anything else that needs them keeps them from being removed.
+        let (views, functions) = (
+            made_of(here, &helpers.views, VIEWS, &what.tables).await?,
+            made_of(here, &helpers.functions, FUNCTIONS, &what.tables).await?,
+        );
+        let tables = what.tables.iter().map(|table| format!("public.{}", quoted(table)));
+        let views = views.iter().map(|view| format!("public.{}", quoted(view)));
+        // A function can be behind a trigger, which goes together with its table.
+        for (kind, names) in [("view", views.collect()), ("table", tables.collect()), ("function", functions)] {
+            let names: Vec<String> = names;
+            if !names.is_empty() {
+                run(here, format!("drop {kind} {}", names.join(", "))).await?;
+            }
+        }
+    }
+    // Those that refer to others first. Otherwise they would only be emptied, and stay.
+    for table in tables.iter().rev().filter(|table| !what.tables.contains(*table)) {
+        let rows = format!(
+            "delete from public.{} t using pg_temp.hub_moving m where m.tab = $1 and m.at = t.ctid",
+            quoted(table)
+        );
+        sqlx::query(AssertSqlSafe(rows)).bind(table).execute(&mut *here).await.map_err(in_words)?;
+    }
+    Ok(())
+}
+
+/// Which of these views or functions name one of the tables.
+async fn made_of(
+    here: &mut PgConnection,
+    names: &BTreeSet<String>,
+    query: &'static str,
+    tables: &BTreeSet<String>,
+) -> Result<Vec<String>> {
+    let names: Vec<String> = names.iter().cloned().collect();
+    let all: Vec<(String, String)> = sqlx::query_as(query).bind(names).fetch_all(&mut *here).await?;
+    let mut found = Vec::new();
+    for (name, made) in all {
+        if !named_in(here, &made).await?.tables.is_disjoint(tables) {
+            found.push(name);
+        }
+    }
+    Ok(found)
+}

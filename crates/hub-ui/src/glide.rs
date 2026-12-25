@@ -3,7 +3,10 @@
 use std::{collections::HashMap, time::Instant};
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, DispatchPhase, Global, HitboxBehavior, PlatformInput, Point, ScrollDelta, ScrollEvent, Window, WindowId, canvas, point};
+use gpui_kit::{
+    App, DispatchPhase, Global, HitboxBehavior, PlatformInput, Point, ScrollDelta, ScrollEvent, Window, WindowId,
+    canvas, point,
+};
 
 /// After so many seconds, a little more than a third of the way is left. It begins fast, so that nobody waits for it.
 const SETTLES: f32 = 0.05;
