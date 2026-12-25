@@ -15,8 +15,8 @@ use crate::{desk::Seen, diff::Hunk};
 const NEAR: usize = 5;
 /// This much of a line is enough to know it, wherever it is.
 const ENOUGH: usize = 12;
-/// So many letters are enough where the number of the line is right as well.
-const ENOUGH_THERE: usize = 3;
+/// So many letters tell a line from its neighbours. A bracket does not.
+const ENOUGH_NEAR: usize = 3;
 /// How many lines to show when something does not fit, before and after.
 const AROUND: usize = 6;
 /// The same for what was changed. The AI knows what it wrote, and only needs to see where that is now.
@@ -137,7 +137,7 @@ fn find(lines: &[&str], body: &str, seen: &Seen, change: &Edit) -> Result<Range<
         if places.len() > 1 {
             let near: Vec<usize> = places.iter().copied().filter(|place| place.abs_diff(from - 1) <= NEAR).collect();
             // Every second line of a program says no more than a bracket.
-            if near.len() == 1 && letters(&change.first) >= ENOUGH_THERE {
+            if near.len() == 1 && letters(&change.first) >= ENOUGH_NEAR {
                 places = near;
             }
         }
@@ -166,10 +166,10 @@ fn says(line: &str, quote: &str) -> bool {
     line == quote || (quote.chars().count() >= ENOUGH && line.starts_with(&*quote))
 }
 
-/// The same for the line with the number that the AI has given.
+/// The same for the line with the number that the AI has given, where even `p {` is enough.
 fn says_there(line: &str, quote: &str) -> bool {
-    let quoted = without_number(quote).unwrap_or(quote);
-    says(line, quote) || (letters(quoted) >= ENOUGH_THERE && plain(line).starts_with(&*plain(quoted)))
+    let quoted = plain(without_number(quote).unwrap_or(quote));
+    says(line, quote) || (letters(&quoted) > 0 && quoted.chars().count() > 1 && plain(line).starts_with(&*quoted))
 }
 
 fn letters(text: &str) -> usize {
