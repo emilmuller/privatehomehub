@@ -8,7 +8,7 @@ use gpui_kit::{AnyWindowHandle, App, Global, Task, WeakEntity, Window, WindowOpt
 use hub_app::{
     Account, Destination, Goal, Section, SignedOut, Things, Ways, app_id, begin_to_use, close_own_windows,
     follow_arrangement, keep_in, keep_windows_for_later, online, open::ShowText, own_section, reopen_windows, show,
-    show_and, show_window, shown_in, usual_place,
+    show_and, show_window, shown_in, usual_place, window_used_last,
 };
 use hub_screens_ui::{Screens, Whereabouts, section_thing};
 use hub_ui::{close_dialogs, scroll_to_place};
@@ -42,6 +42,8 @@ struct Desk {
     is_opening: bool,
     /// What to do as soon as somebody is in.
     wanted: Option<Box<dyn FnOnce(&mut App)>>,
+    /// What to do in Home as soon as it is open.
+    waiting: Vec<Then>,
     /// Somebody comes in without a window.
     quiet: Option<Task<()>>,
     /// They are in, and the windows they had open come back when they open the app.
@@ -98,6 +100,22 @@ pub fn show_home(cx: &mut App) {
     }
 }
 
+/// Does something in the window that somebody used last, and brings it to the front. Without any window, Home opens for it.
+pub fn in_a_window(then: Then, cx: &mut App) {
+    match window_used_last(cx) {
+        Some(window) => cx.defer(move |cx| {
+            let _ = window.update(cx, |_, window, cx| {
+                window.activate_window();
+                then(window, cx);
+            });
+        }),
+        None => {
+            cx.global_mut::<Desk>().waiting.push(then);
+            open_home(true, cx);
+        }
+    }
+}
+
 /// `in_front` is for when somebody waits for it.
 fn open_home(in_front: bool, cx: &mut App) {
     let desk = cx.global_mut::<Desk>();
@@ -123,6 +141,9 @@ fn open_home(in_front: bool, cx: &mut App) {
                     }
                     if was_quiet && Account::is_in(cx) {
                         reopen_windows(cx);
+                    }
+                    for then in std::mem::take(&mut cx.global_mut::<Desk>().waiting) {
+                        let _ = window.update(cx, |_, window, cx| then(window, cx));
                     }
                 }
                 Err(error) => tracing::error!(%error, "the window could not be opened"),
@@ -336,6 +357,7 @@ fn go_out(arrival: Arrival, ready: Task<()>, cx: &mut App) -> bool {
     close_own_windows(cx);
     floating::close_all(cx);
     close_dialogs(cx);
+    cx.global_mut::<Desk>().waiting.clear();
     Account::leave(cx);
     let Some((window, desktop)) = cx.global::<Desk>().home.clone() else {
         ready.detach();
