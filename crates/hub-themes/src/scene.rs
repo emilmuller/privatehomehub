@@ -14,13 +14,6 @@ pub enum Scene {
     Photo(Photo),
 }
 
-impl Scene {
-    /// Whether something falls in it, so that a slow picture would show.
-    pub fn is_lively(&self) -> bool {
-        matches!(self, Self::Photo(Photo { snows: true, .. }))
-    }
-}
-
 /// A photograph in which only that moves what moved when it was taken.
 ///
 /// Choose one that is calm and rather dark on the left, because words lie there, and that people may use without asking.
@@ -34,8 +27,8 @@ pub struct Photo {
     pub moves: Option<Moves>,
     /// How much its lamps flicker, from 0 to 1.
     pub lamps: f32,
-    /// Whether snow falls in front of it.
-    pub snows: bool,
+    /// How much snow falls in front of it, from 0 to 1.
+    pub snow: f32,
 }
 
 /// What is in the sky, or between the trees.

@@ -12,12 +12,12 @@ const COARSE: usize = 160;
 /// Width of what is shown. The window stretches it, which shows no edges because there are none.
 const SHOWN: usize = 480;
 
-/// The picture as it is behind glass, and how bright it is under the title bar.
+/// The picture as it is behind glass, and what lies over its top.
 pub struct Frost {
     pub picture: Arc<RenderImage>,
     pub foot: Option<Foot>,
-    /// From 0 to 1. The brightest places count, such as sky between leaves, because words are lost there first.
-    pub brightness: f32,
+    /// What makes the title bar easy to read.
+    pub shade: Hsla,
 }
 
 /// What a picture melts into: at the top there is nothing of it, and then it gets thicker, until only soft and dark
@@ -76,13 +76,13 @@ pub const MELTS: f32 = 210.;
 pub fn frost(picture: &RenderImage, lie: Lie) -> Frost {
     let coarse = (COARSE, ((COARSE as f32 * lie.height / lie.width.max(1.)) as usize).clamp(1, 4 * COARSE));
     let mut pixels = shrink(picture, lie, coarse);
-    let brightness = brightness(&pixels, coarse, lie);
+    let shade = shade(&pixels, coarse, lie);
     for _ in 0..3 {
         pixels = blur(&pixels, coarse, 6);
     }
     let shown = (SHOWN, SHOWN * coarse.1 / COARSE);
     let foot = lie.melts.map(|melts| foot(&pixels, coarse, lie, melts));
-    Frost { picture: Arc::new(enlarge(&pixels, coarse, shown)), foot, brightness }
+    Frost { picture: Arc::new(enlarge(&pixels, coarse, shown)), foot, shade }
 }
 
 /// No part of the ground below white words is lighter than this, from 0 to 1.
@@ -94,11 +94,7 @@ fn foot(pixels: &[Pixel], coarse: (usize, usize), lie: Lie, melts: f32) -> Foot 
     let height = lie.height + MELTS;
     let shown = (SHOWN, ((SHOWN as f32 * height / lie.width.max(1.)) as usize).clamp(1, 4 * SHOWN));
     let step = height / shown.1 as f32;
-    let ground = {
-        let last = &pixels[pixels.len() - coarse.0..];
-        let sum = last.iter().fold([0.; 3], |sum: Pixel, pixel| std::array::from_fn(|i| sum[i] + pixel[i]));
-        calm(sum.map(|sum| sum / coarse.0 as f32), 1.)
-    };
+    let ground = calm(average(&pixels[pixels.len() - coarse.0..]), 1.);
     let picture = image::RgbaImage::from_fn(shown.0 as u32, shown.1 as u32, |x, y| {
         let down = (y as f32 + 0.5) * step;
         let across = ((x as f32 + 0.5) * coarse.0 as f32 / shown.0 as f32 - 0.5).max(0.);
@@ -115,12 +111,7 @@ fn foot(pixels: &[Pixel], coarse: (usize, usize), lie: Lie, melts: f32) -> Foot 
         let melted = t * t * (3. - 2. * t) * 255. + noise * if t < 1. { 1. } else { 0. };
         image::Rgba([part(0), part(1), part(2), melted.round().clamp(0., 255.) as u8])
     });
-    let [blue, green, red] = ground.map(|part| part / 255.);
-    Foot {
-        picture: Arc::new(RenderImage::new(vec![image::Frame::new(picture)])),
-        height,
-        ground: Rgba { r: red, g: green, b: blue, a: 1. }.into(),
-    }
+    Foot { picture: Arc::new(RenderImage::new(vec![image::Frame::new(picture)])), height, ground: solid(ground) }
 }
 
 /// Dark colours stay as they are, and the lighter one is, the more it is held back. So the ground keeps the colours of
@@ -133,6 +124,16 @@ fn calm(color: Pixel, down: f32) -> Pixel {
     let part = held / light.max(0.001);
     let ink = 0.16 + 0.22 * down;
     std::array::from_fn(|i| color[i] * part * (1. - ink) + INK[i] * ink)
+}
+
+fn average(pixels: &[Pixel]) -> Pixel {
+    let sum = pixels.iter().fold([0.; 3], |sum: Pixel, pixel| std::array::from_fn(|i| sum[i] + pixel[i]));
+    sum.map(|sum| sum / pixels.len() as f32)
+}
+
+fn solid(color: Pixel) -> Hsla {
+    let [blue, green, red] = color.map(|part| part / 255.);
+    Rgba { r: red, g: green, b: blue, a: 1. }.into()
 }
 
 fn lightness([blue, green, red]: Pixel) -> f32 {
@@ -158,11 +159,20 @@ fn between(pixels: &[Pixel], (width, height): (usize, usize), left: f32, top: f3
     })
 }
 
-fn brightness(pixels: &[Pixel], (width, height): (usize, usize), lie: Lie) -> f32 {
+/// A darker color of the picture itself, because black looks like smoke in front of a bright sky. It covers as much as
+/// the brightest places need, such as sky between leaves, because words are lost there first.
+fn shade(pixels: &[Pixel], (width, height): (usize, usize), lie: Lie) -> Hsla {
+    const DARK_ENOUGH: f32 = 0.44;
+    const DARK: f32 = 0.17;
     let rows = ((height as f32 * TITLE_BAR / lie.height).ceil() as usize).clamp(1, height);
-    let mut lights: Vec<f32> = pixels[..rows * width].iter().map(|pixel| lightness(*pixel)).collect();
-    let bright = lights.len() * 9 / 10;
-    *lights.select_nth_unstable_by(bright, f32::total_cmp).1 / 255.
+    let top = &pixels[..rows * width];
+    let mut lights: Vec<f32> = top.iter().map(|pixel| lightness(*pixel) / 255.).collect();
+    let most = lights.len() * 9 / 10;
+    let bright = *lights.select_nth_unstable_by(most, f32::total_cmp).1;
+    let color = vivid(vivid(average(top)));
+    let darker = (DARK * 255. / lightness(color).max(1.)).min(1.);
+    let covers = (bright - DARK_ENOUGH) / (bright - DARK).max(0.01);
+    solid(color.map(|part| part * darker)).opacity(covers.clamp(0.14, 1.))
 }
 
 /// Pictures hold blue, green, red and opacity.
@@ -266,6 +276,20 @@ mod tests {
             let light = |c: Pixel| lightness(c.map(line));
             let contrast = (light(words) + 0.05) / (light(ground) + 0.05);
             assert!(contrast >= 4.5, "{color:?}: {contrast}");
+        }
+    }
+
+    #[test]
+    fn the_title_bar_reads_well_on_every_sky() {
+        let lie = Lie { width: 1000., height: 800., end: 800., melts: None, people: None };
+        let line = |c: f32| if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) };
+        for sky in [[255.; 3], [235., 200., 190.], [200., 220., 255.], [128.; 3], [0.; 3]] {
+            let shade = shade(&vec![sky; 160 * 128], (160, 128), lie);
+            let Rgba { r, g, b, a } = shade.into();
+            let seen = [b, g, r].into_iter().zip(sky).map(|(shade, sky)| line(shade * a + sky / 255. * (1. - a)));
+            let [blue, green, red] = seen.collect::<Vec<_>>().try_into().unwrap();
+            let contrast = 1.05 / (lightness([blue, green, red]) + 0.05);
+            assert!(contrast >= 4.5, "{sky:?}: {contrast}");
         }
     }
 }

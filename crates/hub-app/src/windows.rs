@@ -19,9 +19,9 @@ use gpui_kit::{
     Size, Subscription, Task, Window, WindowBounds, WindowId, canvas, div, point, px, size,
 };
 use hub_ui::{
-    ActiveStyle, AssistantIcon, Button, Faces, Icon, Picked, Sign, Style, StyledText, app_window_options, drag_area,
-    face_icon, forget_window, has_material, keep_on_top, menu_layer, open_menu, set_corner, set_rail, set_strip,
-    set_window_face, set_window_icon, show_window_menu, smooth, window_buttons, window_menu_arrow,
+    ActiveStyle, Arranged, AssistantIcon, Button, Faces, Icon, Picked, Sign, Style, StyledText, app_window_options,
+    drag_area, face_icon, forget_window, has_material, keep_on_top, menu_layer, open_menu, set_arranged, set_corner,
+    set_rail, set_strip, set_window_face, set_window_icon, show_window_menu, smooth, window_buttons, window_menu_arrow,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -41,6 +41,8 @@ const STRIP: Pixels = px(40.);
 const CLOSED: usize = 20;
 
 type Make = Rc<dyn Fn(&mut Window, &mut App) -> AnyView>;
+/// Says how a home has arranged the page that this is.
+type HowArranged = fn(&AnyView, &App) -> Option<Entity<Arranged>>;
 type Then = Box<dyn FnOnce(&mut Window, &mut App)>;
 
 /// Something that a window or a tab can show.
@@ -62,6 +64,7 @@ pub struct Thing {
     comes_back: bool,
     /// What a list takes on its left that is not part of the page, see [`set_rail`].
     rail: Pixels,
+    how_arranged: Option<HowArranged>,
     make: Make,
 }
 
@@ -84,6 +87,7 @@ impl Thing {
             whole: false,
             comes_back: false,
             rail: px(0.),
+            how_arranged: None,
             make: Rc::new(move |window, cx| make(window, cx).into()),
         }
     }
@@ -100,6 +104,12 @@ impl Thing {
 
     pub fn rail(mut self, width: Pixels) -> Self {
         self.rail = width;
+        self
+    }
+
+    /// For a page that homes can arrange, see [`set_arranged`].
+    pub fn arranged(mut self, how: HowArranged) -> Self {
+        self.how_arranged = Some(how);
         self
     }
 
@@ -1024,7 +1034,9 @@ impl HubWindow {
     /// Tells everybody else what it shows: the pages, which ask how much room they have, and the taskbar.
     fn tell(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         set_strip(if self.has_strip() { STRIP } else { px(0.) }, window, cx);
-        set_rail(self.shown().made.rail, window, cx);
+        let Tab { made, view, .. } = self.shown();
+        set_rail(made.rail, window, cx);
+        set_arranged(made.how_arranged.and_then(|how| how(view, cx)), window, cx);
         let shows = Shows { keys: self.tabs.iter().map(|tab| tab.key.clone()).collect(), active: self.active };
         cx.global_mut::<Open>().shows.insert(window.window_handle().window_id(), shows);
         cx.set_global(Shown);

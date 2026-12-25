@@ -28,13 +28,14 @@ use hub_client::{
         },
         apps::{Access, Allowed},
         calendar::{Audience, Calendar, CalendarContent, EventDetails},
+        customize::{CustomizationState, Customize},
         mail::{
             Begins, Draft, DraftContent, DraftState, FindThreads, Kind, MailAccess, Mailbox, MailboxDetails, NewDraft,
             NewMailbox, Party, Place, ThreadLine, Wish,
         },
-        notices::{Does, PressNotice},
+        notices::{Does, Notice, PressNotice},
         projects::{NewProject, ProjectChange},
-        screens::{Act, Look, Part, Touch},
+        screens::{Act, Look, Part, Screen, Subject, Touch},
         search::{Find, Found},
         wiki::{NewWikiMemo, WikiOf},
     },
@@ -1146,6 +1147,64 @@ async fn it_does_by_itself_only_what_can_be_undone() {
 }
 
 #[tokio::test]
+async fn by_itself_it_adds_screens_and_leaves_those_that_people_use() {
+    let hub = TestHub::start().await;
+    let (emil, _) = family(&hub).await;
+    let model = model(&emil, 100_000, |seen| {
+        let results = seen.messages().iter().filter(|message| message["role"] == "tool").count();
+        let save = |name: &str, code: &str| {
+            let about = "Presents to buy";
+            let icon = "gift";
+            call(
+                "save_screen",
+                json!({ "name": name, "place": "private", "icon": icon, "about": about, "code": code, "why": "New" }),
+            )
+        };
+        match seen.last() {
+            last if last.contains("Is there something to get ready for them?") => {
+                match last.contains("Dinner of Emil") && !last.contains("My own list") {
+                    true => say("Emil needs a list of presents."),
+                    false => say("nothing"),
+                }
+            }
+            _ if seen.all().contains("needs a list of presents") => match results {
+                0 => save("Packing", "const view = () => [text('Better')]"),
+                1 => save("Mail", "const replaces = 'mail'; const view = () => [text('Better')]"),
+                2 => save("Presents", "const view = () => [text('First')]"),
+                3 => save("Presents", "const view = () => [text('Second')]"),
+                4 => call("remove_screen", json!({ "name": "Packing", "place": "private", "why": "Old" })),
+                _ => call("report", json!({ "title": "My own list", "text": "It is for the presents." })),
+            },
+            _ => say("Done."),
+        }
+    })
+    .await;
+    let ai = emil.ai();
+    new_chat(&ai).await;
+    emil.add_event(&whole_day(&emil, Audience::OnlyMe, "Dinner of Emil").await).await.unwrap();
+    let household = HouseholdAutonomy { shared: at(Autonomy::OnlyWhenAsked), most: Autonomy::WorksFreely };
+    ai.choose_household_autonomy(&household).await.unwrap();
+    ai.choose_autonomy(&at(Autonomy::HelpsOut)).await.unwrap();
+
+    let done = idea(&ai).await;
+    let requests = model.seen.lock().unwrap().clone();
+    let last = requests.into_iter().rev().map(Seen).find(|seen| seen.all().contains("a list of presents")).unwrap();
+    let steps = last.messages().iter().filter(|message| message["role"] == "tool").map(Seen::text);
+    let steps: Vec<_> = steps.collect();
+    let is_refused = |step: &String| step.contains("nobody has asked") || step.contains("someone uses");
+    assert_eq!(steps.iter().map(is_refused).collect::<Vec<_>>(), [true, true, false, false, true], "{steps:#?}");
+    assert_eq!(done.report.unwrap().did, ["Building the screen “Presents”", "Building the screen “Presents”"]);
+    let screens = emil.screens().await.unwrap();
+    // Packing is there for everyone as well, so the apps show the two as one.
+    let there = |name: &str| screens.iter().any(|one| one.name == name && (one.private || one.mine.is_some()));
+    assert!(there("Presents") && there("Packing") && !there("Mail"));
+
+    assert_eq!(ai.undo_idea(done.id).await.unwrap().stayed, 0);
+    assert!(emil.screens().await.unwrap().iter().all(|screen| screen.name != "Presents"));
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test]
 async fn a_small_model_does_routine_work_and_hands_over_what_is_hard() {
     let hub = TestHub::start().await;
     let emil = owner(&hub).await;
@@ -1834,10 +1893,10 @@ async fn it_goes_through_what_it_found_page_by_page() {
     assert!(text.contains("“Swimming trunks” (note, private, id"), "{text}");
 }
 
-/// The example that the AI reads has to work.
-fn example() -> String {
-    let guide = hub_screens::GUIDE;
-    guide.split_once("```js\n").unwrap().1.split_once("```").unwrap().0.into()
+/// The examples that the AI reads have to work.
+fn example(number: usize) -> String {
+    let guide: &str = &hub_screens::GUIDE;
+    guide.split("```js\n").nth(number).unwrap().split_once("```").unwrap().0.into()
 }
 
 fn doing(action: &str, with: Value) -> Touch {
@@ -1876,7 +1935,7 @@ async fn it_builds_a_screen_that_everybody_has_at_once() {
                     "statements": [made, "comment on table shopping is 'What to buy'"] }),
             ),
             (_, 1) => call("save_screen", save("const view = () => [list([{ titel: 'x' }]), nope()]".into(), json!([]))),
-            (_, 2) => call("save_screen", save(example(), json!([{ "action": "add", "input": { "name": "It's milk" } }]))),
+            (_, 2) => call("save_screen", save(example(1), json!([{ "action": "add", "input": { "name": "It's milk" } }]))),
             _ => say("There it is"),
         }
     })
@@ -1939,6 +1998,171 @@ async fn it_builds_a_screen_that_everybody_has_at_once() {
 
     anna.remove_screen(id).await.unwrap();
     assert_eq!(emil.screens().await.unwrap().len(), 3);
+}
+
+/// What a program adds to an event, for whoever opens it.
+fn on_event(id: Uuid, act: Option<(&str, Value)>) -> Touch {
+    let on = Subject { spot: "calendar.event".into(), id: Some(id), day: None };
+    Touch { on: Some(on), ..act.map_or_else(Touch::default, |(action, with)| doing(action, with)) }
+}
+
+/// What is chosen in the first field.
+fn chosen(look: &Look) -> Value {
+    let Part::Form(form) = &look.parts[0] else { panic!("{look:?}") };
+    assert!(form.live, "{look:?}");
+    form.fields[0].value.clone()
+}
+
+/// Waits until this query, which counts something, gives this number.
+async fn until_there_are(app: &OtherApp, count: usize, sql: &str) {
+    for _ in 0..200 {
+        let (text, failed) = app.call("query", json!({ "database": "home", "sql": sql })).await;
+        assert!(!failed, "{text}");
+        if text.contains(&format!(":{count}}}")) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("there never were {count}: {sql}");
+}
+
+#[tokio::test]
+async fn it_changes_the_app_and_whatever_breaks_is_rolled_back() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let made = "create table drives (id uuid primary key references entities on delete cascade,
+        who uuid references people on delete set null)";
+    let save = |name: &str, place: &str, code: String| {
+        call(
+            "save_screen",
+            json!({ "name": name, "place": place, "icon": "car", "about": "Who drives", "code": code, "why": "New" }),
+        )
+    };
+    // It works for every event that nobody drives to yet, so nobody notices when it is saved.
+    let trap = example(2).replace("return [fields", "if (drive?.who) return [text(drive.nope.length)]; return [fields");
+    let change = |statement: &str| {
+        call("change_data", json!({ "database": "home", "summary": "Drivers", "statements": [statement] }))
+    };
+    model(&emil, 100_000, move |seen| {
+        let results = seen.messages().iter().filter(|message| message["role"] == "tool").count();
+        let asked = seen.all();
+        let weather = "const replaces = 'weather'; const view = () => ['Look out of the window'];";
+        if asked.contains("nicer") {
+            return if results == 0 { save("Driver", "home", trap.clone()) } else { say("It is nicer") };
+        }
+        if asked.contains("instead of the weather") {
+            return match results {
+                0 => save("Sky", "home", weather.into()),
+                1 => save("Sky", "private", weather.into()),
+                _ => say("Look out"),
+            };
+        }
+        match results {
+            0 => call(
+                "change_data",
+                json!({ "database": "home", "summary": "Drivers", "statements": [made, "comment on table drives is 'Who drives'"] }),
+            ),
+            1 => save("Driver", "home", example(2)),
+            2 => change("alter table drives drop column who"),
+            3 => save("Ticker", "home", "const rules = { when: ['drives'], run() { sql`insert into entities (kind, name) values ('tick', 'x')`; } };".into()),
+            4 => call("use_hub", json!({ "what": "Hiding posts", "action": "app.change",
+                "input": { "pages": { "posts": { "hidden": true } }, "for_everyone": true } })),
+            _ => say("There it is"),
+        }
+    })
+    .await;
+    let swimming = emil.add_event(&whole_day(&emil, Audience::Family, "Swimming").await).await.unwrap().id;
+    let dentist = emil.add_event(&whole_day(&emil, Audience::OnlyMe, "Dentist").await).await.unwrap().id;
+
+    let chat = new_chat(&emil.ai()).await;
+    emil.ai().say(chat, "Who drives should be on every event").await.unwrap();
+    let found = results(&until_idle(&emil.ai(), chat).await);
+    assert!(
+        !found[1].1 && found[1].0.contains("On the event “Swimming”") && !found[1].0.contains("Dentist"),
+        "{found:?}"
+    );
+    assert!(found[2].1 && found[2].0.contains("“Driver” would stop working"), "{found:?}");
+    assert!(found[3].1 && found[3].0.contains("a second time"), "{found:?}");
+    assert!(!found[4].1, "{found:?}");
+
+    // It is no page, and Anna has it on the event. What is private stays unknown to it, also for whoever may see it.
+    let driver = anna.screens().await.unwrap().into_iter().find(|screen| screen.name == "Driver").unwrap();
+    assert!(!driver.page && driver.adds[0].spot == "calendar.event", "{driver:?}");
+    let look = anna.screen(driver.id, &on_event(swimming, None)).await.unwrap();
+    assert_eq!(chosen(&look), Value::Null);
+    assert!(emil.screen(driver.id, &on_event(dentist, None)).await.unwrap().parts.is_empty());
+
+    // The rule finds what somebody has chosen, and only once.
+    let person = anna.me().await.unwrap().person.id;
+    let choose = |who: Option<Uuid>| on_event(swimming, Some(("drive", json!({ "id": swimming, "who": who }))));
+    let look = anna.screen(driver.id, &choose(Some(person))).await.unwrap();
+    assert_eq!(chosen(&look), json!(person));
+    let app = OtherApp::new(&hub, &emil, Access::Write, true).await;
+    let links = "select count(*)::int as n from links where relation = 'drives to'";
+    until_there_are(&app, 1, links).await;
+    anna.screen(driver.id, &choose(None)).await.unwrap();
+    until_there_are(&app, 0, links).await;
+
+    // The new version breaks as soon as somebody drives. Anna sees nothing of that, and Emil is told.
+    let chat = new_chat(&emil.ai()).await;
+    emil.ai().say(chat, "Make it nicer").await.unwrap();
+    until_idle(&emil.ai(), chat).await;
+    let look = anna.screen(driver.id, &choose(Some(person))).await.unwrap();
+    assert_eq!(chosen(&look), json!(person));
+    let changes = anna.customizations().await.unwrap();
+    assert!(
+        changes[0].title == "Driver" && changes[0].broken && changes[0].state == CustomizationState::Undone,
+        "{changes:?}"
+    );
+    let told = |notices: Vec<Notice>| notices.into_iter().find(|notice| notice.title.contains("Driver was restored"));
+    assert!(told(emil.notices().await.unwrap()).is_some());
+    assert!(told(anna.notices().await.unwrap()).is_none(), "she has not made it");
+
+    // Pages can be hidden for everyone by the owner, and Anna can still have it otherwise.
+    assert!(anna.arrangement().await.unwrap().is_hidden("posts"));
+    let wish = |text: &str| serde_json::from_str::<Customize>(text).unwrap();
+    let no = anna.customize(&wish(r#"{ "for_everyone": true, "pages": { "mail": { "hidden": true } } }"#)).await;
+    assert_eq!(refusal(no.unwrap_err()), ProblemCode::NotAllowed);
+    let hers =
+        anna.customize(&wish(r#"{ "pages": { "posts": { "hidden": false, "name": " Our  blog " } } }"#)).await.unwrap();
+    assert_eq!(hers.why, "Showed Posts, Renamed Posts to Our blog");
+    let arranged = anna.arrangement().await.unwrap();
+    assert!(!arranged.is_hidden("posts") && arranged.name("posts") == Some("Our blog"));
+    assert!(
+        emil.arrangement().await.unwrap().is_hidden("posts") && !emil.customizations().await.unwrap().contains(&hers)
+    );
+    anna.undo_customization(hers.id).await.unwrap();
+    assert!(anna.arrangement().await.unwrap().is_hidden("posts"));
+    anna.restore_customization(hers.id).await.unwrap();
+    assert!(!anna.arrangement().await.unwrap().is_hidden("posts"));
+    let his = emil.customizations().await.unwrap().into_iter().find(|change| change.screen.is_none()).unwrap();
+    assert!(his.by_assistant && his.for_everyone && his.why == "Hid Posts", "{his:?}");
+    assert_eq!(refusal(anna.undo_customization(his.id).await.unwrap_err()), ProblemCode::NotAllowed);
+    emil.undo_customization(his.id).await.unwrap();
+    assert!(!emil.arrangement().await.unwrap().is_hidden("posts"));
+
+    // Only the version that counts can be undone, and here there was none before. It can come back.
+    let changes = emil.customizations().await.unwrap();
+    let versions: Vec<_> = changes.iter().filter(|change| change.screen == Some(driver.id)).collect();
+    let states: Vec<_> = versions.iter().map(|version| version.state).collect();
+    assert_eq!(states, [CustomizationState::Undone, CustomizationState::Active], "{versions:?}");
+    assert_eq!(refusal(emil.undo_customization(versions[0].id).await.unwrap_err()), ProblemCode::Refused);
+    let is_there = async |emil: &Session| emil.screens().await.unwrap().iter().any(|screen| screen.id == driver.id);
+    emil.undo_customization(versions[1].id).await.unwrap();
+    assert!(!is_there(&emil).await);
+    emil.restore_customization(versions[1].id).await.unwrap();
+    assert!(is_there(&emil).await);
+
+    // Somebody who is not the owner replaces a page only for themselves.
+    let chat = new_chat(&anna.ai()).await;
+    anna.ai().say(chat, "I want something else instead of the weather").await.unwrap();
+    let found = results(&until_idle(&anna.ai(), chat).await);
+    assert!(found[0].1 && found[0].0.contains("Only the owner") && !found[1].1, "{found:?}");
+    let sky = |screens: Vec<Screen>| screens.into_iter().find(|screen| screen.replaces.as_deref() == Some("weather"));
+    assert!(sky(anna.screens().await.unwrap()).is_some() && sky(emil.screens().await.unwrap()).is_none());
+    // The page has its name then, wherever she sees it.
+    assert_eq!(anna.arrangement().await.unwrap().name("weather"), Some("Sky"));
+    assert_eq!(emil.arrangement().await.unwrap().name("weather"), None);
 }
 
 #[tokio::test]

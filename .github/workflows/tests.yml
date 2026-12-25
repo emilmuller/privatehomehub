@@ -59,8 +59,9 @@ jobs:
           ls "$folder/bin"
           echo "HOMEHUB_POSTGRES_PROGRAMS=$(cygpath -w "$folder" 2> /dev/null || echo "$folder")" >> "$GITHUB_ENV"
 
+      # Shows everything that does not build, not only the first.
       - name: Build the tests
-        run: cargo test --locked --no-run ${{ matrix.tests }}
+        run: cargo build --locked --tests --keep-going ${{ matrix.tests }}
 
       - name: Test
         run: cargo test --locked --no-fail-fast ${{ matrix.tests }}

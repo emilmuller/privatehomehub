@@ -39,7 +39,7 @@ use crate::{
     on_home::show_on_home,
     photos::out_of_the_trash,
     pick,
-    pictures::{Pictures, open_file},
+    pictures::{Pictures, open_elsewhere},
     portrait::choose_picture,
     slides::{Slides, can_show, is_ready},
     tile, when_where,
@@ -882,7 +882,7 @@ impl Viewer {
     /// Opens a video in the player this person likes to use.
     fn play_elsewhere(&mut self, cx: &mut Context<Self>) {
         let Some(details) = self.details.ready().filter(|_| !self.stale && !self.leaving) else { return };
-        let opened = open_file(&details.file, cx);
+        let opened = open_elsewhere(&details.file, cx);
         self.leaving = true;
         cx.spawn(async move |this, cx| {
             let opened = opened.await;

@@ -76,7 +76,7 @@ fn northern_lights(at: vec2f, life: f32) -> vec3f {
 // another time, and fade into themselves meanwhile.
 fn clouds(at: vec2f, life: f32) -> vec3f {
     let lasts = 56.0;
-    let wind = vec2f(0.00085, -0.00006) * lasts;
+    let wind = vec2f(0.0017, -0.0001) * lasts;
     let turn = life / lasts + soft(at * vec2f(2.6, 3.4)) * 0.9;
     let first = fract(turn);
     let second = fract(turn + 0.5);
@@ -95,7 +95,7 @@ fn waves(at: vec2f, life: f32) -> vec2f {
     return ((one - 0.5) * 1.2 + (two - 0.5) * 0.8) * smoothstep(0.0, 0.03, down);
 }
 
-fn snow(at: vec2f, life: f32) -> f32 {
+fn snow(at: vec2f, life: f32, much: f32) -> f32 {
     var light = 0.0;
     for (var layer = 0; layer < 6; layer++) {
         let near = f32(layer) / 5.0;
@@ -107,7 +107,7 @@ fn snow(at: vec2f, life: f32) -> f32 {
         let cell = floor(p);
         let luck = chances(cell);
         let more = chances(cell + 19.0);
-        if more.x > 0.42 { continue; }
+        if more.x > 0.42 * much { continue; }
         let sway = 0.12 * sin(life * (0.5 + luck.y) + luck.x * 40.0);
         let middle = vec2f(0.28 + 0.44 * luck.x + sway, 0.25 + 0.5 * luck.y);
         let size = mix(0.030, 0.095, near) * (0.65 + 0.7 * more.y);
@@ -174,7 +174,7 @@ fn picture(corner: Corner) -> @location(0) vec4f {
         color *= 1.0 + part.b * flicker * shown.gives.z;
     }
     if shown.air.w > 0.0 {
-        let flakes = snow(at, life) * shown.air.w;
+        let flakes = snow(at, life, shown.air.w);
         color = mix(color, vec3f(0.83, 0.89, 0.97), flakes);
     }
     // So little noise that nobody sees it, but the sky gets no stripes.
