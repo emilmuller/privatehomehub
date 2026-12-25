@@ -1916,16 +1916,25 @@ async fn the_keeper_saves_details_about_people() {
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    let letters: String = model.seen.lock().unwrap().iter().cloned().map(|seen| Seen(seen).all()).collect();
-    assert_eq!(there(&emil).await, emils, "{letters}");
+    let all_letters =
+        || -> String { model.seen.lock().unwrap().iter().cloned().map(|seen| Seen(seen).all()).collect() };
+    assert_eq!(there(&emil).await, emils, "{}", all_letters());
     for other in [&anna, &leo] {
         assert_eq!(there(other).await, of_all);
     }
-    // The keeper hears why something is not so, and of what people write down themselves.
-    for text in
-        ["The number 35 is in none of the sources", "It was “33” before", "“Peanuts, has a pen” is saved there since"]
-    {
-        assert!(letters.contains(text), "{text}: {letters}");
+    // The keeper hears why something is not so, and of what people write down themselves. That is in its next letter, a
+    // moment after everything is saved.
+    let heard =
+        ["The number 35 is in none of the sources", "It was “33” before", "“Peanuts, has a pen” is saved there since"];
+    for _ in 0..100 {
+        let letters = all_letters();
+        if heard.iter().all(|text| letters.contains(text)) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    for text in heard {
+        assert!(all_letters().contains(text), "{text}: {}", all_letters());
     }
     // What it has saved belongs on no page, and is no news to it.
     emil.add_wiki_memo(&memo(Audience::Home, "The boiler is from 2019")).await.unwrap();
