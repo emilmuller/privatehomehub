@@ -2,10 +2,11 @@
 
 use std::path::{Path, PathBuf};
 
-use hub_protocol::Disk;
+use hub_blobs::{Catalogue, Key};
+use hub_protocol::{Disk, Folder, FoundBackup, PlaceConfig};
 use sysinfo::Disks;
 
-use crate::settings::mark;
+use crate::{settings::mark, snapshot};
 
 const FOLDER: &str = "Private Home Hub backup";
 /// For the files themselves.
@@ -39,19 +40,41 @@ pub fn on_the_same_disk(one: &Path, other: &Path) -> anyhow::Result<bool> {
     Ok(disk_of(&all, one) == disk_of(&all, other))
 }
 
-/// How much still fits next to `folder`.
-pub fn free(folder: &Path) -> anyhow::Result<Option<u64>> {
-    let all = Disks::new_with_refreshed_list()?;
-    let place = disk_of(&all, folder);
-    Ok(all.iter().find(|disk| Some(disk.mount_point()) == place).map(|disk| disk.available_space()))
+/// How much there is on a disk, in bytes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Space {
+    pub place: PathBuf,
+    pub free: u64,
+    pub whole: u64,
 }
 
-/// The best place first. `data` is where the hub is.
+/// The disk that `folder` is on.
+pub fn space(folder: &Path) -> anyhow::Result<Option<Space>> {
+    let all = Disks::new_with_refreshed_list()?;
+    let place = disk_of(&all, folder);
+    let disk = all.iter().find(|disk| Some(disk.mount_point()) == place);
+    Ok(disk.map(|disk| Space {
+        place: disk.mount_point().to_owned(),
+        free: disk.available_space(),
+        whole: disk.total_space(),
+    }))
+}
+
+/// How much still fits next to `folder`.
+pub fn free(folder: &Path) -> anyhow::Result<Option<u64>> {
+    Ok(space(folder)?.map(|space| space.free))
+}
+
+/// Where a backup can go, the best place first. `data` is where the hub is.
 pub fn disks(data: &Path) -> anyhow::Result<Vec<Disk>> {
+    connected(data, |disk| !disk.is_read_only() && disk.total_space() >= SMALLEST)
+}
+
+fn connected(data: &Path, is_wanted: impl Fn(&sysinfo::Disk) -> bool) -> anyhow::Result<Vec<Disk>> {
     let all = Disks::new_with_refreshed_list()?;
     let home = disk_of(&all, data);
     let mut found: Vec<Disk> = Vec::new();
-    for disk in all.iter().filter(|disk| disk.total_space() >= SMALLEST && !disk.is_read_only()) {
+    for disk in all.iter().filter(|disk| is_wanted(disk)) {
         let place = disk.mount_point();
         let holds_the_hub = home == Some(place);
         if !holds_the_hub && is_part_of_the_system(place) {
@@ -79,6 +102,34 @@ pub fn disks(data: &Path) -> anyhow::Result<Vec<Disk>> {
     }
     found.sort_by_key(|disk| (disk.holds_the_hub, std::cmp::Reverse(disk.free)));
     found.dedup_by(|a, b| a.folder == b.folder);
+    Ok(found)
+}
+
+/// Where people can have a backup that they made with another computer: on top of a disk, or in our folder there.
+pub async fn backups(data: &Path) -> anyhow::Result<Vec<FoundBackup>> {
+    let data = data.to_owned();
+    // A disk that sleeps can take seconds to answer.
+    let disks = tokio::task::spawn_blocking(move || connected(&data, |_| true)).await??;
+    let mut found = Vec::new();
+    for disk in disks {
+        for folder in [disk.folder.parent().map(Path::to_owned), Some(disk.folder.clone())].into_iter().flatten() {
+            if mark(&folder).is_none() {
+                continue;
+            }
+            let place = PlaceConfig::Folder(Folder { path: folder.clone() });
+            // The key is not known yet. The names do not need it.
+            let names = async { snapshot::names(&Catalogue::open(&place, Key::generate()?).await?).await };
+            match names.await {
+                Ok(names) => found.extend(names.last().map(|newest| FoundBackup {
+                    disk: disk.name.clone(),
+                    folder,
+                    made: newest.made,
+                })),
+                Err(error) => tracing::warn!("The backup in {} can't be read: {error:#}", folder.display()),
+            }
+        }
+    }
+    found.sort_by_key(|it| std::cmp::Reverse(it.made));
     Ok(found)
 }
 

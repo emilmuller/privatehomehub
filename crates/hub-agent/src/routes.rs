@@ -21,7 +21,7 @@ use hub_protocol::{
     projects::{AddThings, NewProject, Project, ProjectChange, ProjectThing},
     screens,
 };
-use hub_web::{ApiError, Gate, Owner, SignedIn};
+use hub_web::{Administrator, ApiError, Gate, SignedIn};
 use jiff_sqlx::Timestamp as SqlTimestamp;
 use serde::Deserialize;
 use sqlx::types::Json as Stored;
@@ -166,26 +166,26 @@ async fn choose_model(State(agents): State<Agents>, mine: Mine, choice: Sent<Cho
     Ok(Json(()))
 }
 
-async fn settings(State(agents): State<Agents>, _: Owner) -> Json<AiSettings> {
+async fn settings(State(agents): State<Agents>, _: Administrator) -> Json<AiSettings> {
     Json(agents.0.shared.settings.shown())
 }
 
-async fn spending(State(agents): State<Agents>, _: Owner) -> Json<AiSpending> {
+async fn spending(State(agents): State<Agents>, _: Administrator) -> Json<AiSpending> {
     Json(agents.0.shared.spending.this_month())
 }
 
 /// What is wrong with the models right now.
-async fn troubles(State(agents): State<Agents>, _: Owner) -> Json<Vec<AiTrouble>> {
+async fn troubles(State(agents): State<Agents>, _: Administrator) -> Json<Vec<AiTrouble>> {
     Json(agents.0.shared.standins.troubles())
 }
 
 /// The owner has done something about them, so everybody is asked again.
-async fn forget_troubles(State(agents): State<Agents>, _: Owner) -> Reply<()> {
+async fn forget_troubles(State(agents): State<Agents>, _: Administrator) -> Reply<()> {
     agents.go_on_everywhere().await?;
     Ok(Json(()))
 }
 
-async fn change_settings(State(agents): State<Agents>, _: Owner, new: Sent<AiSettings>) -> Reply<AiSettings> {
+async fn change_settings(State(agents): State<Agents>, _: Administrator, new: Sent<AiSettings>) -> Reply<AiSettings> {
     agents.0.shared.settings.change(new?.0).map_err(ApiError::bad_request)?;
     agents.start_keeper().await;
     agents.go_on_everywhere().await?;
@@ -197,7 +197,7 @@ async fn change_settings(State(agents): State<Agents>, _: Owner, new: Sent<AiSet
 }
 
 /// Asks a provider what it offers. This also shows whether the address and the key are right.
-async fn models(State(agents): State<Agents>, _: Owner, provider: Sent<AiProvider>) -> Reply<Vec<AiOffer>> {
+async fn models(State(agents): State<Agents>, _: Administrator, provider: Sent<AiProvider>) -> Reply<Vec<AiOffer>> {
     let shared = &agents.0.shared;
     let provider = shared.settings.with_known_key(provider?.0);
     let models = shared.spending.client().models(&settings::endpoint(&provider)).await;
@@ -224,7 +224,7 @@ async fn models(State(agents): State<Agents>, _: Owner, provider: Sent<AiProvide
 const AT_HOME: [(&str, u16); 4] = [("Ollama", 11434), ("LM Studio", 1234), ("llama.cpp", 8080), ("vLLM", 8000)];
 
 /// Looks for programs on the hub's own computer that run a model.
-async fn at_home(State(agents): State<Agents>, _: Owner) -> Json<Vec<AiProvider>> {
+async fn at_home(State(agents): State<Agents>, _: Administrator) -> Json<Vec<AiProvider>> {
     let ask = AT_HOME.map(|(name, port)| {
         let provider = AiProvider {
             name: name.into(),
@@ -634,7 +634,7 @@ async fn choose_autonomy(mine: Mine, settings: Sent<AutonomySettings>) -> Reply<
 
 async fn choose_for_the_household(
     State(agents): State<Agents>,
-    _: Owner,
+    _: Administrator,
     household: Sent<HouseholdAutonomy>,
 ) -> Reply<()> {
     ideas::choose_for_the_household(&agents.0.shared, household?.0).map_err(ApiError::bad_request)?;

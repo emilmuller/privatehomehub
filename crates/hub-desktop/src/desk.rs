@@ -284,6 +284,7 @@ fn start_sections(cx: &mut App) {
             start(cx);
         }
     }
+    hub_day_ui::tell_what_cannot_wait(show_home, cx);
     follow_arrangement(cx);
     Screens::all(cx);
     menus::fill(cx);

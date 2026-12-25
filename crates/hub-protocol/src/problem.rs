@@ -24,6 +24,8 @@ pub enum ProblemCode {
     /// The link was used already, has expired or was replaced.
     LinkNotValid,
     UsernameTaken,
+    /// This recovery key does not open the backup.
+    WrongKey,
     /// The device is not signed in any more.
     SignedOut,
     /// The request must be signed again with the nonce in the reply.

@@ -327,7 +327,14 @@ async fn fire(account: &Arc<Account>, row: Row) -> anyhow::Result<()> {
         sqlx::query("delete from inbox where schedule_id = $1").bind(row.id).execute(&mut *tx).await?;
         let mut text = format!("The schedule “{}” ({}) is due.", row.title, row.id);
         if let Some(due) = due.filter(|due| now.duration_since(*due) > SignedDuration::from_mins(10)) {
-            text.push_str(&format!(" It was planned for {}, but the hub was off then.", clock::written(due, &zone)));
+            let why = match account.hub.era.has_lost(due) {
+                true => {
+                    "and the hub was restored from an older backup since. It may have been done already, so check before \
+                     you do something that shouldn't happen twice."
+                }
+                false => "but the hub was off then.",
+            };
+            text.push_str(&format!(" It was planned for {}, {why}", clock::written(due, &zone)));
         }
         if next.is_none() {
             text.push_str(" This was its last time.");

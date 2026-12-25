@@ -11,7 +11,7 @@ use axum::{
 };
 use hub_home::{Home, PrivateHomes};
 use hub_protocol::{Location, NewPerson, NewPlace, SavePlace, SavedPlace, calendar::Audience};
-use hub_web::{ApiError, Owner, SignedIn};
+use hub_web::{Administrator, ApiError, SignedIn};
 use reqwest::Client;
 use serde::Deserialize;
 use uuid::Uuid;
@@ -32,7 +32,7 @@ async fn location(State(home): State<Home>, _: SignedIn) -> Result<Json<Option<L
 
 async fn set_location(
     State(home): State<Home>,
-    _: Owner,
+    _: Administrator,
     Json(mut location): Json<Location>,
 ) -> Result<StatusCode, ApiError> {
     location.address = tidy(&location.address);

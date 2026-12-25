@@ -475,7 +475,7 @@ pub fn is_offered(tool: &dyn Tool, account: &Account, talk: &Talk) -> bool {
         [<hub::UseHub as Job>::NAME, <message::ReadChat as Job>::NAME, <message::SendMessage as Job>::NAME]
             .contains(&tool.name());
     let is_house = [<house::UseDevices as Job>::NAME, <plugin::UsePlugin as Job>::NAME].contains(&tool.name());
-    // Only the owner can change plugins, and a chat has none.
+    // Only administrators can change plugins, and a chat has none.
     let is_plugin = [<plugin::LookAtPlugins as Job>::NAME, <plugin::SavePlugin as Job>::NAME].contains(&tool.name());
     let is_question = tool.name() == <ask::AskPerson as Job>::NAME;
     let is_project =

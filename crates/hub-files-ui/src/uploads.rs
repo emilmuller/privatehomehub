@@ -468,7 +468,7 @@ pub fn drop_zone(
                 Target { space: Space::Private, folder: None },
                 Icon::Lock,
                 "Only me".into(),
-                "Nobody else can see them, not even the hub's owner.",
+                "Nobody else can see them, not even administrators.",
             ),
         ],
     };

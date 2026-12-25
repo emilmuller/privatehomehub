@@ -3,7 +3,7 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, App, Context, Window, div};
 use hub_app::{Account, failure, go_to, online};
-use hub_client::protocol::{Role, ai::AiChoice};
+use hub_client::protocol::ai::AiChoice;
 use hub_ui::{Button, Icon, Kind, Picked, menu};
 
 use crate::{assistant::Assistant, setup::MODELS};
@@ -60,7 +60,7 @@ impl Render for ModelInUse {
                 if choice.name == now.name { picked.icon(Icon::Check) } else { picked.icon(place(choice).0) }
             })
             .collect();
-        if cx.global::<Account>().me.role == Role::Owner {
+        if cx.global::<Account>().me.role.is_in_charge() {
             options.push(Picked::from("Manage models").icon(Icon::Chip).divided());
         }
         let names: Vec<String> = status.models.iter().map(|choice| choice.name.clone()).collect();

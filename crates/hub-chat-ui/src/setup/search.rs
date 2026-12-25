@@ -1,5 +1,5 @@
-//! The models of the search: which one knows what texts mean, and which one puts the results in order. Only the owner
-//! chooses them, and nobody has to.
+//! The models of the search: which one knows what texts mean, and which one puts the results in order. Only
+//! administrators choose them, and nobody has to.
 
 use std::time::Duration;
 
@@ -18,7 +18,7 @@ use crate::offers::{is_for_meaning, is_reranker};
 /// In the window with the settings.
 pub const SEARCH: Section =
     Section::new("search-models", "Search", Icon::Search, |window, cx| cx.new(|cx| Search::new(window, cx)).into())
-        .for_owners()
+        .for_administrators()
         .setting()
         .parts(&[Part::of("Embedding model", Icon::Search), Part::of("Reranker", Icon::Search)]);
 

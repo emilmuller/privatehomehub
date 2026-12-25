@@ -18,7 +18,7 @@ use uuid::Uuid;
 
 use super::{
     PEOPLE, TOPICS,
-    care::{self, Care, decides_for, looked_after_by},
+    care::{self, Care, decides_for, decides_role_of, looked_after_by},
     first_name,
     one_line::{OneLine, Saved},
 };
@@ -145,7 +145,7 @@ impl Person {
     ) -> impl IntoElement + use<> {
         let style = cx.style();
         let me = &cx.global::<Account>().me;
-        let (is_me, is_owner) = (me.person.id == self.id, me.role == Role::Owner);
+        let (is_me, is_in_charge) = (me.person.id == self.id, me.role.is_in_charge());
         let has_account = person.account.is_some();
         let decides = decides_for(person, cx);
         let name = person.person.name.clone();
@@ -164,19 +164,19 @@ impl Person {
         let words =
             birthday.map(|birthday| format!("{} on {}", capital(&birthday.words), birthday.day.strftime("%A %-d %B")));
         let role = match &person.account {
-            Some(_) if is_me => Some("You".to_owned()),
-            Some(account) if account.role == Role::Owner => Some("Owner".to_owned()),
-            Some(_) => None,
+            Some(account) => role_in_words(account.role).map(str::to_owned),
             None => looked_after_by(person, people, cx).or_else(|| Some("No account".to_owned())),
         };
-        let words = words.into_iter().chain(role).collect::<Vec<_>>().join(" · ");
+        let words =
+            words.into_iter().chain(is_me.then(|| "You".to_owned())).chain(role).collect::<Vec<_>>().join(" · ");
         let id = self.id;
         let write = (!is_me && can_write_to(id, cx)).then(|| {
             Button::new("write", "Message").primary().icon(Icon::Comment).on_click(move |_, _, cx| write_to(id, cx))
         });
         let ask = (self.birthdays.ready().is_some() && birthday.is_none()).then(|| self.ask_birthday(is_me, cx));
-        let invite = (is_owner && !has_account).then(|| self.ask_invite(&person.person.name, cx));
-        let care = decides.then(|| Care::button(&self.care, person.clone(), people.to_vec(), birthday.is_some(), cx));
+        let invite = (is_in_charge && !has_account).then(|| self.ask_invite(&person.person.name, cx));
+        let care = (decides || decides_role_of(person, cx))
+            .then(|| Care::button(&self.care, person.clone(), people.to_vec(), birthday.is_some(), cx));
         div().flex().items_center().gap(px(24.)).child(avatar).child(
             div()
                 .flex_1()
@@ -281,6 +281,15 @@ impl Person {
                 }
             });
         })
+    }
+}
+
+/// What somebody is on the hub, if they do more than live there.
+pub fn role_in_words(role: Role) -> Option<&'static str> {
+    match role {
+        Role::Owner => Some("Owner"),
+        Role::Administrator => Some("Administrator"),
+        Role::Member => None,
     }
 }
 

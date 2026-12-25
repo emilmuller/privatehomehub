@@ -63,7 +63,7 @@ async fn homes_connect_and_see_what_people_share() {
     let me = emil.me().await.unwrap().person.id;
     let anna_person = anna.me().await.unwrap().person.id;
 
-    // Only the owner connects homes.
+    // Only administrators connect homes.
     assert_eq!(refuses(anna.invite_home(vec![]).await), ProblemCode::NotAllowed);
     // Emil can let himself be found, but does not decide for Anna.
     let invitation = emil.invite_home(vec![me, anna_person]).await.unwrap();
