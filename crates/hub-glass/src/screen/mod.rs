@@ -44,6 +44,7 @@ use windows::{
         },
         UI::{
             Accessibility::{HWINEVENTHOOK, SetWinEventHook},
+            HiDpi::GetDpiForWindow,
             Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
             WindowsAndMessaging::{
                 EVENT_OBJECT_REORDER, EVENT_SYSTEM_FOREGROUND, GW_HWNDPREV, GetClientRect, GetDesktopWindow,
@@ -197,7 +198,9 @@ impl Pane {
     fn build(&mut self, look: Look) -> Result<()> {
         self.look = look;
         crate::set_radius(self.window.0 as isize, look.radius);
-        let layers = Layers::new(&self.shared, &self.others.visual, look)?;
+        // SAFETY: only asks.
+        let unit = unsafe { GetDpiForWindow(self.window) } as f32 / 96.;
+        let layers = Layers::new(&self.shared, &self.others.visual, look, unit)?;
         let children = self.root.Children()?;
         children.RemoveAll()?;
         children.InsertAtTop(&layers.all)?;
@@ -235,6 +238,8 @@ struct Layers {
     glass: ContainerVisual,
     /// As large as the window, and with its corners.
     shape: CompositionRoundedRectangleGeometry,
+    /// What Windows shows of the window, whose corners are less round.
+    cut: CompositionRoundedRectangleGeometry,
     rim: Option<Rim>,
     /// The part of the screen that is behind the window, and a little more for the blur.
     screen: CompositionVisualSurface,
@@ -247,21 +252,33 @@ struct Layers {
 }
 
 impl Layers {
-    fn new(shared: &Shared, others: &Visual, look: Look) -> Result<Self> {
+    fn new(shared: &Shared, others: &Visual, look: Look, unit: f32) -> Result<Self> {
         let compositor = &shared.compositor;
         let all = compositor.CreateContainerVisual()?;
         let glass = compositor.CreateContainerVisual()?;
         let shape = compositor.CreateRoundedRectangleGeometry()?;
         shape.SetCornerRadius(Vector2 { X: look.radius, Y: look.radius })?;
         let band = look.edge.width.min(look.radius);
+        let cut = compositor.CreateRoundedRectangleGeometry()?;
+        cut.SetOffset(Vector2 { X: FRAME, Y: 0. })?;
+        cut.SetCornerRadius(Vector2 { X: ROUND * unit, Y: ROUND * unit })?;
         let mut rim = None;
         if band >= 1. {
-            for corner in shadows(compositor, look.radius, look.shadow)? {
-                all.Children()?.InsertAtTop(&corner)?;
-            }
             glass.SetClip(&compositor.CreateGeometricClipWithGeometry(&shape)?)?;
             let edge = Rim::new(compositor, others, look.radius, &look.edge, look.edge_blur, look.vivid)?;
             glass.Children()?.InsertAtTop(&edge.all)?;
+            // Outside of our corners is the screen as it is, over what Windows draws at the top of a window by itself.
+            let outside = compositor.CreateContainerVisual()?;
+            outside.SetRelativeSizeAdjustment(Vector2 { X: 1., Y: 1. })?;
+            outside.SetClip(&compositor.CreateGeometricClipWithGeometry(&cut)?)?;
+            let clear = compositor.CreateSpriteVisual()?;
+            clear.SetRelativeSizeAdjustment(Vector2 { X: 1., Y: 1. })?;
+            clear.SetBrush(&as_it_is(compositor, &edge.behind)?)?;
+            outside.Children()?.InsertAtTop(&clear)?;
+            for corner in shadows(compositor, look.radius, look.shadow)? {
+                outside.Children()?.InsertAtTop(&corner)?;
+            }
+            all.Children()?.InsertAtTop(&outside)?;
             rim = Some(edge);
         }
         all.Children()?.InsertAtTop(&glass)?;
@@ -281,7 +298,7 @@ impl Layers {
         let middle = Middle::new(compositor, &soft, look.radius, band)?;
         glass.Children()?.InsertAtTop(&middle.all)?;
         let margin = (look.blur * 3.).ceil() as i32;
-        Ok(Self { all, glass, shape, rim, screen, margin, seen, _around: around, soft, middle })
+        Ok(Self { all, glass, shape, cut, rim, screen, margin, seen, _around: around, soft, middle })
     }
 
     fn fit(&self, at: POINT, (width, height): (i32, i32), screens: RECT) -> Result<()> {
@@ -301,10 +318,17 @@ impl Layers {
         self.all.SetSize(size)?;
         self.glass.SetSize(size)?;
         self.shape.SetSize(size)?;
+        self.cut.SetSize(Vector2 { X: (size.X - 2. * FRAME).max(0.), Y: (size.Y - FRAME).max(0.) })?;
         self.middle.fit(size)?;
         self.rim.as_ref().map_or(Ok(()), |rim| rim.fit(on_screens(at.x, at.y), size))
     }
 }
+
+/// How round Windows makes the corners of what it shows of a window, in units. It says 8, but 6 is what it does, which is
+/// measured with 1.5 pixels for each unit.
+const ROUND: f32 = 6.;
+/// How many pixels on the left, on the right and at the bottom are already in the shadow that Windows draws.
+const FRAME: f32 = 1.;
 
 /// Windows cuts the corners of a window less than ours are round, and its shadow begins only there. This is the shadow
 /// between the two, as dark as the one that it goes on with.
