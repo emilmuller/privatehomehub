@@ -109,7 +109,8 @@ impl Mail {
             return Ok(look);
         }
         // Most people look at the first page, and the file is here now.
-        let all = |look: &Look| (FileLook { pages: look.pages() }, [SMALL, LARGE].map(|side| (side, look.draw(0, side))));
+        let all =
+            |look: &Look| (FileLook { pages: look.pages() }, [SMALL, LARGE].map(|side| (side, look.draw(0, side))));
         let (look, pictures) = self.draw(user, seen, all).await?.unwrap_or_default();
         for (side, picture) in pictures.iter().filter(|(side, _)| *side > 0) {
             store.keep_picture(&id_of(mail, file, 0, *side), picture.as_deref()).await?;

@@ -213,7 +213,7 @@ flowchart LR
 | `hub-plugins` | Programs that connect the hub with something else, such as Home Assistant, and the devices in the house |
 | `hub-search` | Finds things by their words and by what they mean, on shelves that hold what the same people may see. Knows nothing about people or the hub. |
 | `hub-index` | Everything in the hub that can be found, on a shelf for each group of people that may see it. Every part of the hub tells it what it has. |
-| `hub-reader` | Gets the words out of PDFs, office documents, mails, scans and photos |
+| `hub-reader` | Gets the words out of PDFs, office documents, mails, scans and photos, and draws the pages of PDFs |
 | `hub-papers` | Letters, invoices and invitations: reads them and proposes what to remember because of them |
 | `hub-page` | Draws an email as its sender designed it, light or dark, without a browser and without any way into the internet |
 | `hub-mail` | The mailboxes people have elsewhere: keeps a copy at home, sends, and has the AI sort what comes in |
@@ -766,6 +766,8 @@ People let the hub into the mailboxes they have elsewhere, and `hub-mail` keeps 
 - `hub-page` draws the page in the app with [Blitz](https://github.com/DioxusLabs/blitz), an engine written in Rust, so there is no browser inside the app. Each page has a thread of its own, limits for how large and deep it may be, and no way to the hub or the internet. The app only gets pictures of its parts.
 - In the dark, light plain surfaces become dark and the ink on them light (`dark.rs`). Photos and strong colours stay as they are.
 - Pages and pictures are only a cache in the mail database of their owner. Everything in it can be made again.
+
+**What its files look like** (`looks`, `hub-reader`'s `Look`). Photos and the pages of PDFs are drawn on the hub, small for the mail and large for the viewer, so that a phone need not fetch a whole file and no app needs a reader for PDFs. New mail from people has the small ones ready before somebody opens it. They are kept with the pictures of pages, and can be made again.
 
 **Sorting** (`sort`). A small model puts new mail into one of three parts of the inbox, says in a line what it is about, and whether somebody waits for an answer or it has a date in it. It needs the level "Organize". A person's own choice for a sender always wins. A mail comes from a stranger and may try to give orders, so the models that look at mail by themselves can only fill in a form.
 

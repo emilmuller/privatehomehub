@@ -2,8 +2,8 @@ use hub_protocol::{
     Destination, File,
     accounts::{FinishSignIn, Service},
     mail::{
-        Away, Change, ChangeThreads, Counts, Draft, DraftContent, FileLook, FindNews, FindThreads, FoundService, Label, MailNews,
-        MailPage, Mailbox, MailboxDetails, NewDraft, NewLabel, NewMailbox, NewRule, Party, Rule, RuleDetails,
+        Away, Change, ChangeThreads, Counts, Draft, DraftContent, FileLook, FindNews, FindThreads, FoundService, Label,
+        MailNews, MailPage, Mailbox, MailboxDetails, NewDraft, NewLabel, NewMailbox, NewRule, Party, Rule, RuleDetails,
         SendDraft, StopSubscription, Subscription, Template, TemplateContent, Thread, Threads, TriedRule, Wish,
     },
     papers::Paper,

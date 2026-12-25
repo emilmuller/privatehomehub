@@ -10,9 +10,10 @@ use hub_protocol::{
     Destination, File, ProblemCode,
     accounts::{BeginSignIn, FinishSignIn, Service, SignInPage},
     mail::{
-        Away, ChangeThreads, Counts, Draft, DraftContent, FileLook, FindNews, FindThreads, FoundService, LARGEST_MAIL, Label,
-        MailNews, MailPage, Mailbox, MailboxDetails, NewDraft, NewLabel, NewMailbox, NewRule, Party, Rule, RuleDetails,
-        SendDraft, StopSubscription, Subscription, Template, TemplateContent, Thread, Threads, TriedRule, Wish,
+        Away, ChangeThreads, Counts, Draft, DraftContent, FileLook, FindNews, FindThreads, FoundService, LARGEST_MAIL,
+        Label, MailNews, MailPage, Mailbox, MailboxDetails, NewDraft, NewLabel, NewMailbox, NewRule, Party, Rule,
+        RuleDetails, SendDraft, StopSubscription, Subscription, Template, TemplateContent, Thread, Threads, TriedRule,
+        Wish,
     },
     papers::Paper,
 };
@@ -210,11 +211,7 @@ async fn file(
     Ok(as_bytes(mail.file(reader(&me), id, index).await?.1))
 }
 
-async fn look(
-    State(mail): State<Mail>,
-    me: SignedIn,
-    Path((id, index)): Path<(Uuid, u32)>,
-) -> Reply<FileLook> {
+async fn look(State(mail): State<Mail>, me: SignedIn, Path((id, index)): Path<(Uuid, u32)>) -> Reply<FileLook> {
     Ok(Json(mail.look(reader(&me), id, index).await?))
 }
 

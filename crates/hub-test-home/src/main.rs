@@ -226,7 +226,7 @@ async fn fill(family: &Family, hub: SocketAddr, data: &Path, post: &PretendMail)
     files::tell_story(&family.bob, data).await?;
     letters::hand_in(family, &data.join("letters")).await?;
     keepsakes::keep(family, &data.join("papers")).await?;
-    mail::fill(family, post).await?;
+    mail::fill(family, post, &samples).await?;
     if let Err(error) = wiki::fill(family).await {
         tracing::warn!("The wiki is not complete: {error:#}");
     }

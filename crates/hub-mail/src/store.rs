@@ -14,12 +14,12 @@ use sqlx::{FromRow, PgConnection, PgPool, types::Json};
 use uuid::Uuid;
 
 use crate::{
-    looks::wants_looks,
-    pictures::keep_page,
     MailError, Result,
     asked::{Asked, Wanted},
     care::{labels_of_service, put_label},
     content::{Content, READING, Stop, bare_subject},
+    looks::wants_looks,
+    pictures::keep_page,
 };
 
 /// How many conversations come at once.

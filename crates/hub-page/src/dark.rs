@@ -7,8 +7,8 @@
 use std::collections::HashMap;
 
 use anyrender::{
-    AntiAliasing, BoxShadowKind, Filter, Glyph, GlyphPixelSnap, MaskMode, NormalizedCoord, NonUniformRoundedRect, Paint,
-    PaintRef, PaintScene, RenderContext,
+    AntiAliasing, BoxShadowKind, Filter, Glyph, GlyphPixelSnap, MaskMode, NonUniformRoundedRect, NormalizedCoord,
+    Paint, PaintRef, PaintScene, RenderContext,
 };
 use kurbo::{Affine, Point, Rect, Shape, Stroke, Vec2};
 use peniko::{

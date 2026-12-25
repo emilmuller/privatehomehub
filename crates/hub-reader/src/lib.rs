@@ -13,8 +13,8 @@ mod office;
 mod pdf;
 mod web;
 
-pub use look::Look;
 pub use enclosed::{Contents, Enclosed, VERSION as TAKEN_WITH, can_enclose, enclosed, place};
+pub use look::Look;
 
 use hub_vision::{Words, text_of};
 use image::DynamicImage;
