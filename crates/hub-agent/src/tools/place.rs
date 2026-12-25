@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 
-use hub_protocol::Audience;
+use hub_protocol::{Audience, Person};
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::Deserialize;
 use uuid::Uuid;
@@ -13,6 +13,10 @@ use crate::{
     groups::listed,
     secrecy::Secrecy,
 };
+
+/// What there is to find where nobody has put anything yet.
+pub const NOTHING_YET: &str = "Nothing is shared with only these people yet, so it is empty. As soon as you put something \
+    there, it has the same tables as home.";
 
 /// Who can see something. The model writes a plain text, because that is what all of them do best.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -104,10 +108,7 @@ impl Place {
     pub async fn there(&self, account: &Account) -> Result<Audience, Failure> {
         match self.find(account).await? {
             Spot::There(audience) => Ok(audience),
-            Spot::New(_) => Err(Failure(
-                "Nothing is shared with only these people yet. It gets a place as soon as you put something there"
-                    .into(),
-            )),
+            Spot::New(_) => Err(Failure(NOTHING_YET.into())),
         }
     }
 }
@@ -122,25 +123,14 @@ async fn people(account: &Account, names: &str) -> Result<Vec<Uuid>, Failure> {
         None => (lower.as_str(), false),
     };
     let mut meant = Vec::new();
+    // What groups there are would be a secret itself.
+    let hint = "describe_data with the database “groups” lists the groups";
     for name in list.split([',', '&', '+']).flat_map(|part| part.split(" and ")).map(str::trim) {
         if name.is_empty() {
             continue;
         }
-        let first = |full: &str| full.split_whitespace().next().unwrap_or_default().to_owned();
-        let find = |is_it: &dyn Fn(&str) -> bool| {
-            let fits: Vec<Uuid> =
-                home.iter().filter(|person| is_it(&person.name.to_lowercase())).map(|person| person.id).collect();
-            if let [only] = fits[..] { Some(only) } else { None }
-        };
-        let found = find(&|full| full == name).or_else(|| find(&|full| first(full) == name));
-        meant.push(found.ok_or_else(|| {
-            let home: Vec<&str> = home.iter().map(|person| person.name.as_str()).collect();
-            // What groups there are would be a secret itself.
-            Failure(format!(
-                "There is no group and nobody at home called “{name}”. These people are at home: {}. describe_data with \
-                 the database “groups” lists the groups",
-                home.join(", ")
-            ))
+        meant.push(called(&home, name).ok_or_else(|| {
+            Failure(format!("There is no group and nobody at home called “{name}”. {}. {hint}", who_is_there(&home)))
         })?);
     }
     if is_without {
@@ -149,6 +139,28 @@ async fn people(account: &Account, names: &str) -> Result<Vec<Uuid>, Failure> {
         return Ok(accounts.into_iter().map(|one| one.person).filter(|person| !meant.contains(person)).collect());
     }
     Ok(meant)
+}
+
+/// The only one with this name, or with this first name.
+fn called(home: &[Person], name: &str) -> Option<Uuid> {
+    let name = name.trim().to_lowercase();
+    let first = |full: &str| full.split_whitespace().next().unwrap_or_default().to_owned();
+    let find = |is_it: &dyn Fn(&str) -> bool| {
+        let mut fits = home.iter().filter(|person| is_it(&person.name.to_lowercase())).map(|person| person.id);
+        fits.next().filter(|_| fits.next().is_none())
+    };
+    find(&|full| full == name).or_else(|| find(&|full| first(full) == name))
+}
+
+fn who_is_there(home: &[Person]) -> String {
+    let names: Vec<&str> = home.iter().map(|person| person.name.as_str()).collect();
+    format!("These people are at home: {}", names.join(", "))
+}
+
+/// The one person whom a name means.
+pub async fn person(account: &Account, name: &str) -> Result<Uuid, Failure> {
+    let home = account.home.home.people().await?;
+    called(&home, name).ok_or_else(|| Failure(format!("Nobody at home is called “{name}”. {}", who_is_there(&home))))
 }
 
 impl Spot {

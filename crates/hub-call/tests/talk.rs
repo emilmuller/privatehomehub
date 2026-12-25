@@ -13,6 +13,7 @@ use hub_call::{
     voice::Hearing,
 };
 use hub_sound::{Frame, Stereo};
+use hub_video::Coding;
 
 struct Pair {
     now: Instant,
@@ -124,8 +125,9 @@ fn people_hear_and_see_each_other_at_home() {
         if pair.talks[0].has_room(pair.now, Kind::Camera) {
             let back = u8::from(!std::mem::take(&mut pair.whole));
             let size = pair.talks[0].split().camera / 8 / 100;
-            let picture = Picture { at: pair.now - start, back, data: vec![piece as u8; size as usize] };
-            pair.talks[0].picture(pair.now, Kind::Camera, &picture).unwrap();
+            let picture =
+                Picture { at: pair.now - start, back, coding: Coding::H264, data: vec![piece as u8; size as usize] };
+            pair.talks[0].picture(pair.now, Kind::Camera, picture.clone()).unwrap();
             sent.push(picture);
         }
         heard.extend(pair.pass(&hum(piece)));
@@ -232,8 +234,9 @@ fn begins(weather: Weather) -> (Vec<u32>, Hearing) {
         if pair.talks[0].has_room(pair.now, Kind::Camera) {
             let back = u8::from(!std::mem::take(&mut pair.whole));
             let size = pair.talks[0].split().camera / 8 / 100;
-            let picture = Picture { at: pair.now - start, back, data: vec![piece as u8; size as usize] };
-            pair.talks[0].picture(pair.now, Kind::Camera, &picture).unwrap();
+            let picture =
+                Picture { at: pair.now - start, back, coding: Coding::H264, data: vec![piece as u8; size as usize] };
+            pair.talks[0].picture(pair.now, Kind::Camera, picture).unwrap();
         }
         pair.pass(&hum(piece));
         if piece % 25 == 24 {

@@ -3,8 +3,9 @@ use hub_protocol::{
     accounts::{FinishSignIn, Service},
     mail::{
         Away, Change, ChangeThreads, Counts, Draft, DraftContent, FileLook, FindNews, FindThreads, FoundService, Label,
-        MailNews, MailPage, Mailbox, MailboxDetails, NewDraft, NewLabel, NewMailbox, NewRule, Party, Rule, RuleDetails,
-        SendDraft, StopSubscription, Subscription, Template, TemplateContent, Thread, Threads, TriedRule, Wish,
+        MailNews, MailPage, Mailbox, MailboxDetails, NewDraft, NewLabel, NewMailbox, NewRule, Overview, Party, Rule,
+        RuleDetails, SendDraft, StopSubscription, Subscription, Template, TemplateContent, Thread, Threads, TriedRule,
+        Wish,
     },
     papers::Paper,
 };
@@ -62,7 +63,7 @@ impl Session {
     }
 
     pub async fn mail_threads(&self, find: &FindThreads) -> Result<Threads, Error> {
-        self.post("/mail/threads/find", find).await
+        self.ask("/mail/threads/find", find).await
     }
 
     pub async fn mail_news(&self, find: &FindNews) -> Result<MailNews, Error> {
@@ -71,6 +72,16 @@ impl Session {
 
     pub async fn mail_thread(&self, id: Uuid) -> Result<Thread, Error> {
         self.get(&format!("/mail/threads/{id}")).await
+    }
+
+    /// What there is to do, and what is new.
+    pub async fn mail_overview(&self) -> Result<Overview, Error> {
+        self.get("/mail/overview").await
+    }
+
+    /// Has the AI read a whole conversation, for its points and what could be done about it.
+    pub async fn summarize_mail(&self, thread: Uuid) -> Result<Thread, Error> {
+        self.post(&format!("/mail/threads/{thread}/summarize"), &()).await
     }
 
     pub async fn change_mail(&self, threads: Vec<Uuid>, change: Change) -> Result<(), Error> {

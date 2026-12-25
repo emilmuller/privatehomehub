@@ -75,7 +75,7 @@ use uuid::Uuid;
 pub use config::Config;
 pub use control::stop;
 pub use install::{Installed, install, stop_kept};
-pub use program::program;
+pub use program::{LOG, program};
 pub use restore::restore_here;
 pub use run::{End, run};
 pub use start_by_itself::StartByItself;
@@ -383,6 +383,7 @@ impl Hub {
             home: databases.home.clone(),
             files: files.clone(),
             papers: papers.clone(),
+            calendars: calendars.clone(),
             index: index.clone(),
             live: live.clone(),
             contacts: contacts.clone(),

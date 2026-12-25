@@ -12,7 +12,7 @@ use gpui_kit::{
     ScrollDelta, ScrollEvent, SharedString, Subscription, Task, Window, canvas, div, point, px, quad, rgb, size,
 };
 use hub_map::{Lettering, Sight, Spot, Tile, World};
-use hub_ui::{ActiveStyle, Icon, StyledText, progress_ring, pt};
+use hub_ui::{ActiveStyle, Icon, StyledText, progress_ring, pt, takes_steps};
 use uuid::Uuid;
 
 use crate::{
@@ -825,6 +825,7 @@ impl Render for MapView {
             .overflow_hidden()
             .rounded(self.radius)
             .child(canvas(move |bounds, _, _| at_paint.set(bounds.origin), |_, _, _, _| {}).absolute().inset_0())
+            .child(takes_steps())
             .child(map)
             .children(waits)
             .children(markers)

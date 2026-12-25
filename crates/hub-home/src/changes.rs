@@ -193,6 +193,17 @@ impl Home {
         Ok(sqlx::query_as(names).bind(ids).fetch_all(&mut *self.connection().await?).await?)
     }
 
+    /// Those of these things that the assistant changed last, and for nobody in particular.
+    pub async fn changed_by_assistant(&self, ids: &[Uuid]) -> Result<Vec<Uuid>> {
+        let last = "select thing::uuid from (
+                select distinct on (thing) thing, by_assistant and person is null as alone from (
+                    select coalesce(became, was) ->> 'id' as thing, by_assistant, person, id from hub.changes
+                ) changed where thing = any($1) order by thing, id desc
+            ) last where alone";
+        let ids: Vec<String> = ids.iter().map(Uuid::to_string).collect();
+        Ok(sqlx::query_scalar(last).bind(ids).fetch_all(&mut *self.connection().await?).await?)
+    }
+
     /// Undoes everything that somebody did at once, or does it again. It is the current [`Doer`] who does that. Returns how
     /// many rows had to stay, because somebody has changed them since. `None` if there is nothing to undo, or too much.
     pub async fn undo_deed(&self, id: Uuid) -> Result<Option<usize>> {

@@ -1,6 +1,13 @@
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::{
+    path::PathBuf,
+    pin::pin,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+};
 
-use futures::Stream;
+use futures::{
+    Stream,
+    future::{Either, select},
+};
 use hub_crypto::{account::AccountKey, away::AwayKey, device::DeviceKey, locker::Locker, password::Registration};
 use hub_protocol::{
     AllowWeather, Bytes, Carers, ChangeRole, CodeFinish, CodeStart, CodeStarted, Device, FindPlaces, FromAnywhere,
@@ -8,19 +15,25 @@ use hub_protocol::{
     Outside, Person, PersonPicture, PersonSummary, PhotosThere, Place, ProblemCode, RestorePoint, Role, SavePlace,
     SavedPlace, SignedIn, StartByItself, WallPhoto, WayHome, weather::Forecast,
 };
+use jiff::Timestamp;
 use reqwest::{Method, RequestBuilder, Response, header::AUTHORIZATION};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use tokio::{sync::watch, task::spawn_blocking};
 use uuid::Uuid;
 
 use crate::{
     Error, Hub,
+    copies::{Copies, Question},
     hub::{problem, read, slow, url},
     road::Whereabouts,
 };
 
 /// A signed-in user on this device. Cheap to clone.
 #[derive(Clone)]
-pub struct Session(Arc<Inner>);
+pub struct Session(Arc<Inner>, Option<Arc<Copies>>);
+
+/// The name under which the copies remember what the hub says about itself.
+const HUB: &str = "hub";
 
 struct Inner {
     hub: Hub,
@@ -33,6 +46,8 @@ struct Inner {
     code: Mutex<Option<Bytes>>,
     /// The passkey that they use on this device, if they do.
     passkey: Mutex<Option<Bytes>>,
+    /// Whether the hub cannot be reached, as far as somebody has [listened](Session::changes_and_silences).
+    is_silent: watch::Sender<bool>,
 }
 
 /// What an app stores about a user of this device. Contains secrets, so it belongs in the system's credential store.
@@ -131,6 +146,10 @@ impl SavedSession {
     }
 }
 
+fn copies(account_key: &AccountKey, folder: PathBuf) -> Copies {
+    Copies::open(folder, &account_key.derive("saved copies"))
+}
+
 /// A credential store does not take much. The hub tells the rest once it is found.
 fn small(mut place: Place) -> Place {
     place.addresses.truncate(6);
@@ -147,7 +166,7 @@ impl Session {
         code: Option<Bytes>,
     ) -> Self {
         hub.road.follow();
-        Self(Arc::new(Inner {
+        let inner = Inner {
             hub,
             token: signed_in.token,
             device_key,
@@ -156,7 +175,9 @@ impl Session {
             nonce: Mutex::default(),
             code: Mutex::new(code.filter(|_| signed_in.has_code)),
             passkey: Mutex::default(),
-        }))
+            is_silent: watch::Sender::default(),
+        };
+        Self(Arc::new(inner), None)
     }
 
     pub fn save(&self) -> SavedSession {
@@ -203,21 +224,79 @@ impl Session {
     ///
     /// Only for what [is open](SavedSession::is_open). Otherwise see [`Hub::sign_in_again`].
     pub async fn restore(saved: SavedSession) -> Result<Self, Error> {
-        let (device_key, whereabouts) = (saved.device_key()?, saved.whereabouts()?);
+        let hub = Hub::reach(saved.whereabouts()?, saved.hub_key).await?;
+        let session = Self::with_hub(saved, hub)?;
+        session.hub().road.follow();
+        Ok(session)
+    }
+
+    /// The same while the hub cannot be reached, with what is in the folder of its [copies](Self::with_copies). `None` if
+    /// there is not enough. Whoever [listens](Self::changes_and_silences) hears when the hub is there again.
+    ///
+    /// Also only for what [is open](SavedSession::is_open).
+    pub fn restore_offline(saved: SavedSession, folder: PathBuf) -> Option<Self> {
+        let account_key = AccountKey::from_bytes(&saved.open.as_ref()?.account_key.0).ok()?;
+        let copies = copies(&account_key, folder);
+        let hub = Hub::remembered(saved.whereabouts().ok()?, saved.hub_key, copies.remembered(HUB)?).ok()?;
+        let Self(inner, _) = Self::with_hub(saved, hub).ok()?;
+        inner.hub.road.follow();
+        inner.is_silent.send_replace(true);
+        // It may be there after all, only not where it was the last time.
+        let road = inner.hub.road.clone();
+        tokio::spawn(async move { road.look().await.map(drop) });
+        Some(Self(inner, Some(copies.into())))
+    }
+
+    fn with_hub(saved: SavedSession, hub: Hub) -> Result<Self, Error> {
+        let device_key = saved.device_key()?;
         let open = saved.open.ok_or(Error::Protocol)?;
-        let account_key = AccountKey::from_bytes(&open.account_key.0).map_err(|_| Error::Protocol)?;
-        let hub = Hub::reach(whereabouts, saved.hub_key).await?;
-        hub.road.follow();
-        Ok(Self(Arc::new(Inner {
+        let inner = Inner {
             hub,
             token: open.token,
             device_key,
-            account_key,
+            account_key: AccountKey::from_bytes(&open.account_key.0).map_err(|_| Error::Protocol)?,
             username: saved.username,
             nonce: Mutex::default(),
             code: Mutex::new(saved.code),
             passkey: Mutex::new(saved.passkey),
-        })))
+            is_silent: watch::Sender::default(),
+        };
+        Ok(Self(Arc::new(inner), None))
+    }
+
+    /// The same session for a person who looks at things. It keeps a sealed copy of what the hub answers in `folder`, and
+    /// answers with that while the hub cannot be reached.
+    pub fn with_copies(&self, folder: PathBuf) -> Self {
+        let copies = Arc::new(copies(self.account_key(), folder));
+        let (session, hub) = (Self(self.0.clone(), Some(copies.clone())), self.clone());
+        std::thread::spawn(move || {
+            if let Err(error) = copies.tidy() {
+                tracing::warn!(%error, "old copies could not be removed");
+            }
+            if !hub.is_silent() {
+                copies.remember(HUB, hub.hub().info());
+            }
+        });
+        session
+    }
+
+    /// The same session for a program that has to know how things are now, so that no answer is better than an old one.
+    pub fn without_copies(&self) -> Self {
+        Self(self.0.clone(), None)
+    }
+
+    /// When this device got the newest of its copies from the hub. Reads on the disk.
+    pub fn copied_at(&self) -> Option<Timestamp> {
+        self.1.as_ref()?.newest()
+    }
+
+    /// Whether the hub cannot be reached, as far as somebody [listens](Self::changes_and_silences).
+    pub fn is_silent(&self) -> bool {
+        *self.0.is_silent.borrow()
+    }
+
+    pub(crate) fn heard(&self, is_there: bool) {
+        self.0.is_silent.send_if_modified(|is_silent| std::mem::replace(is_silent, !is_there) == is_there);
     }
 
     /// Tells the hub what this device is called on the network, and hears how to find the hub when it is not at home.
@@ -575,7 +654,90 @@ impl Session {
         path: &str,
         build: impl Fn(RequestBuilder) -> RequestBuilder,
     ) -> Result<Response, Error> {
-        self.send_sized(false, method, path, build).await
+        let question = || Question::new(self.asked(path, &build)?.url(), None);
+        let question = self.1.as_ref().filter(|_| method == Method::GET).and_then(|_| question());
+        self.or_copy(question, self.send_sized(false, method, path, &build)).await
+    }
+
+    /// Asks something that does not fit into an address. It changes nothing on the hub, so the answer may be a copy.
+    pub(crate) async fn ask<T: DeserializeOwned>(&self, path: &str, body: &impl Serialize) -> Result<T, Error> {
+        let build = |request: RequestBuilder| request.json(body);
+        let question = || {
+            let asked = self.asked(path, &build)?;
+            Question::new(asked.url(), asked.body()?.as_bytes())
+        };
+        let question = self.1.as_ref().and_then(|_| question());
+        read(self.or_copy(question, self.send_sized(false, Method::POST, path, build)).await?).await
+    }
+
+    /// The question as it goes to the hub, without a signature.
+    fn asked(&self, path: &str, build: impl Fn(RequestBuilder) -> RequestBuilder) -> Option<reqwest::Request> {
+        let (http, _) = self.0.hub.road.now(false);
+        build(http.get(url("hub", path))).build().ok()
+    }
+
+    /// Keeps the answer, or takes the one that was kept when the hub cannot be reached.
+    async fn or_copy(
+        &self,
+        question: Option<Question>,
+        answer: impl Future<Output = Result<Response, Error>>,
+    ) -> Result<Response, Error> {
+        let (Some(question), Some(copies)) = (question, &self.1) else { return answer.await };
+        let question = Arc::new(question);
+        let whole = async {
+            let answer = answer.await?;
+            let (status, headers) = (answer.status(), answer.headers().clone());
+            let body = answer.bytes().await?;
+            let (question, copies, kept) = (question.clone(), copies.clone(), body.clone());
+            spawn_blocking(move || copies.keep(&question, &kept));
+            let mut answer = http::Response::new(body);
+            (*answer.status_mut(), *answer.headers_mut()) = (status, headers);
+            Ok(answer.into())
+        };
+        let answer = self.unless_silent(whole, |copies| {
+            let question = question.clone();
+            move || Some(http::Response::new(copies.read(&question)?).into())
+        });
+        let answer = answer.await;
+        // Such as when somebody else deleted it, or does not share it any more.
+        if let Err(Error::Refused(problem)) = &answer
+            && matches!(problem.code, ProblemCode::NotFound | ProblemCode::NotAllowed)
+        {
+            let copies = copies.clone();
+            spawn_blocking(move || copies.forget(&question));
+        }
+        answer
+    }
+
+    /// What the hub answers, or what `read` finds among the copies when the hub cannot be reached.
+    pub(crate) async fn unless_silent<T: Send + 'static, R: FnOnce() -> Option<T> + Send + 'static>(
+        &self,
+        answer: impl Future<Output = Result<T, Error>>,
+        read: impl Fn(Arc<Copies>) -> R,
+    ) -> Result<T, Error> {
+        let Some(copies) = &self.1 else { return answer.await };
+        let copy = async || spawn_blocking(read(copies.clone())).await.ok().flatten();
+        let mut is_silent = self.0.is_silent.subscribe();
+        let silence = async { is_silent.wait_for(|is_silent| *is_silent).await.map(drop) };
+        // Nobody has to wait until a connection is given up when the hub is known to be gone.
+        let answer = match select(pin!(answer), pin!(silence)).await {
+            Either::Left((answer, _)) => answer,
+            Either::Right((_, answer)) => match copy().await {
+                Some(copy) => return Ok(copy),
+                None => answer.await,
+            },
+        };
+        match answer {
+            Err(Error::Unreachable) => copy().await.ok_or(Error::Unreachable),
+            answer => answer,
+        }
+    }
+
+    /// Writes down for later what somebody may want to read while the hub cannot be reached, under a name of its own.
+    pub(crate) fn copy<T: Serialize + Send + 'static>(&self, name: &'static str, value: T) {
+        if let Some(copies) = self.1.clone() {
+            spawn_blocking(move || copies.remember(name, &value));
+        }
     }
 
     /// The same for a photo and everything else that takes a while to come or go.
@@ -586,6 +748,13 @@ impl Session {
         build: impl Fn(RequestBuilder) -> RequestBuilder,
     ) -> Result<Response, Error> {
         self.send_sized(true, method, path, build).await
+    }
+
+    /// The same for a picture, which can also be looked at while the hub cannot be reached.
+    pub(crate) async fn get_picture(&self, path: &str) -> Result<Response, Error> {
+        let build = |request| request;
+        let question = self.1.as_ref().and_then(|_| Question::new(self.asked(path, build)?.url(), None));
+        self.or_copy(question, self.send_sized(true, Method::GET, path, build)).await
     }
 
     async fn send_sized(

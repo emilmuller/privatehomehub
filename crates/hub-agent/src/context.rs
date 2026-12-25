@@ -496,7 +496,7 @@ async fn data(account: &Account, secrecy: &Secrecy) -> anyhow::Result<(Vec<(Stri
 /// twice would only cost room.
 fn beside(home: &[String], own: Vec<String>) -> (String, Vec<String>) {
     let (same, own): (Vec<_>, Vec<_>) = own.into_iter().partition(|table| home.contains(table));
-    let names = same.iter().filter_map(|table| table.split([' ', ':']).next()).collect::<Vec<_>>().join(", ");
+    let names = same.iter().map(|table| name_of(table)).collect::<Vec<_>>().join(", ");
     (names, own)
 }
 
@@ -558,13 +558,21 @@ pub async fn knows_background(account: &Account, path: &[Entry], secrecy: &Secre
 /// first, so that what people had it make stays in full next to the big tables of the hub. Without the number of rows,
 /// because this is only sent again when it changes.
 pub fn map(mut tables: Vec<String>) -> String {
-    const IN_FULL: usize = 12_000;
+    const IN_FULL: usize = 9_000;
+    let own = tables.extract_if(.., |table| OWN_BOOKS.contains(&name_of(table))).collect::<Vec<_>>();
+    let own = match own.is_empty() {
+        true => String::new(),
+        false => {
+            let names = own.iter().map(|table| name_of(table)).collect::<Vec<_>>().join(", ");
+            format!("\n\nThe hub also keeps notes for itself in {names}.")
+        }
+    };
     if tables.is_empty() {
-        return "None yet.".into();
+        return format!("None yet.{own}");
     }
     let mut length: usize = tables.iter().map(|table| table.len() + 1).sum();
     if length <= IN_FULL {
-        return tables.join("\n\n");
+        return tables.join("\n\n") + &own;
     }
     let mut longest: Vec<usize> = (0..tables.len()).collect();
     longest.sort_by_key(|at| std::cmp::Reverse(tables[*at].len()));
@@ -579,7 +587,21 @@ pub fn map(mut tables: Vec<String>) -> String {
         }
     }
     let note = "Tables with [names] of columns are shortened. describe_data shows them in full if you name them.";
-    format!("{note}\n\n{}", short(tables, IN_FULL))
+    format!("{note}\n\n{}{own}", short(tables, IN_FULL))
+}
+
+/// Tables that the hub looks after by itself. Knowing that they are there is enough.
+const OWN_BOOKS: &[&str] = &[
+    "connected_calendars",
+    "connected_events",
+    "followed_calendars",
+    "imported_events",
+    "offered_calendars",
+    "plan_natures",
+];
+
+fn name_of(table: &str) -> &str {
+    table.split([' ', ':', '\n']).next().unwrap_or_default()
 }
 
 /// What a table is for, and the names of its columns.

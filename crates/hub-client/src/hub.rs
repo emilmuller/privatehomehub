@@ -10,7 +10,7 @@ use hub_crypto::{
 use hub_protocol::{
     Bytes, CodeLoginStarted, DEFAULT_PORT, FoundBackup, HubInfo, HubKey, HubLink, InspectLink, LinkDetails,
     LoginFinish, LoginStart, LoginStarted, NewDevice, PlaceConfig, Problem, RegisterFinish, RegisterStart,
-    RegisterStarted, RestoreHome, Restored, RestoredHome, Secret, SignedIn,
+    RegisterStarted, RestoreHome, Restored, RestoredHome, Secret, SignedIn, clean_name,
 };
 use hub_tls::{LearnedKey, Trust};
 use reqwest::Response;
@@ -91,6 +91,11 @@ impl Hub {
     pub(crate) async fn reach(whereabouts: Whereabouts, key: HubKey) -> Result<Self, Error> {
         let (road, info) = Road::find(whereabouts, key).await?;
         Ok(Self { road, info })
+    }
+
+    /// One that cannot be reached now, with what it said about itself before.
+    pub(crate) fn remembered(whereabouts: Whereabouts, key: HubKey, info: HubInfo) -> Result<Self, Error> {
+        Ok(Self { road: Road::to(whereabouts, key)?, info })
     }
 
     /// Finds the hub with this key at one of the addresses and nowhere else.
@@ -178,6 +183,7 @@ impl Hub {
         let account_key = AccountKey::generate();
         let device_key = DeviceKey::generate();
         let away_key = AwayKey::of_device(&device_key);
+        let hub_name = form.hub_name.as_deref().and_then(|name| clean_name(name).ok());
         let request = RegisterFinish {
             secret: link.secret.clone(),
             username: form.username,
@@ -188,7 +194,12 @@ impl Hub {
             device: this_device(&device_key, &away_key),
         };
         let signed_in: SignedIn = self.post("/auth/register/finish", &request).await?;
-        Ok(Session::new(self.known_as(away_key).await?, signed_in, device_key, account_key, None))
+        let mut hub = self.known_as(away_key).await?;
+        // Whoever sets the hub up is the one who names it.
+        if let Some(name) = hub_name {
+            (hub.info.name, hub.info.claimed) = (name, true);
+        }
+        Ok(Session::new(hub, signed_in, device_key, account_key, None))
     }
 
     pub async fn sign_in(&self, username: &str, password: &str) -> Result<Session, Error> {

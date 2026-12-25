@@ -16,6 +16,7 @@
 mod asked;
 mod care;
 mod content;
+mod digest;
 mod doubts;
 mod finding;
 mod looks;
@@ -44,6 +45,7 @@ use bytes::Bytes;
 use futures::{StreamExt, TryStreamExt};
 use hub_accounts::{Account, Accounts, OTHER, Part, typed_name, typed_passwords};
 use hub_ai::{Message, Reply, ToolDefinition};
+use hub_calendar::Calendars;
 use hub_contacts::{Contacts, ContactsError};
 use hub_files::{Files, FilesError};
 use hub_home::{Asking, Home, HomeError};
@@ -164,6 +166,7 @@ pub struct Setup {
     pub home: Home,
     pub files: Files,
     pub papers: Papers,
+    pub calendars: Calendars,
     pub index: Index,
     pub live: Live,
     /// Whoever writes to somebody may have their address there.
@@ -548,7 +551,9 @@ impl Mail {
 
     pub async fn thread(&self, reader: Reader, id: Uuid) -> Result<Thread> {
         let store = self.open(reader).await?;
-        let thread = store.thread(id).await?;
+        let mut thread = store.thread(id).await?;
+        thread.replies =
+            self.ideas(reader, &store, &[thread.line.id]).await?.remove(&thread.line.id).unwrap_or_default();
         let old = store.outdated_in(thread.line.id, READ_AGAIN).await?;
         if !old.is_empty() {
             let mail = self.clone();
@@ -592,6 +597,10 @@ impl Mail {
             self.wake_at(reader.user, until);
         }
         store.change(&threads, change.change).await?;
+        if matches!(change.change, Change::Vouch(true)) {
+            // Now there may be something to do about it.
+            self.sort_soon(reader.user);
+        }
         self.wake(&mailboxes);
         self.tell(reader.user, MAIL);
         self.notices_changed(reader.user);

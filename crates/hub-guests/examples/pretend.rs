@@ -5,11 +5,18 @@
 //!
 //! It prints a link that works in every browser on this computer. Guests are let in after a moment. Those with "no" in
 //! their name are not, and those with "wait" have to wait.
+//!
+//!     cargo run -p hub-guests --example pretend -- some/folder
+//!
+//! also keeps what guests show there, as Anna gets it, for `ffplay`. She looks at the large and the small picture in turn.
 
 use std::{
     collections::HashMap,
     f32::consts::TAU,
+    fs::File,
+    io::Write,
     net::{IpAddr, Ipv4Addr},
+    path::PathBuf,
     process::{Command, Stdio},
     sync::mpsc,
     time::{Duration, Instant},
@@ -22,6 +29,7 @@ use hub_call::{
     talk::{Event, Picture, Talk},
 };
 use hub_guests::{Guests, Setup, Works};
+use hub_line::relay::Wish;
 use hub_meet::{
     Keys, Link,
     link::new_secret,
@@ -35,6 +43,7 @@ use hub_protocol::{
 use hub_relay::{Calls, Joining};
 use hub_sockets::Sockets;
 use hub_sound::{FRAME, RATE, SILENCE};
+use hub_video::Coding;
 use jiff::Timestamp;
 use tokio::{sync::mpsc::unbounded_channel, time::sleep};
 use tower_http::services::ServeDir;
@@ -72,8 +81,47 @@ fn is_whole(picture: &[u8]) -> bool {
     picture.windows(4).any(|it| it[..3] == [0, 0, 1] && it[3] & 0x1f == 5)
 }
 
+/// Keeps what guests show. Pictures of one stream after the other, or a line that says why not.
+struct Album {
+    folder: PathBuf,
+    films: HashMap<(u16, Kind), File>,
+    newest: Duration,
+}
+
+impl Album {
+    fn add(&mut self, seat: u16, kind: Kind, picture: &Picture) {
+        let film = self.films.entry((seat, kind)).or_insert_with(|| {
+            println!("Seat {seat} shows the first {kind:?} at {:?}", picture.at);
+            File::create(self.folder.join(format!("{seat}-{kind:?}.h264"))).unwrap()
+        });
+        assert_eq!(picture.coding, Coding::H264);
+        film.write_all(&picture.data).unwrap();
+        // The app leaves these out, so that time never goes back when it draws the other size.
+        if kind != Kind::Screen && picture.at < self.newest {
+            println!("Seat {seat} shows {kind:?} from {:?} ago", self.newest - picture.at);
+        }
+        if kind != Kind::Screen {
+            self.newest = self.newest.max(picture.at);
+        }
+    }
+}
+
+/// How high Anna draws others, in turn.
+const HEIGHTS: [u32; 2] = [720, 90];
+const EACH: Duration = Duration::from_secs(4);
+
 /// Somebody of the family who is in the call until the program ends.
-fn join(calls: Calls, chat: Uuid, part: Part, key: [u8; 32], pitch: f32, camera: &str) {
+#[expect(clippy::too_many_arguments, reason = "all of it is about one person")]
+fn join(
+    calls: Calls,
+    chat: Uuid,
+    part: Part,
+    key: [u8; 32],
+    pitch: f32,
+    camera: &str,
+    family: &[Part],
+    mut album: Option<Album>,
+) {
     let film = film(camera);
     let (arrive, arrived) = mpsc::channel();
     let sockets = Sockets::open(Some(&here()), move |from, to, data| arrive.send((from, to, data)).is_ok());
@@ -98,6 +146,13 @@ fn join(calls: Calls, chat: Uuid, part: Part, key: [u8; 32], pitch: f32, camera:
         if now >= until {
             talk.tick(now).unwrap();
         }
+        if album.is_some() {
+            let height = HEIGHTS[(now - start).as_secs() as usize / EACH.as_secs() as usize % HEIGHTS.len()];
+            let guests = talk.others().filter(|(_, part)| !family.contains(part)).map(|(seat, _)| seat);
+            let guests: Vec<u16> = guests.collect();
+            let cameras = guests.iter().map(|seat| (*seat, height)).collect();
+            talk.wish(Wish { cameras, screens: guests });
+        }
         if now >= next_sound {
             // Hums a little, now and then.
             let time = said as f32 / 100.;
@@ -118,7 +173,7 @@ fn join(calls: Calls, chat: Uuid, part: Part, key: [u8; 32], pitch: f32, camera:
                 }
                 let data = film[at % film.len()].clone();
                 let back = u8::from(!is_whole(&data));
-                _ = talk.picture(now, Kind::Camera, &Picture { at: now - start, back, data });
+                _ = talk.picture(now, Kind::Camera, Picture { at: now - start, back, coding: Coding::H264, data });
                 (at, whole) = (at + 1, false);
             }
         }
@@ -127,6 +182,11 @@ fn join(calls: Calls, chat: Uuid, part: Part, key: [u8; 32], pitch: f32, camera:
                 Event::Wait(next) => break until = next,
                 Event::Transmit { from, to, data } => sockets.send(from, to, &data),
                 Event::WholeWanted(Kind::Camera) => whole = true,
+                Event::Picture(seat, kind, picture, _) => {
+                    if let Some(album) = &mut album {
+                        album.add(seat, kind, &picture);
+                    }
+                }
                 _ => {}
             }
         }
@@ -157,9 +217,13 @@ async fn main() {
     }]);
 
     let key = [9; 32];
+    let mut folder = std::env::args_os().nth(1).map(PathBuf::from);
+    let parts = FAMILY.map(|_| new_part());
+    let mut own = parts.into_iter();
     let family = FAMILY.map(|(name, pitch, camera)| {
-        let (calls, part) = (calls.clone(), new_part());
-        tokio::task::spawn_blocking(move || join(calls, chat, part, key, pitch, camera));
+        let (calls, part) = (calls.clone(), own.next().expect("everybody has one"));
+        let album = folder.take().map(|folder| Album { folder, films: HashMap::new(), newest: Duration::ZERO });
+        tokio::task::spawn_blocking(move || join(calls, chat, part, key, pitch, camera, &parts, album));
         let gives = Gives { voice: true, camera: true, screen: false };
         Person { part: part.to_vec().into(), name: name.into(), who: Uuid::new_v4(), is_guest: false, gives }
     });

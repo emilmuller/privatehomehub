@@ -1137,7 +1137,7 @@ fn take_part(going: &mut Going, now: Instant, input: Input) -> hub_call::Result<
             going.talk.say(now, if going.speaks { &sound } else { &SILENCE })?;
         }
         Input::Plays(call, sound) if call == going.token => going.talk.play_along(now, &sound)?,
-        Input::Shown(call, kind, picture) if call == going.token => going.talk.picture(now, kind, &picture)?,
+        Input::Shown(call, kind, picture) if call == going.token => going.talk.picture(now, kind, picture)?,
         Input::Wants(call, kind, bits) if call == going.token => {
             match kind {
                 Kind::Camera => going.showing.camera = bits,

@@ -148,6 +148,7 @@ flowchart LR
     server --> changes[hub-changes]
     server --> wiki[hub-wiki]
     agent --> wiki
+    agent --> facts
     wiki --> index
     posts --> index
     reader --> vision
@@ -466,6 +467,8 @@ The index can be made again at any time. It is in no backup and no restore point
 
 **The keepers** (`tidy.rs`). About once a day, when it is quiet, the AI puts each wiki in order: that of the family, that of each person, that of each group at home and that of each chat that is not the whole family. It gets the memos that no page has yet, what was said, what is new in the hub, the lines that have to be looked at again, and what a program finds wrong with the pages (`hub-wiki/src/care.rs`). What it was given only counts as done when it is over. Private conversations have a go of their own and lead to private lines. What was said to a model at home is only read by that model. Mail is left out, because most of it is from strangers. The keeper of the family works for nobody in particular (`WorksFor::Home`) and sees what everybody at home sees. The one of a group (`WorksFor::Group`) sees the same and what is in that group, and nothing else of the people in it. It begins once something is in the group, and only changes the wiki of the group. When one of these people has chosen a model at home, it uses that one.
 
+What people look up and copy about someone, such as a shoe size, a keeper saves as a detail on the page of that person (`tools/detail.rs`, `hub_facts::learn`), in the same database as its wiki, so for the same people. The source is checked as for a line (`Wiki::vouch`). A detail that is there only changes if the source is newer, so what someone writes by hand stays until something newer is said. The change is in Recent changes, where it can be undone.
+
 ## Everything is live
 
 What one person changes is on everybody else's screen in the same moment. No feature has to build that for itself:
@@ -506,6 +509,8 @@ There is one way to build something, and that is a program (`hub-screens`). Befo
 
 **What stays on the computer** for a person is in one folder for each account (`own_folder`, `hub-app/src/own.rs`). Every feature puts its files there, so `forget_account` removes everything when an account is removed from the computer. Chats and drafts (`keep_half_written`, for every field in the app where people write to others or to the AI) are encrypted with keys that follow from the key of the account (`Session::locker`), so others who use the same computer cannot read them. The windows somebody had open are in `windows.json`, by account. The records of a synced folder are in `folders`, because `drives.rs` removes them only once the folder itself is gone.
 
+**While the hub cannot be reached**, people go on reading (`hub-client/src/copies.rs`). A session with copies keeps what the hub answers to the questions in the list `KEPT`, as it came, sealed with a key of the account, and answers with that once the hub is silent. So a page does not have to do anything: it asks as always, and when the hub is back, it hears that everything may have changed and asks again. A new kind of question only has to be in `KEPT`, unless the answer has a password, a key or a code in it. An answer about today is not shown tomorrow. Pictures that somebody looked at are kept as well (`get_picture`), with room of their own, but not the files behind them. The calendar goes further: `copy_agenda` keeps the coming year, whether somebody looked at it or not, and any part of it can be read. Somebody who stays signed in on the computer also comes in without the hub, after four seconds (`come_back`), and the line at the bottom says how old the data is. Whoever uses a PIN, a passkey or a password cannot, because it takes the hub to check them. Nothing can be changed offline, except for chats, which write down first and send later. What synchronizes files uses a session `without_copies`, because it has to know how things are now.
+
 **Without a window** the app goes on, so that reminders and messages still come. On Windows there is an icon by the clock (`tray.rs`), on a Mac the Dock. On Linux the app ends with its last window. Opening the app again shows the one that runs (`single.rs`). Whoever wants that can let it start with the computer (`start_by_itself.rs`, off until somebody switches it on): with `--quiet` it opens no window, lets the only person in who stays signed in on this computer, keeps trying until the hub answers, and brings their windows back when they open it. What came in while the computer was off is one notification then.
 
 **Notifications** may be read by anybody near the screen, and stay in the list of the system for days. So each one says what it is about in three ways (`Says` in `hub-app/src/nudge.rs`): name and content, name only, or neither. Each person chooses one on each computer, and it is "Name only" until they do. There is no way to show one without all three. Reminders count as well: the title of an event shows with "Name only" if the calendar is the family's, and not if it is private. While somebody shares their screen in a call there is no name and no content, and on the lock screen of Windows no content, whatever was chosen. Whatever else comes up by itself, such as the window of an incoming call, asks `reveals`.
@@ -537,7 +542,7 @@ There is one way to build something, and that is a program (`hub-screens`). Befo
 
 **The assistant** has one icon everywhere: two arcs around a small light. In menus and on buttons it is `Icon::Assistant`, also for everything that is done with AI. Where the assistant itself is meant, and while it works, it is `AssistantIcon`, whose arcs circle the light. `hub_icons::parts` hands out the shapes of a painted icon one by one, and `AssistantIcon` gives each a `TimedTransformation`. The graphics card moves those in every picture of the screen, and nothing in the window is drawn again for it. Whatever turns or pulses for longer than a moment should be done that way, as `progress_ring` is, because an animation that asks for the next frame draws the whole page around it each time. `cargo run -p hub-ui --example assistant_icon` counts that.
 
-**Movement** answers at once and never makes anybody wait. What follows the pointer is a spring, so that it can change its mind halfway. If the system is set to show no animations, there are none.
+**Movement** answers at once and never makes anybody wait. What follows the pointer is a spring, so that it can change its mind halfway. If the system is set to show no animations, there are none. Each step of a mouse wheel is a short glide in every window (`glide.rs` in `hub-ui`), and whatever scrolls has nothing to do for it. Something where a step of the wheel is one thing, such as an hour of the weather, has `takes_steps()` in it.
 
 **Nothing jumps.** Whatever comes, goes or changes its height inside of a page or a dialog goes into `smooth(id)` (`hub-ui/src/smooth.rs`): what is below glides instead of jumping, while clicks and typing work from the first moment. `in_gap` takes the gap of the parent along. A small question that belongs to a button opens next to it with `flyout`, so that the page stays as it is. Rings for waiting stay away for the first 300 ms, because most things are there by then. To check something, film it (`ffmpeg -f x11grab -framerate 60`) and look at the frames one by one.
 
@@ -816,6 +821,13 @@ Nothing is hidden because of a doubt. The app shows it above the mail and in the
 
 **Sorting** (`sort`). A small model puts new mail into one of three parts of the inbox, says in a line what it is about, and whether somebody waits for an answer or it has a date in it. It needs the level "Organize". A person's own choice for a sender always wins. A mail comes from a stranger and may try to give orders, so the models that look at mail by themselves can only fill in a form.
 
+**What to do about it** (`digest`). When somebody has to do something because of a mail, or a conversation is long, a small model reads it as a whole and fills in a second form: the one thing to do and by when, the points of a long conversation, and two or three replies that would fit. `Overview` puts that together for the page on which nothing is open: what to do, what is new, and the newsletters. What is due by tomorrow is also a `Notice`.
+
+- A reply can agree to a time. When somebody looks at it, the hub says what else they have then, from the calendars that this person sees. The suggestion only becomes a draft, and the mail always waits for the person.
+- With the mail goes the event (`DraftContent::event`), and the hub adds it to their own calendar once the mail is out. The assistant can't set or change it, because what stands in a private mail could end up in a calendar of the family that way.
+- Mail with a doubt gets none of this, so nobody has a reply ready for a scam.
+- What there is to do ends when somebody ticks it, or when they answer and a reply was all there was to do.
+
 **What it can do with mail** (`care`, `rules`) is the same for a person and for the assistant: labels, snoozing, muting, rules, unsubscribing, automatic replies, templates. So whatever somebody asks for in their own words is made of things that they can see and change in the app.
 
 - Labels belong to the hub, and one label counts for all mailboxes. Folders that a service treats as labels become labels.
@@ -829,7 +841,7 @@ Nothing is hidden because of a doubt. The app shows it above the mail and in the
 
 **Sending** (`write`). A mail waits for ten seconds before it leaves, so that it can be taken back. The AI writes drafts. It can only send one after its person has seen exactly that version and said yes, or if they always allow mail to these people, see above. A mail can also leave at a later time, and come back if nobody has answered it by then. People write with a few signs of Markdown that the app shows as what they mean (`hub-format`), and the mail has a page and a plain text.
 
-**What else it does.** A conversation can be handed to the [letters](#letters), which proposes events and reminders. What it finds in a mail goes only into calendars of the person's own, unless they choose another one. Newsletters stop with one press if they say how (RFC 8058, or a mail). Mail that waits for an answer is a `Notice`. The AI can wait for a certain mail and then do something, because it hears of everything that the index hears of.
+**What else it does.** A conversation can be handed to the [letters](#letters), which proposes events and reminders. What it finds in a mail goes only into calendars of the person's own, unless they choose another one. Newsletters stop with one press if they say how (RFC 8058, or a mail). Mail that waits for an answer is a `Notice`, too. The AI can wait for a certain mail and then do something, because it hears of everything that the index hears of.
 
 **Signing in.** `hub-accounts` knows which services take a password made for one program, and which want people to sign in on their own page. Google takes both: a password for one program works at once, and its page once the owner has made the hub known to Google. Microsoft only takes its page, and needs to know the hub as well. For everything else, the hub finds the servers by itself (what the domain or Thunderbird's list says about it, and the usual names) and asks only if it cannot.
 
@@ -1085,7 +1097,7 @@ Whoever begins a call goes to the hub first and then rings. The hub has one call
 - *Meetings do not ring.* Whoever starts or joins one waits up to half an hour for the others.
 - *The page* (`hub-guests/page`) is plain files without a build. It opens and seals what is said in a worker of its own, with the same formats as the apps, and `hub-guests/tests/page.rs` compares them (it needs Node.js). A browser that cannot do that is told so and gets no further. `.github/workflows/meet.yml` publishes the page from `main`, so newer pages have to understand older hubs. `--guest-page` leads links somewhere else.
 
-`cargo run -p hub-guests --example pretend` is a family to try the page with. The test home with `--relay` and `--guest-page` does the whole way.
+`cargo run -p hub-guests --example pretend` is a family to try the page with, and with a folder behind it, it keeps the pictures of guests there as the app gets them. The test home with `--relay` and `--guest-page` does the whole way.
 
 **Not at home.** A device that is somewhere else only reaches its hub, over the way of `hub-away`. So all its calls go through the hub, also those between two people. `hub-call-in` does on the device what a hub does for a call in another home: it stands in for the hub, hides the addresses of the device, and passes packets on as they are. The hub gives them to its own `hub-relay`, or on to the hub that keeps the chat.
 

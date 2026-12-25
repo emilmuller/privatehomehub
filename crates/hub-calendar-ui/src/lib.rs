@@ -4,6 +4,7 @@
 //! [`family`] with the [`board`], and the panel on the [`side`]. [`layout`] works out where events go and draws nothing.
 
 mod agenda;
+mod ahead;
 pub mod board;
 mod details;
 mod drag;
@@ -62,7 +63,10 @@ pub const CALENDAR: Section = Section::new("calendar", "Calendar", Icon::Calenda
     page.into()
 })
 .about("Events and birthdays")
-.starts(reminders::start)
+.starts(|cx| {
+    reminders::start(cx);
+    ahead::start(cx);
+})
 .opens(|thing, _| {
     let (event, at) = (thing.is("home", "event")?, thing.at);
     let day = at.map_or_else(ZonedDateTime::now, |at| at.to_zoned_datetime(TimeZone::system())).date();

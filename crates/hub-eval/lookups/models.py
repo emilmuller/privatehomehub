@@ -33,7 +33,7 @@ from pathlib import Path
 import numpy as np
 
 HERE = Path(__file__).parent
-HOMES = ("practice", "names", "held_out")
+HOMES = ("practice", "names", "lived_in", "held_out")
 
 # What some models want to read before a question or a text. Others bring it along.
 ASK = "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery: "
@@ -71,7 +71,8 @@ def home(name):
 
 def written(text):
     # As `with_its_place` in hub-search writes it.
-    return "\n".join(line for line in (text["title"].strip(), text["text"].strip()) if line)
+    lines = (text.get(part, "").strip() for part in ("title", "within", "name", "text"))
+    return "\n".join(line for line in lines if line)
 
 
 class Reader:

@@ -92,7 +92,8 @@ impl Sending {
                             let is_whole = bits > 0 && size.whole.swap(false, Relaxed);
                             let times = if is_whole { WHOLE } else { 1 };
                             let data = vec![7; (bits / 8 / PACE * times) as usize];
-                            let picture = Picture { at: joined.elapsed(), back: u8::from(!is_whole), data };
+                            let back = u8::from(!is_whole);
+                            let picture = Picture { at: joined.elapsed(), back, coding: Coding::H264, data };
                             if bits > 0 && inputs.send(Input::Shown(call, kind, picture)).is_err() {
                                 return;
                             }

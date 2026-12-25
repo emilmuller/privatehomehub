@@ -99,7 +99,7 @@ impl Job for UseHub {
         let hands = work.account.hub.hands().ok_or_else(|| Failure("The hub is still starting".into()))?;
         let (status, answer) = hands.ask(*user, request).await?;
         if !(200..300).contains(&status) {
-            let why = answer["title"].as_str().map_or_else(|| answer.to_string(), str::to_owned);
+            let why = answer["title"].as_str().or(answer.as_str()).map_or_else(|| answer.to_string(), str::to_owned);
             return Err(Failure(format!("That failed: {why}")));
         }
         let secrecy = match deed.private {

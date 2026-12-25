@@ -231,10 +231,17 @@ pub async fn fill(family: &Family, data: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Emma and Rose are there for as long as the test home runs.
-pub async fn stay(hub: SocketAddr, data: &Path) -> anyhow::Result<()> {
+/// Emma and Rose are there for as long as the test home runs. Somebody may have tried what happens when their account is
+/// removed, or chosen another password, and then the home goes on without them.
+pub async fn stay(hub: SocketAddr, data: &Path) {
     for (name, words, way) in [("emma", EMMA, TO_THE_PALACE), ("rose", ROSE, AT_THE_CAFE)] {
-        let phone = Arc::new(Phone::keep(hub, name, &data.join("phones").join(name)).await?);
+        let phone = match Phone::keep(hub, name, &data.join("phones").join(name)).await {
+            Ok(phone) => Arc::new(phone),
+            Err(error) => {
+                tracing::warn!("{name} is not in the chats: {error:#}");
+                continue;
+            }
+        };
         tokio::spawn({
             let phone = phone.clone();
             async move { phone.answer(words).await }
@@ -245,7 +252,6 @@ pub async fn stay(hub: SocketAddr, data: &Path) -> anyhow::Result<()> {
             }
         });
     }
-    Ok(())
 }
 
 const EMMA: &[&str] = &["Okay! 😄", "Can we talk about it at dinner?", "Haha yes", "On my way", "🙈", "Mia says hi!"];

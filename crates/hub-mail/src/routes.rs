@@ -11,9 +11,9 @@ use hub_protocol::{
     accounts::{BeginSignIn, FinishSignIn, Service, SignInPage},
     mail::{
         Away, ChangeThreads, Counts, Draft, DraftContent, FileLook, FindNews, FindThreads, FoundService, LARGEST_MAIL,
-        Label, MailNews, MailPage, Mailbox, MailboxDetails, NewDraft, NewLabel, NewMailbox, NewRule, Party, Rule,
-        RuleDetails, SendDraft, StopSubscription, Subscription, Template, TemplateContent, Thread, Threads, TriedRule,
-        Wish,
+        Label, MailNews, MailPage, Mailbox, MailboxDetails, NewDraft, NewLabel, NewMailbox, NewRule, Overview, Party,
+        Rule, RuleDetails, SendDraft, StopSubscription, Subscription, Template, TemplateContent, Thread, Threads,
+        TriedRule, Wish,
     },
     papers::Paper,
 };
@@ -41,9 +41,11 @@ where
         .route("/mail/look", post(look_now))
         .route("/mail/counts", get(counts))
         .route("/mail/news", post(news))
+        .route("/mail/overview", get(overview))
         .route("/mail/threads/find", post(find))
         .route("/mail/threads/change", post(change))
         .route("/mail/threads/{id}", get(thread))
+        .route("/mail/threads/{id}/summarize", post(summarize))
         .route("/mail/threads/{id}/unsubscribe", post(unsubscribe))
         .route("/mail/threads/{id}/remember", post(remember))
         .route("/mail/mails/{id}/page", get(page))
@@ -166,6 +168,14 @@ async fn news(State(mail): State<Mail>, me: SignedIn, Body(find): Body<FindNews>
 async fn change(State(mail): State<Mail>, me: SignedIn, Body(change): Body<ChangeThreads>) -> Done {
     mail.change(reader(&me), &change).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn overview(State(mail): State<Mail>, me: SignedIn) -> Reply<Overview> {
+    Ok(Json(mail.overview(reader(&me)).await?))
+}
+
+async fn summarize(State(mail): State<Mail>, me: SignedIn, Path(id): Path<Uuid>) -> Reply<Thread> {
+    Ok(Json(mail.summarize(reader(&me), id).await?))
 }
 
 async fn thread(State(mail): State<Mail>, me: SignedIn, Path(id): Path<Uuid>) -> Reply<Thread> {

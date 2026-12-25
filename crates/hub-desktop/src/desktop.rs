@@ -1,10 +1,10 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{Animation, AnimationExt, App, Context, Entity, Subscription, Task, Window, div};
-use hub_app::{Account, HomeLocation, HubIs, follow_window, frame, online, remember_window};
+use hub_app::{Account, HomeLocation, HubIs, connection_line, follow_window, online, plain_frame, remember_window};
 use hub_ui::{
     Backdrop, Style,
     motion::{ARRIVE, PAGE, Rise, settle},
-    set_night, show_window_menu,
+    over_photo, set_night, show_window_menu,
 };
 
 use crate::{
@@ -178,6 +178,12 @@ impl Render for Desktop {
                 }
             }))
             .children(fading);
-        frame(content, window, cx)
+        // The picture goes on below what is on it.
+        let is_on_picture = matches!(&self.stage, Stage::Inside(home) if home.read(cx).is_on_picture());
+        let connection = match is_on_picture {
+            true => over_photo(cx, |cx| connection_line(cx)).into_any_element(),
+            false => connection_line(cx).into_any_element(),
+        };
+        plain_frame(content, window, cx).child(connection)
     }
 }

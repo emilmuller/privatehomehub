@@ -80,6 +80,7 @@ async fn whatever_somebody_did_can_be_undone_and_done_again() {
     assert_eq!((deeds[0].how_many, deeds[0].rows.len(), deeds[1].how_many), (5, 3, 2));
     assert_eq!(home.deeds(Some(deeds[0].at), 10, 3).await.unwrap().len(), 1);
     let trip = Uuid::from_u128(1);
+    assert!(home.changed_by_assistant(&[trip]).await.unwrap().is_empty(), "it was done for Bob");
     assert_eq!(home.names_of_deleted(&[trip, anna]).await.unwrap(), [(trip, "list".into(), "Cabin".into())]);
 
     // Anna undoes it, and does it again.
