@@ -17,7 +17,7 @@ use hub_app::{DraggedFiles, Loaded, every_minute, go_to_and, keep_in};
 use hub_client::{Source, protocol::Post};
 use hub_ui::{
     ActiveStyle, Card, Icon, Notice, StyledText, Tone, Toolbar, high, motion::Rise, page_width, progress_ring, screen,
-    smooth, with_bar,
+    smooth, wide, with_bar,
 };
 use uuid::Uuid;
 
@@ -45,6 +45,14 @@ enum Row {
     End,
 }
 
+/// How it goes back to the top.
+#[derive(Clone, Copy)]
+struct WayUp {
+    since: Instant,
+    /// When it moved last.
+    last: Instant,
+}
+
 pub struct Feed {
     newest: Entity<Newest>,
     composer: Entity<Composer>,
@@ -59,7 +67,7 @@ pub struct Feed {
     /// Those that came while somebody was further down, with who wrote them.
     above: Vec<(Uuid, String)>,
     /// The way back to the top.
-    rises: Option<Instant>,
+    rises: Option<WayUp>,
     /// Marked as new until somebody goes away and comes back.
     new: HashSet<Uuid>,
     /// When somebody went to another window.
@@ -136,7 +144,7 @@ impl Feed {
 
     fn go_up(&mut self, cx: &mut Context<Self>) {
         if !self.is_at_top() {
-            self.rises = Some(Instant::now());
+            self.rises = Some(WayUp { since: Instant::now(), last: Instant::now() });
         }
         cx.notify();
     }
@@ -144,14 +152,17 @@ impl Feed {
     /// One step on the way to the top: fast at first, then gently to a stop.
     fn rise(&mut self, window: &Window, cx: &App) {
         const LONGEST: Duration = Duration::from_millis(900);
-        let Some(since) = self.rises else { return };
+        let Some(WayUp { since, last }) = self.rises else { return };
         let far = -self.list.scroll_px_offset_for_scrollbar().y;
         if self.is_at_top() || since.elapsed() > LONGEST || cx.reduce_motion() {
             self.rises = None;
             self.list.scroll_to(ListOffset { item_ix: 0, offset_in_item: px(0.) });
             return;
         }
-        self.list.scroll_by(-(far * 0.22).max(px(6.)));
+        // As far on a fast screen as on a slow one.
+        let frames = last.elapsed().as_secs_f32().min(0.05) * 60.;
+        self.rises = Some(WayUp { since, last: Instant::now() });
+        self.list.scroll_by(-(far * (1. - 0.78_f32.powf(frames))).max(px(6. * frames)));
         window.request_animation_frame();
     }
 
@@ -289,7 +300,7 @@ impl Feed {
             .w_full()
             .flex()
             .justify_center()
-            .px(px(if page_width(window, cx) < NARROW { 12. } else { 24. }))
+            .px(px(if page_width(window, cx) < wide(NARROW) { 12. } else { 24. }))
             .child(div().w_full().max_w(WIDTH).child(inside))
             .into_any_element()
     }

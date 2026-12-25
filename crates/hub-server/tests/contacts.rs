@@ -206,9 +206,8 @@ async fn a_contact_in_a_photo_is_for_those_who_see_both() {
         (tags, known, [of, found, named, with])
     };
     let nothing = (vec![], vec![], [0; 4]);
-    let all = |photos: usize| {
-        (vec!["Maja Strand".to_owned()], vec![("Maja Strand".to_owned(), photos as u64)], [photos; 4])
-    };
+    let all =
+        |photos: usize| (vec!["Maja Strand".to_owned()], vec![("Maja Strand".to_owned(), photos as u64)], [photos; 4]);
     // The search needs a moment for new photos.
     let sees = async |session: &Session, photos| {
         for _ in 0..100 {

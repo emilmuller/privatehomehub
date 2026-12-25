@@ -3,9 +3,9 @@ use std::{ops::Range, path::Path, time::Duration};
 use bytes::Bytes;
 use futures::{Stream, TryStreamExt};
 use hub_protocol::{
-    Album, Audience, ChangeFile, ContactInPhotos, Deed, Destination, Edit, Face, File, FileDetails, FolderPlace, Found, HomePhotos,
-    InPhotos, KeepPhoto, KeepsOrder, Location, NewAlbum, NewFolder, NewTag, NewUpload, PhotoFacts, PhotoSort, Photos,
-    PhotosApart, PreviewSize, Rename, Replaces, Seen, Tag, Tree, UploadState, WallPhoto,
+    Album, Audience, ChangeFile, ContactInPhotos, Deed, Destination, Edit, Face, File, FileDetails, FolderPlace, Found,
+    HomePhotos, InPhotos, KeepPhoto, KeepsOrder, Location, NewAlbum, NewFolder, NewTag, NewUpload, PhotoFacts,
+    PhotoSort, Photos, PhotosApart, PreviewSize, Rename, Replaces, Seen, Tag, Tree, UploadState, WallPhoto,
 };
 use jiff::{Timestamp, ZonedDateTime};
 use reqwest::{Method, header::RANGE};

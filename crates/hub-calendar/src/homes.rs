@@ -149,14 +149,16 @@ fn only_busy(item: Item) -> Vec<Item> {
     busy.into_iter().map(|row| item_of(Row { series_id: None, original: None, ..row }, vec![])).collect()
 }
 
+/// What the routes for other homes work with.
+#[derive(Clone, FromRef)]
+struct BetweenHomesState {
+    calendars: Calendars,
+    homes: Homes,
+}
+
 /// For other homes.
-pub fn between_homes<S>() -> Router<S>
-where
-    S: Clone + Send + Sync + 'static,
-    Calendars: FromRef<S>,
-    Homes: FromRef<S>,
-{
-    Router::new().route("/calendars/{*path}", any(lent))
+pub fn between_homes(calendars: Calendars, homes: Homes) -> Router {
+    Router::new().route("/calendars/{*path}", any(lent)).with_state(BetweenHomesState { calendars, homes })
 }
 
 async fn lent(

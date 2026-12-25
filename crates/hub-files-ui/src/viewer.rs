@@ -9,9 +9,9 @@ use std::{
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, AnyWindowHandle, App, Bounds, Context, CursorStyle, Div, Entity, EventEmitter, FocusHandle, Focusable, Hsla,
-    KeyDownEvent, MouseButton, Pixels, Point, Role, ScrollEvent, SharedString, Task, Window, anchored, black, canvas,
-    deferred, div, hsla, linear_color_stop, linear_gradient, point, px, size, transparent_black, white,
+    Anchor, AnyElement, AnyWindowHandle, App, Bounds, Context, CursorStyle, Div, Entity, EventEmitter, FocusHandle,
+    Focusable, Hsla, KeyDownEvent, MouseButton, Pixels, Point, Role, ScrollEvent, SharedString, Task, Window, anchored,
+    black, canvas, deferred, div, hsla, linear_color_stop, linear_gradient, point, px, size, transparent_black, white,
 };
 use hub_app::{
     Account, AddWho, FindWho, InTab, Loaded, OtherHomes, Thing, ToShare, WhoPicked, failure, on_change, online,
@@ -20,8 +20,8 @@ use hub_app::{
 use hub_client::{
     Error, Session, Topic,
     protocol::{
-        Album, Audience, Destination, Face, File, FileDetails, Location, NewTag, PreviewSize, Tag, Tagged,
-        WallPhoto, Within,
+        Album, Audience, Destination, Face, File, FileDetails, Location, NewTag, PreviewSize, Tag, Tagged, WallPhoto,
+        Within,
         contacts::CONTACTS,
         homes::{ALBUMS, FILES},
     },
@@ -240,13 +240,7 @@ impl Viewer {
         }))
     }
 
-    fn alone(
-        photos: Arc<Vec<WallPhoto>>,
-        index: usize,
-        tab: InTab,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Entity<Self> {
+    fn alone(photos: Arc<Vec<WallPhoto>>, index: usize, tab: InTab, window: &mut Window, cx: &mut App) -> Entity<Self> {
         let viewer = cx.new(|cx| Self { alone: true, ..Self::new(photos, index, None, window, cx) });
         window
             .subscribe(&viewer, cx, move |viewer, event, window, cx| match event {
@@ -1532,7 +1526,15 @@ impl Viewer {
                                     .children(details.tags.iter().map(|tag| self.tag(tag, cx))),
                             ),
                         )
-                        .child(div().mt(px(6.)).ml(px(-10.)).flex().flex_wrap().child(self.add_who.clone()).children(as_mine)),
+                        .child(
+                            div()
+                                .mt(px(6.))
+                                .ml(px(-10.))
+                                .flex()
+                                .flex_wrap()
+                                .child(self.add_who.clone())
+                                .children(as_mine),
+                        ),
                 )
                 .child(
                     div()

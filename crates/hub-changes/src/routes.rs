@@ -16,18 +16,21 @@ use uuid::Uuid;
 
 use crate::{ChangesError, History, Viewer};
 
-pub fn router<S>() -> Router<S>
-where
-    S: Clone + Send + Sync + 'static,
-    Gate: FromRef<S>,
-    History: FromRef<S>,
-{
+/// What the routes work with.
+#[derive(Clone, FromRef)]
+struct RouterState {
+    gate: Gate,
+    history: History,
+}
+
+pub fn router(gate: Gate, history: History) -> Router {
     Router::new()
         .route("/changes", get(all))
         .route("/changes/{id}/undo", post(undo))
         .route("/changes/{id}/redo", post(redo))
         .route("/activity", get(activity))
         .route("/activity/{id}/requests", get(requests))
+        .with_state(RouterState { gate, history })
 }
 
 impl From<ChangesError> for ApiError {

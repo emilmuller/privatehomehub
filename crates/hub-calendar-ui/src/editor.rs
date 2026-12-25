@@ -2,14 +2,12 @@ use gpui_kit::component::date_picker::{DatePickerEvent, DatePickerState, DateTim
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, Focusable, SharedString, Window, div, px};
-use hub_app::{Account, Circles, Loaded, SavedPicked, SavedPlaces, failure, online, seen_by, who};
-use hub_client::{
-    Session,
-    protocol::{Audience, calendar::*},
-};
+use hub_app::{Account, Circles, SavedPicked, SavedPlaces, failure, online, seen_by, who};
+use hub_client::protocol::{Audience, calendar::*};
+use hub_repeat_ui::{RepeatChoice, RepeatEvent};
 use hub_ui::{
     ActiveStyle, Asked, Button, Choice, DateField, Field, Icon, IconChoice, Kind, LongField, Notice, StyledText, Tone,
-    close_dialog, date_state, dialog_buttons, dialog_content, high, open_beside, region, smooth, switch,
+    close_dialog, date_state, dialog_buttons, dialog_content, open_beside, smooth, switch,
 };
 use jiff::{
     ToSpan, ZonedDateTime,
@@ -21,9 +19,7 @@ use crate::{
     details::{Details, which},
     open::find_first,
     page::{Known, undoable},
-    special,
     tint::Tint,
-    words,
 };
 
 /// An event with nothing but a time.
@@ -47,33 +43,6 @@ pub fn empty(calendar: Uuid, when: When) -> EventDetails {
     }
 }
 
-/// How the event repeats, as people think of it.
-#[derive(Clone, PartialEq)]
-enum Pattern {
-    Once,
-    /// One of the patterns that follow from the day it starts on.
-    Common(usize),
-    /// A day of the catalogue, and how many days from it.
-    Special {
-        day: Box<SpecialDay>,
-        shift: i32,
-    },
-    /// Typed in words.
-    Typed(Repeat),
-    /// What an event that is being edited already had.
-    Kept(Repeat),
-}
-
-/// Which part of the form is open.
-#[derive(Clone, Copy, PartialEq)]
-enum Step {
-    Form,
-    PickDay,
-    TypeRepeat,
-    /// Saving a change to a repeating event.
-    Which,
-}
-
 /// The form for an event, new or not.
 pub struct Editor {
     known: Known,
@@ -91,19 +60,10 @@ pub struct Editor {
     times: [Entity<DatePickerState>; 2],
     /// How long it lasts, to move the end along with the start.
     lasts: [jiff::Span; 2],
-    pattern: Pattern,
-    ends: bool,
-    end: Entity<DatePickerState>,
-    preview: Option<RepeatPreview>,
-    /// Where the start has to move to at the next chance.
-    starts_on: Option<Date>,
-    special: Loaded<Vec<SpecialDay>>,
-    search: Entity<InputState>,
-    typed: Entity<InputState>,
-    typed_repeat: Option<(Repeat, String)>,
+    repeat: Entity<RepeatChoice>,
     has_meeting: bool,
-    step: Step,
-    asked: u64,
+    /// Saving a change to an event that repeats, which can be for some of its occurrences.
+    asks_which: bool,
     saving: bool,
     trouble: Option<SharedString>,
 }
@@ -177,8 +137,6 @@ impl Editor {
         .detach();
         let notes =
             cx.new(|cx| TextareaState::new(window, cx).placeholder("Add notes").default_value(details.notes.clone()));
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Easter, full moon, Diwali"));
-        let typed = cx.new(|cx| InputState::new(window, cx).placeholder("every 3 weeks on Monday until June"));
 
         let whole_days = matches!(details.when, When::Days { .. });
         let (from, to) = match &details.when {
@@ -195,7 +153,6 @@ impl Editor {
         };
         let days = [state(from, false), state(to, false)];
         let times = [state(from, true), state(to, true)];
-        let end = state(from.saturating_add(3.months()), false);
         for (index, state) in days.iter().chain(&times).enumerate() {
             cx.subscribe_in(state, window, move |this, _, event: &DatePickerEvent, window, cx| {
                 let DatePickerEvent::Change(at) = event;
@@ -203,11 +160,14 @@ impl Editor {
             })
             .detach();
         }
-        cx.subscribe(&end, |this, _, _: &DatePickerEvent, cx| this.look_ahead(cx)).detach();
-        cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify()).detach();
-        cx.subscribe_in(&typed, window, |this, _, event: &InputEvent, _, cx| {
-            if matches!(event, InputEvent::Change) {
-                this.read_repeat(cx);
+        let repeat = cx.new(|cx| RepeatChoice::new(details.repeat.clone(), details.when.clone(), window, cx));
+        cx.subscribe_in(&repeat, window, |this, _, event: &RepeatEvent, window, cx| match event {
+            RepeatEvent::Changed => {}
+            RepeatEvent::StartsOn(day) => this.start_on(*day, window, cx),
+            // Some feasts last longer than a day.
+            RepeatEvent::Special(day) => {
+                this.whole_days |= day.days > 1;
+                cx.notify();
             }
         })
         .detach();
@@ -226,11 +186,7 @@ impl Editor {
             // One that came from a sentence was already chosen there.
             if is_new && details.title.is_empty() { choice.takes_guess() } else { choice }
         });
-        let special = |session: Session| async move { session.special_days().await };
-        Loaded::follow(cx, &[], |this: &mut Self| &mut this.special, special);
-
-        let pattern = details.repeat.clone().map_or(Pattern::Once, Pattern::Kept);
-        let mut editor = Self {
+        let editor = Self {
             known,
             existing,
             has_meeting: details.meeting.is_some(),
@@ -244,21 +200,11 @@ impl Editor {
             lasts: [to.date() - from.date(), to - from],
             days,
             times,
-            pattern,
-            ends: false,
-            end,
-            preview: None,
-            starts_on: None,
-            special: Loaded::Loading,
-            search,
-            typed,
-            typed_repeat: None,
-            step: Step::Form,
-            asked: 0,
+            repeat,
+            asks_which: false,
             saving: false,
             trouble: None,
         };
-        editor.look_ahead(cx);
         editor.name_icon(cx);
         editor
     }
@@ -291,8 +237,14 @@ impl Editor {
             let start = start.min(at);
             self.lasts[kind] = if kind == 0 { at.date() - start.date() } else { at - start };
         }
-        self.look_ahead(cx);
+        self.follow(cx);
         cx.notify();
+    }
+
+    /// The repeat goes along with the time.
+    fn follow(&self, cx: &mut Context<Self>) {
+        let when = self.when(cx);
+        self.repeat.update(cx, |repeat, cx| repeat.follow(when, cx));
     }
 
     fn start_on(&mut self, day: Date, window: &mut Window, cx: &mut Context<Self>) {
@@ -321,102 +273,6 @@ impl Editor {
         When::Times { start, end: if end_time_zone.is_some() { end } else { end.max(start) }, time_zone, end_time_zone }
     }
 
-    fn common(&self, cx: &App) -> Vec<(String, String)> {
-        common_patterns(self.when(cx).start().date())
-    }
-
-    fn repeat(&self, cx: &App) -> Option<Repeat> {
-        let until = (self.ends).then(|| self.end.read(cx).date_time().start()).flatten().map(|end| end.date());
-        let repeat = match &self.pattern {
-            Pattern::Once => return None,
-            Pattern::Common(index) => Repeat::Rule { rule: self.common(cx).get(*index)?.1.clone() },
-            Pattern::Special { day, shift } => {
-                let mut days = day.rule.clone();
-                if *shift != 0 {
-                    days.shifts.push(Shift::Days { days: *shift });
-                }
-                Repeat::Days { days, until: None }
-            }
-            Pattern::Typed(repeat) | Pattern::Kept(repeat) => repeat.clone(),
-        };
-        Some(match until {
-            Some(until) => end_on(repeat, until),
-            None => repeat,
-        })
-    }
-
-    /// Asks the hub what the repeat would do.
-    fn look_ahead(&mut self, cx: &mut Context<Self>) {
-        self.asked += 1;
-        let asked = self.asked;
-        let Some(repeat) = self.repeat(cx) else {
-            self.preview = None;
-            cx.notify();
-            return;
-        };
-        let ask = PreviewRepeat { when: self.when(cx), repeat };
-        let session = Account::session(cx);
-        let call = online(cx, async move { session.preview_repeat(&ask).await });
-        cx.spawn(async move |this, cx| {
-            let answer = call.await;
-            this.update(cx, |this, cx| {
-                if this.asked == asked {
-                    this.preview = answer.ok();
-                    // It cannot start on a day it does not happen on.
-                    if matches!(this.pattern, Pattern::Special { .. }) {
-                        let first = this.preview.as_ref().and_then(|preview| preview.next.first());
-                        this.starts_on = first.map(|when| when.start().date());
-                    }
-                    cx.notify();
-                }
-            })
-        })
-        .detach();
-    }
-
-    fn read_repeat(&mut self, cx: &mut Context<Self>) {
-        self.asked += 1;
-        let asked = self.asked;
-        let text = self.typed.read(cx).value().to_string();
-        let typed = ReadText {
-            text,
-            now: self.when(cx).start(),
-            time_zone: hub_client::time_zone(),
-            clock_24: region().clock_24,
-        };
-        let session = Account::session(cx);
-        let call = online(cx, async move { session.read_event(&typed).await });
-        cx.spawn(async move |this, cx| {
-            let answer = call.await;
-            this.update(cx, |this, cx| {
-                if this.asked == asked {
-                    this.typed_repeat = answer.ok().and_then(|draft| draft.repeat.zip(draft.repeats));
-                    cx.notify();
-                }
-            })
-        })
-        .detach();
-    }
-
-    fn pick_pattern(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let common = self.common(cx).len();
-        match index {
-            0 => self.pattern = Pattern::Once,
-            index if index <= common => self.pattern = Pattern::Common(index - 1),
-            index if index == common + 1 => {
-                self.step = Step::PickDay;
-                self.search.update(cx, |search, cx| search.focus(window, cx));
-            }
-            index if index == common + 2 => {
-                self.step = Step::TypeRepeat;
-                self.typed.update(cx, |typed, cx| typed.focus(window, cx));
-            }
-            _ => {}
-        }
-        self.look_ahead(cx);
-        cx.notify();
-    }
-
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.title.read(cx).value().trim().is_empty() {
             self.trouble = Some("Enter a title.".into());
@@ -425,8 +281,8 @@ impl Editor {
         }
         // Which occurrences only matters if there are more than this one.
         let repeats = self.existing.as_ref().is_some_and(|(_, original)| original.is_some());
-        if repeats && self.step != Step::Which {
-            self.step = Step::Which;
+        if repeats && !self.asks_which {
+            self.asks_which = true;
             cx.notify();
             return;
         }
@@ -478,7 +334,7 @@ impl Editor {
         details.location = self.location.read(cx).value().trim().to_owned();
         details.notes = self.notes.read(cx).value().to_string();
         details.when = self.when(cx);
-        details.repeat = self.repeat(cx);
+        details.repeat = self.repeat.read(cx).value().map(|known| known.repeat);
         let undo = Uuid::now_v7();
         let changed = self.existing.is_some();
         let existing = self.existing.as_ref().map(|(event, original)| (event.id, event.version, *original));
@@ -512,7 +368,7 @@ impl Editor {
                         close_dialog(window, cx);
                     }
                     Err(error) => {
-                        this.step = Step::Form;
+                        this.asks_which = false;
                         this.trouble = Some(failure(&error, cx));
                     }
                 }
@@ -528,7 +384,7 @@ impl Editor {
         let change = cx.listener(|this, on: &bool, _, cx| {
             this.whole_days = *on;
             this.details.reminders = if *on { vec![] } else { vec![30] };
-            this.look_ahead(cx);
+            this.follow(cx);
             cx.notify();
         });
         // Both of them need half of the width, or the time at their end is cut off.
@@ -539,103 +395,6 @@ impl Editor {
             .child(DateField::new(&states[1], "Ends"));
         let whole = switch("whole-day", "All day", self.whole_days, cx, move |on, window, cx| change(&on, window, cx));
         div().flex().flex_col().gap(px(12.)).child(days).child(div().flex().child(whole)).into_any_element()
-    }
-
-    fn repeat_fields(&self, cx: &mut Context<Self>) -> AnyElement {
-        let style = cx.style();
-        let c = &style.colors;
-        let common = self.common(cx);
-        let count = common.len();
-        let mut options: Vec<hub_ui::Picked> = vec!["Does not repeat".into()];
-        options.extend(common.into_iter().map(|(name, _)| name.into()));
-        options.push(hub_ui::Picked::from("Repeat on a holiday or moon phase").divided());
-        options.push("Custom".into());
-        let selected = match &self.pattern {
-            Pattern::Once => Some(0),
-            Pattern::Common(index) => Some(index + 1),
-            _ => {
-                let words = self.preview.as_ref().map_or("Current".to_owned(), |preview| preview.description.clone());
-                options.push(hub_ui::Picked::from(words).divided());
-                Some(count + 3)
-            }
-        };
-        let pick = cx.listener(|this, index: &usize, window, cx| this.pick_pattern(*index, window, cx));
-        let mut fields = div().flex().flex_col().gap(px(10.)).child(
-            Choice::new("repeat", options, selected)
-                .label("Repeat")
-                .on_pick(move |index, window, cx| pick(&index, window, cx)),
-        );
-        if self.pattern == Pattern::Once {
-            return fields.into_any_element();
-        }
-        if let Pattern::Special { day, shift } = &self.pattern {
-            let words = match shift {
-                0 => format!("On {}", day.name),
-                1 => format!("The day after {}", day.name),
-                -1 => format!("The day before {}", day.name),
-                days if *days > 0 => format!("{days} days after {}", day.name),
-                days => format!("{} days before {}", -days, day.name),
-            };
-            let step = |id, name: &'static str, icon, by: i32| {
-                Button::icon_only(id, icon, name).kind(Kind::Standard).on_click(cx.listener(move |this, _, _, cx| {
-                    if let Pattern::Special { shift, .. } = &mut this.pattern {
-                        *shift = (*shift + by).clamp(-180, 180);
-                    }
-                    this.look_ahead(cx);
-                    cx.notify();
-                }))
-            };
-            fields = fields.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .child(step("earlier", "One day earlier", Icon::ChevronLeft, -1))
-                    .child(step("later", "One day later", Icon::ChevronRight, 1))
-                    .child(div().pl(px(6.)).text_body(&style).child(words)),
-            );
-        }
-        let change = cx.listener(|this, on: &bool, _, cx| {
-            this.ends = *on;
-            this.look_ahead(cx);
-        });
-        if let Some(preview) = &self.preview {
-            fields = fields.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(3.))
-                    .p(px(12.))
-                    .rounded(style.metrics.control_radius)
-                    .bg(c.selected)
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .text_strong(&style)
-                            .child(Icon::Repeat.size(px(14.)).text_color(c.accent_text))
-                            .child(preview.description.clone()),
-                    )
-                    .child(div().pl(px(22.)).text_caption(&style).child(words::next_days(&preview.next))),
-            );
-        }
-        fields
-            .child(
-                div()
-                    .flex()
-                    .items_end()
-                    .gap(px(12.))
-                    .child(div().flex().h(high(36.)).items_center().child(switch(
-                        "ends",
-                        "End date",
-                        self.ends,
-                        cx,
-                        move |on, window, cx| change(&on, window, cx),
-                    )))
-                    .when(self.ends, |this| this.child(DateField::new(&self.end, "Ends on"))),
-            )
-            .into_any_element()
     }
 
     fn people(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -707,7 +466,7 @@ impl Editor {
                     .child(div().flex_1().min_w_0().child(Field::new(&self.title, "Title"))),
             )
             .child(self.time_fields(cx))
-            .child(self.repeat_fields(cx))
+            .child(self.repeat.clone())
             .child(
                 div()
                     .flex()
@@ -744,88 +503,12 @@ impl Editor {
             .child(LongField::new(&self.notes, "Notes"))
             .into_any_element()
     }
-
-    fn day_picker(&self, cx: &mut Context<Self>) -> AnyElement {
-        let search = self.search.read(cx).value().to_string();
-        let picked = cx.listener(|this, day: &SpecialDay, _, cx| {
-            this.pattern = Pattern::Special { day: Box::new(day.clone()), shift: 0 };
-            this.whole_days = this.whole_days || day.days > 1;
-            if this.title.read(cx).value().is_empty() {
-                this.trouble = None;
-            }
-            this.step = Step::Form;
-            this.look_ahead(cx);
-            cx.notify();
-        });
-        let list = self.special.show(cx, |days| {
-            special::list(days, &search, |_| false, move |day, window, cx| picked(day, window, cx), cx)
-        });
-        let back = Button::new("cancel", "Back").on_click(cx.listener(|this, _, _, cx| {
-            this.step = Step::Form;
-            cx.notify();
-        }));
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(12.))
-            .child(Field::new(&self.search, "Choose a special day").icon(Icon::Search))
-            .child(list)
-            .child(dialog_buttons(back, div(), None, cx))
-            .into_any_element()
-    }
-
-    fn repeat_typing(&self, cx: &mut Context<Self>) -> AnyElement {
-        let style = cx.style();
-        let words = match &self.typed_repeat {
-            Some((_, words)) => words.clone(),
-            None => {
-                "Examples: every other Friday, the last Sunday of every month, two weeks before every Christmas".into()
-            }
-        };
-        let take = Button::new("take", "Done").primary().disabled(self.typed_repeat.is_none()).on_click(cx.listener(
-            |this, _, _, cx| {
-                if let Some((repeat, _)) = this.typed_repeat.clone() {
-                    this.pattern = Pattern::Typed(repeat);
-                    this.step = Step::Form;
-                    this.look_ahead(cx);
-                }
-            },
-        ));
-        let back = Button::new("cancel", "Back").on_click(cx.listener(|this, _, _, cx| {
-            this.step = Step::Form;
-            this.look_ahead(cx);
-        }));
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(12.))
-            .child(Field::new(&self.typed, "Custom repeat").icon(Icon::Assistant))
-            .child(
-                div()
-                    .text_body(&style)
-                    .text_color(if self.typed_repeat.is_some() {
-                        style.colors.accent_text
-                    } else {
-                        style.colors.text_secondary
-                    })
-                    .child(words),
-            )
-            .child(dialog_buttons(take, back, None, cx))
-            .into_any_element()
-    }
 }
 
 impl Render for Editor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if let Some(day) = self.starts_on.take() {
-            self.start_on(day, window, cx);
-        }
-        let content = match self.step {
-            Step::PickDay => return div().child(self.day_picker(cx)),
-            Step::TypeRepeat => return div().child(self.repeat_typing(cx)),
-            Step::Form | Step::Which => self.form(cx),
-        };
-        let buttons = if self.step == Step::Which {
+        let content = self.form(cx);
+        let buttons = if self.asks_which {
             let labels = ["This event", "This and following events", "All events"];
             which("Edit repeating event", labels, Kind::Standard, self.saving, cx, |this, scope, window, cx| {
                 this.save_for(scope, window, cx);
@@ -849,73 +532,5 @@ impl Render for Editor {
                     .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words))),
             )
             .child(buttons)
-    }
-}
-
-const WEEKDAYS: [&str; 7] = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"];
-
-/// The patterns that make sense for something that starts on this day, in words and as rules.
-fn common_patterns(day: Date) -> Vec<(String, String)> {
-    let weekday = WEEKDAYS[day.weekday().to_monday_zero_offset() as usize];
-    let name = day.strftime("%A").to_string();
-    let nth = (day.day() - 1) / 7 + 1;
-    let is_last = day.day() + 7 > day.days_in_month();
-    let mut patterns = vec![
-        ("Every day".to_owned(), "FREQ=DAILY".to_owned()),
-        (format!("Every {name}"), format!("FREQ=WEEKLY;BYDAY={weekday}")),
-        (format!("Every other {name}"), format!("FREQ=WEEKLY;INTERVAL=2;BYDAY={weekday}")),
-        ("Every weekday, Monday to Friday".to_owned(), "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR".to_owned()),
-        (format!("Every month on day {}", day.day()), format!("FREQ=MONTHLY;BYMONTHDAY={}", day.day())),
-    ];
-    if nth <= 4 {
-        let which = ["first", "second", "third", "fourth"][nth as usize - 1];
-        patterns.push((format!("Every month on the {which} {name}"), format!("FREQ=MONTHLY;BYDAY={nth}{weekday}")));
-    }
-    if is_last {
-        patterns.push((format!("Every month on the last {name}"), format!("FREQ=MONTHLY;BYDAY=-1{weekday}")));
-    }
-    patterns.push((
-        format!("Every year on {}", day.strftime("%-d %B")),
-        format!("FREQ=YEARLY;BYMONTH={};BYMONTHDAY={}", day.month(), day.day()),
-    ));
-    patterns
-}
-
-fn end_on(repeat: Repeat, last: Date) -> Repeat {
-    match repeat {
-        Repeat::Days { days, .. } => Repeat::Days { days, until: Some(last) },
-        Repeat::Rule { rule } => {
-            let mut parts: Vec<&str> =
-                rule.split(';').filter(|part| !part.starts_with("UNTIL=") && !part.starts_with("COUNT=")).collect();
-            let until = last.strftime("UNTIL=%Y%m%dT235959").to_string();
-            parts.push(&until);
-            Repeat::Rule { rule: parts.join(";") }
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use jiff::civil::date;
-
-    use super::*;
-
-    #[test]
-    fn patterns_follow_the_day() {
-        let names = |day| common_patterns(day).into_iter().map(|(name, _)| name).collect::<Vec<_>>();
-        let fourth = names(date(2026, 12, 25));
-        assert!(fourth.contains(&"Every month on the fourth Friday".into()));
-        assert!(fourth.contains(&"Every month on the last Friday".into()));
-        let fifth = names(date(2026, 12, 31));
-        assert!(
-            !fifth.iter().any(|name| name.contains("fourth"))
-                && fifth.contains(&"Every month on the last Thursday".into())
-        );
-    }
-
-    #[test]
-    fn an_end_replaces_the_old_one() {
-        let rule = |rule: &str| Repeat::Rule { rule: rule.into() };
-        assert_eq!(end_on(rule("FREQ=DAILY;COUNT=3"), date(2027, 1, 2)), rule("FREQ=DAILY;UNTIL=20270102T235959"));
     }
 }

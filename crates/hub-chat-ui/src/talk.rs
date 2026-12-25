@@ -15,6 +15,7 @@ use hub_client::protocol::{
         self as protocol, AiEvent, AiPart, AnswerPart, Call, ChatAnswer, ChatStep, Content, Conversation,
         ConversationDetails, ConversationKind, ConversationState, Draft, Entry, EntryBody, Made, Queued, WaitsFor,
         computer::{ChangeKind, CommandState, FileChange, Picture, RunningCommand},
+        record::{Did, Record},
     },
     screens::Look,
 };
@@ -252,6 +253,10 @@ pub struct Step {
     pub command: Option<Arc<RunningCommand>>,
     /// What left the home with it.
     pub sent: Arc<[Sent]>,
+    /// What it did on the way, so far or in the end.
+    pub record: Arc<Record>,
+    /// Since when it runs, as long as it does.
+    pub began: Option<Timestamp>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -298,7 +303,7 @@ impl Step {
 }
 
 /// What the hub and the AI call a step while it runs, and what it is called afterwards.
-const VERBS: [(&str, &str); 97] = [
+const VERBS: [(&str, &str); 99] = [
     ("Adding", "Added"),
     ("Analyzing", "Analyzed"),
     ("Applying", "Applied"),
@@ -312,6 +317,7 @@ const VERBS: [(&str, &str); 97] = [
     ("Checking", "Checked"),
     ("Choosing", "Chose"),
     ("Cleaning", "Cleaned"),
+    ("Clearing", "Cleared"),
     ("Clicking", "Clicked"),
     ("Closing", "Closed"),
     ("Collecting", "Collected"),
@@ -393,13 +399,14 @@ const VERBS: [(&str, &str); 97] = [
     ("Using", "Used"),
     ("Verifying", "Verified"),
     ("Viewing", "Viewed"),
+    ("Waiting", "Waited"),
     ("Watching", "Watched"),
     ("Working", "Worked"),
     ("Writing", "Wrote"),
 ];
 
 /// “Reading the news” is “Read the news” afterwards. What is not known here stays as it is.
-fn in_the_past(title: &str) -> Option<String> {
+pub fn in_the_past(title: &str) -> Option<String> {
     let (first, rest) = title.split_once(' ')?;
     let (_, did) = VERBS[VERBS.binary_search_by_key(&first, |(does, _)| does).ok()?];
     Some(format!("{did} {rest}"))
@@ -437,6 +444,8 @@ pub struct Talk {
     /// By the call that started them.
     commands: HashMap<String, Arc<RunningCommand>>,
     calls: Vec<Call>,
+    /// What calls in a chat between people have done so far, for the ones that somebody looked into.
+    records: HashMap<String, Arc<Record>>,
     queued: Vec<Queued>,
     /// How those look. Their pictures are only unpacked once.
     waiting: HashMap<Uuid, Said>,
@@ -457,6 +466,7 @@ struct Came {
     paper: Option<Uuid>,
     sent: Arc<[Sent]>,
     deed: Option<Uuid>,
+    record: Arc<Record>,
 }
 
 /// What an event did to a conversation.
@@ -478,6 +488,7 @@ impl Talk {
             results: HashMap::new(),
             commands: details.commands.into_iter().map(|one| (one.call.clone(), Arc::new(one))).collect(),
             calls: details.calls,
+            records: HashMap::new(),
             queued: Vec::new(),
             waiting: HashMap::new(),
             next: None,
@@ -485,6 +496,7 @@ impl Talk {
             draft: details.draft.unwrap_or_default(),
         };
         details.entries.into_iter().for_each(|entry| talk.add(entry));
+        details.results.into_iter().for_each(|result| talk.done(result));
         talk.wait(details.queued);
         talk
     }
@@ -532,6 +544,7 @@ impl Talk {
             queued: vec![],
             draft: None,
             commands: vec![],
+            results: vec![],
         };
         let mut talk = Self::new(details);
         talk.places.push((Uuid::nil(), at, 0));
@@ -588,7 +601,10 @@ impl Talk {
                 *given = Arc::new(found.input.clone());
             }
         }
+        let record = Arc::new(found.record.clone());
+        self.records.insert(step.to_owned(), record.clone());
         if let Some(came) = self.results.get_mut(step) {
+            came.record = record;
             came.output = found.output.clone().unwrap_or_default().into();
             (came.sent, came.deed) = (found.sent.clone().into(), found.deed);
         }
@@ -668,11 +684,15 @@ impl Talk {
             AiEvent::Thinking { at, text, .. } => return write(&mut self.draft.thinking, at, &text),
             AiEvent::Text { at, text, .. } => return write(&mut self.draft.text, at, &text),
             AiEvent::DraftDropped { .. } => self.draft = Draft::default(),
-            AiEvent::Call { call } => {
-                self.calls.retain(|other| other.id != call.id);
-                self.calls.push(call);
+            // It comes again whenever the call has done something new.
+            AiEvent::Call { call } => match self.calls.iter_mut().find(|other| other.id == call.id) {
+                Some(known) => *known = call,
+                None => self.calls.push(call),
+            },
+            AiEvent::CallDone { call, result, .. } => {
+                self.calls.retain(|other| other.call != call);
+                result.into_iter().for_each(|result| self.done(result));
             }
-            AiEvent::CallDone { call, .. } => self.calls.retain(|other| other.call != call),
             AiEvent::Command { command } => {
                 self.commands.insert(command.call.clone(), Arc::new(command));
             }
@@ -699,15 +719,22 @@ impl Talk {
                     self.pieces.push(Piece::Interrupted);
                 }
             }
-            EntryBody::Result { call, output, failed, pictures, changes, paper, sent, deed } => {
-                self.commands.retain(|started_by, command| *started_by != call || command.in_background);
-                let (pictures, changes) = (pictures.into(), changes.into());
-                let (output, sent) = (output.into(), sent.into());
-                let came = Came { output, has_failed: failed, pictures, changes, paper, sent, deed };
-                self.results.insert(call, came);
-            }
+            result @ EntryBody::Result { .. } => self.done(result),
             EntryBody::Summary { .. } => self.pieces.push(Piece::Shortened),
         }
+    }
+
+    /// Takes in what came back from a call. The hub says it as soon as the call is done, and again as an entry when all
+    /// calls that the AI made together are.
+    fn done(&mut self, result: EntryBody) {
+        let EntryBody::Result { call, output, failed, pictures, changes, paper, sent, deed, record } = result else {
+            return;
+        };
+        self.commands.retain(|started_by, command| *started_by != call || command.in_background);
+        let (pictures, changes, record) = (pictures.into(), changes.into(), Arc::new(record));
+        let (output, sent) = (output.into(), sent.into());
+        let came = Came { output, has_failed: failed, pictures, changes, paper, sent, deed, record };
+        self.results.insert(call, came);
     }
 
     /// Everything from top to bottom. Texts are shared, so this is quick for long conversations too.
@@ -742,6 +769,18 @@ impl Talk {
                         }
                         None => (Came::default(), StepState::Running),
                     };
+                    // Why it isn't there yet.
+                    let runs = self.calls.iter().find(|call| call.call == *id).filter(|_| state == StepState::Running);
+                    let record = match runs {
+                        Some(call) => Arc::new(call.record.clone()),
+                        None if state == StepState::Running => self.records.get(id).cloned().unwrap_or_default(),
+                        None => came.record,
+                    };
+                    // What models did inside of a step is a part of what the answer took.
+                    rows.turn.made.extend(record.acts.iter().filter_map(|act| match &act.did {
+                        Did::Asked { made, .. } => made.clone(),
+                        _ => None,
+                    }));
                     rows.turn.sent.extend(came.sent.iter().cloned());
                     rows.turn.deeds.extend(came.deed.filter(|deed| !rows.turn.deeds.contains(deed)));
                     let step = Step {
@@ -756,6 +795,8 @@ impl Talk {
                         changes: came.changes,
                         command: self.commands.get(id).cloned(),
                         sent: came.sent,
+                        record,
+                        began: runs.and_then(|call| call.began_at),
                     };
                     if state == StepState::Done
                         && self.results.contains_key(id)
@@ -805,7 +846,8 @@ impl Talk {
         let last = rows.at;
         if !self.draft.thinking.trim().is_empty() {
             let state = if self.draft.text.is_empty() { StepState::Running } else { StepState::Done };
-            rows.step(thought(self.draft.thinking.trim().to_owned().into(), state));
+            let thinks = thought(self.draft.thinking.trim().to_owned().into(), state);
+            rows.step(Step { began: Some(last).filter(|_| state == StepState::Running), ..thinks });
         }
         if !self.draft.text.trim().is_empty() {
             rows.date();
@@ -840,7 +882,9 @@ impl Talk {
         // There is always a sign that something goes on, and always in the same line.
         if (self.is_working() || begins) && self.draft.text.trim().is_empty() && !rows.shows_work() {
             match rows.all.last() {
-                Some(Row::Work { .. }) => rows.step(thought(SharedString::default(), StepState::Running)),
+                Some(Row::Work { .. }) => {
+                    rows.step(Step { began: Some(last), ..thought(SharedString::default(), StepState::Running) });
+                }
                 // It is probably done, and the hub says so in a moment.
                 Some(Row::Answer { .. } | Row::Piece(_) | Row::Letter { .. }) if self.draft == Draft::default() => {}
                 _ => rows.push(Row::Beginning),

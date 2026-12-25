@@ -1,14 +1,15 @@
 name: Main
 
-# One small look at main in the background, once an hour if something was pushed: do the programs build, does a hub start,
-# and would a home take this version as an update. Everything else is tested for a release, see tests.yml. Nobody has to
-# wait for this.
+# One small look at main in the background, at most once an hour: do the programs build, does a hub start, and would a home
+# take this version as an update. Everything else is tested for a release, see tests.yml. Nobody has to wait for this.
+#
+# It begins with a push, because GitHub does not run what is on a schedule if nobody with an account there wrote it down.
 #
 # What came out is a mark at the commit. The run itself never fails, and no run takes the place of another one, because
 # GitHub would send an email each time.
 on:
-  schedule:
-    - cron: "23 * * * *"
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -22,15 +23,27 @@ env:
 
 jobs:
   news:
-    name: Is there something new
+    name: Has it been an hour
     runs-on: ubuntu-24.04
     outputs:
       marks: ${{ steps.marks.outputs.marks }}
     steps:
+      # A look marks its commit when it begins. Commits can be older than their push, so this goes by the marks.
       - id: marks
         env:
           GH_TOKEN: ${{ github.token }}
-        run: echo "marks=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/status" --jq .total_count)" >> "$GITHUB_OUTPUT"
+          QUERY: >-
+            query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { object(expression: "main") {
+              ... on Commit { history(first: 100) { nodes { status { contexts { createdAt } } } } } } } }
+        run: |
+          marks=0
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            marks=$(gh api graphql -f query="$QUERY" -f owner="$GITHUB_REPOSITORY_OWNER" -f name="${GITHUB_REPOSITORY#*/}" \
+              --jq '[.data.repository.object.history.nodes[].status.contexts[]?.createdAt | fromdate | select(now - . < 3600)] | length')
+            [ "$marks" != 0 ] || gh api "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f context=Linux -f state=pending \
+              -f description="Being checked" > /dev/null
+          fi
+          echo "marks=$marks" >> "$GITHUB_OUTPUT"
 
   look:
     needs: news

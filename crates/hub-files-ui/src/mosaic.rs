@@ -194,14 +194,7 @@ pub(crate) fn open_photos(
 ) -> AnyElement {
     let shots: Vec<Shot> = photos.iter().cloned().map(Shot::Hub).collect();
     let all: std::rc::Rc<[WallPhoto]> = photos.into();
-    mosaic(
-        &shots,
-        room,
-        pictures,
-        move |at, _, cx| crate::show_photos(all.to_vec(), all[at].id, cx),
-        window,
-        cx,
-    )
+    mosaic(&shots, room, pictures, move |at, _, cx| crate::show_photos(all.to_vec(), all[at].id, cx), window, cx)
 }
 
 #[cfg(test)]

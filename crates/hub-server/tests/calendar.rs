@@ -571,6 +571,7 @@ async fn what_there_is_to_do_is_in_a_calendar_of_its_own() {
         with: with.clone().unwrap(),
         title: None,
         when,
+        repeat: None,
         time_zone: "Europe/Copenhagen".into(),
     };
     emil.touch_provided(to_do.id, &touch(&bins.check, None)).await.unwrap();
@@ -587,6 +588,21 @@ async fn what_there_is_to_do_is_in_a_calendar_of_its_own() {
     };
     emil.touch_provided(to_do.id, &new).await.unwrap();
     assert_eq!(seen(day, next).await[0].title, "Call grandma");
+    // What repeats is there each time, and only the next one can be checked off.
+    let repeat = weekly("FREQ=WEEKLY");
+    let plants = TouchProvided {
+        title: Some("Water the plants".into()),
+        repeat,
+        ..touch(&to_do.to_add, Some(When::Days { first: date(2027, 9, 7), last: date(2027, 9, 7) }))
+    };
+    emil.touch_provided(to_do.id, &plants).await.unwrap();
+    let shown = seen(date(2027, 9, 1), date(2027, 10, 1)).await;
+    assert_eq!(shown.iter().map(|one| one.check.is_some()).collect::<Vec<_>>(), [true, false, false, false]);
+    emil.touch_provided(to_do.id, &touch(&shown[0].check, None)).await.unwrap();
+    let shown = seen(date(2027, 9, 1), date(2027, 10, 1)).await;
+    let done = shown.iter().map(|one| one.look == Look::Task { done: true });
+    assert_eq!(done.collect::<Vec<_>>(), [true, false, false, false]);
+
     let nameless = TouchProvided { title: Some(" ".into()), ..new };
     assert!(emil.touch_provided(to_do.id, &nameless).await.is_err());
 

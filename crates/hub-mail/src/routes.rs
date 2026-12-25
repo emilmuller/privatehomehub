@@ -23,13 +23,15 @@ use uuid::Uuid;
 
 use crate::{Mail, MailError, Reader};
 
+/// What the routes work with.
+#[derive(Clone, FromRef)]
+struct RouterState {
+    gate: Gate,
+    mail: Mail,
+}
+
 /// Every request opens only the mail of whoever makes it.
-pub fn router<S>() -> Router<S>
-where
-    S: Clone + Send + Sync + 'static,
-    Gate: FromRef<S>,
-    Mail: FromRef<S>,
-{
+pub fn router(gate: Gate, mail: Mail) -> Router {
     Router::new()
         .route("/mail/services", get(services))
         .route("/mail/services/find", post(find_service))
@@ -76,6 +78,7 @@ where
         .route("/mail/drafts/{id}/files/hub/{file}", post(attach_from_hub))
         .route("/mail/drafts/{id}/files/{index}", delete(detach))
         .route("/mail/drafts/{id}/files", post(attach).layer(DefaultBodyLimit::max(LARGEST_MAIL as usize)))
+        .with_state(RouterState { gate, mail })
 }
 
 impl From<MailError> for ApiError {

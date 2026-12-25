@@ -5381,8 +5381,6 @@ dependencies = [
 [[package]]
 name = "gpui-fast-d3d11"
 version = "0.1.24"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aa510f3e9f7fab0440928a7e65b9e41547fc415a99ab2b195e1eb5161a9f5393"
 dependencies = [
  "anyhow",
  "etagere 0.3.1",
@@ -7186,18 +7184,22 @@ dependencies = [
  "axum",
  "base64 0.23.1",
  "futures",
+ "hub-crypto",
  "hub-internet",
  "hub-protocol",
+ "hub-sites",
  "image",
  "serde",
  "serde_json",
+ "tar",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
- "tokio-tungstenite",
  "tracing",
  "url",
  "uuid",
+ "windows 0.62.2",
+ "zeroize",
 ]
 
 [[package]]
@@ -7246,6 +7248,7 @@ dependencies = [
  "hub-elements-ui",
  "hub-files-ui",
  "hub-protocol",
+ "hub-repeat-ui",
  "hub-ui",
  "jiff 1.1.1",
  "serde_json",
@@ -7626,12 +7629,15 @@ dependencies = [
  "gpui-kit",
  "hub-app",
  "hub-client",
+ "hub-dates",
  "hub-figures",
+ "hub-repeat-ui",
  "hub-ui",
  "hub-written",
  "image",
  "jiff 1.1.1",
  "markdown",
+ "serde",
  "serde_json",
  "tracing",
  "uuid",
@@ -7843,6 +7849,7 @@ dependencies = [
  "image",
  "pollster 1.0.3",
  "wgpu",
+ "windows 0.62.2",
 ]
 
 [[package]]
@@ -8785,6 +8792,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-repeat-ui"
+version = "0.1.0"
+dependencies = [
+ "gpui-kit",
+ "hub-app",
+ "hub-client",
+ "hub-dates",
+ "hub-ui",
+ "jiff 1.1.1",
+]
+
+[[package]]
 name = "hub-safe"
 version = "0.1.0"
 dependencies = [
@@ -9234,11 +9253,14 @@ dependencies = [
  "ashpd 0.14.3",
  "file_icon_provider",
  "futures",
+ "gpui-fast-d3d11",
  "gpui-kit",
  "hub-earth",
  "hub-emoji",
+ "hub-gpu",
  "hub-icons",
  "hub-scenes",
+ "hub-sky",
  "hub-themes",
  "image",
  "jiff 1.1.1",
@@ -9248,6 +9270,7 @@ dependencies = [
  "serde_json",
  "sys-locale",
  "tracing",
+ "tracing-subscriber",
  "unicode-normalization",
  "uuid",
  "windows 0.62.2",

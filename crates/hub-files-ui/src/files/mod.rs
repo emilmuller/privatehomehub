@@ -35,8 +35,8 @@ use hub_client::{
     protocol::{Audience, File, FileKind, WallPhoto, Within},
 };
 use hub_ui::{
-    ActiveStyle, AfterClick, Chosen, Icon, Lasso, Notice, Platform, Tone, is_text, list_room, motion::Ramp, page_width,
-    side_width, smooth, with_list,
+    ActiveStyle, AfterClick, Chosen, Icon, Lasso, ListKeys, Notice, Platform, Tone, is_text, list_room, motion::Ramp,
+    page_width, side_width, smooth, wide, with_list,
 };
 use uuid::Uuid;
 
@@ -118,12 +118,16 @@ pub struct Explorer {
     loading: bool,
     outdated: bool,
     /// To where somebody wants to go, while that is on its way.
-    going: Option<Task<()>>,
+    going: Option<(Where, Task<()>)>,
     waiting: Ramp,
     folders: Entity<Folders>,
     habits: Entity<Habits>,
     /// The folders whose insides the tree shows.
     unfolded: HashSet<Where>,
+    /// The keys of the tree.
+    tree_keys: ListKeys,
+    /// The folder that was opened with its pin over the tree, and not in the tree.
+    from_pin: Option<Uuid>,
     /// How many are next to each other, for the arrow keys.
     columns: usize,
     /// What the list says about each file, after its name.
@@ -206,6 +210,8 @@ impl Explorer {
             folders,
             habits,
             unfolded: HashSet::from([Where::Top(Audience::Home), Where::Top(Audience::Private)]),
+            tree_keys: ListKeys::new(cx),
+            from_pin: None,
             columns: 1,
             with_columns: None,
             chosen: Chosen::default(),
@@ -391,7 +397,8 @@ impl Explorer {
         }
         let space = self.folders.read(cx).target(&step.place).map(|target| target.space);
         let answer = online(cx, fetch(Account::session(cx), step.place.clone(), space));
-        self.going = Some(cx.spawn_in(window, async move |this, cx| {
+        let to = step.place.clone();
+        let going = cx.spawn_in(window, async move |this, cx| {
             let answer = soon(answer, cx).await;
             let _ = this.update_in(cx, |this, window, cx| {
                 if let Ok(Ok(files)) = answer {
@@ -399,7 +406,10 @@ impl Explorer {
                 }
                 this.turn_to(step, window, cx);
             });
-        }));
+        });
+        self.going = Some((to, going));
+        // The tree shows at once where they go.
+        cx.notify();
     }
 
     fn turn_to(&mut self, step: Step, window: &mut Window, cx: &mut Context<Self>) {
@@ -411,6 +421,7 @@ impl Explorer {
             self.search.update(cx, |search, cx| search.set_value(word, window, cx));
         }
         self.here = step.place;
+        self.going = None;
         self.trouble = None;
         self.said = None;
         self.lines = None;
@@ -428,7 +439,10 @@ impl Explorer {
             None => self.shown = Loaded::Loading,
         }
         self.load(cx);
-        window.focus(&self.focus, cx);
+        // Whoever goes through the tree with the keys goes on there.
+        if !self.tree_keys.is_focused(window) {
+            window.focus(&self.focus, cx);
+        }
         cx.notify();
     }
 
@@ -550,7 +564,7 @@ impl Explorer {
 
     /// In a narrow window the files need all there is.
     fn can_have_aside(&self, window: &Window, cx: &App) -> bool {
-        page_width(window, cx) > px(760.)
+        page_width(window, cx) > wide(760.)
     }
 }
 

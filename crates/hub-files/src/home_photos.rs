@@ -202,12 +202,13 @@ impl Files {
     ) -> Result<Vec<Candidate>> {
         let rows: Vec<Row> = sqlx::query_as(
             "select i.id, i.audience, i.name, i.blob, i.width, i.height, i.taken_at, p.glimpse,
-                    l.sharp, l.unrest, l.light, (select count(*) from hearts h where h.item = i.id) as hearts,
-                    f.face_top, f.face_bottom
+                    l.sharp, l.unrest, l.light, coalesce(h.hearts, 0) as hearts, f.face_top, f.face_bottom
              from items i join previews p on p.source = i.blob and p.size = 'small' and p.glimpse is not null
              left join looks l on l.source = i.blob
-             left join lateral (select min(t.face_y) as face_top, max(t.face_y + t.face_h) as face_bottom
-                                from tags t where t.item = i.id) f on true
+             left join (select item, count(*) as hearts from hearts where $2 is null or item = $2 group by item) h
+                    on h.item = i.id
+             left join (select item, min(face_y) as face_top, max(face_y + face_h) as face_bottom
+                        from tags where $2 is null or item = $2 group by item) f on f.item = i.id
              where i.audience = any($1) and i.kind = 'photo' and i.trashed_at is null
                and (i.id = $2
                     or $2 is null and (i.parent = any(array(select id from out_of_photos))) is not true and i.sort is null

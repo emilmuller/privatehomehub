@@ -528,9 +528,9 @@ impl Hub {
             passkeys: Arc::new(passkeys),
             about,
         };
-        let between_homes = app::between_homes(app.clone());
-        let outside = app::outside(app.clone()).into_make_service();
-        let router = app::router(app.clone());
+        let between_homes = app::between_homes(&app);
+        let outside = app::outside(&app).into_make_service();
+        let router = app::router(&app);
         let inside = Arc::new(Inside { router: router.clone(), vault: databases.vault.clone() });
         // Up to here nobody has used this hub, and none of its own work has begun. So this is the last moment at which
         // nothing would be lost if the version before had to come back.
@@ -708,12 +708,16 @@ fn letter_reader(agents: Agents) -> Box<hub_papers::AskFor> {
 
 /// Asks the model that the owner of a mail has chosen. Sorting is a small job that comes up many times a day.
 fn mail_reader(agents: Agents, vault: Vault, is_small: bool) -> Box<hub_mail::Ask> {
-    Box::new(move |user, title, system, tools, messages| {
+    Box::new(move |user, purpose, system, tools, messages| {
         let (agents, vault) = (agents.clone(), vault.clone());
         Box::pin(async move {
             let owner = vault.owners().await?.into_iter().find(|(known, _)| *known == user);
             let owner = owner.context("there is no such account")?;
-            let occasion = Occasion::new(Some(user), title, title);
+            let occasion = Occasion::new(Some(user), purpose.title, purpose.title);
+            let occasion = match purpose.reason {
+                Some(reason) => occasion.because(reason),
+                None => occasion,
+            };
             match agents.ask_for(owner, is_small, &occasion, system, tools, messages).await {
                 Err(AskError::Ai(error)) => Err(error.into()),
                 other => Ok(other?),

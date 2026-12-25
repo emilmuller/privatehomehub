@@ -1,13 +1,17 @@
 //! Shows people the page that the AI uses, while it does, and lets them use it with their own hands.
 
 use std::{
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 use tokio::sync::{Mutex, broadcast, watch};
+use url::Url;
 
 use crate::{
     BrowserError, Result,
@@ -58,6 +62,10 @@ pub(crate) struct Shown {
     pub filming: Mutex<()>,
     /// Counts who has come to look on, because everybody wants to begin with a whole picture.
     pub looks: watch::Sender<u64>,
+    /// Only the person sees the page and uses it now.
+    pub is_private: AtomicBool,
+    /// Whether questions that pop up are answered with OK.
+    pub says_yes: AtomicBool,
 }
 
 impl Shown {
@@ -224,6 +232,22 @@ impl View {
             *now = size;
             is_other
         });
+    }
+
+    /// Whether only the person may see this. Whoever passes it on has to make sure of that.
+    pub fn is_private(&self) -> bool {
+        self.shown.is_private.load(Ordering::Relaxed)
+    }
+
+    /// Opens an address for the person, wherever it is.
+    pub fn open(&self, address: &str) {
+        if matches!(Url::parse(address).map(|url| url.scheme().to_owned()).as_deref(), Ok("http" | "https")) {
+            self.tell("Page.navigate", json!({ "url": address }));
+        }
+    }
+
+    pub fn back(&self) {
+        self.tell("Runtime.evaluate", json!({ "expression": "history.back()" }));
     }
 
     pub fn size(&self) -> Size {

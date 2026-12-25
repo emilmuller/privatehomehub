@@ -21,14 +21,16 @@ use crate::{CalendarError, Calendars, Viewer, dav, preview, special_days};
 /// Years of a busy calendar are a few megabytes.
 const LARGEST_FILE: usize = 32 * 1024 * 1024;
 
-pub fn router<S>() -> Router<S>
-where
-    S: Clone + Send + Sync + 'static,
-    Gate: FromRef<S>,
-    Calendars: FromRef<S>,
-{
+/// What the routes work with.
+#[derive(Clone, FromRef)]
+struct RouterState {
+    gate: Gate,
+    calendars: Calendars,
+}
+
+pub fn router(gate: Gate, calendars: Calendars) -> Router {
     Router::new()
-        .route("/calendars", get(calendars).post(add_calendar))
+        .route("/calendars", get(all_calendars).post(add_calendar))
         .route("/calendars/{id}", put(change_calendar).delete(delete_calendar))
         .route("/calendars/{id}/share", post(share))
         .route("/calendars/{id}/touch", post(touch))
@@ -57,6 +59,7 @@ where
         .route("/calendar/places", get(world_places).post(add_world_place))
         .route("/calendar/places/{id}", delete(remove_world_place))
         .route("/people/{id}/birthday", put(set_birthday))
+        .with_state(RouterState { gate, calendars })
 }
 
 /// What apps from elsewhere can do with calendars.
@@ -69,12 +72,7 @@ pub const AREA: Area = Area {
 };
 
 /// For apps from elsewhere.
-pub fn outside_router<S>() -> Router<S>
-where
-    S: Clone + Send + Sync + 'static,
-    Gate: FromRef<S>,
-    Calendars: FromRef<S>,
-{
+pub fn outside_router(gate: Gate, calendars: Calendars) -> Router {
     let everything = || any(dav::dav).options(dav::options);
     Router::new()
         .route("/.well-known/caldav", any(dav::well_known))
@@ -83,6 +81,7 @@ where
         .route("/calendars", everything())
         .route(dav::HOME, everything())
         .route("/calendars/{*path}", everything())
+        .with_state(RouterState { gate, calendars })
 }
 
 impl From<CalendarError> for ApiError {
@@ -125,7 +124,7 @@ impl Place {
     }
 }
 
-async fn calendars(State(calendars): State<Calendars>, me: SignedIn) -> Result<Json<Vec<Calendar>>> {
+async fn all_calendars(State(calendars): State<Calendars>, me: SignedIn) -> Result<Json<Vec<Calendar>>> {
     Ok(Json(calendars.calendars(viewer(&me)).await?))
 }
 

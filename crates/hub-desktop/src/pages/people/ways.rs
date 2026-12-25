@@ -16,8 +16,8 @@ use hub_client::{
 use hub_mail_ui::write_mail_to;
 use hub_map_ui::{Wish, show_on_map};
 use hub_ui::{
-    ActiveStyle, Button, Field, Icon, LongField, Notice, Picked, StyledText, Tone, close_dialog, dialog_buttons,
-    dialog_content, menu, open_one_beside, smooth,
+    ActiveStyle, Button, Field, Icon, LongField, Notice, Picked, Reachable, StyledText, Tone, close_dialog,
+    dialog_buttons, dialog_content, menu, open_one_beside, smooth,
 };
 use uuid::Uuid;
 
@@ -150,6 +150,7 @@ pub fn lines(name: &str, ways: &Ways, cx: &App) -> Div {
                     .rounded(style.metrics.control_radius)
                     .hover(|this| this.bg(c.subtle_hover))
                     .active(|this| this.bg(c.subtle_pressed))
+                    .reachable(cx)
                     .on_click(move |_, _, cx| kind.go(&whom, &going, cx))
                     .child(kind.icon().size(px(18.)).text_color(c.accent_text))
                     .child(words),

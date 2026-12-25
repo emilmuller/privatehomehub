@@ -120,7 +120,7 @@ impl<E: IntoElement + 'static> Late for E {}
 /// Goes beside an SVG with a [`TimedTransformation`](gpui_kit::TimedTransformation), which the graphics card moves without
 /// anything being drawn again. A list that somebody scrolls keeps a picture of its rows, and nothing moves in a picture. It
 /// takes none of a row that has an anchored element in it, and this is an empty one.
-pub(crate) fn moves_in_lists() -> impl IntoElement {
+pub fn moves_in_lists() -> impl IntoElement {
     anchored()
 }
 

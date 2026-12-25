@@ -2,7 +2,7 @@
 
 use anyhow::{Context, Result};
 use hub_earth::{Camera, STARS, STARS_AROUND, Spot, VIEW, View};
-use hub_gpu::{COLOUR, Gpu, Painter, Picture, Print, wgpu};
+use hub_gpu::{COLOUR, Gpu, Painter, Paper, wgpu};
 use image::ImageFormat;
 
 use crate::{Shot, heaven};
@@ -58,11 +58,11 @@ impl Ball {
         })
     }
 
-    pub fn draw(&self, gpu: &Gpu, print: &Print, shot: &Shot) -> Result<Picture> {
+    pub fn draw(&self, gpu: &Gpu, onto: &Paper, shot: &Shot) {
         let view = gpu.uniform(bytemuck::bytes_of(&self.view(shot)));
         let mut sources = vec![view.as_entire_binding(), wgpu::BindingResource::Sampler(&self.sampler)];
         sources.extend(self.maps.iter().map(wgpu::BindingResource::TextureView));
-        print.paint(gpu, &[], &[(&self.stars, &[view.as_entire_binding()]), (&self.ball, &sources)])
+        gpu.paint(&[], onto, &[(&self.stars, &[view.as_entire_binding()]), (&self.ball, &sources)]);
     }
 
     fn view(&self, shot: &Shot) -> View {
