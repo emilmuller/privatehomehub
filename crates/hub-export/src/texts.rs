@@ -34,6 +34,22 @@ impl Export<'_> {
         Ok(())
     }
 
+    /// A file for each part, because only one of them is for everyone.
+    pub async fn contacts(&mut self, to: &Path) -> Result<(), Error> {
+        for of in self.whose() {
+            let file = self.session.export_contacts(of).await?;
+            if !file.is_empty() {
+                self.write(to.join(format!("{}.vcf", top(of))), file).await?;
+            }
+        }
+        Ok(())
+    }
+
+    fn whose(&self) -> impl Iterator<Item = Audience> + use<> {
+        let shared = self.wanted.shared;
+        [Audience::Private, Audience::Home].into_iter().filter(move |of| *of == Audience::Private || shared)
+    }
+
     /// Every page as Markdown, and what the assistant noted down for them.
     pub async fn wiki(&mut self, to: &Path) -> Result<(), Error> {
         let mut cards = self.session.wiki().await?;
@@ -50,9 +66,7 @@ impl Export<'_> {
             let name = folders.entry(folder.clone()).or_default().file(&format!("{}.md", card.name));
             self.write(folder.join(name), format!("# {}\n\n{}\n", card.name, page.text.trim())).await?;
         }
-        for of in
-            [Audience::Private, Audience::Home].into_iter().filter(|of| *of == Audience::Private || self.wanted.shared)
-        {
+        for of in self.whose() {
             let mut lines = String::new();
             let mut skip = 0;
             loop {

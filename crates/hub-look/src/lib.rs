@@ -10,7 +10,7 @@ mod routes;
 use hub_dates::{catalogue, rule_days};
 use hub_home::{Home, HomeError, PrivateHomes};
 use hub_themes::{Choice, Days, Holiday, When, Year, themes};
-use jiff::{ToSpan, civil::Date, tz::TimeZone};
+use jiff::{Timestamp, ToSpan, civil::Date, tz::TimeZone};
 use uuid::Uuid;
 
 use chosen::Chosen;
@@ -46,6 +46,11 @@ impl Looks {
     /// Everything that an app has to know to look right for somebody, today and for about a year.
     pub async fn of(&self, user: Uuid, today: Date, zone: &TimeZone) -> Result<Year> {
         Ok(Year { choice: self.chosen(user).await?.choice().await?, days: holidays(today, zone) })
+    }
+
+    /// When somebody last chose a theme, or turned on those of the seasons or holidays.
+    pub async fn chosen_at(&self, user: Uuid) -> Result<Option<Timestamp>> {
+        self.chosen(user).await?.chosen_at().await
     }
 
     pub async fn choose(&self, user: Uuid, choice: &Choice) -> Result<()> {

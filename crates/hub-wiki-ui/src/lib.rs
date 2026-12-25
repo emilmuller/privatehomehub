@@ -23,6 +23,7 @@ use hub_client::protocol::Audience;
 use hub_ui::Icon;
 
 use page::{Here, WikiPages};
+use uuid::Uuid;
 
 pub const WIKI: Section = Section::new("wiki", "Wiki", Icon::Book, |window, cx| WikiPages::of(window, cx).into())
     .about("Facts about your family and home")
@@ -43,6 +44,11 @@ const LIST: (&str, f32) = ("wiki-list", 260.);
 fn thing_at(here: Here, title: SharedString) -> Thing {
     let make = move |window: &mut Window, cx: &mut App| WikiPages::at(here, window, cx);
     Thing::new(here.key(), title, WIKI.icon, SIZE, make).tabbed()
+}
+
+/// Opens a page of the wiki, from anywhere in the app.
+pub fn show_wiki_page(of: Audience, page: Uuid, cx: &mut App) {
+    show(thing_at(Here::Page(of, page), WIKI.name.into()), cx);
 }
 
 fn opens(reference: &Reference, _: &App) -> Option<Go> {

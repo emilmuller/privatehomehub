@@ -9,7 +9,7 @@ use hub_media::{looks, traits};
 use hub_protocol::{Audience, HomePhoto, HomePhotos, HomeReason, WallPhoto};
 use hub_vision::{Vector, Vision};
 use image::DynamicImage;
-use jiff::{ToSpan, civil::Date, tz::TimeZone};
+use jiff::{Timestamp, ToSpan, civil::Date, tz::TimeZone};
 use jiff_sqlx::Timestamp as SqlTimestamp;
 use uuid::Uuid;
 
@@ -74,10 +74,14 @@ struct Candidate {
 }
 
 impl Files {
-    /// The photo that somebody keeps there.
-    pub(crate) async fn kept_on_home(&self, user: Uuid) -> Result<Option<Uuid>> {
-        let kept = sqlx::query_scalar("select item from home_photos where user_id = $1").bind(user);
-        Ok(kept.fetch_optional(&self.0.pool).await?)
+    /// The photo that somebody keeps there, and when they chose it.
+    pub(crate) async fn kept_on_home(&self, user: Uuid) -> Result<Option<(Uuid, Timestamp)>> {
+        let kept: Option<(Uuid, SqlTimestamp)> =
+            sqlx::query_as("select item, chosen_at from home_photos where user_id = $1")
+                .bind(user)
+                .fetch_optional(&self.0.pool)
+                .await?;
+        Ok(kept.map(|(photo, at)| (photo, at.to_jiff())))
     }
 
     /// Keeps one photo there, or lets the hub choose again.
@@ -91,7 +95,7 @@ impl Files {
         }
         sqlx::query(
             "insert into home_photos (user_id, item) values ($1, $2)
-             on conflict (user_id) do update set item = excluded.item",
+             on conflict (user_id) do update set item = excluded.item, chosen_at = excluded.chosen_at",
         )
         .bind(viewer.user)
         .bind(photo)
@@ -130,7 +134,7 @@ impl Files {
 
     /// What Home can show on this day. While the photo that somebody keeps there is in the trash, they see the others.
     pub async fn home_photos(&self, viewer: &Viewer, today: Date) -> Result<HomePhotos> {
-        let kept = self.kept_on_home(viewer.user).await?;
+        let kept = self.kept_on_home(viewer.user).await?.map(|(photo, _)| photo);
         let mut photos = match kept {
             // It may be private, because this person picked it.
             Some(_) => self.candidates(viewer, &viewer.audiences(), kept, today).await?,
