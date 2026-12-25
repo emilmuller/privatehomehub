@@ -320,6 +320,13 @@ impl Homes {
         self.key(home).and_then(|key| Ok(self.bridge()?.is_here(key))).unwrap_or(false)
     }
 
+    /// The homes that this one has not reached for so many days. They may share something else by now, and cannot say so.
+    pub async fn silent_for(&self, days: i32) -> Result<Vec<Uuid>> {
+        let mut silent = self.0.store.silent_for(days).await?;
+        silent.retain(|home| !self.is_here(*home));
+        Ok(silent)
+    }
+
     /// Sends a request to a route that the other hub opens for homes, such as `/people`. Both bodies can be streams of
     /// any length. It fails at once if the home is away, and does not look at what the answer says.
     pub async fn ask(&self, home: Uuid, request: Request) -> Result<Response> {

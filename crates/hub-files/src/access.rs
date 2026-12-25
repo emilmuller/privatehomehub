@@ -123,7 +123,7 @@ impl Files {
     }
 
     /// `owner` is an account or a circle, or nobody for what everybody at home can see.
-    async fn audience_of(&self, owner: Option<Uuid>) -> Result<Uuid> {
+    pub(crate) async fn audience_of(&self, owner: Option<Uuid>) -> Result<Uuid> {
         const FIND: &str = "select id from audiences where owner is not distinct from $1";
         if let Some(id) = sqlx::query_scalar(FIND).bind(owner).fetch_optional(&self.0.pool).await? {
             return Ok(id);

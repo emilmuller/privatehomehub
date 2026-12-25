@@ -1,7 +1,8 @@
 //! Albums, folders and files that other homes share with this one, and other sets of photos such as those in posts.
 //!
-//! They stay where they are. This home only knows what there is and asks for each file when somebody looks at it. If the
-//! other home allows it, changes go there too. What they see of this home is in [`lending`](super::lending).
+//! They stay where they are. This home only knows what there is and asks for each file when somebody looks at it. It keeps
+//! nothing but the previews that somebody has looked at, for a while (see [`kept`](super::kept)). If the other home allows
+//! it, changes go there too. What they see of this home is in [`lending`](super::lending).
 
 use std::collections::HashSet;
 
@@ -235,6 +236,7 @@ impl Files {
     async fn forget_homes(&self) -> Result<()> {
         let connected: Vec<Uuid> = self.0.homes.connected().iter().map(|home| home.id).collect();
         sqlx::query("delete from albums_elsewhere where home <> all($1)").bind(connected).execute(&self.0.pool).await?;
+        self.0.shared_otherwise.notify_one();
         Ok(())
     }
 
@@ -248,8 +250,11 @@ impl Files {
             .bind(got.iter().map(|got| got.id).collect::<Vec<_>>())
             .execute(&self.0.pool)
             .await?;
-        if area == FILES && gone.rows_affected() > 0 {
-            self.0.live.tell(To::Everyone, "files");
+        if gone.rows_affected() > 0 {
+            self.0.shared_otherwise.notify_one();
+            if area == FILES {
+                self.0.live.tell(To::Everyone, "files");
+            }
         }
         Ok(got)
     }
@@ -351,6 +356,7 @@ impl Files {
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
+        self.0.shared_otherwise.notify_one();
         Ok(())
     }
 
