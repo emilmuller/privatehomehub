@@ -8,7 +8,7 @@ use hub_app::{HomePeople, ToShare, access_words, hide_shared, words::ago};
 use hub_client::protocol::homes::{ALBUMS, Access, CALENDARS, FILES, HomeState, Homes, OtherHome, PEOPLE, Way};
 use hub_ui::{
     ActiveStyle, Avatar, Button, Card, DetailRows, Details, Icon, Kind, Picked, StyledText, Sure, Toolbar, heading,
-    home_sign, menu, pt,
+    home_sign, in_order, menu, pt,
 };
 use uuid::Uuid;
 
@@ -221,12 +221,12 @@ fn parts(home: &OtherHome, all: &Homes, cx: &mut Context<HomesPage>) -> [Card; 5
                 },
             ))
         });
-        line(icon, share.label.clone(), words, false, cx).children(change)
+        (share_id, line(icon, share.label.clone(), words, false, cx).children(change))
     });
     let lines: Vec<_> = lines.collect();
     let sees = match lines.is_empty() {
         true => quiet("Nothing shared yet."),
-        false => div().flex().flex_col().children(lines),
+        false => div().child(in_order("shares", px(0.), lines)),
     };
     let sees = part("Shared with them", "Shared by people in your home.".into(), sees);
 
@@ -241,12 +241,12 @@ fn parts(home: &OtherHome, all: &Homes, cx: &mut Context<HomesPage>) -> [Card; 5
             true => this.run(cx, |session| async move { session.hide_received(id, false).await }),
             false => hide_shared(vec![id], format!("“{name}”"), cx),
         }));
-        line(icon, got.name.clone(), words, hidden, cx).child(show)
+        (id, line(icon, got.name.clone(), words, hidden, cx).child(show))
     });
     let received: Vec<_> = received.collect();
     let received = match received.is_empty() {
         true => quiet("Nothing shared yet."),
-        false => div().flex().flex_col().children(received),
+        false => div().child(in_order("received", px(0.), received)),
     };
     let received = part("Shared with you", "Visible to everyone at home.".into(), received);
 

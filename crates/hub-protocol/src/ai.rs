@@ -601,6 +601,9 @@ pub struct Conversation {
     pub state: ConversationState,
     /// Why it failed, or why it is taking so long.
     pub problem: Option<String>,
+    /// What somebody has to answer or allow before it goes on, such as `Should I invite Rose as well?`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asks: Option<String>,
     /// Set when it does not use the default model.
     pub model: Option<String>,
     /// The [project](crate::projects::Project) it belongs to.

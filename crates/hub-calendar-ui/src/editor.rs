@@ -592,7 +592,7 @@ impl Render for Editor {
                 .primary()
                 .busy(self.saving)
                 .on_click(cx.listener(|this, _, window, cx| this.save(window, cx)));
-            let cancel = Button::new("cancel", "Cancel").on_click(|_, window, cx| close_dialog(window, cx));
+            let cancel = Button::cancel("cancel").on_click(|_, window, cx| close_dialog(window, cx));
             dialog_buttons(save, cancel, None, cx).into_any_element()
         };
         div()

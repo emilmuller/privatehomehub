@@ -19,7 +19,7 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, Asked, Button, Card, Field, Icon, Kind, Notice, StyledText, Sure, Tone, close_dialog, dialog_buttons,
-    heading, open_dialog, row, smooth,
+    heading, in_order, open_dialog, row, smooth,
 };
 use uuid::Uuid;
 
@@ -153,11 +153,9 @@ impl Render for Passkeys {
                 .child(div().text_body(&cx.style()).text_color(cx.style().colors.text_secondary).child("No passkeys"))
                 .into_any_element(),
             Loaded::Ready(passkeys) => {
-                let mut card = Card::new().flush();
-                for (at, passkey) in passkeys.iter().enumerate() {
-                    card = card.child(self.passkey(passkey, at == 0, cx));
-                }
-                card.into_any_element()
+                let rows = passkeys.iter().enumerate();
+                let rows: Vec<_> = rows.map(|(at, one)| (one.id, self.passkey(one, at == 0, cx))).collect();
+                Card::new().flush().child(in_order("passkeys", px(0.), rows)).into_any_element()
             }
             waiting => waiting.show(cx, |_| div().into_any_element()),
         };
@@ -248,7 +246,7 @@ impl Render for Rename {
             .primary()
             .busy(self.busy)
             .on_click(cx.listener(|this, _, window, cx| this.save(window, cx)));
-        let cancel = Button::new("cancel", "Cancel").on_click(|_, window, cx| close_dialog(window, cx));
+        let cancel = Button::cancel("cancel").on_click(|_, window, cx| close_dialog(window, cx));
         div()
             .flex()
             .flex_col()

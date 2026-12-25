@@ -4,7 +4,9 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, Context, Entity, SharedString, Subscription, Window, div, px};
 use hub_client::protocol::ai::{Absence, AiEffort, AiModel, AiPrice, AiSettings, AiTrouble};
-use hub_ui::{ActiveStyle, AssistantIcon, Button, Card, Choice, Field, Icon, Picked, StyledText, menu, row, smooth};
+use hub_ui::{
+    ActiveStyle, AssistantIcon, Button, Card, Choice, Field, Icon, Picked, StyledText, in_order, menu, row, smooth,
+};
 
 use super::{Place, Setup, adding::short, heading, services::runs_at_home};
 use crate::offers;
@@ -98,7 +100,7 @@ impl Setup {
                 .on_click(cx.listener(move |this, _, window, cx| this.look_at(&name, window, cx)));
             let front = AssistantIcon::new(("model", index), px(26.));
             let details = self.details.as_ref().filter(|_| is_open).map(|details| self.details(details, model, cx));
-            div()
+            let whole = div()
                 .child(row(
                     front,
                     model.name.clone(),
@@ -107,9 +109,10 @@ impl Setup {
                     index == 0,
                     cx,
                 ))
-                .child(smooth(("model-details", index)).children(details))
+                .child(smooth(("model-details", index)).children(details));
+            (model.name.clone(), whole)
         });
-        Card::new().flush().children(rows)
+        Card::new().flush().child(in_order("models", px(0.), rows))
     }
 
     fn look_at(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {

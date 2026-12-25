@@ -225,7 +225,7 @@ impl Render for NewChat {
                 .primary()
                 .disabled(self.chosen.is_empty())
                 .on_click(cx.listener(|this, _, window, cx| this.start(window, cx))),
-            Button::new("cancel", "Cancel").kind(Kind::Subtle).on_click(|_, window, cx| close_dialog(window, cx)),
+            Button::cancel("cancel").kind(Kind::Subtle).on_click(|_, window, cx| close_dialog(window, cx)),
             None,
             cx,
         ))
@@ -294,7 +294,7 @@ impl Render for NewMeeting {
                 .icon(Icon::Named("video-call"))
                 .primary()
                 .on_click(cx.listener(|this, _, window, cx| this.start(window, cx))),
-            Button::new("cancel", "Cancel").kind(Kind::Subtle).on_click(|_, window, cx| close_dialog(window, cx)),
+            Button::cancel("cancel").kind(Kind::Subtle).on_click(|_, window, cx| close_dialog(window, cx)),
             None,
             cx,
         ))
@@ -475,7 +475,7 @@ impl Render for AddPeople {
                     close_dialog(window, cx);
                 },
             )),
-            Button::new("cancel", "Cancel").kind(Kind::Subtle).on_click(|_, window, cx| close_dialog(window, cx)),
+            Button::cancel("cancel").kind(Kind::Subtle).on_click(|_, window, cx| close_dialog(window, cx)),
             None,
             cx,
         ))
@@ -543,7 +543,7 @@ impl Render for Describe {
                 Button::new("save", "Save")
                     .primary()
                     .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
-                Button::new("cancel", "Cancel").kind(Kind::Subtle).on_click(|_, window, cx| close_dialog(window, cx)),
+                Button::cancel("cancel").kind(Kind::Subtle).on_click(|_, window, cx| close_dialog(window, cx)),
                 None,
                 cx,
             ))

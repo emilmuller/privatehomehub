@@ -24,6 +24,7 @@ mod work;
 
 use std::{
     collections::HashMap,
+    ops::Range,
     path::PathBuf,
     sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock},
     time::Duration,
@@ -469,8 +470,17 @@ fn called(reader: &Reader, shelf: Audience) -> protocol::Audience {
     }
 }
 
+/// The text with this between its lines, and where the marks are in it then.
+fn on_one_line(text: &str, marks: Vec<Range<usize>>, between: &str) -> (String, Vec<(u32, u32)>) {
+    let moved = |at: usize| (at + text[..at].matches('\n').count() * (between.len() - 1)) as u32;
+    (text.replace('\n', between), marks.into_iter().map(|mark| (moved(mark.start), moved(mark.end))).collect())
+}
+
 fn found(hit: Hit, reader: &Reader, audiences: &[Audience]) -> Found {
     let audience = called(reader, audiences[hit.shelf]);
+    // Each line of what the database says is about something else.
+    let between = if hit.key.source == HomeSource::NAME { " · " } else { " " };
+    let (text, marks) = on_one_line(&hit.part.text, hit.marks, between);
     Found {
         source: hit.key.source.into_owned(),
         id: hit.key.id,
@@ -481,10 +491,25 @@ fn found(hit: Hit, reader: &Reader, audiences: &[Audience]) -> Found {
         page: hit.part.page,
         part: hit.part.name,
         part_id: hit.part.id,
-        text: hit.part.text,
-        marks: hit.marks.into_iter().map(|mark| (mark.start as u32, mark.end as u32)).collect(),
+        text,
+        marks,
         audience,
         private: hit.labels.iter().any(|label| label == PRIVATE),
         score: hit.score,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::on_one_line;
+
+    #[test]
+    fn marks_stay_at_their_words() {
+        let text = "birthday: 30 May\nattends Judo\nattends Dentist";
+        let from = text.find("Dentist").unwrap();
+        let (line, marks) = on_one_line(text, vec![from..from + 7], " · ");
+        assert_eq!(line, "birthday: 30 May · attends Judo · attends Dentist");
+        let (from, to) = marks[0];
+        assert_eq!(&line[from as usize..to as usize], "Dentist");
     }
 }
