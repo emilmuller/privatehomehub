@@ -88,17 +88,14 @@ pub fn instructions(computer: &Computer, called: &str, person: &str) -> String {
 pub fn topics(computer: &Computer, around: Option<&Surroundings>) -> Vec<(String, String)> {
     let mut topics = vec![("What you may do here".to_owned(), may(computer.freedom).to_owned())];
     let Some(around) = around else { return topics };
-    let mut lines = vec![around.system.clone()];
-    if !around.programs.is_empty() {
-        lines.push(format!("Installed: {}", around.programs.join(", ")));
-    }
-    match &around.branch {
-        Some(branch) => lines.push(format!("The folder is in a git repository, on {branch}.")),
-        None => lines.push("The folder isn't in a git repository.".into()),
-    }
-    topics.push(("The computer".into(), lines.join("\n")));
+    let git = match &around.branch {
+        Some(branch) => format!("The folder is in a git repository, on {branch}."),
+        None => "The folder isn't in a git repository.".into(),
+    };
+    let computer = system_and_programs(&around.system, &around.programs);
+    topics.push(("The computer".into(), format!("{computer}\n{git}")));
     let files = if around.files.is_empty() { "Nothing yet.".into() } else { around.files.join("\n") };
-    topics.push(("What lies in the folder".into(), files));
+    topics.push((FILES.into(), files));
     for rules in &around.rules {
         topics.push((format!("Rules of the project, from {}", rules.path), tools::cut(&rules.text, 40_000)));
     }
@@ -113,7 +110,17 @@ pub fn topics(computer: &Computer, around: Option<&Surroundings>) -> Vec<(String
     topics
 }
 
-fn may(freedom: Freedom) -> &'static str {
+/// The topic that says what lies there.
+pub const FILES: &str = "What lies in the folder";
+
+pub fn system_and_programs(system: &str, programs: &[String]) -> String {
+    match programs {
+        [] => system.into(),
+        programs => format!("{system}\nInstalled: {}", programs.join(", ")),
+    }
+}
+
+pub fn may(freedom: Freedom) -> &'static str {
     match freedom {
         Freedom::Look => {
             "Look at everything, and run commands that only read. The person wants to talk about it first. So change \

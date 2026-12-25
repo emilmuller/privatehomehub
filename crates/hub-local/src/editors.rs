@@ -25,9 +25,9 @@ pub struct CodeEditor {
 /// The first one that is installed. Looking for it the first time takes a moment.
 pub fn code_editor() -> Option<&'static CodeEditor> {
     static FOUND: LazyLock<Option<CodeEditor>> = LazyLock::new(|| {
-        KNOWN
-            .into_iter()
-            .find_map(|(program, name, before)| Some(CodeEditor { name, program: which::which(program).ok()?, before }))
+        KNOWN.into_iter().find_map(|(program, name, before)| {
+            Some(CodeEditor { name, program: crate::shell::find(program)?, before })
+        })
     });
     FOUND.as_ref()
 }
@@ -41,7 +41,7 @@ impl CodeEditor {
         command.args(self.before).arg(place);
         command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
         #[cfg(windows)]
-        std::os::windows::process::CommandExt::creation_flags(&mut command, crate::commands::NO_WINDOW);
+        std::os::windows::process::CommandExt::creation_flags(&mut command, crate::process::NO_WINDOW);
         let mut child = command.spawn()?;
         // It is over once the window is open. Without this, Unix would keep what is left of it.
         std::thread::spawn(move || child.wait());

@@ -14,9 +14,9 @@ use hub_ai::ToolDefinition;
 use hub_protocol::ai::ConversationKind;
 
 use super::{
-    Failure, Job, Output, Tool, Work, ask, browser, data, delegate, element, event, find, house, is_offered, letter,
-    library, map, memory, message, offered, page, past, piece, plugin, project, schedule, screen, script, skill,
-    whereabouts,
+    Failure, Job, Output, Tool, Work, ask, browser, computer, data, delegate, element, event, find, house, is_offered,
+    letter, library, map, memory, message, offered, page, past, piece, plugin, project, schedule, screen, script,
+    skill, whereabouts,
 };
 use crate::{account::Account, books::Talk, deeds, guides::Guide};
 
@@ -43,6 +43,7 @@ impl Group {
             // Setting up a task means changing it.
             || self.name == TASKS && talk.shown.task.is_some() && !talk.is_run()
             || self.name == PROJECTS && talk.shown.project.is_some()
+            || self.name == COMPUTER && talk.is_in_a_folder
     }
 }
 
@@ -56,6 +57,7 @@ pub const WIKI: &str = "wiki";
 pub const BROWSER: &str = "browser";
 const TASKS: &str = "tasks";
 const PROJECTS: &str = "projects";
+const COMPUTER: &str = "computer";
 
 /// The tool for one of the [`deeds::PARTS`].
 const fn of(part: usize) -> &'static str {
@@ -63,6 +65,26 @@ const fn of(part: usize) -> &'static str {
 }
 
 const GROUPS: &[Group] = &[
+    Group {
+        name: COMPUTER,
+        about: "make pictures, charts, documents, sounds, games, websites and programs, and run Python and any command on \
+            a computer of the person",
+        tools: &[
+            <computer::RunPython as Job>::NAME,
+            <computer::RunCommand as Job>::NAME,
+            <computer::ListFiles as Job>::NAME,
+            <computer::ReadFile as Job>::NAME,
+            <computer::SearchFiles as Job>::NAME,
+            <computer::WriteFile as Job>::NAME,
+            <computer::EditFile as Job>::NAME,
+            <computer::LookAtRunning as Job>::NAME,
+            <computer::StopRunning as Job>::NAME,
+            <computer::UsePage as Job>::NAME,
+            <computer::UseComputer as Job>::NAME,
+        ],
+        guides: &[Guide::Making],
+        kinds: &[],
+    },
     Group {
         name: DATA,
         about: "everything else that they keep track of, in databases: read, add and change it with SQL",
@@ -373,6 +395,15 @@ impl Job for OpenTools {
             }
             names.extend(there);
         }
-        Ok(format!("These are ready to use now: {}", names.join(", ")).into())
+        let mut text = format!("These are ready to use now: {}", names.join(", "));
+        if names.contains(&<computer::RunCommand as Job>::NAME) {
+            // How commands are written depends on the computer.
+            let place = match work.account.place_for(&work.talk).await {
+                Ok(place) => computer::described(place),
+                Err(why) => why.to_string(),
+            };
+            text = format!("{text}\n\n{place}");
+        }
+        Ok(text.into())
     }
 }

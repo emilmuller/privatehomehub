@@ -22,7 +22,7 @@ use gpui_kit::{
 };
 use hub_ui::{
     ActiveStyle, Arranged, Arrival, Button, Faces, Follows, Icon, Picked, Sign, Style, StyledText, app_window_options,
-    drag_area, face_icon, forget_window, glides, has_material, high, keep_on_top, mark_windows, menu_layer, open_menu,
+    drag_area, forget_window, glides, has_material, high, keep_on_top, mark_windows, menu_layer, open_menu,
     progress_ring, set_arranged, set_corner, set_rail, set_strip, set_title, set_window_face, set_window_icon,
     show_window_menu, smooth, turns, window_buttons, window_menu_arrow,
 };
@@ -485,6 +485,11 @@ pub fn show(thing: Thing, cx: &mut App) {
 pub fn show_and(thing: Thing, then: Option<Then>, cx: &mut App) {
     // Whoever asks may be in the middle of something with their own window.
     cx.defer(move |cx| {
+        // Everybody who asks while it opens has their turn when it is there, in the order in which they asked.
+        if let Some(waiting) = cx.global_mut::<Open>().opening.get_mut(&thing.opens_as()) {
+            waiting.extend(then);
+            return;
+        }
         if let Some((window, view, at)) = find(&thing, cx) {
             let _ = window.update(cx, |_, window, cx| {
                 view.update(cx, |view, cx| view.turn_to(at, window, cx));
@@ -493,10 +498,6 @@ pub fn show_and(thing: Thing, then: Option<Then>, cx: &mut App) {
                     then(window, cx);
                 }
             });
-            return;
-        }
-        if let Some(waiting) = cx.global_mut::<Open>().opening.get_mut(&thing.opens_as()) {
-            waiting.extend(then);
             return;
         }
         // Whoever comes for something else does not have to see what was there before.
@@ -1150,7 +1151,7 @@ impl HubWindow {
             (Sign::Icon(_), Some(Sign::Icon(whole))) => set_window_icon(whole, window, cx),
             (Sign::Icon(icon), _) => set_window_icon(*icon, window, cx),
             (Sign::Face { name, person }, _) => {
-                set_window_face(name, |pixels, cx| face_icon((*person)?, pixels, cx), window, cx);
+                set_window_face(name, *person, window, cx);
             }
         }
         if self.signed.as_ref().is_none_or(|before| before.1 != now.1) {

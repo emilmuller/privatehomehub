@@ -84,6 +84,7 @@ pub fn set_rail(usual: f32, window: &Window, cx: &mut App) {
 pub fn forget_window(window: WindowId, cx: &mut App) {
     cx.default_global::<Windows>().0.remove(&window);
     cx.default_global::<Corners>().0.remove(&window);
+    crate::window_icon::forget(window, cx);
     arranged::forget(window, cx);
     drawer::forget(window, cx);
 }

@@ -1001,7 +1001,7 @@ impl Job for SendMail {
         let how = input.how(work).await?;
         let draft: Draft = post(work, &format!("/mail/drafts/{}/send", input.draft), &how).await?;
         Ok(match draft.state {
-            DraftState::Waiting { until } if how.at.is_some() => {
+            DraftState::Waiting { until, .. } if how.at.is_some() => {
                 let at = clock::written(until, &zone(work).await?);
                 format!("It will be sent on {at}. Until then the person can stop it under Mail, in Drafts.").into()
             }

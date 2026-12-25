@@ -9,8 +9,8 @@ use std::{
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, AnyView, App, ClickEvent, Context, Entity, FocusHandle, KeyBinding, Pixels, Point, SharedString,
-    Subscription, Task, Window, actions, div, px,
+    AnyElement, AnyView, App, ClickEvent, Context, Div, Entity, FocusHandle, KeyBinding, Pixels, Point, SharedString,
+    Stateful, Subscription, Task, Window, actions, div, px,
 };
 use hub_app::{Account, InTab, Loaded, audiences, can_undo, faces, failure, keep_in, online, seen_by, seen_by_icon};
 use hub_client::protocol::{
@@ -29,7 +29,7 @@ use crate::{
     LIST, WIKI,
     change::{unchanged, undo},
     deeds::{deeds, folder_deeds, remove, rename, rename_folder, thing},
-    editor::{Editor, EditorEvent},
+    editor::{Editor, EditorEvent, NEW_PAGE},
     memories::Memories,
     overview::Overview,
     reading::{Leads, Reading},
@@ -252,9 +252,15 @@ impl WikiPages {
         cx.notify();
     }
 
+    /// Whether somebody writes a page that is not there yet.
+    fn is_making(&self, cx: &App) -> bool {
+        matches!(&self.shown, Shown::Editor(editor) if editor.read(cx).is_new())
+    }
+
     /// The tab and the taskbar say what is shown.
     fn tell(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let title: SharedString = match self.here {
+            _ if self.is_making(cx) => NEW_PAGE.into(),
             Here::Overview => WIKI.name.into(),
             Here::Memories(_) => "Memories".into(),
             Here::Page(of, id) => self.card(of, id).map_or(WIKI.name.into(), |card| card.name.clone().into()),
@@ -515,10 +521,13 @@ impl WikiPages {
                 }
             };
             let rows = rows.into_iter().map(|row| match row {
-                Row::Folder { path, name, depth, is_open } => {
+                Row::Folder { path, name, depth, is_open, conflicts } => {
                     named(depth, Line::Folder(of, path.clone()), &name);
                     let id = SharedString::from(format!("in-{of}-{path}"));
                     let line = self.folder(of, path, name, depth, is_open, cx);
+                    // While it is open, the pages say so themselves.
+                    let hidden = if is_open { 0 } else { conflicts as usize };
+                    let line = line.when(hidden > 0, |line| line.child(badge(hidden, &cx.style()))).into_any_element();
                     Branch { key: id.into(), line, depth, opens: Some(is_open) }
                 }
                 Row::Page { card, depth } => {
@@ -567,7 +576,7 @@ impl WikiPages {
         depth: usize,
         is_open: bool,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> Stateful<Div> {
         let c = cx.style().colors.clone();
         let (folding, shared) = (path.clone(), path.clone());
         let is_here = self.folder.as_ref().is_some_and(|(whose, at)| *whose == of && *at == path);
@@ -597,7 +606,6 @@ impl WikiPages {
                 this.folder = Some((of, folding.clone()));
                 this.fold(of, &folding, None, cx);
             }))
-            .into_any_element()
     }
 
     /// `text` is what fits the words that somebody looks for.

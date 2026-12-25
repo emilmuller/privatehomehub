@@ -1,35 +1,66 @@
 //! What the system shows for a window: in its title bar, with Alt+Tab and on the taskbar.
 
 use std::{
+    collections::HashMap,
     fs,
     hash::{DefaultHasher, Hash, Hasher},
     io::{self, Cursor},
     path::Path,
 };
 
-use gpui_kit::{App, Hsla, RenderImage, Rgba, SvgRenderer, Window};
+use gpui_kit::{App, Global, Hsla, RenderImage, Rgba, SvgRenderer, Task, Window, WindowId};
 use hub_icons::{Layer, Lead};
 use image::{ImageFormat, RgbaImage};
+use uuid::Uuid;
 
-use crate::{Icon, people};
+use crate::{Icon, faces::whole_face, people, turn::Coming};
 
 /// Gives a window the icon of what it shows, painted for the sizes the system uses. Call it again when that changes. Only
 /// Windows lets a window that is open change its icon.
 pub fn set_window_icon(icon: Icon, window: &mut Window, cx: &mut App) {
-    set(window, cx, |pixels, cx| paint(&drawing(icon.name(), pixels)?, pixels, &cx.svg_renderer()));
+    let painter = cx.svg_renderer();
+    set(window, cx, move |pixels| paint(&drawing(icon.name(), pixels)?, pixels, &painter));
 }
 
-/// Gives the window of a chat the face of the person or group. `picture` gets a number of pixels and returns a round
-/// picture of that size, if there is one. Otherwise it is their initials in their color.
-pub fn set_window_face(
-    name: &str,
-    picture: impl Fn(u32, &mut App) -> Option<RgbaImage>,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    set(window, cx, |pixels, cx| {
-        picture(pixels, cx).or_else(|| paint(&initials(name, pixels), pixels, &cx.svg_renderer()))
+/// Gives the window of a chat the face of the person or group. Without a picture it is their initials in their color.
+pub fn set_window_face(name: &str, person: Option<Uuid>, window: &mut Window, cx: &mut App) {
+    let (name, painter) = (name.to_owned(), cx.svg_renderer());
+    let face = person.and_then(|person| whole_face(person, cx));
+    set(window, cx, move |pixels| match &face {
+        Some(face) => Some(face.icon(pixels)),
+        None => paint(&initials(&name, pixels), pixels, &painter),
     });
+}
+
+/// The icons that are on their way to a window.
+#[derive(Default)]
+struct Bringing(HashMap<WindowId, Task<()>>);
+
+impl Global for Bringing {}
+
+/// Forgets a window that is closed.
+pub(crate) fn forget(window: WindowId, cx: &mut App) {
+    cx.default_global::<Bringing>().0.remove(&window);
+}
+
+/// Paints an icon in the background, and brings it to the window unless that has got another one meanwhile. Words in an
+/// icon need the fonts of the computer, and finding all of them can take a second for the first one.
+fn set(window: &mut Window, cx: &mut App, draw: impl Fn(u32) -> Option<RgbaImage> + Send + 'static) {
+    if !cfg!(target_os = "windows") {
+        return;
+    }
+    // The taskbar shows the big one at 24, and the title bar and Alt+Tab the small one at 16.
+    let sizes = [16., 24.].map(|size| (size * window.scale_factor()).round() as u32);
+    // A new window shows itself with its icon.
+    let coming = Coming::new(cx);
+    let painting = cx.background_executor().spawn(async move { sizes.map(draw) });
+    let bringing = window.spawn(cx, async move |cx| {
+        let [small, large] = painting.await;
+        // One that is closing needs none.
+        let _ = cx.update(|window, _| give(small.as_ref(), large.as_ref(), window));
+        drop(coming);
+    });
+    cx.default_global::<Bringing>().0.insert(window.window_handle().window_id(), bringing);
 }
 
 /// How large the pictures in an `.ico` file are.
@@ -157,17 +188,15 @@ pub(crate) fn native_icon(picture: &RgbaImage) -> Option<windows::Win32::UI::Win
 }
 
 #[cfg(target_os = "windows")]
-fn set(window: &mut Window, cx: &mut App, draw: impl Fn(u32, &mut App) -> Option<RgbaImage>) {
+fn give(small: Option<&RgbaImage>, large: Option<&RgbaImage>, window: &Window) {
     use windows::Win32::{
         Foundation::{LPARAM, WPARAM},
         UI::WindowsAndMessaging::{DestroyIcon, HICON, ICON_BIG, ICON_SMALL, SendMessageW, WM_SETICON},
     };
 
     let Some(handle) = crate::window::native(window) else { return };
-    // The taskbar shows the big one at 24, and the title bar and Alt+Tab the small one at 16.
-    for (kind, size) in [(ICON_SMALL, 16.), (ICON_BIG, 24.)] {
-        let pixels = (size * window.scale_factor()).round() as u32;
-        let Some(icon) = draw(pixels, cx).and_then(|picture| native_icon(&picture)) else { continue };
+    for (kind, picture) in [(ICON_SMALL, small), (ICON_BIG, large)] {
+        let Some(icon) = picture.and_then(native_icon) else { continue };
         // SAFETY: the window is open for as long as it is borrowed. It keeps the new icon, and gives back the one that this
         // function made for it before, or none. Icons of the program itself are not set this way, so none is destroyed.
         #[allow(unsafe_code)]
@@ -181,7 +210,7 @@ fn set(window: &mut Window, cx: &mut App, draw: impl Fn(u32, &mut App) -> Option
 }
 
 #[cfg(not(target_os = "windows"))]
-fn set(_: &mut Window, _: &mut App, _: impl Fn(u32, &mut App) -> Option<RgbaImage>) {}
+fn give(_: Option<&RgbaImage>, _: Option<&RgbaImage>, _: &Window) {}
 
 #[cfg(test)]
 mod tests {

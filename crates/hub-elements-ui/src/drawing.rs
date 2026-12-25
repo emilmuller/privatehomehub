@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Hsla, ObjectFit, RenderImage, Rgba, SharedString, Task, Window, div, img, px, relative};
-use hub_ui::{ActiveStyle, StyledText};
+use hub_ui::{ActiveStyle, StyledText, brought};
 
 /// In pixels of the screen, so that it is sharp on fine ones too.
 const DETAIL: f32 = 1500.;
@@ -37,7 +37,7 @@ impl Drawing {
         let drawn = cx.background_spawn(async move {
             let small = renderer.render_single_frame(svg.as_bytes(), 1.)?;
             let width = small.size(0).width.0.max(1) as f32;
-            renderer.render_single_frame(svg.as_bytes(), DETAIL / width)
+            renderer.render_single_frame(svg.as_bytes(), DETAIL / width).map(brought)
         });
         self._task = cx.spawn(async move |this, cx| {
             let drawn = drawn.await.map_err(|error| tracing::warn!(%error, "a drawing cannot be read"));

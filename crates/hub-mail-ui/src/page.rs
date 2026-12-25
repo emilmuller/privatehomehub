@@ -1,13 +1,17 @@
 //! The whole page: the places on the left, the conversations in one of them, and the one that is open.
 
-use std::{collections::BTreeSet, ops::Range, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ops::Range,
+    time::Duration,
+};
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, MouseButton, MouseDownEvent, Pixels, Point,
     ScrollStrategy, SharedString, Stateful, Subscription, Task, UniformListScrollHandle, Window, canvas, div, point,
-    px, uniform_list,
+    px, size, uniform_list,
 };
 use hub_accounts_ui::{service_tile, service_tiles};
 use hub_app::{
@@ -25,8 +29,8 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, AfterClick, Button, Edge, Field, Icon, Kind as Look, ListKey, ListKeys, Notice, PATIENCE, Picked,
-    RightClickMenu, Rows, Scrolls, Segmented, Side, StyledText, Tone, Toolbar, Turn, high, list_title, menu,
+    ActiveStyle, AfterClick, Button, Edge, Field, Icon, Kind as Look, ListKey, ListKeys, Notice, Order, PATIENCE,
+    Picked, RightClickMenu, Rows, Scrolls, Segmented, Side, StyledText, Tone, Toolbar, Turn, high, list_title, menu,
     motion::Rise, open_menu, page_bounds, page_width, progress_ring, screen, share_ring, side, side_heading, side_icon,
     side_item, side_item_with, side_title, smooth, wide, with_bar, with_list,
 };
@@ -92,6 +96,10 @@ enum Beside {
     Overview,
 }
 
+/// Drafts that somebody sent or deleted here, and whether the list of the hub says so too. One that was asked for right
+/// before still has them as they were, and that does not mean that somebody wants them back.
+type Handed = BTreeMap<Uuid, bool>;
+
 pub struct MailPage {
     post: Entity<Post>,
     here: Here,
@@ -103,9 +111,12 @@ pub struct MailPage {
     filters: BTreeSet<Filter>,
     /// Counts questions to the hub, so that a late answer does not replace a newer one.
     asked: usize,
-    /// Counts the places somebody went to, so that each list comes in anew.
     /// The list is still the one from before, because the next one is on its way.
     is_old: bool,
+    /// The next one is of another place. Nothing in it glides from where it was in this one.
+    goes_away: bool,
+    /// Where everything in the list is, so that it glides when something comes or goes.
+    order: Order<Uuid>,
     _patience: Option<Task<()>>,
     open: Option<Entity<Reading>>,
     _open: Option<Subscription>,
@@ -124,9 +135,9 @@ pub struct MailPage {
     /// The email that waits for its time and that somebody looks at.
     waiting: Option<Uuid>,
     /// Those that leave in a moment. If one is stopped, it opens again.
-    leaving: Vec<Uuid>,
+    leaving: Handed,
     /// Those that somebody deleted while they wrote them. If one comes back, it opens again, too.
-    dropped: Vec<Uuid>,
+    dropped: Handed,
     search: Entity<InputState>,
     searches: Option<Task<()>>,
     scroll: UniformListScrollHandle,
@@ -188,6 +199,8 @@ impl MailPage {
             filters: BTreeSet::new(),
             asked: 0,
             is_old: false,
+            goes_away: false,
+            order: Order::default(),
             _patience: None,
             open: None,
             _open: None,
@@ -199,8 +212,8 @@ impl MailPage {
             writing: None,
             _writing: None,
             waiting: None,
-            leaving: Vec::new(),
-            dropped: Vec::new(),
+            leaving: Handed::new(),
+            dropped: Handed::new(),
             search,
             searches: None,
             scroll,
@@ -260,6 +273,9 @@ impl MailPage {
                         }
                         this.has_more = has_more;
                         this.list = Loaded::Ready(lines);
+                        if std::mem::take(&mut this.goes_away) {
+                            this.order = Order::default();
+                        }
                         this.is_old = false;
                     }
                     Err(error) if this.is_old || this.list.ready().is_none() => {
@@ -356,6 +372,8 @@ impl MailPage {
         self.mailbox = mailbox;
         self.filters.clear();
         self.wait_for_list(cx);
+        self.goes_away = true;
+        self.order = Order::default();
         self.has_more = false;
         self.trouble = None;
         self.scroll.scroll_to_item(0, ScrollStrategy::Top);
@@ -435,10 +453,10 @@ impl MailPage {
                 this.change(vec![id], *change, window, cx);
             }
             Wants::Seen => this.see(open.read(cx).id, cx),
-            Wants::Sent(draft) => this.leaving.push(*draft),
+            Wants::Sent(draft) => drop(this.leaving.insert(*draft, false)),
             Wants::Edit(draft) => this.stop_and_open(*draft, window, cx),
             Wants::SendNow(draft) => this.send_scheduled(*draft, None, cx),
-            Wants::Dropped(draft) => this.dropped.push(*draft),
+            Wants::Dropped(draft) => drop(this.dropped.insert(*draft, false)),
             Wants::About(act) => this.about(vec![open.read(cx).id], act, window, cx),
             Wants::Activity => this.show_activity(Some(open.read(cx).id), window, cx),
         }));
@@ -670,9 +688,9 @@ impl MailPage {
         self._writing = Some(cx.subscribe(&writing, |this, _, done: &Done, cx| {
             match done {
                 Done::Written => return,
-                Done::Dropped(id) => this.dropped.push(*id),
-                Done::Sent(id) => this.leaving.push(*id),
-            }
+                Done::Dropped(id) => this.dropped.insert(*id, false),
+                Done::Sent(id) => this.leaving.insert(*id, false),
+            };
             this.writing = None;
             cx.notify();
         }));
@@ -696,14 +714,29 @@ impl MailPage {
         }
         let drafts = self.post.read(cx).drafts.clone();
         let find = |id: &Uuid| drafts.iter().find(|draft| draft.id == *id);
-        let is_writing = |draft: &&Draft| matches!(draft.state, DraftState::Writing);
-        let stopped = self.leaving.iter().filter_map(find).rfind(is_writing).cloned();
-        let back = self.dropped.iter().rev().find_map(find).cloned();
-        self.leaving.retain(|id| {
-            find(id).is_some_and(|draft| matches!(draft.state, DraftState::Waiting { .. } | DraftState::Sending))
+        let mut again = None;
+        self.leaving.retain(|id, is_known| match find(id) {
+            Some(draft) if matches!(draft.state, DraftState::Waiting { .. } | DraftState::Sending) => {
+                *is_known = true;
+                true
+            }
+            Some(draft) if *is_known && draft.state == DraftState::Writing => {
+                again = Some(draft.clone());
+                false
+            }
+            _ => !*is_known,
         });
-        self.dropped.retain(|id| find(id).is_none());
-        if let Some(draft) = stopped.or(back) {
+        self.dropped.retain(|id, is_known| match find(id) {
+            Some(draft) if *is_known => {
+                again = Some(draft.clone());
+                false
+            }
+            found => {
+                *is_known |= found.is_none();
+                true
+            }
+        });
+        if let Some(draft) = again {
             self.write(draft, false, window, cx);
             self.begin_typing(window, cx);
         }
@@ -908,14 +941,14 @@ impl Render for MailPage {
             _ if whole.is_some() && shows_one => self.pane(true, window, cx),
             _ if whole.is_some() => div().size_full().children(whole).into_any_element(),
             true => {
-                let list = self.list(&mailboxes, false, cx);
+                let list = self.list(&mailboxes, false, window, cx);
                 let pane = self.pane(false, window, cx);
                 side("mail-list", Edge::Left, LIST, list, cx).lay(pane, cx).into_any_element()
             }
             false if shows_one => self.pane(true, window, cx),
             false => {
                 let pane = cx.style().colors.pane;
-                div().size_full().bg(pane).child(self.list(&mailboxes, true, cx)).into_any_element()
+                div().size_full().bg(pane).child(self.list(&mailboxes, true, window, cx)).into_any_element()
             }
         };
         div().size_full().child(with_list(places, page, AfterClick::Goes, window, cx))

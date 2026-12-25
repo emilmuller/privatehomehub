@@ -297,7 +297,8 @@ pub fn open_settings(section: Option<&'static Section>, cx: &mut App) {
     match turn {
         // One window has all of them, so what is open in it already does not matter.
         Some(turn) if own_section(sections::SETTINGS, cx) => show_and(sections::settings(None), Some(turn), cx),
-        Some(_) => show(sections::settings(section), cx),
+        // If one is just opening, it turns to this as soon as it is there.
+        Some(turn) => show_and(sections::settings(section), Some(turn), cx),
         None => show(sections::settings(None), cx),
     }
 }

@@ -77,7 +77,16 @@ pub const PHOTOS: Section = Section::new("photos", "Photos", Icon::Photos, |wind
     let at = window.bounds().size.center();
     keep_in(window, cx, Photos::new).update(cx, |page, cx| page.ask_new_album(at, window, cx));
 })])
-.things(viewer::thing);
+.things(viewer::thing)
+.opens(|thing, _| {
+    let album = thing.is("files", "album")?;
+    Some(Rc::new(move |_, cx| {
+        let show = move |window: &mut Window, cx: &mut App| {
+            keep_in(window, cx, Photos::new).update(cx, |page, cx| page.go(Showing::Album(album), window, cx));
+        };
+        go_to_and(PHOTOS.id, show, cx);
+    }))
+});
 
 /// Hears what people say about photos.
 struct Talk(#[expect(dead_code, reason = "it only has to be there")] Entity<Listener>);
