@@ -49,6 +49,7 @@ mod planned;
 mod preview;
 mod project;
 mod setup;
+mod skill;
 mod start;
 pub mod talk;
 pub mod tasks;

@@ -105,8 +105,8 @@ pub use flow::{Flow, Shape, flow};
 pub use focus::{Reachable, ring_inside};
 pub use frame::{
     Edge, KnownSides, Side, Toolbar, WindowMenu, drag_area, forget_window, page_bounds, page_width, screen, set_corner,
-    set_rail, set_strip, show_window_menu, side, side_heading, side_item, side_item_with, side_title, side_width,
-    side_widths, status_bar, to_go_to, up_and_down, window_menu_arrow, window_menu_button,
+    set_rail, set_strip, show_window_menu, side, side_heading, side_icon, side_item, side_item_with, side_title,
+    side_width, side_widths, status_bar, to_go_to, up_and_down, window_menu_arrow, window_menu_button,
 };
 pub use glass::{FLOATING_SHADOW, floating_sheet, glass, melt, pane, paper, raised, sheet, well};
 pub use glide::{glides, takes_steps};
@@ -127,7 +127,7 @@ pub use parts::{
     progress_ring, progress_ring_on, quiet_badge, sign, tile_words, two_lines, words_below,
 };
 pub use passing::passing;
-pub use people::{Avatar, Changeable, GROUP, Portrait, Profile, colors_of, home_sign};
+pub use people::{Avatar, Changeable, GROUP, Portrait, Profile, colors_of, home_sign, together};
 pub use pull::{pull_edge, pulled};
 pub use region::{Region, region};
 pub use scene::expect_scene;
@@ -138,8 +138,9 @@ pub use sign::Sign;
 pub use slider::Slider;
 pub use smooth::{Smooth, smooth};
 pub use style::{
-    ActiveStyle, Appearance, Follows, Letters, Metrics, Outlook, Platform, ReadingFont, Style, StyledText, TextSize,
-    font_for_pictures, has_scene, high, home_place, outlook, pt, set_night, set_place, set_weather, wear, wide, worn,
+    ActiveStyle, Appearance, Follows, Letters, Metrics, Outlook, Platform, READING_FONTS, ReadingFont, Style,
+    StyledText, TextSize, font_for_pictures, has_scene, high, home_place, outlook, pt, set_night, set_place,
+    set_weather, wear, wide, worn,
 };
 pub use system::has_material;
 pub use taskbar::{

@@ -378,8 +378,8 @@ const FONTS: [&[u8]; 3] = [
     include_bytes!("../fonts/Onest-SemiBold.ttf"),
 ];
 
-/// Those of [`ReadingFont::OWN`].
-const READING_FONTS: [&[u8]; 8] = [
+/// Those of [`ReadingFont::OWN`], also for whoever draws text without the framework.
+pub const READING_FONTS: [&[u8]; 8] = [
     include_bytes!("../fonts/AtkinsonHyperlegibleNext-Regular.ttf"),
     include_bytes!("../fonts/AtkinsonHyperlegibleNext-Italic.ttf"),
     include_bytes!("../fonts/AtkinsonHyperlegibleNext-SemiBold.ttf"),

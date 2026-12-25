@@ -182,21 +182,26 @@ async fn tasks_repeat_and_shopping_comes_back() {
     let in_chores: Map<_, _> = [("list".to_owned(), chores.clone())].into_iter().collect();
     let in_shopping: Map<_, _> = [("list".to_owned(), shopping.clone())].into_iter().collect();
 
-    // The bins were due three weeks and a day ago. The next time is within the week, on the same weekday.
-    let bins = json!({ "list": chores, "name": "Take out the bins", "due": on(-22) });
+    // The bins go out every week since three weeks and a day ago. They were missed four times, and are due once.
+    let bins = json!({ "list": chores, "name": "Take out the bins", "due": on(-22), "repeat": every("WEEKLY") });
     let seen = act(&emil, screen, &in_chores, "add", bins).await;
     let mut bins = with(items(&seen)[0].check.as_ref());
+    bins.as_object_mut().unwrap().remove("due");
     let id = bins["id"].clone();
-    let weekly = json!({ "id": id, "name": "Take out the bins", "due": on(-22), "every": "7 days" });
-    let seen = act(&emil, screen, &in_chores, "change", weekly).await;
-    assert_eq!(items(&seen)[0].text.as_deref(), Some("Every week"));
+    assert!(items(&seen)[0].text.as_ref().unwrap().starts_with("Every "), "{seen:?}");
     let day_of = async || -> Vec<(String, bool)> {
         let query = "select due::text, done_at is not null from to_dos where name like 'Take%' order by due";
         sqlx::query_as(query).fetch_all(&mut hub.home().await).await.unwrap()
     };
-    let seen = act(&anna, screen, &in_chores, "tick", bins.clone()).await;
-    assert_eq!(items(&seen).iter().map(|item| item.checked).collect::<Vec<_>>(), [Some(false), Some(true)]);
-    assert_eq!(day_of().await, [(on(-22).to_string(), true), (on(6).to_string(), false)]);
+    assert_eq!(day_of().await, [(on(-1).to_string(), false)]);
+    let seen = act(&anna, screen, &in_chores, "tick", with(items(&seen)[0].check.as_ref())).await;
+    assert_eq!(names(&below(&seen, "Upcoming")), ["Take out the bins"]);
+    assert_eq!(names(&below(&seen, "Done")), ["Take out the bins"]);
+    assert_eq!(below(&seen, "Done")[0].person, Some(anna.me().await.unwrap().person.name));
+    assert_eq!(day_of().await, [(on(-1).to_string(), true), (on(6).to_string(), false)]);
+    // Somebody else has checked it off at the same time.
+    act(&emil, screen, &in_chores, "tick", json!({ "id": id, "done": true, "due": on(-1) })).await;
+    assert_eq!(day_of().await.len(), 2);
     // Moving it is only for this time.
     act(&anna, screen, &in_chores, "move", json!({ "id": id, "day": on(7) })).await;
     act(&anna, screen, &in_chores, "tick", bins.clone()).await;
@@ -204,13 +209,20 @@ async fn tasks_repeat_and_shopping_comes_back() {
     // Taking the tick away takes back that it has moved on, from the done one and from the one that goes on.
     bins["done"] = json!(false);
     act(&anna, screen, &in_chores, "tick", bins.clone()).await;
-    assert_eq!(day_of().await, [(on(-22).to_string(), true), (on(7).to_string(), false)]);
+    assert_eq!(day_of().await, [(on(-1).to_string(), true), (on(7).to_string(), false)]);
+    // Skipping leaves nothing in the history.
+    let seen = look(&anna, screen).await;
+    let skip =
+        items(&seen).into_iter().flat_map(|item| item.buttons.clone()).find(|button| button.label == "Skip").unwrap();
+    let skipped = act(&anna, screen, &in_chores, "skip", with(Some(&skip.press))).await;
+    assert!(skipped.say.unwrap().starts_with("“Take out the bins” skipped until "));
+    assert_eq!(day_of().await, [(on(-1).to_string(), true), (on(13).to_string(), false)]);
+    act(&anna, screen, &in_chores, "restore", with(skip.undo.as_ref())).await;
     let seen = look(&emil, screen).await;
-    assert_eq!(names(&below(&seen, "Due soon")), ["Take out the bins", "Take out the bins"]);
-    let done =
-        with(below(&seen, "Due soon").into_iter().find(|item| item.checked == Some(true)).unwrap().check.as_ref());
-    act(&emil, screen, &nothing, "tick", done).await;
-    assert_eq!(day_of().await, [(on(-22).to_string(), false)]);
+    assert_eq!(names(&below(&seen, "Today")), ["Take out the bins"]);
+    assert_eq!(names(&below(&seen, "Next 7 days")), ["Take out the bins"]);
+    act(&emil, screen, &nothing, "tick", with(below(&seen, "Today")[0].check.as_ref())).await;
+    assert_eq!(day_of().await, [(on(-1).to_string(), false)]);
 
     // Several things at once. What was bought before is needed again, and what is still on the list is not added twice.
     let add = |what: &str| json!({ "list": shopping, "name": what });
@@ -224,6 +236,116 @@ async fn tasks_repeat_and_shopping_comes_back() {
     );
     let glance = &emil.glances().await.unwrap()[&screen];
     assert_eq!((glance.big.as_str(), glance.small.as_str()), ("1 to do", "3 to buy"));
+}
+
+fn every(often: &str) -> Value {
+    json!({ "type": "rule", "rule": format!("FREQ={often}") })
+}
+
+/// Waits until the page Activity says this.
+async fn is_in_activity(hub: &TestHub, title: &str) {
+    let is_there = "select exists (select from hub.activity where entry ->> 'title' = $1)";
+    for _ in 0..100 {
+        let mut home = hub.home().await;
+        if sqlx::query_scalar::<_, bool>(is_there).bind(title).fetch_one(&mut home).await.unwrap() {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    panic!("Activity does not say “{title}”");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn people_take_turns() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let screen = to_do(&emil).await.id;
+    let nothing = Map::new();
+    let today = ZonedDateTime::now().date();
+    let on = |days: i32| today.saturating_add(days.days());
+    let (his, hers) = (emil.me().await.unwrap().person, anna.me().await.unwrap().person);
+
+    // It was due two days ago. When it is due again depends on when it is done, so it stays overdue.
+    let mut repeat = every("WEEKLY;INTERVAL=2");
+    repeat["after_done"] = json!(true);
+    let toilet = json!({ "name": "Clean the toilet", "due": on(-2), "repeat": repeat });
+    let seen = act(&emil, screen, &nothing, "add", toilet.clone()).await;
+    let toilet_now = async || -> (String, Option<Uuid>) {
+        let query = "select due::text, who from to_dos where name like 'Clean%' and done_at is null";
+        sqlx::query_as(query).fetch_one(&mut hub.home().await).await.unwrap()
+    };
+    assert_eq!(toilet_now().await, (on(-2).to_string(), None));
+    let item = &below(&seen, "Today")[0];
+    assert_eq!(item.text.as_deref(), Some("2 weeks after completion"));
+    let id = with(item.check.as_ref())["id"].clone();
+    let mut changed = toilet;
+    changed["id"] = id.clone();
+    changed["people"] = json!([his.id, hers.id]);
+    let seen = act(&emil, screen, &nothing, "change", changed.clone()).await;
+    let item = &below(&seen, "Today")[0];
+    assert_eq!(item.person.as_ref(), Some(&his.name), "whose turn it is");
+    assert!(item.text.as_ref().unwrap().ends_with("take turns"), "{item:?}");
+
+    // Whoever did it the longest ago is next, also after somebody has stepped in.
+    let tick = async |session: &Session| {
+        act(session, screen, &nothing, "tick", json!({ "id": id, "done": true })).await;
+        toilet_now().await
+    };
+    assert_eq!(tick(&emil).await, (on(14).to_string(), Some(hers.id)));
+    act(&emil, screen, &nothing, "take", json!({ "id": id, "who": his.id })).await;
+    assert_eq!(tick(&emil).await.1, Some(hers.id));
+    assert_eq!(tick(&anna).await.1, Some(his.id));
+    act(&anna, screen, &nothing, "tick", json!({ "id": id, "done": false })).await;
+    assert_eq!(toilet_now().await.1, Some(hers.id));
+
+    // The assistant does not have to know how it goes on.
+    let done = "update to_dos set done_at = now() where name like 'Clean%' and done_at is null";
+    sqlx::raw_sql(done).execute(&mut hub.home().await).await.unwrap();
+    let is_open = "select exists (select from to_dos where name like 'Clean%' and done_at is null)";
+    while !sqlx::query_scalar::<_, bool>(is_open).fetch_one(&mut hub.home().await).await.unwrap() {
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert_eq!(toilet_now().await, (on(14).to_string(), Some(his.id)));
+    is_in_activity(&hub, "Updated the due date or assignee of Clean the toilet").await;
+    // What is missed on its day moves on without anybody, and everybody can see that it did.
+    let bins = "insert into to_dos (list, name, due, repeat)
+        select list, 'Bins', current_date - 8, '{\"type\": \"rule\", \"rule\": \"FREQ=WEEKLY\"}' from to_dos limit 1";
+    sqlx::raw_sql(bins).execute(&mut hub.home().await).await.unwrap();
+    is_in_activity(&hub, "Rescheduled a missed task: Bins").await;
+
+    // Only the name is new, so it stays as it is.
+    let (due, who) = toilet_now().await;
+    changed["name"] = json!("Clean the bathroom");
+    changed["due"] = json!(due);
+    act(&emil, screen, &nothing, "change", changed).await;
+    assert_eq!(toilet_now().await, (due, who));
+
+    // Who did what.
+    let chores = below(&look(&emil, screen).await, "Lists")[0].press.clone();
+    let Some(Act::Set(mut state)) = chores else { panic!("{chores:?}") };
+    state.insert("past".into(), json!(true));
+    let past = emil.screen(screen, &Touch { state, ..Touch::default() }).await.unwrap();
+    assert_eq!(
+        items(&past).iter().map(|item| item.person.clone().unwrap()).collect::<Vec<_>>(),
+        [&*hers.name, &*his.name, &*his.name]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_newer_hub_keeps_how_tasks_repeat() {
+    let hub = TestHub::start().await;
+    let emil = common::owner(&hub).await;
+    let before = "alter table to_dos drop column repeat, add column every interval;
+        insert into to_dos (list, name, due, every) select id, 'Bins', current_date, '7 days' from to_do_lists where kind = 'tasks';
+        insert into to_dos (list, name, due, every) select id, 'Filter', current_date, '3 months' from to_do_lists where kind = 'tasks';
+        update screens set code = 'const view = () => [''old'']' where name = 'To-do'";
+    sqlx::raw_sql(before).execute(&mut hub.home().await).await.unwrap();
+    let hub = hub.restart().await;
+    let screen = to_do(&emil).await.id;
+    assert_eq!(names(&below(&look(&emil, screen).await, "Today")), ["Bins", "Filter"]);
+    let rules = "select repeat->>'rule' from to_dos order by name";
+    let rules: Vec<String> = sqlx::query_scalar(rules).fetch_all(&mut hub.home().await).await.unwrap();
+    assert_eq!(rules, ["FREQ=WEEKLY;INTERVAL=1", "FREQ=MONTHLY;INTERVAL=3"]);
 }
 
 /// What the hub noticed about trips.
@@ -382,14 +504,16 @@ async fn what_was_deleted_can_be_put_back() {
     act(&emil, screen, &made.state, "add", json!({ "list": made.state["list"], "name": "Water the plants" })).await;
     let before = act(&emil, screen, &made.state, "add", json!({ "list": made.state["list"], "name": "Bins" })).await;
     let bins = items(&before).into_iter().find(|item| item.title == "Bins").unwrap();
-    let weekly = json!({ "id": with(bins.check.as_ref())["id"], "name": "Bins", "due": today, "every": "7 days" });
-    let before = act(&emil, screen, &made.state, "change", weekly).await;
+    let weekly = json!({ "id": with(bins.check.as_ref())["id"], "name": "Bins", "due": today, "repeat": { "type": "rule", "rule": "FREQ=WEEKLY" } });
+    act(&emil, screen, &made.state, "change", weekly).await;
+    // What was done before is its history, and knows it again afterwards.
+    let before = act(&emil, screen, &made.state, "tick", with(bins.check.as_ref())).await;
 
-    let bins = items(&before).into_iter().find(|item| item.title == "Bins").unwrap();
-    let delete = &bins.buttons[0];
+    let bins = below(&before, "Upcoming").remove(0);
+    let delete = bins.buttons.last().unwrap();
     let gone = act(&emil, screen, &made.state, "remove", with(Some(&delete.press))).await;
-    assert_eq!(gone.say.as_deref(), Some("“Bins” deleted"));
-    assert_eq!(titles(&gone), ["Water the plants"]);
+    assert_eq!(gone.say.as_deref(), Some("“Bins” and all future dates deleted"));
+    assert_eq!(titles(&gone), ["Water the plants", "Bins"]);
 
     let back = act(&emil, screen, &made.state, "restore", with(delete.undo.as_ref())).await;
     assert_eq!(back.parts, before.parts, "it is where it was, with its day and how often it repeats");

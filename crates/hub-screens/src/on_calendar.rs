@@ -55,6 +55,9 @@ impl Provider for Screens {
             if let Some(title) = &touched.title {
                 doing.values.insert("title".into(), title.trim().into());
             }
+            if let Some(repeat) = &touched.repeat {
+                doing.values.insert("repeat".into(), json!(repeat));
+            }
             match &touched.when {
                 Some(When::Days { first, .. }) => {
                     doing.values.insert("day".into(), first.to_string().into());
@@ -130,7 +133,7 @@ fn provided(dated: Dated, zone: &TimeZone, people: &HashMap<String, Uuid>) -> Pr
         icon: item.icon.as_deref().and_then(emoji).map(|emoji| emoji.as_str().to_owned()),
         location: item.text.unwrap_or_default(),
         look: item.checked.map_or(Look::Event, |done| Look::Task { done }),
-        people: item.person.and_then(|name| people.get(&name).copied()).into_iter().collect(),
+        people: item.person.iter().chain(&item.people).filter_map(|name| people.get(name).copied()).collect(),
         check: handle(item.check),
         to_move: handle(dated.to_move),
         ..Provided::new(item.title, when)

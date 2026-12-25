@@ -29,7 +29,6 @@ mod pull;
 mod quick;
 mod reminders;
 mod side;
-mod special;
 mod tasks;
 mod ticks;
 mod week;

@@ -141,8 +141,9 @@ impl MailPage {
             cx.stop_propagation();
             this.choose(id, cx);
         });
-        let look = (open == Some(id), self.chosen.contains(&id));
-        lines::draft(draft, look, now, delete, choose, cx)
+        let is_chosen = self.chosen.contains(&id);
+        self.keys
+            .row(lines::draft(draft, is_chosen, now, delete, choose, cx), is_chosen || open == Some(id), cx)
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| this.click(id, event, window, cx)))
             .on_mouse_down(
                 MouseButton::Right,
