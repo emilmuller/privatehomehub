@@ -14,7 +14,7 @@ use hub_elements_ui::{Additions, additions};
 use hub_files_ui::{Shown, choose_picture, photos_of};
 use hub_messages_ui::{ShareWith, WhereIs, can_write_to, write_to};
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Changeable, Icon, Notice, StyledText, Tone, Toolbar, flyout, smooth, switch,
+    ActiveStyle, Avatar, Button, Changeable, Icon, Notice, StyledText, Tone, Toolbar, flyout, pt, smooth, switch,
 };
 use jiff::{Unit, ZonedDateTime, civil::Date};
 use uuid::Uuid;
@@ -234,7 +234,7 @@ impl Person {
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .child(div().heading(&style, px(34.)).truncate().child(name))
+                .child(div().heading(&style, pt(34.)).truncate().child(name))
                 .child(div().text_body(&style).text_color(style.colors.text_secondary).child(words))
                 .child(
                     div()

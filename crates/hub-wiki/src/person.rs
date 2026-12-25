@@ -2,7 +2,6 @@
 
 use std::collections::HashSet;
 
-use hub_index::Audience;
 use hub_protocol::wiki::{SaveWikiPage, SavedWikiPage, WikiPage};
 use uuid::Uuid;
 
@@ -64,7 +63,7 @@ impl Wiki {
             }
             None => (Base::default(), Draft::new(&self.pool, &change.folder, &change.name, change.always).await?),
         };
-        let private = change.private && self.audience != Audience::Home;
+        let private = change.private && !self.is_shared;
         let mut work =
             Work { draft, who, private, notes: Vec::new(), hand: Uuid::nil(), needs_hand: false, both: Vec::new() };
 

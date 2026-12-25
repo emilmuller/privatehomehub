@@ -26,7 +26,7 @@
 //! - [`stay_on`] keeps the screen on, and the app open, while people only look or talk.
 //! - [`Reference::way`] opens anything that the search found or the wiki names.
 //! - [`open`] shows a file in the program somebody likes to use for it.
-//! - [`PlaceSearch`] is a field for a place on the map.
+//! - [`PlaceSearch`] is a field for a place on the map, and [`SavedPlaces`] offers those that people saved there.
 //! - [`changed_things`] shows what is different about something, such as what the assistant has changed.
 //! - [`words`] says things the way the whole app says them.
 
@@ -49,6 +49,7 @@ pub mod open;
 mod own;
 mod place_search;
 mod reference;
+mod saved_places;
 mod section;
 mod share;
 mod taskbar;
@@ -82,6 +83,7 @@ pub use online::{Online, follow, online, run_with, runtime};
 pub use own::{forget_account, own_folder};
 pub use place_search::{PlacePicked, PlaceSearch};
 pub use reference::{Go, Reference, Ways, icon_of_kind};
+pub use saved_places::{SavedPicked, SavedPlaces};
 pub use section::{
     ASSISTANT_MAY, BRING, Badges, Create, Destination, Find, Goal, Hit, Part, Section, access_rows, go_to, go_to_and,
     go_to_screen, go_to_screen_called, offer_access, set_badge, when_badges,

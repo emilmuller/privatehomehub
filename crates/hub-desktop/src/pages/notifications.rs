@@ -5,7 +5,9 @@ use hub_app::{
     tells_about,
 };
 use hub_client::protocol::StartByItself;
-use hub_ui::{ActiveStyle, Button, Card, Icon, Notice, Pictured, StyledText, Tone, logo, on_off, page, row, smooth};
+use hub_ui::{
+    ActiveStyle, Button, Card, Icon, Notice, Pictured, StyledText, Tone, high, logo, on_off, page, row, smooth,
+};
 
 use super::YOUR_HOME;
 use crate::start_by_itself;
@@ -138,7 +140,7 @@ fn corner(line: &Line, cx: &App) -> impl IntoElement + use<> {
         .flex()
         .items_center()
         .gap(px(10.))
-        .h(px(52.))
+        .h(high(52.))
         .px(px(12.))
         .rounded(px(8.))
         .bg(c.flyout)

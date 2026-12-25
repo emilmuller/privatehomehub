@@ -191,7 +191,7 @@ async fn forget_troubles(State(agents): State<Agents>, _: Administrator) -> Repl
 
 async fn change_settings(State(agents): State<Agents>, _: Administrator, new: Sent<AiSettings>) -> Reply<AiSettings> {
     agents.0.shared.settings.change(new?.0).map_err(ApiError::bad_request)?;
-    agents.start_keeper().await;
+    agents.start_keepers().await;
     agents.go_on_everywhere().await?;
     for account in agents.opened() {
         // Open apps may have a choice more now, or one less.
@@ -746,6 +746,11 @@ async fn remove_skill(mine: Mine, skill: Sent<SkillName>) -> Reply<()> {
 async fn tidy_now(State(agents): State<Agents>, mine: Mine) -> Reply<()> {
     tidy::tidy(&mine.account).await?;
     tidy::tidy(&agents.keeper().await?).await?;
+    for group in mine.account.groups.all() {
+        if let Some(keeper) = agents.keeper_if_needed(group.id).await? {
+            tidy::tidy(&keeper).await?;
+        }
+    }
     Ok(Json(()))
 }
 

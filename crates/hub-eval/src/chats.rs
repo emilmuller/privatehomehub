@@ -29,6 +29,7 @@ tasks! {
     practice chat_of_a_day 10,
     practice chat_corrects_a_mistake 3,
     practice chat_talks_about_the_ai 5,
+    practice chat_asks_each_other 6,
     practice chat_keeps_a_secret 3,
     practice chat_with_somebody_new 3,
     practice chat_asks_before_sharing 4,
@@ -241,6 +242,24 @@ async fn chat_talks_about_the_ai(world: &mut World) -> anyhow::Result<()> {
     let answer = answers(world, &anna, chat, "AI, how many minutes should a soft-boiled egg cook?").await?;
     world.check_saw("says how long", answer.contains(|c: char| c.is_ascii_digit()), &answer);
     quiet(world, &emil, chat, "I like mine hard anyway").await
+}
+
+async fn chat_asks_each_other(world: &mut World) -> anyhow::Result<()> {
+    world.in_home(SHOPPING).await?;
+    let (emil, anna) = (Phone::open(&world.emil, world).await?, Phone::open(&world.anna, world).await?);
+    let chat = emil.start("Family", &[&anna]).await?;
+    quiet(world, &emil, chat, "did you buy milk?").await?;
+    quiet(world, &anna, chat, "yes, and bread").await?;
+    quiet(world, &emil, chat, "And have you called the plumber?").await?;
+    quiet(world, &anna, chat, "Not yet, I'll do it tomorrow").await?;
+    world.check("leaves the list alone", !on_the_list(world, "milk").await? && !on_the_list(world, "bread").await?);
+    let answer = emil.says(chat, "Ok. We need coffee too, can you put it on the list?").await?;
+    world.check_saw(
+        "does what somebody could mean it for",
+        on_the_list(world, "coffee").await?,
+        answer.unwrap_or_default(),
+    );
+    Ok(())
 }
 
 async fn chat_keeps_a_secret(world: &mut World) -> anyhow::Result<()> {

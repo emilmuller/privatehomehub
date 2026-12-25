@@ -13,7 +13,7 @@ use gpui_kit::{
 
 use crate::{
     ActiveStyle, Button, Kind, Platform, Style, StyledText, choose::menu_layer, frame::drag_area, smooth::take_to_come,
-    system::has_material, window::close_button,
+    style::wide, system::has_material, window::close_button,
 };
 
 actions!(dialog, [CloseDialog]);
@@ -111,6 +111,7 @@ fn open<A: Into<Asked>>(
     window: &mut Window,
     cx: &mut App,
 ) {
+    let width = wide(width.into());
     // The first time nobody knows how high it will be, so it leaves room to grow.
     let known = cx.default_global::<Heights>().0.get(&title).copied();
     let height = known.unwrap_or(px(320.));
@@ -176,7 +177,7 @@ struct DialogWindow {
     title: SharedString,
     view: AnyView,
     here: FocusHandle,
-    _follows: [Subscription; 5],
+    _follows: [Subscription; 6],
 }
 
 impl DialogWindow {

@@ -9,7 +9,7 @@ use hub_client::protocol::{
     Audience, File, FileKind, PreviewSize,
     homes::{Access, FILES},
 };
-use hub_ui::{ActiveStyle, Button, Edge, FileIcon, Kind, Side, StyledText, side, side_width};
+use hub_ui::{ActiveStyle, Button, Edge, FileIcon, Kind, Side, StyledText, high, side, side_width};
 use jiff::{Timestamp, tz::TimeZone};
 
 use super::{ASIDE, Explorer, as_photo, order, places::Where, things};
@@ -139,7 +139,7 @@ impl Explorer {
                 .flex()
                 .items_center()
                 .gap(px(8.))
-                .h(px(34.))
+                .h(high(34.))
                 .px(px(6.))
                 .mx(px(-6.))
                 .rounded(px(6.))

@@ -2,11 +2,11 @@ use gpui_kit::component::date_picker::{DatePickerEvent, DatePickerState, DateTim
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, Focusable, SharedString, Window, div, px};
-use hub_app::{Account, Circles, Loaded, failure, online, seen_by, who};
+use hub_app::{Account, Circles, Loaded, SavedPicked, SavedPlaces, failure, online, seen_by, who};
 use hub_client::protocol::{Audience, calendar::*};
 use hub_ui::{
     ActiveStyle, Asked, Button, Choice, DateField, Field, Icon, IconChoice, Kind, LongField, Notice, StyledText, Tone,
-    close_dialog, date_state, dialog_buttons, dialog_content, open_beside, region, smooth, switch,
+    close_dialog, date_state, dialog_buttons, dialog_content, high, open_beside, region, smooth, switch,
 };
 use jiff::{
     ToSpan, ZonedDateTime,
@@ -80,6 +80,8 @@ pub struct Editor {
     title: Entity<InputState>,
     icon: Entity<IconChoice>,
     location: Entity<InputState>,
+    /// The places from the map, to pick one by its name.
+    places: Entity<SavedPlaces>,
     notes: Entity<TextareaState>,
     whole_days: bool,
     days: [Entity<DatePickerState>; 2],
@@ -164,6 +166,12 @@ impl Editor {
             cx.new(|cx| InputState::new(window, cx).placeholder("Add title").default_value(details.title.clone()));
         let location = cx
             .new(|cx| InputState::new(window, cx).placeholder("Add location").default_value(details.location.clone()));
+        let places = cx.new(|cx| SavedPlaces::below(&location, window, cx).floating());
+        cx.subscribe_in(&places, window, |this, _, SavedPicked(saved), window, cx| {
+            // The map finds it again by this name.
+            this.location.update(cx, |location, cx| location.set_value(saved.place.name.clone(), window, cx));
+        })
+        .detach();
         let notes =
             cx.new(|cx| TextareaState::new(window, cx).placeholder("Add notes").default_value(details.notes.clone()));
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Easter, full moon, Diwali"));
@@ -227,6 +235,7 @@ impl Editor {
             title,
             icon,
             location,
+            places,
             notes,
             whole_days,
             lasts: [to.date() - from.date(), to - from],
@@ -614,7 +623,7 @@ impl Editor {
                     .flex()
                     .items_end()
                     .gap(px(12.))
-                    .child(div().flex().h(px(36.)).items_center().child(switch(
+                    .child(div().flex().h(high(36.)).items_center().child(switch(
                         "ends",
                         "End date",
                         self.ends,
@@ -722,7 +731,13 @@ impl Editor {
             )
             .child(self.people(cx))
             .child(self.meeting(cx))
-            .child(Field::new(&self.location, "Location").icon(Icon::Place))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(Field::new(&self.location, "Location").icon(Icon::Place))
+                    .child(self.places.clone()),
+            )
             .child(LongField::new(&self.notes, "Notes"))
             .into_any_element()
     }

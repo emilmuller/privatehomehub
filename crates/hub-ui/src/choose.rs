@@ -10,6 +10,7 @@ use crate::{
     motion::{GLIDE, Opens, blend},
     on_photo::off_photo,
     region,
+    style::wide,
 };
 use gpui_kit::component::date_picker::{DatePicker, DatePickerState};
 use gpui_kit::component::popover::Popover;
@@ -44,7 +45,7 @@ pub fn flyout<E: IntoElement>(
 }
 
 /// What everything small that floats is drawn on.
-pub(crate) fn floats(cx: &App) -> Div {
+pub fn floats(cx: &App) -> Div {
     let c = &cx.style().colors;
     div().rounded(MENU_RADIUS).bg(c.flyout).border_1().border_color(c.flyout_border).shadow_lg()
 }
@@ -169,7 +170,7 @@ impl Choice {
     }
 
     pub fn width(mut self, width: Pixels) -> Self {
-        self.width = Some(width);
+        self.width = Some(wide(width.into()));
         self
     }
 

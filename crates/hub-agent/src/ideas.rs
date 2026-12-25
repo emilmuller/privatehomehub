@@ -253,7 +253,7 @@ fn changed(account: &Account) {
             account.hub.post.emit_to_everyone(&AiEvent::IdeasChanged);
             account.hub.notices.changed(To::Everyone);
         }
-        WorksFor::Chat(_) => {}
+        WorksFor::Chat(_) | WorksFor::Group(_) => {}
     }
 }
 

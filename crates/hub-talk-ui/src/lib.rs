@@ -24,7 +24,7 @@ use hub_client::{
 };
 use hub_elements_ui::written::Writings;
 use hub_ui::{
-    ActiveStyle, Avatar, Button, EmojiPicker, Icon, Link, PickedEmoji, StyledText, flyout, go_on_with, smooth, well,
+    ActiveStyle, Avatar, Button, EmojiPicker, Icon, Link, PickedEmoji, StyledText, flyout, go_on_with, pt, smooth, well,
 };
 use jiff::Timestamp;
 use std::{
@@ -390,11 +390,11 @@ impl Conversation {
             .aria_label("Comment")
             .text_color(c.text)
             .text_size(style.metrics.body)
-            .line_height(px(20.));
+            .line_height(pt(20.));
         // The one of the field has the colors of the app, also where it stands on a photo.
         let placeholder = is_empty.then(|| {
             let place = div().absolute().top(SPACE.1).left(SPACE.0).right_0();
-            place.truncate().line_height(px(20.)).text_color(c.text_tertiary).child("Write a comment")
+            place.truncate().line_height(pt(20.)).text_color(c.text_tertiary).child("Write a comment")
         });
         let picker = self.emoji.as_ref().map(|(picker, _)| picker.clone());
         let emoji = flyout(

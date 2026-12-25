@@ -19,7 +19,7 @@ use gpui_kit::{
 use hub_app::online;
 use hub_client::protocol::ai::page::Device;
 use hub_local::{Held, Press, Sight, Size, View, size};
-use hub_ui::{ActiveStyle, AssistantIcon, Button, Icon, StyledText};
+use hub_ui::{ActiveStyle, AssistantIcon, Button, Icon, StyledText, high};
 use image::Frame;
 use tokio::sync::broadcast::error::RecvError;
 use uuid::Uuid;
@@ -330,7 +330,7 @@ impl Preview {
                     .min_w_0()
                     .items_center()
                     .gap(px(8.))
-                    .h(px(30.))
+                    .h(high(30.))
                     .px(px(12.))
                     .rounded_full()
                     .bg(c.subtle_hover)

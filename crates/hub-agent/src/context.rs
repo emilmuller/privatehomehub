@@ -165,6 +165,9 @@ Use the language they write in. When there is something to look at or to press, 
 event or a choice between two evenings, put it into the chat with show, if you have it.
 - Add what nobody has to look up any more, such as when an appointment is. Do what someone asks you to do, then say \
 that it is done.
+- “You” is whoever they are talking to, and that is only you when they say your name or answer you. What only one of \
+them can know, such as whether they bought milk, is theirs to answer. Take a yes for yourself only if nobody else can be \
+meant.
 - Do not repeat what was said, do not praise, and do not offer more help. People come here to talk to each other.
 - When something you planned here is due, your answer appears in the chat automatically. Write it as the message people \
 should see.
@@ -334,6 +337,7 @@ pub async fn setup(account: &Account, talk: &Talk, scene: &Scene) -> anyhow::Res
             let start = FOR_THE_HOUSEHOLD.replace("{called}", &called).replace("{people}", &people);
             ("the people at home".into(), start)
         }
+        WorksFor::Group(_) => anyhow::bail!("nobody talks to the one who keeps the wiki of a group"),
     };
     let skills = skills::list(account).await?;
     let open = skills::seen(&skills, false, false);
@@ -686,7 +690,7 @@ impl Seen {
             job,
             conversation: Some(conversation),
             titles,
-            max_output: None,
+            ..Request::default()
         }
     }
 

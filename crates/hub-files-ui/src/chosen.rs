@@ -5,7 +5,7 @@ use std::{collections::HashSet, ops::Deref};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ClickEvent, ElementId, Hsla, Role, Window, div, px, white};
 use hub_client::{Error, Session};
-use hub_ui::{ActiveStyle, Button, Icon, StyledText};
+use hub_ui::{ActiveStyle, Button, Icon, StyledText, high};
 use uuid::Uuid;
 
 #[derive(Default)]
@@ -124,7 +124,7 @@ pub fn bar(
         .flex()
         .items_center()
         .gap(px(6.))
-        .h(px(44.))
+        .h(high(44.))
         .pl(px(16.))
         .pr(px(8.))
         .rounded(px(12.))

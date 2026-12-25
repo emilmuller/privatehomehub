@@ -16,7 +16,7 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, Button, Choice, Field, Icon, Kind, NameForm, Notice, Picked, StyledText, Tone, Toolbar, ask_name,
+    ActiveStyle, Button, Choice, Field, Icon, Kind, NameForm, Notice, Picked, StyledText, Tone, Toolbar, ask_name, pt,
     screen, smooth, switch,
 };
 use uuid::Uuid;
@@ -281,7 +281,7 @@ impl Editor {
                             .flex_none()
                             .w(px(38.))
                             .font_family(style.mono_font.clone())
-                            .text_size(px(12.))
+                            .text_size(pt(12.))
                             .text_color(c.accent_text)
                             .child(mark),
                     )
@@ -344,8 +344,8 @@ impl Render for Editor {
                         .child(
                             Textarea::new(&self.text)
                                 .appearance(false)
-                                .text_size(px(14.))
-                                .line_height(px(23.))
+                                .text_size(pt(14.))
+                                .line_height(pt(23.))
                                 .aria_label("Text"),
                         ),
                 )

@@ -10,7 +10,7 @@ use gpui_kit::{
 use hub_app::{Account, failure, online, open, words::length};
 use hub_chat_ui::bubble::Side;
 use hub_client::messenger::Attachment;
-use hub_ui::{ActiveStyle, Button, Icon, StyledText, motion::Rise, progress_ring, progress_ring_on};
+use hub_ui::{ActiveStyle, Button, Icon, StyledText, high, motion::Rise, progress_ring, progress_ring_on, pt};
 use uuid::Uuid;
 
 use crate::{photo, pictures::Pictures, voices::Voices};
@@ -154,7 +154,7 @@ impl Files {
             .id(("voice-waves", id))
             .role(Role::Slider)
             .aria_label("Position")
-            .h(px(28.))
+            .h(high(28.))
             .w_full()
             .cursor_pointer()
             .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
@@ -215,8 +215,8 @@ impl Files {
                         .items_center()
                         .justify_between()
                         .h(px(17.))
-                        .text_size(px(12.))
-                        .line_height(px(17.))
+                        .text_size(pt(12.))
+                        .line_height(pt(17.))
                         .text_color(ink.opacity(0.7))
                         .child(time)
                         .children(speed),
@@ -309,8 +309,8 @@ impl Files {
                 .py(px(2.))
                 .rounded_full()
                 .bg(gpui_kit::black().opacity(0.55))
-                .text_size(px(11.5))
-                .line_height(px(17.))
+                .text_size(pt(11.5))
+                .line_height(pt(17.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(gpui_kit::white())
                 .child(length(seconds as f32))
@@ -358,7 +358,7 @@ impl Files {
             .w(px(290.))
             .pl(px(12.))
             .pr(px(6.))
-            .h(px(58.))
+            .h(high(58.))
             .rounded(px(15.))
             .bg(ink.opacity(0.07))
             .hover(|this| this.bg(ink.opacity(0.12)))
@@ -374,11 +374,11 @@ impl Files {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .child(div().text_size(px(14.)).line_height(px(19.)).truncate().child(file.name.clone()))
+                    .child(div().text_size(pt(14.)).line_height(pt(19.)).truncate().child(file.name.clone()))
                     .child(
                         div()
-                            .text_size(px(12.))
-                            .line_height(px(16.))
+                            .text_size(pt(12.))
+                            .line_height(pt(16.))
                             .text_color(ink.opacity(0.65))
                             .child(hub_app::words::size(file.size as i64)),
                     ),

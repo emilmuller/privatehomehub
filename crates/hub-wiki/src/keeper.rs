@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use hub_index::{Audience, Key, OUTSIDE, is_private};
+use hub_index::{Audience, Key, OUTSIDE, Thing, is_private};
 use jiff::{SignedDuration, Timestamp, civil::Date, tz::TimeZone};
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use uuid::Uuid;
@@ -323,6 +323,7 @@ impl Wiki {
 
     async fn thing(&self, key: &Key, sight: Sight) -> Result<Known> {
         let things = self.index().things(&self.reader, std::slice::from_ref(key)).await.map_err(WikiError::Source)?;
+        let is_private = |thing: &Thing| !self.is_shared && is_private(thing);
         let thing = things.into_iter().map(|(_, thing)| thing).find(|thing| sight == Sight::All || !is_private(thing));
         let thing = thing.ok_or_else(no_source)?;
         Ok(Known {
@@ -418,8 +419,14 @@ struct Pen<'a> {
 
 impl Pen<'_> {
     async fn hold(&mut self, draft: &mut Draft) -> Result<()> {
-        for (at, (_, known)) in self.known.iter().enumerate() {
-            let Ok(known) = known else { continue };
+        let known = self.known.iter().enumerate();
+        let mut known: Vec<_> = known.filter_map(|(at, (_, known))| Some((at, known.as_ref().ok()?))).collect();
+        // Two who write at once wait for each other to add the same source. In the same order, one of them is always first.
+        known.sort_by(|(_, one), (_, other)| {
+            let key = |known: &Known| (known.source.part.clone(), known.source.thing);
+            key(one).cmp(&key(other))
+        });
+        for (at, known) in known {
             let source = match known.is_there {
                 true => known.source.id,
                 false => sources::add(&mut draft.tx, &known.source).await?,
@@ -444,6 +451,20 @@ impl Pen<'_> {
                 let line = self.new_line(draft, text, cites, None)?;
                 let line = NewLine { gap: *gap, against, check_on: *check_on, ..line };
                 Ok(Some(draft.add(place, line).await?))
+            }
+            // What somebody wrote stays, and what is known from elsewhere is a line against it.
+            Step::Replace { number, text, cites, check_on }
+                if heading(text).is_none() && self.is_theirs(self.line(draft, *number)?, cites) =>
+            {
+                let by = self.line(draft, *number)?.by_name.clone();
+                let (at, against) = (Place::Behind(*number), Some(*number));
+                let (text, cites, check_on) = (text.clone(), cites.clone(), *check_on);
+                let add = Step::Add { at, text, gap: false, cites, against, check_on };
+                let added = Box::pin(self.step(draft, &add)).await?;
+                self.notes.extend(added.map(|new| {
+                    format!("Line {number} is by {by}, so it stays. Line {new} is against it, until a person decides.")
+                }));
+                Ok(added)
             }
             Step::Replace { number, text, cites, check_on } => {
                 let before = self.own_line(draft, *number, cites)?.clone();
@@ -508,15 +529,19 @@ impl Pen<'_> {
         Ok(line)
     }
 
-    fn may_change(&self, line: &Line, what: &str, cites: &[Cite]) -> Result<()> {
-        // They have said something else since.
+    /// Whether a person wrote it who has not said anything else since.
+    fn is_theirs(&self, line: &Line, cites: &[Cite]) -> bool {
         let is_newer = |known: &Known| {
             let source = &known.source;
             let is_later = source.said_at.is_some_and(|at| at.to_jiff() > line.made_at.to_jiff());
             source.kind == "memo" && source.said_by == line.by_person && is_later
         };
         let mut named = self.known.iter().filter(|(evidence, _)| cites.iter().any(|cite| cite.evidence == *evidence));
-        if line.by_person.is_some() && !named.any(|(_, known)| known.as_ref().is_ok_and(is_newer)) {
+        line.by_person.is_some() && !named.any(|(_, known)| known.as_ref().is_ok_and(is_newer))
+    }
+
+    fn may_change(&self, line: &Line, what: &str, cites: &[Cite]) -> Result<()> {
+        if self.is_theirs(line, cites) {
             return Err(refused(format!(
                 "{what} is by {name}. Only a memo of what {name} said later can change that. If something else says \
                  otherwise, add a line against it",

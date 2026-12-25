@@ -41,6 +41,11 @@ pub struct Config {
     #[arg(long, env = "HOMEHUB_GUEST_PAGE", global = true, value_name = "URL")]
     pub guest_page: Option<String>,
 
+    /// Meeting links lead to no public relay, so that nothing goes out into the internet for them. They only work with a
+    /// relay of your own then.
+    #[arg(long, env = "HOMEHUB_GUESTS_ONLY_HERE", global = true)]
+    pub guests_only_here: bool,
+
     /// Do not tell other devices on the same network that there is a hub here. They have to know its address then.
     #[arg(long, env = "HOMEHUB_UNLISTED", global = true)]
     pub unlisted: bool,
@@ -136,12 +141,12 @@ impl Config {
 
     /// How people without an account reach this hub. `key` is what relays know it by.
     pub(crate) fn for_guests(&self, key: [u8; 32]) -> ForGuests {
-        let relays = match (self.homes_only_here, self.relays.is_empty()) {
+        let relays = match (self.guests_only_here, self.relays.is_empty()) {
             (_, false) => self.relays.clone(),
             (false, true) => RELAYS.map(Into::into).to_vec(),
             (true, true) => Vec::new(),
         };
-        let servers = if self.homes_only_here { Vec::new() } else { SERVERS.map(Into::into).to_vec() };
+        let servers = if self.guests_only_here { Vec::new() } else { SERVERS.map(Into::into).to_vec() };
         ForGuests { key, relays, servers, page: self.guest_page.clone() }
     }
 
@@ -166,6 +171,7 @@ impl Config {
             relays,
             homes_only_here,
             guest_page,
+            guests_only_here,
             unlisted,
             apps_listen,
             apps_addresses,
@@ -209,6 +215,7 @@ impl Config {
         let switches = [
             ("unlisted", unlisted),
             ("homes-only-here", homes_only_here),
+            ("guests-only-here", guests_only_here),
             ("no-photo-search", no_photo_search),
             ("no-photo-reading", no_photo_reading),
             ("no-search-model", no_search_model),

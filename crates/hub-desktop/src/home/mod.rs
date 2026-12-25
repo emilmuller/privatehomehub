@@ -26,11 +26,12 @@ use hub_day_ui::{Folded, Today, Whole};
 use hub_files_ui::PhotoOfTheDay;
 use hub_messages_ui::SharingPill;
 use hub_screens_ui::Screens;
-use hub_ui::{ActiveStyle, Backdrop, RightClickMenu, Shape, flow, has_scene, melt, over_photo, smooth};
+use hub_ui::{ActiveStyle, Backdrop, RightClickMenu, Shape, flow, has_scene, mark, melt, over_photo, smooth};
 
 use crate::{
     apps,
     desktop::Going,
+    look,
     remember::{self, Person},
     updates,
 };
@@ -182,12 +183,15 @@ impl Home {
         }
         let things = self.front.read(cx).things();
         let behind = things.iter().find(|placed| placed.size == HomeSize::Background).map(|placed| placed.thing.kind);
+        look::set_scene_on_home(behind == Some(HomeKind::Theme), cx);
         let pixels = window.viewport_size().width.as_f32() * window.scale_factor();
         let photo = match behind {
             Some(HomeKind::Photo) => match self.photo.update(cx, |photo, cx| photo.scene(pixels, cx)) {
                 Some(scene) => Some(scene),
                 // It is on its way.
-                None if !self.photo.read(cx).is_empty() => return,
+                None if !self.photo.read(cx).is_empty() => {
+                    return self.backdrop.update(cx, |backdrop, cx| backdrop.wait_for_photo(window, cx));
+                }
                 None => None,
             },
             _ => None,
@@ -196,7 +200,7 @@ impl Home {
         self.is_on_picture = photo.is_some() || (behind == Some(HomeKind::Theme) && has_scene(cx));
         // How a photo lies in the window depends on where the page begins, so they come together.
         if photo.is_some() && !self.is_there {
-            return self.backdrop.update(cx, |backdrop, _| backdrop.wait_for_photo());
+            return self.backdrop.update(cx, |backdrop, cx| backdrop.wait_for_photo(window, cx));
         }
         let is_on_picture = self.is_on_picture;
         self.backdrop.update(cx, |backdrop, cx| match is_on_picture {
@@ -268,6 +272,7 @@ impl Home {
         let was_there = self.is_there;
         self.is_there |= self.patient_until.is_some_and(|until| is_all || Instant::now() >= until);
         if self.is_there && !was_there {
+            mark("Home has its first page");
             cx.defer_in(window, Self::set_the_scene);
         }
         self.is_there.then(|| page.into_any_element())

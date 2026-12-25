@@ -1613,6 +1613,17 @@ smart-home: lit-home house-wifi home-assistant home-automation
   ^deep w2 line 2.6,11.4 12,3~0.8 21.4,11.4
   amber circle 12,13.6 3.4
   white w1.5 line 10.8,19 13.2,19
+window-pane: house-window window-open window-closed casement
+  *ink rect 4.5,3 19.5,18.5 1.2
+  accent line 12,3 12,18.5
+  accent line 4.5,10.7 19.5,10.7
+  ink line 2.8,21 21.2,21
+  blue rect 3.5,1.5 20.5,20 1.2
+  white rect 5.5,3.5 11.1,9.6 0.4
+  ice rect 12.9,3.5 18.5,9.6 0.4
+  ice rect 5.5,11.4 11.1,18 0.4
+  sky rect 12.9,11.4 18.5,18 0.4
+  ^deep w2.4 line 2.6,21 21.4,21
 blinds: curtains shutters roller-blind shades
   ink line 3,3.5 21,3.5
   *ink line 5,3.5 5,16~0.8 19,16~0.8 19,3.5
@@ -1951,6 +1962,11 @@ edit: pencil pen pencil-line write
 compose: square-pen new-message
   ink line 11,4 4,4~2.5 4,20~2.5 20,20~2.5 20,13
   *accent shape 18.5,2.5~1.5 21.5,5.5~1.5 13,14 9.5,14.5~0.5 10,11
+text-size: a-large-small font-size
+  ink line 2.5,18.5 7.75,5 13,18.5
+  ink line 4.45,13.6 11.05,13.6
+  *accent line 14.5,18.5 18,9.5 21.5,18.5
+  *accent line 15.7,15.5 20.3,15.5
 rename: text-cursor-input text-cursor
   *ink line 13,7 3,7~2 3,17~2 13,17
   ink line 20,7 21,7~1.5 21,17~1.5 20,17

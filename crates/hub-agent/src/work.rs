@@ -1010,6 +1010,9 @@ impl Thread {
     fn can_be_asked(&self, work: &Work) -> std::result::Result<(), Failure> {
         let why = if self.account.chat().is_some() && work.talk.shown.kind != ConversationKind::Chat {
             "This needs permission, and nobody can give it here. Do without, or ask in the chat."
+        } else if work.is_tidying() {
+            "Not everyone who could see this may know what it is about, and nobody can be asked now. Only put it where you \
+             write by yourself, with visible_to left out."
         } else if work.is_unasked() {
             "Nobody has asked for this, so nobody is asked to allow it. Do without, or make it a part of what you suggest."
         } else if matches!(self.account.works_for, WorksFor::Home) {

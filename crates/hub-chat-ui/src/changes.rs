@@ -11,7 +11,7 @@ use hub_client::protocol::ai::{
     computer::{ChangeKind, FileChange},
 };
 use hub_local::{Step, Undone};
-use hub_ui::{ActiveStyle, Button, FileIcon, Icon, Kind, StyledText, paper, smooth};
+use hub_ui::{ActiveStyle, Button, FileIcon, Icon, Kind, StyledText, high, paper, smooth};
 use uuid::Uuid;
 
 use crate::{
@@ -244,7 +244,7 @@ impl Card {
             .flex()
             .items_center()
             .gap(px(10.))
-            .h(px(40.))
+            .h(high(40.))
             .pl(px(14.))
             .pr(px(6.))
             .child(div().text_strong(&style).text_color(if is_undone { c.text_tertiary } else { c.text }).child(words))
@@ -279,7 +279,7 @@ impl Card {
             .flex()
             .items_center()
             .gap(px(10.))
-            .h(px(32.))
+            .h(high(32.))
             .px(px(10.))
             .mx(px(4.))
             .rounded(px(8.))

@@ -12,7 +12,7 @@ use hub_client::protocol::{
     calendar::{AgendaRequest, Look, Occurrence},
 };
 use hub_files_ui::{Fill, arrange, show_photos};
-use hub_ui::{ActiveStyle, Icon, StyledText};
+use hub_ui::{ActiveStyle, Icon, StyledText, pt};
 use jiff::civil::Date;
 use uuid::Uuid;
 
@@ -120,7 +120,7 @@ fn sign(icon: Icon, words: String) -> gpui_kit::Div {
         .rounded_full()
         .bg(black().opacity(0.55))
         .text_color(white())
-        .text_size(px(11.))
+        .text_size(pt(11.))
         .font_weight(FontWeight::MEDIUM)
         .child(icon.size(px(11.)).plain().text_color(white()))
         .child(words)

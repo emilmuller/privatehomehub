@@ -1788,7 +1788,11 @@ async fn the_keeper_has_to_do_what_it_says() {
     let hub = TestHub::start().await;
     let emil = owner(&hub).await;
     let model = model(&emil, 100_000, |seen| match seen.last() {
-        letter if letter.contains("No line of the wiki rests on these") => {
+        // It says so once more, although the wiki shows that it is not true.
+        letter if letter.contains("No line of the wiki rests on these") && !letter.contains("Nothing was written") => {
+            say("I have added the plate to the page The car, and the rest belongs on no page.")
+        }
+        letter if letter.contains("Nothing was written") => {
             assert!(letter.contains("): Service.txt") && letter.contains("It rains today"), "{letter}");
             let source = json!({ "id": id_in(&letter, "plate"), "quote": "the plate EL 41822" });
             let step = json!({ "do": "add", "under": "Papers", "text": "Plate EL 41822", "sources": [source] });
@@ -1796,7 +1800,12 @@ async fn the_keeper_has_to_do_what_it_says() {
                                "why": "It was new" });
             Say { calls: vec![("write_page", page)], ..Say::default() }
         }
-        _ if seen.last_is_result() => say("The plate is on the page now. The weather is not worth a page."),
+        _ if seen.last_is_result() => {
+            let [rain, service] = ["It rains today", "Service.txt"].map(|words| id_in(&seen.all(), words));
+            say(&format!(
+                "The plate is on the page now.\n- No page: {rain}, only true today\n- No page: {service}, old"
+            ))
+        }
         _ => say("I made the page The car and wrote down the plate."),
     })
     .await;
@@ -1833,8 +1842,110 @@ async fn the_keeper_has_to_do_what_it_says() {
     tokio::time::sleep(Duration::from_secs(1)).await;
     let seen = model.seen.lock().unwrap();
     let of_the_keeper = seen.iter().filter(|seen| seen.to_string().contains("you maintain the wiki of a family"));
-    assert_eq!(of_the_keeper.count(), 3);
+    assert_eq!(of_the_keeper.count(), 4);
     drop(seen);
+    hub.running.stop().await.unwrap();
+}
+
+/// What only Anna and Emil know ends up on the pages of the wiki that they share. Whoever keeps it sees nothing else that is
+/// not for everybody, and nobody else hears of it.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_wiki_of_a_group_has_a_keeper_of_its_own() {
+    let hub = TestHub::start().await;
+    let (emil, anna, leo) = family_with_leo(&hub).await;
+    let is_theirs = |seen: &Seen| Seen::text(&seen.messages()[0]).contains("the wiki that Anna and Emil Müller share");
+    let model = at_home_and_away(&emil, move |seen| {
+        if !is_theirs(seen) || seen.last_is_result() {
+            return say("Everything is in order.");
+        }
+        let letter = seen.last();
+        if letter.contains("No line of the wiki rests on these") {
+            return say("The rest is not worth a page.");
+        }
+        let (memo, file) = (id_in(&letter, "a trip to Rome"), id_in(&letter, "Tickets.txt"));
+        let line = |text: &str, id: &str, quote: &str| {
+            json!({ "do": "add", "under": "Present", "text": text, "sources": [{ "id": id, "quote": quote }] })
+        };
+        let steps = [
+            line("Leo gets a trip to Rome", &memo, "Leo gets a trip to Rome"),
+            line("The train leaves at 9:40", &file, "The train to Rome leaves at 9:40"),
+        ];
+        let page = json!({ "name": "Leo's birthday", "folder": "Plans", "steps": steps, "why": "It was new" });
+        let mut for_all = page.clone();
+        for_all["visible_to"] = "home".into();
+        let look = |words: &str| ("search", json!({ "query": words }));
+        let read = ("read_document", json!({ "id": file }));
+        let calls = vec![look("boiler"), look("code of the safe"), read, ("write_page", for_all), ("write_page", page)];
+        Say { calls, ..Say::default() }
+    })
+    .await;
+    // Everybody else is fine with the model outside, but Anna wants hers to stay at home.
+    let mut settings = emil.ai().settings().await.unwrap();
+    settings.models.reverse();
+    emil.ai().change_settings(&settings).await.unwrap();
+    anna.ai().choose_model(Some("Home".into())).await.unwrap();
+
+    let group = emil.choose_people(None, vec![anna.me().await.unwrap().person.id]).await.unwrap().id;
+    let of = Audience::Circle(group);
+    let memo = |of: Audience, text: &str| NewWikiMemo { of, text: text.into() };
+    emil.add_wiki_memo(&memo(Audience::Home, "The boiler is from 2019")).await.unwrap();
+    for session in [&emil, &anna] {
+        session.add_wiki_memo(&memo(Audience::Private, "The code of the safe is quetzal")).await.unwrap();
+    }
+    emil.add_wiki_memo(&memo(of, "Leo gets a trip to Rome")).await.unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let tickets = folder.path().join("Tickets.txt");
+    std::fs::write(&tickets, "The train to Rome leaves at 9:40").unwrap();
+    anna.upload(&tickets, of, None, |_| {}).await.unwrap();
+    for _ in 0..100 {
+        if !emil.search(None, "train", None).await.unwrap().files.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    tokio::time::sleep(Duration::from_secs(1)).await;
+
+    for session in [&leo, &anna] {
+        session.ai().tidy().await.unwrap();
+    }
+    let pages = async |session: &Session| -> Vec<(Audience, String)> {
+        session.wiki().await.unwrap().into_iter().map(|card| (card.of, card.name)).collect()
+    };
+    for _ in 0..100 {
+        if !pages(&emil).await.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let letters: String = model.seen.lock().unwrap().iter().cloned().map(|seen| Seen(seen).all()).collect();
+    assert_eq!(pages(&emil).await, [(of, "Leo's birthday".to_owned())], "{letters}");
+    assert_eq!(pages(&anna).await, pages(&emil).await);
+    assert_eq!(pages(&leo).await, []);
+    let card = anna.wiki().await.unwrap().remove(0);
+    let page = anna.wiki_page(of, card.id).await.unwrap();
+    let lines: Vec<&str> = page.lines.iter().map(|line| &*line.text).collect();
+    assert_eq!(lines, ["## Present", "Leo gets a trip to Rome", "The train leaves at 9:40"]);
+
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let seen: Vec<Seen> = model.seen.lock().unwrap().iter().cloned().map(Seen).collect();
+    let (theirs, others): (Vec<_>, Vec<_>) = seen.into_iter().partition(is_theirs);
+    assert!(theirs.iter().all(|seen| seen.0["model"] == "home"), "Anna is one of them");
+    let results: String = theirs.iter().map(Seen::all).collect();
+    assert!(results.contains("The boiler is from 2019") && results.contains("The train to Rome"), "{results}");
+    assert!(results.contains("nobody can be asked now"), "{results}");
+    assert!(!results.contains("quetzal"), "{results}");
+    assert!(others.iter().any(|seen| seen.all().contains("quetzal")), "their own keepers know it");
+    assert!(!others.iter().any(|seen| seen.all().contains("Rome")));
+
+    // When nobody is left in a group, nothing of it stays.
+    let rose = emil.add_person("Rose").await.unwrap().id;
+    let group = emil.choose_people(Some("Garden".into()), vec![rose]).await.unwrap().id;
+    emil.add_wiki_memo(&memo(Audience::Circle(group), "The okapi eats the roses")).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_ne!(stands_in(&hub, "okapi").await, Vec::<String>::new());
+    emil.change_circle(group, "Garden".into(), vec![rose]).await.unwrap();
+    emil.remove_person(rose).await.unwrap();
+    assert_eq!(stands_in(&hub, "okapi").await, Vec::<String>::new());
     hub.running.stop().await.unwrap();
 }
 
@@ -1848,6 +1959,11 @@ async fn an_answer_that_is_cut_off_does_not_pass_for_a_no() {
     model(&emil, 100_000, move |seen| match seen.last() {
         // Whoever only thinks says nothing before it is over.
         last if last.contains("What is worth keeping") => match has_enough.load(Ordering::SeqCst) {
+            // The hub takes away the thinking then.
+            true if seen.0["reasoning_effort"] != "none" => {
+                assert_eq!(seen.0["reasoning_budget_tokens"], 3000);
+                Say { missing: Some(0), ..Say::default() }
+            }
             true => say("1: The key is under the flower pot"),
             false => Say { missing: Some(0), ..Say::default() },
         },
@@ -2027,7 +2143,7 @@ async fn it_takes_part_in_a_chat_and_keeps_to_what_the_chat_may_know() {
     assert_eq!(notes().await, before);
 
     // Forgetting leaves nothing, and the next word starts from the beginning.
-    agents.forget_room(room.memory).await.unwrap();
+    agents.forget_all_of(room.memory).await.unwrap();
     hear(&room, "When is the dentist?").await;
     let last = model.seen.lock().unwrap().last().unwrap().to_string();
     assert!(!last.contains("note the party"), "{last}");

@@ -14,7 +14,7 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, Button, Card, Field, Icon, Kind, Notice, Segmented, StyledText, Tone, close_dialog, dialog_buttons,
-    dialog_content, motion::Rise, open_dialog, page, page_width, paper, progress_ring, row, smooth,
+    dialog_content, motion::Rise, open_dialog, page, page_width, paper, progress_ring, pt, row, smooth,
 };
 use uuid::Uuid;
 
@@ -530,7 +530,7 @@ impl BackupsPage {
                     .border_1()
                     .border_color(c.control_border)
                     .font_family(style.mono_font.clone())
-                    .text_as_large_as(px(16.))
+                    .text_as_large_as(pt(16.))
                     .child(group)
             };
             div()

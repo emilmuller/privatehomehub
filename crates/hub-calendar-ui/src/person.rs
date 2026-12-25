@@ -9,7 +9,7 @@ use hub_client::{
     Error, Session,
     protocol::{Audience, Person, calendar::*},
 };
-use hub_ui::{ActiveStyle, StyledText};
+use hub_ui::{ActiveStyle, StyledText, high};
 use jiff::{
     Timestamp, ToSpan, ZonedDateTime,
     civil::{Date, Time},
@@ -134,7 +134,7 @@ impl Everybody {
         let nothing = (known.is_some() && lines.is_empty()).then(|| {
             div().px(px(12.)).py(px(8.)).text_body(&style).text_color(style.colors.text_tertiary).child("No events")
         });
-        div().flex().flex_col().h(px(LINE * IN_SHORT as f32)).children(lines).children(nothing)
+        div().flex().flex_col().h(high(LINE) * IN_SHORT as f32).children(lines).children(nothing)
     }
 }
 

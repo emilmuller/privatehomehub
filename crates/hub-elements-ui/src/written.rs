@@ -7,7 +7,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Entity, HighlightStyle, Hsla, Role, StyleRefinement, UnderlineStyle, base::SelectableText, div, px,
 };
-use hub_ui::{ActiveStyle, Icon};
+use hub_ui::{ActiveStyle, Icon, high, pt};
 pub use hub_written::in_words;
 use hub_written::{links, markdown};
 
@@ -57,8 +57,8 @@ impl Writings {
             self.laid.insert(id, Laid { text: text.to_owned(), shown });
         }
         let (size, height) = match self.is_small {
-            true => (style.metrics.body, px(20.)),
-            false => (look::text_size(&style), px(22.)),
+            true => (style.metrics.body, pt(20.)),
+            false => (look::text_size(&style), pt(22.)),
         };
         let links = links(text);
         let pages: Vec<AnyElement> =
@@ -115,12 +115,12 @@ fn page(index: usize, url: &str, ink: Hsla) -> AnyElement {
         .items_center()
         .gap(px(7.))
         .px(px(10.))
-        .h(px(30.))
+        .h(high(30.))
         .rounded(px(10.))
         .bg(ink.opacity(0.09))
         .hover(|this| this.bg(ink.opacity(0.16)))
         .cursor_pointer()
-        .text_size(px(13.))
+        .text_size(pt(13.))
         .on_click(move |_, _, cx| {
             cx.stop_propagation();
             cx.open_url(&url);

@@ -12,7 +12,7 @@ use gpui_kit::component::input::{Editor, EditorState, LineDecoration, LineDecora
 use gpui_kit::prelude::*;
 use gpui_kit::{App, ClipboardItem, Context, Entity, SharedString, Window, div, px};
 use hub_local::{CodeEditor, code_editor};
-use hub_ui::{ActiveStyle, Button, Icon, Segmented, open_beside};
+use hub_ui::{ActiveStyle, Button, Icon, Segmented, open_beside, pt};
 
 use crate::{
     code::{Code, Given},
@@ -180,7 +180,7 @@ impl Render for Exactly {
                 .xsmall()
                 .h(px((lines as f32 + 1.) * 19.).clamp(px(120.), px(520.)))
                 .font_family(style.mono_font.clone())
-                .text_size(px(12.5));
+                .text_size(pt(12.5));
             div().rounded(px(10.)).overflow_hidden().bg(c.code).py(px(12.)).child(editor)
         });
         div()

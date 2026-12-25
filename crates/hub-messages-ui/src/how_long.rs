@@ -4,7 +4,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Context, Entity, EventEmitter, FontWeight, Role, SharedString, Window, div, px};
 use hub_app::HomeAssistant;
 use hub_client::messenger::{Address, Sharing};
-use hub_ui::{ActiveStyle, Button, Icon, StyledText, region, switch};
+use hub_ui::{ActiveStyle, Button, Icon, StyledText, high, region, switch};
 use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 use uuid::Uuid;
 
@@ -114,7 +114,7 @@ impl Render for HowLong {
                 .flex()
                 .items_center()
                 .justify_center()
-                .h(px(30.))
+                .h(high(30.))
                 .rounded_full()
                 .border_1()
                 .border_color(if is_on { c.selected_border } else { c.control_border })

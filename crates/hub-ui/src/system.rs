@@ -39,6 +39,8 @@ pub(crate) struct System {
     pub accent: Accent,
     /// Whether windows get the material of the system behind them.
     pub material: bool,
+    /// How many times as large as usual text should be.
+    pub text: f32,
 }
 
 impl Global for System {}
@@ -50,7 +52,7 @@ impl System {
             Platform::MacOs => 0x007aff,
             Platform::Gnome => 0x3584e4,
         };
-        Self { accent: Accent::from_one(rgb(accent)), material: false }
+        Self { accent: Accent::from_one(rgb(accent)), material: false, text: 1. }
     }
 }
 
@@ -135,13 +137,17 @@ mod windows_11 {
         let (tell, mut told) = mpsc::unbounded();
         let listen = || {
             let settings = UISettings::new()?;
-            let other = tell.clone();
+            let (other, larger) = (tell.clone(), tell.clone());
             settings.ColorValuesChanged(&TypedEventHandler::new(move |_, _| {
                 let _ = tell.unbounded_send(());
                 Ok(())
             }))?;
             settings.AdvancedEffectsEnabledChanged(&TypedEventHandler::new(move |_, _| {
                 let _ = other.unbounded_send(());
+                Ok(())
+            }))?;
+            settings.TextScaleFactorChanged(&TypedEventHandler::new(move |_, _| {
+                let _ = larger.unbounded_send(());
                 Ok(())
             }))?;
             windows::core::Result::Ok(settings)
@@ -173,7 +179,8 @@ mod windows_11 {
         // The material came with version 22H2 of Windows 11, and people can turn it off.
         let is_new =
             ApiInformation::IsApiContractPresentByMajor(&HSTRING::from("Windows.Foundation.UniversalApiContract"), 15)?;
-        Ok(System { accent: Accent { light, dark }, material: is_new && settings.AdvancedEffectsEnabled()? })
+        let material = is_new && settings.AdvancedEffectsEnabled()?;
+        Ok(System { accent: Accent { light, dark }, material, text: settings.TextScaleFactor()? as f32 })
     }
 
     pub fn wants_motion() -> bool {
@@ -217,7 +224,7 @@ mod macos {
         cx.spawn(async move |cx| {
             loop {
                 let color = cx.background_executor().spawn(async { ask() }).await;
-                cx.update(|cx| learn(System { accent: Accent::from_one(rgb(color)), material: false }, cx));
+                cx.update(|cx| learn(System { accent: Accent::from_one(rgb(color)), material: false, text: 1. }, cx));
                 cx.background_executor().timer(AGAIN).await;
             }
         })
@@ -243,11 +250,16 @@ mod macos {
 
 #[cfg(target_os = "linux")]
 mod portal {
+    use std::pin::pin;
+
     use ashpd::desktop::{Color, settings::Settings};
     use futures::StreamExt;
     use gpui_kit::{App, AsyncApp, Hsla, Rgba};
 
     use super::{Accent, System, learn};
+
+    /// How large GNOME shows text. Others that know it answer to the same name.
+    const TEXT: [&str; 2] = ["org.gnome.desktop.interface", "text-scaling-factor"];
 
     /// GNOME, KDE and others answer here.
     pub fn follow(cx: &mut App) {
@@ -257,6 +269,28 @@ mod portal {
             }
         })
         .detach();
+        cx.spawn(async move |cx| {
+            if let Err(error) = listen_for_text(cx).await {
+                tracing::debug!(%error, "this desktop does not say how large text is");
+            }
+        })
+        .detach();
+    }
+
+    async fn listen_for_text(cx: &mut AsyncApp) -> ashpd::Result<()> {
+        let settings = Settings::new().await?;
+        let [group, key] = TEXT;
+        let mut changes = pin!(settings.receive_setting_changed_with_args::<f64>(group, key).await?);
+        let take = |scale: f64| {
+            cx.update(|cx| learn(System { text: scale as f32, ..*cx.global::<System>() }, cx));
+        };
+        take(settings.read(group, key).await?);
+        while let Some(scale) = changes.next().await {
+            if let Ok(scale) = scale {
+                take(scale);
+            }
+        }
+        Ok(())
     }
 
     async fn listen(cx: &mut AsyncApp) -> ashpd::Result<()> {
@@ -277,6 +311,6 @@ mod portal {
         }
         let [r, g, b] = parts.map(|part| part as f32);
         let accent = Accent::from_one(Hsla::from(Rgba { r, g, b, a: 1. }));
-        cx.update(|cx| learn(System { accent, material: false }, cx));
+        cx.update(|cx| learn(System { accent, ..*cx.global::<System>() }, cx));
     }
 }

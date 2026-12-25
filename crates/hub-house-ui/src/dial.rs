@@ -11,7 +11,7 @@ use gpui_kit::{
     AnimationExt, App, Bounds, Context, DragMoveEvent, Empty, Hsla, KeyDownEvent, LineCap, MouseButton, PathBuilder,
     PathStyle, Pixels, Point, Role, SharedString, SpringAnimation, StrokeOptions, Window, canvas, div, point, px,
 };
-use hub_ui::{ActiveStyle, StyledText, motion::TOUCH};
+use hub_ui::{ActiveStyle, StyledText, motion::TOUCH, pt};
 
 const SIZE: f32 = 212.;
 const THICK: f32 = 14.;
@@ -148,7 +148,7 @@ impl RenderOnce for Dial {
                     .flex_col()
                     .items_center()
                     .justify_center()
-                    .child(div().heading(&style, px(46.)).child(big))
+                    .child(div().heading(&style, pt(46.)).child(big))
                     .child(div().text_caption(&style).child(small)),
             )
     }
