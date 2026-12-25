@@ -4,7 +4,7 @@
 //!
 //! Plays ten seconds of silence, records what the speakers play, and says how old each piece is when it comes, how wrong
 //! what the system says about the time is, and how much faster than the computer the clock of the speakers goes. Opens no
-//! microphone.
+//! microphone. On Windows pieces come 10 ms before they are heard, so their age is less than nothing.
 
 use std::{sync::mpsc, thread, time::Duration};
 

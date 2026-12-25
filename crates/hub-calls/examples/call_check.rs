@@ -47,7 +47,12 @@ fn watch(caller: &Caller, place: Place) -> Times {
                 && let Some(image) = pictures.borrow_and_update().clone()
             {
                 let now = Instant::now();
-                noted.lock().unwrap().push((pretend::number(&image), now, (image.width, image.height)));
+                // People see themselves as in a mirror, and the number does not.
+                let number = match place {
+                    Place::Mine => pretend::number(&(*image).clone().mirrored()),
+                    _ => pretend::number(&image),
+                };
+                noted.lock().unwrap().push((number, now, (image.width, image.height)));
             }
             std::thread::sleep(Duration::from_micros(500));
         }
@@ -123,6 +128,9 @@ fn main() {
     };
     let mut all: Vec<Duration> = theirs.iter().filter_map(took).collect();
     all.sort();
+    if all.is_empty() {
+        println!("No picture there is one of those here, so nobody knows how long they took");
+    }
     let part = |share: usize| all.get(all.len() * share / 100).copied().unwrap_or_default();
     println!(
         "From the picture here to the picture there: half within {:?}, 95 % within {:?}, 99 % within {:?}",
