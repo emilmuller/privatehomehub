@@ -10,7 +10,7 @@ use gpui_kit::{
 };
 use hub_app::{app_id, go_to, plain_frame};
 use hub_call_in::Waiting;
-use hub_calls::{CallView, Caller, Devices, Ending, Person, Place, Stage, Trouble, screens};
+use hub_calls::{CallView, Caller, Devices, Ending, Person, Place, Stage, Trouble};
 use hub_ui::{
     ActiveStyle, Avatar, Button, CAN_STAY_ON_TOP, Icon, Link, Picked, Sign, Style, StyledText, TitleBar,
     app_window_options, by_night, colors_of, keep_on_top, motion::GLIDE, open_menu, pt, set_corner, smooth,
@@ -25,6 +25,7 @@ use crate::{
     picture::{Fit, Moving},
     ringing::{GREEN, RED, round},
     settings::CALL_SETTINGS,
+    share::{SOUND, open_share},
     time,
 };
 
@@ -271,10 +272,11 @@ impl CallWindow {
         })
     }
 
-    /// Whoever shares a screen should know it, also when the buttons are out of the way.
+    /// Whoever shares something should know it, also when the buttons are out of the way.
     fn sharing(&self, view: Size<Pixels>, cx: &App) -> Option<AnyElement> {
         let caller = self.seen.as_ref()?.caller.clone();
-        self.call.as_ref().filter(|call| call.giving.screen && self.goodbye.is_none())?;
+        let shared = self.call.as_ref().filter(|_| self.goodbye.is_none())?.sharing.as_ref()?;
+        let words = if shared.is_window { "You're sharing a window" } else { "You're sharing your screen" };
         let style = cx.style();
         let stop = div()
             .id("stop-sharing")
@@ -289,7 +291,7 @@ impl CallWindow {
             .hover(|this| this.bg(hsla(0., 0., 0.88, 1.)))
             .text_color(hsla(0.62, 0.3, 0.16, 1.))
             .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-            .on_click(move |_, _, _| caller.share_screen(None))
+            .on_click(move |_, _, _| caller.share(None))
             .child("Stop");
         let sign = div()
             .occlude()
@@ -305,7 +307,7 @@ impl CallWindow {
             .text_caption(&style)
             .text_color(gpui_kit::white())
             .child(Icon::Named("screen-share").size(px(15.)).plain().text_color(gpui_kit::white()))
-            .when(!self.is_small, |this| this.child("You're sharing your screen"))
+            .when(!self.is_small, |this| this.child(words))
             .child(stop);
         // Beside the title if there is room for both.
         let top = px(if self.is_small || view.width < px(720.) { 44. } else { 6. });
@@ -337,29 +339,13 @@ impl CallWindow {
         cx.notify();
     }
 
-    fn share_screen(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some(seen), Some(call)) = (&self.seen, &self.call) else { return };
-        let caller = seen.caller.clone();
+    /// Asks which screen or window others should see, or stops sharing.
+    fn share(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(calls), Some(call)) = (self.calls.upgrade(), &self.call) else { return };
         if call.giving.screen {
-            return caller.share_screen(None);
+            return calls.read(cx).caller.share(None);
         }
-        let all = cx.background_executor().spawn(async { screens() });
-        cx.spawn_in(window, async move |_, cx| {
-            let all = all.await;
-            let _ = cx.update(|window, cx| match all.as_slice() {
-                [only] => caller.share_screen(Some(only.id.clone())),
-                _ => {
-                    let options =
-                        all.iter().map(|screen| Picked::from(screen.name.clone()).icon(Icon::Named("screen-share")));
-                    let options = options.collect();
-                    let pick = move |index: usize, _: &mut Window, _: &mut App| {
-                        caller.share_screen(all.get(index).map(|screen| screen.id.clone()));
-                    };
-                    open_menu(at, options, pick, window, cx);
-                }
-            });
-        })
-        .detach();
+        open_share(calls, window, cx);
     }
 
     /// Lets somebody choose the microphone, the speakers and the camera.
@@ -380,7 +366,7 @@ impl CallWindow {
                         choices.push((part, id));
                     }
                 }
-                let sound = Picked::from("Share computer sound").icon(Icon::Named("screen-share"));
+                let sound = Picked::from(SOUND).icon(Icon::Named("screen-share"));
                 options.push(sound.chosen(!used.mute_screen).heading("Screen sharing"));
                 options.push(Picked::from("Call settings").icon(Icon::Settings).divided());
                 let pick = move |index: usize, _: &mut Window, cx: &mut App| {
@@ -575,9 +561,8 @@ impl CallWindow {
                 .on_click(move |_, _, _| films.film(!giving.camera));
         let share_color = if giving.screen { cx.style().colors.accent } else { glass };
         let share_name = if giving.screen { "Stop sharing" } else { "Share screen" };
-        let share = round("screen", Icon::Named("screen-share"), share_name, share_color, width).on_click(
-            cx.listener(|this, event: &ClickEvent, window, cx| this.share_screen(event.position(), window, cx)),
-        );
+        let share = round("screen", Icon::Named("screen-share"), share_name, share_color, width)
+            .on_click(cx.listener(|this, _, window, cx| this.share(window, cx)));
         let devices = round("devices", Icon::Named("adjust"), "Audio and video settings", glass, width).on_click(
             cx.listener(|this, event: &ClickEvent, window, cx| this.choose_devices(event.position(), window, cx)),
         );

@@ -27,7 +27,7 @@ use hub_ui::{
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{Account, HubIs, in_use::notice_use, kept, taskbar, test_account, undo};
+use crate::{Account, HubIs, in_use::notice_use, kept, last_heard, taskbar, test_account, undo, words};
 
 /// How the system knows the app. One that keeps its files apart from the real one is another app to it, so that trying
 /// things out changes nothing about what somebody pinned or allowed.
@@ -1525,10 +1525,14 @@ fn window_under(at: Point<Pixels>, window: &Window, cx: &mut App) -> Option<(Any
 
 /// What every window has around what it shows: the font, menus, and a few words while the hub does not answer.
 pub fn frame(content: impl IntoElement, window: &Window, cx: &App) -> gpui_kit::Div {
+    plain_frame(content, window, cx).child(connection_line(cx))
+}
+
+/// Says that the hub does not answer, and from when everything is. Below the page like the status of any other program,
+/// because over it something would be hidden.
+pub fn connection_line(cx: &App) -> impl IntoElement + use<> {
     let style = cx.style();
-    let c = &style.colors;
     let is_looking = *cx.global::<HubIs>() == HubIs::Away && Account::is_in(cx);
-    // Below the page like the status of any other program, because over it something would be hidden.
     let looking = is_looking.then(|| {
         div()
             .flex()
@@ -1537,12 +1541,15 @@ pub fn frame(content: impl IntoElement, window: &Window, cx: &App) -> gpui_kit::
             .h(high(28.))
             .px(px(14.))
             .border_t_1()
-            .border_color(c.divider)
+            .border_color(style.colors.divider)
             .text_caption(&style)
             .child(AssistantIcon::new("looking", px(10.)).working(true))
-            .child(div().min_w_0().truncate().child("Can't connect to your hub. Retrying…"))
+            .child(div().min_w_0().truncate().child(match last_heard(cx) {
+                Some(from) => format!("Can't connect to your hub. Last updated {}. Retrying…", words::at(from)),
+                None => "Can't connect to your hub. Retrying…".into(),
+            }))
     });
-    plain_frame(content, window, cx).child(div().flex_none().w_full().child(smooth("hub-is-away").children(looking)))
+    div().flex_none().w_full().child(smooth("hub-is-away").children(looking))
 }
 
 /// The same for a window that says itself how the connection is.

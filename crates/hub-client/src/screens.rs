@@ -17,7 +17,8 @@ impl Session {
     /// it refuses is for the person.
     pub async fn screen(&self, id: Uuid, touch: &Touch) -> Result<Look, Error> {
         let touch = Touch { time_zone: Some(time_zone()), ..touch.clone() };
-        self.post(&format!("/screens/{id}"), &touch).await
+        let path = format!("/screens/{id}");
+        if touch.act.is_none() { self.ask(&path, &touch).await } else { self.post(&path, &touch).await }
     }
 
     /// What the screens have to say on Home, by their id.

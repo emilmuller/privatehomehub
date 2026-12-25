@@ -68,6 +68,17 @@ pub(crate) fn native(window: &Window) -> Option<windows::Win32::Foundation::HWND
     }
 }
 
+/// The number that Windows has for a window, or `None` on other systems.
+pub fn number_of(window: &Window) -> Option<isize> {
+    #[cfg(target_os = "windows")]
+    return native(window).map(|handle| handle.0 as isize);
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = window;
+        None
+    }
+}
+
 /// Windows that float on the screen without a frame.
 #[derive(Default)]
 struct Floating(HashSet<WindowId>);

@@ -12,8 +12,8 @@ use gpui_kit::{
 };
 
 use crate::{
-    ActiveStyle, Button, Kind, Platform, Style, StyledText, choose::menu_layer, frame::drag_area, glide::glides, smooth::take_to_come,
-    style::wide, system::has_material, window::close_button,
+    ActiveStyle, Button, Kind, Platform, Style, StyledText, choose::menu_layer, frame::drag_area, glide::glides,
+    smooth::take_to_come, style::wide, system::has_material, window::close_button,
 };
 
 actions!(dialog, [CloseDialog]);
