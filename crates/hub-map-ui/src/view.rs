@@ -695,7 +695,7 @@ impl Render for MapView {
                 .collect();
         }
         let waits = (look.is_some() && pictures.is_empty() && !self.is_still).then(|| self.waits(cx));
-        let radius = self.radius;
+        let (radius, accent) = (self.radius, style.colors.accent);
         let frame = look.map(|look| look.frame(size_now, scale));
         let size_then = self.size.clone();
         let this = cx.weak_entity();
