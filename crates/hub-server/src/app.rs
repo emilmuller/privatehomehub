@@ -11,6 +11,7 @@ use hub_apps::Apps;
 use hub_atlas::Atlas;
 use hub_backup::Backups;
 use hub_calendar::Calendars;
+use hub_changes::History;
 use hub_chat_ai::ChatAi;
 use hub_contacts::Contacts;
 use hub_crypto::password::PasswordServer;
@@ -35,7 +36,7 @@ use hub_sources::Sources;
 use hub_updates::Updates;
 use hub_vault::{SignedInDevice, Vault};
 use hub_weather::WeatherService;
-use hub_web::{ApiError, Area, Gate, add_nonce};
+use hub_web::{ApiError, Area, Gate, add_nonce, remember_who};
 use hub_wiki::Wikis;
 use tower_http::trace::TraceLayer;
 use uuid::Uuid;
@@ -62,6 +63,7 @@ pub struct App {
     pub backups: Backups,
     pub calendars: Calendars,
     pub contacts: Contacts,
+    pub history: History,
     pub screens: Screens,
     pub agents: Agents,
     pub messages: Messages,
@@ -157,6 +159,7 @@ pub fn router(app: App) -> Router {
         .merge(manage::router())
         .merge(circles::router())
         .merge(hub_contacts::router())
+        .merge(hub_changes::router())
         .merge(place::router())
         .merge(hub_weather::router())
         .merge(hub_atlas::router())
@@ -194,6 +197,7 @@ pub fn router(app: App) -> Router {
                 .merge(hub_mail::router()),
         )
         .fallback(async || ApiError::not_found())
+        .layer(middleware::from_fn(remember_who))
         .layer(middleware::from_fn_with_state(app.gate.clone(), add_nonce))
         .layer(TraceLayer::new_for_http())
         .with_state(app)
@@ -208,7 +212,8 @@ pub fn outside(app: App) -> Router {
     let features = Router::new()
         .merge(hub_calendar::outside_router())
         .merge(hub_files::outside_router())
-        .merge(hub_agent::outside_router());
+        .merge(hub_agent::outside_router())
+        .layer(middleware::from_fn(remember_who));
     hub_apps::outside(&app.apps, features).layer(TraceLayer::new_for_http()).with_state(app)
 }
 
@@ -220,7 +225,8 @@ pub fn between_homes(app: App) -> Router {
         .merge(hub_files::between_homes())
         .merge(hub_posts::between_homes())
         .merge(hub_calendar::between_homes())
-        .merge(hub_screens::between_homes());
+        .merge(hub_screens::between_homes())
+        .layer(middleware::from_fn(remember_who));
     hub_homes::between_homes(features).layer(TraceLayer::new_for_http()).with_state(app)
 }
 

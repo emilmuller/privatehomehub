@@ -1,10 +1,11 @@
-use hub_wiki::NewMemo;
+use hub_protocol::Audience;
+use hub_wiki::{For, NewMemo};
 use jiff::Timestamp;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use uuid::Uuid;
 
-use super::{Failure, Job, Output, Request, Work, sharing};
+use super::{Failure, Job, Output, Place, Request, Work, sharing};
 use crate::{
     account::WorksFor,
     knowledge::{FOR_THE_HOME, name_of, who_said},
@@ -18,9 +19,9 @@ pub struct RememberInput {
     /// The words of the person that say so, copied exactly from their message.
     #[serde(default)]
     quote: String,
-    /// True for what everybody at home may know. Otherwise only the people of this conversation do.
+    /// Who may know it. Only the people of this conversation when left out.
     #[serde(default)]
-    for_everybody: bool,
+    visible_to: Option<Place>,
     /// The id of the open question that this answers, if there is one.
     #[serde(default)]
     answers: Option<Uuid>,
@@ -42,8 +43,11 @@ impl Job for Remember {
     }
 
     async fn permission(work: &Work, input: &Self::Input) -> Result<Option<Request>, Failure> {
-        let needs_it = input.for_everybody && !work.account.is_the_whole_home();
-        Ok(needs_it.then(|| sharing(work, "Share this with everyone at home?", input.text.clone())).flatten())
+        let spot = match &input.visible_to {
+            Some(place) if !work.account.is_the_whole_home() => place.find(&work.account).await?,
+            _ => return Ok(None),
+        };
+        sharing(work, &[spot], |who| format!("Share this with {who}?"), input.text.clone()).await
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
@@ -73,13 +77,17 @@ impl Job for Remember {
             })?
         };
         let memo = NewMemo { text: input.text, ..said };
-        let whose = match input.for_everybody && account.shelf_of_the_home().is_some() && !work.is_tidying() {
-            true => vec![FOR_THE_HOME],
-            false => account.who_keeps_it(is_private),
+        let whose = match &input.visible_to {
+            Some(place) if !work.is_tidying() => match place.find(account).await?.made(account).await? {
+                Audience::Home if account.shelf_of_the_home().is_some() => vec![FOR_THE_HOME],
+                Audience::Circle(group) => vec![For { whose: hub_index::Audience::Own(group), private: false }],
+                Audience::Home | Audience::Private => account.who_keeps_it(is_private),
+            },
+            _ => account.who_keeps_it(is_private),
         };
         let kept = account.hub.wikis.remember(memo, &whose, &account.zone().await?).await?;
         if let Some(question) = input.answers {
-            for shelf in account.shelves(is_private).await? {
+            for shelf in account.shelves(&work.secrecy()).await? {
                 // It may be one of the other wiki, or settled already.
                 let _ = shelf.wiki.settle_question(question).await;
             }
@@ -115,8 +123,9 @@ impl Job for Forget {
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
-        let memo = work.account.memo(input.id).await?.ok_or_else(|| Failure("There is no such memo".into()))?;
+        let known = work.account.memo(input.id).await?;
+        let (memo, secrecy) = known.ok_or_else(|| Failure("There is no such memo".into()))?;
         work.account.hub.wikis.forget_memo(memo.id).await?;
-        Ok(Output { text: "Removed from memory.".into(), private: memo.private })
+        Ok(Output::new("Removed from memory.", secrecy))
     }
 }

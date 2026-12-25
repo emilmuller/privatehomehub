@@ -144,6 +144,7 @@ flowchart LR
     index --> search
     index --> web
     server --> contacts[hub-contacts]
+    server --> changes[hub-changes]
     server --> wiki[hub-wiki]
     agent --> wiki
     wiki --> index
@@ -190,7 +191,7 @@ flowchart LR
 | `hub-homes` | Homes that are connected with this one: invitations, who can be found, and what each may see |
 | `hub-postgres` | Installs, starts and stops PostgreSQL, creates databases |
 | `hub-vault` | Accounts, devices, passkeys, links to set up, join or recover, and the pictures people chose for themselves |
-| `hub-home` | People, entities, links between them, restore points |
+| `hub-home` | People, entities, links between them, restore points, and who changed which row |
 | `hub-blobs` | Where files are kept: main storage, second copies, archives, and what they cost |
 | `hub-files` | Folders, photos, albums, tags, uploads and previews, and who may see them |
 | `hub-sources` | Keeps the hub connected to other systems with photos, such as Immich |
@@ -247,6 +248,7 @@ flowchart LR
 | `hub-live` | Tells every open app what has changed, the moment it does |
 | `hub-web` | What every web route shares: who is asking, how errors look |
 | `hub-contacts` | How to reach people and businesses: phone numbers, email and addresses, the reader for contact files (vCard), and the birthdays that the calendar gets from it. Those of the family are in the database `home`, private ones in that of the person. |
+| `hub-changes` | Recent changes: makes sentences that people understand of the rows that changed, and says who may undo what. |
 | `hub-wiki` | What the family and each person know, in pages whose every line says where it is known from |
 | `hub-projects` | Projects with the assistant: their name, their instructions, and what of the hub belongs to them |
 | `hub-apps` | Apps that somebody else made: letting them in, what each may do, OAuth |
@@ -385,6 +387,17 @@ Rules:
 - Something private to one person never goes into `home`, because everyone's AI can read `home`. It belongs into that person's own database, which `hub_home::PrivateHomes::open` creates on first use and which looks and behaves like `home`. The AI then gets the connection of the person it works for and no other, so PostgreSQL enforces the privacy and not a prompt.
 - `PrivateHomes` can open everyone's database. Pass on the `PrivateHome` of one account, never the whole thing. The administrator's rights stay inside `hub_postgres::AccountDatabases`.
 - A part of the hub that keeps a database for every account asks for them once, with `AccountDatabases::each`. It gets a `PerAccount`, which opens each database once and never while it is being deleted.
+
+### Recent changes
+
+Restore points are for emergencies: going back takes everything along. For everything smaller, the databases `home` and the private ones write down each row that somebody adds, changes or deletes, as it was before and after (`hub.changes`, by one trigger on every table). So the tables that the AI makes are in it as well, and no feature has to do anything for it.
+
+- **Who.** `Doer` in `hub-home` says who is behind the work that runs right now, and `Home::connection()` tells the database. The gate sets it for every request, and the tools of the assistant do so for whomever they work for. What the hub does by itself, such as fetching a calendar, has no doer and is not written down. Everything that one request or one use of a tool changes is a single change (`deed`).
+- **What not.** A feature leaves out tables that only it cares about, with `Home::leave_out_of_changes`: what was waved off, how far something was read. Skills and wiki pages keep all of their versions, and deleted files are in the trash.
+- **In words.** `hub-changes` makes "Anna changed the event Dentist, Start: 14:15 → 15:00" of the rows, for any table (`words.rs`). What everyone sees comes from `home`, and what is private or in a group only from the databases of whoever asks.
+- **Undo** puts back only what nobody has changed since, and says how many rows stayed. It is written down as well, so it can be redone. People undo what they or their assistant did, administrators also what others did where everyone sees it, and in a group all grown-ups who are in it.
+
+It keeps 30 days. A restore point brings back the list of its own time.
 
 ### Restore points
 

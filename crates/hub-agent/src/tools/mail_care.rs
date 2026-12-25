@@ -18,7 +18,7 @@ use super::{
     Failure, Job, Output, Request, Work, first_words, is_helper,
     mail::{ask, get, mailbox_called, may_send, post, zone},
 };
-use crate::{books::Talk, clock, unasked::Back};
+use crate::{books::Talk, clock, secrecy::Secrecy, unasked::Back};
 
 /// The permission to have rules that keep mail out of somebody's sight.
 const HIDES_MAIL: &str = "mail:rules";
@@ -207,7 +207,7 @@ impl Job for LookAtMailSettings {
                 }
             }
         }
-        Ok(Output { text: parts.join("\n\n"), private: true })
+        Ok(Output::new(parts.join("\n\n"), Secrecy::Own))
     }
 }
 
@@ -469,7 +469,7 @@ impl Job for SaveMailRule {
                 false => " The conversations in the inbox are being checked now.".into(),
             };
         }
-        Ok(Output { text, private: true })
+        Ok(Output::new(text, Secrecy::Own))
     }
 }
 
@@ -548,7 +548,7 @@ impl Job for UnsubscribeFrom {
                 Err(Failure(why)) => format!("- {}: failed. {why}", one.from),
             });
         }
-        Ok(Output { text: lines.join("\n"), private: true })
+        Ok(Output::new(lines.join("\n"), Secrecy::Own))
     }
 }
 

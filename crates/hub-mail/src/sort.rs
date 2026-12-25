@@ -43,7 +43,7 @@ to_answer: true only if a person waits for a written answer from them. Never for
 to_remember: true only if there is a day in the future to put into a calendar: an appointment, something to pay, a \
 trip, a deadline. Never for offers and opening hours.
 scam: true only if it wants to trick them: it pretends to be a bank, a parcel service, an authority, a company or \
-somebody they know to get money, passwords, codes or card details, or to have them open something. Pushy adverts are not \
+someone they know to get money, passwords, codes or card details, or to have them open something. Pushy adverts are not \
 a scam, and neither is a real invoice. A line that begins with \"Warning\" is what the mail server found out about it. A \
 new address alone does not make it a scam.
 rules: the numbers of those rules below that the mail clearly fits, among the ones that its check names. A rule \

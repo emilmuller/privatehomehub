@@ -35,6 +35,7 @@ pub struct Looks(PrivateHomes);
 /// Puts the table of this feature into a private database. Whoever opens one does this before the AI can use it.
 pub async fn furnish(home: Home) -> Result<()> {
     home.leave_out_of_search(&[("theme_choice", &["*"])]).await?;
+    home.leave_out_of_changes(&["theme_choice"]).await?;
     Chosen::open(home).await.map(drop)
 }
 

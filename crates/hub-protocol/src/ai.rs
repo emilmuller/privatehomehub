@@ -346,14 +346,21 @@ pub struct Report {
 pub struct Undone {
     /// How many changes had to stay, because someone has changed the same things since.
     pub stayed: usize,
+    /// How many had to stay because they are in a group that the person is no longer in.
+    #[serde(default)]
+    pub out_of_reach: usize,
 }
 
 impl Undone {
     pub fn in_words(&self) -> String {
-        match self.stayed {
-            0 => "Undone".into(),
-            1 => "Undone, except for 1 change that someone has edited since".into(),
-            stayed => format!("Undone, except for {stayed} changes that someone has edited since"),
+        let changes = |count: usize| if count == 1 { "1 change".into() } else { format!("{count} changes") };
+        let stayed = (self.stayed > 0).then(|| format!("{} that someone has edited since", changes(self.stayed)));
+        let out_of_reach = (self.out_of_reach > 0)
+            .then(|| format!("{} in a group that you're no longer in", changes(self.out_of_reach)));
+        match (stayed, out_of_reach) {
+            (None, None) => "Undone".into(),
+            (Some(one), None) | (None, Some(one)) => format!("Undone, except for {one}"),
+            (Some(one), Some(other)) => format!("Undone, except for {one} and {other}"),
         }
     }
 }
@@ -895,6 +902,8 @@ pub enum Watch {
     Home(String),
     /// A query on the person's private data.
     Private(String),
+    /// A query on the data of a group at home.
+    Group(GroupWatch),
     /// Somebody who shares where they are.
     Person(PersonWatch),
     /// Anything that the hub hears of, in words, such as "the school writes about the trip".
@@ -903,6 +912,12 @@ pub enum Watch {
     New(Vec<String>),
     /// Somebody was asked something.
     Answer(AnswerWatch),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GroupWatch {
+    pub group: Uuid,
+    pub query: String,
 }
 
 /// A question that the AI waits for an answer to.

@@ -9,7 +9,6 @@
 use std::sync::{Arc, RwLock};
 
 use anyhow::Context;
-use hub_ai::{Message, Request};
 use hub_index::Audience;
 use hub_protocol::{
     ai::{AiEvent, Answer, ChatAnswer, ChatStep, Content, ConversationKind, WaitsFor},
@@ -30,6 +29,7 @@ use crate::{
     answer::{self, Composer},
     books::{Body, Books, CallState, NewLetter, Origin, StoredCall, Talk},
     clock, context,
+    secrecy::Secrecy,
     standins::Candidate,
     tools,
 };
@@ -367,13 +367,13 @@ async fn talk(account: &Account, chat: &Chat) -> anyhow::Result<Talk> {
     let is_private = !chat.is_whole_home();
     Ok(match known {
         Some(talk) => {
-            if is_private && !talk.private {
+            if is_private && talk.secrecy.is_open() {
                 // Somebody at home is not in the chat any more.
-                books.mark_private(talk.shown.id).await?;
+                books.mark(talk.shown.id, &Secrecy::Own).await?;
             }
             talk
         }
-        None => books.new_talk(ConversationKind::Chat, None, "The chat", None, None, is_private).await?,
+        None => books.new_talk(ConversationKind::Chat, None, "The chat", None, None, &is_private.into()).await?,
     })
 }
 
@@ -529,18 +529,7 @@ pub(crate) async fn ask(
     instructions: &str,
     question: String,
 ) -> anyhow::Result<String> {
-    let messages = [Message::user(question)];
-    let request = Request {
-        system: instructions,
-        tools: &[],
-        messages: &messages,
-        job,
-        // Some models think before they say that one word.
-        max_output: Some(2000),
-        ..Request::default()
-    };
-    let (_, reply) = account.hub.reply_in_turn(line, &request).await?;
-    Ok(reply.text().trim().to_owned())
+    Ok(account.hub.few_words(line, job, instructions, question).await?)
 }
 
 /// The call that waits for a permission from the chat.

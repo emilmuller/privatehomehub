@@ -35,7 +35,8 @@ use crate::{
     account::Account,
     books::{Books, NewLetter, Origin, Talk},
     chat,
-    tools::{self, Failure, USE_DEVICES, Work},
+    secrecy::Secrecy,
+    tools::{self, Failure, Place, USE_DEVICES, Work},
 };
 
 pub const PATH: &str = "/mcp";
@@ -78,7 +79,8 @@ refers to entities. Call describe_data once before you write SQL, so that you kn
 describe it with COMMENT ON.";
 
 const WITH_PRIVATE: &str = "\
-The database “private” belongs only to the person you work for. Do not put anything from it into home unless they \
+The database “private” belongs only to the person you work for. What they share with only some of the people at home, such \
+as “Anna” or “Anna, Ben”, is in a database with that name. Do not put anything from these into home unless they \
 want that. search and read_page show what the hub's own AI has learned about them.";
 
 const WITHOUT_PRIVATE: &str = "You have no access to private things, so always use the database “home”.";
@@ -160,7 +162,9 @@ impl Server {
         if name == ASK {
             return self.ask(serde_json::from_value(input)?).await;
         }
-        if !self.user.private && input["database"] == "private" {
+        let is_open =
+            |database: &Value| database.as_str().is_none_or(|name| Place::from(name.to_owned()) == Place::Home);
+        if !self.user.private && !is_open(&input["database"]) {
             return Err(Failure("This app has no access to private things. Use the database home.".into()));
         }
         let tool = tools::find(name).ok_or_else(|| Failure(format!("There is no tool called {name}")))?;
@@ -168,8 +172,8 @@ impl Server {
         if name == USE_DEVICES && tool.permission(&work, &input).await?.is_some() {
             return Err(Failure("This needs the person's approval, which only works in the hub's own app".into()));
         }
-        let output = tool.run(&work, &input).await?;
-        if output.private && !self.user.private {
+        let output = work.doer.does(tool.run(&work, &input)).await?;
+        if !output.secrecy.is_open() && !self.user.private {
             return Err(Failure("This app has no access to private things.".into()));
         }
         Ok(output.text)
@@ -197,7 +201,7 @@ impl Server {
         // Whatever the app writes down may repeat something private it has seen.
         let mut work = Work::new(
             self.account.clone(),
-            Talk { shown, head: None, private: true, asks_first: false, about: vec![] },
+            Talk { shown, head: None, secrecy: Secrecy::Own, asks_first: false, about: vec![] },
             Origin::Person,
         );
         work.is_outside = !self.user.private;
@@ -208,7 +212,7 @@ impl Server {
         let books = &self.account.books;
         let id = match input.conversation {
             Some(id) => books.talk(id).await?.ok_or_else(|| Failure("There is no such conversation".into()))?.shown.id,
-            None => books.new_talk(ConversationKind::Chat, None, "", None, None, false).await?.shown.id,
+            None => books.new_talk(ConversationKind::Chat, None, "", None, None, &Secrecy::Open).await?.shown.id,
         };
         match input.task.filter(|task| !task.trim().is_empty()) {
             Some(task) => {

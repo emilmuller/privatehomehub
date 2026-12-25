@@ -1,0 +1,260 @@
+//! Who changed what lately, in words that people understand, and the way back.
+//!
+//! The databases write down every row that somebody changes, see [`hub_home::changes`]. This makes something of it that
+//! people can read, whatever feature or table it is from: what is in the database `home` for everyone, and what is private
+//! or in a group only for those it belongs to.
+
+mod routes;
+mod words;
+
+use std::collections::{HashMap, HashSet};
+
+use hub_home::{Home, HomeError, PrivateHomes, changes::Deed};
+use hub_protocol::{
+    Audience, Person, Role,
+    changes::{Change, Changes, Reverted, UndoneBy},
+};
+use hub_vault::SignedInDevice;
+use jiff::{Timestamp, tz::TimeZone};
+use uuid::Uuid;
+
+pub use routes::router;
+use words::{Names, Row};
+
+/// How many people get at once.
+const PAGE: usize = 40;
+/// Enough to say what it was about.
+const ROWS: usize = 200;
+/// The others are only counted.
+const THINGS: usize = 12;
+
+#[derive(Debug, thiserror::Error)]
+pub enum ChangesError {
+    #[error("there is no such change")]
+    NotFound,
+    /// Shown to people as it is.
+    #[error("{0}")]
+    Refused(&'static str),
+    #[error("only administrators can undo what others did")]
+    NotAllowed,
+    #[error(transparent)]
+    Home(#[from] HomeError),
+    #[error("the database failed")]
+    Database(#[from] sqlx::Error),
+}
+
+pub type Result<T, E = ChangesError> = std::result::Result<T, E>;
+
+/// Who asks.
+#[derive(Debug, Clone, Copy)]
+pub struct Viewer {
+    pub user: Uuid,
+    pub person: Uuid,
+    pub role: Role,
+}
+
+impl From<&SignedInDevice> for Viewer {
+    fn from(device: &SignedInDevice) -> Self {
+        Self { user: device.user_id, person: device.person_id, role: device.role }
+    }
+}
+
+impl Viewer {
+    /// What people did themselves, or the assistant for them, is theirs to undo. Whoever takes care of the hub can undo
+    /// everything that everyone sees, and only a child cannot undo what the assistant did for the whole family. A group
+    /// belongs to all who are in it, so the grown-ups among them can undo everything there.
+    fn may_undo(&self, deed: &Deed, audience: Audience) -> bool {
+        let is_child = self.role == Role::Child;
+        deed.person == Some(self.person)
+            || match audience {
+                Audience::Private => true,
+                Audience::Circle(_) => !is_child,
+                Audience::Home => self.role.is_in_charge() || deed.by_assistant && deed.person.is_none() && !is_child,
+            }
+    }
+}
+
+/// The changes in the databases of the family, of each person and of each group. Cheap to clone.
+#[derive(Clone)]
+pub struct History {
+    family: Home,
+    private: PrivateHomes,
+}
+
+/// What happened in one database.
+struct Part {
+    audience: Audience,
+    deed: Deed,
+}
+
+impl History {
+    pub fn new(family: Home, private: PrivateHomes) -> Self {
+        Self { family, private }
+    }
+
+    /// The databases that somebody can see.
+    async fn homes(&self, viewer: Viewer) -> Result<Vec<(Audience, Home)>> {
+        let circles = self.private.circles().of(viewer.person).into_iter();
+        let private = circles.map(|circle| (Audience::Circle(circle.id), circle.id));
+        let mut homes = vec![(Audience::Home, self.family.clone())];
+        for (audience, owner) in std::iter::once((Audience::Private, viewer.user)).chain(private) {
+            homes.extend(self.private.open_if_there(owner).await?.map(|private| (audience, private.home)));
+        }
+        Ok(homes)
+    }
+
+    /// The newest changes that somebody can see, or those before `before`.
+    pub async fn all(&self, viewer: Viewer, before: Option<Timestamp>, zone: &TimeZone) -> Result<Changes> {
+        let homes = self.homes(viewer).await?;
+        let mut before = before;
+        let mut found = Vec::new();
+        // Some change nothing that people would recognize, and are left out.
+        for _ in 0..5 {
+            let mut parts = Vec::new();
+            let mut next: Option<Timestamp> = None;
+            for (audience, home) in &homes {
+                let deeds = home.deeds(before, PAGE, ROWS).await?;
+                // One database may go further back than the other. What is older than that comes the next time.
+                if deeds.len() == PAGE {
+                    next = next.max(deeds.last().map(|deed| deed.at));
+                }
+                parts.extend(deeds.into_iter().map(|deed| Part { audience: *audience, deed }));
+            }
+            parts.retain(|part| next.is_none_or(|next| part.deed.at >= next));
+            found.extend(self.described(viewer, &homes, parts, zone).await?);
+            before = next;
+            if next.is_none() || found.len() >= PAGE / 2 {
+                break;
+            }
+        }
+        Ok(Changes { changes: found, next: before })
+    }
+
+    async fn described(
+        &self,
+        viewer: Viewer,
+        homes: &[(Audience, Home)],
+        parts: Vec<Part>,
+        zone: &TimeZone,
+    ) -> Result<Vec<Change>> {
+        let people: HashMap<Uuid, Person> =
+            self.family.people().await?.into_iter().map(|person| (person.id, person)).collect();
+        let rows: Vec<Vec<Row>> = parts.iter().map(|part| part.deed.rows.iter().map(Row::read).collect()).collect();
+        let names = self.names(homes, &rows).await?;
+        let mut changes: Vec<Change> = Vec::new();
+        for (Part { audience, deed }, rows) in parts.into_iter().zip(&rows) {
+            let mut things = words::things(rows, &names, zone);
+            if things.is_empty() {
+                continue;
+            }
+            let can_undo = viewer.may_undo(&deed, audience) && deed.how_many <= hub_home::changes::MOST_ROWS;
+            // Something that moved from one database to another is a single change. It says who sees it or saw it, if that
+            // is more than one person.
+            if let Some(known) = changes.iter_mut().find(|change| change.id == deed.id) {
+                known.can_undo &= can_undo;
+                if known.audience == Audience::Private || audience == Audience::Home {
+                    known.audience = audience;
+                }
+                known.more += things.len();
+                continue;
+            }
+            let more = things.len().saturating_sub(THINGS);
+            things.truncate(THINGS);
+            let person = |id: Option<Uuid>| id.and_then(|id| people.get(&id).cloned());
+            let undone = deed.undone.map(|undone| UndoneBy { by: person(undone.by), at: undone.at });
+            changes.push(Change {
+                id: deed.id,
+                at: deed.at,
+                by: person(deed.person),
+                by_assistant: deed.by_assistant,
+                audience,
+                things,
+                more,
+                undone,
+                can_undo,
+            });
+        }
+        changes.sort_by_key(|change| std::cmp::Reverse((change.at, change.id)));
+        Ok(changes)
+    }
+
+    /// What everything is called that these rows mention. What is gone has the name it had in the end.
+    async fn names(&self, homes: &[(Audience, Home)], rows: &[Vec<Row>]) -> Result<Names> {
+        let mut missing: HashSet<Uuid> = rows.iter().flatten().flat_map(Row::mentions).collect();
+        let mut names = Names::default();
+        for (_, home) in homes {
+            let ids: Vec<Uuid> = missing.iter().copied().collect();
+            let mut connection = home.connection().await?;
+            let there: Vec<(Uuid, String, String)> =
+                sqlx::query_as("select id, kind, name from entities where id = any($1)")
+                    .bind(&ids)
+                    .fetch_all(&mut *connection)
+                    .await?;
+            drop(connection);
+            for (id, kind, name) in there {
+                missing.remove(&id);
+                names.of.insert(id, (kind, name));
+            }
+        }
+        if rows.iter().flatten().any(|row| row.table == "screens") {
+            for (_, home) in homes {
+                let first = "select distinct on (screen) id from screens order by screen, id";
+                names
+                    .first_versions
+                    .extend(sqlx::query_scalar::<_, Uuid>(first).fetch_all(&mut *home.connection().await?).await?);
+            }
+        }
+        for (_, home) in homes {
+            let ids: Vec<Uuid> = missing.iter().copied().collect();
+            for (id, kind, name) in home.names_of_deleted(&ids).await? {
+                missing.remove(&id);
+                names.of.insert(id, (kind, name));
+            }
+        }
+        Ok(names)
+    }
+
+    pub async fn undo(&self, viewer: Viewer, id: Uuid) -> Result<Reverted> {
+        self.turn_back(viewer, id, false).await
+    }
+
+    /// Does again what somebody has undone.
+    pub async fn redo(&self, viewer: Viewer, id: Uuid) -> Result<Reverted> {
+        self.turn_back(viewer, id, true).await
+    }
+
+    async fn turn_back(&self, viewer: Viewer, id: Uuid, again: bool) -> Result<Reverted> {
+        let mut found = Vec::new();
+        for (audience, home) in self.homes(viewer).await? {
+            if let Some(deed) = home.deed(id).await? {
+                if !viewer.may_undo(&deed, audience) {
+                    return Err(ChangesError::NotAllowed);
+                }
+                if deed.how_many > hub_home::changes::MOST_ROWS {
+                    return Err(ChangesError::Refused(
+                        "This change is too large to undo. Use a restore point instead.",
+                    ));
+                }
+                found.push((home, deed));
+            }
+        }
+        if found.is_empty() {
+            return Err(ChangesError::NotFound);
+        }
+        let (mut stayed, mut is_done, mut all) = (0, false, 0);
+        for (home, deed) in found {
+            let left = if again { home.redo_deed(id).await? } else { home.undo_deed(id).await? };
+            is_done |= left.is_some();
+            stayed += left.unwrap_or_default();
+            all += deed.how_many;
+        }
+        match is_done {
+            false if again => Err(ChangesError::Refused("Someone has already redone this change.")),
+            false => Err(ChangesError::Refused("Someone has already undone this change.")),
+            true if stayed >= all => {
+                Err(ChangesError::Refused("This can't be undone, because someone has changed it since."))
+            }
+            true => Ok(Reverted { stayed }),
+        }
+    }
+}

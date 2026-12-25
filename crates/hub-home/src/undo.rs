@@ -59,7 +59,7 @@ impl Recorded {
 }
 
 /// Columns that only say when a row was changed.
-const STAMPS: &[&str] = &["updated_at", "changed_at", "edited_at", "modified_at"];
+pub(crate) const STAMPS: &[&str] = &["updated_at", "changed_at", "edited_at", "modified_at"];
 
 /// One row, in the JSON of the database, which knows best how exact a number is.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, FromRow)]

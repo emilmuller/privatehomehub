@@ -10,9 +10,9 @@ use uuid::Uuid;
 
 use crate::{
     MEMOS, PAGES, Result, Wiki, WikiError,
-    check::{Ground, doubt, proven},
+    check::{Doubt, Ground, doubt, proven},
     edit::{Draft, NewLine, Why},
-    page::{Cited, Line, Sight, Source, known_as, sources_by_id, text_of},
+    page::{Cited, Line, Sight, Source, is_the_end_of, known_as, sources_by_id, text_of},
     refused, sources,
     text::heading,
 };
@@ -50,6 +50,7 @@ pub enum Place {
 /// One change to one line.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Step {
+    /// If the page has this line already, that one only gets the sources that it does not have yet.
     Add {
         at: Place,
         text: String,
@@ -79,13 +80,13 @@ pub enum Step {
 pub struct Write {
     /// Nothing for a new one.
     pub page: Option<Uuid>,
-    /// Nothing leaves it as it is, for these four.
+    /// Nothing leaves it as it is, for these four. The folder may stand before the name, as lists of pages show it.
     pub name: Option<String>,
     pub folder: Option<String>,
     /// A new page has to be in a folder.
     pub needs_folder: bool,
     pub always: Option<bool>,
-    /// Without a source of its own, it rests on those of all lines that are written with it.
+    /// Without a source of its own, it rests on the lines of the page.
     pub about: Option<(String, Vec<Cite>)>,
     pub steps: Vec<Step>,
     pub why: String,
@@ -99,9 +100,11 @@ pub struct Write {
 pub struct Written {
     pub page: Uuid,
     pub version: u32,
+    /// Whether anything is different now.
+    pub has_changed: bool,
     /// The numbers of the new lines, in the order of the steps.
     pub lines: Vec<u32>,
-    /// What it should look at once more.
+    /// What it should know about that, or look at once more, in whole sentences.
     pub notes: Vec<String>,
 }
 
@@ -118,6 +121,9 @@ pub struct Due {
 /// Parts of the hub that say what the AI wrote or said. If that were a source, it would prove itself right.
 const OWN_WORDS: [&str; 3] = [PAGES, "skills", "conversations"];
 
+/// How much of a source is repeated to whoever should look at it once more, in characters.
+const LONGEST_REMINDER: usize = 200;
+
 /// Nobody reads the end of a longer page on the web either.
 const LONGEST_WEB_PAGE: usize = 200_000;
 
@@ -132,13 +138,18 @@ struct Known {
 
 impl Wiki {
     /// Changes single lines of a page. Whoever gets an error reads there what is wrong, in words for the AI.
-    pub async fn write(&self, write: Write) -> Result<Written> {
+    pub async fn write(&self, mut write: Write) -> Result<Written> {
         if write.private && self.audience == Audience::Home {
             return Err(refused(
                 "Everyone reads this wiki, and this conversation is private. Write into the person's own",
             ));
         }
         let sight = if write.private { Sight::All } else { Sight::Open };
+        if let Some(path) = write.name.take_if(|name| name.contains('/')) {
+            let folders = self.folders(sight).await?;
+            let (folder, name) = apart(&path, write.folder.as_deref(), &folders);
+            (write.folder, write.name) = (folder.map(str::to_owned), Some(name.to_owned()));
+        }
         let known = self.look_up(&write, sight).await?;
         let mut wrong = Vec::new();
         if write.needs_folder && write.page.is_none() && write.folder.as_deref().is_none_or(str::is_empty) {
@@ -194,7 +205,7 @@ impl Wiki {
             draft.move_to(write.folder.as_deref(), write.name.as_deref(), write.always).await?;
         }
         if draft.about().is_none() && !draft.lines.is_empty() {
-            pen.notes.push("The page does not say what it is about".into());
+            pen.notes.push("The page does not say yet what someone finds there. Add that with about.".into());
         }
         let (page, notes, sources) = (draft.page.id, pen.notes, pen.sources.into_values().collect::<Vec<_>>());
         if draft.lines.is_empty() {
@@ -204,13 +215,18 @@ impl Wiki {
             draft.end_all().await?;
         }
         let why = Why { says: &write.why, private: write.private, sources: &sources };
+        let has_changed = draft.is_changed();
         let version = draft.finish(self, None, why).await? as u32;
-        Ok(Written { page, version, lines, notes })
+        Ok(Written { page, version, has_changed, lines, notes })
+    }
+
+    async fn folders(&self, sight: Sight) -> Result<BTreeSet<String>> {
+        let folders = self.cards(sight).await?.into_iter().map(|card| card.folder);
+        Ok(folders.filter(|folder| !folder.is_empty()).collect())
     }
 
     async fn which_folder(&self, sight: Sight) -> Result<String> {
-        let folders = self.cards(sight).await?.into_iter().map(|card| card.folder).filter(|folder| !folder.is_empty());
-        let folders: BTreeSet<String> = folders.collect();
+        let folders = self.folders(sight).await?;
         Ok(match folders.is_empty() {
             true => {
                 "A new page needs a folder. There are none yet, so take a name that fits more pages to come, such as \
@@ -325,6 +341,14 @@ impl Wiki {
         })
     }
 
+    /// The things in the rest of the hub that lines rest on.
+    pub async fn named_things(&self, sight: Sight) -> Result<HashSet<Uuid>> {
+        let lines = self.seen(self.all_lines().await?, sight, false).await?.lines;
+        let sources: BTreeSet<Uuid> = lines.iter().flat_map(|line| line.cites.iter()).map(|cite| cite.source).collect();
+        let sources = sources_by_id(&sources.into_iter().collect::<Vec<_>>(), &self.pool).await?;
+        Ok(sources.into_values().filter_map(|source| source.thing).collect())
+    }
+
     /// What has to be looked at again by this day.
     pub async fn due(&self, by: Date, sight: Sight) -> Result<Vec<Due>> {
         let mut lines = self.all_lines().await?;
@@ -411,6 +435,9 @@ impl Pen<'_> {
     async fn step(&mut self, draft: &mut Draft, step: &Step) -> Result<Option<i32>> {
         match step {
             Step::Add { at, text, gap, cites, against, check_on } => {
+                if let Some(there) = self.same(draft, text) {
+                    return self.say_again(draft, at, &there.clone(), cites, *check_on).await;
+                }
                 let place = self.place(draft, at).await?;
                 self.behind.insert(at.clone(), place.clone());
                 let against = against.map(|number| self.line(draft, number)).transpose()?.map(|line| line.id);
@@ -503,37 +530,121 @@ impl Pen<'_> {
         Ok(())
     }
 
+    /// The line that says this already. Below the top level, headings such as “2026” may well be there more than once.
+    fn same<'d>(&self, draft: &'d Draft, text: &str) -> Option<&'d Line> {
+        const LOWEST: usize = 2;
+        if !text.contains(char::is_alphanumeric) || heading(text).is_some_and(|level| level > LOWEST) {
+            return None;
+        }
+        let known = |text: &str| known_as(text.trim_end().trim_end_matches('.'));
+        let mut lines = draft.lines.iter().filter(|line| !line.about && (self.is_visible(line) || draft.is_new(line)));
+        lines.find(|line| known(&line.text) == known(text))
+    }
+
+    /// Somebody wants to add a line that is there. If they know it from somewhere else, the line rests on that, too.
+    async fn say_again(
+        &mut self,
+        draft: &mut Draft,
+        at: &Place,
+        line: &Line,
+        cites: &[Cite],
+        check_on: Option<Date>,
+    ) -> Result<Option<i32>> {
+        if heading(&line.text).is_some() {
+            // What comes next belongs under it.
+            let seen = draft.lines.iter().filter(|line| self.is_visible(line) || draft.is_new(line));
+            if let Some(end) = end_of_section(seen, heading_text(&line.text)).map(str::to_owned) {
+                self.behind.insert(at.clone(), end);
+            }
+            return Ok(None);
+        }
+        let number = line.number;
+        let mut all = line.cites.0.clone();
+        // One of the family may write a line without a source, and that is theirs.
+        if !draft.is_new(line)
+            && line.by_person.is_none()
+            && line.private == self.write.private
+            && let Ok(Rests { cited, private, .. }) = self.rests_on(&line.text, cites)
+            && private == line.private
+        {
+            all.extend(cited.into_iter().filter(|new| line.cites.iter().all(|cite| cite.source != new.source)));
+        }
+        if all.len() == line.cites.len() {
+            self.notes.push(format!("Line {number} says “{}” already, so it was not added again.", begin(&line.text)));
+            return Ok(None);
+        }
+        draft.end(line.id).await?;
+        let with_more = NewLine {
+            text: line.text.clone(),
+            gap: line.gap,
+            private: line.private,
+            cites: all,
+            instead_of: Some(line.id),
+            against: line.against,
+            check_on: check_on.or(line.check_on.map(|day| day.to_jiff())),
+            ..NewLine::default()
+        };
+        let now = draft.add(line.place.clone(), with_more).await?;
+        self.behind.insert(Place::Behind(number as u32), line.place.clone());
+        self.notes.push(format!(
+            "Line {number} says “{}” already, so it got the new source instead of a second line. It is line {now} now.",
+            begin(&line.text)
+        ));
+        Ok(Some(now))
+    }
+
+    /// What a line rests on, if that says so.
+    fn rests_on<'s>(&'s self, text: &str, cites: &'s [Cite]) -> Result<Rests<'s>, String> {
+        let mut rests = Rests { cited: Vec::new(), grounds: Vec::new(), private: self.write.private };
+        for cite in cites {
+            let at = self.known.iter().position(|(evidence, _)| *evidence == cite.evidence);
+            let at = at.ok_or_else(|| no_source().to_string())?;
+            let known = self.known[at].1.as_ref().map_err(String::clone)?;
+            rests.private |= known.source.private;
+            let on = known.source.said_at.map(|at| self.write.zone.to_datetime(at.to_jiff()).date());
+            rests.grounds.push(Ground { says: &known.says, quote: &cite.quote, on });
+            rests.cited.push(Cited { source: self.sources[&at], quote: cite.quote.clone(), version: known.version });
+        }
+        proven(text, &rests.grounds)?;
+        Ok(rests)
+    }
+
     fn new_line(&mut self, draft: &Draft, text: &str, cites: &[Cite], before: Option<&Line>) -> Result<NewLine> {
         let text = text.trim_end();
         if text.trim().is_empty() || text.contains('\n') {
             return Err(refused("Every step is about one line. Make several steps of it"));
         }
-        let same = |line: &&Line| line.text == text && before.is_none_or(|before| before.id != line.id);
-        if heading(text).is_none() && text.contains(char::is_alphanumeric) {
-            let mut lines = draft.lines.iter().filter(|line| self.is_visible(line) || draft.is_new(line));
-            if let Some(line) = lines.find(same) {
-                self.wrong.push(format!("Line {} says that already: “{}”", line.number, begin(text)));
-            }
-        } else if cites.is_empty() {
+        let is_statement = heading(text).is_none() && text.contains(char::is_alphanumeric);
+        if !is_statement && cites.is_empty() {
             // It holds other lines together and says nothing.
             return Ok(NewLine { text: text.into(), private: self.write.private, ..NewLine::default() });
         }
-        let mut new = Vec::new();
-        let mut grounds = Vec::new();
-        let mut private = self.write.private;
-        for cite in cites {
-            let at = self.known.iter().position(|(evidence, _)| *evidence == cite.evidence).ok_or_else(no_source)?;
-            let known = self.known[at].1.as_ref().map_err(|why| refused(format!("“{}”: {why}", begin(text))))?;
-            private |= known.source.private;
-            let on = known.source.said_at.map(|at| self.write.zone.to_datetime(at.to_jiff()).date());
-            grounds.push(Ground { says: &known.says, quote: &cite.quote, on });
-            new.push(Cited { source: self.sources[&at], quote: cite.quote.clone(), version: known.version });
+        if let Some(line) = self.same(draft, text).filter(|line| before.is_some_and(|before| before.id != line.id)) {
+            return Err(refused(format!("Line {} says that already: “{}”", line.number, begin(text))));
         }
-        if let Err(wrong) = proven(text, &grounds) {
-            self.wrong.push(format!("“{}”: {wrong}", begin(text)));
-        }
-        self.notes.extend(doubt(text, &grounds).map(|doubt| format!("“{}”: {doubt}", begin(text))));
-        Ok(NewLine { text: text.into(), private, cites: new, ..NewLine::default() })
+        let rests = self.rests_on(text, cites).map_err(|why| refused(format!("“{}”: {why}", begin(text))))?;
+        let Rests { cited, grounds, private } = rests;
+        let doubts = grounds.iter().zip(&cited).filter_map(|(ground, cite)| {
+            let found = doubt(text, ground)?;
+            // Whoever words the line anew has heard of it.
+            let is_known = before.is_some_and(|before| {
+                before.cites.iter().any(|earlier| earlier.source == cite.source)
+                    && doubt(&before.text, ground).as_ref() == Some(&found)
+            });
+            (!is_known).then_some(found)
+        });
+        let doubt = doubts.map(|Doubt { word, sentence }| {
+            let end = sentence.char_indices().nth(LONGEST_REMINDER).map_or(sentence.len(), |(at, _)| at);
+            format!(
+                "“{}” is written. Its source says there: “{}”. If “{word}” changes what the line says, replace the line. \
+                 If not, leave it.",
+                begin(text),
+                &sentence[..end]
+            )
+        });
+        let doubt = doubt.take(1).collect::<Vec<_>>();
+        self.notes.extend(doubt);
+        Ok(NewLine { text: text.into(), private, cites: cited, ..NewLine::default() })
     }
 
     fn is_visible(&self, line: &Line) -> bool {
@@ -541,30 +652,71 @@ impl Pen<'_> {
     }
 
     async fn tell(&mut self, draft: &mut Draft, about: &str, cites: &[Cite]) -> Result<()> {
+        let about = about.trim();
         let before = draft.about().cloned();
         if let Some(line) = &before {
-            if !self.is_visible(line) || line.text == about.trim() {
+            if !self.is_visible(line) || line.text == about {
                 return Ok(());
             }
             self.may_change(line, "What the page is about", cites)?;
         }
-        let steps = self.write.steps.iter().flat_map(|step| match step {
-            Step::Add { cites, .. } | Step::Replace { cites, .. } => cites.as_slice(),
-            Step::Remove { .. } => &[],
-        });
-        let of_the_lines: Vec<Cite> = steps.cloned().collect();
-        if cites.is_empty() && !self.wrong.is_empty() {
-            // Whether they say so shows once they are right themselves.
-            return Ok(());
-        }
-        let cites = if cites.is_empty() { &of_the_lines } else { cites };
-        let line = self.new_line(draft, about.trim(), cites, before.as_ref())?;
+        let line = if cites.is_empty() {
+            if !self.wrong.is_empty() {
+                // Whether the lines say so shows once they are right themselves.
+                return Ok(());
+            }
+            self.sums_up(draft, about)?
+        } else {
+            self.new_line(draft, about, cites, before.as_ref())?
+        };
         if let Some(before) = &before {
             draft.end(before.id).await?;
         }
         let line = NewLine { about: true, instead_of: before.map(|before| before.id), ..line };
         draft.add("U".into(), line).await?;
         Ok(())
+    }
+
+    /// A sentence about the whole page, which says no more than the lines do. If one of their sources is taken away, so is
+    /// the sentence, because nobody knows what of it came from there.
+    fn sums_up(&self, draft: &Draft, about: &str) -> Result<NewLine> {
+        let says_something = |line: &&Line| line.text.chars().filter(|letter| letter.is_alphanumeric()).count() > 2;
+        let lines = draft.lines.iter().filter(|line| !line.about && !line.cites.is_empty()).filter(says_something);
+        let lines: Vec<&Line> = lines.filter(|line| self.is_visible(line) || draft.is_new(line)).collect();
+        let grounds: Vec<Ground> =
+            lines.iter().map(|line| Ground { says: &line.text, quote: &line.text, on: None }).collect();
+        if about.contains('\n') {
+            return Err(refused("What the page is about has to fit on one line"));
+        }
+        proven(about, &grounds).map_err(|why| refused(format!("“{}”: {why}", begin(about))))?;
+        let mut cites: Vec<Cited> = Vec::new();
+        for cite in lines.iter().flat_map(|line| line.cites.iter()) {
+            if cites.iter().all(|known| known.source != cite.source) {
+                cites.push(cite.clone());
+            }
+        }
+        let private = self.write.private || lines.iter().any(|line| line.private);
+        Ok(NewLine { text: about.into(), private, cites, ..NewLine::default() })
+    }
+}
+
+/// See [`Pen::rests_on`].
+struct Rests<'a> {
+    cited: Vec<Cited>,
+    grounds: Vec<Ground<'a>>,
+    private: bool,
+}
+
+/// The folder and the name of a page that came as one, as in `House/The cabin`. That is what is meant if there is such a
+/// folder, or if it is named besides. Otherwise the name has a slash of its own, as in `AC/DC`.
+fn apart<'a>(path: &'a str, folder: Option<&'a str>, folders: &'a BTreeSet<String>) -> (Option<&'a str>, &'a str) {
+    let split = path.rsplit_once('/').and_then(|(before, name)| {
+        let mut there = folder.into_iter().chain(folders.iter().map(String::as_str));
+        Some((there.find(|there| is_the_end_of(there, before))?, name))
+    });
+    match split {
+        Some((there, name)) => (folder.or(Some(there)), name),
+        None => (folder, path),
     }
 }
 
@@ -573,12 +725,17 @@ fn begin(text: &str) -> &str {
     text.char_indices().nth(40).map_or(text, |(at, _)| &text[..at])
 }
 
+/// What a heading says, without the signs before it.
+fn heading_text(line: &str) -> &str {
+    line.trim_start_matches('#').trim()
+}
+
 /// Where the last line under a heading stands.
 fn end_of_section<'a>(lines: impl Iterator<Item = &'a Line>, name: &str) -> Option<&'a str> {
     let mut lines: Vec<&Line> = lines.filter(|line| !line.about).collect();
     lines.sort_by(|a, b| a.place.cmp(&b.place));
-    let is_it = |line: &&Line| heading(&line.text).is_some_and(|level| known_as(&line.text[level..]) == known_as(name));
-    let first = lines.iter().position(|line| is_it(&line))?;
+    let is_it = |line: &&Line| heading(&line.text).is_some() && known_as(heading_text(&line.text)) == known_as(name);
+    let first = lines.iter().position(|line| is_it(line))?;
     let level = heading(&lines[first].text);
     let is_inside = |line: &&&Line| heading(&line.text).is_none_or(|other| Some(other) > level);
     let last = lines[first + 1..].iter().take_while(is_inside).last();

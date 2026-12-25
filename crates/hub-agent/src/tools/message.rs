@@ -10,6 +10,7 @@ use crate::{
     books::Talk,
     clock,
     post::{Chats, Neighbour, Question, SharedChat},
+    secrecy::Secrecy,
     timer::{self, NewSchedule},
 };
 
@@ -105,7 +106,7 @@ impl Job for ReadChat {
             );
         }
         if input.chat.is_none() && input.words.is_empty() {
-            return Ok(Output { text: list(&chats), private: true });
+            return Ok(Output::new(list(&chats), Secrecy::Own));
         }
         if let Some(name) = &input.chat {
             let known = list(&chats);
@@ -136,7 +137,7 @@ impl Job for ReadChat {
         if lines.is_empty() {
             text = "No results in the chats.".into();
         }
-        Ok(Output { text, private: true })
+        Ok(Output::new(text, Secrecy::Own))
     }
 }
 
@@ -307,7 +308,7 @@ async fn wait_for_answer(work: &Work, way: &Way, question: &str, answer: &Answer
         instructions: String::new(),
         when: When::Once(clock::read(&answer.by, &zone)?),
         watches: Some(Watch::Answer(AnswerWatch { from: from.clone(), question: question.into(), chat })),
-        private: work.is_private(),
+        secrecy: work.secrecy(),
         about: Vec::new(),
         asks_first: false,
         model: None,
