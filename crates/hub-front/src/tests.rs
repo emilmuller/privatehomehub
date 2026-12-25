@@ -66,6 +66,19 @@ fn rules_show_what_is_worth_a_look() {
 }
 
 #[test]
+fn there_is_more_to_read_without_a_picture() {
+    let mut table = usual();
+    let hidden = Wish { show: Some(false), ..Default::default() };
+    table.wishes = HashMap::from([("photo".into(), hidden)]);
+    // The scene of the theme comes instead of the photo.
+    assert_eq!(table.by_rules().last().map(|pick| pick.key.as_str()), Some("theme"));
+    table.offers.pop();
+    let (things, _) = table.settle(&table.by_rules());
+    let right = [("Day", Large), ("Weather", Medium), ("Upcoming", Medium)];
+    assert_eq!(seen(&things), right.map(|(name, size)| (name.to_owned(), size)));
+}
+
+#[test]
 fn rules_leave_things_where_they_were() {
     let mut table = usual();
     table.offers[2].worth = Worth::Usual;

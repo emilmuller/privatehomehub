@@ -6,7 +6,7 @@ use hub_protocol::{
     Space,
     front::{HomeKind, HomeSize},
 };
-use jiff::{ToSpan, civil::Date};
+use jiff::ToSpan;
 
 use crate::{Files, Result};
 
@@ -34,30 +34,24 @@ impl Files {
         let days: Vec<String> = (-AROUND..=AROUND)
             .map(|days| today.saturating_add(days.days()).strftime("%m%d").to_string())
             .collect();
-        // Whether there is any, and from which years there are some of these days.
-        let (is_any, years): (bool, Vec<i32>) = sqlx::query_as(
+        // Whether there is any, and whether there are some from these days of an earlier year.
+        let (is_any, is_from_earlier): (bool, bool) = sqlx::query_as(
             "with there as (select taken_at from items i where i.audience = $1 and i.kind = 'photo' and i.trashed_at is null
                               and i.sort is null and exists (select from previews p where p.source = i.blob)
                               and not exists (select from never_on_home n where n.user_id = $2 and n.item = i.id))
              select exists (select from there),
-                    array(select distinct extract(year from taken_at)::int from there
-                          where to_char(taken_at, 'MMDD') = any($3))",
+                    exists (select from there where to_char(taken_at, 'MMDD') = any($3) and extract(year from taken_at) < $4)",
         )
         .bind(viewer.audience(Space::Household))
         .bind(viewer.user)
         .bind(days)
+        .bind(i32::from(today.year()))
         .fetch_one(&self.0.pool)
         .await?;
-        let (worth, why) = match years_ago(&years, today) {
-            Some(1) => (Worth::Useful, "A photo from this week 1 year ago".to_owned()),
-            Some(years) => (Worth::Useful, format!("A photo from this week {years} years ago")),
-            None => (Worth::Usual, "One of your best photos".into()),
+        let (worth, why) = match is_from_earlier {
+            true => (Worth::Useful, "There are photos from this week in earlier years"),
+            false => (Worth::Usual, "One of your best photos"),
         };
-        Ok(is_any.then(|| offer.facts(why.clone()).worth(worth, why)))
+        Ok(is_any.then(|| offer.facts(why).worth(worth, why)))
     }
-}
-
-/// The nearest year before this one.
-fn years_ago(years: &[i32], today: Date) -> Option<i32> {
-    years.iter().map(|year| i32::from(today.year()) - year).filter(|years| *years > 0).min()
 }

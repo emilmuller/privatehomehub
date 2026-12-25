@@ -68,8 +68,9 @@ impl Offer {
         }
     }
 
+    /// Whether it belongs behind everything else.
     pub(crate) fn is_behind(&self) -> bool {
-        self.sizes == [HomeSize::Background]
+        self.sizes.first() == Some(&HomeSize::Background)
     }
 }
 

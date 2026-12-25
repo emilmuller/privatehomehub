@@ -9,7 +9,7 @@ use crate::offer::{Offer, Worth, key, kind_name};
 
 /// More than this is no longer a page that somebody takes in at a glance.
 pub const MOST: usize = 6;
-/// So many with more to read than two lines. The others have their place under them.
+/// So many with more to read than two lines, in front of a picture. The others have their place under them.
 const MOST_MEDIUM: usize = 2;
 
 /// One thing that was chosen for Home.
@@ -58,7 +58,9 @@ impl Table {
     /// The choice without a model. What matters most comes first, and what is there already stays where it is.
     pub fn by_rules(&self) -> Vec<Pick> {
         let before = |offer: &Offer| self.last.picks.iter().position(|pick| pick.key == offer.key()).unwrap_or(usize::MAX);
-        let mut offers: Vec<&Offer> = self.offers.iter().filter(|offer| !offer.is_behind()).collect();
+        let is_wanted = |offer: &&Offer| self.wish(offer).show != Some(false);
+        let mut offers: Vec<&Offer> =
+            self.offers.iter().filter(|offer| !offer.is_behind()).filter(is_wanted).collect();
         // The day itself is what people begin with. What cannot wait stands right beside it.
         let worth = |offer: &Offer| match offer.worth {
             _ if offer.thing.kind == HomeKind::Day => 0,
@@ -70,21 +72,30 @@ impl Table {
         };
         offers.sort_by_key(|offer| (worth(offer), before(offer)));
         let enough = offers.iter().filter(|offer| offer.worth > Worth::Little).count() >= 3;
+        let mut behind: Vec<&Offer> =
+            self.offers.iter().filter(|offer| offer.is_behind()).filter(is_wanted).collect();
+        behind.sort_by_key(|offer| (std::cmp::Reverse(offer.worth), before(offer)));
+        let behind = behind.first();
+        // Without a picture there is room for more to read.
+        let (usual, most_medium) = match behind {
+            Some(_) => (None, MOST_MEDIUM),
+            None => (Some(HomeSize::Medium), MOST),
+        };
         let mut medium = 0;
         let mut picks: Vec<Pick> = Vec::new();
         for offer in offers.into_iter().filter(|offer| !enough || offer.worth > Worth::Little).take(MOST) {
             let mut size = offer.sizes[0];
+            if size == HomeSize::Small {
+                size = usual.filter(|usual| offer.sizes.contains(usual)).unwrap_or(size);
+            }
             if size == HomeSize::Medium {
                 medium += 1;
-                if medium > MOST_MEDIUM && offer.sizes.contains(&HomeSize::Small) {
+                if medium > most_medium && offer.sizes.contains(&HomeSize::Small) {
                     size = HomeSize::Small;
                 }
             }
             picks.push(Pick::by_rules(offer, size));
         }
-        let mut behind: Vec<&Offer> = self.offers.iter().filter(|offer| may_be_behind(offer)).collect();
-        behind.sort_by_key(|offer| (std::cmp::Reverse(offer.worth), before(offer)));
-        let behind = behind.first().filter(|offer| picks.iter().all(|pick| pick.key != offer.key()));
         picks.extend(behind.map(|offer| Pick::by_rules(offer, HomeSize::Background)));
         picks
     }
@@ -188,8 +199,4 @@ impl Table {
 /// Where something goes that has to be seen first.
 fn after_the_day(first: Option<&str>) -> usize {
     usize::from(first == Some(kind_name(HomeKind::Day)))
-}
-
-pub fn may_be_behind(offer: &Offer) -> bool {
-    offer.sizes.contains(&HomeSize::Background)
 }

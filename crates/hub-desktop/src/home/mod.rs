@@ -265,10 +265,14 @@ struct Columns {
 impl Columns {
     /// `things` is how many are for them, without the welcome.
     fn new(room: Pixels, things: usize, has_day: bool) -> Self {
-        let fit = (((room + BETWEEN) / (COLUMN + BETWEEN)).floor() as usize).clamp(1, 4);
-        let wide = |count: usize| ((room + BETWEEN) / count as f32 - BETWEEN).floor();
-        // Where there is one because of a narrow window, it takes all of it.
-        let width = |count: usize| if fit == 1 { wide(1) } else { wide(count).min(WIDEST) };
+        let of = |width: Pixels| ((room + BETWEEN) / (width + BETWEEN)).floor() as usize;
+        // They get wider before there are more than four.
+        let fit = of(COLUMN).min(4).max(of(WIDEST)).max(1);
+        // If there is enough for all of them, they take all of the room.
+        let width = |count: usize| {
+            let wide = ((room + BETWEEN) / count as f32 - BETWEEN).floor();
+            if count == fit { wide } else { wide.min(WIDEST) }
+        };
         let day = |count: usize| {
             let takes = ((HEADLINE + BETWEEN) / (width(count) + BETWEEN)).ceil() as usize;
             if has_day { takes.clamp(1, count) } else { 0 }
@@ -318,7 +322,7 @@ impl Home {
         let toggle = pulls(|up| (up != Some(Up::Apps)).then_some(Up::Apps));
         let (dock, rows) = apps::dock(room + INNER * 2., self.up == Some(Up::Apps), toggle, cx);
         // It stays where it is while the page moves, like the taskbar, unless that leaves too little of the page.
-        let is_fixed = !is_narrow && rows * ROW < whole.height * 0.3;
+        let is_fixed = rows * ROW < whole.height * 0.3;
         let dock = div().flex_none().px(edge - INNER).pt(px(12.)).pb(px(16.)).child(dock);
         let (fixed, moving) = if is_fixed { (Some(dock), None) } else { (None, Some(dock.mt_auto())) };
         let is_on_picture = self.is_on_picture;
@@ -330,28 +334,29 @@ impl Home {
             .child(smooth("notices").folded(self.up != Some(Up::Notices)).child(notices))
             .child(smooth("apps").folded(self.up != Some(Up::Apps)).child(apps))
             .child(smooth("things").folded(self.up.is_some()).children(things));
-        // Some of the picture is always to be seen. Without one, the page begins close to the top.
+        // Some of the picture is always to be seen. Without one, the page stands a little above the middle.
         let above = match (is_on_picture, is_narrow) {
             (true, true) => px(150.),
             (true, false) => px(24.),
-            (false, _) => (whole.height * 0.1).clamp(px(8.), px(110.)),
+            (false, _) => px(8.),
         };
         let above = div()
             .id("above")
             .flex_none()
             .min_h(above)
-            .when(is_on_picture, |this| this.flex_1())
+            .flex_grow(1.)
             // A click beside what is up lets it down.
             .when(self.up.is_some(), |this| {
                 this.on_click(cx.listener(|this, _, window, cx| this.pull(None, window, cx)))
             });
+        let below = (!is_on_picture).then(|| div().flex_grow(1.6));
         let page = div()
             .id("page")
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
-            .child(div().flex().flex_col().min_h_full().child(above).child(shelf).children(moving));
+            .child(div().flex().flex_col().min_h_full().child(above).child(shelf).children(below).children(moving));
         let lets_go = cx.listener(|this, event: &KeyDownEvent, window, cx| {
             if this.up.is_some() && event.keystroke.key == "escape" {
                 this.pull(None, window, cx);
@@ -410,6 +415,9 @@ mod tests {
         // One thing in a wide window is not as wide as that.
         assert_eq!(Columns::new(px(1200.), 1, false).width, WIDEST);
         assert_eq!(Columns::new(px(500.), 1, false).width, px(500.));
+        // Those that fill it end where it ends.
+        assert_eq!(Columns::new(px(1800.), 4, false), Columns { count: 4, width: px(438.), day: 0 });
+        assert_eq!(count(2440., 7), 5);
     }
 
     #[test]

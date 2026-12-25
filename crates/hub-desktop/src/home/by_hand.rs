@@ -87,8 +87,13 @@ impl Home {
             let (hands, placed) = (self.hands(), placed.clone());
             move |cx: &mut App| thing_menu(&hands, &placed, cx)
         };
-        // Whoever does not think of the right button finds the same here. A notice has a cross in this corner.
-        let has_more = placed.thing.kind != HomeKind::Notice || placed.size == HomeSize::Small;
+        // Whoever does not think of the right button finds the same here. A notice has a cross in this corner, and the
+        // schedule has its words there.
+        let has_more = match placed.thing.kind {
+            HomeKind::Notice => placed.size == HomeSize::Small,
+            HomeKind::Schedule => false,
+            _ => true,
+        };
         let more = has_more.then(|| {
             let part = |part: &str| SharedString::from(format!("{part}-{id}"));
             let button = Button::icon_only(part("more-button"), Icon::More, "More").small();
@@ -218,7 +223,8 @@ fn wishes(hands: &Hands, placed: &HomePlaced) -> Offers {
     };
     let mut offers = Offers::new();
     if placed.sizes.len() > 1 {
-        for (index, size) in placed.sizes.iter().enumerate() {
+        let sizes = [HomeSize::Small, HomeSize::Medium, HomeSize::Large, HomeSize::Background];
+        for (index, size) in sizes.iter().filter(|size| placed.sizes.contains(size)).enumerate() {
             let option = Picked::from(size_name(*size)).chosen(*size == placed.size);
             let option = if index == 0 { option.divided().heading("Size") } else { option };
             let run = match size {
@@ -249,7 +255,7 @@ fn customize() -> (Picked, Run) {
     (Picked::from("Customize Home…").icon(Icon::Settings).divided(), open)
 }
 
-/// What a click beside everything offers: what there is to do with what is behind it all, and what else could be here.
+/// What a click beside everything offers: what there is to do with what is behind it all, and with the whole page.
 pub(super) fn page_menu(
     hands: &Hands,
     cx: &mut App,
@@ -262,18 +268,6 @@ pub(super) fn page_menu(
         if let Some((first, _)) = offers.first_mut() {
             *first = first.clone().heading(why(behind));
         }
-    }
-    let others = page.others.iter().filter(|other| !other.passing);
-    for (index, other) in others.enumerate() {
-        let (front, thing) = (hands.front.clone(), other.thing.clone());
-        let option = Picked::from(other.name.clone());
-        let option = if index == 0 { option.heading("Add to Home").divided() } else { option };
-        offers.push((
-            option,
-            does(move |_, cx| {
-                front.update(cx, |front, cx| front.want(thing.clone(), |wish| wish.show = Some(true), cx));
-            }),
-        ));
     }
     offers.push(customize());
     split(offers)
