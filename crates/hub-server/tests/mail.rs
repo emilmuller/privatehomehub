@@ -15,6 +15,7 @@ use hub_client::{
     protocol::{
         Audience, Destination, ProblemCode,
         accounts::NewAccount,
+        activity::{Filter, Item, State},
         calendar::{CalendarContent, EditEvent, EventDetails, EventStatus, Scope},
         contacts::{Contact, Introduce, Way, Ways, Whom},
         mail::*,
@@ -921,11 +922,11 @@ async fn mail_goes_out_later_and_comes_back_without_an_answer() {
     let early = SendDraft { at: Some(tomorrow), remind_at: Some(Timestamp::now() + 1.hour()), version: None };
     assert_eq!(refusal(emil.send_mail(draft.id, &early).await.unwrap_err()), ProblemCode::BadRequest);
     let waits = emil.send_mail(draft.id, &SendDraft { at: Some(tomorrow), ..Default::default() }).await.unwrap();
-    assert_eq!(waits.state, DraftState::Waiting { until: tomorrow });
+    assert_eq!(waits.state, DraftState::Waiting { until: tomorrow, problem: None });
     // Somebody changes their mind about the time.
     let how = SendDraft { remind_at: Some(Timestamp::now() + 12.seconds()), ..Default::default() };
     let soon = emil.send_mail(draft.id, &how).await.unwrap();
-    assert!(matches!(soon.state, DraftState::Waiting { until } if until < tomorrow));
+    assert!(matches!(soon.state, DraftState::Waiting { until, .. } if until < tomorrow));
     // Until then it can still be stopped.
     tokio::time::sleep(Duration::from_secs(8)).await;
     let there = service.clone();
@@ -936,6 +937,101 @@ async fn mail_goes_out_later_and_comes_back_without_an_answer() {
     .await;
     let back = threads(&emil, INBOX, |found| found.len() == 1).await;
     assert!(back[0].is_back && back[0].is_answered && back[0].subject == "Boat");
+    hub.running.stop().await.unwrap();
+}
+
+/// Waits until the hub says this about what it did, on the page Activity.
+async fn activity(session: &Session, title: &'static str, state: State) -> Item {
+    let session = session.clone();
+    within(title, move || {
+        let session = session.clone();
+        Box::pin(async move {
+            let items = session.activity(None, Filter::Hub).await.unwrap().items;
+            items.into_iter().find(|item| item.title == title && item.state == state)
+        })
+    })
+    .await
+}
+
+#[tokio::test]
+async fn what_cannot_be_sent_is_tried_again_and_said() {
+    let (service, hub) = hub(Skills::ALL).await;
+    let (emil, anna) = family(&hub).await;
+    service.deliver(EMIL, &letter("Kari <kari@friends.example>", "Hello", "one", "", "Is it still for sale?"));
+    let added = emil.add_mailbox(&mailbox(EMIL, "abcd efgh")).await.unwrap();
+    let write = async |subject: &str| {
+        let draft = emil.begin_mail(&NewDraft::default()).await.unwrap();
+        let content = DraftContent {
+            mailbox: added.id,
+            to: vec![Party::new("Kari", "kari@friends.example")],
+            subject: subject.into(),
+            text: "It is.".into(),
+            ..draft.content
+        };
+        emil.change_mail_draft(draft.id, &content).await.unwrap();
+        draft.id
+    };
+    let is_like = |id: Uuid, fits: fn(&DraftState) -> bool| {
+        let emil = emil.clone();
+        within("the draft being like that", move || {
+            let emil = emil.clone();
+            Box::pin(async move { Some(emil.mail_draft(id).await.unwrap().state).filter(|state| fits(state)) })
+        })
+    };
+
+    // This time only for now, and that time for good.
+    service.refuse_to_send(Some("454 4.7.0 Come back later"));
+    let (boat, bill) = (write("Boat").await, write("Bill").await);
+    let at = Some(Timestamp::now() + 11.seconds());
+    emil.send_mail(boat, &SendDraft { at, ..Default::default() }).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(9)).await;
+    let state = is_like(boat, |state| matches!(state, DraftState::Waiting { problem: Some(_), .. })).await;
+    let DraftState::Waiting { until, problem: Some(problem) } = state else { unreachable!() };
+    assert!(problem.contains("Come back later"), "{problem}");
+    let trying = activity(&emil, "Trying to send “Boat”", State::Waiting).await;
+    // The database counts in microseconds.
+    let next = trying.next_at.map(|at| at.as_microsecond());
+    assert_eq!((trying.status, next), (Some(problem), Some(until.as_microsecond())));
+    let out = trying.sent.unwrap();
+    assert!(out.len() == 1 && out[0].what == "An attempt to send the email to kari@friends.example", "{out:?}");
+
+    service.refuse_to_send(Some("SmtpClientAuthentication is disabled for the Mailbox"));
+    emil.send_mail(bill, &SendDraft::default()).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(8)).await;
+    is_like(bill, |state| matches!(state, DraftState::Failed { .. })).await;
+    activity(&emil, "Couldn't send “Bill”", State::Failed).await;
+    let not_sent = async |session: &Session| -> Vec<Notice> {
+        let mut notices = session.notices().await.unwrap();
+        notices.retain(|notice| notice.about.as_ref().is_some_and(|about| about.kind == ThingKind::Draft));
+        notices
+    };
+    let notice = not_sent(&emil).await.into_iter().find(|notice| notice.title.contains("Bill")).unwrap();
+    assert_eq!(notice.title, "“Bill” to Kari wasn't sent");
+    assert!(notice.private && notice.text.contains("Outlook doesn't allow"), "{notice:?}");
+    assert!(not_sent(&anna).await.is_empty());
+
+    // The one goes out by itself, and the other with one press.
+    service.refuse_to_send(None);
+    let Does::Touch(with) = notice.presses[0].does.clone() else { panic!("it offers something else") };
+    emil.press_notice(&PressNotice { id: notice.id, with: Some(with) }).await.unwrap();
+    assert!(not_sent(&emil).await.iter().all(|notice| !notice.title.contains("Bill")));
+    // The hub tries the other after 20 seconds.
+    for _ in 0..3 {
+        if service.sent().len() == 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_secs(8)).await;
+    }
+    let sent = activity(&emil, "Sent “Boat”", State::Done).await;
+    assert_eq!(sent.reason.as_deref(), Some("You scheduled it"));
+    let out = sent.sent.unwrap();
+    assert!(out.last().unwrap().what == "The email to kari@friends.example", "{out:?}");
+    assert_eq!(service.sent().len(), 2);
+
+    let fetched = activity(&emil, "Synced email for emil@post.example", State::Done).await;
+    assert!(fetched.amount.is_some_and(|amount| amount.number >= 1) && fetched.sent.is_some_and(|out| out.len() == 1));
+    let others = anna.activity(None, Filter::Everything).await.unwrap().items;
+    assert!(others.iter().all(|item| !item.title.contains("Boat") && !item.title.contains("email")), "{others:?}");
     hub.running.stop().await.unwrap();
 }
 

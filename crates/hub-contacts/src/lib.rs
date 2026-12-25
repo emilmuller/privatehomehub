@@ -19,8 +19,8 @@ use hub_home::{Asking, Home, HomeError, Moving, PrivateHomes, may_move, move_bet
 use hub_protocol::{
     Audience, NameError, clean_name,
     contacts::{
-        self, Contact, ContactsFile, EditContact, ImportContacts, ImportedContacts, Introduce, Known, KnownAs, PersonWays, Way, Ways,
-        Whom,
+        self, Contact, ContactsFile, EditContact, ImportContacts, ImportedContacts, Introduce, Known, KnownAs,
+        PersonWays, Way, Ways, Whom,
     },
 };
 use uuid::Uuid;

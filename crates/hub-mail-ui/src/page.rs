@@ -1,6 +1,10 @@
 //! The whole page: the places on the left, the conversations in one of them, and the one that is open.
 
-use std::{collections::BTreeSet, ops::Range, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ops::Range,
+    time::Duration,
+};
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
@@ -92,6 +96,10 @@ enum Beside {
     Overview,
 }
 
+/// Drafts that somebody sent or deleted here, and whether the list of the hub says so too. One that was asked for right
+/// before still has them as they were, and that does not mean that somebody wants them back.
+type Handed = BTreeMap<Uuid, bool>;
+
 pub struct MailPage {
     post: Entity<Post>,
     here: Here,
@@ -124,9 +132,9 @@ pub struct MailPage {
     /// The email that waits for its time and that somebody looks at.
     waiting: Option<Uuid>,
     /// Those that leave in a moment. If one is stopped, it opens again.
-    leaving: Vec<Uuid>,
+    leaving: Handed,
     /// Those that somebody deleted while they wrote them. If one comes back, it opens again, too.
-    dropped: Vec<Uuid>,
+    dropped: Handed,
     search: Entity<InputState>,
     searches: Option<Task<()>>,
     scroll: UniformListScrollHandle,
@@ -199,8 +207,8 @@ impl MailPage {
             writing: None,
             _writing: None,
             waiting: None,
-            leaving: Vec::new(),
-            dropped: Vec::new(),
+            leaving: Handed::new(),
+            dropped: Handed::new(),
             search,
             searches: None,
             scroll,
@@ -435,10 +443,10 @@ impl MailPage {
                 this.change(vec![id], *change, window, cx);
             }
             Wants::Seen => this.see(open.read(cx).id, cx),
-            Wants::Sent(draft) => this.leaving.push(*draft),
+            Wants::Sent(draft) => drop(this.leaving.insert(*draft, false)),
             Wants::Edit(draft) => this.stop_and_open(*draft, window, cx),
             Wants::SendNow(draft) => this.send_scheduled(*draft, None, cx),
-            Wants::Dropped(draft) => this.dropped.push(*draft),
+            Wants::Dropped(draft) => drop(this.dropped.insert(*draft, false)),
             Wants::About(act) => this.about(vec![open.read(cx).id], act, window, cx),
             Wants::Activity => this.show_activity(Some(open.read(cx).id), window, cx),
         }));
@@ -670,9 +678,9 @@ impl MailPage {
         self._writing = Some(cx.subscribe(&writing, |this, _, done: &Done, cx| {
             match done {
                 Done::Written => return,
-                Done::Dropped(id) => this.dropped.push(*id),
-                Done::Sent(id) => this.leaving.push(*id),
-            }
+                Done::Dropped(id) => this.dropped.insert(*id, false),
+                Done::Sent(id) => this.leaving.insert(*id, false),
+            };
             this.writing = None;
             cx.notify();
         }));
@@ -696,14 +704,29 @@ impl MailPage {
         }
         let drafts = self.post.read(cx).drafts.clone();
         let find = |id: &Uuid| drafts.iter().find(|draft| draft.id == *id);
-        let is_writing = |draft: &&Draft| matches!(draft.state, DraftState::Writing);
-        let stopped = self.leaving.iter().filter_map(find).rfind(is_writing).cloned();
-        let back = self.dropped.iter().rev().find_map(find).cloned();
-        self.leaving.retain(|id| {
-            find(id).is_some_and(|draft| matches!(draft.state, DraftState::Waiting { .. } | DraftState::Sending))
+        let mut again = None;
+        self.leaving.retain(|id, is_known| match find(id) {
+            Some(draft) if matches!(draft.state, DraftState::Waiting { .. } | DraftState::Sending) => {
+                *is_known = true;
+                true
+            }
+            Some(draft) if *is_known && draft.state == DraftState::Writing => {
+                again = Some(draft.clone());
+                false
+            }
+            _ => !*is_known,
         });
-        self.dropped.retain(|id| find(id).is_none());
-        if let Some(draft) = stopped.or(back) {
+        self.dropped.retain(|id, is_known| match find(id) {
+            Some(draft) if *is_known => {
+                again = Some(draft.clone());
+                false
+            }
+            found => {
+                *is_known |= found.is_none();
+                true
+            }
+        });
+        if let Some(draft) = again {
             self.write(draft, false, window, cx);
             self.begin_typing(window, cx);
         }

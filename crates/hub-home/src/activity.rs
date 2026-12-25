@@ -333,7 +333,10 @@ impl Journal {
             let mut waiting = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
             let earlier = waiting.remove(&key);
             let is_first = earlier.is_none();
-            waiting.insert(key.clone(), entry.after(earlier.unwrap_or_default()));
+            // Something new among what is always the same is still new.
+            let is_routine = entry.is_routine && earlier.as_ref().is_none_or(|earlier| earlier.is_routine);
+            let whole = Entry { is_routine, ..entry.after(earlier.unwrap_or_default()) };
+            waiting.insert(key.clone(), whole);
             if !is_first {
                 return;
             }
@@ -403,6 +406,20 @@ impl Home {
                     && known.entry.state == entry.state
                     && entry.sent.iter().all(|sent| known.entry.sent.contains(sent)) =>
             {
+                if (&known.entry.status, known.entry.next_at) != (&entry.status, entry.next_at) {
+                    // Nothing new, but why it does not work and when it is tried again should be right.
+                    sqlx::query(
+                        "update hub.activity
+                         set entry = entry || jsonb_build_object('status', $2::text, 'next_at', $3::jsonb) where id = $1",
+                    )
+                    .bind(known.id)
+                    .bind(&entry.status)
+                    .bind(Json(entry.next_at))
+                    .execute(&mut *tx)
+                    .await?;
+                    tell(&mut tx).await?;
+                    tx.commit().await?;
+                }
                 return Ok(());
             }
             Some(known) => {

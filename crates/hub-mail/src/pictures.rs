@@ -14,6 +14,7 @@ use uuid::Uuid;
 use crate::{
     Mail, MailError, Reader, Result, content, earlier,
     history::By,
+    journal::Gets,
     page::{Page, Picture},
     store::Store,
 };
@@ -184,7 +185,11 @@ impl Mail {
         }
         let content = match store.picture(&picture.id).await? {
             Some(content) => content,
-            None => self.get_picture(&store, &picture).await?,
+            None => {
+                let content = self.get_picture(&store, &picture).await?;
+                self.has_got_pictures(reader.user, picture.from.as_deref().into_iter(), Gets::Opened);
+                content
+            }
         };
         content.ok_or(MailError::NotFound)
     }
@@ -231,6 +236,7 @@ impl Mail {
         let get = async move {
             let store = mail.store(user).await?;
             let new = store.new_pictures().await?;
+            mail.has_got_pictures(user, new.iter().filter_map(|picture| picture.from.as_deref()), Gets::Ahead);
             let get = |picture: Picture| {
                 let (mail, store) = (mail.clone(), store.clone());
                 async move { mail.get_picture(&store, &picture).await }

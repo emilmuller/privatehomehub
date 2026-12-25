@@ -43,7 +43,7 @@ pub use email::Email;
 use std::rc::Rc;
 
 use gpui_kit::{App, prelude::*};
-use hub_app::{Handed, HandedKind, Handles, Section, Taker, go_to_and, offer_access};
+use hub_app::{Account, Handed, HandedKind, Handles, Section, Taker, did_not_work, go_to_and, offer_access, online};
 use hub_client::protocol::mail::Party;
 use hub_ui::Icon;
 use uuid::Uuid;
@@ -81,6 +81,25 @@ pub fn show_thread(thread: Uuid, cx: &mut App) {
         page::MailPage::of(window, cx).update(cx, |page, cx| page.show_alone(thread, window, cx));
     };
     go_to_and(MAIL.id, show, cx);
+}
+
+/// Shows an email that is not sent, wherever somebody is in the app: to go on with it, or to see why it is still here.
+pub fn open_draft(draft: Uuid, cx: &mut App) {
+    let session = Account::session(cx);
+    let answer = online(cx, async move { session.mail_draft(draft).await });
+    cx.spawn(async move |cx| {
+        let answer = answer.await;
+        cx.update(|cx| match answer {
+            Ok(draft) => {
+                let show = move |window: &mut gpui_kit::Window, cx: &mut App| {
+                    page::MailPage::of(window, cx).update(cx, |page, cx| page.go_to_draft(draft, window, cx));
+                };
+                go_to_and(MAIL.id, show, cx);
+            }
+            Err(error) => did_not_work("Couldn't open the draft.", &error, cx),
+        });
+    })
+    .detach();
 }
 
 /// Begins an email to somebody, from anywhere in the app. Without a mailbox here, the mail program of this computer does.
