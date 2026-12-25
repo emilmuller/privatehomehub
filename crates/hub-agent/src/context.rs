@@ -462,7 +462,7 @@ pub fn knows_private_background(path: &[Entry]) -> bool {
 /// The shape of a database, which saves the AI from looking first. When it gets long, the longest tables are shortened
 /// first, so that what people had it make stays in full next to the big tables of the hub. Without the number of rows,
 /// because this is only sent again when it changes.
-fn map(mut tables: Vec<String>) -> String {
+pub fn map(mut tables: Vec<String>) -> String {
     const IN_FULL: usize = 12_000;
     if tables.is_empty() {
         return "None yet.".into();
@@ -483,7 +483,7 @@ fn map(mut tables: Vec<String>) -> String {
             tables[at] = brief;
         }
     }
-    let note = "Tables with [names] of columns are shortened. describe_data shows all of them.";
+    let note = "Tables with [names] of columns are shortened. describe_data shows them in full if you name them.";
     format!("{note}\n\n{}", short(tables, IN_FULL))
 }
 
@@ -538,11 +538,15 @@ pub struct Seen {
     pub system: String,
     pub tools: Vec<ToolDefinition>,
     pub messages: Vec<Message>,
+    /// What it has in mind from the start is the same in other conversations of the same person.
+    pub shared: usize,
 }
 
 impl Seen {
     pub fn of(path: &[Entry]) -> Self {
-        let mut seen = Self { system: String::new(), tools: vec![], messages: vec![] };
+        let begins = path.iter().map(|entry| &entry.body).find(|body| !matches!(body, Body::Setup { .. }));
+        let shared = usize::from(matches!(begins, Some(Body::Background { .. })));
+        let mut seen = Self { system: String::new(), tools: vec![], messages: vec![], shared };
         let setup = path.iter().rev().find_map(|entry| match &entry.body {
             Body::Setup { system, tools } => Some((system, tools)),
             _ => None,
@@ -565,6 +569,7 @@ impl Seen {
                 "[The conversation so far was too long. These are your notes about the part that was left out. \
                  search and read_conversation find the original words.]\n\n{text}"
             )));
+            seen.shared = 0;
             let from = keeps_from.and_then(|id| path.iter().position(|entry| entry.id == id)).unwrap_or(at);
             // Thoughts are only valid together with everything that was before them.
             seen.messages.extend((from..at).filter_map(told).map(without_thoughts));
@@ -585,6 +590,7 @@ impl Seen {
             system: &self.system,
             tools: &self.tools,
             messages: &self.messages,
+            shared: self.shared,
             job,
             conversation: Some(conversation),
             titles,
@@ -847,9 +853,8 @@ pub async fn summarise(hub: &Shared, who: &Candidate, path: &[Entry]) -> hub_ai:
             tools: &[],
             messages: &messages,
             job: "notes",
-            conversation: None,
-            titles: false,
             max_output: Some(8000),
+            ..Request::default()
         };
         let reply = hub.reply(who, &request, |_| {}).await?;
         spent.usage += reply.usage;

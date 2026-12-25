@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Context, Div, Entity, EventEmitter, Focusable, SharedString, Subscription, Window, div, px,
+    AnyElement, App, Context, Div, Entity, EventEmitter, Focusable, SharedString, Subscription, Window, div, px,
 };
 use hub_app::{Account, Loaded, failure, half_written, keep_half_written, online, words::ago};
 use hub_client::{
@@ -237,6 +237,13 @@ impl Tasks {
         self.change(id, ScheduleChange { enabled: Some(enabled), ..ScheduleChange::default() }, cx);
     }
 
+    fn ask_first(&mut self, id: Uuid, asks_first: bool, cx: &mut Context<Self>) {
+        if let Some(task) = self.task(id) {
+            task.asks_first = asks_first;
+        }
+        self.change(id, ScheduleChange { asks_first: Some(asks_first), ..ScheduleChange::default() }, cx);
+    }
+
     fn remove(&mut self, id: Uuid, cx: &mut Context<Self>) {
         if let Some(all) = self.all.ready_mut() {
             all.retain(|task| task.id != id);
@@ -460,6 +467,14 @@ impl Tasks {
             let words = div().flex().flex_col().gap(px(2.)).child(heading("Assistant's notes"));
             words.child(text(task.instructions.trim()).text_caption(&style))
         });
+        let can_send = task.about.iter().any(|kind| kind == "mail" || kind == "message");
+        let asks = (task.asks_first || can_send).then(|| {
+            let this = cx.weak_entity();
+            let turn = move |on, _: &mut Window, cx: &mut App| {
+                let _ = this.update(cx, |this, cx| this.ask_first(id, on, cx));
+            };
+            div().flex().child(switch(("ask-first", number), "Ask before sending", task.asks_first, cx, turn))
+        });
         let is_new = |run: &&TaskRun| !run.summary.is_empty() || run.state == ConversationState::Working;
         let runs: Vec<_> = task.runs.iter().filter(is_new).collect();
         let most = if self.shows_all { runs.len() } else { AT_FIRST };
@@ -510,6 +525,7 @@ impl Tasks {
             .pb(px(18.))
             .child(what)
             .children(notes)
+            .children(asks)
             .children(activity)
             .child(
                 div()
@@ -629,6 +645,7 @@ mod tests {
             words: String::new(),
             about: Vec::new(),
             is_ready: true,
+            asks_first: false,
             runs: Vec::new(),
         }
     }

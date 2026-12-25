@@ -29,7 +29,8 @@ fn behind(piece: &Frame, began: f64) -> f64 {
 }
 
 /// Plays the tone except in a pause, and gives for each piece of the microphone when it began and what was played.
-fn listen(faster: f64, late: f64, wrong: f64, pause: std::ops::Range<f64>) -> Vec<(f64, Frame)> {
+/// Sound that is played comes `old` seconds after it began.
+fn listen(faster: f64, old: f64, late: f64, wrong: f64, pause: std::ops::Range<f64>) -> Vec<(f64, Frame)> {
     let (mut timeline, mut chance) = (Timeline::default(), Chance(1));
     let mut waiting = Vec::new();
     for n in 0..4000 {
@@ -37,7 +38,7 @@ fn listen(faster: f64, late: f64, wrong: f64, pause: std::ops::Range<f64>) -> Ve
         let began = 100.004 + 0.01 * f64::from(n) / faster;
         let sound = std::array::from_fn(|k| tone(began + k as f64 / RATE as f64 / faster));
         if !pause.contains(&began) {
-            let came = began + 0.011 + (chance.next() + 1.) / 2. * late;
+            let came = began + old + (chance.next() + 1.) / 2. * late;
             waiting.push((sound, began + chance.next() * wrong, came));
         }
     }
@@ -64,8 +65,15 @@ fn stays_the_same(heard: &[(f64, Frame)], most: f64) {
 
 #[test]
 fn clocks_that_differ_do_not_matter() {
-    for (faster, late, wrong) in [(1., 0., 0.), (1.0001, 0.003, 0.), (0.9998, 0.006, 0.0002)] {
-        let heard = listen(faster, late, wrong, 0. ..0.);
+    let kinds = [
+        (1., 0.011, 0., 0.),
+        (1.0001, 0.011, 0.003, 0.),
+        (0.9998, 0.011, 0.006, 0.0002),
+        // As on Windows: it comes before it is heard.
+        (1.00005, -0.01, 0.002, 0.),
+    ];
+    for (faster, old, late, wrong) in kinds {
+        let heard = listen(faster, old, late, wrong, 0. ..0.);
         stays_the_same(&heard[500..], 0.03);
         let loud = |(_, piece): &(f64, Frame)| piece.iter().map(|x| x * x).sum::<f32>() / FRAME as f32;
         assert!(heard[100..].iter().all(|piece| (loud(piece) - 0.5).abs() < 0.05), "something was not there in time");
@@ -74,7 +82,7 @@ fn clocks_that_differ_do_not_matter() {
 
 #[test]
 fn nothing_has_to_be_learned_again_after_a_pause() {
-    let heard = listen(1.0001, 0.003, 0.0001, 110. ..113.);
+    let heard = listen(1.0001, 0.011, 0.003, 0.0001, 110. ..113.);
     assert!(heard[1050..1250].iter().all(|(_, piece)| *piece == SILENCE));
     stays_the_same(&[&heard[500..990], &heard[1310..]].concat(), 0.12);
     stays_the_same(&[&heard[500..990], &heard[1400..]].concat(), 0.03);

@@ -34,20 +34,28 @@ pub async fn fill(owner: &Session) -> anyhow::Result<()> {
 
 /// Somebody has written it down or changed it. Everything here is in small letters.
 pub fn set_up(question: &str, turn: usize) -> Say {
-    if turn > 0 {
-        return Say {
-            text: "From now on I look at everything new on the family calendar and note what to bring. I ask before I sign \
-                   you up for anything.",
-            ..Say::default()
-        };
-    }
     let words = question.split_once('“').and_then(|(_, rest)| rest.split_once('”')).map_or("", |(words, _)| words);
     let is_about_mail = words.contains("mail");
+    if turn > 0 {
+        let text = match is_about_mail {
+            true => "From now on I look at every new email.",
+            false => {
+                "From now on I look at everything new on the family calendar and note what to bring. I ask before I sign you \
+                 up for anything."
+            }
+        };
+        return Say { text, ..Say::default() };
+    }
+    let instructions = match is_about_mail {
+        true => "Keep answers short and friendly. Leave advertising alone.",
+        false => "Write it into the notes of the event. Leave out what is always in the kids' bags.",
+    };
     let title = if is_about_mail { "New mail" } else { "What to bring" };
     let input = json!({
         "id": after(question, "this is your task ").unwrap_or_default(),
         "title": title,
-        "instructions": "Write it into the notes of the event. Leave out what is always in the kids' bags.",
+        "instructions": instructions,
+        "ask_first": is_about_mail && words.contains("ask me"),
         "time": { "every_minutes": 2 },
         "only_when_changed": { "new": [if is_about_mail { "mail" } else { "event" }] },
         "about": [if is_about_mail { "mail" } else { "event" }],

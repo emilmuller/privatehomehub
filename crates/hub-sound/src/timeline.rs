@@ -30,7 +30,9 @@ const FAR_BEHIND: f64 = 0.04;
 /// More than what the first pieces needed, so that later ones are there in time as well.
 const SPARE: f64 = 0.003;
 /// After so many pieces it is clear how late the system hands them over. Half a second.
-const CLEAR: u32 = 50;
+const CLEAR: usize = 50;
+/// Of these, so many may be later than all others by chance.
+const BY_CHANCE: usize = 2;
 /// If of the last hundred pieces so many were not here in time, it was not clear after all.
 const TOO_MANY: f64 = 25.;
 
@@ -48,12 +50,12 @@ pub struct Timeline {
     speakers: Follow,
     /// Where the microphone is in what is played.
     microphone: Follow,
-    /// Seconds. As few as possible, because what is played has to come before its echo. But whenever this changes, the
-    /// echo filter has to learn the room again, and that takes seconds. So it stays the same.
+    /// Seconds. As few as possible, because what is played has to come before its echo, and less than none if the system
+    /// hands it over before it is heard. But whenever this changes, the echo filter has to learn the room again, and that
+    /// takes seconds. So it stays the same.
     behind: f64,
-    /// How old a piece can be when it comes, and how many said so.
-    oldest: f64,
-    came: u32,
+    /// How old the first pieces were when they came.
+    ages: Vec<f64>,
     /// How often something was not here in time, a while ago and now.
     missed: f64,
     /// Where the last piece ended.
@@ -64,9 +66,8 @@ impl Timeline {
     /// Something that the speakers play. `began` is when, and `came` is when the system handed it over, both in seconds
     /// and by the clock that also tells about the microphone.
     pub fn played(&mut self, sound: &Frame, began: f64, came: f64) {
-        if self.came < CLEAR {
-            self.came += 1;
-            self.oldest = self.oldest.max(came - began);
+        if self.ages.len() < CLEAR {
+            self.ages.push(came - began);
         }
         let pause = self.next.map_or(0., |next| began - next);
         if pause > PAUSE {
@@ -108,12 +109,18 @@ impl Timeline {
         let nothing_plays = late > FAR_BEHIND;
         self.missed = self.missed * 0.99 + f64::from(u8::from(late > self.behind && !nothing_plays));
         if self.missed > TOO_MANY {
-            (self.came, self.oldest, self.missed) = (0, 0., 0.);
+            (self.ages, self.missed) = (Vec::new(), 0.);
         }
-        if (1..CLEAR).contains(&self.came) {
+        if (1..CLEAR).contains(&self.ages.len()) {
+            let mut ages = self.ages.clone();
+            ages.sort_by(f64::total_cmp);
+            let oldest = ages[ages.len().saturating_sub(BY_CHANCE + 1)];
             // In the worst case, the next one that is played comes right after this one of the microphone.
-            let needed = self.oldest - age + (PIECE + REACH as f64) / SECOND + SPARE;
-            self.behind = needed.max(self.behind).min(FAR_BEHIND);
+            let needed = oldest - age + (PIECE + REACH as f64) / SECOND + SPARE;
+            // It only changes if that is worth it.
+            if needed > self.behind || self.at.is_none() {
+                self.behind = needed.clamp(-FAR_BEHIND, FAR_BEHIND);
+            }
         }
     }
 
