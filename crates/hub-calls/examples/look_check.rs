@@ -32,7 +32,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let (mut pictures, trouble) = (caller.pictures(Place::Preview), caller.preview_trouble());
     caller.drawn_at(Place::Preview, 1280, 720);
     let _preview = caller.preview();
-    let all = Look { behind: Behind::Blurred, light: true, soft: true, middle: true };
+    let all = Look { behind: Behind::Blurred, light: true };
     let looks = [
         ("room", Look::default()),
         ("blurred", Look { behind: Behind::Blurred, ..Look::default() }),

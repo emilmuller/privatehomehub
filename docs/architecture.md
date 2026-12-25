@@ -893,8 +893,8 @@ Whoever begins a call goes to the hub first and then rings. The hub has one call
 
 - *Who is a person* comes from Longpipe, a small network that was made for this. `net` runs it as compute shaders, in 512 × 320 on a graphics card of its own and in 384 × 224 with a smaller network on one that is a part of the processor. `examples/prepare.rs` takes the weights from what the author publishes. The result is coarse, so `split` lines its edge up with the picture again, and works out what color hair and fingers have without the room behind them. `settle` keeps the edge still between two pictures.
 - *The room is blurred* in linear light and with the person cut out first, or they would glow. Lamps become discs, as in a lens.
-- *Animated backgrounds* are shaders. The light on a person leans a little towards the color of the light behind them.
-- *Low light, framing and touch-up* need to know where faces are. That comes from the same silhouette, read back as 96 × 56 cells (`glance`) a picture or two later, without waiting for it. `seen` decides from it, and is plain arithmetic with tests.
+- *Painted backgrounds* are shaders, painted once. The light on a person leans a little towards the color of the light behind them.
+- *Low light* needs to know where faces are. That comes from the same silhouette, read back as 96 × 56 cells (`glance`) a picture or two later, without waiting for it. `seen` decides from it, and is plain arithmetic with tests.
 - The pictures of a camera belong to Direct3D 11 and the network to Direct3D 12. Two textures and a fence exist on both sides (`hub_video::Lent`, `hub_looks::Borrowed`), so nothing is copied to the processor and back.
 - If it fails, it starts again. If that does not help, the camera goes off, and people read why. A room that somebody has hidden is never sent. That is also why nothing is sent in the second it takes to get ready.
 - What somebody chose, and their own pictures, are kept with their account on this computer. The camera, the microphone and the speakers are the same for everybody who uses it.
