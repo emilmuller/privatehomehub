@@ -173,11 +173,14 @@ async fn anything_in_the_hub_can_be_a_source() {
     let (emil, anna) = family(&hub).await;
     // The assistant has made a table that nobody knew of, and a page for it.
     let mut home = hub.home().await;
-    let made = "create table bottles (id uuid primary key default uuidv7(), name text, opened date, notes text);
+    let made = "create table bottles (id uuid primary key default uuidv7(), name text, opened date, notes text,
+                    shop_id uuid references entities);
                 insert into screens (screen, name, code, why)
                     values (uuidv7(), 'Wine', 'const view = () => [String(sql`select from bottles`.length)]', 'New');";
     sqlx::raw_sql(made).execute(&mut home).await.unwrap();
-    let row = "insert into bottles (name, opened, notes) values ('Barolo', '2026-02-03', 'Tastes of mushrooms')";
+    let row = "with shop as (insert into entities (kind, name) values ('shop', 'Corner shop') returning id)
+               insert into bottles (name, opened, notes, shop_id)
+                   select 'Barolo', '2026-02-03', 'Tastes of mushrooms', id from shop";
     sqlx::raw_sql(row).execute(&mut home).await.unwrap();
     let private = hub.running.private_homes().open(emil.me().await.unwrap().user_id).await.unwrap();
     private.home.announce_new_tables(&mut home).await.unwrap();
@@ -232,7 +235,7 @@ async fn anything_in_the_hub_can_be_a_source() {
     let parts = anna.entry("home", bottle).await.unwrap().parts;
     let says: Vec<_> =
         parts.iter().map(|part| (part.name.as_deref().unwrap_or_default(), part.text.as_str())).collect();
-    assert_eq!(says, [("opened", "2026-02-03"), ("notes", "Tastes of mushrooms")]);
+    assert_eq!(says, [("opened", "2026-02-03"), ("notes", "Tastes of mushrooms"), ("shop", "Corner shop")]);
     let screens = anna.screens().await.unwrap();
     let wine = screens.iter().find(|screen| screen.name == "Wine").unwrap().id;
     assert_eq!(anna.screen_showing(bottle).await.unwrap(), Some(wine));

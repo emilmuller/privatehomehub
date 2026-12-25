@@ -57,6 +57,11 @@ impl Column {
     fn names_another(&self) -> bool {
         self.refers_to.is_some() && self.name != "id" && self.kind == "uuid" && !self.left_out
     }
+
+    /// The other thing that a row has in this column.
+    fn other(&self, row: &Row) -> Option<Uuid> {
+        self.names_another().then(|| row.get(&self.name)?.as_str()?.parse().ok()).flatten()
+    }
 }
 
 impl Table {
@@ -327,9 +332,15 @@ fn thing(
         }
         at = at.or_else(|| when(row, zone));
         for column in table.columns.iter().filter(|column| !column.name.ends_with("time_zone")) {
-            let is_title = entity.is_none() && row.get(&column.name).and_then(Value::as_str) == Some(&title);
-            if !PAPERWORK.contains(&column.name.as_str()) && !is_title {
-                says.write(&column.name, row.get(&column.name));
+            let value = row.get(&column.name);
+            let is_title = entity.is_none() && value.and_then(Value::as_str) == Some(&title);
+            if PAPERWORK.contains(&column.name.as_str()) || is_title {
+                continue;
+            }
+            match column.other(row).and_then(|id| names.get(&id)) {
+                // Who won, and not only that somebody has to do with it.
+                Some(name) => says.name(&column.name, name),
+                None => says.write(&column.name, value),
             }
         }
     }
@@ -471,8 +482,7 @@ async fn links(connection: &mut PgConnection, ids: &[Uuid]) -> sqlx::Result<Hash
 
 /// The ids of other things that a row has in its columns.
 fn refers_to<'a>(table: &'a Table, row: &'a Row) -> impl Iterator<Item = Uuid> + 'a {
-    let columns = table.columns.iter().filter(|column| column.names_another());
-    columns.filter_map(|column| row.get(&column.name)?.as_str()?.parse().ok())
+    table.columns.iter().filter_map(|column| column.other(row))
 }
 
 async fn names(connection: &mut PgConnection, tables: &[Table], ids: &[Uuid]) -> sqlx::Result<HashMap<Uuid, String>> {
@@ -523,6 +533,11 @@ fn when(row: &Row, home: &TimeZone) -> Option<Timestamp> {
 struct Says(Vec<(String, String)>);
 
 impl Says {
+    /// Writes down what another thing has to do with this one, such as who won a game.
+    fn name(&mut self, column: &str, other: &str) {
+        self.0.push((column.trim_end_matches("_id").replace('_', " "), other.to_owned()));
+    }
+
     /// Writes down what is in a column, if it says anything to people.
     fn write(&mut self, name: &str, value: Option<&Value>) {
         let name = name.replace('_', " ");

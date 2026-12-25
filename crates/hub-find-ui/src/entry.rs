@@ -68,13 +68,15 @@ impl Shown {
         Self { entry: Loaded::Loading, screen: None, screens, pages: Vec::new() }
     }
 
-    fn head(about: &Found, cx: &App) -> AnyElement {
+    fn head(Entry { about, parts }: &Entry, cx: &App) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
         let icon = Reference::from(about).icon();
-        // A row says which table it is from, and that is its kind already.
+        // A row says which table it is from, and that is its kind already. What it has to do with others is below.
         let kind = kind_in_words(&about.kind).to_lowercase();
-        let within = about.within.split(", ").filter(|one| !one.is_empty() && one.to_lowercase() != kind);
+        let is_new =
+            |one: &&str| !one.is_empty() && one.to_lowercase() != kind && !parts.iter().any(|part| part.text == *one);
+        let within = about.within.split(", ").filter(is_new);
         let place = within.map(str::to_owned).chain(about.at.map(ago)).collect::<Vec<_>>().join(" · ");
         let seen = SharedString::from(format!("Visible to: {}", seen_by(about.audience, cx)));
         let quiet = |icon: Icon, words: SharedString| {
@@ -194,7 +196,7 @@ impl Render for Shown {
                 .flex()
                 .flex_col()
                 .gap(px(18.))
-                .child(Self::head(&entry.about, cx))
+                .child(Self::head(entry, cx))
                 .when(!parts.is_empty(), |this| this.child(div().flex().flex_col().children(parts)))
                 .children(self.pages(cx))
                 .into_any_element()
