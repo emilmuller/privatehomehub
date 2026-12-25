@@ -1,6 +1,6 @@
 //! Three weeks as a chart: how warm and how cold each day gets, how sure that is, and how much rain or snow falls.
 
-use std::rc::Rc;
+use std::{ops::Range, rc::Rc};
 
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
@@ -12,7 +12,7 @@ use hub_client::protocol::weather::LaterDay;
 use hub_ui::{ActiveStyle, StyledText, high, region};
 use jiff::civil::{Date, Weekday};
 
-use crate::words;
+use crate::{lines, words};
 
 /// A day has to be this wide for its numbers.
 const LEAST: f32 = 40.;
@@ -36,7 +36,7 @@ pub fn draw(
     let each = inside / days.len().max(1) as f32;
     // In a narrow window, only some days have numbers.
     let every = (LEAST / each).ceil().max(1.) as usize;
-    let has_words = |at: usize| at % every == 0;
+    let has_words = |at: usize| at.is_multiple_of(every);
 
     let scale = Scale::of(days);
     let on_pick = Rc::new(on_pick);
@@ -44,31 +44,51 @@ pub fn draw(
     let down = |value: f64| 1. - scale.height(value);
     let warm = words::warmth(1., &style);
     let cold = words::warmth(-1., &style);
-    let lines: Vec<[f32; 4]> =
-        days.iter().map(|day| [down(day.range.1), down(day.high), down(day.low), down(day.range.0)]).collect();
-    let freezing = scale.has(0.).then(|| {
-        let line = div().absolute().left_0().right_0().h(px(1.)).top(relative(down(0.))).bg(c.control_border);
+    // Down one of the four lines, day by day.
+    let line = |value: fn(&LaterDay) -> f64| -> Vec<(f32, f32)> {
+        days.iter().enumerate().map(|(at, day)| (each * (at as f32 + 0.5), down(value(day)))).collect()
+    };
+    let curves = [line(|day| day.range.1), line(|day| day.high), line(|day| day.low), line(|day| day.range.0)];
+    let freezing = scale.has(0.).then(|| down(0.));
+    let zero = freezing.map(|down| {
         // Beside the chart, where no other number is.
-        let word = div().absolute().left(px(-16.)).top(px(-12.)).h(px(24.)).flex().items_center().text_caption(&style);
-        line.child(word.child(region().temperature(0.)))
+        let word = div().absolute().left(px(-16.)).top(relative(down)).mt(-high(12.)).h(high(24.));
+        word.flex().items_center().text_caption(&style).child(region().temperature(0.))
     });
-    let curves = canvas(|_, _, _| (), move |bounds, (), window, _| paint(bounds, &lines, [warm, cold], window));
+    // The middle of every number, and what it is placed by.
+    let mut places = Vec::new();
     let degrees = days.iter().enumerate().filter(|(at, _)| has_words(*at)).flat_map(|(at, day)| {
-        let word = |value: f64, is_over: bool| {
-            let word = div()
+        let over = (day.high, lines::farthest(&curves[1], at, f32::min), lines::over(), c.text);
+        let under = (day.low, lines::farthest(&curves[2], at, f32::max), lines::under(), c.text_secondary);
+        [over, under].map(|(value, from, beyond, color)| {
+            places.push((curves[1][at].0, from, beyond.clone()));
+            div()
                 .absolute()
                 .left(px(each * at as f32 - LEAST / 2. + each / 2.))
                 .w(px(LEAST))
-                .top(relative(down(value)))
+                .top(relative(from))
                 .text_center()
                 .letters(style.metrics.caption)
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(c.text);
-            let word = if is_over { word.mt(px(-23.)) } else { word.mt(px(3.)).text_color(c.text_secondary) };
-            word.child(region().temperature(value))
-        };
-        [word(day.high, true), word(day.low, false)]
+                .mt(px(beyond.start))
+                .text_color(color)
+                .child(region().temperature(value))
+        })
     });
+    let degrees: Vec<_> = degrees.collect();
+    let drawing = canvas(
+        |_, _, _| (),
+        move |bounds, (), window, _| {
+            if let Some(freezing) = freezing {
+                let high = f32::from(bounds.size.height);
+                let is_on_line = |from: f32, beyond: &Range<f32>| beyond.contains(&((freezing - from) * high));
+                let numbers = places.iter().filter(|(_, from, beyond)| is_on_line(*from, beyond));
+                let numbers: Vec<_> = numbers.map(|(across, ..)| *across).collect();
+                lines::freezing(bounds, freezing * high, &numbers, window);
+            }
+            paint(bounds, &curves, [warm, cold], window);
+        },
+    );
 
     let water = words::water(&style);
     let columns = days.iter().enumerate().map(|(at, day)| {
@@ -158,9 +178,9 @@ pub fn draw(
                 .right_0()
                 .top(px(46. + AROUND))
                 .bottom(px(BARS + AROUND))
-                .children(freezing)
-                .child(curves.absolute().inset_0())
-                .children(degrees.collect::<Vec<_>>()),
+                .children(zero)
+                .child(drawing.absolute().inset_0())
+                .children(degrees),
         )
         .child(div().absolute().inset_0().flex().children(columns.collect::<Vec<_>>()));
     div().size_full().flex().flex_col().px(px(20.)).pt(px(8.)).pb(px(14.)).child(chart).child(legend).into_any_element()
@@ -209,28 +229,19 @@ impl Scale {
 }
 
 /// The range as a shade, and the highest and the lowest temperatures as lines in it.
-fn paint(bounds: Bounds<Pixels>, days: &[[f32; 4]], [warm, cold]: [Hsla; 2], window: &mut Window) {
-    let each = bounds.size.width / days.len().max(1) as f32;
+fn paint(bounds: Bounds<Pixels>, curves: &[Vec<(f32, f32)>; 4], [warm, cold]: [Hsla; 2], window: &mut Window) {
     let points = |which: usize| -> Vec<Point<Pixels>> {
-        let at = |(index, day): (usize, &[f32; 4])| {
-            point(bounds.left() + each * (index as f32 + 0.5), bounds.top() + bounds.size.height * day[which])
-        };
-        days.iter().enumerate().map(at).collect()
-    };
-    let along = |path: &mut PathBuilder, points: &[Point<Pixels>]| {
-        for pair in points.windows(2) {
-            let half = (pair[1].x - pair[0].x) / 2.;
-            path.cubic_bezier_to(pair[1], point(pair[0].x + half, pair[0].y), point(pair[1].x - half, pair[1].y));
-        }
+        let at = |(across, down): &(f32, f32)| bounds.origin + point(px(*across), bounds.size.height * *down);
+        curves[which].iter().map(at).collect()
     };
     let (over, mut under) = (points(0), points(3));
     under.reverse();
     if let (Some(first), Some(back)) = (over.first(), under.first()) {
         let mut area = PathBuilder::fill();
         area.move_to(*first);
-        along(&mut area, &over);
+        lines::along(&mut area, &over);
         area.line_to(*back);
-        along(&mut area, &under);
+        lines::along(&mut area, &under);
         area.close();
         if let Ok(area) = area.build() {
             window.paint_path(area, gpui_kit::white().opacity(SHADE));
@@ -241,7 +252,7 @@ fn paint(bounds: Bounds<Pixels>, days: &[[f32; 4]], [warm, cold]: [Hsla; 2], win
         let Some(first) = points.first() else { continue };
         let mut line = PathBuilder::stroke(px(2.5));
         line.move_to(*first);
-        along(&mut line, &points);
+        lines::along(&mut line, &points);
         if let Ok(line) = line.build() {
             window.paint_path(line, color);
         }

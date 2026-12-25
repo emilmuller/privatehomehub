@@ -33,7 +33,7 @@ use std::{
 
 use hub_home::Home;
 use hub_live::{Live, To};
-use hub_protocol::weather::{Forecast, More, WeatherDay, WeatherHour};
+use hub_protocol::weather::{Forecast, LaterDay, More, WeatherDay, WeatherHour};
 use hub_vault::Vault;
 use jiff::{SignedDuration, Timestamp, ToSpan, civil::Date, tz::TimeZone};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -169,7 +169,7 @@ impl WeatherService {
             soon,
             warnings: alerts.warnings(area, now),
             lights: alerts.lights(area, now),
-            weeks: weeks.value.iter().flatten().filter(|day| day.day >= today).cloned().collect(),
+            weeks: weeks.value.iter().flatten().filter(|day| day.day >= today).take(LaterDay::AHEAD).cloned().collect(),
             air: air.value.iter().flatten().filter(|air| air.from >= since).copied().collect(),
             sea: sea.value.iter().flatten().filter(|sea| sea.from >= since).copied().collect(),
         };

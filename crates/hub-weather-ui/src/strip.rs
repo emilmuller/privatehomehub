@@ -5,8 +5,8 @@ use std::ops::Range;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Background, Bounds, FontWeight, Hsla, PathBuilder, Pixels, Point, Window, canvas, div, fill,
-    linear_color_stop, linear_gradient, point, px, size, white,
+    App, Background, Bounds, FontWeight, Hsla, PathBuilder, Pixels, Point, Window, canvas, div, linear_color_stop,
+    linear_gradient, point, px, white,
 };
 use hub_client::protocol::weather::{SunDay, WeatherHour};
 use hub_dates::sun_on;
@@ -15,7 +15,7 @@ use jiff::{Timestamp, tz::TimeZone};
 
 use crate::{
     front::arrow,
-    notes,
+    lines, notes,
     track::{HOUR, Step, Track, seconds, timestamp},
     words,
 };
@@ -127,21 +127,30 @@ pub fn draw(
             )
     });
 
-    let degrees = steps
-        .iter()
-        .filter(|step| step.hour.hours > 1 || zone.to_datetime(step.hour.from).hour() % 2 == 0)
-        .map(|step| {
-            div()
-                .absolute()
-                .left(px(start + step.left))
-                .w(px(step.width))
-                .top(px(top() + CURVE * (1. - scale.height(step.hour.temperature)) - line() + 1.))
-                .text_center()
-                .letters(style.metrics.caption)
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(style.colors.text)
-                .child(region().temperature(step.hour.temperature))
-        });
+    let down = |degrees: f64| CURVE * (1. - scale.height(degrees));
+    let points: Vec<_> =
+        steps.iter().map(|step| (start + step.left + step.width / 2., down(step.hour.temperature))).collect();
+    let freezing = down(0.);
+    // The middles of the numbers that lie on the line at zero.
+    let mut on_line = Vec::new();
+    let has_number = |step: &Step| step.hour.hours > 1 || zone.to_datetime(step.hour.from).hour() % 2 == 0;
+    let numbers = steps.iter().enumerate().filter(|(_, step)| has_number(step)).map(|(at, step)| {
+        let (from, over) = (lines::farthest(&points, at, f32::min), lines::over());
+        if (from + over.start..from + over.end).contains(&freezing) {
+            on_line.push(points[at].0);
+        }
+        div()
+            .absolute()
+            .left(px(start + step.left))
+            .w(px(step.width))
+            .top(px(top() + from + over.start))
+            .text_center()
+            .letters(style.metrics.caption)
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(style.colors.text)
+            .child(region().temperature(step.hour.temperature))
+    });
+    let numbers: Vec<_> = numbers.collect();
 
     let water = words::water(&style);
     let bars = steps.iter().filter(|step| step.hour.precipitation >= 0.05).map(|step| {
@@ -162,13 +171,14 @@ pub fn draw(
             .child(div().w(px(step.width - 22.)).h(px(high.max(2.))).rounded_t(px(3.)).bg(water))
     });
 
-    let points: Vec<_> = steps
-        .iter()
-        .map(|step| (start + step.left + step.width / 2., CURVE * (1. - scale.height(step.hour.temperature))))
-        .collect();
-    let freezing = CURVE * (1. - scale.height(0.));
     let colors = [words::warmth(1., &style), words::warmth(-1., &style)];
-    let curve = canvas(|_, _, _| (), move |bounds, (), window, _| curve(bounds, &points, freezing, colors, window));
+    let curve = canvas(
+        |_, _, _| (),
+        move |bounds, (), window, _| {
+            lines::freezing(bounds, freezing, &on_line, window);
+            curve(bounds, &points, freezing, colors, window);
+        },
+    );
     // Along the upper edge, for as long as a warning is in force.
     let ends = track.ends().unwrap_or_default();
     let warned = track.more.warnings.iter().rev().filter_map(|warning| {
@@ -203,7 +213,7 @@ pub fn draw(
         .children(cells.collect::<Vec<_>>())
         .children(bars.collect::<Vec<_>>())
         .child(curve.absolute().left_0().right_0().top(px(top())).h(px(CURVE)))
-        .children(degrees.collect::<Vec<_>>())
+        .children(numbers)
 }
 
 /// From every sunset to the next sunrise, as places on the strip.
@@ -289,16 +299,9 @@ fn curve(bounds: Bounds<Pixels>, points: &[(f32, f32)], freezing: f32, [warm, co
     let zero = bounds.origin.y + px(freezing);
     let at = ((zero - highest) / (lowest - highest).max(px(1.))).clamp(-1., 2.);
     let shade: Background = linear_gradient(180., linear_color_stop(warm, at), linear_color_stop(cold, at + 0.002));
-    if zero > bounds.top() && zero < bounds.bottom() {
-        let line = Bounds { origin: point(bounds.left(), zero), size: size(bounds.size.width, px(1.)) };
-        window.paint_quad(fill(line, white().opacity(0.14)));
-    }
     let mut line = PathBuilder::stroke(px(2.5));
     line.move_to(*first);
-    for pair in points.windows(2) {
-        let half = (pair[1].x - pair[0].x) / 2.;
-        line.cubic_bezier_to(pair[1], point(pair[0].x + half, pair[0].y), point(pair[1].x - half, pair[1].y));
-    }
+    lines::along(&mut line, &points);
     if let Ok(line) = line.build() {
         window.paint_path(line, shade);
     }
