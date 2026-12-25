@@ -256,6 +256,7 @@ async fn read(ask: &Ask, folder: &Path, name: &str, about: &About, known: &Known
         people: known.people.clone(),
         calendars: known.calendars.clone(),
         has_chores: true,
+        is_email: about.shown_as == "mail",
     };
     Ok(understand(ask, letter, &known).await?.found)
 }
@@ -286,6 +287,7 @@ fn known() -> Known {
             calendar("Personal", "", Audience::OnlyMe),
         ],
         has_chores: true,
+        is_email: false,
     }
 }
 
