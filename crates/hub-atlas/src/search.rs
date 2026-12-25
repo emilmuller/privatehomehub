@@ -527,7 +527,7 @@ mod tests {
     #[tokio::test]
     #[ignore]
     async fn first_results_in_oslo() {
-        let atlas = Atlas::new(std::env::var("ATLAS_IN").unwrap().into(), None).unwrap();
+        let atlas = Atlas::new(std::env::var("ATLAS_IN").unwrap().into(), None, None).unwrap();
         let here = Spot { latitude: 59.95, longitude: 10.7 };
         for words in
             ["holmenkollen", "frogner", "majorstuen", "vigeland", "oslo s", "kiwi", "museum", "tuengen alle 12"]

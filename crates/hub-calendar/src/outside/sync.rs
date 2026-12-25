@@ -102,6 +102,15 @@ impl Calendars {
             // Without a look, nobody knows whether the other side is there.
             Ok(_) | Err(Failed::Here(_)) => {}
         }
+        // What somebody here changed is on the way at once, and that is no surprise to anybody.
+        if look {
+            let problem = match &went {
+                Err(Failed::There(trouble)) => Some(trouble.to_string()),
+                Ok(_) | Err(Failed::Here(_)) => None,
+            };
+            let reason = "The hub checks every few minutes, and when someone opens the calendar";
+            self.say_synced(&pair.store, calendar, address, problem, reason).await?;
+        }
         if pair.has_new {
             self.drop_copies(account.user, &pair.store, calendar).await?;
         }

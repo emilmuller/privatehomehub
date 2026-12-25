@@ -13,7 +13,7 @@ use super::{
 };
 use crate::{
     books::Talk,
-    clock,
+    clock, recorder,
     secrecy::Secrecy,
     timer::{self, NewSchedule, Rework},
     unasked::Back,
@@ -390,6 +390,7 @@ impl Job for ChangeSchedule {
             words: None,
         };
         let schedule = timer::change(account, input.id, change, Some(rework)).await?;
+        recorder::about([&*schedule.title]);
         if input.done {
             return Ok("The task is completed and won't run again.".into());
         }

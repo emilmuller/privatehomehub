@@ -124,6 +124,7 @@ impl Files {
             .bind(theirs)
             .execute(&self.0.pool)
             .await?;
+        self.0.shared_otherwise.notify_one();
         Ok(())
     }
 

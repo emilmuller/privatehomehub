@@ -9,6 +9,7 @@ use std::{
 
 use futures::TryStreamExt;
 use hub_contacts::names::{named, words};
+use hub_home::Entry;
 use hub_index::Only;
 use hub_protocol::{Audience, File, Found};
 use hub_search::Folded;
@@ -171,6 +172,8 @@ impl Files {
             .await?;
             if let Some(vector) = vector {
                 self.0.eyes.meanings.add(&source, audience, vector).await;
+                let said = Entry::hub("photo-search", "Analyzed photos").because("To find them by what they show");
+                self.say(audience, said.counting(1, "photo", "photos")).await?;
             }
         }
     }

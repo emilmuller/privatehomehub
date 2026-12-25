@@ -130,13 +130,13 @@ impl Stores {
         Ok(Coming { event, add, remove: there.difference(&wanted).copied().collect() })
     }
 
-    /// Whoever comes to `from` comes to `to` as well, also those whom nobody here can see.
-    pub async fn bring_guests(&self, viewer: Viewer, from: Uuid, to: Uuid) -> Result<()> {
+    /// Whoever comes to `from` comes to `to` as well, also those whom nobody here can see. `by` is the person who does it.
+    pub async fn bring_guests(&self, by: Uuid, from: Uuid, to: Uuid) -> Result<()> {
         self.ties.copy(from, to).await?;
         for store in self.all() {
             let linked: Vec<Uuid> = store.linked_contacts(&[from]).await?.iter().map(|tie| tie.contact).collect();
             if !linked.is_empty() {
-                self.ties.change(to, &linked, &[], viewer.person).await?;
+                self.ties.change(to, &linked, &[], by).await?;
             }
         }
         Ok(())

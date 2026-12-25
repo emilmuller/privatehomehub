@@ -38,7 +38,9 @@ use uuid::Uuid;
 use crate::{
     GuestWish, Messages, MessagesError, PAGE, Result, Sender,
     calls::FarJoin,
-    chats::{Copied, LetterRow, MEMBERS, MemberRow, hold, hold_archives, members_of, put_copy, put_letter, touch},
+    chats::{
+        Copied, LetterRow, MEMBERS, MemberRow, hold, hold_archives, members_of, put_copy, put_letter, touch, vouch_for,
+    },
     hub_key,
     now::{Now, Queues},
     routes::LARGEST_LETTER,
@@ -492,8 +494,11 @@ impl Messages {
         let mut tx = self.0.pool.begin().await?;
         let before = members_of(&mut tx, chat).await?;
         // Another hub cannot bring just anybody into a chat.
-        let vouched: Vec<Uuid> =
-            sqlx::query_scalar("select account from vouched where chat = $1").bind(chat).fetch_all(&mut *tx).await?;
+        let vouched: Vec<Uuid> = sqlx::query_scalar("select account from vouched where chat = $1 and home = $2")
+            .bind(chat)
+            .bind(here)
+            .fetch_all(&mut *tx)
+            .await?;
         let mut mine = HashSet::new();
         for account in &kept.people {
             let is_known = before.contains(&self.here(*account)) || vouched.contains(account);
@@ -625,16 +630,10 @@ impl Messages {
         Ok(is_new)
     }
 
-    /// Notes whom somebody here lets into a chat that another hub keeps.
+    /// Notes whom somebody here lets into a chat that another hub keeps, now or later.
     async fn vouch(&self, chat: Uuid, change: &Change) -> Result<()> {
-        let accounts: Vec<Uuid> =
-            change.members.iter().filter(|who| self.lives_here(**who)).map(|who| who.account).collect();
-        sqlx::query("insert into vouched (chat, account) select $1, unnest($2::uuid[]) on conflict do nothing")
-            .bind(chat)
-            .bind(accounts)
-            .execute(&self.0.pool)
-            .await?;
-        Ok(())
+        let all = change.members.iter().chain(&change.expected).filter(|who| self.lives_here(**who));
+        vouch_for(&mut *self.0.pool.acquire().await?, chat, all).await
     }
 
     /// The answer of the keeper only counts once this hub has it as well, because the app asks this one next.

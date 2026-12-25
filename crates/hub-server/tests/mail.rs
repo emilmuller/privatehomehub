@@ -308,6 +308,67 @@ async fn what_happens_in_another_program_shows_up() {
     hub.running.stop().await.unwrap();
 }
 
+/// Nobody should have to guess why a mail is where it is.
+#[tokio::test]
+async fn the_history_says_who_did_what() {
+    let (service, hub) = hub(Skills::ALL).await;
+    let (emil, anna) = family(&hub).await;
+    let put = |folder: &str, id: &str, from: &str| {
+        service.put(EMIL, folder, &letter(from, id, id, "", "Hello"), &[], Timestamp::now()).unwrap()
+    };
+    service.add_folder(EMIL, "Archive", Some("\\Archive"));
+    let dinner = put("INBOX", "dinner", "Kari <kari@friends.example>");
+    put("INBOX", "sale", "Shop <offers@shop.example>");
+    put("Junk", "prize", "Luck <you@luck.example>");
+    emil.add_mailbox(&mailbox(EMIL, "abcd efgh")).await.unwrap();
+    let found = threads(&emil, INBOX, |found| found.len() == 2).await;
+    let id = |subject: &str| found.iter().find(|line| line.subject == subject).unwrap().id;
+    let (dinner_id, sale_id) = (id("dinner"), id("sale"));
+    let is_moved = |deed: &Deed, by: Author, to| deed.by == by && deed.moved_to().unwrap().0 == Some(to);
+
+    // What was in spam before the mail came here, the service put there.
+    let spam = threads(&emil, Place::Spam, |found| found.len() == 1).await[0].id;
+    let prize = emil.mail_thread(spam).await.unwrap().moved.unwrap();
+    assert!(is_moved(&prize, Author::Service, FolderRole::Spam), "{prize:?}");
+
+    // Reading a mail is no news to whoever does it.
+    emil.change_mail(vec![dinner_id], Change::Read(true)).await.unwrap();
+    emil.change_mail(vec![dinner_id], Change::Flag(true)).await.unwrap();
+    emil.change_mail(vec![dinner_id], Change::Flag(true)).await.unwrap();
+    let history = emil.mail_history(dinner_id).await.unwrap();
+    assert_eq!(history.len(), 1, "{history:?}");
+    assert_eq!((&history[0].by, &history[0].did[..]), (&Author::Person, &[Did::Flagged(true)][..]));
+
+    // Another program moves it, and it is still the same conversation.
+    put("Archive", "dinner", "Kari <kari@friends.example>");
+    service.remove(EMIL, "INBOX", dinner);
+    let there = threads(&emil, Place::Archive, |found| found.len() == 1).await.remove(0);
+    assert_eq!(there.id, dinner_id);
+    let thread = emil.mail_thread(dinner_id).await.unwrap();
+    let elsewhere = thread.moved.unwrap();
+    assert!(is_moved(&elsewhere, Author::Elsewhere, FolderRole::Archive), "{elsewhere:?}");
+    assert_eq!(emil.mail_history(dinner_id).await.unwrap().last(), history.last());
+
+    // All that a rule does is one line, with what it was for.
+    let label = emil.add_mail_label(&new_label("Shopping")).await.unwrap();
+    let fits = Fits { from: vec!["@shop.example".into()], ..Fits::default() };
+    let changes = vec![Change::Label { label: label.id, on: true }, Change::Move(FolderRole::Trash)];
+    let details = RuleDetails { mailbox: None, fits: fits.clone(), changes, is_on: true };
+    let rule = emil.add_mail_rule(&NewRule { details, also_old: true, task: None }).await.unwrap();
+    let done = emil.mail_history(sale_id).await.unwrap().remove(0);
+    assert_eq!(done.by, Author::Rule { id: rule.id, fits: Box::new(fits) });
+    let trash = Did::Moved { role: Some(FolderRole::Trash), name: "Trash".into() };
+    assert_eq!(done.did, [Did::Labeled { name: "Shopping".into(), on: true }, trash]);
+
+    // All of it together leaves out what Emil did, and nobody else sees any of it.
+    let all = emil.mail_activity(None).await.unwrap();
+    let subjects: Vec<_> = all.deeds.iter().map(|one| one.subject.as_str()).collect();
+    assert_eq!((&subjects[..], all.next), (&["sale", "dinner", "prize"][..], None));
+    assert!(anna.mail_history(sale_id).await.is_err());
+    assert_eq!(anna.mail_activity(None).await.unwrap(), MailActivity::default());
+    hub.running.stop().await.unwrap();
+}
+
 #[tokio::test]
 async fn answers_go_out_after_a_moment_and_can_be_stopped() {
     let (service, hub) = hub(Skills::ALL).await;
@@ -1284,8 +1345,12 @@ async fn invitations_are_answered_and_followed() {
     );
 
     // It is among what there is to do, although no AI has looked at it, and nobody sees the file twice.
-    let overview = emil.mail_overview().await.unwrap();
-    assert_eq!(overview.to_do.len(), 1);
+    let session = emil.clone();
+    let overview = within("the overview to have it", move || {
+        let session = session.clone();
+        Box::pin(async move { Some(session.mail_overview().await.unwrap()).filter(|it| it.to_do.len() == 1) })
+    })
+    .await;
     assert_eq!(overview.to_do[0].invitation.as_ref().unwrap().0, mail);
     let thread = emil.mail_thread(overview.to_do[0].line.id).await.unwrap();
     assert!(thread.mails[0].files.is_empty() && thread.line.to_answer);

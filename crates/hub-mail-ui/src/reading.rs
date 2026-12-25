@@ -47,6 +47,7 @@ use jiff::ZonedDateTime;
 use uuid::Uuid;
 
 use crate::{
+    activity,
     composer::{Composer, Done},
     designed::{Designed, Did, trackers_said, whole},
     ideas::ideas,
@@ -123,8 +124,8 @@ pub enum Wants {
     Dropped(Uuid),
     /// Something that has to do with one of the people in it.
     About(Act),
-    /// To the rules that there are.
-    Rules,
+    /// To what happened to it, and why.
+    Activity,
 }
 
 impl EventEmitter<Wants> for Reading {}
@@ -660,6 +661,17 @@ impl Reading {
         });
         let below = || div().when(has_words, |this| this.pl(px(36.)));
         let deeds = (!deeds.is_empty()).then(|| below().flex().flex_wrap().gap(px(8.)).children(deeds));
+        let read_by = thread.read_by.as_ref().and_then(|deed| deed.model.as_ref()).map(|model| {
+            div()
+                .id("read-by")
+                .role(Role::Link)
+                .aria_label("Show activity")
+                .text_caption(&style)
+                .cursor_pointer()
+                .hover(|this| this.underline())
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(Wants::Activity)))
+                .child(format!("Read by {}", activity::model(model)))
+        });
         Some(
             div()
                 .flex()
@@ -673,6 +685,7 @@ impl Reading {
                 .children(to_do.map(|to_do| below().child(to_do)))
                 .child(smooth("ideas").in_gap(px(12.)).children(ideas.map(|ideas| below().child(ideas))))
                 .children(deeds)
+                .children(read_by.map(|read_by| below().child(read_by)))
                 .rise(SharedString::from(format!("advice-{}", self.id)), 0)
                 .into_any_element(),
         )
@@ -777,13 +790,20 @@ impl Reading {
             let words = "New emails here skip the inbox".to_owned();
             chips.push(state(Icon::Named("mute"), words, Some(("Unmute", Change::Mute(false)))));
         }
-        if thread.rule.is_some() {
-            let rules = Button::new("its-rule", "Sorted by a rule")
+        // Nobody should have to guess who has put it there.
+        let service = post.mailbox(line.mailbox).map_or("your mail service", words::service);
+        let moved = thread.moved.as_ref().and_then(|deed| Some((activity::moved(deed, service, cx)?, deed)));
+        let by = match moved {
+            Some((words, deed)) => Some((words, activity::sign(&deed.by))),
+            None => thread.rule.map(|_| ("Sorted by a rule".to_owned(), Icon::Named("filter"))),
+        };
+        chips.extend(by.map(|(words, icon)| {
+            Button::new("moved-by", words)
                 .kind(Kind::Subtle)
-                .icon(Icon::Named("filter"))
-                .on_click(cx.listener(|_, _, _, cx| cx.emit(Wants::Rules)));
-            chips.push(rules.into_any_element());
-        }
+                .icon(icon)
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(Wants::Activity)))
+                .into_any_element()
+        }));
         (!chips.is_empty())
             .then(|| div().flex().flex_wrap().items_center().gap(px(8.)).children(chips).into_any_element())
     }

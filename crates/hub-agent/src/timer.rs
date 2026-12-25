@@ -610,13 +610,16 @@ async fn go_on(account: &Arc<Account>, row: &Row, waits: Waits<'_>) -> anyhow::R
 
 /// What the watched thing looks like right now. `None` if that cannot be known at the moment.
 async fn look(account: &Account, watch: &Watch, before: Option<&str>) -> anyhow::Result<Option<String>> {
+    let zone = account.time_zone().await?;
     let seen = match watch {
-        Watch::WebPage(address) => account.hub.web.text(address).await,
-        Watch::Home(query) => tools::look(&account.home, query).await,
-        Watch::Private(query) => tools::look(&account.private, query).await,
+        Watch::WebPage(address) => {
+            account.hub.internet.page(address).await.map(|page| page.text).map_err(tools::Failure::from)
+        }
+        Watch::Home(query) => tools::look(&account.home, query, &zone).await,
+        Watch::Private(query) => tools::look(&account.private, query, &zone).await,
         Watch::Group(GroupWatch { group, query }) => {
             let there = account.space(Audience::Circle(*group)).await;
-            tools::look(&there.context("This person isn't in the group any more")?, query).await
+            tools::look(&there.context("This person isn't in the group any more")?, query, &zone).await
         }
         Watch::Person(watch) => return Ok(account.hub.whereabouts.look(account, watch, before).map(str::to_owned)),
         // Nothing to look at. The hub hears of it.

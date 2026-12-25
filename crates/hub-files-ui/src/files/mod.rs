@@ -27,7 +27,7 @@ use gpui_kit::{
     Pixels, Point, SharedString, Subscription, Task, UniformListScrollHandle, Window, div, px,
 };
 use hub_app::{
-    Account, DraggedFiles, InTab, Loaded, Section, Thing, failure, keep_in, on_change, online, open, open_tab,
+    Account, DraggedFiles, InTab, Loaded, Section, Taker, Thing, failure, keep_in, on_change, online, open, open_tab,
     open_window, show, show_and, soon, words,
 };
 use hub_client::{
@@ -35,12 +35,13 @@ use hub_client::{
     protocol::{Audience, File, FileKind, WallPhoto, Within},
 };
 use hub_ui::{
-    ActiveStyle, AfterClick, Chosen, Icon, Lasso, ListKeys, Notice, Platform, Tone, is_text, list_room, motion::Ramp,
-    page_width, side_width, smooth, wide, with_list,
+    ActiveStyle, AfterClick, Chosen, Icon, JustClosed, Lasso, ListKeys, Notice, Platform, Tone, is_text, list_room,
+    motion::Ramp, page_width, side_width, smooth, wide, with_list,
 };
 use uuid::Uuid;
 
 use crate::{
+    bring::save,
     cover::follow,
     pictures::{Pictures, open_file},
     uploads::Uploads,
@@ -59,6 +60,9 @@ pub const FILES: Section = Section::new("files", "Files", Icon::Folder, |window,
 .size(SIZE.0, SIZE.1)
 .tabbed()
 .things(thing)
+.takes(|_, _| {
+    vec![Taker::new(Icon::Folder, "Files", "Upload to your private files", |paths, cx| save(paths, None, cx))]
+})
 .creates("New folder", |window, cx| keep_in(window, cx, Explorer::new).update(cx, |page, cx| page.make_folder(cx)))
 .opens(|thing, _| {
     let file = Some(thing.id).filter(|_| thing.source == "files" && thing.kind != "album")?;
@@ -124,6 +128,7 @@ pub struct Explorer {
     habits: Entity<Habits>,
     /// The folders whose insides the tree shows.
     unfolded: HashSet<Where>,
+    just_folded: JustClosed<Where>,
     /// The keys of the tree.
     tree_keys: ListKeys,
     /// The folder that was opened with its pin over the tree, and not in the tree.
@@ -210,6 +215,7 @@ impl Explorer {
             folders,
             habits,
             unfolded: HashSet::from([Where::Top(Audience::Home), Where::Top(Audience::Private)]),
+            just_folded: JustClosed::default(),
             tree_keys: ListKeys::new(cx),
             from_pin: None,
             columns: 1,

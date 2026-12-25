@@ -1,13 +1,14 @@
-use futures::Stream;
+use futures::{Stream, StreamExt};
 use hub_protocol::{
     RestorePoint,
     activity::ModelRequest,
     ai::{
         AiEvent, AiOffer, AiProvider, AiSettings, AiSpending, AiStatus, AiTrouble, AiUses, Answer, AutonomySettings,
-        Begun, ChatStep, ChooseForUse, ChooseModel, ComputerCall, ComputerReady, ComputerResult, Content, Conversation,
-        ConversationChange, ConversationDetails, FirstWords, HouseholdAutonomy, Ideas, LookedAround, NewConversation,
-        NewMessage, NewTask, Notification, Permission, Preview, Queued, Schedule, ScheduleChange, Skill, SkillGoBack,
-        SkillName, SkillVersion, Undone,
+        BeginSignIn, Begun, ChatStep, ChooseForUse, ChooseModel, ComputerCall, ComputerReady, ComputerResult, Content,
+        Conversation, ConversationChange, ConversationDetails, FirstWords, HouseholdAutonomy, Ideas, LookedAround,
+        NewConversation, NewMessage, NewTask, Notification, Permission, Preview, Queued, Schedule, ScheduleChange,
+        Skill, SkillGoBack, SkillName, SkillVersion, Undone, Website,
+        browser::{BrowserNews, Glimpse, Hand, Unpack},
         computer::{ComputerNews, RunningCommand},
     },
     projects::{AddThings, NewProject, Project, ProjectChange, ProjectThing},
@@ -102,6 +103,24 @@ impl Ai {
     /// Exactly what a model got to read for one answer.
     pub async fn model_request(&self, conversation: Uuid, answer: Uuid) -> Result<ModelRequest, Error> {
         self.get(&format!("/conversations/{conversation}/answers/{answer}/request")).await
+    }
+
+    /// The page that the assistant has open for this conversation, live. It ends when its browser is closed, and is not
+    /// found as long as there is none.
+    pub async fn browser(&self, conversation: Uuid) -> Result<impl Stream<Item = Glimpse> + Send + use<>, Error> {
+        let path = format!("/ai/conversations/{conversation}/browser");
+        // A copy for later would wait for the end.
+        let bytes = self.0.send_large(Method::GET, &path, |request| request).await?.bytes_stream();
+        let begin = (Box::pin(bytes), Unpack::default());
+        Ok(futures::stream::unfold(begin, |(mut bytes, mut unpack)| async move {
+            loop {
+                match unpack.take() {
+                    Some(Glimpse::News(BrowserNews::Gone)) => return None,
+                    Some(glimpse) => return Some((glimpse, (bytes, unpack))),
+                    None => unpack.push(&bytes.next().await?.ok()?),
+                }
+            }
+        }))
     }
 
     /// Something large that a step in a conversation put aside, see
@@ -333,6 +352,36 @@ impl Ai {
 
     pub async fn take_permission(&self, key: &str) -> Result<(), Error> {
         self.post("/permissions/remove", &json!({ "key": key })).await
+    }
+
+    /// The websites that this person has signed in to for the AI.
+    pub async fn websites(&self) -> Result<Vec<Website>, Error> {
+        self.get("/websites").await
+    }
+
+    /// Opens a page to sign in on. It is used like the one of a conversation, under the id of the website.
+    pub async fn begin_sign_in(&self, address: &str) -> Result<Website, Error> {
+        self.post("/websites", &BeginSignIn { address: address.into() }).await
+    }
+
+    /// The person is done, so the AI can use the website as them from now on.
+    pub async fn end_sign_in(&self, website: Uuid) -> Result<Website, Error> {
+        self.post(&format!("/websites/{website}/done"), &()).await
+    }
+
+    /// Closes the page. Everything stays as it was before.
+    pub async fn cancel_sign_in(&self, website: Uuid) -> Result<(), Error> {
+        self.post(&format!("/websites/{website}/cancel"), &()).await
+    }
+
+    /// Signs out of a website and removes everything that is left of it on the hub.
+    pub async fn forget_website(&self, website: Uuid) -> Result<(), Error> {
+        self.with(Method::DELETE, &format!("/websites/{website}"), &()).await
+    }
+
+    /// Uses the page that is open in a conversation, or to sign in, in this order. Wait for it before sending more.
+    pub async fn use_page(&self, conversation: Uuid, hands: &[Hand]) -> Result<(), Error> {
+        self.post(&format!("/conversations/{conversation}/browser"), &hands).await
     }
 
     /// Earlier versions of this person's private data.

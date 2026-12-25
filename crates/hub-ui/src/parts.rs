@@ -2,8 +2,8 @@ use std::{rc::Rc, time::Duration};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, ElementId, FontWeight, Hsla, MouseButton, Pixels, Point, Role, SharedString,
-    TimedTransformation, Transformation, Window, div, px, svg,
+    AnimationExt, AnyElement, App, ClickEvent, ElementId, FontWeight, Hsla, MouseButton, Pixels, Point, Role,
+    SharedString, SpringAnimation, TimedTransformation, Transformation, Window, div, percentage, px, svg,
 };
 
 use crate::{
@@ -11,7 +11,7 @@ use crate::{
     button::OnClick,
     focus::KeyboardFocus,
     glass::paper,
-    motion::{Late, Warm, blend, hovered, moves_in_lists},
+    motion::{GLIDE, Late, Warm, blend, hovered, moves_in_lists},
     pt,
 };
 
@@ -547,20 +547,26 @@ fn number(count: usize, behind: Hsla, ink: Hsla, style: &Style) -> impl IntoElem
         .child(count)
 }
 
+/// The arrow beside something that unfolds. It points at the words, and down at what is below them once that is open. The
+/// row or button around it needs an id.
+pub fn fold_arrow(is_open: bool, size: Pixels, cx: &App) -> AnyElement {
+    const DOWN: f32 = 0.25;
+    svg()
+        .path("icons/chevron-right.svg")
+        .flex_none()
+        .size(size)
+        .text_color(cx.style().colors.text_tertiary)
+        .with_spring("fold-arrow", SpringAnimation::new(GLIDE).to(if is_open { DOWN } else { 0. }), |this, turn| {
+            this.with_transformation(Transformation::rotate(percentage(turn.clamp(0., 1.))))
+        })
+        .into_any_element()
+}
+
 /// A name and a value, for people who like to know exactly.
-pub fn details_row(
-    label: impl Into<SharedString>,
-    value: impl Into<SharedString>,
-    mono: bool,
-    style: &Style,
-) -> impl IntoElement {
-    div().flex().gap(px(16.)).child(div().flex_none().w(px(112.)).text_caption(style).child(label.into())).child(
-        div()
-            .flex_1()
-            .min_w_0()
-            .text_caption(style)
-            .text_color(style.colors.text)
-            .when(mono, |this| this.font_family(style.mono_font.clone()))
-            .child(value.into()),
-    )
+pub fn details_row(label: impl Into<SharedString>, value: impl Into<SharedString>, style: &Style) -> impl IntoElement {
+    div()
+        .flex()
+        .gap(px(16.))
+        .child(div().flex_none().w(px(112.)).text_caption(style).child(label.into()))
+        .child(div().flex_1().min_w_0().text_caption(style).text_color(style.colors.text).child(value.into()))
 }

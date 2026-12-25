@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use hub_blobs::Key;
+use hub_home::Entry;
 use hub_protocol::Audience;
 use uuid::Uuid;
 
@@ -123,7 +124,7 @@ impl Files {
     }
 
     /// `owner` is an account or a circle, or nobody for what everybody at home can see.
-    async fn audience_of(&self, owner: Option<Uuid>) -> Result<Uuid> {
+    pub(crate) async fn audience_of(&self, owner: Option<Uuid>) -> Result<Uuid> {
         const FIND: &str = "select id from audiences where owner is not distinct from $1";
         if let Some(id) = sqlx::query_scalar(FIND).bind(owner).fetch_optional(&self.0.pool).await? {
             return Ok(id);
@@ -135,6 +136,15 @@ impl Files {
             .execute(&self.0.pool)
             .await?;
         Ok(sqlx::query_scalar(FIND).bind(owner).fetch_one(&self.0.pool).await?)
+    }
+
+    /// Writes down for whoever can see something what the hub did with it by itself.
+    pub(crate) async fn say(&self, audience: Uuid, entry: Entry) -> Result<()> {
+        let owner = sqlx::query_scalar("select owner from audiences where id = $1");
+        // Nobody can see it any more.
+        let Some(owner) = owner.bind(audience).fetch_optional(&self.0.pool).await? else { return Ok(()) };
+        self.0.journal.add(owner, entry);
+        Ok(())
     }
 
     /// Deletes everything that only this account, or this circle, could see. What an account shared with others stays.

@@ -21,7 +21,7 @@ use uuid::Uuid;
 use super::{Failure, Job, Output, Work, mail::ask, reading::viewer};
 use crate::{
     books::{Body, Talk},
-    clock,
+    clock, recorder,
     secrecy::Secrecy,
 };
 
@@ -80,6 +80,7 @@ impl Job for ReadLetter {
             tokio::time::sleep(PAUSE).await;
             paper = ask(account, "GET", format!("/papers/{}", paper.id), None::<&()>).await?;
         }
+        recorder::about([&*paper.title]);
         Ok(Output::new(about(&paper), Secrecy::Own))
     }
 }

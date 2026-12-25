@@ -1,5 +1,5 @@
-//! Looking at the calendar the way people see it. Changing it is work for `change_data`, but the database only knows the
-//! rules of what repeats, not the days that come out of them.
+//! Looking at the calendar the way people see it. The database only knows the rules of what repeats, not the days that come
+//! out of them. Changing it is work for [`super::event`].
 
 use std::collections::HashMap;
 
@@ -94,7 +94,7 @@ pub async fn coming_up(account: &Account, from: Date, soon: Date, later: Date) -
 }
 
 /// What has the calendars that show up besides those of the family.
-async fn in_reach(account: &Account, database: Audience) -> Result<Vec<(Audience, Home)>, Failure> {
+pub async fn in_reach(account: &Account, database: Audience) -> Result<Vec<(Audience, Home)>, Failure> {
     Ok(match database {
         Audience::Home => vec![],
         Audience::Circle(_) => vec![(database, account.space(database).await?.home)],
