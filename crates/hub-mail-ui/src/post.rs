@@ -67,6 +67,11 @@ impl Post {
         this
     }
 
+    /// Whether there is anything to send from.
+    pub fn has_mailboxes(&self) -> bool {
+        self.mailboxes.ready().is_some_and(|mailboxes| !mailboxes.is_empty())
+    }
+
     pub fn load_mailboxes(cx: &mut Context<Self>) {
         let session = Account::session(cx);
         Loaded::fetch(cx, |this: &mut Self| &mut this.mailboxes, async move { session.mailboxes().await });

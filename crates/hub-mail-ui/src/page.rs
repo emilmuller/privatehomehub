@@ -18,7 +18,7 @@ use hub_client::{
     protocol::{
         accounts::Service,
         mail::{
-            Change, Draft, DraftContent, DraftState, FindThreads, Folder, FolderRole, Kind, Label, Last, Mailbox,
+            Change, Draft, DraftState, FindThreads, Folder, FolderRole, Kind, Label, Last, Mailbox,
             MailboxState, NewDraft, NewRule, Party, Place, RuleDetails, SendDraft, ThreadLine,
         },
     },
@@ -33,7 +33,7 @@ use jiff::{Timestamp, ZonedDateTime};
 use uuid::Uuid;
 
 use crate::{
-    ENVELOPE, ENVELOPE_OPEN, INBOX, MAIL,
+    ENVELOPE, ENVELOPE_OPEN, Email, INBOX, MAIL,
     assistant::Assistant,
     composer::{Composer, Done},
     connect::Connect,
@@ -490,21 +490,24 @@ impl MailPage {
     // Writing
 
     pub fn write_new(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.write_to(None, window, cx);
+        self.begin(Email::default(), window, cx);
     }
 
-    /// Begins an email, to somebody if that is known already.
-    pub fn write_to(&mut self, to: Option<Party>, window: &mut Window, cx: &mut Context<Self>) {
+    /// Begins an email with whatever is known of it already.
+    pub fn begin(&mut self, email: Email, window: &mut Window, cx: &mut Context<Self>) {
         // There is nothing to send it from yet.
         if self.post.read(cx).mailboxes.ready().is_some_and(Vec::is_empty) {
             return Connect::ask(window, cx);
         }
         let new = NewDraft { mailbox: self.mailbox, begins: None };
+        let (files, words) = (email.files.clone(), email);
         let session = Account::session(cx);
         let answer = online(cx, async move {
             let draft = session.begin_mail(&new).await?;
-            let Some(to) = to else { return Ok(draft) };
-            let content = DraftContent { to: vec![to], ..draft.content };
+            if words.is_empty() {
+                return Ok(draft);
+            }
+            let content = words.into_content(draft.content);
             session.change_mail_draft(draft.id, &content).await
         });
         cx.spawn_in(window, async move |this, cx| {
@@ -512,6 +515,9 @@ impl MailPage {
             this.update_in(cx, |this, window, cx| match answer {
                 Ok(draft) => {
                     this.write(draft, true, window, cx);
+                    if let Some(writing) = this.writing.clone().filter(|_| !files.is_empty()) {
+                        writing.update(cx, |writing, cx| writing.add_files(files, window, cx));
+                    }
                     this.begin_typing(window, cx);
                 }
                 Err(error) => {

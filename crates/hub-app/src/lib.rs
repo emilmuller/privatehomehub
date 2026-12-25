@@ -43,6 +43,7 @@ mod facts;
 mod half_written;
 mod in_use;
 mod kept;
+mod live;
 mod loaded;
 mod news;
 mod nudge;
@@ -54,6 +55,7 @@ mod reference;
 mod saved_places;
 mod section;
 mod share;
+mod takes;
 mod taskbar;
 mod themes;
 pub mod tint;
@@ -79,6 +81,10 @@ pub use half_written::{half_written, keep_half_written};
 pub use hub_ui::Sign;
 pub use in_use::{StaysOn, begin_to_use, keep_screen_on, longest_pause, stay_on};
 pub use kept::{keep, keep_in, kept, let_go};
+pub use live::{
+    Deed, Front, Live, LiveAbout, Shown, all_live, choose_live, close_live, end_live, on_live, show_live,
+    shows_live, when_live,
+};
 pub use loaded::{Loaded, TryAgain, could_not_load};
 pub use news::{HubIs, every_minute, fetch_again, last_heard, on_any_change, on_change, on_fetch_again};
 pub use nudge::{
@@ -95,6 +101,7 @@ pub use section::{
     go_to_part, go_to_screen, go_to_screen_called, offer_access, set_badge, when_badges,
 };
 pub use share::{ToShare, access_words, hide_shared, share};
+pub use takes::Taker;
 pub use taskbar::{OPEN, Quick, fill_taskbar_menus};
 pub use themes::HomeThemes;
 pub use undo::{can_undo, did_not_work, gone, is_anything_done, keep_clear, undo};
@@ -102,10 +109,10 @@ pub use visible::{add_group, ask_for_whom, choose_people, edit_group, for_whom, 
 pub use who::{names, who};
 pub use windows::{
     InTab, Thing, Things, app_id, bring_back, can_bring_back, close_own_windows, close_tab, connection_line,
-    follow_window, forget_window_set, frame, gather, is_on_top, keep_windows_for_later, new_tab, next_tab,
+    follow_window, forget_window_set, frame, gather, is_on_top, is_test_copy, keep_windows_for_later, new_tab, next_tab,
     on_windows_change, open_tab, open_window, open_window_set, own_section, own_window, plain_frame, remember_window,
     reopen_windows, save_window_set, save_windows, show, show_and, show_twice, show_window, shown_in, stay_on_top,
-    tab_count, tab_to_window, thing, usual_place, window_count, window_sets,
+    tab_count, tab_to_window, thing, usual_place, when_none_is_left, window_count, window_sets, window_used_last,
 };
 
 use gpui_kit::{App, BorrowAppContext, Global, SharedString};
@@ -156,6 +163,7 @@ pub fn init(cx: &mut App) {
     news::init(cx);
     nudge::init(cx);
     windows::init(cx);
+    live::init(cx);
     taskbar::init(cx);
     in_use::init(cx);
     dragged::clean();

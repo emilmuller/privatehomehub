@@ -61,6 +61,7 @@ pub const MESSAGES: Section =
         .things(page::thing)
         .opens(page::opens)
         .finds(page::find_everywhere)
+        .takes(page::takers)
         .creates("New chat", |window, cx| {
             page::Messages::of(window, cx).update(cx, |page, cx| page.start(Vec::new(), window, cx));
         })

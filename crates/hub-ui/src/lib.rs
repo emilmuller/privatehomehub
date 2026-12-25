@@ -44,6 +44,8 @@ mod glide;
 mod icon;
 mod icon_choice;
 mod in_view;
+#[cfg(target_os = "windows")]
+mod known_folder;
 mod lasso;
 mod list_keys;
 pub mod live;
@@ -113,6 +115,8 @@ pub use glide::{glides, takes_steps};
 pub use icon::{Assets, Icon, logo};
 pub use icon_choice::{IconChoice, IconChosen, fitting_icon};
 pub use in_view::InView;
+#[cfg(target_os = "windows")]
+pub use known_folder::screenshots_folder;
 pub use lasso::{Lasso, Lassoed, begin as begin_lasso, give_up as give_up_lasso, lasso, on_scrolled};
 pub use list_keys::{ListKey, ListKeys, Rows};
 pub use moving::MovingPicture;
@@ -152,8 +156,9 @@ pub use tick::Tick;
 pub use turn::{Arrival, Coming, PATIENCE, Turn, turns};
 pub use watch::mark;
 pub use window::{
-    CAN_STAY_ON_TOP, TitleBar, app_window_options, keep_on_top, let_others_come_to_front, mark_windows, number_of,
-    remove_system_shadow, screen_in_use, see_through, set_title, window_buttons, window_options,
+    CAN_STAY_ON_TOP, TitleBar, app_window_options, hide_from_captures, is_screen_taken, keep_on_top,
+    let_others_come_to_front, mark_windows, never_take_keys, number_of, remove_system_shadow, screen_in_use,
+    see_through, set_title, take_clicks_in, window_buttons, window_options,
 };
 pub use window_icon::{icon_png, keep_icon_file, set_window_face, set_window_icon};
 
