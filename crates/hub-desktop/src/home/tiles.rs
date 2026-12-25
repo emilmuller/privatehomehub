@@ -182,7 +182,9 @@ mod tests {
         let mut laid = Laid::default();
         let first = laid.lay(0, (4, 4), tiles("dwab"));
         let more = laid.lay(0, (4, 4), tiles("dwnab"));
-        assert_eq!(more.cells[..2], first.cells[..2]);
+        // The weather may get wider, but it begins in the same place.
+        let begins = |filled: &Filled| filled.cells[..2].iter().map(|cell| (cell.column, cell.row)).collect::<Vec<_>>();
+        assert_eq!((more.cells[0], begins(&more)), (first.cells[0], begins(&first)));
         // Somebody drags the weather before the day.
         let moved = laid.lay(0, (4, 4), tiles("wdnab"));
         assert_eq!((moved.cells[0].column, moved.cells[0].row), (0, 0));

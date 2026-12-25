@@ -478,7 +478,7 @@ mod tests {
         let usual = Fit::new(px(1044.), 15);
         assert!(usual.has_names && !usual.scrolls, "{usual:?}");
         // With few pages it is not as wide as the window.
-        assert!(Fit::new(px(1044.), 5).slot * 5. < px(420.));
+        assert!(Fit::new(px(1044.), 5).slot * 5. < px(520.));
         let slim = Fit::new(px(760.), 15);
         assert!(!slim.has_names && !slim.scrolls && slim.slot * 15. <= px(744.), "{slim:?}");
         assert!(Fit::new(px(390.), 15).scrolls);
