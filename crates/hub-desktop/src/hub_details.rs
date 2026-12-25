@@ -1,24 +1,14 @@
-use gpui_kit::prelude::*;
-use gpui_kit::{App, div, px};
 use hub_client::Hub;
-use hub_ui::{ActiveStyle, details_row};
+use hub_ui::DetailRows;
 
-/// The facts about a hub, for whoever wants to know exactly.
-pub fn hub_details(hub: &Hub, cx: &App) -> impl IntoElement {
-    let style = cx.style();
-    let row = |label: &'static str, value: String, mono| details_row(label, value, mono, &style);
-    let (address, is_exact) = match hub.address() {
-        Some(address) => (address, true),
-        None => ("Remote connection over the internet".into(), false),
-    };
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(6.))
-        .child(row("Address", address, is_exact))
-        .child(row("Identity", hub.key().short(), true))
-        .child(row("Version", hub.info().version.clone(), true))
-        .child(row("Connection", "TLS 1.3, X25519 with ML-KEM-768".into(), false))
-        .child(row("Password", "OPAQUE. The hub never sees your password.".into(), false))
-        .child(row("This device", "Signs every request with its own P-256 key.".into(), false))
+/// Which hub it is, and how the connection to it is protected, for people who want to know exactly.
+pub fn hub_details(hub: &Hub) -> DetailRows {
+    let address = hub.address().unwrap_or_else(|| "Remote connection over the internet".into());
+    DetailRows::new()
+        .lines("Address", [address])
+        .lines("Identity", [hub.key().short()])
+        .lines("Version", [hub.info().version.clone()])
+        .lines("Connection", ["TLS 1.3, X25519 with ML-KEM-768"])
+        .lines("Password", ["OPAQUE. The hub never sees your password."])
+        .lines("This device", ["Signs every request with its own P-256 key."])
 }

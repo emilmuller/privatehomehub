@@ -5,15 +5,15 @@ use std::{collections::HashSet, time::Instant};
 use gpui_kit::component::diff::{Diff, DiffFile, DiffHunkSeparator, DiffState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, Div, Entity, EventEmitter, ObjectFit, Role, SharedString, Transformation,
-    Window, div, img, percentage, px, svg,
+    AnyElement, App, ClickEvent, Context, Div, Entity, EventEmitter, ObjectFit, Role, SharedString, Window, div, img,
+    px,
 };
 use hub_client::protocol::ai::{
     Computer,
     computer::{ChangeKind, FileChange},
     computers::{Ask, Step, StepsThere, Undone},
 };
-use hub_ui::{ActiveStyle, Button, FileIcon, Icon, Kind, StyledText, high, paper, smooth};
+use hub_ui::{ActiveStyle, Button, FileIcon, Icon, Kind, StyledText, fold_arrow, high, paper, smooth};
 use uuid::Uuid;
 
 use crate::{
@@ -429,14 +429,7 @@ impl Card {
             .children(open)
             .children(kind.map(|(name, color)| div().flex_none().text_caption(&style).text_color(color).child(name)))
             .children(counts(file.added, file.removed, cx))
-            .child(
-                svg()
-                    .path("icons/chevron-right.svg")
-                    .flex_none()
-                    .size(px(14.))
-                    .text_color(c.text_tertiary)
-                    .with_transformation(Transformation::rotate(percentage(if is_open { 0.25 } else { 0. }))),
-            );
+            .child(fold_arrow(is_open, px(14.), cx));
         let more = is_open.then(|| {
             let lines = self.lines[place].iter().flatten().map(|lines| lines.draw(window, cx)).collect::<Vec<_>>();
             let nothing = lines.is_empty().then(|| {

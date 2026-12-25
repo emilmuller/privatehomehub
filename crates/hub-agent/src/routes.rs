@@ -11,16 +11,18 @@ use axum::{
     routing::{any, delete, get, patch, post, put},
 };
 use futures::{StreamExt, stream::BoxStream};
+use hub_browser::{Held, Press, Size, View};
 use hub_notice::Here;
 use hub_protocol::{
-    Audience, Destination, File, RestorePoint,
+    Audience, Destination, File, ProblemCode, RestorePoint,
     activity::ModelRequest,
     ai::{
         AiEvent, AiOffer, AiPrice, AiProtocol, AiProvider, AiSettings, AiSpending, AiStatus, AiTrouble, AiUse,
-        AiUseNow, AiUses, Answer, AutonomySettings, Begun, ChooseForUse, ChooseModel, Computer, Content, Conversation,
-        ConversationChange, ConversationDetails, ConversationKind, FirstWords, HouseholdAutonomy, Ideas, LookedAround,
-        NewConversation, NewMessage, NewTask, Notification, Permission, Preview, Queued, Schedule, ScheduleChange,
-        Skill, SkillGoBack, SkillName, SkillVersion, Undone, WaitsFor,
+        AiUseNow, AiUses, Answer, AutonomySettings, BeginSignIn, Begun, ChooseForUse, ChooseModel, Computer, Content,
+        Conversation, ConversationChange, ConversationDetails, ConversationKind, FirstWords, HouseholdAutonomy, Ideas,
+        LookedAround, NewConversation, NewMessage, NewTask, Notification, Permission, Preview, Queued, Schedule,
+        ScheduleChange, Skill, SkillGoBack, SkillName, SkillVersion, Undone, WaitsFor, Website,
+        browser::Hand,
         computer::{ComputerNews, RunningCommand},
         computers::{Ask, ComputerCall, ComputerEvent, ComputerReady, ComputerResult, KeepFile, KnownComputer, Told},
     },
@@ -47,6 +49,7 @@ use crate::{
     secrecy::Secrecy,
     settings::{self, Wishes},
     show, skills, tasks, tidy, timer, tools, watching,
+    websites::{self as pages, WebsiteError},
 };
 
 type Reply<T> = Result<Json<T>, ApiError>;
@@ -77,7 +80,7 @@ pub fn router(gate: Gate, agents: Agents) -> Router {
         .route("/conversations/{id}/answers/{answer}/request", get(model_request))
         .route("/conversations/{id}/pieces/{call}", post(touch_piece))
         .route("/conversations/{id}/kept/{kept}", get(kept))
-        .route("/conversations/{id}/browser", get(browser))
+        .route("/conversations/{id}/browser", get(browser).post(use_page))
         .route("/conversations/{id}/stop", post(stop))
         .route("/conversations/{id}/continue", post(go_on))
         .route("/projects", get(all_projects).post(make_project))
@@ -114,6 +117,10 @@ pub fn router(gate: Gate, agents: Agents) -> Router {
         .route("/tidy", post(tidy_now))
         .route("/permissions", get(permissions))
         .route("/permissions/remove", post(take_permission))
+        .route("/websites", get(websites).post(begin_sign_in))
+        .route("/websites/{id}", delete(forget_website))
+        .route("/websites/{id}/done", post(end_sign_in))
+        .route("/websites/{id}/cancel", post(cancel_sign_in))
         .route("/restore-points", get(restore_points))
         .route("/restore-points/{id}/restore", post(restore))
         .layer(DefaultBodyLimit::max(256 * 1024));
@@ -375,8 +382,7 @@ async fn kept(mine: Mine, Path((id, kept)): Path<(Uuid, Uuid)>) -> Result<impl I
 
 /// The page that is open for this conversation, live for as long as somebody looks on.
 async fn browser(mine: Mine, Path(id): Path<Uuid>) -> Result<impl IntoResponse, ApiError> {
-    mine.talk(id).await?;
-    let view = mine.account.hub.browsers.view(id).await.ok_or_else(ApiError::not_found)?;
+    let view = page(&mine, id).await?;
     let glimpses = watching::watch(mine.account.hub.browsers.clone(), id, view);
     let content = axum::body::Body::from_stream(glimpses.map(Ok::<_, Infallible>));
     Ok(([(CONTENT_TYPE, "application/octet-stream")], content))
@@ -568,9 +574,91 @@ async fn answer(mine: Mine, Path(id): Path<Uuid>, answer: Sent<Answer>) -> Reply
         (Some(WaitsFor::Folder { .. }), _) => return Err(ApiError::bad_request("Choose a folder")),
         (Some(WaitsFor::Preview { .. }), Answer::AllowOnce | Answer::Text { .. } | Answer::Deny { .. }) => {}
         (Some(WaitsFor::Preview { .. }), _) => return Err(ApiError::bad_request("Apply or discard this change")),
+        (Some(WaitsFor::TakeOver { .. }), Answer::AllowOnce | Answer::Text { .. } | Answer::Deny { .. }) => {}
         _ => return Err(ApiError::not_found()),
     }
     save_answer(&mine, id, &serde_json::to_value(answer).map_err(ApiError::internal)?).await
+}
+
+// Websites that somebody is signed in to, and the page that is open
+
+impl From<WebsiteError> for ApiError {
+    fn from(error: WebsiteError) -> Self {
+        match error {
+            WebsiteError::NotFound | WebsiteError::Closed => Self::new(ProblemCode::NotFound, error.to_string()),
+            WebsiteError::NoAddress | WebsiteError::Page(_) => Self::bad_request(error.to_string()),
+            WebsiteError::Database(error) => Self::internal(error),
+            WebsiteError::Other(error) => Self::internal(format!("{error:#}")),
+        }
+    }
+}
+
+async fn websites(mine: Mine) -> Reply<Vec<Website>> {
+    Ok(Json(mine.account.websites().await?))
+}
+
+async fn begin_sign_in(mine: Mine, new: Sent<BeginSignIn>) -> Reply<Website> {
+    Ok(Json(mine.account.begin_sign_in(&new?.0.address).await?))
+}
+
+async fn end_sign_in(mine: Mine, Path(id): Path<Uuid>) -> Reply<Website> {
+    Ok(Json(mine.account.end_sign_in(id).await?))
+}
+
+async fn cancel_sign_in(mine: Mine, Path(id): Path<Uuid>) -> Reply<()> {
+    Ok(Json(mine.account.cancel_sign_in(id).await?))
+}
+
+async fn forget_website(mine: Mine, Path(id): Path<Uuid>) -> Reply<()> {
+    Ok(Json(mine.account.forget_website(id).await?))
+}
+
+/// The page that is open in a conversation of this person, or on which they sign in. Nobody else gets to it.
+async fn page(mine: &Mine, id: Uuid) -> Result<View, ApiError> {
+    let account = &mine.account;
+    if account.books.talk(id).await?.is_none() && !account.is_my_website(id).await? {
+        return Err(ApiError::not_found());
+    }
+    account.hub.browsers.view(id).await.ok_or_else(ApiError::not_found)
+}
+
+async fn use_page(mine: Mine, Path(id): Path<Uuid>, hands: Sent<Vec<Hand>>) -> Reply<()> {
+    let view = page(&mine, id).await?;
+    if !view.is_private() {
+        // Until somebody takes over, the AI would read along.
+        return Err(ApiError::bad_request("The assistant is using this page"));
+    }
+    let mut opens = false;
+    for hand in hands?.0 {
+        let press = |is_down| if is_down { Press::Down } else { Press::Up };
+        match hand {
+            Hand::Point { at, drags } => view.point(at, drags),
+            Hand::Press { at, is_down, times } => {
+                opens |= !is_down;
+                view.press(press(is_down), at, times.into());
+            }
+            Hand::Scroll { at, by } => view.scroll(at, by),
+            Hand::Key { key, text, held, is_down } => {
+                opens |= key == "Enter" && !is_down;
+                let held = Held { alt: held.alt, control: held.control, command: held.command, shift: held.shift };
+                view.key(&key, text.as_deref(), held, press(is_down));
+            }
+            Hand::Write { text } => view.write(&text),
+            Hand::Open { address } => view.open(&pages::complete(&address).ok_or(WebsiteError::NoAddress)?),
+            Hand::Resize { width, height } => {
+                let (width, height) = (width.clamp(320, 2560), height.clamp(240, 1600));
+                view.set_size(Size { width, height, ..view.size() });
+            }
+            Hand::Back => view.back(),
+            Hand::Reload => view.reload(),
+        }
+    }
+    if opens {
+        // Many websites open another window to sign in.
+        let browsers = mine.account.hub.browsers.clone();
+        tokio::spawn(async move { browsers.follow(id).await });
+    }
+    Ok(Json(()))
 }
 
 /// What a change that waits for somebody would do by now.

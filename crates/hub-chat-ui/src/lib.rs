@@ -51,6 +51,7 @@ pub mod motion;
 mod naming;
 mod news;
 pub mod offers;
+mod own_hands;
 mod page;
 mod places;
 mod planned;
@@ -59,6 +60,7 @@ mod project;
 mod setup;
 mod skill;
 mod start;
+mod take_over;
 pub mod talk;
 pub mod tasks;
 mod terminal;
@@ -66,12 +68,13 @@ mod timeline;
 mod transcript;
 mod uses;
 mod watch;
+mod websites;
 mod workplace;
 
-use std::rc::Rc;
+use std::{path::PathBuf, rc::Rc};
 
 use gpui_kit::App;
-use hub_app::{Create, Section, kept};
+use hub_app::{Create, Section, Taker, kept};
 use hub_ui::Icon;
 
 pub use assistant::Assistant;
@@ -106,6 +109,7 @@ pub const ASSISTANT: Section =
             Assistant::listening(cx);
         })
         .things(page::thing)
+        .takes(|_, _| vec![Taker::new(ASSISTANT.icon, "Assistant", "In a new chat", ask_about)])
         .opens(|thing, cx| {
             if let Some(project) = thing.is("home", "project") {
                 return Some(Rc::new(move |_, cx| begin(Some(project), cx)));
@@ -117,6 +121,11 @@ pub const ASSISTANT: Section =
             }
             Some(Rc::new(move |_, cx| list::open(chat, entry, cx)))
         });
+
+/// Begins a chat about files of this computer, from anywhere in the app. Whoever asks writes the question.
+pub fn ask_about(files: Vec<PathBuf>, cx: &mut App) {
+    page::in_the_window(move |page, window, cx| page.ask_about(&files, window, cx), cx);
+}
 
 /// Asks the AI from anywhere in the app, and shows the answer.
 pub fn ask(words: String, cx: &mut App) {

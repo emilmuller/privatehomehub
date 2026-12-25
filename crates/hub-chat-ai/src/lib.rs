@@ -10,6 +10,7 @@
 mod post;
 mod routes;
 mod shared;
+mod turns;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -19,12 +20,12 @@ use std::{
 };
 
 use anyhow::Context;
-use hub_agent::{Agents, Amends, Happening, Located, Member, Minute, Room, Said, Shown, Spoken, calls};
+use hub_agent::{Agents, Amends, Happening, Kind, Located, Member, Minute, OtherAi, Room, Said, Shown, Spoken};
 use hub_crypto::account::AccountKey;
 use hub_live::{Live, To};
 use hub_map::Spot;
 use hub_messages::{AiRoom, Messages, PositionForAi, Sender};
-use hub_messenger::{Address, Body, ChatKind, ChatView, Content, Event, MemberView, Message, Messenger};
+use hub_messenger::{Address, Body, ChatKind, ChatView, Content, Event, MemberRole, MemberView, Message, Messenger};
 use hub_protocol::{
     Changed, HubKey,
     ai::{AnswerPart, ChatAnswer},
@@ -49,6 +50,13 @@ const PAUSE: Duration = Duration::from_millis(900);
 /// Even when somebody keeps writing, it does not wait any longer than this.
 const LONGEST_PAUSE: Duration = Duration::from_secs(12);
 const STILL_WRITING: Duration = Duration::from_secs(2);
+
+/// An AI of another home that is not heard of for this long does not hold up the others any more. Between homes it can take
+/// a moment until everybody has a message.
+const PATIENCE: Duration = Duration::from_secs(8);
+/// And neither does one that thinks for this long about whether there is anything to say.
+const LONGEST_THOUGHT: Duration = Duration::from_secs(60);
+const LOOK_AGAIN: Duration = Duration::from_secs(1);
 
 const NO_ANSWER: &str = "Sorry, I can't answer right now. Something went wrong.";
 
@@ -259,31 +267,92 @@ impl ChatAi {
         self.0.messenger.view().borrow().chat(chat).filter(|chat| !chat.gone).cloned()
     }
 
+    /// Waits until the AIs of other homes that go first are done, and returns the chat as it is then, with the number
+    /// up to which it is the turn of this one. `None` if it is not in the chat any more.
+    async fn wait_for_turn(&self, id: Uuid, after: i64) -> Option<(Arc<ChatView>, i64)> {
+        let me = self.0.messenger.me();
+        let start = Instant::now();
+        let mut view = self.0.messenger.view();
+        let mut heard_of: HashMap<Address, Instant> = HashMap::new();
+        let mut given_up = HashSet::new();
+        loop {
+            view.mark_unchanged();
+            let chat = self.chat(id)?;
+            if chat.ais().count() < 2 {
+                let last = last_number(&chat);
+                return Some((chat, last));
+            }
+            // What the others said has to be here before what they have read counts.
+            let whole = self.0.messenger.up_to_date(id).or((start.elapsed() > LONGEST_THOUGHT).then_some(chat));
+            if let Some(chat) = whole {
+                let turn = turns::my_turn(&chat, me, after, &given_up);
+                if turn.waits_for.is_empty() || turn.has_words {
+                    return Some((chat, turn.until));
+                }
+                for ai in turn.waits_for {
+                    let growing = chat.growing.iter().find(|message| message.from == ai);
+                    let last = heard_of.entry(ai).or_insert_with(Instant::now);
+                    if growing.is_some() {
+                        *last = Instant::now();
+                    }
+                    let is_writing =
+                        growing.is_some_and(|message| matches!(message.body, Body::Text { answer: Some(_), .. }));
+                    if last.elapsed() > PATIENCE || (!is_writing && start.elapsed() > LONGEST_THOUGHT) {
+                        given_up.insert(ai);
+                        view.mark_changed();
+                    }
+                }
+            }
+            _ = tokio::time::timeout(LOOK_AGAIN, view.changed()).await;
+        }
+    }
+
     /// Listens to what is new in a chat and says something if there is something to say.
     async fn turn(&self, id: Uuid) -> anyhow::Result<()> {
+        // The message that comes of it. Everybody sees it grow under the same id.
+        let letter = Uuid::now_v7();
+        if let Some(chat) = self.chat(id)
+            && chat.ais().count() > 1
+        {
+            self.0.messenger.think(id, letter);
+        }
         self.pause(id).await;
-        let Some(chat) = self.chat(id) else { return Ok(()) };
-        let (known, after) = self.know(&chat).await?;
-        let last = last_number(&chat);
-        // Before anything else: whatever goes wrong with these, hearing them twice would be worse.
-        let known = AiRoom { heard: last, ..known };
-        self.remember(known.clone()).await?;
-        self.0.messenger.read(id, last)?;
+        let done = self.listen_and_answer(id, letter).await;
+        // Nothing, if it has said something.
+        self.0.messenger.drop_reply(id, letter);
+        // Last, because the AIs of other homes go on from here.
+        if let Some(until) = done? {
+            self.0.messenger.read(id, until)?;
+        }
+        Ok(())
+    }
 
-        let new = chat.messages.iter().filter(|message| message.number.is_some_and(|number| number > after));
-        let home = self.0.messenger.me().home;
-        let said: Vec<Said> = new.filter_map(|message| said(message, home)).collect();
+    /// Returns up to where it has listened.
+    async fn listen_and_answer(&self, id: Uuid, letter: Uuid) -> anyhow::Result<Option<i64>> {
+        let after = match self.chat(id) {
+            Some(chat) => self.know(&chat).await?.1,
+            None => return Ok(None),
+        };
+        let Some((chat, until)) = self.wait_for_turn(id, after).await else { return Ok(None) };
+        // Somebody may have come in meanwhile.
+        let (known, after) = self.know(&chat).await?;
+        // Before anything else: whatever goes wrong with these, hearing them twice would be worse.
+        let known = AiRoom { heard: until, ..known };
+        self.remember(known.clone()).await?;
+
+        let is_new = |message: &&Message| message.number.is_some_and(|number| number > after && number <= until);
+        let me = self.0.messenger.me();
+        let said: Vec<Said> =
+            chat.messages.iter().filter(is_new).filter_map(|message| said(&chat, message, me)).collect();
         if said.is_empty() || chat.me().is_none() {
-            return Ok(());
+            return Ok(Some(until));
         }
         self.pass_to_people(&chat, &said).await;
         let room = self.room(&chat, &known).await?;
-        let is_called = said.iter().any(|said| !said.is_deed && calls(&said.in_full(), &room.ai_name));
+        let is_called = said.iter().any(|said| said.calls_you);
 
-        // The message that comes of it. Everybody sees it grow under the same id.
-        let letter = Uuid::now_v7();
         // By now people may be talking about something else.
-        let answers = || self.chat(id).filter(|now| said_since(now, last)).and_then(|_| last_said(&chat));
+        let answers = || self.chat(id).filter(|now| said_since(now, until)).and_then(|_| last_said(&chat, until));
         let (tell, so_far) = watch::channel(ChatAnswer::default());
         let show = async |mut so_far: watch::Receiver<ChatAnswer>| {
             while so_far.changed().await.is_ok() {
@@ -298,7 +367,7 @@ impl ChatAi {
         };
         let answer = tokio::select! {
             answer = self.0.agents.hear(room, said, |answer| drop(tell.send(answer))) => answer,
-            () = show(so_far) => return Ok(()),
+            () = show(so_far) => return Ok(Some(until)),
         };
         let answer = match answer {
             Ok(answer) => answer,
@@ -307,11 +376,10 @@ impl ChatAi {
                 is_called.then(|| NO_ANSWER.to_owned().into())
             }
         };
-        match answer {
-            Some(answer) => self.say(&known, letter, answer, answers())?,
-            None => self.0.messenger.drop_reply(id, letter),
+        if let Some(answer) = answer {
+            self.say(&known, letter, answer, answers())?;
         }
-        Ok(())
+        Ok(Some(until))
     }
 
     /// The AI may wait for this elsewhere, because somebody who is in this chat asked it to.
@@ -319,7 +387,7 @@ impl ChatAi {
         let home = self.0.messenger.me().home;
         for member in people(chat).filter(|member| member.address.home == home) {
             let title = shared::title_for(chat, member.address);
-            let words = said.iter().filter(|said| !said.is_deed).map(|said| Happening {
+            let words = said.iter().filter(|said| said.kind == Kind::Words).map(|said| Happening {
                 kind: "message".into(),
                 text: format!("{} wrote in the chat “{title}”: {}", said.name, said.in_full()),
                 chat: Some(chat.id),
@@ -383,7 +451,7 @@ impl ChatAi {
             for chat in chats {
                 let is_new = seen.get(&chat.id).is_none_or(|seen| !Arc::ptr_eq(seen, &chat));
                 // Mostly nothing of that has changed.
-                if is_new && self.0.shown.lock().await.get(&chat.id) != Some(&shown(&chat)) {
+                if is_new && self.0.shown.lock().await.get(&chat.id) != Some(&shown(&chat, self.0.messenger.me())) {
                     self.agree(chat.id).await;
                 }
                 seen.insert(chat.id, chat);
@@ -417,7 +485,7 @@ impl ChatAi {
         if chat.me().is_none() || !may_know(&known, &chat) {
             return Ok(());
         }
-        let now = shown(&chat);
+        let now = shown(&chat, self.0.messenger.me());
         let Amends { new, gone } = self.0.agents.agree(&self.room(&chat, &known).await?, &now).await?;
         all.insert(id, now);
         for memo in gone {
@@ -463,8 +531,15 @@ impl ChatAi {
                 if let Some(before) = &before {
                     self.0.agents.forget_all_of(before.memory).await?;
                 }
-                let came = chat.messages.iter().rfind(|m| matches!(m.body, Body::Event(Event::Added { .. })));
-                let heard = before.map_or(0, |before| before.heard);
+                // The AI too: when it was here before, its device can still open what was said without it.
+                let me = self.0.messenger.me();
+                let came = chat.messages.iter().rfind(|message| match &message.body {
+                    Body::Event(Event::Added { .. }) => true,
+                    Body::Event(Event::AiCame { ai, .. }) => ai.as_ref().is_some_and(|ai| ai.address == me),
+                    _ => false,
+                });
+                // Whoever comes in has read everything that was said before, and that holds for an AI that comes back.
+                let heard = before.map_or(chat.read, |before| before.heard);
                 let after = came.and_then(|message| message.number).unwrap_or(0).max(heard);
                 (AiRoom { chat: chat.id, memory: Uuid::now_v7(), people, heard }, after)
             }
@@ -511,13 +586,23 @@ impl ChatAi {
                     is_guest: member.address.home != me.home,
                 })
                 .collect(),
+            others: others(chat).map(|ai| OtherAi { name: ai.name.clone(), home: home_of(ai) }).collect(),
             is_whole_home: at_home.iter().all(is_in),
         })
     }
 }
 
 fn people(chat: &ChatView) -> impl Iterator<Item = &MemberView> {
-    chat.members.iter().filter(|member| !member.is_me)
+    chat.members.iter().filter(|member| member.role != MemberRole::Ai)
+}
+
+/// The AIs of other homes.
+fn others(chat: &ChatView) -> impl Iterator<Item = &MemberView> {
+    chat.members.iter().filter(|member| member.role == MemberRole::Ai && !member.is_me)
+}
+
+fn home_of(member: &MemberView) -> String {
+    member.home.clone().unwrap_or_default()
 }
 
 /// Whether everybody who is in the chat now was there for all of it.
@@ -534,22 +619,34 @@ fn said_since(chat: &ChatView, number: i64) -> bool {
     new.any(is_said)
 }
 
-fn last_said(chat: &ChatView) -> Option<Uuid> {
-    chat.messages.iter().rfind(|message| is_said(message)).map(|message| message.id)
+fn last_said(chat: &ChatView, until: i64) -> Option<Uuid> {
+    let mut all = chat.messages.iter().filter(|message| message.number.is_some_and(|number| number <= until));
+    all.rfind(|message| is_said(message)).map(|message| message.id)
 }
 
-/// Whether somebody else than the AI did this.
+/// Whether a person did this.
 fn is_said(message: &Message) -> bool {
-    !message.is_mine && matches!(message.body, Body::Text { .. } | Body::Location { .. })
+    !message.is_ai && matches!(message.body, Body::Text { .. } | Body::Location { .. })
 }
 
-fn said(message: &Message, home: HubKey) -> Option<Said> {
+/// What another AI says has its home with it, since many have the same name.
+fn name_of(message: &Message) -> String {
+    match &message.home {
+        Some(home) if message.is_ai => format!("{} (the AI of {home})", message.name),
+        _ => message.name.clone(),
+    }
+}
+
+/// What `me` hears of a message.
+fn said(chat: &ChatView, message: &Message, me: Address) -> Option<Said> {
     let (text, note, is_deed) = match &message.body {
         _ if message.is_mine => return None,
         Body::Text { text, files, answers, .. } => {
             let answers = answers.iter().map(|quote| {
                 let start: String = quote.text.chars().take(80).collect();
-                format!("(replies to {}: “{}”)", quote.name, start.replace('\n', " "))
+                let answered = chat.messages.iter().rfind(|message| message.id == quote.message);
+                let name = answered.map_or_else(|| quote.name.clone(), name_of);
+                format!("(replies to {name}: “{}”)", start.replace('\n', " "))
             });
             let files = files.iter().map(|file| match file.is_voice() {
                 true => "(sent a voice message that you cannot hear)".to_owned(),
@@ -561,24 +658,33 @@ fn said(message: &Message, home: HubKey) -> Option<Said> {
         Body::Location { .. } => (String::new(), "(started sharing their live location in this chat)".into(), true),
         _ => return None,
     };
-    Some(Said {
+    let kind = match message.is_ai {
+        true => Kind::OtherAi,
+        false if is_deed => Kind::Deed,
+        false => Kind::Words,
+    };
+    let mut said = Said {
         message: message.id,
-        name: message.name.clone(),
-        account: (message.from.home == home).then_some(message.from.account),
+        name: name_of(message),
+        account: (message.from.home == me.home && !message.is_ai).then_some(message.from.account),
         at: message.at,
         text,
         note,
-        is_deed,
-    })
+        kind,
+        calls_you: false,
+    };
+    said.calls_you = kind == Kind::Words && turns::is_called(chat, me, message, &said.in_full());
+    Some(said)
 }
 
 /// Everything in a chat that has to do with what is kept from it.
-fn shown(chat: &ChatView) -> Shown {
+fn shown(chat: &ChatView, me: Address) -> Shown {
     let mut shown = Shown { forgotten: chat.forgotten.clone(), ..Shown::default() };
     for message in chat.messages.iter() {
         match &message.body {
             Body::Text { text, edited, kept, .. } => {
-                shown.kept.extend(kept.iter().map(|kept| kept.memo));
+                // The AIs of other homes look after theirs.
+                shown.kept.extend(kept.iter().filter(|kept| kept.by == me).map(|kept| kept.memo));
                 if *edited {
                     shown.changed.push((message.id, Some(text.clone())));
                 }

@@ -223,6 +223,7 @@ impl Server {
                 secrecy: Secrecy::Own,
                 asks_first: false,
                 about: vec![],
+                used: vec![],
                 is_in_a_folder: false,
                 written_on: None,
             },

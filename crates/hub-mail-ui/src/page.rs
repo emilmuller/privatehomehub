@@ -19,8 +19,8 @@ use hub_client::{
         accounts::Service,
         contacts::{CONTACTS, KNOWN},
         mail::{
-            Change, Draft, DraftContent, DraftState, FindThreads, Folder, FolderRole, Kind, Label, Last, Mailbox,
-            MailboxState, NewDraft, NewRule, Party, Place, RuleDetails, SendDraft, ThreadLine,
+            Change, Draft, DraftState, FindThreads, Folder, FolderRole, Kind, Label, Last, Mailbox, MailboxState,
+            NewDraft, NewRule, Party, Place, RuleDetails, SendDraft, ThreadLine,
         },
     },
 };
@@ -34,7 +34,7 @@ use jiff::{Timestamp, ZonedDateTime};
 use uuid::Uuid;
 
 use crate::{
-    ENVELOPE, ENVELOPE_OPEN, INBOX, MAIL,
+    ENVELOPE, ENVELOPE_OPEN, Email, INBOX, MAIL, activity,
     assistant::Assistant,
     composer::{Composer, Done},
     connect::Connect,
@@ -356,6 +356,7 @@ impl MailPage {
         let (thread, idea) = match go {
             Go::Change(thread, change) => return self.change(vec![*thread], *change, window, cx),
             Go::Newsletters => return self.go_to(inbox(Kind::News), None, window, cx),
+            Go::Activity => return self.show_activity(None, window, cx),
             Go::Open(thread) => (*thread, None),
             Go::Take(thread, idea) => (*thread, Some(idea.clone())),
         };
@@ -366,6 +367,21 @@ impl MailPage {
         if let (Some(idea), Some(open)) = (idea, &self.open) {
             open.update(cx, |open, cx| open.take(idea, window, cx));
         }
+    }
+
+    /// What happened to a conversation, or to all mail, in a window of its own.
+    fn show_activity(&mut self, thread: Option<Uuid>, window: &mut Window, cx: &mut Context<Self>) {
+        let (this, page) = (cx.weak_entity(), window.window_handle());
+        let go = move |go: activity::Go, cx: &mut App| {
+            let _ = page.update(cx, |_, window, cx| {
+                window.activate_window();
+                this.update(cx, |this, cx| match go {
+                    activity::Go::Open(thread) => this.follow(&Go::Open(thread), window, cx),
+                    activity::Go::Rules => this.go_to(Here::Settings(Topic::Rules), this.mailbox, window, cx),
+                })
+            });
+        };
+        activity::open(thread, go, window, cx);
     }
 
     // One conversation
@@ -407,7 +423,7 @@ impl MailPage {
             Wants::SendNow(draft) => this.send_scheduled(*draft, None, cx),
             Wants::Dropped(draft) => this.dropped.push(*draft),
             Wants::About(act) => this.about(vec![open.read(cx).id], act, window, cx),
-            Wants::Rules => this.go_to(Here::Settings(Topic::Rules), this.mailbox, window, cx),
+            Wants::Activity => this.show_activity(Some(open.read(cx).id), window, cx),
         }));
         self.open = Some(open);
         cx.notify();
@@ -522,31 +538,34 @@ impl MailPage {
     // Writing
 
     pub fn write_new(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.write_to(None, window, cx);
+        self.begin(Email::default(), window, cx);
     }
 
-    /// Begins an email, to somebody if that is known already.
     /// Does what somebody chose on the card of a person. `threads` are the conversations it was about.
     fn about(&mut self, threads: Vec<Uuid>, act: &Act, window: &mut Window, cx: &mut Context<Self>) {
         match act {
-            Act::Write(who) => self.write_to(Some(who.clone()), window, cx),
+            Act::Write(who) => self.begin(Email { to: vec![who.clone()], ..Email::default() }, window, cx),
             Act::Find(words) => self.look_for(words.clone(), window, cx),
             Act::Rule(who) => RuleForm::begin(who, window, cx),
             Act::Block(who) => self.block(threads, who.clone(), window, cx),
         }
     }
 
-    pub fn write_to(&mut self, to: Option<Party>, window: &mut Window, cx: &mut Context<Self>) {
+    /// Begins an email with whatever is known of it already.
+    pub fn begin(&mut self, email: Email, window: &mut Window, cx: &mut Context<Self>) {
         // There is nothing to send it from yet.
         if self.post.read(cx).mailboxes.ready().is_some_and(Vec::is_empty) {
             return Connect::ask(window, cx);
         }
         let new = NewDraft { mailbox: self.mailbox, begins: None };
+        let (files, words) = (email.files.clone(), email);
         let session = Account::session(cx);
         let answer = online(cx, async move {
             let draft = session.begin_mail(&new).await?;
-            let Some(to) = to else { return Ok(draft) };
-            let content = DraftContent { to: vec![to], ..draft.content };
+            if words.is_empty() {
+                return Ok(draft);
+            }
+            let content = words.into_content(draft.content);
             session.change_mail_draft(draft.id, &content).await
         });
         cx.spawn_in(window, async move |this, cx| {
@@ -554,6 +573,9 @@ impl MailPage {
             this.update_in(cx, |this, window, cx| match answer {
                 Ok(draft) => {
                     this.write(draft, true, window, cx);
+                    if let Some(writing) = this.writing.clone().filter(|_| !files.is_empty()) {
+                        writing.update(cx, |writing, cx| writing.add_files(files, window, cx));
+                    }
                     this.begin_typing(window, cx);
                 }
                 Err(error) => {

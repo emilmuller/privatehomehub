@@ -3,6 +3,7 @@
 
 use std::time::Duration;
 
+use hub_home::{Entry, Journal};
 use jiff::{SignedDuration, Timestamp, fmt::rfc2822};
 use reqwest::{
     Client, Response, StatusCode,
@@ -39,6 +40,7 @@ impl Services {
 pub struct Met {
     http: Client,
     pub services: Services,
+    journal: Journal,
 }
 
 pub enum Answer<T> {
@@ -98,6 +100,12 @@ impl<T: PartialEq> Part<T> {
         }
         let answer = met.ask::<R>(&address, place, self.last_modified.as_deref()).await;
         let later = |next| sensible(next, now, least);
+        let problem = match &answer {
+            Ok(Answer::Refused(_)) => Some(("The service rejected the request", now + REFUSED)),
+            Err(_) => Some(("The service isn't responding", now + TRY_AGAIN)),
+            Ok(_) => None,
+        };
+        met.say(&address, place, problem).await;
         match answer {
             Ok(Answer::New { what, last_modified, next }) => {
                 let value = read(what);
@@ -123,13 +131,31 @@ impl<T: PartialEq> Part<T> {
 }
 
 impl Met {
-    pub fn new(services: Services) -> anyhow::Result<Self> {
+    pub fn new(services: Services, journal: Journal) -> anyhow::Result<Self> {
         let http = Client::builder()
             .user_agent(NAME)
             .connect_timeout(Duration::from_secs(5))
             .timeout(Duration::from_secs(15))
             .build()?;
-        Ok(Self { http, services })
+        Ok(Self { http, services, journal })
+    }
+
+    /// Writes down that one of them was asked, and what it learned from that.
+    async fn say(&self, address: &str, place: Option<Area>, problem: Option<(&str, Timestamp)>) {
+        let is_met = address.starts_with(&self.services.met);
+        let service = if is_met { "MET Norway (Yr)" } else { "NOAA" };
+        let key = format!("weather:{service}");
+        let said = match problem {
+            None => Entry::hub(key, "Updated the weather"),
+            Some((problem, next)) => Entry::hub(key, "Couldn't update the weather").failed(problem).next(next),
+        };
+        let what = match place {
+            Some(_) => "The location of the forecast, rounded to about 1 km",
+            None if is_met => "A request for weather warnings",
+            None => "A request for solar activity",
+        };
+        let said = said.because("Someone viewed the weather in the last 24 hours").sent(service, what);
+        self.journal.write(None, said.routine()).await;
     }
 
     pub async fn ask<T: DeserializeOwned>(

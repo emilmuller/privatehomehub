@@ -217,6 +217,7 @@ impl Question<'_> {
             && self.until.is_none_or(|until| at.is_some_and(|at| at <= until))
             && self.with.iter().all(|any| card.is_with(any))
             && !card.labels.iter().any(|label| self.without.contains(&label.as_str()))
+            && !card.key.split_once('/').is_some_and(|(source, _)| self.without_sources.contains(&source))
             && !self.except.iter().any(|key| key.to_text() == card.key)
     }
 }
@@ -364,6 +365,16 @@ fn only(shelf: &Shelf, question: &Question) -> Option<Box<dyn Query>> {
             (Occur::Must, Box::new(AllQuery)),
             (Occur::MustNot, Box::new(TermSetQuery::new(not))),
         ])));
+    }
+    if !question.without_sources.is_empty() {
+        // Keys begin with the source, and `0` comes right after the slash behind it.
+        let all_of = |source: &&str| -> (Occur, Box<dyn Query>) {
+            let at = |end: char| Term::from_field_text(shelf.fields.key, &format!("{source}{end}"));
+            (Occur::MustNot, Box::new(RangeQuery::new(Bound::Included(at('/')), Bound::Excluded(at('0')))))
+        };
+        let all: (Occur, Box<dyn Query>) = (Occur::Must, Box::new(AllQuery));
+        let but = question.without_sources.iter().map(all_of);
+        limits.push(Box::new(BooleanQuery::new(std::iter::once(all).chain(but).collect())));
     }
     (!limits.is_empty()).then(|| Box::new(BooleanQuery::intersection(limits)) as Box<dyn Query>)
 }

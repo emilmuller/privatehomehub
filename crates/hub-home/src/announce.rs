@@ -32,6 +32,44 @@ const TELL: &str = "
         primary key (tab, col)
     );
     comment on table hub.unsearched is 'Columns that cannot be found with the search, or whole tables if the column is a star.';
+    create or replace function hub.tell_ids(ids text[]) returns void language plpgsql as $$
+    begin
+        if cardinality(ids) > 5000 then
+            perform pg_notify('hub_rows', '');
+        elsif ids is not null then
+            -- A message can have 8000 bytes.
+            for n in 0 .. (cardinality(ids) - 1) / 200 loop
+                perform pg_notify('hub_rows', array_to_string(ids[n * 200 + 1 : n * 200 + 200], ','));
+            end loop;
+        end if;
+    end
+    $$;
+    create or replace function hub.tell_table(silent regclass) returns void language plpgsql as $$
+    declare
+        called text;
+        quiet text[];
+        many bigint;
+        ids text[];
+    begin
+        execute format('select count(*) from (select from %s limit 5001) r', silent) into many;
+        if many = 0 then
+            return;
+        end if;
+        select relname into called from pg_class where oid = silent;
+        perform pg_notify('hub', called);
+        select coalesce(array_agg(col), '{}') into quiet from hub.unsearched where tab = called;
+        if '*' = any(quiet) then
+            return;
+        end if;
+        if many > 5000 then
+            perform pg_notify('hub_rows', '');
+            return;
+        end if;
+        execute format('select array_agg(distinct it.value) from %s r, jsonb_each_text(to_jsonb(r) - $1) it '
+                       'where length(it.value) = 36', silent) into ids using quiet;
+        perform hub.tell_ids(ids);
+    end
+    $$;
     create or replace function hub.tell_rows() returns trigger language plpgsql as $$
     declare
         quiet text[];
@@ -72,20 +110,18 @@ const TELL: &str = "
             select array_agg(distinct it.value) into touched
             from different, jsonb_each_text(different.r) it where length(it.value) = 36;
         end if;
-        if tg_op = 'TRUNCATE' or cardinality(touched) > 5000 then
+        if tg_op = 'TRUNCATE' then
             perform pg_notify('hub_rows', '');
-        elsif touched is not null then
-            -- A message can have 8000 bytes.
-            for n in 0 .. (cardinality(touched) - 1) / 200 loop
-                perform pg_notify('hub_rows', array_to_string(touched[n * 200 + 1 : n * 200 + 200], ','));
-            end loop;
+        else
+            perform hub.tell_ids(touched);
         end if;
         return null;
     end
     $$;
 ";
 
-/// Every table of our own that does not speak yet.
+/// Every table of our own that does not speak yet. The AI often fills a table right after it made it, and nobody has heard of
+/// those rows.
 const LISTEN_IN: &str = "
     do $$
     declare silent regclass;
@@ -110,6 +146,7 @@ const LISTEN_IN: &str = "
                 'for each statement execute function hub.tell_rows();'
                 'create trigger hub_rows_emptied after truncate on %1$s '
                 'for each statement execute function hub.tell_rows()', silent);
+            perform hub.tell_table(silent);
         end loop;
     end
     $$;

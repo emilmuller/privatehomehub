@@ -162,8 +162,8 @@ macro_rules! on_the_computer {
                 permission(work, input)
             }
 
-            fn waits_for(work: &Work, _: &Self::Input) -> Option<WaitsFor> {
-                device(work)
+            async fn waits_for(work: &Work, _: &Self::Input) -> Result<Option<WaitsFor>, Failure> {
+                Ok(device(work))
             }
 
             async fn run(_: &Work, _: Self::Input) -> Result<Output, Failure> {
@@ -291,8 +291,8 @@ impl Job for RunPython {
         may_run(work, judged, &input.purpose, &input.code)
     }
 
-    fn waits_for(work: &Work, _: &Self::Input) -> Option<WaitsFor> {
-        device(work)
+    async fn waits_for(work: &Work, _: &Self::Input) -> Result<Option<WaitsFor>, Failure> {
+        Ok(device(work))
     }
 
     async fn run(_: &Work, _: Self::Input) -> Result<Output, Failure> {
@@ -334,9 +334,9 @@ impl Job for UseComputer {
         !talk.is_in_a_folder && works_with_files(talk)
     }
 
-    fn waits_for(_: &Work, input: &Self::Input) -> Option<WaitsFor> {
+    async fn waits_for(_: &Work, input: &Self::Input) -> Result<Option<WaitsFor>, Failure> {
         let ComputerInput { computer, their_folder, why } = input;
-        their_folder.then(|| WaitsFor::Folder { question: why.clone(), computer: computer.clone() })
+        Ok(their_folder.then(|| WaitsFor::Folder { question: why.clone(), computer: computer.clone() }))
     }
 
     /// Nobody has to allow it, but nobody should be asked for a folder on a computer that isn't there either.

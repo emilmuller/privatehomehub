@@ -426,12 +426,12 @@ fn parse_range(text: &str, size: u64) -> Asked {
 
 async fn preview(As(files, me): As, Path((id, size)): Path<(Uuid, PreviewSize)>) -> Result<Response, ApiError> {
     match files.preview(&me, id, size).await {
-        Err(FilesError::NotFound) => Ok(files.fetch(id, Want::Preview(size), &HeaderMap::new()).await?),
+        Err(FilesError::NotFound) => Ok(files.preview_elsewhere(id, size).await?),
         body => Ok(picture(body?)),
     }
 }
 
-fn picture(body: ByteStream) -> Response {
+pub(crate) fn picture(body: ByteStream) -> Response {
     let headers = [
         (CONTENT_TYPE, HeaderValue::from_static("image/jpeg")),
         (CACHE_CONTROL, HeaderValue::from_static("private, max-age=86400")),

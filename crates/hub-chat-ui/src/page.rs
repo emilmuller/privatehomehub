@@ -4,6 +4,7 @@
 use std::{
     cell::Cell,
     collections::{HashMap, HashSet},
+    path::PathBuf,
     rc::Rc,
 };
 
@@ -427,6 +428,12 @@ impl Page {
     pub fn ask(&mut self, words: String, window: &mut Window, cx: &mut Context<Self>) {
         self.start(None, cx);
         self.begin(vec![Content::Text { text: words }], window, cx);
+    }
+
+    /// Begins a chat with files of this computer, which wait for a question about them.
+    pub fn ask_about(&mut self, files: &[PathBuf], window: &mut Window, cx: &mut Context<Self>) {
+        self.start(None, cx);
+        self.composer(window, cx).update(cx, |composer, cx| composer.drop_in(files, window, cx));
     }
 
     /// The first words of a chat, in the project whose page is open if there is one.

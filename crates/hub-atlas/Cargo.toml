@@ -12,6 +12,7 @@ axum.workspace = true
 bytes.workspace = true
 flate2.workspace = true
 futures.workspace = true
+hub-home.workspace = true
 hub-map = { workspace = true, features = ["read"] }
 hub-places.workspace = true
 hub-protocol.workspace = true

@@ -161,6 +161,11 @@ pub struct LaterDay {
     pub frost: Option<f64>,
 }
 
+impl LaterDay {
+    /// So many days are worth showing. Some answers have a few more, about which hardly anything is known.
+    pub const AHEAD: usize = 21;
+}
+
 /// How dirty the air is during an hour.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Air {

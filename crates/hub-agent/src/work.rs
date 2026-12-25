@@ -12,7 +12,7 @@ use std::{
 use hub_ai::{Error, Model, Part, Piece, Reply, Request, Stop, Usage};
 use hub_home::{Applied, Entry as Happened};
 use hub_protocol::ai::{
-    Absence, AiEvent, AiUse, Answer, ConversationKind, ConversationState, Instead, Made, WaitsFor,
+    Absence, AiEvent, AiUse, Answer, ConversationKind, ConversationState, Instead, LIMIT_REACHED, Made, WaitsFor,
     computers::{ComputerCall, ComputerEvent, ComputerResult},
     record::Record,
 };
@@ -37,7 +37,7 @@ use crate::{
     show, spending,
     standins::{self, Candidate, Turn},
     tasks, tidy,
-    tools::{self, AnswerFor, Failure, Work, consent::SAID_NO},
+    tools::{self, AnswerFor, BrowserTakeOver, Failure, Work, consent::SAID_NO},
     unasked::Back,
 };
 
@@ -332,7 +332,7 @@ impl Thread {
         let (model, choice) = who;
         if hub.absence(who) == Some(Absence::LimitReached) {
             return match run.origin() {
-                Origin::Person => self.fail(talk, run, MONTH_IS_USED_UP).await,
+                Origin::Person => self.fail(talk, run, LIMIT_REACHED).await,
                 Origin::Schedule => self.wait_for_room(talk, run, &MONTH).await,
             };
         }
@@ -636,6 +636,9 @@ impl Thread {
 
     async fn finish(&mut self, talk: &Talk, run: &Run) -> Result<Next> {
         let account = self.account.clone();
+        account.hub.browsers.take_back(talk.shown.id).await;
+        // Whoever waits for an answer stops waiting as soon as the work is over, so this has to be known before.
+        let is_awaited = account.chat().is_some_and(|chat| chat.is_awaited());
         account.books.set_run_state(run.id, RunState::Done).await?;
         account.show(account.books.set_state(talk.shown.id, ConversationState::Idle, None).await?.shown);
         let answer = context::answer(self.path());
@@ -658,7 +661,7 @@ impl Thread {
         let is_chat = talk.shown.kind == ConversationKind::Chat;
         if let Some(chat) = account.chat() {
             // Whoever waits for an answer gets it from there.
-            if is_chat && !chat.is_awaited() {
+            if is_chat && !is_awaited {
                 let composer = Composer::of_the_last_turn(account.clone(), talk.shown.id, self.path());
                 match composer.finish(None).await {
                     Ok(answer) => answer.into_iter().for_each(|answer| chat.say(answer)),
@@ -741,6 +744,7 @@ impl Thread {
             books.call_done(call.id, "Stopped by the person.", true, &Extras::default()).await?;
         }
         self.file_results(talk).await?;
+        account.hub.browsers.take_back(id).await;
         books.set_run_state(run.id, RunState::Stopped).await?;
         account.note(Happened { status: Some("Stopped".into()), ..account.work_in(&talk.shown) }).await;
         account.show(books.set_state(id, ConversationState::Idle, None).await?.shown);
@@ -928,7 +932,8 @@ impl Thread {
                 WaitsFor::Approval { question: text, .. }
                 | WaitsFor::Question { question: text, .. }
                 | WaitsFor::Folder { question: text, .. }
-                | WaitsFor::Preview { summary: text, .. } => {
+                | WaitsFor::Preview { summary: text, .. }
+                | WaitsFor::TakeOver { what: text, .. } => {
                     question.get_or_insert(text);
                 }
             }
@@ -1034,6 +1039,13 @@ impl Thread {
                         }
                         // They may talk about what they have seen there.
                         said.map(|said| format!("{said}\n{}", consequences(preview, true)).trim_end().to_owned())
+                    }
+                    (WaitsFor::TakeOver { sign_in, .. }, answer) => {
+                        self.account.emit(AiEvent::Call { call: show::call(call, None, Record::default()) });
+                        let recorder = Recorder::new(self.account.clone(), show::call(call, None, Record::default()));
+                        let result = recorder.during(BrowserTakeOver::end(work, sign_in.as_deref(), answer)).await;
+                        record = recorder.finish();
+                        result
                     }
                     (_, Some(Answer::Deny { text })) if !text.trim().is_empty() => {
                         Err(Failure(format!("{SAID_NO}: {text}")))
@@ -1233,7 +1245,7 @@ impl Thread {
         if let Err(failure) = tools::refused(tool, work, input) {
             return Ok(Some(Err(failure)));
         }
-        match tool.waits_for(work, input) {
+        match tool.waits_for(work, input).await {
             Ok(None) => {}
             Ok(Some(waits_for)) => {
                 self.wait_for(work, call, waits_for).await?;
@@ -1397,12 +1409,10 @@ const DAY: Limit = Limit {
 };
 
 const MONTH: Limit = Limit {
-    problem: "Paused: this month's AI budget is used up",
-    title: "This month's AI budget is used up",
-    text: "The assistant is paused until next month, or until an administrator raises the budget in the AI settings.",
+    problem: LIMIT_REACHED,
+    title: LIMIT_REACHED,
+    text: "The assistant is paused until next month, or until an administrator raises the limit in Settings › AI models.",
 };
-
-const MONTH_IS_USED_UP: &str = "This month's AI budget is used up. An administrator can raise it in the AI settings";
 
 /// What a day's limit counts. Providers charge about a tenth for what they remembered.
 fn spent(usage: Usage) -> i64 {
