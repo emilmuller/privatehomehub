@@ -97,13 +97,7 @@ pub async fn sign_in_again(hub: SocketAddr, saved: &SavedSession) -> anyhow::Res
     hub.sign_in_again(saved, PASSWORD).await.with_context(|| format!("{} cannot sign in again", saved.username()))
 }
 
-pub async fn invite(
-    hub: &Hub,
-    owner: &Session,
-    username: &str,
-    name: &str,
-    is_child: bool,
-) -> anyhow::Result<Session> {
+pub async fn invite(hub: &Hub, owner: &Session, username: &str, name: &str, is_child: bool) -> anyhow::Result<Session> {
     let person = owner.add_person(name).await?;
     let link: HubLink = owner.invite(person.id, is_child).await?.link.parse()?;
     Ok(hub.sign_up(&link, form(username, name)).await?)

@@ -25,10 +25,10 @@ use hub_homes_ui::{HomesPage, OTHER_HOMES, Wish};
 use hub_messages_ui::{Friend, InShort, Steady, can_write_to, friends, where_people_are, write_to};
 use hub_ui::{
     ActiveStyle, AfterClick, Avatar, Button, Card, Edge, Field, Icon, Link, Notice, Picked, Side, StyledText, Tile,
-    Tone, Toolbar, flyout, home_sign, list_room, motion::Rise, open_menu, page_width, screen, side, side_heading,
-    side_item, side_item_with, side_title, smooth, with_list,
+    Tone, Toolbar, flyout, home_sign, list_room, motion::Rise, open_menu, options, page_width, screen, side,
+    side_heading, side_item, side_item_with, side_title, smooth, switch, with_list,
 };
-use jiff::ZonedDateTime;
+use jiff::{ZonedDateTime, civil::Date};
 use uuid::Uuid;
 
 pub const PEOPLE: Section = Section::new("people", "People", Icon::People, |window, cx| People::of(window, cx).into())
@@ -56,7 +56,7 @@ fn first_name(name: &str) -> &str {
 }
 
 /// Adds somebody, with the day they were born if `born` says one. `None` if it says something else.
-async fn add(session: &Session, name: &str, born: String) -> Result<Option<Person>, Error> {
+async fn add(session: &Session, name: &str, born: String) -> Result<Option<(Person, Option<Date>)>, Error> {
     let day = if born.is_empty() { None } else { read_birthday(session, born.clone()).await? };
     if day.is_none() && !born.is_empty() {
         return Ok(None);
@@ -68,7 +68,7 @@ async fn add(session: &Session, name: &str, born: String) -> Result<Option<Perso
         // They are here, and their window asks for it again.
         tracing::warn!(%error, "the birthday of somebody new was not saved");
     }
-    Ok(Some(person))
+    Ok(Some((person, day)))
 }
 
 /// What is shown beside the list.
@@ -91,10 +91,16 @@ struct People {
     name: Entity<InputState>,
     born: Entity<InputState>,
     asks: bool,
+    /// Whether it is about somebody at home, and not still a question whom to invite.
+    is_at_home: bool,
+    /// Whether they get an invitation right away.
+    gets_account: bool,
     adding: bool,
     trouble: Option<SharedString>,
     where_they_are: Steady<InShort>,
     next: Entity<Everybody>,
+    /// Whose page opens with an invitation, and whether it is for a child.
+    invites: Option<(Uuid, bool)>,
     /// In the homes that are connected with this one.
     friends: Steady<Vec<(String, Vec<Friend>)>>,
 }
@@ -135,10 +141,13 @@ impl People {
             name,
             born,
             asks: false,
+            is_at_home: false,
+            gets_account: true,
             adding: false,
             trouble: None,
             where_they_are: Steady::new(where_people_are, cx),
             next,
+            invites: None,
             friends: Steady::new(friends, cx),
         }
     }
@@ -214,14 +223,16 @@ impl People {
         self.adding = true;
         self.trouble = None;
         let (session, born) = (Account::session(cx), self.born.read(cx).value().trim().to_owned());
+        let invites = self.gets_account && cx.global::<Account>().me.role.is_in_charge();
         let call = online(cx, async move { add(&session, &name, born).await });
         cx.spawn(async move |this, cx| {
             let answer = call.await;
             this.update(cx, |this, cx| {
                 this.adding = false;
                 match answer {
-                    Ok(Some(person)) => {
+                    Ok(Some((person, born))) => {
                         this.asks = false;
+                        this.invites = invites.then(|| (person.id, born.is_some_and(person::is_young)));
                         this.go(Here::Person(person.id), cx);
                     }
                     Ok(None) => this.trouble = Some(care::NO_DAY.into()),
@@ -337,14 +348,54 @@ impl People {
             .child(div().grid().grid_cols(columns).gap(px(12.)).children(people))
     }
 
-    /// The button that asks for a name in a small sheet under it.
+    /// Who the invitation is for. Everything after that is different.
+    fn ask_whom(this: &Entity<Self>, cx: &App) -> AnyElement {
+        let choices = [
+            Picked::from("Someone at home").icon(Icon::Person).note("With an account or without one"),
+            Picked::from("Another home").icon(Icon::Named("homes")).note("Friends or family with their own hub"),
+        ];
+        let this = this.clone();
+        let pick = move |index: usize, window: &mut Window, cx: &mut App| {
+            this.update(cx, |this, cx| {
+                if index == 0 {
+                    this.is_at_home = true;
+                    this.name.update(cx, |name, cx| name.focus(window, cx));
+                } else {
+                    this.asks = false;
+                    this.homes.update(cx, |homes, cx| homes.invite(window, cx));
+                }
+                cx.notify();
+            });
+        };
+        div().w(px(300.)).child(options(&choices, pick, cx)).into_any_element()
+    }
+
+    /// The button for everybody who is not here yet, with a small sheet under it.
     fn somebody_else(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let this = cx.entity();
+        // The others can only add somebody without an account.
+        let is_in_charge = cx.global::<Account>().me.role.is_in_charge();
         let content = {
             let this = this.clone();
             move |_: &mut Window, cx: &mut App| {
                 let style = cx.style();
-                let Self { name, born, adding, trouble, .. } = this.read(cx);
+                let Self { name, born, is_at_home, gets_account, adding, trouble, .. } = this.read(cx);
+                if is_in_charge && !is_at_home {
+                    return Self::ask_whom(&this, cx);
+                }
+                let account = is_in_charge.then(|| {
+                    let this = this.clone();
+                    switch("account", "Create an account", *gets_account, cx, move |on, _, cx| {
+                        this.update(cx, |this, cx| {
+                            this.gets_account = on;
+                            cx.notify();
+                        });
+                    })
+                });
+                let words = match is_in_charge && *gets_account {
+                    true => "You get an invitation to send to them next.",
+                    false => "Without an account, they can still have a birthday, events and photos.",
+                };
                 let written = name.read(cx).value();
                 let add = this.clone();
                 let button = Button::new("add", "Add")
@@ -380,25 +431,24 @@ impl People {
                     .child(Field::new(name, "Name").icon(Icon::Person).disabled(*adding))
                     .child(smooth("known").in_gap(px(10.)).children(known))
                     .child(div().flex().items_end().gap(px(8.)).child(div().flex_1().child(born)).child(button))
-                    .child(
-                        div()
-                            .text_caption(&style)
-                            .text_color(style.colors.text_secondary)
-                            .child("You can also add people without an account, such as children and grandparents."),
-                    )
+                    .children(account)
+                    .child(div().text_caption(&style).text_color(style.colors.text_secondary).child(words))
                     .child(
                         smooth("trouble")
                             .in_gap(px(10.))
                             .children(trouble.clone().map(|words| Notice::new(Tone::Critical, words))),
                     )
+                    .into_any_element()
             }
         };
-        let trigger = Button::new("new", "Add person").primary().icon(Icon::Add).folds();
+        let (icon, words) = if is_in_charge { (Icon::PersonAdd, "Invite") } else { (Icon::Add, "Add person") };
+        let trigger = Button::new("new", words).primary().icon(icon).folds();
         flyout("somebody-else", trigger, Anchor::TopRight, content, cx).open(self.asks).on_open_change(
             move |open, window, cx| {
                 this.update(cx, |this, cx| {
-                    (this.asks, this.trouble) = (*open, None);
+                    (this.asks, this.is_at_home, this.trouble) = (*open, false, None);
                     if *open {
+                        this.gets_account = true;
                         for field in [&this.name, &this.born] {
                             field.update(cx, |field, cx| field.set_value("", window, cx));
                         }
@@ -440,6 +490,9 @@ impl Render for People {
             Here::Person(id) => {
                 let known = self.known.entry(id);
                 let person = known.or_insert_with(|| cx.new(|cx| person::Person::new(id, true, window, cx)));
+                if let Some((_, is_child)) = self.invites.take_if(|(whom, _)| *whom == id) {
+                    person.update(cx, |person, cx| person.open_invitation(is_child, cx));
+                }
                 person.clone().into_any_element()
             }
         };

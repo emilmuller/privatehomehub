@@ -233,7 +233,7 @@ impl HomesPage {
         }))
     }
 
-    fn invite(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn invite(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(homes) = self.homes.ready().cloned() {
             window.defer(cx, move |window, cx| invite::Invite::open(homes, window, cx));
         }

@@ -58,6 +58,7 @@ pub struct Person {
     asks_birthday: bool,
     /// Whether the invitation is for the account of a child. `None` until somebody has said so.
     is_child: Option<bool>,
+    asks_invite: bool,
     invite: Option<InviteCreated>,
     copied: bool,
     busy: bool,
@@ -102,6 +103,7 @@ impl Person {
             birthday,
             asks_birthday: false,
             is_child: None,
+            asks_invite: false,
             invite: None,
             copied: false,
             busy: false,
@@ -127,6 +129,12 @@ impl Person {
         })
         .detach();
         cx.notify();
+    }
+
+    /// Makes an invitation right away and shows it, for somebody who was only just added.
+    pub fn open_invitation(&mut self, is_child: bool, cx: &mut Context<Self>) {
+        (self.asks_invite, self.is_child) = (true, Some(is_child));
+        self.invite(cx);
     }
 
     /// Only one invitation works at a time, so this one takes the place of the last.
@@ -331,20 +339,23 @@ impl Person {
                     )
             }
         };
-        flyout("ask-invite", trigger, Anchor::TopLeft, content, cx).on_open_change(move |open, _, cx| {
-            this.update(cx, |this, cx| {
-                this.trouble = None;
-                if *open && this.invite.is_none() && !this.busy {
-                    this.is_child.get_or_insert(is_young);
-                    this.invite(cx);
-                }
-            });
-        })
+        flyout("ask-invite", trigger, Anchor::TopLeft, content, cx).open(self.asks_invite).on_open_change(
+            move |open, _, cx| {
+                this.update(cx, |this, cx| {
+                    (this.asks_invite, this.trouble) = (*open, None);
+                    if *open && this.invite.is_none() && !this.busy {
+                        this.is_child.get_or_insert(is_young);
+                        this.invite(cx);
+                    }
+                    cx.notify();
+                });
+            },
+        )
     }
 }
 
 /// Whether whoever was born then is a child to most services, and to the law where the family may live.
-fn is_young(born: Date) -> bool {
+pub fn is_young(born: Date) -> bool {
     let years = born.until((Unit::Year, ZonedDateTime::now().date())).map(|since| since.get_years());
     years.is_ok_and(|years| years < 16)
 }
