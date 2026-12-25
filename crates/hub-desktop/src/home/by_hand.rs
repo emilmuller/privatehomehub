@@ -14,7 +14,7 @@ use hub_ui::{ActiveStyle, Button, Icon, Picked, RightClickMenu, StyledText, menu
 
 use super::{
     Home,
-    front::{Front, why},
+    front::{Front, why_and_who},
     things::name,
 };
 use crate::{desk, pages::HOME_SCREEN, sections};
@@ -191,7 +191,7 @@ fn thing_menu(
         offers.extend(wishes(hands, placed));
     }
     if let Some((first, _)) = offers.first_mut() {
-        *first = first.clone().heading(why(placed));
+        *first = first.clone().heading(why_and_who(placed));
     }
     offers.push(customize());
     split(offers)
@@ -286,7 +286,7 @@ pub(super) fn page_menu(
         offers.extend(of_its_own(hands, behind, cx));
         offers.extend(wishes(hands, behind));
         if let Some((first, _)) = offers.first_mut() {
-            *first = first.clone().heading(why(behind));
+            *first = first.clone().heading(why_and_who(behind));
         }
     }
     offers.push(customize());
