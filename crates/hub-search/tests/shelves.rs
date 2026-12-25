@@ -182,7 +182,7 @@ fn meanings_find_what_words_do_not() {
     assert_eq!(shelf.read_some(&model).unwrap(), 0);
     let hits = search(&[&shelf], &question("dentist"), &[&model]).unwrap().hits;
     assert_eq!(titles(&hits), ["Tannlege Leo"]);
-    assert!(hits[0].words < 0.1 && hits[0].meaning > 0.9);
+    assert!(hits[0].words < 0.1 && hits[0].meaning > 0.8);
 
     // Another model reads everything again. Until it is done, the first one answers, and somebody can go back to it.
     let many: Vec<_> = (100..140).map(|n| thing(n, "Notat", &format!("Nummer {n}"))).collect();

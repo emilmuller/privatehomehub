@@ -100,6 +100,10 @@ impl Store {
         Ok(Self { home, audience })
     }
 
+    pub fn audience(&self) -> Audience {
+        self.audience
+    }
+
     pub async fn prepare(home: &Home) -> Result<()> {
         /// Only one at a time, so that nobody sees half of it.
         static PREPARING: Mutex<()> = Mutex::const_new(());

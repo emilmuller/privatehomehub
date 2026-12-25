@@ -44,6 +44,7 @@ use uuid::Uuid;
 use crate::{
     addresses, auth,
     away::{self, Away},
+    circles,
     live::{self, DEVICES},
     manage, passkeys, place,
     restore::{self, Restore},
@@ -156,6 +157,7 @@ pub fn router(app: App) -> Router {
         .merge(auth::router())
         .merge(passkeys::router())
         .merge(manage::router())
+        .merge(circles::router())
         .merge(hub_contacts::router())
         .merge(hub_changes::router())
         .merge(place::router())

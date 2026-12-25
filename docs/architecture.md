@@ -144,6 +144,7 @@ flowchart LR
     index --> search
     index --> web
     server --> contacts[hub-contacts]
+    server --> changes[hub-changes]
     server --> wiki[hub-wiki]
     agent --> wiki
     wiki --> index
@@ -188,7 +189,7 @@ flowchart LR
 | `hub-homes` | Homes that are connected with this one: invitations, who can be found, and what each may see |
 | `hub-postgres` | Installs, starts and stops PostgreSQL, creates databases |
 | `hub-vault` | Accounts, devices, passkeys, links to set up, join or recover, and the pictures people chose for themselves |
-| `hub-home` | People, entities, links between them, restore points |
+| `hub-home` | People, entities, links between them, restore points, and who changed which row |
 | `hub-blobs` | Where files are kept: main storage, second copies, archives, and what they cost |
 | `hub-files` | Folders, photos, albums, tags, uploads and previews, and who may see them |
 | `hub-sources` | Keeps the hub connected to other systems with photos, such as Immich |
@@ -215,6 +216,7 @@ flowchart LR
 | `hub-index` | Everything in the hub that can be found, on a shelf for each group of people that may see it. Every part of the hub tells it what it has. |
 | `hub-reader` | Gets the words out of PDFs, office documents, mails, scans and photos |
 | `hub-papers` | Letters, invoices and invitations: reads them and proposes what to remember because of them |
+| `hub-page` | Draws an email as its sender designed it, light or dark, without a browser and without any way into the internet |
 | `hub-mail` | The mailboxes people have elsewhere: keeps a copy at home, sends, and has the AI sort what comes in |
 | `hub-pretend-mail` | A mail service that is only made up, for tests and the test home |
 | `hub-pretend-storage` | A made-up storage service that speaks S3 (with Deep Archive) and WebDAV, and remembers everything it was sent, for tests |
@@ -244,6 +246,7 @@ flowchart LR
 | `hub-live` | Tells every open app what has changed, the moment it does |
 | `hub-web` | What every web route shares: who is asking, how errors look |
 | `hub-contacts` | How to reach people and businesses: phone numbers, email and addresses, the reader for contact files (vCard), and the birthdays that the calendar gets from it. Those of the family are in the database `home`, private ones in that of the person. |
+| `hub-changes` | Recent changes: makes sentences that people understand of the rows that changed, and says who may undo what. |
 | `hub-wiki` | What the family and each person know, in pages whose every line says where it is known from |
 | `hub-projects` | Projects with the assistant: their name, their instructions, and what of the hub belongs to them |
 | `hub-apps` | Apps that somebody else made: letting them in, what each may do, OAuth |
@@ -381,6 +384,17 @@ Rules:
 - Something private to one person never goes into `home`, because everyone's AI can read `home`. It belongs into that person's own database, which `hub_home::PrivateHomes::open` creates on first use and which looks and behaves like `home`. The AI then gets the connection of the person it works for and no other, so PostgreSQL enforces the privacy and not a prompt.
 - `PrivateHomes` can open everyone's database. Pass on the `PrivateHome` of one account, never the whole thing. The administrator's rights stay inside `hub_postgres::AccountDatabases`.
 - A part of the hub that keeps a database for every account asks for them once, with `AccountDatabases::each`. It gets a `PerAccount`, which opens each database once and never while it is being deleted.
+
+### Recent changes
+
+Restore points are for emergencies: going back takes everything along. For everything smaller, the databases `home` and the private ones write down each row that somebody adds, changes or deletes, as it was before and after (`hub.changes`, by one trigger on every table). So the tables that the AI makes are in it as well, and no feature has to do anything for it.
+
+- **Who.** `Doer` in `hub-home` says who is behind the work that runs right now, and `Home::connection()` tells the database. The gate sets it for every request, and the tools of the assistant do so for whomever they work for. What the hub does by itself, such as fetching a calendar, has no doer and is not written down. Everything that one request or one use of a tool changes is a single change (`deed`).
+- **What not.** A feature leaves out tables that only it cares about, with `Home::leave_out_of_changes`: what was waved off, how far something was read. Skills and wiki pages keep all of their versions, and deleted files are in the trash.
+- **In words.** `hub-changes` makes "Anna changed the event Dentist, Start: 14:15 → 15:00" of the rows, for any table (`words.rs`). What everyone sees comes from `home`, and what is private or in a group only from the databases of whoever asks.
+- **Undo** puts back only what nobody has changed since, and says how many rows stayed. It is written down as well, so it can be redone. People undo what they or their assistant did, administrators also what others did where everyone sees it, and in a group all grown-ups who are in it.
+
+It keeps 30 days. A restore point brings back the list of its own time.
 
 ### Restore points
 
@@ -756,7 +770,15 @@ People let the hub into the mailboxes they have elsewhere, and `hub-mail` keeps 
 
 **Who wrote it** (`is_by_person` in `store`). Anybody can write any sender into a mail. A mail counts as the person's own only if it is among the sent ones, or has their address and never came through the post. The app says "You" and the AI hears "the person" for these alone. Everything else has the label `OUTSIDE` in the index, also when it says that somebody at home wrote it.
 
-**What a mail says** (`content`, `text`) becomes simple text. Signs of a design go, tables that are tables stay, and what a mail repeats of earlier ones is folded away. The app loads no pictures from elsewhere, because they tell the sender who looked and when. The page as its sender designed it opens in the browser, without scripts. Files are fetched again when somebody opens them, so that the copy stays small.
+**What a mail says** (`content`, `text`) becomes simple text. Signs of a design go, tables that are tables stay, and what a mail repeats of earlier ones is folded away. This is what the index, the AI and every list see. Files are fetched again when somebody opens them, so that the copy stays small. When the hub learns to see more in a mail, `READING` goes up, and it reads what it already has again: the last year by itself, and older mail when somebody opens it.
+
+**What a mail looks like** (`page`, `pictures`, `hub-page`). Mail that somebody designed, such as a newsletter, is shown as it was designed. What people write to each other is shown as text, in the style of the app.
+
+- The hub cleans the page first: no scripts, no forms, nothing that reaches out into the internet. Its pictures only have numbers, and the marks that say who follows a link are gone.
+- The hub gets the pictures when the mail comes in, and after the rules went through it. So whoever sent it learns that a hub took it, and not whether, when or where somebody reads it. Pictures that are only there to count readers are left out, and the app says whose they were. Spam never gets any. Each mailbox has a switch to be asked first (`loads_pictures`).
+- `hub-page` draws the page in the app with [Blitz](https://github.com/DioxusLabs/blitz), an engine written in Rust, so there is no browser inside the app. Each page has a thread of its own, limits for how large and deep it may be, and no way to the hub or the internet. The app only gets pictures of its parts.
+- In the dark, light plain surfaces become dark and the ink on them light (`dark.rs`). Photos and strong colours stay as they are.
+- Pages and pictures are only a cache in the mail database of their owner. Everything in it can be made again.
 
 **Sorting** (`sort`). A small model puts new mail into one of three parts of the inbox, says in a line what it is about, and whether somebody waits for an answer or it has a date in it. It needs the level "Organize". A person's own choice for a sender always wins. A mail comes from a stranger and may try to give orders, so the models that look at mail by themselves can only fill in a form.
 

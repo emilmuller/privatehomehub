@@ -7,7 +7,10 @@ use hub_protocol::{
     calendar::{Calendar, CalendarContent, EventDetails, EventStatus, Participant, Repeat, Reply as Answer, When},
     papers::{NewChore, Suggested},
 };
-use jiff::{ToSpan, civil::{Date, DateTime}};
+use jiff::{
+    ToSpan,
+    civil::{Date, DateTime},
+};
 use uuid::Uuid;
 
 use crate::{
@@ -169,6 +172,7 @@ fn about_home(known: &Known) -> String {
         let who = match calendar.audience {
             Audience::Home => "everyone at home sees it",
             Audience::Private => "only the person who handed in the letter sees it",
+            Audience::Circle(_) => "only some of the people at home see it",
         };
         text += &format!("\n- {}: {who}. {}", calendar.details.name, calendar.details.description);
     }

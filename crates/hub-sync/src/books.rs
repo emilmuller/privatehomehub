@@ -6,7 +6,7 @@ use std::{
     path::Path,
 };
 
-use hub_client::protocol::{Tree, TreeItem};
+use hub_client::protocol::{Tree, TreeItem, TreeSpace};
 use redb::{Database, DatabaseError, ReadableDatabase, ReadableTable, StorageError, TableDefinition};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -61,6 +61,8 @@ struct Row {
 pub struct Books {
     file: Database,
     pub items: HashMap<Uuid, TreeItem>,
+    /// Who this person shares files with, and the names of the folders for that.
+    pub spaces: Vec<TreeSpace>,
     pub placed: HashMap<Node, Placed>,
     pub cursor: Option<String>,
 }
@@ -121,8 +123,13 @@ impl Books {
             let placed_here = Placed { spot, key: row.key, revision: row.revision, content, is_newer: row.is_newer };
             placed.insert(node.value().parse().map_err(bad)?, placed_here);
         }
-        let cursor = read.open_table(FACTS)?.get("cursor")?.map(|cursor| cursor.value().to_owned());
-        Ok(Self { file, items, placed, cursor })
+        let facts = read.open_table(FACTS)?;
+        let cursor = facts.get("cursor")?.map(|cursor| cursor.value().to_owned());
+        let spaces = match facts.get("spaces")? {
+            Some(spaces) => serde_json::from_str(spaces.value())?,
+            None => Vec::new(),
+        };
+        Ok(Self { file, items, spaces, placed, cursor })
     }
 
     /// Takes over what the hub said. Returns what vanished without a word, because the hub is another one now or was put
@@ -132,8 +139,12 @@ impl Books {
         let mut lost = Vec::new();
         if tree.complete {
             let known: HashSet<Uuid> = tree.items.iter().map(|item| item.id).chain(gone.iter().copied()).collect();
-            lost.extend(self.items.keys().filter(|id| !known.contains(id)));
-            gone.extend(&lost);
+            let missing = self.items.values().filter(|item| !known.contains(&item.id));
+            // What belongs to a circle that this person was taken out of is not lost.
+            let is_theirs = |item: &&TreeItem| tree.spaces.iter().any(|space| space.space == item.space);
+            let (theirs, others): (Vec<_>, Vec<_>) = missing.partition(is_theirs);
+            lost.extend(theirs.iter().map(|item| item.id));
+            gone.extend(theirs.into_iter().chain(others).map(|item| item.id));
         }
         let write = self.file.begin_write()?;
         {
@@ -144,13 +155,16 @@ impl Books {
             for item in &tree.items {
                 table.insert(item.id.as_u128(), serde_json::to_vec(item)?.as_slice())?;
             }
-            write.open_table(FACTS)?.insert("cursor", tree.cursor.as_str())?;
+            let mut facts = write.open_table(FACTS)?;
+            facts.insert("cursor", tree.cursor.as_str())?;
+            facts.insert("spaces", serde_json::to_string(&tree.spaces)?.as_str())?;
         }
         write.commit()?;
         for id in gone {
             self.items.remove(&id);
         }
         self.items.extend(tree.items.into_iter().map(|item| (item.id, item)));
+        self.spaces = tree.spaces;
         self.cursor = Some(tree.cursor);
         if let Some(from) = tree.lost_from {
             self.note_newer(from)?;

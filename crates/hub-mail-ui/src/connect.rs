@@ -14,7 +14,7 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, Asked, Button, Field, Icon, Kind, LongField, Notice, StyledText, Tone, close_dialog, dialog_buttons,
-    dialog_content, motion::Rise, open_dialog,
+    dialog_content, motion::Rise, open_dialog, switch,
 };
 
 use crate::access::{Allowed, choice};
@@ -75,6 +75,7 @@ pub struct Connect {
     name: Entity<InputState>,
     signature: Entity<TextareaState>,
     access: MailAccess,
+    loads_pictures: bool,
     allowed: Entity<Allowed>,
     /// Somebody wants to disconnect it, until they are sure.
     is_leaving: bool,
@@ -150,6 +151,7 @@ impl Connect {
             name: field("Your name", window, cx),
             signature: cx.new(|cx| TextareaState::new(window, cx).placeholder("Optional")),
             access: MailAccess::default(),
+            loads_pictures: true,
             allowed: cx.new(Allowed::new),
             is_leaving: false,
             busy: false,
@@ -251,6 +253,7 @@ impl Connect {
         self.name.update(cx, |state, cx| state.set_value(details.name, window, cx));
         self.signature.update(cx, |state, cx| state.set_value(details.signature, window, cx));
         self.access = details.access;
+        self.loads_pictures = details.loads_pictures;
         self.show(Step::Details { mailbox: Box::new(mailbox), is_new }, cx);
         self.name.focus_handle(cx).focus(window, cx);
     }
@@ -261,6 +264,7 @@ impl Connect {
             name: self.name.read(cx).value().trim().to_owned(),
             signature: self.signature.read(cx).value().trim().to_owned(),
             access: self.access,
+            loads_pictures: self.loads_pictures,
         };
         if details == mailbox.details {
             return close_dialog(window, cx);
@@ -318,6 +322,15 @@ impl Connect {
             });
         };
         let access = choice(mailbox.id, "Assistant access", self.access, pick, cx);
+        let this = cx.weak_entity();
+        let load = switch("pictures", "Load pictures automatically", self.loads_pictures, cx, move |on, _, cx| {
+            let _ = this.update(cx, |this, cx| {
+                this.loads_pictures = on;
+                cx.notify();
+            });
+        });
+        let why = "Your hub gets them when an email arrives, so senders can't see when you read it.";
+        let pictures = div().flex().flex_col().gap(px(4.)).child(load).child(div().text_caption(&cx.style()).child(why));
         let allowed = (self.access == MailAccess::Send).then(|| self.allowed.clone());
         div()
             .flex()
@@ -326,6 +339,7 @@ impl Connect {
             .child(service_head(&mailbox.service, mailbox.address.clone(), caption, cx))
             .child(Field::new(&self.name, "Your name").hint("Shown to recipients."))
             .child(LongField::new(&self.signature, "Signature"))
+            .child(pictures)
             .child(access)
             .children(allowed)
             .into_any_element()

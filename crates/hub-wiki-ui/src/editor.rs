@@ -1,11 +1,13 @@
 //! Writes a whole page: its name, where it stands, and its text as Markdown.
 
+use std::collections::HashMap;
+
 use gpui_kit::component::input::{InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Context, Entity, EventEmitter, Focusable, SharedString, Subscription, Window, div, px,
 };
-use hub_app::{Account, can_undo, failure, online};
+use hub_app::{Account, can_undo, failure, online, visible_to};
 use hub_client::{
     Session,
     protocol::{
@@ -14,8 +16,8 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, Button, Choice, Field, Icon, Kind, NameForm, Notice, Picked, Segmented, StyledText, Tone, Toolbar,
-    ask_name, screen, smooth, switch,
+    ActiveStyle, Button, Choice, Field, Icon, Kind, NameForm, Notice, Picked, StyledText, Tone, Toolbar, ask_name,
+    screen, smooth, switch,
 };
 use uuid::Uuid;
 
@@ -39,7 +41,7 @@ pub struct Editor {
     of: Audience,
     folder: String,
     /// Those of the family, and those of this person.
-    folders: [Vec<String>; 2],
+    folders: HashMap<Audience, Vec<String>>,
     name: Entity<InputState>,
     about: Entity<InputState>,
     text: Entity<TextareaState>,
@@ -50,10 +52,13 @@ pub struct Editor {
     _typing: [Subscription; 3],
 }
 
-const WHOSE: [&str; 2] = ["Shared", "Private"];
-
 impl Editor {
-    pub fn of(page: &WikiPage, folders: [Vec<String>; 2], window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn of(
+        page: &WikiPage,
+        folders: HashMap<Audience, Vec<String>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let sources = page.sources.clone();
         Self::new(unchanged(page), sources, folders, window, cx)
     }
@@ -63,7 +68,7 @@ impl Editor {
         of: Audience,
         folder: String,
         name: &str,
-        folders: [Vec<String>; 2],
+        folders: HashMap<Audience, Vec<String>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -86,7 +91,7 @@ impl Editor {
     fn new(
         mut page: SaveWikiPage,
         sources: Vec<WikiSource>,
-        folders: [Vec<String>; 2],
+        folders: HashMap<Audience, Vec<String>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -182,7 +187,7 @@ impl Editor {
     }
 
     fn folders(&self) -> &[String] {
-        &self.folders[usize::from(self.of == Audience::Private)]
+        self.folders.get(&self.of).map_or(&[], Vec::as_slice)
     }
 
     /// Asks for the name of a folder that is not there yet. It is there as soon as a page is in it.
@@ -230,14 +235,14 @@ impl Editor {
     fn whose(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let this = cx.weak_entity();
         if self.before.id.is_none() {
-            let selected = usize::from(self.of == Audience::Private);
-            let pick = move |part: usize, _: &mut Window, cx: &mut App| {
+            let pick = move |of: Audience, _: &mut Window, cx: &mut App| {
                 let _ = this.update(cx, |this, cx| {
-                    this.of = if part == 0 { Audience::Home } else { Audience::Private };
+                    this.of = of;
                     cx.notify();
                 });
             };
-            return Some(div().flex().child(Segmented::new("whose-page", &WHOSE, selected, pick)).into_any_element());
+            let choice = visible_to("whose-page", self.of, cx, pick).width(px(240.));
+            return Some(div().flex().child(choice).into_any_element());
         }
         None
     }

@@ -2,13 +2,15 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, div, px};
+use hub_app::seen_by_icon;
 use hub_client::protocol::{Audience, wiki::WikiCard};
 use hub_ui::{ActiveStyle, Icon, StyledText};
 use hub_wiki_ui::show_wiki_page;
 
 use super::first_name;
 
-/// The pages about them, to open with a click: the one of the family, and what whoever looks keeps to themselves.
+/// The pages about them, to open with a click: the one of the family, those of their groups, and what whoever looks
+/// keeps to themselves.
 pub fn pages(name: &str, wiki: Option<&Vec<WikiCard>>, cx: &App) -> Option<AnyElement> {
     let style = cx.style();
     let name = name.trim().to_lowercase();
@@ -18,10 +20,7 @@ pub fn pages(name: &str, wiki: Option<&Vec<WikiCard>>, cx: &App) -> Option<AnyEl
     };
     let pages = wiki?.iter().filter(is_about).map(|card| {
         let (of, id) = (card.of, card.id);
-        let front = match of {
-            Audience::Home => Icon::Book,
-            Audience::Private => Icon::Lock,
-        };
+        let front = if of == Audience::Home { Icon::Book } else { seen_by_icon(of) };
         let about = if card.about.is_empty() { card.name.clone() } else { card.about.clone() };
         div()
             .id(ElementId::Uuid(id))

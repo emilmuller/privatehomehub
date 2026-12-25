@@ -2,7 +2,7 @@
 //!
 //! The databases write down every row that somebody changes, see [`hub_home::changes`]. This makes something of it that
 //! people can read, whatever feature or table it is from: what is in the database `home` for everyone, and what is private
-//! only for the person it belongs to.
+//! or in a group only for those it belongs to.
 
 mod routes;
 mod words;
@@ -61,16 +61,20 @@ impl From<&SignedInDevice> for Viewer {
 
 impl Viewer {
     /// What people did themselves, or the assistant for them, is theirs to undo. Whoever takes care of the hub can undo
-    /// everything that everyone sees, and only a child cannot undo what the assistant did for the whole family.
+    /// everything that everyone sees, and only a child cannot undo what the assistant did for the whole family. A group
+    /// belongs to all who are in it, so the grown-ups among them can undo everything there.
     fn may_undo(&self, deed: &Deed, audience: Audience) -> bool {
-        audience == Audience::Private
-            || self.role.is_in_charge()
-            || deed.person == Some(self.person)
-            || deed.by_assistant && deed.person.is_none() && self.role != Role::Child
+        let is_child = self.role == Role::Child;
+        deed.person == Some(self.person)
+            || match audience {
+                Audience::Private => true,
+                Audience::Circle(_) => !is_child,
+                Audience::Home => self.role.is_in_charge() || deed.by_assistant && deed.person.is_none() && !is_child,
+            }
     }
 }
 
-/// The changes in the databases of the family and of each person. Cheap to clone.
+/// The changes in the databases of the family, of each person and of each group. Cheap to clone.
 #[derive(Clone)]
 pub struct History {
     family: Home,
@@ -90,9 +94,13 @@ impl History {
 
     /// The databases that somebody can see.
     async fn homes(&self, viewer: Viewer) -> Result<Vec<(Audience, Home)>> {
-        let private = self.private.open_if_there(viewer.user).await?;
-        let private = private.map(|private| (Audience::Private, private.home));
-        Ok([(Audience::Home, self.family.clone())].into_iter().chain(private).collect())
+        let circles = self.private.circles().of(viewer.person).into_iter();
+        let private = circles.map(|circle| (Audience::Circle(circle.id), circle.id));
+        let mut homes = vec![(Audience::Home, self.family.clone())];
+        for (audience, owner) in std::iter::once((Audience::Private, viewer.user)).chain(private) {
+            homes.extend(self.private.open_if_there(owner).await?.map(|private| (audience, private.home)));
+        }
+        Ok(homes)
     }
 
     /// The newest changes that somebody can see, or those before `before`.
@@ -140,10 +148,13 @@ impl History {
                 continue;
             }
             let can_undo = viewer.may_undo(&deed, audience) && deed.how_many <= hub_home::changes::MOST_ROWS;
-            // Something that moved from one database to the other is a single change.
+            // Something that moved from one database to another is a single change. It says who sees it or saw it, if that
+            // is more than one person.
             if let Some(known) = changes.iter_mut().find(|change| change.id == deed.id) {
                 known.can_undo &= can_undo;
-                known.audience = Audience::Home;
+                if known.audience == Audience::Private || audience == Audience::Home {
+                    known.audience = audience;
+                }
                 known.more += things.len();
                 continue;
             }

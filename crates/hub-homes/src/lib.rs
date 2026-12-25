@@ -51,10 +51,10 @@ use axum::{
 use futures::{FutureExt, StreamExt, future::BoxFuture, stream};
 use hub_bridge::{Bridge, BridgeError, Doorkeeper, LAST_WORDS, Place, Reach, Welcome};
 use hub_crypto::secret::new_secret;
-use hub_home::Home;
+use hub_home::{Circles, Home};
 use hub_live::{Live, To};
 use hub_protocol::{
-    HubKey, Problem, ProblemCode, clean_name,
+    Audience, HubKey, Problem, ProblemCode, clean_name,
     homes::{
         Access, ConnectHome, HOMES, HomeInvitation, HomeLink, HomeShare, HomeState, INVITATION_DAYS, LetFind,
         OpenInvitation, OtherHome, PEOPLE, PersonElsewhere, Received,
@@ -75,7 +75,7 @@ pub use sharing::{Given, Got, Shareable, Shared, Sharer, Thing};
 
 use door::{Card, Meet, Resident};
 use sharing::SHARED;
-use store::Store;
+use store::{ShareRow, Store};
 
 /// How long another hub gets to begin an answer.
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -148,8 +148,8 @@ pub struct Share<'a> {
     pub label: &'a str,
     /// The account that shares it.
     pub by: Uuid,
-    /// Whether everybody at home may know. If not, only `by` sees it in the list.
-    pub is_open: bool,
+    /// Who at home may know. If it is private, only `by` sees it in the list.
+    pub audience: Audience,
     /// What the other home can do with it.
     pub access: Access,
     /// See [`Thing::shows`].
@@ -159,6 +159,7 @@ pub struct Share<'a> {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Viewer {
     pub account: Uuid,
+    pub person: Uuid,
     pub is_owner: bool,
 }
 
@@ -170,6 +171,7 @@ struct Inner {
     store: Store,
     vault: Vault,
     home: Home,
+    circles: Circles,
     live: Live,
     identity: Arc<HubIdentity>,
     /// What the network layer knows this hub by.
@@ -231,7 +233,7 @@ impl Homes {
     pub async fn open(
         pool: PgPool,
         vault: Vault,
-        home: Home,
+        (home, circles): (Home, Circles),
         live: Live,
         identity: HubIdentity,
         secret: [u8; 32],
@@ -242,6 +244,7 @@ impl Homes {
             store: Store(pool),
             vault,
             home,
+            circles,
             live,
             identity: Arc::new(identity),
             secret,
@@ -474,7 +477,15 @@ impl Homes {
             let access = Access::Read;
             self.share(
                 home,
-                Share { area: PEOPLE, item: &item, label: &person.name, by, is_open: true, access, shows: &[] },
+                Share {
+                    area: PEOPLE,
+                    item: &item,
+                    label: &person.name,
+                    by,
+                    audience: Audience::Home,
+                    access,
+                    shows: &[],
+                },
             )
             .await?;
         }
@@ -558,12 +569,18 @@ impl Homes {
         let family: Vec<Uuid> = self.0.home.people().await?.into_iter().map(|person| person.id).collect();
         let mine = self.0.vault.decides_for(viewer.account, &family).await?;
         let mut shares: HashMap<Uuid, Vec<_>> = HashMap::new();
-        for share in all_shares.into_iter().filter(|share| share.is_open || share.by == viewer.account) {
+        let sees = |share: &ShareRow| match share.audience {
+            Audience::Home => true,
+            Audience::Private => share.by == viewer.account,
+            // Also not whoever shared it, once they are not in there any more.
+            Audience::Circle(id) => self.0.circles.for_person(id, viewer.person).is_some(),
+        };
+        for share in all_shares.into_iter().filter(sees) {
             // Whether somebody can be found is their own decision, also if the owner of the hub looks.
             let is_mine = match share.area.as_str() {
                 PEOPLE => share.item.parse().is_ok_and(|person: Uuid| mine.contains(&person)),
                 // Everybody who sees something decides who else does.
-                _ => share.is_open || share.by == viewer.account,
+                _ => true,
             };
             shares.entry(share.home).or_default().push(HomeShare {
                 id: share.id,
@@ -655,7 +672,11 @@ impl Homes {
     }
 
     /// Accepts the invitation of another home.
-    pub(crate) async fn connect(&self, by: Uuid, new: ConnectHome) -> Result<OtherHome> {
+    pub(crate) async fn connect(
+        &self,
+        Viewer { account: by, person, .. }: Viewer,
+        new: ConnectHome,
+    ) -> Result<OtherHome> {
         let refused = |words: &str| HomesError::Refused(words.into());
         let link: HomeLink = new.link.parse().map_err(|_| refused("This isn't an invitation from another home"))?;
         if link.hub_key == self.0.identity.key() {
@@ -669,7 +690,7 @@ impl Homes {
         let _needs = self.needs_bridge();
         let bridge = self.open_bridge().await?;
         let id = self.meet(&bridge, by, link.hub_key, link.secret, place, &new.find).await?;
-        let overview = self.overview(Viewer { account: by, is_owner: true }).await?;
+        let overview = self.overview(Viewer { account: by, person, is_owner: true }).await?;
         overview.homes.into_iter().find(|home| home.id == id).ok_or(HomesError::NotFound)
     }
 

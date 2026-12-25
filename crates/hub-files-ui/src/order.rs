@@ -92,12 +92,12 @@ impl Order {
 
     /// Whether it does, which people decide with everything else that happens without being asked.
     fn state(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let on: Vec<_> = self.keeps.ready()?.iter().filter(|keeps| keeps.on).map(|keeps| keeps.space).collect();
-        let words = match on[..] {
-            [] => "Off",
-            [Audience::Home] => "On for shared photos",
-            [Audience::Private] => "On for your private photos",
-            _ => "On for shared and private photos",
+        let keeps = self.keeps.ready()?;
+        let words = match (is_on(keeps, false), is_on(keeps, true)) {
+            (false, false) => "Off",
+            (true, false) => "On for shared photos",
+            (false, true) => "On for your private photos",
+            (true, true) => "On for shared and private photos",
         };
         let change = Button::new("change", "Change").on_click(|_, _, cx| go_to(ASSISTANT_MAY, cx));
         Some(div().flex().items_center().gap(px(14.)).child(div().text_strong(&cx.style()).child(words)).child(change))
@@ -269,6 +269,11 @@ async fn keeps(session: Session) -> Result<Vec<KeepsOrder>, Error> {
     session.keeps_order().await
 }
 
+/// Whether it keeps order among the private photos, or among any that others see as well.
+fn is_on(keeps: &[KeepsOrder], private: bool) -> bool {
+    keeps.iter().any(|keeps| keeps.on && (keeps.space == Audience::Private) == private)
+}
+
 /// What the page about the assistant says about photos.
 pub struct OrderRow {
     keeps: Loaded<Vec<KeepsOrder>>,
@@ -281,13 +286,22 @@ impl OrderRow {
         Self { keeps: Loaded::Loading, trouble: None }
     }
 
-    fn choose(&mut self, space: Audience, on: bool, cx: &mut Context<Self>) {
+    /// For the private photos, or for all that others see as well, whether that is everyone at home or a group.
+    fn choose(&mut self, private: bool, on: bool, cx: &mut Context<Self>) {
+        let Loaded::Ready(all) = &mut self.keeps else { return };
+        let mut changed = Vec::new();
         // Seen at once. The hub says the same a moment later.
-        if let Loaded::Ready(all) = &mut self.keeps {
-            all.iter_mut().filter(|it| it.space == space).for_each(|it| it.on = on);
+        for keeps in all.iter_mut().filter(|it| (it.space == Audience::Private) == private) {
+            keeps.on = on;
+            changed.push(*keeps);
         }
         let session = Account::session(cx);
-        let answer = online(cx, async move { session.set_keeps_order(KeepsOrder { space, on }).await });
+        let answer = online(cx, async move {
+            for keeps in changed {
+                session.set_keeps_order(keeps).await?;
+            }
+            Ok(())
+        });
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
             this.update(cx, |this, cx| {
@@ -302,16 +316,13 @@ impl OrderRow {
 
 impl Render for OrderRow {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let switches: Vec<_> = self.keeps.ready().into_iter().flatten().map(|keeps| (keeps.space, keeps.on)).collect();
-        let switches = switches.into_iter().map(|(space, on)| {
-            let (id, words) = match space {
-                Audience::Home => ("order-home", "Shared"),
-                Audience::Private => ("order-private", "Private"),
-            };
-            let turn = cx.listener(move |this, on: &bool, _, cx| this.choose(space, *on, cx));
-            switch(id, words, on, cx, move |on, window, cx| turn(&on, window, cx)).into_any_element()
-        });
-        let switches = switches.collect();
+        let mut switches = Vec::new();
+        for (id, words, private) in [("order-home", "Shared", false), ("order-private", "Private", true)] {
+            let Some(keeps) = self.keeps.ready() else { break };
+            let on = is_on(keeps, private);
+            let turn = cx.listener(move |this, on: &bool, _, cx| this.choose(private, *on, cx));
+            switches.push(switch(id, words, on, cx, move |on, window, cx| turn(&on, window, cx)).into_any_element());
+        }
         let icon = Icon::Photos.size(px(20.)).text_color(cx.style().colors.accent_text);
         let words =
             self.trouble.clone().unwrap_or_else(|| "Creates albums, and groups similar photos and duplicates.".into());

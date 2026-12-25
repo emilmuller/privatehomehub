@@ -1,13 +1,14 @@
 use std::sync::Arc;
 
-use futures::future::BoxFuture;
+use futures::future::{BoxFuture, try_join_all};
 use hub_live::{Live, To};
 use hub_postgres::{AccountDatabase, AccountDatabases, PerAccount};
+use hub_protocol::Audience;
 use uuid::Uuid;
 
-use crate::{Doer, Home, RestorePoints, Result};
+use crate::{Circles, Doer, Home, HomeError, RestorePoints, Result};
 
-/// One person's own database, which nobody else's AI can connect to.
+/// The database of one person, or of a circle, which nobody else's AI can connect to.
 ///
 /// It starts out with the same tables as the shared one and can be reshaped and rolled back just like it.
 #[derive(Clone)]
@@ -16,11 +17,19 @@ pub struct PrivateHome {
     pub restore_points: RestorePoints,
 }
 
-/// Puts the tables of a feature into a private database. It happens before anybody else gets to use the database, so that
-/// the AI finds the calendar there instead of inventing one of its own.
-pub type Furnish = Arc<dyn Fn(Home) -> BoxFuture<'static, anyhow::Result<()>> + Send + Sync>;
+/// Who wants to see something: the account, and the person it belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Asking {
+    pub user: Uuid,
+    pub person: Uuid,
+}
 
-/// Opens the private database of an account, creating it on first use. Cheap to clone.
+/// Puts the tables of a feature into a private database. It happens before anybody else gets to use the database, so that
+/// the AI finds the calendar there instead of inventing one of its own. It says whether the database is private to one
+/// person or belongs to a circle.
+pub type Furnish = Arc<dyn Fn(Home, Audience) -> BoxFuture<'static, anyhow::Result<()>> + Send + Sync>;
+
+/// Opens the private database of an account or a circle, creating it on first use. Cheap to clone.
 ///
 /// Whoever holds this can reach the private data of everyone, so only ever pass on the [`PrivateHome`] of the account a
 /// piece of work is for.
@@ -29,14 +38,38 @@ pub struct PrivateHomes {
     databases: PerAccount<PrivateHome>,
     furnish: Arc<[Furnish]>,
     live: Live,
+    circles: Circles,
 }
 
 impl PrivateHomes {
-    pub fn new(databases: &AccountDatabases, furnish: Vec<Furnish>, live: Live) -> Self {
-        Self { databases: databases.each("private"), furnish: furnish.into(), live }
+    pub fn new(databases: &AccountDatabases, furnish: Vec<Furnish>, live: Live, circles: Circles) -> Self {
+        Self { databases: databases.each("private"), furnish: furnish.into(), live, circles }
     }
 
-    /// `user` is the id of the account, not of the person it belongs to.
+    pub fn circles(&self) -> &Circles {
+        &self.circles
+    }
+
+    /// Whose private database is meant when this person says it: the id of their account or of a circle that they are in.
+    /// `None` if it is the family's, which is no private one.
+    pub fn owner(&self, audience: Audience, user: Uuid, person: Uuid) -> Result<Option<Uuid>> {
+        match audience {
+            Audience::Home => Ok(None),
+            Audience::Private => Ok(Some(user)),
+            Audience::Circle(id) if self.circles.for_person(id, person).is_some() => Ok(Some(id)),
+            // Whoever is not in it does not hear that it exists.
+            Audience::Circle(_) => Err(HomeError::NoSuchCircle),
+        }
+    }
+
+    /// All private databases that this person may see, their own first.
+    pub async fn reach(&self, user: Uuid, person: Uuid) -> Result<Vec<(Audience, PrivateHome)>> {
+        let circles = self.circles.of(person).into_iter().map(|circle| (Audience::Circle(circle.id), circle.id));
+        let all = std::iter::once((Audience::Private, user)).chain(circles);
+        try_join_all(all.map(async |(audience, owner)| Ok((audience, self.open(owner).await?)))).await
+    }
+
+    /// `user` is the id of the account, not of the person it belongs to, or that of a circle.
     pub async fn open(&self, user: Uuid) -> Result<PrivateHome> {
         self.databases.open(user, async |database| Doer::nobody(self.make(user, database)).await).await
     }
@@ -51,9 +84,10 @@ impl PrivateHomes {
         let restore_points = RestorePoints::new(admin.clone(), its);
         restore_points.clean_up().await?;
         let home = Home::open(database.pool(), &restore_points, &self.live, To::User(user)).await?;
+        let audience = if self.circles.is_there(user) { Audience::Circle(user) } else { Audience::Private };
         for furnish in self.furnish.iter() {
             // The feature tries again when somebody uses it. Until then the rest of the database is still good.
-            if let Err(error) = furnish(home.clone()).await {
+            if let Err(error) = furnish(home.clone(), audience).await {
                 tracing::error!("A private database is missing the tables of a feature: {error:#}");
             }
         }

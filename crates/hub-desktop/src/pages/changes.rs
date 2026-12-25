@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Div, ElementId, SharedString, Window, div, px};
 use hub_app::{
-    Account, HomeAssistant, Loaded, Section, failure, on_change, online,
+    Account, HomeAssistant, Loaded, Section, failure, on_change, online, seen_by,
     words::{capital, many},
 };
 use hub_chat_ui::days::day_name;
@@ -176,6 +176,9 @@ impl RecentChanges {
         if let Some(by) = change.by.as_ref().filter(|by| change.by_assistant && Some(by.id) != me) {
             caption.push(format!("For {}", by.name));
         }
+        if change.audience != Audience::Home {
+            caption.push(seen_by(change.audience, cx).to_string());
+        }
         if let [only] = &change.things[..] {
             caption.extend(only.fields.iter().filter(|field| !is_done(field)).take(FEW).map(told));
         }
@@ -200,7 +203,6 @@ impl RecentChanges {
                 .busy(self.busy == Some(id))
                 .on_click(cx.listener(move |this, _, _, cx| this.turn_back(id, is_undone, cx)))
         });
-        let is_private = change.audience == Audience::Private;
         let arrow = is_long.then(|| {
             (if is_open { Icon::ChevronDown } else { Icon::ChevronRight }).size(px(14.)).text_color(c.text_tertiary)
         });
@@ -224,7 +226,6 @@ impl RecentChanges {
             })
             .child(div().w(px(30.)).flex().justify_center().child(front))
             .child(words)
-            .children(is_private.then(|| Icon::Lock.size(px(14.)).text_color(c.text_tertiary)))
             .children(turn)
             .child(div().w(px(14.)).children(arrow));
         let details = is_open.then(|| details(change, cx));

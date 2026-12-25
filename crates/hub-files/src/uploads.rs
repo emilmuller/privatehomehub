@@ -40,14 +40,14 @@ impl Files {
         }
         if let Some(replaces) = &new.replaces {
             let mut tx = self.0.pool.begin().await?;
-            unchanged(&mut tx, viewer.audience(new.space), replaces).await?;
+            unchanged(&mut tx, viewer.audience(new.space)?, replaces).await?;
         }
         let content =
             blob_id(&new.content.0).map_err(|_| FilesError::BadRequest("The checksum doesn't match".into()))?;
         if let Some(answer) = self.brought_before(viewer, &mut new, content).await? {
             return Ok(answer);
         }
-        let audience = viewer.audience(new.space);
+        let audience = viewer.audience(new.space)?;
         if new.history.is_none() && new.replaces.is_none() {
             self.check_folder(audience, new.parent).await?;
         }
@@ -167,7 +167,7 @@ impl Files {
         blob: &[u8],
     ) -> Result<Option<File>> {
         let mut tx = self.0.pool.begin().await?;
-        let now = unchanged(&mut tx, viewer.audience(new.space), replaces).await?;
+        let now = unchanged(&mut tx, viewer.audience(new.space)?, replaces).await?;
         let (kind, mime) = hub_media::kind(&new.mime, &now.name);
         keep_version(&mut tx, replaces.file, blob_id(blob)?).await?;
         let changed = sqlx::query(
@@ -263,7 +263,7 @@ impl Files {
     pub(crate) async fn keep_upload(&self, viewer: &Viewer, id: Uuid, instead_of: Option<Uuid>) -> Result<Uuid> {
         let (name, mut request) = self.upload(viewer, id).await?;
         let _busy = self.reserve(id)?;
-        let audience = viewer.audience(request.space);
+        let audience = viewer.audience(request.space)?;
         let instead_of = instead_of.or(request.replaces.as_ref().map(|replaces| replaces.file));
         if let Some(replaces) = &request.replaces {
             // Nobody has to wait for a large file to be sealed that will be refused.

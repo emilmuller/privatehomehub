@@ -12,7 +12,7 @@ use gpui_kit::{
     AnyElement, App, Context, Entity, FocusHandle, KeyBinding, MouseButton, MouseDownEvent, Pixels, Point,
     SharedString, Subscription, Task, Window, actions, div, px,
 };
-use hub_app::{Account, Loaded, can_undo, failure, keep_in, now_showing, online};
+use hub_app::{Account, Loaded, audiences, can_undo, failure, keep_in, now_showing, online, seen_by};
 use hub_client::protocol::{
     Audience,
     search::{Find, Found},
@@ -32,7 +32,6 @@ use crate::{
     overview::Overview,
     reading::{Leads, Reading},
     tree::{Row, fits, folders, rows},
-    words::whose,
 };
 
 actions!(wiki, [FindInWiki]);
@@ -56,20 +55,20 @@ impl Here {
         match self {
             Self::Overview => WIKI.id.into(),
             Self::Memories(None) => format!("{}:memories", WIKI.id).into(),
-            Self::Memories(Some((Audience::Home, id))) => format!("{}:memory/{id}", WIKI.id).into(),
-            Self::Memories(Some((Audience::Private, id))) => format!("{}:my-memory/{id}", WIKI.id).into(),
-            Self::Page(Audience::Home, id) => format!("{}:home/{id}", WIKI.id).into(),
-            Self::Page(Audience::Private, id) => format!("{}:mine/{id}", WIKI.id).into(),
+            Self::Memories(Some((of, id))) => format!("{}:memory/{of}/{id}", WIKI.id).into(),
+            Self::Page(of, id) => format!("{}:page/{of}/{id}", WIKI.id).into(),
         }
     }
 
     pub fn from_key(key: &str) -> Option<Self> {
-        match key.split_once('/') {
-            Some(("home", id)) => id.parse().ok().map(|id| Self::Page(Audience::Home, id)),
-            Some(("mine", id)) => id.parse().ok().map(|id| Self::Page(Audience::Private, id)),
-            Some(("memory", id)) => id.parse().ok().map(|id| Self::Memories(Some((Audience::Home, id)))),
-            Some(("my-memory", id)) => id.parse().ok().map(|id| Self::Memories(Some((Audience::Private, id)))),
-            _ => (key == "memories").then_some(Self::Memories(None)),
+        let mut parts = key.split('/');
+        let (kind, of, id) = (parts.next()?, parts.next(), parts.next());
+        let here = || Some((of?.parse().ok()?, id?.parse().ok()?));
+        match kind {
+            "memories" => Some(Self::Memories(None)),
+            "memory" => here().map(|here| Self::Memories(Some(here))),
+            "page" => here().map(|(of, id)| Self::Page(of, id)),
+            _ => None,
         }
     }
 }
@@ -255,7 +254,8 @@ impl WikiPages {
             _ => None,
         };
         let cards = self.cards.ready().map_or(&[][..], |cards| cards);
-        let folders = [Audience::Home, Audience::Private].map(|of| folders(cards.iter().filter(|card| card.of == of)));
+        let of_each = audiences(cx).into_iter().map(|of| (of, folders(cards.iter().filter(|card| card.of == of))));
+        let folders: HashMap<Audience, Vec<String>> = of_each.collect();
         let (of, folder) = beside.unwrap_or((Audience::Home, String::new()));
         let editor = cx.new(|cx| match page {
             Some(page) => Editor::of(&page, folders, window, cx),
@@ -365,7 +365,7 @@ impl WikiPages {
             place("memories", Icon::Notes, "Memories", Here::Memories(None), cx),
         ];
         let cards = self.cards.ready().map_or(&[][..], |cards| cards);
-        for of in [Audience::Home, Audience::Private] {
+        for of in audiences(cx) {
             let mut own = cards.iter().filter(|card| card.of == of).peekable();
             if own.peek().is_none() {
                 continue;
@@ -387,7 +387,7 @@ impl WikiPages {
     fn heading(&self, of: Audience, cx: &mut Context<Self>) -> AnyElement {
         let c = cx.style().colors.clone();
         div()
-            .id(whose(of))
+            .id(SharedString::from(of.to_string()))
             .rounded(px(7.))
             .drag_over::<DraggedPage>(
                 move |this, dragged, _, _| {
@@ -399,7 +399,7 @@ impl WikiPages {
                     this.move_page(card, String::new(), cx);
                 }
             }))
-            .child(side_heading(whose(of), cx))
+            .child(side_heading(seen_by(of, cx), cx))
             .into_any_element()
     }
 
@@ -415,7 +415,7 @@ impl WikiPages {
         let c = cx.style().colors.clone();
         let arrow = if is_open { Icon::ChevronDown } else { Icon::ChevronRight };
         let folding = path.clone();
-        side_item(format!("{}-{path}", whose(of)), arrow, name, None, false, cx)
+        side_item(format!("{of}-{path}"), arrow, name, None, false, cx)
             .pl(px(DEEPER * depth as f32 + 10.))
             .drag_over::<DraggedPage>(move |this, dragged, _, _| match dragged.0.of == of {
                 true => this.bg(c.selected).text_color(c.accent_text),

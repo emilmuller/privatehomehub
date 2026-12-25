@@ -18,7 +18,7 @@ use axum::{
 };
 use data_encoding::BASE64URL_NOPAD;
 use hub_crypto::{device::Proof, secret::random_bytes};
-use hub_home::Doer;
+use hub_home::{Asking, Doer};
 use hub_protocol::{ProblemCode, Role};
 use hub_vault::{SignedInDevice, Vault};
 use uuid::Uuid;
@@ -134,6 +134,12 @@ impl Deref for SignedIn {
 
     fn deref(&self) -> &SignedInDevice {
         &self.device
+    }
+}
+
+impl From<&SignedIn> for Asking {
+    fn from(who: &SignedIn) -> Self {
+        Self { user: who.user_id, person: who.person_id }
     }
 }
 

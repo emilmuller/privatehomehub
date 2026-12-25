@@ -27,7 +27,7 @@ impl Calendars {
         let calendar = stores.writable(calendar).await?;
         let file = ics::read(file, calendar.id, viewer.person, zone)?;
         let elsewhere = stores.names_from_elsewhere().await?;
-        take_in(stores.of(calendar.audience), calendar.id, file, &elsewhere).await
+        take_in(stores.of(calendar.audience)?, calendar.id, file, &elsewhere).await
     }
 
     /// Takes out what somebody imported before they connected the calendar it is in, so that it is not there twice.
@@ -36,7 +36,7 @@ impl Calendars {
         let rows = connected.events_of(calendar).await?;
         let names: HashSet<String> = rows.iter().filter(|row| row.series_id.is_none()).map(ics::uid).collect();
         let mut stores = vec![Store::open(self.private.open(viewer).await?.home, Audience::Private).await?];
-        if connected.audience == Audience::Home {
+        if connected.audience != Audience::Private {
             stores.push(connected.clone());
         }
         for store in stores {
@@ -60,7 +60,7 @@ impl Calendars {
         let mut file = ics::read(file, Uuid::nil(), viewer.person, zone)?;
         let stores = self.stores(viewer).await?;
         let elsewhere = stores.names_from_elsewhere().await?;
-        let store = stores.private;
+        let store = stores.private()?;
         if file.rows.is_empty() {
             return Ok(Imported { calendar: None, events: 0, new: 0, skipped: file.skipped });
         }

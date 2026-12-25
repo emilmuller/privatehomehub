@@ -11,6 +11,7 @@ use axum::{
 };
 use hub_home::{Home, PrivateHomes};
 use hub_protocol::{Audience, Location, NewPerson, NewPlace, SavePlace, SavedPlace};
+use hub_vault::SignedInDevice;
 use hub_web::{Administrator, ApiError, SignedIn};
 use reqwest::Client;
 use serde::Deserialize;
@@ -44,16 +45,19 @@ async fn set_location(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Those of the family, and those that only this person can see.
+/// Those of the family, and those that only this person or their circles can see.
 async fn places(
     State(home): State<Home>,
     State(private): State<PrivateHomes>,
     SignedIn { device: me, .. }: SignedIn,
 ) -> Result<Json<Vec<SavedPlace>>, ApiError> {
     let family = home.places().await?.into_iter().map(|place| (Audience::Home, place));
-    let mine = private.open(me.user_id).await?.home.places().await?;
-    let all = family.chain(mine.into_iter().map(|place| (Audience::Private, place)));
-    let mut all: Vec<_> = all.map(|(audience, (id, place))| SavedPlace { id, audience, place }).collect();
+    let mut all: Vec<_> = family.collect();
+    for (audience, own) in private.reach(me.user_id, me.person_id).await? {
+        all.extend(own.home.places().await?.into_iter().map(|place| (audience, place)));
+    }
+    let all = all.into_iter().map(|(audience, (id, place))| SavedPlace { id, audience, place });
+    let mut all: Vec<_> = all.collect();
     all.sort_by_key(|saved| saved.place.name.to_lowercase());
     Ok(Json(all))
 }
@@ -70,9 +74,9 @@ async fn save_place(
     if !on_earth || place.address.len() > 500 {
         return Err(ApiError::bad_request("a place needs coordinates on Earth"));
     }
-    let home = match audience {
-        Audience::Home => home,
-        Audience::Private => private.open(me.user_id).await?.home,
+    let home = match private.owner(audience, me.user_id, me.person_id)? {
+        Some(owner) => private.open(owner).await?.home,
+        None => home,
     };
     Ok(Json(SavedPlace { id: home.add_place(&place).await?, audience, place }))
 }
@@ -85,9 +89,12 @@ async fn rename_place(
     Json(NewPerson { name }): Json<NewPerson>,
 ) -> Result<StatusCode, ApiError> {
     let name = one_line(&name)?;
-    let is_done =
-        home.rename_place(id, &name).await? || private.open(me.user_id).await?.home.rename_place(id, &name).await?;
-    if is_done { Ok(StatusCode::NO_CONTENT) } else { Err(ApiError::not_found()) }
+    for home in homes(home, &private, &me).await? {
+        if home.rename_place(id, &name).await? {
+            return Ok(StatusCode::NO_CONTENT);
+        }
+    }
+    Err(ApiError::not_found())
 }
 
 async fn remove_place(
@@ -96,8 +103,18 @@ async fn remove_place(
     SignedIn { device: me, .. }: SignedIn,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
-    let is_done = home.remove_place(id).await? || private.open(me.user_id).await?.home.remove_place(id).await?;
-    if is_done { Ok(StatusCode::NO_CONTENT) } else { Err(ApiError::not_found()) }
+    for home in homes(home, &private, &me).await? {
+        if home.remove_place(id).await? {
+            return Ok(StatusCode::NO_CONTENT);
+        }
+    }
+    Err(ApiError::not_found())
+}
+
+/// Every database that this person may see, the family's first.
+async fn homes(home: Home, private: &PrivateHomes, me: &SignedInDevice) -> Result<Vec<Home>, ApiError> {
+    let own = private.reach(me.user_id, me.person_id).await?;
+    Ok(std::iter::once(home).chain(own.into_iter().map(|(_, own)| own.home)).collect())
 }
 
 fn tidy(text: &str) -> String {

@@ -62,6 +62,14 @@ pub fn open(picture: &[u8]) -> Result<DynamicImage> {
     Ok(picture)
 }
 
+/// How large a picture is, without looking at the rest of it. None if it is not of a kind that web pages have.
+pub fn measure(picture: &[u8]) -> Option<(u32, u32)> {
+    use image::ImageFormat::{Gif, Jpeg, Png, WebP};
+    let reader = ImageReader::new(Cursor::new(picture)).with_guessed_format().ok()?;
+    reader.format().filter(|format| [Gif, Jpeg, Png, WebP].contains(format))?;
+    reader.into_dimensions().ok()
+}
+
 /// How large the picture of a person is kept, in pixels along each side.
 const FACE: u32 = 512;
 

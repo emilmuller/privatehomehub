@@ -1,19 +1,29 @@
+use std::sync::Arc;
+
 use hub_blobs::Key;
 use hub_protocol::Audience;
 use uuid::Uuid;
 
 use crate::{Files, FilesError, Result};
 
-/// One person looking at files. Holds the only two audiences they belong to.
-#[derive(Clone, Copy, Debug)]
+/// One person looking at files. Holds the only audiences they belong to: the home, themselves and their circles.
+#[derive(Clone, Debug)]
 pub struct Viewer {
     pub user: Uuid,
     pub person: Uuid,
     pub is_owner: bool,
-    household: Uuid,
-    private: Uuid,
+    sees: Arc<[Sees]>,
     /// Whether what they add now comes from somebody who does not live here.
     pub(crate) hands_on: bool,
+}
+
+/// An audience that somebody belongs to.
+#[derive(Clone, Debug)]
+struct Sees {
+    space: Audience,
+    id: Uuid,
+    /// Who else does, if it is a circle.
+    people: Vec<Uuid>,
 }
 
 impl Viewer {
@@ -23,8 +33,7 @@ impl Viewer {
             user: Uuid::nil(),
             person: Uuid::nil(),
             is_owner: false,
-            household: audience,
-            private: audience,
+            sees: [Sees { space: Audience::Home, id: audience, people: vec![] }].into(),
             hands_on: false,
         }
     }
@@ -35,27 +44,69 @@ impl Viewer {
         Self { hands_on: true, ..self }
     }
 
-    pub(crate) fn audience(&self, space: Audience) -> Uuid {
-        match space {
-            Audience::Home => self.household,
-            Audience::Private => self.private,
-        }
+    /// Whoever is not in a circle does not hear that there is one.
+    pub(crate) fn audience(&self, space: Audience) -> Result<Uuid> {
+        self.sees.iter().find(|one| one.space == space).map(|one| one.id).ok_or(FilesError::NotFound)
     }
 
     /// For `audience = any($1)`.
-    pub(crate) fn audiences(&self) -> [Uuid; 2] {
-        [self.household, self.private]
+    pub(crate) fn audiences(&self) -> Vec<Uuid> {
+        self.sees.iter().map(|one| one.id).collect()
+    }
+
+    pub(crate) fn spaces(&self) -> impl Iterator<Item = (Audience, Uuid)> {
+        self.sees.iter().map(|one| (one.space, one.id))
+    }
+
+    /// Another one as soon as they belong to other audiences.
+    pub(crate) fn mark(&self) -> u64 {
+        let (high, low) = self.sees.iter().fold(Uuid::nil().as_u64_pair(), |(high, low), one| {
+            let (h, l) = one.id.as_u64_pair();
+            (high ^ h, low ^ l)
+        });
+        high ^ low
     }
 
     pub(crate) fn space(&self, audience: Uuid) -> Audience {
-        if audience == self.household { Audience::Home } else { Audience::Private }
+        self.sees.iter().find(|one| one.id == audience).map_or(Audience::Private, |one| one.space)
+    }
+
+    /// Whether somebody who can see what is in one of them cannot see what is in the other.
+    pub(crate) fn takes_away(&self, from: Uuid, to: Audience) -> bool {
+        let people = |space: Audience| {
+            let sees = self.sees.iter().find(|one| one.space == space);
+            sees.map(|sees| sees.people.as_slice()).unwrap_or_default()
+        };
+        match (self.space(from), to) {
+            (_, Audience::Home) | (Audience::Private, _) => false,
+            (Audience::Home, _) => true,
+            (from, Audience::Private) => people(from).iter().any(|person| *person != self.person),
+            (from, to) => people(from).iter().any(|person| !people(to).contains(person)),
+        }
     }
 }
 
 impl Files {
     pub async fn viewer(&self, user: Uuid, person: Uuid, is_owner: bool) -> Result<Viewer> {
-        let (household, private) = tokio::try_join!(self.audience_of(None), self.audience_of(Some(user)))?;
-        Ok(Viewer { user, person, is_owner, household, private, hands_on: false })
+        let circles = self.0.private_homes.circles().of(person).into_iter();
+        let circles = circles.map(|circle| (Audience::Circle(circle.id), Some(circle.id), circle.people));
+        let own = [(Audience::Home, None, vec![]), (Audience::Private, Some(user), vec![])];
+        let wanted: Vec<_> = own.into_iter().chain(circles).collect();
+        let owners: Vec<Uuid> = wanted.iter().filter_map(|(_, owner, _)| *owner).collect();
+        let there: Vec<(Option<Uuid>, Uuid)> =
+            sqlx::query_as("select owner, id from audiences where owner is null or owner = any($1)")
+                .bind(owners)
+                .fetch_all(&self.0.pool)
+                .await?;
+        let mut sees = Vec::with_capacity(wanted.len());
+        for (space, owner, people) in wanted {
+            let id = match there.iter().find(|(known, _)| *known == owner) {
+                Some((_, id)) => *id,
+                None => self.audience_of(owner).await?,
+            };
+            sees.push(Sees { space, id, people });
+        }
+        Ok(Viewer { user, person, is_owner, sees: sees.into(), hands_on: false })
     }
 
     /// Nobody in particular, who only sees what belongs to everybody at home.
@@ -64,6 +115,7 @@ impl Files {
         Ok(Viewer::guest(household))
     }
 
+    /// `owner` is an account or a circle, or nobody for what everybody at home can see.
     async fn audience_of(&self, owner: Option<Uuid>) -> Result<Uuid> {
         const FIND: &str = "select id from audiences where owner is not distinct from $1";
         if let Some(id) = sqlx::query_scalar(FIND).bind(owner).fetch_optional(&self.0.pool).await? {

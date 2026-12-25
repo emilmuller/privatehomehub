@@ -1,6 +1,6 @@
 //! Weather calendars. People can have any number of them, each for a place.
 
-use hub_calendar::{Answer, Asked, Provided, Provider};
+use hub_calendar::{Answer, Asked, Provided, Provider, Viewer};
 use hub_dates::sun_on;
 use hub_protocol::{
     Location,
@@ -9,7 +9,6 @@ use hub_protocol::{
 };
 use jiff::{ToSpan, civil::Date, tz::TimeZone};
 use serde_json::{Map, Value};
-use uuid::Uuid;
 
 use crate::WeatherService;
 
@@ -23,7 +22,7 @@ impl Provider for WeatherService {
         "weather"
     }
 
-    fn about(&self, _: Uuid) -> Answer<'_, Vec<ProviderAbout>> {
+    fn about(&self, _: Viewer) -> Answer<'_, Vec<ProviderAbout>> {
         let option = |id: &str, name: &str, about: &str, kind| ProviderOption {
             id: id.into(),
             name: name.into(),

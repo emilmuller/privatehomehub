@@ -5,6 +5,7 @@
 use std::{collections::HashMap, time::Duration};
 
 use hub_calendar::Calendars;
+use hub_home::Circles;
 use hub_live::{Changed, Live};
 use hub_messages::Messages;
 use hub_protocol::meet::MeetingTime;
@@ -15,11 +16,11 @@ use uuid::Uuid;
 const AGAIN: Duration = Duration::from_secs(24 * 60 * 60);
 const TOPIC: &str = "events";
 
-pub async fn follow(calendars: Calendars, messages: Messages, vault: Vault, live: Live) {
+pub async fn follow(calendars: Calendars, messages: Messages, vault: Vault, circles: Circles, live: Live) {
     let mut news = live.listen_for_all();
     let mut known: HashMap<Option<Uuid>, Vec<(Uuid, Vec<MeetingTime>)>> = HashMap::new();
     loop {
-        if let Err(error) = look(&calendars, &messages, &vault, &mut known).await {
+        if let Err(error) = look(&calendars, &messages, (&vault, &circles), &mut known).await {
             tracing::warn!("The links to meetings do not follow the calendar: {error:#}");
         }
         let changed = async {
@@ -41,11 +42,12 @@ pub async fn follow(calendars: Calendars, messages: Messages, vault: Vault, live
 async fn look(
     calendars: &Calendars,
     messages: &Messages,
-    vault: &Vault,
+    (vault, circles): (&Vault, &Circles),
     known: &mut HashMap<Option<Uuid>, Vec<(Uuid, Vec<MeetingTime>)>>,
 ) -> anyhow::Result<()> {
     let people = vault.owners().await?.into_iter().map(|(user, _)| Some(user));
-    for whose in [None].into_iter().chain(people) {
+    let circles = circles.all().into_iter().map(|circle| Some(circle.id));
+    for whose in [None].into_iter().chain(people).chain(circles) {
         let Some(meetings) = calendars.meetings(whose).await? else { continue };
         if known.get(&whose) != Some(&meetings) {
             messages.plan_meetings(whose, &meetings).await?;

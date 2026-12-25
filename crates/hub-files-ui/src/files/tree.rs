@@ -5,7 +5,7 @@ use gpui_kit::{
     AnyElement, App, ClickEvent, Context, ExternalPaths, MouseButton, MouseDownEvent, Role, Stateful, Window, div, px,
 };
 use hub_app::{DraggedFiles, ToShare, go_to, share};
-use hub_client::protocol::{Audience, homes::FILES};
+use hub_client::protocol::homes::FILES;
 use hub_ui::{
     ActiveStyle, Edge, FileIcon, Icon, Picked, Side, home_sign, open_menu, side, side_heading, side_item,
     side_item_with, side_title,
@@ -21,7 +21,7 @@ impl Explorer {
         let folders = self.folders.read(cx);
         let mut rows = Vec::new();
         // From the outside in, and only what is open.
-        let mut waiting = vec![(Where::Top(Audience::Private), 0), (Where::Top(Audience::Home), 0)];
+        let mut waiting: Vec<_> = folders.tops().rev().map(|top| (top, 0)).collect();
         while let Some((place, depth)) = waiting.pop() {
             let inside = folders.inside(&place);
             let open = self.unfolded.contains(&place);

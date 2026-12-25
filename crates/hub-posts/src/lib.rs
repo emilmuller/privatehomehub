@@ -27,7 +27,8 @@ use hub_homes::{Homes, Share};
 use hub_index::Index;
 use hub_live::{Live, To};
 use hub_protocol::{
-    ChangePost, LONGEST_POST, MOST_IN_A_POST, NewPost, POSTS, Post, Posts as Page, ProblemCode, Who, homes::Access,
+    Audience, ChangePost, LONGEST_POST, MOST_IN_A_POST, NewPost, POSTS, Post, Posts as Page, ProblemCode, Who,
+    homes::Access,
 };
 use hub_talk::{Books, Faces, Me, Speaker, Thing, talks};
 use hub_web::ApiError;
@@ -378,7 +379,7 @@ impl Posts {
                 item: &item,
                 label: &label,
                 by: me.user,
-                is_open: true,
+                audience: Audience::Home,
                 access: Access::Read,
                 shows: &[],
             };

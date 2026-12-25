@@ -12,7 +12,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
-use crate::{HomeOf, house::DeviceKind, notices::Weight};
+use crate::{Audience, HomeOf, house::DeviceKind, notices::Weight};
 
 /// A screen as it appears in the list of places to go.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -23,8 +23,7 @@ pub struct Screen {
     pub icon: String,
     /// What it is for, in one sentence.
     pub about: String,
-    /// Only for the person who asks. Everybody at home sees the others.
-    pub private: bool,
+    pub audience: Audience,
     /// The private one with the same name, if this person has one. The two are one place in the app, where people
     /// switch between what is for everybody and what only they see.
     #[serde(default)]

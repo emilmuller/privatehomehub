@@ -3,7 +3,7 @@
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, App, ClipboardItem, Context, Div, Entity, SharedString, Window, div, px};
-use hub_app::{Account, Loaded, failure, online};
+use hub_app::{Account, Loaded, failure, online, visible_to};
 use hub_calendar_ui::read_birthday;
 use hub_client::{
     Error, Session,
@@ -16,8 +16,8 @@ use hub_client::{
 use hub_mail_ui::write_mail_to;
 use hub_map_ui::{Wish, show_on_map};
 use hub_ui::{
-    ActiveStyle, Button, Choice, Field, Icon, LongField, Notice, Picked, StyledText, Tone, close_dialog,
-    dialog_buttons, dialog_content, menu, open_one_beside, smooth,
+    ActiveStyle, Button, Field, Icon, LongField, Notice, Picked, StyledText, Tone, close_dialog, dialog_buttons,
+    dialog_content, menu, open_one_beside, smooth,
 };
 use uuid::Uuid;
 
@@ -334,16 +334,14 @@ impl Form {
     /// When they were born, and who sees all of it.
     fn more(&self, about: &About, cx: &mut Context<Self>) -> Div {
         let is_shared = about.contact.audience == Audience::Home;
-        let choose = cx.listener(|this, index: &usize, _, cx| {
+        let choose = cx.listener(|this, audience: &Audience, _, cx| {
             if let Some(about) = &mut this.about {
-                about.contact.audience = if *index == 0 { Audience::Home } else { Audience::Private };
+                about.contact.audience = *audience;
             }
             cx.notify();
         });
-        let whose =
-            Choice::new("audience", vec!["Everyone at home".into(), "Private".into()], Some(usize::from(!is_shared)))
-                .label("Visible to")
-                .on_pick(move |index, window, cx| choose(&index, window, cx));
+        let choose = move |audience, window: &mut Window, cx: &mut App| choose(&audience, window, cx);
+        let whose = visible_to("audience", about.contact.audience, cx, choose);
         let born = Field::new(&about.born, "Birthday (optional)").disabled(self.busy);
         // What is in the calendar of the family is for everyone.
         let born = if is_shared { born.hint("Shown in the Birthdays calendar") } else { born };

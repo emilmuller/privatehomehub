@@ -6,6 +6,7 @@
 mod announce;
 mod assistant;
 pub mod changes;
+mod circles;
 mod doer;
 mod place;
 mod private;
@@ -14,9 +15,10 @@ pub mod sql;
 pub mod undo;
 
 pub use assistant::{ASSISTANT, NAME as ASSISTANT_NAME};
+pub use circles::Circles;
 pub use doer::Doer;
 pub use place::time_zone_at;
-pub use private::{Furnish, PrivateHome, PrivateHomes};
+pub use private::{Asking, Furnish, PrivateHome, PrivateHomes};
 pub use restore::RestorePoints;
 
 use std::{
@@ -38,6 +40,11 @@ use uuid::Uuid;
 pub enum HomeError {
     #[error("there is no such restore point")]
     NoSuchRestorePoint,
+    #[error("there is no such group")]
+    NoSuchCircle,
+    /// In words for whoever asked for it.
+    #[error("{0}")]
+    Circle(String),
     #[error(transparent)]
     Database(#[from] sqlx::Error),
     #[error(transparent)]

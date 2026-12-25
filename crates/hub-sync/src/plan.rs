@@ -13,7 +13,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use hub_client::protocol::{Destination, FileKind, Seen, TreeItem};
+use hub_client::protocol::{Destination, FileKind, Seen, TreeItem, TreeSpace};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -188,6 +188,7 @@ impl Here<'_> {
 
 struct Seer<'a> {
     items: &'a HashMap<Uuid, TreeItem>,
+    spaces: &'a [TreeSpace],
     /// Without what only programs understand, and with nothing below it.
     shown: HashMap<Uuid, TreeItem>,
     /// Everything on the hub by the folder it is in.
@@ -212,11 +213,12 @@ struct Seer<'a> {
 
 pub fn plan(
     items: &HashMap<Uuid, TreeItem>,
+    spaces: &[TreeSpace],
     placed: &HashMap<Node, Placed>,
     local: &Local,
     meanwhile: &Meanwhile,
 ) -> Plan {
-    let seer = Seer::new(items, placed, local, meanwhile);
+    let seer = Seer::new(items, spaces, placed, local, meanwhile);
     let mut plan = Plan::default();
     seer.settle(&mut plan);
     if !plan.forgotten.is_empty() {
@@ -242,6 +244,7 @@ pub fn plan(
 impl<'a> Seer<'a> {
     fn new(
         items: &'a HashMap<Uuid, TreeItem>,
+        spaces: &'a [TreeSpace],
         placed: &'a HashMap<Node, Placed>,
         local: &'a Local,
         meanwhile: &'a Meanwhile,
@@ -263,6 +266,7 @@ impl<'a> Seer<'a> {
         let shown = items.iter().filter(|(id, _)| !hidden.contains(*id)).map(|(id, i)| (*id, i.clone())).collect();
         let mut seer = Self {
             items,
+            spaces,
             shown,
             inside,
             placed,
@@ -293,7 +297,7 @@ impl<'a> Seer<'a> {
         let known = &seer.known;
         let spots: HashMap<Node, Spot> = known.iter().filter_map(|(node, here)| Some((*node, here.spot()?))).collect();
         let now = |node: Node| placed.get(&node).map(|placed| &placed.spot).or_else(|| spots.get(&node));
-        seer.layout = Layout::new(&seer.shown, now, &there, &taken);
+        seer.layout = Layout::new(&seer.shown, spaces, now, &there, &taken);
         seer.pair();
         seer
     }
@@ -654,7 +658,7 @@ impl<'a> Seer<'a> {
             if !here.entry.is_dir || self.skips_new(here) || here.entry.name.starts_with(MOVING) {
                 continue;
             }
-            let to = here.parent.and_then(|parent| parent.destination(&self.shown));
+            let to = here.parent.and_then(|parent| parent.destination(&self.shown, self.spaces));
             if let (Some(to), Some(spot)) = (to, here.spot()) {
                 plan.steps.push(Step::AddFolder { at: here.path.clone(), key: here.entry.key, to, spot });
             }
@@ -666,7 +670,7 @@ impl<'a> Seer<'a> {
         let renamed = spot.name != placed.spot.name && spot.name != item.name && !spot.name.starts_with(MOVING);
         let to = Some(spot.parent)
             .filter(|parent| *parent != placed.spot.parent && *parent != Node::Root)
-            .and_then(|parent| parent.destination(&self.shown))
+            .and_then(|parent| parent.destination(&self.shown, self.spaces))
             .filter(|to| (to.space, to.parent) != (item.space, item.parent));
         (renamed.then(|| spot.name.clone()), to)
     }
@@ -785,7 +789,7 @@ impl<'a> Seer<'a> {
             let (at, key, name) = (here.path.clone(), here.entry.key, here.entry.name.clone());
             if let Some(id) = paired.get(&index) {
                 plan.steps.push(Step::Work(Work::Check { id: *id, at, key }));
-            } else if let Some(to) = here.parent.and_then(|parent| parent.destination(&self.shown)) {
+            } else if let Some(to) = here.parent.and_then(|parent| parent.destination(&self.shown, self.spaces)) {
                 plan.steps.push(Step::Work(Work::Add { at, key, to, name }));
             }
         }

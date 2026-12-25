@@ -70,12 +70,12 @@ impl Shareable for Calendars {
                 calendar => calendar?,
             };
             let state = match calendar.details.content.has_events() {
-                true => format!("{:?}", shelf.store(&calendar).state_of(id).await?),
+                true => format!("{:?}", shelf.store(&calendar)?.state_of(id).await?),
                 false => hub_dav::tag(shelf.items(&calendar).await?.iter().map(Item::tag)),
             };
             Ok(Some(Thing {
                 ways: ways(&calendar.details.content),
-                is_open: calendar.audience == Audience::Home,
+                audience: calendar.audience,
                 name: calendar.details.name,
                 icon: calendar.details.icon,
                 state,

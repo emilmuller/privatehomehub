@@ -1,5 +1,5 @@
 use hub_bridge::Place;
-use hub_protocol::{HubKey, homes::PersonElsewhere};
+use hub_protocol::{Audience, HubKey, homes::PersonElsewhere};
 use jiff::Timestamp;
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use sqlx::{AssertSqlSafe, FromRow, PgPool, types::Json};
@@ -43,14 +43,15 @@ pub(crate) struct ShareRow {
     pub item: String,
     pub label: String,
     pub by: Uuid,
-    pub is_open: bool,
+    #[sqlx(try_from = "String")]
+    pub audience: Audience,
     pub since: SqlTimestamp,
     #[sqlx(try_from = "String")]
     pub access: Granted,
     pub shows: Vec<String>,
 }
 
-const SHARE: &str = "select id, home, area, item, label, by, is_open, since, access, shows from shares";
+const SHARE: &str = "select id, home, area, item, label, by, audience, since, access, shows from shares";
 
 #[derive(Debug, Clone, FromRow)]
 pub(crate) struct PersonRow {
@@ -237,19 +238,20 @@ impl Store {
     }
 
     /// Follows what became of the thing itself. Answers whether the other home sees a difference.
-    pub async fn update_share(&self, id: Uuid, label: &str, is_open: bool, access: Granted) -> Result<bool> {
+    pub async fn update_share(&self, id: Uuid, label: &str, audience: Audience, access: Granted) -> Result<bool> {
         let changed = sqlx::query(
-            "update shares set label = $2, is_open = $3, access = $4
-             where id = $1 and (label, is_open, access) is distinct from ($2, $3, $4)",
+            "update shares set label = $2, audience = $3, access = $4
+             where id = $1 and (label, audience, access) is distinct from ($2, $3, $4)",
         );
-        let changed = changed.bind(id).bind(label).bind(is_open).bind(access.word()).execute(&self.0).await?;
+        let changed =
+            changed.bind(id).bind(label).bind(audience.to_string()).bind(access.word()).execute(&self.0).await?;
         Ok(changed.rows_affected() > 0)
     }
 
     /// Whether this is new.
     pub async fn share(&self, home: Uuid, share: &crate::Share<'_>) -> Result<bool> {
         let shared = sqlx::query(
-            "insert into shares (id, home, area, item, label, by, is_open, access, shows)
+            "insert into shares (id, home, area, item, label, by, audience, access, shows)
              select $1, id, $3, $4, $5, $6, $7, $8, $9 from homes where id = $2 and ended_at is null
              on conflict (home, area, item) do update set label = $5, access = $8, shows = $9
              where (shares.label, shares.access, shares.shows) is distinct from ($5, $8, $9)",
@@ -260,7 +262,7 @@ impl Store {
         .bind(share.item)
         .bind(share.label)
         .bind(share.by)
-        .bind(share.is_open)
+        .bind(share.audience.to_string())
         .bind(Granted(share.access).word())
         .bind(share.shows)
         .execute(&self.0)

@@ -7,7 +7,7 @@ use gpui_kit::{App, Context, ElementId, Entity, Global, Pixels, SharedString};
 use hub_client::{
     LOOK,
     protocol::{
-        Location, Me, Outside, Person, PersonSummary,
+        Circle, Location, Me, Outside, Person, PersonSummary,
         homes::{HOMES, HomeState, Homes, OtherHome},
         weather::{Conditions, Sky},
     },
@@ -16,7 +16,7 @@ use hub_themes::Year;
 use hub_ui::{AssistantIcon, Icon, Place, Weather, set_place, set_weather};
 use uuid::Uuid;
 
-use crate::{Account, HomeThemes, Loaded, themes::dress};
+use crate::{Account, Circles, HomeThemes, Loaded, themes::dress};
 
 /// Where the family lives.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -48,6 +48,7 @@ pub(crate) struct Facts {
     assistant: Loaded<Person>,
     themes: Loaded<Year>,
     homes: Loaded<Homes>,
+    circles: Loaded<Vec<Circle>>,
 }
 
 /// The hub asks the weather service less often than this, and answers from memory in between.
@@ -88,25 +89,33 @@ fn as_said(weather: hub_client::protocol::Weather) -> Weather {
 }
 
 /// Everybody the hub knows at home.
-#[derive(Default)]
-pub struct HomePeople(Vec<Person>);
+#[derive(Default, PartialEq)]
+pub struct HomePeople {
+    all: Vec<Person>,
+    /// Those with an account, who can sign in and see something.
+    with_account: Vec<(Uuid, String)>,
+}
 
 impl Global for HomePeople {}
 
 impl HomePeople {
     pub fn name(person: Uuid, cx: &App) -> Option<&str> {
-        cx.global::<Self>().0.iter().find(|other| other.id == person).map(|person| person.name.as_str())
+        Self::all(cx).iter().find(|other| other.id == person).map(|person| person.name.as_str())
     }
 
     pub fn all(cx: &App) -> &[Person] {
-        &cx.global::<Self>().0
+        &cx.global::<Self>().all
+    }
+
+    pub fn with_account(cx: &App) -> &[(Uuid, String)] {
+        &cx.global::<Self>().with_account
     }
 
     /// Whoever goes by this name at home, for what the AI writes about the family. Nobody when it can be several.
     ///
     /// Everything else knows people by their id, because somebody in another home may have the same name.
     pub fn called(name: &str, cx: &App) -> Option<Uuid> {
-        only(&cx.global::<Self>().0, name)
+        only(Self::all(cx), name)
     }
 }
 
@@ -225,6 +234,13 @@ impl TheFacts {
                 |this: &mut Facts| &mut this.homes,
                 |session| async move { session.homes().await },
             );
+            // Whoever is concerned hears that everything has changed.
+            Loaded::follow(
+                cx,
+                &[],
+                |this: &mut Facts| &mut this.circles,
+                |session| async move { session.circles().await },
+            );
             const OUTSIDE: &[&str] = &["weather", "places"];
             Loaded::follow(
                 cx,
@@ -257,15 +273,23 @@ impl TheFacts {
                 assistant: Loaded::Loading,
                 themes: Loaded::Loading,
                 homes: Loaded::Loading,
+                circles: Loaded::Loading,
             }
         });
         cx.observe(&facts, |facts, cx| {
             if let Some(people) = facts.read(cx).people.ready() {
-                let people: Vec<Person> = people.iter().map(|person| person.person.clone()).collect();
-                if people != cx.global::<HomePeople>().0 {
-                    cx.set_global(HomePeople(people));
+                let with_account = people.iter().filter(|person| person.account.is_some());
+                let with_account = with_account.map(|person| (person.person.id, person.person.name.clone())).collect();
+                let all: Vec<Person> = people.iter().map(|person| person.person.clone()).collect();
+                let people = HomePeople { all, with_account };
+                if people != *cx.global::<HomePeople>() {
+                    cx.set_global(people);
                     cx.refresh_windows();
                 }
+            }
+            if let Some(circles) = facts.read(cx).circles.ready().filter(|circles| *circles != Circles::all(cx)) {
+                cx.set_global(Circles(circles.clone()));
+                cx.refresh_windows();
             }
             if let Some(assistant) = facts.read(cx).assistant.ready() {
                 let assistant = Some(assistant.clone());
@@ -321,6 +345,7 @@ impl TheFacts {
         cx.set_global(HomeWeather::default());
         cx.set_global(HomePeople::default());
         cx.set_global(OtherHomes::default());
+        cx.set_global(Circles::default());
     }
 }
 
