@@ -111,7 +111,7 @@ struct Fit {
 impl Fit {
     fn new(room: Pixels, count: usize) -> Self {
         let inner = room - AROUND * 2.;
-        let slot = (inner / count.max(1) as f32).floor();
+        let slot = inner / count.max(1) as f32;
         // The longest name of our own pages has room in that.
         if slot >= wide(60.) {
             let slot = slot.min(wide(78.));
@@ -185,7 +185,8 @@ impl Dock {
             let is_pressed = self.pressed.as_ref() == Some(&entry.key) && !is_dragging;
             let (scale, spring) = if is_pressed { (PRESSED, PRESSES) } else { (1. + GROWS * near, FOLLOWS) };
             let scale = springs.send(&mut moves.scale, scale, spring, 0.002);
-            let left = springs.send(&mut moves.left, to, GLIDE, 0.2);
+            // An icon between two pixels is not sharp.
+            let left = springs.send(&mut moves.left, to.round(), GLIDE, 0.2);
             let lift = springs.send(&mut moves.lift, 0., HOPS, 0.3);
             moves.waits = if springs.is_still() { 0. } else { (moves.waits - springs.since()).max(0.) };
             let light = if moves.waits > 0. {

@@ -275,11 +275,11 @@ async fn arranged(home: &Home, whose: Audience) -> Result<Vec<Customization>, Sc
     let told = made.into_iter().filter_map(|made| {
         let changes: Arrangement = serde_json::from_value(made.changes).unwrap_or_default();
         // Only the last of many moves is one that can be seen. The one before it is back in the list once that is undone.
-        let is_a_move = changes.order.is_some() && changes.pages.is_empty() && !changes.reset;
+        let is_a_move = !changes.order.is_empty() && changes.pages.is_empty() && !changes.reset;
         if is_a_move && has_order && !made.is_undone {
             return None;
         }
-        has_order |= changes.order.is_some() && !made.is_undone;
+        has_order |= !changes.order.is_empty() && !made.is_undone;
         Some(Customization {
             id: made.id,
             screen: None,

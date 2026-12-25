@@ -46,7 +46,7 @@ pub fn on_home(forecast: &Forecast, room: Size<Pixels>, cx: &App) -> Option<AnyE
     let said = div()
         .flex_1()
         .min_w_0()
-        .child(div().text_strong(&style).truncate().child(sky))
+        .child(div().text_strong(&style).line_clamp(2).text_ellipsis().child(sky))
         .child(div().text_caption(&style).line_clamp(2).text_ellipsis().child(coming));
     let now_is = div()
         .flex()
@@ -58,7 +58,7 @@ pub fn on_home(forecast: &Forecast, room: Size<Pixels>, cx: &App) -> Option<AnyE
         .child(said)
         .when(inside.width >= px(230.), |this| this.child(div().flex_none().child(icon(38.))));
     let has_days = inside.width >= DAYS;
-    let left = if has_days { ((inside.width - px(28.)) * 0.56).floor() } else { inside.width };
+    let left = if has_days { ((inside.width - px(28.)) * 0.58).floor() } else { inside.width };
     let side = div()
         .flex()
         .flex_col()
@@ -106,7 +106,13 @@ fn days(forecast: &Forecast, now: Timestamp, zone: &TimeZone, height: Pixels, cx
     let most = days.iter().map(|day| day.high).fold(f64::NEG_INFINITY, f64::max);
     let all = (most - least).max(1.);
     let number = |degrees: f64| {
-        div().flex_none().w(wide(28.)).text_right().text_body(&style).child(region().temperature(degrees))
+        div()
+            .flex_none()
+            .w(wide(32.))
+            .whitespace_nowrap()
+            .text_right()
+            .text_body(&style)
+            .child(region().temperature(degrees))
     };
     let rows = days.into_iter().map(|day| {
         let (from, until) = ((day.low - least) / all, (day.high - least) / all);
@@ -130,7 +136,8 @@ fn days(forecast: &Forecast, now: Timestamp, zone: &TimeZone, height: Pixels, cx
             .child(
                 div()
                     .flex_none()
-                    .w(wide(32.))
+                    .w(wide(36.))
+                    .whitespace_nowrap()
                     .letters(style.metrics.body)
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(day.day.strftime("%a").to_string()),

@@ -37,12 +37,12 @@ impl Home {
             HomeKind::Upcoming => today.everybody().read(cx).is_known(),
             HomeKind::Schedule => !today.people(cx).is_empty(),
             HomeKind::Weather => today.forecast().is_some_and(|forecast| forecast.at(Timestamp::now()).is_some()),
-            HomeKind::Notice => hub_day_ui::weight_of(&self.today, &thing.id, cx).is_some(),
+            HomeKind::Notice => today.for_all_eyes().iter().any(|notice| notice.id == thing.id),
             HomeKind::Private => today.is_private_urgent(),
             HomeKind::Screen => {
                 self.screens.read(cx).glances().iter().any(|(screen, _)| screen.id.to_string() == thing.id)
             }
-            HomeKind::SetUp => set_up(&thing.id, cx).is_some(),
+            HomeKind::SetUp => set_up(&thing.id, Size::default(), cx).is_some(),
             HomeKind::Photo => self.photo.read(cx).words().is_some(),
             HomeKind::House | HomeKind::Theme | HomeKind::Other => false,
         }
@@ -77,10 +77,10 @@ impl Home {
                         home.show_notices(true, window, cx);
                     });
                 };
-                private_tile(today, show, cx)
+                private_tile(today, room, show, cx)
             }
             HomeKind::Screen => self.screen(&thing.id, room, cx),
-            HomeKind::SetUp => set_up(&thing.id, cx),
+            HomeKind::SetUp => set_up(&thing.id, room, cx),
             HomeKind::Photo => PhotoOfTheDay::framed(&self.photo, room, window, cx),
             HomeKind::Day | HomeKind::Theme | HomeKind::Other => None,
         }
@@ -158,7 +158,7 @@ impl Home {
             return Some(tasks);
         }
         let open = move |_: &ClickEvent, _: &mut Window, cx: &mut App| go_to_screen(id, cx);
-        Some(message(("screen", id.as_u64_pair().1), icon, known.big.clone(), known.small.clone(), open, cx))
+        Some(message(("screen", id.as_u64_pair().1), icon, known.big.clone(), known.small.clone(), open, room, cx))
     }
 }
 
@@ -183,16 +183,16 @@ fn greeting(now: &ZonedDateTime, window: Pixels, cx: &App) -> impl IntoElement +
 }
 
 /// Something that is left to do before the hub can do all that it could.
-fn set_up(id: &str, cx: &App) -> Option<AnyElement> {
+fn set_up(id: &str, room: Size<Pixels>, cx: &App) -> Option<AnyElement> {
     Some(match id {
         "location" => {
             let ask = |_: &ClickEvent, window: &mut Window, cx: &mut App| locate::ask(window, cx);
             let icon = Icon::Named("map-pin");
-            message("locate", icon, "Set your home's location", "For weather, sunrise and holidays", ask, cx)
+            message("locate", icon, "Set your home's location", "For weather, sunrise and holidays", ask, room, cx)
         }
         "family" => {
             let invite = |_: &ClickEvent, _: &mut Window, cx: &mut App| go_to(PEOPLE.id, cx);
-            message("invite", Icon::People, "Invite your family", "You're the only one here", invite, cx)
+            message("invite", Icon::People, "Invite your family", "You're the only one here", invite, room, cx)
         }
         _ => return None,
     })
@@ -204,10 +204,11 @@ fn message(
     title: impl Into<SharedString>,
     words: impl Into<SharedString>,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    room: Size<Pixels>,
     cx: &App,
 ) -> AnyElement {
     let (title, words) = (title.into(), words.into());
     HomeTile::new(id, format!("{title}. {words}"), on_click)
-        .child(tile_message(sign(icon.size(px(24.)).painted(), cx), title, words, cx))
+        .child(tile_message(sign(icon.size(px(24.)).painted(), cx), title, words, room, cx))
         .into_any_element()
 }

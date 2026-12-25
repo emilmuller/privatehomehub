@@ -175,6 +175,7 @@ pub struct AtHome {
     pub icon: Icon,
     /// How warm it is inside, such as `21.5°`.
     pub warmth: Option<String>,
+    /// The one or two things to know, each on a line.
     pub words: String,
     pub is_danger: bool,
 }
@@ -192,7 +193,7 @@ pub fn at_home(all: &[Device]) -> AtHome {
     AtHome {
         icon: first.map_or(Icon::Named("smart-home"), |note| note.icon),
         warmth: warmth_inside(all).map(|(value, unit)| words::measure(value, Some(&unit))),
-        words: if said.is_empty() { "Everything is off and closed".into() } else { said.join("  ·  ") },
+        words: if said.is_empty() { "Everything is off and closed".into() } else { said.join("\n") },
         is_danger: first.is_some_and(|note| note.weight == Weight::Danger),
     }
 }
@@ -225,7 +226,7 @@ mod tests {
         let AtHome { warmth, words, is_danger, .. } = at_home(&all);
         let inside = if region().counts_in_fahrenheit() { "70.7°" } else { "21.5°" };
         assert_eq!(warmth.as_deref(), Some(inside));
-        assert_eq!((words.as_str(), is_danger), ("Water: Bathroom  ·  Front door is unlocked", true));
+        assert_eq!((words.as_str(), is_danger), ("Water: Bathroom\nFront door is unlocked", true));
     }
 
     #[test]

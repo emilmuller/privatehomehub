@@ -26,11 +26,6 @@ pub fn notice<V>(today: &Entity<Today>, id: &str, room: Size<Pixels>, cx: &mut C
     })
 }
 
-/// How much it matters. None when it is settled.
-pub fn weight_of(today: &Entity<Today>, id: &str, cx: &App) -> Option<Weight> {
-    today.read(cx).for_all_eyes().into_iter().find(|notice| notice.id == id).map(|notice| notice.weight)
-}
-
 /// What one part of the hub noticed, for the page of that part. `part` is the start of the ids, such as `contacts`.
 pub fn noticed_by(today: &Entity<Today>, part: &str, cx: &App) -> Vec<AnyElement> {
     let notices = today.read(cx).notices().into_iter();
@@ -67,7 +62,7 @@ fn tile(today: &Entity<Today>, notice: &Notice, room: Size<Pixels>, cx: &App) ->
         let has_buttons = has_presses && inside.width >= BUTTONS;
         // More of it is there where the buttons are, one click away.
         let text = trouble.unwrap_or_else(|| in_short(&notice.text).to_owned().into());
-        let words = tile_message(sign_of(notice, cx), notice.title.clone(), text, cx);
+        let words = tile_message(sign_of(notice, cx), notice.title.clone(), text, room, cx);
         let buttons = has_buttons.then(|| presses(today, notice, 2).justify_end().max_w(relative(0.45)));
         let line = div().size_full().flex().items_center().gap(px(14.));
         return tile.child(line.child(words.flex_1().min_w_0()).children(buttons)).into_any_element();
@@ -111,6 +106,7 @@ fn in_short(text: &str) -> &str {
 /// Says that something private needs somebody, but not what, because anybody in the room can read it. `show` tells them.
 pub fn private_tile(
     today: &Entity<Today>,
+    room: Size<Pixels>,
     show: impl Fn(&mut Window, &mut App) + 'static,
     cx: &App,
 ) -> Option<AnyElement> {
@@ -125,7 +121,7 @@ pub fn private_tile(
     let text = "Open to show details";
     let lock = sign(Icon::Named("lock").size(px(20.)), cx);
     let tile = HomeTile::new("private-notices", format!("{title}. {text}"), move |_, window, cx| show(window, cx));
-    Some(tile.child(tile_message(lock, title, text, cx)).into_any_element())
+    Some(tile.child(tile_message(lock, title, text, room, cx)).into_any_element())
 }
 
 fn sign_of(notice: &Notice, cx: &App) -> Div {

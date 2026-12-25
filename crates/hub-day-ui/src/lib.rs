@@ -12,7 +12,7 @@ mod today;
 mod whole;
 mod words;
 
-pub use matters::{notice, notice_choices, noticed_by, private_tile, weight_of};
+pub use matters::{notice, notice_choices, noticed_by, private_tile};
 pub use open::{open, open_paper};
 pub use ribbon::{my_day, schedule};
 pub use tell::tell_what_cannot_wait;

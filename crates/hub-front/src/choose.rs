@@ -12,9 +12,9 @@ use serde::{Deserialize, Serialize};
 use crate::offer::{Offer, Worth, key, kind_name};
 
 /// More than this is no longer a page that somebody takes in at a glance.
-pub const MOST: usize = 6;
-/// So many with more to read than two lines, in front of a picture. The others have their place under them.
-const MOST_MEDIUM: usize = 2;
+pub const MOST: usize = 7;
+/// So many with more to read than two lines. Then all of them fit into a window of the usual size.
+const MOST_MEDIUM: usize = 4;
 
 /// One thing that was chosen for Home.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -128,30 +128,21 @@ impl Table {
             Worth::Usual => 4,
             Worth::Little => 5,
         };
-        offers.sort_by_key(|offer| (is_across(&offer.key(), offer.sizes[0]), worth(offer), before(offer)));
+        offers.sort_by_key(|offer| (worth(offer), before(offer)));
         let enough = offers.iter().filter(|offer| offer.worth > Worth::Little).count() >= 3;
-        let behind = self.background(&[]);
-        // Without a picture there is room for more to read.
-        let (usual, most_medium) = match behind {
-            Some(_) => (None, MOST_MEDIUM),
-            None => (Some(HomeSize::Medium), MOST),
-        };
         let mut medium = 0;
         let mut picks: Vec<Pick> = Vec::new();
         for offer in offers.into_iter().filter(|offer| !enough || offer.worth > Worth::Little).take(MOST) {
             let mut size = offer.sizes[0];
-            if size == HomeSize::Small {
-                size = usual.filter(|usual| offer.sizes.contains(usual)).unwrap_or(size);
-            }
             if size == HomeSize::Medium {
                 medium += 1;
-                if medium > most_medium && offer.sizes.contains(&HomeSize::Small) {
+                if medium > MOST_MEDIUM && offer.sizes.contains(&HomeSize::Small) {
                     size = HomeSize::Small;
                 }
             }
             picks.push(Pick::by_rules(offer, size));
         }
-        picks.extend(behind.map(|offer| Pick::by_rules(offer, HomeSize::Background)));
+        picks.extend(self.background(&[]).map(|offer| Pick::by_rules(offer, HomeSize::Background)));
         picks
     }
 
@@ -216,7 +207,7 @@ impl Table {
             pick.size = before(&pick).map_or(pick.size, |before| last[before].size);
             picks[at] = pick;
         }
-        picks.sort_by_key(|pick| (pick.is_behind(), is_across(&pick.key, pick.size)));
+        picks.sort_by_key(Pick::is_behind);
         picks
     }
 
@@ -306,12 +297,6 @@ impl Table {
         let others = others.collect();
         (front, others)
     }
-}
-
-/// Whether something takes the whole width. It comes last, because it would part what is above it from what is below. Only
-/// the day begins the page.
-fn is_across(key: &str, size: HomeSize) -> bool {
-    size == HomeSize::Large && key != kind_name(HomeKind::Day)
 }
 
 /// Where something goes that has to be seen first.

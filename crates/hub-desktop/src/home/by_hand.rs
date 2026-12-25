@@ -1,16 +1,17 @@
 //! What somebody can change about Home by hand: how large something is, where it stands, whether it is there at all.
 //! Whatever they say counts more than what the hub would choose, until they leave it to the hub again.
 
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, DragMoveEvent, Entity, Pixels, Point, SharedString, Window, WindowId, div, px,
+    AnyElement, App, Context, Div, DragMoveEvent, Entity, Pixels, Point, SharedString, Size, Stateful, WeakEntity,
+    Window, WindowId, div, px,
 };
 use hub_client::protocol::front::{HomeKind, HomePlaced, HomeSize, HomeThing, Wish};
 use hub_day_ui::Today;
 use hub_files_ui::PhotoOfTheDay;
-use hub_ui::{ActiveStyle, Button, Icon, Picked, RightClickMenu, StyledText, menu};
+use hub_ui::{ActiveStyle, Button, Icon, Picked, RightClickMenu, TILE_RADIUS, menu, over_photo};
 
 use super::{
     Home,
@@ -20,34 +21,35 @@ use super::{
 };
 use crate::{desk, pages::HOME_SCREEN, sections};
 
-/// Something on its way to another place.
+/// A tile on its way to another place.
 #[derive(Clone)]
 pub(super) struct Held {
-    thing: HomeThing,
-    name: SharedString,
+    placed: HomePlaced,
+    room: Size<Pixels>,
+    home: WeakEntity<Home>,
+    /// Where the pointer took hold of it.
+    at: Rc<Cell<Point<Pixels>>>,
     /// Where that began. Every window draws what is dragged, but it belongs on this page.
     window: WindowId,
 }
 
 impl Render for Held {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let style = cx.style();
-        let c = &style.colors;
         if self.window != window.window_handle().window_id() {
-            return div();
+            return div().into_any_element();
         }
-        div()
-            .px(px(12.))
-            .py(px(6.))
-            .rounded(style.metrics.control_radius)
-            .bg(c.flyout)
-            .border_1()
-            .border_color(c.flyout_border)
-            .shadow_lg()
-            .font_family(style.text_font.clone())
-            .text_strong(&style)
-            .text_color(c.text)
-            .child(self.name.clone())
+        let Some(home) = self.home.upgrade() else { return div().into_any_element() };
+        let Self { placed, room, .. } = self.clone();
+        let is_on_picture = home.read(cx).is_on_picture;
+        let mut draw = |cx: &mut App| {
+            let content = home.update(cx, |home, cx| home.draw_thing(&placed, room, window, cx));
+            let whole = div().relative().w(room.width).h(room.height).text_color(cx.style().colors.text);
+            whole.font_family(cx.style().text_font.clone()).child(ground(TILE_RADIUS, true, cx)).children(content)
+        };
+        match is_on_picture {
+            true => over_photo(cx, |cx| draw(cx)).into_any_element(),
+            false => draw(cx).into_any_element(),
+        }
     }
 }
 
@@ -72,23 +74,28 @@ impl Home {
         Hands { front: self.front.clone(), photo: self.photo.clone(), today: self.today.clone() }
     }
 
-    /// Lets somebody take hold of a thing, and puts what there is to do with it in a menu. `index` is where it stands.
+    /// Lets somebody take hold of a thing, and puts what there is to do with it in a menu. `index` is where it stands, and `room` how
+    /// large it is, if it can stand somewhere else.
     pub(super) fn by_hand(
         &self,
         placed: &HomePlaced,
         index: usize,
+        room: Option<Size<Pixels>>,
         content: AnyElement,
         window: &Window,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> Stateful<Div> {
         let id = name(&placed.thing);
         let is_held = self.front.read(cx).carried().is_some_and(|(thing, _)| thing == placed.thing);
         let window = window.window_handle().window_id();
-        let held = Held { thing: placed.thing.clone(), name: placed.name.clone().into(), window };
+        let held = room.map(|room| {
+            let (placed, home) = (placed.clone(), cx.weak_entity());
+            Held { placed, room, home, at: self.held_by.clone(), window }
+        });
         let moves = cx.listener(move |this, event: &DragMoveEvent<Held>, _, cx| {
             let at = event.event.position;
             if event.bounds.contains(&at) {
-                let thing = event.drag(cx).thing.clone();
+                let thing = event.drag(cx).placed.thing.clone();
                 this.hold_over(thing, index, at, cx);
             }
         });
@@ -100,17 +107,19 @@ impl Home {
             .id(id.clone())
             .group(id.clone())
             .relative()
-            .size_full()
-            .when(is_held, |this| this.opacity(0.45))
-            .on_drag(held, |held, _, _, cx| cx.new(|_| held.clone()))
+            .when_some(held, |this, held| {
+                this.on_drag(held, |held, at, _, cx| {
+                    held.at.set(at);
+                    cx.new(|_| held.clone())
+                })
+            })
             .on_drag_move(moves)
             .right_click_menu({
                 let options = options.clone();
                 move |_, cx| options(cx)
             })
-            .child(content)
-            .child(self.corner(&id, placed, options, cx))
-            .into_any_element()
+            // It is where the pointer is, and only its place is left.
+            .when(!is_held, |this| this.child(content).child(self.corner(&id, placed, options, cx)))
     }
 
     /// Whoever does not think of the right button finds the same at the corner, once the pointer is there. A notice can
@@ -167,18 +176,22 @@ impl Home {
         self.front.update(cx, |front, cx| front.carry(Some((thing, index)), cx));
     }
 
-    pub(super) fn drop_it(&mut self, held: &Held, cx: &mut Context<Self>) {
+    pub(super) fn drop_it(&mut self, held: &Held, window: &Window, cx: &mut Context<Self>) {
         self.held_at = None;
+        self.lands = Some((name(&held.placed.thing), window.mouse_position() - held.at.get()));
         self.front.update(cx, |front, cx| {
-            let Some((thing, place)) = front.carried().filter(|(thing, _)| *thing == held.thing) else { return };
+            let Some((thing, place)) = front.carried().filter(|(thing, _)| *thing == held.placed.thing) else { return };
             front.carry(None, cx);
             front.want(thing, |wish| wish.place = Some(place as u32), cx);
         });
     }
 
     /// Puts something back that somebody let go of outside of the window.
-    pub(super) fn let_go(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn let_go(&mut self, window: &Window, cx: &mut Context<Self>) {
         if !cx.has_active_drag() && self.held_at.take().is_some() {
+            if let Some((thing, _)) = self.front.read(cx).carried() {
+                self.lands = Some((name(&thing), window.mouse_position() - self.held_by.get()));
+            }
             let front = self.front.clone();
             cx.defer(move |cx| front.update(cx, |front, cx| front.carry(None, cx)));
         }

@@ -8,7 +8,7 @@ use std::collections::HashMap;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, AvailableSpace, Bounds, ElementId, GlobalElementId, InspectorElementId, LayoutId, Pixels,
+    AnyElement, App, AvailableSpace, Bounds, ElementId, GlobalElementId, InspectorElementId, LayoutId, Pixels, Point,
     SharedString, Size, SpringConfig, Style, Window, div, px, relative, size,
 };
 
@@ -191,7 +191,7 @@ const BELOW: f32 = 22.;
 
 pub fn mosaic(id: impl Into<ElementId>, grid: Grid, filled: &Filled) -> Mosaic {
     let whole = grid.size(filled.columns, filled.rows);
-    Mosaic { id: id.into(), grid, whole, from_bottom: false, tiles: Vec::new() }
+    Mosaic { id: id.into(), grid, whole, from_bottom: false, lands: None, tiles: Vec::new() }
 }
 
 pub struct Mosaic {
@@ -199,6 +199,7 @@ pub struct Mosaic {
     grid: Grid,
     whole: Size<Pixels>,
     from_bottom: bool,
+    lands: Option<(SharedString, Point<Pixels>)>,
     tiles: Vec<Tile>,
 }
 
@@ -213,6 +214,13 @@ impl Mosaic {
     /// For a page that ends at the bottom of the window. When there are more rows, the others stay where they are.
     pub fn from_bottom(mut self, from_bottom: bool) -> Self {
         self.from_bottom = from_bottom;
+        self
+    }
+
+    /// Somebody has just let go of this tile here, in the window, and it glides to its place from there. Only for the
+    /// one time that it is drawn after that.
+    pub fn lands(mut self, tile: Option<(SharedString, Point<Pixels>)>) -> Self {
+        self.lands = tile;
         self
     }
 
@@ -254,6 +262,8 @@ struct Known {
     high: Option<Spring>,
     /// Other cells put everything somewhere else at once.
     grid: Option<Grid>,
+    /// Where all of it was in the window.
+    origin: Point<Pixels>,
 }
 
 /// A tile, its cell, and where that is: left, top, width and height.
@@ -329,9 +339,15 @@ impl Element for Mosaic {
                 (tile.id.clone(), tile.cell, to)
             })
             .collect();
-        let grid = self.grid;
+        let (grid, lands) = (self.grid, self.lands.take());
         let go_on = |known: Option<Known>, window: &mut Window| {
             let mut known = known.unwrap_or_default();
+            if let Some((id, at)) = lands
+                && let Some(tile) = known.tiles.get_mut(&id)
+            {
+                let at = at - known.origin;
+                [tile.now[0], tile.now[1]] = [Spring::at(at.x.as_f32()), Spring::at(at.y.as_f32() - base)];
+            }
             known.springs.begin(cx);
             let now = known.go_on(&wanted, high, grid);
             known.springs.end(window);
@@ -351,13 +367,18 @@ impl Element for Mosaic {
 
     fn prepaint(
         &mut self,
-        _: Option<&GlobalElementId>,
+        id: Option<&GlobalElementId>,
         _: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
         laid: &mut Laid,
         window: &mut Window,
         cx: &mut App,
     ) {
+        if let Some(id) = id {
+            window.with_element_state(id, |known: Option<Known>, _| {
+                ((), Known { origin: bounds.origin, ..known.unwrap_or_default() })
+            });
+        }
         let base = if self.from_bottom { laid.high } else { px(0.) };
         for (tile, place) in self.tiles.iter_mut().zip(&laid.places) {
             let (now, light) = (place.bounds(), place.light.now().clamp(0., 1.));

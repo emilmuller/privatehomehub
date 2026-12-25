@@ -69,19 +69,6 @@ fn rules_show_what_is_worth_a_look() {
 }
 
 #[test]
-fn there_is_more_to_read_without_a_picture() {
-    let mut table = usual();
-    let hidden = Wish { show: Some(false), ..Default::default() };
-    table.wishes = HashMap::from([("photo".into(), hidden)]);
-    // The scene of the theme comes instead of the photo.
-    assert_eq!(table.by_rules().last().map(|pick| pick.key.as_str()), Some("theme"));
-    table.offers.pop();
-    let (things, _) = table.settle(&table.by_rules());
-    let right = [("Day", Large), ("Weather", Medium), ("Upcoming", Medium)];
-    assert_eq!(seen(&things), right.map(|(name, size)| (name.to_owned(), size)));
-}
-
-#[test]
 fn there_is_always_something_in_the_background() {
     // The assistant left it out, or the page was kept without it.
     let mut table = usual();
@@ -116,11 +103,11 @@ fn danger_is_above_everything() {
 }
 
 #[test]
-fn what_takes_the_whole_width_comes_last() {
+fn only_a_few_have_more_to_read() {
     let mut table = usual();
-    table.offers.push(offer(HomeKind::Schedule, Worth::Matters, &[Large]));
-    let keys = table.by_rules().into_iter().map(|pick| pick.key).collect::<Vec<_>>();
-    assert_eq!(keys, ["day", "weather", "upcoming", "schedule", "photo"]);
+    table.offers.extend((0..6).map(|index| notice(&index.to_string(), Worth::Matters)));
+    let sizes: Vec<HomeSize> = table.by_rules().iter().map(|pick| pick.size).collect();
+    assert_eq!(sizes, [Large, Medium, Medium, Medium, Medium, Small, Small, Background]);
 }
 
 #[test]

@@ -63,7 +63,7 @@ pub fn upcoming(everybody: &Entity<Everybody>, beside: Beside, room: Size<Pixels
     let found = coming(known, &ahead, &now, most);
     let Some(first) = found.first().map(|found| date(&found.occurrence, &now)) else {
         let icon = sign(CALENDAR.icon.size(px(24.)).painted(), cx);
-        let words = tile_message(icon, "No events", "You have no events in the next two months", cx);
+        let words = tile_message(icon, "No events", "You have no events in the next two months", room, cx);
         return Some(tile("No events", now.date()).child(words).into_any_element());
     };
     if !is_tall {

@@ -4,7 +4,9 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ClickEvent, Div, Pixels, Size, Window, div, px};
 use hub_app::go_to;
 use hub_client::protocol::house::Device;
-use hub_ui::{ActiveStyle, Button, HomeTile, StyledText, TILE_NAME, high, sign, tile_figure, tile_message, tile_name};
+use hub_ui::{
+    ActiveStyle, Button, HomeTile, StyledText, TILE_NAME, high, sign, tile_figure, tile_message, tile_name, wide,
+};
 
 use crate::{
     HOUSE,
@@ -13,7 +15,9 @@ use crate::{
 };
 
 /// How high one thing to know is.
-const ROW: f32 = 38.;
+const ROW: f32 = 36.;
+/// With this much room in a low tile, what there is to know stands beside how warm it is.
+const BESIDE: Pixels = px(300.);
 
 /// Whether [`on_home`] has something to show.
 pub fn has_devices(cx: &mut App) -> bool {
@@ -28,20 +32,27 @@ pub fn on_home(room: Size<Pixels>, cx: &mut App) -> Option<AnyElement> {
     let known = notes(&all);
     let style = cx.style();
     let go = |_: &ClickEvent, _: &mut Window, cx: &mut App| go_to(HOUSE.id, cx);
-    let said = warmth.iter().map(|warmth| format!("{warmth} inside")).chain([words.clone()]);
+    let said = warmth.iter().map(|warmth| format!("{warmth} inside")).chain([words.replace('\n', ". ")]);
     let tile = HomeTile::new("house", format!("Smart home. {}", said.collect::<Vec<_>>().join(". ")), go);
+    let inside = HomeTile::inside(room);
+    let picture = |size: f32| icon.size(px(size)).painted();
     if !HomeTile::is_tall(room) || known.is_empty() {
-        let inside = match (warmth, is_danger) {
-            // How warm it is does not matter now.
-            (Some(warmth), false) => tile_figure(warmth, words, icon.size(px(40.)).painted(), cx),
-            (_, true) => {
-                tile_message(sign(icon.size(px(24.)).painted(), cx), words, "", cx).text_color(style.colors.critical)
+        let told = match (warmth, is_danger) {
+            // Everything that fits beside how warm it is, with what somebody can do about it.
+            (Some(warmth), false) if inside.width >= BESIDE && !known.is_empty() => {
+                let warm = tile_figure(warmth, "Inside", picture(40.), cx).w(wide(138.)).flex_none();
+                let rows = known.into_iter().take(2).enumerate().map(|(index, note)| told(index, note, &all, cx));
+                let rows = div().flex().flex_col().flex_1().min_w_0().children(rows.collect::<Vec<_>>());
+                div().size_full().flex().items_center().gap(px(24.)).child(warm).child(rows)
             }
-            (None, false) => tile_message(sign(icon.size(px(24.)).painted(), cx), "Smart home", words, cx),
+            // How warm it is does not matter now.
+            (Some(warmth), false) => tile_figure(warmth, words, picture(40.), cx),
+            (_, true) => tile_message(sign(picture(24.), cx), words, "", room, cx).text_color(style.colors.critical),
+            (None, false) => tile_message(sign(picture(24.), cx), "Smart home", words, room, cx),
         };
-        return Some(tile.child(inside).into_any_element());
+        return Some(tile.child(told).into_any_element());
     }
-    let most = ((HomeTile::inside(room).height - TILE_NAME - px(8.)) / high(ROW)).floor().max(1.) as usize;
+    let most = ((inside.height - TILE_NAME - px(8.)) / high(ROW)).floor().max(1.) as usize;
     let warmth = warmth.map(|warmth| div().flex_none().text_strong(&style).child(warmth).into_any_element());
     let rows = known.into_iter().take(most).enumerate().map(|(index, note)| told(index, note, &all, cx));
     let rows = div().flex().flex_col().children(rows.collect::<Vec<_>>());

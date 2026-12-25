@@ -15,12 +15,17 @@ pub mod front;
 mod things;
 mod tiles;
 
-use std::time::{Duration, Instant};
+use std::{
+    cell::Cell,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnimationExt, AnyElement, App, Context, Entity, EventEmitter, FocusHandle, KeyDownEvent, Pixels, Point,
-    ScrollHandle, Size, SpringAnimation, Task, Window, black, div, linear_color_stop, linear_gradient, px, size,
+    ScrollHandle, SharedString, Size, SpringAnimation, Task, Window, black, div, linear_color_stop, linear_gradient,
+    px, size,
 };
 use hub_app::{Account, Badges, keep_clear, on_arrangement, on_doing, on_windows_change};
 use hub_chat_ui::AtHand;
@@ -106,6 +111,10 @@ pub struct Home {
     glides: Option<Task<()>>,
     /// Where the pointer was when what it holds got its last place.
     held_at: Option<Point<Pixels>>,
+    /// Where in the tile the pointer took hold of it.
+    held_by: Rc<Cell<Point<Pixels>>>,
+    /// A tile that somebody has just let go of, and where.
+    lands: Option<(SharedString, Point<Pixels>)>,
     focus: FocusHandle,
     scroll: ScrollHandle,
     /// Everybody who uses this computer.
@@ -168,6 +177,8 @@ impl Home {
             has_notices: false,
             glides: None,
             held_at: None,
+            held_by: Rc::default(),
+            lands: None,
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
             known: remember::people(),
@@ -267,16 +278,16 @@ impl Home {
         let rows = ((room.height - high(HEADLINE)) / (grid.cell.height + GAP)).floor().max(2.) as usize;
         let shapes = tiles.iter().map(|(_, placed)| (things::name(&placed.thing), self.shapes(placed, cx)));
         let filled = self.laid.lay(self.front.read(cx).turn(), (columns, rows), shapes.collect());
-        let mut page = mosaic("things", grid, &filled).from_bottom(self.is_on_picture);
+        let mut page = mosaic("things", grid, &filled).from_bottom(self.is_on_picture).lands(self.lands.take());
         for ((index, placed), cell) in tiles.into_iter().zip(&filled.cells) {
             let room = grid.size(cell.across, cell.down);
             let content = self.draw_thing(placed, room, window, cx).unwrap_or_else(|| div().into_any_element());
-            let content = self.by_hand(placed, index, content, window, cx);
-            page = page.tile(things::name(&placed.thing), *cell, self.ground_of(placed, cx), content);
+            let content = self.by_hand(placed, index, Some(room), content, window, cx);
+            page = page.tile(things::name(&placed.thing), *cell, self.ground_of(placed, cx), content.size_full());
         }
         let headline = headline.into_iter().next().map(|(index, placed)| {
             let content = self.headline(placed.size, window.viewport_size().width, cx);
-            let content = self.by_hand(placed, index, content, window, cx);
+            let content = self.by_hand(placed, index, None, content, window, cx);
             div().flex().pl(px(4.)).pb(px(18.)).child(content).rise_for(ARRIVE, 14., "headline", 0)
         });
         Some(div().flex().flex_col().children(headline).child(page).into_any_element())
@@ -293,7 +304,8 @@ impl Home {
         // A click beside them closes them, and does nothing else.
         let close = cx.listener(|this, _, window, cx| this.show_notices(false, window, cx));
         let beside = self.has_notices.then(|| div().id("beside").absolute().inset_0().occlude().on_click(close));
-        let all = div().id("all-notices").relative().max_h(room.height).scrolls().p(INSIDE).child(self.whole.clone());
+        let all = div().id("all-notices").relative().max_h(room.height).rounded(TILE_RADIUS).p(INSIDE);
+        let all = all.scrolls().child(self.whole.clone());
         let is_open = if self.has_notices { 1. } else { 0. };
         let panel = div()
             .absolute()
@@ -304,7 +316,7 @@ impl Home {
             .rounded(TILE_RADIUS)
             .child(ground(TILE_RADIUS, true, cx))
             .child(all)
-            .with_spring("notices", SpringAnimation::new(GLIDE).to(is_open), |this, t| {
+            .with_spring("notices", SpringAnimation::new(GLIDE).to(is_open).from(0.), |this, t| {
                 this.opacity(t.clamp(0., 1.)).mt(px(-14. * (1. - t)))
             });
         Some(div().absolute().inset_0().children(beside).child(panel).into_any_element())
@@ -313,7 +325,7 @@ impl Home {
     fn draw(&mut self, edge: Pixels, dock: Pixels, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let whole = window.viewport_size();
         let is_on_picture = self.is_on_picture;
-        self.let_go(cx);
+        self.let_go(window, cx);
         // The page goes on behind the bar if it is longer than the window.
         let room = size(whole.width - edge * 2., whole.height - high(BAR) - dock);
         let things = self.things(room, window, cx);
@@ -337,7 +349,7 @@ impl Home {
             // Whoever moves the pointer is looking.
             .on_mouse_move(cx.listener(|this, _, _, cx| this.front.update(cx, |front, _| front.touch())))
             .right_click_menu(move |window, cx| by_hand::page_menu(&hands, window, cx))
-            .on_drop(cx.listener(|this, held: &Held, _, cx| this.drop_it(held, cx)))
+            .on_drop(cx.listener(|this, held: &Held, window, cx| this.drop_it(held, window, cx)))
             .relative()
             .flex()
             .flex_col()

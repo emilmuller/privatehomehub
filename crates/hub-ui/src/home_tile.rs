@@ -92,7 +92,7 @@ pub fn tile_name(icon: Icon, name: impl Into<SharedString>, more: Option<AnyElem
         .children(more)
 }
 
-/// How high [`tile_name`] is, with what is below it.
+/// How high [`tile_name`] is. There are 8 pixels below it.
 pub const TILE_NAME: Pixels = px(20.);
 
 /// A large number with a line of words below it, and a picture at the end. In the middle of a low tile.
@@ -114,19 +114,22 @@ pub fn large_number(figure: impl Into<SharedString>, letters: Pixels, cx: &App) 
     div().flex_none().heading(&cx.style(), letters).line_height(letters * 1.12).child(figure.into())
 }
 
-/// What is the matter, with a picture before it and a sentence below it. In the middle of a low tile.
+/// What is the matter, with a picture before it and a sentence below it. In the middle of a tile with this much `room`.
 pub fn tile_message(
     picture: impl IntoElement,
     title: impl Into<SharedString>,
     words: impl Into<SharedString>,
+    room: Size<Pixels>,
     cx: &App,
 ) -> Div {
     let style = cx.style();
     let words = words.into();
-    let said = div()
-        .flex_1()
-        .min_w_0()
-        .child(div().text_strong(&style).truncate().child(title.into()))
-        .when(!words.is_empty(), |this| this.child(div().text_note(&style).line_clamp(2).text_ellipsis().child(words)));
+    let title = div().text_strong(&style).line_height(high(18.)).line_clamp(2).text_ellipsis().child(title.into());
+    let words = (!words.is_empty()).then(|| {
+        let words = div().line_clamp(2).text_ellipsis().child(words);
+        // In a small tile there is room for two lines of each then.
+        if room.width < px(320.) { words.text_caption(&style) } else { words.text_note(&style) }
+    });
+    let said = div().flex_1().min_w_0().child(title).children(words);
     div().size_full().flex().items_center().gap(px(12.)).child(picture).child(said)
 }
