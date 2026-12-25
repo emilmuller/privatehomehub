@@ -790,8 +790,10 @@ People let the hub into the mailboxes they have elsewhere, and `hub-mail` keeps 
 - `Forged`: the person's own mail service could not confirm the address (DMARC, from its `Authentication-Results`). A mailing list changes what passes through it, so its mail doesn't count.
 - `LooksLike`: the address belongs to a site that looks like one the person knows, such as `paypa1.com`. `hub-sites` knows which site an address belongs to and which ones look alike.
 - `OtherName`: the name is an address, and another one than the real one.
-- `NewAddress`: somebody the person knows writes from an address they never used. It is only a reminder, because people do get new ones. Whom the person knows is in `acquaintances`: whoever they wrote to, and whoever wrote at least three times.
+- `NewAddress`: somebody the person knows writes from an address they never used. It is only a reminder, because people do get new ones. Whom the person knows is in `acquaintances`: whoever they wrote to, and whoever wrote at least three times. Somebody who only came with such a doubt does not become known by writing again or by getting an answer.
 - `Scam`: the small model says so when it sorts the mail. It is told what the hub found.
+
+The hub looks at the mail of the last days again whenever something came in, because it knows whom the person knows only once all of a new mailbox is here.
 
 Nothing is hidden because of a doubt. The app shows it above the mail and in the list, and "Mark as safe" (`Change::Vouch`) counts for everything from that address. Only the person can do that: neither the assistant nor a rule. The assistant hears of the doubts together with the mail, and `Mail::send` never lets it answer such a mail, whatever the mailbox allows. The app asks before it opens a link if the words of the link show another address than where it leads, if the address hides it, and for every link in a mail with a serious doubt.
 

@@ -964,13 +964,12 @@ async fn whoever_pretends_to_be_somebody_else_is_noticed() {
     let (service, hub) = hub(Skills::ALL).await;
     let emil = owner(&hub).await;
     let proof = |result: &str| format!("Authentication-Results: mx.post.example; dkim=none; dmarc={result}\n");
+    // The hub sees the inbox first, and only learns from the other folders whom Emil knows.
+    service.add_folder(EMIL, "Old", None);
     for id in ["one", "two", "three"] {
-        service.deliver(EMIL, &letter("Kari Berg <kari@friends.example>", id, id, &proof("pass"), "Hello"));
+        let old = letter("Kari Berg <kari@friends.example>", id, id, &proof("pass"), "Hello");
+        service.put(EMIL, "Old", &old, &["\\Seen"], Timestamp::now()).unwrap();
     }
-    emil.add_mailbox(&mailbox(EMIL, "abcd efgh")).await.unwrap();
-    let known = threads(&emil, INBOX, |found| found.len() == 3).await;
-    assert!(known.iter().all(|line| !line.is_doubtful));
-
     let post = |from: &str, subject: &str, result: &str| {
         let id = subject.replace(' ', "-");
         service.deliver(EMIL, &letter(from, subject, &id, &proof(result), "Can you send me 4,000 kr?"));
@@ -994,6 +993,7 @@ async fn whoever_pretends_to_be_somebody_else_is_noticed() {
     let kari = "Kari Berg <kari.berg@elsewhere.example>";
     post("Bo <bo@boats.example>", "A stranger", "pass");
     post(kari, "New address", "pass");
+    emil.add_mailbox(&mailbox(EMIL, "abcd efgh")).await.unwrap();
     let (id, doubts) = warned("New address").await;
     assert_eq!(doubts, new);
     post("Kari Berg <kari@friends.example>", "Forged", "fail");
@@ -1006,11 +1006,16 @@ async fn whoever_pretends_to_be_somebody_else_is_noticed() {
     post(kari, "Another one", "pass");
     post("Post <post@fr1ends.example>", "Alike", "pass");
     assert_eq!(warned("Alike").await.1, [Doubt::LooksLike { site: "fr1ends.example".into(), known: friends() }]);
-    let all = threads(&emil, INBOX, |found| found.len() == 8).await;
+    let all = threads(&emil, INBOX, |found| found.len() == 5).await;
     let doubtful: Vec<_> = all.iter().filter(|line| line.is_doubtful).map(|line| line.subject.as_str()).collect();
     assert_eq!(doubtful, ["Alike", "Forged"]);
     emil.change_mail(vec![id], Change::Vouch(false)).await.unwrap();
     assert_eq!(emil.mail_thread(id).await.unwrap().mails[0].doubts, new);
+    // Nobody becomes known by writing often.
+    post(kari, "The third", "pass");
+    assert_eq!(warned("The third").await.1, new);
+    post(kari, "The fourth", "pass");
+    assert_eq!(warned("The fourth").await.1, new);
     let details = RuleDetails { changes: vec![Change::Vouch(true)], ..RuleDetails::block("@elsewhere.example") };
     let refused = emil.add_mail_rule(&NewRule { details, also_old: false, task: None }).await.unwrap_err();
     assert_eq!(refusal(refused), ProblemCode::BadRequest);
