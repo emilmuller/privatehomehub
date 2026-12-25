@@ -2,12 +2,12 @@ use std::collections::HashMap;
 
 use hub_notice::Asked;
 use hub_protocol::front::{ChosenBy, HomeKind, HomePlaced, HomeSize, HomeThing, Wish};
-use jiff::tz::TimeZone;
+use jiff::{Timestamp, tz::TimeZone};
 use uuid::Uuid;
 
 use crate::{
     Fronts, Offer, Worth, ask,
-    choose::{Last, MOST, Pick, Table},
+    choose::{Last, MOST, Pick, Table, decided},
 };
 
 use HomeSize::{Background, Large, Medium, Small};
@@ -180,8 +180,37 @@ fn a_page_stays_small() {
 fn only_one_thing_is_in_the_background() {
     let table = usual();
     let chosen = [pick("theme", Background), pick("photo", Background), pick("day", Large)];
-    let (things, _) = table.settle(&chosen);
+    let (things, others) = table.settle(&chosen);
     assert_eq!(names(&things), ["Day", "Theme"]);
+    assert!(others.iter().any(|other| other.name == "Photo"));
+}
+
+#[test]
+fn what_somebody_chose_last_counts() {
+    let at = |second: i64| Timestamp::from_second(second).unwrap();
+    let mut table = usual();
+    let mut page = |photo: Option<i64>, theme: Option<i64>, wishes: &[(&str, Option<bool>, i64)]| {
+        table.offers[4].chosen_at = photo.map(at);
+        table.offers[5].chosen_at = theme.map(at);
+        let wish = |show| Wish { show, ..Default::default() };
+        let wishes = wishes.iter().map(|(name, show, second)| ((*name).to_owned(), (wish(*show), at(*second))));
+        table.wishes = decided(&table.offers, wishes.collect());
+        let (things, _) = table.settle(&table.by_rules());
+        let behind = things.last().unwrap();
+        (behind.name.clone(), behind.wish.show)
+    };
+    let photo = |show| ("Photo".to_owned(), show);
+    let theme = |show| ("Theme".to_owned(), show);
+    assert_eq!(page(None, None, &[]), photo(None));
+    assert_eq!(page(None, Some(1), &[]), theme(Some(true)));
+    assert_eq!(page(Some(2), Some(1), &[]), photo(Some(true)));
+    assert_eq!(page(None, Some(2), &[("photo", Some(true), 1)]), theme(Some(true)));
+    assert_eq!(page(None, Some(2), &[("photo", Some(true), 3)]), photo(Some(true)));
+    // They hid it before they chose another one.
+    assert_eq!(page(None, Some(2), &[("theme", Some(false), 1)]), theme(Some(true)));
+    assert_eq!(page(None, Some(2), &[("theme", Some(false), 3)]), photo(None));
+    // They want it to be chosen for them again.
+    assert_eq!(page(None, Some(2), &[("theme", None, 3)]), photo(None));
 }
 
 #[test]

@@ -40,8 +40,9 @@ use bytes::Bytes;
 use futures::{StreamExt, TryStreamExt};
 use hub_accounts::{Account, Accounts, OTHER, Part, typed_name, typed_passwords};
 use hub_ai::{Message, Reply, ToolDefinition};
+use hub_contacts::{Contacts, ContactsError};
 use hub_files::{Files, FilesError};
-use hub_home::{Home, HomeError};
+use hub_home::{Asking, Home, HomeError};
 use hub_index::{Audience, Index};
 use hub_internet::Internet;
 use hub_live::{Live, To};
@@ -107,6 +108,8 @@ pub enum MailError {
     #[error(transparent)]
     Papers(#[from] PapersError),
     #[error(transparent)]
+    Contacts(#[from] ContactsError),
+    #[error(transparent)]
     Home(#[from] HomeError),
     #[error(transparent)]
     Database(#[from] sqlx::Error),
@@ -157,6 +160,8 @@ pub struct Setup {
     pub papers: Papers,
     pub index: Index,
     pub live: Live,
+    /// Whoever writes to somebody may have their address there.
+    pub contacts: Contacts,
     /// A small model is enough to sort mail.
     pub sorter: Box<Ask>,
     pub writer: Box<Ask>,
@@ -550,11 +555,24 @@ impl Mail {
         Ok(())
     }
 
+    /// Whom somebody may mean who has begun to write this: their contacts first, then those they had mail with.
     pub async fn people(&self, reader: Reader, beginning: &str) -> Result<Vec<Party>> {
+        const MOST: usize = 8;
         if beginning.trim().is_empty() || !self.is_used_by(reader.user) {
             return Ok(vec![]);
         }
-        self.open(reader).await?.people(beginning).await
+        let asking = Asking { user: reader.user, person: reader.person };
+        let contacts = self.0.setup.contacts.emails(asking, beginning).await?;
+        let mut found: Vec<Party> = contacts.into_iter().map(|(name, address)| Party { name, address }).collect();
+        // Those that they write to stay in sight, whatever is in the contacts.
+        found.truncate(MOST - 3);
+        for other in self.open(reader).await?.people(beginning).await? {
+            if !found.iter().any(|party| party.address.eq_ignore_ascii_case(&other.address)) {
+                found.push(other);
+            }
+        }
+        found.truncate(MOST);
+        Ok(found)
     }
 
     /// Looks for new mail right away, whatever went wrong before.

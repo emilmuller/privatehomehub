@@ -17,6 +17,13 @@ pub struct PrivateHome {
     pub restore_points: RestorePoints,
 }
 
+/// Who wants to see something: the account, and the person it belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Asking {
+    pub user: Uuid,
+    pub person: Uuid,
+}
+
 /// Puts the tables of a feature into a private database. It happens before anybody else gets to use the database, so that
 /// the AI finds the calendar there instead of inventing one of its own. It says whether the database is private to one
 /// person or belongs to a circle.

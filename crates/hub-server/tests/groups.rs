@@ -16,6 +16,7 @@ use hub_client::{
         Audience, ChangeFile, Changed, Circle, Destination, HubLink, NewAlbum, NewFolder, NewPlace, ProblemCode,
         SavePlace,
         calendar::*,
+        contacts::{Contact, Ways},
         search::Find,
         wiki::{NewWikiMemo, SaveWikiPage},
     },
@@ -132,6 +133,16 @@ async fn nobody_else_notices_a_surprise() {
     let memo = NewWikiMemo { of, text: "Leo is afraid of balloons".into() };
     let memo = emil.add_wiki_memo(&memo).await.unwrap();
 
+    let baker = Contact {
+        id: Uuid::now_v7(),
+        audience: of,
+        name: "Baker Olsen".into(),
+        about: "Makes the cake for Leo".into(),
+        birthday: None,
+        ways: Ways::default(),
+    };
+    emil.save_contact(&baker).await.unwrap();
+
     // Anna is in on it, and gets it right away.
     assert!(hears_something(&mut to_anna, Duration::from_secs(5)).await.is_some());
     assert!(sees_calendar(&anna, surprises.id).await);
@@ -150,6 +161,7 @@ async fn nobody_else_notices_a_surprise() {
     })
     .await;
     until("Emil finds the telescope", || async { (!finds(&emil, "telescope").await.is_empty()).then_some(()) }).await;
+    assert!(anna.contacts().await.unwrap().contacts.iter().any(|one| one.name == "Baker Olsen" && one.audience == of));
     let tree = anna.tree(None).await.unwrap();
     assert!(tree.spaces.iter().any(|one| one.space == of), "{:?}", tree.spaces);
 
@@ -170,6 +182,7 @@ async fn nobody_else_notices_a_surprise() {
     assert!(leo.folders().await.unwrap().iter().all(|one| one.id != presents.id));
     assert!(leo.recent().await.unwrap().iter().all(|one| one.id != cake.id));
     assert!(leo.wiki().await.unwrap().iter().all(|card| card.id != page));
+    assert!(leo.contacts().await.unwrap().contacts.is_empty());
     let tree = leo.tree(None).await.unwrap();
     assert!(tree.spaces.iter().all(|one| one.space != of) && tree.items.iter().all(|file| file.space != of));
     let nowhere = [
@@ -185,10 +198,12 @@ async fn nobody_else_notices_a_surprise() {
         refusal(leo.change_circle(circle.id, "Us".into(), vec![anna_id]).await.unwrap_err()),
         refusal(leo.delete_calendar(surprises.id).await.unwrap_err()),
         refusal(leo.move_to_trash(cake.id).await.unwrap_err()),
+        refusal(leo.save_contact(&baker).await.unwrap_err()),
+        refusal(leo.remove_contact(baker.id).await.unwrap_err()),
         // Nothing gets into it from outside either.
         refusal(leo.share_calendar(own_calendar(&leo).await, of).await.unwrap_err()),
     ];
-    assert_eq!(nowhere, [ProblemCode::NotFound; 13], "{nowhere:?}");
+    assert_eq!(nowhere, [ProblemCode::NotFound; 15], "{nowhere:?}");
     // An id that does not exist gets the same answers.
     let unknown = Audience::Circle(Uuid::now_v7());
     assert_eq!(refusal(leo.files(unknown, None, 0).await.unwrap_err()), ProblemCode::NotFound);

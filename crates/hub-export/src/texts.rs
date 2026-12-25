@@ -30,18 +30,34 @@ impl Export<'_> {
         Ok(())
     }
 
+    /// A file for each part, because only one of them is for everyone.
+    pub async fn contacts(&mut self, to: &Path) -> Result<(), Error> {
+        for (of, top) in self.tops().await? {
+            let file = self.session.export_contacts(of).await?;
+            if !file.is_empty() {
+                self.write(to.join(format!("{top}.vcf")), file).await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Whose things are wanted, and what Explorer calls the folder with those files.
+    async fn tops(&self) -> Result<Vec<(Audience, String)>, Error> {
+        let spaces = self.session.tree(None).await?.spaces.into_iter().map(|top| (top.space, top.name));
+        Ok(spaces.filter(|(of, _)| *of != Audience::Home || self.wanted.shared).collect())
+    }
+
     /// Every page as Markdown, and what the assistant noted down for them.
     pub async fn wiki(&mut self, to: &Path) -> Result<(), Error> {
         let mut cards = self.session.wiki().await?;
         cards.retain(|card| card.of != Audience::Home || self.wanted.shared);
-        // As Explorer calls them, too.
-        let tops: HashMap<Audience, String> =
-            self.session.tree(None).await?.spaces.into_iter().map(|top| (top.space, top.name)).collect();
+        let tops = self.tops().await?;
         let mut folders = HashMap::<_, Names>::new();
         for (done, card) in cards.iter().enumerate() {
             self.tell(Part::Wiki, done, cards.len());
             let page = self.session.wiki_page(card.of, card.id).await?;
-            let mut folder = to.join(tops.get(&card.of).map_or("Private", String::as_str));
+            let top = tops.iter().find(|(of, _)| *of == card.of).map_or("Private", |(_, top)| top);
+            let mut folder = to.join(top);
             // Such as `House/Kitchen`.
             for part in card.folder.split('/').filter(|part| !part.is_empty()) {
                 folder.push(Names::default().folder(part));
@@ -49,7 +65,7 @@ impl Export<'_> {
             let name = folders.entry(folder.clone()).or_default().file(&format!("{}.md", card.name));
             self.write(folder.join(name), format!("# {}\n\n{}\n", card.name, page.text.trim())).await?;
         }
-        for (of, top) in tops.iter().filter(|(of, _)| **of != Audience::Home || self.wanted.shared) {
+        for (of, top) in &tops {
             let mut lines = String::new();
             let mut skip = 0;
             loop {

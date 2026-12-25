@@ -47,7 +47,7 @@ pub mod choosing {
     };
 }
 
-use choose::{Pick, Table};
+use choose::{Pick, Table, decided};
 use part::Part;
 use store::Store;
 
@@ -140,7 +140,7 @@ impl Fronts {
     async fn table(&self, store: &Store, asked: &Asked) -> Result<Table> {
         let offers = async { Ok(self.offers(asked).await) };
         let (offers, wishes, last) = futures::try_join!(offers, store.wishes(), store.last(asked))?;
-        Ok(Table { offers, wishes, last })
+        Ok(Table { wishes: decided(&offers, wishes), offers, last })
     }
 
     /// Everything that the parts of the hub have for Home right now.

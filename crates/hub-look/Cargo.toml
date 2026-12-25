@@ -14,6 +14,7 @@ hub-protocol.workspace = true
 hub-themes.workspace = true
 hub-web.workspace = true
 jiff.workspace = true
+jiff-sqlx.workspace = true
 serde.workspace = true
 sqlx.workspace = true
 thiserror.workspace = true

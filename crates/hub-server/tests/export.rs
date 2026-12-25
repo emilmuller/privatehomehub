@@ -10,6 +10,7 @@ use hub_client::{
     protocol::{
         Audience, NewFolder,
         calendar::{EventDetails, EventStatus, When},
+        contacts::{Contact, Way, Ways},
         wiki::SaveWikiPage,
     },
 };
@@ -78,6 +79,15 @@ async fn people_take_their_things_along() {
         meeting: None,
     };
     emil.add_event(&dentist).await.unwrap();
+    let plumber = Contact {
+        id: uuid::Uuid::now_v7(),
+        audience: Audience::Private,
+        name: "Plumber".into(),
+        about: String::new(),
+        birthday: None,
+        ways: Ways { phones: vec![Way { label: "Work".into(), value: "+47 00 00 05 60".into() }], ..Ways::default() },
+    };
+    emil.save_contact(&plumber).await.unwrap();
     emil.save_wiki_page(&SaveWikiPage {
         of: Audience::Private,
         id: None,
@@ -123,6 +133,7 @@ async fn people_take_their_things_along() {
     let all = files(&mine.folder);
     let wanted = [
         "Calendars/Personal.ics",
+        "Contacts/Private.vcf",
         "Messages/Anna/_chat.txt",
         "Messages/Anna/cat.jpg",
         "Private/Taxes/letter.txt",
@@ -139,6 +150,7 @@ async fn people_take_their_things_along() {
     // It also says where each line is from.
     assert!(page.starts_with("# Tax: 2026\n\nThe trips to Oslo [^1]\n\n[^1]: "), "{page}");
     assert_eq!(read("Messages/Anna/cat.jpg"), "a cat");
+    assert!(read("Contacts/Private.vcf").contains("FN:Plumber\r\n"));
 
     // Another hub understands the calendar and the chat, with who said what.
     let hints =

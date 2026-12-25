@@ -3,8 +3,11 @@
 
 mod care;
 mod child;
+mod contacts;
 mod one_line;
 mod person;
+mod ways;
+mod wiki;
 mod year;
 
 use std::{collections::HashMap, rc::Rc};
@@ -15,7 +18,7 @@ use gpui_kit::{
     Anchor, AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, MouseButton, MouseDownEvent, SharedString,
     Stateful, Window, div, px,
 };
-use hub_app::{Account, HomePeople, Loaded, Section, failure, keep_in, online, show, words::capital};
+use hub_app::{Account, HomePeople, Loaded, Part, Section, failure, go_to_and, keep_in, online, show, words::capital};
 use hub_calendar_ui::{Birthday, Everybody, birthdays, next_for_everybody, read_birthday};
 use hub_client::{
     Error, Session,
@@ -31,14 +34,31 @@ use hub_ui::{
 use jiff::{ZonedDateTime, civil::Date};
 use uuid::Uuid;
 
+use contacts::ContactsPage;
+
 pub const PEOPLE: Section = Section::new("people", "People", Icon::People, |window, cx| People::of(window, cx).into())
-    .about("Your family and other homes")
+    .about("Your family, contacts and other homes")
+    .parts(&[Part::of("Contacts", Icon::Phone).entered(|window, cx| {
+        People::of(window, cx).update(cx, |this, cx| this.go(Here::Contacts, cx));
+    })])
     .size(1080., 780.)
     .things(|key, cx| Some(person::thing(key.parse().ok()?, cx)))
     .opens(|thing, _| {
+        if let Some(contact) = thing.is("home", "contact") {
+            return Some(Rc::new(move |_, cx| {
+                go_to_and(PEOPLE.id, move |window, cx| show_contact(contact, window, cx), cx)
+            }));
+        }
         let person = thing.is("home", "person")?;
         Some(Rc::new(move |_, cx| show(person::thing(person, cx), cx)))
     });
+
+fn show_contact(contact: Uuid, window: &mut Window, cx: &mut App) {
+    People::of(window, cx).update(cx, |this, cx| {
+        this.contacts.update(cx, |contacts, cx| contacts.show(contact, window, cx));
+        this.go(Here::Contacts, cx);
+    });
+}
 
 /// What the hub says when this has to be fetched again.
 pub const TOPICS: &[&str] = &["entities", "people", "accounts"];
@@ -76,6 +96,8 @@ async fn add(session: &Session, name: &str, born: String) -> Result<Option<(Pers
 enum Here {
     Everybody,
     Person(Uuid),
+    /// Those outside the home.
+    Contacts,
     /// The homes of friends, all of them or one.
     Homes,
 }
@@ -84,6 +106,7 @@ struct People {
     here: Here,
     /// Those that somebody looked at, so that going back to one is instant.
     known: HashMap<Uuid, Entity<person::Person>>,
+    contacts: Entity<ContactsPage>,
     homes: Entity<HomesPage>,
     people: Loaded<Vec<PersonSummary>>,
     birthdays: Loaded<Vec<Birthday>>,
@@ -125,6 +148,8 @@ impl People {
         });
         let next = next_for_everybody(cx);
         cx.observe(&next, |_, _, cx| cx.notify()).detach();
+        let contacts = ContactsPage::of(window, cx);
+        cx.observe(&contacts, |_, _, cx| cx.notify()).detach();
         let homes = HomesPage::of(window, cx);
         cx.observe(&homes, |_, _, cx| cx.notify()).detach();
         cx.subscribe(&homes, |this, _, wish: &Wish, cx| match wish {
@@ -135,6 +160,7 @@ impl People {
         Self {
             here: Here::Everybody,
             known: HashMap::new(),
+            contacts,
             homes,
             people: Loaded::Loading,
             birthdays: Loaded::Loading,
@@ -175,6 +201,10 @@ impl People {
             ))
         });
         let people: Vec<_> = people.collect();
+        let how_many = Some(self.contacts.read(cx).how_many()).filter(|number| *number > 0);
+        let how_many = how_many.map(|number| SharedString::from(number.to_string()));
+        let contacts = self.here == Here::Contacts;
+        let contacts = side_item("contacts", Icon::Phone, "Contacts", how_many, contacts, cx);
         let homes = self.homes.read(cx);
         let showing = homes.showing().filter(|_| self.here == Here::Homes);
         let is_all = self.here == Here::Homes && showing.is_none();
@@ -208,6 +238,7 @@ impl People {
                 .pb(px(12.))
                 .child(at(Here::Everybody, everybody, cx))
                 .children(people)
+                .child(at(Here::Contacts, contacts, cx))
                 .child(side_heading(OTHER_HOMES.name, cx))
                 .child(all_homes)
                 .children(named),
@@ -352,17 +383,25 @@ impl People {
     fn ask_whom(this: &Entity<Self>, cx: &App) -> AnyElement {
         let choices = [
             Picked::from("Someone at home").icon(Icon::Person).note("With an account or without one"),
+            Picked::from("Contact").icon(Icon::Phone).note("A doctor, a school or a friend, with their phone number"),
             Picked::from("Another home").icon(Icon::Named("homes")).note("Friends or family with their own hub"),
         ];
         let this = this.clone();
         let pick = move |index: usize, window: &mut Window, cx: &mut App| {
             this.update(cx, |this, cx| {
-                if index == 0 {
-                    this.is_at_home = true;
-                    this.name.update(cx, |name, cx| name.focus(window, cx));
-                } else {
-                    this.asks = false;
-                    this.homes.update(cx, |homes, cx| homes.invite(window, cx));
+                match index {
+                    0 => {
+                        this.is_at_home = true;
+                        this.name.update(cx, |name, cx| name.focus(window, cx));
+                    }
+                    1 => {
+                        this.asks = false;
+                        contacts::add(window, cx);
+                    }
+                    _ => {
+                        this.asks = false;
+                        this.homes.update(cx, |homes, cx| homes.invite(window, cx));
+                    }
                 }
                 cx.notify();
             });
@@ -501,6 +540,7 @@ impl Render for People {
         let page = match self.here {
             Here::Everybody => self.everybody(window, cx),
             Here::Homes => self.homes.clone().into_any_element(),
+            Here::Contacts => self.contacts.clone().into_any_element(),
             Here::Person(id) => {
                 let known = self.known.entry(id);
                 let person = known.or_insert_with(|| cx.new(|cx| person::Person::new(id, true, window, cx)));

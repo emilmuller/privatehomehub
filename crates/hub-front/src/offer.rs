@@ -1,5 +1,6 @@
 use hub_notice::{Answer, Asked};
 use hub_protocol::front::{HomeKind, HomeSize, HomeThing};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -30,6 +31,9 @@ pub struct Offer {
     pub worth: Worth,
     /// The sizes it can have. Plain rules take the first one.
     pub sizes: &'static [HomeSize],
+    /// When this person chose it elsewhere, such as a theme in the settings or a photo in the album. They expect to see
+    /// it, so it is always there, until they decide something else.
+    pub chosen_at: Option<Timestamp>,
 }
 
 impl Offer {
@@ -42,6 +46,7 @@ impl Offer {
             why: String::new(),
             worth: Worth::Usual,
             sizes,
+            chosen_at: None,
         }
     }
 
@@ -57,6 +62,11 @@ impl Offer {
 
     pub fn sort(mut self, sort: impl Into<String>) -> Self {
         self.sort = Some(sort.into());
+        self
+    }
+
+    pub fn chosen_at(mut self, at: Option<Timestamp>) -> Self {
+        self.chosen_at = at;
         self
     }
 

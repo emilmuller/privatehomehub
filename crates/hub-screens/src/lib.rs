@@ -37,7 +37,7 @@ pub use versions::{
 use std::sync::LazyLock;
 
 use futures::future::try_join_all;
-use hub_home::{Home, HomeError, PrivateHomes};
+use hub_home::{Asking, Home, HomeError, PrivateHomes};
 use hub_homes::{Homes, HomesError};
 use hub_live::Live;
 use hub_plugins::Plugins;
@@ -236,13 +236,6 @@ pub struct Screens {
     plugins: Plugins,
     homes: Homes,
     live: Live,
-}
-
-/// The account and the person who looks.
-#[derive(Clone, Copy)]
-struct Asking {
-    user: Uuid,
-    person: Uuid,
 }
 
 /// A screen and where it is kept.

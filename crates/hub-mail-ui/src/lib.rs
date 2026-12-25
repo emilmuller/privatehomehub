@@ -30,6 +30,7 @@ use std::rc::Rc;
 
 use gpui_kit::{App, prelude::*};
 use hub_app::{Section, go_to_and, offer_access};
+use hub_client::protocol::mail::Party;
 use hub_ui::Icon;
 use uuid::Uuid;
 
@@ -57,4 +58,15 @@ pub fn show_thread(thread: Uuid, cx: &mut App) {
         page::MailPage::of(window, cx).update(cx, |page, cx| page.show_alone(thread, window, cx));
     };
     go_to_and(MAIL.id, show, cx);
+}
+
+/// Begins an email to somebody, from anywhere in the app. Without a mailbox here, the mail program of this computer does.
+pub fn write_mail_to(to: Party, cx: &mut App) {
+    if post::Post::of(cx).read(cx).mailboxes.ready().is_none_or(Vec::is_empty) {
+        return cx.open_url(&format!("mailto:{}", to.address));
+    }
+    let write = move |window: &mut gpui_kit::Window, cx: &mut App| {
+        page::MailPage::of(window, cx).update(cx, |page, cx| page.write_to(Some(to), window, cx));
+    };
+    go_to_and(MAIL.id, write, cx);
 }

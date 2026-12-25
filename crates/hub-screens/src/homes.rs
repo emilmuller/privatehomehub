@@ -48,10 +48,8 @@ struct Visit {
     name: String,
 }
 
-impl From<Sharer> for Asking {
-    fn from(sharer: Sharer) -> Self {
-        Self { user: sharer.account, person: sharer.person }
-    }
+fn for_sharer(sharer: Sharer) -> Asking {
+    Asking { user: sharer.account, person: sharer.person }
 }
 
 impl Shareable for Screens {
@@ -62,7 +60,7 @@ impl Shareable for Screens {
     fn thing<'a>(&'a self, sharer: Sharer, item: &'a str) -> BoxFuture<'a, anyhow::Result<Option<Thing>>> {
         Box::pin(async move {
             let Ok(id) = item.parse() else { return Ok(None) };
-            let kept = match self.find(sharer.into(), id).await {
+            let kept = match self.find(for_sharer(sharer), id).await {
                 Err(ScreenError::NotFound) => return Ok(None),
                 found => found?,
             };
@@ -176,7 +174,7 @@ impl Screens {
             return Err(ScreenError::Forbidden("Only the home this page belongs to can do that".into()));
         }
         // Whoever shared it may not be in the circle any more that it belongs to.
-        let kept = self.find(given.by.into(), id).await?;
+        let kept = self.find(for_sharer(given.by), id).await?;
         let (reach, row) = (kept.reach(self), &kept.row);
         if !row.brings().page {
             return Err(ScreenError::NotFound);
@@ -294,7 +292,7 @@ impl Screens {
         let mut all = Vec::new();
         for shared in self.homes.all_shared(SCREENS).await? {
             let Ok(id) = shared.item.parse() else { continue };
-            let kept = match self.find(shared.given.by.into(), id).await {
+            let kept = match self.find(for_sharer(shared.given.by), id).await {
                 Err(ScreenError::NotFound) => continue,
                 found => found?,
             };

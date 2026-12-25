@@ -15,7 +15,7 @@ pub mod undo;
 pub use assistant::{ASSISTANT, NAME as ASSISTANT_NAME};
 pub use circles::Circles;
 pub use place::time_zone_at;
-pub use private::{Furnish, PrivateHome, PrivateHomes};
+pub use private::{Asking, Furnish, PrivateHome, PrivateHomes};
 pub use restore::RestorePoints;
 
 use std::{

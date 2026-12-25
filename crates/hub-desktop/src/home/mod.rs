@@ -194,6 +194,10 @@ impl Home {
         };
         self.is_set = true;
         self.is_on_picture = photo.is_some() || (behind == Some(HomeKind::Theme) && has_scene(cx));
+        // How a photo lies in the window depends on where the page begins, so they come together.
+        if photo.is_some() && !self.is_there {
+            return self.backdrop.update(cx, |backdrop, _| backdrop.wait_for_photo());
+        }
         let is_on_picture = self.is_on_picture;
         self.backdrop.update(cx, |backdrop, cx| match is_on_picture {
             true => backdrop.show(photo, window, cx),
@@ -261,7 +265,11 @@ impl Home {
             let shape = if placed.size == HomeSize::Small { Shape::Line } else { Shape::Card };
             page = page.thing(across, shape, things::name(&placed.thing), content);
         }
+        let was_there = self.is_there;
         self.is_there |= self.patient_until.is_some_and(|until| is_all || Instant::now() >= until);
+        if self.is_there && !was_there {
+            cx.defer_in(window, Self::set_the_scene);
+        }
         self.is_there.then(|| page.into_any_element())
     }
 }
@@ -399,7 +407,7 @@ impl Home {
             .flex_col()
             .size_full()
             .text_color(cx.style().colors.text)
-            .when(is_on_picture, |this| this.child(melt(self.melts.clone(), window, cx)))
+            .when(is_on_picture && self.is_there, |this| this.child(melt(self.melts.clone(), window, cx)))
             .child(div().relative().flex_none().child(self.bar(window, cx)))
             .child(page)
             .children(fixed)

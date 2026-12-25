@@ -15,6 +15,7 @@ mod calendar;
 mod chat_files;
 mod chats;
 mod circles;
+mod contacts;
 mod error;
 mod events;
 mod files;

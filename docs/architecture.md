@@ -143,6 +143,7 @@ flowchart LR
     files --> index
     index --> search
     index --> web
+    server --> contacts[hub-contacts]
     server --> wiki[hub-wiki]
     agent --> wiki
     wiki --> index
@@ -242,6 +243,7 @@ flowchart LR
 | `hub-position` | Where this device is, as its system knows it |
 | `hub-live` | Tells every open app what has changed, the moment it does |
 | `hub-web` | What every web route shares: who is asking, how errors look |
+| `hub-contacts` | How to reach people and businesses: phone numbers, email and addresses, the reader for contact files (vCard), and the birthdays that the calendar gets from it. Those of the family are in the database `home`, private ones in that of the person. |
 | `hub-wiki` | What the family and each person know, in pages whose every line says where it is known from |
 | `hub-projects` | Projects with the assistant: their name, their instructions, and what of the hub belongs to them |
 | `hub-apps` | Apps that somebody else made: letting them in, what each may do, OAuth |
@@ -494,7 +496,7 @@ There is one way to build something, and that is a program (`hub-screens`). Befo
 **What is on Home** is chosen anew when there is a reason, and only the dock has a place of its own. Every part of the hub that has something for it says so with `Offers` in a file called `for_home.rs`: what it is, in which sizes it can be, what it says right now, what that is worth, and why, in one sentence for people. A photo is such an offer like any other. To put something new on Home, add an offer, a `HomeKind` with a name in `hub-protocol/src/front.rs`, and a view in `home/things.rs` of `hub-desktop`.
 
 - `hub-front` puts the page together. The assistant (the small model) is asked once for each *situation*: the part of the day, weekend or not, and what the offers are worth. It is asked ahead of time and the answer is kept, so Home opens at once and looks the same as long as nothing important is different. Until there is an answer, and without an AI, plain rules choose (`by_rules`), or the last page stays and only news is added (`until_chosen`). What somebody opens at which time of the day helps to choose. `examples/choices.rs` has a real model choose in made-up situations and scores that, for a small part of a cent each.
-- What somebody decided by hand (`Wish`: always, never, how large, where) counts more than any choice, and what is urgent is always there. A click with the right button says why something is there and offers all of that, and so do the deeds `home.page` and `home.wish` of the assistant. If "Update automatically" is off, the page stays as it is. A page that somebody has hidden from the app has nothing on Home either (`HomeThing::page`, `Screens::left_out`), and one that a screen of the AI stands in for leaves its place to that screen.
+- What somebody decided by hand (`Wish`: always, never, how large, where) counts more than any choice, and what is urgent is always there. Whoever chooses a theme in the settings, or "Use on Home" for a photo, wants to see it there, so that counts as a decision too (`Offer::chosen_at`). Whatever they decided last wins (`decided`). A click with the right button says why something is there and offers all of that, and so do the deeds `home.page` and `home.wish` of the assistant. If "Update automatically" is off, the page stays as it is. A page that somebody has hidden from the app has nothing on Home either (`HomeThing::page`, `Screens::left_out`), and one that a screen of the AI stands in for leaves its place to that screen.
 - In the app, `home/front.rs` keeps the page still while somebody looks at it. What was chosen in the meantime waits until they come back to the window. Only what is no longer true goes at once, and what is urgent comes at once. So does what somebody brings back with *Undo*. `flow` in `hub-ui` puts things of different widths and heights where there is room, cards below cards and lines below lines, and lets them glide when something comes or goes. Until somebody looks away, everything keeps its column (`Flow::turn`), so only what is below it moves. The first things wait for each other and come together. The greeting is as wide as its words, and something else stands beside it if the window has room for that. Without a picture there is more to read (medium instead of small).
 
 **Nothing personal is on Home**, because somebody else may look at the screen. No offer has anything in it that somebody wrote: no chats, emails, letters or posts. Something in a private calendar is a "Private event" (`Plan::covered` in the app, `brief.rs` on the hub), private notices are only counted, and the private screens of the AI say nothing there. "Needs attention", which can be pulled up over the page, shows them after a click, until it is folded again.

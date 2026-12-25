@@ -7,7 +7,10 @@ use hub_protocol::{
     calendar::{Calendar, CalendarContent, EventDetails, EventStatus, Participant, Repeat, Reply as Answer, When},
     papers::{NewChore, Suggested},
 };
-use jiff::{ToSpan, civil::Date};
+use jiff::{
+    ToSpan,
+    civil::{Date, DateTime},
+};
 use uuid::Uuid;
 
 use crate::{
@@ -67,6 +70,16 @@ pub struct Found {
     pub what: Suggested,
     pub quote: String,
     pub doubt: Option<String>,
+}
+
+impl Found {
+    /// When it takes place or is due. A chore may have no day.
+    fn starts(&self) -> Option<DateTime> {
+        match &self.what {
+            Suggested::Event(details) | Suggested::Reminder(details) => Some(details.when.start()),
+            Suggested::Chore(chore) => chore.due.map(|due| due.at(0, 0, 0, 0)),
+        }
+    }
 }
 
 /// How often a model may try to fill in the form. Small ones sometimes get it wrong the first time.
@@ -139,13 +152,16 @@ pub async fn understand(ask: &Ask, letter: Letter, known: &Known) -> anyhow::Res
     if is_cut {
         summary += &format!(" (Only the first {MOST_PAGES} pages were read.)");
     }
+    let mut found: Vec<_> = form.things.iter().filter_map(|thing| found(thing, written, known)).collect();
+    // In the order in which they come up. A letter often says what to pay last, although that is due first.
+    found.sort_by_key(|found| (found.starts().is_none(), found.starts()));
     Ok(Understood {
         title: line(&form.title, 120),
         sender: line(&form.sender, 120),
         summary,
         text: if is_text { text } else { [text, form.text].join("\n\n").trim().to_owned() },
         written,
-        found: form.things.iter().filter_map(|thing| found(thing, written, known)).collect(),
+        found,
     })
 }
 
@@ -494,5 +510,20 @@ mod tests {
         let (understood, asked) = read(vec![form(json!(null)), form(json!(null))]).await;
         assert_eq!(asked, 2);
         assert!(understood.found[0].doubt.is_some());
+    }
+
+    #[tokio::test]
+    async fn what_comes_first_is_first() {
+        let thing = |title: &str, day: serde_json::Value| json!({ "kind": "reminder", "title": title, "day": day, "quote": "" });
+        let things = [
+            thing("Cup", json!({ "month": 2, "day": 6 })),
+            thing("Pay", json!({ "month": 2, "day": 1 })),
+            thing("Training", json!({ "month": 1, "day": 12 })),
+        ];
+        let written = json!({ "year": 2027, "month": 1, "day": 2 });
+        let form = json!({ "title": "Football", "summary": "", "written": written, "things": things });
+        let (understood, _) = read(vec![form]).await;
+        let titles: Vec<_> = understood.found.iter().map(|found| found.what.title()).collect();
+        assert_eq!(titles, ["Training", "Pay", "Cup"]);
     }
 }

@@ -48,6 +48,7 @@ fn features(family: &Home) -> Vec<Furnish> {
             Box::pin(async move { Ok(home.rename_people(&family.people().await?).await?) })
         }),
         Arc::new(|home, audience| Box::pin(async move { Ok(hub_calendar::furnish(home, audience).await?) })),
+        Arc::new(|home, _| Box::pin(async { Ok(hub_contacts::furnish(home).await?) })),
         Arc::new(|home, audience| Box::pin(async move { Ok(hub_screens::move_in(&home, audience).await?) })),
         Arc::new(|home, _| Box::pin(async { Ok(hub_papers::furnish(home).await?) })),
         Arc::new(|home, _| Box::pin(async { Ok(hub_notice::furnish(home).await?) })),
@@ -153,6 +154,7 @@ impl Databases {
         let home = Home::open(home.pool(admin), &restore_points, live, To::Everyone).await?;
         home.ensure_assistant().await?;
         hub_calendar::furnish(home.clone(), Audience::Home).await?;
+        hub_contacts::furnish(home.clone()).await?;
         hub_screens::furnish(&home).await?;
         hub_day::furnish(home.clone(), Audience::Home).await?;
         hub_projects::furnish(home.clone()).await?;
