@@ -22,6 +22,7 @@ const FAMILY: Plans = &[
     (-1, "Plumber on Thursday 8:00-10:00"),
     (0, "Movie night on Saturday 19:30-22:00"),
     (0, "Boiler service on Tuesday 9:00-10:00"),
+    (1, "Babysitting with Selma on Saturday 17:00-23:00"),
     (1, "Lunch at Rose's place on Sunday 12:30-15:00"),
     (1, "Ice skating with Emma and Leo on Wednesday 14:00-16:00"),
     (2, "Photo day at the zoo on Saturday 10:00-15:00"),
@@ -54,6 +55,7 @@ const BOB_PERSONAL: Plans = &[
     (-20, "Run every Monday and Thursday 7:00-7:45"),
     (0, "Pick up Alice's present on Wednesday 16:45-17:30"),
     (1, "Doctor on Tuesday 10:30-11:00"),
+    (1, "Tennis with Erik on Thursday 18:00-19:30"),
     (2, "Guitar with Sam on Wednesday 20:00-22:00"),
 ];
 const ALICE_PERSONAL: Plans =
@@ -212,6 +214,7 @@ async fn write_down(session: &Session, calendar: Uuid, day: Date, text: &str, re
         status: EventStatus::Confirmed,
         reminders,
         people,
+        guests: Some(draft.guests),
         about: vec![],
         meeting: None,
     };

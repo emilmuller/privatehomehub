@@ -541,7 +541,7 @@ async fn lent_content(
     Path((thing, id)): Path<(Uuid, Uuid)>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
-    let (guest, item) = files.lent_file(home.id, thing, id).await?;
+    let (guest, item) = files.lent_content(home.id, thing, id).await?;
     let is_picture = matches!(item.kind.as_str(), "photo" | "video");
     let size = item.len.unwrap_or_default() as u64;
     send(&item.mime, 0..size, &headers, async |range| match is_picture {
@@ -557,7 +557,7 @@ async fn lent_motion(
     Path((thing, id)): Path<(Uuid, Uuid)>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
-    let (guest, _) = files.lent_file(home.id, thing, id).await?;
+    let (guest, _) = files.lent_content(home.id, thing, id).await?;
     let motion = files.motion(&guest.viewer, id).await?;
     send(&motion.mime, motion.within, &headers, |range| files.unplaced(&guest.viewer, motion.item, range)).await
 }
@@ -567,7 +567,7 @@ async fn lent_preview(
     home: FromHome,
     Path((thing, id, size)): Path<(Uuid, Uuid, PreviewSize)>,
 ) -> Result<Response, ApiError> {
-    let (guest, _) = files.lent_file(home.id, thing, id).await?;
+    let (guest, _) = files.lent_content(home.id, thing, id).await?;
     Ok(picture(files.preview(&guest.viewer, id, size).await?))
 }
 

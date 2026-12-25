@@ -86,7 +86,7 @@ impl QuickAddPage {
             let words = div().text_body(&style).text_color(c.accent_text).child("Press the new shortcut");
             actions.push(words.into_any_element());
             let stop = cx.listener(|this, _, _, cx| this.stop(cx));
-            actions.push(Button::new("cancel", "Cancel").on_click(stop).into_any_element());
+            actions.push(Button::cancel("cancel").on_click(stop).into_any_element());
         } else {
             actions.push(key_caps(anywhere::names(keys), cx).into_any_element());
             let listen = cx.listener(|this, _, window, cx| this.listen(window, cx));

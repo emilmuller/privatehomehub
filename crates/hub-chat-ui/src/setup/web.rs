@@ -116,7 +116,7 @@ impl Setup {
                     .gap(px(8.))
                     .children(keys)
                     .child(div().flex_1())
-                    .child(Button::new("cancel-search", "Cancel").disabled(self.is_saving).on_click(cancel))
+                    .child(Button::cancel("cancel-search").disabled(self.is_saving).on_click(cancel))
                     .child(
                         save.disabled(choosing.chosen(cx).is_none())
                             .on_click(cx.listener(|this, _, _, cx| this.use_search(cx))),

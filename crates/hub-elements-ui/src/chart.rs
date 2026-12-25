@@ -49,7 +49,7 @@ pub fn draw(
 }
 
 /// A number the way people like to read it.
-fn number(value: f64, unit: Option<&str>) -> String {
+pub fn number(value: f64, unit: Option<&str>) -> String {
     let rounded = if value.abs() >= 100. { value.round() } else { (value * 100.).round() / 100. };
     let text = format!("{}", rounded.abs());
     let (whole, rest) = text.split_once('.').map_or((text.as_str(), None), |(whole, rest)| (whole, Some(rest)));

@@ -11,7 +11,7 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, AssistantIcon, Button, Card, Field, Icon, Kind, Notice, Picked, Scrolls, StyledText, Sure, Tone,
-    close_dialog, dialog_buttons, menu, open_dialog, page, progress_ring, row, smooth,
+    close_dialog, dialog_buttons, in_order, menu, open_dialog, page, progress_ring, row, smooth,
 };
 use uuid::Uuid;
 
@@ -285,7 +285,7 @@ impl Render for PluginsPage {
                 let trouble = trouble.map(|words| Notice::new(Tone::Critical, "Something went wrong").text(words));
                 let count = added.len();
                 let rows: Vec<_> =
-                    added.iter().enumerate().map(|(index, plugin)| self.added(plugin, index == 0, cx)).collect();
+                    added.iter().enumerate().map(|(index, one)| (one.id, self.added(one, index == 0, cx))).collect();
                 let offers: Vec<_> =
                     offers.iter().enumerate().map(|(index, offer)| offered(offer, index == 0, cx)).collect();
                 let style = cx.style();
@@ -295,7 +295,13 @@ impl Render for PluginsPage {
                     .flex_col()
                     .gap(px(14.))
                     .child(smooth("trouble").in_gap(px(14.)).children(trouble))
-                    .when(count > 0, |this| this.child(heading("Connected")).child(Card::new().flush().children(rows)))
+                    .when(count > 0, |this| {
+                        this.child(heading("Connected")).child(Card::new().flush().child(in_order(
+                            "added",
+                            px(0.),
+                            rows,
+                        )))
+                    })
                     .when(!offers.is_empty(), |this| {
                         this.when(count > 0, |this| this.child(heading("More plugins")))
                             .child(Card::new().flush().children(offers))

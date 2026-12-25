@@ -3,7 +3,10 @@
 
 use std::{cell::RefCell, collections::HashSet, ops::Range, time::Duration};
 
-use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::{
+    input::{InputEvent, InputState},
+    tooltip::Tooltip,
+};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, ClickEvent, Context, Div, Entity, ExternalPaths, FontWeight, HighlightStyle, MouseButton,
@@ -20,7 +23,7 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, AssistantIcon, Button, Edge, Field, Icon, ListKey, ListKeys, Picked, Scrolls, Side, StyledText, Sure,
-    fold_arrow, high, name_and_time, open_menu, side, side_heading, side_item, side_title, smooth,
+    fold_arrow, high, in_order, name_and_time, open_menu, side, side_heading, side_item, side_title, smooth,
 };
 use jiff::ZonedDateTime;
 use uuid::Uuid;
@@ -270,8 +273,10 @@ impl Page {
         let no_projects =
             projects.is_empty().then(|| quiet("Keep the chats, files and instructions for one topic together."));
         let no_chats = chats.is_empty().then(|| quiet("Your chats are listed here."));
-        let lines_of_projects: Vec<_> = projects.iter().map(|project| self.project_lines(project, cx)).collect();
-        let lines: Vec<_> = chats.iter().take(most).map(|chat| self.line(chat, cx)).collect();
+        let lines_of_projects = projects.iter().map(|project| (project.id, self.project_lines(project, cx)));
+        let lines_of_projects = in_order("projects", px(1.), lines_of_projects.collect::<Vec<_>>());
+        let lines = chats.iter().take(most).map(|chat| (chat.id, self.line(chat, cx)));
+        let lines = in_order("in-order", px(1.), lines.collect::<Vec<_>>());
         let more = is_more.then(|| {
             self.quiet_line("more-chats", "Show more", cx).on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
@@ -295,7 +300,7 @@ impl Page {
             .flex_col()
             .child(projects_heading)
             .children(no_projects)
-            .child(div().flex().flex_col().gap(px(1.)).children(lines_of_projects))
+            .child(lines_of_projects)
             .child(
                 // A chat that is dropped here leaves its project.
                 div()
@@ -308,7 +313,7 @@ impl Page {
                     .on_drop(cx.listener(|this, chat: &DraggedChat, _, cx| this.move_chat(chat.id, None, cx)))
                     .child(side_heading("Chats", cx))
                     .children(no_chats)
-                    .children(lines)
+                    .child(lines)
                     .children(more),
             )
             .children(archive.map(|line| line.mt(px(10.))))
@@ -337,9 +342,11 @@ impl Page {
         let projects: Vec<Project> =
             assistant.all_projects().iter().filter(|project| project.archived).cloned().collect();
         let chats: Vec<Conversation> = assistant.archived_chats().cloned().collect();
-        let projects: Vec<_> = projects.iter().map(|project| self.project_lines(project, cx)).collect();
-        let chats: Vec<_> = chats.iter().map(|chat| self.line(chat, cx)).collect();
-        div().flex().flex_col().gap(px(1.)).opacity(0.75).children(projects).children(chats).into_any_element()
+        let projects = projects.iter().map(|project| (project.id, self.project_lines(project, cx)));
+        let projects: Vec<_> = projects.collect();
+        let chats = chats.iter().map(|chat| (chat.id, self.line(chat, cx)));
+        let all = projects.into_iter().chain(chats);
+        div().opacity(0.75).child(in_order("archived-in-order", px(1.), all)).into_any_element()
     }
 
     /// A project, and under it its chats if somebody wants to see them.
@@ -434,8 +441,10 @@ impl Page {
             .child(tools(group, [begin, more], cx));
         let all = self.list.shows_all_of.contains(&id);
         let most = if all { chats.len() } else { IN_A_PROJECT };
-        let lines: Vec<_> =
-            if is_unfolded { chats.iter().take(most).map(|chat| self.line(chat, cx)).collect() } else { Vec::new() };
+        let lines = is_unfolded.then(|| {
+            let lines = chats.iter().take(most).map(|chat| (chat.id, self.line(chat, cx)));
+            in_order("in-order", px(1.), lines.collect::<Vec<_>>())
+        });
         let rest = (is_unfolded && chats.len() > most).then(|| {
             self.quiet_line("rest", "Show all", cx).on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
@@ -479,6 +488,17 @@ impl Page {
             ConversationState::Idle if is_new => dot(c.accent),
             ConversationState::Idle => None,
         };
+        // What the mark is about.
+        let needs: Option<SharedString> = match chat.state {
+            ConversationState::Waiting => Some(match &chat.asks {
+                Some(question) => format!("Waiting for your reply: {question}").into(),
+                None => chat.problem.clone().unwrap_or_else(|| "Waiting for your reply".into()).into(),
+            }),
+            ConversationState::Failed => {
+                Some(chat.problem.clone().unwrap_or_else(|| "Stopped with an error".into()).into())
+            }
+            ConversationState::Working | ConversationState::Idle => None,
+        };
         let time = mark.is_none().then(|| {
             let at = short_time(chat.updated_at, &ZonedDateTime::now());
             div().text_caption(&style).text_color(c.text_tertiary).child(at).into_any_element()
@@ -507,6 +527,9 @@ impl Page {
             .h(high(30.))
             .px(px(10.))
             .map(|this| self.list.keys.row(this, is_here, cx))
+            .when_some(needs, |this, needs| {
+                this.tooltip(move |window, cx| Tooltip::new(needs.clone()).build(window, cx))
+            })
             .on_drag(DraggedChat { id, title }, |chat, _, _, cx| cx.new(|_| chat.clone()))
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 if event.click_count() == 2 {

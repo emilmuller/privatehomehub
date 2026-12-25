@@ -18,18 +18,19 @@ that could be on it right now, each with a number, the sizes it can have, and wh
 sees, in which order, and how large.
 
 Choose what is worth a look at this time of the day. In the morning that is what the day brings and what to take along. \
-In the evening it is what is left of today, and tomorrow. Three to five things are right for most moments, and when only \
+In the evening it is what is left of today, and tomorrow. Four to six things are right for most moments, and when only \
 a few are worth a look, take all of those. Leave out what has little to see, and what another thing says already. The \
 most important comes first. The summary of the day greets them. When it is there, it is large and comes before \
-everything else, and the next things stand beside it.
+everything else.
 
-Sizes: a thing only has the sizes in its brackets. Small is a picture and two lines. Medium shows more, and is for the \
-one or two things they will read. Large takes the whole width, so apart from the summary choose it for one thing at most, \
-or for two when one of them is only a line, and put it last.
+Sizes: everything is on tiles that fill the page together, and a thing only has the sizes in its brackets. Small is one \
+tile, with a number, or a picture and two lines. Medium is two tiles or more. It has the details, such as the hours of \
+the weather or a list, and is for the two to four things they will read. Large fills half of the page, so apart from the \
+summary choose it for one thing at most.
 
 Background: a photo or the scene of a theme fills the screen behind everything else. It makes the page a nice place to \
 be, also on a day with a lot to do. So whenever there is something for the background, choose the one thing that fits the \
-day best. In front of it, at most two things besides the summary are medium, and the others are small.
+day best.
 
 Nobody likes a home screen that changes for no reason. When you are told what is there now, begin with those lines and \
 copy them, with the same sizes and in the same order. Then change only what the news calls for. What they have decided \

@@ -223,7 +223,7 @@ fn has_a_wiki(account: &Account) -> bool {
 }
 
 async fn is_due(account: &Account) -> anyhow::Result<bool> {
-    if !has_a_wiki(account) || !account.hub.settings.has_models() {
+    if !has_a_wiki(account) || account.models().is_empty() {
         return Ok(false);
     }
     let (is_quiet, said): (bool, i64) = sqlx::query_as(sqlx::AssertSqlSafe(format!(
@@ -478,8 +478,7 @@ impl New {
         .bind(is_private)
         .fetch_all(&account.books.pool)
         .await?;
-        let settings = &account.hub.settings;
-        let at_home = |name: &Option<String>| name.clone().filter(|name| settings.is_at_home(name));
+        let at_home = |name: &Option<String>| name.clone().filter(|name| account.is_at_home(name));
         self.model = rows.first().and_then(|(.., model, _, _)| at_home(model));
         let zone = account.zone().await?;
         let mut said = String::new();
@@ -561,9 +560,14 @@ fn beginning(text: &str, longest: usize) -> String {
 async fn at_home_for(account: &Account, people: &[Uuid]) -> anyhow::Result<Option<String>> {
     anyhow::ensure!(!people.is_empty(), "nobody is in this group any more");
     for person in account.hub.post.accounts_of(people).await? {
-        let chosen = person.books.wishes().await?.model;
-        if let Some(name) = chosen.filter(|name| account.hub.settings.is_at_home(name)) {
-            return Ok(Some(name));
+        let chosen = person.wishes().await?.model;
+        if let Some(name) = chosen.filter(|name| person.is_at_home(name)) {
+            // One that they brought is only for them.
+            let of_the_home = || account.models().into_iter().find(|one| one.choice.at_home);
+            let name = Some(name).filter(|name| account.is_at_home(name));
+            let name = name.or_else(|| of_the_home().map(|one| one.choice.name));
+            anyhow::ensure!(name.is_some(), "someone wants this to stay at home, where the home has no model");
+            return Ok(name);
         }
     }
     Ok(None)

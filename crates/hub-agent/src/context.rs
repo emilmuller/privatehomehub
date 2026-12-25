@@ -27,7 +27,7 @@ use crate::{
     skills::{self, CHARACTER, Row},
     standins::Candidate,
     tasks, tidy,
-    tools::{self, BROWSER, DATA, HOUSE, OPEN_TOOLS, Open, PLUGINS, SCREENS},
+    tools::{self, BROWSER, DATA, DESIGN, HOUSE, OPEN_TOOLS, Open, PLUGINS, SCREENS, SHOW},
     writing,
 };
 
@@ -426,8 +426,13 @@ async fn data(account: &Account, secrecy: &Secrecy, open: &Open) -> anyhow::Resu
             shared.extend(tools::known_plugins(account).map(|text| ("Plugins".to_owned(), text)));
         }
     }
+    let mut of_the_person = Topics::new();
+    if [SHOW, DESIGN, SCREENS].into_iter().any(|group| open.has(group)) {
+        shared.extend(elements(&account.home, "Saved elements for html, for everyone".into()).await);
+        of_the_person = own_elements(account, secrecy).await?;
+    }
     if !open.has(DATA) && !open.has(SCREENS) {
-        return Ok((shared, Topics::new()));
+        return Ok((shared, of_the_person));
     }
     let private = *secrecy == Secrecy::Own;
     let (home, own) = tokio::join!(tables(&account.home), tables(&account.private));
@@ -435,18 +440,18 @@ async fn data(account: &Account, secrecy: &Secrecy, open: &Open) -> anyhow::Resu
     let (same, own) = beside(&home, own);
     shared.push(("Tables in home".to_owned(), map(home, IN_MIND)));
     shared.push(("Screens in everyone's app".to_owned(), screens(&account.home).await));
-    let mut of_the_person = if private {
-        vec![
-            (PRIVATE_TABLES.to_owned(), format!("The same as in home: {same}. Others:\n\n{}", map(own, IN_MIND))),
-            ("Screens only this person has".to_owned(), screens(&account.private).await),
-        ]
+    if private {
+        let tables = format!("The same as in home: {same}. Others:\n\n{}", map(own, IN_MIND));
+        of_the_person.push((PRIVATE_TABLES.to_owned(), tables));
+        of_the_person.push(("Screens only this person has".to_owned(), screens(&account.private).await));
     } else {
         let others = match own.is_empty() {
             true => "It has no others.",
             false => "It also has others. describe_data shows them, which makes this conversation private.",
         };
-        vec![("The private database".to_owned(), format!("It has these tables like home: {same}. {others}"))]
-    };
+        of_the_person
+            .push(("The private database".to_owned(), format!("It has these tables like home: {same}. {others}")));
+    }
     of_the_person.extend(of_groups);
     Ok((shared, of_the_person))
 }
@@ -459,11 +464,15 @@ fn beside(home: &[String], own: Vec<String>) -> (String, Vec<String>) {
     (names, own)
 }
 
+/// Whether a conversation may know what is in this group.
+fn is_known(secrecy: &Secrecy, group: Uuid) -> bool {
+    secrecy.clone().and(Audience::Circle(group).into()) == *secrecy
+}
+
 /// What the groups of this person have, as far as the conversation may know. Until then, only that there are some.
 async fn of_groups(account: &Account, secrecy: &Secrecy, home: &[String]) -> anyhow::Result<Vec<(String, String)>> {
     let names = account.groups.names().await?;
-    let is_known = |id: Uuid| secrecy.clone().and(Audience::Circle(id).into()) == *secrecy;
-    let (known, hidden): (Vec<_>, Vec<_>) = names.all().iter().partition(|group| is_known(group.id));
+    let (known, hidden): (Vec<_>, Vec<_>) = names.all().iter().partition(|group| is_known(secrecy, group.id));
     let mut topics = Vec::new();
     for group in known {
         let audience = Audience::Circle(group.id);
@@ -576,10 +585,30 @@ async fn screens(space: &Space) -> String {
         tracing::warn!("The screens could not be listed: {error}");
         vec![]
     });
-    if all.is_empty() {
-        return NONE.into();
+    let all = all.iter().filter(|screen| tools::element_tag(screen).is_none());
+    let lines: Vec<_> = all.map(|screen| format!("- {}: {}", screen.name, screen.about)).collect();
+    if lines.is_empty() { NONE.into() } else { short(lines, 4000) }
+}
+
+/// The elements that only this person or one of their groups has, as far as the conversation may know.
+async fn own_elements(account: &Account, secrecy: &Secrecy) -> anyhow::Result<Topics> {
+    let mut topics = Topics::new();
+    if *secrecy == Secrecy::Own {
+        topics.extend(elements(&account.private, "Saved elements for html, only for this person".into()).await);
     }
-    short(all.iter().map(|screen| format!("- {}: {}", screen.name, screen.about)).collect(), 4000)
+    let names = account.groups.names().await?;
+    for group in names.all().iter().filter(|group| is_known(secrecy, group.id)) {
+        let audience = Audience::Circle(group.id);
+        let title = format!("Saved elements for html in {}", names.of(audience));
+        topics.extend(elements(&account.space(audience).await?, title).await);
+    }
+    Ok(topics)
+}
+
+/// The elements that the AI has saved there. Nothing if there are none.
+async fn elements(space: &Space, title: String) -> Option<(String, String)> {
+    let all = tools::known_elements(&space.home).await;
+    (!all.is_empty()).then(|| (title, short(all, 3000)))
 }
 
 fn short(lines: Vec<String>, most: usize) -> String {
@@ -811,7 +840,7 @@ fn message(body: &Body) -> Option<Message> {
                 topics.join("\n\n")
             )))
         }
-        Body::Person { content, note } => {
+        Body::Person { content, note, .. } => {
             let note = hub_ai::Content::Text { text: note.clone() };
             let content = content.iter().map(|content| match content {
                 Content::Text { text } => hub_ai::Content::Text { text: text.clone() },
@@ -877,7 +906,7 @@ pub fn most(model: &Model, after_a_pause: bool) -> usize {
 
 /// Replaces the older part of a conversation by notes. None when there is nothing to leave out.
 pub async fn summarise(hub: &Shared, who: &Candidate, path: &[Entry]) -> hub_ai::Result<Option<(Body, Reply)>> {
-    let (model, _) = who;
+    let model = &who.model;
     const KEEP: usize = 20_000;
     let keep = KEEP.min(room(model) / 4);
     let start = path.iter().rposition(|entry| matches!(entry.body, Body::Summary { .. }));
@@ -946,7 +975,7 @@ pub async fn summarise(hub: &Shared, who: &Candidate, path: &[Entry]) -> hub_ai:
 /// A step as text for whoever writes the notes. Long results matter less than what was made of them.
 fn told(body: &Body) -> Option<String> {
     Some(match body {
-        Body::Person { content, note } => format!("{note} Person: {}", text_of(content)),
+        Body::Person { content, note, .. } => format!("{note} Person: {}", text_of(content)),
         Body::Notice { text, note } => format!("{note} Hub: {}", tools::cut(text, 4000)),
         Body::Ai { reply, .. } => {
             let calls = reply
@@ -1012,7 +1041,7 @@ mod tests {
     }
 
     fn person(text: &str) -> Body {
-        Body::Person { content: vec![Content::Text { text: text.into() }], note: String::new() }
+        Body::Person { content: vec![Content::Text { text: text.into() }], note: String::new(), pressed: None }
     }
 
     #[test]

@@ -665,7 +665,7 @@ impl Render for Choosing {
             .busy(self.saving)
             .disabled(self.chosen.is_none() || self.opening.is_some())
             .on_click(cx.listener(|this, _, window, cx| this.save(window, cx)));
-        let cancel = Button::new("cancel", "Cancel").on_click(|_, window, cx| close_dialog(window, cx));
+        let cancel = Button::cancel("cancel").on_click(|_, window, cx| close_dialog(window, cx));
         let has_picture = self.subject.person.filter(|person| Faces::knows(*person, cx) && self.chosen.is_none());
         let remove = has_picture.map(|person| {
             Button::new("remove", "Remove picture")

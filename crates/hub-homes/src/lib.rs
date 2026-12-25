@@ -21,8 +21,11 @@
 //! - [`Homes::learn`] to look at what changed there, and keep a copy that is always right in the end,
 //! - [`Homes::flow`] for packets that may get lost, for calls.
 //!
+//! And because people should know what leaves their home, it says so with [`Homes::gave`] and [`Homes::sent`].
+//!
 //! The hub only goes out into the internet while it is connected with somebody or has an open invitation.
 
+mod activity;
 mod door;
 mod learn;
 mod routes;
@@ -51,7 +54,7 @@ use axum::{
 use futures::{FutureExt, StreamExt, future::BoxFuture, stream};
 use hub_bridge::{Bridge, BridgeError, Doorkeeper, LAST_WORDS, Place, Reach, Welcome};
 use hub_crypto::secret::new_secret;
-use hub_home::{Circles, Home};
+use hub_home::{Circles, Home, Journal};
 use hub_live::{Live, To};
 use hub_protocol::{
     Audience, HubKey, Problem, ProblemCode, clean_name,
@@ -68,6 +71,7 @@ use sqlx::PgPool;
 use tokio::sync::{Notify, broadcast, oneshot};
 use uuid::Uuid;
 
+pub use activity::{Content, Gave, Parcel};
 pub use door::{FromHome, between_homes};
 pub use hub_bridge::{Flow, FlowSender, Reach as HowFar, Relays};
 pub use routes::router;
@@ -172,6 +176,7 @@ struct Inner {
     vault: Vault,
     home: Home,
     circles: Circles,
+    journal: Journal,
     live: Live,
     identity: Arc<HubIdentity>,
     /// What the network layer knows this hub by.
@@ -194,6 +199,7 @@ struct Inner {
     learning: Mutex<HashMap<(Uuid, String), Arc<Notify>>>,
     /// Homes that somebody brings the waiting requests to, and whether there are more by now.
     delivering: Mutex<HashMap<Uuid, bool>>,
+    today: Mutex<activity::Today>,
 }
 
 /// Keeps the bridge open for as long as it is there.
@@ -229,11 +235,16 @@ fn fingerprint(secret: &str) -> Vec<u8> {
     digest(&SHA256, secret.as_bytes()).as_ref().to_vec()
 }
 
+/// Somebody whom another home can find.
+fn findable<'a>(person: &'a str, name: &'a str, by: Uuid) -> Share<'a> {
+    Share { area: PEOPLE, item: person, label: name, by, audience: Audience::Home, access: Access::Read, shows: &[] }
+}
+
 impl Homes {
     pub async fn open(
         pool: PgPool,
         vault: Vault,
-        (home, circles): (Home, Circles),
+        (home, circles, journal): (Home, Circles, Journal),
         live: Live,
         identity: HubIdentity,
         secret: [u8; 32],
@@ -245,6 +256,7 @@ impl Homes {
             vault,
             home,
             circles,
+            journal,
             live,
             identity: Arc::new(identity),
             secret,
@@ -259,6 +271,7 @@ impl Homes {
             telling: Mutex::default(),
             learning: Mutex::default(),
             delivering: Mutex::default(),
+            today: Mutex::default(),
         }));
         homes.remember().await?;
         Ok(homes)
@@ -408,13 +421,23 @@ impl Homes {
     // Who may see what
 
     pub async fn share(&self, home: Uuid, share: Share<'_>) -> Result<()> {
+        let earlier = self.0.store.given(home, share.area, share.item).await?;
+        if self.share_quietly(home, share).await? {
+            self.note_shared(home, &share, earlier).await;
+        }
+        Ok(())
+    }
+
+    /// Answers whether anything about it is new.
+    async fn share_quietly(&self, home: Uuid, share: Share<'_>) -> Result<bool> {
         self.key(home)?;
-        if self.0.store.share(home, &share).await? {
+        let is_new = self.0.store.share(home, &share).await?;
+        if is_new {
             self.changed();
             self.tell(home, share.area);
             self.tell(home, SHARED);
         }
-        Ok(())
+        Ok(is_new)
     }
 
     /// For something that people call something else now.
@@ -426,22 +449,25 @@ impl Homes {
     }
 
     pub async fn stop_sharing(&self, home: Uuid, area: &str, item: &str) -> Result<()> {
-        if self.0.store.stop_sharing(home, area, item).await? {
-            self.changed();
-            self.tell(home, area);
-            self.tell(home, SHARED);
-        }
+        let stopped = self.0.store.stop_sharing(Some(home), area, item).await?;
+        self.note_all_stopped(stopped, false).await;
         Ok(())
     }
 
     /// For something that is gone.
     pub async fn stop_sharing_everywhere(&self, area: &str, item: &str) -> Result<()> {
-        for home in self.0.store.stop_sharing_everywhere(area, item).await? {
-            self.changed();
-            self.tell(home, area);
-            self.tell(home, SHARED);
-        }
+        let stopped = self.0.store.stop_sharing(None, area, item).await?;
+        self.note_all_stopped(stopped, true).await;
         Ok(())
+    }
+
+    async fn note_all_stopped(&self, stopped: Vec<ShareRow>, is_gone: bool) {
+        for share in stopped {
+            self.changed();
+            self.tell(share.home, &share.area);
+            self.tell(share.home, SHARED);
+            self.note_stopped(share, is_gone).await;
+        }
     }
 
     /// Which of the connected homes may see what of one area.
@@ -475,28 +501,17 @@ impl Homes {
             return self.stop_sharing(home, PEOPLE, &person.to_string()).await;
         }
         let person = self.0.home.person(person).await?.ok_or(HomesError::NotFound)?;
-        self.let_people_find(home, account, &[person.id]).await
+        self.share(home, findable(&person.id.to_string(), &person.name, account)).await
     }
 
-    async fn let_people_find(&self, home: Uuid, by: Uuid, find: &[Uuid]) -> Result<()> {
-        for person in self.0.home.people().await?.into_iter().filter(|person| find.contains(&person.id)) {
-            let item = person.id.to_string();
-            let access = Access::Read;
-            self.share(
-                home,
-                Share {
-                    area: PEOPLE,
-                    item: &item,
-                    label: &person.name,
-                    by,
-                    audience: Audience::Home,
-                    access,
-                    shows: &[],
-                },
-            )
-            .await?;
+    /// Answers with their names.
+    async fn let_people_find(&self, home: Uuid, by: Uuid, find: &[Uuid]) -> Result<Vec<String>> {
+        let mut people = self.0.home.people().await?;
+        people.retain(|person| find.contains(&person.id));
+        for person in &people {
+            self.share_quietly(home, findable(&person.id.to_string(), &person.name, by)).await?;
         }
-        Ok(())
+        Ok(people.into_iter().map(|person| person.name).collect())
     }
 
     /// Everybody in connected homes who can be found from here.
@@ -610,6 +625,7 @@ impl Homes {
                 None if bridge.as_ref().is_some_and(|bridge| bridge.is_here(home.key.0)) => HomeState::Here,
                 None => HomeState::Away { since: home.seen_at.map(|at| at.to_jiff()) },
             },
+            way: bridge.as_ref().and_then(|bridge| bridge.way(home.key.0)),
             people: people.remove(&home.id).unwrap_or_default(),
             shares: shares.remove(&home.id).unwrap_or_default(),
             received: received.remove(&home.id).unwrap_or_default(),
@@ -730,7 +746,7 @@ impl Homes {
             }
             other => other?,
         };
-        let id = self.now_connected(hub, theirs, by, find).await?;
+        let id = self.now_connected(hub, theirs, by, find, false).await?;
         // Only now do both know each other. Should this get lost, the next connection makes up for it.
         self.post::<()>(id, "/ready", &())
             .await
@@ -739,17 +755,36 @@ impl Homes {
         Ok(id)
     }
 
-    async fn now_connected(&self, hub: HubKey, theirs: Card, by: Uuid, find: &[Uuid]) -> Result<Uuid> {
+    async fn now_connected(
+        &self,
+        hub: HubKey,
+        theirs: Card,
+        by: Uuid,
+        find: &[Uuid],
+        is_invited: bool,
+    ) -> Result<Uuid> {
         let name = clean_name(&theirs.name).map_err(|_| HomesError::Nonsense)?;
         let id = self.0.store.connect(hub, &name, &theirs.place, by).await?;
         self.remember().await?;
         let find = self.may_let_find(by, find).await?;
-        self.let_people_find(id, by, &find).await?;
+        let found = self.let_people_find(id, by, &find).await?;
         self.changed();
         if let Ok(bridge) = self.bridge() {
             bridge.keep(hub, theirs.place);
         }
+        let inviter = if is_invited { Some(self.name_of(by).await?) } else { None };
+        self.note_connected(id, inviter.as_deref(), &found).await;
         Ok(id)
+    }
+
+    /// What somebody with an account here is called.
+    async fn name_of(&self, account: Uuid) -> Result<String> {
+        let person = self.0.vault.owners().await?.into_iter().find(|(owner, _)| *owner == account);
+        let person = match person {
+            Some((_, person)) => self.0.home.person(person).await?,
+            None => None,
+        };
+        Ok(person.map_or_else(|| "your home".into(), |person| person.name))
     }
 
     /// Another hub shows an invitation of ours.
@@ -757,7 +792,7 @@ impl Homes {
         let accepted = self.0.store.accept(&fingerprint(&meet.secret), hub).await?;
         let accepted = accepted.ok_or(HomesError::LinkNotValid)?;
         let mine = self.card(self.bridge()?.place()).await?;
-        self.now_connected(hub, meet.card, accepted.by, &accepted.find).await?;
+        self.now_connected(hub, meet.card, accepted.by, &accepted.find, true).await?;
         Ok(mine)
     }
 
@@ -778,18 +813,21 @@ impl Homes {
         let found = self.0.store.homes().await?.into_iter().find(|known| known.id == home);
         let hub = found.ok_or(HomesError::NotFound)?.key.0;
         // From here on they get nothing any more, whatever else goes wrong.
-        let was_connected = self.known(hub).is_some();
+        let was_connected = self.known(hub);
         self.0.store.remove(home).await?;
         self.remember().await?;
         self.changed();
         if let Ok(bridge) = self.bridge() {
-            if was_connected && bridge.is_here(hub) {
+            if was_connected.is_some() && bridge.is_here(hub) {
                 let too_long = tokio::time::sleep(Duration::from_secs(3));
                 _ = self.ask_hub(hub, json("/goodbye", Vec::new())?, too_long).await;
             }
             bridge.forget(hub);
         }
         _ = self.0.news.send(HomeNews::Ended(home));
+        if let Some(home) = was_connected {
+            self.note_ended(&home, false).await;
+        }
         self.tend().await;
         Ok(())
     }
@@ -801,6 +839,7 @@ impl Homes {
         self.remember().await?;
         self.changed();
         _ = self.0.news.send(HomeNews::Ended(home.id));
+        self.note_ended(&home, true).await;
         if let Ok(bridge) = self.bridge() {
             bridge.forget(hub);
         }

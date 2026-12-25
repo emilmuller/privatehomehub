@@ -173,9 +173,22 @@ fn nonsense_is_refused() {
 
 /// Reads a text on Tuesday, 22 December 2026 at half past two.
 fn read(text: &str) -> (String, hub_protocol::calendar::EventDraft) {
-    let person = |id, name: &str, birthday| KnownPerson { id: Uuid::from_u128(id), name: name.into(), birthday };
-    let people =
-        [person(1, "Emma Møller", Some(date(2018, 5, 4))), person(2, "Anna Berg", None), person(3, "Anna Lund", None)];
+    let person = |id, name: &str, birthday| KnownPerson {
+        id: Uuid::from_u128(id),
+        name: name.into(),
+        birthday,
+        is_contact: id > 10,
+    };
+    let people = [
+        person(1, "Emma Møller", Some(date(2018, 5, 4))),
+        person(2, "Anna Berg", None),
+        person(3, "Anna Lund", None),
+        person(11, "Selma Vik", None),
+        person(12, "May Dahl", None),
+        person(13, "Emma Strand", None),
+        person(14, "Dag Holm", None),
+        person(15, "Oslo Dental", None),
+    ];
     let typed = ReadText {
         text: text.into(),
         now: "2026-12-22T14:30".parse().unwrap(),
@@ -237,4 +250,29 @@ fn people_are_recognised_when_it_is_clear_who() {
     // There are two called Anna.
     assert!(read("Dentist with Anna tomorrow at 10").1.people.is_empty());
     assert_eq!(read("Dentist with Anna Lund tomorrow at 10").1.people, [Uuid::from_u128(3)]);
+}
+
+#[test]
+fn contacts_come_along_when_something_is_with_them() {
+    let mut wrong = Vec::new();
+    for (text, people, guests) in [
+        ("Lunch with Selma on Friday at 12", vec![], vec!["Selma Vik"]),
+        ("Lunsj med Selma og Dag på fredag kl 12", vec![], vec!["Selma Vik", "Dag Holm"]),
+        ("Dinner with Emma, Selma and May on Friday", vec![1], vec!["Selma Vik", "May Dahl"]),
+        // Whoever lives here is meant before somebody else with the same first name.
+        ("Dinner with Emma on Friday", vec![1], vec![]),
+        ("Dinner with Emma Strand on Friday", vec![], vec!["Emma Strand"]),
+        ("Holiday in May", vec![], vec![]),
+        ("Write to Selma on Friday", vec![], vec![]),
+        ("Leo to the dentist at Oslo Dental tomorrow at 9", vec![], vec![]),
+    ] {
+        let (summary, draft) = read(text);
+        let found: Vec<&str> = draft.guests.iter().map(|guest| guest.name.as_str()).collect();
+        if draft.people != people.into_iter().map(Uuid::from_u128).collect::<Vec<_>>() || found != guests {
+            wrong.push(format!("{text}: {summary}, with {:?} and {found:?}", draft.people));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    let (summary, _) = read("Lunch with May on Friday at 12");
+    assert_eq!(summary, "Lunch with May | 2026-12-25T12:00:00..2026-12-25T13:00:00 | once | ");
 }

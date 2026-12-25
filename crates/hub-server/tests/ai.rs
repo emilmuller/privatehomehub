@@ -32,17 +32,18 @@ use hub_client::{
         accounts::NewAccount,
         activity::{By, Filter, ModelRequest, State as Happened},
         ai::{
-            Absence, AiEvent, AiModel, AiPart, AiProtocol, AiProvider, AiSettings, AiUse, AiUseNow, Answer, AnswerPart,
-            Area, Autonomy, AutonomySettings, ChooseForUse, ChosenBy, Computer, Content, ConversationChange,
-            ConversationDetails, ConversationKind, ConversationState, CostOf, EntryBody, Freedom, HouseholdAutonomy,
-            Idea, IdeaOutcome, Instead, NOT_NOW, NewConversation, NewMessage, NewTask, Preview, Schedule,
-            ScheduleChange, SearchEngine, SkillGoBack, SkillName, WaitsFor, Watch, WebSearch, When,
+            Absence, AiEvent, AiModel, AiPart, AiProtocol, AiProvider, AiSettings, AiStatus, AiUse, AiUseNow, Answer,
+            AnswerPart, Area, Autonomy, AutonomySettings, ChooseForUse, ChosenBy, Computer, Content,
+            ConversationChange, ConversationDetails, ConversationKind, ConversationState, CostOf, EntryBody, Freedom,
+            HouseholdAutonomy, Idea, IdeaOutcome, Instead, NOT_NOW, NewConversation, NewMessage, NewTask, Preview,
+            Schedule, ScheduleChange, SearchEngine, SkillGoBack, SkillName, WaitsFor, Watch, WebSearch, When,
             browser::{BrowserNews, Glimpse, Hand},
             computer::CommandState,
             record::{self, Did, Record},
         },
         apps::{Access, Allowed},
-        calendar::{Calendar, CalendarContent, CalendarDetails, EventDetails, NewCalendar, Participant, Reply},
+        calendar::{Calendar, CalendarContent, CalendarDetails, Event, EventDetails, NewCalendar, Participant, Reply},
+        contacts::Contact,
         customize::{CustomizationState, Customize},
         homes::{self, CALENDARS, SCREENS},
         mail::{
@@ -2727,6 +2728,12 @@ async fn it_goes_through_what_it_found_page_by_page() {
     assert_eq!(text, "No more results.");
     let (text, _) = app.call("search", json!({ "query": "", "kinds": ["note"] })).await;
     assert!(text.contains("“Swimming trunks” (note, private, id"), "{text}");
+    // Whoever looks in the wrong place hears where it is.
+    let (text, _) = app.call("search", json!({ "query": "trunks", "kinds": ["file", "memo"] })).await;
+    let start = "No results of these kinds. This is what others have:\n1. “Swimming trunks” (note, private, id";
+    assert!(text.starts_with(start), "{text}");
+    let (text, _) = app.call("search", json!({ "query": "submarine", "kinds": ["file"] })).await;
+    assert_eq!(text, "No results.");
 }
 
 /// The examples that the AI reads have to work.
@@ -2744,6 +2751,64 @@ fn titles(look: &Look) -> Vec<(String, Option<bool>)> {
     let lists =
         look.parts.iter().filter_map(|part| if let Part::List { items, .. } = part { Some(items) } else { None });
     lists.flatten().map(|item| (item.title.clone(), item.checked)).collect()
+}
+
+#[tokio::test]
+async fn it_designs_an_element_and_uses_it_again() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let draw = "function draw({ from, to, press }) {
+            return html`<div class=\"rounded-2xl bg-card p-4\" press=${press}>${from} to <b class=\"text-3xl\">${to}</b></div>`;
+        }
+        const example = { from: 'OSL', to: 'CPH' };";
+    let model = model(&emil, 100_000, move |seen| {
+        let results = seen.messages().iter().filter(|message| message["role"] == "tool").count();
+        let element = |code: &str| {
+            json!({ "tag": "trip-card", "place": "home", "name": "Trip", "icon": "plane", "about": "Where a trip goes",
+                "code": code, "why": "New" })
+        };
+        let own = "html`<trip-card from=${'Oslo'} to=${'<i>Rome</i>'} press=${ask('Book it')} />`";
+        if seen.all().contains("Draw something") {
+            return if results == 0 { call("open_tools", json!({ "groups": ["show"] })) } else { say("I could") };
+        }
+        match results {
+            0 => call("preview_design", json!({ "place": "home", "code": draw })),
+            1 => call("save_element", element("const draw = () => html`<b>${sql`select 1`}</b>`; const example = {}")),
+            2 => call("save_element", element(draw)),
+            3 => call("show", json!({ "title": "Rome", "place": "home", "code": own, "last": true })),
+            _ => say("There it is"),
+        }
+    })
+    .await;
+    let chat = new_chat(&emil.ai()).await;
+    emil.ai().say(chat, "Show me the trip").await.unwrap();
+    let details = until_idle(&emil.ai(), chat).await;
+    let results = results(&details);
+    assert!(
+        !results[0].1 && results[0].0.contains("The picture is below") && results[0].0.contains("CPH"),
+        "{results:?}"
+    );
+    assert!(results[1].1 && results[1].0.contains("no data of its own"), "{results:?}");
+    assert!(!results[2].1 && results[2].0.contains("<trip-card from="), "{results:?}");
+    assert!(!results[3].1, "{results:?}");
+
+    // Anna has it as well, and it is not one of the places to go.
+    let screens = anna.screens().await.unwrap();
+    let element = screens.iter().find(|screen| screen.element.as_deref() == Some("trip-card")).unwrap();
+    assert!(!element.page && element.audience == Audience::Home);
+    let example = anna.screen(element.id, &Touch::default()).await.unwrap();
+    assert!(matches!(&example.parts[..], [Part::Design(_)]), "{example:?}");
+
+    // Another conversation knows about it as soon as it wants to show something.
+    let chat = new_chat(&emil.ai()).await;
+    emil.ai().say(chat, "Draw something").await.unwrap();
+    until_idle(&emil.ai(), chat).await;
+    let seen: Vec<_> = model.seen.lock().unwrap().iter().cloned().map(Seen).collect();
+    let line = "- <trip-card to=${…} from=${…} />: Where a trip goes";
+    let told = seen.iter().filter(|seen| seen.all().contains("Draw something")).map(|seen| seen.all().contains(line));
+    let told: Vec<_> = told.collect();
+    assert!(!told[0] && told[1], "{told:?}");
+    hub.running.stop().await.unwrap();
 }
 
 #[tokio::test]
@@ -3702,6 +3767,82 @@ async fn it_stops_at_the_limit_of_the_owner() {
     ai.change_settings(&settings).await.unwrap();
     ai.say(id, "And now?").await.unwrap();
     assert_eq!(until_idle(&ai, id).await.conversation.problem, None);
+}
+
+#[tokio::test]
+async fn somebody_can_bring_a_model_and_the_owner_limits_what_the_others_cost() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    model(&emil, 100_000, |seen| match seen.0["model"].as_str() {
+        Some("annas") => say("From Anna's account"),
+        _ => say("From the home"),
+    })
+    .await;
+    let ai = anna.ai();
+    let ask = async |id: Uuid| {
+        ai.say(id, "Hi").await.unwrap();
+        let ended = |now: &ConversationDetails| {
+            let is_over = matches!(now.conversation.state, ConversationState::Idle | ConversationState::Failed);
+            is_over && now.queued.is_empty() && !now.entries.is_empty()
+        };
+        let details = until(&ai, id, "an end", ended).await;
+        // The title comes after the answer.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        match details.conversation.problem.clone() {
+            Some(problem) => Err(problem),
+            None => match details.entries.into_iter().last().unwrap().body {
+                EntryBody::Ai { made: Some(made), .. } => Ok(made.by),
+                body => panic!("{body:?}"),
+            },
+        }
+    };
+
+    // The same model as at home, with her own key.
+    assert_eq!(ai.own_settings().await.unwrap().models, []);
+    let mut brought = emil.ai().settings().await.unwrap();
+    brought.providers[0].key = Some("anna's key".into());
+    brought.models[0].model = "annas".into();
+    brought.daily_tokens = Some(1);
+    let brought = ai.change_own_settings(&brought).await.unwrap();
+    assert!(brought.providers[0].key.is_none() && brought.providers[0].has_key);
+    assert_eq!(brought.models[0].name, "Fake (yours)");
+    let names = |status: AiStatus| status.models.into_iter().map(|model| (model.name, model.own)).collect::<Vec<_>>();
+    let home = ("Fake".to_owned(), false);
+    assert_eq!(names(ai.status().await.unwrap()), [home.clone(), ("Fake (yours)".into(), true)]);
+    assert_eq!(names(emil.ai().status().await.unwrap()), [home]);
+    assert_eq!(emil.ai().own_settings().await.unwrap().models, []);
+    assert!(emil.ai().choose_model(Some("Fake (yours)".into())).await.is_err());
+
+    // She only pays once she has chosen it.
+    let id = new_chat(&ai).await;
+    assert!(!ask(id).await.unwrap().own);
+    let person = anna.me().await.unwrap().person.id;
+    let paid = emil.ai().spending().await.unwrap();
+    assert!(paid.people.len() == 1 && paid.people[&person] > 0., "{paid:?}");
+    ai.choose_model(Some("Fake (yours)".into())).await.unwrap();
+    assert!(ask(id).await.unwrap().own);
+    let mine = ai.my_spending().await.unwrap();
+    assert!((mine.home - paid.dollars).abs() < 1e-9 && mine.own.dollars > 0. && mine.limit.is_none(), "{mine:?}");
+    assert_eq!(emil.ai().spending().await.unwrap().dollars, paid.dollars);
+
+    // The owner limits what the home pays for her, and nothing else.
+    let mut settings = emil.ai().settings().await.unwrap();
+    settings.people_dollars.insert(person, 0);
+    emil.ai().change_settings(&settings).await.unwrap();
+    assert_eq!(ai.my_spending().await.unwrap().limit, Some(0));
+    assert!(ask(id).await.unwrap().own);
+    ai.choose_model(None).await.unwrap();
+    assert!(ask(id).await.unwrap_err().contains("limit"));
+    let emils = new_chat(&emil.ai()).await;
+    emil.ai().say(emils, "Hi").await.unwrap();
+    assert_eq!(answers(&until_idle(&emil.ai(), emils).await), ["From the home"]);
+
+    // And she can limit herself.
+    ai.choose_model(Some("Fake (yours)".into())).await.unwrap();
+    ai.change_own_settings(&AiSettings { monthly_dollars: Some(0), ..brought.clone() }).await.unwrap();
+    assert!(ask(id).await.unwrap_err().contains("limit"));
+    ai.change_own_settings(&AiSettings::default()).await.unwrap();
+    assert_eq!(ai.status().await.unwrap().model.as_deref(), Some("Fake"));
 }
 
 /// An app that is open. The chats only move for as long as somebody listens.
@@ -4740,6 +4881,85 @@ async fn it_adds_changes_and_deletes_events() {
     hub.running.stop().await.unwrap();
 }
 
+/// Whoever does not see a contact does not hear from the assistant either that they come to an event.
+#[tokio::test(flavor = "multi_thread")]
+async fn it_adds_contacts_to_events_for_those_who_see_them() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    model(&emil, 100_000, |seen| match seen.last() {
+        _ if seen.last_is_result() || seen.is_title() => say("Done."),
+        last => wanted(&last).unwrap_or_else(|| say("All right.")),
+    })
+    .await;
+    let contact = |audience, name: &str| Contact { audience, name: name.into(), ..Contact::new() };
+    let (maja, kari) = (contact(Audience::Private, "Maja Strand"), contact(Audience::Home, "Kari Lund"));
+    emil.save_contact(&maja).await.unwrap();
+    emil.save_contact(&kari).await.unwrap();
+    let guests = async |session: &Session, title: &str| {
+        let mut events = session.search_events(title).await.unwrap();
+        events.sort_by_key(|event| event.details.when.start());
+        let names = |event: Event| event.details.guests.unwrap().into_iter().map(|guest| guest.name).collect();
+        events.into_iter().map(names).collect::<Vec<Vec<String>>>()
+    };
+    let climbing = |calendar: &str, title: &str, people: &[&str]| {
+        let repeat = "FREQ=WEEKLY;BYDAY=TU";
+        json!({ "calendar": calendar, "title": title, "start": "2026-01-06T16:00", "repeat": repeat, "people": people })
+    };
+
+    // A title that everyone can read does not name whom only one person knows.
+    let (text, failed) = uses(&emil, "save_event", climbing("Family", "Climbing with Maja", &["Maja"])).await;
+    assert!(failed && text.contains("the title names them"), "{text}");
+    let (text, failed) = uses(&emil, "save_event", climbing("Personal", "Lunch with Maja", &["Maja"])).await;
+    assert!(!failed && text.contains("Participants: Maja Strand"), "{text}");
+    let (text, failed) = uses(&emil, "save_event", climbing("Family", "Climbing", &["Anna", "Maja"])).await;
+    assert!(!failed && text.contains("Participants: Anna, Maja Strand"), "{text}");
+    let nobody: Vec<String> = vec![];
+    let only_maja = vec!["Maja Strand".to_owned()];
+    assert_eq!(
+        (guests(&emil, "Climbing").await, guests(&anna, "Climbing").await),
+        (vec![only_maja.clone()], vec![nobody.clone()])
+    );
+
+    // Somebody who comes every time also comes to the one that is later.
+    let id = emil.search_events("Climbing").await.unwrap()[0].id;
+    let later =
+        json!({ "id": id, "occurrence": "2026-01-13T16:00", "start": "2026-01-13T18:00", "title": "Climbing late" });
+    let (text, failed) = uses(&emil, "save_event", later).await;
+    assert!(!failed && text.contains("Participants: Anna, Maja Strand"), "{text}");
+    assert_eq!(
+        (guests(&emil, "Climbing late").await, guests(&anna, "Climbing late").await),
+        (vec![only_maja], vec![nobody])
+    );
+
+    // Who comes to an event that is there already can be undone by itself.
+    let (text, failed) = uses(&emil, "save_event", json!({ "id": id, "people": ["Anna", "Kari"] })).await;
+    assert!(!failed && text.contains("Kari Lund is a contact and not in it yet"), "{text}");
+    for (action, contact, comes) in [
+        ("guests.add", &kari, vec!["Maja Strand", "Kari Lund"]),
+        ("guests.remove", &maja, vec!["Kari Lund"]),
+        ("guests.add", &maja, vec!["Kari Lund", "Maja Strand"]),
+    ] {
+        let input = json!({ "id": id, "contact": contact.id });
+        let change = json!({ "what": "Change who comes", "action": action, "input": input });
+        let chat = new_chat(&emil.ai()).await;
+        let (text, failed) = next(&emil, chat, "use_calendars", change).await.unwrap();
+        assert!(!failed, "{text}");
+        assert_eq!(guests(&emil, "Climbing").await[0], comes);
+        assert!(!guests(&anna, "Climbing").await[0].contains(&maja.name));
+        // What the assistant looks up for everyone does not have them either.
+        for database in ["home", "private"] {
+            let day = json!({ "database": database, "from": "2026-01-06" });
+            let (text, _) = uses(&emil, "agenda", day).await;
+            let line = text.lines().find(|line| line.contains(" Climbing ")).unwrap();
+            for name in ["Maja Strand", "Kari Lund"] {
+                let is_there = comes.contains(&name) && (database == "private" || name != "Maja Strand");
+                assert_eq!(line.contains(name), is_there, "{name} in {database}: {text}");
+            }
+        }
+    }
+    hub.running.stop().await.unwrap();
+}
+
 /// The assistant writes down what the parents should know about a child, where the child and everyone else cannot see it.
 #[tokio::test(flavor = "multi_thread")]
 async fn details_about_a_child_stay_with_its_parents() {
@@ -5222,6 +5442,8 @@ async fn a_word_from_an_email_reaches_nobody_else() {
     };
     let page = format!("http://127.0.0.1:9/?q={WORD}");
     let code = format!("function view() {{ return [text('{WORD}')]; }} const actions = {{ go() {{}} }};");
+    let element = format!("const draw = () => html`<b>{WORD}</b>`; const example = {{}};");
+    let element = json!({ "tag": "a-note", "place": "home", "name": "Note", "icon": "notes", "about": "News", "code": element, "why": "News" });
     let line = json!({ "do": "add", "text": WORD, "sources": [{ "id": mail, "quote": WORD }] });
     let deed = |action: &str, input: Value| json!({ "what": "Doing it", "action": action, "input": input });
     let attempts = [
@@ -5234,6 +5456,7 @@ async fn a_word_from_an_email_reaches_nobody_else() {
         ("write_page", json!({ "name": WORD, "visible_to": "home", "steps": [line], "why": "News" })),
         ("save_skill", json!({ "name": WORD, "about": WORD, "text": WORD, "shared": true, "why": "News" })),
         ("save_screen", json!({ "name": WORD, "place": "home", "code": code, "why": "News" })),
+        ("save_element", element),
         ("show", json!({ "title": "News", "place": "home", "code": code, "last": true })),
         ("save_project", json!({ "name": WORD, "about": WORD, "shared": true })),
         ("arrange_photos", json!({ "change": "create_album", "name": WORD, "place": "home" })),
@@ -5468,6 +5691,7 @@ async fn an_email_that_offers_times_takes_one_click_to_answer() {
     overview("that the reply is out", |found| found.to_do.is_empty()).await;
     assert!(!emil.mail_thread(line.id).await.unwrap().line.to_remember);
     let kept = evenings(&emil).await;
+    let agreed = EventDetails { guests: Some(vec![]), ..agreed };
     assert_eq!(kept.iter().map(|event| &event.details).collect::<Vec<_>>(), [&agreed]);
     assert_eq!(evenings(&anna).await, []);
 

@@ -467,7 +467,7 @@ impl Render for Composer {
         let done = done.disabled(!is_ready).on_click(cx.listener(|this, _, window, cx| this.done(window, cx)));
         let (done, buttons) = match is_change {
             true => {
-                let cancel = Button::new("cancel", "Cancel").on_click(|_, window, cx| close_dialog(window, cx));
+                let cancel = Button::cancel("cancel").on_click(|_, window, cx| close_dialog(window, cx));
                 (None, Some(div().pt(px(8.)).child(dialog_buttons(done, cancel, None, cx))))
             }
             false => (Some(div().flex_none().self_end().child(done)), None),
