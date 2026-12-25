@@ -254,8 +254,8 @@ impl Job for OpenTools {
         let mut text = format!("These are ready to use now: {}", names.join(", "));
         if names.contains(&<computer::RunCommand as Job>::NAME) {
             // How commands are written depends on the computer.
-            let computer = work.account.give_folder(&work.talk, None).await?;
-            text = format!("{text}\n\n{}", computer::described(work, &computer).await?);
+            let place = work.account.place_for(&work.talk).await?;
+            text = format!("{text}\n\n{}", computer::described(place));
         }
         Ok(text.into())
     }

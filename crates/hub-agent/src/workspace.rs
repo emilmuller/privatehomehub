@@ -47,20 +47,17 @@ impl Account {
 
     async fn new_folder(&self, talk: &Talk, on: Option<Uuid>) -> Result<Computer, NotDone> {
         let known = self.known_computers().await?;
-        let is_from_here = |computer: &KnownComputer| talk.written_on == Some(computer.id);
-        let mut usable: Vec<_> =
-            known.iter().filter(|computer| can_be_used(computer, is_from_here(computer))).collect();
-        usable.sort_by_key(|computer| !is_from_here(computer));
-        if let Some(on) = on {
+        let usable = match on {
             // It says itself what is wrong with it.
-            usable = known.iter().filter(|computer| computer.id == on).collect();
-        }
+            Some(on) => known.iter().filter(|computer| computer.id == on).collect(),
+            None => usable(&known, talk),
+        };
         let mut trouble = None;
         for computer in usable {
             let ask = Ask::OwnFolder {
                 conversation: talk.shown.id,
                 name: talk.shown.title.clone(),
-                is_from_here: is_from_here(computer),
+                is_from_here: is_from_here(computer, talk),
             };
             match self.ask_computer(computer.id, ask).await {
                 Ok(folder) => {
@@ -99,6 +96,29 @@ impl Account {
         Ok(topics(computer, self.look_around(&shown).await.as_ref(), &self.known_computers().await?))
     }
 
+    /// The same for one that may not have a place yet. It gets one when it does something there, and not before.
+    pub async fn place_for(&self, talk: &Talk) -> Result<Vec<(String, String)>, NotDone> {
+        let first = self.first_of(talk).await?;
+        if let Some(computer) = talk.shown.computer.as_ref().or(first.shown.computer.as_ref()) {
+            return Ok(self.workplace(talk, computer).await?);
+        }
+        let known = self.known_computers().await?;
+        let usable = usable(&known, &first);
+        let computer = usable.first().ok_or_else(|| NotDone::NoneIsReady(what_is_missing(&known)))?;
+        let place = format!(
+            "On “{}”, in a new folder for this conversation. It is made automatically as soon as you use a tool there.",
+            computer.name
+        );
+        let about = &computer.about;
+        let system = format!("{}. Commands run in {}.", about.system, about.shell);
+        let topics = vec![
+            ("Where you work".to_owned(), place),
+            ("What you may do here".to_owned(), folder::may(Freedom::Files).to_owned()),
+            ("The computer".to_owned(), folder::system_and_programs(&system, &about.programs)),
+        ];
+        Ok(topics.into_iter().chain(others(computer.id, &known)).collect())
+    }
+
     /// Whether Python can run on a computer in a way that it only reaches the folder it works in.
     pub async fn has_sandbox(&self, computer: Uuid) -> sqlx::Result<bool> {
         let query = "select coalesce((about->>'has_sandbox')::boolean, false) from computers where device_id = $1";
@@ -107,8 +127,20 @@ impl Account {
     }
 }
 
-fn can_be_used(computer: &KnownComputer, is_from_here: bool) -> bool {
-    computer.is_on && computer.about.is_for_every_chat && (is_from_here || computer.about.is_shared)
+/// Whether somebody writes on this one.
+fn is_from_here(computer: &KnownComputer, talk: &Talk) -> bool {
+    talk.written_on == Some(computer.id)
+}
+
+/// The computers where a conversation can get a folder of its own right now, the best one first.
+fn usable<'a>(known: &'a [KnownComputer], talk: &Talk) -> Vec<&'a KnownComputer> {
+    let can_be_used = |computer: &&KnownComputer| {
+        let about = &computer.about;
+        computer.is_on && about.is_for_every_chat && (is_from_here(computer, talk) || about.is_shared)
+    };
+    let mut usable: Vec<_> = known.iter().filter(can_be_used).collect();
+    usable.sort_by_key(|computer| !is_from_here(computer, talk));
+    usable
 }
 
 /// Why there is no computer to work on, for the AI, which tells the person what helps.
@@ -143,14 +175,16 @@ pub fn topics(computer: &Computer, around: Option<&Surroundings>, known: &[Known
     }
     let mut topics = vec![("Where you work".to_owned(), place)];
     topics.extend(folder::topics(computer, around));
-    let others = known.iter().filter(|other| other.id != computer.device_id).map(|other| {
+    topics.extend(others(computer.device_id, known));
+    topics
+}
+
+fn others(computer: Uuid, known: &[KnownComputer]) -> Option<(String, String)> {
+    let others = known.iter().filter(|other| other.id != computer).map(|other| {
         let on = if other.is_on { "on" } else { "off" };
         let has = std::iter::once(&other.about.system).chain(&other.about.programs).filter(|one| !one.is_empty());
         format!("- “{}” ({on}): {}", other.name, has.map(String::as_str).collect::<Vec<_>>().join(", "))
     });
     let others = others.collect::<Vec<_>>().join("\n");
-    if !others.is_empty() {
-        topics.push(("Other computers of this person".into(), others));
-    }
-    topics
+    (!others.is_empty()).then(|| ("Other computers of this person".into(), others))
 }

@@ -4,13 +4,14 @@
 use std::net::IpAddr;
 
 use hub_protocol::ai::{
-    Computer, ConversationKind, Freedom, WaitsFor,
+    ConversationKind, Freedom, WaitsFor,
     computer::{Edit, FileAt, FindIn, FolderAt, LookAtCommand, NewFile, Program, PythonScript, StopCommand},
     page::PageUse,
 };
 use reqwest::Url;
 use schemars::JsonSchema;
 use serde::Deserialize;
+use uuid::Uuid;
 
 use super::{
     Failure, Job, Output, Request, Work,
@@ -338,25 +339,36 @@ impl Job for UseComputer {
         their_folder.then(|| WaitsFor::Folder { question: why.clone(), computer: computer.clone() })
     }
 
+    /// Nobody has to allow it, but nobody should be asked for a folder on a computer that isn't there either.
+    async fn permission(work: &Work, input: &Self::Input) -> Result<Option<Request>, Failure> {
+        named(work, input.computer.as_deref()).await.map(|_| None)
+    }
+
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
-        let known = work.account.known_computers().await?;
-        let wanted = input.computer.map(|name| {
-            let name = name.trim().trim_matches(['“', '”', '"']).to_lowercase();
-            known.iter().find(|computer| computer.name.to_lowercase() == name).map(|computer| computer.id).ok_or(name)
-        });
-        let on = wanted.transpose().map_err(|name| {
-            let names = known.iter().map(|computer| format!("“{}”", computer.name)).collect::<Vec<_>>().join(", ");
-            Failure(format!("No computer of the person is called “{name}”. They have: {names}"))
-        })?;
+        let on = named(work, input.computer.as_deref()).await?;
         let computer = work.account.give_folder(&work.talk, on).await?;
-        Ok(described(work, &computer).await?.into())
+        Ok(described(work.account.workplace(&work.talk, &computer).await?).into())
     }
 }
 
+/// The computer that the AI means, if it names one.
+async fn named(work: &Work, name: Option<&str>) -> Result<Option<Uuid>, Failure> {
+    let Some(name) = name else { return Ok(None) };
+    let known = work.account.known_computers().await?;
+    let wanted = name.trim().trim_matches(['“', '”', '"']).to_lowercase();
+    if let Some(computer) = known.iter().find(|computer| computer.name.to_lowercase() == wanted) {
+        return Ok(Some(computer.id));
+    }
+    let names = known.iter().map(|computer| format!("“{}”", computer.name)).collect::<Vec<_>>().join(", ");
+    Err(Failure(match names.as_str() {
+        "" => format!("No computer of the person is called “{name}”. None of theirs is connected to the hub."),
+        names => format!("No computer of the person is called “{name}”. They have: {names}"),
+    }))
+}
+
 /// What the AI has to know about the place where it works from now on.
-pub async fn described(work: &Work, computer: &Computer) -> Result<String, Failure> {
-    let topics = work.account.workplace(&work.talk, computer).await?;
-    Ok(topics.into_iter().map(|(name, text)| format!("## {name}\n{text}")).collect::<Vec<_>>().join("\n\n"))
+pub fn described(place: Vec<(String, String)>) -> String {
+    place.into_iter().map(|(name, text)| format!("## {name}\n{text}")).collect::<Vec<_>>().join("\n\n")
 }
 
 on_the_computer!(

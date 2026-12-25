@@ -65,8 +65,10 @@ const AT_FIRST: Freedom = Freedom::Files;
 
 /// Apple asks before a program gets into the documents, and nobody may be sitting there.
 fn documents() -> PathBuf {
-    let documents = dirs::document_dir().filter(|_| !cfg!(target_os = "macos"));
-    documents.or_else(dirs::home_dir).unwrap_or_else(std::env::temp_dir)
+    let home = dirs::home_dir().unwrap_or_else(std::env::temp_dir);
+    // A Linux without a desktop doesn't say where they are.
+    let usual = Some(home.join("Documents")).filter(|usual| usual.is_dir());
+    dirs::document_dir().or(usual).filter(|_| !cfg!(target_os = "macos")).unwrap_or(home)
 }
 
 impl Folders {

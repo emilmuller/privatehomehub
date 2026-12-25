@@ -16,6 +16,7 @@ use serde::de::DeserializeOwned;
 use tokio::{
     sync::{mpsc, watch},
     task::AbortHandle,
+    time::sleep,
 };
 use uuid::Uuid;
 
@@ -32,6 +33,8 @@ use crate::{
 
 /// The AI thinks between two calls, so the computer does not go to sleep right after one.
 const RESTS_AFTER: Duration = Duration::from_secs(10 * 60);
+/// Between two attempts to say how a command is getting on.
+const BEFORE_AGAIN: Duration = Duration::from_secs(2);
 
 type Running = Arc<Mutex<HashMap<Uuid, AbortHandle>>>;
 
@@ -176,8 +179,15 @@ impl Hands {
     async fn tell(&self, mut happened: mpsc::UnboundedReceiver<Happened>) {
         while let Some(happened) = happened.recv().await {
             match happened {
-                // The next one says it all again.
-                Happened::Now(command) => drop(self.worker.runs(&command).await),
+                Happened::Now(command, again) => {
+                    // The hub may have too much to do for a moment. Until then there is more to tell, so only the newest counts.
+                    if self.worker.runs(&command).await.is_err() {
+                        tokio::spawn(async move {
+                            sleep(BEFORE_AGAIN).await;
+                            again.notify_one();
+                        });
+                    }
+                }
                 Happened::News(conversation, news) => {
                     let worker = self.worker.clone();
                     tokio::spawn(until_it_works(move || {

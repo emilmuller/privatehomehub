@@ -420,7 +420,7 @@ async fn it_works_with_what_runs_in_the_background() {
     let mut seen = Vec::new();
     let news = loop {
         match tokio::time::timeout(Duration::from_secs(5), here.told.recv()).await.unwrap().unwrap() {
-            Happened::Now(now) => seen.push((now.number, now.state, now.printed)),
+            Happened::Now(now, _) => seen.push((now.number, now.state, now.printed)),
             Happened::News(_, news) => break news,
         }
     };
@@ -510,7 +510,7 @@ async fn it_draws_in_the_folder_of_a_conversation() {
     assert_eq!((picture.file.as_deref(), drawn.changes.len()), (Some("red.png"), 1));
     // People see that something is installed. The AI does not need to know.
     let mut told = Vec::new();
-    while let Ok(Happened::Now(command)) = here.told.try_recv() {
+    while let Ok(Happened::Now(command, _)) = here.told.try_recv() {
         told.push(command.printed);
     }
     assert!(told.iter().any(|told| told.contains("Installing")), "{told:?}");

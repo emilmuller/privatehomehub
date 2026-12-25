@@ -16,7 +16,7 @@ use std::{
 use hub_sandbox::Program;
 use regex::Regex;
 use tempfile::TempDir;
-use tokio::sync::{Mutex, OnceCell};
+use tokio::sync::Mutex;
 
 use crate::uv::Uv;
 
@@ -40,9 +40,8 @@ pub enum Trouble {
 
 pub struct Python {
     place: PathBuf,
-    /// Two at once would install the same thing twice.
-    turn: Mutex<()>,
-    found: OnceCell<Found>,
+    /// What was found the last time. Whoever installs something holds it, because two at once would install it twice.
+    found: Mutex<Option<Found>>,
 }
 
 /// What a script needs, as soon as it is there.
@@ -70,15 +69,20 @@ pub struct Script<'a> {
 impl Python {
     /// Everything stays in `place`, which is only for this.
     pub fn new(place: PathBuf) -> Self {
-        Self { place, turn: Mutex::default(), found: OnceCell::new() }
+        Self { place, found: Mutex::default() }
     }
 
     /// Installs what is missing, and says what it does if that takes a while.
     pub async fn prepare(&self, packages: &[String], say: impl Fn(&str)) -> Result<Ready, Trouble> {
         let packages = tidy(packages)?;
-        let _turn = self.turn.lock().await;
+        let mut known = self.found.lock().await;
         fs::create_dir_all(&self.place)?;
-        let found = self.found.get_or_try_init(|| self.find(&say)).await?.clone();
+        // Somebody may have cleaned up in the meantime.
+        let found = match known.take().filter(|found| found.file.exists()) {
+            Some(found) => found,
+            None => self.find(&say).await?,
+        };
+        *known = Some(found.clone());
         if packages.is_empty() {
             return Ok(Ready { found, packages: None });
         }
@@ -87,6 +91,7 @@ impl Python {
         if !place.is_dir() {
             say(&format!("Installing {}…", packages.join(", ")));
             self.install(&found, &packages, &place).await?;
+            say("Running the script…");
         }
         Ok(Ready { found, packages: Some(place) })
     }

@@ -1002,8 +1002,8 @@ impl Thread {
                         Err(Failure(format!("{SAID_NO}: {text}")))
                     }
                     (WaitsFor::Folder { .. }, Some(Answer::Folder { computer })) => {
-                        let described = tools::described_computer(work, &computer).await;
-                        described.map(|text| format!("The person has chosen this:\n\n{text}"))
+                        let place = self.account.workplace(&work.talk, &computer).await?;
+                        Ok(format!("The person has chosen this:\n\n{}", tools::described_computer(place)))
                     }
                     (WaitsFor::Question { .. }, Some(Answer::Text { text })) => {
                         Ok(format!("The person answered: {text}"))

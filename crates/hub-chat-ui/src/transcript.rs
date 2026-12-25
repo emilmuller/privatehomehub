@@ -1487,12 +1487,12 @@ impl Transcript {
             Some(WaitsFor::Folder { question, computer }) => {
                 let choices = self.folders_to_choose(id, computer.as_deref(), cx);
                 let none = Answer::Deny { text: String::new() };
-                let none = Button::new("no-folder", "Don't choose a folder")
+                let none = Button::new("no-folder", "Skip")
                     .kind(Kind::Subtle)
                     .on_click(cx.listener(move |this, _, _, cx| this.answer(id, none.clone(), cx)));
                 card.child(head(Icon::Folder, question))
                     .child(div().flex().flex_col().gap(px(8.)).children(choices))
-                    .child(div().flex().child(none))
+                    .child(div().flex().justify_end().child(none))
                     .into_any_element()
             }
             Some(WaitsFor::Question { question, details, choices }) => {

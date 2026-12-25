@@ -103,9 +103,7 @@ fn answer(folders: &Folders, history: Option<Arc<History>>, ask: Ask, is_here: b
         Ask::OwnFolder { conversation, name, is_from_here } => {
             if !folders.is_for_every_chat() || !(is_here || is_from_here || folders.is_shared()) {
                 return Err(
-                    "This computer isn't set up for chats without a folder. Turn that on there, in Settings > \
-                            Computers"
-                        .into(),
+                    "This computer isn't used in every chat. Turn that on there, in Settings > Computers".into()
                 );
             }
             let make = || {

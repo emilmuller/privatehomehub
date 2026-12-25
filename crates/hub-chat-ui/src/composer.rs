@@ -9,6 +9,7 @@ use std::{
 use gpui_kit::base::input::{Enter, Escape, IndentInline, MoveDown, MoveUp};
 use gpui_kit::base::motion::transition;
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, AnyElement, ClipboardEntry, ClipboardItem, Context, EntityId, EventEmitter, ExternalPaths, Focusable,
@@ -631,7 +632,13 @@ impl Composer {
         let style = cx.style();
         let c = &style.colors;
         let is_here = hands::is_here(computer, cx);
-        let icon = if is_here { Icon::Folder } else { Icon::Laptop };
+        // Nobody has chosen the folder of a chat, so what counts is the computer.
+        let (icon, words, note) = match computer.is_own {
+            true => (Icon::Laptop, hands::name_of(computer, cx), None),
+            false => (Icon::Folder, name(&computer.folder), Some(hands::on_which(computer, cx))),
+        };
+        let place = if computer.is_own { "Files from this chat are in" } else { "The assistant works in" };
+        let hint = SharedString::from(format!("{place} {}", computer.folder));
         let off = (!hands::is_on(computer.device_id, cx))
             .then(|| div().flex_none().text_color(c.waiting_text).child(hands::OFF));
         let folder = PathBuf::from(&computer.folder);
@@ -652,10 +659,11 @@ impl Composer {
                     .hover(|this| this.bg(c.subtle_hover))
                     .on_click(move |_, _, cx| cx.open_with_system(&folder))
             })
+            .tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx))
             .text_size(style.metrics.body - px(1.))
             .child(icon.size(px(14.)).flex_none().text_color(c.accent_text))
-            .child(div().truncate().text_color(c.text).child(name(&computer.folder)))
-            .child(div().flex_none().text_color(c.text_secondary).child(hands::on_which(computer, cx)))
+            .child(div().truncate().text_color(c.text).child(words))
+            .children(note.map(|note| div().flex_none().text_color(c.text_secondary).child(note)))
             .children(off)
     }
 

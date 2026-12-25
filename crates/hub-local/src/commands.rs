@@ -37,12 +37,15 @@ const BRIEF: Duration = Duration::from_millis(900);
 const BEAT: Duration = Duration::from_millis(200);
 /// So many of each conversation stay to be looked at.
 const KEPT: usize = 20;
+/// How long the end of a command is told again when the hub didn't get it.
+const PATIENCE: Duration = Duration::from_secs(60);
 /// What people see of a running command, in characters.
 const SHOWN: usize = 4000;
 
 /// What happens by itself, for the hub.
 pub enum Happened {
-    Now(RunningCommand),
+    /// How a command is getting on, and whom to wake if the hub didn't get that.
+    Now(RunningCommand, Arc<Notify>),
     News(Uuid, ComputerNews),
 }
 
@@ -417,17 +420,26 @@ async fn show(job: Arc<Job>, tell: UnboundedSender<Happened>) {
         return;
     }
     let mut in_background = job.in_background.subscribe();
+    let again = Arc::new(Notify::new());
     loop {
         let now = job.now();
         let is_over = now.state != CommandState::Running;
-        if tell.send(Happened::Now(now)).is_err() || is_over {
+        if tell.send(Happened::Now(now, again.clone())).is_err() {
             return;
+        }
+        if is_over {
+            // Nothing else will come that says it.
+            if timeout(PATIENCE, again.notified()).await.is_err() {
+                return;
+            }
+            continue;
         }
         sleep(BEAT).await;
         tokio::select! {
             _ = more.changed() => {}
             _ = state.changed() => {}
             _ = in_background.changed() => {}
+            () = again.notified() => {}
         }
     }
 }

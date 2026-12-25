@@ -1,7 +1,7 @@
 //! The computers that the assistant can work on, in the settings: this one, the others of this person, and how another
 //! one is added. On a computer without the app, a small helper stands in for it.
 
-use std::time::Duration;
+use std::{io, time::Duration};
 
 use gpui_kit::component::input::{OtpEvent, OtpState};
 use gpui_kit::prelude::*;
@@ -14,9 +14,10 @@ use hub_client::{
         arrival::{ARRIVING, ArrivingComputer},
     },
 };
+use hub_local::Folders;
 use hub_ui::{
-    ActiveStyle, Asked, Button, Card, CodeField, Copyable, Icon, Kind, Notice, StyledText, Sure, Tone, close_dialog,
-    heading, on_off, open_dialog, page, progress_ring, row, smooth,
+    ActiveStyle, Asked, Button, Card, CodeField, Icon, Kind, Notice, StyledText, Sure, Tone, close_dialog, heading,
+    on_off, open_dialog, page, row, smooth,
 };
 use uuid::Uuid;
 
@@ -28,8 +29,8 @@ use crate::{
 pub const COMPUTERS: Section =
     Section::new("ai-computers", "Computers", Icon::Laptop, |window, cx| Computers::of(window, cx).into()).setting();
 
-/// Gets the helper onto a computer and starts it there.
-const COMMAND: &str = "curl -fsSL https://github.com/emilmuller/privatehomehub/releases/latest/download/helper.sh | sh";
+const EVERY_CHAT: &str = "Use in every chat";
+const SHARE: &str = "Use from my other devices";
 
 /// A helper that was closed again leaves without a word.
 const LOOKS_AGAIN: Duration = Duration::from_secs(20);
@@ -68,9 +69,9 @@ impl Computers {
         Loaded::fetch(cx, |this: &mut Self| &mut this.arriving, arriving);
     }
 
-    fn share(&mut self, is_shared: bool, cx: &mut Context<Self>) {
+    fn change(&mut self, act: impl FnOnce(&Folders) -> io::Result<()>, cx: &mut Context<Self>) {
         let folders = Hands::of_the_ai(cx).read(cx).folders.clone();
-        let trouble = folders.share(is_shared).err();
+        let trouble = act(&folders).err();
         self.trouble = trouble.map(|error| format!("Couldn't save this setting: {error}").into());
         cx.notify();
     }
@@ -99,17 +100,25 @@ impl Computers {
     }
 
     fn this_one(&self, cx: &mut Context<Self>) -> Card {
-        let style = cx.style();
-        let is_shared = Hands::of_the_ai(cx).read(cx).folders.is_shared();
+        let color = cx.style().colors.text_secondary;
+        let folders = Hands::of_the_ai(cx).read(cx).folders.clone();
         let this = cx.weak_entity();
-        let name = "Use from my other devices";
-        let switch = on_off("share", name, is_shared, cx, move |is_on, _, cx| {
-            let _ = this.update(cx, |this, cx| this.share(is_on, cx));
+        let every_chat = on_off("every-chat", EVERY_CHAT, folders.is_for_every_chat(), cx, move |is_on, _, cx| {
+            let _ = this.update(cx, |this, cx| this.change(|folders| folders.let_every_chat(is_on), cx));
         });
-        let words = "Choose folders on this computer from any device you're signed in to, and let the assistant work in \
-                     them.";
-        let front = Icon::Laptop.size(px(24.)).text_color(style.colors.text_secondary);
-        Card::new().flush().child(row(front, name, words, vec![switch.into_any_element()], true, cx))
+        let this = cx.weak_entity();
+        let share = on_off("share", SHARE, folders.is_shared(), cx, move |is_on, _, cx| {
+            let _ = this.update(cx, |this, cx| this.change(|folders| folders.share(is_on), cx));
+        });
+        let every_chat_words = "Create files and run Python in any chat, in a separate folder for each. The assistant \
+                                asks before it runs a command that changes something.";
+        let share_words = "Choose folders on this computer from any device you're signed in to, and let the assistant \
+                           work in them.";
+        let front = |icon: Icon| icon.size(px(24.)).text_color(color);
+        let every_chat =
+            row(front(Icon::Assistant), EVERY_CHAT, every_chat_words, vec![every_chat.into_any_element()], true, cx);
+        let share = row(front(Icon::Laptop), SHARE, share_words, vec![share.into_any_element()], false, cx);
+        Card::new().flush().child(every_chat).child(share)
     }
 
     fn others(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -138,7 +147,7 @@ impl Computers {
         };
         let mut words = vec![computer.about.system.clone(), state];
         if !computer.about.is_shared {
-            words.push("To use it, turn on “Use from my other devices” there".into());
+            words.push(format!("To use it, turn on “{SHARE}” there"));
         }
         words.extend(Some(shown(&computer.about.programs)).filter(|programs| !programs.is_empty()));
         words.retain(|word| !word.is_empty());
@@ -156,41 +165,29 @@ impl Computers {
             .into_any_element()
     }
 
-    fn add(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let style = cx.style();
+    /// Those that ask for it on the network right now.
+    fn arriving(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let color = cx.style().colors.accent_text;
         let arriving = self.arriving.ready().map(Vec::as_slice).unwrap_or_default();
         let rows = arriving.iter().enumerate().map(|(index, computer)| {
             let one = computer.clone();
             let connect = Button::new(("connect", index), "Connect")
                 .primary()
                 .on_click(cx.listener(move |_, _, window, cx| connect(&one, window, cx)));
-            let front = Icon::Laptop.size(px(24.)).text_color(style.colors.accent_text);
+            let front = Icon::Laptop.size(px(24.)).text_color(color);
             let words = format!("{}, ready to connect", system(&computer.platform));
             row(front, computer.name.clone(), words, vec![connect.into_any_element()], index == 0, cx)
         });
         let rows = rows.collect::<Vec<_>>();
-        let waits = rows.is_empty().then(|| {
+        (!rows.is_empty()).then(|| {
             div()
                 .flex()
-                .items_center()
-                .gap(px(12.))
-                .px(px(18.))
-                .py(px(14.))
-                .text_body(&style)
-                .text_color(style.colors.text_secondary)
-                .child(progress_ring("waits", px(18.), cx))
-                .child("Waiting for a computer on your network")
-        });
-        let words = "On a Mac or Linux computer, open Terminal and run this command. It installs a small helper, so \
-                     that the assistant can use what's on that computer, such as Xcode. On a Windows computer, install \
-                     the app instead.";
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(10.))
-            .child(heading("Add a computer", words, cx))
-            .child(Card::new().flush().child(Copyable::new("command", "Command", COMMAND)))
-            .child(Card::new().flush().children(waits).children(rows))
+                .flex_col()
+                .gap(px(10.))
+                .child(heading("Add a computer", "Found on your network.", cx))
+                .child(Card::new().flush().children(rows))
+                .into_any_element()
+        })
     }
 }
 
@@ -216,8 +213,7 @@ fn system(platform: &str) -> &str {
 impl Render for Computers {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let trouble = self.trouble.clone().map(|words| Notice::new(Tone::Critical, words));
-        let here = "The assistant works in the folders you choose. The work continues when you close the app on your \
-                    other devices.";
+        let here = "The work continues when you close the app on your other devices.";
         let body = div()
             .flex()
             .flex_col()
@@ -227,7 +223,7 @@ impl Render for Computers {
             .child(self.this_one(cx))
             .child(div().h(px(14.)))
             .child(smooth("others").children(self.others(cx).map(|others| div().pb(px(24.)).child(others))))
-            .child(self.add(cx));
+            .child(smooth("arriving").children(self.arriving(cx)));
         page("computers", "Computers", "Where the assistant can create files and run programs for you.", body, cx)
     }
 }

@@ -3276,10 +3276,12 @@ async fn it_makes_things_in_any_conversation() {
         last if last.contains("no commands") => call("open_tools", json!({ "groups": ["computer"] })),
         last if last.contains("ready to use") => call("run_command", json!({ "command": "echo two > two.txt" })),
         last if last.contains("Mac") => {
-            call("use_computer", json!({ "computer": "Mac", "their_folder": true, "why": "Where is the app?" }))
+            call("use_computer", json!({ "their_folder": true, "why": "Where is the app?" }))
         }
         last if last.contains("The person has chosen") => call("list_files", json!({})),
-        last if last.contains("Nowhere") => call("use_computer", json!({ "computer": "Fridge", "why": "Cooling." })),
+        last if last.contains("Nowhere") => {
+            call("use_computer", json!({ "computer": "Fridge", "their_folder": true, "why": "Cooling." }))
+        }
         _ => say("Here it is."),
     })
     .await;
@@ -3334,7 +3336,9 @@ async fn it_makes_things_in_any_conversation() {
     );
     let other = new_chat(&ai).await;
     ai.say(other, "Why no commands?").await.unwrap();
-    until_idle(&ai, other).await;
+    let details = until_idle(&ai, other).await;
+    // It gets its folder with the first command and not before.
+    assert!(results(&details)[0].0.contains("in a new folder for this conversation"), "{details:?}");
     assert_eq!(std::fs::read_dir(place.path().join("Documents/Assistant")).unwrap().count(), 2);
 
     // One of their folders needs a click, and then everything works there.
@@ -3345,7 +3349,7 @@ async fn it_makes_things_in_any_conversation() {
     let details =
         until(&ai, id, "a question", |details| details.calls.iter().any(|call| call.waits_for.is_some())).await;
     let Some(WaitsFor::Folder { question, computer }) = &details.calls[0].waits_for else { panic!("{details:?}") };
-    assert_eq!((question.as_str(), computer.as_deref()), ("Where is the app?", Some("Mac")));
+    assert_eq!((question.as_str(), computer.as_deref()), ("Where is the app?", None));
     let chosen = hub_local::this_computer(me.device_id, &folders.choose(&mine).unwrap());
     ai.answer(details.calls[0].id, &Answer::Folder { computer: chosen.clone() }).await.unwrap();
     let details = until_idle(&ai, id).await;
