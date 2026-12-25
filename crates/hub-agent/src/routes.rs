@@ -51,13 +51,15 @@ type Sent<T> = Result<Json<T>, JsonRejection>;
 /// Photos in messages make requests large.
 const LARGEST_MESSAGE: usize = 24 * 1024 * 1024;
 
+/// What the routes work with.
+#[derive(Clone, FromRef)]
+struct RouterState {
+    gate: Gate,
+    agents: Agents,
+}
+
 /// Everything under `/v1/ai`.
-pub fn router<S>() -> Router<S>
-where
-    S: Clone + Send + Sync + 'static,
-    Agents: FromRef<S>,
-    Gate: FromRef<S>,
-{
+pub fn router(gate: Gate, agents: Agents) -> Router {
     let routes = Router::new()
         .route("/status", get(status))
         .route("/spending", get(spending))
@@ -112,17 +114,12 @@ where
         // Files on the computer can be pictures as well.
         .route("/calls/{id}/result", post(computer_result))
         .layer(DefaultBodyLimit::max(LARGEST_MESSAGE));
-    Router::new().nest("/ai", routes.merge(messages))
+    Router::new().nest("/ai", routes.merge(messages)).with_state(RouterState { gate, agents })
 }
 
 /// For AI apps from elsewhere.
-pub fn outside_router<S>() -> Router<S>
-where
-    S: Clone + Send + Sync + 'static,
-    Gate: FromRef<S>,
-    Agents: FromRef<S>,
-{
-    Router::new().route(mcp::PATH, any(mcp::answer))
+pub fn outside_router(gate: Gate, agents: Agents) -> Router {
+    Router::new().route(mcp::PATH, any(mcp::answer)).with_state(RouterState { gate, agents })
 }
 
 /// The books of the person asking. Every handler for something personal takes this, so none can reach anybody else's.

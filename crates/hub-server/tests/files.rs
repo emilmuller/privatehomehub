@@ -1012,10 +1012,13 @@ async fn photos_in_the_calendar() {
     let (march, april) = (date(2026, 3, 1), date(2026, 4, 1));
     let calendar = photos(&anna).await;
     let hers = shown(&anna, calendar.id, march, april).await;
-    assert_eq!(hers, [(10, vec![one, screenshot], 2), (21, vec![late], 1)]);
+    assert_eq!(hers, [(10, vec![one], 2), (21, vec![late], 1)]);
     let his = shown(&emil, calendar.id, march, april).await;
     assert_eq!(his.iter().map(|(day, _, count)| (*day, *count)).collect::<Vec<_>>(), [(10, 3), (12, 1), (21, 1)]);
-    assert_eq!((his[0].1.last(), &his[1].1), (Some(&screenshot), &vec![private]));
+    assert_eq!((his[0].1.len(), his[0].1.contains(&secret), &his[1].1), (2, true, &vec![private]));
+    // Whoever looks at a single day gets all of them.
+    let his = shown(&emil, calendar.id, date(2026, 3, 10), date(2026, 3, 11)).await;
+    assert_eq!((his[0].1.len(), his[0].1.last()), (3, Some(&screenshot)));
 
     // Where a photo is cut, the faces in it stay in view.
     let me = emil.me().await.unwrap().person.id;

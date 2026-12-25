@@ -16,28 +16,27 @@ use tokio_util::io::ReaderStream;
 
 use crate::Updates;
 
+/// What the routes work with.
+#[derive(Clone, FromRef)]
+struct RouterState {
+    gate: Gate,
+    updates: Updates,
+}
+
 /// For the owner, who decides about the hub.
-pub fn router<S>() -> Router<S>
-where
-    S: Clone + Send + Sync + 'static,
-    Gate: FromRef<S>,
-    Updates: FromRef<S>,
-{
+pub fn router(gate: Gate, updates: Updates) -> Router {
     Router::new()
         .route("/hub/updates", get(overview))
         .route("/hub/updates/automatic", put(set_automatic))
         .route("/hub/updates/look", post(look))
         .route("/hub/updates/install", post(install))
+        .with_state(RouterState { gate, updates })
 }
 
 /// For every app, also before anybody has signed in: an app that is too old to sign in has to be able to get its new
 /// version. Everything here is public anyway. **These two never change**, because old apps know no others.
-pub fn open_router<S>() -> Router<S>
-where
-    S: Clone + Send + Sync + 'static,
-    Updates: FromRef<S>,
-{
-    Router::new().route("/app/release", get(release)).route("/app/package/{target}", get(package))
+pub fn open_router(updates: Updates) -> Router {
+    Router::new().route("/app/release", get(release)).route("/app/package/{target}", get(package)).with_state(updates)
 }
 
 async fn overview(State(updates): State<Updates>, _: Administrator) -> Json<Overview> {

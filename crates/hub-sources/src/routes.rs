@@ -10,16 +10,19 @@ use uuid::Uuid;
 
 use crate::{Sources, SourcesError, Who};
 
-pub fn router<S>() -> Router<S>
-where
-    S: Clone + Send + Sync + 'static,
-    Gate: FromRef<S>,
-    Sources: FromRef<S>,
-{
+/// What the routes work with.
+#[derive(Clone, FromRef)]
+struct RouterState {
+    gate: Gate,
+    sources: Sources,
+}
+
+pub fn router(gate: Gate, sources: Sources) -> Router {
     Router::new()
         .route("/sources", get(list).post(add))
         .route("/sources/{id}", post(change).delete(remove))
         .route("/sources/{id}/look", post(look))
+        .with_state(RouterState { gate, sources })
 }
 
 impl From<SourcesError> for ApiError {

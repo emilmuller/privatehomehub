@@ -13,14 +13,16 @@ use uuid::Uuid;
 
 use crate::{Papers, PapersError, Reader};
 
-pub fn router<S>() -> Router<S>
-where
-    S: Clone + Send + Sync + 'static,
-    Gate: FromRef<S>,
-    Papers: FromRef<S>,
-{
+/// What the routes work with.
+#[derive(Clone, FromRef)]
+struct RouterState {
+    gate: Gate,
+    papers: Papers,
+}
+
+pub fn router(gate: Gate, papers: Papers) -> Router {
     Router::new()
-        .route("/papers", get(papers).post(hand_in))
+        .route("/papers", get(all_papers).post(hand_in))
         .route("/papers/place", post(place))
         .route("/papers/{id}", get(paper).delete(remove))
         .route("/papers/{id}/pages", get(pages))
@@ -29,6 +31,7 @@ where
         .route("/papers/{id}/accept", post(accept))
         .route("/papers/{id}/{proposal}/dismiss", post(dismiss))
         .route("/papers/{id}/{proposal}/take-back", post(take_back))
+        .with_state(RouterState { gate, papers })
 }
 
 impl From<PapersError> for ApiError {
@@ -50,7 +53,7 @@ fn reader(me: &SignedIn) -> Reader {
     Reader { user: me.user_id, person: me.person_id }
 }
 
-async fn papers(State(papers): State<Papers>, me: SignedIn) -> Reply<Vec<Paper>> {
+async fn all_papers(State(papers): State<Papers>, me: SignedIn) -> Reply<Vec<Paper>> {
     Ok(Json(papers.papers(reader(&me)).await?))
 }
 
