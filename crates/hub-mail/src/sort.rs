@@ -7,7 +7,7 @@ use std::{
 };
 
 use hub_ai::{Message, Stop, ToolDefinition};
-use hub_protocol::mail::{Doubt, Kind, Rule};
+use hub_protocol::mail::{Author, Doubt, Kind, Rule};
 use jiff::Timestamp;
 use serde::Deserialize;
 use serde_json::json;
@@ -15,6 +15,7 @@ use uuid::Uuid;
 
 use crate::{
     Mail, Purpose, Result,
+    history::By,
     store::{MailRow, Sorted},
     text,
 };
@@ -49,6 +50,9 @@ scam: true only if it wants to trick them: it pretends to be a bank, a parcel se
 someone they know to get money, passwords, codes or card details, or to have them open something. Pushy adverts are not \
 a scam, and neither is a real invoice. A line that begins with \"Warning\" is what the mail server found out about it. A \
 new address alone does not make it a scam.
+why: what in the mail decided this, in at most 12 words in English, which is the language of the app. It is for the \
+person, so it says \"you\": \"Asks you to confirm Friday\", \"A receipt for something you bought\", \"Sent to a mailing \
+list\", \"Asks for your card number to release a parcel\".
 rules: the numbers of those rules below that the mail clearly fits, among the ones that its check names. A rule \
 says in the person's words which mails it is for. When in doubt, it does not fit.
 
@@ -78,6 +82,8 @@ struct Entry {
     #[serde(default)]
     scam: bool,
     #[serde(default)]
+    why: String,
+    #[serde(default)]
     rules: Vec<usize>,
 }
 
@@ -105,9 +111,10 @@ fn tool() -> ToolDefinition {
                     "to_remember": { "type": "boolean" },
                     "to_do": { "type": "boolean" },
                     "scam": { "type": "boolean" },
+                    "why": { "type": "string" },
                     "rules": { "type": "array", "items": { "type": "integer" } },
                 },
-                "required": ["number", "kind", "gist", "to_answer", "to_remember", "to_do", "scam", "rules"],
+                "required": ["number", "kind", "gist", "to_answer", "to_remember", "to_do", "scam", "why", "rules"],
             } } },
             "required": ["mails"],
         }),
@@ -166,7 +173,8 @@ impl Mail {
             let looked_at = Timestamp::now();
             let facts = self.describe(user, &store, &threads, &rules, &to_judge).await?;
             let purpose = Purpose { title: "Sorted new mail", reason: Some("New mail arrived") };
-            let reply = (self.0.setup.sorter)(user, purpose, SORTER, &[tool()], &[Message::user(facts)]).await?;
+            let answered = (self.0.setup.sorter)(user, purpose, SORTER, &[tool()], &[Message::user(facts)]).await?;
+            let reply = &answered.reply;
             let form = reply.calls().find(|call| call.name == "sort_mail");
             let form = form.and_then(|call| serde_json::from_value::<Form>(call.input.clone()).ok());
             let entries = form.filter(|_| reply.stop != Stop::Refused).map(|form| form.mails).unwrap_or_default();
@@ -174,20 +182,26 @@ impl Mail {
                 let Some(at) = entry.number.checked_sub(1).filter(|at| *at < threads.len()) else { continue };
                 let thread = threads[at];
                 let gist = text::beginning(&entry.gist, 140);
-                let Entry { kind, scam, to_do, .. } = entry;
                 if at < to_sort {
-                    // Nobody has to answer or pay whoever wants to trick them.
-                    let (to_answer, to_remember) = (entry.to_answer && !scam, entry.to_remember && !scam);
-                    let to_do = to_do && !scam;
-                    store.sorted(&Sorted { thread, kind, gist, to_answer, to_remember, to_do }, looked_at).await?;
-                    if scam {
-                        store.is_scam(thread).await?;
-                    }
+                    let is_scam = entry.scam;
+                    let sorted = Sorted {
+                        thread,
+                        kind: entry.kind,
+                        gist,
+                        // Nobody has to answer or pay whoever wants to trick them.
+                        to_answer: entry.to_answer && !is_scam,
+                        to_remember: entry.to_remember && !is_scam,
+                        to_do: entry.to_do && !is_scam,
+                        is_scam,
+                    };
+                    let why = text::beginning(&entry.why, 160);
+                    let by = By::new(Author::Sorter).because(why).asked(&answered);
+                    store.sorted(&sorted, looked_at, &by).await?;
                 }
                 let asked = to_judge.get(&thread).map(Vec::as_slice).unwrap_or_default();
                 for rule in entry.rules.iter().filter_map(|number| rules.get(number.checked_sub(1)?)) {
                     if asked.contains(&rule.id) {
-                        store.apply(rule, &[thread]).await?;
+                        store.apply(rule, &[thread], &By::rule(rule).asked(&answered)).await?;
                     }
                 }
             }

@@ -17,7 +17,7 @@ use hub_calendar::{
 use hub_protocol::{
     calendar::{EventDetails, EventStatus, When},
     mail::{
-        Answer, AnswerInvitation, DRAFTS, DraftContent, DraftState, Invitation, InvitationState, MAIL, MailAccess,
+        Answer, AnswerInvitation, DRAFTS, Did, DraftContent, DraftState, Invitation, InvitationState, MAIL, MailAccess,
         Party, SendDraft, Told,
     },
 };
@@ -33,6 +33,7 @@ use uuid::Uuid;
 use crate::{
     Mail, MailError, Reader, Result,
     content::Invite,
+    history::By,
     invalid,
     store::{FINDABLE, MailboxRow, Store, from_word, word},
 };
@@ -638,7 +639,7 @@ impl Mail {
             InvitationState::Offers => {
                 self.allow(reader, &store, &[row.mailbox], MailAccess::Organize).await?;
                 let viewer = Viewer { user: reader.user, person: reader.person };
-                self.settle_invitation(viewer, &store, &row, said.answer).await?;
+                self.settle_invitation(viewer, &store, &row, said.answer, &reader.into()).await?;
             }
             InvitationState::Cancelled => return invalid("This event was cancelled"),
             InvitationState::Outdated => return invalid("There's a newer invitation to this event"),
@@ -679,10 +680,10 @@ impl Mail {
     }
 
     /// Whoever invited the person knows now what they say. The mail is out, so a problem with the calendar is one of the hub.
-    pub(crate) async fn has_answered(&self, viewer: Viewer, store: &Store, mail: Uuid, answer: Answer) {
+    pub(crate) async fn has_answered(&self, viewer: Viewer, store: &Store, mail: Uuid, answer: Answer, by: &By) {
         let done = async {
             let row = store.invitation(mail).await?;
-            self.settle_invitation(viewer, store, &row, answer).await
+            self.settle_invitation(viewer, store, &row, answer, by).await
         };
         match done.await {
             // The mail that they answered is gone.
@@ -697,11 +698,13 @@ impl Mail {
         store: &Store,
         row: &InvitationRow,
         answer: Answer,
+        by: &By,
     ) -> Result<()> {
         let about = store.about(std::slice::from_ref(row)).await?;
         let was = about.answer(row).map(|before| before.file.clone());
         store.keep_answer(row, answer, false).await?;
         store.stop_waiting(&[row.mail]).await?;
+        store.note(&[store.mail(row.mail).await?.thread], &by.did(vec![Did::Answered(answer)])).await?;
         self.keep_in_calendar(viewer, &row.file, was.as_deref(), answer).await
     }
 

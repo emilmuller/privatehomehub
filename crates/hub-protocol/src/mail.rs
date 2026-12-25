@@ -3,6 +3,7 @@
 //! Everything here belongs to one person. Nobody else at home gets any of it, and neither does the AI while it works
 //! for somebody else.
 
+mod history;
 mod invitations;
 
 use jiff::{Timestamp, civil::Date};
@@ -15,6 +16,7 @@ use crate::{
     contacts::Known,
 };
 
+pub use history::{Author, Deed, Did, MailActivity, MailDeed};
 pub use invitations::{Answer, AnswerInvitation, DayPlan, Guest, Invitation, InvitationState, Told};
 
 /// What changes when mail comes, goes or is sorted. The hub says it only to the person whose mail it is.
@@ -435,6 +437,12 @@ pub struct Thread {
     /// The rule that last did something with it, if that is still there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rule: Option<Uuid>,
+    /// What put it where it is, if the hub was there when that happened.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moved: Option<Deed>,
+    /// The last time that a model read it without being asked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_by: Option<Deed>,
     /// What a long conversation comes down to.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub points: Vec<String>,

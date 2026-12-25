@@ -558,10 +558,7 @@ fn known(with_parts: bool, cx: &mut App) -> Vec<Hit> {
         let is_ours = Screens::all(cx).read(cx).instead_of(section.id).is_none();
         for part in section.parts.iter().filter(|_| is_ours) {
             let id = section.id;
-            let go = move |_: &mut Window, cx: &mut App| match part.enter {
-                Some(enter) => go_to_and(id, enter, cx),
-                None => hub_app::go_to(id, cx),
-            };
+            let go = move |_: &mut Window, cx: &mut App| hub_app::go_to_part(id, part.name, cx);
             let place = match section.setting {
                 true => format!("Settings › {}", section.name).into(),
                 false => section.name_here(cx),

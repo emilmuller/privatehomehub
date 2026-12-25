@@ -2,14 +2,17 @@
 //!
 //! Everything that scrolls uses [`Scrolls`] or [`with_bar`] and nothing else, so that no place is without its bar.
 
+use std::time::{Duration, Instant};
+
 use gpui_kit::accesskit::{Node, Role};
 use gpui_kit::base::{
     Scrollbar, ScrollbarAxis, ScrollbarHandle, ScrollbarMode, ScrollbarMotion, ScrollbarStyles, ScrollbarTheme,
 };
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    A11ySubtreeBuilder, AbsoluteLength, AnyElement, App, Bounds, Div, ElementId, GlobalElementId, InspectorElementId,
-    Interactivity, LayoutId, Pixels, ScrollHandle, StyleRefinement, Window, div, point, px, size,
+    A11ySubtreeBuilder, AbsoluteLength, AnyElement, App, Bounds, Div, ElementId, Global, GlobalElementId,
+    InspectorElementId, Interactivity, LayoutId, Pixels, ScrollHandle, SharedString, StyleRefinement, Window, canvas,
+    div, point, px, size,
 };
 
 use crate::Colors;
@@ -62,6 +65,59 @@ pub fn with_bar(list: impl IntoElement, handle: &(impl ScrollbarHandle + Clone))
     // Without a place of its own it would come after the list, where nobody sees it.
     let bar = div().absolute().inset_0().child(Scrollbar::vertical(handle).viewport_from_layout());
     div().relative().size_full().child(list).child(bar)
+}
+
+/// The part of a page that somebody looks for by its name.
+struct Wanted {
+    name: SharedString,
+    /// Since when a page shows it.
+    since: Option<Instant>,
+    /// Where it is, until the box around it has moved there.
+    top: Option<Pixels>,
+}
+
+impl Global for Wanted {}
+
+/// What is above it can still arrive for this long, and would push it out of view again.
+const SETTLING: Duration = Duration::from_millis(600);
+/// Between the top of the box and what it scrolls to.
+const ABOVE: Pixels = px(12.);
+
+/// Scrolls to the [`place`] with this name as soon as a page shows it.
+pub fn scroll_to_place(name: impl Into<SharedString>, cx: &mut App) {
+    cx.set_global(Wanted { name: name.into(), since: None, top: None });
+    cx.refresh_windows();
+}
+
+/// Marks where something begins that people look for by its name. Goes into a box that is `relative`, and takes no room.
+pub fn place(name: SharedString) -> impl IntoElement {
+    let look = move |bounds: Bounds<Pixels>, _: &mut Window, cx: &mut App| {
+        if cx.try_global::<Wanted>().is_some_and(|wanted| wanted.name == name) {
+            let wanted = cx.global_mut::<Wanted>();
+            wanted.since.get_or_insert_with(Instant::now);
+            wanted.top = Some(bounds.top());
+        }
+    };
+    canvas(look, |_, _, _, _| {}).absolute().top_0().left_0().size_0()
+}
+
+/// Moves a box to what is wanted, if that is in it.
+fn follow(handle: &ScrollHandle, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+    if cx.try_global::<Wanted>().is_none_or(|wanted| wanted.top.is_none()) {
+        return;
+    }
+    let wanted = cx.global_mut::<Wanted>();
+    let Some(top) = wanted.top.take() else { return };
+    if wanted.since.is_some_and(|since| since.elapsed() > SETTLING) {
+        cx.remove_global::<Wanted>();
+        return;
+    }
+    let mut offset = handle.offset();
+    offset.y = (offset.y - (top - bounds.top() - ABOVE)).clamp(-handle.max_offset().y, px(0.));
+    if offset != handle.offset() {
+        handle.set_offset(offset);
+    }
+    window.request_animation_frame();
 }
 
 /// The box itself, with its bar on top. The bar takes no room and nothing around the box notices it.
@@ -162,6 +218,9 @@ impl<E: StatefulInteractiveElement + Element> Element for Scrolling<E> {
         cx: &mut App,
     ) -> Self::PrepaintState {
         let inside = self.inside_mut().prepaint(id, inspector, bounds, state, window, cx);
+        if self.axis != ScrollbarAxis::Horizontal {
+            follow(handle, bounds, window, cx);
+        }
         // Only now it's known how much there is, and how far the box goes. The bar stays out of round corners.
         let corners = &self.inside_mut().interactivity().base_style.corner_radii;
         let clear = |corner: Option<AbsoluteLength>| corner.map_or(px(0.), |it| it.to_pixels(window.rem_size()) * 0.6);

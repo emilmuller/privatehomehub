@@ -35,13 +35,13 @@ impl Messages {
             "delete from members where home = $1 and account = $2",
             "delete from copy_keys where home = $1 and account = $2",
             "delete from identities where home = $1 and account = $2 and not is_ai",
+            "delete from vouched where home = $1 and account = $2",
         ] {
             sqlx::query(theirs).bind(&self.0.key.0[..]).bind(account).execute(&mut *tx).await?;
         }
         for theirs in [
             "delete from archive where account = $1",
             "delete from chat_options where account = $1",
-            "delete from vouched where account = $1",
             "delete from meetings where whose = $1",
         ] {
             sqlx::query(theirs).bind(account).execute(&mut *tx).await?;

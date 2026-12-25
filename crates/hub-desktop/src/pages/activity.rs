@@ -23,8 +23,8 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Card, DetailRows, Icon, Kind, Notice, Segmented, StyledText, Tone, page, region,
-    smooth,
+    ActiveStyle, Avatar, Button, Card, DetailRows, Icon, Kind, Notice, Segmented, StyledText, Tone, fold_arrow, page,
+    region, smooth,
 };
 use jiff::{Timestamp, ZonedDateTime, civil::Date, tz::TimeZone};
 use uuid::Uuid;
@@ -187,8 +187,10 @@ impl Activity {
             None => item.title.clone().into(),
         };
         let mut caption = vec![time_of(item.at, zone)];
-        if item.times > 1 {
-            caption.push(format!("{} times", item.times));
+        match &item.amount {
+            Some(amount) => caption.push(many(amount.number as usize, &amount.one, &amount.more)),
+            None if item.times > 1 => caption.push(format!("{} times", item.times)),
+            None => {}
         }
         if let Some(for_whom) = item.person.as_ref().filter(|by| item.by == By::Assistant && Some(by.id) != me) {
             caption.push(format!("For {}", for_whom.name));
@@ -231,7 +233,6 @@ impl Activity {
             .min_w_0()
             .child(div().text_body(&style).when(is_undone, |this| this.text_color(c.text_secondary)).child(title))
             .child(caption);
-        let arrow = if is_open { Icon::ChevronDown } else { Icon::ChevronRight };
         let row = div()
             .id("item")
             .flex()
@@ -251,7 +252,7 @@ impl Activity {
             }))
             .child(div().w(px(30.)).flex().justify_center().child(front))
             .child(words)
-            .child(arrow.size(px(14.)).text_color(c.text_tertiary));
+            .child(fold_arrow(is_open, px(14.), cx));
         let details = is_open.then(|| self.details(item, zone, cx));
         div()
             .id(ElementId::Uuid(id))

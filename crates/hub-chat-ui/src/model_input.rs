@@ -76,6 +76,21 @@ pub fn open_activity(id: Uuid, title: SharedString, window: &mut Window, cx: &mu
     open(title, move |session| Box::pin(async move { session.model_requests(id).await }), window, cx);
 }
 
+/// For a single request, which a part of the hub has written down with what came of it.
+pub fn open_request(id: Uuid, window: &mut Window, cx: &mut App) {
+    let ask = move |session: Session| -> Asking {
+        Box::pin(async move {
+            match session.model_request(id).await {
+                Ok(request) => Ok(vec![request]),
+                // It is kept for a month.
+                Err(error) if error.is_not_found() => Ok(vec![]),
+                Err(error) => Err(error),
+            }
+        })
+    };
+    open("Model input".into(), ask, window, cx);
+}
+
 type Asking = BoxFuture<'static, Result<Vec<ModelRequest>, Error>>;
 
 fn open(title: SharedString, ask: impl FnOnce(Session) -> Asking + 'static, window: &mut Window, cx: &mut App) {

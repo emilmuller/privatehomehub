@@ -83,7 +83,18 @@ pub fn is_spot(id: &str) -> bool {
 /// The usual order of the pages: what a family uses every day comes first. The empty one is where those go that programs
 /// make, and the settings are always the last.
 const USUAL: [&str; 13] = [
-    "messages", "calendar", "photos", "files", "posts", "mail", "", "people", "map", "weather", "wiki", "house",
+    "messages",
+    "calendar",
+    "photos",
+    "files",
+    "posts",
+    "mail",
+    "",
+    "people",
+    "map",
+    "weather",
+    "wiki",
+    "house",
     "assistant",
 ];
 

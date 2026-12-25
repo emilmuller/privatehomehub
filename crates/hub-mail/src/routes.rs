@@ -10,10 +10,10 @@ use hub_protocol::{
     Destination, File, ProblemCode,
     accounts::{BeginSignIn, FinishSignIn, Service, SignInPage},
     mail::{
-        AboutAddress, AnswerInvitation, Away, ChangeThreads, Counts, Draft, DraftContent, Erase, Erased, FileLook,
-        FindNews, FindThreads, FoundService, Invitation, LARGEST_MAIL, Label, MailNews, MailPage, Mailbox,
-        MailboxDetails, NewDraft, NewLabel, NewMailbox, NewRule, Overview, Party, Rule, RuleDetails, SendDraft,
-        StopSubscription, Subscription, Template, TemplateContent, Thread, Threads, TriedRule, Wish,
+        AboutAddress, AnswerInvitation, Away, ChangeThreads, Counts, Deed, Draft, DraftContent, Erase, Erased,
+        FileLook, FindNews, FindThreads, FoundService, Invitation, LARGEST_MAIL, Label, MailActivity, MailNews,
+        MailPage, Mailbox, MailboxDetails, NewDraft, NewLabel, NewMailbox, NewRule, Overview, Party, Rule, RuleDetails,
+        SendDraft, StopSubscription, Subscription, Template, TemplateContent, Thread, Threads, TriedRule, Wish,
     },
     papers::Paper,
 };
@@ -44,10 +44,12 @@ pub fn router(gate: Gate, mail: Mail) -> Router {
         .route("/mail/counts", get(counts))
         .route("/mail/news", post(news))
         .route("/mail/overview", get(overview))
+        .route("/mail/activity", get(activity))
         .route("/mail/threads/find", post(find))
         .route("/mail/threads/change", post(change))
         .route("/mail/threads/erase", post(erase))
         .route("/mail/threads/{id}", get(thread))
+        .route("/mail/threads/{id}/history", get(history))
         .route("/mail/threads/{id}/summarize", post(summarize))
         .route("/mail/threads/{id}/unsubscribe", post(unsubscribe))
         .route("/mail/threads/{id}/remember", post(remember))
@@ -184,6 +186,19 @@ async fn erase(State(mail): State<Mail>, me: SignedIn, Body(what): Body<Erase>) 
 
 async fn overview(State(mail): State<Mail>, me: SignedIn) -> Reply<Overview> {
     Ok(Json(mail.overview(reader(&me)).await?))
+}
+
+#[derive(Deserialize)]
+struct AskedActivity {
+    before: Option<i64>,
+}
+
+async fn activity(State(mail): State<Mail>, me: SignedIn, Query(asked): Query<AskedActivity>) -> Reply<MailActivity> {
+    Ok(Json(mail.activity(reader(&me), asked.before).await?))
+}
+
+async fn history(State(mail): State<Mail>, me: SignedIn, Path(id): Path<Uuid>) -> Reply<Vec<Deed>> {
+    Ok(Json(mail.history(reader(&me), id).await?))
 }
 
 async fn summarize(State(mail): State<Mail>, me: SignedIn, Path(id): Path<Uuid>) -> Reply<Thread> {

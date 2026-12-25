@@ -333,6 +333,16 @@ impl Mail {
                     Looked::Interrupted => {}
                 }
             }
+            // What another program took out of one folder may be in another one now, so all of them are looked at before it
+            // counts as deleted.
+            match looks_at_all {
+                true => store.let_go(mailbox).await?,
+                false if store.has_lost(mailbox).await? => {
+                    looks_at_all = true;
+                    continue;
+                }
+                false => {}
+            }
             *failures = 0;
             self.set_state(user, signals, MailboxState::Current);
             if std::mem::take(&mut is_new) {

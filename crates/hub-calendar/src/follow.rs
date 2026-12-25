@@ -5,6 +5,7 @@
 
 use std::{collections::HashMap, time::Duration};
 
+use hub_home::Entry;
 use hub_protocol::{
     Audience,
     calendar::{Calendar, CalendarContent},
@@ -19,6 +20,7 @@ use uuid::Uuid;
 use crate::{
     CalendarError, Calendars, Result, ics, invalid,
     items::{checked, like},
+    outside::host_of,
     store::{Change, Row, Store},
 };
 
@@ -63,7 +65,10 @@ impl Calendars {
     async fn look_around(&self, home: hub_home::Home, audience: Audience) -> Result<()> {
         let store = Store::open(home, audience).await?;
         for (calendar, address, seen) in store.to_look_at().await? {
-            match self.look(&address, &seen).await {
+            let looked = self.look(&address, &seen).await;
+            let problem = looked.as_ref().err().map(ToString::to_string);
+            self.say_synced(&store, calendar, &address, problem, "The hub checks once an hour").await?;
+            match looked {
                 Ok(Some(found)) => {
                     if let Err(error) = take_over(&store, calendar, &address, found).await {
                         tracing::warn!("The followed calendar {calendar} cannot be saved: {error}");
@@ -73,6 +78,29 @@ impl Calendars {
                 Err(error) => store.looked(calendar, &address, Err(&error.to_string())).await?,
             }
         }
+        Ok(())
+    }
+
+    /// Writes down that the hub asked for a calendar somewhere else, for whoever can see the calendar.
+    pub(crate) async fn say_synced(
+        &self,
+        store: &Store,
+        calendar: Uuid,
+        address: &str,
+        problem: Option<String>,
+        reason: &str,
+    ) -> Result<()> {
+        let Some(calendar) = store.calendar(calendar).await? else { return Ok(()) };
+        let (key, name) = (format!("calendar:{}", calendar.id), &calendar.details.name);
+        let said = match problem {
+            None => Entry::hub(key, format!("Synced the calendar “{name}”")),
+            Some(problem) => Entry::hub(key, format!("Couldn't sync the calendar “{name}”")).failed(problem),
+        };
+        let asked = match calendar.details.content.can_change() {
+            true => "Changes made here, and a request for new events",
+            false => "A request for new events",
+        };
+        self.journal.write_into(store.home(), said.routine().because(reason).sent(host_of(address), asked)).await;
         Ok(())
     }
 
