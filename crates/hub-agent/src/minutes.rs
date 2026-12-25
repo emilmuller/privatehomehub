@@ -52,6 +52,9 @@ const KNOWN: usize = 40;
 /// Nobody says more than this in one go that matters for years.
 const MOST_FACTS: usize = 8;
 
+/// What the request is for that finds the facts.
+pub(crate) const WORTH_KEEPING: &str = "what is worth keeping";
+
 const WHAT_TO_KEEP: &str = "\
 People talk to each other in a chat, and their home hub keeps what they will want to know again in a few months. In the \
 chat are {members}. Find what is worth keeping in the new messages.
@@ -240,7 +243,7 @@ async fn find(account: &Account, chat: &Chat, lines: &[Line]) -> anyhow::Result<
         "<kept_already>\n{known}</kept_already>\n\n<before>\n{before}</before>\n\n<new>\n{new}</new>\n\nWhat is worth \
          keeping in the new messages?"
     );
-    let answer = ask(account, "what is worth keeping", &chat.fill_in(WHAT_TO_KEEP), question).await?;
+    let answer = ask(account, WORTH_KEEPING, &chat.fill_in(WHAT_TO_KEEP), question).await?;
     let mut facts = read(&answer);
     facts.retain_mut(|fact| {
         fact.from.retain(|place| lines.get(*place).is_some_and(Line::counts));

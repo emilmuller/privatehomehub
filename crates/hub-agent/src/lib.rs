@@ -285,7 +285,9 @@ impl Shared {
         question: String,
     ) -> Result<String, AskError> {
         const MOST: u32 = 6000;
-        const MOST_THINKING: u32 = 3000;
+        // Whoever goes through the messages of a chat one by one has thought about each of them in the end. Before that, a
+        // small model goes round in circles until it has to stop, and then forgets half of it.
+        let most_thinking = if job == minutes::WORTH_KEEPING { 0 } else { 3000 };
         let messages = [Message::user(question)];
         let request = |max_thinking| Request {
             system,
@@ -295,9 +297,9 @@ impl Shared {
             max_thinking: Some(max_thinking),
             ..Request::default()
         };
-        let (who, mut reply, _) = self.reply_in_turn(line, occasion, &request(MOST_THINKING)).await?;
+        let (who, mut reply, _) = self.reply_in_turn(line, occasion, &request(most_thinking)).await?;
         // The others stop by themselves, and asking them again would only cost the same once more.
-        if reply.stop == Stop::Length && who.0.endpoint.is_at_home() {
+        if reply.stop == Stop::Length && who.0.endpoint.is_at_home() && most_thinking > 0 {
             tracing::info!(model = who.0.name, job, "The model thought for too long, so it answers without");
             (reply, _) = self.reply_and_note(&who, occasion, &request(0)).await?;
         }

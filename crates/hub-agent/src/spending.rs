@@ -14,7 +14,7 @@ use hub_protocol::ai::{AiSpending, AiUse};
 use hub_safe::write_file;
 use jiff::ZonedDateTime;
 
-use crate::{account::lock, context};
+use crate::{account::lock, context, minutes};
 
 pub struct Spending {
     client: Client,
@@ -163,7 +163,7 @@ pub fn what_for(job: &str) -> AiUse {
         "chat" | "whether to speak" | "whether it is a yes" => AiUse::Messages,
         "task" | "whether it waits for this" => AiUse::Tasks,
         "idea" | "search for an idea" | "whether there is something to do" => AiUse::Suggestions,
-        "tidying" | "what is worth keeping" | "whether it was said" => AiUse::Wiki,
+        "tidying" | minutes::WORTH_KEEPING | "whether it was said" => AiUse::Wiki,
         "part of the hub" | "few words" | "whether an email says too much" => AiUse::Reading,
         "title" | "whether they want to share it" | "whether a step needs a yes" => AiUse::Small,
         _ => AiUse::Other,
