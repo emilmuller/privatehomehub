@@ -36,11 +36,12 @@ fn deed(input: &UseHubInput) -> Result<&'static Deed, Failure> {
     found.ok_or_else(|| Failure(format!("There is no action called {}. Take one from the list", input.action)))
 }
 
-pub struct UseHub;
+/// One of the [`deeds::PARTS`].
+pub struct Use<const PART: usize>;
 
-impl Job for UseHub {
+impl<const PART: usize> Job for Use<PART> {
     type Input = UseHubInput;
-    const NAME: &'static str = "use_hub";
+    const NAME: &'static str = deeds::PARTS[PART].tool;
     const ABOUT: &'static str = "";
     const CHANGES: bool = true;
     const UNASKED: Option<Area> = Some(Area::Plans);
@@ -51,11 +52,12 @@ impl Job for UseHub {
     }
 
     fn about() -> String {
+        let part = &deeds::PARTS[PART];
         format!(
-            "Does what the person could do in the app themselves, by the same rules. Use it instead of SQL for what \
-             is in this list, and the app for what is in neither: say where they find it. Ids come from other actions, \
-             the databases or the calendar.\n{}",
-            deeds::list()
+            "Does what people do in the app with {}, by the same rules. Use it instead of SQL. Ids come from other \
+             actions, the databases or the calendar.\n{}",
+            part.about,
+            part.list()
         )
     }
 
@@ -119,6 +121,11 @@ impl Job for UseHub {
         }
         let WorksFor::Person { user, .. } = &work.account.works_for else { return Err(Failure("Not here".into())) };
         let zone = work.account.time_zone().await?;
+        if let Some(path) = deed.onto {
+            let now = look(work, deed, path, &input.input).await?.ok_or("There is no such thing")?;
+            let Value::Object(now) = now else { return Err(did_not_work(&now)) };
+            input.input = now.into_iter().chain(input.input).collect();
+        }
         let request = deed.request(input.input, &zone).map_err(Failure)?;
         let hands = work.account.hub.hands().ok_or_else(|| Failure("The hub is still starting".into()))?;
         let (status, answer) = hands.ask(*user, request).await?;

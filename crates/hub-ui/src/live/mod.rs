@@ -36,7 +36,7 @@ use crate::{
     watch::{is_watched, mark},
 };
 use clock::Clock;
-use desk::{Desk, Done, Drawn, Easel, Order};
+use desk::{Desk, Done, Drawn, Order};
 use smoothness::Count;
 
 pub use hub_gpu::Scene;
@@ -100,8 +100,6 @@ impl Tempo {
 /// A scene in a view. It fills its parent.
 pub struct Live<S: Scene> {
     picture: Option<MovingPicture>,
-    /// The next one, which has another size and nothing on it yet.
-    coming: Option<MovingPicture>,
     /// Whether the graphics card may draw into the window. If it cannot, the app brings each picture there.
     is_direct: bool,
     still: Option<Arc<RenderImage>>,
@@ -196,7 +194,6 @@ impl<S: Scene> Live<S> {
         let now = Instant::now();
         Self {
             picture: None,
-            coming: None,
             is_direct: true,
             still: None,
             still_at: None,
@@ -350,34 +347,16 @@ impl<S: Scene> Live<S> {
         }
     }
 
-    /// New sheets for the graphics card, if it has none in this size.
-    fn easel(&mut self, size: (u32, u32), is_new: bool) -> Option<Easel> {
-        let now = self.coming.as_ref().or(self.picture.as_ref());
-        if !self.is_direct || (!is_new && now.is_some_and(|picture| picture.size() == size)) {
-            return None;
-        }
-        match Easel::new(size) {
-            Ok((picture, easel)) => {
-                self.coming = Some(picture);
-                Some(easel)
-            }
-            Err(error) => {
-                self.bring_pictures(&error);
-                None
-            }
-        }
-    }
-
     fn bring_pictures(&mut self, why: &anyhow::Error) {
         tracing::info!(%why, "the graphics card cannot draw into the window, so the app brings each picture there");
-        (self.is_direct, self.coming) = (false, None);
+        self.is_direct = false;
     }
 
     fn show(&mut self, drawn: Drawn, window: &mut Window, cx: &mut Context<Self>) -> anyhow::Result<()> {
         match drawn.picture {
             Done::Sheet(sheet) => {
-                if let Some(coming) = self.coming.take() {
-                    self.picture = Some(coming);
+                if let Some(sheets) = drawn.sheets {
+                    self.picture = Some(MovingPicture::on(sheets)?);
                     cx.notify();
                 }
                 if let Some(picture) = &mut self.picture {
@@ -523,13 +502,12 @@ impl<S: Scene> Drawing<S> {
         let mut frame = Instant::now();
         loop {
             self.until_uncovered(cx).await?;
-            let (mut desk, is_new) = match self.desk.take() {
-                Some(desk) => (desk, false),
+            let mut desk = match self.desk.take() {
+                Some(desk) => desk,
                 None => {
-                    let card = self.this.update_in(cx, |_, window, _| window.gpu_specs()).ok()?;
-                    let card = card.map(|card| card.device_name);
+                    let card = self.this.update_in(cx, |_, window, _| desk::card(window)).ok()?;
                     match cx.background_executor().spawn(set_up(card.clone())).await {
-                        Ok(scene) => (Desk::new(scene), true),
+                        Ok(scene) => Desk::new(scene),
                         Err(error) => {
                             self.fail(card, error, cx).await?;
                             continue;
@@ -548,20 +526,20 @@ impl<S: Scene> Drawing<S> {
                         // If it is still in the window, it is painted again now, and goes on.
                         cx.notify();
                     }
-                    let easel = this.easel(S::size(&shot), is_new);
                     let wait = is_seen.then(|| this.wait(good));
                     // The screen goes on while this one is drawn.
-                    (Order { shot, easel, still: this.wants_still() }, wait, next_frame(window))
+                    (Order { shot, is_direct: this.is_direct, still: this.wants_still() }, wait, next_frame(window))
                 })
                 .ok()?;
             let drawn = cx.background_executor().spawn(async move { (desk.draw(order), desk) });
             let (drawn, desk) = drawn.await;
             let (card, is_real) = (desk.gpu().name.clone(), desk.gpu().is_real);
+            let is_there = !matches!(drawn, Ok(Drawn { picture: Done::NotThere(_), .. }));
             let shown = match drawn {
                 Ok(drawn) => {
                     let has_told = &mut self.has_told;
                     let show = |this: &mut Live<S>, window: &mut Window, cx: &mut Context<Live<S>>| {
-                        if !matches!(drawn.picture, Done::NotThere(_)) {
+                        if is_there {
                             this.effort.learn(drawn.took, is_real);
                         }
                         let is_slow = this.effort.is_too_much();
@@ -580,6 +558,10 @@ impl<S: Scene> Drawing<S> {
                 continue;
             }
             self.desk = Some(desk);
+            if !is_there {
+                // The app brings this one, and there was nothing to see yet.
+                continue;
+            }
             self.failed = 0;
             frame = self.until_next(frame, wait, next, cx).await?;
         }
@@ -679,7 +661,8 @@ impl<S: Scene> Drawing<S> {
                 let Some(Picture { size, bytes, stride }) = picture else { return };
                 let still = Picture { size, bytes: bytes.clone(), stride };
                 let picture = Done::Picture(Picture { size, bytes, stride });
-                let drawn = Drawn { picture, still: this.wants_stills.then_some(still), took: Duration::ZERO };
+                let drawn =
+                    Drawn { picture, sheets: None, still: this.wants_stills.then_some(still), took: Duration::ZERO };
                 if let Err(error) = this.show(drawn, window, cx) {
                     tracing::warn!(%error, "not even a still picture of the scene can be shown");
                 }

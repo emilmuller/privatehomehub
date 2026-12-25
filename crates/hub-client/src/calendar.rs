@@ -216,6 +216,12 @@ impl Session {
         read(self.send(Method::POST, "/calendar/bring", send).await?).await
     }
 
+    /// What is in an iCalendar file, before anybody adds it.
+    pub async fn look_into_events(&self, file: &str) -> Result<CalendarFile, Error> {
+        let path = here("/calendar/look");
+        read(self.send(Method::POST, &path, |request| request.body(file.to_owned())).await?).await
+    }
+
     /// Adds the events of an iCalendar file. Doing it again with a newer version of the file updates those that nobody
     /// changed here.
     pub async fn import_events(&self, calendar: Uuid, file: &str) -> Result<Imported, Error> {

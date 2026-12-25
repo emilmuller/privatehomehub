@@ -1,5 +1,7 @@
 //! Screens that appear in the apps of the family. See `hub-screens`.
 
+use std::sync::Mutex;
+
 use hub_home::Home;
 use hub_protocol::{
     Audience,
@@ -16,7 +18,7 @@ use uuid::Uuid;
 
 use super::{Failure, Job, Output, Place, Request, Work, sharing, skill::Edit, skill::edited};
 use crate::{
-    account::{Account, WorksFor},
+    account::{Account, WorksFor, lock},
     clock,
     deeds::HubRequest,
     unasked::Back,
@@ -130,7 +132,7 @@ pub struct SaveInput {
     /// The whole program. Needed for a new one.
     #[serde(default)]
     code: Option<String>,
-    /// Instead of the code, replaces parts of the program there is.
+    /// Instead of the code, replaces parts of the program there is, or of the one that you gave last and that did not work.
     #[serde(default)]
     edits: Vec<Edit>,
     /// Instead of the code, brings back this earlier version.
@@ -195,11 +197,13 @@ impl Job for SaveScreen {
         let home = account.space(place).await?.home;
         let reach = reach(account, place, &home);
         let before = find(&home, &input.name).await?;
+        let draft = draft(work, &input.name);
         let code = match (&before, input.code, input.go_back_to, input.edits.is_empty()) {
             (_, Some(code), None, true) => code,
             (Some(row), None, Some(version), true) => hub_screens::code_of(reach.own, row.screen, version)
                 .await?
                 .ok_or_else(|| Failure("There is no such version".into()))?,
+            (_, None, None, false) if draft.is_some() => edited(&draft.unwrap_or_default(), &input.edits)?,
             (Some(row), None, None, false) => edited(&row.code, &input.edits)?,
             (Some(row), None, None, true) => row.code.clone(),
             (None, None, ..) => return Err(Failure("There is no screen with this name yet, so it needs code".into())),
@@ -227,7 +231,15 @@ impl Job for SaveScreen {
             on: trial.on.clone(),
         });
         let task = Task::Try(doings.collect());
-        let ran = hub_screens::run(reach, &code, &viewer(account).await?, Map::new(), task).await?;
+        let ran = match hub_screens::run(reach, &code, &viewer(account).await?, Map::new(), task).await {
+            Ok(ran) => ran,
+            Err(problem) => {
+                keep_draft(work, &input.name, Some(code));
+                return Err(Failure(format!(
+                    "{problem}\nNothing was saved. Correct it with edits, without the whole code"
+                )));
+            }
+        };
         if place == Audience::Home && ran.brings.replaces.is_some() && !is_administrator(account).await? {
             return Err(Failure(format!(
                 "{ONLY_ADMINISTRATORS_REPLACE} Say so, and offer both: private for only this person, or asking an administrator."
@@ -259,6 +271,7 @@ impl Job for SaveScreen {
             by: maker(account),
         };
         let version = hub_screens::save(reach.own, &change).await?;
+        keep_draft(work, &input.name, None);
         work.can_go_back(Back::Screen { place, version }).await?;
 
         let mut text = format!("Saved. {}\n\nWhat it shows:\n", whereabouts(&ran.brings));
@@ -275,6 +288,28 @@ impl Job for SaveScreen {
             text.push_str(&format!("\nPlease correct:\n- {}", ran.doubts.join("\n- ")));
         }
         Ok(Output::new(text, place))
+    }
+}
+
+/// The programs that did not work, by conversation and name, so that the AI need not write all of one again to correct a
+/// word. They are gone after a restart, and then it has to.
+static DRAFTS: Mutex<Vec<(Uuid, String, String)>> = Mutex::new(Vec::new());
+const MOST_DRAFTS: usize = 30;
+
+fn draft(work: &Work, name: &str) -> Option<String> {
+    let (talk, name) = (work.talk.shown.id, name.trim().to_lowercase());
+    lock(&DRAFTS).iter().find(|(of, called, _)| *of == talk && *called == name).map(|(.., code)| code.clone())
+}
+
+fn keep_draft(work: &Work, name: &str, code: Option<String>) {
+    let (talk, name) = (work.talk.shown.id, name.trim().to_lowercase());
+    let mut drafts = lock(&DRAFTS);
+    drafts.retain(|(of, called, _)| *of != talk || *called != name);
+    if let Some(code) = code {
+        if drafts.len() >= MOST_DRAFTS {
+            drafts.remove(0);
+        }
+        drafts.push((talk, name, code));
     }
 }
 
