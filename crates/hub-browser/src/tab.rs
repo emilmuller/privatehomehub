@@ -501,7 +501,11 @@ impl Tab {
     /// The page in front as text, once it is ready.
     pub async fn look(&mut self) -> Result<Seen> {
         // Nobody else does it when a person has chosen another size and does not look any more.
-        self.fit().await?;
+        if let Err(BrowserError::Protocol(_)) = self.fit().await {
+            // Another page is just about to take its place.
+            self.rest().await?;
+            self.fit().await?;
+        }
         self.rest().await?;
         let mut seen = self.read().await?;
         let mut news = self.news.lock().await;
