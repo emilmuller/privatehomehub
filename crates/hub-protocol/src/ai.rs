@@ -45,6 +45,9 @@ pub struct AiChoice {
     pub provider: String,
     /// Nothing that is said to it leaves the home.
     pub at_home: bool,
+    /// Somebody brought it for themselves. Only they can use it, and they pay for it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub own: bool,
 }
 
 /// Chooses a model for everything the AI does for this person. The default one when empty.
@@ -149,6 +152,9 @@ pub struct AiSettings {
     pub daily_tokens: Option<u64>,
     /// How many dollars the AI may cost in a month, for everybody together. No limit when empty.
     pub monthly_dollars: Option<u32>,
+    /// How many of these dollars the AI may cost for one person, by the id of the person. Those who aren't here have no limit
+    /// of their own.
+    pub people_dollars: BTreeMap<Uuid, u32>,
     /// Changed on its own, and not together with the rest.
     pub household: HouseholdAutonomy,
 }
@@ -197,6 +203,20 @@ pub struct AiSpending {
     pub models: BTreeMap<String, f64>,
     /// By what it was for. Together a little less than all of it in the month in which this began to be counted.
     pub uses: BTreeMap<AiUse, f64>,
+    /// For whom it was, by the id of the person. What was for several people is not in it.
+    #[serde(default)]
+    pub people: BTreeMap<Uuid, f64>,
+}
+
+/// What the AI costs because of one person.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct MyAiSpending {
+    /// What the home paid this month, in dollars.
+    pub home: f64,
+    /// What it pays at most.
+    pub limit: Option<u32>,
+    /// What this person paid themselves.
+    pub own: AiSpending,
 }
 
 /// What people get from the AI. Each of these can have a model of its own.

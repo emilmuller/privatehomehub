@@ -21,7 +21,7 @@ use serde_json::Value;
 use sqlx::{AssertSqlSafe, FromRow, PgConnection, PgExecutor, PgPool, types::Json};
 use uuid::Uuid;
 
-use crate::{previews::Planned, secrecy::Secrecy, settings::Wishes, tools};
+use crate::{previews::Planned, secrecy::Secrecy, tools};
 
 type Result<T> = sqlx::Result<T>;
 
@@ -936,10 +936,10 @@ impl Books {
     }
 
     /// The models this person has chosen.
-    pub async fn wishes(&self) -> Result<Wishes> {
+    pub async fn wishes(&self) -> Result<(Option<String>, BTreeMap<AiUse, String>)> {
         let (model, Json(uses)): (_, Json<BTreeMap<AiUse, String>>) =
             sqlx::query_as("select model, uses from settings").fetch_one(&self.pool).await?;
-        Ok(Wishes { model, uses })
+        Ok((model, uses))
     }
 
     /// Chooses a model for one kind of work, or leaves it to the home again.

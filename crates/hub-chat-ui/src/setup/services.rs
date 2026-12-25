@@ -6,7 +6,7 @@ use hub_app::{Account, online, words::capital};
 use hub_client::protocol::ai::{AiProvider, AiSettings};
 use hub_ui::{ActiveStyle, Button, Card, Icon, Picked, menu, row};
 
-use super::{Setup, heading, models::in_words};
+use super::{Place, Setup, heading, models::in_words};
 use crate::offers;
 
 impl Setup {
@@ -67,13 +67,19 @@ impl Setup {
             .flex()
             .flex_col()
             .gap(px(10.))
-            .child(heading("Providers", "The services and computers that run your models.", cx))
+            .when(self.place == Place::Page, |all| {
+                all.child(heading("Providers", "The services and computers that run your models.", cx))
+            })
             .child(Card::new().flush().children(rows))
     }
 
     /// Somebody has paid, or something runs again.
     fn ask_again(&mut self, cx: &mut Context<Self>) {
         self.troubles.clear();
+        if self.place == Place::Own {
+            // The hub asks again as soon as they are saved.
+            return self.change(|_| (), cx);
+        }
         let ai = Account::session(cx).ai();
         let answer = online(cx, async move { ai.forget_troubles().await });
         cx.spawn(async move |this, cx| {

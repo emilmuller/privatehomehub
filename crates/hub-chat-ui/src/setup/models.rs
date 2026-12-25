@@ -6,7 +6,7 @@ use gpui_kit::{Anchor, AnyElement, App, Context, Entity, SharedString, Subscript
 use hub_client::protocol::ai::{Absence, AiEffort, AiModel, AiPrice, AiSettings, AiTrouble};
 use hub_ui::{ActiveStyle, AssistantIcon, Button, Card, Choice, Field, Icon, Picked, StyledText, menu, row, smooth};
 
-use super::{Setup, adding::short, heading, services::runs_at_home};
+use super::{Place, Setup, adding::short, heading, services::runs_at_home};
 use crate::offers;
 
 const EFFORTS: [(AiEffort, &str, &str); 4] = [
@@ -48,23 +48,27 @@ pub(super) fn in_words(why: Absence) -> &'static str {
 impl Setup {
     pub(super) fn models(&self, settings: &AiSettings, cx: &Context<Self>) -> impl IntoElement + use<> {
         let small = settings.small_model.as_deref();
+        let is_own = self.place == Place::Own;
         let is_only = settings.models.len() == 1;
         let rows = settings.models.iter().enumerate().map(|(index, model)| {
             let mut jobs = Vec::new();
-            if index == 0 {
+            if index == 0 && !is_own {
                 jobs.push("Default model.");
             }
-            if small == Some(&model.name) || (small.is_none() && index == 0) {
+            if !is_own && (small == Some(&model.name) || (small.is_none() && index == 0)) {
                 jobs.push("Used for small tasks, such as titles.");
             }
-            let mut about = format!("{}. {}", model.provider, jobs.join(" "));
+            let mut about = match jobs.is_empty() {
+                true => model.provider.clone(),
+                false => format!("{}. {}", model.provider, jobs.join(" ")),
+            };
             if let Some(trouble) = trouble(model, &self.troubles) {
                 about =
                     format!("{} {}. {about}", trouble.provider.as_ref().unwrap_or(&model.name), in_words(trouble.why));
             }
             let actions = [
-                (index > 0).then_some((Icon::Check, "Make default", 0)),
-                (small != Some(&model.name) && !is_only).then_some((Icon::Clock, "Use for small tasks", 1)),
+                (index > 0 && !is_own).then_some((Icon::Check, "Make default", 0)),
+                (small != Some(&model.name) && !is_only && !is_own).then_some((Icon::Clock, "Use for small tasks", 1)),
                 Some((Icon::Delete, "Remove", 2)),
             ];
             let actions: Vec<_> = actions.into_iter().flatten().collect();

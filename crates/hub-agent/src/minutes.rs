@@ -157,7 +157,7 @@ async fn due_in(account: &Account) -> anyhow::Result<Option<Duration>> {
     .fetch_one(&account.books.pool)
     .await?;
     let (Some(first), Some(last)) = new else { return Ok(None) };
-    if !account.hub.settings.has_models() {
+    if account.models().is_empty() {
         return Ok(Some(AGAIN));
     }
     let due = (last.to_jiff() + QUIET).min(first.to_jiff() + LONGEST_WAIT);

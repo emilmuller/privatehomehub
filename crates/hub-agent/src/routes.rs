@@ -20,9 +20,9 @@ use hub_protocol::{
         AiEvent, AiOffer, AiPrice, AiProtocol, AiProvider, AiSettings, AiSpending, AiStatus, AiTrouble, AiUse,
         AiUseNow, AiUses, Answer, AutonomySettings, BeginSignIn, Begun, ChooseForUse, ChooseModel, Computer,
         ComputerCall, ComputerReady, ComputerResult, Content, Conversation, ConversationChange, ConversationDetails,
-        ConversationKind, FirstWords, HouseholdAutonomy, Ideas, LookedAround, NewConversation, NewMessage, NewTask,
-        Notification, Permission, Preview, Queued, Schedule, ScheduleChange, Skill, SkillGoBack, SkillName,
-        SkillVersion, Undone, WaitsFor, Website,
+        ConversationKind, FirstWords, HouseholdAutonomy, Ideas, LookedAround, MyAiSpending, NewConversation,
+        NewMessage, NewTask, Notification, Permission, Preview, Queued, Schedule, ScheduleChange, Skill, SkillGoBack,
+        SkillName, SkillVersion, Undone, WaitsFor, Website,
         browser::Hand,
         computer::{ComputerNews, RunningCommand},
     },
@@ -36,13 +36,14 @@ use sqlx::types::Json as Stored;
 use uuid::Uuid;
 
 use crate::{
-    Agents,
+    Agents, Shared,
     account::{self, Account},
     answer,
     books::{Body, Books, CallState, NewLetter, Origin, StoredCall, Talk, text_of},
     context,
     finds::CONVERSATIONS,
     hidden, ideas, mcp,
+    own::Own,
     projects::ProjectError,
     secrecy::Secrecy,
     settings::{self, Wishes},
@@ -73,6 +74,10 @@ pub fn router(gate: Gate, agents: Agents) -> Router {
         .route("/models", post(models))
         .route("/troubles", get(troubles).delete(forget_troubles))
         .route("/at-home", get(at_home))
+        .route("/own/settings", get(own_settings).put(change_own_settings))
+        .route("/own/models", post(own_models))
+        .route("/own/troubles", get(own_troubles))
+        .route("/own/spending", get(my_spending))
         .route("/events", get(events))
         .route("/conversations", get(conversations).post(start))
         .route("/conversations/{id}", get(conversation).patch(change).delete(remove))
@@ -165,11 +170,11 @@ impl Mine {
 
 async fn status(State(agents): State<Agents>, mine: Mine) -> Reply<AiStatus> {
     let settings = &agents.0.shared.settings;
-    let models = settings.choices();
+    let models: Vec<_> = mine.account.models().into_iter().map(|one| one.choice).collect();
     let line = mine.account.line_for(AiUse::Assistant).await?;
     Ok(Json(AiStatus {
         ready: !models.is_empty(),
-        model: line.into_iter().next().map(|(_, choice)| choice.name),
+        model: line.into_iter().next().map(|one| one.choice.name),
         models,
         standins: settings.get().standins.clone(),
     }))
@@ -189,12 +194,12 @@ async fn uses(mine: Mine) -> Reply<AiUses> {
     let now = |wishes: &Wishes| {
         let now = AiUse::ALL.map(|what| {
             let (line, chosen_by) = settings.line_and_why(what, wishes);
-            AiUseNow { what, model: line.into_iter().next().map(|(_, choice)| choice), chosen_by }
+            AiUseNow { what, model: line.into_iter().next().map(|one| one.choice), chosen_by }
         });
         now.into()
     };
-    let (own, home) = (now(&mine.account.books.wishes().await?), now(&Wishes::default()));
-    Ok(Json(AiUses { own, home, hundred: settings.cost_of_a_hundred() }))
+    let (own, home) = (now(&mine.account.wishes().await?), now(&Wishes::default()));
+    Ok(Json(AiUses { own, home, hundred: settings::cost_of_a_hundred(&mine.account.models()) }))
 }
 
 async fn choose_for_use(mine: Mine, choice: Sent<ChooseForUse>) -> Reply<AiUses> {
@@ -209,7 +214,7 @@ async fn choose_for_use(mine: Mine, choice: Sent<ChooseForUse>) -> Reply<AiUses>
 
 fn is_known(account: &Account, model: Option<&str>) -> Result<(), ApiError> {
     match model {
-        Some(name) if !account.hub.settings.choices().iter().any(|choice| choice.name == name) => {
+        Some(name) if !account.models().iter().any(|one| one.choice.name == name) => {
             Err(ApiError::bad_request("There is no such model"))
         }
         _ => Ok(()),
@@ -226,7 +231,51 @@ async fn spending(State(agents): State<Agents>, _: Administrator) -> Json<AiSpen
 
 /// What is wrong with the models right now.
 async fn troubles(State(agents): State<Agents>, _: Administrator) -> Json<Vec<AiTrouble>> {
-    Json(agents.0.shared.standins.troubles())
+    Json(agents.0.shared.standins.troubles(None))
+}
+
+// The models that somebody brings for themselves
+
+impl Mine {
+    fn own(&self) -> Result<&Own, ApiError> {
+        self.account.own.as_deref().ok_or_else(ApiError::not_found)
+    }
+}
+
+async fn own_settings(mine: Mine) -> Reply<AiSettings> {
+    Ok(Json(mine.own()?.settings.shown()))
+}
+
+async fn change_own_settings(mine: Mine, new: Sent<AiSettings>) -> Reply<AiSettings> {
+    let own = mine.own()?;
+    let shared = &mine.account.hub;
+    let of_the_home = shared.settings.get().models.iter().map(|model| model.name.clone()).collect();
+    own.change(new?.0, &of_the_home).map_err(ApiError::bad_request)?;
+    shared.standins.forget(Some(own.person()));
+    mine.account.go_on().await?;
+    mine.account.emit(AiEvent::Reload);
+    Ok(Json(own.settings.shown()))
+}
+
+async fn own_models(mine: Mine, provider: Sent<AiProvider>) -> Reply<Vec<AiOffer>> {
+    let own = mine.own()?;
+    let provider = own.settings.with_known_key(provider?.0);
+    own.check(&provider).map_err(ApiError::bad_request)?;
+    offers(&mine.account.hub, &provider).await
+}
+
+async fn own_troubles(mine: Mine) -> Reply<Vec<AiTrouble>> {
+    Ok(Json(mine.account.hub.standins.troubles(Some(mine.own()?.person()))))
+}
+
+/// What this person has cost the home and themselves.
+async fn my_spending(mine: Mine) -> Reply<MyAiSpending> {
+    let (own, shared) = (mine.own()?, &mine.account.hub);
+    Ok(Json(MyAiSpending {
+        home: shared.spending.of(own.person()),
+        limit: shared.settings.limits(Some(own.person())).person,
+        own: own.spending.this_month(),
+    }))
 }
 
 /// The owner has done something about them, so everybody is asked again.
@@ -249,8 +298,11 @@ async fn change_settings(State(agents): State<Agents>, _: Administrator, new: Se
 /// Asks a provider what it offers. This also shows whether the address and the key are right.
 async fn models(State(agents): State<Agents>, _: Administrator, provider: Sent<AiProvider>) -> Reply<Vec<AiOffer>> {
     let shared = &agents.0.shared;
-    let provider = shared.settings.with_known_key(provider?.0);
-    let models = shared.spending.client().models(&settings::endpoint(&provider)).await;
+    offers(shared, &shared.settings.with_known_key(provider?.0)).await
+}
+
+async fn offers(shared: &Shared, provider: &AiProvider) -> Reply<Vec<AiOffer>> {
+    let models = shared.spending.client().models(&settings::endpoint(provider)).await;
     let models = models.map_err(|error| ApiError::bad_request(error.to_string()))?;
     Ok(Json(
         models
@@ -787,7 +839,7 @@ async fn schedules(mine: Mine) -> Reply<Vec<Schedule>> {
 
 /// Somebody has written down what they want. The AI works out the rest.
 async fn add_task(mine: Mine, task: Sent<NewTask>) -> Reply<Schedule> {
-    if !mine.account.hub.settings.has_models() {
+    if mine.account.models().is_empty() {
         return Err(ApiError::bad_request("Set up an AI model first"));
     }
     let added = tasks::add(&mine.account, task?.0).await;
