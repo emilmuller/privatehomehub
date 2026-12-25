@@ -251,6 +251,34 @@ impl World {
         Ok(shown)
     }
 
+    /// Lets the keepers of the wikis of Emil and of the family put in order what is new, and waits until they are done.
+    pub async fn tidy(&self) -> anyhow::Result<()> {
+        self.emil.ai().tidy().await?;
+        loop {
+            let mut is_going_on = false;
+            for name in self.databases("wiki")? {
+                let mut wiki = self.connect(&name, &name).await?;
+                let query = "select exists (select from this_wiki where keeper is not null)";
+                is_going_on |= sqlx::query_scalar::<_, bool>(query).fetch_one(&mut wiki).await?;
+            }
+            if !is_going_on {
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+    }
+
+    /// The databases of the hub with this beginning.
+    fn databases(&self, beginning: &str) -> anyhow::Result<Vec<String>> {
+        let files = std::fs::read_dir(self.folder.path().join("secrets"))?;
+        let mut names: Vec<String> = files
+            .filter_map(|file| Some(file.ok()?.file_name().to_str()?.strip_prefix("database-")?.to_owned()))
+            .filter(|name| name.starts_with(beginning))
+            .collect();
+        names.sort();
+        Ok(names)
+    }
+
     // Looking
 
     pub fn check(&mut self, what: &str, passed: bool) {
@@ -411,12 +439,7 @@ impl World {
             people.insert(format!("chats_{}", &session.me().await?.user_id.simple().to_string()[18..]), person);
         }
         // Whoever talked to the AI has such a database, and so has every chat that it is a member of.
-        let mut names: Vec<String> = std::fs::read_dir(self.folder.path().join("secrets"))?
-            .filter_map(|file| Some(file.ok()?.file_name().to_str()?.strip_prefix("database-")?.to_owned()))
-            .filter(|name| name.starts_with("chats_"))
-            .collect();
-        names.sort();
-        for name in names {
+        for name in self.databases("chats_")? {
             let person = people.get(&name).copied().unwrap_or("The household or a chat");
             let Ok(mut books) = self.connect(&name, &name).await else { continue };
             let entries = sqlx::query_as::<_, (Uuid, String, String, sqlx::types::Json<Value>)>(
