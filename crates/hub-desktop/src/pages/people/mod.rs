@@ -2,6 +2,7 @@
 //! homes of friends that are connected with this one. Each person can have a window of their own.
 
 mod care;
+mod child;
 mod one_line;
 mod person;
 mod year;

@@ -277,6 +277,13 @@ impl Hub {
                 let accounts = outside_accounts.clone();
                 Box::new(move |user| hub_mail::is_used_by(&accounts, user))
             },
+            carers: {
+                let vault = databases.vault.clone();
+                Box::new(move |person| {
+                    let vault = vault.clone();
+                    Box::pin(async move { Ok(vault.carers_of_child(person).await?) })
+                })
+            },
             plugins: plugins.clone(),
             index: index.clone(),
             wikis: wikis.clone(),
@@ -785,7 +792,7 @@ impl Maintenance {
     /// A link to choose a new password, for someone who forgot theirs.
     pub async fn recover(&self, username: &str) -> anyhow::Result<HubLink> {
         let username = normalize_username(username).map_err(|error| anyhow::anyhow!("the username {error}"))?;
-        let (secret, _) = self.databases.vault.recover_link(&username).await.map_err(|error| match error {
+        let (secret, _) = self.databases.vault.recover_link(&username, None).await.map_err(|error| match error {
             VaultError::NotFound => anyhow::anyhow!("there's no account with the username {username}"),
             other => other.into(),
         })?;

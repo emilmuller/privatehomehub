@@ -18,7 +18,7 @@ use hub_files::Files;
 use hub_home::{Home, PrivateHomes, RestorePoints};
 use hub_homes::Homes;
 use hub_index::Index;
-use hub_live::Live;
+use hub_live::{Live, To};
 use hub_look::Looks;
 use hub_mail::Mail;
 use hub_messages::Messages;
@@ -36,11 +36,13 @@ use hub_weather::WeatherService;
 use hub_web::{ApiError, Area, Gate, add_nonce};
 use hub_wiki::Wikis;
 use tower_http::trace::TraceLayer;
+use uuid::Uuid;
 
 use crate::{
     addresses, auth,
     away::{self, Away},
-    live, manage, passkeys, place,
+    live::{self, DEVICES},
+    manage, passkeys, place,
     restore::{self, Restore},
     start_by_itself::{self, StartByItself},
 };
@@ -113,6 +115,14 @@ impl App {
     pub async fn hub_info(&self) -> Result<HubInfo, ApiError> {
         let hub = self.vault.hub().await?;
         Ok(HubInfo { name: hub.name, version: hub_release::VERSION.into(), claimed: hub.claimed })
+    }
+
+    /// Said after a device of this account was signed in or out. The parents of a child see its devices as well.
+    pub async fn devices_changed(&self, user: Uuid) -> Result<(), ApiError> {
+        for user in self.vault.who_sees_devices_of(user).await? {
+            self.live.tell(To::User(user), DEVICES);
+        }
+        Ok(())
     }
 
     pub async fn me(&self, device: &SignedInDevice) -> Result<Me, ApiError> {

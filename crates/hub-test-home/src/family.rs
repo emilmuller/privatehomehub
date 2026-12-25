@@ -98,7 +98,7 @@ pub async fn sign_in_again(hub: SocketAddr, saved: &SavedSession) -> anyhow::Res
 
 pub async fn invite(hub: &Hub, owner: &Session, username: &str, name: &str) -> anyhow::Result<Session> {
     let person = owner.add_person(name).await?;
-    let link: HubLink = owner.invite(person.id).await?.link.parse()?;
+    let link: HubLink = owner.invite(person.id, false).await?.link.parse()?;
     Ok(hub.sign_up(&link, form(username, name)).await?)
 }
 

@@ -493,7 +493,7 @@ fn sign_up(username: &str, name: &str) -> SignUp {
 
 async fn invite(owner: &Session, username: &str, name: &str) -> anyhow::Result<Session> {
     let person = owner.add_person(name.split(' ').next().unwrap_or(name)).await?;
-    let link: HubLink = owner.invite(person.id).await?.link.parse()?;
+    let link: HubLink = owner.invite(person.id, false).await?.link.parse()?;
     Ok(FoundHub::from_link(&link).await?.sign_up(&link, sign_up(username, name)).await?)
 }
 

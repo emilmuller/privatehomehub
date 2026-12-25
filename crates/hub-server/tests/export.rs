@@ -128,7 +128,9 @@ async fn people_take_their_things_along() {
     assert_eq!((last.part, last.done), (Part::Files, last.all));
     let read = |name: &str| std::fs::read_to_string(mine.folder.join(name)).unwrap();
     assert_eq!(read("Only me/Taxes/letter.txt"), "letter.txt");
-    assert_eq!(read("Wiki/Only me/Money/Tax  2026.md"), "# Tax: 2026\n\nThe trips to Oslo\n");
+    let page = read("Wiki/Only me/Money/Tax  2026.md");
+    // It also says where each line is from.
+    assert!(page.starts_with("# Tax: 2026\n\nThe trips to Oslo [^1]\n\n[^1]: "), "{page}");
     assert_eq!(read("Messages/Anna/cat.jpg"), "a cat");
 
     // Another hub understands the calendar and the chat, with who said what.
