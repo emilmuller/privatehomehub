@@ -1,14 +1,16 @@
-use std::{collections::BTreeMap, rc::Rc};
+use std::{collections::BTreeMap, rc::Rc, time::Duration};
 
-use gpui_kit::{App, Context, Entity};
+use gpui_kit::{App, ClipboardItem, Context, Entity};
 use hub_app::{
-    About, Account, Loaded, Nudge, Says, did_not_work, gone, keep, nudge, on_change, online, set_badge, words::many,
+    About, Account, Deed, Front, Live, LiveAbout, Loaded, Nudge, Says, did_not_work, end_live, gone, keep, line, nudge,
+    on_change, online, set_badge, show_live, shows_live, words::many,
 };
 use hub_client::Session;
 use hub_client::protocol::{
     contacts::{CONTACTS, KNOWN},
-    mail::{Counts, DRAFTS, Draft, DraftState, FindNews, Kind, Label, Mailbox, NewMail, Template},
+    mail::{Change, Counts, DRAFTS, Draft, DraftState, FindNews, Kind, Label, Mailbox, NewMail, Template},
 };
+use hub_ui::Icon;
 use jiff::{Timestamp, ToSpan};
 use uuid::Uuid;
 
@@ -206,8 +208,12 @@ impl Post {
                 this.asks = false;
                 if let Ok(news) = answer {
                     this.newest = Some(news.newest);
-                    for mail in news.mails.into_iter().filter(|mail| mail.unread && mail.kind == Kind::ForYou) {
-                        tell(mail, cx);
+                    for mail in news.mails.into_iter().filter(|mail| mail.unread) {
+                        match &mail.code {
+                            Some(code) if shows_live(LiveAbout::Codes, cx) => show_code(code, &mail, cx),
+                            _ if mail.kind == Kind::ForYou => tell(mail, cx),
+                            _ => {}
+                        }
                     }
                 }
                 if this.asks_again {
@@ -246,6 +252,48 @@ impl Post {
             matches!(draft.state, DraftState::Writing | DraftState::Failed { .. }) && says_something(draft)
         })
     }
+}
+
+/// Somebody waits for it, in the browser or in another app.
+fn show_code(code: &str, mail: &NewMail, cx: &mut App) {
+    const WHAT: &str = "Verification code";
+    let (thread, from) = (mail.thread, mail.from.called());
+    let id = format!("code-{thread}");
+    // With a space in the middle, it is easier to read and to type.
+    let is_number = code.bytes().all(|c| c.is_ascii_digit());
+    let shown = match code.split_at(code.len() / 2) {
+        (one, other) if is_number && code.len().is_multiple_of(2) && code.len() > 4 => format!("{one} {other}"),
+        _ => code.to_owned(),
+    };
+    let says = Says {
+        everything: line(shown, format!("{WHAT} from {from}")),
+        name: line(WHAT, format!("From {from}")),
+        nothing: line(WHAT, ""),
+    };
+    let copy = {
+        let (id, code) = (id.clone(), code.to_owned());
+        move |cx: &mut App| {
+            cx.write_to_clipboard(ClipboardItem::new_string(code.clone()));
+            let copied = Says::openly("Copied", "The email is marked as read");
+            let front = Front::Icon(Icon::Success);
+            let live = Live::new(id.clone(), LiveAbout::Codes, front, copied, move |cx| show_thread(thread, cx));
+            show_live(Live { large_for: Duration::from_secs(2), ..live }, cx);
+            // It has done what it came for.
+            let session = Account::session(cx);
+            online(cx, async move { session.change_mail(vec![thread], Change::Read(true)).await }).detach();
+        }
+    };
+    // An earlier one is not good for anything any more.
+    end_live(&id, cx);
+    let front = Front::Icon(Icon::Named("key"));
+    let live = Live {
+        short: "Code".into(),
+        // It takes a moment to get back to where it is needed.
+        large_for: Duration::from_secs(30),
+        deeds: vec![Deed { name: "Copy".into(), icon: Some(Icon::Copy), then: Rc::new(copy) }],
+        ..Live::new(id, LiveAbout::Codes, front, says, move |cx| show_thread(thread, cx))
+    };
+    show_live(live, cx);
 }
 
 fn tell(mail: NewMail, cx: &mut App) {

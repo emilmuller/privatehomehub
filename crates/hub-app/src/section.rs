@@ -9,7 +9,7 @@ use gpui_kit::{AnyView, App, BorrowAppContext, Global, Hsla, SharedString, Task,
 use hub_ui::Icon;
 use uuid::Uuid;
 
-use crate::{Account, Go, Reference, Taker, Thing};
+use crate::{Account, Go, Handles, Reference, Taker, Thing};
 
 /// Makes something to look at. It is made anew at every visit. [`Account::session`] gives it the session.
 type Open = fn(&mut Window, &mut App) -> AnyView;
@@ -97,6 +97,7 @@ pub struct Section {
     pub comes_back: bool,
     pub find: Option<Find>,
     pub take: Option<fn(&[PathBuf], &mut App) -> Vec<Taker>>,
+    pub handles: &'static [Handles],
     pub create: Option<Create>,
     /// See [`Self::also_creates`].
     pub more: &'static [Create],
@@ -155,6 +156,7 @@ impl Section {
             comes_back: false,
             find: None,
             take: None,
+            handles: &[],
             create: None,
             more: &[],
             within: None,
@@ -254,6 +256,12 @@ impl Section {
     /// first.
     pub const fn takes(mut self, take: fn(&[PathBuf], &mut App) -> Vec<Taker>) -> Self {
         self.take = Some(take);
+        self
+    }
+
+    /// What it opens for other programs, such as links to write an email.
+    pub const fn handles(mut self, handles: &'static [Handles]) -> Self {
+        self.handles = handles;
         self
     }
 
