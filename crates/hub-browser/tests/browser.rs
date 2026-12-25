@@ -225,3 +225,49 @@ async fn people_see_what_happens_and_the_ai_hears_what_goes_wrong() {
     browsers.stop().await;
     assert!(film.await.unwrap().is_err());
 }
+
+#[tokio::test]
+async fn a_page_that_is_loaded_again_is_never_the_old_one() {
+    if !Browsers::is_there() {
+        return;
+    }
+    // Pages like to hide the circles of the browser and draw their own.
+    const PAGE: &str = r#"<!doctype html><title>Recipes</title><h1>TITLE</h1>
+        <style>.ghost input { opacity: 0; position: absolute } .gone input { display: none } label { display: block }</style>
+        <div class="ghost"><input type="radio" name="dish" id="soup" checked><label for="soup">Soup</label>
+            <input type="radio" name="dish" id="waffles"><label for="waffles">Waffles</label></div>
+        <label class="gone"><input type="checkbox" onchange="said.textContent = 'Vegetarian: ' + this.checked"> No meat</label>
+        <p id="said"></p>"#;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let site = format!("http://127.0.0.1:{}/", listener.local_addr().unwrap().port());
+    let edits = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let now = edits.clone();
+    let page = async move || {
+        let edit = now.load(std::sync::atomic::Ordering::Relaxed);
+        // The first of them take the longest.
+        tokio::time::sleep(std::time::Duration::from_millis(if edit == 0 { 0 } else { 1200 - edit * 200 })).await;
+        Html(PAGE.replace("TITLE", &format!("Edit {edit}")))
+    };
+    let app = Router::new().route("/", get(page));
+    tokio::spawn(async move { axum::serve(listener, app).await });
+
+    let folder = tempfile::tempdir().unwrap();
+    let browsers = Browsers::new(folder.path().join("browser"), HERE);
+    let tab = browsers.tab(Uuid::now_v7()).await.unwrap();
+    let mut tab = tab.lock().await;
+    tab.go_to(&site).await.unwrap();
+    assert!(tab.look().await.unwrap().text.contains("Edit 0"));
+    for edit in 1..=4 {
+        edits.store(edit, std::sync::atomic::Ordering::Relaxed);
+        tab.reload().await.unwrap();
+    }
+    let text = tab.look().await.unwrap().text;
+    assert!(text.contains("Edit 4"), "{text}");
+    assert!(text.contains("radio: Soup (on)]") && text.contains("radio: Waffles]"), "{text}");
+    tab.act(&[Step::Click(number(&text, "Waffles")), Step::Click(number(&text, "No meat"))]).await.unwrap();
+    let text = tab.look().await.unwrap().text;
+    assert!(text.contains("radio: Soup]") && text.contains("radio: Waffles (on)]"), "{text}");
+    assert!(text.contains("checkbox: No meat (on)]") && text.contains("Vegetarian: true"), "{text}");
+    drop(tab);
+    browsers.stop().await;
+}
