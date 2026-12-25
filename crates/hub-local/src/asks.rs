@@ -20,6 +20,7 @@ use crate::{
     folder::look_around,
     folders::Folders,
     history::History,
+    parcels::measure,
     place::{bring_in, free_name, inside, is_of_a_hub, name, names},
     tools::Tools,
 };
@@ -165,12 +166,15 @@ fn answer(folders: &Folders, history: Option<Arc<History>>, ask: Ask, is_here: b
             let is_undone = (!undone.is_empty()).then(|| undone.iter().all(|undone| *undone));
             told(StepsThere { changes: history.together(&steps).unwrap_or_default(), is_undone })
         }
-        // They are not only about files.
-        Ask::Undo { .. } | Ask::StopCommand { .. } => Err("This can't be done here".into()),
+        Ask::Measure { folder, path } => told(measure(folders, &folder, &path)?),
+        // They need more than the files.
+        Ask::Undo { .. } | Ask::StopCommand { .. } | Ask::Fetch { .. } | Ask::Send { .. } => {
+            Err("This can't be done here".into())
+        }
     }
 }
 
-fn chosen(folders: &Folders, folder: &str) -> Result<PathBuf, String> {
+pub fn chosen(folders: &Folders, folder: &str) -> Result<PathBuf, String> {
     let folder = PathBuf::from(folder);
     match folders.freedom(&folder) {
         Some(_) => Ok(folder),
@@ -190,7 +194,7 @@ fn undo(
     history.undo(&chosen(folders, folder)?, steps, again, anyway).map_err(|error| error.to_string())
 }
 
-fn in_words(error: &io::Error) -> String {
+pub fn in_words(error: &io::Error) -> String {
     match error.kind() {
         // Apple protects some folders, and asks on the screen of that computer.
         io::ErrorKind::PermissionDenied if cfg!(target_os = "macos") => {
@@ -241,7 +245,7 @@ fn new_folder(name: &str, within: &Path) -> io::Result<PathBuf> {
 }
 
 /// Windows does not take some letters, and neither a point at the end.
-fn tame(name: &str) -> String {
+pub fn tame(name: &str) -> String {
     let is_bad = |letter: char| letter.is_control() || r#"<>:"/\|?*"#.contains(letter);
     let name: String = name.chars().map(|letter| if is_bad(letter) { ' ' } else { letter }).collect();
     name.split_whitespace().collect::<Vec<_>>().join(" ").trim_matches(['.', ' ']).to_owned()

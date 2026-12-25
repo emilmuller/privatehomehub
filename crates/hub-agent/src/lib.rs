@@ -26,6 +26,7 @@ mod journal;
 mod knowledge;
 mod mcp;
 mod minutes;
+mod parcels;
 mod people;
 mod post;
 mod previews;
