@@ -47,7 +47,9 @@ const TABLES: &str = "
         input    jsonb not null,
         output   text not null
     );
+    alter table hub.activity_requests add column if not exists request uuid;
     create index if not exists activity_requests_of on hub.activity_requests (activity);
+    create index if not exists activity_request on hub.activity_requests (request);
     comment on table hub.activity_requests is
         'What models were asked outside of the chats with the assistant, and what they answered.';
 ";
@@ -102,7 +104,7 @@ pub struct Entry {
     #[serde(skip)]
     pub deeds: Vec<Uuid>,
     #[serde(skip)]
-    pub requests: Vec<ModelRequest>,
+    pub requests: Vec<(Uuid, ModelRequest)>,
     /// Only adds to what has the same key, without being something that happened by itself.
     #[serde(skip)]
     pub is_part: bool,
@@ -153,10 +155,10 @@ impl Entry {
         self
     }
 
-    /// Adds what a model was asked for it, exactly as it was sent.
-    pub fn asked(mut self, request: ModelRequest) -> Self {
+    /// Adds what a model was asked for it, exactly as it was sent, and under which id people find that.
+    pub fn asked(mut self, id: Uuid, request: ModelRequest) -> Self {
         self.models.push(request.made.clone());
-        self.requests.push(request);
+        self.requests.push((id, request));
         self
     }
 
@@ -225,6 +227,10 @@ pub struct Kept {
 }
 
 type RequestRow = (SqlTimestamp, Json<Made>, Json<Vec<InputPart>>, String);
+
+fn request((at, made, input, output): RequestRow) -> ModelRequest {
+    ModelRequest { at: at.to_jiff(), made: made.0, input: input.0, output }
+}
 
 #[derive(FromRow)]
 struct KeptRow {
@@ -352,9 +358,10 @@ impl Home {
         .bind(Json(&whole))
         .execute(&mut *tx)
         .await?;
-        for request in &entry.requests {
+        for (request_id, request) in &entry.requests {
             sqlx::query(
-                "insert into hub.activity_requests (activity, at, made, input, output) values ($1, $2, $3, $4, $5)",
+                "insert into hub.activity_requests (activity, at, made, input, output, request)
+                 values ($1, $2, $3, $4, $5, $6)",
             )
             .bind(id)
             .bind(request.at.to_sqlx())
@@ -362,6 +369,7 @@ impl Home {
             .bind(Json(&request.input))
             // PostgreSQL has no text with a zero in it.
             .bind(request.output.replace('\0', ""))
+            .bind(request_id)
             .execute(&mut *tx)
             .await?;
         }
@@ -437,13 +445,17 @@ impl Home {
         .bind(most as i64)
         .fetch_all(&mut *connection)
         .await?;
-        let request = |(at, made, input, output): RequestRow| ModelRequest {
-            at: at.to_jiff(),
-            made: made.0,
-            input: input.0,
-            output,
-        };
         Ok(Some(rows.into_iter().map(request).collect()))
+    }
+
+    /// What a model was asked under this id, and what it answered. `None` if it is not in this database, or not any more.
+    pub async fn request_of_activity(&self, id: Uuid) -> Result<Option<ModelRequest>> {
+        let row: Option<RequestRow> =
+            sqlx::query_as("select at, made, input, output from hub.activity_requests where request = $1")
+                .bind(id)
+                .fetch_optional(&mut *self.connection().await?)
+                .await?;
+        Ok(row.map(request))
     }
 }
 

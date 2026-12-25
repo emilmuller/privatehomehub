@@ -8,8 +8,8 @@ use hub_calendar::{CalendarError, Viewer};
 use hub_protocol::{
     calendar::{EventDetails, When},
     mail::{
-        Begins, DRAFTS, Draft, DraftContent, DraftState, LARGEST_MAIL, MAIL, MailAccess, NewDraft, Party, SendDraft,
-        Wish,
+        Author, Begins, DRAFTS, Did, Draft, DraftContent, DraftState, LARGEST_MAIL, MAIL, MailAccess, NewDraft, Party,
+        SendDraft, Wish,
     },
 };
 use jiff::{Timestamp, ToSpan, tz::TimeZone};
@@ -26,6 +26,7 @@ use crate::{
     Mail, MailError, Purpose, Reader, Result,
     content::{self, bare_subject},
     digest::told,
+    history::By,
     invalid, is_address,
     server::Trouble,
     store::{DraftRow, MailRow, MailboxRow, Store},
@@ -188,7 +189,8 @@ impl Mail {
 
     pub async fn change_draft(&self, reader: Reader, id: Uuid, mut content: DraftContent) -> Result<Draft> {
         let store = self.open(reader).await?;
-        let before = store.draft_row(id).await?.content();
+        let row = store.draft_row(id).await?;
+        let before = row.content();
         store.mailbox(content.mailbox).await?;
         self.allow(reader, &store, &[before.mailbox, content.mailbox], MailAccess::Organize).await?;
         if reader.is_assistant {
@@ -200,6 +202,9 @@ impl Mail {
         // Who they are is said again each time, because it can change.
         content.to.iter_mut().chain(&mut content.cc).chain(&mut content.bcc).for_each(|party| party.known = None);
         store.change_draft(id, &content, reader.is_assistant).await?;
+        if let Some(thread) = row.thread.filter(|_| reader.is_assistant && content.text != before.text) {
+            store.note(&[thread], &By::from(reader).did(vec![Did::Drafted])).await?;
+        }
         self.tell(reader.user, DRAFTS);
         self.shown(reader, &store, id).await
     }
@@ -290,7 +295,7 @@ impl Mail {
         let is_ready = store.set_state_of(id, how.version, &["writing", "failed", "waiting"], &waits).await?;
         if is_ready {
             store.remind_draft(id, how.remind_at).await?;
-            store.event_is_for(id, reader.person).await?;
+            store.is_sent_by(id, reader).await?;
             self.send_later(reader.user, id, until);
             self.tell(reader.user, DRAFTS);
         }
@@ -335,10 +340,17 @@ impl Mail {
                 let keep = !KEEPS_SENT.contains(&account.service.as_str());
                 // From here on a problem of the hub must not look as if the mail had not gone out.
                 let content = content::read(&raw).ok_or(MailError::NotFound)?;
-                store.sent(id, &mailbox, content, keep.then_some(&raw)).await?;
+                let (mail, thread) = store.sent(id, &mailbox, content, keep.then_some(&raw)).await?;
+                let by = By::new(if row.sent_by_assistant { Author::Assistant } else { Author::Person });
+                // What the person sends is in the conversation anyway.
+                if row.sent_by_assistant {
+                    let all = row.receivers.iter().chain(&row.copied.0).chain(&row.hidden.0);
+                    let to: Vec<_> = all.map(|party| party.address.as_str()).collect();
+                    store.note(&[thread], &by.did(vec![Did::Sent { mail, to: to.join(", ") }])).await?;
+                }
                 let answer = row.answers.zip(row.content().answer);
                 if let (Some((mail, answer)), Some(person)) = (answer, row.event_for) {
-                    self.has_answered(Viewer { user, person }, &store, mail, answer).await;
+                    self.has_answered(Viewer { user, person }, &store, mail, answer, &by).await;
                 }
                 if let (Some(event), Some(person)) = (row.event, row.event_for) {
                     let is_kept = self.keep_appointment(Viewer { user, person }, event.0).await;
@@ -604,11 +616,12 @@ impl Mail {
             }),
         };
         let purpose = Purpose { title: "Drafted an email", reason: Some("Someone asked for a draft") };
-        let reply = (self.0.setup.writer)(reader.user, purpose, WRITER, &[tool], &[Message::user(facts)]).await;
-        let reply = reply.map_err(|error| {
+        let answered = (self.0.setup.writer)(reader.user, purpose, WRITER, &[tool], &[Message::user(facts)]).await;
+        let answered = answered.map_err(|error| {
             tracing::warn!("The AI could not write a mail: {error:#}");
             MailError::Service("The AI isn't available right now".into())
         })?;
+        let reply = &answered.reply;
         if reply.stop == Stop::Refused {
             return Err(MailError::Service("The AI declined to write this".into()));
         }
@@ -624,6 +637,9 @@ impl Mail {
             content.subject = written.subject.unwrap_or_default();
         }
         store.change_draft(id, &content, true).await?;
+        if let Some(thread) = row.thread {
+            store.note(&[thread], &By::sorter_for(reader).asked(&answered).did(vec![Did::Drafted])).await?;
+        }
         self.tell(reader.user, DRAFTS);
         self.shown(reader, &store, id).await
     }

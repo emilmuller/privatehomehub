@@ -81,7 +81,7 @@ use hub_plugins::Plugins;
 use hub_postgres::{AccountDatabases, PerAccount};
 use hub_protocol::{
     Era, PersonSummary,
-    ai::{Absence, AiTrouble, AiUse},
+    ai::{Absence, AiChoice, AiTrouble, AiUse},
 };
 use hub_safe::Safe;
 use hub_screens::Screens;
@@ -148,6 +148,15 @@ pub type HasMail = Box<dyn Fn(Uuid) -> bool + Send + Sync>;
 pub type People = Box<dyn Fn() -> BoxFuture<'static, anyhow::Result<Vec<PersonSummary>>> + Send + Sync>;
 
 /// What the work for all accounts has in common.
+/// What a model said to a part of the hub.
+pub struct Answered {
+    pub reply: Reply,
+    /// The one that answered. The first choice may not have been there.
+    pub by: AiChoice,
+    /// Under this id people can read what exactly it was asked, see [`Shared::note_request`].
+    pub request: Uuid,
+}
+
 pub struct Shared {
     era: Era,
     settings: Settings,
@@ -218,7 +227,7 @@ impl Shared {
         line: &[Candidate],
         occasion: &Occasion,
         request: &Request<'_>,
-    ) -> Result<(Candidate, Reply), AskError> {
+    ) -> Result<(Candidate, Reply, Uuid), AskError> {
         let mut failed = HashSet::new();
         let mut problem = AskError::NoModel;
         loop {
@@ -238,24 +247,25 @@ impl Shared {
                 }
             };
             match self.reply_and_note(who, occasion, request).await {
-                Ok(reply) => return Ok((who.clone(), reply)),
+                Ok((reply, request)) => return Ok((who.clone(), reply, request)),
                 Err(error) => problem = error.into(),
             }
             failed.insert(who.1.name.clone());
         }
     }
 
+    /// Also says under which id people can read what the model was asked.
     async fn reply_and_note(
         &self,
         who: &Candidate,
         occasion: &Occasion,
         request: &Request<'_>,
-    ) -> hub_ai::Result<Reply> {
+    ) -> hub_ai::Result<(Reply, Uuid)> {
         let began = Instant::now();
         let reply = self.reply(who, request, |_| {}).await?;
         let made = journal::made(who, request, reply.usage, began.elapsed().as_millis() as u64);
-        self.note_request(occasion, request, &reply, made).await;
-        Ok(reply)
+        let id = self.note_request(occasion, request, &reply, made).await;
+        Ok((reply, id))
     }
 
     /// One short answer. A model that thinks for so long that nothing comes of it has to answer without thinking. If it still
@@ -279,11 +289,11 @@ impl Shared {
             max_thinking: Some(max_thinking),
             ..Request::default()
         };
-        let (who, mut reply) = self.reply_in_turn(line, occasion, &request(MOST_THINKING)).await?;
+        let (who, mut reply, _) = self.reply_in_turn(line, occasion, &request(MOST_THINKING)).await?;
         // The others stop by themselves, and asking them again would only cost the same once more.
         if reply.stop == Stop::Length && who.0.endpoint.is_at_home() {
             tracing::info!(model = who.0.name, job, "The model thought for too long, so it answers without");
-            reply = self.reply_and_note(&who, occasion, &request(0)).await?;
+            (reply, _) = self.reply_and_note(&who, occasion, &request(0)).await?;
         }
         if reply.stop == Stop::Length {
             tracing::warn!(model = who.0.name, job, "The answer was cut off, because the model wrote too much");
@@ -457,7 +467,7 @@ impl Agents {
         system: &str,
         tools: &[ToolDefinition],
         messages: &[Message],
-    ) -> Result<Reply, AskError> {
+    ) -> Result<Answered, AskError> {
         // Without knowing what they have chosen, nobody else may see it.
         let what = if is_small { AiUse::Reading } else { AiUse::Assistant };
         let line = async { anyhow::Ok(self.account(user, person).await?.line_for(what).await?) };
@@ -469,7 +479,8 @@ impl Agents {
         let at_ease = |(model, choice)| (Model { effort: Effort::Low, web_search: false, ..model }, choice);
         let line: Vec<_> = line.into_iter().map(at_ease).collect();
         let request = Request { system, tools, messages, job: "part of the hub", ..Request::default() };
-        Ok(self.0.shared.reply_in_turn(&line, occasion, &request).await?.1)
+        let ((_, by), reply, request) = self.0.shared.reply_in_turn(&line, occasion, &request).await?;
+        Ok(Answered { reply, by, request })
     }
 
     /// One short answer from the model for small jobs, such as a better name for something. None without an AI, or

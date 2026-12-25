@@ -700,7 +700,7 @@ fn letter_reader(agents: Agents) -> Box<hub_papers::AskFor> {
             let who = (reader.user, reader.person);
             match agents.ask_for(who, false, &occasion, system, tools, messages).await {
                 Err(AskError::Ai(error)) => Err(error.into()),
-                other => Ok(other?),
+                other => Ok(other?.reply),
             }
         })
     })
@@ -720,7 +720,10 @@ fn mail_reader(agents: Agents, vault: Vault, is_small: bool) -> Box<hub_mail::As
             };
             match agents.ask_for(owner, is_small, &occasion, system, tools, messages).await {
                 Err(AskError::Ai(error)) => Err(error.into()),
-                other => Ok(other?),
+                other => {
+                    let hub_agent::Answered { reply, by, request } = other?;
+                    Ok(hub_mail::Answered { reply, by, request })
+                }
             }
         })
     })
