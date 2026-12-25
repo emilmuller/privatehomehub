@@ -3,25 +3,35 @@
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, ClipboardItem, Context, Entity, SharedString, WeakEntity, Window, div, linear_color_stop,
+    AnyElement, ClipboardItem, Context, Entity, Pixels, SharedString, WeakEntity, Window, div, linear_color_stop,
     linear_gradient, px,
 };
 use gpui_kit::{App, Focusable};
-use hub_app::{Account, Loaded, Section, failure, on_change, online, words};
+use hub_app::{Account, Loaded, Part, Section, failure, on_change, online, words};
 use hub_client::{
     Error, Session,
     protocol::{Backup, BackupOverview, Disk, Folder, MoveFiles, NewBackup, Offer, PlaceConfig},
 };
 use hub_ui::{
     ActiveStyle, Button, Card, Field, Icon, Kind, Notice, Segmented, StyledText, Tone, close_dialog, dialog_buttons,
-    dialog_content, motion::Rise, open_dialog, page, paper, progress_ring, row, smooth,
+    dialog_content, motion::Rise, open_dialog, page, page_width, paper, progress_ring, row, smooth,
 };
 use uuid::Uuid;
 
-use crate::services::{SERVICES, Service};
+use crate::{
+    restore_points::RestorePoints,
+    services::{SERVICES, Service},
+};
 
-pub const BACKUPS: Section =
-    Section::new("backups", "Storage", Icon::Server, |_, cx| cx.new(BackupsPage::new).into()).setting().for_owners();
+pub const BACKUPS: Section = Section::new("backups", "Storage and backup", Icon::Server, |window, cx| {
+    cx.new(|cx| BackupsPage::new(window, cx)).into()
+})
+.parts(&[Part::of("Restore points", Icon::History), Part::of("Recovery key", Icon::Key)])
+.setting()
+.for_owners();
+
+/// With less room than this the places are below each other.
+const THREE_BESIDE_EACH_OTHER: Pixels = px(620.);
 
 struct BackupsPage {
     overview: Loaded<BackupOverview>,
@@ -32,10 +42,11 @@ struct BackupsPage {
     /// The one somebody wants to stop using, until they are sure.
     leaving: Option<Uuid>,
     trouble: Option<SharedString>,
+    restore_points: Entity<RestorePoints>,
 }
 
 impl BackupsPage {
-    fn new(cx: &mut Context<Self>) -> Self {
+    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         Loaded::follow(
             cx,
             &["backups"],
@@ -62,6 +73,7 @@ impl BackupsPage {
             copied: false,
             leaving: None,
             trouble: None,
+            restore_points: cx.new(|cx| RestorePoints::new(window, cx)),
         }
     }
 
@@ -181,7 +193,8 @@ impl BackupsPage {
         }
     }
 
-    fn station(&self, place: Station, cx: &mut Context<Self>) -> AnyElement {
+    /// One of the places. In a narrow window it is a line, with a line for each of the others below it.
+    fn station(&self, place: Station, is_line: bool, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
         let radius = style.metrics.card_radius;
@@ -211,6 +224,21 @@ impl BackupsPage {
                     .border_color(c.control_border)
                     .child(place.icon.size(px(24.)).text_color(c.text_tertiary)),
             });
+        let progress = place.progress.map(|share| {
+            let bar = div().h_full().rounded_full().bg(c.accent).w(gpui_kit::relative(share.clamp(0.02, 1.)));
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .pt(px(12.))
+                .child(div().flex_1().h(px(6.)).rounded_full().bg(c.control_border).child(bar))
+                .child(div().text_caption(&style).child(format!("{:.0} %", (share * 100.).floor())))
+        });
+        let words = div()
+            .child(div().text_subtitle(&style).child(place.title))
+            .child(div().pt(px(4.)).text_body(&style).text_color(c.text_secondary).child(place.text))
+            .children(progress);
+        let action = place.action.map(|action| div().flex().flex_none().child(action));
         div()
             .relative()
             .flex_1()
@@ -224,34 +252,31 @@ impl BackupsPage {
                     linear_color_stop(c.selected.opacity(0.), 0.7),
                 )))
             })
-            .child(
-                div()
+            .child(match is_line {
+                true => div()
+                    .relative()
+                    .flex()
+                    .items_center()
+                    .gap(px(16.))
+                    .p(px(16.))
+                    .child(window)
+                    .child(div().flex_1().min_w_0().child(words))
+                    .children(action),
+                false => div()
                     .relative()
                     .flex()
                     .flex_col()
                     .h(px(232.))
                     .p(px(20.))
                     .child(window)
-                    .child(div().pt(px(16.)).text_subtitle(&style).child(place.title))
-                    .child(div().pt(px(4.)).text_body(&style).text_color(c.text_secondary).child(place.text))
-                    .children(place.progress.map(|share| {
-                        let bar =
-                            div().h_full().rounded_full().bg(c.accent).w(gpui_kit::relative(share.clamp(0.02, 1.)));
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(10.))
-                            .pt(px(12.))
-                            .child(div().flex_1().h(px(6.)).rounded_full().bg(c.control_border).child(bar))
-                            .child(div().text_caption(&style).child(format!("{:.0} %", (share * 100.).floor())))
-                    }))
+                    .child(words.pt(px(16.)))
                     .child(div().flex_1())
-                    .children(place.action.map(|action| div().flex().child(action))),
-            )
+                    .children(action),
+            })
             .into_any_element()
     }
 
-    fn stations(&self, overview: &BackupOverview, cx: &mut Context<Self>) -> AnyElement {
+    fn stations(&self, overview: &BackupOverview, room: Pixels, cx: &mut Context<Self>) -> AnyElement {
         let of = |on_a_disk: bool| overview.backups.iter().filter(|it| it.on_a_disk == on_a_disk).collect::<Vec<_>>();
         let text = |backups: &[&Backup], none: String| match backups {
             [] => none,
@@ -310,13 +335,17 @@ impl BackupsPage {
                     .on_click(cx.listener(|this, _, window, cx| this.choose_service(window, cx)))
             }),
         };
+        let is_line = room < THREE_BESIDE_EACH_OTHER;
         let stations = [home, disk, cloud].into_iter().enumerate();
         let stations: Vec<_> = stations
             .map(|(turn, station)| {
-                div().flex().flex_1().min_w_0().child(self.station(station, cx)).rise(("station", turn), turn + 1)
+                let station = self.station(station, is_line, cx);
+                let place = div().flex().min_w_0().when(!is_line, |this| this.flex_1()).child(station);
+                place.rise(("station", turn), turn + 1)
             })
             .collect();
-        div().flex().gap(px(16.)).children(stations).into_any_element()
+        let places = div().flex().gap(if is_line { px(12.) } else { px(16.) });
+        places.when(is_line, |this| this.flex_col()).children(stations).into_any_element()
     }
 
     fn backup(&self, backup: &Backup, first: bool, running: bool, cx: &mut Context<Self>) -> AnyElement {
@@ -535,11 +564,11 @@ fn capital_price(offer: &Offer) -> String {
 }
 
 impl Render for BackupsPage {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
         let purpose = "Where your files and backups are stored. Everything is encrypted.";
         let Some(overview) = self.overview.ready().cloned() else {
-            return page("backups", "Storage", purpose, self.overview.show(cx, |_| div().into_any_element()), cx);
+            return page("backups", BACKUPS.name, purpose, self.overview.show(cx, |_| div().into_any_element()), cx);
         };
         let (icon, good, title, text) = self.verdict(&overview);
         let color = if good { style.colors.text_secondary } else { style.colors.waiting_text };
@@ -578,7 +607,7 @@ impl Render for BackupsPage {
         });
         page(
             "backups",
-            "Storage",
+            BACKUPS.name,
             purpose,
             div()
                 .flex()
@@ -589,9 +618,10 @@ impl Render for BackupsPage {
                 ))
                 .child(verdict)
                 .children(frozen)
-                .child(self.stations(&overview, cx))
+                .child(self.stations(&overview, page_width(window, cx), cx))
                 .children(self.places(&overview, cx))
-                .child(self.recovery_key(cx)),
+                .child(self.recovery_key(cx))
+                .child(self.restore_points.clone()),
             cx,
         )
     }

@@ -17,13 +17,27 @@ fn compare<'a>(old: &'a str, new: &'a str) -> (InternedInput<&'a str>, Diff) {
     (input, diff)
 }
 
+/// Lines that went away, counted from 0, and how many came instead.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Hunk {
+    pub gone: Range<usize>,
+    pub new: usize,
+}
+
 /// Where lines of an old text are in the new one, unless one of them was touched or something came between them.
 /// Counted from 0.
 pub fn moved(old: &str, new: &str, lines: Range<usize>) -> Option<Range<usize>> {
     let (_, diff) = compare(old, new);
+    let hunks = diff
+        .hunks()
+        .map(|hunk| Hunk { gone: hunk.before.start as usize..hunk.before.end as usize, new: hunk.after.len() });
+    moved_by(hunks, lines)
+}
+
+/// The same when it is known what has changed. The hunks are in the order of the old text.
+pub fn moved_by(hunks: impl IntoIterator<Item = Hunk>, lines: Range<usize>) -> Option<Range<usize>> {
     let mut shift = 0_i64;
-    for hunk in diff.hunks() {
-        let (gone, new) = (hunk.before.start as usize..hunk.before.end as usize, hunk.after.len() as i64);
+    for Hunk { gone, new } in hunks {
         if gone.start >= lines.end {
             break;
         }
@@ -31,10 +45,18 @@ pub fn moved(old: &str, new: &str, lines: Range<usize>) -> Option<Range<usize>> 
         if touches {
             return None;
         }
-        shift += new - gone.len() as i64;
+        shift += new as i64 - gone.len() as i64;
     }
     let start = usize::try_from(lines.start as i64 + shift).ok()?;
     Some(start..start + lines.len())
+}
+
+/// What is different in a text, for those who know the old one.
+pub fn differences(old: &str, new: &str) -> String {
+    let (input, diff) = compare(old, new);
+    let mut config = UnifiedDiffConfig::default();
+    config.context_len(1);
+    diff.unified_diff(&BasicLineDiffPrinter(&input.interner), config, &input).to_string()
 }
 
 /// What to show of a change. `None` stands for a file that is not there.

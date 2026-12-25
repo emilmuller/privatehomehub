@@ -330,6 +330,9 @@ pub struct GoingCall {
     pub call: Uuid,
     pub video: bool,
     pub people: Vec<Address>,
+    /// How many came with a link.
+    #[serde(default)]
+    pub guests: usize,
     pub seconds: u32,
 }
 

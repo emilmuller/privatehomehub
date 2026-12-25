@@ -9,6 +9,7 @@ mod follow;
 mod ics;
 mod import;
 mod items;
+mod meetings;
 mod outside;
 mod provide;
 mod routes;
@@ -195,7 +196,10 @@ pub async fn furnish(home: Home, audience: Audience) -> Result<()> {
 /// What nobody looks for, or what only this program understands.
 const NOT_FOUND: &[(&str, &[&str])] = &[
     ("calendars", &["color", "icon", "content", "version"]),
-    ("events", &["color", "icon", "repeat", "skipped", "busy", "status", "reminders", "uid", "file", "version"]),
+    (
+        "events",
+        &["color", "icon", "repeat", "skipped", "busy", "status", "reminders", "uid", "file", "version", "meeting"],
+    ),
     ("followed_calendars", &["*"]),
     ("imported_events", &["*"]),
     ("offered_calendars", &["*"]),

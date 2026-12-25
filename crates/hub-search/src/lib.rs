@@ -33,7 +33,7 @@ use uuid::Uuid;
 pub use fold::{Folded, grams};
 pub use meanings::Model;
 pub use rank::{Weights, search, search_with};
-pub use shelf::Shelf;
+pub use shelf::{Name, Shelf};
 
 #[derive(Debug, thiserror::Error)]
 pub enum SearchError {

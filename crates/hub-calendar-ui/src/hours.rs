@@ -1,7 +1,8 @@
 //! Where things are in a day, and where their words go. Draws nothing.
 
-use hub_calendar_ui::Plan;
 use jiff::{Timestamp, civil::Date, tz::TimeZone};
+
+use crate::Plan;
 
 /// Between two things in one lane.
 const GAP: f32 = 4.;

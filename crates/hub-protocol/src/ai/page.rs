@@ -53,7 +53,8 @@ pub struct PageUse {
     /// first. Well-known places for fonts and libraries, such as cdn.jsdelivr.net, always work.
     #[serde(default)]
     pub hosts: Vec<String>,
-    /// Long pages come in parts. 1 when left out.
+    /// Long pages come in parts. 1 when left out. Once you have the text, you only get what is different in it, or all
+    /// of it with this.
     #[serde(default)]
     pub part: Option<usize>,
     /// What this is for, in a few words for the person, such as “Trying out the button”.

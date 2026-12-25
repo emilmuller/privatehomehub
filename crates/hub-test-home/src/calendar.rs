@@ -258,6 +258,7 @@ async fn write_down(session: &Session, calendar: Uuid, day: Date, text: &str, re
         reminders,
         people,
         about: vec![],
+        meeting: None,
     };
     session.add_event(&event).await?;
     Ok(())
