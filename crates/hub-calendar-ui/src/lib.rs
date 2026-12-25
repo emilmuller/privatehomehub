@@ -12,6 +12,7 @@ mod editor;
 mod element;
 mod elsewhere;
 mod family;
+mod file;
 mod holidays;
 mod hours;
 pub mod layout;
@@ -82,6 +83,7 @@ pub const CALENDAR: Section = Section::new("calendar", "Calendar", Icon::Calenda
 })
 .parts(&[Part::of("Family schedule", Icon::People)
     .entered(|window, cx| page::enter_family(ZonedDateTime::now().date(), window, cx))])
+.handles(file::HANDLES)
 .creates("New event", |window, cx| {
     page::CalendarPage::of(window, cx).update(cx, |page, cx| page.new_event_soon(cx));
 })

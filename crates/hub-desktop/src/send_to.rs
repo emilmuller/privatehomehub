@@ -17,8 +17,6 @@ use crate::{floating, sections::sections};
 
 actions!(send_to, [Up, Down, Take, Leave]);
 
-/// What the program takes to ask where files should go, before their paths.
-pub const SEND_TO: &str = "--send-to";
 /// Where the keys of this window count.
 const CONTEXT: &str = "SendTo";
 /// Which one of the [`floating`] windows it is.

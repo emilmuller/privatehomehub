@@ -15,9 +15,9 @@ use windows::{
     },
     core::{HSTRING, Interface},
 };
-use windows_registry::CURRENT_USER;
+use windows_registry::{CURRENT_USER, Key};
 
-use crate::Answer;
+use crate::{Answer, Opens, opens};
 
 const ENTRIES: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall";
 /// How Windows starts programs when somebody signs in.
@@ -26,13 +26,18 @@ const STARTS: [&str; 2] = [
     r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run",
 ];
 
+/// What the app is, for lists of the system.
+pub const ABOUT: &str = "The private hub for your home";
+/// Says that the app has been in the menu "Send to", so that it does not come back once somebody has taken it out.
+const WAS_IN_SEND_TO: &str = "WasInSendTo";
+
 /// What people see in the Start menu and in the settings.
-fn name() -> &'static str {
+pub fn name() -> &'static str {
     if is_tryout() { "Private Home Hub (test)" } else { "Private Home Hub" }
 }
 
 /// What Windows calls the hub when it starts it, and where it keeps what it knows about the programs.
-fn key() -> &'static str {
+pub fn key() -> &'static str {
     if is_tryout() { "PrivateHomeHub.Test" } else { "PrivateHomeHub" }
 }
 
@@ -41,8 +46,8 @@ fn entry() -> String {
 }
 
 /// Puts the app into the Start menu and into the list of installed apps. `id` is how the system knows it.
-pub fn enter(programs: &Path, app: &Path, id: &str) -> io::Result<()> {
-    shortcut(&start_menu()?.join(format!("{}.lnk", name())), app, id)?;
+pub fn enter(programs: &Path, app: &Path, id: &str, opens: &[Opens]) -> io::Result<()> {
+    shortcut(&start_menu()?.join(format!("{}.lnk", name())), app, None, id)?;
     let entry = CURRENT_USER.create(entry())?;
     let command = |rest: &str| format!("\"{}\" {rest}", app.display());
     for (name, value) in [
@@ -59,6 +64,16 @@ pub fn enter(programs: &Path, app: &Path, id: &str) -> io::Result<()> {
         entry.set_u32(name, 1)?;
     }
     entry.set_string("DisplayVersion", hub_release::VERSION)?;
+    offer(&entry, app, id, opens)
+}
+
+/// Says what the app can open. That is different in every version.
+fn offer(entry: &Key, app: &Path, id: &str, all: &[Opens]) -> io::Result<()> {
+    opens::offer(app, id, all)?;
+    if entry.get_u32(WAS_IN_SEND_TO).is_err() {
+        opens::set_send_to(Some((app, id)))?;
+        entry.set_u32(WAS_IN_SEND_TO, 1)?;
+    }
     Ok(())
 }
 
@@ -67,8 +82,8 @@ pub fn installed_version() -> Option<String> {
     CURRENT_USER.open(entry()).ok()?.get_string("DisplayVersion").ok()
 }
 
-/// Says which version it is now, if the app is in that list.
-pub fn keep_entry() -> io::Result<()> {
+/// Says which version it is now and what that can do, if the app is in that list.
+pub fn keep_entry(id: &str, opens: &[Opens]) -> io::Result<()> {
     let Ok(entry) = CURRENT_USER.options().read().write().open(entry()) else { return Ok(()) };
     let place = entry.get_string("InstallLocation").unwrap_or_default();
     let this = std::env::current_exe()?;
@@ -76,6 +91,7 @@ pub fn keep_entry() -> io::Result<()> {
     if this.parent() == Some(Path::new(&place))
         && entry.get_string("DisplayVersion").ok().as_deref() != Some(hub_release::VERSION)
     {
+        offer(&entry, &this, id, opens)?;
         entry.set_string("DisplayVersion", hub_release::VERSION)?;
     }
     Ok(())
@@ -86,6 +102,7 @@ pub fn take_away(programs: &Path) -> io::Result<()> {
     for link in [format!("{}.lnk", name()), format!("{} - Start the hub.lnk", name())] {
         let _ = fs::remove_file(start_menu()?.join(link));
     }
+    opens::withdraw()?;
     for (place, names) in STARTS.iter().flat_map(|place| [name(), key()].map(|name| (place, name))) {
         if let Ok(place) = CURRENT_USER.options().read().write().open(place) {
             let _ = place.remove_value(names);
@@ -135,7 +152,8 @@ fn start_menu() -> io::Result<std::path::PathBuf> {
     Ok(folder.join(r"Microsoft\Windows\Start Menu\Programs"))
 }
 
-fn shortcut(link: &Path, program: &Path, id: &str) -> io::Result<()> {
+/// `with` is what the program starts with.
+pub fn shortcut(link: &Path, program: &Path, with: Option<&str>, id: &str) -> io::Result<()> {
     // SAFETY: these calls get text that lives longer than they take, and objects that Windows itself has just made.
     #[allow(unsafe_code)]
     unsafe {
@@ -146,7 +164,10 @@ fn shortcut(link: &Path, program: &Path, id: &str) -> io::Result<()> {
         if let Some(folder) = program.parent() {
             shortcut.SetWorkingDirectory(&HSTRING::from(folder))?;
         }
-        shortcut.SetDescription(&HSTRING::from("The private hub for your home"))?;
+        if let Some(with) = with {
+            shortcut.SetArguments(&HSTRING::from(with))?;
+        }
+        shortcut.SetDescription(&HSTRING::from(ABOUT))?;
         let about: IPropertyStore = shortcut.cast()?;
         about.SetValue(&PKEY_AppUserModel_ID, &PROPVARIANT::from(id))?;
         about.Commit()?;

@@ -4,7 +4,13 @@
 use gpui_kit::{Bounds, DevicePixels, DynamicTexture, Pixels, Result, Size, Window};
 
 #[cfg(windows)]
+pub(crate) use gpui_renderer_d3d11::fast::shared_textures::NewSheets;
+#[cfg(windows)]
 use gpui_renderer_d3d11::fast::{shared_textures::SharedTexture, written_textures::WrittenTexture};
+
+/// There are none on the other systems.
+#[cfg(not(windows))]
+pub(crate) enum NewSheets {}
 
 /// One of them, on the graphics card. Its size stays the same.
 pub struct MovingPicture {
@@ -33,6 +39,18 @@ impl MovingPicture {
             Err(error) => tracing::debug!(%error, "the window has to be drawn again for each picture"),
         }
         Ok(Self { size, way: Way::Plain(window.create_dynamic_texture(pixels, bytes, row)?) })
+    }
+
+    /// One that the graphics card draws on these sheets. It shows nothing before the first [`Self::show`].
+    #[cfg(windows)]
+    pub(crate) fn on(sheets: NewSheets) -> Result<Self> {
+        let Size { width, height } = sheets.size();
+        Ok(Self { size: (width.0 as u32, height.0 as u32), way: Way::Shared(SharedTexture::new(sheets)?) })
+    }
+
+    #[cfg(not(windows))]
+    pub(crate) fn on(sheets: NewSheets) -> Result<Self> {
+        match sheets {}
     }
 
     /// Shows the next picture, from the next frame on. If this fails, take a new one.
@@ -90,14 +108,6 @@ impl MovingPicture {
             #[cfg(windows)]
             Way::Shared(texture) => Some(texture.drawn()),
         }
-    }
-}
-
-#[cfg(windows)]
-impl MovingPicture {
-    /// One that the graphics card draws. The texture has what the drawing side needs.
-    pub(crate) fn shared(texture: SharedTexture, size: (u32, u32)) -> Self {
-        Self { size, way: Way::Shared(texture) }
     }
 }
 
