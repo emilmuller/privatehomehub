@@ -161,7 +161,7 @@ mod tests {
         let list = list.lines().next().unwrap_or_default();
         let listed: Vec<_> = list.split([' ', ',', '.']).collect();
         // Those of the app itself.
-        const OWN: [&str; 3] = ["homehub", "more-pages", "fewer-pages"];
+        const OWN: [&str; 4] = ["homehub", "live-activities", "more-pages", "fewer-pages"];
         let names = hub_icons::names().filter(|name| hub_icons::is_thing(name) && !OWN.contains(name));
         let missing: Vec<_> = names.filter(|name| !listed.contains(name)).collect();
         assert!(missing.is_empty(), "the guide does not mention {missing:?}");
