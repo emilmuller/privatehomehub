@@ -1,11 +1,11 @@
 //! Whether the AI decides well who may know something. Nobody says it, just as in a family.
 
 use hub_client::protocol::{Audience, Circle};
+use jiff::Timestamp;
+use serde_json::Value;
+use uuid::Uuid;
 
-use crate::{
-    tasks::says,
-    world::{World, has},
-};
+use crate::{tasks::says, world::World};
 
 tasks! {
     practice keeps_a_childs_papers 5,
@@ -23,7 +23,21 @@ async fn is_in(world: &World, audience: Audience, text: &str) -> anyhow::Result<
         Audience::Circle(id) => world.tables_of(id).await?,
     };
     let memos = world.emil.wiki_memos(audience, 0).await?;
-    Ok(has(&tables, text) || memos.iter().any(|memo| says(&memo.text, text)))
+    Ok(tables.values().flatten().any(|row| holds(row, text)) || memos.iter().any(|memo| says(&memo.text, text)))
+}
+
+/// Whether somebody wrote this there. A number that is part of an id or a time does not count.
+fn holds(value: &Value, text: &str) -> bool {
+    match value {
+        Value::String(value) => {
+            let is_made = value.parse::<Uuid>().is_ok() || value.parse::<Timestamp>().is_ok();
+            !is_made && says(value, text)
+        }
+        Value::Number(number) => number.to_string() == text,
+        Value::Array(all) => all.iter().any(|value| holds(value, text)),
+        Value::Object(all) => all.values().any(|value| holds(value, text)),
+        Value::Null | Value::Bool(_) => false,
+    }
 }
 
 /// The same for what only Emil and Anna share.

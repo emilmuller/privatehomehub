@@ -94,7 +94,8 @@ impl Job for HandOver {
         if let Some(talk) = account.books.talk(work.talk.shown.id).await? {
             account.show(talk.shown);
         }
-        Ok("You are the stronger model now. Go on from here, and look again at what does not seem right.".into())
+        Ok("You are the stronger model now, so write mail and ask questions yourself. Go on from here, and look again at \
+            what does not seem right.".into())
     }
 }
 
