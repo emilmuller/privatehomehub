@@ -1820,6 +1820,7 @@ impl Render for Viewer {
         // How much of it may be behind what lies around it.
         let covered = ((zoom - 1.) * 5.).clamp(0., 1.);
         let current = self.photos[self.index].clone();
+        let absent = self.pictures.read(cx).absent(current.id);
         let fitted = Self::fit(&current, room);
         let large = size(fitted.size.width * zoom, fitted.size.height * zoom);
         // Its edges never come further in than the room they have.
@@ -2101,10 +2102,11 @@ impl Render for Viewer {
                             )
                         })
                     })
-                    .children(self.trouble.clone().filter(|_| sheet < 0.5).map(|words| {
-                        // Otherwise it stands in the sheet.
+                    // Otherwise it stands in the sheet.
+                    .children(self.trouble.clone().filter(|_| sheet < 0.5).or(absent).map(|words| {
                         let words = div().px(px(14.)).py(px(8.)).rounded(px(8.)).bg(style.colors.flyout).child(words);
-                        let words = words.text_body(&style).text_color(style.colors.critical);
+                        let color = if self.trouble.is_some() { style.colors.critical } else { style.colors.text };
+                        let words = words.text_body(&style).text_color(color);
                         div().absolute().bottom(px(STRIP + 14.)).left_0().right_0().flex().justify_center().child(words)
                     }))
                     .when(sheet > 0.01, |this| {
