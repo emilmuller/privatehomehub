@@ -1226,7 +1226,7 @@ async fn by_itself_it_adds_screens_and_leaves_those_that_people_use() {
     let screens = emil.screens().await.unwrap();
     // To-do is there for everyone as well, so the apps show the two as one.
     let there = |name: &str| {
-        screens.iter().any(|one| one.name == name && (one.audience == Audience::Private || one.mine.is_some()))
+        screens.iter().any(|one| one.name == name && (one.audience == Audience::Private || one.mine().is_some()))
     };
     assert!(there("Presents") && there("To-do") && !there("Mail"));
 

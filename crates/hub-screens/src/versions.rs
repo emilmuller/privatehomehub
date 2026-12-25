@@ -51,7 +51,7 @@ impl Row {
             icon: self.icon,
             about: self.about,
             audience,
-            mine: None,
+            others: vec![],
             page: brings.page,
             adds: adds.collect(),
             replaces: brings.replaces,

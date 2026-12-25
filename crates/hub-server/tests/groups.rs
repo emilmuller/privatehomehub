@@ -453,8 +453,8 @@ async fn a_single_list_can_be_shared() {
     let page = emil.screens().await.unwrap().into_iter().find(|screen| screen.name == "To-do").unwrap();
     let nothing = json!(null);
     let made = json!({ "name": "Party", "kind": "tasks", "starts": nothing, "ends": nothing });
-    let list = act(&emil, page.mine.unwrap(), "create", made).await.state["list"].as_str().unwrap().to_owned();
-    act(&emil, page.mine.unwrap(), "add", json!({ "list": list, "name": "Order the cake" })).await;
+    let list = act(&emil, page.mine().unwrap(), "create", made).await.state["list"].as_str().unwrap().to_owned();
+    act(&emil, page.mine().unwrap(), "add", json!({ "list": list, "name": "Order the cake" })).await;
     let sharing = emil.sharing(THINGS, &list).await.unwrap();
     assert_eq!((sharing.name.as_str(), sharing.audience, sharing.can_move), ("Party", Audience::Private, true));
     assert!(sharing.ways.is_empty() && sharing.why_not.is_some(), "{sharing:?}");
@@ -463,8 +463,9 @@ async fn a_single_list_can_be_shared() {
     // The others get a page for it, with nothing else on it.
     emil.show_to(THINGS, &list, of).await.unwrap();
     let theirs = async |session: &Session| {
-        let all = session.screens().await.unwrap();
-        all.into_iter().find(|screen| screen.name == "To-do" && screen.audience == of).map(|screen| screen.id)
+        let to_do: Vec<_> = session.screens().await.unwrap().into_iter().filter(|it| it.name == "To-do").collect();
+        assert_eq!(to_do.len(), 1, "it is one place, whoever sees what");
+        to_do[0].all().find(|one| one.audience == of).map(|one| one.id)
     };
     let shared = theirs(&anna).await.unwrap();
     assert_eq!(theirs(&emil).await, Some(shared));
@@ -473,7 +474,7 @@ async fn a_single_list_can_be_shared() {
     assert_eq!(titles(&anna.screen(shared, &open).await.unwrap()), ["Order the cake"]);
     let first = anna.screen(shared, &Touch::default()).await.unwrap();
     assert_eq!(titles(&first), ["Order the cake"], "the only list is open right away");
-    assert!(!titles(&emil.screen(page.mine.unwrap(), &Touch::default()).await.unwrap()).contains(&"Party"));
+    assert!(!titles(&emil.screen(page.mine().unwrap(), &Touch::default()).await.unwrap()).contains(&"Party"));
 
     // Leo cannot find it, and Anna cannot take it away from Emil.
     assert_eq!(refusal(leo.sharing(THINGS, &list).await.unwrap_err()), ProblemCode::NotFound);
@@ -481,7 +482,7 @@ async fn a_single_list_can_be_shared() {
     anna.show_to(THINGS, &list, Audience::Home).await.unwrap();
     assert_eq!(titles(&leo.screen(page.id, &open).await.unwrap()), ["Order the cake"]);
     emil.show_to(THINGS, &list, Audience::Private).await.unwrap();
-    assert_eq!(titles(&emil.screen(page.mine.unwrap(), &open).await.unwrap()), ["Order the cake"]);
+    assert_eq!(titles(&emil.screen(page.mine().unwrap(), &open).await.unwrap()), ["Order the cake"]);
     assert_eq!(refusal(leo.sharing(THINGS, &list).await.unwrap_err()), ProblemCode::NotFound);
 
     // People and calendars have their own ways.

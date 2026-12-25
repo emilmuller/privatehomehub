@@ -94,7 +94,7 @@ impl<'a> Page<'a> {
 
     /// The same page with the lists that only this person sees.
     fn private(mut self) -> anyhow::Result<Self> {
-        self.screen.id = self.screen.mine.context("nobody has lists of their own")?;
+        self.screen.id = self.screen.mine().context("nobody has lists of their own")?;
         Ok(self)
     }
 

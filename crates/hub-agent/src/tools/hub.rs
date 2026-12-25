@@ -102,8 +102,7 @@ impl Job for UseHub {
         let hands = work.account.hub.hands().ok_or_else(|| Failure("The hub is still starting".into()))?;
         let (status, answer) = hands.ask(*user, request).await?;
         if !(200..300).contains(&status) {
-            let why = answer["title"].as_str().map_or_else(|| answer.to_string(), str::to_owned);
-            return Err(Failure(format!("That failed: {why}")));
+            return Err(did_not_work(&answer));
         }
         let secrecy = match deed.private {
             true if deed.says_who => known_to(&answer),
@@ -125,6 +124,11 @@ async fn audience(work: &Work, input: &Map<String, Value>) -> Result<Option<(&'s
     Ok(None)
 }
 
+fn did_not_work(answer: &Value) -> Failure {
+    let why = answer["title"].as_str().or(answer.as_str()).map_or_else(|| answer.to_string(), str::to_owned);
+    Failure(format!("That failed: {why}"))
+}
+
 /// Who sees something that this would show to others.
 async fn so_far(work: &Work, deed: &Deed, input: &Map<String, Value>) -> Result<Secrecy, Failure> {
     let (Some(path), WorksFor::Person { user, .. }) = (deed.so_far, &work.account.works_for) else {
@@ -137,7 +141,8 @@ async fn so_far(work: &Work, deed: &Deed, input: &Map<String, Value>) -> Result<
     match status {
         200..300 => Ok(known_to(&answer)),
         // Then there is nothing to show either.
-        _ => Ok(Secrecy::Open),
+        404 => Ok(Secrecy::Open),
+        _ => Err(did_not_work(&answer)),
     }
 }
 

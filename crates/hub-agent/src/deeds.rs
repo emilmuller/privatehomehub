@@ -148,8 +148,9 @@ pub static DEEDS: &[Deed] = &[
         "GET",
         "/facts?person",
         Looks,
-        "{ person: id }",
-        "What is good to know about someone at home, such as numbers, sizes and allergies, and who can see each.",
+        "{ person?: id }",
+        "What is good to know about someone at home, or about everyone, such as numbers, sizes and allergies, and who \
+         can see each.",
     )
     .says_who(),
     deed(

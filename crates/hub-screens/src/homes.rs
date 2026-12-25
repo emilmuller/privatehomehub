@@ -203,7 +203,7 @@ impl Screens {
                     icon: got.icon.unwrap_or_default(),
                     about: format!("Shared by {}", home.name),
                     audience: Audience::Home,
-                    mine: None,
+                    others: vec![],
                     page: true,
                     adds: vec![],
                     replaces: None,

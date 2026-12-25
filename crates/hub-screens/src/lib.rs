@@ -46,7 +46,7 @@ use hub_live::Live;
 use hub_plugins::Plugins;
 use hub_protocol::{
     Audience, ProblemCode, customize,
-    screens::{Dated, Doing, Glances, Look, Screen, Subject, Touch},
+    screens::{Dated, Doing, Glances, Look, Screen, Subject, Touch, Twin},
 };
 use hub_web::ApiError;
 use jiff::{civil::Date, tz::TimeZone};
@@ -288,21 +288,26 @@ impl Screens {
 
     async fn list(&self, asking: Asking) -> Result<Vec<Screen>, ScreenError> {
         let kept = self.all(asking).await?.into_iter().map(|kept| kept.row.shown(kept.audience));
-        let (private, mut all): (Vec<Screen>, Vec<Screen>) =
-            kept.partition(|screen| screen.audience == Audience::Private);
-        for own in private {
-            // Two that stand in for different pages, or are none, are not the two halves of one place.
-            let is_other_half = |screen: &&mut Screen| {
-                let is_shared = screen.audience == Audience::Home;
-                let has_room = is_shared && screen.mine.is_none() && screen.page && own.page;
-                has_room && screen.replaces == own.replaces && is_same(&screen.name, &own.name)
+        let mut kept: Vec<Screen> = kept.collect();
+        // The most people first.
+        kept.sort_by_key(|screen| match screen.audience {
+            Audience::Home => 0,
+            Audience::Circle(_) => 1,
+            Audience::Private => 2,
+        });
+        let mut all: Vec<Screen> = Vec::with_capacity(kept.len());
+        for one in kept {
+            // Two that stand in for different pages, or are none, do not share a place. Nor do two for the same people.
+            let shares_place = |screen: &&mut Screen| {
+                let has_room = screen.page && one.page && screen.all().all(|other| other.audience != one.audience);
+                has_room && screen.replaces == one.replaces && is_same(&screen.name, &one.name)
             };
-            match all.iter_mut().find(is_other_half) {
+            match all.iter_mut().find(shares_place) {
                 Some(screen) => {
-                    screen.mine = Some(own.id);
-                    screen.adds.extend(own.adds);
+                    screen.others.push(Twin { id: one.id, audience: one.audience });
+                    screen.adds.extend(one.adds);
                 }
-                None => all.push(own),
+                None => all.push(one),
             }
         }
         all.extend(self.shared_with_us().await?);
