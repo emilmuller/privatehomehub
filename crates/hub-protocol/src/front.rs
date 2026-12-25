@@ -139,6 +139,9 @@ pub struct HomePlaced {
 pub struct HomeOther {
     pub thing: HomeThing,
     pub name: String,
+    /// Why it is not there, in one sentence for people.
+    #[serde(default)]
+    pub why: String,
     /// It is there for a while only, such as a notice, so there is nothing to decide about it for good.
     #[serde(default)]
     pub passing: bool,

@@ -24,7 +24,7 @@ use hub_ui::{
 use uuid::Uuid;
 
 use crate::{
-    dock::put,
+    dock::{To, moved, pinning},
     sections::{Is, Place, arranged_places},
 };
 
@@ -62,42 +62,6 @@ struct Dragged {
     icon: Icon,
     /// Where that began. Every window draws what is dragged, but it belongs in this list.
     window: Option<WindowId>,
-}
-
-/// Where a page goes.
-#[derive(Clone, Copy)]
-enum To<'a> {
-    /// To where another one is on Home.
-    Where(&'a str),
-    /// To the end of what is pinned.
-    Home,
-    /// To those that are not on Home.
-    Others,
-}
-
-/// What is pinned once a page has gone there.
-fn moved(now: &Arrangement, key: &str, to: To) -> Vec<String> {
-    let mut pins: Vec<String> = now.pinned().into_iter().map(str::to_owned).collect();
-    match to {
-        To::Where(there) => put(&mut pins, key, there),
-        To::Home => {
-            pins.retain(|pin| pin != key);
-            pins.push(key.to_owned());
-        }
-        // It is there already.
-        To::Others if now.is_hidden(key) => {}
-        To::Others => pins.retain(|pin| pin != key),
-    }
-    pins
-}
-
-/// What has to change for that. Somebody who puts a page on Home wants to see it there.
-fn pinning(now: &Arrangement, key: &str, pins: &[String]) -> Arrangement {
-    let mut changes = now.pinning(pins);
-    if now.is_hidden(key) && *now.pinned() != *pins {
-        changes.pages.entry(key.to_owned()).or_default().hidden = Some(false);
-    }
-    changes
 }
 
 impl Customizing {
@@ -372,7 +336,7 @@ impl Customizing {
             let (key, id) = (place.key.clone(), SharedString::from(format!("pin-{}", place.key)));
             let words = if is_pinned { "Unpin from Home" } else { "Pin to Home" };
             Button::icon_only(id, Icon::Named("pin"), words).on_click(cx.listener(move |this, _, _, cx| {
-                this.put(&key, if is_pinned { To::Others } else { To::Home }, cx);
+                this.put(&key, if is_pinned { To::More } else { To::Home }, cx);
             }))
         });
         // Quieter where nothing is pinned yet, so that the two are not taken for each other.
@@ -398,7 +362,7 @@ impl Customizing {
             .when(is_dragged, |this| this.bg(c.selected))
             .on_drag_move(cx.listener(move |this, event: &DragMoveEvent<Dragged>, _, cx| {
                 if event.bounds.contains(&event.event.position) {
-                    let to = there.as_deref().map_or(To::Others, To::Where);
+                    let to = there.as_deref().map_or(To::More, To::Where);
                     this.dragged_over(event.drag(cx).key.clone(), to, cx);
                 }
             }))
@@ -476,7 +440,7 @@ impl Customizing {
             lines.push(Self::nothing_pinned(cx));
         }
         lines.extend(pinned.iter().enumerate().map(|(at, place)| self.line(place, at, Some(&pinned), cx)));
-        lines.push(Self::caption("Other pages", cx));
+        lines.push(Self::caption("Under More on Home", cx));
         lines.extend(others.iter().enumerate().map(|(at, place)| self.line(place, at, None, cx)));
         let is_in_charge = cx.global::<Account>().me.role.is_in_charge();
         let whose = is_in_charge.then(|| {
@@ -655,23 +619,6 @@ mod tests {
     use hub_client::protocol::customize::PAGES;
 
     use super::*;
-
-    #[test]
-    fn a_page_goes_where_somebody_drags_it() {
-        let put = |now: &str, key: &str, to| {
-            let mut now: Arrangement = serde_json::from_str(now).unwrap();
-            now.then(pinning(&now, key, &moved(&now, key, to)));
-            let pins = now.pinned().into_iter().filter(|key| !now.is_hidden(key));
-            pins.map(|key| &key[..2]).collect::<Vec<_>>().join(" ")
-        };
-        assert_eq!(put("{}", "mail", To::Home), "me ca ph fi po as ma");
-        assert_eq!(put("{}", "mail", To::Where("photos")), "me ca ma ph fi po as");
-        assert_eq!(put("{}", "messages", To::Where("photos")), "ca ph me fi po as");
-        assert_eq!(put("{}", "photos", To::Others), "me ca fi po as");
-        let hidden = r#"{"pages":{"photos":{"hidden":true}}}"#;
-        assert_eq!(put(hidden, "photos", To::Others), "me ca fi po as");
-        assert_eq!(put(hidden, "photos", To::Where("messages")), "ph me ca fi po as");
-    }
 
     #[test]
     fn the_hub_knows_every_page_that_can_be_customized() {

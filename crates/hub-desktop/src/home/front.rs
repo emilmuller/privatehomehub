@@ -364,14 +364,16 @@ fn meanwhile(shown: &HomePage, gone: &[(usize, HomePlaced)], new: &HomePage) -> 
     HomePage { things, others: new.others.clone(), automatic: new.automatic }
 }
 
-/// Who chose it, for whoever wonders why it is there.
+/// Why it is there and who chose it, each in a line of its own.
 pub fn why(placed: &HomePlaced) -> String {
-    match (placed.by, placed.wish.show) {
-        (_, Some(true)) => "You always show this on Home".into(),
-        (ChosenBy::Person, _) => "You chose this for Home".into(),
-        _ if placed.why.is_empty() => placed.name.clone(),
-        _ => placed.why.clone(),
-    }
+    let who = match (placed.by, placed.wish.show) {
+        (_, Some(true)) => return "You always show this on Home".into(),
+        (ChosenBy::Person, _) => return "You chose this for Home".into(),
+        (ChosenBy::Assistant, _) => "Chosen by the assistant",
+        (ChosenBy::Rules, _) => "Chosen automatically, without AI",
+    };
+    let why = if placed.why.is_empty() { &placed.name } else { &placed.why };
+    format!("{why}\n{who}")
 }
 
 /// Tells the hub what somebody opened, which helps it to choose.

@@ -276,9 +276,17 @@ impl Table {
 
         // Also what was chosen but had no room.
         let others = self.offers.iter().filter(|offer| front.iter().all(|placed| placed.thing != offer.thing));
+        let has_background = front.iter().any(|placed| placed.size == HomeSize::Background);
         let others = others.map(|offer| HomeOther {
             thing: offer.thing.clone(),
             name: offer.name.clone(),
+            why: match offer.worth {
+                _ if self.wish(offer).show == Some(false) => "You chose to never show it",
+                _ if offer.is_behind() && has_background => "Something else is in the background",
+                Worth::Little => "There's little to see in it right now",
+                _ => "Other things matter more right now",
+            }
+            .into(),
             passing: offer.sort.is_some(),
             wish: self.wish(offer),
         });

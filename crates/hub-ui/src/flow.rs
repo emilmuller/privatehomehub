@@ -21,7 +21,7 @@ const COMES: Duration = Duration::from_millis(220);
 const STAGGER: Duration = Duration::from_millis(36);
 /// So much more room it takes for something to stand below what looks different.
 const APART: Pixels = px(56.);
-/// Lines at the end of a column that nearly end where the page does go there, so that they stand in one row.
+/// Lines at the end of a column that nearly end where the page does go there, so that they stand in rows.
 const NEARLY: Pixels = px(32.);
 /// How far something rises when it comes.
 const RISES: Pixels = px(8.);
@@ -185,14 +185,35 @@ fn arrange(things: &[Block], columns: usize, below: Pixels) -> (Vec<(usize, Pixe
         part.above[column..column + thing.across].fill(Some(thing.shape));
         places.push((column, top));
     }
-    let end = parts.iter().flat_map(|part| &part.ends).copied().fold(px(0.), Pixels::max);
+    let mut end = parts.iter().flat_map(|part| &part.ends).copied().fold(px(0.), Pixels::max);
     let ends = parts.last().map(|part| part.ends.clone()).unwrap_or_default();
-    for (stack, its_end) in stacks.iter().zip(ends) {
-        let is_line = |index: &&usize| things[**index].shape == Shape::Line && things[**index].across == 1;
-        let lines = stack.iter().rev().take_while(is_line).count();
-        // Those that begin where the page does are in a row already.
-        if lines < stack.len() && end - its_end <= NEARLY {
-            stack[stack.len() - lines..].iter().for_each(|index| places[*index].1 += end - its_end);
+    // The lines at the end of each column. They stand in rows with those beside them, however many words each one has.
+    let is_line = |index: &&usize| things[**index].shape == Shape::Line && things[**index].across == 1;
+    let lines = |stack: &[usize]| stack.iter().rev().take_while(is_line).count();
+    // Those that begin where the page does are in rows from there on.
+    let first: Vec<&[usize]> = stacks.iter().map(Vec::as_slice).filter(|stack| lines(stack) == stack.len()).collect();
+    let mut top = first.iter().filter_map(|stack| Some(places[*stack.first()?].1)).fold(px(0.), Pixels::max);
+    for row in 0..first.iter().map(|stack| stack.len()).max().unwrap_or_default() {
+        let row: Vec<usize> = first.iter().filter_map(|stack| stack.get(row).copied()).collect();
+        row.iter().for_each(|index| places[*index].1 = top);
+        top += row.iter().map(|index| things[*index].height).fold(px(0.), Pixels::max) + below;
+        end = end.max(top);
+    }
+    // Those below something else are in rows up from the end of the page, if they nearly end there.
+    let is_last = |stack: &[usize], its_end: Pixels| lines(stack) < stack.len() && end - its_end <= NEARLY;
+    let last = stacks.iter().zip(ends).filter(|(stack, its_end)| is_last(stack, *its_end));
+    let last: Vec<&[usize]> = last.map(|(stack, _)| &stack[stack.len() - lines(stack)..]).collect();
+    // How far above the end each row begins.
+    let mut above = vec![px(0.)];
+    for row in 1..=last.iter().map(|lines| lines.len()).max().unwrap_or_default() {
+        let heights = last.iter().filter_map(|lines| Some(things[lines[lines.len().checked_sub(row)?]].height));
+        above.push(above[row - 1] + heights.fold(px(0.), Pixels::max) + below);
+    }
+    let ends = last.iter().filter_map(|lines| Some(places[*lines.first()?].1 + above[lines.len()]));
+    let end = ends.fold(end, Pixels::max);
+    for lines in last {
+        for (at, index) in lines.iter().enumerate() {
+            places[*index].1 = end - above[lines.len() - at];
         }
     }
     (places, if end > px(0.) { end - below } else { end })
@@ -471,6 +492,20 @@ mod tests {
         assert_eq!(all[2], (110., 94.));
         let (all, _) = shaped(&[(50., 1, Line, None), (30., 1, Line, None)], 2);
         assert_eq!(all, [(0., 0.), (110., 0.)]);
+    }
+
+    #[test]
+    fn lines_with_more_words_stay_in_their_row() {
+        // Two below each card, and one of them is higher.
+        let line = |height, column| (height, 1, Line, Some(column));
+        let cards = [(100., 1, Card, Some(0)), (96., 1, Card, Some(1))];
+        let (all, height) = shaped(&[cards[0], cards[1], line(30., 0), line(30., 1), line(30., 0), line(46., 1)], 2);
+        assert_eq!(all[2..], [(0., 104.), (110., 104.), (0., 138.), (110., 138.)]);
+        assert_eq!(height, 184.);
+        // The same where the page begins, and what stands alone at the end stays there.
+        let (all, height) = shaped(&[line(46., 0), line(30., 1), line(30., 0), line(30., 1), line(30., 0)], 2);
+        assert_eq!(all, [(0., 0.), (110., 0.), (0., 50.), (110., 50.), (0., 84.)]);
+        assert_eq!(height, 114.);
     }
 
     #[test]
