@@ -14,7 +14,7 @@ use jiff::Timestamp;
 use uuid::Uuid;
 
 use crate::{
-    content::{Attachment, CallEnd, Content, Event, Item, What},
+    content::{AiMark, Attachment, CallEnd, Content, Event, Item, What},
     core::{ChatRow, Job, Task},
     growing::Growing,
     identity::Address,
@@ -64,12 +64,15 @@ pub struct ChatView {
     pub emblem: Emblem,
     /// The person who looks at this comes last.
     pub members: Vec<MemberView>,
+    /// The homes with people in the chat. That of the person who looks at this comes first.
+    pub homes: Vec<HomeView>,
     /// With this, people without an account can ask to join the calls of the chat.
     pub link: Option<MeetingLink>,
     pub messages: Arc<Vec<Message>>,
     /// The memos that somebody here took back.
     pub forgotten: Vec<Uuid>,
-    /// What the AI is writing right now. Its message gets the same id.
+    /// What the AIs are writing right now. Each of these messages gets the same id. AIs also see it when another one is
+    /// thinking about whether to say something, and then there is no answer in it.
     pub growing: Vec<Message>,
     /// How many messages this person has not seen.
     pub unread: usize,
@@ -91,7 +94,29 @@ pub struct ChatView {
 
 impl ChatView {
     pub fn has_ai(&self) -> bool {
-        self.members.iter().any(|member| member.role == MemberRole::Ai)
+        self.ais().next().is_some()
+    }
+
+    /// That of the home of the person who looks at this comes first.
+    pub fn ais(&self) -> impl Iterator<Item = &MemberView> {
+        self.homes.iter().filter_map(|home| match home.ai {
+            HomeAi::Here(ai) => self.member(ai),
+            _ => None,
+        })
+    }
+
+    /// The home of the person who looks at this. `None` if they are not in the chat any more.
+    pub fn my_home(&self) -> Option<&HomeView> {
+        self.homes.iter().find(|home| home.is_mine)
+    }
+
+    /// The homes whose AI somebody wants in the chat, and which wait for the home of the person who looks at this.
+    pub fn asks_me(&self) -> impl Iterator<Item = &HomeView> {
+        let mine = self.my_home().map(|home| home.key).filter(|_| !self.gone);
+        self.homes.iter().filter(move |home| match &home.ai {
+            HomeAi::Asked { missing, .. } => mine.is_some_and(|mine| missing.contains(&mine)),
+            _ => false,
+        })
     }
 
     pub fn member(&self, address: Address) -> Option<&MemberView> {
@@ -101,6 +126,27 @@ impl ChatView {
     pub fn me(&self) -> Option<&MemberView> {
         self.members.iter().find(|member| member.is_me)
     }
+}
+
+/// A home with people in the chat.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HomeView {
+    pub key: HubKey,
+    pub name: String,
+    pub is_mine: bool,
+    pub ai: HomeAi,
+}
+
+/// How it is with the AI of a home in a chat.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HomeAi {
+    Not,
+    /// It comes in as soon as somebody of each of the `missing` homes has agreed.
+    Asked {
+        by: Address,
+        missing: Vec<HubKey>,
+    },
+    Here(Address),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -140,6 +186,8 @@ pub struct Message {
     pub person: Option<Uuid>,
     /// Who that is, by the name they have now.
     pub name: String,
+    /// What their home is called, if it is another one.
+    pub home: Option<String>,
     pub is_mine: bool,
     pub is_ai: bool,
     /// Sent a second time, because the hub was restored from a backup that did not have it.
@@ -154,11 +202,11 @@ pub enum Body {
         edited: bool,
         answers: Option<Quote>,
         files: Vec<Attachment>,
-        /// Set for what the AI said, with everything it showed on the way. Its words are in `text`, too.
+        /// Set for what an AI said, with everything it showed on the way. Its words are in `text`, too.
         answer: Option<Arc<ChatAnswer>>,
         /// Every emoji with those who chose it.
         reactions: Vec<(String, Vec<Address>)>,
-        /// What the AI keeps of it.
+        /// What the AIs keep of it.
         kept: Vec<Kept>,
         delivery: Delivery,
     },
@@ -179,10 +227,12 @@ pub enum Body {
     Unreadable,
 }
 
-/// Something that the AI has made a memo of.
+/// Something that an AI has made a memo of.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Kept {
     pub memo: Uuid,
+    /// The AI that keeps it, for the people of its home.
+    pub by: Address,
     pub text: String,
 }
 
@@ -216,8 +266,35 @@ impl Names<'_> {
         self.contacts.iter().find(|contact| contact.address == address)
     }
 
-    fn home_of(&self, member: &Member) -> String {
-        self.contact(member.address).map_or(&member.home, |contact| &contact.home).clone()
+    /// What the home of a member is called, if it is another one.
+    fn other_home_of(&self, member: &Member) -> Option<String> {
+        let home = || self.contact(member.address).map_or(&member.home, |contact| &contact.home).clone();
+        (member.address.home != self.me.home).then(home)
+    }
+
+    /// The homes with people in the chat, this one first.
+    fn homes(&self) -> Vec<HomeView> {
+        let state = &self.row.state;
+        let all = state.homes();
+        let ai = |home: HubKey| match (state.ai_of(home), state.asked_for(home)) {
+            (Some(ai), _) => HomeAi::Here(ai.address),
+            (None, Some(asked)) => {
+                let missing = all.iter().filter(|home| !asked.agreed.contains(home)).copied().collect();
+                HomeAi::Asked { by: asked.by, missing }
+            }
+            (None, None) => HomeAi::Not,
+        };
+        let mut homes: Vec<_> = all
+            .iter()
+            .map(|&key| HomeView {
+                key,
+                name: self.home_with(key).unwrap_or_default(),
+                is_mine: key == self.me.home,
+                ai: ai(key),
+            })
+            .collect();
+        homes.sort_by_cached_key(|home| (!home.is_mine, home.name.to_lowercase(), home.key));
+        homes
     }
 
     fn home_with(&self, key: HubKey) -> Option<String> {
@@ -253,7 +330,7 @@ pub(crate) fn chat<'a>(
             address: member.address,
             person: names.contact(member.address).and_then(|contact| contact.person),
             name: names.of(member.address),
-            home: (member.address.home != me.home).then(|| names.home_of(member)),
+            home: names.other_home_of(member),
             reach: match &row.hub {
                 Some(hub) if hub.away.contains(&member.address.home) => Reach::Away,
                 Some(_) if hub_member(member.address).is_none() && !row.gone => Reach::Cut,
@@ -280,7 +357,7 @@ pub(crate) fn chat<'a>(
         row.state.title.clone()
     };
 
-    // The AI answers at once or never, so it does not count.
+    // AIs answer at once or never, so they do not count.
     let read_by_all = members
         .iter()
         .filter(|member| !member.is_me && member.role != MemberRole::Ai)
@@ -304,6 +381,7 @@ pub(crate) fn chat<'a>(
         emblem: row.state.emblem(),
         link: row.state.link.clone().filter(|_| !row.gone),
         members,
+        homes: names.homes(),
         unread: if row.gone { 0 } else { messages.iter().filter(is_new).count() },
         read,
         options: row.hub.as_ref().filter(|_| !row.gone).map(|hub| hub.options).unwrap_or_default(),
@@ -330,8 +408,15 @@ fn messages<'a>(
     shares: &Shares,
     read_by_all: i64,
 ) -> (Vec<Message>, Vec<Uuid>) {
-    let mut all =
-        Folding { names, shares, read_by_all, messages: Vec::new(), places: HashMap::new(), forgotten: Vec::new() };
+    let mut all = Folding {
+        names,
+        shares,
+        read_by_all,
+        ais: ais_that_were_here(items),
+        messages: Vec::new(),
+        places: HashMap::new(),
+        forgotten: Vec::new(),
+    };
     for item in items.values() {
         match &item.what {
             What::Said(content) => {
@@ -362,6 +447,8 @@ struct Folding<'a> {
     names: &'a Names<'a>,
     shares: &'a Shares,
     read_by_all: i64,
+    /// Also those that are not in the chat any more.
+    ais: HashMap<Address, &'a AiMark>,
     messages: Vec<Message>,
     /// Where each message is, for those that come later and are about it.
     places: HashMap<Uuid, usize>,
@@ -370,16 +457,22 @@ struct Folding<'a> {
 
 impl Folding<'_> {
     fn is_ai(&self, who: Address) -> bool {
-        self.names.row.state.ai().is_some_and(|ai| ai.address == who)
+        self.names.row.state.is_ai(who)
+            || self.ais.contains_key(&who)
             || self.names.contact(who).is_some_and(Contact::is_ai)
     }
 
     fn push(&mut self, id: Uuid, number: Option<i64>, at: Timestamp, from: Address, body: Body) {
         let is_ai = self.is_ai(from);
         let person = self.names.contact(from).and_then(|contact| contact.person);
-        let (name, is_mine) = (self.names.of(from), from == self.names.me);
+        let (member, mark) = (self.names.row.state.member(from), self.ais.get(&from));
+        let (name, home) = match (member, mark) {
+            (None, Some(ai)) if from.home != self.names.me.home => (ai.name.clone(), Some(ai.home.clone())),
+            _ => (self.names.of(from), member.and_then(|member| self.names.other_home_of(member))),
+        };
+        let is_mine = from == self.names.me;
         self.places.insert(id, self.messages.len());
-        self.messages.push(Message { id, number, at, from, person, name, is_mine, is_ai, again: false, body });
+        self.messages.push(Message { id, number, at, from, person, name, home, is_mine, is_ai, again: false, body });
     }
 
     fn add(&mut self, id: Uuid, number: Option<i64>, at: Timestamp, from: Address, content: &Content, failed: bool) {
@@ -437,13 +530,13 @@ impl Folding<'_> {
             Content::LocationAgain { share, .. } => self.location(*share, id, number, at, from, delivery),
             Content::Call { video, end } => self.push(id, number, at, from, Body::Call { video: *video, end: *end }),
             Content::Kept { message, memo, text } => {
-                // Nobody else can make it look as if the AI had noted something down.
+                // Nobody else can make it look as if an AI had noted something down.
                 if self.is_ai(from)
                     && !self.forgotten.contains(memo)
                     && let Some(Body::Text { kept, .. }) = self.body_of(*message, None)
                     && kept.iter().all(|known| known.memo != *memo)
                 {
-                    kept.push(Kept { memo: *memo, text: text.clone() });
+                    kept.push(Kept { memo: *memo, by: from, text: text.clone() });
                 }
             }
             Content::Forget { memo } => {
@@ -490,6 +583,19 @@ impl Folding<'_> {
     }
 }
 
+/// By what everybody saw when they came and went.
+fn ais_that_were_here(items: &BTreeMap<(i64, Uuid), Item>) -> HashMap<Address, &AiMark> {
+    let events = items.values().filter_map(|item| match &item.what {
+        What::Happened(events) => Some(events),
+        _ => None,
+    });
+    let marks = events.flatten().filter_map(|event| match event {
+        Event::AiCame { ai, .. } | Event::AiWent { ai, .. } => ai.as_ref(),
+        _ => None,
+    });
+    marks.map(|ai| (ai.address, ai)).collect()
+}
+
 fn quote(original: &Message) -> Option<Quote> {
     let text = match &original.body {
         Body::Text { text, files, .. } if text.is_empty() => files.first()?.name.clone(),
@@ -512,10 +618,14 @@ fn replied(answers: Option<Quote>, reply: &ChatAnswer, delivery: Delivery) -> Bo
     }
 }
 
-/// The same chat with what the AI is writing.
+/// The same chat with what the AIs are writing.
 pub(crate) fn with_growing(chat: &ChatView, growing: Vec<(Uuid, &Growing)>) -> ChatView {
     let growing = growing.into_iter().map(|(id, one)| {
         let about = one.answers.and_then(|about| chat.messages.iter().rfind(|message| message.id == about));
+        let mut body = replied(about.and_then(quote), &one.reply, Delivery::OnItsWay);
+        if let Body::Text { answer, .. } = &mut body {
+            answer.take_if(|_| one.is_open);
+        }
         Message {
             id,
             number: None,
@@ -523,10 +633,11 @@ pub(crate) fn with_growing(chat: &ChatView, growing: Vec<(Uuid, &Growing)>) -> C
             from: one.from,
             person: None,
             name: chat.member(one.from).map(|member| member.name.clone()).unwrap_or_default(),
+            home: chat.member(one.from).and_then(|member| member.home.clone()),
             is_mine: false,
             is_ai: true,
             again: false,
-            body: replied(about.and_then(quote), &one.reply, Delivery::OnItsWay),
+            body,
         }
     });
     ChatView { growing: growing.collect(), ..chat.clone() }

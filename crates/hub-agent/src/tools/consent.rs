@@ -152,7 +152,8 @@ async fn said(work: &Work) -> Result<String, Failure> {
         WorksFor::Chat(_) => {
             // Whoever lives elsewhere cannot speak for the people here.
             let heard: Vec<(String, String)> = sqlx::query_as(
-                "select who, text from heard where who is not null and account is not null order by id desc limit 30",
+                "select who, text from heard where who is not null and account is not null and not by_ai
+                 order by id desc limit 30",
             )
             .fetch_all(&account.books.pool)
             .await?;

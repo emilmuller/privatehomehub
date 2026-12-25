@@ -56,7 +56,7 @@ impl Job for SearchWeb {
     type Input = SearchInput;
     const NAME: &'static str = SEARCH;
     const ABOUT: &'static str = "Searches the web and tells you what it found, with the addresses. For everything that \
-        may have changed since you learned it, and whenever you are not sure.";
+        may have changed since you learned it, and whenever you are not sure. In your answer, link what is from a page to it.";
 
     fn title(input: &Self::Input) -> String {
         format!("Searching the web: {}", super::first_words(&input.question, 120))

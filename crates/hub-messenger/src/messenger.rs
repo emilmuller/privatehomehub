@@ -31,7 +31,7 @@ use crate::{
     identity::{Address, safety_number},
     post::Post,
     signals::Heard,
-    view::View,
+    view::{ChatView, View},
     whereabouts::{ForAi, Position, Sharing},
 };
 
@@ -92,8 +92,6 @@ struct Inner<P> {
 struct News {
     contacts: bool,
     chats: bool,
-    /// How far the person has read, to tell the others.
-    read: HashMap<Uuid, i64>,
     /// How the person wants to have their chats, for their other devices.
     options: HashMap<Uuid, ChatOptions>,
     /// Another device of this person remembered something.
@@ -268,6 +266,13 @@ impl<P: Post> Messenger<P> {
         self.0.grows.notify_one();
     }
 
+    /// Lets the other AIs in the chat know that this one is thinking, so that they wait for it. Goes on until
+    /// [`Messenger::tell_reply`], [`Messenger::say_as`] or [`Messenger::drop_reply`] with the same id.
+    pub fn think(&self, chat: Uuid, id: Uuid) {
+        lock(&self.0.growing).think(chat, id);
+        self.0.grows.notify_one();
+    }
+
     /// Nothing comes of an answer that somebody may have seen already.
     pub fn drop_reply(&self, chat: Uuid, id: Uuid) {
         lock(&self.0.growing).tell(chat, id, None, None);
@@ -358,10 +363,16 @@ impl<P: Post> Messenger<P> {
         let mut core = lock(&self.0.core);
         if core.see(chat, number)? {
             self.show(&mut core);
-            lock(&self.0.news).read.insert(chat, number);
             self.0.wake.notify_one();
         }
         Ok(())
+    }
+
+    /// The chat as it is now. `None` as long as there are letters in it that this device has not opened yet: somebody
+    /// may have read a message and answered it, and only the first of the two is known here.
+    pub fn up_to_date(&self, chat: Uuid) -> Option<Arc<ChatView>> {
+        let mut core = lock(&self.0.core);
+        core.has_all_of(chat).then(|| self.0.view.borrow().chat(chat).cloned())?
     }
 
     /// Pins a chat or mutes it, on all devices of this person.
@@ -491,7 +502,7 @@ impl<P: Post> Messenger<P> {
     }
 
     async fn round(&self) -> Result<(), PostError> {
-        let News { contacts, mut chats, archive, read, options, positions, here, ended, signals } =
+        let News { contacts, mut chats, archive, options, positions, here, ended, signals } =
             std::mem::take(&mut *lock(&self.0.news));
         // First, because somebody may be waiting for an answer.
         let early = if signals { or_without(self.fetch_signals().await)? } else { Vec::new() };
@@ -517,16 +528,15 @@ impl<P: Post> Messenger<P> {
             }
         }
         self.pass_on(early);
+        self.work_off().await?;
+        // After what was said, so that whoever sees that somebody has read a question sees their answer, too.
+        let read = lock(&self.0.core).untold_reads();
         for (chat, number) in read {
             match self.0.post.read(chat, number).await {
                 Ok(()) | Err(PostError::NotFound | PostError::Away) => {}
-                Err(error) => {
-                    lock(&self.0.news).read.entry(chat).or_insert(number);
-                    return Err(error);
-                }
+                Err(error) => return Err(error),
             }
         }
-        self.work_off().await?;
         self.delete_replaced().await?;
         for (chat, share) in ended {
             match self.0.post.end_position(chat, share).await {

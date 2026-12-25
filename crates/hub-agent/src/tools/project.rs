@@ -6,7 +6,7 @@ use serde::Deserialize;
 use uuid::Uuid;
 
 use super::{Failure, Job, Output, Request, Spot, Work, is_helper, sharing, skill::Edit};
-use crate::{books::Talk, projects, secrecy::Secrecy};
+use crate::{books::Talk, projects, recorder, secrecy::Secrecy};
 
 #[derive(Deserialize, JsonSchema)]
 pub struct LookInput {
@@ -30,6 +30,7 @@ impl Job for LookAtProjects {
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
         let account = &work.account;
         if let Some(id) = input.project {
+            recorder::about([&*account.project(id).await?.name]);
             // It names other conversations.
             return Ok(Output::new(projects::in_full(account, id).await?, Secrecy::Own));
         }
@@ -165,6 +166,7 @@ impl Job for SaveProject {
         let project = match input.project {
             Some(id) => {
                 let known = account.project(id).await?;
+                recorder::about([&*known.name]);
                 let about = match input.edits.is_empty() {
                     true => input.about,
                     false => Some(super::skill::edited(&known.about, &input.edits)?),

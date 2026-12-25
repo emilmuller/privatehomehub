@@ -187,12 +187,16 @@ impl Hub {
             config.how_far(address.port()),
         )
         .await?;
+        let from_others = hub_blobs::Folder { path: data.join("cache/from-other-homes") };
+        let from_others = hub_blobs::PlaceConfig::Folder(from_others);
+        let from_others = hub_blobs::Store::open(&from_others, data.join("uploads")).await?;
         let index = Index::new(data.join("index"));
         let models = config.models.clone().unwrap_or_else(|| data.join("models"));
         let files = Files::open(
             databases.files.clone(),
             databases.vault.clone(),
             store,
+            from_others,
             secrets.files_key()?,
             databases.home.clone(),
             homes.clone(),

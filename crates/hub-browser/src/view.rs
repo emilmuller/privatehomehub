@@ -234,6 +234,11 @@ impl View {
         });
     }
 
+    /// Whether both show the same tab.
+    pub fn is_same(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.shown, &other.shown)
+    }
+
     /// Whether only the person may see this. Whoever passes it on has to make sure of that.
     pub fn is_private(&self) -> bool {
         self.shown.is_private.load(Ordering::Relaxed)

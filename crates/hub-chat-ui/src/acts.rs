@@ -5,7 +5,8 @@ use std::{collections::HashMap, rc::Rc, sync::Arc};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Div, Entity, Image, ImageFormat, ObjectFit, SharedString, Window, div, img, px,
+    AnyElement, App, Context, Div, Entity, Image, ImageFormat, ObjectFit, RenderImage, SharedString, Window, div, img,
+    px,
 };
 use hub_app::{Account, online};
 use hub_client::protocol::ai::{
@@ -22,6 +23,7 @@ use crate::{
     look,
     made::price,
     model_input::{self, Of},
+    preview::for_screen,
     talk::{Step, StepKind, StepState, in_the_past},
 };
 
@@ -59,6 +61,7 @@ pub fn now(record: &Record) -> Option<SharedString> {
     let act = record.acts.last()?;
     match &act.did {
         Did::Searched { pages, .. } if act.took.is_some() && !pages.is_empty() => Some(found(pages)),
+        Did::Searched { with, .. } => Some(format!("{} · {with} web search", words(act)?).into()),
         // The end of it says what it is about right now.
         Did::Thought { text } if act.took.is_none() => last_line(text).or_else(|| words(act)),
         _ => words(act),
@@ -110,6 +113,7 @@ pub fn running(since: Option<Timestamp>) -> Option<SharedString> {
 pub fn time(milliseconds: u64) -> String {
     let seconds = milliseconds as f64 / 1000.;
     match () {
+        () if milliseconds < 100 => "< 0.1 s".into(),
         // Whole ones while it counts, so that nothing flickers.
         () if milliseconds.is_multiple_of(1000) && seconds < 90. => format!("{seconds:.0} s"),
         () if seconds < 10. => format!("{seconds:.1} s"),
@@ -164,29 +168,49 @@ pub fn hides(step: &Step) -> bool {
 // Drawn
 
 /// The pictures of pages that were in view, so that each is only loaded once.
-#[derive(Default)]
-pub struct Stills(HashMap<Uuid, Option<Arc<Image>>>);
+pub struct Stills(HashMap<Uuid, Option<Still>>);
+
+#[derive(Clone)]
+struct Still {
+    small: Arc<RenderImage>,
+    whole: Arc<Image>,
+}
 
 impl Stills {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        cx.on_release(|this, cx| {
+            for still in this.0.drain().filter_map(|(_, still)| still) {
+                cx.drop_image(still.small, None);
+            }
+        })
+        .detach();
+        Self(HashMap::new())
+    }
+
     /// The picture, as soon as it is there.
-    fn get(this: &Entity<Self>, of: Of, kept: &Kept, cx: &mut App) -> Option<Arc<Image>> {
+    fn get(this: &Entity<Self>, of: Of, kept: &Kept, window: &Window, cx: &mut App) -> Option<Still> {
         if let Some(known) = this.read(cx).0.get(&kept.id) {
             return known.clone();
         }
         let (id, format) = (kept.id, ImageFormat::from_mime_type(&kept.media_type)?);
+        let wide = Some(px(STILL.0) * window.scale_factor());
         this.update(cx, |this, cx: &mut Context<Self>| {
             this.0.insert(id, None);
             let ai = Account::session(cx).ai();
             let answer = online(cx, async move { of.kept(&ai, id).await });
             cx.spawn(async move |this, cx| {
                 let answer = answer.await;
+                let read = async move {
+                    let bytes = answer.ok()?;
+                    let small = for_screen(&bytes, wide)?;
+                    Some(Still { small, whole: Arc::new(Image::from_bytes(format, bytes)) })
+                };
+                let still = cx.background_executor().spawn(read).await;
                 this.update(cx, |this, cx| {
-                    match answer {
-                        Ok(bytes) => {
-                            this.0.insert(id, Some(Arc::new(Image::from_bytes(format, bytes))));
-                        }
+                    match still {
+                        Some(still) => drop(this.0.insert(id, Some(still))),
                         // The next time somebody looks it is asked for again.
-                        Err(_) => drop(this.0.remove(&id)),
+                        None => drop(this.0.remove(&id)),
                     }
                     cx.notify();
                 })
@@ -210,12 +234,12 @@ pub struct Place<'a> {
 }
 
 /// All of it, first to last.
-pub fn draw(record: &Record, place: &Place<'_>, cx: &mut App) -> Vec<AnyElement> {
+pub fn draw(record: &Record, place: &Place<'_>, window: &Window, cx: &mut App) -> Vec<AnyElement> {
     let acts = record.acts.iter().enumerate();
-    acts.filter_map(|(at, act)| Some(one(at, act, words(act)?, place, cx))).collect()
+    acts.filter_map(|(at, act)| Some(one(at, act, words(act)?, place, window, cx))).collect()
 }
 
-fn one(at: usize, act: &Act, words: SharedString, place: &Place<'_>, cx: &mut App) -> AnyElement {
+fn one(at: usize, act: &Act, words: SharedString, place: &Place<'_>, window: &Window, cx: &mut App) -> AnyElement {
     let style = cx.style();
     let c = &style.colors;
     let id = |what: &str| SharedString::from(format!("{}-{what}-{at}", place.key));
@@ -260,7 +284,10 @@ fn one(at: usize, act: &Act, words: SharedString, place: &Place<'_>, cx: &mut Ap
             let shows_all = (place.shows_all)(at) || all.len() <= first + 1;
             let shown = if shows_all { all.len() } else { first };
             let lines = all[..shown].iter().enumerate();
-            below.extend(lines.map(|(number, page)| draw_page((id("page"), number), page, cx)));
+            let lines = lines.map(|(number, page)| draw_page((id("page"), number), page, cx));
+            below.extend((shown > 0).then(|| {
+                div().flex().flex_col().gap(px(10.)).py(px(3.)).children(lines.collect::<Vec<_>>()).into_any_element()
+            }));
             if !shows_all {
                 let (show_all, more) = (place.show_all.clone(), all.len() - shown);
                 let button = Button::new(id("more"), format!("Show {}", counted(more, "more result")))
@@ -288,7 +315,7 @@ fn one(at: usize, act: &Act, words: SharedString, place: &Place<'_>, cx: &mut Ap
         Did::Opened { picture, .. } | Did::Used { picture, .. } => picture.as_ref().zip(place.of),
         _ => None,
     };
-    let still = still.map(|(kept, of)| draw_still(id("still"), words.clone(), of, kept, place.stills, cx));
+    let still = still.map(|(kept, of)| draw_still(id("still"), words.clone(), of, kept, place.stills, window, cx));
     let is_running = act.took.is_none();
     div()
         .flex()
@@ -394,9 +421,11 @@ fn draw_still(
     of: Of,
     kept: &Kept,
     stills: &Entity<Stills>,
+    window: &Window,
     cx: &mut App,
 ) -> impl IntoElement + use<> {
-    let picture = Stills::get(stills, of, kept, cx);
+    let still = Stills::get(stills, of, kept, window, cx);
+    let small = still.as_ref().map(|still| still.small.clone());
     let c = cx.style().colors.clone();
     let radius = px(8.);
     div()
@@ -411,9 +440,9 @@ fn draw_still(
         .bg(c.subtle_hover)
         .cursor_pointer()
         .hover(|this| this.border_color(c.accent_text))
-        .children(picture.clone().map(|picture| img(picture).size_full().object_fit(ObjectFit::Cover).rounded(radius)))
+        .children(small.map(|picture| img(picture).size_full().object_fit(ObjectFit::Cover).rounded(radius)))
         .on_click(move |_, window, cx| {
-            let Some(picture) = picture.clone() else { return };
+            let Some(picture) = still.as_ref().map(|still| still.whole.clone()) else { return };
             let make = move |_: &mut Window, cx: &mut App| cx.new(|_| Larger(picture));
             open_beside(title.clone(), px(1080.), make, window, cx);
         })
@@ -435,7 +464,10 @@ pub fn draw_sources(key: &str, pages: &[WebPage], cx: &App) -> Option<Div> {
     let c = &style.colors;
     let one = |(at, page): (usize, &WebPage)| {
         let (link, title) = (page.address.clone(), page.title.clone());
-        let title = SharedString::from(if title.is_empty() { page.address.clone() } else { title });
+        let title = SharedString::from(if title.is_empty() { address(page) } else { title });
+        // Several from one site can only be told apart by their titles.
+        let is_alone = pages.iter().filter(|other| other.site() == page.site()).count() == 1;
+        let name = if is_alone { page.site().to_owned().into() } else { title.clone() };
         div()
             .id(SharedString::from(format!("{key}-source-{at}")))
             .role(gpui_kit::Role::Link)
@@ -454,7 +486,7 @@ pub fn draw_sources(key: &str, pages: &[WebPage], cx: &App) -> Option<Div> {
             .on_click(move |event, _, cx| open_link(&link, event, cx))
             .tooltip(move |window, cx| Tooltip::new(title.clone()).build(window, cx))
             .child(Icon::Globe.size(px(12.)))
-            .child(page.site().to_owned())
+            .child(div().max_w(px(200.)).truncate().child(name))
     };
     let more = pages.len().saturating_sub(MOST);
     let more =
@@ -546,13 +578,13 @@ mod tests {
 
     #[test]
     fn times_are_as_exact_as_they_are_useful() {
-        let all = [400, 6240, 42_300, 75_000, 200_500, 7_500_000].map(time);
-        assert_eq!(all, ["0.4 s", "6.2 s", "42 s", "75 s", "3 min 20 s", "2 h 5 min"]);
+        let all = [20, 400, 6240, 42_300, 75_000, 200_500, 7_500_000].map(time);
+        assert_eq!(all, ["< 0.1 s", "0.4 s", "6.2 s", "42 s", "75 s", "3 min 20 s", "2 h 5 min"]);
     }
 
     #[test]
     fn the_line_says_what_goes_on_and_then_what_was_done() {
-        let record = |acts| Arc::new(Record { acts, milliseconds: Some(6200), whole: None });
+        let record = |acts| Arc::new(Record { acts, milliseconds: Some(6200), ..Record::default() });
         let mut step = Step {
             kind: StepKind::Web,
             title: "Searching the web: a".into(),
@@ -562,7 +594,8 @@ mod tests {
             ..Step::default()
         };
         let runs = Headline::of(&[step.clone()]);
-        assert_eq!((&*runs.words, runs.now.as_deref()), ("Searching the web: a", Some("Searching for “a b”")));
+        let now = "Searching for “a b” · Anthropic web search";
+        assert_eq!((&*runs.words, runs.now.as_deref()), ("Searching the web: a", Some(now)));
 
         step.state = StepState::Done;
         step.record = record(vec![search(&["a b"], &["a.no", "b.no"], Some(1))]);
