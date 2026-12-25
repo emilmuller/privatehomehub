@@ -3,7 +3,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use hub_dates::read::KnownPerson;
-use hub_home::{Home, HomeConnection, Part};
+use hub_home::{Home, HomeConnection, Part, Preview};
 use hub_postgres::quote_name;
 use hub_protocol::{
     Audience,
@@ -291,18 +291,22 @@ impl Store {
         /// Only one at a time, so that nobody sees half of it.
         static PREPARING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
         home.needs(NEEDED);
+        home.brings(&["offered_calendars", "world_places"]);
         let store = Self { home, audience };
-        if !store.is_ready().await? {
-            let _one = PREPARING.lock().await;
+        Preview::none(async {
             if !store.is_ready().await? {
-                let is_new = !store.has_table("calendars").await?;
-                store.home.update(sqlx::migrate!(), DONE).await?;
-                if is_new {
-                    store.add_first_calendars().await?;
+                let _one = PREPARING.lock().await;
+                if !store.is_ready().await? {
+                    let is_new = !store.has_table("calendars").await?;
+                    store.home.update(sqlx::migrate!(), DONE).await?;
+                    if is_new {
+                        store.add_first_calendars().await?;
+                    }
                 }
             }
-        }
-        Ok(store)
+            Ok(store)
+        })
+        .await
     }
 
     pub async fn connection(&self) -> Result<HomeConnection> {

@@ -70,7 +70,8 @@ impl Additions {
 
 /// What can be done with an addition, which has no name and no buttons of its own.
 fn options(id: Uuid, cx: &mut App) -> (Vec<Picked>, impl Fn(usize, &mut Window, &mut App) + 'static + use<>) {
-    let half = Screens::all(cx).read(cx).get(id).map(|screen| Half::of(screen, screen.mine == Some(id)));
+    let screen = Screens::all(cx).read(cx).get(id).cloned();
+    let half = screen.map(|screen| Half::of(&screen, id, cx));
     let name = half.as_ref().map(|half| half.name.clone()).unwrap_or_default();
     let options = vec![
         Picked::from(format!("Edit “{name}” with AI")).icon(Icon::Assistant),

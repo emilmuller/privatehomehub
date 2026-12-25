@@ -20,7 +20,7 @@ use hub_protocol::{
     Audience,
     about::FACTS,
     clean_name,
-    homes::{Access, HOMES, PEOPLE, SharedWith, Sharing},
+    homes::{Access, HOMES, PEOPLE, SharedWith, Sharing, THINGS},
 };
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -115,8 +115,9 @@ pub fn stays_here(shows: &[String]) -> bool {
 
 impl Thing {
     /// Why no other home can see it, if that is so.
-    fn why_not(&self) -> Option<&'static str> {
+    fn why_not(&self, area: &str) -> Option<&'static str> {
         match self.ways.is_empty() {
+            true if area == THINGS => Some("This can only be shared with people at home"),
             _ if stays_here(&self.shows) => Some("Details about people can't be shared with other homes"),
             true => Some("Only the home it belongs to can share this"),
             false => None,
@@ -245,7 +246,7 @@ impl Homes {
             since: share.since.to_jiff(),
             shows_more: !is_known(&share.shows, &thing.shows),
         });
-        let why_not = thing.why_not().map(str::to_owned);
+        let why_not = thing.why_not(area).map(str::to_owned);
         let Thing { name, ways, audience, can_move, .. } = thing;
         let ways = if why_not.is_some() { vec![] } else { ways };
         Ok(Sharing { name, audience, can_move, ways, why_not, with: with.collect() })
@@ -271,7 +272,7 @@ impl Homes {
     /// Lets a home see something, or changes what it can do with it.
     pub async fn share_thing(&self, account: Uuid, home: Uuid, area: &str, item: &str, access: Access) -> Result<()> {
         let thing = self.thing(account, area, item).await?;
-        if let Some(why) = thing.why_not() {
+        if let Some(why) = thing.why_not(area) {
             return Err(HomesError::Refused(why.into()));
         }
         if !thing.ways.contains(&access) {
@@ -411,7 +412,7 @@ impl Homes {
                 };
                 known.insert(of.clone(), thing);
             }
-            let Some(thing) = known[&of].as_ref().filter(|thing| thing.why_not().is_none()) else {
+            let Some(thing) = known[&of].as_ref().filter(|thing| thing.why_not(area).is_none()) else {
                 self.stop_sharing(share.home, area, &share.item).await?;
                 continue;
             };

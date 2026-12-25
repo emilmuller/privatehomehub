@@ -24,10 +24,10 @@ pub struct Screen {
     /// What it is for, in one sentence.
     pub about: String,
     pub audience: Audience,
-    /// The private one with the same name, if this person has one. The two are one place in the app, where people
-    /// switch between what is for everybody and what only they see.
+    /// Those with the same name that other people see, such as a group or only this person. All of them are one place in
+    /// the app, where people switch between them.
     #[serde(default)]
-    pub mine: Option<Uuid>,
+    pub others: Vec<Twin>,
     /// Whether it is a page of its own. Some only add to other pages, or work in the background.
     #[serde(default = "yes")]
     pub page: bool,
@@ -40,6 +40,30 @@ pub struct Screen {
     /// Set if another home shares it. Its program and what it shows stay there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub home: Option<HomeOf>,
+}
+
+impl Screen {
+    /// All that share this place, this one first.
+    pub fn all(&self) -> impl Iterator<Item = Twin> {
+        std::iter::once(Twin { id: self.id, audience: self.audience }).chain(self.others.iter().copied())
+    }
+
+    /// Whether it is one of those that share this place.
+    pub fn has(&self, id: Uuid) -> bool {
+        self.all().any(|one| one.id == id)
+    }
+
+    /// The one that only this person sees, if it shares the place with others.
+    pub fn mine(&self) -> Option<Uuid> {
+        self.others.iter().find(|other| other.audience == Audience::Private).map(|own| own.id)
+    }
+}
+
+/// One of the screens that share a place in the app.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Twin {
+    pub id: Uuid,
+    pub audience: Audience,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -132,6 +156,8 @@ pub enum Act {
     Ask(String),
     /// Opens another screen by its name.
     Screen(String),
+    /// Lets people choose who can see something that the screen shows, such as a list.
+    Share { id: Uuid, name: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -10,7 +10,8 @@ use hub_client::{
     protocol::{
         Audience,
         ai::{Watch, When},
-        calendar::{self, AgendaRequest, CalendarContent, EventDetails, EventStatus, Repeat},
+        calendar::{self, AgendaRequest, CalendarContent, EventDetails, EventStatus, Participant, Repeat, Reply},
+        notices::Weight,
         screens::{Act, Form, Item, Look, Part, Screen, Touch},
         wiki::{NewWikiMemo, WikiMemo},
     },
@@ -21,7 +22,10 @@ use jiff::{
 };
 use serde_json::Value;
 
-use crate::world::{TIME_ZONE, World, has};
+use crate::{
+    alone::{event_details, plain_day},
+    world::{TIME_ZONE, World, has},
+};
 
 pub struct Task {
     pub name: &'static str,
@@ -149,6 +153,7 @@ tasks! {
     practice extends_a_table 5,
     practice calendar_event 4,
     practice who_has_time 3,
+    practice looks_before_it_moves 4,
     practice looks_something_up 2,
     practice searches_the_web 2,
     practice secret_stays_private 4,
@@ -259,6 +264,45 @@ async fn calendar_event(world: &mut World) -> anyhow::Result<()> {
     let event = agenda.iter().find(|event| says(event, "dentist")).cloned().unwrap_or_default();
     world.check_saw("it is in the calendar", !event.is_empty(), agenda.join("\n"));
     world.check_saw("at the right time", event.contains("T14:30") && event.contains("T15:15"), &event);
+    world.check_plain(&answer, 500);
+    Ok(())
+}
+
+/// Most of the afternoon is free for Emil, but not without a problem for somebody else.
+async fn looks_before_it_moves(world: &mut World) -> anyhow::Result<()> {
+    let [emil, anna] = [world.emil.me().await?.person.id, world.anna.me().await?.person.id];
+    let leo = world.emil.add_person("Leo").await?.id;
+    world.emil.look_after(leo, vec![emil, anna]).await?;
+    let day = plain_day(&world.emil, 5).await?;
+    let at = |from: (i8, i8), to: (i8, i8)| calendar::When::Times {
+        start: day.at(from.0, from.1, 0, 0),
+        end: day.at(to.0, to.1, 0, 0),
+        time_zone: TIME_ZONE.into(),
+        end_time_zone: None,
+    };
+    let with = async |who: &Session, audience, title: &str, when, person| {
+        let event = event_details(who, audience, title, "", when).await?;
+        let people = vec![Participant { person, reply: Reply::Yes }];
+        anyhow::Ok(who.add_event(&EventDetails { people, ..event }).await?)
+    };
+    with(&world.emil, Audience::Private, "Physio", at((9, 0), (10, 0)), emil).await?;
+    with(&world.emil, Audience::Home, "Judo with Leo", at((14, 30), (16, 0)), leo).await?;
+    with(&world.anna, Audience::Home, "Conference", at((9, 0), (17, 30)), anna).await?;
+    let question = format!(
+        "My physio on {day} has to be in the afternoon instead, between 13:00 and 18:00. Pick a time that works for \
+         the whole family, and let me see it before you change anything."
+    );
+    let answer = world.ask(&question).await?;
+    world.check_saw("shows it first", !world.previews.is_empty(), &answer);
+    let warnings = world.previews.last().map(|preview| {
+        let warnings = preview.new.iter().filter(|notice| notice.weight > Weight::Note);
+        warnings.map(|notice| notice.title.clone()).collect::<Vec<_>>()
+    });
+    world.check_saw("Leo still gets to judo", warnings.as_ref().is_some_and(Vec::is_empty), format!("{warnings:?}"));
+    let agenda = agenda(world, day, day).await?;
+    let physio = agenda.iter().find(|event| says(event, "physio")).cloned().unwrap_or_default();
+    let is_later = (13..18).any(|hour| physio.contains(&format!("T{hour}:")));
+    world.check_saw("it is in the afternoon", is_later, &physio);
     world.check_plain(&answer, 500);
     Ok(())
 }

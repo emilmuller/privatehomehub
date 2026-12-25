@@ -53,7 +53,7 @@ pub async fn furnish(home: &Home) -> Result<()> {
     Ok(TABLES.furnish(home).await?)
 }
 
-type Row = (Uuid, String, String, String);
+type Row = (Uuid, Uuid, String, String, String);
 
 /// Something that was said or written about a person, for [`Facts::learn`].
 #[derive(Debug, Clone)]
@@ -99,8 +99,8 @@ impl Facts {
         Ok(all)
     }
 
-    /// What somebody may know about a person, in the order in which it was added.
-    pub async fn about(&self, me: Asking, person: Uuid) -> Result<Vec<Fact>> {
+    /// What somebody may know about a person, or about everybody, in the order in which it was added.
+    pub async fn about(&self, me: Asking, person: Option<Uuid>) -> Result<Vec<Fact>> {
         let mut all = Vec::new();
         for (audience, home) in self.homes(me).await? {
             all.extend(Self::in_home(&home, audience, person).await?);
@@ -119,21 +119,22 @@ impl Facts {
                 .await?
                 .flatten();
             if let Some(person) = about {
-                let of_them = Self::in_home(&home, audience, person).await?;
+                let of_them = Self::in_home(&home, audience, Some(person)).await?;
                 return of_them.into_iter().find(|fact| fact.id == id).ok_or(FactsError::NotFound);
             }
         }
         Err(FactsError::NotFound)
     }
 
-    async fn in_home(home: &Home, audience: Audience, about: Uuid) -> Result<Vec<Fact>> {
+    async fn in_home(home: &Home, audience: Audience, about: Option<Uuid>) -> Result<Vec<Fact>> {
         let rows: Vec<Row> = sqlx::query_as(
-            "select f.id, e.name, f.value, f.category from facts f join entities e on e.id = f.id where f.about = $1",
+            "select f.id, f.about, e.name, f.value, f.category from facts f join entities e on e.id = f.id
+             where f.about = coalesce($1, f.about)",
         )
         .bind(about)
         .fetch_all(&mut *home.connection().await?)
         .await?;
-        let fact = |(id, name, value, category)| Fact { id, audience, about, name, value, category };
+        let fact = |(id, about, name, value, category)| Fact { id, audience, about, name, value, category };
         Ok(rows.into_iter().map(fact).collect())
     }
 
