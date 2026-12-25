@@ -161,14 +161,6 @@ impl Watch {
         let left = |room: Pixels, size: f32| (room - px(size * scale)) / 2.;
         (scale, Point { x: left(room.width, self.size.0), y: left(room.height, self.size.1) })
     }
-
-    /// Which point of the page is at this place in the window.
-    pub fn point(&self, at: Point<Pixels>) -> Option<(f32, f32)> {
-        let (scale, corner) = self.fit();
-        let at = at - self.place.get().origin - corner;
-        let at = (f32::from(at.x) / scale, f32::from(at.y) / scale);
-        ((0. ..self.size.0).contains(&at.0) && (0. ..self.size.1).contains(&at.1)).then_some(at)
-    }
 }
 
 impl Render for Watch {
