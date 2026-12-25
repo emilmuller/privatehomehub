@@ -11,7 +11,7 @@ use hub_calendar::{CalendarError, Viewer};
 use hub_protocol::{
     Audience,
     calendar::{AgendaRequest, Calendar, CalendarContent, EventDetails, EventStatus, Occurrence, When},
-    mail::{DayPlan, MailAccess, Overview, OverviewLine, ReplyIdea, Thread},
+    mail::{Author, DayPlan, MailAccess, Overview, OverviewLine, ReplyIdea, Thread},
 };
 use jiff::{
     Timestamp, ToSpan,
@@ -22,7 +22,12 @@ use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::{Mail, MailError, Purpose, Reader, Result, store::Store, text};
+use crate::{
+    Mail, MailError, Purpose, Reader, Result,
+    history::By,
+    store::{LONG, Store},
+    text,
+};
 
 /// How many conversations the AI reads at once, each by itself.
 const TOGETHER: usize = 3;
@@ -178,6 +183,13 @@ impl Agreed {
     }
 }
 
+impl Idea {
+    /// Nobody can agree to what is over.
+    fn is_still_possible(&self, now: Timestamp, zone: &TimeZone) -> bool {
+        self.event.as_ref().and_then(|event| span(&event.when, zone)).is_none_or(|(start, _)| start > now)
+    }
+}
+
 /// From when to when. `zone` is where the person lives, whose clocks it is on.
 fn span(when: &When, zone: &TimeZone) -> Option<(Timestamp, Timestamp)> {
     let at = |then: DateTime| Some(then.to_zoned_datetime(zone.clone()).ok()?.timestamp());
@@ -199,7 +211,7 @@ pub fn told(when: &When) -> String {
 }
 
 impl Digest {
-    fn new(form: Form, zone: &TimeZone) -> Self {
+    fn new(form: Form, now: Timestamp, zone: &TimeZone) -> Self {
         let points = form.points.iter().map(|point| text::beginning(point, 200)).filter(|point| !point.is_empty());
         let to_do = text::beginning(&form.to_do, 120);
         let to_do = (!to_do.is_empty()).then_some(to_do);
@@ -208,11 +220,12 @@ impl Digest {
             let event = reply.event.and_then(|event| Agreed::new(event, zone));
             (!label.is_empty() && !says.is_empty()).then_some(Idea { label, says, event })
         };
+        let replies = form.replies.into_iter().filter_map(idea).filter(|idea| idea.is_still_possible(now, zone));
         Self {
             points: points.take(5).collect(),
             due: form.due.trim().parse().ok().filter(|_| to_do.is_some()),
             to_do,
-            replies: form.replies.into_iter().filter_map(idea).take(MOST_REPLIES).collect(),
+            replies: replies.take(MOST_REPLIES).collect(),
         }
     }
 }
@@ -254,37 +267,41 @@ impl Mail {
             if threads.is_empty() {
                 return Ok(());
             }
-            let all = threads.iter().map(|thread| self.digest(user, store, *thread, false));
+            let all = threads.iter().map(|thread| self.digest(user, store, *thread, None));
             let done = futures::future::join_all(all).await;
             self.tell(user, hub_protocol::mail::MAIL);
             done.into_iter().collect::<anyhow::Result<Vec<()>>>()?;
         }
     }
 
-    async fn digest(&self, user: Uuid, store: &Store, thread: Uuid, is_wanted: bool) -> anyhow::Result<()> {
+    async fn digest(&self, user: Uuid, store: &Store, thread: Uuid, wanted: Option<By>) -> anyhow::Result<()> {
         let zone = self.zone().await;
         let looked_at = Timestamp::now();
         let line = store.thread(thread).await?.line;
         let mut facts = format!("Now: {}\n", zone.to_datetime(looked_at).strftime("%A, %Y-%m-%d %H:%M"));
-        if let Some(done) = line.to_do.filter(|to_do| to_do.is_done) {
+        if let Some(done) = line.to_do.as_ref().filter(|to_do| to_do.is_done) {
             facts += &format!("The person has done this already: {}\n", done.text);
         }
-        if is_wanted {
+        if wanted.is_some() {
             facts += "The person asks for the points.\n";
         }
         if !store.with_invitations(&[thread]).await?.is_empty() {
             facts += INVITED;
         }
         facts += &self.retell(user, store, thread, MOST_TO_READ, &zone).await?;
-        let reason = match is_wanted {
-            true => "Someone asked for the points",
-            false => "It's long, or someone is waiting for a reply",
+        let reason = match wanted {
+            Some(_) => "Someone asked for a summary",
+            None if line.to_answer => "Someone is waiting for a reply",
+            None if line.mails >= LONG.0 as u32 => "It's a long conversation",
+            None => "It seemed to ask you to do something",
         };
         let purpose = Purpose { title: "Summarized an email conversation", reason: Some(reason) };
-        let reply = (self.0.setup.sorter)(user, purpose, READER, &[tool()], &[Message::user(facts)]).await?;
+        let answered = (self.0.setup.sorter)(user, purpose, READER, &[tool()], &[Message::user(facts)]).await?;
+        let reply = &answered.reply;
         let form = reply.calls().find(|call| call.name == "note_down").filter(|_| reply.stop != Stop::Refused);
         let form = form.and_then(|call| serde_json::from_value::<Form>(call.input.clone()).ok()).unwrap_or_default();
-        store.digested(thread, &Digest::new(form, &zone), looked_at).await?;
+        let by = wanted.unwrap_or_else(|| By::new(Author::Sorter).because(reason)).asked(&answered);
+        store.digested(thread, &Digest::new(form, looked_at, &zone), looked_at, &by).await?;
         Ok(())
     }
 
@@ -295,7 +312,7 @@ impl Mail {
         self.allow(reader, &store, &[line.mailbox], MailAccess::Organize).await?;
         // Whoever presses the button, the AI reads it.
         store.mailbox(line.mailbox).await?.allow(MailAccess::Read)?;
-        self.digest(reader.user, &store, line.id, true).await.map_err(|error| {
+        self.digest(reader.user, &store, line.id, Some(By::sorter_for(reader))).await.map_err(|error| {
             tracing::warn!("The AI could not summarize a conversation: {error:#}");
             MailError::Service("The AI isn't available right now".into())
         })?;
@@ -334,11 +351,7 @@ impl Mail {
         let (now, zone) = (Timestamp::now(), self.zone().await);
         let mut found = store.replies(threads).await?;
         for (_, ideas) in &mut found {
-            // Nobody can agree to what is over.
-            ideas.retain(|idea| {
-                let span = idea.event.as_ref().and_then(|event| span(&event.when, &zone));
-                span.is_none_or(|(start, _)| start > now)
-            });
+            ideas.retain(|idea| idea.is_still_possible(now, &zone));
         }
         let events = found.iter().flat_map(|(_, ideas)| ideas).filter_map(|idea| idea.event.as_ref());
         let whens: Vec<When> = events.map(|event| event.when.clone()).collect();
@@ -484,7 +497,8 @@ mod tests {
 
     fn read(form: Value) -> Digest {
         let zone = TimeZone::get("Europe/Oslo").unwrap();
-        Digest::new(serde_json::from_value(form).unwrap(), &zone)
+        let now = "2027-01-11T09:00:00Z".parse().unwrap();
+        Digest::new(serde_json::from_value(form).unwrap(), now, &zone)
     }
 
     #[test]
@@ -493,8 +507,12 @@ mod tests {
             let event = json!({ "title": "Parents' evening", "start": start, "end": end, "place": "Room 12" });
             json!({ "label": "18:20", "says": "Choose 18:20", "event": event })
         };
-        let replies =
-            [time("2027-01-21T18:20", "2027-01-21T18:30"), time("2027-01-21T19:10", ""), time("2027-01-22", "")];
+        let replies = [
+            time("2027-01-11T09:30", ""), // It is past ten in Oslo.
+            time("2027-01-21T18:20", "2027-01-21T18:30"),
+            time("2027-01-21T19:10", ""),
+            time("2027-01-22", ""),
+        ];
         let digest = read(json!({ "points": [], "to_do": "Pick a time", "due": "2027-01-12", "replies": replies }));
         assert_eq!(digest.due, Some(jiff::civil::date(2027, 1, 12)));
         let whens: Vec<_> = digest.replies.iter().map(|idea| idea.event.clone().unwrap().when).collect();

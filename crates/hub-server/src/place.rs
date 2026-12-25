@@ -1,7 +1,7 @@
 //! Where the home is. The owner says it once, and everything that depends on it reads it from there: the AI, the
 //! calendar, and the light in the picture of the house.
 
-use std::{sync::Arc, time::Duration};
+use std::time::Duration;
 
 use axum::{
     Json, Router,
@@ -9,7 +9,7 @@ use axum::{
     http::StatusCode,
     routing::{get, put},
 };
-use hub_home::{Home, PrivateHomes};
+use hub_home::{Entry, Home, Journal, PrivateHomes};
 use hub_protocol::{Audience, Location, NewPerson, NewPlace, SavePlace, SavedPlace};
 use hub_vault::SignedInDevice;
 use hub_web::{Administrator, ApiError, SignedIn};
@@ -136,39 +136,45 @@ struct Search {
 
 async fn search(
     State(map): State<Map>,
-    _: SignedIn,
+    SignedIn { device: me, .. }: SignedIn,
     Query(Search { search }): Query<Search>,
 ) -> Result<Json<Vec<Location>>, ApiError> {
-    Ok(Json(map.find(search.trim()).await?))
+    Ok(Json(map.find(me.user_id, search.trim()).await?))
 }
 
 /// Finds addresses with Photon, which searches OpenStreetMap. It is free for people who only look something up once
 /// in a while, which is all a hub ever does.
 #[derive(Clone)]
-pub struct Map(Arc<Client>);
+pub struct Map {
+    http: Client,
+    journal: Journal,
+}
 
 const PHOTON: &str = "https://photon.komoot.io";
 
 impl Map {
-    pub fn new() -> anyhow::Result<Self> {
+    pub fn new(journal: Journal) -> anyhow::Result<Self> {
         let http = Client::builder()
             .user_agent("PrivateHomeHub")
             .connect_timeout(Duration::from_secs(5))
             .timeout(Duration::from_secs(10))
             .build()?;
-        Ok(Self(Arc::new(http)))
+        Ok(Self { http, journal })
     }
 
-    async fn find(&self, words: &str) -> anyhow::Result<Vec<Location>> {
+    /// `who` typed these words, and only they see on the page Activity that somebody did.
+    async fn find(&self, who: Uuid, words: &str) -> anyhow::Result<Vec<Location>> {
         if words.is_empty() {
             return Ok(Vec::new());
         }
+        let said = Entry::hub("address", "Searched for an address").because("An address was typed");
+        self.journal.add(Some(who), said.sent("Photon", "What was typed, without who typed it"));
         let point = coordinates(words);
         let request = match point {
             Some((latitude, longitude)) => {
-                self.0.get(format!("{PHOTON}/reverse")).query(&[("lat", latitude), ("lon", longitude)])
+                self.http.get(format!("{PHOTON}/reverse")).query(&[("lat", latitude), ("lon", longitude)])
             }
-            None => self.0.get(format!("{PHOTON}/api")).query(&[("q", words), ("limit", "6")]),
+            None => self.http.get(format!("{PHOTON}/api")).query(&[("q", words), ("limit", "6")]),
         };
         let found = async { request.send().await?.error_for_status()?.json::<Found>().await }.await;
         let Some((latitude, longitude)) = point else { return Ok(found?.locations()) };

@@ -4,12 +4,18 @@
 use gpui_kit::SharedString;
 use hub_app::words::length;
 use hub_chat_ui::{days::day_name, written::in_words};
-use hub_client::messenger::{Address, Body, CallEnd, ChatKind, ChatView, Delivery, Event, Message};
+use hub_client::{
+    messenger::{Address, AiMark, Body, CallEnd, ChatKind, ChatView, Delivery, Event, Kept, Message},
+    protocol::HubKey,
+};
 use jiff::{SignedDuration, ZonedDateTime, tz::TimeZone};
 use unicode_segmentation::UnicodeSegmentation;
 use uuid::Uuid;
 
-use crate::faces::others;
+use crate::{
+    assistants::{Whose, called, label},
+    faces::others,
+};
 
 /// Somebody who writes again within this time goes on with what they were saying.
 pub const SAME_BREATH: SignedDuration = SignedDuration::from_mins(5);
@@ -43,6 +49,8 @@ pub struct Said {
 pub struct Writer {
     pub person: Option<Uuid>,
     pub name: String,
+    /// What their home is called, if it is another one.
+    pub home: Option<String>,
     pub is_ai: bool,
 }
 
@@ -160,6 +168,15 @@ fn words(event: &Event, message: &Message, chat: &ChatView) -> Option<String> {
         |who: &Address, name: &str| if Some(*who) == me { "you".to_owned() } else { first_name(name).to_owned() };
     let who = if message.is_mine { "You".to_owned() } else { first_name(&message.name).to_owned() };
     let is = |person: &str| if person == "you" { "are" } else { "is" };
+    let my_home = me.map(|me| me.home);
+    let assistant = |ai: Option<&AiMark>| {
+        let home = ai.filter(|ai| Some(ai.address.home) != my_home).map(|ai| ai.home.as_str());
+        called(ai.map_or("", |ai| &ai.name), Whose::new(home, chat))
+    };
+    let assistant_of = |home: &HubKey, name: &str| match Some(*home) == my_home {
+        true => called("", Whose::Mine),
+        false => called("", Whose::Of(name)),
+    };
     Some(match event {
         Event::Renamed { title } if title.is_empty() => format!("{who} removed the chat name"),
         Event::Renamed { title } => format!("{who} named this chat “{title}”"),
@@ -170,8 +187,21 @@ fn words(event: &Event, message: &Message, chat: &ChatView) -> Option<String> {
             let gone = call(gone, name);
             capital(&format!("{gone} {} no longer in this chat", is(&gone)))
         }
-        Event::AiCame => format!("{who} added the assistant"),
-        Event::AiWent => format!("{who} removed the assistant"),
+        // Of a chat at home everybody knows what that means.
+        Event::AiCame { ai, .. } if chat.homes.len() < 2 => format!("{who} added {}", assistant(ai.as_ref())),
+        Event::AiCame { ai, asked } => {
+            let ai = assistant(ai.as_ref());
+            format!("{who} {} {ai}. It can read new messages from now on", if *asked { "allowed" } else { "added" })
+        }
+        Event::AiWent { ai, left: true } => {
+            capital(&format!("{} left with the last member of its home", assistant(ai.as_ref())))
+        }
+        Event::AiWent { ai, .. } => format!("{who} removed {}", assistant(ai.as_ref())),
+        Event::AiAsked { home, name } => format!("{who} asked to add {}", assistant_of(home, name)),
+        Event::AiDeclined { home, name, withdrawn: true } => {
+            format!("{who} withdrew the request to add {}", assistant_of(home, name))
+        }
+        Event::AiDeclined { home, name, .. } => format!("{who} didn't allow {}", assistant_of(home, name)),
         Event::LinkCreated => format!("{who} created a meeting link"),
         Event::LinkTurnedOff => format!("{who} turned off the meeting link"),
         Event::NewKeys { who: changed, name } => {
@@ -184,6 +214,14 @@ fn words(event: &Event, message: &Message, chat: &ChatView) -> Option<String> {
 
 fn capital(text: &str) -> String {
     hub_app::words::capital(text)
+}
+
+/// Over a message, and before it in a list.
+pub fn writer_of(message: &Message) -> String {
+    match message.is_ai {
+        true => label(&message.name, message.home.as_deref()),
+        false => first_name(&message.name).to_owned(),
+    }
 }
 
 pub fn first_name(name: &str) -> &str {
@@ -200,8 +238,8 @@ pub fn last_words(chat: &ChatView) -> Option<String> {
     }
     Some(match (last.is_mine, others(chat).count()) {
         (true, _) => format!("You: {words}"),
-        (_, 2..) => format!("{}: {words}", first_name(&last.name)),
-        _ if last.is_ai => format!("{}: {words}", last.name),
+        (_, 2..) => format!("{}: {words}", writer_of(last)),
+        _ if last.is_ai => format!("{}: {words}", writer_of(last)),
         _ => words,
     })
 }
@@ -257,6 +295,18 @@ pub fn call_in_words(message: &Message) -> Option<(bool, String)> {
     Some((video, words))
 }
 
+/// What several AIs keep in the same words is there once.
+pub fn same_memos(kept: &[Kept]) -> Vec<Vec<&Kept>> {
+    let mut all: Vec<Vec<&Kept>> = Vec::new();
+    for memo in kept {
+        match all.iter_mut().find(|same| same[0].text == memo.text) {
+            Some(same) => same.push(memo),
+            None => all.push(vec![memo]),
+        }
+    }
+    all
+}
+
 /// For answering without words.
 pub const QUICK: [&str; 6] = ["❤️", "👍", "😂", "😮", "😢", "🙏"];
 
@@ -293,6 +343,7 @@ mod tests {
             person: None,
             name: ["Bob Berg", "Alice Berg"][from as usize].into(),
             is_mine: from == 0,
+            home: None,
             is_ai: false,
             again: false,
             body,
@@ -330,6 +381,7 @@ mod tests {
             title: String::new(),
             emblem: Emblem::Members,
             members: vec![member(1), member(0)],
+            homes: vec![],
             link: None,
             messages: messages.into(),
             forgotten: vec![],
@@ -380,7 +432,7 @@ mod tests {
             message(6, 1, "22T08:21", text("Hi")),
             message(7, 1, "22T08:22", text("all")),
         ]);
-        let writers = vec![Writer { person: None, name: "Alice".into(), is_ai: false }];
+        let writers = vec![Writer { person: None, name: "Alice".into(), home: None, is_ai: false }];
         assert_eq!(
             in_words(&rows(&chat, writers, Some(6), &now)),
             [

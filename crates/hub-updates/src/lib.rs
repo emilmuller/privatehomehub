@@ -19,7 +19,7 @@ use std::{
 
 use anyhow::{Context, bail, ensure};
 use futures::future::BoxFuture;
-use hub_home::Home;
+use hub_home::{Entry, Home, Journal};
 use hub_keeper::{Aside, SERVER, Step, Update, file_name};
 use hub_live::{Live, To};
 use hub_protocol::updates::{Doing, LastUpdate, NewVersion, UPDATES, Updates as Overview};
@@ -50,6 +50,7 @@ pub struct Setup {
     /// What an update never changes, see [`Aside`].
     pub left_out: &'static [&'static str],
     pub home: Home,
+    pub journal: Journal,
     pub live: Live,
     /// Whether somebody would notice if the hub were gone for a minute, such as in a call.
     pub is_busy: Box<dyn Fn() -> BoxFuture<'static, bool> + Send + Sync>,
@@ -183,7 +184,13 @@ impl Updates {
             let release = sealed.open()?;
             Ok((sealed, release))
         };
-        match found.await {
+        let found = found.await;
+        self.say_looked(match &found {
+            Ok(_) | Err(hub_release::Error::Nothing) => None,
+            Err(error) => Some(error.to_string()),
+        })
+        .await;
+        match found {
             Ok((sealed, release)) if release.version > version() => {
                 self.0.books.set_newest(&sealed)?;
                 self.0.books.change(|books| books.looked_at = Some(Timestamp::now()))?;
@@ -207,6 +214,29 @@ impl Updates {
                 Err(error)
             }
         }
+    }
+
+    async fn say_looked(&self, problem: Option<String>) {
+        let said = match problem {
+            None => Entry::hub("updates", "Checked for updates"),
+            Some(problem) => Entry::hub("updates", "Couldn't check for updates")
+                .failed(problem)
+                .next(Timestamp::now().saturating_add(AGAIN).unwrap_or(Timestamp::MAX)),
+        };
+        self.say(
+            said.because("The hub checks once a day"),
+            "A request for the newest version, without details about your home",
+        )
+        .await;
+    }
+
+    /// Writes down what was done, and where the hub asked for it.
+    async fn say(&self, said: Entry, asked: &str) {
+        let said = match self.0.setup.source.host() {
+            Some(host) => said.sent(host, asked),
+            None => said,
+        };
+        self.0.setup.journal.write(None, said).await;
     }
 
     /// Gets the newest version, so that it only has to be put in place. Does nothing if it is here already.
@@ -244,6 +274,11 @@ impl Updates {
             return Err(error);
         }
         self.change(|now| now.doing = Doing::Ready { at: None });
+        let mut said = Entry::hub("download-update", format!("Downloaded version {}", release.version));
+        if self.0.books.read().automatic {
+            said = said.because("Automatic updates are turned on");
+        }
+        self.say(said, "A request for this version").await;
         Ok(())
     }
 

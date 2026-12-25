@@ -5,8 +5,8 @@
 //! groups, and one line about each group is enough to know when to open it. What the AI has to know about them comes
 //! with them, see [`crate::guides`].
 //!
-//! What works without anybody watching begins with those that are usual there, and a task also with those for the kinds of
-//! things that it is about.
+//! A task does the same work again and again. So each time begins with the groups that it needed the last times, and with
+//! those for the kinds of things that it is about.
 
 use std::collections::HashSet;
 
@@ -29,16 +29,17 @@ struct Group {
     guides: &'static [Guide],
     /// A task about these kinds of things has it open each time from the start.
     kinds: &'static [&'static str],
-    /// Open from the start where the AI works by itself or in a folder on somebody's computer.
-    is_usual: bool,
 }
 
 impl Group {
     fn is_open(&self, talk: &Talk) -> bool {
         let is_about = |kind: &&str| talk.about.iter().any(|one| one == kind);
-        let is_at_work = talk.shown.kind != ConversationKind::Chat || talk.shown.computer.is_some();
-        talk.is_run() && self.kinds.iter().any(is_about)
-            || self.is_usual && is_at_work
+        // Whatever it noticed is somewhere in the data, also once people want what it suggested.
+        let is_idea =
+            talk.shown.task.is_none() && matches!(talk.shown.kind, ConversationKind::Idea | ConversationKind::Task);
+        let was_used = |tool: &&str| talk.used.iter().any(|one| one == tool);
+        talk.is_run() && (self.kinds.iter().any(is_about) || self.tools.iter().any(was_used))
+            || self.name == DATA && is_idea
             // Setting up a task means changing it.
             || self.name == TASKS && talk.shown.task.is_some() && !talk.is_run()
             || self.name == PROJECTS && talk.shown.project.is_some()
@@ -61,7 +62,6 @@ const GROUPS: &[Group] = &[
         tools: &[<data::DescribeData as Job>::NAME, <data::Query as Job>::NAME, <data::ChangeData as Job>::NAME],
         guides: &[Guide::Data, Guide::Audience],
         kinds: &[],
-        is_usual: true,
     },
     Group {
         name: "app",
@@ -70,7 +70,6 @@ const GROUPS: &[Group] = &[
         tools: &[<hub::UseHub as Job>::NAME],
         guides: &[Guide::Audience],
         kinds: &[],
-        is_usual: false,
     },
     Group {
         // Called like the tool in it.
@@ -80,7 +79,6 @@ const GROUPS: &[Group] = &[
         tools: &[<piece::Show as Job>::NAME, <element::PreviewDesign as Job>::NAME],
         guides: &[],
         kinds: &[],
-        is_usual: false,
     },
     Group {
         name: TASKS,
@@ -92,7 +90,6 @@ const GROUPS: &[Group] = &[
         ],
         guides: &[Guide::LaterWork],
         kinds: &[],
-        is_usual: false,
     },
     Group {
         name: "people",
@@ -106,7 +103,6 @@ const GROUPS: &[Group] = &[
         ],
         guides: &[],
         kinds: &[],
-        is_usual: true,
     },
     Group {
         name: "letters",
@@ -115,7 +111,6 @@ const GROUPS: &[Group] = &[
         tools: &[<letter::ReadLetter as Job>::NAME],
         guides: &[],
         kinds: &["mail", "file"],
-        is_usual: false,
     },
     Group {
         name: "mail",
@@ -123,7 +118,6 @@ const GROUPS: &[Group] = &[
         tools: super::OF_THE_MAIL,
         guides: &[],
         kinds: &["mail"],
-        is_usual: false,
     },
     Group {
         name: "mail_settings",
@@ -131,7 +125,6 @@ const GROUPS: &[Group] = &[
         tools: super::OF_THE_MAILBOX,
         guides: &[],
         kinds: &[],
-        is_usual: false,
     },
     Group {
         name: "files",
@@ -143,7 +136,6 @@ const GROUPS: &[Group] = &[
         ],
         guides: &[Guide::Audience],
         kinds: &["photo", "video", "file", "album"],
-        is_usual: false,
     },
     Group {
         name: HOUSE,
@@ -151,7 +143,6 @@ const GROUPS: &[Group] = &[
         tools: &[<house::UseDevices as Job>::NAME, <plugin::UsePlugin as Job>::NAME],
         guides: &[],
         kinds: &[],
-        is_usual: true,
     },
     Group {
         name: "map",
@@ -159,7 +150,6 @@ const GROUPS: &[Group] = &[
         tools: &[<map::FindPlaces as Job>::NAME, <whereabouts::WhereAreThey as Job>::NAME],
         guides: &[],
         kinds: &["event", "place"],
-        is_usual: false,
     },
     Group {
         name: WIKI,
@@ -173,7 +163,6 @@ const GROUPS: &[Group] = &[
         ],
         guides: &[Guide::Wiki, Guide::Audience],
         kinds: &[],
-        is_usual: false,
     },
     Group {
         name: SCREENS,
@@ -186,7 +175,6 @@ const GROUPS: &[Group] = &[
         ],
         guides: &[Guide::Building],
         kinds: &[],
-        is_usual: false,
     },
     Group {
         name: PLUGINS,
@@ -194,7 +182,6 @@ const GROUPS: &[Group] = &[
         tools: &[<plugin::LookAtPlugins as Job>::NAME, <plugin::SavePlugin as Job>::NAME],
         guides: &[Guide::Building],
         kinds: &[],
-        is_usual: false,
     },
     Group {
         name: "browser",
@@ -206,7 +193,6 @@ const GROUPS: &[Group] = &[
         ],
         guides: &[],
         kinds: &[],
-        is_usual: false,
     },
     Group {
         name: PROJECTS,
@@ -214,7 +200,6 @@ const GROUPS: &[Group] = &[
         tools: &[<project::LookAtProjects as Job>::NAME, <project::SaveProject as Job>::NAME],
         guides: &[],
         kinds: &[],
-        is_usual: false,
     },
     Group {
         name: "scripts",
@@ -222,7 +207,6 @@ const GROUPS: &[Group] = &[
         tools: &[<script::RunScript as Job>::NAME, <delegate::Delegate as Job>::NAME],
         guides: &[],
         kinds: &[],
-        is_usual: true,
     },
 ];
 

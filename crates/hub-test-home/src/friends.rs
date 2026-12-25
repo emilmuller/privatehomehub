@@ -24,7 +24,7 @@ use uuid::Uuid;
 use crate::{
     calendar, chats,
     family::{form, invite, sign_in},
-    newer, posts,
+    newer, posts, pretend_ai,
 };
 
 /// Next to the first one, wherever that is, so that several pairs of homes can run at the same time.
@@ -48,7 +48,7 @@ pub async fn start(first: &Config, address: SocketAddr, data: &Path) -> anyhow::
     if let Some(link) = &hub.setup_link {
         tracing::info!("Friends move in next door");
         let bob = sign_in(address, "bob").await?;
-        move_in(link, &bob, data).await?;
+        move_in(link, &bob, address, data).await?;
         bob.sign_out().await?;
         newer::has_everything(&hub_data)?;
     } else if let Err(error) = newer::bring_friends(hub.address, address, &hub_data).await {
@@ -144,10 +144,11 @@ pub fn programs(folder: &Path) -> Option<PathBuf> {
     versions.into_iter().find(|version| version.join("bin").is_dir())
 }
 
-async fn move_in(link: &HubLink, bob: &Session, data: &Path) -> anyhow::Result<()> {
+async fn move_in(link: &HubLink, bob: &Session, bobs_hub: SocketAddr, data: &Path) -> anyhow::Result<()> {
     let hub = Known::from_link(link).await?;
     let first = SignUp { hub_name: Some("The Hansens".into()), ..form("kari", "Kari Hansen") };
     let kari = hub.sign_up(link, first).await?;
+    pretend_ai::connect(&kari, bobs_hub).await?;
     let nils = invite(&hub, &kari, "nils", "Nils Hansen", false).await?;
     let ida = kari.add_person("Ida Hansen").await?;
     let (kari_is, nils_is) = (kari.me().await?.person.id, nils.me().await?.person.id);

@@ -17,6 +17,7 @@ use hub_themes::Tones;
 
 use crate::{
     motion::blend,
+    people::colors_of,
     style::Platform,
     system::{Accent, Shades},
 };
@@ -140,6 +141,14 @@ impl Greys {
 }
 
 impl Colors {
+    /// The color of the name of a person or a home where it is written, such as over a message. The same name always
+    /// gets the same one, and it can be read like any other small text.
+    pub fn of_name(&self, name: &str) -> Hsla {
+        let ground = over(self.pane, self.window);
+        let (light, deep) = colors_of(name);
+        legible(if luminance(ground) > 0.18 { deep } else { light }, ground, 5.)
+    }
+
     /// How a see-through color looks on a page. For parts of a text, whose colors would otherwise lie on each other.
     pub fn on_pane(&self, color: Hsla) -> Hsla {
         over(color, Hsla { a: 1., ..self.pane })
@@ -327,6 +336,8 @@ mod tests {
             (c.on_waiting, c.waiting, 7.),
             (c.critical, ground, 4.5),
             (c.waiting_text, ground, 4.5),
+            (c.of_name("Kari"), ground, 4.95),
+            (c.of_name("The Bergs"), ground, 4.95),
         ];
         for (i, (front, back, least)) in pairs.into_iter().enumerate() {
             let is = contrast(front, back);

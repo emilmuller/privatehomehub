@@ -102,6 +102,9 @@ pub async fn connect(owner: &Session, hub: SocketAddr) -> anyhow::Result<()> {
     let outside = AiProvider {
         name: ELSEWHERE.into(),
         address: provider.address.as_ref().map(|address| address.replace("127.0.0.1", "0.0.0.0")),
+        // Who wants a key wants money, so there are costs and limits to look at.
+        key: Some("pretend".into()),
+        has_key: true,
         ..provider.clone()
     };
     let searcher = AiProvider {
@@ -115,6 +118,8 @@ pub async fn connect(owner: &Session, hub: SocketAddr) -> anyhow::Result<()> {
     let quick = AiModel { name: format!("{NAME}, quick"), model: "pretend-quick".into(), ..model.clone() };
     let broke =
         AiModel { name: format!("{NAME}, broke"), provider: ELSEWHERE.into(), model: BROKE.into(), ..model.clone() };
+    let price = Some(AiPrice { input: 4., cached: 0.2, output: 20. });
+    let paid = AiModel { name: format!("{NAME}, paid"), provider: ELSEWHERE.into(), price, ..model.clone() };
     let search = AiModel {
         name: SEARCHER.into(),
         provider: SEARCHER.into(),
@@ -123,7 +128,7 @@ pub async fn connect(owner: &Session, hub: SocketAddr) -> anyhow::Result<()> {
         price: Some(AiPrice { input: 0.1, cached: 0.01, output: 0.5 }),
         ..model.clone()
     };
-    settings.models.splice(0..0, [model, quick, broke, search]);
+    settings.models.splice(0..0, [model, quick, broke, paid, search]);
     settings.standins = vec![format!("{NAME}, quick"), SEARCHER.into()];
     let small_model = Some(NAME.into());
     ai.change_settings(&AiSettings { small_model, ..settings }).await?;
@@ -308,8 +313,9 @@ fn decide(messages: &[Value]) -> Say {
     // The hub shows a chat as lines that begin with the time, and the last one is what is new.
     let last = question.lines().rfind(|line| line.starts_with('[')).unwrap_or_default();
     if is_told("Decide whether the AI should say something now") {
-        let is_for_me =
-            ["dentist", "shopping list", "pack", "remind", "electricity"].iter().any(|word| last.contains(word));
+        let is_for_me = ["dentist", "shopping list", "pack", "remind", "electricity", "snow"]
+            .iter()
+            .any(|word| last.contains(word));
         return Say { text: if is_for_me { "speak" } else { "quiet" }, ..Say::default() };
     }
     if is_told("Somebody writes to their assistant") {
@@ -539,6 +545,14 @@ fn in_a_chat(last: &str, turn: usize) -> Say {
         _ if about("dentist") => {
             Say { text: "Leo has a dentist appointment on Wednesday from 14:15 to 15:00.", ..Say::default() }
         }
+        // Whoever comes second has read the answer of the other one, and knows something that is not in it.
+        _ if about("snow") && about("(the ai of ") => {
+            Say { text: "The last part of the road is steep, so take snow chains.", ..Say::default() }
+        }
+        _ if about("snow") => Say {
+            text: "There's about 30 cm on the ground, and another 10 cm of snow is expected on Saturday.",
+            ..Say::default()
+        },
         _ if about("shopping list") => shopping(turn),
         _ if about("pack") => packing(last, turn),
         _ if about("electricity") => piece("", ELECTRICITY, "Electricity", ELECTRICITY_CODE),

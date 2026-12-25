@@ -7,12 +7,13 @@ use std::time::Duration;
 
 use futures::StreamExt;
 use hub_internet::reqwest::header::{ACCEPT, HeaderMap, HeaderValue};
-use hub_protocol::mail::MailPage;
+use hub_protocol::mail::{Did, MailPage};
 use sqlx::{FromRow, PgConnection, types::Json};
 use uuid::Uuid;
 
 use crate::{
     Mail, MailError, Reader, Result, content, earlier,
+    history::By,
     page::{Page, Picture},
     store::Store,
 };
@@ -186,13 +187,13 @@ impl Mail {
     /// Somebody wants to see the pictures of a mail whose mailbox does not load them.
     pub async fn show_pictures(&self, reader: Reader, mail: Uuid) -> Result<()> {
         let store = self.open(reader).await?;
-        store.mail(mail).await?;
+        let thread = store.mail(mail).await?.thread;
         // Whoever sent it would learn that somebody is here, so this is up to the person.
         if reader.is_assistant {
             return Err(MailError::NotFound);
         }
         sqlx::query("update pages set shows_pictures = true where mail = $1").bind(mail).execute(&store.pool).await?;
-        Ok(())
+        store.note(&[thread], &By::from(reader).did(vec![Did::ShowedPictures])).await
     }
 
     async fn get_picture(&self, store: &Store, picture: &Picture) -> Result<Option<Vec<u8>>> {

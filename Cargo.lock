@@ -7032,6 +7032,7 @@ dependencies = [
  "bytes",
  "flate2",
  "futures",
+ "hub-home",
  "hub-map",
  "hub-places",
  "hub-protocol",
@@ -7104,6 +7105,7 @@ dependencies = [
  "futures",
  "hub-blobs",
  "hub-files",
+ "hub-home",
  "hub-internet",
  "hub-live",
  "hub-notice",
@@ -7607,8 +7609,10 @@ dependencies = [
  "hub-ui",
  "hub-weather-ui",
  "hub-wiki-ui",
+ "image",
  "interprocess",
  "jiff 1.1.1",
+ "notify",
  "raw-window-handle",
  "serde",
  "serde_json",
@@ -8247,9 +8251,11 @@ dependencies = [
  "hub-ui",
  "image",
  "jiff 1.1.1",
+ "percent-encoding",
  "serde_json",
  "tokio",
  "tracing",
+ "url",
  "uuid",
 ]
 
@@ -9307,6 +9313,7 @@ dependencies = [
  "unicode-normalization",
  "uuid",
  "windows 0.62.2",
+ "x11rb",
 ]
 
 [[package]]

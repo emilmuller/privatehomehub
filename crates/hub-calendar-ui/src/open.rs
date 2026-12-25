@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use gpui_kit::{App, Window};
-use hub_app::{Account, online};
+use hub_app::{Account, online, window_used_last};
 use hub_client::{Error, Session, protocol::calendar::*};
 use jiff::{ZonedDateTime, civil::Date};
 use uuid::Uuid;
@@ -24,8 +24,7 @@ pub fn open_event(occurrence: Occurrence, window: &mut Window, cx: &mut App) {
 
 /// The same for a notification, which is in no window. Without any window the calendar opens, too.
 pub fn open_event_from_afar(occurrence: Occurrence, cx: &mut App) {
-    let window = cx.active_window().or_else(|| cx.windows().into_iter().next());
-    let opened = window.map(|window| {
+    let opened = window_used_last(cx).map(|window| {
         window.update(cx, |_, window, cx| {
             window.activate_window();
             open_event(occurrence.clone(), window, cx);

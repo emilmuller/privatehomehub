@@ -23,10 +23,12 @@ const CHANGES: &str = "has-changes";
 const ONE_SHOPPING_LIST: &str = "has-one-shopping-list";
 const CONTACTS: &str = "has-contacts";
 const FACTS: &str = "has-facts";
+/// Only the friends lack one. The family gets it before everything else.
+const ASSISTANT: &str = "has-an-assistant";
 
 /// For a new family, which gets all of it while it moves in.
 pub fn has_everything(data: &Path) -> anyhow::Result<()> {
-    [HOUSE, POSTS, STORY, MAIL, PLACES, KEEPSAKES, WIKI, CHANGES, ONE_SHOPPING_LIST, CONTACTS, FACTS]
+    [HOUSE, POSTS, STORY, MAIL, PLACES, KEEPSAKES, WIKI, CHANGES, ONE_SHOPPING_LIST, CONTACTS, FACTS, ASSISTANT]
         .into_iter()
         .try_for_each(|name| Ok(fs::write(data.join(name), "")?))
 }
@@ -103,6 +105,11 @@ pub async fn bring_friends(friends: SocketAddr, family: SocketAddr, data: &Path)
         for session in [bob, kari, nils] {
             session.sign_out().await?;
         }
+    }
+    if lacks(data, ASSISTANT)? {
+        let kari = sign_in(friends, "kari").await?;
+        pretend_ai::connect(&kari, family).await?;
+        kari.sign_out().await?;
     }
     Ok(())
 }

@@ -631,7 +631,10 @@ impl Welcome {
             }),
         );
         notice
-            .when(self.shows_help, |this| this.child(div().py(px(4.)).text_caption(&cx.style()).child(reason)))
+            .child(
+                smooth("reason")
+                    .children(self.shows_help.then(|| div().py(px(4.)).text_caption(&cx.style()).child(reason))),
+            )
             .child(div().flex().child(more))
     }
 
@@ -676,9 +679,9 @@ impl Welcome {
                             .child(div().text_caption(&style).child("Encrypted connection")),
                     )
                     .child(
-                        Button::icon_only(
+                        Button::arrow_only(
                             "details",
-                            if self.shows_details { Icon::ChevronDown } else { Icon::ChevronUp },
+                            self.shows_details,
                             if self.shows_details { "Hide details" } else { "Show details" },
                         )
                         .kind(Kind::Subtle)
@@ -690,7 +693,7 @@ impl Welcome {
             )
             .child(
                 smooth("details")
-                    .children(self.shows_details.then(|| div().px(px(36.)).pb(px(24.)).child(hub_details(hub, cx)))),
+                    .children(self.shows_details.then(|| div().px(px(36.)).pb(px(24.)).child(hub_details(hub)))),
             )
             .into_any_element()
     }
