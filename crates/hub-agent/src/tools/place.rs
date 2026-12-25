@@ -14,6 +14,10 @@ use crate::{
     secrecy::Secrecy,
 };
 
+/// What there is to find where nobody has put anything yet.
+pub const NOTHING_YET: &str = "Nothing is shared with only these people yet, so it is empty. As soon as you put something \
+    there, it has the same tables as home.";
+
 /// Who can see something. The model writes a plain text, because that is what all of them do best.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(from = "String")]
@@ -104,10 +108,7 @@ impl Place {
     pub async fn there(&self, account: &Account) -> Result<Audience, Failure> {
         match self.find(account).await? {
             Spot::There(audience) => Ok(audience),
-            Spot::New(_) => Err(Failure(
-                "Nothing is shared with only these people yet. It gets a place as soon as you put something there"
-                    .into(),
-            )),
+            Spot::New(_) => Err(Failure(NOTHING_YET.into())),
         }
     }
 }

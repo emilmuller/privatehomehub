@@ -1,7 +1,7 @@
 // Stands between the camera and the network, and between the network and the screen. Frames only pass sealed on one
 // side and open on the other. Whatever cannot be sealed or opened does not pass at all.
 
-import { Keys, Kind, putOn, takeOff } from "./seal.js";
+import { Keys, Kind, clock, putOn, takeOff } from "./seal.js";
 
 let keys;
 /** By seat: which part of the call sits there. */
@@ -28,16 +28,18 @@ const isPicture = (frame) => "type" in frame && frame.type !== undefined;
 function seal(kind) {
   // How many pictures ago the last one was that others build on.
   let since = 0;
+  const read = clock();
   return async (frame, passed) => {
     const about = frame.getMetadata();
+    let time = (about.rtpTimestamp ?? frame.timestamp) >>> 0;
     let back = 0;
     if (kind !== Kind.Voice && kind !== Kind.ScreenSound) {
       const isSpare = (about.temporalIndex ?? 0) > 0;
       since += 1;
       if (frame.type !== "key") back = Math.min(since, 255);
       if (!isSpare) since = 0;
+      time = read(time);
     }
-    const time = (about.rtpTimestamp ?? frame.timestamp) >>> 0;
     const sealed = await keys?.seal(kind, frame.data, time, back);
     if (!sealed) return;
     frame.data = (isPicture(frame) ? putOn(back === 0, sealed) : sealed).buffer;

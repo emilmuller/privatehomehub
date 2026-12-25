@@ -105,7 +105,8 @@ impl Road {
         Ok((road, info))
     }
 
-    fn to(Whereabouts { addresses, place, name }: Whereabouts, key: HubKey) -> Result<Arc<Self>, Error> {
+    /// Without looking for it yet.
+    pub fn to(Whereabouts { addresses, place, name }: Whereabouts, key: HubKey) -> Result<Arc<Self>, Error> {
         Ok(Arc::new(Self {
             http: direct(key)?,
             key,

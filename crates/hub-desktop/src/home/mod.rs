@@ -328,6 +328,11 @@ impl Render for Home {
 }
 
 impl Home {
+    /// Whether everything here is written in white, because there is a picture behind it.
+    pub fn is_on_picture(&self) -> bool {
+        self.is_on_picture
+    }
+
     fn draw(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let whole = window.viewport_size();
         let is_narrow = whole.width < NARROW;

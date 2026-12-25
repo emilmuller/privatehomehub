@@ -350,6 +350,20 @@ mod tests {
     }
 
     #[test]
+    fn what_is_misplaced_in_a_table_is_drawn() {
+        let mut page = open(
+            "<body style='margin:0'><table>Before<tr>In a row<td>Cell</td><a href='https://a.example/'>To the sale</a></tr>
+             <div>A box</div></table>After",
+        );
+        page.press(1., 1., 1);
+        page.drag(599., page.height - 1.);
+        let selected = page.selected();
+        for words in ["Before", "In a row", "Cell", "To the sale", "A box", "After"] {
+            assert_eq!(selected.matches(words).count(), 1, "{words} in {selected}");
+        }
+    }
+
+    #[test]
     fn a_wide_page_is_made_smaller_until_it_fits() {
         let page =
             open("<body style='margin:0'><table width=1000 height=500 bgcolor=red><tr><td>Wide</td></tr></table>");

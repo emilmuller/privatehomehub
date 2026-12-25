@@ -4,7 +4,7 @@
 import { createInterface } from "node:readline";
 
 import { guestId, openForMe, pack, readGuest, readLink, toBytes, toText, unpack } from "../page/link.js";
-import { Keys, putOn, takeOff } from "../page/seal.js";
+import { Keys, clock, putOn, takeOff } from "../page/seal.js";
 
 const answers = {
   async link(code) {
@@ -35,6 +35,19 @@ const answers = {
     await keys.renew(epoch, toBytes(secret));
     const frame = await keys.open(toBytes(all), () => toBytes(part));
     return frame && toText(new Uint8Array(frame));
+  },
+  /** What a stream says about pictures that come right away, by when they were filmed. */
+  async times(first, all) {
+    const read = clock();
+    const began = performance.now();
+    const now = () => Math.round((performance.now() - began) * 90);
+    // The clock only sees what comes. So this waits until each of them is due.
+    const times = [];
+    for (const at of all) {
+      while (now() < at) await new Promise((done) => setTimeout(done, 1));
+      times.push(read((first + at) % 2 ** 32) - Math.round(began * 90));
+    }
+    return times;
   },
   putOn: async (isWhole, contents) => toText(putOn(isWhole, toBytes(contents))),
   takeOff: async (picture) => toText(takeOff(toBytes(picture))),

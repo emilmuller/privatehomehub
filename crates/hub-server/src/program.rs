@@ -3,6 +3,10 @@ use std::{panic::resume_unwind, thread};
 /// As much as Linux gives. Windows gives the first thread of a program 1 MB, and a hub that starts needs almost all of it.
 const STACK: usize = 8 << 20;
 
+/// What a hub writes into its log, unless `HOMEHUB_LOG` says something else. The reader of web pages warns of every text
+/// that is misplaced in a table, which is in most emails, although it puts it where a browser would.
+pub const LOG: &str = "info,sqlx=warn,html5ever=error";
+
 /// Runs a whole program, as `#[tokio::main]` does, with enough room on the stack for a hub on every system.
 pub fn program<W: Future<Output: Send>>(work: impl FnOnce() -> W + Send) -> W::Output {
     let run = || {

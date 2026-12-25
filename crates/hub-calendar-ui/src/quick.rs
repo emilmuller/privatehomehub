@@ -2,10 +2,14 @@ use std::sync::Arc;
 
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Entity, EventEmitter, SharedString, Window, anchored, deferred, div, px};
-use hub_app::{Account, failure, online, seen_by_icon};
+use gpui_kit::{
+    AnyElement, App, Context, Div, Entity, EventEmitter, SharedString, Stateful, Window, anchored, deferred, div, px,
+};
+use hub_app::{Account, HubIs, failure, online, seen_by_icon};
 use hub_client::protocol::{Audience, Person, calendar::*};
-use hub_ui::{ActiveStyle, Avatar, Button, Icon, Picture, StyledText, fitting_icon, high, progress_ring, region};
+use hub_ui::{
+    ActiveStyle, Avatar, Button, Icon, Picture, Style, StyledText, fitting_icon, high, progress_ring, region,
+};
 use jiff::{ZonedDateTime, civil::Date};
 use uuid::Uuid;
 
@@ -28,6 +32,10 @@ pub struct Quick {
     calendar: Option<Uuid>,
     draft: Option<EventDraft>,
     asked: u64,
+    /// Whether the draft says what the text does. It takes a moment after every letter.
+    is_read: bool,
+    /// Somebody pressed Enter before that.
+    adds_when_read: bool,
     saving: bool,
     trouble: Option<SharedString>,
 }
@@ -38,9 +46,15 @@ impl Quick {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let text = cx.new(|cx| InputState::new(window, cx).placeholder("Type a new event or task"));
         cx.subscribe_in(&text, window, |this, _, event: &InputEvent, window, cx| match event {
-            InputEvent::Change => this.read(cx),
+            InputEvent::Change => this.read(false, window, cx),
             InputEvent::PressEnter { .. } => this.add(window, cx),
             _ => {}
+        })
+        .detach();
+        cx.observe_global_in::<HubIs>(window, |this, window, cx| {
+            if this.trouble.is_some() && !this.saving && *cx.global::<HubIs>() == HubIs::There {
+                this.read(false, window, cx);
+            }
         })
         .detach();
         Self {
@@ -50,6 +64,8 @@ impl Quick {
             calendar: None,
             draft: None,
             asked: 0,
+            is_read: true,
+            adds_when_read: false,
             saving: false,
             trouble: None,
         }
@@ -60,12 +76,14 @@ impl Quick {
         cx.notify();
     }
 
-    fn read(&mut self, cx: &mut Context<Self>) {
+    fn read(&mut self, then_add: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.asked += 1;
         self.trouble = None;
         let asked = self.asked;
         let text = self.text.read(cx).value().to_string();
-        if text.trim().is_empty() {
+        self.is_read = text.trim().is_empty();
+        self.adds_when_read = then_add && !self.is_read;
+        if self.is_read {
             self.draft = None;
             cx.notify();
             return;
@@ -78,15 +96,22 @@ impl Quick {
         };
         let session = Account::session(cx);
         let call = online(cx, async move { session.read_event(&typed).await });
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let answer = call.await;
-            this.update(cx, |this, cx| {
+            this.update_in(cx, |this, window, cx| {
                 if this.asked != asked {
                     return;
                 }
+                let is_to_add = std::mem::take(&mut this.adds_when_read);
                 match answer {
-                    Ok(draft) => this.draft = Some(draft),
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
+                    Ok(draft) => {
+                        (this.draft, this.is_read) = (Some(draft), true);
+                        if is_to_add {
+                            this.add(window, cx);
+                        }
+                    }
+                    // What was read before is not what it says now.
+                    Err(error) => (this.draft, this.trouble) = (None, Some(failure(&error, cx))),
                 }
                 cx.notify();
             })
@@ -130,6 +155,8 @@ impl Quick {
 
     fn clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.asked += 1;
+        self.is_read = true;
+        self.adds_when_read = false;
         self.draft = None;
         self.calendar = None;
         self.trouble = None;
@@ -138,6 +165,13 @@ impl Quick {
     }
 
     fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.is_read {
+            match self.trouble {
+                Some(_) => self.read(true, window, cx),
+                None => self.adds_when_read = true,
+            }
+            return;
+        }
         let Some(details) = self.details().filter(|_| !self.saving) else { return };
         if details.title.is_empty() {
             self.trouble = Some("Add a title.".into());
@@ -240,18 +274,7 @@ impl Quick {
         let icon = icon.or_else(|| self.target()?.details.icon.clone());
         let title = if draft.title.is_empty() { "Add a title.".to_owned() } else { draft.title.clone() };
 
-        div()
-            .id("understood")
-            .occlude()
-            .flex()
-            .flex_col()
-            .gap(px(12.))
-            .p(px(16.))
-            .rounded(style.metrics.card_radius)
-            .border_1()
-            .border_color(c.control_border)
-            .bg(c.flyout)
-            .shadow_lg()
+        panel(&style)
             .child(
                 div()
                     .flex()
@@ -298,6 +321,22 @@ impl Quick {
     }
 }
 
+/// What comes up below the field.
+fn panel(style: &Style) -> Stateful<Div> {
+    div()
+        .id("understood")
+        .occlude()
+        .flex()
+        .flex_col()
+        .gap(px(12.))
+        .p(px(16.))
+        .rounded(style.metrics.card_radius)
+        .border_1()
+        .border_color(style.colors.control_border)
+        .bg(style.colors.flyout)
+        .shadow_lg()
+}
+
 /// Whether something new can go there: an event, or something for the part of the hub that fills it.
 fn takes_new(calendar: &Calendar) -> bool {
     calendar.details.content.can_change() || calendar.to_add.is_some()
@@ -309,6 +348,11 @@ impl Render for Quick {
         let c = &style.colors;
         let height = cx.style().metrics.control_height;
         let understood = self.draft.clone().map(|draft| self.understood(&draft, cx));
+        let trouble = self
+            .trouble
+            .clone()
+            .filter(|_| understood.is_none())
+            .map(|words| panel(&style).text_body(&style).text_color(c.critical).child(words).into_any_element());
         let text = self.text.clone();
         div()
             .relative()
@@ -356,7 +400,7 @@ impl Render for Quick {
                         )
                     }),
             )
-            .children(understood.map(|panel| {
+            .children(understood.or(trouble).map(|panel| {
                 // Wherever the field is, all of it stays inside the window.
                 let panel = div().w(px(440.)).child(drop_in("understood-in", panel));
                 let panel = anchored().snap_to_window_with_margin(px(10.)).child(panel);
