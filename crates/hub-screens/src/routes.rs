@@ -25,8 +25,8 @@ where
 }
 
 impl From<&SignedIn> for Asking {
-    fn from(SignedIn(device): &SignedIn) -> Self {
-        Self { user: device.user_id, person: device.person_id }
+    fn from(who: &SignedIn) -> Self {
+        Self { user: who.user_id, person: who.person_id }
     }
 }
 

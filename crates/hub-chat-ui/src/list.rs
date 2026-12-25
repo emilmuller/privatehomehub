@@ -350,7 +350,7 @@ impl Page {
             .child(div().min_w_0().truncate().text_body(&style).child(project.name.clone()))
             .children(whose)
             .child(div().flex_1())
-            .children(mark)
+            .children(mark.map(|mark| at_rest(group.clone(), mark)))
             .child(tools(group, [begin, more], cx));
         let all = self.list.shows_all_of.contains(&id);
         let most = if all { chats.len() } else { IN_A_PROJECT };
@@ -446,7 +446,7 @@ impl Page {
                     .when(is_new, |this| this.font_weight(FontWeight::MEDIUM))
                     .child(title),
             )
-            .children(mark)
+            .children(mark.map(|mark| at_rest(group.clone(), mark)))
             .child(tools(group, [more], cx))
             .into_any_element()
     }
@@ -740,6 +740,11 @@ enum Deed {
     TakeOut,
     Archive(bool),
     Delete,
+}
+
+/// What the end of a row shows until the pointer is over it and its buttons take the place.
+fn at_rest(group: SharedString, mark: AnyElement) -> Div {
+    div().flex_none().group_hover(group, |this| this.opacity(0.)).child(mark)
 }
 
 /// Buttons at the end of a row, which are there while the pointer is over it.

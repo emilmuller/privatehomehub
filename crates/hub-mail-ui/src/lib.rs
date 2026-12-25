@@ -3,9 +3,10 @@
 //! - [`post`] is what the app knows whatever window is open: the mailboxes, how much is new, and what is being written.
 //! - [`page`] is the whole page, with the [`shelf`](page) somebody looks at. [`lines`] draws the conversations on it.
 //! - [`reading`] is one conversation, and [`composer`] where people write.
-//! - [`connect`] lets the hub into a mailbox.
+//! - [`connect`] lets the hub into a mailbox, and [`access`] says how much of it the assistant gets.
 //! - [`words`] has everything that is only about words, so that it can be tested without a window.
 
+mod access;
 mod composer;
 mod connect;
 mod lines;
@@ -17,8 +18,8 @@ mod words;
 
 use std::rc::Rc;
 
-use gpui_kit::App;
-use hub_app::{Section, go_to_and};
+use gpui_kit::{App, prelude::*};
+use hub_app::{Section, go_to_and, offer_access};
 use hub_ui::Icon;
 use uuid::Uuid;
 
@@ -27,7 +28,10 @@ const ENVELOPE: Icon = Icon::Named("mail");
 pub const MAIL: Section = Section::new("mail", "Mail", ENVELOPE, |window, cx| page::MailPage::of(window, cx).into())
     .about("All your email in one place")
     .size(1320., 840.)
-    .starts(|cx| drop(post::Post::of(cx)))
+    .starts(|cx| {
+        drop(post::Post::of(cx));
+        offer_access(MAIL.id, |cx| cx.new(access::AccessRow::new).into(), cx);
+    })
     .opens(|thing, _| {
         let mail = thing.is("mail", "mail")?;
         Some(Rc::new(move |_, cx| show_thread(mail, cx)))

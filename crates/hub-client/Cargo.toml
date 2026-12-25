@@ -20,7 +20,7 @@ gethostname.workspace = true
 jiff.workspace = true
 hub-away.workspace = true
 hub-crypto.workspace = true
-hub-map.workspace = true
+hub-map = { workspace = true, features = ["read"] }
 hub-media.workspace = true
 hub-messenger.workspace = true
 hub-passkey.workspace = true

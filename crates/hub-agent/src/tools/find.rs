@@ -8,7 +8,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use uuid::Uuid;
 
-use super::{Failure, Job, Output, Work, first_words, mail::ReadMail, reading};
+use super::{Failure, Job, Output, Work, first_words, mail, reading};
 use crate::{
     account::WorksFor,
     clock,
@@ -21,6 +21,8 @@ const USUALLY: u32 = 8;
 const MOST: u32 = 200;
 /// With more of them, a line about each has to do.
 const LONG: u32 = 20;
+/// What the index calls a mail.
+const MAIL: &str = "mail";
 
 #[derive(Deserialize, JsonSchema)]
 pub struct SearchInput {
@@ -78,6 +80,7 @@ impl Job for Search {
         let zone = account.zone().await?;
         let midnight = |day: Date| Ok::<_, Failure>(zone.to_zoned_datetime(day.at(0, 0, 0, 0))?.timestamp());
         let most = input.most.unwrap_or(USUALLY).clamp(1, MOST);
+        let is_for_mail = input.kinds.is_empty() || input.kinds.iter().any(|kind| kind == MAIL);
         let find = Find {
             text: input.query,
             kinds: input.kinds,
@@ -117,8 +120,13 @@ impl Job for Search {
             text += FORGOTTEN;
         }
         // Whoever has no mail does not have to hear of it.
-        if finds.finds.iter().any(|found| found.kind == "mail") {
-            text += &format!("\n[{} shows all of a mail.]", <ReadMail as Job>::NAME);
+        if finds.finds.iter().any(|found| found.kind == MAIL) {
+            text += &format!("\n[{} shows all of a mail.]", <mail::ReadMail as Job>::NAME);
+        }
+        if is_for_mail && input.after == 0 && !work.is_outside {
+            for closed in mail::not_searched(work).await? {
+                text += &format!("\n[{closed}]");
+            }
         }
         Ok(Output { text, private: finds.finds.iter().any(|found| found.private) })
     }

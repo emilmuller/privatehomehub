@@ -32,7 +32,8 @@ use crate::{commands::keys, desk, dock, sections::sections, window_menu};
 
 actions!(finder, [Up, Down, Take, Leave, NextFilter, LastFilter]);
 
-const KEYS: &str = "Finder > Input";
+/// Where the keys of the search count.
+const CONTEXT: &str = "Finder";
 const WIDTH: Pixels = px(640.);
 const HEIGHT: Pixels = px(500.);
 const LINE: Pixels = px(38.);
@@ -79,13 +80,14 @@ struct Open(Option<AnyWindowHandle>);
 impl Global for Open {}
 
 pub fn init(cx: &mut App) {
+    let keys = format!("{CONTEXT} > Input");
     cx.bind_keys([
-        KeyBinding::new("up", Up, Some(KEYS)),
-        KeyBinding::new("down", Down, Some(KEYS)),
-        KeyBinding::new("enter", Take, Some(KEYS)),
-        KeyBinding::new("escape", Leave, Some(KEYS)),
-        KeyBinding::new("tab", NextFilter, Some(KEYS)),
-        KeyBinding::new("shift-tab", LastFilter, Some(KEYS)),
+        KeyBinding::new("up", Up, Some(&keys)),
+        KeyBinding::new("down", Down, Some(&keys)),
+        KeyBinding::new("enter", Take, Some(&keys)),
+        KeyBinding::new("escape", Leave, Some(&keys)),
+        KeyBinding::new("tab", NextFilter, Some(&keys)),
+        KeyBinding::new("shift-tab", LastFilter, Some(&keys)),
     ]);
 }
 
@@ -596,6 +598,16 @@ fn known(cx: &mut App) -> Vec<Hit> {
             known.push(Hit::new(Icon::Add, create.name, section.name, make));
         }
     }
+    for section in mine() {
+        for part in section.parts {
+            let id = section.id;
+            let go = move |_: &mut Window, cx: &mut App| match part.enter {
+                Some(enter) => go_to_and(id, enter, cx),
+                None => hub_app::go_to(id, cx),
+            };
+            known.push(Hit::new(part.icon, part.name, section.name, go));
+        }
+    }
     let settings: Vec<_> = mine().filter(|section| section.setting).copied().collect();
     for section in settings {
         let go = move |_: &mut Window, cx: &mut App| hub_app::go_to(section.id, cx);
@@ -700,7 +712,7 @@ impl Render for Finder {
                     .children(lines),
             );
         div()
-            .key_context("Finder")
+            .key_context(CONTEXT)
             .size_full()
             .p(FLOATING_SHADOW)
             .font_family(style.text_font.clone())

@@ -5,12 +5,12 @@ use std::time::{Duration, Instant};
 use hub_map::{Frame, Spot, World};
 
 pub const FARTHEST: f64 = 1.2;
-pub const CLOSEST: f64 = 18.;
+pub const CLOSEST: f64 = 19.;
 /// How far from the edges of the map everybody is who should be in view.
 const MARGIN: f32 = 65.;
-/// How long it takes to go somewhere else.
 /// How much of the top a line of words takes that lies on a small map.
 pub const LABEL: f32 = 22.;
+/// How long it takes to go somewhere else.
 const FLIGHT: Duration = Duration::from_millis(520);
 
 #[derive(Debug, Clone, Copy, PartialEq)]

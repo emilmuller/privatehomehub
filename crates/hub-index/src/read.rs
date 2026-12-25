@@ -6,7 +6,7 @@ use hub_search::{Key, Thing};
 use uuid::Uuid;
 
 use crate::{
-    Audience, Index, Reader, Source,
+    Audience, HIDDEN, Index, Reader, Source,
     source::{is_private, mark},
 };
 
@@ -24,7 +24,10 @@ impl Index {
                 }));
             }
         }
-        things.retain(|(_, thing)| !reader.only_open || !is_private(thing));
+        let is_hidden = |thing: &Thing| thing.labels.iter().any(|label| label == HIDDEN);
+        things.retain(|(_, thing)| {
+            (!reader.only_open || !is_private(thing)) && (reader.with_hidden || !is_hidden(thing))
+        });
         Ok(things)
     }
 
@@ -41,16 +44,33 @@ impl Index {
         let asked = sources.flat_map(|(source, ids)| {
             reader.audiences().iter().map(move |audience| {
                 let (source, ids) = (source.clone(), ids.clone());
-                async move { there(&*source, *audience, &ids).await }
+                async move { there(reader, &*source, *audience, &ids).await }
             })
         });
         futures::future::join_all(asked).await.into_iter().flatten().collect()
     }
 }
 
-async fn there(source: &dyn Source, audience: Audience, ids: &[Uuid]) -> Vec<Key> {
+/// Leaves out what is hidden from this reader. If nobody can say, all of it is.
+pub(crate) async fn shown(reader: &Reader, source: &dyn Source, audience: Audience, ids: Vec<Uuid>) -> Vec<Uuid> {
+    if reader.with_hidden || ids.is_empty() {
+        return ids;
+    }
+    match source.hidden(audience, &ids).await {
+        Ok(hidden) => ids.into_iter().filter(|id| !hidden.contains(id)).collect(),
+        Err(error) => {
+            tracing::error!("Nobody knows whether something from {} is hidden: {error:#}", source.name());
+            Vec::new()
+        }
+    }
+}
+
+async fn there(reader: &Reader, source: &dyn Source, audience: Audience, ids: &[Uuid]) -> Vec<Key> {
     match source.still_there(audience, ids).await {
-        Ok(there) => there.into_iter().map(|id| Key::new(source.name(), id)).collect(),
+        Ok(there) => {
+            let there = shown(reader, source, audience, there).await;
+            there.into_iter().map(|id| Key::new(source.name(), id)).collect()
+        }
         Err(error) => {
             tracing::error!("Nobody knows whether something from {} is still there: {error:#}", source.name());
             Vec::new()

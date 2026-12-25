@@ -10,11 +10,11 @@ mod tasks;
 mod acts;
 mod alone;
 mod chats;
+mod coding;
 mod judgment;
 mod library;
 mod opinion;
 mod papers;
-mod workshop;
 mod world;
 
 use std::{
@@ -114,7 +114,7 @@ async fn start() -> anyhow::Result<()> {
         .chain(acts::ALL.iter().map(|task| (Place::Acts, task)))
         .chain(papers::ALL.iter().map(|task| (Place::Papers, task)))
         .chain(library::ALL.iter().map(|task| (Place::Library, task)))
-        .chain(workshop::ALL.iter().map(|task| (Place::Workshop, task)))
+        .chain(coding::ALL.iter().map(|task| (Place::Folder, task)))
         .chain(alone::ALL.iter().map(|task| (Place::Alone, task)))
         .chain(opinion::ALL.iter().map(|task| (Place::Opinion, task)))
         .chain(judgment::ALL.iter().map(|task| (Place::Judgment, task)))

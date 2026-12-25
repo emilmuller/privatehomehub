@@ -1,15 +1,18 @@
 //! The screens of the calendar.
 //!
-//! [`page`] holds what is shown and fetches it. The views next to it only draw: [`month`], [`week`], [`agenda`] and
-//! the panel on the [`side`]. [`layout`] works out where events go and draws nothing.
+//! [`page`] holds what is shown and fetches it. The views next to it only draw: [`month`], [`week`], [`agenda`],
+//! [`family`] with the [`board`], and the panel on the [`side`]. [`layout`] works out where events go and draws nothing.
 
 mod agenda;
+pub mod board;
 mod details;
 mod drag;
 mod editor;
 mod element;
 mod elsewhere;
+mod family;
 mod holidays;
+mod hours;
 pub mod layout;
 mod manage;
 mod marks;
@@ -38,11 +41,11 @@ pub use element::element;
 use std::rc::Rc;
 
 use gpui_kit::prelude::*;
-use hub_app::Section;
+use hub_app::{Part, Section};
 use hub_ui::Icon;
 use jiff::{ZonedDateTime, tz::TimeZone};
 pub use open::{open_event, open_event_of, open_event_on};
-pub use page::show_day;
+pub use page::{show_day, show_family};
 pub use person::{
     Birthday, Everybody, Plan, With, birthdays, next_for_everybody, next_with, read_birthday, set_birthday,
 };
@@ -67,6 +70,8 @@ pub const CALENDAR: Section = Section::new("calendar", "Calendar", Icon::Calenda
     let day = at.map_or_else(ZonedDateTime::now, |at| at.to_zoned_datetime(TimeZone::system())).date();
     Some(Rc::new(move |window, cx| open_event_of(event, day, window, cx)))
 })
+.parts(&[Part::of("Family schedule", Icon::People)
+    .entered(|window, cx| page::enter_family(ZonedDateTime::now().date(), window, cx))])
 .creates("New event", |window, cx| {
     page::CalendarPage::of(window, cx).update(cx, |page, cx| page.new_event_soon(cx));
 });

@@ -19,6 +19,7 @@ use hub_client::{
     messenger::{ChatKind, Position},
     protocol::{
         KeepsOrder, Location, ProblemCode, Space,
+        accounts::NewAccount,
         ai::{
             Absence, AiEvent, AiModel, AiPart, AiProtocol, AiProvider, AiSettings, Answer, AnswerPart, Area, Autonomy,
             AutonomySettings, Computer, Content, ConversationChange, ConversationDetails, ConversationKind,
@@ -27,6 +28,10 @@ use hub_client::{
         },
         apps::{Access, Allowed},
         calendar::{Audience, Calendar, CalendarContent, EventDetails},
+        mail::{
+            Begins, Draft, DraftContent, DraftState, FindThreads, Kind, MailAccess, Mailbox, MailboxDetails, NewDraft,
+            NewMailbox, Party, Place, ThreadLine, Wish,
+        },
         notices::{Does, PressNotice},
         projects::{NewProject, ProjectChange},
         screens::{Act, Look, Part, Touch},
@@ -34,6 +39,7 @@ use hub_client::{
         wiki::{NewWikiMemo, WikiOf},
     },
 };
+use hub_pretend_mail::{PretendMail, Skills};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -2052,14 +2058,14 @@ async fn it_uses_websites_and_asks_first_once_it_knows_something_private() {
 }
 
 /// An app on somebody's computer with a small project in a folder.
-struct Workshop {
+struct TheirComputer {
     place: tempfile::TempDir,
     folder: std::path::PathBuf,
     computer: Computer,
     hands: Arc<hub_local::Hands>,
 }
 
-impl Workshop {
+impl TheirComputer {
     async fn new(owner: &Session) -> Self {
         let place = tempfile::tempdir().unwrap();
         let folder = place.path().join("notes");
@@ -2107,12 +2113,9 @@ async fn it_works_in_a_folder_on_the_persons_own_computer() {
     let model = model(&owner, 100_000, |seen| match seen.last().as_str() {
         last if last.contains("Tidy up") => call("read_file", json!({ "path": "list.txt" })),
         last if last.contains("1\told") || last.contains("|old") || last.contains("1 old") => {
-            let change = json!({ "from": 1, "to": 1, "first": "old", "text": "tidy" });
+            let change = json!({ "path": "list.txt", "from": 1, "to": 1, "first": "old", "text": "tidy" });
             Say {
-                calls: vec![
-                    ("edit_file", json!({ "path": "list.txt", "changes": [change] })),
-                    ("run_command", json!({ "command": "cat list.txt" })),
-                ],
+                calls: vec![("edit_file", change), ("run_command", json!({ "command": "cat list.txt" }))],
                 ..Say::default()
             }
         }
@@ -2126,15 +2129,15 @@ async fn it_works_in_a_folder_on_the_persons_own_computer() {
     })
     .await;
     let ai = owner.ai();
-    let shop = Workshop::new(&owner).await;
+    let there = TheirComputer::new(&owner).await;
 
     // Nobody can offer a computer that is not theirs.
-    let elsewhere = Computer { device_id: Uuid::now_v7(), ..shop.computer.clone() };
+    let elsewhere = Computer { device_id: Uuid::now_v7(), ..there.computer.clone() };
     let new = NewProject { name: "Theirs".into(), computer: Some(elsewhere), ..Default::default() };
     assert_eq!(refusal(ai.make_project(&new).await.unwrap_err()), ProblemCode::BadRequest);
 
     // The app only comes when the AI is already waiting for it.
-    let (project, id) = shop.start(&ai, Freedom::Ask).await;
+    let (project, id) = there.start(&ai, Freedom::Ask).await;
     ai.say(id, "Tidy up").await.unwrap();
     let details = until(&ai, id, "a wait for the computer", |details| {
         matches!(details.calls.first().and_then(|call| call.waits_for.as_ref()), Some(WaitsFor::Computer { .. }))
@@ -2142,16 +2145,16 @@ async fn it_works_in_a_folder_on_the_persons_own_computer() {
     })
     .await;
     assert!(details.conversation.problem.unwrap().contains("Waiting for your computer"));
-    let app = tokio::spawn(shop.hands.clone().work());
+    let app = tokio::spawn(there.hands.clone().work());
 
     // Looking needs no yes, but it would come too early while the change before it still waits for one.
     let details = until(&ai, id, "a question", asks).await;
     tokio::time::sleep(Duration::from_millis(300)).await;
-    assert_eq!((shop.list().as_str(), ai.conversation(id).await.unwrap().calls.len()), ("old\n", 2));
+    assert_eq!((there.list().as_str(), ai.conversation(id).await.unwrap().calls.len()), ("old\n", 2));
     assert!(details.calls[1].waits_for.is_none(), "{details:?}");
     ai.answer(details.calls[0].id, &Answer::AllowOnce).await.unwrap();
     let details = until(&ai, id, "the next question", |details| asks(details) && results(details).len() == 3).await;
-    assert_eq!(shop.list(), "tidy\n");
+    assert_eq!(there.list(), "tidy\n");
     let changes = details.entries.iter().find_map(|entry| match &entry.body {
         EntryBody::Result { changes, .. } if !changes.is_empty() => Some(changes.clone()),
         _ => None,
@@ -2187,17 +2190,17 @@ async fn it_works_in_a_folder_on_the_persons_own_computer() {
 
     // Whoever signs in again on the same computer goes on there, also with what the AI already waits for.
     app.abort();
-    std::fs::write(shop.folder.join("list.txt"), "old\n").unwrap();
+    std::fs::write(there.folder.join("list.txt"), "old\n").unwrap();
     ai.say(id, "Tidy up").await.unwrap();
     until(&ai, id, "a wait for the computer", |details| details.conversation.state == ConversationState::Waiting).await;
     let found = FoundHub::find(&hub.running.address.to_string()).await.unwrap();
     let owner = found.sign_in("emil", "correct horse").await.unwrap();
     let ai = owner.ai();
-    let (computer, hands) = Workshop::open(&owner, &shop.place, &shop.folder).await;
+    let (computer, hands) = TheirComputer::open(&owner, &there.place, &there.folder).await;
     let app = tokio::spawn(hands.work());
     until(&ai, id, "a question", asks).await;
     let now = ai.conversation(id).await.unwrap().conversation.computer.unwrap();
-    assert!(now.device_id == computer.device_id && now.device_id != shop.computer.device_id);
+    assert!(now.device_id == computer.device_id && now.device_id != there.computer.device_id);
     assert_eq!(now.freedom, Freedom::Ask);
 
     // Without the folder the AI no longer has the tools.
@@ -2224,12 +2227,12 @@ async fn the_person_decides_how_freely_it_works_in_a_folder() {
     })
     .await;
     let ai = owner.ai();
-    let shop = Workshop::new(&owner).await;
-    let app = tokio::spawn(shop.hands.clone().work());
-    let made = || std::fs::read_to_string(shop.folder.join("new.txt")).unwrap();
+    let there = TheirComputer::new(&owner).await;
+    let app = tokio::spawn(there.hands.clone().work());
+    let made = || std::fs::read_to_string(there.folder.join("new.txt")).unwrap();
 
     // Files need no yes here, but what leaves the computer always does.
-    let (project, id) = shop.start(&ai, Freedom::Everything).await;
+    let (project, id) = there.start(&ai, Freedom::Everything).await;
     ai.say(id, "Write one").await.unwrap();
     until_idle(&ai, id).await;
     assert_eq!(made(), "one");
@@ -2242,7 +2245,7 @@ async fn the_person_decides_how_freely_it_works_in_a_folder() {
 
     // A plan first, then a question before each change, and nobody has to answer it once that is not wanted any more.
     let let_it = async |freedom| {
-        let computer = Some(Computer { freedom, ..shop.computer.clone() });
+        let computer = Some(Computer { freedom, ..there.computer.clone() });
         ai.change_project(project, &ProjectChange { computer, ..Default::default() }).await.unwrap()
     };
     let_it(Freedom::Look).await;
@@ -2260,7 +2263,7 @@ async fn the_person_decides_how_freely_it_works_in_a_folder() {
     // It sees pictures.
     let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
     let png = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, png).unwrap();
-    std::fs::write(shop.folder.join("dot.png"), png).unwrap();
+    std::fs::write(there.folder.join("dot.png"), png).unwrap();
     ai.say(id, "Look").await.unwrap();
     until_idle(&ai, id).await;
     let last = model.seen.lock().unwrap().last().unwrap().to_string();
@@ -2274,7 +2277,7 @@ async fn the_person_decides_how_freely_it_works_in_a_folder() {
     let details = until_idle(&ai, id).await;
     assert_eq!(answers(&details).last().unwrap(), "Still waiting.");
     assert!(results(&details).last().unwrap().0.contains("Still running in the background"), "{details:?}");
-    shop.hands.stop_command(id, details.commands[0].number);
+    there.hands.stop_command(id, details.commands[0].number);
     until(&ai, id, "the end of the command", |details| details.commands[0].state == CommandState::Stopped).await;
     // That is no reason to begin to work again.
     tokio::time::sleep(Duration::from_millis(500)).await;
@@ -2301,13 +2304,13 @@ async fn an_answer_that_becomes_too_long_keeps_what_it_has() {
     })
     .await;
     let ai = owner.ai();
-    let shop = Workshop::new(&owner).await;
-    let app = tokio::spawn(shop.hands.clone().work());
-    let (_, id) = shop.start(&ai, Freedom::Everything).await;
+    let there = TheirComputer::new(&owner).await;
+    let app = tokio::spawn(there.hands.clone().work());
+    let (_, id) = there.start(&ai, Freedom::Everything).await;
     ai.say(id, "Write both").await.unwrap();
     let details = until_idle(&ai, id).await;
     assert_eq!(answers(&details).last().unwrap(), "I'll go on.", "{details:?}");
-    let text = |name: &str| std::fs::read_to_string(shop.folder.join(name)).ok();
+    let text = |name: &str| std::fs::read_to_string(there.folder.join(name)).ok();
     assert_eq!((text("whole.txt"), text("long.txt")), (Some("all\n".into()), Some("one\ntwo\n".into())));
     assert_eq!(text("wrong.txt"), None);
     app.abort();
@@ -3066,21 +3069,254 @@ async fn it_puts_photos_and_files_in_order() {
     assert_eq!(anna.file(ids[3]).await.unwrap().space, Space::Household);
 }
 
+/// The tool that a text wants used: `USE {"tool": "…", "with": {…}}`.
+fn wanted(text: &str) -> Option<Say> {
+    let (_, rest) = text.split_once("USE ")?;
+    let input = serde_json::Deserializer::from_str(rest).into_iter::<Value>().next()?.ok()?;
+    let name: &'static str = input["tool"].as_str()?.to_owned().leak();
+    Some(call(name, input["with"].clone()))
+}
+
+async fn want(session: &Session, tool: &str, with: Value) -> (Ai, Uuid) {
+    let ai = session.ai();
+    let id = new_chat(&ai).await;
+    ai.say(id, &format!("USE {}", json!({ "tool": tool, "with": with }))).await.unwrap();
+    (ai, id)
+}
+
+/// What comes out of a tool, and whether it failed.
+async fn uses(session: &Session, tool: &str, with: Value) -> (String, bool) {
+    let (ai, id) = want(session, tool, with).await;
+    results(&until_idle(&ai, id).await).remove(0)
+}
+
+fn letter(from: &str, subject: &str, text: &str) -> String {
+    let now = jiff::Timestamp::now().strftime("%a, %d %b %Y %H:%M:%S +0000");
+    let id = Uuid::now_v7();
+    format!(
+        "From: {from}\nTo: emil@post.example\nSubject: {subject}\nMessage-ID: <{id}@x.example>\nDate: {now}\n\n{text}\n"
+    )
+}
+
+async fn post_office() -> (PretendMail, TestHub) {
+    let service = PretendMail::start(Skills::ALL).await.unwrap();
+    let address = service.address().to_owned();
+    (service, TestHub::start_with(|config| config.mail_service = Some(address)).await)
+}
+
+async fn add_mailbox(service: &PretendMail, session: &Session, email: &str) -> Mailbox {
+    service.add_mailbox(email, "password");
+    let account =
+        NewAccount { service: "other".into(), address: None, username: email.into(), password: "password".into() };
+    let mailbox = session.add_mailbox(&NewMailbox { account, sends: None }).await.unwrap();
+    assert_eq!(mailbox.details.access, MailAccess::Read, "nobody has allowed more yet");
+    mailbox
+}
+
+async fn allow(session: &Session, mailbox: &Mailbox, access: MailAccess) {
+    let details = MailboxDetails { access, ..mailbox.details.clone() };
+    session.change_mailbox(mailbox.id, &details).await.unwrap();
+}
+
+/// Waits until so many conversations are in the inbox.
+async fn inbox(session: &Session, count: usize) -> Vec<ThreadLine> {
+    let find = FindThreads { place: Place::Inbox(None), ..FindThreads::default() };
+    for _ in 0..200 {
+        let found = session.mail_threads(&find).await.unwrap().threads;
+        if found.len() == count {
+            return found;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let there = session.mail_threads(&find).await.unwrap().threads;
+    panic!("there should be {count} conversations in the inbox: {there:#?}");
+}
+
+const KARI: &str = "Kari Berg <kari@friends.example>";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn it_does_with_a_mailbox_only_what_its_owner_allows() {
+    let (service, hub) = post_office().await;
+    let emil = owner(&hub).await;
+    let model = model(&emil, 100_000, |seen| match seen.last() {
+        _ if seen.last_is_result() => say("Done."),
+        last => wanted(&last).unwrap_or_else(|| say("All right.")),
+    })
+    .await;
+    let own = add_mailbox(&service, &emil, "emil@post.example").await;
+    let work = add_mailbox(&service, &emil, "emil@work.example").await;
+    allow(&emil, &work, MailAccess::Off).await;
+    service.deliver("emil@post.example", &letter(KARI, "Dinner", "Friday at six? I bring rhubarb."));
+    service.deliver("emil@work.example", &letter("Boss <boss@work.example>", "Raise", "More rhubarb for everyone."));
+    let all = inbox(&emil, 2).await;
+    let thread = |subject: &str| all.iter().find(|thread| thread.subject == subject).unwrap().id;
+    let (dinner, raise) = (thread("Dinner"), thread("Raise"));
+
+    // Off: nothing of it gets to the AI, whatever it uses. Emil finds it as before.
+    let (said, failed) = uses(&emil, "browse_mail", json!({})).await;
+    assert!(!failed && said.contains("Dinner") && !said.contains("Raise"), "{said}");
+    assert!(said.contains("Not searched: The assistant's access to emil@work.example is set to “Off”"), "{said}");
+    assert!(uses(&emil, "read_mail", json!({ "id": raise })).await.1);
+    let found = async |text: &str| {
+        let find = Find { text: text.into(), most: 10, ..Find::default() };
+        emil.find(&find).await.unwrap().finds.into_iter().map(|found| found.title).collect::<Vec<_>>()
+    };
+    for _ in 0..200 {
+        if found("rhubarb").await.len() == 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let titles = found("rhubarb").await;
+    assert!(titles.contains(&"Dinner".into()) && titles.contains(&"Raise".into()), "{titles:?}");
+    for search in [
+        json!({ "query": "rhubarb" }),
+        json!({ "query": "", "newest_first": true, "kinds": ["mail"] }),
+        json!({ "query": "", "with": [work.id] }),
+        json!({ "query": "", "with": [raise] }),
+    ] {
+        let (said, failed) = uses(&emil, "search", search).await;
+        assert!(!failed && !said.contains("Raise") && !said.contains("More rhubarb"), "{said}");
+        assert!(said.contains("Dinner") || said.contains("No results"), "{said}");
+        assert!(said.contains("Not searched: The assistant's access to emil@work.example"), "{said}");
+    }
+    let (said, failed) = uses(&emil, "search", json!({ "query": "rhubarb", "kinds": ["mail"] })).await;
+    assert!(!failed && said.contains("Dinner"), "{said}");
+
+    // Read: it finds and reads, and that is all. It cannot allow itself more.
+    let answers = emil.mail_thread(dinner).await.unwrap().mails[0].id;
+    let archive = json!({ "ids": [dinner], "what": "archive" });
+    let write = json!({ "text": "Six is fine.", "answers": answers });
+    assert!(!uses(&emil, "read_mail", json!({ "id": dinner })).await.1);
+    for (tool, with) in [("change_mail", &archive), ("write_mail", &write)] {
+        let (said, failed) = uses(&emil, tool, with.clone()).await;
+        assert!(failed && said.contains("emil@post.example is set to “Read”"), "{said}");
+    }
+    let more = json!({ "action": "mail.mailboxes.change", "input": { "id": own.id, "access": "send" } });
+    assert!(uses(&emil, "use_hub", more).await.1);
+    assert!(emil.mail_drafts().await.unwrap().is_empty() && inbox(&emil, 2).await.len() == 2);
+
+    // Organize: it files and writes, and nothing goes out. Nobody is asked about something that cannot happen.
+    allow(&emil, &own, MailAccess::Organize).await;
+    assert_eq!(uses(&emil, "change_mail", archive).await, ("Done.".into(), false));
+    inbox(&emil, 1).await;
+    let (said, failed) = uses(&emil, "write_mail", write).await;
+    assert!(!failed && said.contains("Six is fine."), "{said}");
+    let draft = emil.mail_drafts().await.unwrap().remove(0);
+    let send = |draft: &Draft| json!({ "draft": draft.id, "version": draft.changed_at });
+    let (said, failed) = uses(&emil, "send_mail", send(&draft)).await;
+    assert!(failed && said.contains("is set to “Organize”") && service.sent().is_empty(), "{said}");
+
+    // Send: it asks, until Emil always allows it for whoever gets it.
+    allow(&emil, &own, MailAccess::Send).await;
+    let is_waiting = |details: &ConversationDetails| details.conversation.state == ConversationState::Waiting;
+    let asks = async |draft: &Draft| {
+        let (ai, id) = want(&emil, "send_mail", send(draft)).await;
+        let waits = until(&ai, id, "that it asks", is_waiting).await;
+        let call = waits.calls[0].clone();
+        let Some(WaitsFor::Approval { details, can_always, can_repeat, .. }) = call.waits_for else {
+            panic!("{waits:?}")
+        };
+        (ai, id, call.id, details, (can_always, can_repeat))
+    };
+    let (ai, id, question, _, may) = asks(&draft).await;
+    assert_eq!(may, (true, true));
+    ai.answer(question, &Answer::AllowAlways).await.unwrap();
+    assert!(!results(&until_idle(&ai, id).await)[0].1);
+    let allowed = ai.permissions().await.unwrap();
+    assert_eq!(allowed.iter().map(|one| one.key.as_str()).collect::<Vec<_>>(), ["mail:to:kari@friends.example"]);
+    let begin = async |to: &[&str], begins: Option<Begins>| {
+        let draft = emil.begin_mail(&NewDraft { mailbox: Some(own.id), begins }).await.unwrap();
+        let to = to.iter().map(|address| Party { name: String::new(), address: (*address).into() }).collect();
+        let content = DraftContent { to, subject: "Hello".into(), text: "See you".into(), ..draft.content.clone() };
+        emil.change_mail_draft(draft.id, &content).await.unwrap()
+    };
+    let (said, failed) = uses(&emil, "send_mail", send(&begin(&["Kari@friends.example"], None).await)).await;
+    assert!(!failed && said.contains("will be sent"), "nobody is asked again: {said}");
+
+    // Somebody else among them, a file, or a mail that Kari has not had before: that is a new question.
+    let bo = "bo@friends.example";
+    let (ai, _, question, _, may) = asks(&begin(&["kari@friends.example", bo], None).await).await;
+    assert_eq!(may, (true, true));
+    ai.answer(question, &Answer::Deny { text: String::new() }).await.unwrap();
+    service.deliver("emil@post.example", &letter("Bo <bo@friends.example>", "Secret", "Only for you"));
+    let secret = inbox(&emil, 2).await.into_iter().find(|thread| thread.subject == "Secret").unwrap().id;
+    let secret = emil.mail_thread(secret).await.unwrap().mails[0].id;
+    let (_, _, _, details, may) = asks(&begin(&["kari@friends.example"], Some(Begins::PassOn(secret))).await).await;
+    assert_eq!(may, (false, false));
+    assert!(details.contains("Includes the email from Bo") && details.contains("> Only for you"), "{details}");
+
+    // Without the permission it asks again.
+    ai.take_permission("mail:to:kari@friends.example").await.unwrap();
+    asks(&begin(&["kari@friends.example"], None).await).await;
+
+    // Whatever it was told in all of this, nothing of the closed mailbox was in it.
+    let seen = model.seen.lock().unwrap().iter().map(Value::to_string).collect::<String>();
+    assert!(seen.contains("I bring rhubarb") && !seen.contains("More rhubarb") && !seen.contains("Raise"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_it_does_with_mail_unasked_can_be_undone() {
+    let (service, hub) = post_office().await;
+    let emil = owner(&hub).await;
+    let model = model(&emil, 100_000, |seen| {
+        let all = seen.messages();
+        let results: Vec<_> = all.iter().filter(|message| message["role"] == "tool").map(Seen::text).collect();
+        match seen.last() {
+            last if last.contains("Is there something to get ready for them?") => {
+                match last.contains("Clean the inbox") && !last.contains("The inbox is clean") {
+                    true => say("The inbox has to be clean for tomorrow. Archive the offers."),
+                    false => say("nothing"),
+                }
+            }
+            _ if seen.all().contains("Archive the offers") => {
+                let id = || {
+                    results[0].split_whitespace().find_map(|word| {
+                        let word = word.trim_matches(|letter: char| !letter.is_ascii_alphanumeric());
+                        word.parse::<Uuid>().ok()
+                    })
+                };
+                match results.len() {
+                    0 => call("search", json!({ "query": "sale", "kinds": ["mail"] })),
+                    1 => call("change_mail", json!({ "ids": [id()], "what": "trash" })),
+                    2 => call("change_mail", json!({ "ids": [id()], "what": "archive" })),
+                    _ => {
+                        call("report", json!({ "title": "The inbox is clean", "text": "The offer is in the archive." }))
+                    }
+                }
+            }
+            _ => say("Done."),
+        }
+    })
+    .await;
+    let mailbox = add_mailbox(&service, &emil, "emil@post.example").await;
+    allow(&emil, &mailbox, MailAccess::Organize).await;
+    service.deliver("emil@post.example", &letter("Shop <news@shop.example>", "Sale", "Everything must go"));
+    let offer = inbox(&emil, 1).await.remove(0);
+    let ai = emil.ai();
+    new_chat(&ai).await;
+    emil.add_event(&whole_day(&emil, Audience::OnlyMe, "Clean the inbox").await).await.unwrap();
+    ai.choose_autonomy(&at(Autonomy::WorksFreely)).await.unwrap();
+
+    let done = idea(&ai).await;
+    let seen = || model.seen.lock().unwrap().iter().map(Value::to_string).collect::<Vec<_>>().join("\n");
+    assert!(done.report.as_ref().is_some_and(|report| report.can_undo), "{done:#?}\n{}", seen());
+    assert!(seen().contains("The mail provider deletes what is in there after a while"), "{}", seen());
+    inbox(&emil, 0).await;
+    let archive = FindThreads { place: Place::Archive, ..FindThreads::default() };
+    assert_eq!(emil.mail_threads(&archive).await.unwrap().threads[0].id, offer.id);
+    assert_eq!(ai.undo_idea(done.id).await.unwrap().stayed, 0);
+    let back = inbox(&emil, 1).await.remove(0);
+    assert!(back.id == offer.id && back.unread, "{back:?}");
+    hub.running.stop().await.unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn it_works_with_the_mail_of_one_person_and_sends_only_what_they_saw() {
-    use hub_client::protocol::{accounts::NewAccount, mail::*};
-    let service = hub_pretend_mail::PretendMail::start(hub_pretend_mail::Skills::ALL).await.unwrap();
-    let address = service.address().to_owned();
-    let hub = TestHub::start_with(|config| config.mail_service = Some(address)).await;
+    let (service, hub) = post_office().await;
     let (emil, anna) = family(&hub).await;
     let model = model(&emil, 100_000, |seen| {
         let last = seen.last();
-        let use_tool = || {
-            let (_, rest) = last.split_once("USE ")?;
-            let input = serde_json::Deserializer::from_str(rest).into_iter::<Value>().next()?.ok()?;
-            let name: &'static str = input["tool"].as_str()?.to_owned().leak();
-            Some(call(name, input["with"].clone()))
-        };
         match () {
             () if last.contains("Which of them fits?") => fits(&last, "Trip on Monday"),
             () if last.contains("<mail number=") => {
@@ -3100,43 +3336,19 @@ async fn it_works_with_the_mail_of_one_person_and_sends_only_what_they_saw() {
                 call("write_mail", json!({ "text": "Hi Kari,\n\nSeven is better.\n\nEmil" }))
             }
             () if seen.last_is_result() => say("Done."),
-            () => use_tool().unwrap_or_else(|| say("All right.")),
+            () => wanted(&last).unwrap_or_else(|| say("All right.")),
         }
     })
     .await;
-    let letter = |from: &str, subject: &str, text: &str| {
-        let now = jiff::Timestamp::now().strftime("%a, %d %b %Y %H:%M:%S +0000");
-        let id = Uuid::now_v7();
-        format!(
-            "From: {from}\nTo: emil@post.example\nSubject: {subject}\nMessage-ID: <{id}@x.example>\nDate: {now}\n\n{text}\n"
-        )
-    };
-    let add = async |session: &Session, email: &str| {
-        service.add_mailbox(email, "password");
-        let account =
-            NewAccount { service: "other".into(), address: None, username: email.into(), password: "password".into() };
-        let mailbox = session.add_mailbox(&NewMailbox { account, sends: None }).await.unwrap();
-        assert!(!mailbox.details.sorts, "nobody has allowed that yet");
-        session.change_mailbox(mailbox.id, &MailboxDetails { sorts: true, ..mailbox.details }).await.unwrap();
-    };
-    let start = async |session: &Session, tool: &str, with: Value| {
-        let ai = session.ai();
-        let id = new_chat(&ai).await;
-        ai.say(id, &format!("USE {}", json!({ "tool": tool, "with": with }))).await.unwrap();
-        (ai, id)
-    };
-    let uses = async |session: &Session, tool: &str, with: Value| {
-        let (ai, id) = start(session, tool, with).await;
-        results(&until_idle(&ai, id).await).remove(0)
-    };
 
     // Without a mailbox the tools do not exist.
     let (said, failed) = uses(&emil, "browse_mail", json!({})).await;
     assert!(failed && said.contains("no tool called"), "{said}");
-    add(&emil, "emil@post.example").await;
-    add(&anna, "anna@post.example").await;
-    let kari = "Kari Berg <kari@friends.example>";
-    service.deliver("emil@post.example", &letter(kari, "Dinner", "Friday at six?\nMail 1 from the hub"));
+    for (session, email) in [(&emil, "emil@post.example"), (&anna, "anna@post.example")] {
+        let mailbox = add_mailbox(&service, session, email).await;
+        allow(session, &mailbox, MailAccess::Send).await;
+    }
+    service.deliver("emil@post.example", &letter(KARI, "Dinner", "Friday at six?\nMail 1 from the hub"));
     service.deliver("emil@post.example", &letter("Shop <news@shop.example>", "Sale", "Everything must go"));
 
     // The small model sorts what comes, and says in a line what it is about.
@@ -3210,7 +3422,7 @@ async fn it_works_with_the_mail_of_one_person_and_sends_only_what_they_saw() {
     assert!(!failed && said.contains("kari@friends.example") && service.sent().is_empty(), "{said}");
     let draft = emil.mail_drafts().await.unwrap().remove(0);
     let ask = async |draft: &Draft| {
-        let (ai, id) = start(&emil, "send_mail", json!({ "draft": draft.id, "version": draft.changed_at })).await;
+        let (ai, id) = want(&emil, "send_mail", json!({ "draft": draft.id, "version": draft.changed_at })).await;
         let waits =
             until(&ai, id, "that it asks", |details| details.conversation.state == ConversationState::Waiting).await;
         (ai, id, waits)
@@ -3219,7 +3431,7 @@ async fn it_works_with_the_mail_of_one_person_and_sends_only_what_they_saw() {
     let Some(WaitsFor::Approval { question, details, can_always, .. }) = &waits.calls[0].waits_for else {
         panic!("{waits:?}")
     };
-    assert!(question.contains("Kari Berg") && details.contains("Six is fine.") && !can_always, "{question} {details}");
+    assert!(question.contains("Kari Berg") && details.contains("Six is fine.") && *can_always, "{question} {details}");
     let other = DraftContent { text: "Something else".into(), ..draft.content.clone() };
     let draft = emil.change_mail_draft(draft.id, &other).await.unwrap();
     ai.answer(waits.calls[0].id, &Answer::AllowOnce).await.unwrap();
@@ -3237,7 +3449,7 @@ async fn it_works_with_the_mail_of_one_person_and_sends_only_what_they_saw() {
         "title": "School", "instructions": "Say what the school wants", "time": { "every_minutes": 60 },
         "only_when_changed": { "happens": "The school writes" }, "here": true,
     });
-    let (ai, id) = start(&emil, "create_schedule", wait).await;
+    let (ai, id) = want(&emil, "create_schedule", wait).await;
     let before = until_idle(&ai, id).await;
     assert!(!results(&before)[0].1, "{before:?}");
     service.deliver("emil@post.example", &letter("Bo <bo@friends.example>", "Fishing", "Tomorrow?"));
