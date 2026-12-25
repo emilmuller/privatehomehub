@@ -436,7 +436,8 @@ async fn talk(account: &Account, chat: &Chat) -> anyhow::Result<Talk> {
 
 async fn write_down(account: &Account, said: &Said) -> sqlx::Result<()> {
     let by_ai = said.kind == Kind::OtherAi;
-    let query = "insert into heard (who, text, said_at, message, account, note, by_ai) values ($1, $2, $3, $4, $5, $6, $7)";
+    let query = "insert into heard (who, text, said_at, message, account, note, by_ai)
+                 values ($1, $2, $3, $4, $5, $6, $7)";
     sqlx::query(query)
         .bind(&said.name)
         .bind(said.text.replace('\0', ""))

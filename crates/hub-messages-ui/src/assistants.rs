@@ -226,14 +226,13 @@ pub fn card(rows: Vec<Div>, words: &'static str, cx: &App) -> AnyElement {
         .border_color(c.divider)
         .child(div().text_strong(&style).child("Assistants"))
         .children(rows)
-        .child(div().text_caption(&style).text_color(c.text_secondary).child(words))
+        .child(div().text_note(&style).child(words))
         .into_any_element()
 }
 
 /// The assistants that wait for a yes from this home, each with what a yes means.
 pub fn requests(chat: &ChatView, cx: &App) -> Vec<AnyElement> {
     let style = cx.style();
-    let c = &style.colors;
     let id = chat.id;
     let me = chat.my_home().map(|home| home.key);
     let people = chat.members.iter().filter(|it| it.role != MemberRole::Ai && Some(it.address.home) == me);
@@ -294,8 +293,8 @@ pub fn requests(chat: &ChatView, cx: &App) -> Vec<AnyElement> {
                             .flex_col()
                             .gap(px(4.))
                             .child(div().text_strong(&style).child(title))
-                            .child(div().text_caption(&style).text_color(c.text_secondary).child(words))
-                            .child(div().text_caption(&style).text_color(c.text_secondary).child(more.join(" ")))
+                            .child(div().text_note(&style).child(words))
+                            .child(div().text_note(&style).child(more.join(" ")))
                             .child(allow_and_deny(id, 1_000 + index, home.key).pt(px(8.))),
                     ),
             )

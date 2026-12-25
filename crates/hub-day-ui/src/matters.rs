@@ -26,6 +26,13 @@ pub fn notice<V>(today: &Entity<Today>, id: &str, size: HomeSize, cx: &mut Conte
     })
 }
 
+/// What one part of the hub noticed, for the page of that part. `part` is the start of the ids, such as `contacts`.
+pub fn noticed_by(today: &Entity<Today>, part: &str, cx: &App) -> Vec<AnyElement> {
+    let notices = today.read(cx).notices().into_iter();
+    let its = notices.filter(|notice| notice.id.split_once(':').is_some_and(|(id, _)| id == part));
+    its.map(|notice| row(today, &notice, cx)).collect()
+}
+
 /// What a click with the right button offers for one of them.
 pub fn notice_choices(today: &Entity<Today>, id: &str, cx: &App) -> Option<(Vec<Picked>, Choose)> {
     let notice = today.read(cx).notices().into_iter().find(|notice| notice.id == id)?;

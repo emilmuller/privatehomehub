@@ -19,7 +19,7 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, Button, Edge, Faces, Field, Icon, Kind, Notice, Portrait, RightClickMenu, Scrolls, StyledText, Tone,
-    Toolbar, Turn, badge, high, menu, motion::Rise, name_and_time, page_width, progress_ring, pt, quiet_badge, screen,
+    Toolbar, Turn, badge, high, menu, motion::Rise, name_and_time, page_width, progress_ring, quiet_badge, screen,
     side, side_title, side_width, to_go_to,
 };
 use jiff::{Timestamp, ZonedDateTime};
@@ -377,7 +377,7 @@ impl Messages {
             let is_selected = selected == Some(id);
             let time = chat
                 .last()
-                .map(|last| div().text_size(pt(11.)).text_color(c.text_tertiary).child(short_time(last, now)));
+                .map(|last| div().text_caption(&style).text_color(c.text_tertiary).child(short_time(last, now)));
             let line = div()
                 .id(ElementId::Uuid(id))
                 .role(Role::Tab)
@@ -396,7 +396,7 @@ impl Messages {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .child(name_and_time(div().text_body(&style).child(chat.title.clone()), time))
+                        .child(name_and_time(div().text_body(&style).child(chat.title.clone()), time, &style))
                         .child(div().truncate().text_caption(&style).child(chat.service.clone())),
                 );
             lines.push(line.into_any_element());
@@ -645,17 +645,9 @@ impl Messages {
             .justify_center()
             .child(div().relative().text_title(&style).child("Select a chat"))
             .child(
-                div()
-                    .relative()
-                    .mt(px(8.))
-                    .px(px(24.))
-                    .text_center()
-                    .text_body(&style)
-                    .text_size(pt(15.))
-                    .text_color(style.colors.text_secondary)
-                    .child(
-                        "Messages are end-to-end encrypted. Only the people and assistants in a chat can read them.",
-                    ),
+                div().relative().mt(px(8.)).px(px(24.)).text_center().text_note(&style).child(
+                    "Messages are end-to-end encrypted. Only the people and assistants in a chat can read them.",
+                ),
             )
             .child(div().relative().mt(px(26.)).flex().flex_wrap().justify_center().gap(px(10.)).children(people))
             .child(
@@ -705,7 +697,7 @@ impl Entry {
         let calls = is_new && !self.is_muted;
         let time = self.at.map(|at| {
             div()
-                .text_size(pt(11.))
+                .letters(style.metrics.caption)
                 .text_color(if calls { c.waiting_text } else { c.text_tertiary })
                 .child(short_time(at, now))
         });
@@ -750,7 +742,7 @@ impl Entry {
             .map(|this| to_go_to(this, self.is_selected, cx))
             .child(face)
             .child(
-                div().flex_1().min_w_0().flex().flex_col().child(name_and_time(title, time)).child(
+                div().flex_1().min_w_0().flex().flex_col().child(name_and_time(title, time, &style)).child(
                     div()
                         .flex()
                         .items_center()

@@ -12,7 +12,7 @@ use hub_client::{
         Audience, Changed,
         apps::{Access, Allowed},
         calendar::AgendaRequest,
-        contacts::{Contact, Ways},
+        contacts::Contact,
     },
 };
 use jiff::{ToSpan, ZonedDateTime};
@@ -124,7 +124,7 @@ async fn what_somebody_looked_at_can_be_read_while_the_hub_is_off() {
         name: name.into(),
         about: "Dentist".into(),
         birthday: Some(birthday - 40.years()),
-        ways: Ways::default(),
+        ..Contact::new()
     };
     let id = Uuid::now_v7();
     emil.save_contact(&dentist("Kari Berg", id)).await.unwrap();

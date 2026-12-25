@@ -3,7 +3,7 @@ use std::{collections::BTreeMap, rc::Rc};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, FontWeight, SharedString, Window, div, px, transparent_black};
-use hub_app::{OtherHomes, ToShare, audiences, hide_shared, seen_by, seen_by_icon, share};
+use hub_app::{OtherHomes, ToShare, audiences, faces, hide_shared, seen_by, seen_by_icon, share};
 use hub_client::protocol::{
     calendar::{Calendar, CalendarContent},
     homes::CALENDARS,
@@ -29,7 +29,9 @@ pub const WIDTH: f32 = 236.;
 /// Left and right of what is in it.
 const PADDING: f32 = 8.;
 /// September with its year goes next to the two buttons from here on.
-const ROOM_FOR_MONTH: f32 = 184.;
+fn room_for_month() -> f32 {
+    pt(184.).into()
+}
 
 /// The panel on the left: a small month to get around quickly, and the calendars.
 pub fn draw(page: &CalendarPage, window: &Window, cx: &mut Context<CalendarPage>) -> Side {
@@ -37,14 +39,15 @@ pub fn draw(page: &CalendarPage, window: &Window, cx: &mut Context<CalendarPage>
     let is_theirs = |calendar: &Calendar| matches!(calendar.details.content, CalendarContent::Shared { .. });
     let is_combined = |calendar: &Calendar| matches!(calendar.details.content, CalendarContent::Combined { .. });
     let mut groups: Vec<AnyElement> = Vec::new();
-    let mut kinds: Vec<(SharedString, Icon, Vec<&Calendar>)> = Vec::new();
+    let mut kinds: Vec<(SharedString, Icon, Option<AnyElement>, Vec<&Calendar>)> = Vec::new();
     for audience in audiences(cx) {
         let seen = page.calendars.iter().filter(|calendar| calendar.audience == audience);
         let seen = seen.filter(|calendar| !is_combined(calendar) && !is_theirs(calendar)).collect();
-        kinds.push((seen_by(audience, cx), seen_by_icon(audience), seen));
+        let faces = faces(audience, 14., style.colors.side, cx).map(IntoElement::into_any_element);
+        kinds.push((seen_by(audience, cx), seen_by_icon(audience), faces, seen));
     }
     let combined = page.calendars.iter().filter(|calendar| is_combined(calendar)).collect();
-    kinds.push(("Combined".into(), Icon::Eye, combined));
+    kinds.push(("Combined".into(), Icon::Eye, None, combined));
     // After our own, those of each home that shares some.
     let mut theirs: BTreeMap<(SharedString, Uuid), Vec<&Calendar>> = BTreeMap::new();
     for calendar in page.calendars.iter() {
@@ -52,8 +55,8 @@ pub fn draw(page: &CalendarPage, window: &Window, cx: &mut Context<CalendarPage>
             theirs.entry((OtherHomes::name(home, cx), home)).or_default().push(calendar);
         }
     }
-    kinds.extend(theirs.into_iter().map(|((name, _), list)| (name, Icon::Named("homes"), list)));
-    for (name, icon, list) in kinds {
+    kinds.extend(theirs.into_iter().map(|((name, _), list)| (name, Icon::Named("homes"), None, list)));
+    for (name, icon, faces, list) in kinds {
         if list.is_empty() {
             continue;
         }
@@ -72,7 +75,8 @@ pub fn draw(page: &CalendarPage, window: &Window, cx: &mut Context<CalendarPage>
                         .pb(px(4.))
                         .text_caption(&style)
                         .child(icon.size(px(12.)))
-                        .child(div().min_w_0().truncate().child(name)),
+                        .child(div().flex_1().min_w_0().truncate().child(name))
+                        .children(faces),
                 )
                 .children(rows)
                 .into_any_element(),
@@ -139,7 +143,7 @@ fn small_month(page: &CalendarPage, room: f32, cx: &mut Context<CalendarPage>) -
         div().flex().h(high(26.)).children(days.collect::<Vec<_>>())
     });
     let weeks: Vec<_> = weeks.collect();
-    let month = page.small.strftime(if room < ROOM_FOR_MONTH { "%b %Y" } else { "%B %Y" }).to_string();
+    let month = page.small.strftime(if room < room_for_month() { "%b %Y" } else { "%B %Y" }).to_string();
     div()
         .flex()
         .flex_none()
@@ -155,13 +159,7 @@ fn small_month(page: &CalendarPage, room: f32, cx: &mut Context<CalendarPage>) -
                 .child(on),
         )
         .child(
-            div()
-                .flex()
-                .pb(px(2.))
-                .text_caption(&style)
-                .text_size(pt(11.))
-                .text_color(c.text_tertiary)
-                .children(names.collect::<Vec<_>>()),
+            div().flex().pb(px(2.)).text_fine(&style).text_color(c.text_tertiary).children(names.collect::<Vec<_>>()),
         )
         .children(weeks)
         .into_any_element()
@@ -186,7 +184,7 @@ fn small_day(page: &CalendarPage, day: Date, inside: bool, circle: f32, cx: &mut
                 .justify_center()
                 .size(px(circle))
                 .rounded_full()
-                .text_size(pt(11.5))
+                .text_fine(&style)
                 .text_color(match (is_today, outside) {
                     (true, _) => c.on_accent,
                     (_, true) => c.text_disabled,

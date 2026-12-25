@@ -17,7 +17,6 @@ use hub_protocol::{
 };
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use serde::{Deserialize, Serialize};
-use tokio::sync::mpsc::UnboundedReceiver;
 use uuid::Uuid;
 
 use crate::{Messages, MessagesError, Result, Sender, between::By};
@@ -231,7 +230,8 @@ impl Messages {
     }
 
     /// Tells the members of a chat whenever one of its guests comes, goes or says something new.
-    pub(crate) async fn follow_guests(self, mut changed: UnboundedReceiver<Uuid>) {
+    pub(crate) async fn follow_guests(self) {
+        let mut changed = self.0.changed_guests.lock().await;
         while let Some(chat) = changed.recv().await {
             if let Err(error) = self.tell_chat_and_homes(chat, GUESTS).await {
                 tracing::warn!("Nobody hears of a guest: {error}");

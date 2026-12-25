@@ -10,7 +10,7 @@ use gpui_kit::{
 };
 use hub_client::protocol::weather::{SunDay, WeatherHour};
 use hub_dates::sun_on;
-use hub_ui::{ActiveStyle, StyledText, pt, region};
+use hub_ui::{ActiveStyle, StyledText, high, region};
 use jiff::{Timestamp, tz::TimeZone};
 
 use crate::{
@@ -22,12 +22,27 @@ use crate::{
 /// How high the curve can go, and how high the bars.
 const CURVE: f32 = 58.;
 const BARS: f32 = 34.;
-/// From the top to the curve: the time, the icon and the degrees over the curve.
-const TOP: f32 = 24. + 30. + 24.;
-const WIND: f32 = 22.;
-pub const HEIGHT: f32 = TOP + CURVE + 6. + BARS + WIND;
 /// A cloudburst fills a bar. Less rain is drawn so that a drizzle looks like one.
 const FULL: f64 = 4.;
+const ICON: f32 = 30.;
+
+/// A line of text, such as the time and the degrees over the curve.
+fn line() -> f32 {
+    high(24.).into()
+}
+
+/// From the top to the curve: the time, the icon and the degrees.
+fn top() -> f32 {
+    line() + ICON + line()
+}
+
+fn wind() -> f32 {
+    high(22.).into()
+}
+
+pub fn height() -> f32 {
+    top() + CURVE + 6. + BARS + wind()
+}
 
 /// Where the strip begins, from the left. The moment that is shown stays in the same place and everything else moves,
 /// except close to both ends, because there is nothing beyond them.
@@ -61,7 +76,7 @@ pub fn draw(
         .map(|step| div().absolute().top_0().bottom_0().left(px(start + step.left)).w(px(1.)).bg(c.control_border));
 
     // Large text has no room for every hour.
-    let is_crowded = style.metrics.caption > px(HOUR * 0.32);
+    let is_crowded = style.metrics.caption.size > px(HOUR * 0.32);
     let cells = steps.iter().map(|step| {
         let hour = &step.hour;
         let is_now = hour.from.as_second() as f64 <= now && now < seconds(hour.until());
@@ -90,7 +105,7 @@ pub fn draw(
             .tooltip(move |window, cx| Tooltip::new(about.clone()).build(window, cx))
             .child(
                 div()
-                    .h(px(24.))
+                    .h(px(line()))
                     .flex()
                     .items_end()
                     .whitespace_nowrap()
@@ -98,14 +113,14 @@ pub fn draw(
                     .when(is_now, |this| this.text_color(c.text).font_weight(FontWeight::SEMIBOLD))
                     .child(time),
             )
-            .child(div().h(px(30.)).pt(px(2.)).child(words::icon(hour.sky, hour.night).size(px(26.)).painted()))
-            .child(div().h(px(24. + CURVE + 6. + BARS)))
+            .child(div().h(px(ICON)).pt(px(2.)).child(words::icon(hour.sky, hour.night).size(px(26.)).painted()))
+            .child(div().h(px(line() + CURVE + 6. + BARS)))
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap(px(3.))
-                    .h(px(WIND))
+                    .h(px(wind()))
                     .children(hour.wind_from.map(|from| arrow(from, 11., c.text_secondary)))
                     .child(div().text_caption(&style).child(format!("{:.0}", hour.wind.round()))),
             )
@@ -119,10 +134,11 @@ pub fn draw(
                 .absolute()
                 .left(px(start + step.left))
                 .w(px(step.width))
-                .top(px(TOP + CURVE * (1. - scale.height(step.hour.temperature)) - 23.))
+                .top(px(top() + CURVE * (1. - scale.height(step.hour.temperature)) - line() + 1.))
                 .text_center()
-                .text_strong(&style)
-                .text_size(pt(12.5))
+                .letters(style.metrics.caption)
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(style.colors.text)
                 .child(region().temperature(step.hour.temperature))
         });
 
@@ -133,7 +149,7 @@ pub fn draw(
         let amount = words::millimetres(step.hour.precipitation).replace(" mm", "");
         div()
             .absolute()
-            .top(px(TOP + CURVE + 6.))
+            .top(px(top() + CURVE + 6.))
             .h(px(BARS))
             .left(px(start + step.left))
             .w(px(step.width))
@@ -141,7 +157,7 @@ pub fn draw(
             .flex_col()
             .items_center()
             .justify_end()
-            .child(div().text_caption(&style).text_size(pt(10.5)).line_height(pt(14.)).child(amount))
+            .child(div().text_fine(&style).text_color(style.colors.text_secondary).child(amount))
             .child(div().w(px(step.width - 22.)).h(px(high.max(2.))).rounded_t(px(3.)).bg(water))
     });
 
@@ -168,14 +184,14 @@ pub fn draw(
     div()
         .relative()
         .w(px(width))
-        .h(px(HEIGHT))
+        .h(px(height()))
         .overflow_hidden()
         .children(shades.collect::<Vec<_>>())
         .children(midnights.collect::<Vec<_>>())
         .child(hand)
         .children(cells.collect::<Vec<_>>())
         .children(bars.collect::<Vec<_>>())
-        .child(curve.absolute().left_0().right_0().top(px(TOP)).h(px(CURVE)))
+        .child(curve.absolute().left_0().right_0().top(px(top())).h(px(CURVE)))
         .children(degrees.collect::<Vec<_>>())
 }
 

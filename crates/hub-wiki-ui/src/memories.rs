@@ -10,7 +10,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Entity, ScrollAnchor, ScrollHandle, SharedString, Subscription, Window, div, px};
 use hub_app::{
     Account, Loaded, ToShare, audiences, every_minute, failure, on_change, online, seen_by, seen_by_icon,
-    seen_by_means, share, visible_to,
+    seen_by_means, seen_by_option, share, visible_to,
     words::{ago, capital},
 };
 use hub_client::protocol::{
@@ -19,8 +19,8 @@ use hub_client::protocol::{
     wiki::{NewWikiMemo, WikiMemo},
 };
 use hub_ui::{
-    ActiveStyle, Button, Card, Choice, Coming, Field, Icon, Kind, Notice, PAGE_WIDTH, Picked, Scrolls, StyledText,
-    Tone, Toolbar, screen, smooth,
+    ActiveStyle, Button, Card, Choice, Field, Icon, Kind, Notice, PAGE_WIDTH, Picked, Scrolls, StyledText, Tone,
+    Toolbar, screen, smooth,
 };
 use uuid::Uuid;
 
@@ -92,7 +92,6 @@ impl Memories {
     /// Fetches the newest ones, or those that are older than `before`.
     fn load(&mut self, before: Option<Uuid>, cx: &mut Context<Self>) {
         self.is_loading = true;
-        let coming = self.memos.ready().is_none().then(|| Coming::new(cx));
         let (session, which) = (Account::session(cx), self.which);
         let answer = online(cx, async move {
             match which {
@@ -133,7 +132,6 @@ impl Memories {
                 }
                 cx.notify();
             });
-            drop(coming);
         })
         .detach();
     }
@@ -300,7 +298,7 @@ impl Render for Memories {
         let option = |which: &Which| match which {
             Which::All => Picked::from("All").icon(Icon::Notes),
             Which::Shared => Picked::from("Shared by you").icon(Icon::Named("share")),
-            Which::Of(of) => Picked::from(seen_by(*of, cx)).icon(seen_by_icon(*of)),
+            Which::Of(of) => seen_by_option(*of, cx),
         };
         let options = all.iter().map(option).collect();
         let selected = all.iter().position(|which| *which == self.which);

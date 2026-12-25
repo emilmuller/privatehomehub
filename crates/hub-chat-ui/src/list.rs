@@ -20,7 +20,7 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, AssistantIcon, Button, Edge, Field, Icon, Picked, Scrolls, Side, StyledText, Sure, high,
-    name_and_time, open_menu, pt, side, side_heading, side_item, side_title, to_go_to,
+    name_and_time, open_menu, side, side_heading, side_item, side_title, to_go_to,
 };
 use jiff::ZonedDateTime;
 use uuid::Uuid;
@@ -279,7 +279,7 @@ impl Page {
         let mark = match (first(ConversationState::Waiting), first(ConversationState::Working)) {
             (Some(_), _) => Some(div().size(px(8.)).rounded_full().bg(c.waiting).into_any_element()),
             (_, Some(_)) => {
-                Some(AssistantIcon::new(("project-light", number), px(12.)).working(true).into_any_element())
+                Some(AssistantIcon::new(("project-light", number), px(14.)).working(true).into_any_element())
             }
             _ => is_new.then(|| div().size(px(8.)).rounded_full().bg(c.accent).into_any_element()),
         };
@@ -391,7 +391,7 @@ impl Page {
         let dot = |color| Some(div().flex_none().size(px(8.)).rounded_full().bg(color).into_any_element());
         let mark = match chat.state {
             ConversationState::Working => {
-                Some(AssistantIcon::new(("light", number), px(12.)).working(true).into_any_element())
+                Some(AssistantIcon::new(("light", number), px(14.)).working(true).into_any_element())
             }
             ConversationState::Waiting => dot(c.waiting),
             ConversationState::Failed => {
@@ -402,7 +402,7 @@ impl Page {
         };
         let time = mark.is_none().then(|| {
             let at = short_time(chat.updated_at, &ZonedDateTime::now());
-            div().text_size(pt(11.)).text_color(c.text_tertiary).child(at).into_any_element()
+            div().text_caption(&style).text_color(c.text_tertiary).child(at).into_any_element()
         });
         let group = SharedString::from(format!("line-{id}"));
         let more = Button::icon_only(("more", number), Icon::More, "More").small().on_click(cx.listener(
@@ -444,7 +444,7 @@ impl Page {
                 }),
             )
             .children(task)
-            .child(name_and_time(name, time.map(|time| at_rest(group.clone(), time))).flex_1())
+            .child(name_and_time(name, time.map(|time| at_rest(group.clone(), time)), &style).flex_1())
             .children(mark.map(|mark| at_rest(group.clone(), mark)))
             .child(tools(group, [more], cx))
             .into_any_element()

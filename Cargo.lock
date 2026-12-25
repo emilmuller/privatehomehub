@@ -7445,12 +7445,17 @@ dependencies = [
 name = "hub-contacts"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "axum",
  "calcard",
+ "futures",
  "hub-home",
+ "hub-homes",
+ "hub-notice",
  "hub-protocol",
  "hub-web",
  "jiff 1.1.1",
+ "serde",
  "serde_json",
  "sqlx",
  "thiserror 2.0.21",
@@ -8008,6 +8013,17 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
+]
+
+[[package]]
+name = "hub-installer"
+version = "0.1.0"
+dependencies = [
+ "hub-release",
+ "hub-setup",
+ "hub-stamp",
+ "tempfile",
+ "windows 0.62.2",
 ]
 
 [[package]]

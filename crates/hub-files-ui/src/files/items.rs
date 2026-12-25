@@ -8,11 +8,14 @@ use gpui_kit::{
     AnyElement, App, Bounds, ClickEvent, Context, ElementId, Empty, ExternalPaths, MouseButton, MouseDownEvent, Pixels,
     Point, Role, SharedString, Stateful, Window, div, px, uniform_list,
 };
-use hub_app::{DraggedFiles, Loaded, OtherHomes, could_not_load, is_anything_done, undo, words};
+use hub_app::{
+    Circles, DraggedFiles, Loaded, OtherHomes, could_not_load, edit_group, faces, is_anything_done, things_for, undo,
+    who_can_see, words,
+};
 use hub_client::protocol::{Audience, File, FileKind, homes::FILES};
 use hub_ui::{
-    ActiveStyle, Edge, Field, FileIcon, Icon, Lasso, Lassoed, Picked, StyledText, begin_lasso, home_sign, lasso,
-    open_menu, progress_ring, pull_edge, pulled, with_bar,
+    ActiveStyle, Button, Edge, Field, FileIcon, Icon, Lasso, Lassoed, Picked, StyledText, begin_lasso, choose_button,
+    high, home_sign, lasso, open_menu, progress_ring, pull_edge, pulled, with_bar,
 };
 use uuid::Uuid;
 
@@ -28,13 +31,11 @@ use super::{
     things,
 };
 use crate::{
-    chosen::choose_button,
     cover::photo,
     pick::{self, Wanted},
     uploads::Target,
 };
 
-const HEAD: f32 = 28.;
 const EDGE: &str = "edge-of-column";
 /// What the name keeps, however wide the columns after it are.
 const LEAST_FOR_NAME: f32 = 220.;
@@ -537,7 +538,7 @@ impl Explorer {
         div()
             .flex()
             .flex_none()
-            .h(px(HEAD))
+            .h(high(28.))
             .px(px(16.))
             .border_b_1()
             .border_color(c.divider)
@@ -548,15 +549,35 @@ impl Explorer {
 
     fn nothing(&self, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
-        let (icon, title, text) = match &self.here {
-            Where::Found(_) => (Icon::Search, "No results", "Try a different name."),
-            Where::Trash => (Icon::Delete, "The trash is empty", "Deleted items stay here for 30 days."),
-            Where::Recent => (Icon::Clock, "No recent files", "Your latest files show up here."),
-            Where::Top(Audience::Private) => {
-                (Icon::Lock, "Private files", "Only you can see files here. Not even administrators can.")
-            }
-            _ => (Icon::Folder, "This folder is empty", "Drag files or folders here, or paste them."),
+        let c = &style.colors;
+        let (title, text): (SharedString, SharedString) = match &self.here {
+            Where::Found(_) => ("No results".into(), "Try a different name.".into()),
+            Where::Trash => ("The trash is empty".into(), "Deleted items stay here for 30 days.".into()),
+            Where::Recent => ("No recent files".into(), "Your latest files show up here.".into()),
+            Where::Top(space) => (things_for(*space, "Files", cx), who_can_see(*space, "files here", cx)),
+            Where::Folder(_) => ("This folder is empty".into(), "Drag files or folders here, or paste them.".into()),
         };
+        let faces = match &self.here {
+            Where::Top(space) => faces(*space, 40., c.pane, cx).map(IntoElement::into_any_element),
+            _ => None,
+        };
+        let sign =
+            faces.unwrap_or_else(|| self.here.icon().size(px(40.)).text_color(c.text_tertiary).into_any_element());
+        let upload = self.folders.read(cx).target(&self.here).map(|target| {
+            let uploads = self.uploads.clone();
+            Button::new("upload-first", "Upload files").icon(Icon::Upload).on_click(move |_, window, cx| {
+                pick::ask_for(uploads.clone(), target, Wanted::Files, window, cx);
+            })
+        });
+        let group = match &self.here {
+            Where::Top(Audience::Circle(id)) => Circles::get(*id, cx).filter(|circle| circle.name.is_some()).cloned(),
+            _ => None,
+        };
+        let edit = group.map(|group| {
+            Button::new("edit-group", "Edit group")
+                .icon(Icon::Edit)
+                .on_click(move |_, window, cx| edit_group(group.clone(), window, cx))
+        });
         div()
             .size_full()
             .flex()
@@ -564,9 +585,11 @@ impl Explorer {
             .items_center()
             .gap(px(8.))
             .pt(px(110.))
-            .child(icon.size(px(40.)).text_color(style.colors.text_tertiary))
-            .child(div().pt(px(8.)).text_subtitle(&style).child(title))
-            .child(div().text_body(&style).text_color(style.colors.text_secondary).child(text))
+            .px(px(24.))
+            .child(sign)
+            .child(div().pt(px(8.)).text_subtitle(&style).text_center().child(title))
+            .child(div().text_body(&style).text_center().text_color(c.text_secondary).child(text))
+            .child(div().flex().gap(px(8.)).pt(px(8.)).children(upload).children(edit))
             .into_any_element()
     }
 

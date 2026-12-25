@@ -1,7 +1,7 @@
 //! Puts Private Home Hub onto computers, and takes it away again.
 //!
-//! - [`install_app`] puts the app onto this computer. The file that people download is the app itself, which does this
-//!   when somebody opens it.
+//! - [`install_app`] puts the app onto this computer. The file that people download, see `hub-installer`, unpacks the app
+//!   and lets it do this.
 //! - [`set_up_hub`] puts a hub onto this computer, or onto another one in the same network, such as a Raspberry Pi.
 //! - [`take_away`] removes all programs from this computer.
 //!
@@ -17,7 +17,7 @@ mod ssh;
 #[cfg(windows)]
 mod windows;
 
-pub use app::{came_as_installer, has_hub, has_packages, install_app, is_installed, keep_entry, newer_app, take_away};
+pub use app::{has_hub, has_packages, install_app, is_installed, keep_entry, newer_app, take_away};
 pub use hub::{Done, Place, Stage, has_hub_for_here, has_hub_for_others, set_up_hub, sleeps, wake};
 pub use ssh::{Computer, host, likely_computer};
 

@@ -1,10 +1,6 @@
 //! Reads the texts of all crates. If this fails, `docs/wording.md` says why and what to write.
 
-use std::{
-    fmt::Write,
-    fs,
-    path::{Path, PathBuf},
-};
+use std::{fmt::Write, fs, path::Path};
 
 use hub_wording::{Language, Place, slips};
 
@@ -19,7 +15,7 @@ const RIGHT: [&str; 1] = ["Does not repeat"];
 fn nothing_sounds_like_an_ai() {
     let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("the folder of all crates");
     let mut report = String::new();
-    for file in sources(crates) {
+    for file in sources::sources(crates) {
         let name = file.strip_prefix(crates).unwrap_or(&file).to_string_lossy().replace('\\', "/");
         if EXCEPT.iter().any(|except| name.starts_with(except)) {
             continue;
@@ -40,21 +36,5 @@ fn nothing_sounds_like_an_ai() {
     assert!(report.is_empty(), "docs/wording.md says how to word these:\n\n{report}");
 }
 
-/// All source files, without tests.
-fn sources(folder: &Path) -> Vec<PathBuf> {
-    let mut found = Vec::new();
-    let mut open: Vec<PathBuf> =
-        fs::read_dir(folder).expect("a folder").flatten().map(|entry| entry.path().join("src")).collect();
-    while let Some(folder) = open.pop() {
-        for entry in fs::read_dir(&folder).into_iter().flatten().flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                open.push(path);
-            } else if path.extension().is_some_and(|end| end == "rs" || end == "js") && !path.ends_with("tests.rs") {
-                found.push(path);
-            }
-        }
-    }
-    found.sort();
-    found
-}
+#[path = "sources/mod.rs"]
+mod sources;

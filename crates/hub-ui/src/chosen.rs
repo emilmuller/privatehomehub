@@ -1,13 +1,12 @@
-//! Choosing several things at once, and doing something with all of them.
+//! Choosing several things at once.
 
 use std::{collections::HashSet, ops::Deref};
 
-use futures::{StreamExt, stream};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ClickEvent, ElementId, Hsla, Role, Window, div, px, white};
-use hub_client::{Error, Session};
-use hub_ui::{ActiveStyle, Button, Icon, StyledText, high};
 use uuid::Uuid;
+
+use crate::{ActiveStyle, Button, Icon, StyledText, high, motion::spring};
 
 #[derive(Default)]
 pub struct Chosen {
@@ -87,42 +86,8 @@ impl Chosen {
     }
 }
 
-/// Does something with every one, a few at a time. If it does not work for some, it is still done for the others. Says
-/// for which ones it worked.
-pub async fn each_of<F>(
-    session: Session,
-    ids: Vec<Uuid>,
-    call: impl Fn(Session, Uuid) -> F,
-) -> (Vec<Uuid>, Result<(), Error>)
-where
-    F: Future<Output = Result<(), Error>>,
-{
-    const AT_ONCE: usize = 6;
-    let calls = ids.into_iter().map(|id| {
-        let call = call(session.clone(), id);
-        async move { (id, call.await) }
-    });
-    let mut calls = stream::iter(calls).buffer_unordered(AT_ONCE);
-    let (mut done, mut all) = (Vec::new(), Ok(()));
-    while let Some((id, answer)) = calls.next().await {
-        match answer {
-            Ok(()) => done.push(id),
-            Err(error) => all = all.and(Err(error)),
-        }
-    }
-    (done, all)
-}
-
-/// The same, when it only matters whether it worked.
-pub async fn each<F>(session: Session, ids: Vec<Uuid>, call: impl Fn(Session, Uuid) -> F) -> Result<(), Error>
-where
-    F: Future<Output = Result<(), Error>>,
-{
-    each_of(session, ids, call).await.1
-}
-
 /// Rises from below while something is chosen, and says what can be done with it.
-pub fn bar(
+pub fn chosen_bar(
     count: usize,
     actions: impl FnOnce(&mut Window, &mut App) -> Vec<AnyElement>,
     on_none: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -130,7 +95,7 @@ pub fn bar(
     cx: &mut App,
 ) -> Option<AnyElement> {
     let style = cx.style();
-    let up = crate::motion::spring("actions", f32::from(count > 0), window, cx);
+    let up = spring("chosen", f32::from(count > 0), window, cx);
     if up < 0.01 {
         return None;
     }
@@ -142,7 +107,7 @@ pub fn bar(
     let count = *last.read(cx);
     let actions = actions(window, cx);
     let bar = div()
-        .id("actions")
+        .id("chosen")
         .occlude()
         .flex()
         .items_center()

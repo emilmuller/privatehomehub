@@ -3,8 +3,9 @@ use gpui_kit::{AnyElement, App, Context, Entity, Role, SharedString, Window, div
 use hub_app::{HomeLocation, HomeThemes, Part, Section};
 use hub_themes::{Choice, Season, Theme, When, themes};
 use hub_ui::{
-    ActiveStyle, Appearance, Button, Card, Icon, Notice, PAGE_WIDTH, Place, Segmented, StyledText, TextSize,
-    ThemePreview, Tick, Tone, home_place, page, page_width, row, smooth, switch, worn,
+    ActiveStyle, Appearance, Button, Card, Choice as Dropdown, Icon, Notice, PAGE_WIDTH, Picked, Pictured, Place,
+    ReadingFont, Segmented, StyledText, TextSize, ThemePreview, Tick, Tone, home_place, page, page_width, pt, row,
+    smooth, switch, worn,
 };
 use jiff::ZonedDateTime;
 
@@ -17,12 +18,15 @@ pub const APPEARANCE: Section = Section::new("appearance", "Appearance", Icon::N
 .parts(&[
     Part::of("Dark mode", Icon::Named("art")),
     Part::of("Text size", Icon::Named("text-size")),
+    Part::of("Reading font", Icon::Named("format")),
     Part::of("Seasonal themes", Icon::Named("art")),
     Part::of("Holiday themes", Icon::Named("art")),
 ]);
 
-/// How the app looks: a theme, light or dark, and how large text is.
+/// How the app looks: a theme, light or dark, and how large text is and in which font.
 struct AppearancePage {
+    /// The fonts of this computer, as soon as they are known.
+    fonts: Vec<SharedString>,
     previews: Vec<(&'static Theme, Entity<ThemePreview>)>,
     trouble: Option<SharedString>,
 }
@@ -34,8 +38,20 @@ impl AppearancePage {
     fn new(_: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.observe_global::<HomeLocation>(|_, cx| cx.notify()).detach();
         cx.observe_global::<HomeThemes>(|_, cx| cx.notify()).detach();
+        cx.observe_global::<ReadingFont>(|_, cx| cx.notify()).detach();
+        let system = cx.text_system().clone();
+        let fonts = cx.background_spawn(async move { ReadingFont::installed(&system) });
+        cx.spawn(async move |this, cx| {
+            let fonts = fonts.await;
+            this.update(cx, |this, cx| {
+                this.fonts = fonts;
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
         let previews = themes().iter().map(|theme| (theme, cx.new(|cx| ThemePreview::new(theme, cx)))).collect();
-        Self { previews, trouble: None }
+        Self { fonts: Vec::new(), previews, trouble: None }
     }
 
     fn choose(&mut self, change: impl FnOnce(&mut Choice), cx: &mut Context<Self>) {
@@ -132,7 +148,7 @@ impl AppearancePage {
         const MODES: [Appearance; 4] = [Appearance::System, Appearance::Sky, Appearance::Light, Appearance::Dark];
         let style = cx.style();
         let current = *cx.global::<Appearance>();
-        let words = match current {
+        let means = |mode: Appearance| match mode {
             Appearance::System => "Follows your system setting.",
             Appearance::Sky => "Light during the day, dark after sunset.",
             Appearance::Light => "Always light.",
@@ -142,22 +158,101 @@ impl AppearancePage {
         let pick =
             Segmented::new("mode", &["System", "Sunset to sunrise", "Light", "Dark"], selected, |index, _, cx| {
                 look::set_appearance(MODES[index], cx);
-            });
+            })
+            .notes(MODES.map(means));
         Card::new()
             .flush()
             .child(row(
                 Icon::Moon.size(px(24.)).text_color(style.colors.text_secondary),
                 "Mode",
-                words,
+                means(current),
                 vec![pick.into_any_element()],
                 true,
                 cx,
             ))
-            .child(self.text(cx))
             .children(self.takes_over(cx))
     }
 
-    fn text(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn text(&self, cx: &mut Context<Self>) -> Card {
+        let chosen = cx.global::<ReadingFont>().clone();
+        let on = chosen.everywhere;
+        let everywhere = chosen.name.is_some().then(|| {
+            let set = move |on, _: &mut Window, cx: &mut App| {
+                look::set_reading_font(ReadingFont { everywhere: on, ..cx.global::<ReadingFont>().clone() }, cx);
+            };
+            row(
+                div().w(px(24.)),
+                "Use for all text",
+                "Also changes buttons, lists and settings.",
+                vec![switch("everywhere", if on { "On" } else { "Off" }, on, cx, set).into_any_element()],
+                false,
+                cx,
+            )
+        });
+        Card::new().flush().child(self.size_of_text(cx)).child(self.reading_font(&chosen, cx)).children(everywhere)
+    }
+
+    /// Each font as a piece of text in it, and all others of this computer in a list.
+    fn reading_font(&self, chosen: &ReadingFont, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let style = cx.style();
+        let set = |name: Option<SharedString>, cx: &mut App| {
+            // Whoever goes back to the font of the system starts over.
+            let everywhere = name.is_some() && cx.global::<ReadingFont>().everywhere;
+            look::set_reading_font(ReadingFont { name, everywhere }, cx);
+        };
+        let own = ReadingFont::OWN.map(|(name, _)| (SharedString::from(name), name));
+        let samples = [(style.system_font.clone(), "System")].into_iter().chain(own).map(|(font, name)| {
+            let sample = div()
+                .flex_1()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .px(px(14.))
+                .py(px(12.))
+                .rounded(px(8.))
+                .bg(style.colors.subtle_hover)
+                .text_reading(&style)
+                .child(div().heading(&style, pt(29.)).font_family(font.clone()).child("Aa"))
+                .child(div().font_family(font).child("We could go on Saturday if it stays dry."));
+            (SharedString::from(name), sample.into_any_element())
+        });
+        let is_own = |name: &SharedString| ReadingFont::OWN.iter().position(|(own, _)| *own == name.as_ref());
+        let selected = chosen.name.as_ref().map_or(Some(0), |name| is_own(name).map(|place| place + 1));
+        let tiles = Pictured::new("reading-font", "Reading font", samples.collect(), selected, move |index, _, cx| {
+            set(index.checked_sub(1).map(|place| ReadingFont::OWN[place].0.into()), cx);
+        })
+        .notes(["Same as your other apps"].into_iter().chain(ReadingFont::OWN.map(|(_, about)| about)));
+        let others = (!self.fonts.is_empty()).then(|| {
+            let fonts = self.fonts.clone();
+            let place = chosen.name.as_ref().and_then(|name| fonts.iter().position(|font| font == name));
+            let options = fonts.iter().map(|name| Picked::from(name.clone()).font(name.clone())).collect();
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(12.))
+                .child(div().text_body(&style).child("Installed fonts"))
+                .child(
+                    Dropdown::new("installed-fonts", options, place)
+                        .placeholder("Choose a font")
+                        .width(px(260.))
+                        .on_pick(move |index, _, cx| set(fonts.get(index).cloned(), cx)),
+                )
+        });
+        div()
+            .child(row(
+                Icon::Named("format").size(px(24.)).text_color(style.colors.text_secondary),
+                "Reading font",
+                "For messages, emails, the assistant, posts and documents. Which font is easiest to read is different for \
+                 everyone, so try more than one.",
+                Vec::new(),
+                false,
+                cx,
+            ))
+            .child(div().flex().flex_col().gap(px(14.)).pl(px(56.)).pr(px(16.)).pb(px(16.)).child(tiles).children(others))
+    }
+
+    fn size_of_text(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         /// In percent, after the one of the system.
         const SIZES: [u16; 4] = [100, 115, 130, 150];
         let current = *cx.global::<TextSize>();
@@ -173,7 +268,7 @@ impl AppearancePage {
             "Text size",
             words,
             vec![pick.into_any_element()],
-            false,
+            true,
             cx,
         )
     }
@@ -322,6 +417,7 @@ impl Render for AppearancePage {
                         .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words))),
                 )
                 .child(self.mode(cx))
+                .child(self.text(cx))
                 .child(self.themes(window, cx))
                 .child(self.year(cx)),
             cx,

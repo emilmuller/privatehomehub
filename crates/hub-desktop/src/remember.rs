@@ -76,6 +76,7 @@ impl WayIn {
         let names = Self::all().iter().map(|way_in| way_in.name().into()).collect();
         let now = Self::all().iter().position(|way_in| *way_in == self).unwrap_or_default();
         Segmented::of("way-in", names, now, move |index, window, cx| pick(Self::all()[index], window, cx))
+            .notes(Self::all().iter().map(|way_in| way_in.words()))
     }
 
     /// What it means for somebody who shares this computer.
