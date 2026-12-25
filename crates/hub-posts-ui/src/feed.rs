@@ -45,6 +45,14 @@ enum Row {
     End,
 }
 
+/// On the way to the top.
+#[derive(Clone, Copy)]
+struct Rise {
+    since: Instant,
+    /// When it moved last.
+    last: Instant,
+}
+
 pub struct Feed {
     newest: Entity<Newest>,
     composer: Entity<Composer>,
@@ -59,7 +67,7 @@ pub struct Feed {
     /// Those that came while somebody was further down, with who wrote them.
     above: Vec<(Uuid, String)>,
     /// The way back to the top.
-    rises: Option<Instant>,
+    rises: Option<Rise>,
     /// Marked as new until somebody goes away and comes back.
     new: HashSet<Uuid>,
     /// When somebody went to another window.
@@ -136,7 +144,7 @@ impl Feed {
 
     fn go_up(&mut self, cx: &mut Context<Self>) {
         if !self.is_at_top() {
-            self.rises = Some(Instant::now());
+            self.rises = Some(Rise { since: Instant::now(), last: Instant::now() });
         }
         cx.notify();
     }
@@ -144,14 +152,17 @@ impl Feed {
     /// One step on the way to the top: fast at first, then gently to a stop.
     fn rise(&mut self, window: &Window, cx: &App) {
         const LONGEST: Duration = Duration::from_millis(900);
-        let Some(since) = self.rises else { return };
+        let Some(Rise { since, last }) = self.rises else { return };
         let far = -self.list.scroll_px_offset_for_scrollbar().y;
         if self.is_at_top() || since.elapsed() > LONGEST || cx.reduce_motion() {
             self.rises = None;
             self.list.scroll_to(ListOffset { item_ix: 0, offset_in_item: px(0.) });
             return;
         }
-        self.list.scroll_by(-(far * 0.22).max(px(6.)));
+        // As far on a fast screen as on a slow one.
+        let frames = last.elapsed().as_secs_f32().min(0.05) * 60.;
+        self.rises = Some(Rise { since, last: Instant::now() });
+        self.list.scroll_by(-(far * (1. - 0.78_f32.powf(frames))).max(px(6. * frames)));
         window.request_animation_frame();
     }
 
