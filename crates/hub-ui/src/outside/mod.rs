@@ -23,7 +23,7 @@ use crate::{
     ActiveStyle,
     live::{Live, NewStill},
     scene::{Down, show},
-    style::{Outside, Worn, worn},
+    style::{Outside, Worn, has_scene, worn},
 };
 use frost::{Cover, Frost, Lie, TITLE_BAR, frost};
 pub(crate) use frost::{Foot, MELTS};
@@ -38,7 +38,8 @@ pub struct Scene {
     pub people: Option<f32>,
 }
 
-/// The picture that a window is about: a photo of the family, or as long as there is none, the scene of the theme.
+/// The picture that a window is about: a photo of the family, or as long as there is none, the scene of the theme. It can
+/// also be [clear](Self::clear), and then the window looks like all others.
 pub struct Backdrop {
     window: WindowId,
     photo: Option<Scene>,
@@ -46,6 +47,8 @@ pub struct Backdrop {
     scene: Option<Shown>,
     /// The one of the theme before, until the new one covers it.
     last_scene: Option<Shown>,
+    /// Whether nothing is behind the page.
+    is_clear: bool,
     /// Whether it is about the scene and not about a photo. The theme may have none, until somebody chooses another.
     wants_scene: bool,
     /// Whether somebody is in, so that the scene is close.
@@ -159,7 +162,7 @@ impl Backdrop {
         let turning = cx.spawn_in(window, async move |this, cx| {
             cx.background_executor().timer(PATIENCE).await;
             this.update_in(cx, |this, window, cx| {
-                if this.photo.is_none() {
+                if this.photo.is_none() && !this.is_clear {
                     this.show_scene(window, cx);
                 }
             })
@@ -170,6 +173,7 @@ impl Backdrop {
             photo: None,
             scene: None,
             last_scene: None,
+            is_clear: false,
             wants_scene: false,
             is_home: false,
             before: None,
@@ -193,7 +197,7 @@ impl Backdrop {
             (None, None) => true,
             _ => false,
         };
-        if is_same {
+        if is_same && !std::mem::take(&mut self.is_clear) {
             return;
         }
         let is_sharper = self.photo.as_ref().zip(photo.as_ref()).is_some_and(|(now, new)| now.photo == new.photo);
@@ -235,8 +239,31 @@ impl Backdrop {
         cx.notify();
     }
 
+    /// Takes everything away, so that the window looks like all others.
+    pub fn clear(&mut self, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.is_clear, true) {
+            return;
+        }
+        self.wants_scene = false;
+        self.before = self.photo.take();
+        self.turn += 1;
+        if let Some(old) = cx.default_global::<Frosted>().0.remove(&self.window) {
+            old.gone(cx);
+        }
+        self.turning = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(ARRIVE).await;
+            this.update(cx, |this, cx| {
+                (this.before, this.scene, this.last_scene) = (None, None, None);
+                cx.notify();
+            })
+            .ok();
+        });
+        cx.notify();
+    }
+
     /// Shows the scene of the theme at once, until there is a photo.
     pub fn show_scene(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.is_clear = false;
         self.turning = Task::ready(());
         self.wants_scene = true;
         let scene = &worn(cx).scene;
@@ -382,6 +409,15 @@ impl Render for Backdrop {
                 false => layer.opacity(0.).into_any_element(),
             }
         });
+        if self.is_clear {
+            let goes = move |this: gpui_kit::Div, t: f32| this.opacity(1. - t);
+            let last = div().absolute().inset_0().overflow_hidden().children(scenes).children(before);
+            return last.with_animation(("clear", self.turn), Animation::new(ARRIVE), goes).into_any_element();
+        }
+        if !has_photo && !has_scene(cx) {
+            return div().into_any_element();
+        }
+        // So that the words in the title bar read well.
         const SHADE: f32 = 128.;
         let shade = div().absolute().top_0().left_0().right_0().h(px(SHADE)).bg(linear_gradient(
             180.,
@@ -398,10 +434,12 @@ impl Render for Backdrop {
                 None => this.bottom_0(),
             })
             .overflow_hidden()
-            .bg(cx.style().by_night(cx).colors.window)
+            // A scene takes a moment. A photo without one behind it fades in over the page.
+            .when(has_scene(cx), |this| this.bg(cx.style().by_night(cx).colors.window))
             .children(scenes)
             .children(before)
             .children(photo)
             .child(shade)
+            .into_any_element()
     }
 }

@@ -2,10 +2,12 @@
 //!
 //! [`page`] holds the places and fetches their forecasts. [`stage`] shows one of them: [`living`] is the sky behind
 //! everything, [`front`] what the weather is like at the moment that [`time`] says, and [`week`] and [`strip`] are the
-//! days and the hours to go to another one. [`table`] has all of it in numbers.
+//! days and the hours to go to another one. [`table`] has all of it in numbers, and [`on_home`](mod@on_home) the few that
+//! Home shows.
 
 mod front;
 mod living;
+mod on_home;
 mod page;
 mod stage;
 mod strip;
@@ -20,6 +22,7 @@ use std::time::Duration;
 use gpui_kit::{Context, Task};
 use hub_app::Section;
 use hub_ui::Icon;
+pub use on_home::on_home;
 pub use words::{icon, warmth};
 
 /// What the hub says when there is a new forecast, or home is somewhere else, or somebody changed a calendar.

@@ -118,8 +118,9 @@ pub fn pane(radius: Pixels) -> impl IntoElement {
         |_, _, _| {},
         move |bounds, (), window, cx| {
             let radii = Corners::all(radius);
-            if !has_scene(cx) {
-                let c = &cx.style().colors;
+            let style = cx.style();
+            if !style.on_photo {
+                let c = &style.colors;
                 return window.paint_quad(quad(bounds, radii, c.card, px(1.), c.card_border, BorderStyle::Solid));
             }
             let light = linear_gradient(
