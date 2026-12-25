@@ -178,8 +178,7 @@ impl AppearancePage {
 
     /// How much of the desktop shows through windows.
     fn transparency(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        const ALL: [Transparency; 4] =
-            [Transparency::High, Transparency::Medium, Transparency::Low, Transparency::Off];
+        const ALL: [Transparency; 4] = [Transparency::High, Transparency::Medium, Transparency::Low, Transparency::Off];
         if !can_see_through_windows() {
             return None;
         }

@@ -173,7 +173,7 @@ fn together(mut parts: Vec<Part>) -> Vec<Part> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pane::{Behind, Edge, Glass, Light, Range, Shadow};
+    use crate::pane::{Behind, Edge, Glass, Light, Range, Shadow, Through};
 
     fn pane(place: [f32; 4], blur: f32) -> Pane {
         let glass = Glass {
@@ -184,7 +184,7 @@ mod tests {
             tint: [0.; 4],
             ground: [0.; 4],
             range: Range::Whole,
-            vivid: 1.,
+            through: Through::WHOLE,
             edge: Edge { width: 8., height: 8., base: 4., ..Edge::default() },
             outline: 0.,
             shadow: Shadow::default(),

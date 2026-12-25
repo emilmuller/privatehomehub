@@ -59,11 +59,11 @@ use windows::{
 use windows_numerics::{Vector2, Vector3};
 
 use self::{
-    effects::{blur, factory, given, vivid},
+    effects::{blur, factory, given, through},
     private::Others,
     rim::{Rim, as_it_is},
 };
-use crate::Edge;
+use crate::{Edge, Through};
 
 /// How the glass of a window looks. Lengths are in pixels of the screen.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -75,8 +75,8 @@ pub struct Look {
     /// How soft what is behind becomes, in the middle and at the edge, as the standard deviation of a blur.
     pub blur: f32,
     pub edge_blur: f32,
-    /// 1 leaves colors as they are, and 2 is the most there is.
-    pub vivid: f32,
+    /// What the middle does to it. At the edge everything has its true colors.
+    pub through: Through,
     /// How dark the shadow is in its corners, where 1 goes with the one that Windows gives to the window in use.
     pub shadow: f32,
 }
@@ -265,7 +265,7 @@ impl Layers {
         let mut rim = None;
         if band >= 1. {
             glass.SetClip(&compositor.CreateGeometricClipWithGeometry(&shape)?)?;
-            let edge = Rim::new(compositor, others, look.radius, &look.edge, look.edge_blur, look.vivid)?;
+            let edge = Rim::new(compositor, others, look.radius, &look.edge, look.edge_blur)?;
             glass.Children()?.InsertAtTop(&edge.all)?;
             // Outside of our corners is the screen as it is, over what Windows draws at the top of a window by itself.
             let outside = compositor.CreateContainerVisual()?;
@@ -285,7 +285,7 @@ impl Layers {
 
         let screen = compositor.CreateVisualSurface()?;
         screen.SetSourceVisual(others)?;
-        let effect = blur("Blur", look.blur.max(0.1), vivid("Vivid", look.vivid, given("Screen")));
+        let effect = through("Through", look.through, blur("Blur", look.blur.max(0.1), given("Screen")));
         let brush = factory(compositor, &effect)?.CreateBrush()?;
         brush.SetSourceParameter(&HSTRING::from("Screen"), &as_it_is(compositor, &screen)?)?;
         let seen = compositor.CreateSpriteVisual()?;

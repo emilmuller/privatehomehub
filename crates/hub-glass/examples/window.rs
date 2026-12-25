@@ -296,7 +296,14 @@ mod shows {
     fn look() -> Look {
         // As on a screen with 1.5 pixels for each unit.
         let edge = Edge { width: 18., height: 20., base: 12., apart: 0.05, shine: 0., sky: 0. }.times(1.5);
-        Look { radius: 30., edge, blur: 30., edge_blur: 1., vivid: 1.5, shadow: 1. }
+        Look {
+            radius: 30.,
+            edge,
+            blur: 30.,
+            edge_blur: 1.,
+            through: Through { light: 0.35, color: 1.25, toward: 0.18 },
+            shadow: 1.,
+        }
     }
 
     /// The part of the window that is seen, on the board.
@@ -360,9 +367,9 @@ mod shows {
             println!("  corner lower right, outward {:?}", steps.map(|far| at(right - 9 + far, bottom - 9 + far)));
         }
 
-        // How well it keeps up. Each point of the board says where it is, and the blur leaves that as it is. More vivid
+        // How well it keeps up. Each point of the board says where it is, and the blur leaves that as it is. Other
         // colors would say another place.
-        glass.change(Look { vivid: 1., ..look() })?;
+        glass.change(Look { through: Through::WHOLE, ..look() })?;
         paint(below, where_it_is);
         let mut worst = [0_i32; 2];
         let mut late = 0;

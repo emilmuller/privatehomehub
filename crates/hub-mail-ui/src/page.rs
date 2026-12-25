@@ -27,8 +27,8 @@ use hub_client::{
 use hub_ui::{
     ActiveStyle, AfterClick, Button, Edge, Field, Icon, Kind as Look, ListKey, ListKeys, Notice, PATIENCE, Picked,
     RightClickMenu, Rows, Scrolls, Segmented, Side, StyledText, Tone, Toolbar, Turn, high, list_title, menu,
-    motion::Rise, open_menu, page_bounds, page_width, progress_ring, screen, share_ring, side, side_heading, side_icon,
-    side_item, side_item_with, side_title, smooth, wide, with_bar, with_list,
+    motion::Rise, on_page, open_menu, page_bounds, page_width, progress_ring, screen, share_ring, side, side_heading,
+    side_icon, side_item, side_item_with, side_title, smooth, wide, with_bar, with_list,
 };
 use jiff::{Timestamp, ZonedDateTime};
 use uuid::Uuid;
@@ -660,9 +660,9 @@ impl MailPage {
             Button::icon_only("back-to-list", Icon::Back, "Back").on_click(cx.listener(|this, _, _, cx| this.close(cx)))
         };
         let toolbar = match &self.writing {
-            Some(_) if self.here == Here::Drafts => Toolbar::new("Draft").inner().bare(),
-            Some(_) => Toolbar::new("New email").inner().bare(),
-            None => Toolbar::new("").inner().bare(),
+            Some(_) if self.here == Here::Drafts => Toolbar::new("Draft").inner(),
+            Some(_) => Toolbar::new("New email").inner(),
+            None => Toolbar::new("").inner(),
         };
         let toolbar = if is_alone { toolbar.lead(back()) } else { toolbar };
         if self.lists_drafts(cx) {
@@ -822,11 +822,11 @@ impl Render for MailPage {
             Loaded::Ready(mailboxes) => mailboxes.clone(),
             waiting => {
                 let waiting = div().p(px(28.)).w_full().child(waiting.show(cx, |_| div().into_any_element()));
-                return screen(Toolbar::new(MAIL.name).bare(), waiting, cx);
+                return screen(Toolbar::new(MAIL.name), waiting, cx);
             }
         };
         if mailboxes.is_empty() {
-            return screen(Toolbar::new(MAIL.name).bare(), self.welcome(cx), cx);
+            return screen(Toolbar::new(MAIL.name), self.welcome(cx), cx);
         }
         let is_wide = page_width(window, cx) >= wide(THREE);
         let is_searching = !self.words(cx).is_empty();
@@ -845,7 +845,7 @@ impl Render for MailPage {
             true => {
                 let list = self.list(&mailboxes, false, cx);
                 let pane = self.pane(false, window, cx);
-                side("mail-list", Edge::Left, LIST, list, cx).lay(pane, cx).into_any_element()
+                side("mail-list", Edge::Left, LIST, list, cx).is_page().lay(pane, cx).into_any_element()
             }
             false if shows_one => self.pane(true, window, cx),
             false => div().size_full().child(self.list(&mailboxes, true, cx)).into_any_element(),

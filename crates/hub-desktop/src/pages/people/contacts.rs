@@ -26,8 +26,8 @@ use hub_client::{
 use hub_day_ui::{Today, noticed_by};
 use hub_ui::{
     ActiveStyle, Avatar, Button, Chosen, Edge, Field, Icon, Kind, ListKey, ListKeys, Notice, Picked, Scrolls,
-    StyledText, Tone, Toolbar, chosen_bar, high, list_room, list_title, menu, motion::Rise, open_menu, page_width,
-    screen, shortcut, side, smooth, with_bar,
+    StyledText, Tone, Toolbar, chosen_bar, high, list_room, list_title, menu, motion::Rise, on_page, open_menu,
+    page_width, screen, shortcut, side, smooth, with_bar,
 };
 use uuid::Uuid;
 
@@ -422,7 +422,11 @@ impl ContactsPage {
             .child(smooth("noticed").in_gap(px(10.)).children(noticed))
             .child(smooth("said").in_gap(px(10.)).children(trouble.or(imported)));
         let here = self.selected(shown).map(|contact| contact.id);
-        let list = div().size_full().flex().flex_col().child(head).child(above);
+        let whole = div().size_full().flex().flex_col();
+        let rest = whole.child(above.pt(px(12.))).child(div().flex_1().min_h_0().child(self.rows(shown, cx)));
+        // Beside another page, the list lies on one of its own already.
+        let rest = if is_alone { on_page(rest) } else { rest };
+        let list = div().size_full().flex().flex_col().child(head).child(div().flex_1().min_h_0().child(rest));
         self.keys
             .over(list, rows, here.as_ref(), Self::keys(cx), cx)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
@@ -432,7 +436,6 @@ impl ContactsPage {
                     this.choose_all(cx);
                 }
             }))
-            .child(div().flex_1().min_h_0().child(self.rows(shown, cx)))
             .into_any_element()
     }
 
@@ -735,7 +738,7 @@ impl Render for ContactsPage {
                         let list = self.list(&shown, false, cx);
                         let beside = self.beside(&shown, cx);
                         let beside = div().relative().size_full().child(beside).children(choices.take());
-                        side("contacts", Edge::Left, LIST, list, cx).lay(beside, cx).into_any_element()
+                        side("contacts", Edge::Left, LIST, list, cx).is_page().lay(beside, cx).into_any_element()
                     }
                     false if is_open => self.beside(&shown, cx),
                     false => self.list(&shown, true, cx),

@@ -453,8 +453,10 @@ impl Style {
             cx.observe_window_appearance(window, again),
             // Some settings change without any signal, but nobody can change them without leaving the window.
             cx.observe_window_activation(window, move |this, window, cx| {
-                if window.is_window_active() {
-                    again(this, window, cx);
+                match window.is_window_active() {
+                    true => again(this, window, cx),
+                    // It steps back a little.
+                    false => system::dress(cx.style().dark, window, cx),
                 }
             }),
             cx.observe_global_in::<Appearance>(window, again),

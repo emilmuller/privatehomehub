@@ -417,7 +417,7 @@ impl Render for OldTalk {
                 Some(_) => div().text_body(&cx.style()).child("This chat no longer exists.").into_any_element(),
                 None => progress_ring("opening-old", px(30.), cx).into_any_element(),
             });
-            return screen(Toolbar::new(MESSAGES.name).bare(), words, cx).into_any_element();
+            return screen(Toolbar::new(MESSAGES.name), words, cx).into_any_element();
         };
         let title = chat.title.clone();
         let toolbar = Toolbar::new(chat.title.clone())

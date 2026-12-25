@@ -605,8 +605,8 @@ impl WeatherPage {
         let nothing =
             nothing.map(|nothing| div().absolute().inset_0().flex().items_center().justify_center().child(nothing));
         let toolbar = over_photo(cx, |cx| match spot {
-            Some(spot) => self.toolbar(spot, cx).bare(),
-            None => Toolbar::new("Weather").bare(),
+            Some(spot) => self.toolbar(spot, cx),
+            None => Toolbar::new("Weather"),
         });
         // Before anything is known, there are only the sky and the ring.
         let stage = spot.map(|_| self.stage.clone().cached(StyleRefinement::default().absolute().inset_0()));

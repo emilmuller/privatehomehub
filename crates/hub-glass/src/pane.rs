@@ -21,8 +21,7 @@ pub struct Glass {
     /// What is behind it where the window has nothing, such as in a menu that reaches beyond the window.
     pub ground: [f32; 4],
     pub range: Range,
-    /// 1 leaves colours as they are, and more makes them more vivid.
-    pub vivid: f32,
+    pub through: Through,
     pub edge: Edge,
     /// How dark the thin line around the glass is, which it needs in front of something as light as itself.
     pub outline: f32,
@@ -91,6 +90,48 @@ impl Edge {
 /// How much glass slows down light.
 pub const INDEX: f32 = 1.5;
 
+/// What the frosted part of a pane does to what is behind it. Words are read by light and dark, so there a pane has to be
+/// calm. Colours can stay, and those are what tells people that they are looking through something.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Through {
+    /// How much of the difference between light and dark is left.
+    pub light: f32,
+    /// How much of the colours. More than 1 makes them more vivid.
+    pub color: f32,
+    /// What everything gets closer to the less `light` there is, from 0 for black to 1 for white.
+    pub toward: f32,
+}
+
+impl Through {
+    /// Leaves everything as it is.
+    pub const WHOLE: Self = Self { light: 1., color: 1., toward: 0. };
+
+    /// All of light and dark, with colours that are this vivid.
+    pub fn vivid(color: f32) -> Self {
+        Self { color, ..Self::WHOLE }
+    }
+
+    /// What it makes of a colour.
+    pub fn of(&self, color: [f32; 3]) -> [f32; 3] {
+        let grey: f32 = color.iter().zip(LUMINANCE).map(|(part, share)| part * share).sum();
+        let calm = self.toward + (grey - self.toward) * self.light;
+        color.map(|part| (calm + (part - grey) * self.color).clamp(0., 1.))
+    }
+
+    /// The same as numbers for someone who mixes colours: how much of each part goes into red, into green and into blue,
+    /// and what is added to all three.
+    pub fn mix(&self) -> ([[f32; 3]; 3], f32) {
+        let into = |part: usize| {
+            let own = |from| if from == part { self.color } else { 0. };
+            std::array::from_fn(|from| own(from) + LUMINANCE[from] * (self.light - self.color))
+        };
+        ([0, 1, 2].map(into), self.toward * (1. - self.light))
+    }
+}
+
+/// How bright red, green and blue are for people.
+const LUMINANCE: [f32; 3] = [0.2126, 0.7152, 0.0722];
+
 /// How much of the light behind the glass comes through, as relative luminance. It is what the contrast of words is
 /// worked out from, so words that read well on both ends read well on everything.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -133,6 +174,7 @@ pub struct Pane {
     tint: [f32; 4],
     ground: [f32; 4],
     tone: [f32; 4],
+    through: [f32; 4],
     edge: [f32; 4],
     shadow: [f32; 4],
     light: [f32; 4],
@@ -152,14 +194,15 @@ impl Pane {
         };
         let Shadow { down, blur, dark } = glass.shadow;
         let Light { at, reach, bright, color } = glass.light;
-        let edge = glass.edge;
+        let (edge, through) = (glass.edge, glass.through);
         Self {
             place,
             clip,
             corners: glass.corners,
             tint: glass.tint,
             ground: glass.ground,
-            tone: [most, least, glass.vivid, halved(glass.blur)],
+            tone: [most, least, 0., halved(glass.blur)],
+            through: [through.light, through.color, through.toward, 0.],
             edge: [edge.width.max(0.001), edge.height, edge.base, edge.shine],
             shadow: [down, blur.max(0.001), dark, glass.outline],
             light: [at[0], at[1], reach, bright],
@@ -205,4 +248,22 @@ impl Pane {
 pub(crate) struct Step {
     pub size: [f32; 2],
     pub filled: [f32; 2],
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_numbers_of_what_comes_through_say_the_same() {
+        let through = Through { light: 0.4, color: 0.9, toward: 1. };
+        let (mix, more) = through.mix();
+        for color in [[0.4, 0.5, 0.6], [0.7, 0.4, 0.5]] {
+            let mixed = mix.map(|from| from.iter().zip(color).map(|(share, part)| share * part).sum::<f32>() + more);
+            for (one, other) in mixed.into_iter().zip(through.of(color)) {
+                assert!((one - other).abs() < 1e-5, "{color:?} becomes {mixed:?} and {:?}", through.of(color));
+            }
+        }
+        assert_eq!(Through::WHOLE.of([0.2, 0.4, 0.6]).map(|part| (part * 100.).round()), [20., 40., 60.]);
+    }
 }

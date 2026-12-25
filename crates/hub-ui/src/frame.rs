@@ -272,7 +272,6 @@ impl Toolbar {
         self.places = Some(name.into());
         self
     }
-
 }
 
 /// A step of the path to a page, see [`Toolbar::inside`].

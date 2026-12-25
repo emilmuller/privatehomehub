@@ -28,7 +28,7 @@ mod looks {
     use std::sync::Arc;
 
     use anyhow::{Context as _, Result};
-    use hub_glass::{Behind, Edge, Glass, Light, Painter, Pane, Range, Shadow, Target};
+    use hub_glass::{Behind, Edge, Glass, Light, Painter, Pane, Range, Shadow, Target, Through};
     use image::RgbaImage;
 
     const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -42,7 +42,7 @@ mod looks {
             tint: [0.10, 0.11, 0.14, 0.30],
             ground: [0.12, 0.13, 0.16, 1.],
             range: Range::AtMost(0.115),
-            vivid: 1.35,
+            through: Through::vivid(1.35),
             edge: Edge { width: 16., height: 18., base: 10., apart: 0.06, shine: 0.75, sky: 0.7 }.times(unit),
             outline: 0.18,
             shadow: Shadow { down: 10. * unit, blur: 16. * unit, dark: 0.42 },
@@ -70,7 +70,7 @@ mod looks {
         };
         let lens = Glass { blur: 0., range: Range::Whole, tint: [0.; 4], ..dark(unit, 60.) };
         let edge = Edge { width: 44., height: 46., base: 20., apart: 0.06, shine: 0.9, sky: 0.8 }.times(unit);
-        let lens = Glass { edge, vivid: 1.05, ..lens };
+        let lens = Glass { edge, through: Through::vivid(1.05), ..lens };
         let lit = Light { at: [30. * unit, 24. * unit], reach: 90. * unit, bright: 0.7, color: [1.; 3] };
         let button = Glass { light: lit, tint: [0.1, 0.45, 0.95, 0.55], ..dark(unit, 18.) };
         let first = vec![

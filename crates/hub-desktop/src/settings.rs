@@ -4,8 +4,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyView, Context, SharedString, Window, div, px};
 use hub_app::{InTab, Section};
 use hub_ui::{
-    ActiveStyle, Icon, ListKey, ListKeys, Platform, Scrolls, StyledText, page_bounds, side_heading, turns,
-    wide, window_menu_button,
+    ActiveStyle, Icon, ListKey, ListKeys, Platform, Scrolls, StyledText, page_bounds, side_heading, turns, wide,
+    window_menu_button,
 };
 
 use crate::sections::{SETTINGS, SETTINGS_FOR};

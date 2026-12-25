@@ -478,7 +478,8 @@ mod tests {
     #[test]
     fn colors_go_by_the_ground() {
         for dark in [false, true] {
-            let style = Style::new(Platform::Windows, dark, Accent::from_one(rgb(0x0067c0).into()), &themes()[0], None, &[]);
+            let style =
+                Style::new(Platform::Windows, dark, Accent::from_one(rgb(0x0067c0).into()), &themes()[0], None, &[]);
             let c = &style.colors;
             for ink in [c.text, c.text_secondary, c.text_tertiary, c.accent_text] {
                 assert_eq!(Lines::of(ink, &style), Lines::Two(c.accent_text), "{ink:?}, dark: {dark}");

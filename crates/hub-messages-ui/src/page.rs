@@ -332,7 +332,7 @@ impl Messages {
             .on_click(|_, window, cx| NewMeeting::ask(window, cx));
         let new = div().flex().when(*cx.global::<HubIs>() == HubIs::There, |this| this.child(new_meeting)).child(new);
         let title = match self.is_narrow {
-            true => Toolbar::new(MESSAGES.name).bare().right(new).into_any_element(),
+            true => Toolbar::new(MESSAGES.name).right(new).into_any_element(),
             false => side_title(MESSAGES.name, new, window, cx).into_any_element(),
         };
         let on_key = || {
@@ -1060,7 +1060,7 @@ impl Render for Messages {
                 screen(header, open.clone(), cx).into_any_element()
             }
             Beside::Nothing => {
-                let toolbar = Toolbar::new(if shows_list { "" } else { MESSAGES.name }).bare();
+                let toolbar = Toolbar::new(if shows_list { "" } else { MESSAGES.name });
                 let toolbar = if shows_list { toolbar.inner() } else { toolbar };
                 screen(toolbar, self.welcome(cx), cx).into_any_element()
             }

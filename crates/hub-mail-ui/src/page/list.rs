@@ -96,7 +96,7 @@ impl MailPage {
         let chips: Vec<_> = chips.collect();
         let chips = (!chips.is_empty()).then(|| div().flex().flex_wrap().gap(px(6.)).children(chips));
         let head = match is_alone {
-            true => Toolbar::new(title).inner().bare().right(div().children(filter)).into_any_element(),
+            true => Toolbar::new(title).inner().right(div().children(filter)).into_any_element(),
             false => list_title(title, div().children(filter), cx).into_any_element(),
         };
         let kinds = match place {
@@ -122,7 +122,6 @@ impl MailPage {
             .size_full()
             .flex()
             .flex_col()
-            .child(head)
             .child(
                 div()
                     .flex()
@@ -130,6 +129,7 @@ impl MailPage {
                     .flex_none()
                     .gap(px(10.))
                     .px(px(12.))
+                    .pt(px(12.))
                     .pb(px(8.))
                     .child(Field::new(&self.search, "Search mail").bare().icon(Icon::Search))
                     .child(smooth("filter-chips").in_gap(px(10.)).children(chips))
@@ -138,6 +138,9 @@ impl MailPage {
                     .child(smooth("mail-needs").in_gap(px(10.)).children(needs)),
             )
             .child(div().flex_1().min_h_0().child(content));
+        // Beside another page, the list lies on one of its own already.
+        let content = if is_alone { on_page(content) } else { content };
+        let content = div().size_full().flex().flex_col().child(head).child(div().flex_1().min_h_0().child(content));
         let on_key = cx.listener(|this, key: &ListKey, window, cx| this.on_key(*key, window, cx));
         self.keys
             .around(div(), self.rows(cx), move |key, window, cx| on_key(&key, window, cx))

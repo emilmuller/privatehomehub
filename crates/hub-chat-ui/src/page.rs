@@ -19,8 +19,8 @@ use hub_client::protocol::{
     projects::{Project, ProjectChange},
 };
 use hub_ui::{
-    ActiveStyle, AfterClick, Button, Icon, Kind, Notice, Tone, Toolbar, Turn, list_room, page_bounds, page_width,
-    smooth as smooth_box, wide, with_list,
+    ActiveStyle, AfterClick, Button, Icon, Kind, Notice, Tone, Toolbar, Turn, list_room, on_page, page_bounds,
+    page_width, smooth as smooth_box, wide, with_list,
 };
 use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
@@ -645,7 +645,7 @@ impl Page {
         let has_model = !matches!(self.shown, Shown::Tasks) && (is_start || !is_narrow);
         // Where something new begins there is nothing to say yet, and the project has its name in the middle.
         let mut toolbar = match is_start {
-            true => Toolbar::new("").places("Chats").bare(),
+            true => Toolbar::new("").places("Chats"),
             false => Toolbar::new(title),
         };
         if self.place == Place::Window {
@@ -709,7 +709,7 @@ impl Render for Page {
             }
         }
         if let Some(setup) = &self.setup {
-            let setup = div().flex_1().min_h_0().child(setup.clone());
+            let setup = div().flex_1().min_h_0().child(on_page(setup.clone()));
             return pane.child(Toolbar::new(ASSISTANT.name)).child(setup);
         }
         let main = match &self.shown {
@@ -718,7 +718,7 @@ impl Render for Page {
         };
         let room = self.room(window, cx);
         let main = self.with_preview(main, room, window, cx);
-        let pane = pane.child(self.toolbar(window, cx)).child(div().flex_1().min_h_0().w_full().child(main));
+        let pane = pane.child(self.toolbar(window, cx)).child(div().flex_1().min_h_0().w_full().child(on_page(main)));
         match self.place {
             Place::Window => {
                 let list = self.list(window, cx);

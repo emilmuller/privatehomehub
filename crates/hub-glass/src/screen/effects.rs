@@ -15,6 +15,8 @@ use windows::{
     core::{GUID, HSTRING, Interface, PCWSTR, Result, implement},
 };
 
+use crate::Through;
+
 enum Value {
     Number(f32),
     Numbers(Vec<f32>),
@@ -89,6 +91,8 @@ pub fn given(name: &str) -> IGraphicsEffectSource {
 /// How exact Direct2D blurs, and what it does at the edge.
 const BALANCED: u32 = 1;
 const HARD: u32 = 1;
+/// Colors that are multiplied with their alpha.
+const MULTIPLIED: u32 = 1;
 
 /// `by` is the standard deviation. What is beyond the edge of the picture looks like the edge.
 pub fn blur(name: &str, by: f32, from: IGraphicsEffectSource) -> IGraphicsEffectSource {
@@ -96,9 +100,17 @@ pub fn blur(name: &str, by: f32, from: IGraphicsEffectSource) -> IGraphicsEffect
     effect(name, 0x1feb6d69_2fe6_4ac9_8c58_1d7f93e7a6a5, values, vec![from])
 }
 
-/// 1 leaves colors as they are, and 2 is the most there is.
-pub fn vivid(name: &str, by: f32, from: IGraphicsEffectSource) -> IGraphicsEffectSource {
-    effect(name, 0x5cb2d9cf_327d_459f_a0ce_40c0b2086bf7, vec![Value::Number(by)], vec![from])
+pub fn through(name: &str, through: Through, from: IGraphicsEffectSource) -> IGraphicsEffectSource {
+    let (mix, more) = through.mix();
+    // A row for each part of what comes in, with red, green, blue and alpha of what comes out. What is added goes along with
+    // alpha, so that nothing is added where there is nothing.
+    let mut rows = [[0.; 4]; 5];
+    for (from, row) in rows.iter_mut().take(3).enumerate() {
+        *row = [mix[0][from], mix[1][from], mix[2][from], 0.];
+    }
+    rows[3] = [more, more, more, 1.];
+    let values = vec![Value::Numbers(rows.concat()), Value::Choice(MULTIPLIED), Value::Yes(true)];
+    effect(name, 0x921f03d6_641c_47df_852d_b4bb6153ae11, values, vec![from])
 }
 
 pub fn flood(name: &str, color: [f32; 4]) -> IGraphicsEffectSource {

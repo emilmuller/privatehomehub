@@ -14,8 +14,8 @@ use hub_elements_ui::{Additions, additions};
 use hub_files_ui::{Shown, choose_picture, photos_of};
 use hub_messages_ui::{ShareWith, WhereIs, can_write_to, write_to};
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Changeable, Icon, Notice, Scrolls, StyledText, Tone, Toolbar, flyout, pt, smooth,
-    switch,
+    ActiveStyle, Avatar, Button, Changeable, Icon, Notice, Scrolls, StyledText, Tone, Toolbar, flyout, pt, screen,
+    smooth, switch,
 };
 use jiff::{Unit, ZonedDateTime, civil::Date, tz::TimeZone};
 use uuid::Uuid;
@@ -468,17 +468,15 @@ impl Render for Person {
             true => toolbar.inner().places(HomePeople::name(self.id, cx).unwrap_or(PEOPLE.name).to_owned()),
             false => toolbar,
         };
-        div().size_full().flex().flex_col().child(toolbar).child(
-            div()
-                .id("person")
-                .flex_1()
-                .min_h_0()
-                .scrolls()
-                .px(px(32.))
-                .pt(px(8.))
-                .pb(px(32.))
-                .child(div().max_w(px(760.)).mx_auto().child(body)),
-        )
+        let page = div()
+            .id("person")
+            .size_full()
+            .scrolls()
+            .px(px(32.))
+            .pt(px(24.))
+            .pb(px(32.))
+            .child(div().max_w(px(760.)).mx_auto().child(body));
+        screen(toolbar, page, cx)
     }
 }
 

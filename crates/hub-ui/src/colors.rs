@@ -13,6 +13,7 @@
 //! calendar, a face, a photo, an icon.
 
 use gpui_kit::{Hsla, Rgba, rgba};
+use hub_glass::Through;
 use hub_themes::Tones;
 
 use crate::{
@@ -109,15 +110,38 @@ pub(crate) const GROUND_BY_NIGHT: f32 = 0.03;
 /// And never darker than this by day.
 pub(crate) const GROUND_BY_DAY: f32 = 0.78;
 
-/// The ground on which words are the hardest to read, which they are all checked against: white behind a window at night,
-/// or black by day. Without anything to see through it, that is the ground of a scene.
+/// The ground on which words are the hardest to read, which they are all checked against: what a window looks like with
+/// the worst color behind it. Without anything to see through it, that is the ground of a scene.
 fn hardest(tone: Hsla, dark: bool, through: Option<Transparency>) -> Hsla {
     if let Some(much) = through {
-        return over(tone.opacity(much.tone(dark)), rgb(if dark { WHITE } else { BLACK }));
+        let (tone, through) = clear_tone(tone, dark, much);
+        return worst(tone, dark, &through);
     }
     let light = if dark { GROUND_BY_NIGHT } else { GROUND_BY_DAY };
     let part = 1.055 * light.powf(1. / 2.4) - 0.055;
     Rgba { r: part, g: part, b: part, a: 1. }.into()
+}
+
+/// The tone of a window that one sees through. A theme that is very light at night or very dark by day covers a little more
+/// than people have chosen, so that black and white words still read well on it.
+pub(crate) fn clear_tone(tone: Hsla, dark: bool, much: Transparency) -> (Hsla, Through) {
+    let words = rgb(if dark { WHITE } else { BLACK });
+    let (mut covers, through) = much.of_glass(dark);
+    while covers < 1. && contrast(words, worst(tone.opacity(covers), dark, &through)) < 8.6 {
+        covers += 0.01;
+    }
+    (tone.opacity(covers.min(1.)), through)
+}
+
+/// What is left of the color on which words are the hardest to read. It is one of those that have all or nothing of red,
+/// green and blue, because everything else ends up between them.
+fn worst(tone: Hsla, dark: bool, through: &Through) -> Hsla {
+    let seen = (0..8).map(|color| {
+        let [r, g, b] = through.of([1, 2, 4].map(|part| if color & part != 0 { 1. } else { 0. }));
+        over(tone, Rgba { r, g, b, a: 1. }.into())
+    });
+    let by_light = |a: &Hsla, b: &Hsla| luminance(*a).total_cmp(&luminance(*b));
+    if dark { seen.max_by(by_light) } else { seen.min_by(by_light) }.unwrap_or(tone)
 }
 
 /// What words stand on, at its worst. A theme can have a tone that is even harder than the ground.
@@ -293,7 +317,7 @@ impl Colors {
 fn readable(dark: bool, ground: Hsla, opacity: f32, least: f32) -> f32 {
     let ink = if dark { WHITE } else { BLACK };
     let mut opacity = opacity;
-    while opacity < 0.9 && contrast(over(clear(ink, opacity), ground), ground) < least {
+    while opacity < 0.96 && contrast(over(clear(ink, opacity), ground), ground) < least {
         opacity += 0.01;
     }
     opacity
@@ -385,7 +409,10 @@ mod tests {
             for platform in [Platform::Windows, Platform::MacOs, Platform::Gnome] {
                 for (dark, through) in [false, true].into_iter().flat_map(|dark| THROUGH.map(|it| (dark, it))) {
                     let colors = Colors::new(platform, dark, Accent::from_one(rgb(accent)), None, through);
-                    reads_well(&colors, &format!("with {accent:06x} on {platform:?}, dark {dark}, through {through:?}"));
+                    reads_well(
+                        &colors,
+                        &format!("with {accent:06x} on {platform:?}, dark {dark}, through {through:?}"),
+                    );
                 }
             }
         }

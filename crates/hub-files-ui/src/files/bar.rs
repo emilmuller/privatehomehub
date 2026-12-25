@@ -74,7 +74,7 @@ impl Explorer {
         let (is_tight, is_searching) = (room < wide(ROOM_FOR_SEARCH).as_f32(), is_searching(&self.search, window, cx));
         let search = Field::new(&self.search, "Search").bare().icon(Icon::Search);
         // What can be done here comes below, and belongs to it.
-        let toolbar = Toolbar::new("").inner().places("Folders").bare();
+        let toolbar = Toolbar::new("").inner().places("Folders");
         match (is_tight, is_searching) {
             (true, false) => {
                 let find = cx.listener(|this, _: &ClickEvent, window, cx| {

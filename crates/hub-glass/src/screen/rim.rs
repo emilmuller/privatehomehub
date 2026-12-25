@@ -27,7 +27,7 @@ use windows::{
 };
 use windows_numerics::{Vector2, Vector3, Vector4};
 
-use super::effects::{blur, factory, flood, given, mixed, vivid};
+use super::effects::{blur, factory, flood, given, mixed};
 use crate::{Edge, INDEX, Mesh};
 
 /// The colors, and how much more or less the glass slows each of them down.
@@ -69,17 +69,10 @@ pub struct Rim {
 
 impl Rim {
     /// Lengths are in pixels.
-    pub fn new(
-        compositor: &Compositor,
-        others: &Visual,
-        radius: f32,
-        edge: &Edge,
-        soft: f32,
-        vividly: f32,
-    ) -> Result<Self> {
+    pub fn new(compositor: &Compositor, others: &Visual, radius: f32, edge: &Edge, soft: f32) -> Result<Self> {
         let behind = compositor.CreateVisualSurface()?;
         behind.SetSourceVisual(others)?;
-        let effect = blur("Blur", soft.max(0.1), vivid("Vivid", vividly, together()));
+        let effect = blur("Blur", soft.max(0.1), together());
         let brush = factory(compositor, &effect)?.CreateBrush()?;
         let mut parts = Vec::new();
         for (name, _, spread) in PARTS {

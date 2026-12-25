@@ -12,7 +12,7 @@ use gpui_kit::{
     Hsla, Pixels, Point, Window, black, canvas, div, fill, linear_color_stop, linear_gradient, point, px, quad, size,
     white,
 };
-use hub_glass::{Behind, Edge, Light, Range, Shadow};
+use hub_glass::{Behind, Edge, Light, Range, Shadow, Through};
 
 use crate::{
     ActiveStyle, Style,
@@ -53,14 +53,7 @@ pub struct Touch {
 
 /// A pane with corners this round.
 pub fn glass(radius: impl Into<Pixels>) -> Glass {
-    Glass {
-        corners: Corners::all(radius.into()),
-        thickness: 0.5,
-        height: 1.,
-        tint: None,
-        is_clear: false,
-        touch: None,
-    }
+    Glass { corners: Corners::all(radius.into()), thickness: 0.5, height: 1., tint: None, is_clear: false, touch: None }
 }
 
 impl Glass {
@@ -154,7 +147,7 @@ impl Glass {
             tint: parts(tint),
             ground: parts(ground),
             range,
-            vivid: if self.is_clear { 1.05 } else { between(1.6, 1.3) },
+            through: Through::vivid(if self.is_clear { 1.05 } else { between(1.6, 1.3) }),
             edge: edge.times(unit),
             outline: if style.dark { 0.3 } else { 0.1 },
             shadow: self.shadow(unit, style.dark),

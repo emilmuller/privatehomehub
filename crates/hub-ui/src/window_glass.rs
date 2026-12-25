@@ -13,13 +13,11 @@ use std::{
 };
 
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    App, Bounds, Corners, Global, Hsla, Pixels, RenderImage, Window, WindowId, canvas, fill,
-};
-use hub_glass::{Behind, Edge, Light, Range, Shadow};
+use gpui_kit::{App, Bounds, Corners, Global, Hsla, Pixels, RenderImage, Window, WindowId, canvas, fill};
+use hub_glass::{Behind, Edge, Light, Range, Shadow, Through};
 use serde::{Deserialize, Serialize};
 
-use crate::{ActiveStyle, Style, glass::paint_material, system::lets_through};
+use crate::{ActiveStyle, Style, colors::clear_tone, glass::paint_material, system::lets_through};
 
 /// How much comes through windows. People can always turn it off for their whole system as well.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -34,18 +32,21 @@ pub enum Transparency {
 impl Global for Transparency {}
 
 impl Transparency {
-    /// How much of the tone of the theme lies in front of what comes through. Words are checked against white behind a dark
-    /// window and black behind a light one, see `colors.rs`.
-    pub(crate) fn tone(self, dark: bool) -> f32 {
-        match (self, dark) {
-            (Self::High, true) => 0.78,
-            (Self::Medium, true) => 0.86,
-            (Self::Low, true) => 0.93,
-            (Self::High, false) => 0.72,
-            (Self::Medium, false) => 0.82,
-            (Self::Low, false) => 0.9,
-            (Self::Off, _) => 1.,
-        }
+    /// How much of the tone of the theme lies in front, and what the glass behind that lets through. Little of light and
+    /// dark, because of the words, and most of the colors. Words are checked against every color, see `colors.rs`.
+    pub(crate) fn of_glass(self, dark: bool) -> (f32, Through) {
+        // About as light as the tones themselves, so that a dark desktop doesn't make a dark window black.
+        let toward = if dark { 0.18 } else { 1. };
+        let (tone, light, color) = match (self, dark) {
+            (Self::High, true) => (0.5, 0.42, 1.2),
+            (Self::Medium, true) => (0.6, 0.35, 1.25),
+            (Self::Low, true) => (0.76, 0.3, 1.2),
+            (Self::High, false) => (0.5, 0.5, 1.1),
+            (Self::Medium, false) => (0.6, 0.42, 1.),
+            (Self::Low, false) => (0.76, 0.38, 0.9),
+            (Self::Off, _) => (1., 0., 0.),
+        };
+        (tone, Through { light, color, toward })
     }
 }
 
@@ -87,8 +88,8 @@ pub(crate) fn paint_window(
 ) {
     let is_active = window.is_window_active();
     // A window that nobody uses steps back: there is less light on it, and a little less comes through.
-    let share = much.tone(style.dark) + if is_active { 0. } else { 0.03 };
-    let tone = Hsla { a: share.min(1.), ..style.colors.window };
+    let (tone, through) = clear_tone(style.colors.window, style.dark, much);
+    let tone = Hsla { a: if is_active { tone.a } else { tone.a + 0.2 * (1. - tone.a) }, ..tone };
     if !crate::glass::is_glass(window, cx) {
         return window.paint_quad(fill(bounds, tone));
     }
@@ -113,7 +114,7 @@ pub(crate) fn paint_window(
         tint: parts(tone),
         ground: parts(Hsla { a: 1., ..tone }),
         range: Range::Whole,
-        vivid: VIVID,
+        through,
         edge: Edge { shine, ..edge },
         outline: 0.,
         shadow: Shadow::default(),
@@ -122,9 +123,8 @@ pub(crate) fn paint_window(
     paint_material(material, bounds, window);
 }
 
-/// How soft what is behind becomes, and how vivid.
+/// How soft what is behind becomes.
 const BLUR: f32 = 20.;
-const VIVID: f32 = 1.5;
 
 /// Where people read and work: a calmer place on the glass of the window. Put it in like [`ground`](crate::ground).
 pub fn page_fill(radius: Pixels) -> impl IntoElement {
@@ -193,7 +193,7 @@ pub(crate) fn fit(window: &mut Window, cx: &mut App) {
     let is_new = pane.much != much;
     pane.much = much;
     #[cfg(target_os = "windows")]
-    windows_11::fit(&mut pane, is_new, window);
+    windows_11::fit(&mut pane, is_new, &cx.style(), window);
     #[cfg(target_os = "macos")]
     if is_new {
         use gpui_kit::WindowBackgroundAppearance::{Blurred, Opaque};
@@ -227,17 +227,18 @@ mod windows_11 {
         DWMWA_BORDER_COLOR, DWMWA_COLOR_DEFAULT, DWMWA_COLOR_NONE, DwmSetWindowAttribute,
     };
 
-    use super::{BLUR, EDGE, NOTE, Pane, RADIUS, VIVID, is_round};
+    use super::{BLUR, EDGE, NOTE, Pane, RADIUS, is_round};
+    use crate::{Style, colors::clear_tone};
 
-    pub fn fit(pane: &mut Pane, is_new: bool, window: &mut Window) {
-        if pane.much.is_none() {
+    pub fn fit(pane: &mut Pane, is_new: bool, style: &Style, window: &mut Window) {
+        let Some(much) = pane.much else {
             if is_new {
                 pane.glass = None;
                 window.set_background_appearance(Opaque);
                 line_around(true, window);
             }
             return;
-        }
+        };
         let unit = window.scale_factor();
         let (radius, edge) = if is_round(window) { (RADIUS, EDGE) } else { (0., Edge::default()) };
         let look = Look {
@@ -245,7 +246,7 @@ mod windows_11 {
             edge: edge.times(unit),
             blur: BLUR * unit,
             edge_blur: 0.7 * unit,
-            vivid: VIVID,
+            through: clear_tone(style.colors.window, style.dark, much).1,
             shadow: if window.is_window_active() { 1. } else { 0.6 },
         };
         if let Some(glass) = &pane.glass {
@@ -302,7 +303,7 @@ mod windows_11 {
             if let Err(error) = fs::write(note, version) {
                 tracing::warn!(%error, "nobody would know if the glass of windows ended the app");
             }
-            thread::spawn(|| {
+            thread::spawn(move || {
                 thread::sleep(Duration::from_secs(5));
                 let _ = fs::remove_file(note);
             });
