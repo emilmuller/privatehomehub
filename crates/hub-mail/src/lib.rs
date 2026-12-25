@@ -25,6 +25,7 @@ mod earlier;
 mod finding;
 mod history;
 mod invitations;
+mod journal;
 mod looks;
 mod noticing;
 mod page;
@@ -55,7 +56,7 @@ use hub_ai::{Message, Reply, ToolDefinition};
 use hub_calendar::{CalendarError, Calendars};
 use hub_contacts::{Contacts, ContactsError};
 use hub_files::{Files, FilesError};
-use hub_home::{Asking, Home, HomeError};
+use hub_home::{Asking, Home, HomeError, Journal};
 use hub_index::{Audience, Index};
 use hub_internet::Internet;
 use hub_live::{Live, To};
@@ -202,6 +203,8 @@ pub struct Setup {
     pub calendars: Calendars,
     pub index: Index,
     pub live: Live,
+    /// What the hub did with mail by itself goes in here, for the person whose mail it is.
+    pub journal: Journal,
     /// Whoever writes to somebody may have their address there.
     pub contacts: Contacts,
     /// A small model is enough to sort mail.
@@ -558,6 +561,7 @@ impl Mail {
         lock(&self.0.workers).remove(&id);
         self.accounts().give_back(&account).await;
         self.store(reader.user).await?.remove_mailbox(id).await?;
+        self.forget_what_was_fetched(reader.user, id).await;
         self.tell(reader.user, MAIL);
         Ok(())
     }

@@ -3,7 +3,7 @@
 //! something happened, and this says how it stands, so it changes while it is there and goes away by itself.
 
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fs, io,
     path::PathBuf,
     rc::Rc,
@@ -13,6 +13,7 @@ use std::{
 
 use gpui_kit::{App, Context, Global, RenderImage, SharedString};
 use hub_ui::Icon;
+use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -115,9 +116,28 @@ pub struct Shown {
 #[derive(Default)]
 struct All {
     shown: Vec<Shown>,
-    /// Those that somebody closed. They do not come back.
-    closed: BTreeSet<SharedString>,
+    kept: Kept,
+}
+
+/// What this person has chosen on this computer.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Kept {
     off: BTreeSet<LiveAbout>,
+    /// Those that somebody closed, what they were about, and when. They do not come back, also when the app starts again.
+    closed: BTreeMap<SharedString, (LiveAbout, Timestamp)>,
+}
+
+impl Kept {
+    /// Nothing goes on for longer than that, so whatever is called the same later is another one.
+    const REMEMBERED: SignedDuration = SignedDuration::from_hours(24);
+
+    fn read(cx: &App) -> Self {
+        let read = || serde_json::from_slice(&fs::read(file(cx)?).ok()?).ok();
+        let mut kept: Self = read().unwrap_or_default();
+        kept.closed.retain(|_, (_, at)| Timestamp::now().duration_since(*at) < Self::REMEMBERED);
+        kept
+    }
 }
 
 impl Global for All {}
@@ -129,9 +149,8 @@ pub(crate) fn init(cx: &mut App) {
 
 /// From now on, it goes by what the person who has come in wants.
 pub(crate) fn enter(cx: &mut App) {
-    let read = || serde_json::from_slice(&fs::read(file(cx)?).ok()?).ok();
-    let off = read().unwrap_or_default();
-    cx.set_global(All { off, ..All::default() });
+    let kept = Kept::read(cx);
+    cx.set_global(All { kept, ..All::default() });
 }
 
 /// Nobody sees what was meant for somebody else.
@@ -141,8 +160,8 @@ pub(crate) fn forget(cx: &mut App) {
 
 /// Shows it, or how it stands now. It can be called as often as you like.
 pub fn show_live(live: Live, cx: &mut App) {
-    let all = cx.global::<All>();
-    if !Account::is_in(cx) || all.closed.contains(&live.id) || all.off.contains(&live.about) {
+    let kept = &cx.global::<All>().kept;
+    if !Account::is_in(cx) || kept.closed.contains_key(&live.id) || kept.off.contains(&live.about) {
         return;
     }
     let all = cx.global_mut::<All>();
@@ -166,10 +185,11 @@ pub fn end_live(id: &str, cx: &mut App) {
 
 /// Somebody does not want to see it any more.
 pub fn close_live(id: &SharedString, cx: &mut App) {
-    let all = cx.global_mut::<All>();
     // The next one with the same id is something new if this one was only there for a moment.
-    if all.shown.iter().any(|shown| shown.live.id == *id && shown.live.stays) {
-        all.closed.insert(id.clone());
+    let closed = cx.global::<All>().shown.iter().find(|shown| shown.live.id == *id && shown.live.stays);
+    if let Some(about) = closed.map(|shown| shown.live.about) {
+        cx.global_mut::<All>().kept.closed.insert(id.clone(), (about, Timestamp::now()));
+        write(cx);
     }
     end_live(id, cx);
 }
@@ -192,25 +212,29 @@ pub fn when_live(then: fn(&mut App), cx: &mut App) {
 }
 
 pub fn shows_live(about: LiveAbout, cx: &App) -> bool {
-    !cx.global::<All>().off.contains(&about)
+    !cx.global::<All>().kept.off.contains(&about)
 }
 
 pub fn choose_live(about: LiveAbout, shows: bool, cx: &mut App) {
     let all = cx.global_mut::<All>();
     if shows {
-        all.off.remove(&about);
+        all.kept.off.remove(&about);
     } else {
-        all.off.insert(about);
+        all.kept.off.insert(about);
         all.shown.retain(|shown| shown.live.about != about);
     }
+    write(cx);
+    follow_doing(cx);
+}
+
+fn write(cx: &App) {
     let write = || {
         let file = file(cx).ok_or_else(|| io::Error::other("this user has no folder for app data"))?;
-        fs::write(file, serde_json::to_vec_pretty(&cx.global::<All>().off)?)
+        fs::write(file, serde_json::to_vec_pretty(&cx.global::<All>().kept)?)
     };
     if let Err(error) = write() {
         tracing::warn!(%error, "what to show live could not be saved");
     }
-    follow_doing(cx);
 }
 
 fn file(cx: &App) -> Option<PathBuf> {
@@ -222,6 +246,11 @@ fn follow_doing(cx: &mut App) {
     let is_over = |shown: &Shown| shown.live.only_without_window && !now.iter().any(|doing| shown.live.id == doing.id);
     if cx.global::<All>().shown.iter().any(is_over) {
         cx.global_mut::<All>().shown.retain(|shown| !is_over(shown));
+    }
+    // The next upload is another one, also if somebody has closed the last.
+    let is_closed = |id: &SharedString, about| about != LiveAbout::Progress || now.iter().any(|doing| *id == doing.id);
+    if !cx.global::<All>().kept.closed.iter().all(|(id, (about, _))| is_closed(id, *about)) {
+        cx.global_mut::<All>().kept.closed.retain(|id, (about, _)| is_closed(id, *about));
     }
     for Doing { id, name, words, share, open, .. } in now {
         let live = Live {

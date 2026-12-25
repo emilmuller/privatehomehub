@@ -11,7 +11,7 @@ use hub_ui::{
     ActiveStyle, Button, Choice, Icon, Notice, Scrolls, StyledText, Tone, close_dialog, dialog_buttons, dialog_content,
     high, open_dialog, smooth,
 };
-use jiff::{ZonedDateTime, tz::TimeZone};
+use jiff::ZonedDateTime;
 use uuid::Uuid;
 
 use crate::{
@@ -108,7 +108,7 @@ impl Import {
                     Ok(_) => {
                         // The next one of them, or the last if all are over.
                         let now = ZonedDateTime::now().datetime();
-                        let mut starts = this.file.events.iter().map(|event| here(&event.when).start());
+                        let mut starts = this.file.events.iter().map(|event| words::here(&event.when).start());
                         let day = starts.clone().find(|start| *start >= now).or_else(|| starts.next_back());
                         close_dialog(window, cx);
                         if let Some(day) = day {
@@ -127,7 +127,7 @@ impl Import {
     fn event(&self, event: &EventDetails, color: gpui_kit::Hsla, cx: &App) -> impl IntoElement + use<> {
         let style = cx.style();
         let c = &style.colors;
-        let when = words::when(&here(&event.when), ZonedDateTime::now().date());
+        let when = words::when(&event.when, ZonedDateTime::now().date());
         let title = if event.title.trim().is_empty() { "No title".into() } else { event.title.clone() };
         let place = Some(event.location.trim()).filter(|place| !place.is_empty());
         div()
@@ -150,19 +150,6 @@ impl Import {
                 this.child(Icon::Repeat.size(px(16.)).flex_none().text_color(c.text_secondary))
             })
     }
-}
-
-/// What the clocks say here at that time. Whole days are the same everywhere.
-fn here(when: &When) -> When {
-    let When::Times { start, end, time_zone, end_time_zone } = when else { return when.clone() };
-    let local = |time: jiff::civil::DateTime, zone: &str| {
-        let there = time.in_tz(zone).ok()?;
-        Some(there.with_time_zone(TimeZone::system()).datetime())
-    };
-    let ends_in = end_time_zone.as_ref().unwrap_or(time_zone);
-    let start = local(*start, time_zone).unwrap_or(*start);
-    let end = local(*end, ends_in).unwrap_or(*end);
-    When::Times { start, end, time_zone: hub_client::time_zone(), end_time_zone: None }
 }
 
 impl Render for Import {
@@ -223,27 +210,5 @@ impl Render for Import {
             .on_click(cx.listener(|this, _, window, cx| this.add(window, cx)));
         let cancel = Button::new("cancel", "Cancel").on_click(|_, window, cx| close_dialog(window, cx));
         div().flex().flex_col().child(dialog_content(content, window, cx)).child(dialog_buttons(add, cancel, None, cx))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use jiff::{ToSpan, civil::date};
-
-    use super::*;
-
-    #[test]
-    fn whole_days_stay_where_they_are() {
-        let days = When::Days { first: date(2027, 1, 4), last: date(2027, 1, 5) };
-        assert_eq!(here(&days), days);
-        let start = date(2027, 1, 4).at(12, 0, 0, 0);
-        let here_too = |zone: &str| When::Times {
-            start,
-            end: start.saturating_add(1.hour()),
-            time_zone: zone.into(),
-            end_time_zone: None,
-        };
-        let shown = here(&here_too("Asia/Tokyo"));
-        assert_eq!(shown.end().duration_since(shown.start()).as_hours(), 1);
     }
 }

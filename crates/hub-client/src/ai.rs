@@ -5,12 +5,11 @@ use hub_protocol::{
     activity::ModelRequest,
     ai::{
         AiEvent, AiOffer, AiProvider, AiSettings, AiSpending, AiStatus, AiTrouble, AiUses, Answer, AutonomySettings,
-        BeginSignIn, Begun, ChatStep, ChooseForUse, ChooseModel, ComputerCall, ComputerReady, ComputerResult, Content,
-        Conversation, ConversationChange, ConversationDetails, FirstWords, HouseholdAutonomy, Ideas, LookedAround,
-        MyAiSpending, NewConversation, NewMessage, NewTask, Notification, Permission, Preview, Queued, Schedule,
-        ScheduleChange, Skill, SkillGoBack, SkillName, SkillVersion, Undone, Website,
+        BeginSignIn, Begun, ChatStep, ChooseForUse, ChooseModel, Content, Conversation, ConversationChange,
+        ConversationDetails, FirstWords, HouseholdAutonomy, Ideas, LookedAround, MyAiSpending, NewConversation,
+        NewMessage, NewTask, Notification, Permission, Preview, Queued, Schedule, ScheduleChange, Skill, SkillGoBack,
+        SkillName, SkillVersion, Undone, Website,
         browser::{BrowserNews, Glimpse, Hand, Unpack},
-        computer::{ComputerNews, RunningCommand},
     },
     projects::{AddThings, NewProject, Project, ProjectChange, ProjectThing},
     screens::{Look, Touch},
@@ -277,25 +276,6 @@ impl Ai {
         self.get(&format!("{}&clock_24={clock_24}", here(&format!("/calls/{call}/preview")))).await
     }
 
-    /// Says that this computer can work, and returns what is waiting for it.
-    pub async fn computer_ready(&self, running: Vec<Uuid>) -> Result<Vec<ComputerCall>, Error> {
-        self.post("/computer/ready", &ComputerReady { running }).await
-    }
-
-    pub async fn computer_result(&self, call: Uuid, result: &ComputerResult) -> Result<(), Error> {
-        self.post(&format!("/calls/{call}/result"), result).await
-    }
-
-    /// Says how a command on this computer is getting on.
-    pub async fn computer_runs(&self, command: &RunningCommand) -> Result<(), Error> {
-        self.post("/computer/commands", command).await
-    }
-
-    /// Something happened on this computer that a conversation should know.
-    pub async fn computer_news(&self, conversation: Uuid, news: &ComputerNews) -> Result<(), Error> {
-        self.post(&format!("/conversations/{conversation}/news"), news).await
-    }
-
     pub async fn schedules(&self) -> Result<Vec<Schedule>, Error> {
         self.get("/schedules").await
     }
@@ -428,7 +408,7 @@ impl Ai {
         self.post(&format!("/restore-points/{restore_point}/restore"), &()).await
     }
 
-    async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, Error> {
+    pub(crate) async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, Error> {
         self.0.get(&format!("/ai{path}")).await
     }
 
@@ -437,7 +417,7 @@ impl Ai {
         Ok(response.bytes().await?.to_vec())
     }
 
-    async fn post<T: DeserializeOwned>(&self, path: &str, body: &impl Serialize) -> Result<T, Error> {
+    pub(crate) async fn post<T: DeserializeOwned>(&self, path: &str, body: &impl Serialize) -> Result<T, Error> {
         self.0.post(&format!("/ai{path}"), body).await
     }
 

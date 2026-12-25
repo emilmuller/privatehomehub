@@ -57,7 +57,8 @@ struct Line {
     subject: SharedString,
     about: SharedString,
     /// Where it says that something went wrong.
-    is_trouble: bool,
+    /// The color of what it is about, if something is wrong with it.
+    trouble: Option<Hsla>,
     /// Small signs in front of the time.
     signs: Vec<AnyElement>,
     time: Div,
@@ -128,7 +129,7 @@ pub fn draw(
         face: face.cloned().unwrap_or_else(|| Party::new("", "")),
         subject: words::subject(&line.subject),
         about: line.gist.clone().unwrap_or_else(|| line.beginning.clone()).into(),
-        is_trouble: false,
+        trouble: None,
         signs: signs.into_iter().flatten().collect(),
         time,
         chips: chips.chain(state).collect(),
@@ -153,12 +154,18 @@ pub fn draft(
     let content = &draft.content;
     let caption = || div().flex_none().text_caption(&style);
     let time = match draft.state {
-        DraftState::Waiting { until } => caption().text_color(c.accent_text).child(when::said_of(until)),
+        DraftState::Waiting { until, .. } => caption().text_color(c.accent_text).child(when::said_of(until)),
         _ => caption().child(short_time(draft.changed_at, now)),
     };
-    let is_trouble = matches!(draft.state, DraftState::Failed { .. });
+    let trouble = match &draft.state {
+        DraftState::Failed { .. } => Some(c.critical),
+        DraftState::Waiting { problem: Some(_), .. } => Some(c.waiting_text),
+        _ => None,
+    };
     let about = match &draft.state {
         DraftState::Failed { reason } => format!("Not sent. {reason}"),
+        DraftState::Waiting { problem: Some(reason), .. } => format!("Not sent yet. {reason}"),
+        DraftState::Sending => "Sending…".to_owned(),
         _ => hub_format::to_plain(&content.text).split_whitespace().take(24).collect::<Vec<_>>().join(" "),
     };
     let signs = [
@@ -174,7 +181,7 @@ pub fn draft(
         face: content.to.first().cloned().unwrap_or_else(|| Party::new("", "")),
         subject: words::subject(&content.subject),
         about: about.into(),
-        is_trouble,
+        trouble,
         signs: signs.into_iter().flatten().collect(),
         time,
         chips: Vec::new(),
@@ -195,7 +202,7 @@ fn lay(
 ) -> Stateful<Div> {
     let style = cx.style();
     let c = &style.colors;
-    let Line { id, who, face, subject, about, is_trouble, signs, time, chips, is_new, is_chosen, ends } = line;
+    let Line { id, who, face, subject, about, trouble, signs, time, chips, is_new, is_chosen, ends } = line;
     let weight = if is_new { FontWeight::SEMIBOLD } else { FontWeight::NORMAL };
     let group = SharedString::from(id.to_string());
     let avatar = match is_chosen {
@@ -210,7 +217,7 @@ fn lay(
             .into_any_element(),
         false => crate::who::avatar(&face, px(36.)).into_any_element(),
     };
-    let ink = if is_trouble { c.critical } else { c.text_secondary };
+    let ink = trouble.unwrap_or(c.text_secondary);
     let subject_line =
         || div().flex_1().min_w_0().truncate().text_body(&style).font_weight(weight).child(subject.clone());
     let about_line = || div().truncate().text_body(&style).text_color(ink).child(about.clone());

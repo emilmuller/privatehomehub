@@ -445,7 +445,8 @@ pub(crate) fn raster(
     scale: f32,
 ) -> Result<Arc<RenderImage>, String> {
     // It makes twice as many as it is asked for.
-    renderer.render_single_frame(figure.svg.as_bytes(), scale / 2.).map_err(|error| error.to_string())
+    let picture = renderer.render_single_frame(figure.svg.as_bytes(), scale / 2.);
+    picture.map(hub_ui::brought).map_err(|error| error.to_string())
 }
 
 /// What texts lie on, without the glass.

@@ -13,7 +13,8 @@ use uuid::Uuid;
 /// Where a click in the text leads. The text has only the place of it in a list, see [`target`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Target {
-    /// A source, counted from 1.
+    /// A source of the page, counted from 1. Whoever reads the page may see another number, see
+    /// [`crate::source::numbers`].
     Source {
         number: u32,
         quote: String,
@@ -49,8 +50,17 @@ pub fn target<'a>(url: &str, targets: &'a [Target]) -> Option<&'a Target> {
     targets.get(url.strip_prefix(SCHEME)?.parse::<usize>().ok()?)
 }
 
-pub fn pieces(page: &WikiPage) -> (Vec<Piece>, Vec<Target>) {
-    let mut targets = Vec::new();
+/// A page while it is taken apart.
+struct Work<'a> {
+    page: &'a WikiPage,
+    /// What each of its sources is called for whoever reads it.
+    numbers: &'a [u32],
+    targets: Vec<Target>,
+}
+
+/// `numbers` are those of [`crate::source::numbers`].
+pub fn pieces(page: &WikiPage, numbers: &[u32]) -> (Vec<Piece>, Vec<Target>) {
+    let mut work = Work { page, numbers, targets: Vec::new() };
     let conflicts = conflicts(&page.lines);
     let mut told: BTreeSet<u32> = BTreeSet::new();
     let mut pieces = Vec::new();
@@ -61,7 +71,7 @@ pub fn pieces(page: &WikiPage) -> (Vec<Piece>, Vec<Target>) {
         }
         if let Some(conflict) = conflicts.iter().find(|conflict| conflict.contains(&line.number)) {
             let sides = page.lines.iter().filter(|line| conflict.contains(&line.number));
-            pieces.push(Piece::Conflict(sides.map(|line| side(line, page, &mut targets)).collect()));
+            pieces.push(Piece::Conflict(sides.map(|line| work.side(line)).collect()));
             told.extend(conflict);
             continue;
         }
@@ -74,9 +84,9 @@ pub fn pieces(page: &WikiPage) -> (Vec<Piece>, Vec<Target>) {
             is_open ^= is_fence(next);
             together.push(next);
         }
-        pieces.push(Piece::Block(block(&together, page, &mut targets)));
+        pieces.push(Piece::Block(work.block(&together)));
     }
-    (pieces, targets)
+    (pieces, work.targets)
 }
 
 /// Lines that contradict each other, directly or through a third one.
@@ -152,83 +162,94 @@ fn heading(text: &str) -> Option<usize> {
     ((1..=6).contains(&level) && text[level..].starts_with(' ')).then_some(level)
 }
 
-fn block(lines: &[&WikiLine], page: &WikiPage, targets: &mut Vec<Target>) -> Block {
-    let is_code = is_fence(lines[0]);
-    let mut markdown = String::new();
-    let mut later = String::new();
-    for line in lines {
-        let notes = notes(line, targets);
-        if is_code {
-            // Nothing in it is a link, and the sources stand under it.
-            markdown += &line.text;
-            later += &notes;
-        } else {
-            let text = with_links(&line.text, page, targets);
-            // The last bar of a table stays the last.
-            match text.strip_suffix('|').filter(|_| text.trim_start().starts_with('|') && !notes.is_empty()) {
-                Some(row) => markdown += &format!("{}{notes} |", row.trim_end()),
-                None => markdown += &format!("{text}{notes}"),
+impl Work<'_> {
+    fn block(&mut self, lines: &[&WikiLine]) -> Block {
+        let is_code = is_fence(lines[0]);
+        let mut markdown = String::new();
+        let mut later = String::new();
+        for line in lines {
+            let notes = self.notes(line);
+            if is_code {
+                // Nothing in it is a link, and the sources stand under it.
+                markdown += &line.text;
+                later += &notes;
+            } else {
+                let text = self.with_links(&line.text);
+                // The last bar of a table stays the last.
+                match text.strip_suffix('|').filter(|_| text.trim_start().starts_with('|') && !notes.is_empty()) {
+                    Some(row) => markdown += &format!("{}{notes} |", row.trim_end()),
+                    None => markdown += &format!("{text}{notes}"),
+                }
             }
+            markdown.push('\n');
         }
-        markdown.push('\n');
+        if !later.is_empty() {
+            markdown += &format!("\n{later}\n");
+        }
+        Block {
+            lines: lines.iter().map(|line| line.number).collect(),
+            markdown,
+            gap: lines[0].gap,
+            heading: heading(&lines[0].text),
+        }
     }
-    if !later.is_empty() {
-        markdown += &format!("\n{later}\n");
-    }
-    Block {
-        lines: lines.iter().map(|line| line.number).collect(),
-        markdown,
-        gap: lines[0].gap,
-        heading: heading(&lines[0].text),
-    }
-}
 
-/// One of the lines that contradict each other. It stands on its own, so it is no item of a list.
-fn side(line: &WikiLine, page: &WikiPage, targets: &mut Vec<Target>) -> Block {
-    let mut side = block(&[line], page, targets);
-    if let Some(text) = ["- ", "* ", "+ "].iter().find_map(|mark| side.markdown.strip_prefix(mark))
-        && !text.starts_with("[ ]")
-        && !text.starts_with("[x]")
-    {
-        side.markdown = text.to_owned();
+    /// One of the lines that contradict each other. It stands on its own, so it is no item of a list.
+    fn side(&mut self, line: &WikiLine) -> Block {
+        let mut side = self.block(&[line]);
+        if let Some(text) = ["- ", "* ", "+ "].iter().find_map(|mark| side.markdown.strip_prefix(mark))
+            && !text.starts_with("[ ]")
+            && !text.starts_with("[x]")
+        {
+            side.markdown = text.to_owned();
+        }
+        side
     }
-    side
-}
 
-/// The numbers of the sources, small and raised.
-fn notes(line: &WikiLine, targets: &mut Vec<Target>) -> String {
-    let marks = line.sources.iter().map(|cite| {
-        targets.push(Target::Source { number: cite.source, quote: cite.quote.clone(), changed: cite.changed });
-        format!("[{}]({SCHEME}{})", cite.source, targets.len() - 1)
-    });
-    let marks: Vec<String> = marks.collect();
-    // They stay on the line of the last word.
-    if marks.is_empty() { marks.concat() } else { format!("<sup>\u{a0}{}</sup>", marks.join("\u{a0}")) }
-}
+    /// The numbers of the sources, small and raised.
+    fn notes(&mut self, line: &WikiLine) -> String {
+        let mut shown = Vec::new();
+        let mut marks = Vec::new();
+        for cite in &line.sources {
+            let at = (cite.source as usize).checked_sub(1);
+            let number = at.and_then(|at| self.numbers.get(at)).copied().unwrap_or(cite.source);
+            if shown.contains(&number) {
+                continue;
+            }
+            shown.push(number);
+            marks.push(format!("[{number}]({SCHEME}{})", self.targets.len()));
+            let (quote, changed) = (cite.quote.clone(), cite.changed);
+            self.targets.push(Target::Source { number: cite.source, quote, changed });
+        }
+        // They stay on the line of the last word.
+        if marks.is_empty() { String::new() } else { format!("<sup>\u{a0}{}</sup>", marks.join("\u{a0}")) }
+    }
 
-/// `[[name]]` and `[[name|other words]]` as links.
-fn with_links(text: &str, page: &WikiPage, targets: &mut Vec<Target>) -> String {
-    let mut done = String::new();
-    let mut rest = text;
-    while let Some((before, after)) = rest.split_once("[[") {
-        done += before;
-        let Some((inside, after)) = after.split_once("]]") else {
-            done += "[[";
+    /// `[[name]]` and `[[name|other words]]` as links.
+    fn with_links(&mut self, text: &str) -> String {
+        let mut done = String::new();
+        let mut rest = text;
+        while let Some((before, after)) = rest.split_once("[[") {
+            done += before;
+            let Some((inside, after)) = after.split_once("]]") else {
+                done += "[[";
+                rest = after;
+                continue;
+            };
+            let (name, words) = inside.split_once('|').unwrap_or((inside, inside));
+            let (name, words) = (name.trim(), words.trim());
             rest = after;
-            continue;
-        };
-        let (name, words) = inside.split_once('|').unwrap_or((inside, inside));
-        let (name, words) = (name.trim(), words.trim());
-        rest = after;
-        if name.is_empty() {
-            continue;
+            if name.is_empty() {
+                continue;
+            }
+            let link = self.page.links.iter().find(|link| link.name == name);
+            let target = link.map_or_else(|| Target::NewPage(name.into()), |link| Target::Page(link.of, link.page));
+            self.targets.push(target);
+            let words = words.replace('[', "\\[").replace(']', "\\]");
+            done += &format!("[{words}]({SCHEME}{})", self.targets.len() - 1);
         }
-        let link = page.links.iter().find(|link| link.name == name);
-        targets.push(link.map_or_else(|| Target::NewPage(name.into()), |link| Target::Page(link.of, link.page)));
-        let words = words.replace('[', "\\[").replace(']', "\\]");
-        done += &format!("[{words}]({SCHEME}{})", targets.len() - 1);
+        done + rest
     }
-    done + rest
 }
 
 /// The text of the page with one of its lines changed. Nothing takes the line away, and `after` puts new ones behind it.
@@ -345,7 +366,7 @@ mod tests {
             ("[[not a link]]", &[2], None),
             ("```", &[], None),
         ]);
-        let (pieces, targets) = pieces(&page);
+        let (pieces, targets) = pieces(&page, &[1, 2, 3]);
         assert_eq!(
             texts(&pieces),
             [
@@ -365,6 +386,18 @@ mod tests {
     }
 
     #[test]
+    fn sources_that_read_the_same_have_one_number() {
+        let page = page(&[("One", &[1, 3], None), ("", &[], None), ("Two", &[3, 2], None)]);
+        let (pieces, targets) = pieces(&page, &[1, 2, 1]);
+        assert_eq!(
+            texts(&pieces),
+            ["One<sup>\u{a0}[1](wiki:0)</sup>\n", "Two<sup>\u{a0}[1](wiki:1)\u{a0}[2](wiki:2)</sup>\n"]
+        );
+        let source = |number| Target::Source { number, quote: String::new(), changed: false };
+        assert_eq!(targets, [source(1), source(3), source(2)]);
+    }
+
+    #[test]
     fn what_contradicts_each_other_stands_together() {
         let page = page(&[
             ("The oven is from 2019", &[], None),
@@ -374,7 +407,7 @@ mod tests {
             ("Something about a line that is gone", &[], Some(9)),
         ]);
         assert_eq!(
-            texts(&pieces(&page).0),
+            texts(&pieces(&page, &[]).0),
             [
                 "!The oven is from 2019\nor The oven is from 2020\nor The oven is from 2021\n",
                 "The tap drips\n",

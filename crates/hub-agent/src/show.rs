@@ -130,6 +130,7 @@ pub fn result(call: &str, output: &str, failed: bool, extras: &Extras) -> EntryB
         failed,
         pictures: extras.pictures.clone(),
         changes: changes.map(|change| FileChange { diff: hidden::text(&change.diff), ..change.clone() }).collect(),
+        changed_on: extras.changed_on.clone(),
         paper: extras.paper,
         record: hidden::record(&extras.record),
         sent: extras.sent.clone(),

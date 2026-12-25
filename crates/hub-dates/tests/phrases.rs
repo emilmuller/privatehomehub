@@ -68,3 +68,21 @@ fn typed_events_are_understood() {
     assert!(practice >= 99.0 && held_back >= 98.0);
     assert!(norwegian >= 99.0 && norwegian_held_back >= 95.0);
 }
+
+#[test]
+fn a_time_without_a_day_is_the_next_one() {
+    let starts = |now: &str, text: &str| {
+        let typed = ReadText { text: text.into(), now: now.parse().unwrap(), time_zone: HOME.into(), clock_24: true };
+        read_event(&typed, &[]).unwrap().when.start().strftime("%d %H:%M").to_string()
+    };
+    let (afternoon, night) = ("2026-12-22T14:30", "2026-12-22T23:36");
+    assert_eq!(starts(afternoon, "Coffee at 16:00"), "22 16:00");
+    assert_eq!(starts(afternoon, "Coffee at 9:00"), "23 09:00");
+    assert_eq!(starts(afternoon, "Lunch from 14 to 15"), "22 14:00", "it is on right now");
+    assert_eq!(starts(afternoon, "Tea today at 9"), "22 09:00", "somebody said so");
+    assert_eq!(starts(night, "Coffee at 23:42"), "22 23:42");
+    assert_eq!(starts(night, "Coffee"), "23 00:00");
+    assert_eq!(starts(night, "Call in 20 minutes"), "22 23:56");
+    assert_eq!(starts(night, "Call in 30 minutes"), "23 00:06");
+    assert_eq!(starts(night, "Party at midnight"), "23 00:00");
+}

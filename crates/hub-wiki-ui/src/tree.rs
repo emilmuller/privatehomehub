@@ -7,8 +7,18 @@ use hub_ui::search_key;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Row<'a> {
-    Folder { path: String, name: String, depth: usize, is_open: bool },
-    Page { card: &'a WikiCard, depth: usize },
+    /// `conflicts` are those on all the pages in it.
+    Folder {
+        path: String,
+        name: String,
+        depth: usize,
+        is_open: bool,
+        conflicts: u32,
+    },
+    Page {
+        card: &'a WikiCard,
+        depth: usize,
+    },
 }
 
 #[derive(Default)]
@@ -50,13 +60,19 @@ impl<'a> Folder<'a> {
         for (name, folder) in self.folders.into_values() {
             let path = if above.is_empty() { name.clone() } else { format!("{above}/{name}") };
             let is_open = !folded.contains(&path);
-            rows.push(Row::Folder { path: path.clone(), name, depth, is_open });
+            let conflicts = folder.conflicts();
+            rows.push(Row::Folder { path: path.clone(), name, depth, is_open, conflicts });
             if is_open || just_closed(&path) {
                 folder.put(rows, &path, depth + 1, folded, just_closed);
             }
         }
         self.pages.sort_by_cached_key(|card| search_key(&card.name));
         rows.extend(self.pages.into_iter().map(|card| Row::Page { card, depth }));
+    }
+
+    fn conflicts(&self) -> u32 {
+        let below = self.folders.values().map(|(_, folder)| folder.conflicts());
+        below.chain(self.pages.iter().map(|card| card.open)).sum()
     }
 }
 
@@ -125,6 +141,12 @@ mod tests {
         assert_eq!(shown(false), ["Family/", " Émilie", " Emma", "House", "Wi-Fi"]);
         assert_eq!(shown(true).len(), all.len());
         assert_eq!(folders(&cards), ["Family", "House", "House/Kitchen"]);
+
+        // A folder says what waits for somebody in it, also deep down.
+        let cards = cards.map(|card| WikiCard { open: u32::from(card.name.starts_with(['D', 'B'])), ..card });
+        let in_folder = |row: &Row<'_>| if let Row::Folder { conflicts, .. } = row { Some(*conflicts) } else { None };
+        let conflicts: Vec<u32> = rows(&cards, &folded, &|_| true).iter().filter_map(in_folder).collect();
+        assert_eq!(conflicts, [0, 2, 1]);
         assert!(fits(&cards[3], "emilie know") && !fits(&cards[3], "emma"));
     }
 }
