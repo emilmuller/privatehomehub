@@ -93,34 +93,48 @@ pub(crate) fn paint_window(
     if !crate::glass::is_glass(window, cx) {
         return window.paint_quad(fill(bounds, tone));
     }
-    let unit = window.scale_factor();
-    let is_round = is_round(window);
-    let edge = if is_round { EDGE.times(unit) } else { Edge::default() };
-    let shine = edge.shine * if is_active { 1. } else { 0.45 } * if style.dark { 0.8 } else { 1. };
     let behind = behind_windows();
     if let Some(picture) = &behind {
         let whole = Bounds { origin: Default::default(), size: window.viewport_size() };
         let _ = window.paint_image(whole, whole, Corners::default(), picture.clone(), 0, false);
     }
-    let parts = |color: Hsla| {
-        let color = color.to_rgb();
-        [color.r, color.g, color.b, color.a]
-    };
-    let material = hub_glass::Glass {
-        behind: if behind.is_some() { Behind::Drawn } else { Behind::Screen },
+    let behind = if behind.is_some() { Behind::Drawn } else { Behind::Screen };
+    paint_material(material(behind, tone, through, style.dark, window), bounds, window);
+}
+
+/// What a whole window is made of.
+fn material(behind: Behind, tone: Hsla, through: Through, dark: bool, window: &Window) -> hub_glass::Glass {
+    let unit = window.scale_factor();
+    let is_round = is_round(window);
+    let edge = if is_round { EDGE.times(unit) } else { Edge::default() };
+    let shine = edge.shine * if window.is_window_active() { 1. } else { 0.45 } * if dark { 0.8 } else { 1. };
+    let tint = tone.to_rgb();
+    hub_glass::Glass {
+        behind,
         unit,
         corners: [if is_round { RADIUS * unit } else { 0. }; 4],
         blur: BLUR * unit,
-        tint: parts(tone),
-        ground: parts(Hsla { a: 1., ..tone }),
+        tint: [tint.r, tint.g, tint.b, tint.a],
+        ground: [tint.r, tint.g, tint.b, 1.],
         range: Range::Whole,
         through,
         edge: Edge { shine, ..edge },
         outline: 0.,
         shadow: Shadow::default(),
         light: Light::default(),
+    }
+}
+
+/// The light on the edge of a window alone, for one that is filled with a picture. Put it in after the picture, which then
+/// looks as if it was behind the same glass as everything else.
+pub fn edge_light() -> impl IntoElement {
+    let paint = |bounds, (), window: &mut Window, cx: &mut App| {
+        if seen_through(cx).is_some() && is_round(window) && crate::glass::is_glass(window, cx) {
+            let nothing = gpui_kit::transparent_black();
+            paint_material(material(Behind::Screen, nothing, Through::WHOLE, true, window), bounds, window);
+        }
     };
-    paint_material(material, bounds, window);
+    canvas(|_, _, _| {}, paint).absolute().inset_0()
 }
 
 /// How soft what is behind becomes.

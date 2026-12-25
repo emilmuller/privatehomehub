@@ -4,25 +4,16 @@
 //! `hub_glass` paints the glass. Where it can't, or where somebody has turned transparency off in their system, there is
 //! paper in its place, so nothing may depend on seeing through.
 
-use std::{cell::Cell, rc::Rc, sync::OnceLock, time::Duration};
+use std::sync::OnceLock;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt, App, BorderStyle, Bounds, BoxShadow, Corners, DevicePixels, DynamicTexture, ElementId,
-    Hsla, Pixels, Point, Window, black, canvas, div, fill, linear_color_stop, linear_gradient, point, px, quad, size,
-    white,
+    App, BorderStyle, Bounds, BoxShadow, Corners, DevicePixels, DynamicTexture, ElementId, Hsla, Pixels, Point, Window,
+    black, canvas, div, fill, px, quad, size, white,
 };
 use hub_glass::{Behind, Edge, Light, Range, Shadow, Through};
 
-use crate::{
-    ActiveStyle, Style,
-    colors::clear,
-    ground, has_scene,
-    motion::{blend, settle},
-    outside::{Foot, Frosted, MELTS},
-    system::lets_through,
-    window::mark,
-};
+use crate::{ActiveStyle, Style, ground, has_scene, motion::blend, system::lets_through, window::mark};
 
 /// A pane of glass, as large as what it is put in. That has to be `relative`, with the glass as its first child, or
 /// [`OnGlass::on_glass`] does both.
@@ -273,75 +264,7 @@ pub fn is_glass(window: &Window, cx: &App) -> bool {
     hub_glass::IS_THERE && wanted.unwrap_or_else(|| lets_through(cx) && has_card())
 }
 
-/// What a [`Backdrop`](crate::Backdrop) melts into: the picture gets softer and darker on the way down, until white words
-/// read well. Put it in like [`glass`], behind all that stands on it. `from` holds how far down the window that begins,
-/// and is read once everything has its place. The backdrop has to know it too, see
-/// [`Backdrop::melt_from`](crate::Backdrop::melt_from).
-pub fn melt(from: Rc<Cell<Pixels>>, window: &Window, cx: &App) -> impl IntoElement + use<> {
-    let id = window.window_handle().window_id();
-    let glazed = cx.try_global::<Frosted>().and_then(|frosted| frosted.0.get(&id));
-    let foot = glazed.and_then(|glazed| glazed.foot.clone());
-    let before = glazed.and_then(|glazed| glazed.before.clone());
-    let turn = glazed.map_or(0, |glazed| glazed.turn);
-    // The new one is there halfway, and only then the one before goes, so that nothing shines through in between.
-    let comes = |t: f32| (t * 2.).min(1.);
-    let goes = |t: f32| (2. - t * 2.).min(1.);
-    let part = |foot: Option<Foot>, name, share: fn(f32) -> f32| {
-        let from = from.clone();
-        let layer = canvas(|_, _, _| {}, move |bounds, (), window, _| paint_melt(foot, bounds, from.get(), window));
-        div().absolute().inset_0().child(layer.absolute().inset_0()).with_animation(
-            (name, turn),
-            Animation::new(MELTS_IN),
-            move |this, t| this.opacity(share(t)),
-        )
-    };
-    let is_there = foot.is_some();
-    // Both begin when the new one is there, which can be long after the picture.
-    let goes_as = if is_there { "melted" } else { "melts-soon" };
-    let all = div()
-        .absolute()
-        .inset_0()
-        // Until there is a picture, words need something dark all the same.
-        .child(part(before, goes_as, if is_there { goes } else { |_| 1. }))
-        .when(is_there, |this| this.child(part(foot, "melts", comes)));
-    // A scene ends where it has melted, so that has to be there at once. Everything else comes softly.
-    if has_scene(cx) {
-        return all.into_any_element();
-    }
-    let comes = Animation::new(MELTS_IN).with_easing(settle);
-    all.with_animation("melting", comes, |this, t| this.opacity(t)).into_any_element()
-}
-
-/// All of what is below `from`.
-fn paint_melt(foot: Option<Foot>, bounds: Bounds<Pixels>, from: Pixels, window: &mut Window) {
-    let origin = point(bounds.left(), from);
-    let (height, ground) = match &foot {
-        Some(foot) => (px(foot.height), foot.ground),
-        None => (px(MELTS), clear(0x0d1118, 1.)),
-    };
-    let whole = Bounds { origin, size: size(bounds.size.width, height) };
-    match foot {
-        Some(foot) => {
-            if let Err(error) = window.paint_image(whole, whole, Corners::default(), foot.picture, 0, false) {
-                tracing::warn!(%error, "the picture could not melt");
-            }
-        }
-        None => {
-            let soft = linear_gradient(180., linear_color_stop(ground.opacity(0.), 0.), linear_color_stop(ground, 1.));
-            window.paint_quad(fill(whole, soft));
-        }
-    }
-    // A long page goes on in the colour that the picture ends in.
-    if bounds.bottom() > whole.bottom() {
-        let rest = Bounds::from_corners(point(whole.left(), whole.bottom() - px(1.)), bounds.bottom_right());
-        window.paint_quad(fill(rest, ground));
-    }
-}
-
-/// As long as a photo takes to come.
-const MELTS_IN: Duration = Duration::from_millis(450);
-
-/// A thin pane on what a picture has melted into, for what belongs together there. Put it in like [`glass`]. Where there
+/// A thin pane in front of a picture, for what belongs together there. Put it in like [`glass`]. Where there
 /// is no picture it is paper.
 pub fn pane(radius: Pixels) -> impl IntoElement {
     let thin = glass(radius).thick(0.).high(0.);

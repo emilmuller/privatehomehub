@@ -114,13 +114,13 @@ pub use file_icon::FileIcon;
 pub use file_kind::{is_markdown, is_text};
 pub use focus::{KeyboardFocus, Reachable, ring_inside};
 pub use frame::{
-    Edge, KnownSides, Side, Toolbar, WindowMenu, drag_area, forget_window, list_title, on_page, page_bounds,
-    page_width, screen, set_corner, set_rail, set_strip, show_window_menu, side, side_heading, side_icon, side_item,
-    side_item_with, side_title, side_width, side_widths, status_bar, to_go_to, up_and_down, window_menu_arrow,
-    window_menu_button,
+    Edge, KnownSides, PAGE_RADIUS, Side, Toolbar, WindowMenu, drag_area, forget_window, list_title, on_page,
+    page_bounds, page_width, screen, set_corner, set_rail, set_strip, show_window_menu, side, side_heading, side_icon,
+    side_item, side_item_with, side_title, side_width, side_widths, status_bar, to_go_to, up_and_down,
+    window_menu_arrow, window_menu_button,
 };
 pub use glass::{
-    FLOATING_SHADOW, Glass, OnGlass, Touch, floating_sheet, glass, is_glass, melt, pane, paper, raised, sheet, well,
+    FLOATING_SHADOW, Glass, OnGlass, Touch, floating_sheet, glass, is_glass, pane, paper, raised, sheet, well,
 };
 pub use glide::{glides, takes_steps};
 pub use ground::ground;
@@ -178,7 +178,7 @@ pub use window::{
     let_others_come_to_front, mark_windows, never_take_keys, number_of, remove_system_shadow, screen_in_use,
     see_through, set_title, take_clicks_in, window_buttons, window_options,
 };
-pub use window_glass::{Transparency, can_see_through_windows, page_fill, remember_glass_in};
+pub use window_glass::{Transparency, can_see_through_windows, edge_light, page_fill, remember_glass_in};
 pub use window_icon::{icon_png, keep_icon_file, set_window_face, set_window_icon};
 
 use gpui_kit::App;

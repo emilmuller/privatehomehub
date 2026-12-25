@@ -631,7 +631,7 @@ pub fn drag_area() -> impl IntoElement {
 /// How much of the glass of its window is around a page, and how round its corners are. That goes with the corners of the
 /// window, which are this much further out.
 pub(crate) const AROUND_PAGE: Pixels = px(8.);
-pub(crate) const PAGE_RADIUS: Pixels = px(12.);
+pub const PAGE_RADIUS: Pixels = px(12.);
 
 /// A page: its tools at the top, right on the glass of the window, and under them what it is about, on a calmer place.
 pub fn screen(toolbar: Toolbar, body: impl IntoElement, _: &App) -> Div {
