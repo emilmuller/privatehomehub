@@ -17,11 +17,9 @@ concurrency:
   group: pages
 
 jobs:
-  publish:
+  # In two jobs, because publishing can only be run again without the first one.
+  pack:
     runs-on: ubuntu-24.04
-    environment:
-      name: github-pages
-      url: ${{ steps.published.outputs.page_url }}meet/
     steps:
       - uses: actions/checkout@v7
       - name: Put the page in its folder
@@ -29,5 +27,21 @@ jobs:
       - uses: actions/upload-pages-artifact@v5
         with:
           path: site
+
+  publish:
+    needs: pack
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.published.outputs.page_url }}meet/
+    steps:
       - id: published
         uses: actions/deploy-pages@v5
+      - name: Check that the page is online
+        env:
+          PAGE: ${{ steps.published.outputs.page_url }}meet/
+        run: |
+          for file in "" app.js worker.js vendor/noble.js; do
+            curl --fail --silent --show-error --location --retry 8 --retry-all-errors --output /dev/null \
+              --write-out '%{http_code} %{content_type} %{url_effective}\n' "$PAGE$file"
+          done

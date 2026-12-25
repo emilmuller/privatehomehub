@@ -2,29 +2,23 @@
 //! forgotten as soon as it was played.
 
 use std::{
-    sync::mpsc::{self, Receiver, RecvTimeoutError, TryRecvError},
+    cell::Cell,
+    sync::mpsc::{self, Receiver, TryRecvError},
     thread,
     time::{Duration, Instant},
 };
 
-use hub_audio::{AudioError, Microphone, Speakers};
-use hub_sound::{FRAME, Frame, Wanted};
+use hub_sound::Frame;
 use tokio::sync::watch;
 
 use crate::{
     Devices, Trouble,
-    sound::{PIECE, made_up, no_microphone},
+    alone::{PIECES_SHOWN, loudness, play, record},
     tones::Tone,
 };
 
 /// How long it records if nobody stops it.
 const LONGEST: Duration = Duration::from_secs(10);
-/// How much waits in the speakers.
-const AHEAD: Duration = Duration::from_millis(60);
-/// How much longer than it should playing may take.
-const PATIENCE: Duration = Duration::from_secs(4);
-/// How often something can be seen to move.
-const PIECES_SHOWN: usize = 3;
 /// From here on it is likely that somebody speaks.
 const SPEAKS: f32 = 0.3;
 
@@ -94,10 +88,7 @@ struct Meter(f32);
 
 impl Meter {
     fn hear(&mut self, sound: &Frame) -> f32 {
-        let loudness = (sound.iter().map(|x| x * x).sum::<f32>() / FRAME as f32).sqrt();
-        // From a whisper to somebody who shouts, in decibels.
-        let level = ((20. * loudness.max(1e-6).log10() + 55.) / 45.).clamp(0., 1.);
-        self.0 = level.max(self.0 * 0.92);
+        self.0 = loudness(sound).max(self.0 * 0.92);
         self.0
     }
 }
@@ -110,45 +101,25 @@ struct Test {
 impl Test {
     /// Gives back what was heard, or `None` if nobody waits for it any more.
     fn record(&self, devices: &Devices, pretend: bool) -> Result<Option<Vec<Frame>>, Trouble> {
-        let (said, heard) = mpsc::sync_channel::<Frame>(100);
-        let hear = move |clean: hub_sound::Clean| _ = said.try_send(clean.voice);
-        let open = || Microphone::open(devices.microphone.as_deref(), devices.speakers.as_deref(), hear);
-        let microphone = match (!pretend).then(open).transpose() {
-            Ok(microphone) => microphone,
-            Err(error) => {
-                tracing::warn!("The microphone cannot be tested: {error}");
-                return Err(no_microphone(&error));
+        let (mut recorded, mut meter, mut has_heard) = (Vec::new(), Meter::default(), false);
+        let (started, is_wanted) = (Instant::now(), Cell::new(true));
+        let goes_on = || match self.stop.try_recv() {
+            Err(TryRecvError::Empty) => started.elapsed() < LONGEST,
+            Ok(()) => false,
+            Err(TryRecvError::Disconnected) => {
+                is_wanted.set(false);
+                false
             }
         };
-        if let (Some(microphone), Wanted::Everything) = (&microphone, devices.wanted()) {
-            microphone.want(Wanted::Everything);
-        }
-        let (mut recorded, mut meter, mut has_heard) = (Vec::new(), Meter::default(), false);
-        let started = Instant::now();
-        while started.elapsed() < LONGEST {
-            match self.stop.try_recv() {
-                Ok(()) => break,
-                Err(TryRecvError::Empty) => {}
-                Err(TryRecvError::Disconnected) => return Ok(None),
-            }
-            let sound = if let Some(microphone) = &microphone {
-                match heard.recv_timeout(Duration::from_millis(100)) {
-                    Ok(sound) => sound,
-                    Err(RecvTimeoutError::Timeout) if !microphone.is_broken() => continue,
-                    Err(_) => return Err(Trouble::NoMicrophone),
-                }
-            } else {
-                thread::sleep(PIECE);
-                made_up(recorded.len())
-            };
+        record(devices, pretend, goes_on, |sound| {
             let level = meter.hear(&sound);
             has_heard |= level > SPEAKS;
             recorded.push(sound);
             if recorded.len().is_multiple_of(PIECES_SHOWN) {
                 self.tell.send_replace(Testing::Recording { level, heard: has_heard });
             }
-        }
-        Ok(Some(recorded))
+        })?;
+        Ok(is_wanted.get().then_some(recorded))
     }
 
     /// Plays so many pieces of 10 ms.
@@ -159,43 +130,23 @@ impl Test {
         pieces: usize,
         piece: impl Fn(usize) -> Frame,
     ) -> Result<(), Trouble> {
-        let open = || Speakers::open(devices.speakers.as_deref());
-        let speakers = (!pretend).then(open).transpose().map_err(|error: AudioError| {
-            tracing::warn!("The speakers cannot be tested: {error}");
-            Trouble::NoSpeakers
-        })?;
-        let mut player = speakers.as_ref().map(Speakers::player);
-        let (mut brought, mut meter, mut shown) = (0, Meter::default(), 0);
-        let started = Instant::now();
-        loop {
-            let played = player.as_ref().map_or_else(|| started.elapsed(), hub_audio::Player::played);
-            let at = (played.as_millis() / PIECE.as_millis()) as usize;
-            if at >= pieces || !matches!(self.stop.try_recv(), Err(TryRecvError::Empty)) {
-                return Ok(());
-            }
-            // Some speakers that nobody can hear take sound and never play it.
-            let is_stuck = started.elapsed() > PIECE * pieces as u32 + PATIENCE;
-            if is_stuck || speakers.as_ref().is_some_and(Speakers::is_broken) {
-                return Err(Trouble::NoSpeakers);
-            }
-            if let Some(player) = &mut player {
-                while brought < pieces && player.waiting() < AHEAD && player.play(&piece(brought)) {
-                    brought += 1;
-                }
-            }
+        let (mut meter, mut shown) = (Meter::default(), 0);
+        play(devices, pretend, (0..pieces).map(&piece), |at| {
             let mut level = meter.0;
             while shown < at {
                 level = meter.hear(&piece(shown));
                 shown += 1;
             }
             self.tell.send_replace(Testing::Playing { level, share: at as f32 / pieces as f32 });
-            thread::sleep(PIECE * PIECES_SHOWN as u32);
-        }
+            self.stop.try_recv() == Err(TryRecvError::Empty)
+        })
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use hub_sound::FRAME;
+
     use super::*;
 
     /// Waits until the test does something that `is_it` recognises.
@@ -215,6 +166,8 @@ mod tests {
     fn a_test_plays_what_it_recorded() {
         let test = SoundTest::microphone(Devices::default(), true);
         wait(&test, |now| matches!(now, Testing::Recording { heard: true, .. }));
+        // Long enough to be seen when it plays.
+        thread::sleep(Duration::from_millis(200));
         test.next();
         wait(&test, |now| matches!(now, Testing::Playing { level, .. } if level > SPEAKS));
         assert_eq!(wait(&test, |now| matches!(now, Testing::Over(_))), Testing::Over(None));

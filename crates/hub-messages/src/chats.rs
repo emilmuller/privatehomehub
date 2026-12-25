@@ -92,6 +92,12 @@ impl Messages {
         .await?;
         let ids: Vec<Uuid> = chats.iter().map(|chat| chat.0).collect();
         let members: Vec<MemberRow> = sqlx::query_as(MEMBERS).bind(ids).fetch_all(&mut *tx).await?;
+        let options: Vec<(Uuid, Json<ChatOptions>)> =
+            sqlx::query_as("select chat, options from chat_options where account = $1")
+                .bind(me.address.account)
+                .fetch_all(&mut *tx)
+                .await?;
+        let options: HashMap<Uuid, ChatOptions> = options.into_iter().map(|(chat, Json(its))| (chat, its)).collect();
         tx.commit().await?;
         let mut chats: HashMap<Uuid, Chat> = chats
             .into_iter()
@@ -100,7 +106,8 @@ impl Messages {
                 let away = away.contains(&keeper).then_some(keeper).into_iter().collect();
                 let era = if keeper == self.0.key { Some(self.0.era.clone()) } else { era.map(|Json(era)| era) };
                 let seed = Some(seed.into());
-                (id, Chat { id, epoch: epoch as u64, last, keeper, era, seed, away, members: Vec::new() })
+                let options = options.get(&id).copied().unwrap_or_default();
+                (id, Chat { id, epoch: epoch as u64, last, keeper, era, seed, away, members: Vec::new(), options })
             })
             .collect();
         for (chat, home, account, read, mut devices) in members {
@@ -447,6 +454,22 @@ impl Messages {
         tx.commit().await?;
         self.tell_chat(chat).await?;
         self.catch_up_soon(chat);
+        Ok(())
+    }
+
+    /// Only their own devices hear of it, and no other home.
+    pub async fn set_options(&self, me: Sender, chat: Uuid, options: ChatOptions) -> Result<()> {
+        self.require_member(me, chat).await?;
+        sqlx::query(
+            "insert into chat_options (chat, account, options) values ($1, $2, $3)
+             on conflict (chat, account) do update set options = excluded.options",
+        )
+        .bind(chat)
+        .bind(me.address.account)
+        .bind(Json(options))
+        .execute(&self.0.pool)
+        .await?;
+        self.0.live.tell(To::User(me.address.account), CHATS);
         Ok(())
     }
 

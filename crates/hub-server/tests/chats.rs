@@ -22,7 +22,7 @@ use hub_client::{
         Audience, Bytes, HubLink, ProblemCode,
         ai::*,
         calendar::{DeleteEvent, EventDetails, Scope},
-        chats::{Chat, JoinCall, NewPosition, NewSignal, SealedPosition, SealedSignal},
+        chats::{Chat, ChatOptions, JoinCall, Mute, NewPosition, NewSignal, SealedPosition, SealedSignal},
         meet::{Decision, NewGuestLink},
         screens::Touch,
     },
@@ -129,6 +129,39 @@ async fn two_people_talk() {
 }
 
 /// Everything the post office keeps, as bytes.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_is_pinned_and_muted_on_every_device_of_one_person() {
+    let hub = TestHub::start().await;
+    let folder = tempfile::tempdir().unwrap();
+    let (emil, anna) = family(&hub).await;
+    let phone = another_device(&hub, "anna", "battery staple").await;
+    let phone = Person::open(&phone, folder.path()).await;
+    let (emil, anna) = (Person::open(&emil, folder.path()).await, Person::open(&anna, folder.path()).await);
+    emil.knows(2).await;
+    anna.knows(2).await;
+    let talk = emil.chats.start(ChatKind::Direct, "", "", &[anna.address], false).unwrap();
+    let football = emil.chats.start(ChatKind::Group, "Football", "", &[anna.address], false).unwrap();
+    emil.chats.say(football, "Who drives?").unwrap();
+    anna.reads(football, "Who drives?").await;
+    emil.chats.say(talk, "Hello!").unwrap();
+    anna.reads(talk, "Hello!").await;
+    let order = |view: &View| view.chats.iter().map(|chat| chat.id).collect::<Vec<_>>();
+    assert_eq!((order(&anna.chats.view().borrow()), anna.chats.view().borrow().unread()), (vec![talk, football], 2));
+
+    let options = ChatOptions { pinned: true, mute: Some(Mute::Always) };
+    anna.chats.set_options(football, options).unwrap();
+    // It is there at once, and on the other device a moment later.
+    assert_eq!((order(&anna.chats.view().borrow()), anna.chats.view().borrow().unread()), (vec![football, talk], 1));
+    let known = |view: &View| view.chat(football).filter(|chat| chat.options == options).map(|_| ());
+    phone.sees("that it is pinned", known).await;
+    phone.chats.set_options(football, ChatOptions { pinned: false, ..options }).unwrap();
+    let is_loose = |view: &View| view.chat(football).filter(|chat| !chat.options.pinned).map(|_| ());
+    anna.sees("that it is pinned no more", is_loose).await;
+    assert_eq!(anna.chats.view().borrow().unread(), 1);
+    // Emil does not hear of it.
+    assert_eq!(emil.chats.view().borrow().chat(football).unwrap().options, ChatOptions::default());
+}
+
 async fn letters(hub: &TestHub) -> Vec<Vec<u8>> {
     let password = std::fs::read_to_string(hub.folder.path().join("secrets/database-messages")).unwrap();
     let options = common::ai_role(hub.folder.path()).username("hub_messages").password(&password).database("messages");

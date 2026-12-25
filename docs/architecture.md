@@ -933,7 +933,7 @@ A plugin connects the hub with something else (`hub-plugins`). It is one program
 
 ## Chats
 
-`hub-messenger` on every device seals and opens, `hub-messages` on the hub passes on. The hub sees who is in a chat, when somebody writes and how far everybody has read, and nothing else.
+`hub-messenger` on every device seals and opens, `hub-messages` on the hub passes on. The hub sees who is in a chat, when somebody writes, how far everybody has read, and which chats somebody pinned or muted, and nothing else.
 
 **Encryption** is MLS (RFC 9420) through OpenMLS. Every device is a member of the group. The ciphersuite is `MLS_128_MLKEM768X25519_CHACHA20POLY1305_SHA384_MLDSA44`, from the draft for post-quantum MLS: keys are exchanged with X25519 and ML-KEM-768 together, signatures are ML-DSA. Its number may still change, and then chats need a new group.
 
@@ -950,6 +950,8 @@ A plugin connects the hub with something else (`hub-plugins`). It is one program
 **What a device remembers** is one file, sealed as well. Letters and the keys that opened them are written together, because a key moves on with every letter. Everything a person does is written down first and sent by one loop (`Messenger::run`), so it works offline too.
 
 **Files** of a chat are sealed by the app in pieces of 1 MiB, with a key that travels inside the message. Each piece knows its number and whether it is the last, so none can be swapped or left out. The hub keeps them in the same store as everybody's own files, so they get the same backups and move along when the store does, but sealed with a key of their own (`chat-files`), and only gives them to members. A message brings the shape of a picture and a tiny blur of it along, so that nothing jumps when the picture arrives.
+
+**Voice messages** are files of a chat like any other: Opus in an Ogg file, about 250 KB a minute, so other apps can play them too, and `.opus` files from WhatsApp play here. The message says how long one is and how loud it is over time, so its waves are there before the file is. `hub-calls` records and plays them (`voice_message.rs`, `voice_file.rs`) with the microphone and speakers chosen for calls, the same cleaning of sound, and up to twice as fast at the same pitch. The microphone turns off when the person looks at another chat, and what they said waits there to be sent. With `HOMEHUB_PRETEND_CALLS` the sound is made up.
 
 **The AI in a chat** (`hub-chat-ai`) is a member with an account key and a device of its own, which run on the hub. Everybody sees it among the members and can send it away. Chats without it stay closed to the hub.
 

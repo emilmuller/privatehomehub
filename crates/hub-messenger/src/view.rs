@@ -8,7 +8,7 @@ use std::{
 use hub_protocol::{
     HubKey,
     ai::ChatAnswer,
-    chats::{Contact, PublicIdentity},
+    chats::{ChatOptions, Contact, PublicIdentity},
 };
 use jiff::Timestamp;
 use uuid::Uuid;
@@ -48,8 +48,10 @@ impl View {
         })
     }
 
+    /// How many messages this person has not seen, in all chats that are not muted.
     pub fn unread(&self) -> usize {
-        self.chats.iter().map(|chat| chat.unread).sum()
+        let now = Timestamp::now();
+        self.chats.iter().filter(|chat| !chat.options.is_muted(now)).map(|chat| chat.unread).sum()
     }
 }
 
@@ -73,6 +75,8 @@ pub struct ChatView {
     pub unread: usize,
     /// The number of the newest letter this person has seen.
     pub read: i64,
+    /// Whether this person has pinned or muted it.
+    pub options: ChatOptions,
     /// This person is not in the chat any more and can only look back.
     pub gone: bool,
     /// The home that keeps the chat. Only people of this one, of that one, and whom it knows can come in.
@@ -300,6 +304,7 @@ pub(crate) fn chat<'a>(
         members,
         unread: if row.gone { 0 } else { messages.iter().filter(is_new).count() },
         read,
+        options: row.hub.as_ref().filter(|_| !row.gone).map(|hub| hub.options).unwrap_or_default(),
         gone: row.gone,
         keeper: match (&row.hub, &row.start) {
             (Some(hub), _) => hub.keeper,

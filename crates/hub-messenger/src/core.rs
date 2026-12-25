@@ -259,7 +259,7 @@ impl Core {
             }
         };
         let mut chats: Vec<_> = self.views.values().map(with_growing).collect();
-        chats.sort_by_key(|chat| (std::cmp::Reverse(chat.at), chat.id));
+        chats.sort_by_key(|chat| (!chat.options.pinned, std::cmp::Reverse(chat.at), chat.id));
         View { contacts: self.contacts.clone(), chats, online }
     }
 
@@ -1045,6 +1045,17 @@ impl Core {
         }
         row.read = number;
         self.stale.insert(chat);
+        Ok(true)
+    }
+
+    /// The hub hears of it afterwards. Nothing happens in a chat that it does not know yet.
+    pub fn set_options(&mut self, chat: Uuid, options: ChatOptions) -> Result<bool, Error> {
+        let row = self.row_mut(chat)?;
+        match row.hub.as_mut().filter(|hub| hub.options != options) {
+            Some(hub) => hub.options = options,
+            None => return Ok(false),
+        }
+        self.save(&[chat], |_| Ok(()))?;
         Ok(true)
     }
 
