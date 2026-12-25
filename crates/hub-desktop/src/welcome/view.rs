@@ -560,7 +560,7 @@ impl Welcome {
                 .flex()
                 .flex_col()
                 .gap(px(6.))
-                .child(div().text_label(&style).child("Next time, sign in with"))
+                .child(div().text_label(&style).child("Next time on this computer"))
                 .child(div().flex().child(self.way_in.choice(move |way_in, window, cx| pick(&way_in, window, cx))))
         } else {
             let before = self.who.as_ref().map(|known| known.person.way_in);
