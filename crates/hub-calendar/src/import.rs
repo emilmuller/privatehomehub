@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 
 use hub_protocol::{
     Audience,
-    calendar::{CalendarContent, CalendarDetails, Imported},
+    calendar::{CalendarContent, CalendarDetails, CalendarFile, Imported},
     colors,
 };
 use uuid::Uuid;
@@ -19,6 +19,21 @@ use crate::{
     items::checked,
     store::{Change, Row, Store},
 };
+
+/// This many events of a file are shown before somebody imports it.
+const SHOWN: usize = 100;
+
+/// Says what is in a file, and changes nothing.
+pub fn look_into(viewer: Viewer, file: &str, zone: &str) -> Result<CalendarFile> {
+    let file = ics::read(file, Uuid::nil(), viewer.person, zone)?;
+    // An occurrence that is different belongs to its event.
+    let events = file.rows.iter().filter(|row| row.series_id.is_none());
+    let mut events: Vec<_> = events.map(Row::details).collect();
+    events.sort_by_key(|event| event.when.start());
+    let count = events.len();
+    events.truncate(SHOWN);
+    Ok(CalendarFile { name: file.name, count, events, skipped: file.skipped.len() })
+}
 
 impl Calendars {
     /// Adds the events of a file to a calendar.

@@ -1,6 +1,7 @@
 mod activity;
 mod appearance;
 mod customize;
+mod default_apps;
 mod files;
 mod home_screen;
 mod notifications;
@@ -13,6 +14,7 @@ mod your_home;
 pub use activity::ACTIVITY;
 pub use appearance::APPEARANCE;
 pub use customize::CUSTOMIZE;
+pub use default_apps::DEFAULT_APPS;
 pub use files::FILES_HERE;
 pub use home_screen::HOME_SCREEN;
 pub use notifications::NOTIFICATIONS;

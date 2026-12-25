@@ -67,6 +67,14 @@ static FONTS: LazyLock<Mutex<FontContext>> = LazyLock::new(|| {
     Mutex::new(fonts)
 });
 
+/// Looks for the fonts now, so that the first page doesn't have to wait for that.
+pub fn get_ready() {
+    // Whoever draws a page finds out if there is no thread to be had.
+    let _ = std::thread::Builder::new().name("fonts".into()).spawn(|| {
+        LazyLock::force(&FONTS);
+    });
+}
+
 /// What a page on [`Paper::Clear`] looks like for whoever reads it. A line may be so long, in points of the page.
 fn as_read(line: f32, font: Option<&str>) -> String {
     let font = font.map(|name| {

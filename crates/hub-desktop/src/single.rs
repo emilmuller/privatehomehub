@@ -10,6 +10,7 @@ use std::{
 };
 
 use gpui_kit::App;
+use hub_app::Handed;
 use interprocess::local_socket::{ListenerOptions, Name, Stream, prelude::*};
 use tokio::sync::mpsc::unbounded_channel;
 
@@ -38,6 +39,8 @@ pub enum Ask {
     QuickAdd,
     /// Files of this computer, which somebody wants to send somewhere.
     SendTo(Vec<PathBuf>),
+    /// Something that another program has for the app.
+    Open(Handed),
 }
 
 impl Ask {
@@ -55,6 +58,8 @@ impl Ask {
                 let files: Vec<_> = files.iter().map(|file| whole(file).to_string_lossy().into_owned()).collect();
                 (b'f', files.join(BETWEEN).into())
             }
+            Self::Open(Handed::Link(link)) => (b'l', link.into()),
+            Self::Open(Handed::File(file)) => (b'i', file.to_string_lossy()),
         }
     }
 
@@ -67,6 +72,8 @@ impl Ask {
             b's' => Self::Search,
             b'a' => Self::QuickAdd,
             b'f' => Self::SendTo(words.split(BETWEEN).filter(|file| !file.is_empty()).map(Into::into).collect()),
+            b'l' => Self::Open(Handed::Link(words)),
+            b'i' => Self::Open(Handed::File(words.into())),
             _ => return None,
         })
     }

@@ -388,6 +388,9 @@ pub struct NewMail {
     pub beginning: String,
     pub kind: Kind,
     pub unread: bool,
+    /// The code in it to sign in somewhere, if it came just now. Somebody waits for it then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
 }
 
 /// Somebody with an email address.
@@ -901,6 +904,9 @@ pub struct MailPage {
     /// Whether some of them stay where they are until somebody asks for them, because the sender would learn of it.
     #[serde(default)]
     pub holds_back: bool,
+    /// Whether the hub still has to get some of its pictures, so that the sender learns that somebody opened it.
+    #[serde(default)]
+    pub reaches_out: bool,
     /// The sites that would have told the sender when somebody reads this. What they put there is left out.
     #[serde(default)]
     pub trackers: Vec<String>,
