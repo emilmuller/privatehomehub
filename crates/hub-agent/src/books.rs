@@ -145,6 +145,10 @@ pub struct Talk {
     pub shown: Conversation,
     pub head: Option<Uuid>,
     pub private: bool,
+    /// Whether everything that its task sends to someone waits for a yes, also where that is allowed for good.
+    pub asks_first: bool,
+    /// The kinds of things that its task is about.
+    pub about: Vec<String>,
 }
 
 impl Talk {
@@ -173,6 +177,8 @@ struct TalkRow {
     archived: bool,
     created_at: SqlTimestamp,
     updated_at: SqlTimestamp,
+    asks_first: bool,
+    about: Vec<String>,
 }
 
 impl From<TalkRow> for Talk {
@@ -196,6 +202,8 @@ impl From<TalkRow> for Talk {
             },
             head: row.head_id,
             private: row.private,
+            asks_first: row.asks_first,
+            about: row.about,
         }
     }
 }
@@ -376,9 +384,14 @@ pub struct Look {
 
 /// Conversations as [`TalkRow`]s, with the folder of their project. What is done by itself has the whole hub instead of
 /// a folder.
-const TALKS: &str = "select c.*, p.computer,
-        coalesce(c.schedule_id, (select s.id from schedules s where s.conversation_id = c.id and s.own limit 1)) as task
-    from conversations c left join projects p on p.id = c.project_id and c.kind in ('chat', 'helper')";
+const TALKS: &str = "select c.*, p.computer, s.id as task, coalesce(s.asks_first, false) as asks_first,
+        coalesce(s.about, '{}') as about
+    from conversations c left join projects p on p.id = c.project_id and c.kind in ('chat', 'helper')
+        left join lateral (
+            select * from schedules s
+            where case when c.schedule_id is null then s.conversation_id = c.id and s.own else s.id = c.schedule_id end
+            limit 1
+        ) s on true";
 
 async fn talk(from: impl PgExecutor<'_>, id: Uuid) -> Result<Option<Talk>> {
     let row: Option<TalkRow> =

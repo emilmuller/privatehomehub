@@ -94,9 +94,8 @@ impl Job for SearchWeb {
                 tools: &[],
                 messages: &messages,
                 job: "search",
-                conversation: None,
-                titles: false,
                 max_output: Some(8000),
+                ..hub_ai::Request::default()
             };
             let (who, reply) = hub.reply_in_turn(&line, &request).await?;
             text.push_str(&reply.text());

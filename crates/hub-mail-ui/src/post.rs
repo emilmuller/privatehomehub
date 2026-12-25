@@ -2,7 +2,10 @@ use std::rc::Rc;
 
 use gpui_kit::{App, Context, Entity};
 use hub_app::{About, Account, Loaded, Nudge, Says, keep, nudge, on_change, online, set_badge};
-use hub_client::protocol::mail::{Counts, DRAFTS, Draft, DraftState, FindNews, Kind, Mailbox, NewMail};
+use hub_client::protocol::mail::{
+    Counts, DRAFTS, Draft, DraftState, FindNews, Kind, Label, Mailbox, NewMail, Template,
+};
+use jiff::{Timestamp, ToSpan};
 use uuid::Uuid;
 
 use crate::{MAIL, show_thread, words};
@@ -11,6 +14,9 @@ use crate::{MAIL, show_thread, words};
 pub struct Post {
     pub mailboxes: Loaded<Vec<Mailbox>>,
     pub counts: Counts,
+    /// By their names.
+    pub labels: Vec<Label>,
+    pub templates: Vec<Template>,
     /// What somebody is writing, the last one first.
     pub drafts: Vec<Draft>,
     /// The newest mail that was there the last time, so that only what comes after it is news.
@@ -31,6 +37,8 @@ impl Post {
         Self::load_mailboxes(cx);
         on_change(cx, TOPICS, |this, cx| {
             Self::load_mailboxes(cx);
+            this.load_labels(cx);
+            this.load_templates(cx);
             this.count(cx);
             this.ask_for_news(cx);
         });
@@ -38,11 +46,15 @@ impl Post {
         let mut this = Self {
             mailboxes: Loaded::Loading,
             counts: Counts::default(),
+            labels: Vec::new(),
+            templates: Vec::new(),
             drafts: Vec::new(),
             newest: None,
             asks: false,
             asks_again: false,
         };
+        this.load_labels(cx);
+        this.load_templates(cx);
         this.count(cx);
         this.load_drafts(cx);
         this.ask_for_news(cx);
@@ -67,6 +79,44 @@ impl Post {
             });
         })
         .detach();
+    }
+
+    fn load_labels(&self, cx: &mut Context<Self>) {
+        let session = Account::session(cx);
+        let answer = online(cx, async move { session.mail_labels().await });
+        cx.spawn(async move |this, cx| {
+            let Ok(labels) = answer.await else { return };
+            let _ = this.update(cx, |this, cx| {
+                this.labels = labels;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn load_templates(&self, cx: &mut Context<Self>) {
+        let session = Account::session(cx);
+        let answer = online(cx, async move { session.mail_templates().await });
+        cx.spawn(async move |this, cx| {
+            let Ok(templates) = answer.await else { return };
+            let _ = this.update(cx, |this, cx| {
+                this.templates = templates;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Somebody made or changed it at this moment.
+    pub fn take_label(&mut self, label: Label, cx: &mut Context<Self>) {
+        self.labels.retain(|known| known.id != label.id);
+        self.labels.push(label);
+        self.labels.sort_by_key(|label| label.name.to_lowercase());
+        cx.notify();
+    }
+
+    pub fn label(&self, id: Uuid) -> Option<&Label> {
+        self.labels.iter().find(|label| label.id == id)
     }
 
     pub fn load_drafts(&self, cx: &mut Context<Self>) {
@@ -115,6 +165,19 @@ impl Post {
 
     pub fn mailbox(&self, id: Uuid) -> Option<&Mailbox> {
         self.mailboxes.ready()?.iter().find(|mailbox| mailbox.id == id)
+    }
+
+    /// Those that go out at a time that somebody chose, the next one first.
+    pub fn scheduled(&self) -> Vec<(Timestamp, &Draft)> {
+        // The others are only given a moment to change one's mind.
+        let soon = Timestamp::now() + 30.seconds();
+        let all = self.drafts.iter().filter_map(|draft| match draft.state {
+            DraftState::Waiting { until } if until > soon => Some((until, draft)),
+            _ => None,
+        });
+        let mut all: Vec<_> = all.collect();
+        all.sort_by_key(|(until, _)| *until);
+        all
     }
 
     /// What somebody can still write, or has to look at because it could not be sent.

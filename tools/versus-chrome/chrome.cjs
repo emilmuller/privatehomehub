@@ -240,7 +240,8 @@ async function call({ doors, best, seconds }) {
   const stats = [];
   for (const side of sides) stats.push(...(await side.getStats()).values());
   recorder.port.onmessage = null;
-  for (const record of seen) await fetch("/pictures", { method: "POST", body: record });
+  // Many at once, because one request for each takes longer than the call.
+  while (seen.length) await fetch("/pictures", { method: "POST", body: new Blob(seen.splice(0, 32)) });
   await fetch("/sound", { method: "POST", body: new Blob(recorded) });
   return stats.filter((it) => /outbound-rtp|media-source|inbound-rtp|codec|candidate-pair/.test(it.type));
 }

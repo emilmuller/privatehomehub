@@ -50,6 +50,8 @@ only some of it, say in happens what. For something regular, use cron.
 - about: the kinds of things it is about, such as mail.
 - instructions: what their words leave open and you have worked out: what you decided, where things are, and what is worth telling them. \
 Their words are there every time, so do not repeat them.
+- ask_first: true if they want to see or approve what you send. The hub then shows them each email and message and waits, so \
+neither you nor the instructions have to take care of that.
 - routine: true, unless most of it takes judgement or good writing. The small model gives single things to you with hand_over.
 If it takes two different times, such as each new email and every morning, use create_schedule for the second one.
 
@@ -84,11 +86,10 @@ When {person} writes here, they want something about this time changed. If it sh
 of the task with change_schedule as well.";
 
 impl Agents {
-    /// Whether this person has this task and it is not paused.
-    pub async fn is_on(&self, user: Uuid, task: Uuid) -> bool {
-        let Some(account) = self.opened().into_iter().find(|account| account.is_of(user)) else { return false };
-        let is_on = sqlx::query_scalar("select enabled from schedules where id = $1").bind(task);
-        is_on.fetch_optional(&account.books.pool).await.ok().flatten().unwrap_or(false)
+    /// A task of this person, without what it did. None if it is gone.
+    pub async fn task(&self, user: Uuid, person: Uuid, id: Uuid) -> anyhow::Result<Option<Schedule>> {
+        let account = self.account(user, person).await?;
+        Ok(timer::one(&account, id).await?)
     }
 }
 

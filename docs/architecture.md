@@ -284,6 +284,7 @@ flowchart LR
 | `hub-messages-ui` | The screens for chats between people, and those who share where they are, for the page with the map. `rows` works out what stands where and draws nothing. |
 | `hub-elements-ui` | Draws what the AI makes, in a conversation or as a screen, and keeps it up to date. Events, photos, files and devices come from the crates they belong to. Also puts diagrams and formulas into any text. |
 | `hub-figures` | Draws diagrams from Mermaid and formulas from LaTeX as SVG, without a browser and in the colours it is given. Knows nothing of the desktop, so that phones can use it. |
+| `hub-format` | Bold text, lists, quotes and links in what somebody writes: which parts look how, what a button does to the text, and the page and the plain text that go out. Knows nothing of the desktop either. |
 | `hub-screens-ui` | The pages of the screens that the AI builds |
 | `hub-apps-ui` | The screen for connected apps |
 | `hub-desktop` | The desktop app |
@@ -757,7 +758,18 @@ People let the hub into the mailboxes they have elsewhere, and `hub-mail` keeps 
 
 **Sorting** (`sort`). A small model puts new mail into one of three parts of the inbox, says in a line what it is about, and whether somebody waits for an answer or it has a date in it. It needs the level "Organize". A person's own choice for a sender always wins. A mail comes from a stranger and may try to give orders, so the models that look at mail by themselves can only fill in a form.
 
-**Sending** (`write`). A mail waits for ten seconds before it leaves, so that it can be taken back. The AI writes drafts. It can only send one after its person has seen exactly that version and said yes, or if they always allow mail to these people, see above.
+**What it can do with mail** (`care`, `rules`) is the same for a person and for the assistant: labels, snoozing, muting, rules, unsubscribing, automatic replies, templates. So whatever somebody asks for in their own words is made of things that they can see and change in the app.
+
+- Labels belong to the hub, and one label counts for all mailboxes. Folders that a service treats as labels become labels.
+- A snoozed conversation leaves the inbox and comes back at its time, or when somebody writes in it.
+- A rule says which mails it is for and what happens with them. Everything about it is exact, except for one condition in plain words (`Fits::about`), which the small model judges while it sorts. Blocking somebody is a rule as well. Every mail goes through the rules once, before anybody hears of it.
+- A rule that the assistant makes in a [task](#the-ai) belongs to that task. It rests while the task is paused, goes when the task is removed, and stands on its own if there was nothing else to do.
+- An automatic reply goes to each person at most once in four days, never to lists or programs, and to strangers only if somebody wants that, because it says that nobody is at home.
+- The assistant asks before it makes a rule that could hide mail, as soon as it has read something that comes from outside. No mail can talk it into hiding others.
+
+**Searching** (`asked`) understands what people know from Gmail, such as `from:kari has:attachment older_than:1m -label:school`. What it does not know is looked for as a word.
+
+**Sending** (`write`). A mail waits for ten seconds before it leaves, so that it can be taken back. The AI writes drafts. It can only send one after its person has seen exactly that version and said yes, or if they always allow mail to these people, see above. A mail can also leave at a later time, and come back if nobody has answered it by then. People write with a few signs of Markdown that the app shows as what they mean (`hub-format`), and the mail has a page and a plain text.
 
 **What else it does.** A conversation can be handed to the [letters](#letters), which proposes events and reminders. What it finds in a mail goes only into calendars of the person's own, unless they choose another one. Newsletters stop with one press if they say how (RFC 8058, or a mail). Mail that waits for an answer is a `Notice`. The AI can wait for a certain mail and then do something, because it hears of everything that the index hears of.
 
@@ -785,7 +797,7 @@ People let the hub into the mailboxes they have elsewhere, and `hub-mail` keeps 
 
 **Its own work.** Schedules and watches put a notice into the inbox in the same transaction that plans the next time. A watch compares a query or web page without waking a model. Work that no person asked for has a daily limit of tokens. What is watched in a database is looked at as soon as the database says that something changed (`hub_live`), unless the schedule chose a fixed time of day. The AI may change what it watches, so changes wake it at most every five minutes in this way.
 
-**Tasks.** Anyone can write down what the AI should keep doing for them, in their own words (`tasks.rs`). A task is a schedule with a conversation of its own, in which the AI works out when it has to do what, and goes through what is there already. It never changes the words. Every time that the task does its work is another conversation, a run, which begins with the words, the AI's notes, what has happened, and what came of the last few runs. So a question that waits holds up nothing else, nothing from one mail gets into the answer to another, and a task that has run for a year costs no more than a new one. The small model does the regular part and gives single things to the better one, each in a run of its own (`hand_over`). Whatever a run changes is recorded and can be undone, like what the AI does without being asked. A task does not hear of what it changed itself (`touched`), and is paused when it runs unusually often. It is not a permission: sending mail, for instance, still depends on the mailbox and asks first. `Tasks` in `hub-chat-ui` shows the field and the list, in the assistant and in any section that wants the tasks about its kind of thing.
+**Tasks.** Anyone can write down what the AI should keep doing for them, in their own words (`tasks.rs`). A task is a schedule with a conversation of its own, in which the AI works out when it has to do what, and goes through what is there already. It never changes the words. Every time that the task does its work is another conversation, a run, which begins with the words, the AI's notes, what has happened, and what came of the last few runs. So a question that waits holds up nothing else, nothing from one mail gets into the answer to another, and a task that has run for a year costs no more than a new one. The small model does the regular part and gives single things to the better one, each in a run of its own (`hand_over`). Whatever a run changes is recorded and can be undone, like what the AI does without being asked. A task does not hear of what it changed itself (`touched`), and is paused when it runs unusually often. It is not a permission: sending mail, for instance, still depends on the mailbox and asks first. With “Ask before sending” (`asks_first`), the hub shows the person every mail and message of the task, even to people it may always write to, and only the person can turn that off. `Tasks` in `hub-chat-ui` shows the field and the list, in the assistant and in any section that wants the tasks about its kind of thing.
 
 **Everything new, and everything there is.** A schedule can watch for everything new of a kind, such as mail or photos. The hub compares nothing for that, so nothing is missed. For a thousand things that are there already, a script asks the small model the same question about each of them (`hub.ask_each`), in batches that see nothing but their own few things, and works with the answers.
 
@@ -930,6 +942,17 @@ Two people talk directly from device to device, so what they say never makes a d
 
 **Sound** passes through three things before anybody hears it: echo of what the device itself plays (AEC3 from WebRTC), everything that is not a voice (DeepFilterNet3, the version with 10 ms of delay), and one loudness for quiet and loud people. The network was chosen by measuring four on real speech with vacuum cleaners, keyboards, babies and dogs. DPDFNet cleans a little better but adds 50 ms, and that is felt in every answer. There are two outputs: one for people, and one with only the echo removed, for the assistant.
 
+**Speakers and microphones have clocks of their own**, and the system hands their sound over a few milliseconds early or late. The echo filter needs both side by side, always equally far apart. `hub-sound/src/timeline.rs` goes by when something was recorded and not by when it arrived, finds out how much faster one clock is than the other, and stretches what was played by these few millionths. Before that, each hiccup moved the two 10 ms apart, and the filter had to learn the room again.
+
+`cargo run -p hub-audio --example clocks` says how good the clock of the speakers is and how late their sound comes. `cargo run -p hub-sound --example clean_score` cleans recordings and can pretend all of that. The settings of the filter come from 54 recordings of real rooms and devices (the AEC Challenge of 2023), scored with AECMOS from 1 to 5:
+
+| | Echo, only they talk | Echo, both talk | The voice here, both talk | The voice here alone |
+| --- | --- | --- | --- | --- |
+| The filters of WebRTC, as in Chrome | 4.2 | 4.2 | 2.7 | 3.6 |
+| Ours | 4.1 | 4.2 | 3.5 | 4.0 |
+
+With 28 recordings of voices next to vacuum cleaners, keyboards, babies and dogs, those of WebRTC get 2.3 of 5 (DNSMOS) and 1.5 of 4.6 (PESQ), and ours 3.0 and 2.4. Without the timeline, a computer that is up to 3 ms late lets ten times as much echo through (10 dB).
+
 **The voice** is Opus with up to 96 kbit/s, in packets of 10 or 20 ms. NetEQ from WebRTC holds back as little as the network allows. When packets get lost, the ones after them bring the last second again in very few bits (DRED), so at 20 % loss only 2 % has to be made up instead of 17 %.
 
 **Music.** Somebody who turns noise cancellation off wants everything to be heard, such as an instrument. Then the voice uses the encoder of Opus for music, because the one for voices cuts deep notes.
@@ -943,6 +966,8 @@ Two people talk directly from device to device, so what they say never makes a d
 **The size of pictures** (`hub-calls/src/sizing.rs`) follows the room for them, and changes rarely, because each change is seen. In the beginning it may grow every quarter of a second. After it once had to shrink, it waits three seconds before it grows again. Size and pace are chosen together, so that more room never gives a smaller picture: 60 pictures a second only come once there is room for them at the same size. Another size takes a new compressor, which begins with a whole picture that is a little less sharp, but another pace does not (`hub-video/src/pacing.rs`). A new line, such as after the hub was started again, is a new beginning.
 
 **Pictures** say how many pictures back the one is that they build on. Nothing builds on every second one, so when one of those is lost, nobody notices, and nobody has to ask for a new beginning. When there is little room, there are fewer pictures instead of blurred ones.
+
+**When a picture is shown** is decided by `hub-call/src/moment.rs`. Shown as they arrive, pictures would jerk, and stand still after each lost piece. So each is shown as long after it was recorded as nearly all of the last ones needed, but at most 40 ms after the sound that belongs to it. When that changes, things move a tenth faster or slower for a moment, which nobody notices. That is also enough time to ask for a lost piece, so between two devices that lose up to 4 %, pictures need no spare packets and all the room is for what is new.
 
 **Keys.** DTLS around a call is not safe from quantum computers yet. That does not matter, because sound and pictures are sealed before they get there, with AES-256 and a key from the group of the chat (the MLS exporter, label and id of the call as context). Every device has a key of its own for each stream, made from a random number for each time it joins, so counting is enough for unique nonces. When somebody comes or goes, everything is sealed with the next key at once, and the last one opens what was on the way for three more seconds. Every member of a chat knows the key of a call: one of them who also controls the network could speak in the name of another. SFrame and Signal accept the same.
 
@@ -963,6 +988,8 @@ Whoever begins a call goes to the hub first and then rings. The hub has one call
 - *Resending lost pieces of the voice.* Over a long way they arrive when it is too late and make NetEQ wait for the next ones too: 142 ms instead of 84. It now depends on how long the way is.
 - *Resending with WebRTC's own lane (RTX).* As soon as a stream has one, `str0m` fills every quiet line with 50 kbit/s of packets that say nothing, to be able to measure. On a line with 60 kbit/s that left no room for a voice. So `again` and `pieces` do it by themselves.
 - *Believing WebRTC whenever it says that less fits.* It says so whenever packets come a little later than before, also when only a voice was sent, and then there was no room for pictures for many seconds. Now the other end says every half second whether anything waits, and that counts.
+- *Taking out the echo of whatever has just been played.* On a busy computer that is sometimes 10 ms of sound too few and then too many. See the clocks above.
+- *Choosing the settings of the echo filter with recordings that were made up.* They have perfect speakers. With real ones, the settings that were best let too much echo through while both people talked.
 - *Two noise filters in a row.* Windows and headsets have their own. Sound is asked for raw where the system allows it.
 
 **Backgrounds and effects** (`hub-looks`) happen before a picture is compressed or shown, so the preview, the mirror and the others always see the same. Everything runs on the graphics card of the person whose camera it is, because nobody else could: the pictures are sealed when they leave.
@@ -1009,11 +1036,24 @@ A connection carries files and calls, and they need opposite things. QUIC holds 
 **When a line is bad**, pictures give way first and the voice last. Four things in `hub-line` do that, on every line by itself, so also separately for each person in a group:
 
 - *Too narrow* (`jam`). When a line suddenly gets slow, everything that was sent piles up in front of the narrow place. The end where things arrive sees within a tenth of a second that all of it is late together, and what still arrives is exactly what fits. It tells the other end, which sends nearly nothing until the pile is gone and then a little less than fits. WebRTC alone took six seconds for that. Afterwards a line only peeks whether there is more room: three small packets at once, once a second, which arrive further apart the slower the line is. So a line that is good again carries full quality after one to three seconds, and one that stays slow is not filled again and again by looking.
-- *Losing things* (`spare`, `again`). Pictures get spare packets (Reed-Solomon), as many as it takes for most pictures to be whole at once. On a short way a lost piece of the voice is asked for, on a long one all of it is sent twice if it is only a small part of what fits, and each packet of Opus also tells what was in the ones before (DRED). If more gets lost than usual, the line sends less for a second, and only keeps to that if it helped.
+- *Losing things* (`spare`, `again`). Pictures get spare packets (Reed-Solomon), as many as it takes for most pictures to be whole at once. On a short way a lost piece of the voice is asked for, on a long one all of it is sent twice if it is only a small part of what fits, and each packet of Opus also tells what was in the ones before (DRED). If more gets lost than usual, the line only sends a voice for a bit more than a second, to find out whether it was sending too much. It keeps to less only if that helped twice, because losses also come and go by chance, and then takes more again step by step until something gets lost. If it did not help, the network just loses things, and sending less would only make the picture worse. The next try is then after 4 s, later after up to 30.
 - *What a voice gets* (`budget`): 96 kbit/s in packets of 10 ms where there is room, down to 12 kbit/s in packets of 60 ms at 60 kbit/s, where the addresses around packets would otherwise need more than the voice. All packets of a voice are equally large, so nobody can guess from their sizes what is said.
 - *How long sound is held back* (`voice`). NetEQ remembers for half a minute how late things were. After a jam that would keep everybody half a second behind, so what a jam did is forgotten as soon as it is over.
 
 `cargo test -p hub-call --test group a_bad_line -- --nocapture` measures ten kinds of bad lines and shows the numbers. With 250 kbit/s the voice is 0.2 seconds late, with 120 kbit/s as well, and with 60 kbit/s 0.4. A line that loses every fifth packet still shows 40 to 55 pictures a second.
+
+**Compared with Chrome.** `tools/versus-chrome` sends the same speech and the same film through the same pretended networks, once with a call of ours and once with one of Chrome, both with AV1 on the processor. Ours comes first, then what every page gets from Chrome, then the most that a page can ask Chrome for. The voice has a score up to 4.6 (PESQ), pictures up to 100 (VMAF, and for each moment what was filmed then).
+
+| | Voice late, ms | Voice | Picture late, ms | Pictures |
+| --- | --- | --- | --- | --- |
+| At home | **36**, 70, 85 | **4.5**, 4.3, 4.2 | **33**, 54, 49 | **95**, 80, 97 |
+| Bad Wi-Fi | **70**, 86, 88 | **4.3**, 3.5, 4.0 | **42**, 68, 57 | **95**, 79, 97 |
+| Far away | **87**, 99, 117 | **4.5**, 4.3, 4.3 | **107**, 73, 122 | **95**, 80, 97 |
+| Mobile network, 2 Mbit/s and 3 % lost | **161**, 174, 223 | **3.6**, 3.7, 3.7 | **211**, 179, 210 | **88**, 72, 93 |
+| 400 kbit/s and 15 % lost | **243**, 331, 223 | **2.9**, 1.6, 2.1 | **283**, 367, 352 | **32**, 14, 23 |
+| Suddenly slow for 10 s | **256**, 521, 525 | **2.6**, 2.9, 2.7 | **118**, 297, 108 | **84**, 51, 64 |
+
+Each number is from one call of 40 seconds, and another one is a few points better or worse. Chrome uses more bits for pictures where there is room. We stay at what still makes a difference that people see.
 
 **Not built yet**: several people of one home in a call that another home keeps get everything several times through the line between the homes. Their hub could get it once and share it out. Two devices of different homes could also look for a direct way.
 
