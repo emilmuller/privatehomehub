@@ -500,13 +500,9 @@ pub fn find_everywhere(words: &str, cx: &mut App) -> Task<Vec<Hit>> {
         let how = words::how(&device);
         let note: Vec<String> =
             device.room.clone().into_iter().chain(Some(how).filter(|how| !how.is_empty())).collect();
-        Hit {
-            icon: words::icon(&device),
-            color: None,
-            title: device.name.clone().into(),
-            note: note.join(" · ").into(),
-            open: Rc::new(move |window, cx| controls::open(&device, window, cx)),
-        }
+        Hit::new(words::icon(&device), device.name.clone(), note.join(" · "), move |window, cx| {
+            controls::open(&device, window, cx);
+        })
     });
     Task::ready(hits.collect())
 }

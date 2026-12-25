@@ -99,6 +99,7 @@ impl Source for Conversations {
                     within: String::new(),
                     at: Some(talk.shown.updated_at),
                     labels: Vec::new(),
+                    with: Vec::new(),
                 });
             }
             Ok(things)
@@ -108,6 +109,14 @@ impl Source for Conversations {
     fn still_there<'a>(&'a self, audience: Audience, ids: &'a [Uuid]) -> BoxFuture<'a, anyhow::Result<Vec<Uuid>>> {
         let query = "select id from conversations where id = any($1) and kind in ('chat', 'task')";
         Box::pin(self.0.there(audience, query, ids))
+    }
+
+    fn connected(&self, audience: Audience, id: Uuid) -> BoxFuture<'_, anyhow::Result<Vec<Uuid>>> {
+        Box::pin(async move {
+            let Some(books) = self.0.books(audience).await? else { return Ok(Vec::new()) };
+            let of_project = sqlx::query_scalar("select id from conversations where project_id = $1").bind(id);
+            Ok(of_project.fetch_all(&books.pool).await?)
+        })
     }
 }
 
@@ -161,6 +170,7 @@ impl Skills {
                 // What it says holds now, whenever it was written.
                 at: None,
                 labels: if skill.private { Vec::new() } else { vec![OPEN.into()] },
+                with: Vec::new(),
             };
             thing.version = version_of(&thing);
             thing

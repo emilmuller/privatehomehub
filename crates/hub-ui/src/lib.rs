@@ -33,6 +33,7 @@ mod frame;
 mod glass;
 mod icon;
 mod icon_choice;
+mod in_view;
 mod lasso;
 mod light;
 pub mod live;
@@ -86,6 +87,7 @@ pub use frame::{
 pub use glass::{FLOATING_SHADOW, floating_sheet, glass, melt, pane, paper, sheet, well};
 pub use icon::{Assets, Icon, logo};
 pub use icon_choice::{IconChoice, IconChosen, fitting_icon};
+pub use in_view::InView;
 pub use lasso::{Lasso, Lassoed, begin as begin_lasso, give_up as give_up_lasso, lasso, on_scrolled};
 pub use light::{Light, glow, shine};
 pub use name::{NameForm, ask_name};
@@ -94,8 +96,8 @@ pub use outside::{Backdrop, Place, Scene, Sky, Weather};
 pub use page::{PAGE_WIDTH, page, row};
 pub use painting::Painting;
 pub use parts::{
-    Card, Door, FRONT, Launcher, Notice, Tile, Tone, badge, details_row, front, glance, glance_with, head, plate,
-    progress_ring, progress_ring_on, two_lines, words_below,
+    Card, Door, FRONT, Launcher, Notice, Tile, Tone, badge, details_row, front, glance, glance_with, head,
+    name_and_time, plate, progress_ring, progress_ring_on, two_lines, words_below,
 };
 pub use passing::passing;
 pub use people::{Avatar, Changeable, Portrait, Profile, colors_of};

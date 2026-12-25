@@ -1,5 +1,6 @@
 use std::{
     collections::{BTreeMap, HashMap},
+    ops::Range,
     rc::Rc,
 };
 
@@ -8,7 +9,7 @@ use hub_client::protocol::Role;
 use hub_ui::Icon;
 use uuid::Uuid;
 
-use crate::{Account, Thing};
+use crate::{Account, Go, Reference, Thing};
 
 /// Makes something to look at. It is made anew at every visit. [`Account::session`] gives it the session.
 type Open = fn(&mut Window, &mut App) -> AnyView;
@@ -30,8 +31,33 @@ pub struct Hit {
     pub color: Option<Hsla>,
     pub title: SharedString,
     pub note: SharedString,
+    /// The words around what was found, and where the words are that somebody typed.
+    pub text: SharedString,
+    pub marks: Vec<Range<usize>>,
+    /// The photo to show in place of the icon.
+    pub picture: Option<Uuid>,
     /// Shows it, from the window that is in front.
-    pub open: Rc<dyn Fn(&mut Window, &mut App)>,
+    pub open: Go,
+}
+
+impl Hit {
+    pub fn new(
+        icon: Icon,
+        title: impl Into<SharedString>,
+        note: impl Into<SharedString>,
+        open: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        Self {
+            icon,
+            color: None,
+            title: title.into(),
+            note: note.into(),
+            text: "".into(),
+            marks: Vec::new(),
+            picture: None,
+            open: Rc::new(open),
+        }
+    }
 }
 
 /// A place to go in the app, such as the calendar. Every feature brings its own and Home lists them.
@@ -60,6 +86,7 @@ pub struct Section {
     pub glance: Option<Open>,
     pub start: Option<fn(&mut App)>,
     pub things: Option<fn(&str, &mut App) -> Option<Thing>>,
+    pub opens: Option<fn(&Reference, &App) -> Option<Go>>,
     pub size: (f32, f32),
     pub tabbed: bool,
     pub comes_back: bool,
@@ -69,8 +96,8 @@ pub struct Section {
     pub parts: &'static [Part],
 }
 
-/// What people look for by its own name although it is a part of a page, such as a view of the calendar. The search
-/// finds it.
+/// What people look for by its own name although it is a part of a page, such as a view of the calendar or a setting. The
+/// search finds it.
 #[derive(Clone, Copy)]
 pub struct Part {
     pub name: &'static str,
@@ -115,6 +142,7 @@ impl Section {
             glance: None,
             start: None,
             things: None,
+            opens: None,
             size: (1080., 740.),
             tabbed: false,
             comes_back: false,
@@ -178,6 +206,12 @@ impl Section {
         self
     }
 
+    /// How it opens what belongs to it, see [`Reference`]. `None` for everything else.
+    pub const fn opens(mut self, opens: fn(&Reference, &App) -> Option<Go>) -> Self {
+        self.opens = Some(opens);
+        self
+    }
+
     /// How large its window is the first time.
     pub const fn size(mut self, width: f32, height: f32) -> Self {
         self.size = (width, height);
@@ -212,7 +246,7 @@ impl Section {
         if self.comes_back { thing.comes_back() } else { thing }
     }
 
-    /// What the search for everything finds in it.
+    /// What the search for everything finds in it, if the hub does not know about it. The hub finds all the rest itself.
     pub const fn finds(mut self, find: Find) -> Self {
         self.find = Some(find);
         self

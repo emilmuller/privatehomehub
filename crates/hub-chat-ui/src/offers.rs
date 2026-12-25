@@ -1,6 +1,6 @@
 //! Which of the many models of a provider are worth showing, and which one to suggest.
 
-use hub_client::protocol::ai::{AiEmbeddings, AiModel, AiOffer, AiProtocol, AiProvider, AiSettings};
+use hub_client::protocol::ai::{AiModel, AiOffer, AiProtocol, AiProvider, AiSettings};
 
 /// The AI reads everything again at every step. More than this costs more than it helps, so the oldest part of a
 /// conversation is summed up from there on.
@@ -31,9 +31,15 @@ fn talks(protocol: AiProtocol, model: &str) -> bool {
     }
 }
 
-fn is_for_meaning(model: &str) -> bool {
+/// Whether it turns texts into numbers and does not talk.
+pub fn is_for_meaning(model: &str) -> bool {
     let model = model.to_lowercase();
     ["embed", "bge-", "minilm"].iter().any(|part| model.contains(part))
+}
+
+/// Whether it puts texts in the order in which they answer a question.
+pub fn is_reranker(model: &str) -> bool {
+    model.to_lowercase().contains("rerank")
 }
 
 /// 6.2 for `gpt-6.2-sol`.
@@ -162,17 +168,6 @@ pub fn add(
             settings.models.push(small);
         }
     }
-    if settings.embeddings.is_none() {
-        let wanted = |offer: &&AiOffer| match provider.protocol {
-            AiProtocol::Claude => false,
-            AiProtocol::OpenAi => offer.model == "text-embedding-3-small",
-            AiProtocol::OpenAiChat => is_for_meaning(&offer.model),
-        };
-        settings.embeddings = offers
-            .iter()
-            .find(wanted)
-            .map(|offer| AiEmbeddings { provider: provider.name.clone(), model: offer.model.clone() });
-    }
 }
 
 /// Lets a model step in for others, after those that already do. The one for small jobs is not as good as the others, so
@@ -194,9 +189,4 @@ pub fn remove(settings: &mut AiSettings, name: &str) {
     }
     let models = &settings.models;
     settings.providers.retain(|provider| models.iter().any(|model| model.provider == provider.name));
-    let providers = &settings.providers;
-    if settings.embeddings.as_ref().is_some_and(|used| providers.iter().all(|provider| provider.name != used.provider))
-    {
-        settings.embeddings = None;
-    }
 }

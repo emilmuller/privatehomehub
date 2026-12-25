@@ -14,7 +14,7 @@ use gpui_kit::{
     Anchor, AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, MouseButton, MouseDownEvent, SharedString,
     Stateful, Window, div, px,
 };
-use hub_app::{Account, Hit, HomePeople, Loaded, Section, failure, keep_in, online, show, words::capital};
+use hub_app::{Account, HomePeople, Loaded, Section, failure, keep_in, online, show, words::capital};
 use hub_calendar_ui::{Birthday, Everybody, birthdays, next_for_everybody, read_birthday};
 use hub_client::{
     Error, Session,
@@ -34,19 +34,9 @@ pub const PEOPLE: Section = Section::new("people", "People", Icon::People, |wind
     .about("Your family, contacts and other homes")
     .size(1080., 780.)
     .things(|key, cx| Some(person::thing(key.parse().ok()?, cx)))
-    .finds(|words, cx| {
-        let known = HomePeople::all(cx).iter().filter(|person| person.name.to_lowercase().contains(words));
-        let hit = |person: &Person| {
-            let id = person.id;
-            Hit {
-                icon: Icon::Person,
-                color: None,
-                title: person.name.clone().into(),
-                note: "".into(),
-                open: Rc::new(move |_, cx| show(person::thing(id, cx), cx)),
-            }
-        };
-        gpui_kit::Task::ready(known.map(hit).collect())
+    .opens(|thing, _| {
+        let person = thing.is("home", "person")?;
+        Some(Rc::new(move |_, cx| show(person::thing(person, cx), cx)))
     });
 
 /// What the hub says when this has to be fetched again.

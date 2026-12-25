@@ -1,6 +1,6 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, SharedString, Window, div, px};
-use hub_app::Section;
+use hub_app::{Part, Section};
 use hub_sync::{
     drive::{Drive, Going, Now},
     engine::{Gone, Why},
@@ -12,6 +12,7 @@ use crate::drives::{self, Drives};
 pub const FILES_HERE: Section =
     Section::new("files-here", "Files in Explorer", Icon::Folder, |_, cx| cx.new(FilesHere::new).into())
         .setting()
+        .parts(&[Part::of("Show in Explorer", Icon::Folder), Part::of("Available offline", Icon::Folder)])
         .if_possible(Drive::IS_POSSIBLE);
 
 /// The folder in which somebody finds the files of the hub next to everything else on their computer.

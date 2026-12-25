@@ -67,6 +67,16 @@ impl Job for SearchWeb {
         format!("Searching the web for {}", super::first_words(&input.question, 80))
     }
 
+    /// Some providers open pages while they search, so an address in the question reaches as far as opening it here.
+    async fn permission(work: &Work, input: &Self::Input) -> Result<Option<Request>, Failure> {
+        for address in addresses_in(&input.question) {
+            if let Some(request) = permission_to_open(work, address).await? {
+                return Ok(Some(request));
+            }
+        }
+        Ok(None)
+    }
+
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
         let hub = &work.account.hub;
         let mut line = hub.settings.searching_line();
@@ -199,7 +209,10 @@ pub async fn permission_to_open(work: &Work, address: &str) -> Result<Option<Req
     if !work.is_private() {
         return Ok(None);
     }
-    let url = parse(address)?;
+    let url = match address.contains("://") {
+        true => parse(address)?,
+        false => parse(&format!("https://{address}"))?,
+    };
     let host = url.host_str().unwrap_or_default();
     if FOR_MAKERS.contains(&host) && url.query().is_none() && url.fragment().is_none() {
         return Ok(None);
@@ -218,6 +231,24 @@ pub async fn permission_to_open(work: &Work, address: &str) -> Result<Option<Req
         can_always: true,
         always: None,
     }))
+}
+
+/// Everything in a text that a browser would open, also without `https://` in front. A name with a dot in it, such as
+/// Node.js, is only one if something stands behind or in front of it.
+fn addresses_in(text: &str) -> impl Iterator<Item = &str> {
+    let words = text.split(|c: char| c.is_whitespace() || "<>()[]\"“”„«»'`,;".contains(c));
+    words.map(|word| word.trim_end_matches(['.', ':', '!', '?'])).filter(|word| {
+        let (is_marked, rest) = match word.split_once("://") {
+            Some((_, rest)) => (true, rest),
+            None => (false, *word),
+        };
+        let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+        let labels: Vec<&str> = rest[..end].split('.').collect();
+        let is_host = labels.len() > 1
+            && labels.iter().all(|label| !label.is_empty())
+            && labels.last().is_some_and(|last| last.chars().count() > 1 && last.chars().all(char::is_alphabetic));
+        is_marked || is_host && (end < rest.len() || labels.len() > 2)
+    })
 }
 
 /// Whether the person wrote this address or a web search found it. What the AI wrote itself does not count.
@@ -326,6 +357,16 @@ fn parse(address: &str) -> Result<Url, Failure> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn addresses_are_found_in_a_question() {
+        let found = |text| addresses_in(text).collect::<Vec<_>>();
+        assert_eq!(found("Is Node.js 26 out at 3 p.m.? See e.g. version 1.2.3."), Vec::<&str>::new());
+        assert_eq!(
+            found("Open https://a.example/?q=secret and (b.example/x), then 4711.c.example."),
+            ["https://a.example/?q=secret", "b.example/x", "4711.c.example"]
+        );
+    }
 
     #[tokio::test]
     async fn devices_at_home_cannot_be_opened() {

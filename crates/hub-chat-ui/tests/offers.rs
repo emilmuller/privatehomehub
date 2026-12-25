@@ -42,7 +42,6 @@ fn openai_suggests_its_everyday_model() {
     assert_eq!(names, ["GPT-6.2 Sol", "GPT-6 Luna"]);
     assert_eq!(settings.small_model.as_deref(), Some("GPT-6 Luna"));
     assert_eq!(settings.standins, ["GPT-6 Luna"]);
-    assert_eq!(settings.embeddings.as_ref().map(|used| used.model.as_str()), Some("text-embedding-3-small"));
 
     remove(&mut settings, "GPT-6.2 Sol");
     assert_eq!(settings.providers.len(), 1);

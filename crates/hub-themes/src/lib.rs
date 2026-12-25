@@ -10,7 +10,7 @@ mod year;
 
 pub use builtin::{get, themes};
 pub use color::Color;
-pub use scene::{Falling, Falls, Land, Light, Scene, Stands, Tree, Trees};
+pub use scene::{Air, Moves, Photo, Scene};
 pub use year::{Choice, Days, Holiday, Season, When, Year};
 
 #[derive(Debug, Clone, PartialEq)]

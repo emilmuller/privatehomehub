@@ -105,7 +105,7 @@ pub fn long(seconds: i64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use hub_client::protocol::weather::Strength;
+    use hub_client::protocol::weather::{Conditions, Strength};
 
     use super::*;
 

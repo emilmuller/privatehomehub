@@ -226,9 +226,20 @@ async fn it_changes_exactly_the_lines_it_means() {
     let short = here.edit("b.rs", lines(9, 9, "fn on", "", "")).await.unwrap_err();
     assert!(short.contains("Line 9 isn't “fn on”"), "{short}");
     here.edit("b.rs", lines(8, 8, "", "", "")).await.unwrap();
+    here.put("a.css", "p { margin: 0 }\nh1 { color: red }\n");
+    here.edit("a.css", lines(1, 2, "p {", "h1 {", "p { margin: 1em }")).await.unwrap();
+    assert_eq!(here.text("a.css").unwrap(), "p { margin: 1em }\n");
     // Only a bracket, and not where it should be.
     let unclear = here.edit("b.rs", lines(4, 4, "}", "", "")).await.unwrap_err();
     assert!(unclear.contains("several places (from line 3, 7, 11)"), "{unclear}");
+
+    // A break at the end means an empty line where there was one, and where nothing else would change.
+    here.put("c.rs", "one\n\ntwo\n");
+    here.edit("c.rs", lines(1, 2, "one", "", "1\n")).await.unwrap();
+    here.edit("c.rs", lines(3, 3, "two", "", "2\n")).await.unwrap();
+    assert_eq!(here.text("c.rs").unwrap(), "1\n\n2\n");
+    here.edit("c.rs", lines(3, 3, "2", "", "2\n")).await.unwrap();
+    assert_eq!(here.text("c.rs").unwrap(), "1\n\n2\n\n");
 
     // The person changed something in between, after the AI has read it.
     here.does("read_file", json!({ "path": "b.rs" })).await.unwrap();

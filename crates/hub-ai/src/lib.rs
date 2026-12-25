@@ -11,6 +11,7 @@ mod embed;
 mod error;
 mod http;
 mod price;
+mod rerank;
 mod responses;
 mod types;
 
@@ -46,6 +47,12 @@ impl Client {
     /// Turns texts into vectors, in the same order.
     pub async fn embed(&self, endpoint: &Endpoint, model: &str, texts: &[String]) -> Result<Vec<Vec<f32>>> {
         embed::embed(&self.http, endpoint, model, texts).await
+    }
+
+    /// How well each of these texts answers the question. A larger number is better. The numbers of one model say nothing
+    /// about those of another.
+    pub async fn rerank(&self, endpoint: &Endpoint, model: &str, question: &str, texts: &[String]) -> Result<Vec<f32>> {
+        rerank::rerank(&self.http, endpoint, model, question, texts).await
     }
 
     /// The names of the models an endpoint offers.

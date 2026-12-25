@@ -1,6 +1,6 @@
 //! The whole page: chats on the left, and the open one beside them.
 
-use std::{collections::HashMap, rc::Rc, sync::Arc};
+use std::{collections::HashMap, sync::Arc};
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
@@ -17,8 +17,8 @@ use hub_client::{
     protocol::HubKey,
 };
 use hub_ui::{
-    ActiveStyle, Button, Edge, Field, Icon, Kind, Notice, Portrait, RightClickMenu, StyledText, Tone, Toolbar,
-    badge, menu, motion::Rise, page_width, progress_ring, screen, side, side_title, side_width, to_go_to,
+    ActiveStyle, Button, Edge, Field, Icon, Kind, Notice, Portrait, RightClickMenu, StyledText, Tone, Toolbar, badge,
+    menu, motion::Rise, name_and_time, page_width, progress_ring, screen, side, side_title, side_width, to_go_to,
 };
 use jiff::{Timestamp, ZonedDateTime};
 use uuid::Uuid;
@@ -354,6 +354,9 @@ impl Messages {
         for chat in found {
             let id = chat.id;
             let is_selected = selected == Some(id);
+            let time = chat
+                .last()
+                .map(|last| div().text_size(px(11.)).text_color(c.text_tertiary).child(short_time(last, now)));
             let line = div()
                 .id(ElementId::Uuid(id))
                 .role(Role::Tab)
@@ -372,12 +375,9 @@ impl Messages {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .child(div().truncate().text_body(&style).child(chat.title.clone()))
+                        .child(name_and_time(div().text_body(&style).child(chat.title.clone()), time))
                         .child(div().truncate().text_caption(&style).child(chat.service.clone())),
-                )
-                .children(chat.last().map(|last| {
-                    div().flex_none().text_size(px(11.)).text_color(c.text_tertiary).child(short_time(last, now))
-                }));
+                );
             lines.push(line.into_any_element());
         }
         lines
@@ -667,16 +667,11 @@ impl Entry {
         let is_new = self.unread > 0;
         let time = self.at.map(|at| {
             div()
-                .flex_none()
-                .text_caption(&style)
                 .text_size(px(11.))
                 .text_color(if is_new { c.waiting_text } else { c.text_tertiary })
                 .child(short_time(at, now))
         });
         let title = div()
-            .flex_1()
-            .min_w_0()
-            .truncate()
             .text_body(&style)
             .font_weight(if is_new { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
             .child(self.title.clone());
@@ -711,7 +706,7 @@ impl Entry {
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .child(div().flex().items_center().gap(px(8.)).child(title).children(time))
+                    .child(name_and_time(title, time))
                     .child(div().flex().items_center().gap(px(8.)).h(px(18.)).child(words).children(number)),
             )
     }
@@ -877,13 +872,7 @@ pub fn find_everywhere(words: &str, cx: &mut App) -> Task<Vec<Hit>> {
     let chats = Chats::of(cx);
     let hits = chats.read(cx).view().chats.iter().filter_map(|chat| {
         let (id, said) = (chat.id, find(chat, words)?);
-        Some(Hit {
-            icon: Icon::Comment,
-            color: None,
-            title: chat.title.clone().into(),
-            note: said.into(),
-            open: Rc::new(move |_, cx| show_chat(id, cx)),
-        })
+        Some(Hit::new(Icon::Comment, chat.title.clone(), said, move |_, cx| show_chat(id, cx)))
     });
     Task::ready(hits.take(6).collect())
 }

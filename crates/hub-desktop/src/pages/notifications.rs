@@ -1,10 +1,12 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, FontWeight, Window, div, linear_color_stop, linear_gradient, px, rgb};
-use hub_app::{About, Line, Reveals, Says, Section, choose_to_reveal, chosen_to_reveal, tell_about, tells_about};
+use hub_app::{About, Line, Part, Reveals, Says, Section, choose_to_reveal, chosen_to_reveal, tell_about, tells_about};
 use hub_ui::{ActiveStyle, Card, Icon, Pictured, StyledText, logo, on_off, page, row};
 
 pub const NOTIFICATIONS: Section =
-    Section::new("notifications", "Notifications", Icon::Bell, |_, cx| cx.new(|_| Notifications).into()).setting();
+    Section::new("notifications", "Notifications", Icon::Bell, |_, cx| cx.new(|_| Notifications).into())
+        .setting()
+        .parts(&[Part::of("Show in notifications", Icon::Bell)]);
 
 /// What this computer tells about. How that looks and sounds, and quiet hours, are up to the system.
 struct Notifications;

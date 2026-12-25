@@ -51,6 +51,7 @@ impl Change {
             parts: Vec::new(),
             at: None,
             labels: name.labels.into_iter().map(Into::into).collect(),
+            with: Vec::new(),
         };
         Ok(Some(Self { thing, how: How::Gone }))
     }
