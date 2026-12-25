@@ -21,7 +21,7 @@ type Found = (f64, MapPlace);
 
 impl Atlas {
     /// The best first. `here` is what whoever searches looks at.
-    pub(crate) async fn search(&self, words: &str, here: Spot) -> Vec<MapPlace> {
+    pub async fn search(&self, words: &str, here: Spot) -> Vec<MapPlace> {
         let query = Query::new(words);
         if query.is_empty() {
             return Vec::new();

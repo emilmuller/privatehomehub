@@ -16,6 +16,7 @@ mod house;
 mod hub;
 mod library;
 mod mail;
+mod map;
 mod memory;
 mod message;
 mod page;
@@ -287,6 +288,8 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<data::ChangeData>(),
         hidden::<calendar::LookAtAgenda>(),
         hidden::<whereabouts::WhereAreThey>(),
+        hidden::<map::FindPlaces>(),
+        hidden::<map::Directions>(),
         hidden::<reading::FindText>(),
         hidden::<reading::ReadDocument>(),
         hidden::<library::FindFiles>(),

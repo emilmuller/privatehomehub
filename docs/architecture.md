@@ -31,6 +31,11 @@ flowchart LR
     screens --> position[hub-position]
     position --> messenger
     screens --> mapui[hub-map-ui]
+    desktop --> atlasui[hub-atlas-ui]
+    atlasui --> mapui
+    atlasui --> messagesui[hub-messages-ui]
+    atlasui --> calendarui
+    atlasui --> filesui
     mapui --> app
     mapui --> map
     messenger --> crypto
@@ -181,7 +186,7 @@ flowchart LR
 | `hub-dav` | The WebDAV that calendars, contacts and files have in common: what a program asks for, and how to answer. No I/O. |
 | `hub-weather` | The weather at home and elsewhere, from Yr, and the calendars that show it and the night sky |
 | `hub-astronomy` | Where the sun, the moon, the planets and the stars stand, and what there is to see in the sky. No I/O. |
-| `hub-map` | Reads the map, says in words where something is, and draws it. No I/O. |
+| `hub-map` | Reads the map, says in words where something is, finds the way from one place to another, and draws it. No I/O. |
 | `hub-atlas` | Gets the parts of the map that somebody looks at, with the addresses and businesses in them, keeps them for the home, and searches them |
 | `hub-calendar` | Calendars and events: where they are kept, what is on, changing one or all of a series, iCalendar files |
 | `hub-backup` | Copies the whole hub to other places, repairs damaged files from them, and brings a hub back |
@@ -244,7 +249,8 @@ flowchart LR
 | `hub-themes` | What a theme is, all of them, and which one it is on a day. Only descriptions, for the hub and every app |
 | `hub-sky` | Draws the sky over a place with its weather, moving |
 | `hub-app` | What every screen builds on: the session, calls to the hub, wording |
-| `hub-map-ui` | A map to put anywhere, with people and places on it |
+| `hub-map-ui` | A map to put anywhere, with people and places on it, and opening the page with the map |
+| `hub-atlas-ui` | The page with the map: search, places, directions, and the people, events and photos on it |
 | `hub-import-ui` | The page where people bring things along, from files, folders and other systems |
 | `hub-files-ui` | The screens for photos, files and backups. `wall` works out where photos go and draws nothing. |
 | `hub-calendar-ui` | The screens of the calendar. Where everything goes is worked out in `layout`, which draws nothing. |
@@ -258,7 +264,7 @@ flowchart LR
 | `hub-talk-ui` | Hearts and comments, wherever they are shown |
 | `hub-posts-ui` | The page with posts, and the place to write one |
 | `hub-chat-ui` | The screens for talking to the AI, for projects, and for choosing the AI |
-| `hub-messages-ui` | The screens for chats between people, and the map with those who share where they are. `rows` works out what stands where and draws nothing. |
+| `hub-messages-ui` | The screens for chats between people, and those who share where they are, for the page with the map. `rows` works out what stands where and draws nothing. |
 | `hub-elements-ui` | Draws what the AI makes, in a conversation or as a screen, and keeps it up to date. Events, photos, files and devices come from the crates they belong to. Also puts diagrams and formulas into any text. |
 | `hub-figures` | Draws diagrams from Mermaid and formulas from LaTeX as SVG, without a browser and in the colours it is given. Knows nothing of the desktop, so that phones can use it. |
 | `hub-screens-ui` | The pages of the screens that the AI builds |
@@ -817,7 +823,7 @@ A plugin connects the hub with something else (`hub-plugins`). It is one program
 
 **What the AI knows about it.** With each position goes a second one, sealed for the AI of the home, unless the person has switched that off. Everybody in the chat sees whether it is on. The AI keeps the newest in memory (`hub-agent/src/whereabouts.rs`), and its tool `whereabouts` only answers about shares that everybody it is working for can see themselves. The tool says places and distances instead of coordinates, and makes the conversation private. A schedule can wait for somebody to come near a place or leave it, and ends with the share.
 
-**The map** is OpenStreetMap, as Protomaps publishes it. `hub-atlas` reads only the parts that are needed from one large file on the internet, and in pieces so large (a whole town) that they do not tell where in it somebody is. All apps get them from the hub. The app draws them itself, in its own colours (`hub-map`). House numbers and businesses that OpenStreetMap lacks come from Overture Maps, the same way: `hub-atlas` keeps an index of the large files and reads only the rows of the square, about 20 km wide. Searching the map is answered from what the hub has, so nobody outside learns what somebody looks for.
+**The map** is OpenStreetMap, as Protomaps publishes it. `hub-atlas` reads only the parts that are needed from one large file on the internet, and in pieces so large (a whole town) that they do not tell where in it somebody is. All apps get them from the hub. The app draws them itself, in its own colours (`hub-map`). House numbers and businesses that OpenStreetMap lacks come from Overture Maps, the same way: `hub-atlas` keeps an index of the large files and reads only the rows of the square, about 20 km wide. Searching the map is answered from what the hub has, so nobody outside learns what somebody looks for. Directions come from the same map (`route.rs` in `hub-map`): every street around both ends, and the larger roads in between. Places that somebody saves are rows of `places`, in the family's database or in a private one, where the AI finds and adds them too.
 
 **A group without an admin** goes to whoever has been in it for the longest time. Every device works that out by itself and refuses any other choice.
 

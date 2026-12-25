@@ -49,6 +49,7 @@ pub fn on_wish<V: 'static>(
 
 /// The wish that this page was opened for.
 pub fn take_wish(cx: &mut App) -> Option<Wish> {
-    cx.default_global::<Wished>().0.as_ref()?;
+    // Only a look, because a change would call everyone who waits for a wish.
+    cx.try_global::<Wished>()?.0.as_ref()?;
     cx.global_mut::<Wished>().0.take()
 }
