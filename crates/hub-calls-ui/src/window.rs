@@ -12,7 +12,7 @@ use hub_app::{app_id, go_to, plain_frame};
 use hub_call_in::Waiting;
 use hub_calls::{CallView, Caller, Devices, Ending, Person, Place, Stage, Trouble};
 use hub_ui::{
-    ActiveStyle, Avatar, Button, CAN_STAY_ON_TOP, Icon, Link, Picked, Sign, Style, StyledText, TitleBar,
+    ActiveStyle, Avatar, Button, CAN_STAY_ON_TOP, Faces, GROUP, Icon, Link, Picked, Sign, Style, StyledText, TitleBar,
     app_window_options, by_night, colors_of, keep_on_top, motion::GLIDE, open_menu, pt, set_corner, set_title, smooth,
 };
 
@@ -215,9 +215,8 @@ impl CallWindow {
         });
         if let Some((call, other, people, invited, waiting)) = active {
             if other != self.other {
-                let person = other.person.filter(|_| other.group.is_none());
                 set_title(other.title(), window);
-                set_corner(Sign::Face { name: other.title().to_owned().into(), person }, window, cx);
+                set_corner(Sign::Face { name: other.title().to_owned().into(), person: other.face() }, window, cx);
                 self.other = other;
             }
             (self.people, self.invited, self.waiting) = (people, invited, waiting);
@@ -606,11 +605,15 @@ impl CallWindow {
             .child(div().relative().child(Avatar::new(self.other.name.clone()).of(self.other.person).size(wide)))
     }
 
-    /// Everybody in a group who may come, as long as nobody is there.
-    fn faces(&self, wide: Pixels) -> Div {
+    /// The photo of a group or everybody who may come, as long as nobody is there.
+    fn faces(&self, wide: Pixels, cx: &App) -> Div {
         const MOST: usize = 5;
+        let group = Avatar::new(self.other.title().to_owned());
+        if let Some(chat) = self.other.face().filter(|chat| Faces::knows(*chat, cx)) {
+            return div().child(group.of(chat).size(wide).round(GROUP));
+        }
         if self.invited.is_empty() {
-            return div().child(Avatar::new(self.other.title().to_owned()).size(wide * 0.8));
+            return div().child(group.size(wide * 0.8));
         }
         let each = wide * if self.invited.len() > 2 { 0.6 } else { 0.8 };
         let faces = self.invited.iter().take(MOST).enumerate().map(|(turn, other)| {
@@ -967,7 +970,7 @@ impl Render for CallWindow {
                     .items_center()
                     .justify_center()
                     .pb(px(if is_small { 34. } else { 60. }))
-                    .child(if is_group { self.faces(wide) } else { self.face(wide) })
+                    .child(if is_group { self.faces(wide, cx) } else { self.face(wide) })
                     .child(
                         div()
                             .mt(px(if is_small { 8. } else { 26. }))

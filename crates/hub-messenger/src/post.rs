@@ -35,6 +35,8 @@ pub trait Post: Send + Sync + 'static {
     fn letters(&self, chat: Uuid, after: i64) -> impl Future<Output = Result<Vec<Letter>>> + Send;
     fn send(&self, chat: Uuid, letter: &NewLetter) -> impl Future<Output = Result<Posted>> + Send;
     fn door(&self, chat: Uuid) -> impl Future<Output = Result<ChatDoor>> + Send;
+    /// The hub forgets a file that this person gave it for the members of a chat.
+    fn delete_file(&self, chat: Uuid, file: Uuid) -> impl Future<Output = Result<()>> + Send;
     fn read(&self, chat: Uuid, number: i64) -> impl Future<Output = Result<()>> + Send;
     fn set_options(&self, chat: Uuid, options: ChatOptions) -> impl Future<Output = Result<()>> + Send;
     fn writing(&self, chat: Uuid) -> impl Future<Output = Result<()>> + Send;

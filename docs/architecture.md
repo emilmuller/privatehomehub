@@ -367,6 +367,7 @@ The app is a program for a computer and not a website in a window. Somebody who 
 - **Everything has the same menu in every place.** The three dots over a chat and a right click on it in the list offer the same, and both come from one function. `right_click_menu` brings it to a row or a card, and one without it is not finished.
 - **Nothing slides over a page or dims it.** A choice opens a menu (`menu`, `flyout`). Anything bigger opens a small window next to the click (`open_beside`, `open_one_beside`), which people can move away, or a dialog that waits for an answer (`open_dialog`).
 - **A list is beside the page and says where somebody is.** It never appears and disappears by itself.
+- **A list stays as it is when something in it is selected.** The row is marked, and what it is about shows beside the list. `ListKeys` in `hub-ui` brings the keys to any list: arrows, Home, End, letters, Enter, F2, Delete and Escape. A right click is about the row under the pointer and selects nothing.
 - **One click selects or goes there, two open a window of its own.** The pointer stays an arrow. Only a link, which looks like one, turns it into a hand.
 - **A name means one thing.** Before a page gets a name, look at the names that are there already. "Home", "House", "Homes" and "Your home" were four things.
 - **An empty page says what belongs there and has the button that brings the first one.**
@@ -1016,7 +1017,9 @@ A plugin connects the hub with something else (`hub-plugins`). It is one program
 
 **Nobody adds devices.** With every change of a group goes a description of it, sealed for its members: the door. A device of a member comes in through it by itself (an external commit), so a new computer has all chats at once, even when nobody else is online. MLS invitations are not used at all.
 
-**What the chat is**, its name, members and roles, is part of the group. Every device checks every change against the rules in `ChatState::may_become` and refuses what is not allowed. The hub cannot know, and does not have to be trusted with it.
+**What the chat is**, its name, members and roles, is part of the group. Every device checks every change against the rules in `ChatState::may_become` and refuses what is not allowed. The hub cannot know, and does not have to be trusted with it. An older app keeps what a newer one wrote there (`ChatState::newer`), also when it changes something else.
+
+**The picture of a group** (`Emblem`) is an emoji or a photo. A photo is a file of the chat like any other, cut to 512 pixels by the app that chooses it, and its key is in the group. So whoever comes later can open it too, also in another home, and the hub never can. When another one takes its place, the devices of whoever chose it have the hub delete it. Each device keeps a sealed copy for when the hub cannot be reached. The app shows it among the faces of people, by the id of the chat (`Faces`), so whatever shows a person can show a group as well.
 
 **One order.** The hub numbers the letters of a chat and only takes those sealed for the current epoch. Whoever was slower catches up and seals again. Sending a letter twice is harmless, because it has an id. So keys can be deleted as soon as they are used.
 

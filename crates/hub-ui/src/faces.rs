@@ -33,7 +33,7 @@ impl Face {
     }
 
     /// The smallest picture that is still sharp when it covers `side` pixels of the screen.
-    fn at(&self, side: f32) -> Arc<RenderImage> {
+    pub(crate) fn at(&self, side: f32) -> Arc<RenderImage> {
         let large_enough = |image: &&Arc<RenderImage>| image.size(0).width.0 as f32 >= side;
         self.sizes.iter().rev().find(large_enough).unwrap_or(&self.sizes[0]).clone()
     }
@@ -50,7 +50,7 @@ impl Face {
     }
 }
 
-/// Everybody whose picture is known. Observe it to draw again when somebody chooses another one, although pages do not
+/// Everybody whose picture is known, and groups with a photo, by the id of their chat. Observe it to draw again when somebody chooses another one, although pages do not
 /// have to: every window is drawn again when it changes.
 ///
 /// People are found by their id and never by their name, because somebody in another home may have the same name.
