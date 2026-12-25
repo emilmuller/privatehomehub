@@ -396,7 +396,7 @@ impl<'a> Moving<'a> {
         let former = self.former.remove(at);
         let named: Vec<Uuid> = former.cites.iter().map(|cite| cite.source).collect();
         let held = sources::hold(&mut there.tx, &named).await?;
-        let is_there = named.iter().all(|source| held.contains(source));
+        let is_there = named.iter().all(|source| held.contains_key(source));
         Ok(is_there.then(|| NewLine { gap: line.gap, against: None, ..again(&former) }))
     }
 

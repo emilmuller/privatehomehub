@@ -261,6 +261,7 @@ impl Hub {
             &databases.accounts,
             databases.private_homes.circles().clone(),
             index.clone(),
+            internet.clone(),
             live.clone(),
         )
         .await?;

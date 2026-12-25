@@ -158,6 +158,10 @@ impl Source for Pages {
         PAGES
     }
 
+    fn is_evidence(&self) -> bool {
+        false
+    }
+
     fn list(&self, audience: Audience) -> BoxFuture<'_, anyhow::Result<Vec<(Uuid, u64)>>> {
         Box::pin(async move {
             let (found, _) = self.found(audience, None).await?;

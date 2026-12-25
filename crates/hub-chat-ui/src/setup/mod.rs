@@ -3,6 +3,7 @@
 //! - `source` is where an AI can come from, and `adding` connects it.
 //! - `models` is which ones there are, what each is for, and who steps in when one does not answer.
 //! - `services` is where they run, with their keys, and `limits` what they may cost and do.
+//! - `web` is who searches the web when the models can't.
 //! - `search` is about the models that the search uses, and has nothing to do with the others.
 
 mod adding;
@@ -11,6 +12,7 @@ mod models;
 mod search;
 mod services;
 mod source;
+mod web;
 
 use std::{rc::Rc, time::Duration};
 
@@ -33,6 +35,7 @@ use adding::Adding;
 use models::Details;
 use search::Search;
 use source::Source;
+use web::Choosing;
 
 use crate::uses::{Shown, list};
 
@@ -42,6 +45,7 @@ pub const MODELS: Section =
         Part::of("Providers", Icon::Chip),
         Part::of("Models by task", Icon::Chip),
         Part::of("Fallback models", Icon::Chip),
+        Part::of("Web search", Icon::Search),
         Part::of("Usage and limits", Icon::Chip),
         Part::of("Embedding model", Icon::Search).entered(Setup::enter_advanced),
         Part::of("Reranker", Icon::Search).entered(Setup::enter_advanced),
@@ -58,6 +62,8 @@ pub struct Setup {
     at_home: Vec<AiProvider>,
     adding: Option<Adding>,
     details: Option<Details>,
+    /// Another service for the web search that still needs something.
+    choosing: Option<Choosing>,
     /// The models that find things, as soon as somebody wants to see what is advanced.
     search: Option<Entity<Search>>,
     is_advanced: bool,
@@ -189,6 +195,7 @@ impl Setup {
             at_home: Vec::new(),
             adding: None,
             details: None,
+            choosing: None,
             search,
             is_advanced: false,
             is_saving: false,
@@ -228,6 +235,7 @@ impl Setup {
                         this.adding = None;
                         let ai = Account::session(cx).ai();
                         Loaded::fetch(cx, |this: &mut Self| &mut this.uses, async move { ai.uses().await });
+                        this.choosing = None;
                         // Everybody gets a new chance.
                         this.troubles.clear();
                         cx.emit(Changed);
@@ -357,6 +365,7 @@ impl Setup {
                 .children(self.tasks(settings, cx))
                 .child(self.standins(settings, cx))
                 .child(self.services(settings, cx))
+                .child(self.web(settings, cx))
                 .child(heading("Add a model", "From a provider or your own computer.", cx))
                 .child(self.sources(0, cx))
                 .child(heading("Usage and limits", "Costs this month, and limits for everyone at home.", cx))

@@ -13,7 +13,6 @@ anyhow.workspace = true
 axum.workspace = true
 croner.workspace = true
 futures.workspace = true
-htmd.workspace = true
 hub-ai.workspace = true
 hub-atlas.workspace = true
 hub-browser.workspace = true

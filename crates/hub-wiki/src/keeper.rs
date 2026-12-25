@@ -9,7 +9,7 @@ use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use uuid::Uuid;
 
 use crate::{
-    MEMOS, PAGES, Result, Wiki, WikiError,
+    MEMOS, Result, Wiki, WikiError,
     check::{Doubt, Ground, doubt, proven},
     edit::{Draft, NewLine, Why},
     page::{Cited, Line, Sight, Source, is_the_end_of, known_as, sources_by_id, text_of},
@@ -129,9 +129,6 @@ pub struct Due {
     pub on: Date,
 }
 
-/// Parts of the hub that say what the AI wrote or said. If that were a source, it would prove itself right.
-const OWN_WORDS: [&str; 3] = [PAGES, "skills", "conversations"];
-
 /// How much of a source is repeated to whoever should look at it once more, in characters.
 const LONGEST_REMINDER: usize = 200;
 
@@ -139,10 +136,10 @@ const LONGEST_REMINDER: usize = 200;
 const LONGEST_WEB_PAGE: usize = 200_000;
 
 /// Something that a line can rest on.
-struct Known {
-    source: Source,
+pub(crate) struct Known {
+    pub source: Source,
     /// The wiki has it already. If it is gone by the time somebody writes, it must not come back.
-    is_there: bool,
+    pub is_there: bool,
     says: String,
     version: Option<i64>,
 }
@@ -270,14 +267,14 @@ impl Wiki {
         Ok(known)
     }
 
-    async fn evidence(&self, evidence: &Evidence, sight: Sight) -> Result<Known> {
+    pub(crate) async fn evidence(&self, evidence: &Evidence, sight: Sight) -> Result<Known> {
         match evidence {
             Evidence::Source(id) => self.known_source(*id, sight).await,
             // One of the family can be a source for a page of somebody's own, and is a thing like any other then.
             Evidence::Thing(key) if key.source == MEMOS && self.has_source(key.id).await? => {
                 self.known_source(key.id, sight).await
             }
-            Evidence::Thing(key) if OWN_WORDS.contains(&&*key.source) => Err(refused(
+            Evidence::Thing(key) if !self.index().is_evidence(&key.source) => Err(refused(
                 "Pages, memories and conversations with you are no source, because you wrote them. Name what the page \
                  rests on, or remember what the person said and name that",
             )),
@@ -459,8 +456,8 @@ impl Pen<'_> {
             self.sources.insert(at, source);
         }
         let all: Vec<Uuid> = self.sources.values().copied().collect();
-        let there: HashSet<Uuid> = sources::hold(&mut draft.tx, &all).await?;
-        if all.iter().all(|source| there.contains(source)) { Ok(()) } else { Err(no_source()) }
+        let there = sources::hold(&mut draft.tx, &all).await?;
+        if all.iter().all(|source| there.contains_key(source)) { Ok(()) } else { Err(no_source()) }
     }
 
     /// Does one step, and says which number the new line has.
@@ -513,6 +510,13 @@ impl Pen<'_> {
             }
             Step::Remove { number, cites } => {
                 let line = self.own_line(draft, *number, cites)?.clone();
+                if let Some(other) = self.undecided(draft, &line, cites) {
+                    return Err(refused(format!(
+                        "Line {number} contradicts line {}, which {} wrote. Both stay until someone decides which one is \
+                         right",
+                        other.number, other.by_name
+                    )));
+                }
                 self.behind.insert(Place::Behind(*number), line.place.clone());
                 draft.end(line.id).await?;
                 Ok(None)
@@ -562,13 +566,24 @@ impl Pen<'_> {
 
     /// Whether a person wrote it who has not said anything else since.
     fn is_theirs(&self, line: &Line, cites: &[Cite]) -> bool {
-        let is_newer = |known: &Known| {
-            let source = &known.source;
-            let is_later = source.said_at.is_some_and(|at| at.to_jiff() > line.made_at.to_jiff());
-            source.kind == "memo" && source.said_by == line.by_person && is_later
-        };
-        let mut named = self.known.iter().filter(|(evidence, _)| cites.iter().any(|cite| cite.evidence == *evidence));
-        line.by_person.is_some() && !named.any(|(_, known)| known.as_ref().is_ok_and(is_newer))
+        line.by_person.is_some() && !self.said_since(line, cites).any(|source| source.said_by == line.by_person)
+    }
+
+    /// The memos among these of what somebody said after the line was written.
+    fn said_since(&self, line: &Line, cites: &[Cite]) -> impl Iterator<Item = &Source> {
+        let named = self.known.iter().filter(|(evidence, _)| cites.iter().any(|cite| cite.evidence == *evidence));
+        let sources = named.filter_map(|(_, known)| Some(&known.as_ref().ok()?.source));
+        sources.filter(|source| {
+            source.kind == "memo" && source.said_at.is_some_and(|at| at.to_jiff() > line.made_at.to_jiff())
+        })
+    }
+
+    /// The line of a person that this one contradicts, as long as nobody has decided and nothing else says the same.
+    fn undecided<'d>(&self, draft: &'d Draft, line: &Line, cites: &[Cite]) -> Option<&'d Line> {
+        let other = draft.lines.iter().find(|other| Some(other.id) == line.against && other.by_person.is_some())?;
+        let says_the_same = |same: &Line| same.id != line.id && same.against == line.against;
+        let is_decided = self.said_since(line, cites).next().is_some() || draft.lines.iter().any(says_the_same);
+        (!is_decided && self.is_visible(other)).then_some(other)
     }
 
     fn may_change(&self, line: &Line, what: &str, cites: &[Cite]) -> Result<()> {
@@ -703,6 +718,13 @@ impl Pen<'_> {
         if let Some(line) = self.same(draft, text).filter(|line| before.is_some_and(|before| before.id != line.id)) {
             return Err(refused(format!("Line {} says that already: “{}”", line.number, begin(text))));
         }
+        if is_question(text) && !cites.iter().any(|cite| cite.quote.contains(QUESTION_MARKS)) {
+            return Err(refused(format!(
+                "“{}” is a question, and a page says what is known. Put it into questions instead. If two sources \
+                 contradict each other, write what each of them says, one line against the other",
+                begin(text)
+            )));
+        }
         let rests = self.rests_on(text, cites).map_err(|why| refused(format!("“{}”: {why}", begin(text))))?;
         let Rests { cited, grounds, private } = rests;
         let doubts = grounds.iter().zip(&cited).filter_map(|(ground, cite)| {
@@ -813,6 +835,14 @@ fn is_table_row(line: &str) -> bool {
 /// The row under the header of a table, such as `|---|:-:|`.
 fn is_table_rule(line: &str) -> bool {
     is_table_row(line) && line.contains('-') && line.chars().all(|c| matches!(c, '|' | '-' | ':' | ' '))
+}
+
+const QUESTION_MARKS: [char; 3] = ['?', '？', '؟'];
+
+/// Whether a line asks something, also with signs around it, as in `*Which one?*`.
+fn is_question(line: &str) -> bool {
+    let end = line.trim_end_matches(|sign| !char::is_alphanumeric(sign) && !QUESTION_MARKS.contains(&sign));
+    end.ends_with(QUESTION_MARKS) && !is_table_row(line)
 }
 
 /// What a heading says, without the signs before it.
