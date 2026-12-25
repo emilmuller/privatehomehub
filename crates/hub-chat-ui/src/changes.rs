@@ -1,6 +1,6 @@
-//! What the AI did to files on this computer: which lines are new and which are gone, and the way back.
+//! What the AI did to files on one of the person's computers: which lines are new and which are gone, and the way back.
 
-use std::{collections::HashSet, path::Path, time::Instant};
+use std::{collections::HashSet, time::Instant};
 
 use gpui_kit::component::diff::{Diff, DiffFile, DiffHunkSeparator, DiffState};
 use gpui_kit::prelude::*;
@@ -9,15 +9,16 @@ use gpui_kit::{div, percentage, px, svg};
 use hub_client::protocol::ai::{
     Computer,
     computer::{ChangeKind, FileChange},
+    computers::{Ask, Step, StepsThere, Undone},
 };
-use hub_local::{Step, Undone};
 use hub_ui::{ActiveStyle, Button, FileIcon, Icon, Kind, StyledText, high, paper, smooth};
 use uuid::Uuid;
 
 use crate::{
-    exactly,
-    hands::{self, Hands},
+    assistant::Assistant,
+    exactly, hands,
     talk::{Changed, ChangedFile},
+    workplace::Workplace,
 };
 
 /// The size of the letters, and what one line takes with that.
@@ -103,7 +104,7 @@ pub fn path(path: &str, cx: &App) -> Div {
 }
 
 /// Something to look at, which people want to open, unlike the code of a program.
-fn is_result(path: &str) -> bool {
+pub fn is_result(path: &str) -> bool {
     const RESULTS: [&str; 16] = [
         "html", "htm", "pdf", "docx", "xlsx", "pptx", "odt", "ods", "png", "jpg", "jpeg", "gif", "webp", "svg", "mp3",
         "mp4",
@@ -116,8 +117,9 @@ pub struct Card {
     computer: Option<Computer>,
     steps: Vec<Step>,
     changed: Changed,
-    /// Whether it is undone. Nothing if this computer cannot do that.
+    /// Whether it is undone. Nothing if its computer cannot do that, or is off.
     is_undone: Option<bool>,
+    was_on: bool,
     /// In view, by their place in the list.
     open: HashSet<usize>,
     lines: Vec<Option<Vec<Lines>>>,
@@ -142,6 +144,7 @@ impl Card {
             steps: Vec::new(),
             changed: Changed::default(),
             is_undone: None,
+            was_on: false,
             open: HashSet::new(),
             lines: Vec::new(),
             in_the_way: None,
@@ -149,30 +152,43 @@ impl Card {
             shows_all: false,
         };
         this.set(conversation, changed, cx);
+        let assistant = Assistant::listening(cx);
+        cx.observe(&assistant, |this, _, cx| {
+            if this.is_on(cx) != this.was_on {
+                this.look(cx);
+            }
+        })
+        .detach();
         this
+    }
+
+    fn is_on(&self, cx: &App) -> bool {
+        self.computer.as_ref().is_some_and(|computer| hands::is_on(computer.device_id, cx))
     }
 
     /// There may be more of it later, when a command in the background changes something.
     pub fn set(&mut self, conversation: Uuid, changed: &Changed, cx: &mut Context<Self>) {
         self.steps = changed.calls.iter().map(|call| Step { conversation, call: call.to_string() }).collect();
         self.take(changed.clone());
-        if !self.computer.as_ref().is_some_and(|computer| hands::is_here(computer, cx)) {
-            return;
-        }
-        let works = Hands::of_the_ai(cx).read(cx).works.clone();
-        let steps = self.steps.clone();
-        let known = cx.background_spawn(async move {
-            let undone: Vec<bool> = steps.iter().filter_map(|step| works.is_undone(step)).collect();
-            let is_undone = (!undone.is_empty()).then(|| undone.iter().all(|undone| *undone));
-            (is_undone, works.together(&steps))
-        });
+        self.look(cx);
+    }
+
+    /// Asks the computer what is there now.
+    fn look(&mut self, cx: &mut Context<Self>) {
+        self.was_on = self.is_on(cx);
+        let Some(computer) = self.computer.as_ref().filter(|_| self.was_on) else {
+            self.is_undone = None;
+            return cx.notify();
+        };
+        let there = hands::ask::<StepsThere>(computer.device_id, Ask::Steps { steps: self.steps.clone() }, cx);
         cx.spawn(async move |this, cx| {
-            let (is_undone, together) = known.await;
+            // Without an answer it only shows what the conversation knows.
+            let there = there.await.unwrap_or_default();
             this.update(cx, |this, cx| {
-                this.is_undone = is_undone;
+                this.is_undone = there.is_undone;
                 // One change for each file instead of one for each step.
-                if !together.is_empty() {
-                    let files = together.into_iter().map(ChangedFile::from).collect();
+                if !there.changes.is_empty() {
+                    let files = there.changes.into_iter().map(ChangedFile::from).collect();
                     this.take(Changed { files, ..this.changed.clone() });
                 }
                 cx.emit(Resizes(Instant::now()));
@@ -206,16 +222,15 @@ impl Card {
     fn undo(&mut self, anyway: bool, cx: &mut Context<Self>) {
         let (Some(is_undone), Some(computer)) = (self.is_undone, &self.computer) else { return };
         (self.in_the_way, self.trouble) = (None, None);
-        let works = Hands::of_the_ai(cx).read(cx).works.clone();
         let (folder, steps) = (computer.folder.clone(), self.steps.clone());
-        let done = cx.background_spawn(async move { works.undo(folder.as_ref(), &steps, is_undone, anyway) });
+        let done = hands::ask(computer.device_id, Ask::Undo { folder, steps, again: is_undone, anyway }, cx);
         cx.spawn(async move |this, cx| {
             let done = done.await;
             this.update(cx, |this, cx| {
                 match done {
                     Ok(Undone::Done(_)) => this.is_undone = Some(!is_undone),
                     Ok(Undone::ChangedSince(files)) => this.in_the_way = Some(files),
-                    Err(error) => this.trouble = Some(error.into()),
+                    Err(why) => this.trouble = Some(why),
                 }
                 this.resizes(cx);
             })
@@ -310,10 +325,10 @@ impl Card {
     }
 
     /// Opens what is made to be looked at in the app that this computer has for it, and shows the text of the rest here.
-    fn open_button(&self, place: usize, is_result: bool, cx: &App) -> Option<Button> {
+    fn open_button(&self, place: usize, is_result: bool, cx: &mut Context<Self>) -> Option<Button> {
         let file = &self.changed.files[place];
-        let computer = self.computer.as_ref().filter(|computer| hands::is_here(computer, cx))?;
-        let there = Path::new(&computer.folder).join(&*file.path);
+        let workplace = Workplace::of(self.computer.as_ref().filter(|_| self.was_on)?, cx);
+        let path = file.path.clone();
         let button = match is_result {
             true => Button::new(("open", place), "Open").kind(Kind::Subtle),
             false => Button::icon_only(("open", place), Icon::Window, "Open"),
@@ -321,8 +336,8 @@ impl Card {
         let button = button.on_click(move |_, window, cx| {
             cx.stop_propagation();
             match is_result {
-                true => cx.open_with_system(&there),
-                false => exactly::open_file(there.clone(), None, window, cx),
+                true => exactly::open_result(&workplace, &path, window, cx),
+                false => exactly::open_file(&workplace, &path, None, window, cx),
             }
         });
         (file.kind != ChangeKind::Deleted).then_some(button)

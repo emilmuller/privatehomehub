@@ -95,8 +95,8 @@ impl Logins {
 }
 
 pub(crate) struct CheckedDevice {
-    name: String,
-    platform: String,
+    pub name: String,
+    pub platform: String,
     key: DevicePublicKey,
     away: Option<[u8; 32]>,
 }
@@ -110,7 +110,13 @@ impl CheckedDevice {
     }
 
     pub(crate) fn as_new(&self) -> hub_vault::NewDevice<'_> {
-        hub_vault::NewDevice { name: &self.name, platform: &self.platform, key: &self.key, away: self.away }
+        let (name, platform) = (&self.name, &self.platform);
+        hub_vault::NewDevice { name, platform, key: &self.key, away: self.away, is_helper: false }
+    }
+
+    /// The same for the helper, which gets into nothing but its work.
+    pub(crate) fn as_helper(&self) -> hub_vault::NewDevice<'_> {
+        hub_vault::NewDevice { is_helper: true, ..self.as_new() }
     }
 }
 

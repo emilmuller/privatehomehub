@@ -11,7 +11,10 @@ use std::{
     time::Duration,
 };
 
-use hub_client::protocol::ai::computer::{CommandState, ComputerNews, LookAtCommand, Program, RunningCommand};
+use hub_client::protocol::ai::{
+    computer::{CommandState, ComputerNews, LookAtCommand, Program, RunningCommand},
+    computers::Step,
+};
 use jiff::Timestamp;
 #[cfg(unix)]
 use process_wrap::tokio::ProcessGroup;
@@ -27,7 +30,7 @@ use tokio::{
 };
 use uuid::Uuid;
 
-use crate::{history::Step, lock, printed::Printed, shell::Shell};
+use crate::{lock, printed::Printed, shell::Shell};
 
 const USUAL: u64 = 120;
 const LONGEST: u64 = 1800;
@@ -47,14 +50,14 @@ const SHOWN: usize = 4000;
 pub const NO_WINDOW: u32 = 0x0800_0000;
 
 /// What happens by itself, for the hub.
-pub enum Told {
+pub enum Happened {
     Now(RunningCommand),
     News(Uuid, ComputerNews),
 }
 
 pub struct Commands {
     all: Mutex<Vec<Arc<Job>>>,
-    tell: UnboundedSender<Told>,
+    tell: UnboundedSender<Happened>,
 }
 
 struct Job {
@@ -77,7 +80,7 @@ struct Job {
 }
 
 impl Commands {
-    pub fn new(tell: UnboundedSender<Told>) -> Self {
+    pub fn new(tell: UnboundedSender<Happened>) -> Self {
         Self { all: Mutex::default(), tell }
     }
 
@@ -216,7 +219,7 @@ impl Commands {
         Ok("Stopped, together with everything it had started".into())
     }
 
-    /// Somebody at this computer does not want it any more. The AI hears about it when it goes on.
+    /// The person does not want it any more. The AI hears about it when it goes on.
     pub fn stop_for_the_person(&self, conversation: Uuid, number: u32) {
         let Ok(job) = self.find(conversation, number) else { return };
         if *job.state.borrow() != CommandState::Running {
@@ -225,7 +228,7 @@ impl Commands {
         job.stop.notify_one();
         if *job.in_background.borrow() && !job.end_is_known.swap(true, Relaxed) {
             let text = format!("The person has stopped command {number} (`{}`).", job.command);
-            let _ = self.tell.send(Told::News(conversation, ComputerNews { text, now: false }));
+            let _ = self.tell.send(Happened::News(conversation, ComputerNews { text, now: false }));
         }
     }
 
@@ -236,6 +239,11 @@ impl Commands {
         for job in all.iter().filter(|job| job.step.conversation == conversation).filter(running) {
             job.in_background.send_replace(true);
         }
+    }
+
+    /// For what else the hub should hear.
+    pub fn happened(&self, what: Happened) {
+        let _ = self.tell.send(what);
     }
 
     pub fn forget(&self, conversation: Uuid) {
@@ -318,7 +326,7 @@ fn in_words(state: CommandState, job: &Job) -> String {
 }
 
 /// Waits for the end of a command, or for somebody who ends it.
-async fn keep(job: Arc<Job>, mut child: Box<dyn ChildWrapper>, tell: UnboundedSender<Told>) {
+async fn keep(job: Arc<Job>, mut child: Box<dyn ChildWrapper>, tell: UnboundedSender<Happened>) {
     let reading =
         futures::future::join(collect(child.stdout().take(), job.clone()), collect(child.stderr().take(), job.clone()));
     // On its own, because something that the command leaves running can go on printing.
@@ -345,7 +353,7 @@ async fn keep(job: Arc<Job>, mut child: Box<dyn ChildWrapper>, tell: UnboundedSe
         if !printed.trim().is_empty() {
             let _ = write!(text, " Output since you last looked:\n{}", printed.trim_end());
         }
-        let _ = tell.send(Told::News(job.step.conversation, ComputerNews { text, now: true }));
+        let _ = tell.send(Happened::News(job.step.conversation, ComputerNews { text, now: true }));
     }
 }
 
@@ -363,7 +371,7 @@ async fn collect(from: Option<impl AsyncRead + Unpin>, job: Arc<Job>) {
 }
 
 /// Lets people watch, but not more often than they can see.
-async fn show(job: Arc<Job>, tell: UnboundedSender<Told>) {
+async fn show(job: Arc<Job>, tell: UnboundedSender<Happened>) {
     let (mut state, mut more) = (job.state.subscribe(), job.more.subscribe());
     if timeout(BRIEF, state.wait_for(|state| *state != CommandState::Running)).await.is_ok() {
         return;
@@ -372,7 +380,7 @@ async fn show(job: Arc<Job>, tell: UnboundedSender<Told>) {
     loop {
         let now = job.now();
         let is_over = now.state != CommandState::Running;
-        if tell.send(Told::Now(now)).is_err() || is_over {
+        if tell.send(Happened::Now(now)).is_err() || is_over {
             return;
         }
         sleep(BEAT).await;

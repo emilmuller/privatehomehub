@@ -11,6 +11,7 @@ mod books;
 mod chat;
 mod children;
 mod clock;
+mod computers;
 mod context;
 mod deeds;
 mod finds;
@@ -74,7 +75,7 @@ use hub_notice::Notices;
 use hub_plugins::Plugins;
 use hub_postgres::{AccountDatabases, PerAccount};
 use hub_protocol::{
-    Era, PersonSummary,
+    Device, Era, PersonSummary,
     ai::{Absence, AiTrouble},
 };
 use hub_safe::Safe;
@@ -118,6 +119,8 @@ pub struct Setup {
     pub atlas: Atlas,
     /// Whether an account has a mailbox on the hub.
     pub has_mail: HasMail,
+    /// The devices that an account is signed in on.
+    pub devices: Devices,
     /// Everybody whom the home knows, and who looks after whom.
     pub people: People,
     /// The devices of the house, and whatever else plugins can do.
@@ -139,6 +142,8 @@ const FAMILY: Uuid = Uuid::from_bytes(*b"the family's hub");
 
 pub type HasMail = Box<dyn Fn(Uuid) -> bool + Send + Sync>;
 
+pub type Devices = Box<dyn Fn(Uuid) -> BoxFuture<'static, anyhow::Result<Vec<Device>>> + Send + Sync>;
+
 pub type People = Box<dyn Fn() -> BoxFuture<'static, anyhow::Result<Vec<PersonSummary>>> + Send + Sync>;
 
 /// What the work for all accounts has in common.
@@ -153,6 +158,7 @@ pub struct Shared {
     calendar_providers: hub_calendar::Providers,
     files: Files,
     has_mail: HasMail,
+    devices: Devices,
     people: People,
     atlas: Atlas,
     plugins: Plugins,
@@ -300,6 +306,7 @@ impl Agents {
             files: setup.files,
             atlas: setup.atlas,
             has_mail: setup.has_mail,
+            devices: setup.devices,
             people: setup.people,
             plugins: setup.plugins,
             homes: setup.homes,

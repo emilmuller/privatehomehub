@@ -12,11 +12,13 @@ use std::{
     time::UNIX_EPOCH,
 };
 
-use hub_client::protocol::ai::computer::{ChangeKind, FileChange};
+use hub_client::protocol::ai::{
+    computer::{ChangeKind, FileChange},
+    computers::{Step, Undone},
+};
 use jiff::{SignedDuration, Timestamp};
 use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition, WriteTransaction};
 use serde::{Deserialize, Serialize};
-use uuid::Uuid;
 
 use crate::{
     diff, files, lock,
@@ -41,17 +43,8 @@ const MOST_SHOWN: usize = 100;
 
 type Hash = [u8; 32];
 
-/// What the AI did with one call.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Step {
-    pub conversation: Uuid,
-    pub call: String,
-}
-
-impl Step {
-    fn key(&self) -> String {
-        format!("{}/{}", self.conversation, self.call)
-    }
+fn key(step: &Step) -> String {
+    format!("{}/{}", step.conversation, step.call)
 }
 
 #[derive(Serialize, Deserialize)]
@@ -75,15 +68,6 @@ struct Difference {
     before: Option<Hash>,
     /// With the content, unless it is too large.
     after: Option<(Hash, Vec<u8>)>,
-}
-
-/// How undoing went.
-#[derive(Debug, PartialEq, Eq)]
-pub enum Undone {
-    /// The files that are now as they were.
-    Done(Vec<String>),
-    /// Somebody has changed these since. Nothing was touched.
-    ChangedSince(Vec<String>),
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -270,7 +254,7 @@ impl History {
 
     fn kept(&self, step: &Step) -> Result<Option<Kept>> {
         let table = self.book.begin_read()?.open_table(STEPS)?;
-        let kept = table.get(step.key().as_str())?;
+        let kept = table.get(key(step).as_str())?;
         Ok(kept.map(|kept| serde_json::from_slice(kept.value())).transpose()?)
     }
 
@@ -348,7 +332,7 @@ impl History {
         let write = self.book.begin_write()?;
         for (step, mut kept) in all {
             kept.undone = !again;
-            write.open_table(STEPS)?.insert(step.key().as_str(), serde_json::to_vec(&kept)?.as_slice())?;
+            write.open_table(STEPS)?.insert(key(step).as_str(), serde_json::to_vec(&kept)?.as_slice())?;
         }
         write.commit()?;
         let mut done: Vec<String> = plan.into_iter().map(|(path, ..)| path).collect();
@@ -403,7 +387,7 @@ fn put_away(write: &WriteTransaction, bytes: &[u8]) -> Result<Hash> {
 /// A command in the background can go on changing files after its step.
 fn add(write: &WriteTransaction, step: &Step, files: Vec<KeptFile>) -> Result<()> {
     let mut steps = write.open_table(STEPS)?;
-    let key = step.key();
+    let key = key(step);
     let old = steps.get(key.as_str())?.map(|kept| serde_json::from_slice::<Kept>(kept.value())).transpose()?;
     let mut kept = old.unwrap_or(Kept { at: Timestamp::now(), files: Vec::new(), undone: false });
     for file in files {

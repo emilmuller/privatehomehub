@@ -1,15 +1,27 @@
-use hub_client::protocol::ai::computer::{ChangeKind, CommandState, Surroundings};
+use std::{path::PathBuf, sync::Arc, time::Duration};
+
+use hub_client::protocol::ai::{
+    computer::{ChangeKind, CommandState, Surroundings},
+    computers::{Ask, ComputerCall, Step, Undone},
+};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
-use super::*;
+use tokio::sync::mpsc;
+use uuid::Uuid;
+
+use super::{
+    commands::{Commands, Happened},
+    tools::Tools,
+    *,
+};
 
 /// A computer with one chosen folder, called `mine`.
 struct Computer {
     place: TempDir,
     folder: PathBuf,
     tools: Tools,
-    told: mpsc::UnboundedReceiver<Told>,
+    told: mpsc::UnboundedReceiver<Happened>,
 }
 
 fn computer() -> Computer {
@@ -406,8 +418,8 @@ async fn it_works_with_what_runs_in_the_background() {
     let mut seen = Vec::new();
     let news = loop {
         match tokio::time::timeout(Duration::from_secs(5), here.told.recv()).await.unwrap().unwrap() {
-            Told::Now(now) => seen.push((now.number, now.state, now.printed)),
-            Told::News(_, news) => break news,
+            Happened::Now(now) => seen.push((now.number, now.state, now.printed)),
+            Happened::News(_, news) => break news,
         }
     };
     assert!(news.now && news.text.contains("Command 2") && news.text.contains("ended. Exit code 4"), "{}", news.text);
@@ -417,7 +429,7 @@ async fn it_works_with_what_runs_in_the_background() {
 
     here.tools.commands.stop_for_the_person(Uuid::nil(), 1);
     let news = loop {
-        if let Told::News(_, news) = here.told.recv().await.unwrap() {
+        if let Happened::News(_, news) = here.told.recv().await.unwrap() {
             break news;
         }
     };
@@ -428,8 +440,8 @@ async fn it_works_with_what_runs_in_the_background() {
 async fn it_looks_around() {
     let here = computer();
     here.put("AGENTS.md", "Be kind");
-    let known = here.does(computer::LOOK_AROUND, json!({})).await.unwrap();
-    let known: Surroundings = serde_json::from_str(&known).unwrap();
+    let ask = Ask::LookAround { conversation: Uuid::nil(), folder: here.folder.to_str().unwrap().into() };
+    let known: Surroundings = serde_json::from_value(here.tools.answer(ask, false).await.unwrap()).unwrap();
     assert!(known.system.contains("Commands run in") && known.files == ["AGENTS.md"], "{known:?}");
     assert_eq!(known.rules[0].text, "Be kind");
 }

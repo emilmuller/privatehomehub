@@ -185,8 +185,7 @@ pub enum CommandState {
     Stopped,
 }
 
-/// What the AI should know about a folder before it begins to work there. The hub asks for it with the call
-/// [`LOOK_AROUND`].
+/// What the AI should know about a folder before it begins to work there.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Surroundings {
@@ -202,8 +201,6 @@ pub struct Surroundings {
     pub rules: Vec<Rules>,
     pub skills: Vec<Skill>,
 }
-
-pub const LOOK_AROUND: &str = "look_around";
 
 /// The text of an `AGENTS.md`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

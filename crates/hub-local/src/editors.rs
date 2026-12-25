@@ -25,9 +25,9 @@ pub struct CodeEditor {
 /// The first one that is installed. Looking for it the first time takes a moment.
 pub fn code_editor() -> Option<&'static CodeEditor> {
     static FOUND: LazyLock<Option<CodeEditor>> = LazyLock::new(|| {
-        KNOWN
-            .into_iter()
-            .find_map(|(program, name, before)| Some(CodeEditor { name, program: which::which(program).ok()?, before }))
+        KNOWN.into_iter().find_map(|(program, name, before)| {
+            Some(CodeEditor { name, program: crate::shell::find(program)?, before })
+        })
     });
     FOUND.as_ref()
 }

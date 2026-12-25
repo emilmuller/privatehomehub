@@ -12,8 +12,8 @@ use std::{
 use hub_ai::{Error, Model, Part, Piece, Reply, Stop, Usage};
 use hub_home::Applied;
 use hub_protocol::ai::{
-    Absence, AiEvent, Answer, ComputerCall, ComputerResult, ConversationKind, ConversationState, Instead, Made,
-    WaitsFor,
+    Absence, AiEvent, Answer, ConversationKind, ConversationState, Instead, Made, WaitsFor,
+    computers::{ComputerCall, ComputerEvent, ComputerResult},
 };
 use jiff::{SignedDuration, Timestamp};
 use tokio::sync::watch;
@@ -695,7 +695,7 @@ impl Thread {
 
     fn cancel(&self, call: &StoredCall) {
         if let Some(WaitsFor::Computer { device_id }) = call.waits_for {
-            self.account.emit_to(device_id, AiEvent::ComputerCancel { id: call.id });
+            self.account.tell_computer(device_id, &ComputerEvent::Cancel { id: call.id });
         }
     }
 
@@ -747,7 +747,7 @@ impl Thread {
         let work = Work::new(self.account.clone(), talk.clone(), run.origin());
         if speaks_up && let Some(computer) = &talk.shown.computer {
             // What takes long there goes on in the background, so that the AI can listen.
-            self.account.emit_to(computer.device_id, AiEvent::ComputerHurry { conversation: talk.shown.id });
+            self.account.tell_computer(computer.device_id, &ComputerEvent::Hurry { conversation: talk.shown.id });
         }
         let held = held(&calls);
         let mut is_new = false;
@@ -1141,7 +1141,7 @@ impl Thread {
         self.account.emit(AiEvent::Call { call: show::call(call, Some(waits_for.clone())) });
         if let (WaitsFor::Computer { device_id }, Some(computer)) = (waits_for, &work.talk.shown.computer) {
             let call = computer_call(call, work.talk.head, &computer.folder);
-            self.account.emit_to(device_id, AiEvent::ComputerCall { call });
+            self.account.tell_computer(device_id, &ComputerEvent::Call { call });
         }
         Ok(())
     }

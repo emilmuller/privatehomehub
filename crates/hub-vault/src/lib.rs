@@ -21,12 +21,15 @@ use hub_crypto::{
     device::DevicePublicKey,
     secret::{hash_secret, new_secret},
 };
-use hub_live::{Live, To};
+use hub_live::{Changed, Live, To};
 use hub_protocol::{Account, Device, LinkPurpose, Role};
 use jiff::{SignedDuration, Timestamp};
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use sqlx::{FromRow, PgPool, Postgres, Transaction};
 use uuid::Uuid;
+
+/// Said by whatever signs a device in or out.
+pub const DEVICES: &str = "devices";
 
 /// How long a device stays signed in without being used.
 const DEVICE_IDLE_DAYS: i32 = 180;
@@ -95,6 +98,8 @@ pub struct SignedInDevice {
     pub username: String,
     pub role: Role,
     pub key_thumbprint: [u8; 32],
+    /// It only works for the assistant on its computer, and may not ask for anything else.
+    pub is_helper: bool,
 }
 
 pub struct NewAccount<'a> {
@@ -112,6 +117,8 @@ pub struct NewDevice<'a> {
     pub key: &'a DevicePublicKey,
     /// What the network layer calls it when it is not at home.
     pub away: Option<[u8; 32]>,
+    /// See [`SignedInDevice::is_helper`].
+    pub is_helper: bool,
 }
 
 impl Vault {
@@ -417,6 +424,7 @@ impl Vault {
             username,
             role: role_from(&role),
             key_thumbprint: [0; 32],
+            is_helper: false,
         }))
     }
 
@@ -429,10 +437,11 @@ impl Vault {
             username: String,
             role: String,
             key_thumbprint: Vec<u8>,
+            is_helper: bool,
             seen_recently: bool,
         }
         let row: Option<Row> = sqlx::query_as(
-            "select d.id, d.user_id, u.person_id, u.username, u.role, d.key_thumbprint,
+            "select d.id, d.user_id, u.person_id, u.username, u.role, d.key_thumbprint, d.is_helper,
                     d.last_seen_at > now() - interval '1 minute' as seen_recently
              from devices d join accounts u on u.id = d.user_id
              where d.token_hash = $1 and d.last_seen_at > now() - make_interval(days => $2)",
@@ -456,6 +465,7 @@ impl Vault {
             username: row.username,
             role: role_from(&row.role),
             key_thumbprint: row.key_thumbprint.try_into().unwrap_or_default(),
+            is_helper: row.is_helper,
         }))
     }
 
@@ -467,14 +477,32 @@ impl Vault {
             .await?)
     }
 
+    /// Returns once this device is signed out, for whoever tells it something all the time.
+    pub fn signed_out(&self, user_id: Uuid, device_id: Uuid) -> impl Future<Output = ()> + Send + use<> {
+        let (vault, mut news) = (self.clone(), self.live.listen(user_id, None));
+        async move {
+            loop {
+                let is_about_it = match news.next().await {
+                    Some(Changed::Everything) => true,
+                    Some(Changed::Topics(topics)) => topics.iter().any(|topic| **topic == *DEVICES),
+                    // The hub is about to stop.
+                    None => return std::future::pending().await,
+                };
+                if is_about_it && !vault.is_signed_in(device_id).await.unwrap_or(false) {
+                    return;
+                }
+            }
+        }
+    }
+
     /// Every device that is signed in, with the account it belongs to.
     pub async fn all_devices(&self) -> Result<Vec<(Uuid, Uuid)>> {
         Ok(sqlx::query_as("select id, user_id from devices").fetch_all(&self.pool).await?)
     }
 
     pub async fn devices(&self, user_id: Uuid, current: Uuid) -> Result<Vec<Device>> {
-        let rows: Vec<(Uuid, String, String, SqlTimestamp, SqlTimestamp)> = sqlx::query_as(
-            "select id, name, platform, signed_in_at, last_seen_at from devices where user_id = $1
+        let rows: Vec<(Uuid, String, String, bool, SqlTimestamp, SqlTimestamp)> = sqlx::query_as(
+            "select id, name, platform, is_helper, signed_in_at, last_seen_at from devices where user_id = $1
              order by last_seen_at desc",
         )
         .bind(user_id)
@@ -482,10 +510,11 @@ impl Vault {
         .await?;
         Ok(rows
             .into_iter()
-            .map(|(id, name, platform, signed_in_at, last_seen_at)| Device {
+            .map(|(id, name, platform, is_helper, signed_in_at, last_seen_at)| Device {
                 id,
                 name,
                 platform,
+                is_helper,
                 signed_in_at: signed_in_at.to_jiff(),
                 last_seen_at: last_seen_at.to_jiff(),
                 current: id == current,
@@ -532,7 +561,8 @@ async fn sign_in(tx: &mut Transaction<'_, Postgres>, user_id: Uuid, device: NewD
     let token = new_secret();
     // A device that signs in again stays the one it was, also in its chats, and the last time it signed in is over.
     let known = sqlx::query(
-        "update devices set name = $3, platform = $4, token_hash = $5, signed_in_at = now(), last_seen_at = now()
+        "update devices set name = $3, platform = $4, token_hash = $5, is_helper = $6, signed_in_at = now(),
+                last_seen_at = now()
          where user_id = $1 and key_thumbprint = $2",
     )
     .bind(user_id)
@@ -540,17 +570,20 @@ async fn sign_in(tx: &mut Transaction<'_, Postgres>, user_id: Uuid, device: NewD
     .bind(device.name)
     .bind(device.platform)
     .bind(hash_secret(&token).as_slice())
+    .bind(device.is_helper)
     .execute(&mut **tx)
     .await?;
     if known.rows_affected() == 0 {
         sqlx::query(
-            "insert into devices (user_id, name, platform, key_thumbprint, token_hash) values ($1, $2, $3, $4, $5)",
+            "insert into devices (user_id, name, platform, key_thumbprint, token_hash, is_helper)
+             values ($1, $2, $3, $4, $5, $6)",
         )
         .bind(user_id)
         .bind(device.name)
         .bind(device.platform)
         .bind(device.key.thumbprint().as_slice())
         .bind(hash_secret(&token).as_slice())
+        .bind(device.is_helper)
         .execute(&mut **tx)
         .await?;
     }

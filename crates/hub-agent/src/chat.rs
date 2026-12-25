@@ -577,7 +577,7 @@ pub async fn finished(account: &Arc<Account>, id: Uuid) -> anyhow::Result<Outcom
     account.nudge(id);
     loop {
         match events.recv().await {
-            Ok(event) if matches!(&event.event, AiEvent::Conversation { conversation } if conversation.id == id) => {}
+            Ok(event) if matches!(&event, AiEvent::Conversation { conversation } if conversation.id == id) => {}
             Err(RecvError::Lagged(_)) => {}
             Err(RecvError::Closed) => anyhow::bail!("the hub is being switched off"),
             Ok(_) => continue,

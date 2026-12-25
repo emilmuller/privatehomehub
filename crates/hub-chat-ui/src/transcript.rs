@@ -4,7 +4,6 @@
 use std::{
     collections::{HashMap, HashSet},
     ops::Range,
-    path::PathBuf,
     rc::Rc,
     sync::Arc,
     time::{Duration, Instant},
@@ -17,7 +16,7 @@ use gpui_kit::component::text::{TextView, TextViewState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, ClipboardItem, Context, Div, Entity, EventEmitter, Image, ImageFormat, ObjectFit, SharedString,
-    Transformation, Window, div, img, percentage, px, svg,
+    Subscription, Transformation, Window, div, img, percentage, px, svg,
 };
 use hub_app::{Account, Loaded, failure, go_to_screen_called, online};
 use hub_client::{
@@ -46,12 +45,13 @@ use crate::{
     bubble::{self, Side},
     changes::{self, Card, Lines, Resizes},
     code::{Code, Given},
-    exactly, hands, look,
+    exactly, look,
     motion::{FOLDING, appear, quick},
     places::{self, with_places},
     planned::{Planned, PlannedEvent},
     talk::{Built, Changed, Effect, Row, Said, Shot, Shown, Step, StepKind, StepState, Talk, Turn},
     terminal,
+    workplace::{Workplace, Workplaces},
     written::Writings,
 };
 
@@ -114,8 +114,9 @@ pub struct Transcript {
     /// When rows appeared that were not there from the beginning.
     born: HashMap<usize, Instant>,
     texts: HashMap<usize, Entity<TextViewState>>,
-    /// Where the AI works, if that is on this computer. Its answers lead to the files in there.
-    folder: Option<Arc<PathBuf>>,
+    /// Where the AI works. Its answers lead to the files in there.
+    folder: Option<Arc<Workplace>>,
+    _knows: Option<Subscription>,
     writings: Writings,
     /// The pieces of answers that were in view, by the calls that made them.
     pieces: HashMap<SharedString, Entity<Live>>,
@@ -315,6 +316,7 @@ impl Transcript {
             born: HashMap::new(),
             texts: HashMap::new(),
             folder: None,
+            _knows: None,
             writings: Writings::default(),
             pieces: HashMap::new(),
             letters: HashMap::new(),
@@ -536,11 +538,32 @@ impl Transcript {
         .detach();
     }
 
+    fn find_workplace(&mut self, cx: &mut Context<Self>) {
+        let computer = self.conversation().and_then(|conversation| conversation.computer.clone());
+        let folder = computer.map(|computer| Workplace::of(&computer, cx));
+        if folder.as_ref() == self.folder.as_deref() {
+            return;
+        }
+        if self._knows.is_none() && folder.as_ref().is_some_and(|folder| !folder.is_here) {
+            let known = Workplaces::known(cx);
+            self._knows = Some(cx.observe(&known, |this, _, cx| this.find_workplace(cx)));
+        }
+        self.folder = folder.map(Arc::new);
+        // More of the names in there are files now.
+        for row in &self.rows {
+            if let Row::Answer { number, text, .. } = row
+                && let Some(state) = self.texts.get(number)
+            {
+                let text = self.in_markdown(text);
+                state.update(cx, |state, cx| state.set_text(&text, cx));
+            }
+        }
+        cx.notify();
+    }
+
     /// Finds out what changed in the conversation and only touches that.
     fn arrange(&mut self, is_live: bool, cx: &mut Context<Self>) {
-        let computer = self.conversation().and_then(|conversation| conversation.computer.as_ref());
-        let folder = computer.filter(|computer| hands::is_here(computer, cx)).map(|computer| computer.folder.clone());
-        self.folder = folder.map(|folder| Arc::new(folder.into()));
+        self.find_workplace(cx);
         let (rows, dates) = self.talk.ready().map(Talk::dated_rows).unwrap_or_default();
         let same = |(a, b): &(&Row, &Row)| a == b;
         let start = rows.iter().zip(&self.rows).take_while(same).count();
@@ -570,6 +593,12 @@ impl Transcript {
                 }
                 _ => {}
             }
+        }
+        if is_live
+            && rows[start..new].iter().any(|row| matches!(row, Row::Changed { .. }))
+            && let Some(folder) = &self.folder
+        {
+            folder.look_again(cx);
         }
         // The box around a running command opens and closes.
         let runs = |rows: &[Row], index: usize| matches!(rows.get(index), Some(Row::Work { steps, .. }) if awaited(steps).is_some());

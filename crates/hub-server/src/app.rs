@@ -35,7 +35,7 @@ use hub_screens::Screens;
 use hub_search_models::Models;
 use hub_sources::Sources;
 use hub_updates::Updates;
-use hub_vault::{SignedInDevice, Vault};
+use hub_vault::{DEVICES, SignedInDevice, Vault};
 use hub_weather::WeatherService;
 use hub_web::{ApiError, Area, Gate, add_nonce, remember_who};
 use hub_wiki::Wikis;
@@ -43,11 +43,11 @@ use tower_http::trace::TraceLayer;
 use uuid::Uuid;
 
 use crate::{
-    addresses, auth,
+    addresses,
+    arrivals::{self, Arrivals},
+    auth,
     away::{self, Away},
-    circles, emergency,
-    live::{self, DEVICES},
-    manage, passkeys, place,
+    circles, emergency, live, manage, passkeys, place,
     restore::{self, Restore},
     start_by_itself::{self, StartByItself},
 };
@@ -94,6 +94,7 @@ pub struct App {
     pub start_by_itself: Option<Arc<StartByItself>>,
     pub passwords: Arc<PasswordServer>,
     pub logins: Arc<auth::Logins>,
+    pub arrivals: Arc<Arrivals>,
     pub restore: Arc<Restore>,
     pub passkeys: Arc<passkeys::Passkeys>,
     pub about: Arc<About>,
@@ -158,6 +159,7 @@ pub fn router(app: App) -> Router {
         .route("/hub", get(hub_info))
         .merge(auth::router())
         .merge(passkeys::router())
+        .merge(arrivals::router())
         .merge(manage::router())
         .merge(circles::router())
         .merge(emergency::router())

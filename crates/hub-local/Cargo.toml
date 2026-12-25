@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 base64.workspace = true
 blake3.workspace = true
+dirs.workspace = true
 encoding_rs.workspace = true
 futures.workspace = true
 gethostname.workspace = true
@@ -31,6 +32,7 @@ redb.workspace = true
 regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sysinfo = { workspace = true, features = ["system"] }
 thiserror.workspace = true
 tokio = { workspace = true, features = ["io-util"] }
 tracing.workspace = true

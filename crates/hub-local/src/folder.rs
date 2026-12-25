@@ -8,9 +8,10 @@ use std::{
 use hub_client::protocol::ai::computer::{Rules, Skill, Surroundings};
 
 use crate::{
+    about::{programs, system},
     files::short,
     place::{inside, name, walk},
-    shell::{Shell, is_installed},
+    shell::Shell,
 };
 
 const RULES: [&str; 2] = ["AGENTS.md", "CLAUDE.md"];
@@ -19,12 +20,6 @@ const LONGEST_RULES: usize = 24_000;
 const SKILLS: [&str; 2] = [".agents/skills", ".claude/skills"];
 const MOST_SKILLS: usize = 60;
 const MOST_FILES: usize = 60;
-const PROGRAMS: [&str; 36] = [
-    "git", "gh", "node", "npm", "pnpm", "yarn", "bun", "deno", "python", "python3", "uv", "pip", "cargo", "go", "java",
-    "mvn", "gradle", "dotnet", "gcc", "clang", "cmake", "make", "ruby", "php", "perl", "docker", "sqlite3", "psql",
-    "ffmpeg", "magick", "pandoc", "typst", "latexmk", "godot", "blender", "openscad",
-];
-
 pub fn look_around(folder: &Path) -> Result<Surroundings, String> {
     let root = inside(folder, "")?;
     let mut files: Vec<String> = walk(&root)
@@ -45,21 +40,12 @@ pub fn look_around(folder: &Path) -> Result<Surroundings, String> {
     let rules = rules_in(&root).map(|(file, text)| Rules { path: name(&root, &file), text });
     Ok(Surroundings {
         system: format!("{} ({}). Commands run in {}.", system(), std::env::consts::ARCH, Shell::here().name()),
-        programs: PROGRAMS.into_iter().filter(|program| is_installed(program)).map(Into::into).collect(),
+        programs: programs(),
         files,
         branch: branch(&root),
         rules: rules.into_iter().collect(),
         skills: skills(&root),
     })
-}
-
-fn system() -> &'static str {
-    match std::env::consts::OS {
-        "windows" => "Windows",
-        "macos" => "macOS",
-        "linux" => "Linux",
-        other => other,
-    }
 }
 
 /// Read from its file, because git would run programs that the folder names in its settings.

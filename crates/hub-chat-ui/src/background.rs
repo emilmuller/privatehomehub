@@ -5,16 +5,12 @@ use std::sync::{Arc, LazyLock};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Div, SharedString, div, px};
-use hub_client::protocol::ai::computer::RunningCommand;
+use hub_client::protocol::ai::{computer::RunningCommand, computers::Ask};
 use hub_ui::{ActiveStyle, AssistantIcon, Button, Icon, Kind, StyledText, high, pt, smooth};
 use regex::Regex;
+use uuid::Uuid;
 
-use crate::{
-    composer::WIDEST,
-    hands::{self, Hands},
-    page::Page,
-    terminal,
-};
+use crate::{composer::WIDEST, hands, page::Page, terminal};
 
 impl Page {
     pub(crate) fn background(&self, cx: &mut Context<Self>) -> Option<Div> {
@@ -26,6 +22,18 @@ impl Page {
         }
         let lines = running.iter().map(|command| self.running(command, is_here, cx)).collect::<Vec<_>>();
         Some(div().w_full().max_w(px(WIDEST)).mx_auto().flex().flex_col().gap(px(2.)).pb(px(8.)).children(lines))
+    }
+
+    fn stop_command(&self, conversation: Uuid, number: u32, cx: &mut Context<Self>) {
+        let Some(computer) = self.computer(cx) else { return };
+        let stopped = hands::ask::<()>(computer.device_id, Ask::StopCommand { conversation, number }, cx);
+        let assistant = self.assistant.clone();
+        cx.spawn(async move |_, cx| {
+            if let Err(why) = stopped.await {
+                assistant.update(cx, |assistant, cx| assistant.fails(why, cx));
+            }
+        })
+        .detach();
     }
 
     fn running(&self, command: &Arc<RunningCommand>, is_here: bool, cx: &mut Context<Self>) -> Div {
@@ -44,12 +52,11 @@ impl Page {
                 }),
             )
         });
-        let stop = is_here.then(|| {
-            Button::icon_only(id("stop"), Icon::Named("stop"), "Stop").on_click(move |_, _, cx| {
+        let stop =
+            Button::icon_only(id("stop"), Icon::Named("stop"), "Stop").on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
-                Hands::of_the_ai(cx).read(cx).works.stop_command(conversation, number);
-            })
-        });
+                this.stop_command(conversation, number, cx);
+            }));
         let last = command.printed.lines().rev().find(|line| !line.trim().is_empty()).unwrap_or_default();
         let line = div()
             .id(id("running"))
@@ -87,7 +94,7 @@ impl Page {
                     .child(SharedString::from(last.trim().to_owned())),
             )
             .children(page)
-            .children(stop);
+            .child(stop);
         let output = is_watched.then(|| div().w_full().pt(px(4.)).pb(px(4.)).child(terminal::live(command, cx)));
         div().w_full().flex().flex_col().child(line).child(smooth(id("output")).children(output))
     }
