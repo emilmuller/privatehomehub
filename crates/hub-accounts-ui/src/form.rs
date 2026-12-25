@@ -4,10 +4,7 @@ use gpui_kit::{AnyElement, App, Context, Entity, EventEmitter, Focusable, Shared
 use hub_app::{Account, failure, online};
 use hub_client::{
     Error, PageSignIn, Session, SignInFor,
-    protocol::{
-        Role,
-        accounts::{FinishSignIn, NewAccount, Registration, Service, SignIn},
-    },
+    protocol::accounts::{FinishSignIn, NewAccount, Registration, Service, SignIn},
 };
 use hub_ui::{
     ActiveStyle, Button, Field, Icon, Kind, Notice, StyledText, Tone, dialog_buttons, dialog_content, motion::Rise,
@@ -54,7 +51,7 @@ pub struct PlaceField {
 /// What came of it.
 pub enum Went<P: Purpose> {
     Opened(P::Opened),
-    /// The owner made the hub known to a service, which changes how people sign in there.
+    /// An administrator made the hub known to a service, which changes how people sign in there.
     Known(Vec<Service>),
     Back,
 }
@@ -62,7 +59,7 @@ pub enum Went<P: Purpose> {
 /// Everything a dialog needs to sign somebody in to a service, with its buttons.
 pub struct SignInForm<P: Purpose> {
     service: Service,
-    /// The owner makes the hub known to the service.
+    /// An administrator makes the hub known to the service.
     sets_up: bool,
     /// Counts up, so that every step comes in anew.
     turn: usize,
@@ -128,7 +125,7 @@ impl<P: Purpose> SignInForm<P> {
             _purpose: std::marker::PhantomData,
         };
         // Its page would not let anybody in yet.
-        this.sets_up = this.is_unknown() && is_owner(cx);
+        this.sets_up = this.is_unknown() && is_in_charge(cx);
         this.focus(window, cx);
         this
     }
@@ -296,7 +293,7 @@ impl<P: Purpose> SignInForm<P> {
             SignIn::Page { .. } if self.is_unknown() => {
                 let name = &service.name;
                 let words = format!(
-                    "{name} requires your hub to be registered first. The hub's owner can do this here, once for \
+                    "{name} requires your hub to be registered first. An administrator can do this here, once for \
                      everyone."
                 );
                 form.child(service_head(service, title, P::ON_PAGE, cx)).child(help(words, vec![], None, cx))
@@ -322,9 +319,9 @@ impl<P: Purpose> SignInForm<P> {
         .into_any_element()
     }
 
-    /// Only the owner can make the hub known to a service.
+    /// Only administrators can make the hub known to a service.
     fn setup_button(&self, label: String, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.service.setup.is_none() || !is_owner(cx) {
+        if self.service.setup.is_none() || !is_in_charge(cx) {
             return None;
         }
         let button = Button::new("set-up", label)
@@ -381,8 +378,8 @@ impl<P: Purpose> SignInForm<P> {
     }
 }
 
-fn is_owner(cx: &App) -> bool {
-    cx.global::<Account>().me.role == Role::Owner
+fn is_in_charge(cx: &App) -> bool {
+    cx.global::<Account>().me.role.is_in_charge()
 }
 
 impl<P: Purpose> Render for SignInForm<P> {

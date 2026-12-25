@@ -8,7 +8,7 @@ pub fn explain(error: &Error) -> SharedString {
     match error {
         Error::Unreachable => {
             "Can't connect to your hub. Check that it's turned on and that this device is online. If you're not at \
-             home, the hub's owner has to turn on remote access."
+             home, an administrator has to turn on remote access."
         }
         Error::NotTheHub => {
             "Blocked: this isn't the hub you signed in to. If someone reinstalled the hub, ask them for a new link."

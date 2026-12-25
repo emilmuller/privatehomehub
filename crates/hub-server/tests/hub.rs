@@ -99,6 +99,42 @@ async fn setting_up_signing_in_and_inviting() {
 }
 
 #[tokio::test]
+async fn the_owner_can_have_help() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let [emils, annas] = [&emil, &anna].map(async |who| who.me().await.unwrap().person.id);
+    let (emils, annas) = (emils.await, annas.await);
+
+    // Nobody gives themselves more than they have.
+    assert_eq!(refusal(anna.change_role(annas, Role::Administrator).await.unwrap_err()), ProblemCode::NotAllowed);
+    let mut changes = std::pin::pin!(anna.changes());
+    emil.change_role(annas, Role::Administrator).await.unwrap();
+    assert!(hears(&mut changes, "accounts").await);
+    assert_eq!(anna.me().await.unwrap().role, Role::Administrator);
+    let people = emil.people().await.unwrap();
+    let known = people.iter().find(|person| person.person.id == annas).unwrap();
+    assert_eq!(known.account.as_ref().unwrap().role, Role::Administrator);
+
+    // She takes care of the hub, and of those who have no account.
+    anna.rename_hub("The cabin").await.unwrap();
+    anna.restore_points().await.unwrap();
+    let leo = emil.add_person("Leo").await.unwrap();
+    anna.rename_person(leo.id, "Leo Müller").await.unwrap();
+    anna.invite(leo.id).await.unwrap();
+
+    // What opens everybody's private things stays with the owner, and so does who has a say. Nobody can take that away.
+    assert_eq!(refusal(anna.recovery_key().await.unwrap_err()), ProblemCode::NotAllowed);
+    assert_eq!(refusal(anna.change_role(emils, Role::Member).await.unwrap_err()), ProblemCode::NotAllowed);
+    assert_eq!(refusal(emil.change_role(emils, Role::Member).await.unwrap_err()), ProblemCode::Refused);
+    assert_eq!(refusal(emil.change_role(annas, Role::Owner).await.unwrap_err()), ProblemCode::Refused);
+
+    // It ends at once, also on devices that are signed in.
+    emil.change_role(annas, Role::Member).await.unwrap();
+    assert_eq!(refusal(anna.rename_hub("Mine").await.unwrap_err()), ProblemCode::NotAllowed);
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test]
 async fn staying_signed_in_and_recovering() {
     let hub = TestHub::start().await;
     let saved = owner(&hub).await.save();
@@ -336,7 +372,7 @@ async fn people_choose_their_own_picture() {
     assert_eq!(refusal(emil.choose_picture(me, b"not a picture".into()).await.unwrap_err()), ProblemCode::Refused);
     assert_eq!(anna.pictures().await.unwrap(), second);
 
-    // Nobody chooses for somebody who can do it, and only the owner for somebody who cannot.
+    // Nobody chooses for somebody who can do it, and only administrators for somebody who cannot.
     let leo = emil.add_person("Leo").await.unwrap().id;
     assert_eq!(refusal(emil.choose_picture(her, picture(9, 9)).await.unwrap_err()), ProblemCode::NotAllowed);
     assert_eq!(refusal(anna.remove_picture(me).await.unwrap_err()), ProblemCode::NotAllowed);

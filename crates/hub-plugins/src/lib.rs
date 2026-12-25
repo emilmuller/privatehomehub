@@ -205,7 +205,7 @@ impl Plugins {
     }
 
     fn tell(&self) {
-        // Only the owner can look at them, but everybody sees what comes from them.
+        // Only administrators can look at them, but everybody sees what comes from them.
         self.0.live.tell(To::Everyone, PLUGINS);
     }
 

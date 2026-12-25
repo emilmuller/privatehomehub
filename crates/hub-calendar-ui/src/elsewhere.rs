@@ -8,7 +8,6 @@ use hub_app::{Account, Loaded, failure, online};
 use hub_client::{
     Error, Session, SignInFor,
     protocol::{
-        Role,
         accounts::{FinishSignIn, NewAccount, Service, SignIn},
         calendar::*,
         colors,
@@ -430,9 +429,9 @@ impl Elsewhere {
         let SignIn::OnlyLink { about, link } = &service.sign_in else { return div().into_any_element() };
         let name = &service.name;
         let caption = "This calendar is read-only here.";
-        // Only the owner can make the hub known to a service.
-        let is_owner = cx.global::<Account>().me.role == Role::Owner;
-        let set_up = service.setup.clone().filter(|_| is_owner).map(|_| {
+        // Only administrators can make the hub known to a service.
+        let is_in_charge = cx.global::<Account>().me.role.is_in_charge();
+        let set_up = service.setup.clone().filter(|_| is_in_charge).map(|_| {
             let service = service.clone();
             Button::new("set-up", format!("Let everyone at home sign in to {name}"))
                 .kind(Kind::Subtle)

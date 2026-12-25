@@ -9,7 +9,7 @@ use gpui_kit::{
 };
 use hub_app::{Account, Badges, HomeLocation, Loaded, all_doing, go_to, go_to_screen, on_doing, on_windows_change};
 use hub_chat_ui::AtHand;
-use hub_client::protocol::{PersonSummary, Role};
+use hub_client::protocol::PersonSummary;
 use hub_day_ui::{Folded, Today, Whole, card, day_line, faces, in_words, private_tile, tile};
 use hub_files_ui::{PhotoOfTheDay, choose_picture};
 use hub_house_ui::{AtHome, HOUSE};
@@ -305,7 +305,7 @@ impl Home {
         }
         // The hub works without it, but much of what it says about the day only fits once it knows.
         let nobody_said = *cx.global::<HomeLocation>() == HomeLocation::Nowhere;
-        if nobody_said && cx.global::<Account>().me.role == Role::Owner {
+        if nobody_said && cx.global::<Account>().me.role.is_in_charge() {
             let ask = |_: &ClickEvent, window: &mut Window, cx: &mut App| locate::ask(window, cx);
             lines.push(line(
                 "locate",

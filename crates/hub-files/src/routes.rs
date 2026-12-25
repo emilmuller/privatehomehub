@@ -17,7 +17,7 @@ use hub_homes::{FromHome, Homes};
 use hub_protocol::{
     Album, Bytes, ChangeFile, Deed, Destination, Edit, Face, File, FileDetails, FolderPlace, Found, HomeChoice,
     HomePhotos, InPhotos, KeepsOrder, Location, NewAlbum, NewFolder, NewTag, NewUpload, PhotoFacts, PhotoSort, Photos,
-    PreviewSize, Rename, Role, Seen, Space, Tag, Tree, UploadState, WallPhoto,
+    PreviewSize, Rename, Seen, Space, Tag, Tree, UploadState, WallPhoto,
 };
 use hub_web::{ApiError, Gate, SignedIn};
 use jiff::{Timestamp, civil::Date};
@@ -102,7 +102,7 @@ where
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiError> {
         let device = SignedIn::from_request_parts(parts, state).await?;
         let files = Files::from_ref(state);
-        let viewer = files.viewer(device.user_id, device.person_id, device.role == Role::Owner).await?;
+        let viewer = files.viewer(device.user_id, device.person_id, device.role.is_in_charge()).await?;
         Ok(Self(files, viewer))
     }
 }

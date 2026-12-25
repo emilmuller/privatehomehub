@@ -37,6 +37,8 @@ pub enum VaultError {
     UsernameTaken,
     #[error("not found")]
     NotFound,
+    #[error("the owner stays the owner")]
+    StaysOwner,
     #[error(transparent)]
     Database(#[from] sqlx::Error),
     #[error(transparent)]
@@ -329,9 +331,39 @@ impl Vault {
         Ok(sqlx::query_as("select id, person_id from users").fetch_all(&self.pool).await?)
     }
 
-    /// Those who run the hub, with the person they are.
+    /// Those who take care of the hub, with the person they are.
     pub async fn in_charge(&self) -> Result<Vec<(Uuid, Uuid)>> {
-        Ok(sqlx::query_as("select id, person_id from users where role = 'owner'").fetch_all(&self.pool).await?)
+        let query = "select id, person_id from users where role in ('owner', 'administrator')";
+        Ok(sqlx::query_as(query).fetch_all(&self.pool).await?)
+    }
+
+    /// Makes somebody an administrator, or a member again. A hub always has exactly one owner, so this neither makes one
+    /// nor takes it from them. Returns the account if it was something else before.
+    pub async fn change_role(&self, by: &SignedInDevice, person_id: Uuid, role: Role) -> Result<Option<Uuid>> {
+        if role == Role::Owner {
+            return Err(VaultError::StaysOwner);
+        }
+        let mut tx = self.pool.begin().await?;
+        let (user, before): (Uuid, String) =
+            sqlx::query_as("select id, role from users where person_id = $1 for update")
+                .bind(person_id)
+                .fetch_optional(&mut *tx)
+                .await?
+                .ok_or(VaultError::NotFound)?;
+        match role_from(&before) {
+            Role::Owner => return Err(VaultError::StaysOwner),
+            before if before == role => return Ok(None),
+            _ => {}
+        }
+        sqlx::query("update users set role = $2 where id = $1")
+            .bind(user)
+            .bind(role_text(role))
+            .execute(&mut *tx)
+            .await?;
+        event(&mut tx, user, "role", &format!("{} by {}", role_text(role), by.username)).await?;
+        tx.commit().await?;
+        self.live.tell(To::Everyone, "accounts");
+        Ok(Some(user))
     }
 
     // Devices
@@ -500,13 +532,18 @@ async fn event(tx: &mut Transaction<'_, Postgres>, user_id: Uuid, kind: &str, de
 fn role_text(role: Role) -> &'static str {
     match role {
         Role::Owner => "owner",
+        Role::Administrator => "administrator",
         Role::Member => "member",
     }
 }
 
 /// Anything unknown gets the least rights.
 fn role_from(text: &str) -> Role {
-    if text == "owner" { Role::Owner } else { Role::Member }
+    match text {
+        "owner" => Role::Owner,
+        "administrator" => Role::Administrator,
+        _ => Role::Member,
+    }
 }
 
 fn purpose_text(purpose: LinkPurpose) -> &'static str {

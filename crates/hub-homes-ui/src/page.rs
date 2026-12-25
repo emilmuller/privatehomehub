@@ -5,10 +5,7 @@ use gpui_kit::{
 use hub_app::{Account, HomePeople, Loaded, every_minute, failure, keep_in, online, words::until};
 use hub_client::{
     Error, Session,
-    protocol::{
-        Role,
-        homes::{HomeState, Homes, OtherHome},
-    },
+    protocol::homes::{HomeState, Homes, OtherHome},
 };
 use hub_ui::{
     ActiveStyle, Button, Card, Icon, Notice, Painting, Picked, Sky, StyledText, Tone, Toolbar, home_place, menu, paper,
@@ -176,7 +173,7 @@ impl HomesPage {
     }
 
     /// What somebody sees who has not connected any home yet.
-    fn beginning(&self, is_owner: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn beginning(&self, is_in_charge: bool, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let words = div()
             .flex()
@@ -191,7 +188,7 @@ impl HomesPage {
                             you share with them.",
                 ),
             );
-        let ways = if is_owner {
+        let ways = if is_in_charge {
             let invite =
                 way(Icon::Send, "Invite a home", "Create an invitation for one home. It's valid for a week.", cx)
                     .child(
@@ -211,17 +208,17 @@ impl HomesPage {
                     );
             div().flex().flex_wrap().gap(px(16.)).child(invite).child(accept).into_any_element()
         } else {
-            Notice::new(Tone::Info, "Only the hub's owner can connect homes")
+            Notice::new(Tone::Info, "Only administrators can connect homes")
                 .text("You decide whether people in other homes can find you.")
                 .into_any_element()
         };
         div().flex().flex_col().gap(px(22.)).child(words).child(ways).into_any_element()
     }
 
-    fn toolbar(&self, is_owner: bool, cx: &mut Context<Self>) -> Toolbar {
+    fn toolbar(&self, is_in_charge: bool, cx: &mut Context<Self>) -> Toolbar {
         let toolbar = Toolbar::new("Other homes");
         // Until there is one, both ways to begin are on the page.
-        if self.all().is_empty() || !is_owner {
+        if self.all().is_empty() || !is_in_charge {
             return toolbar;
         }
         let options = vec![
@@ -273,12 +270,12 @@ impl HomesPage {
         Some(card.into_any_element())
     }
 
-    fn body(&self, homes: &Homes, is_owner: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn body(&self, homes: &Homes, is_in_charge: bool, cx: &mut Context<Self>) -> AnyElement {
         let waiting = self.waiting(homes, cx);
         let content = if homes.homes.is_empty() {
-            self.beginning(is_owner, cx)
+            self.beginning(is_in_charge, cx)
         } else {
-            let cards = homes.homes.iter().map(|home| one::card(home, is_owner, cx).into_any_element());
+            let cards = homes.homes.iter().map(|home| one::card(home, is_in_charge, cx).into_any_element());
             div().flex().flex_col().gap(px(12.)).children(cards.collect::<Vec<_>>()).into_any_element()
         };
         div()
@@ -350,7 +347,7 @@ fn way(icon: Icon, title: &'static str, text: &'static str, cx: &App) -> gpui_ki
 
 impl Render for HomesPage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let is_owner = cx.global::<Account>().me.role == Role::Owner;
+        let is_in_charge = cx.global::<Account>().me.role.is_in_charge();
         let showing = self.showing();
         let one = showing.and_then(|id| self.homes.ready()?.homes.iter().find(|home| home.id == id)).cloned();
         let trouble = self.trouble.clone().map(|words| Notice::new(Tone::Critical, words));
@@ -358,16 +355,16 @@ impl Render for HomesPage {
         let page = div().flex().flex_col().gap(px(18.)).max_w(px(WIDTH)).mx_auto();
         let (toolbar, content) = match (one, &self.homes) {
             (Some(home), Loaded::Ready(homes)) => {
-                let content = page.child(trouble).child(one::page(&home, homes, is_owner, cx));
-                (one::toolbar(&home, is_owner, cx), content)
+                let content = page.child(trouble).child(one::page(&home, homes, is_in_charge, cx));
+                (one::toolbar(&home, is_in_charge, cx), content)
             }
             _ => {
                 self.paint(cx);
                 let body = match &self.homes {
-                    Loaded::Ready(homes) => self.body(homes, is_owner, cx),
+                    Loaded::Ready(homes) => self.body(homes, is_in_charge, cx),
                     other => other.show(cx, |_| div().into_any_element()),
                 };
-                (self.toolbar(is_owner, cx), page.child(self.village(cx)).child(trouble).child(body))
+                (self.toolbar(is_in_charge, cx), page.child(self.village(cx)).child(trouble).child(body))
             }
         };
         let id = SharedString::from(showing.map_or_else(|| "homes".to_owned(), |home| format!("home-{home}")));

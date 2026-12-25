@@ -3,7 +3,7 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Entity, Focusable, SharedString, Window, div, px};
 use hub_app::{Account, Loaded, Part, Section, failure, go_to};
-use hub_client::protocol::{Role, StartByItself};
+use hub_client::protocol::StartByItself;
 use hub_ui::{ActiveStyle, Button, Card, Choice, Icon, Notice, Picked, Tone, on_off, page, row, smooth};
 
 use super::{PASSKEYS, YOUR_HOME};
@@ -45,7 +45,7 @@ const SYSTEM: &str = if cfg!(windows) { "Windows" } else { "the computer" };
 impl StartAndLock {
     fn new(cx: &mut Context<Self>) -> Self {
         let Account { session, me } = cx.global::<Account>().clone();
-        if me.role == Role::Owner && session.hub().is_here() {
+        if me.role.is_in_charge() && session.hub().is_here() {
             Loaded::follow(
                 cx,
                 &["start-by-itself"],

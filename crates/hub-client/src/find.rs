@@ -8,7 +8,7 @@ impl Session {
         self.post("/search", find).await
     }
 
-    /// Which models the search uses, and how far they are. Only for the owner.
+    /// Which models the search uses, and how far they are. Only for administrators.
     pub async fn search_models(&self) -> Result<SearchStatus, Error> {
         self.get("/search/models").await
     }
