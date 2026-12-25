@@ -81,7 +81,6 @@ pub struct Embedder {
     server: ModelServer,
     /// Stored with everything it reads. The same model gives the same numbers wherever it runs.
     name: String,
-    range: (f32, f32),
     health: Health,
     runtime: Handle,
 }
@@ -93,8 +92,8 @@ pub fn name_of(server: &ModelServer) -> String {
 
 impl Embedder {
     /// Has to be called where Tokio runs.
-    pub fn new(ai: Client, server: ModelServer, range: (f32, f32)) -> Self {
-        Self { ai, name: name_of(&server), server, range, health: Health::new(), runtime: Handle::current() }
+    pub fn new(ai: Client, server: ModelServer) -> Self {
+        Self { ai, name: name_of(&server), server, health: Health::new(), runtime: Handle::current() }
     }
 
     pub fn problem(&self) -> Option<String> {
@@ -159,10 +158,6 @@ impl hub_search::Model for Embedder {
             }
         });
         read.map_err(SearchError::Model)
-    }
-
-    fn range(&self) -> (f32, f32) {
-        self.range
     }
 
     fn get_ready(&self) {

@@ -112,10 +112,6 @@ impl Model for Made {
         };
         Ok(texts.iter().map(read).collect())
     }
-
-    fn range(&self) -> (f32, f32) {
-        (0.1, 0.9)
-    }
 }
 
 fn main() -> Result<()> {

@@ -104,9 +104,9 @@ impl Card {
         self.id().is_some_and(|id| any.contains(&id)) || self.with.iter().any(|id| any.contains(id))
     }
 
-    /// Under which its meaning is kept.
-    pub fn number(&self) -> u64 {
-        meanings::number_of(&self.text())
+    /// Under which its meaning is kept, if it has one.
+    pub fn number(&self) -> Option<u64> {
+        (!self.part.only_words).then(|| meanings::number_of(&self.text()))
     }
 
     /// What the model reads for it.
@@ -245,7 +245,7 @@ impl Shelf {
                     };
                     let text = card.number();
                     writer.add_document(self.document(&card, text))?;
-                    texts.push(text);
+                    texts.extend(text);
                 }
             }
             Ok(())
@@ -270,7 +270,7 @@ impl Shelf {
         Ok(())
     }
 
-    fn document(&self, card: &Card, text: u64) -> Document {
+    fn document(&self, card: &Card, text: Option<u64>) -> Document {
         let Fields { key, kind, at, labels, with, text: number, title, words, groups, card: whole } = self.fields;
         let mut document = Document::new();
         document.add_text(key, &card.key);
@@ -284,7 +284,9 @@ impl Shelf {
         for label in &card.labels {
             document.add_text(labels, label);
         }
-        document.add_u64(number, text);
+        if let Some(text) = text {
+            document.add_u64(number, text);
+        }
         document.add_text(title, &card.title);
         let name = card.part.name.as_deref().unwrap_or_default();
         for text in [&card.within, name, &card.part.text] {
