@@ -27,6 +27,7 @@ pub fn title(source: &WikiSource) -> SharedString {
     match (source.kind.as_str(), &source.by) {
         ("hand", Some(by)) => format!("Added by {by}").into(),
         ("hand", None) => "Added by hand".into(),
+        ("shared", Some(by)) => format!("Shared by {by}").into(),
         ("memo", _) if !source.text.is_empty() => format!("“{}”", short(&source.text)).into(),
         _ if source.title.is_empty() => capital(&source.kind).into(),
         _ => short(&source.title).into(),
@@ -37,7 +38,7 @@ pub fn title(source: &WikiSource) -> SharedString {
 pub fn details(source: &WikiSource) -> SharedString {
     let mut words = Vec::new();
     match source.kind.as_str() {
-        "hand" => {}
+        "hand" | "shared" => {}
         "memo" => {
             words.extend(source.by.clone());
             if source.talk.is_some() {
@@ -92,8 +93,12 @@ fn host(address: &str) -> &str {
 }
 
 pub fn short(text: &str) -> String {
+    shortened(text, LONGEST)
+}
+
+pub fn shortened(text: &str, longest: usize) -> String {
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    match text.char_indices().nth(LONGEST) {
+    match text.char_indices().nth(longest) {
         Some((at, _)) => format!("{}…", text[..at].trim_end()),
         None => text,
     }

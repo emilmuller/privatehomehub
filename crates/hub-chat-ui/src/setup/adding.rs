@@ -5,7 +5,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Subscription, Window, div, px};
 use hub_app::{Account, online};
 use hub_client::protocol::ai::{AiOffer, AiPrice, AiProtocol, AiProvider};
-use hub_ui::{ActiveStyle, Button, Card, Choice, Field, Icon, Link, Picked, StyledText, motion::Rise};
+use hub_ui::{ActiveStyle, Button, Card, Choice, Field, Icon, Link, Picked, Scrolls, StyledText, motion::Rise};
 
 use super::{
     Setup, explain,
@@ -552,9 +552,7 @@ impl Setup {
                 Field::new(&adding.find, format!("Choose from {} models", connected.models.len())).icon(Icon::Search),
             )
             // As high as before when there is less to show, so that nothing below moves while somebody types.
-            .child(
-                div().id("offers").h(px(264.)).overflow_y_scroll().flex().flex_col().children(rows).children(nothing),
-            )
+            .child(div().id("offers").h(px(264.)).scrolls().flex().flex_col().children(rows).children(nothing))
     }
 }
 

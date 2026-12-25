@@ -48,6 +48,10 @@ impl Post for InHouse {
         self.messages.door(self.me, chat).await.map_err(problem)
     }
 
+    async fn delete_file(&self, chat: Uuid, file: Uuid) -> Result<(), PostError> {
+        self.messages.take_back_file(self.me, chat, file).await.map_err(problem)
+    }
+
     async fn read(&self, chat: Uuid, number: i64) -> Result<(), PostError> {
         self.messages.read(self.me, chat, number).await.map_err(problem)
     }

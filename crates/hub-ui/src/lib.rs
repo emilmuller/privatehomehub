@@ -10,6 +10,8 @@
 //! - The light of a day, from night to night, is in [`daylight`].
 //! - What the graphics card draws and what moves by itself is a [`live::Live`].
 //! - What appears uses [`motion::Rise`]. Controls bring their own movement.
+//! - One page takes the place of another with [`turns`], which waits until the next one is there.
+//! - What is longer than its place uses [`Scrolls`], which brings a bar that shows where you are.
 //!
 //! To see the app in another light, start it with `HUB_THEME` set to `light` or `dark`. `HUB_STYLE` set to `windows`,
 //! `macos` or `gnome` shows how it looks on another system.
@@ -24,6 +26,7 @@ mod code_field;
 mod colors;
 mod copyable;
 pub mod daylight;
+mod details;
 mod dialog;
 mod drawer;
 mod emoji;
@@ -40,9 +43,11 @@ mod icon;
 mod icon_choice;
 mod in_view;
 mod lasso;
+mod list_keys;
 pub mod live;
 pub mod motion;
 mod name;
+mod nearby;
 mod on_photo;
 mod outside;
 mod page;
@@ -53,6 +58,7 @@ mod people;
 mod pull;
 mod region;
 mod scene;
+mod scroll;
 mod search;
 mod shortcuts;
 mod sign;
@@ -63,6 +69,7 @@ mod system;
 mod taskbar;
 mod theme_preview;
 mod tick;
+mod turn;
 mod watch;
 mod window;
 mod window_icon;
@@ -79,6 +86,7 @@ pub use code_colors::code_colors;
 pub use code_field::CodeField;
 pub use colors::{Colors, contrast, legible};
 pub use copyable::Copyable;
+pub use details::DetailRows;
 pub use dialog::{
     Asked, Sure, close_dialog, close_dialogs, dialog_buttons, dialog_content, open_beside, open_dialog, open_one_beside,
 };
@@ -89,10 +97,11 @@ pub use field::{Field, LongField, go_on_with, is_searching};
 pub use file_icon::FileIcon;
 pub use file_kind::{is_markdown, is_text};
 pub use flow::{Flow, Shape, flow};
+pub use focus::{Reachable, ring_inside};
 pub use frame::{
     Edge, KnownSides, Side, Toolbar, WindowMenu, drag_area, forget_window, page_bounds, page_width, screen, set_corner,
     set_rail, set_strip, show_window_menu, side, side_heading, side_item, side_item_with, side_title, side_width,
-    side_widths, status_bar, to_go_to, window_menu_arrow, window_menu_button,
+    side_widths, status_bar, to_go_to, up_and_down, window_menu_arrow, window_menu_button,
 };
 pub use glass::{FLOATING_SHADOW, floating_sheet, glass, melt, pane, paper, raised, sheet, well};
 pub use glide::{glides, takes_steps};
@@ -100,7 +109,9 @@ pub use icon::{Assets, Icon, logo};
 pub use icon_choice::{IconChoice, IconChosen, fitting_icon};
 pub use in_view::InView;
 pub use lasso::{Lasso, Lassoed, begin as begin_lasso, give_up as give_up_lasso, lasso, on_scrolled};
-pub use name::{NameForm, ask_name};
+pub use list_keys::{ListKey, ListKeys, Rows};
+pub use name::AskName;
+pub use nearby::Nearby;
 pub use on_photo::{OnPhoto, by_night, on_photo, over_photo};
 pub use outside::{Backdrop, Place, Scene, Sky, Weather};
 pub use page::{PAGE_WIDTH, heading, page, row};
@@ -110,12 +121,13 @@ pub use parts::{
     progress_ring, progress_ring_on, quiet_badge, sign, tile_words, two_lines, words_below,
 };
 pub use passing::passing;
-pub use people::{Avatar, Changeable, Portrait, Profile, colors_of, home_sign};
+pub use people::{Avatar, Changeable, GROUP, Portrait, Profile, colors_of, home_sign};
 pub use pull::{pull_edge, pulled};
 pub use region::{Region, region};
 pub use scene::expect_scene;
+pub use scroll::{Scrolls, with_bar};
 pub use search::search_key;
-pub use shortcuts::{Shortcuts, shortcut, show_shortcuts};
+pub use shortcuts::{Shortcuts, key_caps, shortcut, show_shortcuts};
 pub use sign::Sign;
 pub use slider::Slider;
 pub use smooth::{Smooth, smooth};
@@ -130,10 +142,11 @@ pub use taskbar::{
 };
 pub use theme_preview::ThemePreview;
 pub use tick::Tick;
+pub use turn::{Coming, PATIENCE, Turn, turns};
 pub use watch::mark;
 pub use window::{
     CAN_STAY_ON_TOP, TitleBar, app_window_options, keep_on_top, let_others_come_to_front, mark_windows, number_of,
-    remove_system_shadow, see_through, set_title, window_buttons,
+    remove_system_shadow, screen_in_use, see_through, set_title, window_buttons,
 };
 pub use window_icon::{icon_png, keep_icon_file, set_window_face, set_window_icon};
 
@@ -149,5 +162,6 @@ pub fn init(cx: &mut App) {
     drawer::init(cx);
     choose::init(cx);
     cx.set_global(Faces::default());
+    turn::init(cx);
     watch::init(cx);
 }

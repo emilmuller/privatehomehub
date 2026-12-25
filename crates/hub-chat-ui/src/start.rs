@@ -5,7 +5,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Div, FontWeight, Stateful, Window, div, px};
 use hub_app::{Account, HomeAssistant, words::ago};
 use hub_client::protocol::ai::{Content, Conversation, ConversationState, Notification};
-use hub_ui::{ActiveStyle, Icon, StyledText, high, side_heading};
+use hub_ui::{ActiveStyle, Icon, Scrolls, StyledText, high, side_heading};
 use jiff::ZonedDateTime;
 use uuid::Uuid;
 
@@ -77,7 +77,7 @@ impl Page {
         div()
             .id("to-begin-with")
             .size_full()
-            .overflow_y_scroll()
+            .scrolls()
             .flex()
             .flex_col()
             .items_center()

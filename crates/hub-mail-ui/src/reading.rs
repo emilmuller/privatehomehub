@@ -39,8 +39,8 @@ use hub_client::{
 };
 use hub_papers_ui::Suggestions;
 use hub_ui::{
-    ActiveStyle, AssistantIcon, Avatar, Button, Icon, Kind, Notice, Picked, StyledText, Sure, Tick, Tone, high, menu,
-    motion::Rise, progress_ring, pt, smooth,
+    ActiveStyle, AssistantIcon, Avatar, Button, Icon, Kind, Notice, Picked, Scrolls, StyledText, Sure, Tick, Tone,
+    high, menu, motion::Rise, progress_ring, pt, smooth,
 };
 use jiff::{Timestamp, ToSpan, ZonedDateTime};
 use uuid::Uuid;
@@ -1195,7 +1195,7 @@ impl Render for Reading {
             div()
                 .id(SharedString::from(format!("reading-{}", self.id)))
                 .size_full()
-                .overflow_y_scroll()
+                .scrolls()
                 .track_scroll(&self.scroll)
                 .child(
                     div()

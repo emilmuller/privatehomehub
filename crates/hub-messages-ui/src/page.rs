@@ -9,8 +9,8 @@ use gpui_kit::{
     Stateful, Subscription, Task, Window, div, px,
 };
 use hub_app::{
-    BRING, Go, Hit, HomeAssistant, HubIs, Reference, Sign, Thing, go_to, go_to_and, keep_in, kept, now_showing,
-    own_window, show, show_and,
+    BRING, Go, Hit, HomeAssistant, HubIs, InTab, Reference, Sign, Thing, go_to, go_to_and, keep_in, kept, own_window,
+    show, show_and,
 };
 use hub_chat_ui::days::short_time;
 use hub_client::{
@@ -18,9 +18,9 @@ use hub_client::{
     protocol::HubKey,
 };
 use hub_ui::{
-    ActiveStyle, Button, Edge, Field, Icon, Kind, Notice, Portrait, RightClickMenu, StyledText, Tone, Toolbar, badge,
-    high, menu, motion::Rise, name_and_time, page_width, progress_ring, pt, quiet_badge, screen, side, side_title,
-    side_width, to_go_to,
+    ActiveStyle, Button, Edge, Faces, Field, Icon, Kind, Notice, Portrait, RightClickMenu, Scrolls, StyledText, Tone,
+    Toolbar, Turn, badge, high, menu, motion::Rise, name_and_time, page_width, progress_ring, pt, quiet_badge, screen,
+    side, side_title, side_width, to_go_to,
 };
 use jiff::{Timestamp, ZonedDateTime};
 use uuid::Uuid;
@@ -156,10 +156,11 @@ impl Messages {
         };
         if let Some(only) = only {
             this.show(only, window, cx);
+            let tab = InTab::here(window, cx);
             // Its name may change, or arrive only now.
             cx.observe_in(&this.chats.clone(), window, move |_, _, window, cx| {
                 let (title, sign) = (title_of(only, cx), sign_of(only, cx));
-                now_showing(window_of(only), title, sign, window, cx);
+                tab.shows(window_of(only), title, sign, window, cx);
             })
             .detach();
         }
@@ -316,7 +317,7 @@ impl Messages {
                     .id("chats")
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
+                    .scrolls()
                     .px(px(6.))
                     .pb(px(8.))
                     .flex()
@@ -832,10 +833,11 @@ pub fn write_to(person: Uuid, cx: &mut App) {
 /// Begins a message to somebody, who is at home here or a friend. Whoever writes reads it over and sends it.
 pub fn begin_message(to: Uuid, text: String, cx: &mut App) {
     let Some(address) = address_of(to, cx) else { return };
-    let chats = Chats::of(cx);
-    let chats = chats.read(cx);
-    let lives_here = chats.me().is_some_and(|me| me.home == address.home);
-    let Some(chat) = direct(chats, address).or_else(|| chats.start(&[address], "", "", lives_here)) else { return };
+    let chat = Chats::of(cx).update(cx, |chats, cx| {
+        let lives_here = chats.me().is_some_and(|me| me.home == address.home);
+        direct(chats, address).or_else(|| chats.start(&[address], "", "", lives_here, cx))
+    });
+    let Some(chat) = chat else { return };
     let begin = move |window: &mut Window, cx: &mut App| {
         Messages::of(window, cx).update(cx, |page, cx| {
             page.show(chat, window, cx);
@@ -889,9 +891,13 @@ fn title_of(chat: Uuid, cx: &mut App) -> SharedString {
 fn sign_of(chat: Uuid, cx: &mut App) -> Sign {
     let chats = Chats::of(cx);
     let Some(chat) = chats.read(cx).view().chat(chat) else { return MESSAGES.icon.into() };
+    let name = chat.title.clone().into();
+    if Faces::knows(chat.id, cx) {
+        return Sign::Face { name, person: Some(chat.id) };
+    }
     let mut others = others(chat);
     let person = others.next().filter(|_| others.next().is_none()).and_then(|other| other.person);
-    Sign::Face { name: chat.title.clone().into(), person }
+    Sign::Face { name, person }
 }
 
 /// Shows a chat from anywhere in the app: in its own window if it has one.
@@ -927,18 +933,27 @@ pub fn find_everywhere(words: &str, cx: &mut App) -> Task<Vec<Hit>> {
     Task::ready(hits.take(6).collect())
 }
 
+/// What stands beside the list.
+#[derive(Clone, PartialEq)]
+enum Beside {
+    Chat(Entity<Conversation>),
+    /// One from another app.
+    Old(Entity<OldTalk>),
+    Nothing,
+}
+
 impl Render for Messages {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let view = self.chats.read(cx).view().clone();
-        let chat = self.open.as_ref().and_then(|open| view.chat(open.read(cx).id).cloned());
-        if chat.is_none() && self.only.is_none() {
-            self.open = None;
+        let is_there = |open: &Entity<Conversation>, cx: &App| view.chat(open.read(cx).id).is_some();
+        if self.only.is_none() {
+            self.open.take_if(|open| !is_there(open, cx));
         }
         let shows_list = self.only.is_none();
         let spot = self.spot(cx);
         if shows_list && self.told != spot {
             self.told = spot;
-            now_showing(whole(spot), MESSAGES.name_here(cx), MESSAGES.icon_here(cx), window, cx);
+            InTab::here(window, cx).shows(whole(spot), MESSAGES.name_here(cx), MESSAGES.icon_here(cx), window, cx);
         }
         self.is_narrow = page_width(window, cx) < NARROW;
         let list = if shows_list { side_width("chats-list", LIST_WIDTH, cx) } else { 0. };
@@ -949,25 +964,29 @@ impl Render for Messages {
         // It was deleted, or somebody else signed in.
         let old = self.old.take_if(|old| !self.old_chats.read(cx).has(old.read(cx).id));
         drop(old);
-        if let Some(old) = &self.old {
-            old.update(cx, |old, _| old.room = room);
-            let old = div().size_full().child(old.clone());
-            return self.list_beside(old, window, cx);
-        }
-        if let Some(open) = &self.open {
-            open.update(cx, |open, _| open.room = room);
-        }
-        let (toolbar, middle) = match (&chat, &self.open) {
-            (Some(chat), Some(open)) => {
-                let middle = div().size_full().child(open.clone()).into_any_element();
-                (self.header(chat, room, cx), middle)
-            }
-            _ => {
-                let toolbar = Toolbar::new(if shows_list { "" } else { MESSAGES.name }).bare();
-                (if shows_list { toolbar.inner() } else { toolbar }, self.welcome(cx))
-            }
+        let beside = match (&self.old, &self.open) {
+            (Some(old), _) => Beside::Old(old.clone()),
+            (None, Some(open)) if is_there(open, cx) => Beside::Chat(open.clone()),
+            _ => Beside::Nothing,
         };
-        let page = screen(toolbar, middle, cx);
+        let page = Turn::to("beside", beside, window, cx).draw(|beside| match beside {
+            Beside::Old(old) => {
+                old.update(cx, |old, _| old.room = room);
+                old.clone().into_any_element()
+            }
+            Beside::Chat(open) => {
+                open.update(cx, |open, _| open.room = room);
+                // One that was deleted has no name any more, and is only seen while it goes.
+                let chat = view.chat(open.read(cx).id).cloned();
+                let header = chat.map_or_else(|| Toolbar::new("").inner(), |chat| self.header(&chat, room, cx));
+                screen(header, open.clone(), cx).into_any_element()
+            }
+            Beside::Nothing => {
+                let toolbar = Toolbar::new(if shows_list { "" } else { MESSAGES.name }).bare();
+                let toolbar = if shows_list { toolbar.inner() } else { toolbar };
+                screen(toolbar, self.welcome(cx), cx).into_any_element()
+            }
+        });
         if shows_list { self.list_beside(page, window, cx) } else { page }
     }
 }

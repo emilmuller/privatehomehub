@@ -1,4 +1,7 @@
 //! What was kept from chats and conversations, and what somebody added. Pages rest on it.
+//!
+//! Each of them says who sees it, and whoever said it can change that. So this is also where somebody finds what others got
+//! to know from them, and hides it again.
 
 use std::collections::HashSet;
 
@@ -6,31 +9,44 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Entity, ScrollAnchor, ScrollHandle, SharedString, Subscription, Window, div, px};
 use hub_app::{
-    Account, Loaded, audiences, every_minute, failure, on_change, online, seen_by, seen_by_icon,
+    Account, Loaded, ToShare, audiences, every_minute, failure, on_change, online, seen_by, seen_by_icon,
+    seen_by_means, share, visible_to,
     words::{ago, capital},
 };
 use hub_client::protocol::{
     Audience,
+    homes::WIKI,
     wiki::{NewWikiMemo, WikiMemo},
 };
 use hub_ui::{
-    ActiveStyle, Button, Card, Choice, Field, Icon, Kind, Notice, PAGE_WIDTH, Picked, StyledText, Tone, Toolbar,
-    screen, smooth,
+    ActiveStyle, Button, Card, Choice, Coming, Field, Icon, Kind, Notice, PAGE_WIDTH, Picked, Scrolls, StyledText,
+    Tone, Toolbar, screen, smooth,
 };
 use uuid::Uuid;
 
-use crate::source::{said, short};
+use crate::source::{said, short, shortened};
 
 /// What the hub sends at once.
 const AT_ONCE: usize = 50;
 
+/// Which ones somebody looks at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Which {
+    All,
+    /// Those that this person has said and that others see.
+    Shared,
+    Of(Audience),
+}
+
 pub struct Memories {
-    of: Audience,
+    which: Which,
     memos: Loaded<Vec<WikiMemo>>,
     /// There may be older ones.
     has_more: bool,
     is_loading: bool,
     new: Entity<InputState>,
+    /// Who sees the new one.
+    new_of: Audience,
     /// On their way out.
     gone: HashSet<Uuid>,
     /// The one that somebody came for.
@@ -47,20 +63,20 @@ impl Memories {
     /// All of them, with this one in view.
     pub fn new(one: Option<(Audience, Uuid)>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let new = cx.new(|cx| InputState::new(window, cx).placeholder("Add a memory"));
-        let typing = cx.subscribe_in(&new, window, |this, _, event, window, cx| {
-            if matches!(event, InputEvent::PressEnter { .. }) {
-                this.add(window, cx);
-            }
+        let typing = cx.subscribe_in(&new, window, |this, _, event, window, cx| match event {
+            InputEvent::PressEnter { .. } => this.add(window, cx),
+            _ => cx.notify(),
         });
-        on_change(cx, &["wiki"], |this, cx| this.load(0, cx));
+        on_change(cx, &["wiki"], |this, cx| this.load(None, cx));
         every_minute(cx);
         let scroll = ScrollHandle::new();
         let mut this = Self {
-            of: one.map_or(Audience::Home, |(of, _)| of),
+            which: Which::All,
             memos: Loaded::Loading,
             has_more: false,
             is_loading: false,
             new,
+            new_of: Audience::Private,
             gone: HashSet::new(),
             chosen: one.map(|(_, id)| id),
             is_sought: one.is_some(),
@@ -69,30 +85,36 @@ impl Memories {
             trouble: None,
             _typing: typing,
         };
-        this.load(0, cx);
+        this.load(None, cx);
         this
     }
 
-    /// Fetches the newest ones, or those after the first `skip`.
-    fn load(&mut self, skip: usize, cx: &mut Context<Self>) {
+    /// Fetches the newest ones, or those that are older than `before`.
+    fn load(&mut self, before: Option<Uuid>, cx: &mut Context<Self>) {
         self.is_loading = true;
-        let (session, of) = (Account::session(cx), self.of);
-        let answer = online(cx, async move { session.wiki_memos(of, skip as u32).await });
+        let coming = self.memos.ready().is_none().then(|| Coming::new(cx));
+        let (session, which) = (Account::session(cx), self.which);
+        let answer = online(cx, async move {
+            match which {
+                Which::All => session.wiki_memos(None, before).await,
+                Which::Shared => session.shared_wiki_memos(before).await,
+                Which::Of(of) => session.wiki_memos(of, before).await,
+            }
+        });
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
-            this.update(cx, |this, cx| {
-                if this.of != of {
+            let _ = this.update(cx, |this, cx| {
+                if this.which != which {
                     return;
                 }
                 this.is_loading = false;
                 match (answer, &mut this.memos) {
-                    (Ok(more), Loaded::Ready(memos)) if skip > 0 => {
-                        this.has_more = more.len() == AT_ONCE;
-                        memos.extend(
-                            more.into_iter()
-                                .filter(|memo| memo.at < memos.last().map_or(memo.at, |last| last.at))
-                                .collect::<Vec<_>>(),
-                        );
+                    (Ok(more), Loaded::Ready(memos)) if before.is_some() => {
+                        // Everything may have been loaded again meanwhile.
+                        if memos.last().map(|last| last.id) == before {
+                            this.has_more = more.len() == AT_ONCE;
+                            memos.extend(more);
+                        }
                     }
                     (Ok(memos), _) => {
                         this.has_more = memos.len() == AT_ONCE;
@@ -107,18 +129,19 @@ impl Memories {
                     && this.has_more
                     && !memos.iter().any(|memo| Some(memo.id) == this.chosen)
                 {
-                    this.load(memos.len(), cx);
+                    this.load(memos.last().map(|last| last.id), cx);
                 }
                 cx.notify();
-            })
+            });
+            drop(coming);
         })
         .detach();
     }
 
-    fn turn_to(&mut self, of: Audience, cx: &mut Context<Self>) {
-        if self.of != of {
-            (self.of, self.memos, self.trouble, self.is_sought) = (of, Loaded::Loading, None, false);
-            self.load(0, cx);
+    fn turn_to(&mut self, which: Which, cx: &mut Context<Self>) {
+        if self.which != which {
+            (self.which, self.memos, self.trouble, self.is_sought) = (which, Loaded::Loading, None, false);
+            self.load(None, cx);
             cx.notify();
         }
     }
@@ -129,7 +152,7 @@ impl Memories {
             return;
         }
         self.new.update(cx, |new, cx| new.set_value("", window, cx));
-        let (session, memo) = (Account::session(cx), NewWikiMemo { of: self.of, text });
+        let (session, memo) = (Account::session(cx), NewWikiMemo { of: self.new_of, text });
         let answer = online(cx, async move { session.add_wiki_memo(&memo).await });
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
@@ -141,9 +164,9 @@ impl Memories {
         .detach();
     }
 
-    fn remove(&mut self, id: Uuid, cx: &mut Context<Self>) {
+    fn remove(&mut self, of: Audience, id: Uuid, cx: &mut Context<Self>) {
         self.gone.insert(id);
-        let (session, of) = (Account::session(cx), self.of);
+        let session = Account::session(cx);
         let answer = online(cx, async move { session.forget_wiki_memo(of, id).await });
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
@@ -167,12 +190,15 @@ impl Memories {
     fn line(&self, memo: &WikiMemo, is_first: bool, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
-        let id = memo.id;
-        let mut about = Vec::new();
+        let (id, of) = (memo.id, memo.of);
+        let mut about = vec![seen_by(of, cx).to_string()];
         about.extend(memo.by.clone());
         about.push(ago(memo.at));
         if memo.outside {
             about.push("From outside your home".into());
+        }
+        if memo.private {
+            about.push("Not used in shared chats".into());
         }
         if !memo.pages.is_empty() {
             about.push(format!("Used in {}", memo.pages.join(", ")));
@@ -181,6 +207,11 @@ impl Memories {
         let origin = memo.talk.and_then(|talk| said(talk, memo.message, memo.is_chat, cx)).map(|go| {
             Button::icon_only(("origin", id.as_u64_pair().1), Icon::Comment, "Open chat")
                 .on_click(move |_, window, cx| go(window, cx))
+        });
+        let share = (memo.said_by == Some(cx.global::<Account>().me.user_id)).then(|| {
+            let name = shortened(&memo.text, 60);
+            Button::icon_only(("share", id.as_u64_pair().1), Icon::Named("share"), "Share")
+                .on_click(move |_, window, cx| share(ToShare::new(WIKI, id, name.clone()), window, cx))
         });
         let is_chosen = self.chosen == Some(id);
         div()
@@ -213,14 +244,15 @@ impl Memories {
                             .gap(px(5.))
                             .text_caption(&style)
                             .text_color(c.text_tertiary)
-                            .when(memo.private, |this| this.child(Icon::Lock.size(px(12.))))
+                            .child(seen_by_icon(of).size(px(12.)).flex_none())
                             .child(capital(&about.join(" · "))),
                     ),
             )
             .children(origin)
+            .children(share)
             .child(
                 Button::icon_only(("remove", id.as_u64_pair().1), Icon::Delete, "Delete memory")
-                    .on_click(cx.listener(move |this, _, _, cx| this.remove(id, cx))),
+                    .on_click(cx.listener(move |this, _, _, cx| this.remove(of, id, cx))),
             )
             .into_any_element()
     }
@@ -233,12 +265,12 @@ impl Memories {
             .enumerate()
             .map(|(at, memo)| self.line(memo, at == 0, cx))
             .collect();
-        let count = memos.len();
+        let last = memos.last().map(|last| last.id);
         let more = self.has_more.then(|| {
             let more = Button::new("more-memories", "Show more")
                 .kind(Kind::Subtle)
                 .busy(self.is_loading)
-                .on_click(cx.listener(move |this, _, _, cx| this.load(count, cx)));
+                .on_click(cx.listener(move |this, _, _, cx| this.load(last, cx)));
             div().flex().justify_center().py(px(6.)).child(more)
         });
         if rows.is_empty() {
@@ -263,32 +295,63 @@ impl Render for Memories {
             window.on_next_frame(|window, _| window.refresh());
         }
         let this = cx.weak_entity();
-        let all = audiences(cx);
-        let options = all.iter().map(|of| Picked::from(seen_by(*of, cx)).icon(seen_by_icon(*of))).collect();
-        let selected = all.iter().position(|of| *of == self.of);
+        let mut all = vec![Which::All, Which::Shared];
+        all.extend(audiences(cx).into_iter().map(Which::Of));
+        let option = |which: &Which| match which {
+            Which::All => Picked::from("All").icon(Icon::Notes),
+            Which::Shared => Picked::from("Shared by you").icon(Icon::Named("share")),
+            Which::Of(of) => Picked::from(seen_by(*of, cx)).icon(seen_by_icon(*of)),
+        };
+        let options = all.iter().map(option).collect();
+        let selected = all.iter().position(|which| *which == self.which);
         let parts = Choice::new("whose-memories", options, selected).width(px(240.)).on_pick(move |index, _, cx| {
             let _ = this.update(cx, |this, cx| this.turn_to(all[index], cx));
         });
+        let this = cx.weak_entity();
+        let for_whom = visible_to("new-memory-for", self.new_of, cx, move |of, _, cx| {
+            let _ = this.update(cx, |this, cx| {
+                this.new_of = of;
+                cx.notify();
+            });
+        });
+        let is_writing = !self.new.read(cx).value().trim().is_empty();
+        let add = Button::new("add-memory", "Add")
+            .primary()
+            .disabled(!is_writing)
+            .on_click(cx.listener(|this, _, window, cx| this.add(window, cx)));
+        let new = Card::new().child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_end()
+                        .gap(px(10.))
+                        .child(div().flex_1().min_w(px(260.)).child(Field::new(&self.new, "New memory")))
+                        .child(for_whom.width(px(210.)))
+                        .child(add),
+                )
+                .child(
+                    div()
+                        .text_caption(&style)
+                        .text_color(style.colors.text_secondary)
+                        .child(seen_by_means(self.new_of, cx)),
+                ),
+        );
         let list = match &self.memos {
             Loaded::Ready(memos) => self.list(memos, cx),
             waiting => waiting.show(cx, |_| div().into_any_element()),
         };
-        let about = match self.of {
-            Audience::Home => {
-                "Facts that everyone at home and your assistant can use. Deleting one also removes it from the pages that use it."
-            }
-            Audience::Private => {
-                "Only you and your assistant can see these. Deleting one also removes it from the pages that use it."
-            }
-            Audience::Circle(_) => {
-                "Only the people in the group and their assistants can see these. Deleting one also removes it from the pages that use it."
-            }
-        };
+        let about = "Facts from your chats that your assistant uses in the wiki. If you delete one or hide it from others, \
+                     it's also removed from their pages.";
         let trouble = self.trouble.clone().map(|words| Notice::new(Tone::Caution, "Something went wrong").text(words));
         let content = div()
             .id("wiki-memories")
             .size_full()
-            .overflow_y_scroll()
+            .scrolls()
             .track_scroll(&self.scroll)
             .px(px(28.))
             .pt(px(18.))
@@ -300,9 +363,9 @@ impl Render for Memories {
                     .gap(px(16.))
                     .max_w(PAGE_WIDTH)
                     .child(div().text_body(&style).text_color(style.colors.text_secondary).child(about))
-                    .child(div().flex().child(parts))
+                    .child(new)
                     .child(smooth("trouble").children(trouble))
-                    .child(Field::new(&self.new, "Add a memory").bare().icon(Icon::Add))
+                    .child(div().flex().child(parts))
                     .child(list),
             );
         screen(Toolbar::new("Memories").inner(), content, cx)

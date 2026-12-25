@@ -147,18 +147,25 @@ async fn settle(
 }
 
 #[derive(Deserialize)]
-struct Skip {
-    of: Audience,
+struct Memos {
+    /// All that this person may read when left out.
+    of: Option<Audience>,
+    /// Only what this person has said and others see.
     #[serde(default)]
-    skip: u32,
+    shared: bool,
+    /// The last one that is known already.
+    before: Option<Uuid>,
 }
 
 async fn memos(
     State(wikis): State<Wikis>,
     me: SignedIn,
-    Query(Skip { of, skip }): Query<Skip>,
+    Query(Memos { of, shared, before }): Query<Memos>,
 ) -> Result<Json<Vec<WikiMemo>>> {
-    Ok(Json(wikis.of(of, me.user_id, me.person_id).await?.memos(AT_ONCE, skip).await?))
+    Ok(Json(match of {
+        Some(of) => wikis.of(of, me.user_id, me.person_id).await?.memos(AT_ONCE, before).await?,
+        None => wikis.memos((me.user_id, me.person_id), shared, AT_ONCE, before).await?,
+    }))
 }
 
 /// Whoever writes it says so, which is all the evidence there is.
@@ -190,7 +197,8 @@ async fn forget(
     me: SignedIn,
     Path((of, id)): Path<(Audience, Uuid)>,
 ) -> Result<StatusCode> {
-    wikis.of(of, me.user_id, me.person_id).await?.forget(id).await?;
+    let wiki = wikis.of(of, me.user_id, me.person_id).await?;
+    wikis.forget_here(me.user_id, &wiki, id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

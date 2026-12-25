@@ -17,7 +17,8 @@ use hub_chat_ui::{
 };
 use hub_client::{OldChat, OldMessage, protocol::chats::OLD_CHATS};
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Icon, Notice, StyledText, Sure, Tone, Toolbar, colors_of, progress_ring, pt, screen,
+    ActiveStyle, Avatar, Button, Coming, Icon, Notice, StyledText, Sure, Tone, Toolbar, colors_of, progress_ring, pt,
+    screen,
 };
 use jiff::{ZonedDateTime, civil::Date, tz::TimeZone};
 use uuid::Uuid;
@@ -167,22 +168,25 @@ impl OldTalk {
     fn open_page(&mut self, cx: &mut Context<Self>) {
         let Some(chat) = self.chats.read(cx).chat(self.id) else { return };
         let Some(page) = self.closed.checked_sub(1).and_then(|at| chat.pages.get(at)) else { return };
+        let page = page.id;
         if self.is_opening {
             return;
         }
         self.is_opening = true;
-        let (session, chat, page) = (Account::session(cx), self.id, page.id);
+        let coming = self.rows.is_empty().then(|| Coming::new(cx));
+        let (session, chat) = (Account::session(cx), self.id);
         let answer = online(cx, async move { session.old_page(chat, page).await });
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
-            this.update(cx, |this, cx| {
+            let _ = this.update(cx, |this, cx| {
                 this.is_opening = false;
                 match answer {
                     Ok(messages) => this.put_before(messages, cx),
                     Err(error) => this.trouble = Some(failure(&error, cx)),
                 }
                 cx.notify();
-            })
+            });
+            drop(coming);
         })
         .detach();
     }

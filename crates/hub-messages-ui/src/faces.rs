@@ -5,8 +5,9 @@ use std::collections::BTreeSet;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Pixels, div, linear_color_stop, linear_gradient, px};
 use hub_app::HomeAssistant;
-use hub_client::messenger::{ChatKind, ChatView, MemberRole, MemberView, Reach};
-use hub_ui::{ActiveStyle, Avatar, StyledText, colors_of};
+use hub_client::messenger::{ChatKind, ChatView, Emblem, MemberRole, MemberView, Reach};
+use hub_ui::{ActiveStyle, Avatar, Faces, GROUP, Picture, colors_of};
+use uuid::Uuid;
 
 /// Everybody but the one who looks and the AI.
 pub fn others(chat: &ChatView) -> impl Iterator<Item = &MemberView> {
@@ -35,17 +36,32 @@ pub fn silence(chat: &ChatView) -> Option<String> {
     Some(format!("{homes} {} offline. Messages will be delivered later.", if away.len() == 1 { "is" } else { "are" }))
 }
 
-/// The other person, or the emoji of a group, or a few of those in it.
+/// The other person, or the photo or the emoji of a group, or a few of those in it.
 pub fn face(chat: &ChatView, size: Pixels, cx: &App) -> AnyElement {
-    if !chat.emoji.is_empty() {
-        return emblem(&chat.emoji, &chat.title, size);
+    if Faces::knows(chat.id, cx) {
+        return Avatar::new(chat.title.clone()).of(chat.id).size(size).round(GROUP).into_any_element();
     }
-    let others: Vec<&MemberView> = others(chat).collect();
-    match (chat.kind, others.as_slice()) {
-        (_, [other]) => Avatar::new(chat.title.clone()).of(other.person).size(size).into_any_element(),
-        (ChatKind::Direct, _) => Avatar::new(chat.title.clone()).size(size).into_any_element(),
-        (_, []) => emblem("💬", &chat.title, size),
-        (_, [first, second, ..]) => {
+    if let Emblem::Emoji(emoji) = &chat.emblem {
+        return emblem(emoji, &chat.title, size);
+    }
+    if chat.kind == ChatKind::Direct {
+        let person = others(chat).next().and_then(|other| other.person);
+        return Avatar::new(chat.title.clone()).of(person).size(size).into_any_element();
+    }
+    several(&names_in(chat), &chat.title, size, cx)
+}
+
+/// Those in a chat who can stand for it.
+pub fn names_in(chat: &ChatView) -> Vec<(String, Option<Uuid>)> {
+    others(chat).map(|member| (member.name.clone(), member.person)).collect()
+}
+
+/// A few of the people in a group called `title`.
+pub fn several(people: &[(String, Option<Uuid>)], title: &str, size: Pixels, cx: &App) -> AnyElement {
+    match people {
+        [] => emblem("💬", title, size),
+        [(name, person)] => Avatar::new(name.clone()).of(*person).size(size).into_any_element(),
+        [(first, first_person), (second, second_person), ..] => {
             let small = size * 0.66;
             let rim = cx.style().colors.window;
             div()
@@ -57,7 +73,7 @@ pub fn face(chat: &ChatView, size: Pixels, cx: &App) -> AnyElement {
                         .absolute()
                         .top_0()
                         .right_0()
-                        .child(Avatar::new(second.name.clone()).of(second.person).size(small)),
+                        .child(Avatar::new(second.clone()).of(*second_person).size(small)),
                 )
                 .child(
                     div()
@@ -67,7 +83,7 @@ pub fn face(chat: &ChatView, size: Pixels, cx: &App) -> AnyElement {
                         .p(px(1.5))
                         .rounded_full()
                         .bg(rim)
-                        .child(Avatar::new(first.name.clone()).of(first.person).size(small)),
+                        .child(Avatar::new(first.clone()).of(*first_person).size(small)),
                 )
                 .into_any_element()
         }
@@ -83,7 +99,7 @@ pub fn emblem(emoji: &str, name: &str, size: Pixels) -> AnyElement {
         .items_center()
         .justify_center()
         .size(size)
-        .rounded(size * 0.34)
+        .rounded(size * GROUP)
         .bg(linear_gradient(
             145.,
             linear_color_stop(light.opacity(0.55), 0.),
@@ -91,10 +107,7 @@ pub fn emblem(emoji: &str, name: &str, size: Pixels) -> AnyElement {
         ))
         .border_1()
         .border_color(light.opacity(0.4))
-        .text_emoji()
-        .text_size(size * 0.5)
-        .line_height(size)
-        .child(emoji.to_owned())
+        .child(Picture::as_sent(emoji).size(size * 0.56))
         .into_any_element()
 }
 

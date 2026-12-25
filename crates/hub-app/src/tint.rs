@@ -1,10 +1,7 @@
 //! Turns the color of a calendar or a label into the shades that go with the app's look.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    AnyElement, App, Div, Hsla, Rgba, SharedString, Window, div, linear_color_stop, linear_gradient, px, rgb,
-    transparent_black,
-};
+use gpui_kit::{AnyElement, App, Div, Hsla, Rgba, SharedString, Window, div, px, rgb, transparent_black};
 use hub_client::protocol::colors::COLORS;
 use hub_ui::{ActiveStyle, Icon, Style, StyledText, legible};
 
@@ -58,23 +55,9 @@ pub struct Tint {
     pub text: Hsla,
 }
 
-/// What everything that draws an event is called, so that its parts can react to the pointer together.
-pub const EVENT: &str = "event";
-
-/// The name of an event on one line. If it is too long, it ends softly instead of in the middle of a letter. `on` is the
-/// color behind it, and `hover` the one while the pointer is over the event.
-pub fn name(title: &str, on: Hsla, hover: Hsla) -> Div {
-    let end =
-        |color: Hsla| linear_gradient(90., linear_color_stop(color.opacity(0.), 0.), linear_color_stop(color, 1.));
-    let soft = div().absolute().top_0().bottom_0().right_0().w(px(12.)).bg(end(on));
-    div()
-        .relative()
-        .flex_1()
-        .min_w_0()
-        .overflow_hidden()
-        .whitespace_nowrap()
-        .child(SharedString::from(title.to_owned()))
-        .child(soft.group_hover(EVENT, move |this| this.bg(end(hover))))
+/// The name of an event on one line.
+pub fn name(title: &str) -> Div {
+    div().flex_1().min_w_0().truncate().child(SharedString::from(title.to_owned()))
 }
 
 impl Tint {

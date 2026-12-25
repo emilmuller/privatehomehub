@@ -3,11 +3,13 @@
 use std::{path::PathBuf, pin::Pin, rc::Rc};
 
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, App, Context, ElementId, Entity, Pixels, Point, Window, point, px};
-use hub_app::{Account, ask_files, ask_folders, ask_for_whom, failure, for_whom, online};
-use hub_client::protocol::{Album, Audience, NewAlbum, Person};
-use hub_ui::{Button, Icon, Kind, Picked, close_dialog, menu};
-pub use hub_ui::{NameForm, ask_name};
+use gpui_kit::{Anchor, App, ElementId, Entity, Pixels, Point, Window, point, px};
+use hub_app::{ask_files, ask_folders, ask_for_whom, ask_hub, for_whom};
+use hub_client::{
+    Session,
+    protocol::{Album, Audience, NewAlbum, Person},
+};
+use hub_ui::{AskName, Button, Icon, Kind, Picked, menu};
 use uuid::Uuid;
 
 use crate::uploads::{PHOTOS, Target, Uploads};
@@ -105,27 +107,11 @@ fn new_album(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let on_made = Rc::new(on_made);
-    let form = move |window: &mut Window, cx: &mut Context<NameForm>| {
-        NameForm::new("Name", "Create", window, cx, move |name, window, cx| {
-            let session = Account::session(cx);
-            let on_made = on_made.clone();
-            let made = online(cx, async move { session.create_album(&NewAlbum { space, name }).await });
-            window
-                .spawn(cx, async move |cx| {
-                    let made = made.await;
-                    cx.update(|window, cx| {
-                        close_dialog(window, cx);
-                        match made {
-                            Ok(album) => on_made(album.id, window, cx),
-                            Err(error) => drop(failure(&error, cx)),
-                        }
-                    })
-                })
-                .detach();
-        })
+    let make = move |name: String, cx: &mut App| {
+        ask_hub(async move |session: Session| session.create_album(&NewAlbum { space, name }).await, cx)
     };
-    ask_name("New album", form, window, cx);
+    let then = move |album: Album, window: &mut Window, cx: &mut App| on_made(album.id, window, cx);
+    AskName::new("New album", "Name", "Create").ask(make, then, window, cx);
 }
 
 pub fn person(

@@ -1,14 +1,14 @@
-//! Choosing the picture that stands for a person everywhere: from this computer or from the photos in the hub, and
-//! then which part of it goes in the circle.
+//! Choosing the picture that stands for a person or a group everywhere: from this computer or from the photos in the
+//! hub, and then which part of it others see.
 
-use std::{fs, io, path::PathBuf, sync::Arc, time::Instant};
+use std::{fs, io, path::PathBuf, rc::Rc, sync::Arc, time::Instant};
 
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Bounds, Context, CursorStyle, DevicePixels, Entity, ExternalPaths, KeyDownEvent, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, RenderImage, Role, ScrollEvent, SharedString, Size,
-    Window, black, canvas, div, point, px, size, white,
+    Task, Window, black, canvas, div, point, px, size, white,
 };
 use hub_app::{Account, HomeAssistant, Loaded, PICTURES, ask_file, failure, online, words};
 use hub_client::{
@@ -16,8 +16,8 @@ use hub_client::{
     protocol::{Face, FileKind, Person, PreviewSize, WallPhoto},
 };
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Faces, Icon, Notice, StyledText, Tone, close_dialog, dialog_buttons, open_dialog,
-    progress_ring_on, smooth,
+    ActiveStyle, Avatar, Button, Faces, Icon, Notice, Scrolls, StyledText, Tone, close_dialog, dialog_buttons,
+    open_dialog, progress_ring_on, smooth,
 };
 use image::{DynamicImage, codecs::jpeg::JpegEncoder, imageops::FilterType};
 use uuid::Uuid;
@@ -29,7 +29,7 @@ use crate::{
 };
 
 const WIDTH: Pixels = px(640.);
-/// The square that a picture lies in, and how far the circle stays away from its edges.
+/// The square that a picture lies in, and how far the frame stays away from its edges.
 const STAGE: Pixels = px(284.);
 const RIM: Pixels = px(16.);
 const SMALL: Pixels = px(88.);
@@ -48,9 +48,55 @@ pub fn choose_picture(person: Person, photo: Option<WallPhoto>, window: &mut Win
         Some(name) => format!("Picture of {name}"),
         None => "Your profile picture".into(),
     };
+    let id = person.id;
+    let subject = Subject {
+        title: title.into(),
+        person: Some(id),
+        round: 0.5,
+        now: Rc::new(move |size, cx| {
+            if is_assistant(&person, cx) {
+                return HomeAssistant::face("now", size, cx).into_any_element();
+            }
+            Avatar::new(person.name.clone()).of(id).size(size).into_any_element()
+        }),
+        done: "Save",
+        take: Rc::new(move |jpeg, cx| {
+            let session = Account::session(cx);
+            online(cx, async move { session.choose_picture(id, jpeg).await })
+        }),
+    };
+    choose(subject, photo, window, cx);
+}
+
+/// Asks for a photo of something else, such as a group. `take` gets the part that others will see, as a square JPEG.
+/// `now` draws what stands for it until then, and `round` is how round it is, as a share of its width.
+pub fn choose_photo(
+    title: impl Into<SharedString>,
+    round: f32,
+    now: impl Fn(Pixels, &App) -> AnyElement + 'static,
+    take: impl Fn(Vec<u8>, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let subject = Subject {
+        title: title.into(),
+        person: None,
+        round,
+        now: Rc::new(now),
+        done: "Use photo",
+        take: Rc::new(move |jpeg, cx| {
+            take(jpeg, cx);
+            Task::ready(Ok(()))
+        }),
+    };
+    choose(subject, None, window, cx);
+}
+
+fn choose(subject: Subject, photo: Option<WallPhoto>, window: &mut Window, cx: &mut App) {
+    let title = subject.title.clone();
     let make = move |window: &mut Window, cx: &mut App| {
         cx.new(|cx| {
-            let mut choosing = Choosing::new(person, cx);
+            let mut choosing = Choosing::new(subject, cx);
             if let Some(photo) = photo {
                 choosing.open(Source::Hub(photo.id), window, cx);
             }
@@ -58,6 +104,21 @@ pub fn choose_picture(person: Person, photo: Option<WallPhoto>, window: &mut Win
         })
     };
     open_dialog(title, WIDTH, make, window, cx);
+}
+
+/// Whom or what a picture is chosen for.
+struct Subject {
+    /// Says so.
+    title: SharedString,
+    /// Photos of them come first, and a photo starts with their face.
+    person: Option<Uuid>,
+    /// How round the picture will be, as a share of its width. With a half it is a circle.
+    round: f32,
+    /// What stands for it until another picture is chosen.
+    now: Rc<dyn Fn(Pixels, &App) -> AnyElement>,
+    /// What the button says that takes the picture.
+    done: &'static str,
+    take: Rc<dyn Fn(Vec<u8>, &mut App) -> Task<Result<(), Error>>>,
 }
 
 /// For the middle of a sentence. `None` for whoever is asked.
@@ -77,7 +138,7 @@ enum Source {
 }
 
 struct Choosing {
-    person: Person,
+    subject: Subject,
     /// Photos of the person first, and then the newest ones.
     photos: Loaded<Vec<WallPhoto>>,
     pictures: Entity<Pictures>,
@@ -102,14 +163,14 @@ struct Chosen {
     cut: Cut,
 }
 
-/// The part of a picture that goes in the circle.
+/// The part of a picture that goes in the frame.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Cut {
     /// Of the picture, in pixels. Only their proportion matters.
     whole: (f32, f32),
     /// As shares of the width and the height.
     middle: (f32, f32),
-    /// With 1 the circle is as large as fits in the picture.
+    /// With 1 the frame is as large as fits in the picture.
     zoom: f32,
 }
 
@@ -137,19 +198,19 @@ impl Cut {
         Self { middle: (keep(self.middle.0, self.whole.0), keep(self.middle.1, self.whole.1)), zoom, ..self }
     }
 
-    /// How large the whole picture is when the circle is `across` wide.
+    /// How large the whole picture is when the frame is `across` wide.
     fn spread(&self, across: f32) -> (f32, f32) {
         let scale = across / (self.whole.0.min(self.whole.1) / self.zoom);
         (self.whole.0 * scale, self.whole.1 * scale)
     }
 
-    /// Moves the picture under the circle.
+    /// Moves the picture under the frame.
     fn moved(self, by: (f32, f32), across: f32) -> Self {
         let (width, height) = self.spread(across);
         Self { middle: (self.middle.0 - by.0 / width, self.middle.1 - by.1 / height), ..self }.inside()
     }
 
-    /// What is at `around`, measured from the middle of the circle, stays where it is.
+    /// What is at `around`, measured from the middle of the frame, stays where it is.
     fn zoomed(self, zoom: f32, around: (f32, f32), across: f32) -> Self {
         let zoom = zoom.clamp(1., CLOSEST);
         let (before, after) = (self.spread(across), Self { zoom, ..self }.spread(across));
@@ -160,10 +221,10 @@ impl Cut {
         Self { middle, zoom, ..self }.inside()
     }
 
-    /// Where the whole picture lies when the circle is `circle`.
-    fn place(&self, circle: Bounds<Pixels>) -> Bounds<Pixels> {
-        let (width, height) = self.spread(circle.size.width.as_f32());
-        let origin = circle.center() - point(px(self.middle.0 * width), px(self.middle.1 * height));
+    /// Where the whole picture lies when the frame is `frame`.
+    fn place(&self, frame: Bounds<Pixels>) -> Bounds<Pixels> {
+        let (width, height) = self.spread(frame.size.width.as_f32());
+        let origin = frame.center() - point(px(self.middle.0 * width), px(self.middle.1 * height));
         Bounds::new(origin, size(px(width), px(height)))
     }
 
@@ -196,15 +257,20 @@ impl Cut {
 }
 
 impl Choosing {
-    fn new(person: Person, cx: &mut Context<Self>) -> Self {
-        let id = person.id;
+    fn new(subject: Subject, cx: &mut Context<Self>) -> Self {
+        let person = subject.person;
         Loaded::follow(
             cx,
             &["files"],
             |this: &mut Self| &mut this.photos,
             move |session| async move {
-                let (of_them, wall) =
-                    tokio::join!(session.photos_of(id, 0), session.photos_since(None, Some(OFFERED as u32 * 3)));
+                let of_them = async {
+                    match person {
+                        Some(person) => session.photos_of(person, 0).await,
+                        None => Ok(Vec::new()),
+                    }
+                };
+                let (of_them, wall) = tokio::join!(of_them, session.photos_since(None, Some(OFFERED as u32 * 3)));
                 let mut photos: Vec<WallPhoto> = of_them?.iter().filter_map(as_photo).collect();
                 let first: Vec<Uuid> = photos.iter().map(|photo| photo.id).collect();
                 photos.extend(wall?.photos.into_iter().filter(|photo| !first.contains(&photo.id)));
@@ -217,7 +283,7 @@ impl Choosing {
         cx.subscribe(&zoom, |this, _, event: &SliderEvent, cx| {
             if let (SliderEvent::Change(value), Some(chosen)) = (event, &mut this.chosen) {
                 chosen.cut =
-                    chosen.cut.zoomed(CLOSEST.powf(value.end()), (0., 0.), circle(this.stage).size.width.as_f32());
+                    chosen.cut.zoomed(CLOSEST.powf(value.end()), (0., 0.), frame(this.stage).size.width.as_f32());
                 cx.notify();
             }
         })
@@ -231,7 +297,7 @@ impl Choosing {
         .detach();
         let pictures = follow(cx);
         Self {
-            person,
+            subject,
             photos: Loaded::Loading,
             pictures,
             opening: None,
@@ -250,7 +316,7 @@ impl Choosing {
         }
         self.opening = Some(source.clone());
         self.trouble = None;
-        let (session, person, from) = (Account::session(cx), self.person.id, source.clone());
+        let (session, person, from) = (Account::session(cx), self.subject.person, source.clone());
         let answer = online(cx, async move {
             let (bytes, face) = match from {
                 Source::Computer(file) => (read(file).await?, None),
@@ -302,11 +368,7 @@ impl Choosing {
     }
 
     fn ask_for_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let title = match called(&self.person, cx) {
-            Some(name) => format!("Choose a picture of {name}"),
-            None => "Choose your picture".into(),
-        };
-        let asked = ask_file(&title, Some(PICTURES), window);
+        let asked = ask_file(&self.subject.title, Some(PICTURES), window);
         cx.spawn_in(window, async move |this, cx| {
             if let Some(path) = asked.await {
                 let _ = this.update_in(cx, |this, window, cx| this.open(Source::Computer(path), window, cx));
@@ -323,7 +385,7 @@ impl Choosing {
     }
 
     fn change(&mut self, window: &mut Window, cx: &mut Context<Self>, change: impl FnOnce(Cut, f32) -> Cut) {
-        let across = circle(self.stage).size.width.as_f32();
+        let across = frame(self.stage).size.width.as_f32();
         if let Some(chosen) = self.chosen.as_mut().filter(|_| !self.saving) {
             chosen.cut = change(chosen.cut, across);
             self.show_zoom(window, cx);
@@ -333,7 +395,7 @@ impl Choosing {
 
     fn on_wheel(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
         let turned = event.delta.pixel_delta(px(40.)).y.as_f32();
-        let around = event.position - circle(self.stage).center();
+        let around = event.position - frame(self.stage).center();
         self.change(window, cx, |cut, across| {
             cut.zoomed(cut.zoom * (turned / 700.).exp(), (around.x.as_f32(), around.y.as_f32()), across)
         });
@@ -356,9 +418,9 @@ impl Choosing {
 
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(Chosen { source, picture, cut, .. }) = self.chosen.as_ref().filter(|_| !self.saving) else { return };
-        let (session, person) = (Account::session(cx), self.person.id);
+        let (session, take) = (Account::session(cx), self.subject.take.clone());
         let (source, mut picture, cut) = (source.clone(), picture.clone(), *cut);
-        let call = online(cx, async move {
+        let jpeg = online(cx, async move {
             // Somebody small in a photo needs all the pixels there are.
             let is_coarse = (cut.of(picture.width(), picture.height()).2 as f32) < KEPT;
             if let (Source::Hub(photo), true) = (source, is_coarse)
@@ -367,19 +429,22 @@ impl Choosing {
                 picture = Arc::new(original);
             }
             let jpeg = tokio::task::spawn_blocking(move || cut.out_of(&picture)).await;
-            let jpeg = jpeg.expect("cutting a picture does not panic").map_err(io::Error::other)?;
-            session.choose_picture(person, jpeg).await
+            Ok::<_, Error>(jpeg.expect("cutting a picture does not panic").map_err(io::Error::other)?)
+        });
+        let call = cx.spawn(async move |_, cx| {
+            let jpeg = jpeg.await?;
+            cx.update(|cx| take(jpeg, cx)).await
         });
         self.close_after(call, window, cx);
     }
 
-    fn remove(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (session, person) = (Account::session(cx), self.person.id);
+    fn remove(&mut self, person: Uuid, window: &mut Window, cx: &mut Context<Self>) {
+        let session = Account::session(cx);
         let call = online(cx, async move { session.remove_picture(person).await });
         self.close_after(call, window, cx);
     }
 
-    fn close_after(&mut self, call: gpui_kit::Task<Result<(), Error>>, window: &mut Window, cx: &mut Context<Self>) {
+    fn close_after(&mut self, call: Task<Result<(), Error>>, window: &mut Window, cx: &mut Context<Self>) {
         self.saving = true;
         self.trouble = None;
         cx.spawn_in(window, async move |this, cx| {
@@ -397,15 +462,7 @@ impl Choosing {
         cx.notify();
     }
 
-    /// What stands for the person until another picture is chosen.
-    fn now(&self, size: Pixels, cx: &App) -> AnyElement {
-        if is_assistant(&self.person, cx) {
-            return HomeAssistant::face("now", size, cx).into_any_element();
-        }
-        Avatar::new(self.person.name.clone()).of(self.person.id).size(size).into_any_element()
-    }
-
-    /// The picture with the circle on it.
+    /// The picture with the frame on it.
     fn stage(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
@@ -449,7 +506,7 @@ impl Choosing {
                 .border_1()
                 .border_dashed()
                 .border_color(c.text_secondary.opacity(0.35))
-                .child(self.now(px(168.), cx))
+                .child((self.subject.now)(px(168.), cx))
                 .child(div().text_caption(&style).child(words))
                 .children(busy)
                 .into_any_element();
@@ -460,8 +517,9 @@ impl Choosing {
         }
         let cut = chosen.cut;
         let around = move |stage: Bounds<Pixels>, _: Size<DevicePixels>| Cut { zoom: 1., ..cut }.inside().place(stage);
-        let behind = move |stage: Bounds<Pixels>, _: Size<DevicePixels>| cut.place(circle(stage));
-        let inside = move |circle: Bounds<Pixels>, _: Size<DevicePixels>| cut.place(circle);
+        let behind = move |stage: Bounds<Pixels>, _: Size<DevicePixels>| cut.place(frame(stage));
+        let inside = move |frame: Bounds<Pixels>, _: Size<DevicePixels>| cut.place(frame);
+        let round = (STAGE - RIM * 2.) * self.subject.round;
         let this = cx.entity();
         let follow = canvas(
             {
@@ -514,8 +572,8 @@ impl Choosing {
                 div()
                     .absolute()
                     .inset(RIM)
-                    .child(framed(chosen.shown.clone(), circle_radius(), inside).opacity(share))
-                    .child(div().absolute().inset_0().rounded_full().border_2().border_color(white().opacity(0.92))),
+                    .child(framed(chosen.shown.clone(), round, inside).opacity(share))
+                    .child(div().absolute().inset_0().rounded(round).border_2().border_color(white().opacity(0.92))),
             )
             .child(follow.absolute().inset_0())
             .children(busy)
@@ -583,7 +641,7 @@ impl Choosing {
             .m(px(-4.))
             .h(STAGE + px(44.))
             .flex_1()
-            .overflow_y_scroll()
+            .scrolls()
             .child(from_here)
             .children(tiles)
             .children(nothing)
@@ -602,17 +660,18 @@ impl Render for Choosing {
                 .disabled(self.saving)
                 .accessibility_label("Zoom")
         });
-        let save = Button::new("save", "Save")
+        let save = Button::new("save", self.subject.done)
             .primary()
             .busy(self.saving)
             .disabled(self.chosen.is_none() || self.opening.is_some())
             .on_click(cx.listener(|this, _, window, cx| this.save(window, cx)));
         let cancel = Button::new("cancel", "Cancel").on_click(|_, window, cx| close_dialog(window, cx));
-        let remove = (Faces::knows(self.person.id, cx) && self.chosen.is_none()).then(|| {
+        let has_picture = self.subject.person.filter(|person| Faces::knows(*person, cx) && self.chosen.is_none());
+        let remove = has_picture.map(|person| {
             Button::new("remove", "Remove picture")
                 .icon(Icon::Delete)
                 .disabled(self.saving)
-                .on_click(cx.listener(|this, _, window, cx| this.remove(window, cx)))
+                .on_click(cx.listener(move |this, _, window, cx| this.remove(person, window, cx)))
                 .into_any_element()
         });
         div()
@@ -643,15 +702,11 @@ impl Render for Choosing {
     }
 }
 
-/// Where the circle is on the stage.
-fn circle(stage: Bounds<Pixels>) -> Bounds<Pixels> {
+/// Where the frame is on the stage.
+fn frame(stage: Bounds<Pixels>) -> Bounds<Pixels> {
     // Before the stage was drawn for the first time.
     let across = if stage.size.width > px(0.) { stage.size.width } else { STAGE };
     Bounds::new(stage.origin + point(RIM, RIM), size(across - RIM * 2., across - RIM * 2.))
-}
-
-fn circle_radius() -> Pixels {
-    STAGE / 2. - RIM
 }
 
 async fn read(file: PathBuf) -> Result<Vec<u8>, Option<Error>> {
@@ -664,8 +719,9 @@ async fn read(file: PathBuf) -> Result<Vec<u8>, Option<Error>> {
     tokio::task::spawn_blocking(read).await.expect("reading a file does not panic").map_err(|_| None)
 }
 
-/// Where this person is in a photo, or the only one who is in it.
-async fn face_of(session: &Session, photo: Uuid, person: Uuid) -> Option<Face> {
+/// Where this person is in a photo, or the only one who is in it. A photo of something else starts whole.
+async fn face_of(session: &Session, photo: Uuid, person: Option<Uuid>) -> Option<Face> {
+    let person = person?;
     let (tags, faces) = tokio::join!(session.tags(photo), session.faces(photo));
     let theirs = tags.ok()?.into_iter().find(|tag| tag.tag.person == person && tag.tag.home.is_none());
     theirs.and_then(|tag| tag.tag.face).or_else(|| match faces.unwrap_or_default().as_slice() {
@@ -689,11 +745,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_circle_never_leaves_the_picture() {
+    fn the_frame_never_leaves_the_picture() {
         let cut = Cut::start(4000, 3000, None);
         assert_eq!((cut.middle, cut.zoom), ((0.5, 0.5), 1.));
         assert_eq!(cut.of(4000, 3000), (500, 0, 3000));
-        // Pulled far to the right, its left edge stops at the circle.
+        // Pulled far to the right, its left edge stops at the frame.
         assert_eq!(cut.moved((9000., 50.), 250.).of(4000, 3000), (0, 0, 3000));
         // The same part of a smaller version.
         assert_eq!(cut.moved((-9000., 0.), 250.).of(1600, 1200), (400, 0, 1200));
@@ -704,11 +760,11 @@ mod tests {
     #[test]
     fn what_is_under_the_pointer_stays_there() {
         let cut = Cut::start(4000, 3000, None);
-        let circle = Bounds::new(point(px(100.), px(100.)), size(px(250.), px(250.)));
+        let frame = Bounds::new(point(px(100.), px(100.)), size(px(250.), px(250.)));
         // The part of the picture that lies 40 to the right of the middle and 30 below it.
         let under = |cut: Cut| {
-            let all = cut.place(circle);
-            let at = circle.center() + point(px(40.), px(30.)) - all.origin;
+            let all = cut.place(frame);
+            let at = frame.center() + point(px(40.), px(30.)) - all.origin;
             (at.x / all.size.width, at.y / all.size.height)
         };
         let (before, after) = (under(cut), under(cut.zoomed(2.5, (40., 30.), 250.)));
@@ -719,7 +775,7 @@ mod tests {
     fn it_starts_close_to_a_face() {
         let face = Face { x: 0.7, y: 0.2, width: 0.1, height: 0.15 };
         let (left, top, side) = Cut::start(4000, 3000, Some(face)).of(4000, 3000);
-        // The face is 450 pixels high, in the middle of a circle twice as large.
+        // The face is 450 pixels high, in the middle of a frame twice as large.
         assert_eq!((left, top, side), (2550, 375, 900));
     }
 

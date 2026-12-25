@@ -87,9 +87,11 @@ const RAWS: usize = 4;
 /// How many mails of an old conversation are read again when somebody opens it.
 const READ_AGAIN: i64 = 5;
 
-/// Asks a model once, for the account whose mail it is about: instructions, tools and messages.
+/// Asks a model once, for the account whose mail it is about: what this is for in words for people, instructions, tools and
+/// messages.
 pub type Ask = dyn for<'a> Fn(
         Uuid,
+        &'static str,
         &'a str,
         &'a [ToolDefinition],
         &'a [Message],

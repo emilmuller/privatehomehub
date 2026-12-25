@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use common::{
     TestHub, family, form,
-    people::{Person, texts},
+    people::{Person, look_of, photo, texts},
 };
 use hub_client::{
     Hub as FoundHub, Prepared, SentFile, Session, Source,
@@ -148,8 +148,16 @@ async fn people_of_two_homes_talk() {
     anna.reads(group, "Who has a shovel?").await;
     kari.chats.say(group, "I do").unwrap();
     anna.reads(group, "I do").await;
-    kari.chats.change(group, Wish::Describe { title: "Shovels".into(), emoji: "🌻".into() }).unwrap();
+    kari.chats.change(group, Wish::Rename("Shovels".into())).unwrap();
     anna.sees("the new name", |view| (view.chat(group)?.title == "Shovels").then_some(())).await;
+
+    // A photo for it, from either home.
+    emil.session.show_photo(&emil.chats, group, photo([200, 0, 0]).into()).await.unwrap();
+    let first = kari.sees_photo(group, &[]).await;
+    assert_eq!(look_of(&kari.session.photo_of_chat(group, &first).await.unwrap()).1, [200, 0, 0]);
+    kari.session.show_photo(&kari.chats, group, photo([0, 200, 0]).into()).await.unwrap();
+    let second = anna.sees_photo(group, &[&first]).await;
+    assert_eq!(look_of(&anna.session.photo_of_chat(group, &second).await.unwrap()).1, [0, 200, 0]);
 
     // Kari's hub is switched off. What is said waits for it, and Emil sees why nobody answers.
     let address = other.running.address;

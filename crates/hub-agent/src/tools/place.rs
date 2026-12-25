@@ -73,6 +73,15 @@ impl Place {
         }
     }
 
+    /// For whom something is, in the title of a call. Nothing for only the person, because that is how it is anyway.
+    pub fn for_whom(place: Option<&Self>) -> String {
+        match place {
+            None | Some(Self::Private) => String::new(),
+            Some(Self::Home) => " for everyone at home".into(),
+            Some(Self::Group(name)) => format!(" for {name}"),
+        }
+    }
+
     /// Finds out what is meant. Nothing is made yet.
     pub async fn find(&self, account: &Account) -> Result<Spot, Failure> {
         let name = match self {

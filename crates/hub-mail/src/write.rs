@@ -569,11 +569,12 @@ impl Mail {
                 "required": ["text"],
             }),
         };
-        let reply =
-            (self.0.setup.writer)(reader.user, WRITER, &[tool], &[Message::user(facts)]).await.map_err(|error| {
-                tracing::warn!("The AI could not write a mail: {error:#}");
-                MailError::Service("The AI isn't available right now".into())
-            })?;
+        let title = "Drafted an email";
+        let reply = (self.0.setup.writer)(reader.user, title, WRITER, &[tool], &[Message::user(facts)]).await;
+        let reply = reply.map_err(|error| {
+            tracing::warn!("The AI could not write a mail: {error:#}");
+            MailError::Service("The AI isn't available right now".into())
+        })?;
         if reply.stop == Stop::Refused {
             return Err(MailError::Service("The AI declined to write this".into()));
         }

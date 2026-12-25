@@ -10,8 +10,8 @@ use hub_client::{
     protocol::plugins::{ChangePlugin, Offer, PLUGINS as TOPIC, Plugin, PluginProgram, PluginState, Plugins},
 };
 use hub_ui::{
-    ActiveStyle, AssistantIcon, Button, Card, Field, Icon, Kind, Notice, Picked, StyledText, Sure, Tone, close_dialog,
-    dialog_buttons, menu, open_dialog, page, progress_ring, pt, row, smooth,
+    ActiveStyle, AssistantIcon, Button, Card, Field, Icon, Kind, Notice, Picked, Scrolls, StyledText, Sure, Tone,
+    close_dialog, dialog_buttons, menu, open_dialog, page, progress_ring, pt, row, smooth,
 };
 use uuid::Uuid;
 
@@ -227,7 +227,7 @@ impl Render for Inside {
             div()
                 .id(id)
                 .max_h(px(high))
-                .overflow_scroll()
+                .scrolls_both_ways()
                 .p(px(12.))
                 .rounded(style.metrics.control_radius)
                 .bg(c.subtle_hover)

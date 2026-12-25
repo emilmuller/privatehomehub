@@ -2,14 +2,14 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Div, Pixels, SharedString, div, px};
 
 use crate::{
-    ActiveStyle, StyledText,
+    ActiveStyle, Scrolls, StyledText,
     frame::{Toolbar, screen},
 };
 
 /// A page to read and set things in: its title in the title bar, what it is for, and `body` as wide as is good to read.
 pub fn page(id: &'static str, title: &'static str, text: &'static str, body: impl IntoElement, cx: &App) -> Div {
     let style = cx.style();
-    let content = div().id(id).size_full().overflow_y_scroll().px(px(28.)).pt(px(18.)).pb(px(36.)).child(
+    let content = div().id(id).size_full().scrolls().px(px(28.)).pt(px(18.)).pb(px(36.)).child(
         div()
             .flex()
             .flex_col()

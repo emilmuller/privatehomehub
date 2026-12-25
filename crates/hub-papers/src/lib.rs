@@ -26,6 +26,7 @@ use std::{panic::AssertUnwindSafe, sync::Arc, time::Duration};
 
 use anyhow::anyhow;
 use futures::{FutureExt, StreamExt, TryStreamExt, stream::FuturesUnordered};
+use hub_ai::{Message, Reply, ToolDefinition};
 use hub_calendar::{CalendarError, Calendars, Viewer};
 use hub_files::{Files, FilesError};
 use hub_home::{Home, HomeError, PrivateHomes};
@@ -93,6 +94,16 @@ impl Reader {
 }
 
 /// Everything about papers. Cheap to clone.
+/// Asks a model once for whoever handed in the letter, because nobody else can see it: instructions, tools and messages.
+pub type AskFor = dyn for<'a> Fn(
+        Reader,
+        &'a str,
+        &'a [ToolDefinition],
+        &'a [Message],
+    ) -> futures::future::BoxFuture<'a, anyhow::Result<Reply>>
+    + Send
+    + Sync;
+
 #[derive(Clone)]
 pub struct Papers(Arc<Inner>);
 
@@ -101,7 +112,7 @@ struct Inner {
     private: PrivateHomes,
     files: Files,
     calendars: Calendars,
-    ask: Box<Ask>,
+    ask: Box<AskFor>,
     jobs: mpsc::UnboundedSender<Job>,
     waiting: Mutex<mpsc::UnboundedReceiver<Job>>,
 }
@@ -113,7 +124,7 @@ enum Job {
 }
 
 impl Papers {
-    pub fn new(home: Home, private: PrivateHomes, files: Files, calendars: Calendars, ask: Box<Ask>) -> Self {
+    pub fn new(home: Home, private: PrivateHomes, files: Files, calendars: Calendars, ask: Box<AskFor>) -> Self {
         let (jobs, waiting) = mpsc::unbounded_channel();
         Self(Arc::new(Inner { home, private, files, calendars, ask, jobs, waiting: Mutex::new(waiting) }))
     }
@@ -256,6 +267,9 @@ impl Papers {
             has_chores: self.has_chores().await?,
             is_email: sheets.iter().any(Sheet::is_email),
         };
+        let this = self.clone();
+        let ask: Box<Ask> =
+            Box::new(move |system, tools, messages| Box::pin((this.0.ask)(reader, system, tools, messages)));
         let mut pause = Duration::from_secs(5);
         loop {
             // Opened again for every try, because the pictures are large and trying again is rare.
@@ -265,7 +279,7 @@ impl Papers {
             // A file that brings a program to its knees only takes this one task with it.
             let letter = tokio::task::spawn_blocking(move || Letter::open(copy)).await;
             let letter = letter.map_err(|_| LetterError::Damaged(paper.title.clone()))??;
-            match understand(&*self.0.ask, letter, &known).await {
+            match understand(&*ask, letter, &known).await {
                 Err(error) if is_passing(&error) && pause < Duration::from_secs(60) => {
                     tokio::time::sleep(pause).await;
                     pause *= 3;

@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, App, Context, DragMoveEvent, Entity, Pixels, SharedString, Window, WindowId, div, px,
+    Anchor, AnyElement, App, Context, DragMoveEvent, Entity, Pixels, SharedString, Task, Window, WindowId, div, px,
 };
 use hub_app::{
     Account, HomePeople, Loaded, Section, arrange, arrangement, can_undo, failure, on_arrangement, online, seen_by,
@@ -18,8 +18,8 @@ use hub_client::{
 };
 use hub_elements_ui::{Half, Screens, ask_for_change, ask_to_remove};
 use hub_ui::{
-    ActiveStyle, Button, Card, Field, Icon, NameForm, Notice, ON_OFF, Picked, Segmented, StyledText, Tone, ask_name,
-    close_dialog, high, menu, on_off, page, row,
+    ActiveStyle, AskName, Button, Card, Field, Icon, Notice, ON_OFF, Picked, Segmented, StyledText, Tone, high, menu,
+    on_off, page, row,
 };
 use uuid::Uuid;
 
@@ -222,16 +222,13 @@ impl Customizing {
 
     fn rename(&mut self, place: Place, window: &mut Window, cx: &mut Context<Self>) {
         let this = cx.weak_entity();
-        let make = move |window: &mut Window, cx: &mut Context<NameForm>| {
-            let name = place.name.clone();
-            let done = move |name: String, window: &mut Window, cx: &mut App| {
-                let change = PageChange { name: Some(name), ..Default::default() };
-                let _ = this.update(cx, |this, cx| this.change_page(&place.key, change, cx));
-                close_dialog(window, cx);
-            };
-            NameForm::new("Name", "Rename", window, cx, done).starting_with(&name, window, cx)
+        let now = place.name.clone();
+        let rename = move |name: String, cx: &mut App| {
+            let change = PageChange { name: Some(name), ..Default::default() };
+            let _ = this.update(cx, |this, cx| this.change_page(&place.key, change, cx));
+            Task::ready(Ok(()))
         };
-        ask_name("Rename page", make, window, cx);
+        AskName::new("Rename page", "Name", "Rename").now(now).ask(rename, |(), _, _| {}, window, cx);
     }
 
     /// `before` and `after` are the pinned pages next to it.

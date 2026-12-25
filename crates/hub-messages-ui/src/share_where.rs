@@ -2,7 +2,7 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, Context, Entity, Role, SharedString, Window, div, px};
-use hub_ui::{ActiveStyle, Button, Icon, StyledText, flyout};
+use hub_ui::{ActiveStyle, Button, Icon, Scrolls, StyledText, flyout};
 use uuid::Uuid;
 
 use crate::{
@@ -75,7 +75,7 @@ impl ShareWhere {
                     .child(div().text_strong(&style).child("Share live location"))
                     .child(div().text_caption(&style).child(words)),
             )
-            .child(div().id("share-with").max_h(px(320.)).overflow_y_scroll().mx(px(-8.)).children(lines))
+            .child(div().id("share-with").max_h(px(320.)).scrolls().mx(px(-8.)).children(lines))
             .into_any_element()
     }
 }
