@@ -4,6 +4,7 @@
 mod care;
 mod child;
 mod contacts;
+mod groups;
 mod one_line;
 mod person;
 mod ways;
@@ -18,7 +19,9 @@ use gpui_kit::{
     Anchor, AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, MouseButton, MouseDownEvent, SharedString,
     Stateful, Window, div, px,
 };
-use hub_app::{Account, HomePeople, Loaded, Part, Section, failure, go_to_and, keep_in, online, show, words::capital};
+use hub_app::{
+    Account, Circles, HomePeople, Loaded, Part, Section, failure, go_to_and, keep_in, online, show, words::capital,
+};
 use hub_calendar_ui::{Birthday, Everybody, birthdays, next_for_everybody, read_birthday};
 use hub_client::{
     Error, Session,
@@ -148,6 +151,7 @@ impl People {
         });
         let next = next_for_everybody(cx);
         cx.observe(&next, |_, _, cx| cx.notify()).detach();
+        cx.observe_global::<Circles>(|_, cx| cx.notify()).detach();
         let contacts = ContactsPage::of(window, cx);
         cx.observe(&contacts, |_, _, cx| cx.notify()).detach();
         let homes = HomesPage::of(window, cx);
@@ -584,6 +588,7 @@ impl People {
                     .max_w(px(1400.))
                     .mx_auto()
                     .child(smooth("cards").child(div().grid().grid_cols(columns).gap(px(12.)).children(cards)))
+                    .child(smooth("groups").in_gap(px(22.)).children(groups::draw(columns, cx)))
                     .child(smooth("birthdays").in_gap(px(22.)).children(birthdays))
                     .child(smooth("friends").in_gap(px(22.)).children(
                         (!friends.is_empty()).then(|| div().flex().flex_col().gap(px(22.)).children(friends)),

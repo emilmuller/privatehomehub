@@ -152,6 +152,15 @@ impl Item {
     }
 }
 
+/// Which folder something gets into when other people see it than before.
+enum Lands {
+    In(Option<Uuid>),
+    /// The one that it was in when these people could see it the last time, if there still is one.
+    WhereItWas,
+    /// The same for each photo, and this album comes along.
+    WithAlbum(Uuid),
+}
+
 impl Files {
     pub(crate) async fn item(&self, viewer: &Viewer, id: Uuid) -> Result<Item> {
         sqlx::query_as(items!("where i.id = $1 and i.audience = any($2)"))
@@ -369,7 +378,7 @@ impl Files {
     async fn move_item(&self, viewer: &Viewer, item: &Item, to: Destination) -> Result<()> {
         let audience = viewer.audience(to.space)?;
         self.check_folder(audience, to.parent).await?;
-        let inside: Vec<Item> = self.with_contents(item.id).await?;
+        let inside: Vec<Item> = self.with_contents(&[item.id]).await?;
         if inside.iter().any(|i| Some(i.id) == to.parent) {
             return Err(FilesError::BadRequest("A folder can't be moved into itself".into()));
         }
@@ -381,35 +390,109 @@ impl Files {
                 .await?;
             return Ok(());
         }
-        if viewer.takes_away(item.audience, to.space) && inside.iter().any(|i| i.uploaded_by != viewer.user) {
+        self.show_all_to(viewer, &[item.id], &inside, to.space, Lands::In(to.parent)).await
+    }
+
+    /// Lets these people see a file, or a folder with everything in it, and nobody else. It goes back to the folder that it
+    /// was in when they could see it the last time.
+    pub(crate) async fn show_item_to(&self, viewer: &Viewer, id: Uuid, space: Audience) -> Result<()> {
+        let item = self.own_item(viewer, id).await?;
+        if item.audience == viewer.audience(space)? {
+            return Ok(());
+        }
+        let video = self.video_of(viewer, &item).await?.map(|video| video.id);
+        let all: Vec<Uuid> = [id].into_iter().chain(video).collect();
+        let inside = self.with_contents(&all).await?;
+        self.show_all_to(viewer, &all, &inside, space, Lands::WhereItWas).await
+    }
+
+    /// The same for an album with all photos in it. They leave the other albums that they are in, because each album belongs
+    /// to the people who see it.
+    pub(crate) async fn show_album_to(&self, viewer: &Viewer, album: Uuid, space: Audience) -> Result<()> {
+        if self.album_audience(viewer, album).await? == viewer.audience(space)? {
+            return Ok(());
+        }
+        let photos: Vec<Item> = sqlx::query_as(items!(
+            "join album_items ai on ai.item = i.id where ai.album = $1 and i.trashed_at is null"
+        ))
+        .bind(album)
+        .fetch_all(&self.0.pool)
+        .await?;
+        let mut all: Vec<Uuid> = Vec::new();
+        for photo in &photos {
+            all.push(photo.id);
+            all.extend(self.video_of(viewer, photo).await?.map(|video| video.id));
+        }
+        let inside = self.with_contents(&all).await?;
+        self.show_all_to(viewer, &all, &inside, space, Lands::WithAlbum(album)).await
+    }
+
+    /// `all` is what moves, and `inside` that together with everything in it. All of it belongs to one audience.
+    async fn show_all_to(
+        &self,
+        viewer: &Viewer,
+        all: &[Uuid],
+        inside: &[Item],
+        space: Audience,
+        lands: Lands,
+    ) -> Result<()> {
+        let audience = viewer.audience(space)?;
+        if inside.iter().any(|i| viewer.takes_away(i.audience, space) && i.uploaded_by != viewer.user) {
             return Err(FilesError::NotAllowed("Only the person who added this can hide it from others"));
         }
-
         // The other audience has another key, so everything is sealed again first.
-        for blob in inside.iter().filter_map(|i| i.blob.as_deref()) {
-            self.copy_to_audience(blob, item.audience, audience).await?;
+        for i in inside {
+            if let Some(blob) = &i.blob {
+                self.copy_to_audience(blob, i.audience, audience).await?;
+            }
         }
+        let ids: Vec<Uuid> = inside.iter().map(|i| i.id).collect();
+        let (chosen, folder, album) = match lands {
+            Lands::In(folder) => (true, folder, None),
+            Lands::WhereItWas => (false, None, None),
+            Lands::WithAlbum(album) => (false, None, Some(album)),
+        };
         let mut tx = self.0.pool.begin().await?;
-        for i in &inside {
-            sqlx::query(
-                "update items set audience = $2, parent = case when id = $3 then $4 else parent end,
-                    blob = (select there.id from blobs here join blobs there on there.content = here.content
-                            where here.id = items.blob and there.audience = $2)
-                 where id = $1",
-            )
-            .bind(i.id)
-            .bind(audience)
-            .bind(item.id)
-            .bind(to.parent)
+        sqlx::query(
+            "update items set audience = $2,
+                parent = case when id <> all($3) then parent when $4 then $5 else
+                    (select folder.id from items folder where folder.id = items.came_from
+                        and folder.audience = $2 and folder.kind = 'folder' and folder.trashed_at is null) end,
+                came_from = case when id = any($3) then parent else came_from end,
+                blob = (select there.id from blobs here join blobs there on there.content = here.content
+                        where here.id = items.blob and there.audience = $2)
+             where id = any($1)",
+        )
+        .bind(&ids)
+        .bind(audience)
+        .bind(all)
+        .bind(chosen)
+        .bind(folder)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query("update blobs set keep_until = now() where id in (select blob from items where id = any($1))")
+            .bind(&ids)
             .execute(&mut *tx)
             .await?;
-            sqlx::query("update blobs set keep_until = now() where id = (select blob from items where id = $1)")
-                .bind(i.id)
+        // Albums belong to an audience too, and posts to everybody.
+        sqlx::query("delete from album_items where item = any($1) and album is distinct from $2")
+            .bind(&ids)
+            .bind(album)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("delete from set_items where item = any($1)").bind(&ids).execute(&mut *tx).await?;
+        if let Some(album) = album {
+            sqlx::query("update albums set audience = $2 where id = $1")
+                .bind(album)
+                .bind(audience)
                 .execute(&mut *tx)
                 .await?;
-            // Albums belong to an audience too, and posts to everybody.
-            sqlx::query("delete from album_items where item = $1").bind(i.id).execute(&mut *tx).await?;
-            sqlx::query("delete from set_items where item = $1").bind(i.id).execute(&mut *tx).await?;
+            // What is in the trash stays with those who saw it.
+            sqlx::query("delete from album_items where album = $1 and item <> all($2)")
+                .bind(album)
+                .bind(&ids)
+                .execute(&mut *tx)
+                .await?;
         }
         tx.commit().await?;
         self.0.new_pictures.notify_one();
@@ -424,7 +507,7 @@ impl Files {
         let audience = viewer.audience(to.space)?;
         self.check_folder(audience, to.parent).await?;
         let inside: Vec<Item> =
-            self.with_contents(id).await?.into_iter().filter(|i| i.trashed_at.is_none() || i.id == id).collect();
+            self.with_contents(&[id]).await?.into_iter().filter(|i| i.trashed_at.is_none() || i.id == id).collect();
         for blob in inside.iter().filter_map(|i| i.blob.as_deref()) {
             self.copy_to_audience(blob, item.audience, audience).await?;
         }
@@ -550,13 +633,13 @@ impl Files {
     }
 
     /// The item and everything below it.
-    async fn with_contents(&self, id: Uuid) -> Result<Vec<Item>> {
+    async fn with_contents(&self, ids: &[Uuid]) -> Result<Vec<Item>> {
         Ok(sqlx::query_as(items!(
             "where i.id in (with recursive tree as (
-                 select $1::uuid as id union select c.id from items c join tree on c.parent = tree.id
+                 select unnest($1::uuid[]) as id union select c.id from items c join tree on c.parent = tree.id
              ) select id from tree)"
         ))
-        .bind(id)
+        .bind(ids)
         .fetch_all(&self.0.pool)
         .await?)
     }
@@ -630,7 +713,7 @@ impl Files {
         if item.trashed_at.is_none() {
             return Err(FilesError::BadRequest("Move it to the trash first".into()));
         }
-        let inside = self.with_contents(id).await?;
+        let inside = self.with_contents(&[id]).await?;
         if !viewer.is_owner && inside.iter().any(|i| i.uploaded_by != viewer.user) {
             return Err(FilesError::NotAllowed("Only the person who added this can delete it permanently"));
         }

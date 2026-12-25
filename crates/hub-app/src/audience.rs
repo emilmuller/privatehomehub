@@ -20,9 +20,15 @@ impl Circles {
 
     /// Knows one that somebody has just made or changed before the next answer of the hub has it.
     pub fn learn(circle: Circle, cx: &mut App) {
+        let is_in_it = circle.people.contains(&cx.global::<Account>().me.person.id);
         cx.update_global::<Self, _>(|circles, _| {
-            circles.0.retain(|other| other.id != circle.id);
-            circles.0.push(circle);
+            let before = circles.0.iter().position(|other| other.id == circle.id);
+            match before {
+                Some(index) if is_in_it => circles.0[index] = circle,
+                Some(index) => _ = circles.0.remove(index),
+                None if is_in_it => circles.0.push(circle),
+                None => {}
+            }
         });
     }
 

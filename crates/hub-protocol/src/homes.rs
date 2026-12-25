@@ -7,7 +7,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{HubKey, LinkError, link::find_link};
+use crate::{Audience, HubKey, LinkError, link::find_link};
 
 /// The topic of everything in here.
 pub const HOMES: &str = "homes";
@@ -133,10 +133,14 @@ pub struct Received {
     pub is_hidden: bool,
 }
 
-/// Something that can be shared, and the homes that see it.
+/// Something that can be shared, and who sees it here and in other homes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Sharing {
     pub name: String,
+    /// Who at home sees it.
+    pub audience: Audience,
+    /// Whether whoever asks can change that, see [`ShowTo`].
+    pub can_move: bool,
     /// What another home can be allowed to do with it, from the least to the most.
     pub ways: Vec<Access>,
     pub with: Vec<SharedWith>,
@@ -153,6 +157,12 @@ pub struct SharedWith {
     /// does not see it until somebody shares it again.
     #[serde(default)]
     pub shows_more: bool,
+}
+
+/// Lets these people at home see something from now on, and nobody else.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShowTo {
+    pub audience: Audience,
 }
 
 /// Lets another home see something, or changes what it can do with it.

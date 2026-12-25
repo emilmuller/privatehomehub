@@ -67,7 +67,10 @@ impl Shareable for Screens {
             let shows = shown_by(kept.reach(self), &kept.row.code).await?;
             let Kept { audience, row, .. } = kept;
             let ways = if row.brings().page { vec![Access::Read, Access::Edit] } else { vec![] };
-            Ok(Some(Thing { ways, audience, shows, state: row.id.to_string(), name: row.name, icon: Some(row.icon) }))
+            // Its tables would have to come along, and others can use them. That takes the assistant.
+            let can_move = false;
+            let state = row.id.to_string();
+            Ok(Some(Thing { ways, audience, can_move, shows, state, name: row.name, icon: Some(row.icon) }))
         })
     }
 }

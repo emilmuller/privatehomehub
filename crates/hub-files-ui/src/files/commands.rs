@@ -4,7 +4,6 @@
 use gpui_kit::component::Selectable;
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, Context, Div, Window, div, px};
-use hub_client::protocol::Audience;
 use hub_ui::{ActiveStyle, Button, Icon, Kind, Picked, menu, page_width};
 
 use super::{Explorer, deeds::Deed, habits::View, keys::keys, order::Column, places::Where, spans};
@@ -67,7 +66,6 @@ impl Explorer {
         let files = if self.lasso.is_some() { Vec::new() } else { self.all_chosen() };
         let able = if files.is_empty() { Vec::new() } else { self.deeds(&files, cx) };
         let target = self.folders.read(cx).target(&self.here);
-        let is_shared = files.iter().any(|file| file.space == Audience::Home);
         let deeds: &[Deed] = match (&self.here, room < ROOM_FOR_ALL) {
             (Where::Trash, _) => &[Deed::BringBack, Deed::Erase],
             (_, true) => &[Deed::Rename, Deed::Share, Deed::Save, Deed::Trash],
@@ -79,10 +77,6 @@ impl Explorer {
             // With nothing but these two, there is room to say what they do.
             let button = match self.here {
                 Where::Trash => Button::new(text, text).icon(icon).kind(Kind::Subtle),
-                // To take it away from the others again is in the menu of a file, where nobody does it by mistake.
-                _ if deed == Deed::Share && is_shared => {
-                    Button::icon_only(text, icon, "Everyone at home can already see this")
-                }
                 _ if deed == Deed::Paste => Button::icon_only(text, icon, format!("Paste ({})", keys("Ctrl+V"))),
                 _ if shortcut.is_empty() => Button::icon_only(text, icon, text),
                 _ => Button::icon_only(text, icon, format!("{text} ({})", keys(shortcut))),

@@ -243,7 +243,7 @@ fn row(page: &CalendarPage, calendar: &Calendar, cx: &mut Context<CalendarPage>)
             Picked::from("Edit calendar").icon(Icon::Edit),
             match is_theirs {
                 true => Picked::from("Hide calendar").icon(Icon::Named("eye-off")).divided(),
-                false => Picked::from("Share with other homes").icon(Icon::Named("homes")),
+                false => Picked::from("Share").icon(Icon::Named("share")),
             },
         ]
     };

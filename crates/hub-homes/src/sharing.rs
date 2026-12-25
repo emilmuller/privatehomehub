@@ -53,6 +53,8 @@ pub struct Thing {
     pub ways: Vec<Access>,
     /// Who can see it here. The same people find it in the list of what is shared.
     pub audience: Audience,
+    /// Whether whoever asks can change that with [`Shareable::show_to`].
+    pub can_move: bool,
     /// Another one whenever something in it is another one. The homes that see it hear of that, as a change of the area.
     pub state: String,
     /// What it is made of, for things that can be made of anything, such as the tables that a page reads. A change of a
@@ -69,10 +71,19 @@ pub trait Shareable: Send + Sync + 'static {
     /// What this is, if whoever asks can see it. Nothing that is gone or belongs to somebody else now stays shared.
     fn thing<'a>(&'a self, sharer: Sharer, item: &'a str) -> BoxFuture<'a, anyhow::Result<Option<Thing>>>;
 
+    /// Lets these people at home see it from now on, and nobody else, with everything that is in it.
+    fn show_to<'a>(&'a self, _sharer: Sharer, _item: &'a str, _audience: Audience) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async { Err(cannot_move()) })
+    }
+
     /// Whether things can be another one after a change of this topic, see `hub_live`.
     fn concerns(&self, _topic: &str) -> bool {
         true
     }
+}
+
+fn cannot_move() -> HomesError {
+    HomesError::Refused("You can't change who sees this".into())
 }
 
 /// What a home may do with something, and on whose behalf.
@@ -189,9 +200,14 @@ impl Homes {
         Ok(all.map(|(account, person)| (account, Sharer { account, person })).collect())
     }
 
-    async fn thing(&self, account: Uuid, area: &str, item: &str) -> Result<Thing> {
+    async fn who_shares(&self, account: Uuid, area: &str) -> Result<(Arc<dyn Shareable>, Sharer)> {
         let kind = self.kinds().remove(area).ok_or(HomesError::NotFound)?;
         let sharer = self.sharers().await?.remove(&account).ok_or(HomesError::NotFound)?;
+        Ok((kind, sharer))
+    }
+
+    async fn thing(&self, account: Uuid, area: &str, item: &str) -> Result<Thing> {
+        let (kind, sharer) = self.who_shares(account, area).await?;
         kind.thing(sharer, item).await?.ok_or(HomesError::NotFound)
     }
 
@@ -207,7 +223,25 @@ impl Homes {
             since: share.since.to_jiff(),
             shows_more: !is_known(&share.shows, &thing.shows),
         });
-        Ok(Sharing { name: thing.name, ways: thing.ways, with: with.collect() })
+        let Thing { name, ways, audience, can_move, .. } = thing;
+        Ok(Sharing { name, audience, can_move, ways, with: with.collect() })
+    }
+
+    /// Lets these people at home see something from now on, and nobody else. Other homes that see it go on doing so, as long
+    /// as whoever shared it with them can see it.
+    pub async fn show_to(&self, account: Uuid, area: &str, item: &str, audience: Audience) -> Result<()> {
+        let thing = self.thing(account, area, item).await?;
+        if thing.audience == audience {
+            return Ok(());
+        }
+        let (kind, sharer) = self.who_shares(account, area).await?;
+        if !thing.can_move {
+            return Err(cannot_move());
+        }
+        kind.show_to(sharer, item, audience).await?;
+        // The list says who can see it, too.
+        self.changed();
+        Ok(())
     }
 
     /// Lets a home see something, or changes what it can do with it.

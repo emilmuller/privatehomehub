@@ -87,7 +87,7 @@ pub use share::{ToShare, access_words, hide_shared, share};
 pub use taskbar::{OPEN, Quick, fill_taskbar_menus};
 pub use themes::HomeThemes;
 pub use undo::{can_undo, did_not_work, gone, is_anything_done, keep_clear, undo};
-pub use visible::{choose_people, visible_to};
+pub use visible::{add_group, ask_for_whom, choose_people, edit_group, for_whom, visible_to};
 pub use who::who;
 pub use windows::{
     Thing, Things, app_id, bring_back, can_bring_back, close_own_windows, close_tab, follow_window, forget_window_set,

@@ -9,8 +9,8 @@ use gpui_kit::{
     StyleRefinement, Task, UniformListScrollHandle, Window, div, px,
 };
 use hub_app::{
-    Account, HomeLocation, HomeWeather, Loaded, PlacePicked, PlaceSearch, can_undo, failure, go_to, gone, keep_in,
-    on_change, online,
+    Account, HomeLocation, HomeWeather, Loaded, PlacePicked, PlaceSearch, can_undo, failure, for_whom, go_to, gone,
+    keep_in, on_change, online,
 };
 use hub_client::{
     Error, Session,
@@ -386,11 +386,11 @@ impl WeatherPage {
         }
         if has_calendar || spot.place.is_some() {
             let words = if spot.place.is_some() { "Remove" } else { "Remove from calendar" };
-            let is_shared = spot.calendars.iter().any(|calendar| calendar.audience == Audience::Home);
+            let is_shared = spot.calendars.iter().any(|calendar| calendar.audience != Audience::Private);
             let remove = Picked::from(words).icon(Icon::Delete);
             options.push(match (is_shared, spot.place.is_some() && has_calendar) {
-                (true, true) => remove.note("Also from everyone's calendar"),
-                (true, false) => remove.note("For everyone at home"),
+                (true, true) => remove.note("Also from the shared calendar"),
+                (true, false) => remove.note("For everyone who sees the calendar"),
                 (false, true) => remove.note("Also from your calendar"),
                 (false, false) => remove,
             });
@@ -463,9 +463,7 @@ impl WeatherPage {
         let (this, spot) = (cx.entity().downgrade(), spot.clone());
         let button =
             Button::new("keep-button", "Add to calendar").icon(Icon::Calendar).busy(self.is_busy).folds().opens_menu();
-        let who = vec![Picked::from("Everyone at home").icon(Icon::People), Picked::from("Private").icon(Icon::Lock)];
-        bar.right(menu("keep", button, Anchor::TopRight, who, move |at, _, cx| {
-            let audience = if at == 0 { Audience::Home } else { Audience::Private };
+        bar.right(for_whom("keep", button, cx, move |audience, _, cx| {
             let _ = this.update(cx, |this, cx| this.keep(&spot, audience, cx));
         }))
     }

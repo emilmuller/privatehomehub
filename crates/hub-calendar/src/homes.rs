@@ -17,7 +17,7 @@ use axum::{
     routing::any,
 };
 use futures::future::BoxFuture;
-use hub_homes::{FromHome, HomeNews, Homes, Shareable, Sharer, Thing};
+use hub_homes::{FromHome, HomeNews, Homes, HomesError, Shareable, Sharer, Thing};
 use hub_protocol::{
     Audience,
     calendar::{Calendar, CalendarContent, CalendarDetails, EventStatus},
@@ -76,11 +76,29 @@ impl Shareable for Calendars {
             Ok(Some(Thing {
                 ways: ways(&calendar.details.content),
                 audience: calendar.audience,
+                can_move: !matches!(calendar.details.content, CalendarContent::Shared { .. }),
                 name: calendar.details.name,
                 icon: calendar.details.icon,
                 state,
                 shows: vec![],
             }))
+        })
+    }
+
+    fn show_to<'a>(
+        &'a self,
+        sharer: Sharer,
+        item: &'a str,
+        audience: Audience,
+    ) -> BoxFuture<'a, hub_homes::Result<()>> {
+        Box::pin(async move {
+            let id = item.parse().map_err(|_| HomesError::NotFound)?;
+            self.share(sharer.into(), id, audience).await.map(drop).map_err(|error| match error {
+                CalendarError::NotFound => HomesError::NotFound,
+                CalendarError::Invalid(why) => HomesError::Refused(why),
+                CalendarError::Homes(error) => error,
+                other => HomesError::Thing(other.into()),
+            })
         })
     }
 }
