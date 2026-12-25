@@ -7323,6 +7323,7 @@ dependencies = [
 name = "hub-calls"
 version = "0.1.0"
 dependencies = [
+ "futures",
  "hub-audio",
  "hub-call",
  "hub-extras",
@@ -7330,6 +7331,7 @@ dependencies = [
  "hub-looks",
  "hub-protocol",
  "hub-relay",
+ "hub-release",
  "hub-sockets",
  "hub-sound",
  "hub-video",
