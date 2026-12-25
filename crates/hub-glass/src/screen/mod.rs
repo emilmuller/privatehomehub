@@ -236,6 +236,8 @@ struct Layers {
     margin: i32,
     /// The same twice, once for the edge and once for the middle.
     seen: [SpriteVisual; 2],
+    /// What those are in. Windows closes a visual when the one around it goes, also while somebody still has it.
+    _around: [ContainerVisual; 2],
     soft: CompositionVisualSurface,
     middle: Middle,
     rim: Option<Rim>,
@@ -277,7 +279,17 @@ impl Layers {
         let middle = Middle::new(compositor, &picture, look.radius, band)?;
         all.Children()?.InsertAtTop(&middle.all)?;
         let margin = (look.blur.max(look.edge_blur) * 3.).ceil() as i32;
-        Ok(Self { all, shape, screen, margin, seen: [clear_sprite, soft_sprite], soft: picture, middle, rim })
+        Ok(Self {
+            all,
+            shape,
+            screen,
+            margin,
+            seen: [clear_sprite, soft_sprite],
+            _around: [clear, soft],
+            soft: picture,
+            middle,
+            rim,
+        })
     }
 
     fn fit(&self, at: POINT, (width, height): (i32, i32), screens: RECT) -> Result<()> {
