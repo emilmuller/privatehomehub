@@ -1,8 +1,9 @@
-// What is behind the clouds: the air, the sun and the moon. The stars come on top of it.
+// What is behind the clouds: the air, the northern lights, the sun and the moon. The stars come on top of it.
 @group(0) @binding(1) var airs: texture_2d<f32>;
 @group(0) @binding(2) var edge: sampler;
 @group(0) @binding(3) var block: texture_3d<f32>;
 @group(0) @binding(4) var around: sampler;
+@group(0) @binding(5) var auroras: texture_2d<f32>;
 
 // The dark plains of the moon, from the west to the east: where their middle is to the right and up, how wide they are,
 // and how dark.
@@ -75,6 +76,8 @@ fn behind(in: Corner) -> @location(0) vec4f {
     let dust = textureSampleLevel(block, around, vec3f(band.y * 0.22, band.x * 0.45, 0.35), 0.0).b;
     let milk = exp(-band.x * band.x * 16.0) * smoothstep(0.32, 0.75, dust);
     light += vec3f(0.013, 0.014, 0.021) * milk * view.night * (1.0 - 0.85 * moon_there) * smoothstep(0.05, 0.5, up_);
+
+    if view.aurora.x > 0.0 { light += textureSampleLevel(auroras, edge, in.at, 0.0).rgb; }
 
     let is_above = step(in.at.y, view.horizon + 0.002);
     let to_sun = length(from_middle(in.at, view.sun.xy));

@@ -12,7 +12,7 @@ mod search;
 mod services;
 mod source;
 
-use std::time::Duration;
+use std::{rc::Rc, time::Duration};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, AnyView, App, Context, Entity, EventEmitter, SharedString, Window, div, px};
@@ -21,7 +21,7 @@ use hub_client::{
     Error, Session,
     protocol::{
         ProblemCode,
-        ai::{AiProvider, AiSettings, AiSpending, AiTrouble},
+        ai::{AiProvider, AiSettings, AiSpending, AiTrouble, AiUses, ChosenBy},
     },
 };
 use hub_ui::{
@@ -34,10 +34,13 @@ use models::Details;
 use search::Search;
 use source::Source;
 
+use crate::uses::{Shown, list};
+
 /// Everything about the models, in the window with the settings.
 pub const MODELS: Section =
     Section::new("ai-models", "AI models", Icon::Chip, Setup::open).for_administrators().setting().parts(&[
         Part::of("Providers", Icon::Chip),
+        Part::of("Models by task", Icon::Chip),
         Part::of("Fallback models", Icon::Chip),
         Part::of("Usage and limits", Icon::Chip),
         Part::of("Embedding model", Icon::Search).entered(Setup::enter_advanced),
@@ -49,6 +52,7 @@ pub struct Setup {
     is_page: bool,
     settings: Loaded<AiSettings>,
     spending: Loaded<AiSpending>,
+    uses: Loaded<AiUses>,
     troubles: Vec<AiTrouble>,
     /// Programs on the hub that run a model.
     at_home: Vec<AiProvider>,
@@ -92,7 +96,8 @@ impl Setup {
 
     fn load(cx: &mut Context<Self>) {
         let ai = Account::session(cx).ai();
-        let costs = ai.clone();
+        let (costs, uses) = (ai.clone(), ai.clone());
+        Loaded::fetch(cx, |this: &mut Self| &mut this.uses, async move { uses.uses().await });
         Loaded::fetch(cx, |this: &mut Self| &mut this.spending, async move { costs.spending().await });
         Loaded::fetch(cx, |this: &mut Self| &mut this.settings, async move { ai.settings().await });
     }
@@ -178,6 +183,7 @@ impl Setup {
             is_page,
             settings: Loaded::Loading,
             spending: Loaded::Loading,
+            uses: Loaded::Loading,
             troubles: Vec::new(),
             at_home: Vec::new(),
             adding: None,
@@ -219,6 +225,8 @@ impl Setup {
                     Ok(settings) => {
                         this.settings = Loaded::Ready(settings);
                         this.adding = None;
+                        let ai = Account::session(cx).ai();
+                        Loaded::fetch(cx, |this: &mut Self| &mut this.uses, async move { ai.uses().await });
                         // Everybody gets a new chance.
                         this.troubles.clear();
                         cx.emit(Changed);
@@ -237,6 +245,29 @@ impl Setup {
             change(&mut settings);
             self.save(settings, cx);
         }
+    }
+
+    /// Which of them does what, unless somebody chooses another one for themselves.
+    fn tasks(&self, settings: &AiSettings, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
+        let uses = self.uses.ready().filter(|_| settings.models.len() > 1)?;
+        let this = cx.weak_entity();
+        let on_pick = move |what, model: Option<String>, cx: &mut App| {
+            let change = |settings: &mut AiSettings| {
+                settings.uses.remove(&what);
+                settings.uses.extend(model.map(|model| (what, model)));
+            };
+            let _ = this.update(cx, |this, cx| this.change(change, cx));
+        };
+        let shown = Shown {
+            uses,
+            now: &uses.home,
+            by: ChosenBy::Home,
+            models: settings.models.iter().map(|model| model.name.clone()).collect(),
+            spent: self.spending.ready().map(|spending| &spending.uses),
+            on_pick: Rc::new(on_pick),
+        };
+        let words = "Anyone at home can choose a different model for themselves.";
+        Some(div().flex().flex_col().gap(px(10.)).child(heading("Models by task", words, cx)).child(list(shown, cx)))
     }
 
     /// The places an AI can come from.
@@ -307,6 +338,7 @@ impl Setup {
             Some(settings) if settings.models.is_empty() => body.child(self.sources(0, cx)).child(self.advanced(cx)),
             Some(settings) => body
                 .child(self.models(settings, cx))
+                .children(self.tasks(settings, cx))
                 .child(self.standins(settings, cx))
                 .child(self.services(settings, cx))
                 .child(heading("Add a model", "From a provider or your own computer.", cx))

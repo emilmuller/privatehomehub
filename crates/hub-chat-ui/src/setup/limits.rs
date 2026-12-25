@@ -2,10 +2,11 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, div, px};
-use hub_client::protocol::ai::{AiProvider, AiSettings, AiSpending, AiUse};
+use hub_client::protocol::ai::{AiProvider, AiSettings, AiSpending};
 use hub_ui::{ActiveStyle, Card, Choice, Picked, StyledText};
 
 use super::Setup;
+use crate::uses;
 
 /// How many tokens the AI may use for each person and day when nobody asked it to do something.
 const ALLOWANCES: [(u64, &str, &str); 4] = [
@@ -20,18 +21,9 @@ const LIMITS: [Option<u32>; 7] = [Some(5), Some(10), Some(20), Some(50), Some(10
 
 /// What most of it went to, such as `Messages $1.20 · Wiki $0.40`. Nothing before there is anything to tell apart.
 fn what_for(spending: &AiSpending) -> Option<String> {
-    let name = |what: &AiUse| match what {
-        AiUse::Assistant => "Assistant",
-        AiUse::Messages => "Messages",
-        AiUse::Tasks => "Scheduled tasks",
-        AiUse::Suggestions => "Suggestions",
-        AiUse::Wiki => "Wiki",
-        AiUse::Reading => "Email and documents",
-        AiUse::Other => "Other",
-    };
     let mut uses: Vec<_> = spending.uses.iter().filter(|(_, dollars)| **dollars >= 0.01).collect();
     uses.sort_by(|one, other| other.1.total_cmp(one.1));
-    let words: Vec<_> = uses.iter().map(|(what, dollars)| format!("{} ${dollars:.2}", name(what))).collect();
+    let words: Vec<_> = uses.iter().map(|(what, dollars)| format!("{} ${dollars:.2}", uses::name(**what))).collect();
     (words.len() > 1).then(|| words.join(" · "))
 }
 
