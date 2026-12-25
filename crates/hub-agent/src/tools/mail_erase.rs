@@ -95,8 +95,14 @@ async fn meant(work: &Work, input: &DeleteMailInput) -> Result<Meant, Failure> {
     let has_more = loop {
         let after = lines.last().map(|line| Last { at: line.at, id: line.id });
         let place = gone.place();
-        let find =
-            FindThreads { place, mailbox: mailbox.map(|one| one.id), words: String::new(), unread: false, after };
+        let find = FindThreads {
+            place,
+            mailbox: mailbox.map(|one| one.id),
+            words: String::new(),
+            unread: false,
+            person: None,
+            after,
+        };
         let found: Threads = post(work, "/mail/threads/find", &find).await?;
         lines.extend(found.threads);
         if !found.has_more || lines.len() >= COUNTED {

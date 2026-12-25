@@ -76,7 +76,7 @@ fn party(entry: &ICalendarEntry) -> Option<Party> {
     let name = text(ICalendarParameterName::Cn).unwrap_or_default().trim_matches('"');
     let name = if name.eq_ignore_ascii_case(&address) { "" } else { name };
     let name: String = name.chars().filter(|c| !c.is_control()).take(120).collect();
-    address.contains('@').then_some(Party { name, address })
+    address.contains('@').then_some(Party::new(name, address))
 }
 
 fn guest(entry: &ICalendarEntry) -> Option<Guest> {
@@ -353,9 +353,9 @@ mod tests {
     fn invitations_of_others_are_understood() {
         let invited = invited(GOOGLE, "Europe/Oslo").unwrap().unwrap();
         assert_eq!((invited.method, invited.uid.as_str(), invited.sequence), (Method::Request, "abc@google.com", 2));
-        let kari = Party { name: "Kari Holm".into(), address: "kari@holm.example".into() };
+        let kari = Party::new("Kari Holm", "kari@holm.example");
         assert_eq!(invited.organizer.as_ref(), Some(&kari));
-        let bob = Party { name: String::new(), address: "bob@bergs.example".into() };
+        let bob = Party::new("", "bob@bergs.example");
         // A room is nobody.
         let guests = [Guest { party: kari, answer: Some(Answer::Yes) }, Guest { party: bob, answer: None }];
         assert_eq!(invited.guests, guests);
@@ -385,7 +385,7 @@ mod tests {
 
     #[test]
     fn an_answer_says_what_it_is_about() {
-        let me = Party { name: "Bob Berg".into(), address: "bob@bergs.example".into() };
+        let me = Party::new("Bob Berg", "bob@bergs.example");
         let text = answer(OUTLOOK, &me, Answer::Maybe, "Only the first half", at("2027-01-03T12:00:00Z")).unwrap();
         for line in [
             "METHOD:REPLY",

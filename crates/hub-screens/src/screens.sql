@@ -21,6 +21,15 @@ alter table screens add column if not exists by_assistant boolean not null defau
 -- The version that this one is again, after somebody went back to it. A removed one is a copy of the first version if
 -- everything is undone.
 alter table screens add column if not exists copy_of uuid;
+-- Whether it came with the hub. An update puts a better version in the place of such a one, until somebody changes it.
+alter table screens add column if not exists from_hub boolean;
+alter table screens alter column from_hub set default false;
+-- Only the reason said so before, and that was worded differently once.
+update screens set from_hub = true, why = 'Included from the start'
+    where from_hub is null and why in ('Included from the start', 'Included with every home', 'It is there from the beginning', 'Every home begins with it');
+update screens set from_hub = true, why = 'Replaced by the version from a hub update'
+    where from_hub is null and why in ('Replaced by the version from a hub update', 'A newer hub came with a better one');
+update screens set from_hub = false where from_hub is null;
 create index if not exists screens_screen_idx on screens (screen, id desc);
 
 comment on table screens is

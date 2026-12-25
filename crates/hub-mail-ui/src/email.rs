@@ -56,7 +56,7 @@ impl Email {
 fn people(addresses: &str) -> Vec<Party> {
     let person = |address: &str| {
         let address = address.trim();
-        address.contains('@').then(|| Party { name: String::new(), address: address.to_owned() })
+        address.contains('@').then(|| Party::new("", address))
     };
     addresses.split(',').filter_map(person).collect()
 }
@@ -71,7 +71,7 @@ mod tests {
 
     #[test]
     fn a_link_says_who_it_is_for_and_what_about() {
-        let person = |address: &str| Party { name: String::new(), address: address.into() };
+        let person = |address: &str| Party::new("", address);
         let email = Email::from_link("mailto:kari@x.example,ola%2Bhub@y.example").unwrap();
         assert_eq!(email.to, [person("kari@x.example"), person("ola+hub@y.example")]);
 

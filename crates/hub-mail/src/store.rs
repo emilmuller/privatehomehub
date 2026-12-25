@@ -5,15 +5,16 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use hub_protocol::{
     calendar::EventDetails,
     mail::{
-        Away, Change, Counts, Doubt, Draft, DraftContent, DraftState, Erase, FindNews, FindThreads, Folder, FolderRole,
-        Kind, Mail, MailAccess, MailFile, MailNews, MailboxDetails, NewMail, Party, Place, Thread, ThreadLine, Threads,
-        ToDo,
+        AboutAddress, Away, Change, Counts, Doubt, Draft, DraftContent, DraftState, Erase, FindNews, FindThreads,
+        Folder, FolderRole, Kind, Mail, MailAccess, MailFile, MailNews, MailboxDetails, NewMail, Party, Place, Thread,
+        ThreadLine, Threads, ToDo,
     },
 };
 use hub_search::Folded;
 use jiff::Timestamp;
 use jiff_sqlx::{Date as SqlDate, Timestamp as SqlTimestamp, ToSqlx};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::Value;
 use sqlx::{FromRow, PgConnection, PgPool, types::Json};
 use uuid::Uuid;
 
@@ -244,11 +245,12 @@ pub struct MailRow {
     pub thread: Uuid,
     pub doubts: Json<Vec<Doubt>>,
     pub is_vouched: bool,
+    pub is_proven: Option<bool>,
 }
 
 pub const MAIL: &str = "m.id, m.mailbox, m.message_id, m.refs, m.sender, m.receivers, m.copied, m.reply_to, \
                         m.subject, m.at, m.body, m.quoted, m.files, m.has_page, m.is_designed, m.unsubscribe, m.is_automatic, \
-                        m.is_mine, m.seen, m.flagged, m.thread, m.doubts, m.is_vouched";
+                        m.is_mine, m.seen, m.flagged, m.thread, m.doubts, m.is_vouched, m.is_proven";
 
 /// Nobody looks for spam, or for what they threw away.
 pub const FINDABLE: &str = "exists (select from copies c join folders f on f.id = c.folder
@@ -271,6 +273,7 @@ impl MailRow {
             has_page: self.has_page,
             is_designed: self.is_designed,
             doubts: if self.is_vouched { vec![] } else { self.doubts.0 },
+            is_proven: self.is_proven,
             invitation: None,
         }
     }
@@ -348,16 +351,27 @@ const MOST_WORDS: usize = 300_000;
 /// Which mails an [`Asked`] is about, with its parts from the sixteenth on.
 const FITTING: &str = "where ($16::text is null or m.words @@ to_tsquery('simple', $16))
     -- What is wanted begins with a plus, and what is not with a minus.
-    and not exists (select from unnest($17::text[]) as wanted where starts_with(wanted, '+')
-        <> (concat_ws(' ', m.sender ->> 'name', m.sender ->> 'address') ilike substr(wanted, 2)))
-    and not exists (select from unnest($18::text[]) as wanted where starts_with(wanted, '+')
-        <> ((m.receivers || m.copied)::text ilike substr(wanted, 2)))
+    and not exists (select from jsonb_array_elements($17::jsonb) as wanted where (wanted ->> 'is')::boolean
+        <> (concat_ws(' ', m.sender ->> 'name', m.sender ->> 'address') ilike wanted ->> 'like'
+            or wanted -> 'addresses' ? lower(m.sender ->> 'address')))
+    and not exists (select from jsonb_array_elements($18::jsonb) as wanted where (wanted ->> 'is')::boolean
+        <> ((m.receivers || m.copied)::text ilike wanted ->> 'like'
+            or exists (select from jsonb_array_elements(m.receivers || m.copied) as party
+                where wanted -> 'addresses' ? lower(party ->> 'address'))))
     and not exists (select from unnest($19::text[]) as wanted where starts_with(wanted, '+')
         <> (m.subject ilike substr(wanted, 2)))
     and not exists (select from unnest($20::text[]) as wanted where starts_with(wanted, '+')
         <> exists (select from jsonb_array_elements(m.files) as file where file ->> 'name' ilike substr(wanted, 2)))
     and ($21::boolean is null or (m.files <> '[]') = $21)
-    and ($22::timestamptz is null or m.at >= $22) and ($23::timestamptz is null or m.at < $23)";
+    and ($22::timestamptz is null or m.at >= $22) and ($23::timestamptz is null or m.at < $23)
+    and not exists (select from jsonb_array_elements($28::jsonb) as wanted where (wanted ->> 'is')::boolean
+        <> exists (select from jsonb_array_elements(m.sender || m.receivers || m.copied) as party
+            where concat_ws(' ', party ->> 'name', party ->> 'address') ilike wanted ->> 'like'
+                or wanted -> 'addresses' ? lower(party ->> 'address')))";
+
+fn people(all: &[Wanted]) -> Json<Vec<Value>> {
+    Json(all.iter().map(Wanted::as_party).collect())
+}
 
 fn parts(all: &[Wanted]) -> Vec<String> {
     all.iter().map(Wanted::as_part).collect()
@@ -896,8 +910,8 @@ impl Store {
             .bind(&self.only)
             .bind(labels)
             .bind(&asked.words)
-            .bind(parts(&asked.from))
-            .bind(parts(&asked.to))
+            .bind(people(&asked.from))
+            .bind(people(&asked.to))
             .bind(parts(&asked.subject))
             .bind(parts(&asked.files))
             .bind(asked.has_files)
@@ -907,6 +921,7 @@ impl Store {
             .bind(asked.flagged)
             .bind(asked.muted)
             .bind(asked.labels.iter().map(Wanted::as_name).collect::<Vec<_>>())
+            .bind(people(&asked.with))
             .fetch_all(&self.pool)
             .await?;
         let has_more = rows.len() as i64 > PAGE;
@@ -929,13 +944,15 @@ impl Store {
             beginning: String,
             kind: String,
             seen: bool,
+            is_doubtful: bool,
         }
         let Some(after) = find.after else {
             // Ids go by the time, so everything that comes from now on is after this one.
             return Ok(MailNews { newest: Uuid::now_v7(), mails: vec![] });
         };
         let mut news: Vec<News> = sqlx::query_as(
-            "select m.id, m.thread, m.sender, m.subject, left(m.body, 300) as beginning, t.kind, m.seen
+            "select m.id, m.thread, m.sender, m.subject, left(m.body, 300) as beginning, t.kind, m.seen,
+                 m.doubts <> '[]' and not m.is_vouched as is_doubtful
              from mails m join threads t on t.id = m.thread
              where m.id > $1 and not m.is_mine and m.at > now() - interval '2 days' and t.roles @> '{inbox}'
                  -- A rule can still put it somewhere else.
@@ -957,6 +974,7 @@ impl Store {
         let mails = news.into_iter().map(|news| NewMail {
             thread: news.thread,
             from: news.sender.0,
+            is_doubtful: news.is_doubtful,
             subject: news.subject,
             beginning: crate::text::beginning(&news.beginning, 200),
             kind: from_word(&news.kind).unwrap_or(Kind::ForYou),
@@ -1350,7 +1368,34 @@ impl Store {
         .bind(&self.only)
         .fetch_all(&self.pool)
         .await?;
-        Ok(found.into_iter().map(|(name, address)| Party { name, address }).collect())
+        Ok(found.into_iter().map(|(name, address)| Party::new(name, address)).collect())
+    }
+
+    /// What there has been with an address. The hub does not know who it is.
+    pub async fn between(&self, address: &str) -> Result<AboutAddress> {
+        #[derive(FromRow)]
+        struct Between {
+            heard: i64,
+            written: i64,
+            first_at: Option<SqlTimestamp>,
+            last_at: Option<SqlTimestamp>,
+        }
+        let between: Between = sqlx::query_as(
+            "select coalesce(sum(heard), 0) as heard, coalesce(sum(written), 0) as written, min(first_at) as first_at,
+                 max(last_at) as last_at
+             from acquaintances where address = lower($1) and ($2::uuid[] is null or mailbox = any($2))",
+        )
+        .bind(address)
+        .bind(&self.only)
+        .fetch_one(&self.pool)
+        .await?;
+        Ok(AboutAddress {
+            heard: between.heard as u32,
+            written: between.written as u32,
+            first_at: between.first_at.map(|at| at.to_jiff()),
+            last_at: between.last_at.map(|at| at.to_jiff()),
+            ..AboutAddress::default()
+        })
     }
 
     // Sorting

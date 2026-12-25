@@ -7753,6 +7753,7 @@ dependencies = [
  "futures",
  "hub-blobs",
  "hub-calendar",
+ "hub-contacts",
  "hub-front",
  "hub-home",
  "hub-homes",

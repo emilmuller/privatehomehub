@@ -74,6 +74,7 @@ fn days(forecast: &Forecast, now: Timestamp, zone: &TimeZone, width: Pixels, cx:
     let today = zone.to_datetime(now).date();
     let go = |_: Date, _: &mut Window, cx: &mut App| go_to(WEATHER.id, cx);
     // None of them is chosen.
-    let days = week::draw(&forecast.days, (today, Date::MIN), zone, place, width.as_f32(), go, cx);
+    let days =
+        week::draw(&forecast.days, &forecast.more.warnings, (today, Date::MIN), zone, place, width.as_f32(), go, cx);
     div().flex_1().min_w_0().child(days)
 }

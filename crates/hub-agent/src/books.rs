@@ -166,6 +166,8 @@ pub struct Talk {
     pub asks_first: bool,
     /// The kinds of things that its task is about.
     pub about: Vec<String>,
+    /// The tools that its task needed the last times.
+    pub used: Vec<String>,
 }
 
 impl Talk {
@@ -197,6 +199,7 @@ struct TalkRow {
     updated_at: SqlTimestamp,
     asks_first: bool,
     about: Vec<String>,
+    used: Vec<String>,
 }
 
 impl From<TalkRow> for Talk {
@@ -222,6 +225,7 @@ impl From<TalkRow> for Talk {
             secrecy: Secrecy::read(row.private, row.groups),
             asks_first: row.asks_first,
             about: row.about,
+            used: row.used,
         }
     }
 }

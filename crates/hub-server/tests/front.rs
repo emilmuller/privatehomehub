@@ -34,6 +34,11 @@ fn kinds(page: &HomePage) -> Vec<HomeKind> {
     page.things.iter().map(|placed| placed.thing.kind).collect()
 }
 
+/// What is on it, without the theme behind everything.
+fn cards(page: &HomePage) -> Vec<&HomePlaced> {
+    page.things.iter().filter(|placed| placed.size != HomeSize::Background).collect()
+}
+
 fn wish(kind: HomeKind, wish: Wish) -> HomeWish {
     HomeWish { thing: kind.into(), wish }
 }
@@ -166,7 +171,7 @@ async fn the_assistant_chooses_once_for_each_situation() {
     assert_eq!(kinds(&page(&emil).await), kinds(&plain));
     assert!(hears(&mut changes, HOME_PAGE).await);
     let chosen = page(&emil).await;
-    let [only] = &chosen.things[..] else { panic!("{chosen:#?}") };
+    let [only] = cards(&chosen)[..] else { panic!("{chosen:#?}") };
     assert_eq!((only.thing.kind, only.size, only.by), (HomeKind::Upcoming, HomeSize::Large, ChosenBy::Assistant));
     assert_eq!(only.why, "Nothing else is on");
     page(&emil).await;
@@ -176,6 +181,6 @@ async fn the_assistant_chooses_once_for_each_situation() {
     // What is decided by hand counts at once, and nothing else moves.
     emil.want_on_home(&wish(HomeKind::Day, Wish { show: Some(true), place: Some(0), size: None })).await.unwrap();
     let by_hand = page(&emil).await;
-    assert_eq!(kinds(&by_hand), [HomeKind::Day, HomeKind::Upcoming]);
-    assert_eq!(by_hand.things[0].by, ChosenBy::Person);
+    let by_hand: Vec<_> = cards(&by_hand).into_iter().map(|placed| (placed.thing.kind, placed.by)).collect();
+    assert_eq!(by_hand, [(HomeKind::Day, ChosenBy::Person), (HomeKind::Upcoming, ChosenBy::Assistant)]);
 }

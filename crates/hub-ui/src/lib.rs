@@ -59,6 +59,7 @@ mod page;
 mod painting;
 mod parts;
 mod passing;
+mod peek;
 mod people;
 mod pull;
 mod region;
@@ -131,11 +132,12 @@ pub use parts::{
     progress_ring, progress_ring_on, quiet_badge, sign, tile_words, two_lines, words_below,
 };
 pub use passing::passing;
+pub use peek::{Close, Peek};
 pub use people::{Avatar, Changeable, GROUP, Portrait, Profile, colors_of, home_sign, together};
 pub use pull::{pull_edge, pulled};
 pub use region::{Region, region};
 pub use scene::expect_scene;
-pub use scroll::{Scrolls, with_bar};
+pub use scroll::{Scrolls, place, scroll_to_place, with_bar};
 pub use search::search_key;
 pub use shortcuts::{Shortcuts, key_caps, shortcut, show_shortcuts};
 pub use sign::Sign;

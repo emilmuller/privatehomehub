@@ -32,6 +32,7 @@ use hub_client::{
             ConversationDetails, ConversationKind, ConversationState, CostOf, EntryBody, Freedom, HouseholdAutonomy,
             Idea, IdeaOutcome, Instead, NOT_NOW, NewConversation, NewMessage, NewTask, Preview, Schedule,
             ScheduleChange, SkillGoBack, SkillName, WaitsFor, Watch, When,
+            browser::{BrowserNews, Glimpse},
             computer::CommandState,
             record::{self, Did, Record},
         },
@@ -1565,6 +1566,14 @@ async fn it_keeps_doing_what_somebody_wrote_down() {
         task.runs[0].question.is_some() && task.runs[1..].iter().all(|run| run.state == ConversationState::Idle)
     };
     let task = until_task(&ai, "the question", |task| task.runs.len() == 4 && asks(task)).await;
+    // What it needed last time is there from the start this time.
+    let could_change = |event: &str| {
+        let seen: Vec<Seen> = model.seen.lock().unwrap().iter().cloned().map(Seen).collect();
+        let first = seen.iter().find(|seen| seen.last().contains("is due") && seen.last().contains(event)).unwrap();
+        let mut tools = first.0["tools"].as_array().unwrap().iter();
+        tools.any(|tool| tool["function"]["name"] == "change_data")
+    };
+    assert_eq!(["): Swimming", "): Dentist"].map(could_change), [false, true]);
     let dentist = &task.runs[0];
     assert_eq!((dentist.question.as_deref(), task.questions()), (Some("Need a card?"), 1));
     assert_eq!(task.runs[1].summary, "Someone else looks after the dentist.");
@@ -2943,7 +2952,7 @@ async fn it_uses_websites_and_asks_first_once_it_knows_something_private() {
     tokio::spawn(async move { axum::serve(listener, site).await.unwrap() });
 
     let hub = TestHub::start().await;
-    let emil = owner(&hub).await;
+    let (emil, anna) = family(&hub).await;
     let steps = |to: &str| {
         json!({ "purpose": "Looking for trains",
             "steps": [{ "type": { "into": 1, "text": to } }, { "click": 2 }] })
@@ -2984,6 +2993,24 @@ async fn it_uses_websites_and_asks_first_once_it_knows_something_private() {
     let used = steps[1].acts.iter().map(|act| if let Did::Used { what, .. } = &act.did { what } else { "" });
     assert_eq!(used.collect::<Vec<_>>(), ["Typing “Oslo” in “To”", "Clicking “Search”"]);
     assert!(ai.kept(chat, kept.id).await.unwrap().starts_with(&[0xff, 0xd8]));
+
+    // An app that also works without the hub sees the page live, too, and nobody else does.
+    let copies = tempfile::tempdir().unwrap();
+    let live = emil.with_copies(copies.path().to_owned()).ai().browser(chat).await.unwrap();
+    let mut live = std::pin::pin!(live);
+    let (mut address, mut has_picture) = (String::new(), false);
+    let look = async {
+        while address.is_empty() || !has_picture {
+            match live.next().await.expect("the page stays open") {
+                Glimpse::Picture(picture) => has_picture = picture.starts_with(&[0xff, 0xd8]),
+                Glimpse::News(BrowserNews::Page { address: new, .. }) => address = new,
+                Glimpse::News(_) => {}
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(20), look).await.expect("the page can be seen");
+    assert!(address.starts_with("http://127.0.0.1"), "{address}");
+    assert!(anna.ai().browser(chat).await.is_err());
 }
 
 /// An app on somebody's computer with a small project in a folder.
@@ -3340,7 +3367,7 @@ async fn it_stops_at_the_limit_of_the_owner() {
     ai.say(id, "Hi again").await.unwrap();
     let failed = until(&ai, id, "failed", |now| now.conversation.state == ConversationState::Failed).await;
     let problem = failed.conversation.problem.unwrap();
-    assert!(problem.contains("budget"), "{problem}");
+    assert!(problem.contains("limit"), "{problem}");
     assert_eq!(ai.spending().await.unwrap().dollars, spent.dollars);
 
     // What runs at home costs nothing and goes on.
@@ -4193,7 +4220,7 @@ async fn it_does_with_a_mailbox_only_what_its_owner_allows() {
     assert_eq!(allowed.iter().map(|one| one.key.as_str()).collect::<Vec<_>>(), ["mail:to:kari@friends.example"]);
     let begin_with = async |text: &str, to: &[&str], begins: Option<Begins>| {
         let draft = emil.begin_mail(&NewDraft { mailbox: Some(own.id), begins }).await.unwrap();
-        let to = to.iter().map(|address| Party { name: String::new(), address: (*address).into() }).collect();
+        let to = to.iter().map(|address| Party::new("", *address)).collect();
         let content = DraftContent { to, subject: "Hello".into(), text: text.into(), ..draft.content.clone() };
         emil.change_mail_draft(draft.id, &content).await.unwrap()
     };

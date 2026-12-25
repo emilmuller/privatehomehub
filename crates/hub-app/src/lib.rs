@@ -40,6 +40,7 @@ mod dragged;
 mod each;
 mod faces;
 mod facts;
+mod find_who;
 mod half_written;
 mod in_use;
 mod kept;
@@ -52,6 +53,7 @@ pub mod open;
 mod own;
 mod place_search;
 mod reference;
+mod relation;
 mod saved_places;
 mod section;
 mod share;
@@ -77,6 +79,7 @@ pub use dragged::{DraggedFiles, drag_label, for_a_moment};
 pub use each::{each, each_of};
 pub use faces::forget_face;
 pub use facts::{HomeAssistant, HomeLocation, HomePeople, HomeWeather, OtherHomes, weather_icon};
+pub use find_who::{AddWho, FindWho, Known, WhoPicked};
 pub use half_written::{half_written, keep_half_written};
 pub use hub_ui::Sign;
 pub use in_use::{StaysOn, begin_to_use, keep_screen_on, longest_pause, stay_on};
@@ -91,10 +94,11 @@ pub use nudge::{
     About, Line, Nudge, Reveals, Says, Watched, choose_to_reveal, chosen_to_reveal, line, nudge, nudge_all, nudges,
     others_watch, reveals, take_back, tell_about, tells_about,
 };
-pub use online::{Online, ask_hub, follow, online, run_with, runtime, soon};
+pub use online::{Online, ask_hub, follow, online, online_at_quit, run_with, runtime, soon};
 pub use own::{copies_of, forget_account, own_folder};
 pub use place_search::{PlacePicked, PlaceSearch};
 pub use reference::{Go, Reference, Ways, icon_of_kind};
+pub use relation::{Entered, Relation, ask_relation, your};
 pub use saved_places::{SavedPicked, SavedPlaces};
 pub use section::{
     ASSISTANT_MAY, BRING, Badges, Create, Destination, Find, Goal, Hit, Part, Section, access_rows, go_to, go_to_and,

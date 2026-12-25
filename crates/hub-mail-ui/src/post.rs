@@ -5,8 +5,9 @@ use hub_app::{
     About, Account, Loaded, Nudge, Says, did_not_work, gone, keep, nudge, on_change, online, set_badge, words::many,
 };
 use hub_client::Session;
-use hub_client::protocol::mail::{
-    Counts, DRAFTS, Draft, DraftState, FindNews, Kind, Label, Mailbox, NewMail, Template,
+use hub_client::protocol::{
+    contacts::{CONTACTS, KNOWN},
+    mail::{Counts, DRAFTS, Draft, DraftState, FindNews, Kind, Label, Mailbox, NewMail, Template},
 };
 use jiff::{Timestamp, ToSpan};
 use uuid::Uuid;
@@ -47,7 +48,7 @@ impl Post {
             this.count(cx);
             this.ask_for_news(cx);
         });
-        on_change(cx, &[DRAFTS], |this, cx| this.load_drafts(cx));
+        on_change(cx, &[DRAFTS, CONTACTS, KNOWN], |this, cx| this.load_drafts(cx));
         let mut this = Self {
             mailboxes: Loaded::Loading,
             counts: Counts::default(),
@@ -256,10 +257,14 @@ fn tell(mail: NewMail, cx: &mut App) {
         return;
     }
     let thread = mail.thread;
+    let subject = match mail.is_doubtful {
+        true => format!("Looks suspicious: {}", words::subject(&mail.subject)).into(),
+        false => words::subject(&mail.subject),
+    };
     let new = Nudge {
         id: format!("mail-{thread}").into(),
         about: About::Mail,
-        says: Says::from(mail.from.called().to_owned(), words::subject(&mail.subject), "New mail"),
+        says: Says::from(mail.from.called().to_owned(), subject, "New mail"),
         open: Rc::new(move |cx| show_thread(thread, cx)),
         or: None,
     };

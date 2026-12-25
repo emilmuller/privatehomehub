@@ -6,6 +6,7 @@
 
 mod access;
 mod albums;
+mod contacts;
 mod drive;
 mod edits;
 mod elsewhere;
@@ -19,6 +20,7 @@ mod history;
 mod home_photos;
 mod homes;
 mod items;
+mod kept;
 mod lending;
 mod meanings;
 mod news;
@@ -42,6 +44,7 @@ use std::{collections::HashSet, panic::AssertUnwindSafe, path::PathBuf, sync::Ar
 
 use futures::FutureExt;
 use hub_blobs::{Key, Store};
+use hub_contacts::Contacts;
 use hub_home::{Home, PrivateHomes, RestorePoints};
 use hub_homes::Homes;
 use hub_index::Index;
@@ -75,10 +78,14 @@ struct Inner {
     index: Index,
     vault: Vault,
     store: Store,
+    /// Previews of photos from other homes, see [`kept`].
+    from_others: Store,
     /// Seals the keys of all audiences. It lies with the hub's other secrets, not in the database.
     key: Key,
     home: Home,
     homes: Homes,
+    /// Who else can be in a photo. Not everybody who sees the photo sees them.
+    contacts: Contacts,
     /// What people say about files.
     said: Books,
     private_homes: PrivateHomes,
@@ -93,6 +100,8 @@ struct Inner {
     new_order: Notify,
     order: order::Order,
     home_changed: Notify,
+    /// Another home shares something else than before.
+    shared_otherwise: Notify,
     drive: drive::Shared,
     /// Uploads that are receiving or finishing right now, because two requests must not write to one file.
     busy: std::sync::Mutex<HashSet<Uuid>>,
@@ -113,6 +122,7 @@ impl Files {
         pool: PgPool,
         vault: Vault,
         store: Store,
+        from_others: Store,
         key: Key,
         home: Home,
         homes: Homes,
@@ -133,7 +143,9 @@ impl Files {
             index,
             vault,
             store,
+            from_others,
             key,
+            contacts: Contacts::new(home.clone(), private_homes.clone()),
             home,
             homes,
             said,
@@ -148,6 +160,7 @@ impl Files {
             new_order: Notify::new(),
             order: Default::default(),
             home_changed: Notify::new(),
+            shared_otherwise: Notify::new(),
             drive: Default::default(),
             busy: Default::default(),
         })))
@@ -186,6 +199,7 @@ impl Files {
             repeat("Organizing photos", 10 * MINUTE, &self.0.new_order, || self.keep_order()),
             repeat("Backing up the databases", MINUTE, &self.0.home_changed, || self.update_homes()),
             repeat("Emptying the trash", 60 * MINUTE, &never, || self.sweep()),
+            repeat("Removing previews from other homes", 60 * MINUTE, &self.0.shared_otherwise, || self.tidy_kept()),
         );
     }
 }

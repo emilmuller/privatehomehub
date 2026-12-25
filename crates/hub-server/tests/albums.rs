@@ -160,3 +160,39 @@ async fn an_album_for_friends() {
     sees(&kari, "nothing at all", <[Album]>::is_empty).await;
     tokio::join!(async { hub.running.stop().await.unwrap() }, async { other.running.stop().await.unwrap() });
 }
+
+/// Small copies of what somebody has looked at stay for a while, and go with the sharing.
+#[tokio::test]
+async fn photos_of_a_home_that_is_offline() {
+    let Friends { hub, other, emil, kari, kari_home, .. } = friends().await;
+    let photo = upload(&emil, Audience::Home, "beach.jpg", PHOTO).await;
+    let album = emil.create_album(&NewAlbum { space: Audience::Home, name: "Summer".into() }).await.unwrap();
+    emil.add_to_album(album.id, photo.id).await.unwrap();
+    until("a preview", || async { emil.file(photo.id).await.unwrap().has_preview.then_some(()) }).await;
+    emil.share_with_home(ALBUMS, &album.id.to_string(), kari_home, Access::Read).await.unwrap();
+    let there = sees(&kari, "the album", |albums| albums.first().is_some_and(|album| album.count == 1)).await[0].id;
+    let beach = until("the photo", || async {
+        let files = kari.album(there, 0).await.unwrap();
+        files.into_iter().find(|file| file.has_preview)
+    })
+    .await;
+    let kept = || {
+        let folder = other.folder.path().join("cache/from-other-homes/blobs");
+        let folders = std::fs::read_dir(folder).into_iter().flatten().flatten();
+        folders.flat_map(|folder| std::fs::read_dir(folder.path()).into_iter().flatten()).count()
+    };
+    let small = kari.preview(beach.id, PreviewSize::Small).await.unwrap();
+    assert_eq!(kept(), 1);
+
+    hub.running.stop().await.unwrap();
+    assert_eq!(kari.preview(beach.id, PreviewSize::Small).await.unwrap(), small);
+    // Nobody has looked at the others.
+    assert!(kari.preview(beach.id, PreviewSize::Large).await.is_err());
+    assert!(kari.content(beach.id, 0..10).await.is_err());
+
+    kari.end_home(kari.homes().await.unwrap().homes[0].id).await.unwrap();
+    sees(&kari, "nothing at all", <[Album]>::is_empty).await;
+    assert_eq!(refusal(kari.preview(beach.id, PreviewSize::Small).await.unwrap_err()), ProblemCode::NotFound);
+    until("no copies", || async { (kept() == 0).then_some(()) }).await;
+    other.running.stop().await.unwrap();
+}

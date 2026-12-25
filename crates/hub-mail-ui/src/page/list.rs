@@ -137,7 +137,7 @@ impl MailPage {
                     .children(emptying)
                     .child(smooth("mail-needs").in_gap(px(10.)).children(needs)),
             )
-            .child(div().flex_1().min_h_0().child(content).rise(("list", self.turn), 0));
+            .child(div().flex_1().min_h_0().child(content));
         let on_key = cx.listener(|this, key: &ListKey, window, cx| this.on_key(*key, window, cx));
         self.keys
             .around(div(), self.rows(cx), move |key, window, cx| on_key(&key, window, cx))

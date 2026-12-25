@@ -187,12 +187,16 @@ impl Hub {
             config.how_far(address.port()),
         )
         .await?;
+        let from_others = hub_blobs::Folder { path: data.join("cache/from-other-homes") };
+        let from_others = hub_blobs::PlaceConfig::Folder(from_others);
+        let from_others = hub_blobs::Store::open(&from_others, data.join("uploads")).await?;
         let index = Index::new(data.join("index"));
         let models = config.models.clone().unwrap_or_else(|| data.join("models"));
         let files = Files::open(
             databases.files.clone(),
             databases.vault.clone(),
             store,
+            from_others,
             secrets.files_key()?,
             databases.home.clone(),
             homes.clone(),
@@ -209,10 +213,9 @@ impl Hub {
         )
         .await?;
 
-        let service = config.weather_service.clone().unwrap_or_else(|| hub_weather::YR.into());
         let weather = WeatherService::open(
             data.join("weather"),
-            service,
+            config.weather_service.as_deref().map(hub_weather::Services::all_at).unwrap_or_default(),
             databases.home.clone(),
             databases.vault.clone(),
             live.clone(),
@@ -427,6 +430,7 @@ impl Hub {
         notices.add(mail.clone());
         notices.add(contacts.clone());
         notices.add(plugins.clone());
+        notices.add(weather.clone());
         notices.add(space::DiskSpace::new(databases.vault.clone(), backups.clone()));
         notices.add(emergency::EmergencyRequests { vault: databases.vault.clone(), home: databases.home.clone() });
         notices.add(hub_backup::Watch { backups: backups.clone(), vault: databases.vault.clone() });

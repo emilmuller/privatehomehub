@@ -15,7 +15,7 @@ use hub_client::protocol::{
         self as protocol, AiEvent, AiPart, AnswerPart, Call, ChatAnswer, ChatStep, Content, Conversation,
         ConversationDetails, ConversationKind, ConversationState, Draft, Entry, EntryBody, Made, Queued, WaitsFor,
         computer::{ChangeKind, CommandState, FileChange, Picture, RunningCommand},
-        record::{Did, Record},
+        record::{Did, Record, WebPage},
     },
     screens::Look,
 };
@@ -77,12 +77,16 @@ pub struct Turn {
     pub steps: Vec<Step>,
     /// Each time a model was asked.
     pub made: Vec<Made>,
+    /// How many milliseconds the models and the steps took together, without the time that somebody was waited for.
+    pub took: u64,
     /// The last thing that a model wrote, by which the hub knows what it got to read for it.
     pub last: Option<Uuid>,
     /// What left the home, besides what the models read.
     pub sent: Vec<Sent>,
     /// What it may have changed.
     pub deeds: Vec<Uuid>,
+    /// The web pages that the answer is based on.
+    pub sources: Vec<WebPage>,
 }
 
 /// What the AI did to files between two things that somebody said.
@@ -265,12 +269,23 @@ pub enum StepKind {
     Thinking,
     Data,
     Web,
+    /// The browser on the hub.
+    Browser,
     Knowledge,
     Computer,
     Calendar,
     Time,
     Helper,
     Showing,
+    Search,
+    Mail,
+    Chats,
+    Files,
+    Places,
+    /// What is connected with the home, such as lights.
+    Devices,
+    Plugins,
+    Projects,
     #[default]
     Other,
 }
@@ -777,15 +792,18 @@ impl Talk {
                         None => came.record,
                     };
                     // What models did inside of a step is a part of what the answer took.
-                    rows.turn.made.extend(record.acts.iter().filter_map(|act| match &act.did {
-                        Did::Asked { made, .. } => made.clone(),
-                        _ => None,
-                    }));
+                    rows.turn.made.extend(record.requests().cloned());
+                    rows.turn.took += record.milliseconds.unwrap_or_default();
+                    rows.look_up(&record);
                     rows.turn.sent.extend(came.sent.iter().cloned());
                     rows.turn.deeds.extend(came.deed.filter(|deed| !rows.turn.deeds.contains(deed)));
+                    let title = match &record.about {
+                        Some(about) => format!("{title}: {about}").into(),
+                        None => title.clone(),
+                    };
                     let step = Step {
                         kind: *kind,
-                        title: title.clone(),
+                        title,
                         state,
                         call: id.clone().into(),
                         input: input.clone(),
@@ -820,6 +838,7 @@ impl Talk {
                 }
                 Piece::Made(made, wrote) => {
                     rows.turn.made.push(made.clone());
+                    rows.turn.took += made.milliseconds;
                     rows.turn.last = *wrote;
                 }
                 Piece::Notice(text, Some(report)) => {
@@ -844,10 +863,12 @@ impl Talk {
         }
         rows.date();
         let last = rows.at;
+        // It thinks since the last step came back, and that is no row of its own.
+        let since = self.places.last().map(|(_, at, _)| *at);
         if !self.draft.thinking.trim().is_empty() {
             let state = if self.draft.text.is_empty() { StepState::Running } else { StepState::Done };
             let thinks = thought(self.draft.thinking.trim().to_owned().into(), state);
-            rows.step(Step { began: Some(last).filter(|_| state == StepState::Running), ..thinks });
+            rows.step(Step { began: since.filter(|_| state == StepState::Running), ..thinks });
         }
         if !self.draft.text.trim().is_empty() {
             rows.date();
@@ -883,7 +904,7 @@ impl Talk {
         if (self.is_working() || begins) && self.draft.text.trim().is_empty() && !rows.shows_work() {
             match rows.all.last() {
                 Some(Row::Work { .. }) => {
-                    rows.step(Step { began: Some(last), ..thought(SharedString::default(), StepState::Running) });
+                    rows.step(Step { began: since, ..thought(SharedString::default(), StepState::Running) });
                 }
                 // It is probably done, and the hub says so in a moment.
                 Some(Row::Answer { .. } | Row::Piece(_) | Row::Letter { .. }) if self.draft == Draft::default() => {}
@@ -945,6 +966,9 @@ struct Rows {
     /// The steps since then that did something to files.
     did: Vec<Step>,
     has_answered: bool,
+    /// What it said since then, and the pages that it saw, with whether it used each of them for certain.
+    said: String,
+    pages: Vec<(WebPage, bool)>,
     turns: usize,
     /// When what comes next was said, and when the rows before it were.
     at: Timestamp,
@@ -975,7 +999,10 @@ impl Rows {
         if !changed.is_empty() {
             self.push(Row::Changed { number: self.turns, changed: Arc::new(changed) });
         }
-        let turn = std::mem::take(&mut self.turn);
+        let mut turn = std::mem::take(&mut self.turn);
+        let (said, pages) = (std::mem::take(&mut self.said), std::mem::take(&mut self.pages));
+        let used = pages.into_iter().filter(|(page, is_used)| *is_used || said.contains(&page.address));
+        turn.sources = used.map(|(page, _)| page).collect();
         if std::mem::take(&mut self.has_answered) || !turn.steps.is_empty() || !turn.made.is_empty() {
             self.push(Row::Foot { number: self.turns, turn: Arc::new(turn) });
             self.turns += 1;
@@ -987,8 +1014,26 @@ impl Rows {
         self.all.push(row);
     }
 
+    /// An answer is based on the pages that were quoted for it or opened. What a search only found may be about something
+    /// else, unless the answer leads there.
+    fn look_up(&mut self, record: &Record) {
+        let opened = record.acts.iter().filter_map(|act| match &act.did {
+            Did::Opened { page, .. } | Did::Used { page, .. } if act.problem.is_none() => Some(&page.address),
+            _ => None,
+        });
+        let opened: Vec<&String> = opened.collect();
+        for page in record.pages() {
+            let is_used = !page.quotes.is_empty() || opened.contains(&&page.address);
+            match self.pages.iter_mut().find(|(known, _)| known.address == page.address) {
+                Some((_, known)) => *known |= is_used,
+                None => self.pages.push((page, is_used)),
+            }
+        }
+    }
+
     fn answer(&mut self, text: SharedString, is_writing: bool) {
         self.has_answered = true;
+        self.said.push_str(&text);
         self.all.push(Row::Answer { number: self.answers, text, is_writing });
         self.answers += 1;
     }
@@ -1096,13 +1141,23 @@ impl StepKind {
         match tool {
             "agenda" => Self::Calendar,
             "describe_data" | "query" | "change_data" | "run_script" => Self::Data,
-            "search_web" | "web_fetch" | "browser_open" | "browser_use" | "browser_look" => Self::Web,
-            "read_page" | "write_page" | "leave_out" | "save_detail" | "save_skill" | "remove_skill" | "search"
-            | "remember" | "forget" | "read_conversation" => Self::Knowledge,
+            "search_web" | "web_fetch" => Self::Web,
+            "browser_open" | "browser_use" | "browser_look" => Self::Browser,
+            "search" => Self::Search,
+            "read_page" | "write_page" | "leave_out" | "save_detail" | "save_skill" | "remove_skill" | "remember"
+            | "forget" | "read_conversation" => Self::Knowledge,
             "create_schedule" | "list_schedules" | "change_schedule" | "notify" => Self::Time,
             "open_screen" | "save_screen" | "remove_screen" => Self::Screen,
             "show" => Self::Showing,
-            "delegate" | "ask_home" => Self::Helper,
+            "delegate" | "ask_home" | "ask_person" => Self::Helper,
+            "read_chat" | "send_message" => Self::Chats,
+            "browse_files" | "change_files" | "arrange_photos" | "read_document" | "read_letter" => Self::Files,
+            "find_places" | "whereabouts" => Self::Places,
+            "use_devices" => Self::Devices,
+            "look_at_plugins" | "save_plugin" | "use_plugin" => Self::Plugins,
+            "look_at_projects" | "save_project" => Self::Projects,
+            "answer_invitation" | "unsubscribe" | "set_automatic_reply" => Self::Mail,
+            _ if tool.contains("mail") => Self::Mail,
             _ if tool.contains("file") || tool.contains("command") => Self::Computer,
             _ => Self::Other,
         }
@@ -1123,7 +1178,7 @@ impl StepKind {
         match self {
             Self::Thinking => Icon::Idea,
             Self::Data => Icon::Table,
-            Self::Web => Icon::Globe,
+            Self::Web | Self::Browser => Icon::Globe,
             Self::Knowledge => Icon::Book,
             Self::Computer => Icon::Laptop,
             Self::Calendar => Icon::Calendar,
@@ -1131,6 +1186,14 @@ impl StepKind {
             Self::Screen => Icon::Named("layout-grid"),
             Self::Helper => Icon::People,
             Self::Showing => Icon::Named("chart"),
+            Self::Search => Icon::Search,
+            Self::Mail => Icon::Named("mail"),
+            Self::Chats => Icon::Named("messages"),
+            Self::Files => Icon::File,
+            Self::Places => Icon::Place,
+            Self::Devices => Icon::Named("smart-home"),
+            Self::Plugins => Icon::Named("puzzle"),
+            Self::Projects => Icon::Folder,
             Self::Other => Icon::Named("tools"),
         }
     }

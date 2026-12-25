@@ -2,6 +2,7 @@
 //!
 //! An app loads what it shows with ordinary requests and keeps it current with one stream of [`AiEvent`]s.
 
+pub mod browser;
 pub mod computer;
 pub mod page;
 pub mod record;
@@ -494,6 +495,9 @@ pub struct Suggestion {
 
 /// The answer to a [`Suggestion`] that nobody wants.
 pub const NOT_NOW: &str = "Not now";
+
+/// The [problem](Conversation::problem) of a conversation that goes on once the owner allows more money for the month.
+pub const LIMIT_REACHED: &str = "Monthly AI limit reached";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

@@ -5,7 +5,7 @@ use hub_notice::{Answer, Asked};
 use hub_protocol::{
     front::{HomeKind, HomeSize},
     notices::{Thing, ThingKind},
-    weather::{Forecast, Turn, WeatherHour},
+    weather::{Forecast, Turn, WarningLevel, WeatherHour},
 };
 use jiff::{SignedDuration, Timestamp, civil::Date};
 
@@ -39,6 +39,9 @@ fn offer(forecast: &Forecast, asked: &Asked) -> Option<Offer> {
     let mut facts = vec![format!("Now {}, {}", degrees(now.temperature), now.sky.words().to_lowercase())];
     let changes = changes(forecast, now, asked);
     facts.extend(changes.clone());
+    let warning = forecast.more.warnings_from(asked.now).find(|warning| warning.from < asked.now + AHEAD);
+    let warning = warning.map(|warning| (warning.level, format!("{}: {}", warning.level.words(), warning.title)));
+    facts.extend(warning.iter().map(|(_, words)| words.clone()));
     let whole = |name: &str, day: Date| {
         let day = forecast.day(day)?;
         Some(format!("{name} {} to {}, {}", degrees(day.low), degrees(day.high), day.sky.words().to_lowercase()))
@@ -47,14 +50,17 @@ fn offer(forecast: &Forecast, asked: &Asked) -> Option<Offer> {
     facts.extend(asked.today().tomorrow().ok().and_then(|day| whole("Tomorrow", day)));
 
     let danger = ahead.iter().find(|hour| hour.sky.thunder || hour.gusts.unwrap_or(hour.wind) >= STORM);
-    let (worth, why) = match (danger, changes) {
-        (Some(hour), _) => {
+    let (worth, why) = match (warning, danger, changes) {
+        (Some((WarningLevel::Yellow, words)), _, _) => (Worth::Matters, words),
+        (Some((WarningLevel::Orange, words)), _, _) => (Worth::Urgent, words),
+        (Some((WarningLevel::Red, words)), _, _) => (Worth::Danger, words),
+        (None, Some(hour), _) => {
             let what = if hour.sky.thunder { "Thunder" } else { "Strong wind" };
             (Worth::Matters, from(what, hour, asked))
         }
-        (None, Some(change)) => (Worth::Useful, change),
-        (None, None) if now.sky.is_wet() => (Worth::Useful, now.sky.words()),
-        (None, None) => (Worth::Usual, "No rain in the next hours".into()),
+        (None, None, Some(change)) => (Worth::Useful, change),
+        (None, None, None) if now.sky.is_wet() => (Worth::Useful, now.sky.words()),
+        (None, None, None) => (Worth::Usual, "No rain in the next hours".into()),
     };
     let sizes = &[HomeSize::Small, HomeSize::Medium, HomeSize::Large];
     let offer = Offer::new(HomeKind::Weather, "Weather", sizes).facts(facts.join(". ")).worth(worth, why);
@@ -73,7 +79,7 @@ fn from(what: &str, hour: &WeatherHour, asked: &Asked) -> String {
 fn changes(forecast: &Forecast, now: &WeatherHour, asked: &Asked) -> Option<String> {
     let is_soon = |at: &Timestamp| *at < asked.now + AHEAD;
     match forecast.turn(asked.now)? {
-        Turn::Starts(hour) if is_soon(&hour.from) => Some(from(&hour.sky.words(), hour, asked)),
+        Turn::Starts { at, hour } if is_soon(&at) => Some(format!("{} from {}", hour.sky.words(), asked.clock(at))),
         Turn::Stops { at, on_and_off, again } if is_soon(&at) => {
             let how = if on_and_off { " on and off" } else { "" };
             let again = again.filter(is_soon).map(|again| format!(" and again from {}", asked.clock(again)));
@@ -95,33 +101,16 @@ mod tests {
     fn seen(falls: &[f64], change: impl Fn(&mut WeatherHour)) -> Offer {
         let noon: Timestamp = "2026-12-24T12:00:00Z".parse().unwrap();
         let hour = |(index, falls): (usize, &f64)| {
-            let mut hour = WeatherHour {
-                from: noon + SignedDuration::from_hours(index as i64),
-                hours: 1,
-                sky: Conditions {
-                    kind: if *falls > 0. { Sky::Snow } else { Sky::Cloudy },
-                    strength: Strength::Light,
-                    showers: false,
-                    thunder: false,
-                },
-                night: false,
-                temperature: -0.2,
-                precipitation: *falls,
-                chance: None,
-                wind: 4.,
-                gusts: None,
-                wind_from: None,
-                clouds: 1.,
-                layers: None,
-                humidity: None,
-                uv: None,
-                range: None,
-            };
+            let from = noon + SignedDuration::from_hours(index as i64);
+            let kind = if *falls > 0. { Sky::Snow } else { Sky::Cloudy };
+            let sky = Conditions { strength: Strength::Light, ..kind.into() };
+            let mut hour =
+                WeatherHour { precipitation: *falls, wind: 4., clouds: 1., ..WeatherHour::new(from, 1, sky, -0.2) };
             change(&mut hour);
             hour
         };
         let hours = falls.iter().enumerate().map(hour).collect();
-        let forecast = Forecast { time_zone: "UTC".into(), made_at: noon, hours, days: vec![] };
+        let forecast = Forecast::new("UTC", noon, hours, vec![]);
         let now = noon + SignedDuration::from_mins(20);
         let asked = Asked { user: Uuid::nil(), person: Uuid::nil(), now, zone: TimeZone::UTC, clock_24: true };
         offer(&forecast, &asked).unwrap()
