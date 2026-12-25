@@ -456,10 +456,7 @@ impl Editor {
                         )),
                     ))
                     .child(div().w(px(12.)))
-                    .child(
-                        Button::new("leave", "Cancel")
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(EditorEvent::Closed))),
-                    )
+                    .child(Button::cancel("leave").on_click(cx.listener(|_, _, _, cx| cx.emit(EditorEvent::Closed))))
                     .child(
                         Button::new("keep", "Save")
                             .kind(Kind::Primary)

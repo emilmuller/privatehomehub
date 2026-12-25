@@ -39,6 +39,8 @@ struct PageRow {
     pictures: Json<Vec<Picture>>,
     trackers: Vec<String>,
     loads: bool,
+    /// Whether the hub has all of its pictures, or knows that there is nothing to see.
+    has_all: bool,
 }
 
 /// Puts a page aside. `is_new` has the hub look for its pictures soon.
@@ -73,7 +75,9 @@ impl Store {
     async fn page(&self, mail: Uuid) -> Result<Option<PageRow>> {
         let query = format!(
             "with used as (update pages set used_at = now() where mail = $1 and used_at < now() - interval '1 day')
-             select p.html, p.pictures, p.trackers, {LOADS} as loads
+             select p.html, p.pictures, p.trackers, {LOADS} as loads, not exists (
+                 select from jsonb_array_elements(p.pictures) one
+                 where one ? 'from' and not exists (select from pictures where id = one ->> 'id')) as has_all
              from pages p join mails m on m.id = p.mail join mailboxes b on b.id = m.mailbox where p.mail = $1"
         );
         Ok(sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(mail).fetch_optional(&self.pool).await?)
@@ -161,6 +165,7 @@ impl Mail {
         };
         Ok(MailPage {
             pictures: page.pictures.len() as u32,
+            reaches_out: page.loads && !page.has_all,
             holds_back: !page.loads && page.pictures.iter().any(|picture| picture.from.is_some()),
             trackers: page.trackers,
             has_earlier: page.html.contains(earlier::MARK),

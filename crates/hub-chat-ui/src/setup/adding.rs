@@ -11,7 +11,7 @@ use hub_ui::{
 };
 
 use super::{
-    Setup, explain,
+    Place, Setup, explain,
     source::{LANGUAGES, SERVICES, Source},
 };
 use crate::offers::{self, Purpose};
@@ -26,6 +26,12 @@ const PURPOSES: [(Purpose, &str, &str); 3] = [
     (Purpose::Standin, "Fallback", "Used when the default model isn't available"),
     (Purpose::First, "Default", "The current default becomes a fallback"),
     (Purpose::Choice, "Optional", "Anyone can choose it above the chat"),
+];
+
+/// The same for a model that somebody brings for themselves.
+const OWN_PURPOSES: [(Purpose, &str, &str); 2] = [
+    (Purpose::First, "Default", "Answers you unless you choose another model"),
+    (Purpose::Choice, "Optional", "You can choose it above the chat"),
 ];
 
 /// What somebody is doing.
@@ -155,7 +161,7 @@ impl Setup {
 
     /// In a dialog over the settings, or as the next step where the first AI is still missing.
     fn take_on(&mut self, source: Source, task: Task, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.is_page {
+        if self.place == Place::Welcome {
             return self.begin(source, task, window, cx);
         }
         let title: SharedString = match (&task, source) {
@@ -253,13 +259,14 @@ impl Setup {
         let named = Some(named).filter(|name| !name.is_empty() && adding.is_something_else());
         let service_room = adding.known_service().and_then(|service| service.room);
         let ai = Account::session(cx).ai();
-        let asked = provider.clone();
+        let (asked, is_own) = (provider.clone(), self.place == Place::Own);
         let answer = online(cx, async move {
             match named {
                 // Some services do not say what they have.
                 Some(model) => {
                     Ok(vec![AiOffer { model, title: None, context_window: None, max_output: None, price: None }])
                 }
+                None if is_own => ai.own_models(&asked).await,
                 None => ai.models(&asked).await,
             }
         });
@@ -319,8 +326,12 @@ impl Setup {
         let Some(chosen) = models.get(*chosen) else { return };
         let is_said = chosen.context_window.is_some() || provider.protocol != AiProtocol::OpenAiChat;
         let room = (!is_said || connected.asks_room).then(|| ROOMS[*room]);
-        offers::add(&mut settings, provider, offers, chosen, room, PURPOSES[*purpose].0);
-        self.save(settings, cx);
+        let is_own = self.place == Place::Own;
+        let purpose = if is_own { OWN_PURPOSES[*purpose].0 } else { PURPOSES[*purpose].0 };
+        offers::add(&mut settings, provider, offers, chosen, room, purpose);
+        // Two programs can have the same name, and then the new one gets another.
+        let added = settings.providers.last().map(|provider| (provider.name.clone(), chosen.model.clone()));
+        self.save_and_use(settings, added.filter(|_| is_own && purpose == Purpose::First), cx);
     }
 
     /// One step back: from the models to what was typed, and from there to where the AI can come from.
@@ -428,7 +439,7 @@ impl Setup {
             _ if had_key && adding.needs_address() => "Enter the key again if you change the address.",
             (_, Source::Home) => "Only if the program requires one.",
             _ if is_free => "Most providers need one. It's stored on your hub.",
-            _ => "Stored on your hub. Nobody else can see it, including the assistant.",
+            _ => "Stored on your hub. No one else can see it, including the assistant.",
         };
         let key_name = if had_key { "New API key" } else { "API key" };
         let key = Field::new(&adding.key, key_name).password().hint(key_hint).error(adding.problem.clone());
@@ -497,9 +508,11 @@ impl Setup {
                     _ => format!("{} tokens", ROOMS[connected.room]),
                 }))
         });
-        let has_others = self.settings.ready().is_some_and(|settings| !settings.models.is_empty());
+        let is_own = self.place == Place::Own;
+        let has_others = is_own || self.settings.ready().is_some_and(|settings| !settings.models.is_empty());
         let purpose = has_others.then(|| {
-            let options = PURPOSES.iter().map(|(_, name, about)| Picked::from(*name).note(*about)).collect();
+            let purposes = if is_own { OWN_PURPOSES.as_slice() } else { PURPOSES.as_slice() };
+            let options = purposes.iter().map(|(_, name, about)| Picked::from(*name).note(*about)).collect();
             Choice::new("purpose", options, Some(connected.purpose))
                 .label("Use as")
                 .on_pick(pick(|connected, index| connected.purpose = index))
@@ -622,7 +635,7 @@ impl Render for AddingDialog {
         });
         let Some(((content, next), back, trouble)) = drawn else { return div() };
         let content = div().flex().flex_col().gap(px(16.)).child(content).child(trouble);
-        let cancel = Button::new("cancel", "Cancel").on_click(|_, window, cx| close_dialog(window, cx));
+        let cancel = Button::cancel("cancel").on_click(|_, window, cx| close_dialog(window, cx));
         div()
             .flex()
             .flex_col()

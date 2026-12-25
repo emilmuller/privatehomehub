@@ -12,6 +12,7 @@ mod arrange;
 mod brings;
 mod check;
 mod dates;
+mod elements;
 mod for_home;
 mod heal;
 mod homes;
@@ -27,9 +28,10 @@ mod things;
 mod versions;
 
 pub use brings::{Brings, Every, Rules};
-pub use check::{is_icon, no_icon};
+pub use elements::{Element, is_element, is_tag, uses};
 pub use heal::Watch;
 pub use homes::{SeenPage, between_homes};
+pub use hub_design::{is_icon, no_icon};
 pub use outline::outline;
 pub use routes::router;
 use run::On;
@@ -62,11 +64,14 @@ pub static GUIDE: LazyLock<String> = LazyLock::new(|| {
     let pages = customize::PAGES.iter().map(|page| format!("{} ({})", page.id, page.name));
     let guide = include_str!("guide.md").replace("{spots}", &spots.collect::<Vec<_>>().join("\n"));
     let guide = guide.replace("{pages}", &pages.collect::<Vec<_>>().join(", "));
-    format!("{guide}\n{PARTS}")
+    format!("{guide}\n{PARTS}\n## Your own design\n{DESIGNING}")
 });
 
 /// What a program can use. This is all it takes for something small.
 pub const PARTS: &str = include_str!("parts.md");
+
+/// How a program designs something of its own, for the AI.
+pub const DESIGNING: &str = include_str!("designing.md");
 
 #[derive(Debug, thiserror::Error)]
 pub enum ScreenError {

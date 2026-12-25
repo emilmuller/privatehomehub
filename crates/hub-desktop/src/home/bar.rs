@@ -7,17 +7,19 @@ use hub_app::{Account, all_doing};
 use hub_client::protocol::front::{HomeKind, HomeSize};
 use hub_files_ui::{PhotoOfTheDay, choose_picture};
 use hub_ui::{
-    ActiveStyle, AssistantIcon, Busy, Button, Icon, Kind, Picked, Profile, StyledText, Toolbar, high, menu, pane,
-    shortcut,
+    ActiveStyle, AssistantIcon, Busy, Button, Icon, Kind, Picked, Profile, StyledText, Toolbar, high, menu, shortcut,
 };
 
-use super::{Home, NARROW, Up};
+use super::{Home, NARROW, ground};
 use crate::{
     desktop::Going,
     remember::Person,
     search, share,
     updates::{self, NewVersion},
 };
+
+/// How high what stands in it is.
+const HIGH: f32 = 34.;
 
 impl Home {
     pub(super) fn bar(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -36,33 +38,41 @@ impl Home {
             Button::icon_only("ask-anything", Icon::Search, "Search or ask anything")
                 .on_click(|_, _, cx| search::open(cx))
         });
+        let tools = div()
+            .relative()
+            .flex()
+            .items_center()
+            .gap(px(2.))
+            .h(high(HIGH))
+            .px(px(2.))
+            .rounded_full()
+            .child(ground(high(HIGH) / 2., false, cx))
+            .children(search)
+            .children(doing(cx))
+            .children(update(cx))
+            .child(self.at_hand.clone())
+            .child(self.sharing.clone())
+            .children(self.bell(cx))
+            .child(self.profile(cx));
         let bar = Toolbar::new("").bare();
         let bar = caption.into_iter().fold(bar, Toolbar::left);
         let bar = field.into_iter().fold(bar, Toolbar::middle);
-        let bar = search.into_iter().fold(bar, Toolbar::right);
-        let bar = doing(cx).into_iter().fold(bar, Toolbar::right);
-        let bar = update(cx).into_iter().fold(bar, Toolbar::right);
-        let bar = bar.right(self.at_hand.clone()).right(self.sharing.clone());
-        let bar = self.notices(cx).into_iter().fold(bar, Toolbar::right);
-        bar.right(self.profile(cx))
+        bar.right(tools)
     }
 
     /// The way to what needs somebody and is not on the page.
-    fn notices(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+    fn bell(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let all = self.today.read(cx).notices();
         let things = self.front.read(cx).things();
         let is_shown = |id: &str| things.iter().any(|placed| placed.thing.id == id);
         let count = all.iter().filter(|notice| !is_shown(&notice.id)).count();
-        if count == 0 && self.up != Some(Up::Notices) {
+        if count == 0 && !self.has_notices {
             return None;
         }
-        let pull = cx.listener(|this, _, window, cx| {
-            let up = (this.up != Some(Up::Notices)).then_some(Up::Notices);
-            this.pull(up, window, cx);
-        });
+        let toggle = cx.listener(|this, _, window, cx| this.show_notices(!this.has_notices, window, cx));
         let bell = Button::new("notices", count.to_string()).icon(Icon::Named("bell")).kind(Kind::Subtle).small();
         let words = SharedString::from(if count == 1 { "1 more item".into() } else { format!("{count} more items") });
-        let bell = div().id("notices-hint").child(bell.on_click(pull));
+        let bell = div().id("notices-hint").child(bell.on_click(toggle));
         Some(bell.tooltip(move |window, cx| Tooltip::new(words.clone()).build(window, cx)))
     }
 
@@ -105,7 +115,7 @@ impl Home {
 fn ask_field(window: f32, cx: &App) -> impl IntoElement + use<> {
     let style = cx.style();
     let c = &style.colors;
-    let radius = style.metrics.control_radius + px(2.);
+    let radius = high(HIGH) / 2.;
     let (over, pressed) = (c.subtle_hover, c.subtle_pressed);
     div()
         .id("ask-anything")
@@ -117,11 +127,11 @@ fn ask_field(window: f32, cx: &App) -> impl IntoElement + use<> {
         .gap(px(10.))
         .w(px((window * 0.32).clamp(240., 440.)))
         .min_w_0()
-        .h(high(32.))
-        .px(px(10.))
+        .h(high(HIGH))
+        .px(px(14.))
         .rounded(radius)
         .on_click(|_, _, cx| search::open(cx))
-        .child(pane(radius))
+        .child(ground(radius, false, cx))
         .child(
             div()
                 .id("ask-light")

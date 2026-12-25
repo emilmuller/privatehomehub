@@ -1,7 +1,7 @@
 //! What is worth knowing about the house without looking at every device: that something is wrong, that a door is open,
 //! that lamps are on.
 
-use gpui_kit::{Context, SharedString};
+use gpui_kit::Context;
 use hub_app::words::many;
 use hub_client::protocol::house::{Command, Danger, Device, DeviceKind};
 use hub_ui::Icon;
@@ -170,11 +170,14 @@ fn warmth_inside(all: &[Device]) -> Option<(f64, String)> {
     Some((same.iter().sum::<f64>() / same.len() as f64, unit))
 }
 
-/// The house in two lines, for Home.
+/// The house in a few words, for Home.
 pub struct AtHome {
     pub icon: Icon,
-    pub big: SharedString,
-    pub small: SharedString,
+    /// How warm it is inside, such as `21.5°`.
+    pub warmth: Option<String>,
+    /// The one or two things to know, each on a line.
+    pub words: String,
+    pub is_danger: bool,
 }
 
 /// Draws a view again whenever something in the house changes.
@@ -183,24 +186,16 @@ pub fn follow_house<V: 'static>(cx: &mut Context<V>) {
     cx.observe(&house, |_, _, cx| cx.notify()).detach();
 }
 
-/// How warm it is inside, such as `21.5° inside`.
-pub fn warm_inside(all: &[Device]) -> Option<String> {
-    warmth_inside(all).map(|(value, unit)| format!("{} inside", words::measure(value, Some(&unit))))
-}
-
-pub fn in_two_lines(all: &[Device]) -> AtHome {
-    let mut notes = notes(all).into_iter();
-    let first = notes.next();
-    let icon = first.as_ref().map_or(Icon::Named("smart-home"), |note| note.icon);
-    let mut said: Vec<String> = first.map(|note| note.words).into_iter().collect();
-    // Warmth stands second at most, because it is what people look for.
-    said.extend(warm_inside(all));
-    said.extend(notes.next().map(|note| note.words));
-    let mut said = said.into_iter();
-    let big = said.next().unwrap_or_else(|| "All good".into());
-    let rest: Vec<String> = said.collect();
-    let small = if rest.is_empty() { "Everything is off and closed".into() } else { rest.join(" · ") };
-    AtHome { icon, big: big.into(), small: small.into() }
+pub fn at_home(all: &[Device]) -> AtHome {
+    let notes = notes(all);
+    let first = notes.first();
+    let said: Vec<&str> = notes.iter().take(2).map(|note| note.words.as_str()).collect();
+    AtHome {
+        icon: first.map_or(Icon::Named("smart-home"), |note| note.icon),
+        warmth: warmth_inside(all).map(|(value, unit)| words::measure(value, Some(&unit))),
+        words: if said.is_empty() { "Everything is off and closed".into() } else { said.join("\n") },
+        is_danger: first.is_some_and(|note| note.weight == Weight::Danger),
+    }
 }
 
 #[cfg(test)]
@@ -228,15 +223,15 @@ mod tests {
         let said: Vec<&str> = notes.iter().map(|note| note.words.as_str()).collect();
         assert_eq!(said, ["Water: Bathroom", "Front door is unlocked", "2 lights on"]);
         assert_eq!(notes[2].act.as_ref().map(|(words, _)| *words), Some("Turn off"));
-        let AtHome { big, small, .. } = in_two_lines(&all);
+        let AtHome { warmth, words, is_danger, .. } = at_home(&all);
         let inside = if region().counts_in_fahrenheit() { "70.7°" } else { "21.5°" };
-        assert_eq!(big.as_ref(), "Water: Bathroom");
-        assert_eq!(small.as_ref(), format!("{inside} inside · Front door is unlocked"));
+        assert_eq!(warmth.as_deref(), Some(inside));
+        assert_eq!((words.as_str(), is_danger), ("Water: Bathroom\nFront door is unlocked", true));
     }
 
     #[test]
     fn a_quiet_house_says_so() {
-        let AtHome { big, small, .. } = in_two_lines(&[device(json!({ "is_on": false }))]);
-        assert_eq!((big.as_ref(), small.as_ref()), ("All good", "Everything is off and closed"));
+        let AtHome { warmth, words, .. } = at_home(&[device(json!({ "is_on": false }))]);
+        assert_eq!((warmth, words.as_str()), (None, "Everything is off and closed"));
     }
 }

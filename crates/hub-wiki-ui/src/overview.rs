@@ -13,7 +13,7 @@ use hub_client::protocol::{
 };
 use hub_ui::{
     ActiveStyle, Button, Card, Field, Icon, Kind, Notice, PAGE_WIDTH, Scrolls, StyledText, Tone, Toolbar, badge, high,
-    motion::Rise, row, screen, smooth, wide,
+    in_order, motion::Rise, row, screen, smooth, wide,
 };
 use uuid::Uuid;
 
@@ -204,7 +204,7 @@ impl Overview {
                         .pr(px(16.))
                         .pb(px(12.))
                         .child(div().flex_1().child(Field::new(&answering.text, "Answer").bare()))
-                        .child(Button::new("cancel-answer", "Cancel").kind(Kind::Subtle).on_click(cx.listener(
+                        .child(Button::cancel("cancel-answer").kind(Kind::Subtle).on_click(cx.listener(
                             |this, _, _, cx| {
                                 this.answering = None;
                                 cx.notify();
@@ -342,7 +342,9 @@ impl Overview {
                 }));
             div().flex().justify_center().py(px(6.)).border_t_1().border_color(c.divider).child(more)
         });
-        Some(part("Recent changes", None, Card::new().flush().children(rows).children(more), cx))
+        let rows =
+            in_order("edits", px(0.), edits.iter().map(|edit| format!("{} {}", edit.page, edit.version)).zip(rows));
+        Some(part("Recent changes", None, Card::new().flush().child(rows).children(more), cx))
     }
 }
 

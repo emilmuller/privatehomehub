@@ -21,6 +21,8 @@ pub struct Half {
     pub audience: Audience,
     /// Whether it is in the place of a page of ours.
     pub replaces: bool,
+    /// Set if it is an element that others show, see [`Screen::element`].
+    pub tag: Option<String>,
     /// Who sees this one, if there is another one with the same name.
     whose: Option<String>,
 }
@@ -41,14 +43,19 @@ impl Half {
                 }
             }
         });
-        Self { id, name: screen.name.clone(), audience, replaces: screen.replaces.is_some(), whose }
+        let (name, tag) = (screen.name.clone(), screen.element.clone());
+        Self { id, name, audience, replaces: screen.replaces.is_some(), tag, whose }
     }
 
     /// What the AI calls it, also inside of a sentence.
     pub fn for_the_ai(&self) -> String {
-        match &self.whose {
-            Some(whose) => format!("screen “{}”, which {whose}", self.name),
+        let what = match &self.tag {
+            Some(tag) => format!("element <{tag}>, “{}”", self.name),
             None => format!("screen “{}”", self.name),
+        };
+        match &self.whose {
+            Some(whose) => format!("{what}, which {whose}"),
+            None => what,
         }
     }
 }
@@ -66,14 +73,17 @@ pub fn ask_to_remove(
         Audience::Private => "you",
         Audience::Circle(_) => "everyone who can see it",
     };
-    let (title, question, button) = match half.replaces {
-        true => {
+    let (title, question, button) = match (half.replaces, &half.tag) {
+        (true, _) => {
             let question =
                 format!("This deletes “{}” for {who}. You can undo this in Settings > Customize.", half.name);
             ("Restore the original page?".into(), question, "Restore")
         }
-        false => {
-            let question = "The data isn't deleted. You can undo this in Settings > Customize.";
+        (false, tag) => {
+            let question = match tag {
+                Some(_) => "Answers and pages that use it will only show its text. You can undo this below.",
+                None => "The data isn't deleted. You can undo this in Settings > Customize.",
+            };
             (format!("Delete {}?", half.name), format!("This deletes it for {who}. {question}"), "Delete")
         }
     };
@@ -117,7 +127,7 @@ impl Render for Wish {
         div().flex().flex_col().gap(px(16.)).child(hub_ui::Field::new(&self.text, "What do you want to change?")).child(
             dialog_buttons(
                 Button::new("ask", "Ask the AI").icon(Icon::Assistant).primary().on_click(send),
-                Button::new("no", "Cancel").on_click(|_, window, cx| close_dialog(window, cx)),
+                Button::cancel("no").on_click(|_, window, cx| close_dialog(window, cx)),
                 None,
                 cx,
             ),
@@ -128,7 +138,10 @@ impl Render for Wish {
 pub fn ask_for_change(half: Half, window: &mut Window, cx: &mut App) {
     let title = format!("Change {}", half.name);
     let make = move |window: &mut Window, cx: &mut Context<Wish>| {
-        let hint = "For example: sort it by shop, or add a column for who buys it";
+        let hint = match half.tag {
+            Some(_) => "For example: make the time larger, or use calmer colors",
+            None => "For example: sort it by shop, or add a column for who buys it",
+        };
         let text = cx.new(|cx| InputState::new(window, cx).placeholder(hint));
         cx.subscribe_in(&text, window, |this: &mut Wish, _, event, window, cx| {
             if let InputEvent::PressEnter { .. } = event {

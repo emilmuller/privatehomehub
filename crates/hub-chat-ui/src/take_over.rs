@@ -257,7 +257,7 @@ impl Render for TakeOver {
             .kind(Kind::Primary)
             .disabled(!is_there || self.is_busy)
             .on_click(cx.listener(|this, _, window, cx| this.done(window, cx)));
-        let cancel = Button::new("cancel", "Cancel").on_click(|_, window, cx| close_dialog(window, cx));
+        let cancel = Button::cancel("cancel").on_click(|_, window, cx| close_dialog(window, cx));
         div()
             .flex()
             .flex_col()

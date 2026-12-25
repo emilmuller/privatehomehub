@@ -116,6 +116,7 @@ pub fn in_full(made: &[Made]) -> Vec<SharedString> {
     }
     let words = |(sum, times): (Made, usize)| {
         let place = if sum.by.at_home { "local" } else { "cloud" };
+        let place = if sum.by.own { format!("{place}, your account") } else { place.to_owned() };
         let times = if times == 1 { "1 request".to_owned() } else { format!("{times} requests") };
         let cost = if sum.dollars > 0. { in_parts_of_a_cent(sum.dollars) } else { "free".into() };
         format!(

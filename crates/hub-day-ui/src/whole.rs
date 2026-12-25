@@ -1,4 +1,4 @@
-//! Everything that needs somebody. Home unfolds it.
+//! Everything that needs somebody. Home shows it over the page.
 
 use std::time::Duration;
 
@@ -30,9 +30,9 @@ pub struct Whole {
 }
 
 /// Somebody has seen enough.
-pub struct Folded;
+pub struct Closed;
 
-impl EventEmitter<Folded> for Whole {}
+impl EventEmitter<Closed> for Whole {}
 
 impl Whole {
     pub fn new(cx: &mut Context<Self>) -> Self {
@@ -67,8 +67,7 @@ impl Whole {
                 )
             })
             .child(
-                Button::icon_only("fold", Icon::ChevronDown, "Collapse")
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(Folded))),
+                Button::icon_only("close", Icon::Close, "Close").on_click(cx.listener(|_, _, _, cx| cx.emit(Closed))),
             );
         head("Needs attention", String::new(), tools, cx)
     }

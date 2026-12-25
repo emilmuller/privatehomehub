@@ -434,7 +434,7 @@ impl Render for Form {
             .busy(self.busy)
             .disabled(!has_name)
             .on_click(cx.listener(|this, _, window, cx| this.save(window, cx)));
-        let cancel = Button::new("cancel", "Cancel").on_click(|_, window, cx| close_dialog(window, cx));
+        let cancel = Button::cancel("cancel").on_click(|_, window, cx| close_dialog(window, cx));
         let trouble = self.trouble.clone().map(|words| Notice::new(Tone::Critical, words));
         let content = div()
             .flex()

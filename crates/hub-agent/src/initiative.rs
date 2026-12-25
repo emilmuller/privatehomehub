@@ -257,8 +257,14 @@ impl Moment {
             sqlx::query_as("select created_at, title <> '', outcome from ideas order by created_at desc limit 60")
                 .fetch_all(pool)
                 .await?;
-        let spent = account.hub.spending.this_month().uses.get(&AiUse::Suggestions).copied().unwrap_or_default();
-        let limit = account.hub.settings.monthly_limit().unwrap_or(USUAL_LIMIT);
+        let (spent, limit) = match account.line_for(AiUse::Suggestions).await?.first() {
+            Some(who) => {
+                let (spending, limits, _) = account.hub.purse(&who.payer);
+                let spent = spending.this_month().uses.get(&AiUse::Suggestions).copied().unwrap_or_default();
+                (spent, limits.all.unwrap_or(USUAL_LIMIT))
+            }
+            None => (0., USUAL_LIMIT),
+        };
         let share = Pace::of(autonomy).map_or(0., |pace| pace.share);
         let earlier = earlier.into_iter().map(|(at, was_shown, outcome)| Earlier {
             at: at.to_jiff(),

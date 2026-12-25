@@ -10,7 +10,7 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, Button, Card, Field, Icon, Kind, Notice, Picked, StyledText, Tone, close_dialog, dialog_buttons,
-    dialog_content, menu, open_dialog, progress_ring, row, smooth, switch,
+    dialog_content, in_order, menu, open_dialog, progress_ring, row, smooth, switch,
 };
 use uuid::Uuid;
 
@@ -33,11 +33,16 @@ impl Bring {
     pub fn connections(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let sources = self.sources.ready().filter(|sources| !sources.is_empty())?.clone();
         let rows: Vec<_> =
-            sources.iter().enumerate().map(|(index, source)| self.connection(source, index == 0, cx)).collect();
+            sources.iter().enumerate().map(|(index, one)| (one.id, self.connection(one, index == 0, cx))).collect();
         let trouble = self.connections.trouble.clone();
         let trouble = trouble.map(|words| Notice::new(Tone::Critical, "Something went wrong").text(words));
         let trouble = smooth("connection-trouble").in_gap(px(16.)).children(trouble);
-        let connections = div().flex().flex_col().gap(px(16.)).child(trouble).child(Card::new().flush().children(rows));
+        let connections = div()
+            .flex()
+            .flex_col()
+            .gap(px(16.))
+            .child(trouble)
+            .child(Card::new().flush().child(in_order("sources", px(0.), rows)));
         Some(connections.into_any_element())
     }
 
@@ -71,7 +76,7 @@ impl Bring {
                 this.call(async move |session: Session| session.remove_source(id).await, cx);
                 cx.notify();
             }));
-            let stay = Button::new("stay", "Cancel").on_click(cx.listener(|this, _, _, cx| {
+            let stay = Button::cancel("stay").on_click(cx.listener(|this, _, _, cx| {
                 this.connections.leaving = None;
                 cx.notify();
             }));
@@ -286,7 +291,7 @@ impl Render for Form {
                     .primary()
                     .busy(self.busy)
                     .on_click(cx.listener(|this, _, window, cx| this.connect(window, cx))),
-                Button::new("cancel", "Cancel").on_click(|_, window, cx| close_dialog(window, cx)),
+                Button::cancel("cancel").on_click(|_, window, cx| close_dialog(window, cx)),
                 None,
                 cx,
             ))

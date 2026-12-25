@@ -278,7 +278,7 @@ impl Render for Form {
             .disabled(written.name.is_empty() || written.value.is_empty())
             .busy(self.busy)
             .on_click(cx.listener(|this, _, window, cx| this.save(window, cx)));
-        let cancel = Button::new("cancel", "Cancel").on_click(|_, window, cx| close_dialog(window, cx));
+        let cancel = Button::cancel("cancel").on_click(|_, window, cx| close_dialog(window, cx));
         let delete = self.before.is_some().then(|| {
             Button::new("delete", "Delete")
                 .icon(Icon::Delete)

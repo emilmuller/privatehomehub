@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use hub_homes::FromHome;
+use hub_homes::{FromHome, Parcel};
 use hub_live::To;
 use hub_protocol::{Era, HubKey, chats::*, homes::PEOPLE};
 use jiff::Timestamp;
@@ -355,6 +355,15 @@ impl Messages {
     }
 
     pub async fn post(&self, me: Sender, chat: Uuid, letter: &NewLetter) -> Result<Posted> {
+        let posted = self.take_letter(me, chat, letter).await?;
+        // The others are how devices keep the chat going.
+        if letter.change.is_none() {
+            self.note_sent(me, chat, Parcel::Message);
+        }
+        Ok(posted)
+    }
+
+    async fn take_letter(&self, me: Sender, chat: Uuid, letter: &NewLetter) -> Result<Posted> {
         if self.lives_here(me.address) {
             self.require_member(me, chat).await?;
             if let Some(keeper) = self.keeper(chat).await? {

@@ -20,7 +20,7 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, Button, Edge, Faces, Field, Icon, Kind, ListKey, ListKeys, Notice, Portrait, RightClickMenu, Scrolls,
-    StyledText, Tone, Toolbar, Turn, badge, fold_arrow, high, menu, motion::Rise, name_and_time, page_width,
+    StyledText, Tone, Toolbar, Turn, badge, fold_arrow, high, in_order, menu, motion::Rise, name_and_time, page_width,
     progress_ring, quiet_badge, screen, side, side_title, side_width, smooth, wide,
 };
 use jiff::{Timestamp, ZonedDateTime};
@@ -322,10 +322,10 @@ impl Messages {
                 continue;
             }
             rows.push((Spot::Chat(chat.id), chat.title.clone().into()));
-            lines.push(self.line(chat, found.flatten(), selected == Some(Spot::Chat(chat.id)), &now, cx));
+            lines.push((chat.id, self.line(chat, found.flatten(), selected == Some(Spot::Chat(chat.id)), &now, cx)));
         }
-        lines.extend(self.old_lines(&words, selected, &mut rows, &now, cx));
-        let is_empty = lines.is_empty();
+        let old = self.old_lines(&words, selected, &mut rows, &now, cx);
+        let is_empty = lines.is_empty() && old.is_empty();
         let new = Button::icon_only("new-chat", Icon::Compose, "New chat")
             .on_click(cx.listener(|this, _, window, cx| this.start(Vec::new(), window, cx)));
         let new_meeting = Button::icon_only("new-meeting", Icon::Named("video-call"), "New meeting")
@@ -360,7 +360,9 @@ impl Messages {
                     .flex()
                     .flex_col()
                     .gap(px(1.))
-                    .children(lines)
+                    // The chat with the newest message goes to the top.
+                    .child(in_order("in-order", px(1.), lines))
+                    .children(old)
                     .when(is_empty && !words.is_empty(), |this| {
                         this.child(div().p(px(16.)).text_center().text_caption(&style).child("No results"))
                     }),

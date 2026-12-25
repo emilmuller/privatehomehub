@@ -657,7 +657,7 @@ impl Render for FormView {
                 .children(trouble)
                 .child(dialog_buttons(
                     self.button(cx).primary(),
-                    Button::new("no", "Cancel").on_click(|_, window, cx| close_dialog(window, cx)),
+                    Button::cancel("no").on_click(|_, window, cx| close_dialog(window, cx)),
                     None,
                     cx,
                 ))

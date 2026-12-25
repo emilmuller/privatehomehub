@@ -6923,6 +6923,7 @@ dependencies = [
  "hub-safe",
  "hub-screens",
  "hub-sites",
+ "hub-snapshot",
  "hub-web",
  "hub-wiki",
  "jiff 1.1.1",
@@ -7234,6 +7235,7 @@ dependencies = [
  "calcard",
  "futures",
  "hub-accounts",
+ "hub-contacts",
  "hub-dates",
  "hub-dav",
  "hub-emoji",
@@ -7582,6 +7584,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-design"
+version = "0.1.0"
+dependencies = [
+ "hub-icons",
+ "hub-protocol",
+ "jiff 1.1.1",
+ "kurbo",
+ "serde_json",
+ "uuid",
+]
+
+[[package]]
 name = "hub-desktop"
 version = "0.1.0"
 dependencies = [
@@ -7629,6 +7643,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "tracing",
+ "tracing-appender",
  "tracing-subscriber",
  "tray-icon",
  "uuid",
@@ -7669,6 +7684,7 @@ dependencies = [
  "hub-app",
  "hub-client",
  "hub-dates",
+ "hub-design",
  "hub-diagrams",
  "hub-extras",
  "hub-figures",
@@ -7678,6 +7694,7 @@ dependencies = [
  "image",
  "jiff 1.1.1",
  "markdown",
+ "resvg",
  "serde",
  "serde_json",
  "tracing",
@@ -7698,6 +7715,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "axum",
+ "base64 0.23.1",
  "clap",
  "futures",
  "hub-ai",
@@ -7707,6 +7725,7 @@ dependencies = [
  "hub-pretend-mail",
  "hub-screens",
  "hub-server",
+ "hub-snapshot",
  "hub-vision",
  "include_dir",
  "jiff 1.1.1",
@@ -8919,6 +8938,7 @@ dependencies = [
  "futures",
  "hub-calendar",
  "hub-dates",
+ "hub-design",
  "hub-emoji",
  "hub-front",
  "hub-home",
@@ -9142,6 +9162,21 @@ dependencies = [
  "hub-gpu",
  "image",
  "jiff 1.1.1",
+]
+
+[[package]]
+name = "hub-snapshot"
+version = "0.1.0"
+dependencies = [
+ "hub-design",
+ "hub-emoji",
+ "hub-icons",
+ "hub-page",
+ "hub-protocol",
+ "image",
+ "jiff 1.1.1",
+ "resvg",
+ "serde_json",
 ]
 
 [[package]]

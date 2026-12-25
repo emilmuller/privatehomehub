@@ -6,8 +6,8 @@ use hub_protocol::{
         AiEvent, AiOffer, AiProvider, AiSettings, AiSpending, AiStatus, AiTrouble, AiUses, Answer, AutonomySettings,
         BeginSignIn, Begun, ChatStep, ChooseForUse, ChooseModel, ComputerCall, ComputerReady, ComputerResult, Content,
         Conversation, ConversationChange, ConversationDetails, FirstWords, HouseholdAutonomy, Ideas, LookedAround,
-        NewConversation, NewMessage, NewTask, Notification, Permission, Preview, Queued, Schedule, ScheduleChange,
-        Skill, SkillGoBack, SkillName, SkillVersion, Undone, Website,
+        MyAiSpending, NewConversation, NewMessage, NewTask, Notification, Permission, Preview, Queued, Schedule,
+        ScheduleChange, Skill, SkillGoBack, SkillName, SkillVersion, Undone, Website,
         browser::{BrowserNews, Glimpse, Hand, Unpack},
         computer::{ComputerNews, RunningCommand},
     },
@@ -68,6 +68,30 @@ impl Ai {
     /// What a provider offers. An error means that the address or the key is wrong.
     pub async fn models(&self, provider: &AiProvider) -> Result<Vec<AiOffer>, Error> {
         self.post("/models", provider).await
+    }
+
+    /// The models that this person brought for themselves, with only the fields that go for one person.
+    pub async fn own_settings(&self) -> Result<AiSettings, Error> {
+        self.get("/own/settings").await
+    }
+
+    /// The hub adds to the name of a model if the home has one that is called the same.
+    pub async fn change_own_settings(&self, settings: &AiSettings) -> Result<AiSettings, Error> {
+        self.with(Method::PUT, "/own/settings", settings).await
+    }
+
+    /// Like [`Self::models`], for a provider that is only for this person.
+    pub async fn own_models(&self, provider: &AiProvider) -> Result<Vec<AiOffer>, Error> {
+        self.post("/own/models", provider).await
+    }
+
+    pub async fn own_troubles(&self) -> Result<Vec<AiTrouble>, Error> {
+        self.get("/own/troubles").await
+    }
+
+    /// What this person has cost the home and themselves this month.
+    pub async fn my_spending(&self) -> Result<MyAiSpending, Error> {
+        self.get("/own/spending").await
     }
 
     /// What is wrong with the models right now. Only for administrators.

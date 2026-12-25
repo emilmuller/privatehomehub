@@ -103,8 +103,16 @@ impl Phone {
         Ok(chat)
     }
 
-    /// Says something and waits for what the AI makes of it. None if it stays quiet.
-    pub async fn says(&self, chat: Uuid, text: &str) -> anyhow::Result<Option<String>> {
+    /// Says something and goes on once the AI has read it.
+    pub async fn tells(&self, chat: Uuid, text: &str) -> anyhow::Result<()> {
+        self.tell(chat, text).await?;
+        // It writes it down a moment after it has read it.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        Ok(())
+    }
+
+    /// Returns the number of the message and who the AI is, which has read it then.
+    async fn tell(&self, chat: Uuid, text: &str) -> anyhow::Result<(i64, Address)> {
         let soon = Duration::from_secs(30);
         self.sees(soon, |view| view.chat(chat).map(drop)).await.context("the chat is not there")?;
         let message = self.chats.say(chat, text)?;
@@ -114,8 +122,12 @@ impl Phone {
             let ai = view.chat(chat)?.members.iter().find(|member| member.role == MemberRole::Ai)?;
             (ai.read >= number).then_some(ai.address)
         };
-        let ai = self.sees(soon, heard).await.context("the AI did not read it")?;
+        Ok((number, self.sees(soon, heard).await.context("the AI did not read it")?))
+    }
 
+    /// Says something and waits for what the AI makes of it. None if it stays quiet.
+    pub async fn says(&self, chat: Uuid, text: &str) -> anyhow::Result<Option<String>> {
+        let (number, ai) = self.tell(chat, text).await?;
         let (start, writing) = (Instant::now(), self.chats.writing());
         let mut last_wrote = None;
         loop {
@@ -182,6 +194,7 @@ async fn event(world: &World, title: &str, day: Date, from: (i8, i8), minutes: i
         status: EventStatus::Confirmed,
         reminders: vec![],
         people: vec![],
+        guests: None,
         about: vec![],
         meeting: None,
     };

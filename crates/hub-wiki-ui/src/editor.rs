@@ -403,7 +403,7 @@ impl Render for Editor {
         let is_new = self.before.id.is_none();
         let is_there = !self.name.read(cx).value().trim().is_empty() && !self.text.read(cx).value().trim().is_empty();
         let can_save = is_there && (is_new || self.is_changed(cx));
-        let cancel = Button::new("cancel-page", "Cancel")
+        let cancel = Button::cancel("cancel-page")
             .kind(Kind::Subtle)
             .on_click(cx.listener(|_, _, _, cx| cx.emit(EditorEvent::Cancel)));
         let save = Button::new("save-page", if is_new { "Create" } else { "Save" })

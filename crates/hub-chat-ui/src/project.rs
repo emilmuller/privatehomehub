@@ -21,7 +21,7 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, AskName, Asked, AssistantIcon, Button, Field, FileIcon, Icon, IconChoice, LongField, Notice, Picked,
-    Picture, Scrolls, Segmented, StyledText, Sure, Tone, close_dialog, dialog_buttons, dialog_content, high,
+    Picture, Scrolls, Segmented, StyledText, Sure, Tone, close_dialog, dialog_buttons, dialog_content, high, in_order,
     open_dialog, open_menu, smooth,
 };
 use jiff::ZonedDateTime;
@@ -367,7 +367,7 @@ impl Page {
         }
         let all = self.details.as_ref().is_some_and(|details| details.read(cx).shows_all_chats);
         let most = if all { chats.len() } else { AT_FIRST };
-        let rows: Vec<_> = chats.iter().take(most).map(|chat| self.chat_row(chat, cx)).collect();
+        let rows: Vec<_> = chats.iter().take(most).map(|chat| (chat.id, self.chat_row(chat, cx))).collect();
         let more = (chats.len() > most).then(|| {
             Button::new("all-chats", "Show all").on_click(cx.listener(|this, _, _, cx| {
                 if let Some(details) = &this.details {
@@ -379,8 +379,7 @@ impl Page {
         div()
             .flex()
             .flex_col()
-            .gap(px(1.))
-            .children(rows)
+            .child(in_order("chats", px(1.), rows))
             .children(more.map(|more| div().flex().pt(px(8.)).child(more)))
             .into_any_element()
     }
@@ -394,22 +393,36 @@ impl Page {
         let is_new = self.assistant.read(cx).is_new(chat);
         let icon = if chat.kind == ConversationKind::Task { Icon::Clock } else { Icon::Comment };
         let icon = icon.size(px(16.)).text_color(c.text_tertiary).into_any_element();
+        let time = || short_time(chat.updated_at, &ZonedDateTime::now()).into();
         let (front, state): (AnyElement, SharedString) = match chat.state {
             ConversationState::Working => {
                 (AssistantIcon::new(("row-light", number), px(14.)).working(true).into_any_element(), "Working".into())
             }
+            ConversationState::Waiting if chat.asks.is_some() => (icon, time()),
             ConversationState::Waiting => (icon, "Waiting for your reply".into()),
             ConversationState::Failed => (icon, "Stopped with an error".into()),
-            ConversationState::Idle => (icon, short_time(chat.updated_at, &ZonedDateTime::now()).into()),
+            ConversationState::Idle => (icon, time()),
         };
-        let needs_somebody = matches!(chat.state, ConversationState::Waiting | ConversationState::Failed);
+        // What it asks can be read here, and is answered in the chat.
+        let below = match chat.state {
+            ConversationState::Waiting => chat.asks.as_ref().or(chat.problem.as_ref()),
+            ConversationState::Failed => chat.problem.as_ref(),
+            ConversationState::Working | ConversationState::Idle => None,
+        };
+        let below = below.map(|words| {
+            let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
+            div().truncate().text_caption(&style).text_color(c.waiting_text).child(words)
+        });
+        let needs_somebody =
+            chat.asks.is_none() && matches!(chat.state, ConversationState::Waiting | ConversationState::Failed);
         div()
             .id(("chat-row", number))
             .flex()
             .items_center()
             .gap(px(12.))
-            .h(high(40.))
+            .min_h(high(40.))
             .px(px(12.))
+            .py(px(6.))
             .rounded(style.metrics.control_radius)
             .hover(|this| this.bg(c.subtle_hover))
             .active(|this| this.bg(c.subtle_pressed))
@@ -429,10 +442,14 @@ impl Page {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .truncate()
-                    .text_body(&style)
-                    .when(is_new, |this| this.font_weight(FontWeight::MEDIUM))
-                    .child(title(&chat.title)),
+                    .child(
+                        div()
+                            .truncate()
+                            .text_body(&style)
+                            .when(is_new, |this| this.font_weight(FontWeight::MEDIUM))
+                            .child(title(&chat.title)),
+                    )
+                    .children(below),
             )
             .child(
                 div()
@@ -650,7 +667,7 @@ impl Render for NewProjectForm {
             .busy(self.is_busy)
             .disabled(is_empty)
             .on_click(cx.listener(|this, _, _, cx| this.make(cx)));
-        let cancel = Button::new("cancel", "Cancel").on_click(|_, window, cx| close_dialog(window, cx));
+        let cancel = Button::cancel("cancel").on_click(|_, window, cx| close_dialog(window, cx));
         div()
             .flex()
             .flex_col()
