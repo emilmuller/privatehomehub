@@ -178,6 +178,24 @@ fn what_somebody_decided_by_hand_counts_more() {
 }
 
 #[test]
+fn what_somebody_takes_out_of_the_background_stays() {
+    let mut table = usual();
+    table.offers.extend((0..4).map(|index| notice(&index.to_string(), Worth::Matters)));
+    table.wishes = HashMap::from([("photo".into(), Wish { show: None, size: Some(Medium), place: None })]);
+    let is_there = |picks: &[Pick]| {
+        let placed = table.settle(picks).0;
+        assert_eq!(placed.iter().filter(|placed| placed.size != Background).count(), MOST);
+        placed.last().is_some_and(|last| last.name == "Theme")
+            && placed.iter().any(|placed| placed.name == "Photo" && placed.size == Medium)
+    };
+    assert!(is_there(&table.by_rules()));
+    // It was chosen while it was still in the background.
+    let notices = (0..4).map(|_| pick("notice:late:Matters", Medium));
+    let before = [pick("day", Large), pick("weather", Small), pick("photo", Background), pick("upcoming", Medium)];
+    assert!(is_there(&before.into_iter().chain(notices).collect::<Vec<_>>()));
+}
+
+#[test]
 fn a_page_stays_small() {
     let mut table = table((0..12).map(|index| notice(&index.to_string(), Worth::Matters)).collect());
     let many = vec![pick("notice:late:Matters", Medium); 12];
@@ -313,7 +331,7 @@ fn a_size_that_is_not_there_becomes_one_that_is() {
     table.offers.insert(1, offer(HomeKind::Schedule, Worth::Useful, &[Large]));
     let picks = ask::read(&table, "1, large: a\n2, medium: only large\n4, small: c\n6, background: d").unwrap();
     let picks: Vec<_> = picks.iter().map(|pick| (pick.key.as_str(), pick.size)).collect();
-    assert_eq!(picks, [("day", Large), ("weather", Small), ("schedule", Large), ("photo", Background)]);
+    assert_eq!(picks, [("day", Large), ("schedule", Large), ("weather", Small), ("photo", Background)]);
 }
 
 #[test]

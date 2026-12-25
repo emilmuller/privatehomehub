@@ -76,7 +76,9 @@ pub fn my_day(today: &Today, cx: &App) -> AnyElement {
     let me = cx.global::<Account>().me.person.id;
     let plans = plans(today, cx);
     let hours = Hours::around(plans.iter().map(|(_, when)| *when));
-    div().h(LINE).child(line(today, &plans, me, hours, cx)).child(below(hours, cx)).into_any_element()
+    let now = now(today, hours).map(|at| mark(at, cx));
+    let line = line(today, &plans, me, hours, cx).children(now);
+    div().h(LINE).child(line).child(below(hours, cx)).into_any_element()
 }
 
 /// Everybody's day, each on a line of their own. None as long as nobody is known.
@@ -102,11 +104,17 @@ pub fn schedule(today: &Today, room: Size<Pixels>, cx: &App) -> Option<AnyElemen
         div().flex().flex_none().items_center().gap(gap).h(row).child(face).child(line)
     });
     let rows = div().flex().flex_col().children(rows.collect::<Vec<_>>());
+    // It is the same moment for everybody.
+    let now = now(today, hours).map(|at| {
+        let lines = div().absolute().top_0().bottom(HOURS).left(face + gap).right_0();
+        lines.child(mark(at, cx))
+    });
     let rows = rows.child(below(hours, cx).ml(face + gap));
+    let rows = div().relative().flex_none().child(rows).children(now);
     let go = move |_: &ClickEvent, _: &mut Window, cx: &mut App| show_family(date, cx);
     let tile = HomeTile::new("family-schedule", "Family schedule", go);
     if !is_tall {
-        return Some(tile.child(rows.size_full().justify_center()).into_any_element());
+        return Some(tile.child(div().size_full().flex().flex_col().justify_center().child(rows)).into_any_element());
     }
     // In the evening it is about the next day already.
     let now = ZonedDateTime::now().date();
@@ -161,14 +169,19 @@ fn line(today: &Today, plans: &[(Plan, (f32, f32))], whose: Uuid, hours: Hours, 
     let shown = hours.first as usize..hours.last as usize;
     let gleam =
         div().absolute().inset_0().rounded_full().overflow_hidden().child(today.light(day, cx).gleam(shown, light));
-    let at = f32::from(now.hour()) + f32::from(now.minute()) / 60.;
-    let is_now = day == now.date() && (hours.first..=hours.last).contains(&at);
     div()
         .relative()
         .h(REACH)
         .child(div().absolute().left_0().right_0().top((REACH - LIGHT) / 2.).h(LIGHT).opacity(0.6).child(gleam))
         .children(on)
-        .when(is_now, |this| this.child(mark(hours.across(at), light)))
+}
+
+/// Where it is now on the line, if it is on it.
+fn now(today: &Today, hours: Hours) -> Option<f32> {
+    let now = ZonedDateTime::now();
+    let at = f32::from(now.hour()) + f32::from(now.minute()) / 60.;
+    let is_there = today.date() == now.date() && (hours.first..=hours.last).contains(&at);
+    is_there.then(|| hours.across(at))
 }
 
 /// The hours, below where they are on the line.
@@ -193,22 +206,13 @@ fn shine(color: Hsla, reach: f32) -> BoxShadow {
     BoxShadow { color, offset: point(px(0.), px(0.)), blur_radius: px(reach), spread_radius: px(0.), inset: false }
 }
 
-/// Where it is now.
-fn mark(across: f32, light: Hsla) -> Div {
-    const WIDE: Pixels = px(3.);
-    const HALO: Pixels = px(2.5);
-    let halo = WIDE + HALO * 2.;
-    div()
-        .absolute()
-        .left(relative(across))
-        .top_0()
-        .bottom_0()
-        .ml(-halo / 2.)
-        .w(halo)
-        .p(HALO)
-        .rounded_full()
-        .bg(light.opacity(0.22))
-        .child(div().size_full().rounded_full().bg(light).shadow(vec![shine(light.opacity(0.6), 8.)]))
+/// Where it is now, as in the calendar.
+fn mark(across: f32, cx: &App) -> Div {
+    const DOT: Pixels = px(8.);
+    let color = cx.style().colors.critical;
+    let dot = div().absolute().top_0().left_0().size(DOT).rounded_full().bg(color);
+    let line = div().absolute().top_0().bottom_0().left((DOT - px(2.)) / 2.).w(px(2.)).rounded_full().bg(color);
+    div().absolute().left(relative(across)).top(-DOT / 2.).bottom_0().ml(-DOT / 2.).w(DOT).child(line).child(dot)
 }
 
 #[cfg(test)]

@@ -23,9 +23,9 @@ use std::{
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnimationExt, AnyElement, App, Context, Entity, EventEmitter, FocusHandle, KeyDownEvent, Pixels, Point,
-    ScrollHandle, SharedString, Size, SpringAnimation, Task, Window, black, div, linear_color_stop, linear_gradient,
-    px, size,
+    AnimationExt, AnyElement, App, Context, DragMoveEvent, Entity, EventEmitter, FocusHandle, KeyDownEvent, Pixels,
+    Point, ScrollHandle, SharedString, Size, SpringAnimation, Task, Window, black, div, linear_color_stop,
+    linear_gradient, px, size,
 };
 use hub_app::{Account, Badges, keep_clear, on_arrangement, on_doing, on_windows_change};
 use hub_chat_ui::AtHand;
@@ -35,8 +35,7 @@ use hub_files_ui::PhotoOfTheDay;
 use hub_messages_ui::SharingPill;
 use hub_screens_ui::Screens;
 use hub_ui::{
-    ActiveStyle, Backdrop, Grid, MOST_COLUMNS, RightClickMenu, Scrolls, TILE_RADIUS, glass, has_scene, high, mark,
-    mosaic,
+    ActiveStyle, Backdrop, Grid, RightClickMenu, Scrolls, TILE_RADIUS, glass, has_scene, high, mark, mosaic,
     motion::{ARRIVE, GLIDE, Rise},
     over_photo, paper, raised,
 };
@@ -50,25 +49,26 @@ use crate::{
 use by_hand::Held;
 use dock::{Dock, Stands};
 use front::Front;
-use tiles::Laid;
+use tiles::{CLOSES, Laid, Spread};
 
 /// Between the tiles and the edges, in a narrow window that has no room to give away, and in a wide one with plenty.
 const EDGE: Pixels = px(28.);
 const CLOSE: Pixels = px(14.);
-const FAR: Pixels = px(64.);
 /// Narrower than this, it is a window at the edge of the screen.
 const NARROW: Pixels = px(620.);
-const WIDE: Pixels = px(1500.);
+/// The page and the bar get as wide as this. In a wider window they stand in the middle.
+const WIDEST: Pixels = px(1240.);
+/// So many tiles are side by side at most.
+const COLUMNS: usize = 4;
 /// Between two tiles.
 const GAP: Pixels = px(12.);
 /// The least that a tile is wide, and in a narrow window.
 const COLUMN: Pixels = px(226.);
 const SLIM: Pixels = px(165.);
-/// Tiles do not get wider than this. In a wider window the page stands in the middle.
-const WIDEST: Pixels = px(360.);
-/// How high a tile is.
+/// How high a tile is, and how many rows there are where they fit.
 const LOWEST: f32 = 100.;
 const HIGHEST: f32 = 128.;
+const ROWS: f32 = 3.;
 /// How high the top of the window is, and what is above the tiles.
 const BAR: f32 = 48.;
 const HEADLINE: f32 = 150.;
@@ -109,8 +109,9 @@ pub struct Home {
     has_notices: bool,
     /// While that goes away.
     glides: Option<Task<()>>,
-    /// Where the pointer was when what it holds got its last place.
-    held_at: Option<Point<Pixels>>,
+    /// Until the tiles close the hole that another one has left.
+    closes: Option<Task<()>>,
+    spread: Spread,
     /// Where in the tile the pointer took hold of it.
     held_by: Rc<Cell<Point<Pixels>>>,
     /// A tile that somebody has just let go of, and where.
@@ -176,7 +177,8 @@ impl Home {
             laid: Laid::default(),
             has_notices: false,
             glides: None,
-            held_at: None,
+            closes: None,
+            spread: Spread::default(),
             held_by: Rc::default(),
             lands: None,
             focus: cx.focus_handle(),
@@ -273,22 +275,36 @@ impl Home {
         }
         let (headline, tiles): (Vec<(usize, &HomePlaced)>, Vec<_>) =
             there.into_iter().partition(|(_, placed)| placed.thing.kind == HomeKind::Day);
-        let grid = grid(room.width, window);
         let columns = columns(room.width, window);
-        let rows = ((room.height - high(HEADLINE)) / (grid.cell.height + GAP)).floor().max(2.) as usize;
+        let height = room.height - high(HEADLINE) + GAP;
+        let grid = grid(size(room.width, height), columns);
+        let rows = (height / (grid.cell.height + GAP)).floor().max(2.) as usize;
         let shapes = tiles.iter().map(|(_, placed)| (things::name(&placed.thing), self.shapes(placed, cx)));
         let filled = self.laid.lay(self.front.read(cx).turn(), (columns, rows), shapes.collect());
+        if !self.laid.has_hole() {
+            self.closes = None;
+        } else if self.closes.is_none() {
+            self.closes = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(CLOSES).await;
+                this.update(cx, |_, cx| cx.notify()).ok();
+            }));
+        }
+        self.spread.grid = Some(grid);
+        self.spread.places = tiles.iter().map(|(index, _)| *index).collect();
         let mut page = mosaic("things", grid, &filled).from_bottom(self.is_on_picture).lands(self.lands.take());
-        for ((index, placed), cell) in tiles.into_iter().zip(&filled.cells) {
+        page = page.tells_origin(&self.spread.origin);
+        page = page.leaves(|cx| ground(TILE_RADIUS, false, cx));
+        for ((_, placed), cell) in tiles.into_iter().zip(&filled.cells) {
             let room = grid.size(cell.across, cell.down);
             let content = self.draw_thing(placed, room, window, cx).unwrap_or_else(|| div().into_any_element());
-            let content = self.by_hand(placed, index, Some(room), content, window, cx);
+            let content = self.by_hand(placed, Some(room), content, window, cx);
             page = page.tile(things::name(&placed.thing), *cell, self.ground_of(placed, cx), content.size_full());
         }
-        let headline = headline.into_iter().next().map(|(index, placed)| {
+        let headline = headline.into_iter().next().map(|(_, placed)| {
             let content = self.headline(placed.size, window.viewport_size().width, cx);
-            let content = self.by_hand(placed, index, None, content, window, cx);
-            div().flex().pl(px(4.)).pb(px(18.)).child(content).rise_for(ARRIVE, 14., "headline", 0)
+            let content = self.by_hand(placed, None, content, window, cx);
+            let content = content.min_w_0();
+            div().flex().w(room.width).pl(px(4.)).pb(px(18.)).child(content).rise_for(ARRIVE, 14., "headline", 0)
         });
         Some(div().flex().flex_col().children(headline).child(page).into_any_element())
     }
@@ -349,6 +365,10 @@ impl Home {
             // Whoever moves the pointer is looking.
             .on_mouse_move(cx.listener(|this, _, _, cx| this.front.update(cx, |front, _| front.touch())))
             .right_click_menu(move |window, cx| by_hand::page_menu(&hands, window, cx))
+            .on_drag_move(cx.listener(|this, event: &DragMoveEvent<Held>, _, cx| {
+                let (thing, pointer) = (event.drag(cx).thing(), event.event.position);
+                this.hold_over(thing, pointer, cx);
+            }))
             .on_drop(cx.listener(|this, held: &Held, window, cx| this.drop_it(held, window, cx)))
             .relative()
             .flex()
@@ -366,14 +386,8 @@ impl Home {
 impl Render for Home {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let width = window.viewport_size().width;
-        let edge = match width {
-            width if width < NARROW => CLOSE,
-            width if width < WIDE => EDGE,
-            _ => FAR,
-        };
-        // Tiles that are as wide as they get stand in the middle.
-        let widest = (WIDEST + GAP) * MOST_COLUMNS as f32 - GAP;
-        let edge = edge.max(((width - widest) / 2.).floor());
+        let edge = if width < NARROW { CLOSE } else { EDGE };
+        let edge = edge.max(((width - hub_ui::wide(WIDEST.as_f32())) / 2.).floor());
         let is_on_picture = self.is_on_picture;
         let is_over_page = self.scroll.max_offset().y + self.scroll.offset().y > px(2.);
         let stands = Stands { room: width - edge * 2., is_on_picture, is_over_page };
@@ -411,10 +425,13 @@ fn shade() -> impl IntoElement {
 /// How many tiles fit beside each other.
 fn columns(room: Pixels, window: &Window) -> usize {
     let least = if window.viewport_size().width < NARROW { SLIM } else { COLUMN };
-    (((room + GAP) / (hub_ui::wide(least.as_f32()) + GAP)).floor() as usize).clamp(1, MOST_COLUMNS)
+    (((room + GAP) / (hub_ui::wide(least.as_f32()) + GAP)).floor() as usize).clamp(1, COLUMNS)
 }
 
-fn grid(room: Pixels, window: &Window) -> Grid {
-    let width = ((room + GAP) / columns(room, window) as f32 - GAP).floor();
-    Grid { cell: size(width, high((width.as_f32() * 0.42).clamp(LOWEST, HIGHEST))), gap: GAP }
+fn grid(room: Size<Pixels>, columns: usize) -> Grid {
+    let width = ((room.width + GAP) / columns as f32 - GAP).floor();
+    let height = high((width.as_f32() * 0.42).clamp(LOWEST, HIGHEST));
+    // A little lower, if one more row is there without scrolling then.
+    let height = height.min((room.height / ROWS - GAP).floor()).max(high(LOWEST));
+    Grid { cell: size(width, height), gap: GAP }
 }

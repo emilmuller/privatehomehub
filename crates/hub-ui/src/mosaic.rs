@@ -4,7 +4,7 @@
 //! [`fill_page`] finds out who stands where, and [`mosaic`] draws it. Every tile says which shapes it can have and how much
 //! it likes each of them, so nobody has to know what else is on the page.
 
-use std::collections::HashMap;
+use std::{cell, collections::HashMap, rc::Rc};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -19,7 +19,7 @@ pub const MOST_COLUMNS: usize = 6;
 /// What it costs to be as wide or as high as nobody asked for, so that there is always a way to fill the page.
 const STRETCHED: f32 = 4.;
 /// What it costs to leave a column at the side empty.
-const NARROWER: f32 = 0.55;
+const NARROWER: f32 = 1.2;
 /// What a row costs that is only there after scrolling.
 const TOO_HIGH: f32 = 1.6;
 /// What it costs to stand before something more important.
@@ -173,7 +173,8 @@ impl Grid {
         size(long(self.cell.width, across), long(self.cell.height, down))
     }
 
-    fn bounds(&self, cell: Cell) -> Bounds<Pixels> {
+    /// Where that is, from the upper left of all of them.
+    pub fn bounds(&self, cell: Cell) -> Bounds<Pixels> {
         let at = |one: Pixels, count: usize| (one + self.gap) * count as f32;
         let origin = gpui_kit::point(at(self.cell.width, cell.column), at(self.cell.height, cell.row));
         Bounds { origin, size: self.size(cell.across, cell.down) }
@@ -184,6 +185,10 @@ impl Grid {
 const GOES: SpringConfig = SpringConfig::new(300., 28., 1.);
 /// How it comes into view.
 const COMES: SpringConfig = SpringConfig::new(170., 24., 1.);
+/// How it goes out of view.
+const LEAVES: SpringConfig = SpringConfig::new(900., 60., 1.);
+/// How much smaller it is in the end.
+const SHRINKS: f32 = 0.08;
 /// Between one and the next, when several come together, for each step away from the upper left.
 const WAVE: f32 = 0.045;
 /// How far below its place it begins.
@@ -191,7 +196,7 @@ const BELOW: f32 = 22.;
 
 pub fn mosaic(id: impl Into<ElementId>, grid: Grid, filled: &Filled) -> Mosaic {
     let whole = grid.size(filled.columns, filled.rows);
-    Mosaic { id: id.into(), grid, whole, from_bottom: false, lands: None, tiles: Vec::new() }
+    Mosaic { id: id.into(), grid, whole, from_bottom: false, lands: None, leaves: None, tells: None, tiles: Vec::new() }
 }
 
 pub struct Mosaic {
@@ -200,8 +205,12 @@ pub struct Mosaic {
     whole: Size<Pixels>,
     from_bottom: bool,
     lands: Option<(SharedString, Point<Pixels>)>,
+    leaves: Option<Ground>,
+    tells: Option<Rc<cell::Cell<Point<Pixels>>>>,
     tiles: Vec<Tile>,
 }
+
+type Ground = Box<dyn Fn(&mut App) -> AnyElement>;
 
 struct Tile {
     id: SharedString,
@@ -224,8 +233,20 @@ impl Mosaic {
         self
     }
 
-    /// `content` is as large as [`Grid::size`] says from the first moment on. `ground` is what it lies on, and grows into
-    /// that size.
+    /// Keeps in there where the upper left of all of them is in the window, once nothing moves any more.
+    pub fn tells_origin(mut self, origin: &Rc<cell::Cell<Point<Pixels>>>) -> Self {
+        self.tells = Some(origin.clone());
+        self
+    }
+
+    /// What there is of a tile that has just gone, for the moment in which it fades.
+    pub fn leaves<E: IntoElement>(mut self, ground: impl Fn(&mut App) -> E + 'static) -> Self {
+        self.leaves = Some(Box::new(move |cx| ground(cx).into_any_element()));
+        self
+    }
+
+    /// `ground` is what it lies on. Both are as large as the tile is at every moment. `content` begins with what there is
+    /// room for in the end, see [`Grid::size`].
     pub fn tile(
         mut self,
         id: impl Into<SharedString>,
@@ -271,11 +292,12 @@ type Wanted = (SharedString, Cell, [f32; 4]);
 
 impl Known {
     /// Goes on to this moment, and tells where everything is and how high all of it.
-    fn go_on(&mut self, wanted: &[Wanted], high: f32, grid: Grid) -> (Vec<Moving>, Pixels) {
+    fn go_on(&mut self, wanted: &[Wanted], high: f32, grid: Grid) -> Laid {
         let springs = &mut self.springs;
         let is_first = self.grid.is_none();
         if self.grid.replace(grid) != Some(grid) {
             self.high = None;
+            self.tiles.retain(|known, _| wanted.iter().any(|(id, ..)| id == known));
             for (id, _, to) in wanted {
                 self.tiles.entry(id.clone()).and_modify(|tile| tile.now = to.map(Spring::at));
             }
@@ -299,19 +321,28 @@ impl Known {
             }
             tiles.insert(id.clone(), tile);
         }
+        let mut left = Vec::new();
+        for (id, mut tile) in self.tiles.drain() {
+            if springs.send(&mut tile.light, 0., LEAVES, 0.01) > 0. {
+                left.push(tile);
+                tiles.insert(id, tile);
+            }
+        }
         self.tiles = tiles;
-        (wanted.iter().map(|(id, ..)| self.tiles[id]).collect(), px(high))
+        Laid { places: wanted.iter().map(|(id, ..)| self.tiles[id]).collect(), left, high: px(high) }
     }
 }
 
 pub struct Laid {
     places: Vec<Moving>,
+    /// Where those are that have just gone.
+    left: Vec<Moving>,
     high: Pixels,
 }
 
 impl Element for Mosaic {
     type RequestLayoutState = Laid;
-    type PrepaintState = ();
+    type PrepaintState = Vec<AnyElement>;
 
     fn id(&self) -> Option<ElementId> {
         Some(self.id.clone())
@@ -353,16 +384,16 @@ impl Element for Mosaic {
             known.springs.end(window);
             (now, known)
         };
-        let (places, high) = match id {
+        let laid = match id {
             Some(id) => window.with_element_state(id, go_on),
             None => go_on(None, window).0,
         };
         let style = Style {
-            size: Size { width: self.whole.width.into(), height: high.into() },
+            size: Size { width: self.whole.width.into(), height: laid.high.into() },
             flex_shrink: 0.,
             ..Style::default()
         };
-        (window.request_layout(style, [], cx), Laid { places, high })
+        (window.request_layout(style, [], cx), laid)
     }
 
     fn prepaint(
@@ -373,13 +404,17 @@ impl Element for Mosaic {
         laid: &mut Laid,
         window: &mut Window,
         cx: &mut App,
-    ) {
+    ) -> Vec<AnyElement> {
         if let Some(id) = id {
             window.with_element_state(id, |known: Option<Known>, _| {
                 ((), Known { origin: bounds.origin, ..known.unwrap_or_default() })
             });
         }
         let base = if self.from_bottom { laid.high } else { px(0.) };
+        if let Some(origin) = &self.tells {
+            let above = if self.from_bottom { laid.high - self.whole.height } else { px(0.) };
+            origin.set(bounds.origin + gpui_kit::point(px(0.), above));
+        }
         for (tile, place) in self.tiles.iter_mut().zip(&laid.places) {
             let (now, light) = (place.bounds(), place.light.now().clamp(0., 1.));
             let whole = self.grid.size(tile.cell.across, tile.cell.down);
@@ -397,7 +432,7 @@ impl Element for Mosaic {
                         .left_0()
                         .size(relative(1.))
                         .when(!is_there, |this| this.overflow_hidden())
-                        .child(div().w(whole.width).h(whole.height).child(take(&mut tile.content))),
+                        .child(take(&mut tile.content)),
                 )
                 .into_any_element();
             tile.content.layout_as_root(now.size.map(AvailableSpace::Definite), window, cx);
@@ -405,6 +440,17 @@ impl Element for Mosaic {
             let origin = bounds.origin + now.origin + gpui_kit::point(px(0.), base + rises);
             tile.content.prepaint_at(origin, window, cx);
         }
+        let Some(ground) = &self.leaves else { return Vec::new() };
+        let left = laid.left.iter().map(|place| {
+            let (now, light) = (place.bounds(), place.light.now().clamp(0., 1.));
+            let smaller = now.size.map(|side| side * (SHRINKS * (1. - light)));
+            let mut element = div().relative().size_full().opacity(light).child(ground(cx)).into_any_element();
+            element.layout_as_root((now.size - smaller).map(AvailableSpace::Definite), window, cx);
+            let middle = gpui_kit::point(smaller.width / 2., smaller.height / 2. + base);
+            element.prepaint_at(bounds.origin + now.origin + middle, window, cx);
+            element
+        });
+        left.collect()
     }
 
     fn paint(
@@ -413,10 +459,12 @@ impl Element for Mosaic {
         _: Option<&InspectorElementId>,
         _: Bounds<Pixels>,
         _: &mut Laid,
-        (): &mut (),
+        left: &mut Vec<AnyElement>,
         window: &mut Window,
         cx: &mut App,
     ) {
+        // The others go over them.
+        left.iter_mut().for_each(|tile| tile.paint(window, cx));
         for tile in &mut self.tiles {
             tile.content.paint(window, cx);
         }
@@ -453,7 +501,7 @@ mod tests {
         let page = |tiles: &[&[Shape]], columns| draw(&fill_page(tiles, columns, 4, &[]));
         assert_eq!(page(&[DAY, TALL, TALL, WORDS, SMALL, SMALL], 4), "aabc aabc ddef");
         assert_eq!(page(&[SMALL], 4), "aa", "one alone is not as wide as the page");
-        assert_eq!(page(&[DAY, TALL], 4), "aab aab");
+        assert_eq!(page(&[DAY, TALL], 4), "aabb aabb");
         assert_eq!(page(&[], 4), "");
         for columns in 1..=MOST_COLUMNS {
             for count in 1..=9 {

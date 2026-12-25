@@ -52,9 +52,10 @@ pub fn upcoming(everybody: &Entity<Everybody>, beside: Beside, room: Size<Pixels
     let ahead = ahead(known, &now, beside.has_tasks);
     let days = by_day(known, &ahead, &now);
     let across = ((inside.width / DAY).floor() as usize).min(DAYS);
-    if is_tall && across > 2 && days.len() > 1 {
+    if is_tall && across > 1 && days.len() > 1 && beside.line.is_none() {
         let most = lines(inside.height - TILE_NAME, high(EVENT));
-        let days = days.into_iter().take(across).map(|day| column(day, most, &now, cx));
+        let days = days.into_iter().take(across).enumerate();
+        let days = days.map(|(index, day)| column(day, index == 0, most, &now, cx));
         let days = div().flex().gap(px(20.)).children(days.collect::<Vec<_>>());
         return Some(tile("Upcoming events", now.date()).child(days).into_any_element());
     }
@@ -157,7 +158,7 @@ fn by_day(known: &Known, ahead: &[&Occurrence], now: &ZonedDateTime) -> Vec<Day>
     days
 }
 
-fn column(Day { date, found }: Day, most: usize, now: &ZonedDateTime, cx: &App) -> Div {
+fn column(Day { date, found }: Day, is_first: bool, most: usize, now: &ZonedDateTime, cx: &App) -> Div {
     let style = cx.style();
     let c = &style.colors;
     let name = words::day(date, now.date());
@@ -168,7 +169,7 @@ fn column(Day { date, found }: Day, most: usize, now: &ZonedDateTime, cx: &App) 
         .aria_label(name.clone())
         .flex()
         .flex_none()
-        .items_baseline()
+        .items_center()
         .gap(px(8.))
         .h(TILE_NAME)
         .mb(px(6.))
@@ -178,6 +179,7 @@ fn column(Day { date, found }: Day, most: usize, now: &ZonedDateTime, cx: &App) 
             cx.stop_propagation();
             show_day(date, cx);
         })
+        .when(is_first, |this| this.child(CALENDAR.icon.size(px(18.)).painted()))
         .child(div().flex_none().letters(style.metrics.body).font_weight(FontWeight::SEMIBOLD).child(name))
         .when(left > 0, |this| this.child(div().text_caption(&style).child(format!("{left} more"))));
     let rows = found.into_iter().take(most).enumerate().map(|(index, found)| {

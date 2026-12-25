@@ -384,10 +384,7 @@ impl Situation {
             ),
             (format!("{} things in front", front.len()), (fits.min(3)..=6).contains(&front.len())),
             ("one more thing is large at most".into(), large <= 1),
-            (
-                "at most four are medium".into(),
-                front.iter().filter(|pick| pick.size == Medium).count() <= 4,
-            ),
+            ("at most four are medium".into(), front.iter().filter(|pick| pick.size == Medium).count() <= 4),
             ("every reason is said briefly".into(), front.iter().all(|pick| (2..=WORDS).contains(&words(pick)))),
             ("nothing without anything to see".into(), front.iter().all(|pick| worth(pick) > Some(Little))),
         ];

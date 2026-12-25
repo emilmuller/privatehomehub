@@ -14,8 +14,11 @@ use hub_ui::{ActiveStyle, HomeTile, Icon, Outlook, StyledText, outlook, sign, ti
 use jiff::{Timestamp, ZonedDateTime};
 use uuid::Uuid;
 
-use super::{Home, NARROW, WIDE};
+use super::{Home, NARROW};
 use crate::{locate, pages::PEOPLE};
+
+/// In a window as wide as this, the greeting is larger.
+const WIDE: Pixels = px(1500.);
 
 /// The same for as long as it is on the page.
 pub fn name(thing: &HomeThing) -> SharedString {

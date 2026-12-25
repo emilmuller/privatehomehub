@@ -112,13 +112,19 @@ impl Table {
         self.wishes.get(&key(&offer.thing)).copied().unwrap_or_default()
     }
 
+    /// Whether it goes behind everything else, and not beside it.
+    fn goes_behind(&self, offer: &Offer) -> bool {
+        self.wish(offer).size.unwrap_or(offer.sizes[0]) == HomeSize::Background
+    }
+
     /// The choice without a model. What matters most comes first, and what is there already stays where it is.
     pub fn by_rules(&self) -> Vec<Pick> {
         let before =
             |offer: &Offer| self.last.picks.iter().position(|pick| pick.key == offer.key()).unwrap_or(usize::MAX);
         // What is dangerous has its place already, see `settle`.
         let is_wanted = |offer: &&Offer| self.wish(offer).show != Some(false) && offer.worth < Worth::Danger;
-        let mut offers: Vec<&Offer> = self.offers.iter().filter(|offer| !offer.is_behind()).filter(is_wanted).collect();
+        let mut offers: Vec<&Offer> =
+            self.offers.iter().filter(|offer| !self.goes_behind(offer)).filter(is_wanted).collect();
         // The day itself is what people begin with. What cannot wait stands right beside it.
         let worth = |offer: &Offer| match offer.worth {
             _ if offer.thing.kind == HomeKind::Day => 0,
@@ -130,9 +136,15 @@ impl Table {
         };
         offers.sort_by_key(|offer| (worth(offer), before(offer)));
         let enough = offers.iter().filter(|offer| offer.worth > Worth::Little).count() >= 3;
+        offers.retain(|offer| !enough || offer.worth > Worth::Little);
+        while offers.len() > MOST {
+            // Whoever gives something a size wants to look at it.
+            let spare = offers.iter().rposition(|offer| self.wish(offer).size.is_none());
+            offers.remove(spare.unwrap_or(MOST));
+        }
         let mut medium = 0;
         let mut picks: Vec<Pick> = Vec::new();
-        for offer in offers.into_iter().filter(|offer| !enough || offer.worth > Worth::Little).take(MOST) {
+        for offer in offers {
             let mut size = offer.sizes[0];
             if size == HomeSize::Medium {
                 medium += 1;
@@ -150,9 +162,8 @@ impl Table {
     fn background(&self, placed: &[HomePlaced]) -> Option<&Offer> {
         let before = |offer: &Offer| self.last.picks.iter().any(|pick| pick.key == offer.key() && pick.is_behind());
         let is_free = |offer: &&Offer| placed.iter().all(|placed| placed.thing != offer.thing);
-        let offers = self.offers.iter().filter(|offer| offer.is_behind() && self.wish(offer).show != Some(false));
-        let size = |offer: &Offer| self.wish(offer).size.unwrap_or(HomeSize::Background);
-        let offers = offers.filter(is_free).filter(|offer| size(offer) == HomeSize::Background);
+        let offers = self.offers.iter().filter(|offer| self.goes_behind(offer) && self.wish(offer).show != Some(false));
+        let offers = offers.filter(is_free);
         offers.min_by_key(|offer| (std::cmp::Reverse(offer.worth), !before(offer)))
     }
 
@@ -164,7 +175,7 @@ impl Table {
         let is_news = |offer: &&Offer| self.last.worth.get(&offer.key()).is_none_or(|worth| offer.worth > *worth);
         let is_there = |offer: &&Offer| self.last.picks.iter().any(|pick| pick.key == offer.key());
         let is_open = |offer: &&Offer| offer.worth > Worth::Usual && offer.worth < Worth::Danger;
-        let news = self.offers.iter().filter(is_open).filter(|offer| !offer.is_behind());
+        let news = self.offers.iter().filter(is_open).filter(|offer| !self.goes_behind(offer));
         let news = news.filter(is_news).filter(|offer| !is_there(offer));
         let (first, last): (Vec<&Offer>, Vec<&Offer>) = news.partition(|offer| offer.worth > Worth::Useful);
         let kept = self.last.picks.iter().map(|pick| {
@@ -256,8 +267,10 @@ impl Table {
             placed.into_iter().partition(|placed| placed.size == HomeSize::Background);
         let mut many = front.len();
         while many > MOST {
-            // The last one that nobody asked for.
-            let spare = front.iter().rposition(|placed| !placed.urgent && placed.wish.show != Some(true));
+            // The last one that nobody asked for, and rather one that nobody gave a size.
+            let is_spare = |placed: &HomePlaced| !placed.urgent && placed.wish.show != Some(true);
+            let is_left_alone = |placed: &HomePlaced| is_spare(placed) && placed.wish.size.is_none();
+            let spare = front.iter().rposition(is_left_alone).or_else(|| front.iter().rposition(is_spare));
             let Some(spare) = spare else { break };
             front.remove(spare);
             many -= 1;
@@ -285,7 +298,7 @@ impl Table {
             name: offer.name.clone(),
             why: match offer.worth {
                 _ if self.wish(offer).show == Some(false) => "You chose to never show it",
-                _ if offer.is_behind() && has_background => "Something else is in the background",
+                _ if self.goes_behind(offer) && has_background => "Something else is in the background",
                 _ if offer.is_told => "Something else on Home already says it",
                 Worth::Little => "There's little to see in it right now",
                 _ => "Other things matter more right now",

@@ -1,7 +1,7 @@
 //! The weather on Home, in as much room as there is for it.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ClickEvent, Div, FontWeight, Pixels, Size, Window, div, px};
+use gpui_kit::{AnyElement, App, ClickEvent, Div, FontWeight, Pixels, Size, Window, div, px, size};
 use hub_app::go_to;
 use hub_client::protocol::weather::{Forecast, WeatherDay, WeatherHour};
 use hub_ui::{ActiveStyle, HomeTile, StyledText, TILE_NAME, high, large_number, region, tile_figure, tile_name, wide};
@@ -16,6 +16,10 @@ const DAY: f32 = 30.;
 /// With this much room, there is more beside how it is now: the hours in a low tile, the days in a high one.
 const BESIDE: Pixels = px(300.);
 const DAYS: Pixels = px(400.);
+/// How it is now has a picture as well.
+const PICTURE: Pixels = px(250.);
+/// How cold and warm a day gets is drawn, too.
+const SPAN: Pixels = px(188.);
 
 /// None without a forecast for this moment.
 pub fn on_home(forecast: &Forecast, room: Size<Pixels>, cx: &App) -> Option<AnyElement> {
@@ -48,17 +52,17 @@ pub fn on_home(forecast: &Forecast, room: Size<Pixels>, cx: &App) -> Option<AnyE
         .min_w_0()
         .child(div().text_strong(&style).line_clamp(2).text_ellipsis().child(sky))
         .child(div().text_caption(&style).line_clamp(2).text_ellipsis().child(coming));
+    let has_days = inside.width >= DAYS;
+    let left = if has_days { ((inside.width - px(28.)) * 0.58).floor() } else { inside.width };
     let now_is = div()
         .flex()
         .flex_none()
         .items_center()
         .gap(px(12.))
-        .h(high(56.))
+        .min_h(high(56.))
         .child(large_number(warmth, px(40.), cx))
         .child(said)
-        .when(inside.width >= px(230.), |this| this.child(div().flex_none().child(icon(38.))));
-    let has_days = inside.width >= DAYS;
-    let left = if has_days { ((inside.width - px(28.)) * 0.58).floor() } else { inside.width };
+        .when(left >= PICTURE, |this| this.child(div().flex_none().child(icon(38.))));
     let side = div()
         .flex()
         .flex_col()
@@ -67,7 +71,10 @@ pub fn on_home(forecast: &Forecast, room: Size<Pixels>, cx: &App) -> Option<AnyE
         .child(div().flex_1())
         .child(hours(forecast, now, &zone, left, cx))
         .child(div().flex_1());
-    let days = has_days.then(|| days(forecast, now, &zone, inside.height - TILE_NAME - px(8.), cx).flex_1().min_w_0());
+    let days = has_days.then(|| {
+        let room = size(inside.width - px(28.) - left, inside.height - TILE_NAME - px(8.));
+        days(forecast, now, &zone, room, cx).flex_1().min_w_0()
+    });
     Some(
         tile.child(tile_name(WEATHER.icon, "Weather", None, cx))
             .child(div().flex().flex_1().min_h_0().gap(px(28.)).child(side.flex_none().w(left)).children(days))
@@ -97,10 +104,10 @@ fn hours(forecast: &Forecast, now: Timestamp, zone: &TimeZone, width: Pixels, cx
 }
 
 /// The next days, one below the other, with how cold and how warm each of them gets.
-fn days(forecast: &Forecast, now: Timestamp, zone: &TimeZone, height: Pixels, cx: &App) -> Div {
+fn days(forecast: &Forecast, now: Timestamp, zone: &TimeZone, room: Size<Pixels>, cx: &App) -> Div {
     let style = cx.style();
     let today = zone.to_datetime(now).date();
-    let count = (height / high(DAY)).floor().max(1.) as usize;
+    let count = (room.height / high(DAY)).floor().max(1.) as usize;
     let days: Vec<&WeatherDay> = forecast.days.iter().filter(|day| day.day > today).take(count).collect();
     let least = days.iter().map(|day| day.low).fold(f64::INFINITY, f64::min);
     let most = days.iter().map(|day| day.high).fold(f64::NEG_INFINITY, f64::max);
@@ -127,6 +134,7 @@ fn days(forecast: &Forecast, now: Timestamp, zone: &TimeZone, height: Pixels, cx
                 .rounded_full()
                 .bg(words::warmth((day.low + day.high) / 2., &style)),
         );
+        let span = if room.width >= SPAN { span } else { div().flex_1() };
         div()
             .flex()
             .flex_none()
