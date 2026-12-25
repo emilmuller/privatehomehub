@@ -5576,8 +5576,6 @@ dependencies = [
 [[package]]
 name = "gpui-fast-wgpu"
 version = "0.1.24"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7df1e27a9689cb0d26b5107473baacd1210dae6ef12913b98f5f253a683731e9"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -5585,6 +5583,7 @@ dependencies = [
  "etagere 0.3.1",
  "gpui-fast",
  "gpui_util",
+ "hub-glass",
  "itertools 0.14.0",
  "js-sys",
  "log",
@@ -7830,6 +7829,19 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
+]
+
+[[package]]
+name = "hub-glass"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bytemuck",
+ "image",
+ "naga",
+ "pollster 1.0.3",
+ "wgpu",
+ "windows 0.62.2",
 ]
 
 [[package]]

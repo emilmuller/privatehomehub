@@ -1,0 +1,139 @@
+//! What a pane is made of, in our words and in those of the shader.
+
+use bytemuck::{Pod, Zeroable};
+
+use crate::blur::halved;
+
+/// How a pane looks, whatever its size and wherever it is. Lengths are in pixels of the screen, colours are red, green,
+/// blue and alpha from 0 to 1, not multiplied with each other.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Glass {
+    /// Pixels for each unit of length, for lines that are as thin on every screen.
+    pub unit: f32,
+    /// The radius of each corner: upper left, upper right, lower right, lower left.
+    pub corners: [f32; 4],
+    /// How soft what is behind becomes, as the standard deviation of a blur.
+    pub blur: f32,
+    pub tint: [f32; 4],
+    /// What is behind it where the window has nothing, such as in a menu that reaches beyond the window.
+    pub ground: [f32; 4],
+    pub range: Range,
+    /// 1 leaves colours as they are, and more makes them more vivid.
+    pub vivid: f32,
+    /// How wide the rounded edge is.
+    pub bevel: f32,
+    /// How far the edge bends light.
+    pub bend: f32,
+    /// How far the edge takes the colours of light apart, as a share of `bend`.
+    pub apart: f32,
+    /// How much the edge shines, from 0 to 1.
+    pub shine: f32,
+    /// How dark the thin line around the glass is, which it needs in front of something as light as itself.
+    pub outline: f32,
+    pub shadow: Shadow,
+    pub light: Light,
+}
+
+/// How much of the light behind the glass comes through, as relative luminance. It is what the contrast of words is
+/// worked out from, so words that read well on both ends read well on everything.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Range {
+    /// All of it.
+    Whole,
+    /// Never more than this, for light words.
+    AtMost(f32),
+    /// Never less than this, for dark words.
+    AtLeast(f32),
+}
+
+/// The shadow of a pane. It is only around the glass, because one could see it through it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Shadow {
+    pub down: f32,
+    pub blur: f32,
+    /// How dark it is, from 0 to 1. Without this there is none.
+    pub dark: f32,
+}
+
+/// Light that falls on the glass, such as under the pointer.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Light {
+    /// Where, from the upper left corner of the pane.
+    pub at: [f32; 2],
+    pub reach: f32,
+    /// From 0 to 1. Without this there is none.
+    pub bright: f32,
+    pub color: [f32; 3],
+}
+
+/// One pane in one frame, as the shader wants it. Goes with `Pane` in `glass.wgsl`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub struct Pane {
+    pub(crate) place: [f32; 4],
+    clip: [f32; 4],
+    corners: [f32; 4],
+    tint: [f32; 4],
+    ground: [f32; 4],
+    tone: [f32; 4],
+    edge: [f32; 4],
+    shadow: [f32; 4],
+    light: [f32; 4],
+    glow: [f32; 4],
+    unit: [f32; 4],
+    pub(crate) room: [f32; 4],
+}
+
+impl Pane {
+    /// `place` and `clip` are left, top, right and bottom. `opacity` is how much there is of the glass while it comes or
+    /// goes.
+    pub fn new(glass: &Glass, place: [f32; 4], clip: [f32; 4], opacity: f32) -> Self {
+        let (most, least) = match glass.range {
+            Range::Whole => (1., 0.),
+            Range::AtMost(most) => (most, 0.),
+            Range::AtLeast(least) => (1., least),
+        };
+        let Shadow { down, blur, dark } = glass.shadow;
+        let Light { at, reach, bright, color } = glass.light;
+        Self {
+            place,
+            clip,
+            corners: glass.corners,
+            tint: glass.tint,
+            ground: glass.ground,
+            tone: [most, least, glass.vivid, halved(glass.blur)],
+            edge: [glass.bevel, glass.bend, glass.apart, glass.shine],
+            shadow: [down, blur.max(0.001), dark, glass.outline],
+            light: [at[0], at[1], reach, bright],
+            glow: [color[0], color[1], color[2], opacity],
+            unit: [glass.unit, 0., 0., 0.],
+            room: [0.; 4],
+        }
+    }
+
+    /// How many times what is behind has to be halved for this pane.
+    pub(crate) fn halves(&self) -> usize {
+        self.tone[3].ceil() as usize
+    }
+
+    /// The part of the window that can be seen through it, as left, top, right and bottom.
+    pub(crate) fn sees(&self) -> [f32; 4] {
+        let ([left, top, right, bottom], clip) = (self.place, self.clip);
+        // Taking colours apart looks a little further than the glass is large.
+        let over = self.edge[1] * self.edge[2] + 1.;
+        [
+            left.max(clip[0]) - over,
+            top.max(clip[1]) - over,
+            right.min(clip[2]) + over,
+            bottom.min(clip[3]) + over,
+        ]
+    }
+}
+
+/// What a picture is made half as large from. Goes with `Step` in `glass.wgsl`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub(crate) struct Step {
+    pub size: [f32; 2],
+    pub filled: [f32; 2],
+}

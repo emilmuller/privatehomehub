@@ -1,0 +1,30 @@
+[package]
+name = "hub-glass"
+description = "Glass that blurs and bends what is behind it"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bytemuck = { workspace = true, features = ["derive"] }
+
+[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
+wgpu.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = [
+    "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi_Common",
+] }
+
+[dev-dependencies]
+# Turns the shader into the language of Direct3D. The same version as in wgpu.
+naga = { version = "31.0.1", features = ["hlsl-out", "wgsl-in"] }
+
+[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dev-dependencies]
+pollster.workspace = true
+image.workspace = true
+
+[lints]
+workspace = true
