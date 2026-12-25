@@ -607,7 +607,7 @@ On Windows the app asks Windows for the hubs it knows of instead of listening it
 
 `homehub-background` is a small program without a window, the keeper. It starts `homehub-server` next to it with the settings it got itself, starts it again when it ends by itself, and takes care of updates. The hub notices when its keeper is gone, and stops then. `homehub-server autostart on` makes the system start the keeper: on Windows and on a Mac when the user signs in, on Linux as a service of systemd that belongs to the user and also runs when nobody is signed in. The owner has a switch for that in the app. `homehub-server stop` asks both to stop properly, over a pipe that only the same user can open.
 
-`homehub-test-home` listens on ports of its own (7444, and 7481 for other apps), so it can run next to a real hub. An app started with `HOMEHUB_SIGN_IN` goes there and keeps its files in a folder of its own.
+`homehub-test-home` listens on ports of its own (7444, and 7481 for other apps), so it can run next to a real hub. An app started with `HOMEHUB_SIGN_IN` goes there and keeps its files in a folder of its own. On Windows, an app that keeps its files apart (`HOMEHUB_SIGN_IN` or `HOMEHUB_APP_DATA`) says "Test copy" in every window and in the taskbar, so nobody takes it for the one they live with. `HOMEHUB_MARK` changes these words, on every system, and `HOMEHUB_MARK=off` takes them away.
 
 A hub that cannot start writes the reason into `trouble.txt` in its data folder, because nobody reads the log of a program without a window. An app on the same computer finds it with `hub_client::local_trouble`.
 

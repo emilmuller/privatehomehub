@@ -7,7 +7,7 @@ use hub_app::{
 use hub_ui::{
     Backdrop, Style,
     motion::{ARRIVE, PAGE, Rise, settle},
-    over_photo, set_night, show_window_menu,
+    over_photo, set_night, set_title, show_window_menu,
 };
 
 use crate::{
@@ -78,7 +78,7 @@ impl Desktop {
 
     fn home(backdrop: &Entity<Backdrop>, window: &mut Window, cx: &mut Context<Self>) -> Entity<Home> {
         show_window_menu(window, cx);
-        window.set_window_title(&cx.global::<Account>().me.hub.name.clone());
+        set_title(&cx.global::<Account>().me.hub.name.clone(), window);
         let backdrop = backdrop.clone();
         let home = cx.new(|cx| Home::new(backdrop, window, cx));
         cx.subscribe_in(&home, window, Self::go).detach();
@@ -131,7 +131,7 @@ impl Desktop {
 
     /// Back to the door. `ready` is done when whoever leaves has put their things away.
     pub fn to_the_door(&mut self, arrival: Arrival, ready: Task<()>, window: &mut Window, cx: &mut Context<Self>) {
-        window.set_window_title(crate::NAME);
+        set_title(crate::NAME, window);
         set_night(true, cx);
         let welcome = cx.new(|cx| Welcome::new(arrival, ready, window, cx));
         cx.subscribe_in(&welcome, window, Self::go).detach();

@@ -13,7 +13,7 @@ use hub_call_in::Waiting;
 use hub_calls::{CallView, Caller, Devices, Ending, Person, Place, Stage, Trouble};
 use hub_ui::{
     ActiveStyle, Avatar, Button, CAN_STAY_ON_TOP, Icon, Link, Picked, Sign, Style, StyledText, TitleBar,
-    app_window_options, by_night, colors_of, keep_on_top, motion::GLIDE, open_menu, pt, set_corner, smooth,
+    app_window_options, by_night, colors_of, keep_on_top, motion::GLIDE, open_menu, pt, set_corner, set_title, smooth,
 };
 
 use crate::{
@@ -216,7 +216,7 @@ impl CallWindow {
         if let Some((call, other, people, invited, waiting)) = active {
             if other != self.other {
                 let person = other.person.filter(|_| other.group.is_none());
-                window.set_window_title(other.title());
+                set_title(other.title(), window);
                 set_corner(Sign::Face { name: other.title().to_owned().into(), person }, window, cx);
                 self.other = other;
             }
