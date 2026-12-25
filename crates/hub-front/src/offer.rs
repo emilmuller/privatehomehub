@@ -34,6 +34,8 @@ pub struct Offer {
     pub worth: Worth,
     /// What somebody knows who has read it. Nobody has to read the same twice, see [`say_once`](crate::choose::say_once).
     pub tells: Vec<Thing>,
+    /// Another offer tells all of that already.
+    pub is_told: bool,
     /// The sizes it can have. Plain rules take the first one.
     pub sizes: &'static [HomeSize],
     /// When this person chose it elsewhere, such as a theme in the settings or a photo in the album. They expect to see
@@ -51,6 +53,7 @@ impl Offer {
             why: String::new(),
             worth: Worth::Usual,
             tells: Vec::new(),
+            is_told: false,
             sizes,
             chosen_at: None,
         }
