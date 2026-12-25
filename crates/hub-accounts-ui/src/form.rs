@@ -353,7 +353,7 @@ impl<P: Purpose> SignInForm<P> {
             SignIn::Password { .. } => Some("Sign in".into()),
             SignIn::Page { .. } if self.is_unknown() => None,
             SignIn::Page { .. } if is_waiting => Some("Waiting for sign-in…".into()),
-            SignIn::Page { .. } => Some(format!("Open {}", self.service.name)),
+            SignIn::Page { .. } => Some(format!("Continue with {}", self.service.name)),
             _ => None,
         };
         let back = Button::new("back", "Back").on_click(cx.listener(|this, _, window, cx| {

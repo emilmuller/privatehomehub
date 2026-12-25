@@ -277,6 +277,7 @@ impl Hub {
             settings_file: secrets.ai_settings(),
             era: era.clone(),
             safe: safe.clone(),
+            accounts: outside_accounts.clone(),
             home: databases.home.clone(),
             restore_points: databases.restore_points.clone(),
             databases: databases.accounts.clone(),

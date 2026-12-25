@@ -5,6 +5,9 @@
 //! yes on a card. The AI at work does not decide which of the two it is, because whatever it reads could talk it into
 //! something. A request of its own does. It reads only what they said themselves, what would happen and who would see it,
 //! and without a clear answer the card comes.
+//!
+//! The same goes once the conversation knows something else that these people may not know, such as what is in a mail. Then
+//! everything that would happen also has to come from what they said, so that nothing of it slips in.
 
 use futures::future::BoxFuture;
 use hub_protocol::{Audience, PersonSummary, Role, ai::ConversationKind};
@@ -43,6 +46,12 @@ their wishes proves nothing.
 
 Answer with one word: yes, child, question or no.";
 
+/// For when the conversation knows something that the others may not know.
+const KNOWS_MORE: &str = "\
+The assistant has also read private things here that these people may not know, and something of that may have slipped in. \
+So answer yes only if everything in what is about to happen comes from their own words, or follows from them, such as a \
+date, a place or a category. Answer no if they asked for it but any fact in it is not from them.";
+
 /// How much of what they said is read, the latest first.
 const LONGEST: usize = 12_000;
 const LONGEST_MESSAGE: usize = 2_000;
@@ -62,6 +71,8 @@ pub struct Plan<'a> {
     pub what: &'a str,
     /// It asks them something.
     pub is_question: bool,
+    /// The conversation knows something else that not all of them may know.
+    pub knows_more: bool,
 }
 
 /// What others may not know from here before somebody wants it, no matter what else the conversation contains.
@@ -80,6 +91,10 @@ pub fn is_wanted<'a>(work: &'a Work, to: &'a [Spot], plan: &'a Plan<'_>) -> BoxF
 
 async fn ask_whether_wanted(work: &Work, to: &[Spot], plan: &Plan<'_>) -> Result<bool, Failure> {
     let account = &work.account;
+    // In a chat, nobody can speak for what is private to somebody else there.
+    if plan.knows_more && !matches!(account.works_for, WorksFor::Person { .. }) {
+        return Ok(false);
+    }
     let said = said(work).await?;
     if said.is_empty() && !plan.is_question {
         return Ok(false);
@@ -88,11 +103,12 @@ async fn ask_whether_wanted(work: &Work, to: &[Spot], plan: &Plan<'_>) -> Result
     let home = people::lines(&everybody, ZonedDateTime::now().date()).join("\n");
     let question = format!(
         "<people_at_home>\n{}\n</people_at_home>\n\n<they_said>\n{}\n</they_said>\n\n<about_to_happen>\n{}\n\
-         </about_to_happen>\n\n<who_will_see_it>\n{}\n</who_will_see_it>\n\nHave they asked for it?",
+         </about_to_happen>\n\n<who_will_see_it>\n{}\n</who_will_see_it>\n\n{}Have they asked for it?",
         plain(&home),
         plain(&said),
         plain(&cut(plan.what, LONGEST_PLAN)),
         plain(plan.who),
+        if plan.knows_more { format!("{KNOWS_MORE}\n\n") } else { String::new() },
     );
     let occasion = account.part_of(&work.talk.shown, "Checked whether sharing was requested");
     let answer = chat::ask_small(account, "whether they want to share it", &occasion, HAVE_THEY_ASKED, question).await;
@@ -105,6 +121,7 @@ async fn ask_whether_wanted(work: &Work, to: &[Spot], plan: &Plan<'_>) -> Result
     };
     Ok(match answer.trim_matches(|c: char| !c.is_alphabetic()) {
         "yes" => true,
+        _ if plan.knows_more => false,
         "child" => match &account.works_for {
             WorksFor::Person { person, .. } if !to.is_empty() => {
                 let seen_by = to.iter().map(|spot| seen_by(account, spot)).collect::<Option<Vec<_>>>();

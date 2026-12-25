@@ -136,7 +136,7 @@ impl ModelArgs {
             price: self.price(&self.model)?,
             judge_price: self.price(judge)?,
             judge: Model {
-                endpoint: Endpoint { protocol: asks, base_url: self.address.clone(), api_key: key },
+                endpoint: Endpoint { protocol: asks, base_url: self.address.clone(), api_key: key, plan: false },
                 name: judge.clone(),
                 context_window: self.window,
                 max_output: 4000,

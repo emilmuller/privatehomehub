@@ -27,6 +27,7 @@ use crate::{
         self, Body, Books, CallState, Entry, Extras, Letter, NewLetter, Origin, Run, RunState, StoredCall, Talk,
         text_of,
     },
+    claims,
     context::{self, Scene, Seen},
     finds::CONVERSATIONS,
     hidden, ideas, initiative, journal,
@@ -161,6 +162,11 @@ impl Thread {
             return Ok(Next::Again);
         }
         if !is_my_turn {
+            if claims::is_untrue(&self.account, &talk, self.path()).await {
+                let remark = Body::Notice { text: show::nothing_changed(), note: String::new() };
+                self.append(&talk, vec![remark], async |_| Ok(())).await?;
+                return Ok(Next::Again);
+            }
             return self.finish(&talk, &run).await;
         }
         self.think(&talk, &run, news).await
@@ -549,7 +555,13 @@ impl Thread {
         let (problem, pause) = match error {
             Error::TooLong => return self.fail(talk, run, "The message is too long for this AI model").await,
             Error::Rejected(_) | Error::LimitReached => return self.fail(talk, run, &error.to_string()).await,
+            Error::NoCredit(_) if who.choice.plan => {
+                (format!("Your {provider} plan has reached its usage limit"), None)
+            }
             Error::NoCredit(_) => (format!("{provider} is out of credit"), None),
+            Error::NotAllowed(_) if who.choice.plan => {
+                (format!("You need to sign in to {provider} again under Settings > Assistant > Models"), None)
+            }
             Error::NotAllowed(_) => (format!("{provider} rejected the API key"), None),
             Error::Unreachable(_) => (format!("{provider} can't be reached"), Some(None)),
             Error::Unavailable { message, retry_after } => {

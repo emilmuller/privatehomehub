@@ -21,6 +21,8 @@ const DONE: &str = include_str!("signed_in.html");
 pub enum SignInFor {
     Calendars,
     Mail,
+    /// The AI of this person answers with a subscription that they have there.
+    Models,
 }
 
 /// Somebody is about to sign in somewhere else.
@@ -42,6 +44,7 @@ impl PageSignIn {
         let path = match what {
             SignInFor::Calendars => "/calendar/accounts/begin",
             SignInFor::Mail => "/mail/accounts/begin",
+            SignInFor::Models => "/ai/own/sign-in/begin",
         };
         let page = session.post(path, &wanted).await?;
         Ok(Self { listener, page })

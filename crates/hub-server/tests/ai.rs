@@ -126,6 +126,11 @@ impl Seen {
         self.last().ends_with("Have they asked for it?")
     }
 
+    /// Whether the hub wants to know if an answer after which nothing was changed is true.
+    fn is_about_a_claim(&self) -> bool {
+        self.last().ends_with("Does the answer claim something that no step did?")
+    }
+
     /// Whether the hub wants to know if somebody has to say yes to a step on a website.
     fn is_about_a_step(&self) -> bool {
         self.last().ends_with("Does it need a yes?")
@@ -138,11 +143,14 @@ struct FakeModel {
     seen: Arc<Mutex<Vec<Value>>>,
     /// What it says about sharing. Most tests are about something else, so they have always asked for it.
     shares: Arc<Mutex<&'static str>>,
+    /// The same once the conversation knows something that the others may not know.
+    shares_from_private: Arc<Mutex<&'static str>>,
 }
 
 /// Starts a model server and makes the hub use it.
 async fn model(owner: &Session, window: u32, script: impl Fn(&Seen) -> Say + Send + Sync + 'static) -> FakeModel {
-    let model = FakeModel { script: Arc::new(script), seen: Arc::default(), shares: Arc::new(Mutex::new("yes")) };
+    let [shares, shares_from_private] = ["yes", "no"].map(|word| Arc::new(Mutex::new(word)));
+    let model = FakeModel { script: Arc::new(script), seen: Arc::default(), shares, shares_from_private };
     let app = Router::new().route("/v1/chat/completions", post(answer)).with_state(model.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = format!("http://{}/v1", listener.local_addr().unwrap());
@@ -154,6 +162,7 @@ async fn model(owner: &Session, window: u32, script: impl Fn(&Seen) -> Say + Sen
             address: Some(address),
             key: Some("secret key".into()),
             has_key: true,
+            account: None,
         }],
         models: vec![AiModel {
             name: "Fake".into(),
@@ -201,11 +210,18 @@ async fn answer(State(model): State<FakeModel>, Json(request): Json<Value>) -> a
     let seen = Seen(request);
     let say = match () {
         () if seen.is_title() => say("A fitting title"),
+        () if seen.is_about_sharing() && seen.last().contains("has also read private things") => {
+            say(*model.shares_from_private.lock().unwrap())
+        }
         () if seen.is_about_sharing() => say(*model.shares.lock().unwrap()),
+        () if seen.is_about_a_claim() => say(if seen.last().contains("I have saved it") { "yes" } else { "no" }),
         () if seen.is_about_a_step() => say(if seen.last().contains("<name>Delete") { "yes" } else { "no" }),
         () => (model.script)(&seen),
     };
-    model.seen.lock().unwrap().push(seen.0);
+    // It comes after most answers, and what the tests count is something else.
+    if !seen.is_about_a_claim() {
+        model.seen.lock().unwrap().push(seen.0);
+    }
     if let Some((status, message)) = say.error {
         let status = axum::http::StatusCode::from_u16(status).unwrap();
         return (status, Json(json!({ "error": { "message": message } }))).into_response();
@@ -3661,6 +3677,38 @@ async fn an_answer_that_becomes_too_long_keeps_what_it_has() {
 }
 
 #[tokio::test]
+async fn an_answer_that_claims_what_was_not_done_is_noticed() {
+    let hub = TestHub::start().await;
+    let owner = owner(&hub).await;
+    let tea = json!({ "text": "Emil likes tea", "quote": "I like tea" });
+    model(&owner, 100_000, move |seen| match seen.last().as_str() {
+        _ if seen.last_is_result() => say("Now I have saved it."),
+        last if last.contains("nothing was changed") && seen.all().contains("this: I like tea") => {
+            call("remember", tea.clone())
+        }
+        // This one does not listen, and hears it only once.
+        _ => say("I have saved it."),
+    })
+    .await;
+    let ai = owner.ai();
+    let told = |details: &ConversationDetails| {
+        let notices = details.entries.iter().filter_map(|entry| match &entry.body {
+            EntryBody::Notice { text, .. } => Some(text),
+            _ => None,
+        });
+        notices.filter(|text| text.contains("nothing was changed")).count()
+    };
+    let remembered = async |what: &str| {
+        let id = new_chat(&ai).await;
+        ai.say(id, &format!("Remember this: {what}")).await.unwrap();
+        let details = until_idle(&ai, id).await;
+        (answers(&details), told(&details))
+    };
+    assert_eq!(remembered("I like tea").await, (vec!["I have saved it.".into(), "Now I have saved it.".into()], 1));
+    assert_eq!(remembered("I like cake").await, (vec!["I have saved it.".into(), "I have saved it.".into()], 1));
+}
+
+#[tokio::test]
 async fn it_sees_the_calendar_with_everything_that_repeats() {
     let hub = TestHub::start().await;
     let owner = owner(&hub).await;
@@ -3729,7 +3777,8 @@ async fn it_stops_at_the_limit_of_the_owner() {
     settings.monthly_dollars = Some(1);
     ai.change_settings(&settings).await.unwrap();
     let id = new_chat(&ai).await;
-    ai.say(id, "Hi").await.unwrap();
+    // Long enough to be a part of the price next to everything else that the model reads.
+    ai.say(id, &"Hi there! ".repeat(30)).await.unwrap();
     let details = until_idle(&ai, id).await;
     assert_eq!(details.conversation.problem, None);
     let EntryBody::Ai { made: Some(made), .. } = &details.entries.last().unwrap().body else { panic!("{details:?}") };
@@ -5248,7 +5297,7 @@ async fn others_see_what_somebody_asked_for_and_nothing_else() {
     for (tool, with) in &shared {
         assert!(next(&emil, chat, tool, with.clone()).await.is_err(), "{tool} {with}");
     }
-    // What stays with him needs no yes. In a chat of its own, because one that knows private things always asks.
+    // What stays with him needs no yes. In a chat of its own, because this one would know private things then.
     let own = new_chat(&emil.ai()).await;
     for (tool, with) in [
         ("change_data", row("private")),
@@ -5268,6 +5317,18 @@ async fn others_see_what_somebody_asked_for_and_nothing_else() {
     assert!(said.contains(&format!("My new customer is called {WORD}")), "{seen}");
     assert!(seen.contains(&format!("A message to Anna: Emil works on {WORD}")), "{seen}");
     assert!(seen.contains("They did not allow this: ") && seen.contains("Leo: child, looked after by "), "{seen}");
+
+    // One that knows them only goes on if he asked for exactly this, and never because of a child or a question.
+    let from_private = |word: &'static str| *model.shares_from_private.lock().unwrap() = word;
+    let dinner = json!({ "calendar": "Family", "title": "Dinner", "start": "2026-01-06T18:00" });
+    for word in ["no", "child", "question"] {
+        from_private(word);
+        assert!(next(&emil, own, "save_event", dinner.clone()).await.is_err(), "{word}");
+    }
+    from_private("yes");
+    let (text, failed) = next(&emil, own, "save_event", dinner).await.unwrap();
+    assert!(!failed, "{text}");
+    from_private("no");
 
     // What it knows of a child may go to whoever looks after the child, and a question may go to anybody at home.
     answers("child");

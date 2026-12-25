@@ -3,7 +3,7 @@
 //! - `source` is where an AI can come from, and `adding` connects it.
 //! - `models` is which ones there are, what each is for, and who steps in when one does not answer.
 //! - `services` is where they run, with their keys, and `limits` what they may cost and do.
-//! - `own` is what somebody brought for themselves. It uses the same parts.
+//! - `own` is what somebody brought for themselves. It uses the same parts, and `plan` for a subscription.
 //! - `web` is who searches the web when the models can't.
 //! - `search` is about the models that the search uses, and has nothing to do with the others.
 
@@ -11,6 +11,7 @@ mod adding;
 mod limits;
 mod models;
 mod own;
+mod plan;
 mod search;
 mod services;
 mod source;
@@ -25,6 +26,7 @@ use hub_client::{
     Error, Session,
     protocol::{
         PersonSummary, ProblemCode,
+        accounts::Service,
         ai::{AiProvider, AiSettings, AiSpending, AiTrouble, AiUses, ChosenBy, MyAiSpending},
     },
 };
@@ -35,12 +37,12 @@ use hub_ui::{
 
 use adding::Adding;
 use models::Details;
-pub use own::OWN_MODELS;
+pub use own::{OWN_COMPUTER, OWN_MODELS};
 use search::Search;
 use source::Source;
 use web::Choosing;
 
-use crate::uses::{Shown, list};
+use crate::uses::{Pays, Shown, list};
 
 /// Everything about the models, in the window with the settings.
 pub const MODELS: Section =
@@ -71,6 +73,8 @@ pub struct Setup {
     spending: Loaded<AiSpending>,
     /// What this person has cost. Only where it is about them.
     mine: Loaded<MyAiSpending>,
+    /// Where this person can use a subscription. Only where it is about them.
+    plans: Loaded<Vec<Service>>,
     /// Everyone at home, for the limits.
     people: Loaded<Vec<PersonSummary>>,
     uses: Loaded<AiUses>,
@@ -101,6 +105,9 @@ fn explain(error: &Error, cx: &mut App) -> SharedString {
     }
 }
 
+const WHAT_A_PROVIDER_GETS: &str = "A provider gets each question, together with what the assistant looks up to answer \
+                                    it, such as events or emails. With local AI, everything stays at home.";
+
 fn heading(title: &'static str, text: &'static str, cx: &App) -> impl IntoElement + use<> {
     let style = cx.style();
     div()
@@ -122,7 +129,8 @@ impl Setup {
     fn load(&self, cx: &mut Context<Self>) {
         let ai = Account::session(cx).ai();
         if self.place == Place::Own {
-            let costs = ai.clone();
+            let (costs, plans) = (ai.clone(), ai.clone());
+            Loaded::fetch(cx, |this: &mut Self| &mut this.plans, async move { plans.own_services().await });
             Loaded::fetch(cx, |this: &mut Self| &mut this.mine, async move { costs.my_spending().await });
             return Loaded::fetch(cx, |this: &mut Self| &mut this.settings, async move { ai.own_settings().await });
         }
@@ -216,6 +224,7 @@ impl Setup {
             settings: Loaded::Loading,
             spending: Loaded::Loading,
             mine: Loaded::Loading,
+            plans: Loaded::Loading,
             people: Loaded::Loading,
             uses: Loaded::Loading,
             troubles: Vec::new(),
@@ -324,7 +333,7 @@ impl Setup {
             uses,
             now: &uses.home,
             by: ChosenBy::Home,
-            models: settings.models.iter().map(|model| (model.name.clone(), false)).collect(),
+            models: settings.models.iter().map(|model| (model.name.clone(), Pays::Home)).collect(),
             spent: self.spending.ready().map(|spending| &spending.uses),
             on_pick: Rc::new(on_pick),
         };
@@ -385,15 +394,13 @@ impl Setup {
             let pair: Vec<_> = tiles.by_ref().take(2).collect();
             pairs.push(part(2. * WIDTH + GAP).flex_wrap().gap(px(GAP)).children(pair));
         }
-        let words = "A provider gets each question, together with what the assistant looks up to answer it, such as events \
-                     or emails. With local AI, everything stays at home.";
         div()
             .w_full()
             .flex()
             .flex_col()
             .gap(px(12.))
             .child(div().flex().flex_wrap().gap(px(GAP)).children(pairs))
-            .child(div().text_caption(&style).text_color(c.text_secondary).child(words))
+            .child(div().text_caption(&style).text_color(c.text_secondary).child(WHAT_A_PROVIDER_GETS))
     }
 
     fn trouble(&self) -> impl IntoElement + use<> {

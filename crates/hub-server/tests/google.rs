@@ -53,6 +53,7 @@ type Google = Arc<Mutex<Books>>;
 async fn page(State(google): State<Google>, Query(asked): Query<HashMap<String, String>>) -> Redirect {
     assert_eq!(asked["client_id"], "our-hub");
     assert_eq!((&*asked["response_type"], &*asked["code_challenge_method"]), ("code", "S256"));
+    assert_eq!(asked["prompt"], "select_account");
     google.lock().unwrap().challenge = asked["code_challenge"].clone();
     Redirect::to(&format!("{}/?state={}&code=yes", asked["redirect_uri"], asked["state"]))
 }
@@ -76,7 +77,7 @@ async fn token(State(google): State<Google>, body: String) -> Response {
     let access = format!("key-{}", google.grants.len());
     google.access.push(access.clone());
     let calendar = if google.unticked { "" } else { " https://www.googleapis.com/auth/calendar" };
-    let claims = BASE64URL_NOPAD.encode(json!({ "email": EMAIL }).to_string().as_bytes());
+    let claims = BASE64URL_NOPAD.encode(json!({ "email": EMAIL, "aud": "our-hub" }).to_string().as_bytes());
     let mut answer = json!({
         "access_token": access,
         "expires_in": 3600,
@@ -266,5 +267,5 @@ async fn signs_in_on_the_page_of_the_service() {
     has(&there, work, "Later").await;
 
     anna.remove_calendar_account(found.account.id).await.unwrap();
-    assert_eq!(google.lock().unwrap().given_back, ["token=for+later"]);
+    assert_eq!(google.lock().unwrap().given_back, ["token=for+later&token_type_hint=refresh_token"]);
 }

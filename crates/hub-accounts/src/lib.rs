@@ -29,6 +29,8 @@ pub use typed::{typed_name, typed_passwords};
 pub enum Part {
     Calendars,
     Mail,
+    /// The models that somebody has with a subscription.
+    Models,
 }
 
 /// What proves to a service who asks, for protocols other than the one of the web.

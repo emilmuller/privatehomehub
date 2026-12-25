@@ -12,6 +12,9 @@ pub struct Service {
     /// What the owner of the hub has to do once, before anybody can sign in on a page of the service.
     #[serde(default)]
     pub setup: Option<Setup>,
+    /// Where people see how much of their subscription they have used.
+    #[serde(default)]
+    pub usage: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
