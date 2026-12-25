@@ -497,7 +497,7 @@ pub struct Suggestion {
 pub const NOT_NOW: &str = "Not now";
 
 /// The [problem](Conversation::problem) of a conversation that goes on once the owner allows more money for the month.
-pub const BUDGET_USED_UP: &str = "This month's AI budget is used up";
+pub const LIMIT_REACHED: &str = "Monthly AI limit reached";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

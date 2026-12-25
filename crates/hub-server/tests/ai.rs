@@ -1566,6 +1566,14 @@ async fn it_keeps_doing_what_somebody_wrote_down() {
         task.runs[0].question.is_some() && task.runs[1..].iter().all(|run| run.state == ConversationState::Idle)
     };
     let task = until_task(&ai, "the question", |task| task.runs.len() == 4 && asks(task)).await;
+    // What it needed last time is there from the start this time.
+    let could_change = |event: &str| {
+        let seen: Vec<Seen> = model.seen.lock().unwrap().iter().cloned().map(Seen).collect();
+        let first = seen.iter().find(|seen| seen.last().contains("is due") && seen.last().contains(event)).unwrap();
+        let mut tools = first.0["tools"].as_array().unwrap().iter();
+        tools.any(|tool| tool["function"]["name"] == "change_data")
+    };
+    assert_eq!(["): Swimming", "): Dentist"].map(could_change), [false, true]);
     let dentist = &task.runs[0];
     assert_eq!((dentist.question.as_deref(), task.questions()), (Some("Need a card?"), 1));
     assert_eq!(task.runs[1].summary, "Someone else looks after the dentist.");
@@ -3359,7 +3367,7 @@ async fn it_stops_at_the_limit_of_the_owner() {
     ai.say(id, "Hi again").await.unwrap();
     let failed = until(&ai, id, "failed", |now| now.conversation.state == ConversationState::Failed).await;
     let problem = failed.conversation.problem.unwrap();
-    assert!(problem.contains("budget"), "{problem}");
+    assert!(problem.contains("limit"), "{problem}");
     assert_eq!(ai.spending().await.unwrap().dollars, spent.dollars);
 
     // What runs at home costs nothing and goes on.

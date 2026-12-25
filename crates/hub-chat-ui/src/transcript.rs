@@ -24,8 +24,8 @@ use hub_client::{
     Session,
     protocol::{
         ai::{
-            AiEvent, Answer, BUDGET_USED_UP, Begun, Call, ChatAnswer, ChatStep, Content, Conversation, ConversationChange,
-            ConversationKind, ConversationState, NewMessage, WaitsFor,
+            AiEvent, Answer, Begun, Call, ChatAnswer, ChatStep, Content, Conversation, ConversationChange,
+            ConversationKind, ConversationState, LIMIT_REACHED, NewMessage, WaitsFor,
             computer::{CommandState, RunningCommand},
         },
         projects::Project,
@@ -1675,10 +1675,10 @@ impl Transcript {
             return aside(Icon::Clock, problem, cx).into_any_element();
         }
         let (others, leaves) = self.others(cx);
-        let is_used_up = problem == BUDGET_USED_UP;
+        let is_limit = problem == LIMIT_REACHED;
         let may_raise = cx.global::<Account>().me.role.is_in_charge();
         let words = match leaves {
-            _ if is_used_up && !may_raise => format!("{problem}. An administrator can raise the limit."),
+            _ if is_limit && !may_raise => format!("{problem}. An administrator can raise the limit."),
             true => format!("{problem}. If you switch models, this chat is sent to a cloud provider."),
             false => problem.to_string(),
         };
@@ -1696,7 +1696,7 @@ impl Transcript {
                     .flex_wrap()
                     .gap(px(8.))
                     .pt(px(8.))
-                    .children((is_used_up && may_raise).then_some(raise))
+                    .children((is_limit && may_raise).then_some(raise))
                     .child(Button::new("go-on", "Try again").on_click(cx.listener(|this, _, _, cx| this.go_on(cx))))
                     .children(others),
             )

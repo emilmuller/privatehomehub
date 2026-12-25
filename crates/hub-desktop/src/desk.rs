@@ -11,7 +11,7 @@ use hub_app::{
     show_and, show_window, shown_in, usual_place,
 };
 use hub_screens_ui::{Screens, Whereabouts, section_thing};
-use hub_ui::close_dialogs;
+use hub_ui::{close_dialogs, scroll_to_place};
 
 use crate::{
     NAME,
@@ -229,6 +229,7 @@ fn go(goal: Goal, then: Option<Then>, cx: &mut App) {
         Goal::Part(id, name) => {
             let part = section(id).and_then(|section| section.parts.iter().find(|part| part.name == name));
             let enter = part.and_then(|part| part.enter).map(|enter| Box::new(enter) as Then);
+            scroll_to_place(name, cx);
             return go(Goal::Section(id), enter, cx);
         }
         Goal::Screen(id) => return go_to_program(Screens::all(cx).read(cx).whereabouts(id), then, cx),
