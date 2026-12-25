@@ -14,6 +14,7 @@ pub mod invited;
 mod items;
 mod meetings;
 mod outside;
+pub mod plan;
 mod provide;
 mod routes;
 mod series;
@@ -23,6 +24,7 @@ mod undo;
 mod world;
 
 pub use homes::between_homes;
+pub use hub_dates::describe;
 pub use provide::{Answer, Asked, Provided, Provider, Providers, Touched};
 pub use routes::{AREA, outside_router, router};
 

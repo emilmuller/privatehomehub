@@ -362,7 +362,7 @@ A user interface crate depends on `hub-app` and `hub-ui` and exports a `Section`
 - `PlaceSearch` finds a place on the map, and `SavedPlaces` offers those that are saved already below any field that asks for one.
 - `gpui-kit` brings the matching `gpui`. Never add `gpui` on its own.
 
-`HUB_STYLE=windows HUB_THEME=light cargo desktop` shows the app as it looks elsewhere. `HUB_WATCH=1` writes down when its windows stood still, for how long, and what happened around that (`watch.rs` in `hub-ui`). `hub_ui::mark` adds a line of your own.
+`HUB_STYLE=windows HUB_THEME=light cargo desktop` shows the app as it looks elsewhere. `HUB_WATCH=1` writes down when its windows stood still, for how long, what the app was busy with, and what happened around that (`watch` in `hub-ui`). On Windows it also names the functions that the app was in, including those of Windows and the graphics driver. `hub_ui::mark` adds a line of your own.
 
 ### What makes a page clear
 
@@ -414,7 +414,7 @@ Everything has one `Audience`: `Home`, `Private`, or a `Circle`, which is what p
 - **Who may hide it.** Whoever sees something can show it to more people. Only the person who added it can hide a file, a page or a single thing from others who see it. `entities.added_by` is filled in by the database itself.
 - **Administrators** look after accounts, devices and backups. They see nothing of a group or of someone else that they aren't part of.
 - **Details about people** (`hub-facts`) are what is looked up again: a personal number, an allergy, a shoe size. Each one is in the database of those who may know it, so two people can see different ones on the page of the same person. Longer stories are in [the wiki](#the-wiki). They never leave the home: `stays_here` in `hub-homes` refuses to share whatever reads them, such as a page or a calendar, and stops if a shared one begins to. Which tables that are comes from the program (`hub_home::reads`) and, when it runs, from PostgreSQL.
-- **The AI** decides for whom something is, see [The AI](#the-ai). It names people and groups as people do ("home", "private", "Anna", "Parents"), also in the actions of `use_hub`, and the hub asks before anybody sees more than they already may. An action that shows something names where the hub says who sees it so far (`Deed::so_far`), so the hub asks even in a chat that knows nothing about the thing yet.
+- **The AI** decides for whom something is, see [The AI](#the-ai). It names people and groups as people do ("home", "private", "Anna", "Parents"), also in the actions of the app, and the hub asks before anybody sees more than they already may. An action that shows something names where the hub says who sees it so far (`Deed::so_far`), so the hub asks even in a chat that knows nothing about the thing yet.
 
 ### Activity
 
@@ -1027,7 +1027,9 @@ Its answers there are `ChatAnswer`s (`answer.rs`): words, steps and pieces to us
 
 **Writing to people** (`post.rs`, `tools/message.rs`): from somebody's own conversation the AI can write into chats that both are in, and read them from when that person came in. Whoever shares no such chat gets the message in their own conversation with the AI, where the answer has its context. To other homes, and once the conversation knows something private, the hub shows the text and asks first. `hub-chat-ai` implements the trait `Chats` for this, because it is the part that can open letters.
 
-**Doing what people do in the app** (`deeds.rs`, the tool `use_hub`): a list with one line per route of the hub. The hub sends the request to itself (`hands.rs` in `hub-server`) in the name of the person the AI works for, so every rule about who may do what holds without being written twice. Each line says whether the deed only looks, can be taken back, or needs a yes every time. A new feature adds its lines, and a tool of its own only where the AI needs another form, such as many files at once.
+**Doing what people do in the app** (`deeds.rs`, the tools `use_people`, `use_calendars`, `use_app` and so on): a list with one line per route of the hub. The AI pays for every line it reads, so the list is split by topic (`PARTS`), and each topic is a tool. The hub sends the request to itself (`hands.rs` in `hub-server`) in the name of the person the AI works for, so every rule about who may do what holds without being written twice. Each line says whether the deed only looks, can be undone, or needs a yes every time. A new feature adds its lines, and a tool of its own only where the AI needs another form, such as many files at once.
+
+**Events** (`tools/event.rs`, `hub-calendar/src/plan.rs`): `save_event` and `delete_event` need no SQL and no knowledge of the tables. The calendar works out what a change means for an event that repeats and hands over statements, and these go the same way as SQL that the AI writes: the same people are asked, the same things can be undone, and the AI hears what it leads to.
 
 - What the AI remembers belongs to exactly the people who were there. When somebody joins, the chat gets a new `Room::memory`, so the AI cannot tell them what was said before they came.
 - If somebody at home is not in the chat, writing to `home` needs a yes from the chat, which a model recognises and code enforces.
