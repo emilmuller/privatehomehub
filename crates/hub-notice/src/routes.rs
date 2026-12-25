@@ -9,19 +9,22 @@ use hub_web::{ApiError, Body, Gate, SignedIn};
 
 use crate::{Here, NoticeError, Notices};
 
-pub fn router<S>() -> Router<S>
-where
-    S: Clone + Send + Sync + 'static,
-    Gate: FromRef<S>,
-    Notices: FromRef<S>,
-{
+/// What the routes work with.
+#[derive(Clone, FromRef)]
+struct RouterState {
+    gate: Gate,
+    notices: Notices,
+}
+
+pub fn router(gate: Gate, notices: Notices) -> Router {
     Router::new()
-        .route("/notices", get(notices))
+        .route("/notices", get(all_notices))
         .route("/notices/press", post(press))
         .route("/notices/take-back", post(take_back))
         .route("/notices/wave-off", post(wave_off))
         .route("/notices/bring-back", post(bring_back))
         .route("/notices/kinds", get(kinds).put(want))
+        .with_state(RouterState { gate, notices })
 }
 
 impl From<NoticeError> for ApiError {
@@ -37,7 +40,7 @@ impl From<NoticeError> for ApiError {
 
 type Reply<T> = Result<Json<T>, ApiError>;
 
-async fn notices(State(notices): State<Notices>, me: SignedIn, Query(here): Query<Here>) -> Reply<Vec<Notice>> {
+async fn all_notices(State(notices): State<Notices>, me: SignedIn, Query(here): Query<Here>) -> Reply<Vec<Notice>> {
     Ok(Json(notices.of(&here.asked(&me)?).await?))
 }
 

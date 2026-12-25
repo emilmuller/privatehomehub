@@ -17,17 +17,20 @@ use crate::{Contacts, ContactsError};
 /// Phones put a photo of everybody into the file.
 const LARGEST_FILE: usize = 64 * 1024 * 1024;
 
-pub fn router<S>() -> Router<S>
-where
-    S: Clone + Send + Sync + 'static,
-    Gate: FromRef<S>,
-    Contacts: FromRef<S>,
-{
+/// What the routes work with.
+#[derive(Clone, FromRef)]
+struct RouterState {
+    gate: Gate,
+    contacts: Contacts,
+}
+
+pub fn router(gate: Gate, contacts: Contacts) -> Router {
     Router::new()
         .route("/contacts", get(all))
         .route("/contacts/{id}", put(save).delete(remove))
         .route("/contacts/export/{audience}", get(export))
         .route("/contacts/import", post(import).layer(DefaultBodyLimit::max(LARGEST_FILE)))
+        .with_state(RouterState { gate, contacts })
 }
 
 impl From<ContactsError> for ApiError {

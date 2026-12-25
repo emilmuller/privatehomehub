@@ -21,12 +21,14 @@ use crate::{GuestWish, Messages, Sender};
 /// The door of a chat with hundreds of devices is a few megabytes.
 pub(crate) const LARGEST_LETTER: usize = 8 * 1024 * 1024;
 
-pub fn router<S>() -> Router<S>
-where
-    S: Clone + Send + Sync + 'static,
-    Gate: FromRef<S>,
-    Messages: FromRef<S>,
-{
+/// What the routes work with.
+#[derive(Clone, FromRef)]
+struct RouterState {
+    gate: Gate,
+    messages: Messages,
+}
+
+pub fn router(gate: Gate, messages: Messages) -> Router {
     Router::new()
         .route("/chats", get(chats).post(start))
         .route("/chats/contacts", get(contacts))
@@ -58,6 +60,7 @@ where
                 .route("/chats/{id}/files/{file}", get(file).put(keep_file).delete(take_back_file))
                 .layer(DefaultBodyLimit::disable()),
         )
+        .with_state(RouterState { gate, messages })
 }
 
 type Result<T> = std::result::Result<T, ApiError>;

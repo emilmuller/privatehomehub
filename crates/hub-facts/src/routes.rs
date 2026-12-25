@@ -11,13 +11,18 @@ use uuid::Uuid;
 
 use crate::{Facts, FactsError};
 
-pub fn router<S>() -> Router<S>
-where
-    S: Clone + Send + Sync + 'static,
-    Gate: FromRef<S>,
-    Facts: FromRef<S>,
-{
-    Router::new().route("/facts", get(about).post(add)).route("/facts/{id}", get(one).put(save).delete(remove))
+/// What the routes work with.
+#[derive(Clone, FromRef)]
+struct RouterState {
+    gate: Gate,
+    facts: Facts,
+}
+
+pub fn router(gate: Gate, facts: Facts) -> Router {
+    Router::new()
+        .route("/facts", get(about).post(add))
+        .route("/facts/{id}", get(one).put(save).delete(remove))
+        .with_state(RouterState { gate, facts })
 }
 
 impl From<FactsError> for ApiError {

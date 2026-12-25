@@ -527,9 +527,9 @@ impl Hub {
             passkeys: Arc::new(passkeys),
             about,
         };
-        let between_homes = app::between_homes(app.clone());
-        let outside = app::outside(app.clone()).into_make_service();
-        let router = app::router(app.clone());
+        let between_homes = app::between_homes(&app);
+        let outside = app::outside(&app).into_make_service();
+        let router = app::router(&app);
         let inside = Arc::new(Inside { router: router.clone(), vault: databases.vault.clone() });
         // Up to here nobody has used this hub, and none of its own work has begun. So this is the last moment at which
         // nothing would be lost if the version before had to come back.

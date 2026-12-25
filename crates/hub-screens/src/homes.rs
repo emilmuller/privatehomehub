@@ -121,13 +121,15 @@ async fn shown_by(reach: Reach<'_>, code: &str) -> Result<Vec<String>, ScreenErr
     Ok(all.into_iter().collect())
 }
 
-pub fn between_homes<S>() -> Router<S>
-where
-    S: Clone + Send + Sync + 'static,
-    Homes: FromRef<S>,
-    Screens: FromRef<S>,
-{
-    Router::new().route("/screens/{id}", post(visit))
+/// What the routes for other homes work with.
+#[derive(Clone, FromRef)]
+struct BetweenHomesState {
+    homes: Homes,
+    screens: Screens,
+}
+
+pub fn between_homes(homes: Homes, screens: Screens) -> Router {
+    Router::new().route("/screens/{id}", post(visit)).with_state(BetweenHomesState { homes, screens })
 }
 
 async fn visit(
