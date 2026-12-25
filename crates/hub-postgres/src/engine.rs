@@ -9,11 +9,14 @@ use std::{
 
 use anyhow::{Context, bail};
 use sqlx::postgres::{PgConnectOptions, PgSslMode};
-use tokio::process::Command;
+use tokio::{net::TcpStream, process::Command};
 
 use crate::install;
 
 const ADMIN: &str = "hub_admin";
+/// How PostgreSQL makes long values smaller. Left alone, it takes lz4 where it was built with that, and a hub from
+/// Windows could not be restored on a computer with Linux. This one is part of every PostgreSQL.
+const COMPRESSION: &str = "pglz";
 
 /// A running PostgreSQL that belongs to this hub.
 pub struct Engine {
@@ -91,7 +94,7 @@ impl Engine {
                     .with_context(|| format!("PostgreSQL {} is not here any more", version.trim()))?,
             };
             let engine = Self { home, data, admin: PgConnectOptions::new_without_pgpass(), stops: false };
-            if engine.pg_ctl(&["status"]).await.is_ok() {
+            if engine.running_port().await?.is_some() {
                 engine.pg_ctl(&["stop", "--mode=immediate", "--wait", "--timeout=60"]).await?;
             }
         }
@@ -121,6 +124,7 @@ impl Engine {
             // Sorting rules that are part of PostgreSQL. The ones from the operating system change with updates, which
             // damages indexes, and some Windows languages have names that PostgreSQL cannot handle.
             .args(["--encoding=UTF8", "--locale=C", "--locale-provider=builtin", "--builtin-locale=C.UTF-8"])
+            .args(["--set", &format!("default_toast_compression={COMPRESSION}")])
             .arg("--pwfile")
             .arg(password_file.path())
             .output()
@@ -151,6 +155,7 @@ impl Engine {
              wal_keep_size = '256MB'\n\
              lc_messages = 'C'\n\
              default_text_search_config = 'pg_catalog.english'\n\
+             default_toast_compression = '{COMPRESSION}'\n\
              password_encryption = 'scram-sha-256'\n"
         );
         fs::write(self.data.join("postgresql.conf"), config)?;
@@ -169,13 +174,30 @@ impl Engine {
 
     /// The port of a PostgreSQL that is already running on our data.
     async fn running_port(&self) -> anyhow::Result<Option<u16>> {
+        // Of a process that no system has.
+        const NOBODY: &str = "2147483647";
         if self.pg_ctl(&["status"]).await.is_err() {
             return Ok(None);
         }
-        // Written by PostgreSQL itself. The fourth line is the port.
-        let pid_file = fs::read_to_string(self.data.join("postmaster.pid"))?;
+        // Written by PostgreSQL itself. The first line is the number of its process and the fourth is the port.
+        let path = self.data.join("postmaster.pid");
+        let Ok(pid_file) = fs::read_to_string(&path) else { return Ok(None) };
         let port = pid_file.lines().nth(3).and_then(|line| line.trim().parse().ok());
-        port.map(Some).context("PostgreSQL is running, but its port is unknown")
+        let port: u16 = port.context("PostgreSQL is running, but its port is unknown")?;
+        // It listens from its first moment on.
+        for _ in 0..10 {
+            if TcpStream::connect((Ipv4Addr::LOCALHOST, port)).await.is_ok() {
+                return Ok(Some(port));
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        // After a power cut, the file is still there, and by now something else can have that number. Neither pg_ctl nor
+        // PostgreSQL would notice, and the hub would never start again. The rest of the file has to stay, because with
+        // it PostgreSQL makes sure that nothing else uses the data.
+        tracing::warn!("PostgreSQL was not stopped properly the last time");
+        let rest = pid_file.split_once('\n').map_or("", |(_, rest)| rest);
+        fs::write(&path, format!("{NOBODY}\n{rest}"))?;
+        Ok(None)
     }
 
     async fn pg_ctl(&self, arguments: &[&str]) -> anyhow::Result<()> {

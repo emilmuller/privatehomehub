@@ -40,6 +40,11 @@ impl Catalogue {
         Ok(names)
     }
 
+    /// How large each of them is.
+    pub async fn sizes(&self) -> Result<Vec<u64>> {
+        Ok(self.place.list("catalogue/").await?.into_iter().map(|(_, size)| size).collect())
+    }
+
     /// Writes the content to a file. Fails with [`Error::WrongKey`] if nothing of it opens, and with
     /// [`Error::Unsealable`] if only a part of it is damaged.
     pub async fn get(&self, name: &str, file: &Path) -> Result<()> {

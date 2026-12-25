@@ -1,5 +1,6 @@
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
+    io,
     sync::atomic::Ordering::Relaxed,
     time::{Duration, Instant},
 };
@@ -7,12 +8,12 @@ use std::{
 use anyhow::bail;
 use hub_blobs::{Archive, BlobId, Candidate, Catalogue, Error, Health, Inventory, Options, Speed, Store, Trouble};
 use hub_live::To;
-use hub_protocol::{BackupState, Era, PlaceConfig, Returning, notices::NOTICES};
+use hub_protocol::{Era, PlaceConfig, Returning, notices::NOTICES};
 use jiff::{SignedDuration, Timestamp, civil::Date, tz::TimeZone};
 use tempfile::TempPath;
 
 use crate::{
-    Backups, TOPIC, problem,
+    Backups, TOPIC, disks, problem,
     settings::Target,
     snapshot::{self, Name},
 };
@@ -24,6 +25,15 @@ const CHECK_DAYS: i64 = 30;
 const SNAPSHOT_AGE: SignedDuration = SignedDuration::from_hours(6);
 /// A hub that has not written to its backup for so long is gone, because it would have made a snapshot by now.
 const GONE: SignedDuration = SignedDuration::from_hours(7);
+
+/// Copying files between home and one place ends after this long, and the next run begins at once. So a first backup that
+/// takes days holds up neither the databases nor the other places.
+const SLICE: Duration = Duration::from_secs(30 * 60);
+/// Progress is not shown more often, because nobody could see a difference.
+const PAUSE: Duration = Duration::from_millis(700);
+/// Files leave room on a disk for this many snapshots, about as many as [`superfluous`] spares. Otherwise nothing but
+/// photos would be copied once a disk is full.
+const ROOM_FOR_SNAPSHOTS: u64 = 25;
 
 /// How much of what is normally far away may lie on the hub's disk, in bytes. Enough for the previews of some 30,000
 /// photos.
@@ -77,7 +87,8 @@ impl Home<'_> {
 }
 
 impl Backups {
-    pub(crate) async fn run(&self) -> anyhow::Result<()> {
+    /// Returns whether everything is done. If not, the next run goes on with it.
+    pub(crate) async fn run(&self) -> anyhow::Result<bool> {
         self.ensure_main_connected()?;
         let asked = self.0.asked.swap(false, Relaxed);
         let targets = self.settings().targets.clone();
@@ -97,17 +108,25 @@ impl Backups {
         for id in home.inventory.deleted.iter().filter(|id| present.contains(id)) {
             home.store.delete(id).await?;
         }
+        let mut is_checked = true;
         for Candidate { id, .. } in &home.inventory.blobs {
-            if !present.contains(id) || (home.is_due(id) && home.store.check(id).await? != Health::Good) {
+            // There is still time for this in the next run.
+            is_checked &= !self.0.hurry.load(Relaxed);
+            let is_damaged = async || Ok::<_, Error>(home.store.check(id).await? != Health::Good);
+            if !present.contains(id) || (is_checked && home.is_due(id) && is_damaged().await?) {
                 home.broken.insert(*id);
             }
         }
 
-        self.show_returning(&home, home.broken.len());
+        self.show_returning(&home);
+        let mut is_done = true;
         for mut target in targets {
             let is_asked_for = target.bring_back;
             target.state.problem = match self.copy_to(&mut target, &mut home).await {
-                Ok(()) => None,
+                Ok(is_all) => {
+                    is_done &= is_all;
+                    None
+                }
                 Err(error) => {
                     tracing::warn!("The backup to {} did not finish: {error:#}", target.name);
                     Some(problem(&error, &target.place))
@@ -126,7 +145,9 @@ impl Backups {
                 self.0.live.tell(To::Everyone, TOPIC);
             }
         }
-        *self.returning() = None;
+        if is_done {
+            *self.returning() = None;
+        }
 
         // Something that was deleted while this ran is not lost.
         let still: HashSet<BlobId> = self.inventory().await?.blobs.into_iter().map(|blob| blob.id).collect();
@@ -137,24 +158,44 @@ impl Backups {
         {
             let mut settings = self.settings();
             settings.lost = home.broken.len() as u64;
-            settings.checked_on = today;
+            if is_checked {
+                settings.checked_on = today;
+            }
             settings.save(&self.0.data)?;
             self.0.live.tell(To::Everyone, TOPIC);
         }
         files.redo_previews(&present).await?;
         files.store().tidy_cache(CACHE).await?;
-        Ok(())
+        Ok(is_done)
+    }
+
+    /// Whether it is time for the next run, for somebody who has copied files since then.
+    fn takes_a_break(&self, since: Instant) -> bool {
+        since.elapsed() > SLICE || self.0.hurry.load(Relaxed)
     }
 
     /// How many of the files that are missing at home are back, for the owner's page.
-    fn show_returning(&self, home: &Home<'_>, missing: usize) {
-        let left = home.broken.len();
-        let returning = (left > 0).then(|| Returning { done: (missing - left) as u64, total: missing as u64 });
-        *self.returning() = returning;
+    fn show_returning(&self, home: &Home<'_>) {
+        let left = home.broken.len() as u64;
+        {
+            let mut returning = self.returning();
+            // It may take more than one run.
+            let total = returning.map_or(left, |before| before.total.max(left));
+            *returning = (left > 0).then(|| Returning { done: total - left, total });
+        }
         self.0.live.tell(To::Everyone, TOPIC);
     }
 
-    async fn copy_to(&self, target: &mut Target, home: &mut Home<'_>) -> anyhow::Result<()> {
+    /// How far the copy in this place is. Saved at the end of the run.
+    fn show_state(&self, target: &Target) {
+        if let Some(shown) = self.settings().targets.iter_mut().find(|shown| shown.id == target.id) {
+            shown.state = target.state.clone();
+        }
+        self.0.live.tell(To::Everyone, TOPIC);
+    }
+
+    /// Returns whether everything is there.
+    async fn copy_to(&self, target: &mut Target, home: &mut Home<'_>) -> anyhow::Result<bool> {
         target.ensure_connected()?;
         if let PlaceConfig::Folder(folder) = &target.place {
             // After a restore, the hub is on another computer than when somebody added this place.
@@ -167,79 +208,97 @@ impl Backups {
             Turn::Later(_) if home.asked => Turn::Ours,
             turn => turn,
         };
-        let age = Timestamp::now().duration_since(target.state.databases_at.unwrap_or(Timestamp::UNIX_EPOCH));
-        let is_old = home.asked || target.revision != home.revision || age > SNAPSHOT_AGE;
-        let needs_snapshot = turn == Turn::Ours && is_old;
-        if needs_snapshot && home.snapshot.is_none() {
-            let Backups(inner) = self;
-            home.snapshot = Some(snapshot::make(&inner.data, &inner.era, inner.snapshots.as_ref(), &inner.key).await);
-            // It mentions files that were added in the meantime.
-            home.inventory = self.inventory().await?;
-        }
+        let is_ours = turn == Turn::Ours;
         target.state.waits_until = None;
-        if target.place.is_frozen() {
+        // First, because copying the files can take days, and without its entry in the database a file is worth nothing.
+        // A snapshot may mention files that are not here yet. If the hub is lost now, their names say what is missing.
+        let databases = match is_ours {
+            true => self.copy_databases(&catalogue, &names, target, home).await,
+            false => Ok(()),
+        };
+        let (is_back, is_copied) = if target.place.is_frozen() {
             let mut archive = Archive::open(&target.place, self.0.key.clone(), Options::default()).await?;
             self.take_out(&mut archive, target, home).await?;
-            if turn == Turn::Ours {
-                self.copy_bundles(&mut archive, target, home).await?;
-            }
+            (true, !is_ours || self.copy_bundles(&mut archive, target, home).await?)
         } else {
             let there = Store::open(&target.place, self.scratch()).await?;
             let copies = there.list().await?.into_iter().collect();
-            self.repair(&there, &copies, target, home).await?;
-            if turn == Turn::Ours {
-                self.copy_files(&there, copies, target, home).await?;
-            }
-        }
+            let is_back = self.repair(&there, &copies, target, home).await?;
+            (is_back, !is_ours || self.copy_files(&there, copies, &catalogue, target, home).await?)
+        };
+        databases?;
         match turn {
+            Turn::Ours if is_copied => target.state.succeeded_at = Some(Timestamp::now()),
             Turn::Ours => {}
             // It is not certain yet that everything is copied, so this is no success.
-            Turn::Later(from) => {
-                target.state.waits_until = Some(from);
-                return Ok(());
-            }
+            Turn::Later(from) => target.state.waits_until = Some(from),
             Turn::Theirs => bail!(
                 "Another hub was restored from this backup and uses it now. Turn that hub off and add this place again, \
                  or choose a different place"
             ),
         }
-        // Last, so that everything a snapshot mentions is there.
-        match &home.snapshot {
-            Some(Ok((name, file))) if needs_snapshot => {
-                catalogue.put(&name.to_string(), file).await?;
-                target.state.databases_at = Some(name.made);
-                target.revision.clone_from(&home.revision);
-                target.is_chosen = false;
-                let today = TimeZone::UTC.to_datetime(name.made).date();
-                for name in superfluous(&snapshot::names(&catalogue).await?, today) {
-                    catalogue.delete(&name.to_string()).await?;
-                }
-            }
-            Some(Err(error)) if needs_snapshot => match Trouble::of(error.as_ref()) {
-                Some(Trouble::Full) => bail!("The hub's own disk is full. Free up some space there"),
-                _ => bail!("Couldn't copy the databases: {error:#}"),
-            },
-            _ => {}
+        Ok(is_back && is_copied)
+    }
+
+    /// Stores a snapshot, unless the last one is still good enough.
+    async fn copy_databases(
+        &self,
+        catalogue: &Catalogue,
+        names: &[Name],
+        target: &mut Target,
+        home: &mut Home<'_>,
+    ) -> anyhow::Result<()> {
+        let age = Timestamp::now().duration_since(target.state.databases_at.unwrap_or(Timestamp::UNIX_EPOCH));
+        if !home.asked && target.revision == home.revision && age <= SNAPSHOT_AGE {
+            return Ok(());
         }
-        target.state.succeeded_at = Some(Timestamp::now());
+        if home.snapshot.is_none() {
+            let Backups(inner) = self;
+            home.snapshot = Some(snapshot::make(&inner.data, &inner.era, inner.snapshots.as_ref(), &inner.key).await);
+            // It mentions files that were added in the meantime.
+            home.inventory = self.inventory().await?;
+        }
+        let (name, file) = match &home.snapshot {
+            Some(Ok(snapshot)) => snapshot,
+            Some(Err(error)) if Trouble::of(error.as_ref()) == Some(Trouble::Full) => {
+                bail!("The hub's own disk is full. Free up some space there")
+            }
+            Some(Err(error)) => bail!("Couldn't copy the databases: {error:#}"),
+            None => return Ok(()),
+        };
+        // This makes room for the new one. Until that is there, the newest one stays in any case.
+        let today = TimeZone::UTC.to_datetime(name.made).date();
+        for old in superfluous(names, today).iter().filter(|old| names.last() != Some(old)) {
+            catalogue.delete(&old.to_string()).await?;
+        }
+        catalogue.put(&name.to_string(), file).await?;
+        target.state.databases_at = Some(name.made);
+        target.revision.clone_from(&home.revision);
+        target.is_chosen = false;
+        self.show_state(target);
         Ok(())
     }
 
     /// Gets files that are damaged or missing at home, the newest first, because those are the ones people look for.
+    /// Returns whether that is all this place can do.
     async fn repair(
         &self,
         there: &Store,
         copies: &HashMap<BlobId, u64>,
         target: &Target,
         home: &mut Home<'_>,
-    ) -> anyhow::Result<()> {
-        /// More often, nobody could see a difference.
-        const PAUSE: Duration = Duration::from_millis(700);
+    ) -> anyhow::Result<bool> {
+        let began = Instant::now();
         let mut wanted: Vec<Candidate> = home.inventory.blobs.clone();
         wanted.retain(|blob| home.broken.contains(&blob.id) && copies.contains_key(&blob.id));
         wanted.sort_by_key(|blob| std::cmp::Reverse(blob.added));
         let (missing, mut shown, mut back) = (home.broken.len(), Instant::now(), Vec::new());
+        let mut is_all = true;
         for Candidate { id, .. } in wanted {
+            if self.takes_a_break(began) {
+                is_all = false;
+                break;
+            }
             match home.store.repair_from(there, &id).await {
                 Ok(()) => {
                     home.broken.remove(&id);
@@ -250,7 +309,7 @@ impl Backups {
             }
             if shown.elapsed() > PAUSE {
                 shown = Instant::now();
-                self.show_returning(home, missing);
+                self.show_returning(home);
                 self.0.files.are_back(&std::mem::take(&mut back)).await?;
             }
         }
@@ -258,39 +317,83 @@ impl Backups {
         if home.broken.len() < missing {
             tracing::info!("Restored {} files from {}", missing - home.broken.len(), target.name);
         }
-        Ok(())
+        Ok(is_all)
     }
 
+    /// Returns whether all files are there.
     async fn copy_files(
         &self,
         there: &Store,
         mut copies: HashMap<BlobId, u64>,
+        catalogue: &Catalogue,
         target: &mut Target,
         home: &mut Home<'_>,
-    ) -> anyhow::Result<()> {
-        // Reading everything again is free on a disk, but not from a service.
-        let is_disk = matches!(target.place, PlaceConfig::Folder(_));
-        for Candidate { id, .. } in home.inventory.blobs.iter().filter(|blob| !home.broken.contains(&blob.id)) {
-            let copied = if !copies.contains_key(id) {
-                there.copy_from(home.store, id).await.map(drop)
-            } else if is_disk && home.is_due(id) && there.check(id).await? != Health::Good {
-                there.repair_from(home.store, id).await
-            } else {
-                continue;
-            };
-            match copied {
-                Ok(()) => drop(copies.insert(*id, there.sealed_len(id).await?)),
-                // Deleted a moment ago, or damaged, which the next check at home finds.
-                Err(Error::NotFound(_) | Error::Mismatch { .. }) => {}
-                Err(error) => return Err(error.into()),
-            }
-        }
+    ) -> anyhow::Result<bool> {
         for id in home.inventory.deleted.iter().filter(|id| copies.remove(id).is_some()) {
             there.delete(id).await?;
         }
-        (target.state.files, target.state.bytes, target.state.waiting) =
-            (copies.len() as u64, copies.values().sum(), 0);
-        Ok(())
+        let mut good: Vec<Candidate> = home.inventory.blobs.clone();
+        good.retain(|blob| !home.broken.contains(&blob.id));
+        let (old, mut new): (Vec<_>, Vec<_>) = good.into_iter().partition(|blob| copies.contains_key(&blob.id));
+        // Nobody else has the photos of today.
+        new.sort_by_key(|blob| std::cmp::Reverse(blob.added));
+
+        let mut room = match &target.place {
+            PlaceConfig::Folder(folder) => disks::free(&folder.path)?.unwrap_or(u64::MAX),
+            _ => u64::MAX,
+        };
+        let snapshots = catalogue.sizes().await?;
+        let largest = snapshots.iter().max().copied().unwrap_or_default();
+        room = room.saturating_sub((ROOM_FOR_SNAPSHOTS * largest).saturating_sub(snapshots.iter().sum()));
+
+        let (began, mut shown) = (Instant::now(), Instant::now());
+        let (mut copied, mut left) = (Ok(true), new.len() as u64);
+        for Candidate { id, .. } in &new {
+            if self.takes_a_break(began) {
+                copied = Ok(false);
+                break;
+            }
+            let one = async {
+                let len = home.store.sealed_len(id).await?;
+                if len > room {
+                    return Err(Error::Io(io::ErrorKind::StorageFull.into()));
+                }
+                there.copy_from(home.store, id).await?;
+                Ok(len)
+            };
+            match one.await {
+                Ok(len) => {
+                    copies.insert(*id, len);
+                    room -= len;
+                }
+                // Deleted a moment ago, or damaged, which the next check at home finds.
+                Err(Error::NotFound(_) | Error::Mismatch { .. }) => {}
+                Err(error) => {
+                    copied = Err(error.into());
+                    break;
+                }
+            }
+            left -= 1;
+            if shown.elapsed() > PAUSE {
+                shown = Instant::now();
+                target.state.problem = None;
+                target.count(&copies, left);
+                self.show_state(target);
+            }
+        }
+        target.count(&copies, left);
+        // Reading everything again is free on a disk, but not from a service.
+        if matches!(copied, Ok(true)) && matches!(target.place, PlaceConfig::Folder(_)) {
+            for Candidate { id, .. } in old.iter().filter(|blob| home.is_due(&blob.id)) {
+                if there.check(id).await? != Health::Good {
+                    match there.repair_from(home.store, id).await {
+                        Ok(()) | Err(Error::NotFound(_) | Error::Mismatch { .. }) => {}
+                        Err(error) => return Err(error.into()),
+                    }
+                }
+            }
+        }
+        copied
     }
 
     /// Gets lost files out of a frozen place, if the owner agreed to pay for it.
@@ -309,24 +412,24 @@ impl Backups {
         Ok(())
     }
 
+    /// Returns whether everything is there that is due.
     async fn copy_bundles(
         &self,
         archive: &mut Archive,
         target: &mut Target,
         home: &mut Home<'_>,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<bool> {
         let good: Vec<Candidate> =
             home.inventory.blobs.iter().filter(|blob| !home.broken.contains(&blob.id)).copied().collect();
         let now = Timestamp::now().as_second() as u64;
-        let report = archive.run(home.store, &good, now).await?;
-        archive.tidy(home.store, |id| !home.inventory.deleted.contains(id), now).await?;
-        target.state = BackupState {
-            files: archive.files() as u64,
-            bytes: archive.bytes(),
-            waiting: report.waiting as u64,
-            ..target.state.clone()
-        };
-        Ok(())
+        let began = Instant::now();
+        let report = archive.run(home.store, &good, now, || !self.takes_a_break(began)).await?;
+        if !report.is_cut_short {
+            archive.tidy(home.store, |id| !home.inventory.deleted.contains(id), now).await?;
+        }
+        (target.state.files, target.state.bytes, target.state.waiting) =
+            (archive.files() as u64, archive.bytes(), report.waiting as u64);
+        Ok(!report.is_cut_short)
     }
 }
 

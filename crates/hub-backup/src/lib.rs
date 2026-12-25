@@ -67,6 +67,8 @@ struct Inner {
     main: MainPlace,
     wake: Notify,
     running: AtomicBool,
+    /// Somebody waits for a run to begin, so the one that is going on should come to an end.
+    hurry: AtomicBool,
     /// Somebody wants a backup of how everything is right now.
     asked: AtomicBool,
     returning: Mutex<Option<Returning>>,
@@ -88,10 +90,23 @@ impl Backups {
     ) -> anyhow::Result<Self> {
         let settings = Mutex::new(Settings::load(&data)?);
         let main = MainPlace::open(&data)?;
-        let (wake, running, asked, returning) = Default::default();
-        let inner =
-            Inner { files, others, snapshots, key, era, data, settings, main, wake, running, asked, returning, live };
-        Ok(Self(Arc::new(inner)))
+        let (wake, running, hurry, asked, returning) = Default::default();
+        Ok(Self(Arc::new(Inner {
+            files,
+            others,
+            snapshots,
+            key,
+            era,
+            data,
+            settings,
+            main,
+            wake,
+            running,
+            hurry,
+            asked,
+            returning,
+            live,
+        })))
     }
 
     fn settings(&self) -> MutexGuard<'_, Settings> {
@@ -110,8 +125,13 @@ impl Backups {
     async fn keep_copying(&self) {
         loop {
             self.set_running(true);
-            if let Err(error) = self.run().await {
+            self.0.hurry.store(false, Relaxed);
+            let is_done = self.run().await.unwrap_or_else(|error| {
                 tracing::error!("The backup failed: {error:#}");
+                true
+            });
+            if !is_done || self.0.hurry.load(Relaxed) {
+                continue;
             }
             self.set_running(false);
             let _ = tokio::time::timeout(Duration::from_secs(60 * 60), self.0.wake.notified()).await;
@@ -133,6 +153,7 @@ impl Backups {
     fn run_now(&self) {
         // Set here as well, so that whoever asks right after this does not take the last run for this one.
         self.set_running(true);
+        self.0.hurry.store(true, Relaxed);
         self.0.wake.notify_one();
     }
 
