@@ -15,7 +15,7 @@ use uuid::Uuid;
 use crate::family::Family;
 
 /// What a calendar is filled with: in which week from this one, and what somebody would type on the Monday of it.
-type Plans = &'static [(i32, &'static str)];
+pub type Plans = &'static [(i32, &'static str)];
 
 const FAMILY: Plans = &[
     (-20, "Pizza night every Friday at 6pm"),
@@ -196,13 +196,13 @@ async fn weather(session: &Session, name: &str, place: Option<Location>) -> anyh
     add(session, Audience::Family, name, "#2F7FE0", Some("🌤"), content).await
 }
 
-async fn named(session: &Session, name: &str) -> anyhow::Result<Uuid> {
+pub async fn named(session: &Session, name: &str) -> anyhow::Result<Uuid> {
     let calendars = session.calendars().await?;
     let found = calendars.into_iter().find(|calendar| calendar.details.name == name);
     Ok(found.ok_or_else(|| anyhow::anyhow!("there is no calendar called {name}"))?.id)
 }
 
-async fn add(
+pub async fn add(
     session: &Session,
     audience: Audience,
     name: &str,
@@ -222,7 +222,7 @@ async fn add(
     Ok(session.add_calendar(&NewCalendar { audience, details }).await?.id)
 }
 
-async fn plan(session: &Session, calendar: Uuid, plans: Plans) -> anyhow::Result<()> {
+pub async fn plan(session: &Session, calendar: Uuid, plans: Plans) -> anyhow::Result<()> {
     let today = ZonedDateTime::now().date();
     let monday = today - i32::from(today.weekday().to_monday_zero_offset()).days();
     for (week, text) in plans {

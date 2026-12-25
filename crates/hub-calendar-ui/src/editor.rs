@@ -777,7 +777,7 @@ impl Editor {
             .flex()
             .flex_col()
             .gap(px(12.))
-            .child(Field::new(&self.typed, "Custom repeat").icon(Icon::Sparkle))
+            .child(Field::new(&self.typed, "Custom repeat").icon(Icon::Assistant))
             .child(
                 div()
                     .text_body(&style)

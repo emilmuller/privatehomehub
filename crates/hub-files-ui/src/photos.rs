@@ -25,8 +25,8 @@ use hub_client::{
 };
 use hub_talk_ui::Listener;
 use hub_ui::{
-    ActiveStyle, AfterClick, Avatar, Button, Edge, Field, Icon, Kind, Lasso, Lassoed, Notice, Picked, StyledText, Tone,
-    Toolbar, begin_lasso, close_dialog, give_up_lasso, is_searching, lasso, list_room, on_scrolled, open_menu,
+    ActiveStyle, AfterClick, Avatar, Button, Edge, Field, Icon, Kind, Lasso, Lassoed, Notice, Picked, Side, StyledText,
+    Tone, Toolbar, begin_lasso, close_dialog, give_up_lasso, is_searching, lasso, list_room, on_scrolled, open_menu,
     page_width, progress_ring, screen, side, side_item, side_title, smooth, switch, with_list,
 };
 use jiff::{Timestamp, ToSpan, civil::Date, tz::TimeZone};
@@ -735,7 +735,7 @@ impl Photos {
     }
 
     /// The places to go: everything over time, everybody, and the albums.
-    fn places(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn places(&self, window: &Window, cx: &mut Context<Self>) -> Side {
         let count = self.wall.ready().map(|wall| SharedString::from(words::count(wall.len() as u64)));
         let at = |is_here: bool, to: Showing, item: gpui_kit::Stateful<gpui_kit::Div>, cx: &mut Context<Self>| {
             item.when(!is_here, |this| {
@@ -810,7 +810,7 @@ impl Photos {
             }
         }
         let to = Showing::Order;
-        let item = side_item("order", Icon::Sparkle, "Auto-organize", None, is_exactly(&to), cx);
+        let item = side_item("order", Icon::Assistant, "Auto-organize", None, is_exactly(&to), cx);
         items.push(at(is_exactly(&to), to, item, cx));
         let content = div().size_full().flex().flex_col().child(side_title("Photos", div(), window, cx)).child(
             div()
@@ -1763,7 +1763,7 @@ impl Render for Photos {
         let page = page.child(self.uploads.clone()).children(self.viewer.clone());
         let page = drop_zone(page, self.uploads.clone(), None, true, cx);
         let screen = screen(self.toolbar(room, window, cx), page, cx);
-        let places = self.places(window, cx).into_any_element();
+        let places = self.places(window, cx);
         with_list(places, screen, AfterClick::Goes, window, cx)
     }
 }

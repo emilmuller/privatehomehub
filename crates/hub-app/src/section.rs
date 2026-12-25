@@ -96,8 +96,8 @@ pub struct Section {
     pub parts: &'static [Part],
 }
 
-/// What people look for by its own name although it is a part of a page, such as a view of the calendar. The search
-/// finds it.
+/// What people look for by its own name although it is a part of a page, such as a view of the calendar or a setting. The
+/// search finds it.
 #[derive(Clone, Copy)]
 pub struct Part {
     pub name: &'static str,

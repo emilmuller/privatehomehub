@@ -1,6 +1,6 @@
 //! What a picture is like, apart from what it shows.
 
-use image::{DynamicImage, GrayImage, imageops::FilterType};
+use image::{DynamicImage, GrayImage, Rgb, imageops::FilterType};
 
 /// Measured to find photos that go well with words and buttons on them.
 #[derive(Debug, Clone, PartialEq)]
@@ -11,6 +11,8 @@ pub struct Looks {
     pub unrest: f32,
     /// How light it is there, from 0 to 1.
     pub light: f32,
+    /// Where most is going on, as shares of the width and the height.
+    pub focus: (f32, f32),
     /// To recognise copies of it, see [`is_copy`]. Empty if there is no picture.
     pub print: Vec<u8>,
 }
@@ -41,7 +43,61 @@ pub fn looks(picture: &DynamicImage) -> Looks {
 
     let small = DynamicImage::from(gray).resize(240, 240, FilterType::Triangle).to_luma8();
     let (unrest, light) = corner(&small);
-    Looks { sharp: sharp.min(1.), unrest, light, print: print(picture) }
+    Looks { sharp: sharp.min(1.), unrest, light, focus: focus(picture), print: print(picture) }
+}
+
+/// Finds what somebody would look at first, without knowing what it is: fine edges, skin and strong colours. After the
+/// idea of <https://github.com/jwagner/smartcrop.js>, but for one point that goes with a frame of any shape.
+fn focus(picture: &DynamicImage) -> (f32, f32) {
+    let small = picture.resize(96, 96, FilterType::Triangle).to_rgb8();
+    let (width, height) = (small.width(), small.height());
+    let light = |x: u32, y: u32| {
+        let [red, green, blue] = small[(x.min(width - 1), y.min(height - 1))].0.map(f32::from);
+        (0.299 * red + 0.587 * green + 0.114 * blue) / 255.
+    };
+    let (mut across, mut down) = (vec![0.; width as usize], vec![0.; height as usize]);
+    for (x, y, pixel) in small.enumerate_pixels() {
+        let around = [light(x.saturating_sub(1), y), light(x + 1, y), light(x, y.saturating_sub(1)), light(x, y + 1)];
+        let edge = (4. * light(x, y) - around.iter().sum::<f32>()).abs().min(1.);
+        let interest = edge + 0.5 * skin(pixel) + 0.15 * colour(pixel);
+        across[x as usize] += interest;
+        down[y as usize] += interest;
+    }
+    // Most people put what matters in the middle, and heads above it.
+    (densest(&across, 0.5), densest(&down, 0.45))
+}
+
+/// Around which place the most is, as a share of the length. If it is the same everywhere, that is `usual`.
+fn densest(line: &[f32], usual: f32) -> f32 {
+    const REACH: f32 = 0.3;
+    let place = |at: usize| (at as f32 + 0.5) / line.len() as f32;
+    let around = |middle: f32| {
+        let near =
+            line.iter().enumerate().map(|(at, much)| much * (1. - ((place(at) - middle) / REACH).powi(2)).max(0.));
+        near.sum::<f32>() * (1. - 0.5 * (middle - usual).abs())
+    };
+    let places = (0..line.len()).map(place).map(|at| (at, around(at)));
+    let best = places
+        .max_by(|(a, much), (b, more)| much.total_cmp(more).then((b - usual).abs().total_cmp(&(a - usual).abs())));
+    best.filter(|(_, much)| *much > 0.).map_or(usual, |(at, _)| at)
+}
+
+/// How close a colour is to that of skin, light or dark, from 0 to 1.
+fn skin(pixel: &Rgb<u8>) -> f32 {
+    const SKIN: [f32; 3] = [0.78, 0.57, 0.44];
+    let rgb = pixel.0.map(|part| f32::from(part) / 255.);
+    let long = rgb.iter().map(|part| part * part).sum::<f32>().sqrt();
+    if long < 0.2 {
+        return 0.;
+    }
+    let off = rgb.iter().zip(SKIN).map(|(part, skin)| (part / long - skin / 1.062).powi(2)).sum::<f32>().sqrt();
+    (1. - off / 0.2).max(0.)
+}
+
+fn colour(pixel: &Rgb<u8>) -> f32 {
+    let (most, least) = (pixel.0.iter().max(), pixel.0.iter().min());
+    let (most, least) = (most.map_or(0., |it| f32::from(*it)), least.map_or(0., |it| f32::from(*it)));
+    if most < 30. { 0. } else { ((most - least) / most - 0.4).max(0.) / 0.6 }
 }
 
 /// The picture in a few squares: first how light they are, then their colours. It stays nearly the same when a program
@@ -109,6 +165,19 @@ mod tests {
     use image::{Rgb, RgbImage};
 
     use super::*;
+
+    #[test]
+    fn the_focus_is_where_something_is() {
+        // Somebody far up on the left in front of a sky.
+        let face = RgbImage::from_fn(600, 900, |x, y| {
+            let is_face = (x as f32 - 180.).hypot(y as f32 - 200.) < 90.;
+            if !is_face { Rgb([150, 170, 190]) } else { Rgb([205, 150, 115 + (x / 9 % 2 * 30) as u8]) }
+        });
+        let (x, y) = looks(&face.into()).focus;
+        assert!((x - 0.3).abs() < 0.08 && (y - 0.22).abs() < 0.08, "{x} {y}");
+        let (x, y) = looks(&RgbImage::from_pixel(900, 600, Rgb([90; 3])).into()).focus;
+        assert!((x - 0.5).abs() < 0.02 && (y - 0.45).abs() < 0.02, "{x} {y}");
+    }
 
     #[test]
     fn a_calm_corner_and_sharp_edges() {

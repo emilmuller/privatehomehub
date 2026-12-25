@@ -1,10 +1,12 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, FontWeight, Window, div, linear_color_stop, linear_gradient, px, rgb};
-use hub_app::{About, Line, Reveals, Says, Section, choose_to_reveal, chosen_to_reveal, tell_about, tells_about};
+use hub_app::{About, Line, Part, Reveals, Says, Section, choose_to_reveal, chosen_to_reveal, tell_about, tells_about};
 use hub_ui::{ActiveStyle, Card, Icon, Pictured, StyledText, logo, on_off, page, row};
 
 pub const NOTIFICATIONS: Section =
-    Section::new("notifications", "Notifications", Icon::Bell, |_, cx| cx.new(|_| Notifications).into()).setting();
+    Section::new("notifications", "Notifications", Icon::Bell, |_, cx| cx.new(|_| Notifications).into())
+        .setting()
+        .parts(&[Part::of("Show in notifications", Icon::Bell)]);
 
 /// What this computer tells about. How that looks and sounds, and quiet hours, are up to the system.
 struct Notifications;
@@ -13,7 +15,7 @@ const KINDS: [(About, Icon, &str, &str); 6] = [
     (About::Messages, Icon::Named("messages"), "Messages", "New messages in chats that aren't open."),
     (About::Mail, Icon::Named("mail"), "Mail", "Mail from people. Newsletters and receipts don't notify you."),
     (About::Reminders, Icon::Calendar, "Reminders", "Reminders for calendar events."),
-    (About::Assistant, Icon::Sparkle, "Your assistant", "When it has something to tell you or needs an answer."),
+    (About::Assistant, Icon::Assistant, "Your assistant", "When it has something to tell you or needs an answer."),
     (About::Posts, Icon::Named("posts"), "Posts and comments", "New posts, and comments on yours."),
     (About::Homes, Icon::Named("homes"), "Other homes", "When a home connects or disconnects."),
 ];

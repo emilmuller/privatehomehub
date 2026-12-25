@@ -11,15 +11,16 @@ use anyhow::Context;
 use hub_client::{
     Hub as Known, Session, SignUp,
     protocol::{
-        FRIENDS_HOME_PORT, HubLink, NewAlbum, Space, TEST_HOME_PORT,
-        homes::{ALBUMS, Access},
+        FRIENDS_HOME_PORT, HubLink, NewAlbum, NewFolder, Space, TEST_HOME_PORT,
+        calendar::{Audience, CalendarContent},
+        homes::{ALBUMS, Access, CALENDARS, FILES},
     },
 };
 use hub_server::{Config, Hub};
 use uuid::Uuid;
 
 use crate::{
-    chats,
+    calendar, chats,
     family::{form, invite, sign_in},
     newer, posts,
 };
@@ -80,6 +81,47 @@ async fn share_photos(kari: &Session, bob: &Session, bobs_home: Uuid, samples: &
     Ok(())
 }
 
+/// When the cabin is taken, which both homes write down, and what one has to know there. In the other direction, when
+/// there is football.
+async fn share_plans(kari: &Session, bob: &Session, bobs_home: Uuid, data: &Path) -> anyhow::Result<()> {
+    let cabin = calendar::add(kari, Audience::Family, "Cabin", "#12A383", Some("🏡"), CalendarContent::Events).await?;
+    calendar::plan(kari, cabin, BOOKINGS).await?;
+    kari.share_with_home(CALENDARS, &cabin.to_string(), bobs_home, Access::Edit).await?;
+
+    let scratch = data.join("cabin");
+    fs::create_dir_all(&scratch)?;
+    let folder = |parent, name: &str| NewFolder {
+        space: Space::Household,
+        parent,
+        name: name.into(),
+        keep_out_of_photos: false,
+    };
+    let guide = kari.create_folder(&folder(None, "Cabin guide")).await?.id;
+    let trips = kari.create_folder(&folder(Some(guide), "Trips nearby")).await?.id;
+    for (parent, name, text) in
+        [(guide, "Arriving.md", ARRIVING), (guide, "Before you leave.md", LEAVING), (trips, "To the lake.md", LAKE)]
+    {
+        let path = scratch.join(name);
+        fs::write(&path, text)?;
+        kari.upload(&path, Space::Household, Some(parent), |_| {}).await?;
+    }
+    fs::remove_dir_all(&scratch)?;
+    kari.share_with_home(FILES, &guide.to_string(), bobs_home, Access::Edit).await?;
+
+    let kids = calendar::named(bob, "Kids").await?;
+    if let Some(home) = bob.homes().await?.homes.first() {
+        bob.share_with_home(CALENDARS, &kids.to_string(), home.id, Access::Busy).await?;
+    }
+    Ok(())
+}
+
+const BOOKINGS: calendar::Plans =
+    &[(0, "Hansens at the cabin from Friday to Sunday"), (2, "Bergs at the cabin from Friday to Sunday")];
+const ARRIVING: &str =
+    "# Arriving\n\nThe key is in the shed, behind the paint. Turn on the water first, then the power.\n";
+const LEAVING: &str = "# Before you leave\n\n- Empty the fridge\n- Turn off the water\n- Take the rubbish with you\n";
+const LAKE: &str = "# To the lake\n\nTwenty minutes, left at the big pine. The boat is for everyone.\n";
+
 /// What the first home has downloaded already.
 fn programs(folder: &Path) -> Option<PathBuf> {
     let versions = fs::read_dir(folder).ok()?.flatten().map(|entry| entry.path());
@@ -104,6 +146,7 @@ async fn move_in(link: &HubLink, bob: &Session, data: &Path) -> anyhow::Result<(
     nils.let_find(home.id, nils_is, true).await.context("Nils cannot be found")?;
     chats::with_friends(bob, &kari, &nils, data).await?;
     share_photos(&kari, bob, home.id, &data.join("samples")).await.context("the friends could not share photos")?;
+    share_plans(&kari, bob, home.id, data).await.context("the friends could not share their plans")?;
     posts::between_friends(bob, &kari, &nils).await.context("the friends could not write posts")?;
     kari.sign_out().await?;
     nils.sign_out().await?;

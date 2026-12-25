@@ -23,6 +23,7 @@ const LETTER: Icon = Icon::Named("mail-open");
 
 pub const PAPERWORK: Section =
     Section::new("paperwork", "Paperwork", LETTER, |window, cx| page::Paperwork::of(window, cx).into())
+        .about("Letters, invoices and invitations")
         .size(1240., 800.)
         .starts(|cx| drop(keep(cx, Waiting::new)))
         .opens(|thing, _| {

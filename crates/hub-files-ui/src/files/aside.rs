@@ -9,7 +9,7 @@ use hub_client::protocol::{
     File, FileKind, PreviewSize, Space,
     homes::{Access, FILES},
 };
-use hub_ui::{ActiveStyle, Button, Edge, FileIcon, Kind, StyledText, side, side_width};
+use hub_ui::{ActiveStyle, Button, Edge, FileIcon, Kind, Side, StyledText, side, side_width};
 use jiff::{Timestamp, tz::TimeZone};
 
 use super::{ASIDE, Explorer, as_photo, order, places::Where, things};
@@ -167,7 +167,7 @@ impl Explorer {
             .into_any_element()
     }
 
-    pub fn aside(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub fn aside(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Side {
         let style = cx.style();
         let chosen = self.all_chosen();
         let content = match chosen.as_slice() {
@@ -204,7 +204,7 @@ impl Explorer {
             }
         };
         let content = div().id("aside").size_full().overflow_y_scroll().p(px(16.)).child(content);
-        side(ASIDE.0, Edge::Right, ASIDE.1, content, cx).into_any_element()
+        side(ASIDE.0, Edge::Right, ASIDE.1, content, cx)
     }
 
     fn about_one(&self, file: &File, window: &mut Window, cx: &mut Context<Self>) -> gpui_kit::Div {

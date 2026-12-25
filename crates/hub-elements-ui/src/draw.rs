@@ -462,7 +462,7 @@ fn empty(title: &str, name: Option<&str>, text: Option<&str>, style: &Style) -> 
                 .border_1()
                 .border_color(c.selected_border)
                 .shadow(vec![BoxShadow::new(px(0.), px(0.), c.selected).blur_radius(px(38.))])
-                .child(icon(name.unwrap_or("sparkles")).size(px(32.)).text_color(c.accent_text)),
+                .child(icon(name.unwrap_or("layout-grid")).size(px(32.)).text_color(c.accent_text)),
         )
         .child(div().text_subtitle(style).text_center().child(title.to_owned()))
         .children(text.map(|text| {

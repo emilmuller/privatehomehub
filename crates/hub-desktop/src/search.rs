@@ -228,7 +228,7 @@ impl Finder {
         self.scroll.scroll_to_item(0);
         self.asking.clear();
         cx.notify();
-        let mut known = known(cx);
+        let mut known = known(!words.is_empty(), cx);
         if words.is_empty() {
             (self.known, self.filter, self.results) = (known, 0, Results::default());
             self.sections.clear();
@@ -356,7 +356,7 @@ impl Finder {
 
         let is_place = self.known.iter().any(|hit| hit.title.to_lowercase() == words.to_lowercase());
         let at = if is_said_to_somebody(&words) && !is_place { 0 } else { groups.len() };
-        let mut ask = Hit::new(Icon::Sparkle, format!("Ask your assistant: {words}"), "", move |_, cx| {
+        let mut ask = Hit::new(Icon::Assistant, format!("Ask your assistant: {words}"), "", move |_, cx| {
             hub_chat_ui::ask(words.clone(), cx);
         });
         ask.color = Some(cx.style().colors.accent_text);
@@ -571,8 +571,9 @@ fn is_said_to_somebody(words: &str) -> bool {
     words.ends_with(['?', '？', '؟']) || words.split_whitespace().count() >= SENTENCE
 }
 
-/// Every place to go and everything that can be made, whoever looks for it.
-fn known(cx: &mut App) -> Vec<Hit> {
+/// Every place to go and everything that can be made, whoever looks for it. The parts of pages are too many for a list
+/// that nobody has asked anything of yet.
+fn known(with_parts: bool, cx: &mut App) -> Vec<Hit> {
     let mut known = Vec::new();
     known.push(Hit::new(Icon::Home, "Home", keys("Ctrl+1"), |_, cx| desk::show_home(cx)));
     // What is pinned comes first and has a number. The others say what they are for.
@@ -598,14 +599,15 @@ fn known(cx: &mut App) -> Vec<Hit> {
             known.push(Hit::new(Icon::Add, create.name, section.name, make));
         }
     }
-    for section in mine() {
+    for section in mine().filter(|_| with_parts) {
         for part in section.parts {
             let id = section.id;
             let go = move |_: &mut Window, cx: &mut App| match part.enter {
                 Some(enter) => go_to_and(id, enter, cx),
                 None => hub_app::go_to(id, cx),
             };
-            known.push(Hit::new(part.icon, part.name, section.name, go));
+            let place = if section.setting { format!("Settings › {}", section.name) } else { section.name.into() };
+            known.push(Hit::new(part.icon, part.name, place, go));
         }
     }
     let settings: Vec<_> = mine().filter(|section| section.setting).copied().collect();

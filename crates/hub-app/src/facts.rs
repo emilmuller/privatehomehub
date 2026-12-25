@@ -13,7 +13,7 @@ use hub_client::{
     },
 };
 use hub_themes::Year;
-use hub_ui::{Icon, Light, Place, Weather, set_place, set_weather};
+use hub_ui::{AssistantIcon, Icon, Place, Weather, set_place, set_weather};
 use uuid::Uuid;
 
 use crate::{Account, HomeThemes, Loaded, themes::dress};
@@ -158,9 +158,9 @@ impl HomeAssistant {
         cx.global::<Self>().0.as_ref()
     }
 
-    /// Its light, or the picture that the family chose for it. Takes as much room as an avatar.
-    pub fn face(id: impl Into<ElementId>, size: Pixels, cx: &App) -> Light {
-        Light::in_place_of(id, Self::person(cx).map_or(Uuid::nil(), |assistant| assistant.id), size)
+    /// Its icon, or the picture that the family chose for it. Takes as much room as an avatar.
+    pub fn face(id: impl Into<ElementId>, size: Pixels, cx: &App) -> AssistantIcon {
+        AssistantIcon::in_place_of(id, Self::person(cx).map_or(Uuid::nil(), |assistant| assistant.id), size)
     }
 
     /// For the middle of a sentence: “the assistant”, or its name.

@@ -16,7 +16,7 @@ impl Source {
 
     pub fn icon(self) -> Icon {
         match self {
-            Self::Claude => Icon::Sparkle,
+            Self::Claude => Icon::Named("chip"),
             Self::OpenAi => Icon::Globe,
             Self::Home => Icon::Home,
             Self::Other => Icon::Cloud,
