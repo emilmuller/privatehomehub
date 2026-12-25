@@ -229,8 +229,8 @@ const actions = {
     // Without a list it goes on the first one, so that something else can add what somebody has to do.
     add({ list = null, name, who, due }) {
         const [on] = sql`
-            select id, kind from to_do_lists join entities using (id) where id = ${list}::uuid or (${list}::uuid is null and kind = 'tasks')
-            order by created_at, id limit 1`;
+            select l.id, l.kind from to_do_lists l join entities t using (id)
+            where l.id = ${list}::uuid or (${list}::uuid is null and l.kind = 'tasks') order by t.created_at, l.id limit 1`;
         const { id, kind } = on || { id: make({ name: "Tasks" }), kind: "tasks" };
         const split = kind === "tasks" ? [name] : name.split(/[;\n]|,\s+/).map(thing => thing.trim()).filter(Boolean)
             .map(thing => thing[0].toUpperCase() + thing.slice(1));
