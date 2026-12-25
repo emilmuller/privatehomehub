@@ -66,6 +66,14 @@ impl Emergency {
         Self { known: Loaded::Loading, trouble: None }
     }
 
+    /// Whether somebody wants access to what is theirs, or they have access to what is somebody else's.
+    pub(super) fn is_urgent(&self) -> bool {
+        self.known.ready().is_some_and(|known| {
+            known.access.contacts.iter().any(|one| one.state != EmergencyState::Off)
+                || known.access.chosen_by.iter().any(|one| one.state == EmergencyState::Open)
+        })
+    }
+
     fn tell(&mut self, call: impl Future<Output = Result<(), Error>> + Send + 'static, cx: &mut Context<Self>) {
         self.trouble = None;
         let call = online(cx, call);
@@ -139,7 +147,7 @@ impl Emergency {
             }
             EmergencyState::Open => {
                 actions.push(deny("End access", cx));
-                "Has access. They can export your private files, photos, calendars, contacts and wiki.".into()
+                "Has access and can export your private data.".into()
             }
         };
         let removes = name.clone();
