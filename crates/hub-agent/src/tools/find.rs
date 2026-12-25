@@ -97,6 +97,7 @@ impl Job for Search {
             is_long: most <= LONG,
             is_typing: false,
             is_newest_first: input.newest_first,
+            source_for: None,
         };
         let finds = account.hub.index.search(&reader(work).await?, &find).await?;
 

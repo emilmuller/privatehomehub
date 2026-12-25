@@ -6,8 +6,16 @@ use common::{TestHub, family, friends::until, hears};
 use futures::StreamExt;
 use hub_client::{
     Session,
-    protocol::{Audience, Changed, homes::WIKI, search::Find, wiki::*},
+    protocol::{
+        Audience, Changed,
+        calendar::{EventDetails, NewCalendar, When},
+        homes::WIKI,
+        search::{Find, Found},
+        wiki::*,
+    },
 };
+use serde_json::json;
+use uuid::Uuid;
 
 fn new_page(of: Audience, name: &str, text: &str) -> SaveWikiPage {
     SaveWikiPage {
@@ -149,5 +157,105 @@ async fn people_choose_who_sees_a_page_or_a_memory() {
             .then_some(())
     })
     .await;
+    hub.running.stop().await.unwrap();
+}
+
+/// What somebody finds who looks for a source for a page of these people, once it is there.
+async fn source_for(session: &Session, page: Audience, text: &str) -> Found {
+    let find = Find { text: text.into(), most: 10, source_for: Some(page), ..Find::default() };
+    until(text, async || session.find(&find).await.unwrap().finds.into_iter().next()).await
+}
+
+/// Whatever the hub keeps can prove what a page says, and everybody who reads the page can open it.
+#[tokio::test(flavor = "multi_thread")]
+async fn anything_in_the_hub_can_be_a_source() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    // The assistant has made a table that nobody knew of, and a page for it.
+    let mut home = hub.home().await;
+    let made = "create table bottles (id uuid primary key default uuidv7(), name text, opened date, notes text);
+                insert into screens (screen, name, code, why)
+                    values (uuidv7(), 'Wine', 'const view = () => [String(sql`select from bottles`.length)]', 'New');";
+    sqlx::raw_sql(made).execute(&mut home).await.unwrap();
+    let private = hub.running.private_homes().open(emil.me().await.unwrap().user_id).await.unwrap();
+    private.home.announce_new_tables(&mut home).await.unwrap();
+    let row = "insert into bottles (name, opened, notes) values ('Barolo', '2026-02-03', 'Tastes of mushrooms')";
+    sqlx::raw_sql(row).execute(&mut home).await.unwrap();
+    let details = serde_json::from_value(json!({ "name": "Family", "color": "#3F7AE0" })).unwrap();
+    let calendar = emil.add_calendar(&NewCalendar { audience: Audience::Home, details }).await.unwrap();
+    let day = "2027-01-05".parse().unwrap();
+    let when = When::Days { first: day, last: day };
+    let event = json!({ "calendar": calendar.id, "title": "Chimney sweep", "when": when });
+    let event: EventDetails = serde_json::from_value(event).unwrap();
+    emil.add_event(&event).await.unwrap();
+    let device = tempfile::tempdir().unwrap();
+    for (name, says, audience) in [
+        ("Stove.txt", "Burn only dry birch in the stove", Audience::Home),
+        ("Salary.txt", "The bonus comes in March", Audience::Private),
+    ] {
+        let path = device.path().join(name);
+        std::fs::write(&path, says).unwrap();
+        emil.upload(&path, audience, None, |_| ()).await.unwrap();
+    }
+    let memo = NewWikiMemo { of: Audience::Home, text: "Grandma lights the candles on Friday".into() };
+    emil.add_wiki_memo(&memo).await.unwrap();
+
+    let mut sources = Vec::new();
+    for (text, kind) in
+        [("mushrooms", "bottles"), ("chimney sweep", "event"), ("dry birch", "file"), ("candles", "memo")]
+    {
+        let found = source_for(&emil, Audience::Home, text).await;
+        assert_eq!(found.kind, kind);
+        let thing = NewWikiSource::Thing { source: found.source.clone(), id: found.id };
+        sources.push(emil.add_wiki_source(Audience::Home, &thing).await.unwrap());
+        // Everything can be opened, also by whoever did not add it.
+        let entry = anna.entry(&found.source, found.id).await.unwrap();
+        assert_eq!(entry.about.title, found.title);
+    }
+    let web = NewWikiSource::Web { address: "wine.invalid/barolo".into() };
+    sources.push(emil.add_wiki_source(Audience::Home, &web).await.unwrap());
+    let text: Vec<String> = (1..=sources.len()).map(|n| format!("Fact {n} [^{n}]")).collect();
+    let page = SaveWikiPage {
+        sources: sources.iter().map(|source| source.id).collect(),
+        ..new_page(Audience::Home, "Facts", &text.join("\n"))
+    };
+    let page = emil.save_wiki_page(&page).await.unwrap().page;
+    let seen = anna.wiki_page(Audience::Home, page.card.id).await.unwrap();
+    assert_eq!(seen.lines.len(), sources.len());
+    for (line, source) in seen.lines.iter().zip(&sources) {
+        let first = &seen.sources[line.sources[0].source as usize - 1];
+        assert_eq!((first.id, first.thing, &first.address), (source.id, source.thing, &source.address));
+    }
+
+    // A row says what is in its columns, which page shows it, and which pages rest on it.
+    let bottle = sources[0].thing.unwrap();
+    let parts = anna.entry("home", bottle).await.unwrap().parts;
+    let says: Vec<_> =
+        parts.iter().map(|part| (part.name.as_deref().unwrap_or_default(), part.text.as_str())).collect();
+    assert_eq!(says, [("opened", "2026-02-03"), ("notes", "Tastes of mushrooms")]);
+    let screens = anna.screens().await.unwrap();
+    let wine = screens.iter().find(|screen| screen.name == "Wine").unwrap().id;
+    assert_eq!(anna.screen_showing(bottle).await.unwrap(), Some(wine));
+    assert_eq!(anna.screen_showing(Uuid::now_v7()).await.unwrap(), None);
+    let rests_on = Find { kinds: vec!["wiki".into()], with: vec![bottle], most: 5, ..Find::default() };
+    until("the page that rests on it", async || {
+        let found = anna.find(&rests_on).await.unwrap().finds;
+        found.first().map(|page| assert_eq!(page.title, "Facts"))
+    })
+    .await;
+
+    // Nobody is offered what others on the page cannot see, or what the assistant wrote.
+    let salary = source_for(&emil, Audience::Private, "bonus March").await;
+    for (session, page, text) in [(&emil, Audience::Home, "bonus March"), (&anna, Audience::Private, "bonus March")] {
+        let find = Find { text: text.into(), most: 10, source_for: Some(page), ..Find::default() };
+        let found = session.find(&find).await.unwrap().finds;
+        assert!(found.iter().all(|found| found.id != salary.id), "{found:?}");
+    }
+    assert!(anna.entry(&salary.source, salary.id).await.unwrap_err().is_not_found());
+    let salary = NewWikiSource::Thing { source: salary.source, id: salary.id };
+    let refused = emil.add_wiki_source(Audience::Home, &salary).await.unwrap_err().to_string();
+    assert!(refused.contains("Share it first"), "{refused}");
+    let find = Find { text: "Facts".into(), most: 10, source_for: Some(Audience::Home), ..Find::default() };
+    assert!(emil.find(&find).await.unwrap().finds.iter().all(|found| found.kind != "wiki"));
     hub.running.stop().await.unwrap();
 }

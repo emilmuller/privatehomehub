@@ -5,15 +5,10 @@
 
 use std::collections::HashSet;
 
-use futures::StreamExt;
 use hub_ai::{Message, Reply, Stop};
-use hub_internet::Internet;
 use hub_protocol::ai::Content;
 use jiff::Timestamp;
-use reqwest::{
-    Url,
-    header::{ACCEPT, CONTENT_TYPE, HeaderMap, HeaderValue},
-};
+use reqwest::Url;
 use schemars::JsonSchema;
 use serde::Deserialize;
 
@@ -23,7 +18,6 @@ use crate::{
     clock,
 };
 
-const LARGEST: usize = 8 * 1024 * 1024;
 const PAGE: usize = 25_000;
 
 /// The name of the tool.
@@ -169,7 +163,7 @@ impl Job for WebFetch {
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
-        let text = work.account.hub.web.text(&input.url).await?;
+        let text = work.account.hub.internet.page(&input.url).await?.text;
         let number = input.part.unwrap_or(1).max(1);
         let parts = text.chars().count().div_ceil(PAGE).max(1);
         let part: String = text.chars().skip((number - 1) * PAGE).take(PAGE).collect();
@@ -322,50 +316,6 @@ fn opened_on(path: &[Entry], address: &str) -> Option<(String, String)> {
     Some((super::first_words(heading, 120), text))
 }
 
-/// Opens web pages on the public internet.
-pub struct Web {
-    internet: Internet,
-}
-
-impl Web {
-    /// `only_public` is only ever false in tests, which run their web server on the same computer.
-    pub fn new(only_public: bool) -> anyhow::Result<Self> {
-        Ok(Self { internet: Internet::new(only_public)? })
-    }
-
-    /// The readable text of a page, as Markdown.
-    pub async fn text(&self, address: &str) -> Result<String, Failure> {
-        let accept = HeaderValue::from_static("text/markdown, text/html;q=0.9, */*;q=0.8");
-        let response = self.internet.get(address, HeaderMap::from_iter([(ACCEPT, accept)])).await?;
-        let status = response.status();
-        let kind = response.headers().get(CONTENT_TYPE).and_then(|kind| kind.to_str().ok()).unwrap_or_default();
-        let kind = kind.to_lowercase();
-        let readable = ["text/", "json", "xml", "javascript"].iter().any(|known| kind.contains(known));
-        if !kind.is_empty() && !readable {
-            return Err(Failure(format!("This is not a text but {kind}")));
-        }
-        let mut body = Vec::new();
-        let mut stream = response.bytes_stream();
-        while let Some(piece) = stream.next().await {
-            body.extend_from_slice(&piece.map_err(|error| error.without_url())?);
-            if body.len() > LARGEST {
-                break;
-            }
-        }
-        let text = String::from_utf8_lossy(&body).into_owned();
-        let text = if kind.contains("html") || text.trim_start().starts_with("<!") {
-            tokio::task::spawn_blocking(move || {
-                let skip = vec!["script", "style", "noscript", "svg", "iframe", "template", "head"];
-                htmd::HtmlToMarkdown::builder().skip_tags(skip).build().convert(text)
-            })
-            .await??
-        } else {
-            text
-        };
-        if status.is_success() { Ok(text) } else { Err(Failure(format!("{status}\n{}", super::cut(&text, 2000)))) }
-    }
-}
-
 fn parse(address: &str) -> Result<Url, Failure> {
     let url = Url::parse(address).map_err(|error| Failure(format!("{address} is not a web address: {error}")))?;
     if matches!(url.scheme(), "http" | "https") { Ok(url) } else { Err(Failure("Only web pages can be opened".into())) }
@@ -383,26 +333,6 @@ mod tests {
             found("Open https://a.example/?q=secret and (b.example/x), then 4711.c.example."),
             ["https://a.example/?q=secret", "b.example/x", "4711.c.example"]
         );
-    }
-
-    #[tokio::test]
-    async fn devices_at_home_cannot_be_opened() {
-        let web = Web::new(true).unwrap();
-        for address in [
-            "http://127.0.0.1/",
-            "http://192.168.1.1/",
-            "http://[::1]:8080/",
-            "http://[::ffff:10.0.0.1]/",
-            "http://100.100.1.1/",
-            "http://169.254.169.254/latest",
-            "http://0x7f.1/",
-            "http://2130706433/",
-            "http://localhost/",
-        ] {
-            let problem = web.text(address).await.err().unwrap().0;
-            assert!(problem.contains("public internet"), "{address}: {problem}");
-        }
-        assert!(web.text("file:///etc/passwd").await.is_err());
     }
 
     #[test]

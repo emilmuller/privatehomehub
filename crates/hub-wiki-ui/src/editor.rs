@@ -140,6 +140,7 @@ impl Editor {
             name: self.name.read(cx).value().trim().to_owned(),
             about: self.about.read(cx).value().trim().to_owned(),
             text: self.text.read(cx).value().to_string(),
+            sources: self.sources.iter().map(|source| source.id).collect(),
             private: self.is_private && self.of == Audience::Private,
             ..self.before.clone()
         }
@@ -184,6 +185,67 @@ impl Editor {
         })
         .detach();
         cx.notify();
+    }
+
+    /// Puts the number of a source where somebody writes.
+    fn insert(&self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.text.update(cx, |text, cx| {
+            text.insert(format!("[^{}]", at + 1), window, cx);
+            text.focus(window, cx);
+        });
+    }
+
+    fn ask_source(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let (this, here) = (cx.weak_entity(), window.window_handle());
+        let then = move |source: WikiSource, cx: &mut App| {
+            let this = this.clone();
+            let _ = here.update(cx, |_, window, cx| {
+                this.update(cx, |this, cx| {
+                    let known = this.sources.iter().position(|known| known.id == source.id);
+                    let at = known.unwrap_or_else(|| {
+                        this.sources.push(source);
+                        this.sources.len() - 1
+                    });
+                    this.insert(at, window, cx);
+                    cx.notify();
+                })
+            });
+        };
+        source::ask(self.of, then, window, cx);
+    }
+
+    /// Lets other people see the new page. They need to see its sources as well, and otherwise it stays as it was.
+    fn show_to(&mut self, of: Audience, cx: &mut Context<Self>) {
+        let before = std::mem::replace(&mut self.of, of);
+        self.trouble = None;
+        cx.notify();
+        if self.sources.is_empty() || before == of {
+            return;
+        }
+        self.is_busy = true;
+        let (session, sources) = (Account::session(cx), self.sources.clone());
+        let answer = online(cx, async move {
+            let mut there = Vec::with_capacity(sources.len());
+            for source in sources {
+                there.push(match source::again(&source) {
+                    Some(new) => session.add_wiki_source(of, &new).await?,
+                    None => source,
+                });
+            }
+            Ok(there)
+        });
+        cx.spawn(async move |this, cx| {
+            let answer = answer.await;
+            this.update(cx, |this, cx| {
+                this.is_busy = false;
+                match answer {
+                    Ok(sources) => this.sources = sources,
+                    Err(error) => (this.of, this.trouble) = (before, Some(failure(&error, cx))),
+                }
+                cx.notify();
+            })
+        })
+        .detach();
     }
 
     fn folders(&self) -> &[String] {
@@ -246,10 +308,7 @@ impl Editor {
         }
         let this = cx.weak_entity();
         let pick = move |of: Audience, _: &mut Window, cx: &mut App| {
-            let _ = this.update(cx, |this, cx| {
-                this.of = of;
-                cx.notify();
-            });
+            let _ = this.update(cx, |this, cx| this.show_to(of, cx));
         };
         let choice = visible_to("whose-page", self.of, cx, pick).width(px(240.));
         div()
@@ -261,10 +320,7 @@ impl Editor {
             .into_any_element()
     }
 
-    fn sources(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.sources.is_empty() {
-            return None;
-        }
+    fn sources(&self, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
         let rows: Vec<AnyElement> = self
@@ -273,7 +329,6 @@ impl Editor {
             .enumerate()
             .map(|(at, source)| {
                 let mark = format!("[^{}]", at + 1);
-                let words = mark.clone();
                 div()
                     .id(("source", at))
                     .flex()
@@ -284,29 +339,29 @@ impl Editor {
                     .rounded(px(9.))
                     .hover(|this| this.bg(c.subtle_hover))
                     .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.text.update(cx, |text, cx| {
-                            text.insert(words.clone(), window, cx);
-                            text.focus(window, cx);
-                        });
-                    }))
+                    .on_click(cx.listener(move |this, _, window, cx| this.insert(at, window, cx)))
                     .child(div().flex_none().w(px(38.)).text_code(&style).text_color(c.accent_text).child(mark))
                     .child(source::icon(source).size(px(15.)).flex_none().text_color(c.text_secondary))
                     .child(div().flex_1().min_w_0().text_body(&style).truncate().child(source::title(source)))
                     .into_any_element()
             })
             .collect();
-        let hint = "The number after a fact is its source. Click a source to insert it.";
-        Some(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(4.))
-                .child(div().text_label(&style).child("Sources"))
-                .child(div().text_caption(&style).child(hint))
-                .child(div().mx(px(-10.)).children(rows))
-                .into_any_element(),
-        )
+        let hint = match rows.is_empty() {
+            true => "Files, emails, events, web pages and anything else in your hub that says where a fact comes from.",
+            false => "The number after a fact is its source. Click a source to insert it.",
+        };
+        let add = Button::new("add-source", "Add source")
+            .icon(Icon::Add)
+            .on_click(cx.listener(|this, _, window, cx| this.ask_source(window, cx)));
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .child(div().text_label(&style).child("Sources"))
+            .child(div().text_caption(&style).child(hint))
+            .child(div().mx(px(-10.)).children(rows))
+            .child(div().flex().pt(px(4.)).child(add))
+            .into_any_element()
     }
 }
 
@@ -381,7 +436,7 @@ impl Render for Editor {
                 .child(Field::new(&self.about, "Summary"))
                 .child(text)
                 .children(private)
-                .children(sources),
+                .child(sources),
         );
         screen(toolbar, content, cx)
     }

@@ -53,6 +53,11 @@ impl Reader {
         Self { only_open: true, ..self }
     }
 
+    /// Leaves out what is hidden from the assistant, also for somebody who asks in person.
+    pub(crate) fn without_hidden(self) -> Self {
+        Self { with_hidden: false, ..self }
+    }
+
     /// Leaves these out as well, because they are in front of whoever asks.
     pub fn except(mut self, keys: impl IntoIterator<Item = Key>) -> Self {
         self.except.extend(keys);

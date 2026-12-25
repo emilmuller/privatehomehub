@@ -621,7 +621,9 @@ async fn go_on(account: &Arc<Account>, row: &Row, waits: Waits<'_>) -> anyhow::R
 /// What the watched thing looks like right now. `None` if that cannot be known at the moment.
 async fn look(account: &Account, watch: &Watch, before: Option<&str>) -> anyhow::Result<Option<String>> {
     let seen = match watch {
-        Watch::WebPage(address) => account.hub.web.text(address).await,
+        Watch::WebPage(address) => {
+            account.hub.internet.page(address).await.map(|page| page.text).map_err(tools::Failure::from)
+        }
         Watch::Home(query) => tools::look(&account.home, query).await,
         Watch::Private(query) => tools::look(&account.private, query).await,
         Watch::Group(GroupWatch { group, query }) => {

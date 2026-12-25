@@ -55,7 +55,6 @@ pub use place::{NOTHING_YET, Place, Spot};
 pub use plugin::known as known_plugins;
 pub use suggest::{ReportInput, SuggestInput};
 pub use toolbox::{OPEN_TOOLS, definitions, opened_by};
-pub use web::Web;
 pub use words::Words;
 
 use std::{

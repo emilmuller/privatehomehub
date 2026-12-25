@@ -8,7 +8,8 @@ use hub_home::Home;
 use hub_protocol::{
     Audience,
     wiki::{
-        NewWikiMemo, SaveWikiPage, SavedWikiPage, SettleWiki, WikiCard, WikiEdit, WikiMemo, WikiPage, WikiQuestion,
+        NewWikiMemo, NewWikiSource, SaveWikiPage, SavedWikiPage, SettleWiki, WikiCard, WikiEdit, WikiMemo, WikiPage,
+        WikiQuestion, WikiSource,
     },
 };
 use hub_web::{ApiError, Body, Gate, SignedIn};
@@ -56,6 +57,7 @@ where
         .route("/wiki/{of}/pages/{id}", get(page).delete(remove))
         .route("/wiki/{of}/pages/{id}/history", get(history))
         .route("/wiki/{of}/pages/{id}/versions/{version}", post(go_back))
+        .route("/wiki/{of}/sources", post(add_source))
         .route("/wiki/{of}/memos/{id}", delete(forget))
         .route("/wiki/{of}/questions/{id}", delete(settle_question))
         .layer(axum::extract::DefaultBodyLimit::max(LARGEST_CHANGE))
@@ -96,6 +98,16 @@ async fn save(
     Body(change): Body<SaveWikiPage>,
 ) -> Result<Json<SavedWikiPage>> {
     Ok(Json(wikis.of(change.of, me.user_id, me.person_id).await?.save(&person(&home, &me).await?, &change).await?))
+}
+
+/// For the next change of a page, which names it by its id.
+async fn add_source(
+    State(wikis): State<Wikis>,
+    me: SignedIn,
+    Path(of): Path<Audience>,
+    Body(new): Body<NewWikiSource>,
+) -> Result<Json<WikiSource>> {
+    Ok(Json(wikis.of(of, me.user_id, me.person_id).await?.add_source(&new).await?))
 }
 
 async fn remove(

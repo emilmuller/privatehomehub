@@ -72,6 +72,7 @@ use hub_files::Files;
 use hub_home::{Home, Journal, PrivateHomes, RestorePoints};
 use hub_homes::Homes;
 use hub_index::Index;
+use hub_internet::Internet;
 use hub_live::Live;
 use hub_notice::Notices;
 use hub_plugins::Plugins;
@@ -93,7 +94,6 @@ use post::Post;
 use settings::Settings;
 use spending::Spending;
 use standins::{Candidate, Standins};
-use tools::Web;
 use whereabouts::Whereabouts;
 
 /// What the harness needs from the hub.
@@ -150,7 +150,7 @@ pub struct Shared {
     settings: Settings,
     spending: Spending,
     standins: Standins,
-    web: Web,
+    internet: Internet,
     browsers: Browsers,
     home: Space,
     calendar_providers: hub_calendar::Providers,
@@ -319,7 +319,7 @@ impl Agents {
             spending: Spending::open(setup.settings_file.with_file_name("ai-spending.json")),
             settings: Settings::open(setup.settings_file, setup.safe)?,
             standins: Standins::default(),
-            web: Web::new(setup.only_public_web)?,
+            internet: Internet::new(setup.only_public_web)?,
             browsers: Browsers::new(
                 setup.browser_folder,
                 // Tests run their web server on the same computer.

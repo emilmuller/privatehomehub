@@ -23,6 +23,7 @@ where
     Router::new()
         .route("/screens", get(list))
         .route("/screens/glances", get(glances))
+        .route("/screens/showing/{thing}", get(showing))
         .route("/screens/{id}", post(touch).delete(remove))
         .route("/arrangement", get(arrangement))
         .route("/arrangement/pages", get(pages))
@@ -33,6 +34,15 @@ where
 
 async fn list(State(screens): State<Screens>, who: SignedIn) -> Result<Json<Vec<Screen>>, ApiError> {
     Ok(Json(screens.list((&who).into()).await?))
+}
+
+/// The page on which people find something from the database.
+async fn showing(
+    State(screens): State<Screens>,
+    who: SignedIn,
+    Path(thing): Path<Uuid>,
+) -> Result<Json<Option<Uuid>>, ApiError> {
+    Ok(Json(screens.showing((&who).into(), thing).await?))
 }
 
 #[derive(Deserialize)]

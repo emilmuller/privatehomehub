@@ -9,7 +9,7 @@ use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use uuid::Uuid;
 
 use crate::{
-    MEMOS, PAGES, Result, Wiki, WikiError,
+    MEMOS, Result, Wiki, WikiError,
     check::{Doubt, Ground, doubt, proven},
     edit::{Draft, NewLine, Why},
     page::{Cited, Line, Sight, Source, is_the_end_of, known_as, sources_by_id, text_of},
@@ -129,9 +129,6 @@ pub struct Due {
     pub on: Date,
 }
 
-/// Parts of the hub that say what the AI wrote or said. If that were a source, it would prove itself right.
-const OWN_WORDS: [&str; 3] = [PAGES, "skills", "conversations"];
-
 /// How much of a source is repeated to whoever should look at it once more, in characters.
 const LONGEST_REMINDER: usize = 200;
 
@@ -139,10 +136,10 @@ const LONGEST_REMINDER: usize = 200;
 const LONGEST_WEB_PAGE: usize = 200_000;
 
 /// Something that a line can rest on.
-struct Known {
-    source: Source,
+pub(crate) struct Known {
+    pub source: Source,
     /// The wiki has it already. If it is gone by the time somebody writes, it must not come back.
-    is_there: bool,
+    pub is_there: bool,
     says: String,
     version: Option<i64>,
 }
@@ -270,14 +267,14 @@ impl Wiki {
         Ok(known)
     }
 
-    async fn evidence(&self, evidence: &Evidence, sight: Sight) -> Result<Known> {
+    pub(crate) async fn evidence(&self, evidence: &Evidence, sight: Sight) -> Result<Known> {
         match evidence {
             Evidence::Source(id) => self.known_source(*id, sight).await,
             // One of the family can be a source for a page of somebody's own, and is a thing like any other then.
             Evidence::Thing(key) if key.source == MEMOS && self.has_source(key.id).await? => {
                 self.known_source(key.id, sight).await
             }
-            Evidence::Thing(key) if OWN_WORDS.contains(&&*key.source) => Err(refused(
+            Evidence::Thing(key) if !self.index().is_evidence(&key.source) => Err(refused(
                 "Pages, memories and conversations with you are no source, because you wrote them. Name what the page \
                  rests on, or remember what the person said and name that",
             )),
@@ -459,8 +456,8 @@ impl Pen<'_> {
             self.sources.insert(at, source);
         }
         let all: Vec<Uuid> = self.sources.values().copied().collect();
-        let there: HashSet<Uuid> = sources::hold(&mut draft.tx, &all).await?;
-        if all.iter().all(|source| there.contains(source)) { Ok(()) } else { Err(no_source()) }
+        let there = sources::hold(&mut draft.tx, &all).await?;
+        if all.iter().all(|source| there.contains_key(source)) { Ok(()) } else { Err(no_source()) }
     }
 
     /// Does one step, and says which number the new line has.

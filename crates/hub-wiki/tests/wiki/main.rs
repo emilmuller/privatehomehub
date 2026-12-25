@@ -1,6 +1,7 @@
 //! The wiki with a real database, and a drawer of papers that stands for the rest of the hub.
 
 mod share;
+mod sources;
 
 use std::{
     collections::HashMap,
@@ -12,6 +13,7 @@ use std::{
 use futures::future::BoxFuture;
 use hub_home::Circles;
 use hub_index::{Audience, Index, Key, OUTSIDE, Reader, Source, Thing, version_of};
+use hub_internet::Internet;
 use hub_live::Live;
 use hub_postgres::{AccountDatabases, Database, Engine};
 use hub_protocol::{
@@ -119,8 +121,11 @@ impl Kit {
         let index = Index::new(folder.path().join("index"));
         let live = Live::default();
         let circles = Circles::open(groups.pool(&admin), live.clone()).await.unwrap();
-        let wikis = Wikis::open(database.pool(&admin), &accounts, circles.clone(), index.clone(), live.clone());
+        let internet = Internet::new(false).unwrap();
+        let pool = database.pool(&admin);
+        let wikis = Wikis::open(pool, &accounts, circles.clone(), index.clone(), internet, live.clone());
         let wikis = wikis.await.unwrap();
+        index.add_circles(circles.clone());
         let drawer = Drawer::default();
         index.add(Arc::new(drawer.clone()));
         hub_wiki::add_to(&index, &wikis);

@@ -8,6 +8,8 @@ use hub_ui::Icon;
 use jiff::Timestamp;
 use uuid::Uuid;
 
+use crate::words::capital;
+
 /// Something in the hub, whichever part of it keeps it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reference {
@@ -56,6 +58,16 @@ impl From<&Found> for Reference {
             at: found.at,
             audience: found.audience,
         }
+    }
+}
+
+/// What it is, for a label. The assistant gives its tables names such as `school_trips`.
+pub fn kind_in_words(kind: &str) -> String {
+    match kind {
+        "mail" => "Email".into(),
+        "memo" => "Memory".into(),
+        "wiki" => "Wiki page".into(),
+        kind => capital(&kind.replace('_', " ")),
     }
 }
 
