@@ -34,10 +34,11 @@ use crate::{Account, HubIs, in_use::notice_use, kept, last_heard, taskbar, test_
 /// How the system knows the app. One that keeps its files apart from the real one is another app to it, so that trying
 /// things out changes nothing about what somebody pinned or allowed.
 pub fn app_id() -> &'static str {
-    if is_apart() { "PrivateHomeHub.Test" } else { "PrivateHomeHub" }
+    if is_test_copy() { "PrivateHomeHub.Test" } else { "PrivateHomeHub" }
 }
 
-fn is_apart() -> bool {
+/// Whether this app keeps its files apart from the real one, to try things out.
+pub fn is_test_copy() -> bool {
     std::env::var_os("HOMEHUB_APP_DATA").is_some() || test_account().is_some()
 }
 
@@ -46,7 +47,7 @@ fn is_apart() -> bool {
 fn mark() -> Option<SharedString> {
     match std::env::var("HOMEHUB_MARK") {
         Ok(mark) => (mark != "off").then(|| mark.into()),
-        Err(_) => (cfg!(target_os = "windows") && is_apart()).then(|| "Test copy".into()),
+        Err(_) => (cfg!(target_os = "windows") && is_test_copy()).then(|| "Test copy".into()),
     }
 }
 
@@ -287,9 +288,14 @@ pub(crate) fn init(cx: &mut App) {
         forget_window(id, cx);
         kept::window_closed(id, cx);
         let open = cx.global_mut::<Open>();
+        let had_windows = !open.used.is_empty();
         open.used.retain(|window| window.window_id() != id);
+        let was_last = had_windows && open.used.is_empty();
         open.shows.remove(&id);
         cx.set_global(Shown);
+        if was_last {
+            cx.set_global(NoneLeft);
+        }
         let open = cx.global_mut::<Open>();
         if let Some(at) = open.windows.iter().position(|(window, _)| window.window_id() == id) {
             let (_, view) = open.windows.remove(at);
@@ -785,6 +791,21 @@ pub fn on_windows_change<V: 'static>(
     then: impl Fn(&mut V, &mut Context<V>) + 'static,
 ) -> Subscription {
     cx.observe_global::<Shown>(then)
+}
+
+/// Set when somebody closes the last window.
+struct NoneLeft;
+
+impl Global for NoneLeft {}
+
+/// Calls this whenever somebody closes the last window. What comes up by itself, such as a call, does not count.
+pub fn when_none_is_left(then: fn(&mut App), cx: &mut App) {
+    cx.observe_global::<NoneLeft>(then).detach();
+}
+
+/// The window that somebody used last, if there is any. Not one that came up by itself.
+pub fn window_used_last(cx: &App) -> Option<AnyWindowHandle> {
+    cx.global::<Open>().used.last().copied()
 }
 
 /// The same for something that is not a view.

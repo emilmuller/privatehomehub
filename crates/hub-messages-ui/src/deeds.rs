@@ -4,7 +4,10 @@ use gpui_kit::{App, Window};
 use hub_app::HomeAssistant;
 use hub_client::{
     messenger::{ChatKind, ChatView, Content, Wish},
-    protocol::chats::{ChatOptions, Mute},
+    protocol::{
+        HubKey,
+        chats::{ChatOptions, Mute},
+    },
 };
 use hub_ui::{Icon, Picked, Sure};
 use jiff::{SignedDuration, Timestamp, ZonedDateTime};
@@ -24,7 +27,7 @@ enum Deed {
     Details,
     Describe,
     Add,
-    WithAi(bool),
+    WithAi(HubKey, bool),
     Options(ChatOptions),
     Apart,
     Leave,
@@ -43,9 +46,15 @@ pub fn deeds(
             all.push((Picked::from("Add people").icon(Icon::PersonAdd), Deed::Add));
             all.push((Picked::from("Edit name and picture").icon(Icon::Edit), Deed::Describe));
         }
-        let has_ai = chat.has_ai();
-        let words = format!("{} {}", if has_ai { "Remove" } else { "Add" }, HomeAssistant::called(cx));
-        all.push((Picked::from(words).icon(Icon::Assistant), Deed::WithAi(!has_ai)));
+        match chat.homes.as_slice() {
+            [home] => {
+                let has_ai = chat.has_ai();
+                let words = format!("{} {}", if has_ai { "Remove" } else { "Add" }, HomeAssistant::called(cx));
+                all.push((Picked::from(words).icon(Icon::Assistant), Deed::WithAi(home.key, !has_ai)));
+            }
+            // Whose is a choice of its own.
+            _ => all.push((Picked::from("Assistants").icon(Icon::Assistant), Deed::Details)),
+        }
     }
     if !is_apart {
         all.push((Picked::from("Open in new window").icon(Icon::Apart).divided(), Deed::Apart));
@@ -62,7 +71,7 @@ pub fn deeds(
         Some(Deed::Details) => Details::show(id, window, cx),
         Some(Deed::Describe) => describe(id, window, cx),
         Some(Deed::Add) => AddPeople::ask(id, window, cx),
-        Some(Deed::WithAi(on)) => Chats::of(cx).read(cx).change(id, Wish::Ai(*on)),
+        Some(Deed::WithAi(home, on)) => Chats::of(cx).read(cx).change(id, Wish::Ai { home: *home, on: *on }),
         Some(Deed::Options(options)) => Chats::of(cx).read(cx).set_options(id, *options),
         Some(Deed::Apart) => open_apart(id, cx),
         Some(Deed::Leave) => leave(id, window, cx),

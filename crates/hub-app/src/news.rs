@@ -78,6 +78,7 @@ impl Account {
         cx.set_global(self);
         cx.set_global(SomebodyIsIn(true));
         crate::nudge::enter(cx);
+        crate::live::enter(cx);
         let news = cx.global::<TheNews>().0.clone();
         news.update(cx, |news, cx| {
             news.0 = Some(cx.spawn(async move |this, cx| {
@@ -113,6 +114,7 @@ impl Account {
         faces::forget(cx);
         let_go(cx);
         hush(cx);
+        crate::live::forget(cx);
         crate::dragged::clean();
         crate::undo::forget(cx);
     }

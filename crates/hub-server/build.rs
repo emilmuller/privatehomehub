@@ -19,9 +19,26 @@ fn main() {
             read(&migrations, Path::new(&feature.file_name()), &mut files);
         }
     }
+    let mut numbers = BTreeMap::new();
+    for file in files.keys() {
+        // The hub would refuse the second one when it starts. It happens when two people add one at the same time.
+        if let Some(other) = numbers.insert((file.parent(), number(file)), file) {
+            panic!(
+                "{} and {} have the same number. Give the newer one the next number",
+                other.display(),
+                file.display()
+            );
+        }
+    }
     let mut hasher = DefaultHasher::new();
     files.hash(&mut hasher);
     println!("cargo:rustc-env=HUB_SHAPE_OF_DATA={:016x}", hasher.finish());
+}
+
+/// The number that a migration begins with, and all of its name if there is none.
+fn number(file: &Path) -> &str {
+    let name = file.file_name().and_then(|name| name.to_str()).unwrap_or_default();
+    name.split('_').next().unwrap_or(name)
 }
 
 /// Reads all files in a folder and in those inside of it, under names that are the same on every computer.
