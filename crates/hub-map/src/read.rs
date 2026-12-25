@@ -54,7 +54,6 @@ impl Layer {
         self.values.get(*value as usize)
     }
 
-    #[cfg(feature = "draw")]
     pub fn number(&self, feature: &Feature, key: &str) -> Option<f64> {
         match self.value(feature, key)? {
             Value::Number(number) => Some(*number),

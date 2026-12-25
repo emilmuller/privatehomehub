@@ -40,6 +40,7 @@ use tokio::sync::Mutex as Slow;
 
 use archive::Archive;
 use overture::Overture;
+use search::Around;
 
 /// Streets and houses change slowly. An older piece is still shown while a new one is fetched.
 const RENEW_AFTER: Duration = Duration::from_secs(120 * 24 * 60 * 60);
@@ -57,7 +58,7 @@ struct Inner {
     /// Several people often want the same part at the same time. It is fetched once.
     fetching: Mutex<HashMap<Part, Arc<Slow<()>>>>,
     /// The towns that were searched last, ready to be searched again.
-    towns: Mutex<Vec<(Tile, Arc<Town>)>>,
+    towns: Mutex<Vec<(Tile, Arc<Around>)>>,
 }
 
 /// Something that is fetched and kept as a whole.

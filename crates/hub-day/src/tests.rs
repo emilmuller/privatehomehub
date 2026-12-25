@@ -76,7 +76,7 @@ fn calendar(id: Uuid) -> Calendar {
         people,
         content: CalendarContent::Events,
     };
-    Calendar { id, audience, version: 1, details }
+    Calendar { id, audience, version: 1, details, to_add: None }
 }
 
 fn moment(day: Date, clock: &str, zone: &TimeZone) -> Timestamp {

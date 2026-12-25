@@ -7,6 +7,7 @@ use axum::{
 use hub_notice::Here;
 use hub_protocol::front::{HomeAutomatic, HomeOpened, HomePage, HomeWish};
 use hub_web::{ApiError, Body, Gate, SignedIn};
+use serde::Deserialize;
 
 use crate::{FrontError, Fronts};
 
@@ -34,10 +35,24 @@ impl From<FrontError> for ApiError {
 
 type Reply<T> = Result<Json<T>, ApiError>;
 
-async fn page(State(fronts): State<Fronts>, me: SignedIn, Query(here): Query<Here>) -> Reply<HomePage> {
+#[derive(Deserialize)]
+struct Visit {
+    /// Nobody looks at it. The hub only wants to know whether it works, so nothing is prepared for the next days.
+    #[serde(default)]
+    is_check: bool,
+}
+
+async fn page(
+    State(fronts): State<Fronts>,
+    me: SignedIn,
+    Query(here): Query<Here>,
+    Query(Visit { is_check }): Query<Visit>,
+) -> Reply<HomePage> {
     let asked = here.asked(&me)?;
     let page = fronts.page(&asked).await?;
-    fronts.looked(&asked).await?;
+    if !is_check {
+        fronts.looked(&asked).await?;
+    }
     Ok(Json(page))
 }
 
