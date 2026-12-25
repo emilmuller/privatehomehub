@@ -2,19 +2,20 @@
 
 use serde::{Deserialize, Serialize};
 
-/// From worst to best. The best one that both sides can handle is used.
+/// From worst to best. The best one that both sides can handle is used. The numbers travel with the pictures of a call,
+/// so they stay as they are.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Coding {
     /// Every computer and phone can do this one.
-    H264,
+    H264 = 0,
     /// The same quality in two thirds of the size.
-    Hevc,
+    Hevc = 1,
     /// The same quality in half the size.
-    Av1,
+    Av1 = 2,
     /// From a newer app.
     #[serde(other)]
-    Unknown,
+    Unknown = 255,
 }
 
 impl Coding {
@@ -23,6 +24,10 @@ impl Coding {
     /// The best that one side can compress and the other can open.
     pub fn best(compresses: &[Self], opens: &[Self]) -> Self {
         Self::ALL.into_iter().find(|it| compresses.contains(it) && opens.contains(it)).unwrap_or(Self::H264)
+    }
+
+    pub fn from_number(number: u8) -> Self {
+        Self::ALL.into_iter().find(|coding| *coding as u8 == number).unwrap_or(Self::Unknown)
     }
 }
 

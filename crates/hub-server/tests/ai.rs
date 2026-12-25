@@ -37,8 +37,8 @@ use hub_client::{
         customize::{CustomizationState, Customize},
         homes::{self, CALENDARS, SCREENS},
         mail::{
-            Begins, Doubt, Draft, DraftContent, DraftState, FindThreads, Kind, MailAccess, Mailbox, MailboxDetails,
-            NewDraft, NewMailbox, Party, Place, SendDraft, ThreadLine, Wish,
+            Begins, Change, Doubt, Draft, DraftContent, DraftState, FindThreads, Kind, MailAccess, Mailbox,
+            MailboxDetails, NewDraft, NewMailbox, Overview, OverviewLine, Party, Place, SendDraft, ThreadLine, Wish,
         },
         notices::{Does, Notice, PressNotice},
         projects::{NewProject, ProjectChange},
@@ -1848,6 +1848,99 @@ async fn the_keeper_has_to_do_what_it_says() {
     let of_the_keeper = seen.iter().filter(|seen| seen.to_string().contains("you maintain the wiki of a family"));
     assert_eq!(of_the_keeper.count(), 4);
     drop(seen);
+    hub.running.stop().await.unwrap();
+}
+
+/// What people look up about somebody gets from a memo to the page of that person in the app, for those who can read the memo.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_keeper_saves_details_about_people() {
+    let hub = TestHub::start().await;
+    let (emil, anna, leo) = family_with_leo(&hub).await;
+    let detail = |name: &str, value: &str, id: String, quote: &str| {
+        let input =
+            json!({ "about": "Leo", "name": name, "value": value, "category": "Health", "source": id, "quote": quote });
+        ("save_detail", input)
+    };
+    let model = model(&emil, 100_000, move |seen| match seen.last() {
+        _ if !seen.all().contains("you maintain") || seen.last_is_result() => say("Done."),
+        letter if letter.contains("Leo's personal number") => {
+            let number = "Leo's personal number is 010120-1234";
+            let (name, input) = detail("Personal number", "010120-1234", id_in(&letter, number), number);
+            call(name, input)
+        }
+        letter if letter.contains("shoe size") => {
+            let (size, nuts) = (id_in(&letter, "shoe size 34"), id_in(&letter, "allergic to nuts"));
+            let calls = vec![
+                detail("Shoe size", "35", size.clone(), "shoe size 34 now"),
+                detail("shoe size", "34", size, "shoe size 34 now"),
+                detail("Allergy", "Nuts", nuts, "Leo is allergic to nuts"),
+            ];
+            Say { calls, ..Say::default() }
+        }
+        _ => say("There is nothing to do."),
+    })
+    .await;
+    let child = leo.me().await.unwrap().person.id;
+    let by_hand = |name: &str, value: &str| Fact {
+        id: Uuid::now_v7(),
+        audience: Audience::Home,
+        about: child,
+        name: name.into(),
+        value: value.into(),
+        category: String::new(),
+    };
+    let memo = |of: Audience, text: &str| NewWikiMemo { of, text: text.into() };
+    anna.save_fact(&by_hand("Shoe size", "33")).await.unwrap();
+    for text in ["Leo wears shoe size 34 now", "Leo is allergic to nuts"] {
+        emil.add_wiki_memo(&memo(Audience::Home, text)).await.unwrap();
+    }
+    emil.add_wiki_memo(&memo(Audience::Private, "Leo's personal number is 010120-1234")).await.unwrap();
+    // What Anna writes after that counts.
+    anna.save_fact(&by_hand("Allergy", "Peanuts, has a pen")).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    emil.ai().tidy().await.unwrap();
+
+    let there = async |session: &Session| -> Vec<(Audience, String, String)> {
+        let facts = session.facts(child).await.unwrap();
+        let mut facts: Vec<_> = facts.into_iter().map(|fact| (fact.audience, fact.name, fact.value)).collect();
+        facts.sort_by(|a, b| a.1.cmp(&b.1));
+        facts
+    };
+    let of_all = [("Allergy", "Peanuts, has a pen"), ("Shoe size", "34")]
+        .map(|(name, value)| (Audience::Home, name.to_owned(), value.to_owned()));
+    let number = (Audience::Private, "Personal number".to_owned(), "010120-1234".to_owned());
+    let emils = [of_all[0].clone(), number, of_all[1].clone()];
+    for _ in 0..100 {
+        if there(&emil).await == emils {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let letters: String = model.seen.lock().unwrap().iter().cloned().map(|seen| Seen(seen).all()).collect();
+    assert_eq!(there(&emil).await, emils, "{letters}");
+    for other in [&anna, &leo] {
+        assert_eq!(there(other).await, of_all);
+    }
+    // The keeper hears why something is not so, and of what people write down themselves.
+    for text in
+        ["The number 35 is in none of the sources", "It was “33” before", "“Peanuts, has a pen” is saved there since"]
+    {
+        assert!(letters.contains(text), "{text}: {letters}");
+    }
+    // What it has saved belongs on no page, and is no news to it.
+    emil.add_wiki_memo(&memo(Audience::Home, "The boiler is from 2019")).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    emil.ai().tidy().await.unwrap();
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let letters: Vec<String> = model.seen.lock().unwrap().iter().cloned().map(|seen| Seen(seen).last()).collect();
+    let is_asked = |letter: &&String| letter.contains("No line of the wiki rests on these");
+    let asked: String = letters.iter().filter(is_asked).cloned().collect();
+    assert!(asked.contains("The boiler is from 2019") && !asked.contains("Leo"), "{asked}");
+    let letters = letters.concat();
+    assert!(letters.contains("value: Peanuts, has a pen"), "{letters}");
+    for saved in ["value: 34", "value: 010120-1234"] {
+        assert!(!letters.contains(saved), "{saved}: {letters}");
+    }
     hub.running.stop().await.unwrap();
 }
 
@@ -4350,6 +4443,124 @@ async fn what_it_does_with_mail_unasked_can_be_undone() {
     assert_eq!(ai.undo_idea(done.id).await.unwrap().stayed, 0);
     let back = inbox(&emil, 1).await.remove(0);
     assert!(back.id == offer.id && back.unread, "{back:?}");
+    hub.running.stop().await.unwrap();
+}
+
+/// The part of a home assistant that people pay others for: it reads what is asked, looks into the calendar, and leaves one
+/// click to the person. What it agrees to for them is theirs alone.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_email_that_offers_times_takes_one_click_to_answer() {
+    let (service, hub) = post_office().await;
+    let (emil, anna) = family(&hub).await;
+    let day = jiff::ZonedDateTime::now().date().checked_add(jiff::Span::new().days(9)).unwrap();
+    let model = model(&emil, 100_000, move |seen| match seen.last() {
+        _ if seen.last_is_result() => say("Done."),
+        last if last.contains("<mail number=\"1\"") => {
+            let asks = last.contains("Which time");
+            let entry = json!({
+                "number": 1, "kind": "for_you", "gist": "", "to_answer": asks, "to_remember": asks, "to_do": true,
+                "scam": last.contains("gift cards"), "rules": [],
+            });
+            call("sort_mail", json!({ "mails": [entry] }))
+        }
+        last if last.contains("What the person wants: ") => {
+            let agreed = last.contains("the person agrees to: Parents' evening");
+            let text = if agreed && last.contains("Take 17:40") { "17:40 suits us well." } else { "Something else." };
+            call("write_mail", json!({ "subject": "", "text": text }))
+        }
+        last if last.contains("The conversation \"Bill\"") => {
+            let points: &[&str] = if last.contains("asks for the points") { &["300 kr", "For the plumber"] } else { &[] };
+            call("note_down", json!({ "points": points, "to_do": "Pay the plumber", "due": "", "replies": [] }))
+        }
+        last if last.contains("The conversation \"") => {
+            let reply = |time: &str, end: &str| {
+                let event = json!({ "title": "Parents' evening", "start": format!("{day}T{time}"), "end": format!("{day}T{end}"), "place": "Room 12" });
+                json!({ "label": time, "says": format!("Take {time}"), "event": event })
+            };
+            // What the AI gets wrong should not take the rest with it.
+            let over = json!({ "label": "Last year", "says": "Too late", "event": { "title": "Over", "start": "2020-01-01" } });
+            let replies = json!([reply("17:40", "17:50"), reply("18:20", "18:30"), over, { "label": 3 }, "no"]);
+            let to_do = "Pick a time for the parents' evening";
+            call("note_down", json!({ "points": null, "to_do": to_do, "due": day, "replies": replies }))
+        }
+        last => wanted(&last).unwrap_or_else(|| say("All right.")),
+    })
+    .await;
+    let own = add_mailbox(&service, &emil, "emil@post.example").await;
+    allow(&emil, &own, MailAccess::Organize).await;
+    let mut swimming = whole_day(&emil, Audience::Private, "Swimming").await;
+    swimming.when = serde_json::from_value(json!({
+        "type": "times", "start": day.at(18, 0, 0, 0), "end": day.at(19, 0, 0, 0), "time_zone": "UTC",
+    }))
+    .unwrap();
+    emil.add_event(&swimming).await.unwrap();
+
+    let overview = async |what: &str, is_so: fn(&Overview) -> bool| {
+        for _ in 0..300 {
+            let overview = emil.mail_overview().await.unwrap();
+            if is_so(&overview) {
+                return overview;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("it never came to this: {what}: {:#?}", emil.mail_overview().await.unwrap());
+    };
+    let boss = letter("Boss <boss@quick.example>", "Urgent", "Buy me five gift cards. Which time suits you?");
+    service.deliver("emil@post.example", &boss);
+    overview("the warning", |found| found.news.iter().any(|line| line.is_doubtful)).await;
+    service.deliver("emil@post.example", &letter(KARI, "Class 3B", "Which time suits you: 17:40 or 18:20?"));
+    let mut found = overview("the times", |found| found.to_do.iter().any(|one| !one.replies.is_empty())).await;
+    let OverviewLine { line, replies } = found.to_do.remove(0);
+    let to_do = line.to_do.clone().unwrap();
+    assert_eq!((to_do.text.as_str(), to_do.due), ("Pick a time for the parents' evening", Some(day)));
+    let labels: Vec<_> = replies.iter().map(|reply| (reply.label.as_str(), reply.clash.as_deref())).collect();
+    assert_eq!(labels, [("17:40", None), ("18:20", Some("Swimming"))]);
+    let agreed = replies[0].event.clone().unwrap();
+    assert_eq!((agreed.calendar, agreed.location.as_str()), (swimming.calendar, "Room 12"));
+    let thread = emil.mail_thread(line.id).await.unwrap();
+    assert_eq!(thread.replies, replies);
+    assert!(anna.mail_thread(line.id).await.is_err() && anna.mail_overview().await.unwrap() == Overview::default());
+    // Nobody gets a reply ready for whoever wants to trick them.
+    let is_read = |words: &str| {
+        let seen = model.seen.lock().unwrap();
+        seen.iter().any(|seen| seen.to_string().contains("Call note_down once") && seen.to_string().contains(words))
+    };
+    assert!(found.to_do.is_empty() && is_read("17:40 or 18:20") && !is_read("gift cards"));
+
+    // The event comes with the reply, and nothing is in the calendar before it is out.
+    let begins = Some(Begins::Answer(thread.mails[0].id));
+    let draft = emil.begin_mail(&NewDraft { mailbox: None, begins }).await.unwrap();
+    let content = DraftContent { event: Some(agreed.clone()), ..draft.content };
+    emil.change_mail_draft(draft.id, &content).await.unwrap();
+    let draft = emil.write_mail(draft.id, &Wish { words: replies[0].says.clone() }).await.unwrap();
+    assert!(draft.content.text.starts_with("17:40 suits us well."), "{draft:?}");
+    let (said, failed) = uses(&emil, "write_mail", json!({ "draft": draft.id, "text": "17:40, please" })).await;
+    assert!(!failed, "{said}");
+    let draft = emil.mail_draft(draft.id).await.unwrap();
+    assert!(
+        draft.content.event == Some(agreed.clone()) && draft.content.text.starts_with("17:40, please"),
+        "{draft:?}"
+    );
+    let evenings = async |who: &Session| who.search_events("Parents").await.unwrap();
+    emil.send_mail(draft.id, &SendDraft::default()).await.unwrap();
+    assert_eq!(evenings(&emil).await, []);
+    overview("that the reply is out", |found| found.to_do.is_empty()).await;
+    assert!(!emil.mail_thread(line.id).await.unwrap().line.to_remember);
+    let kept = evenings(&emil).await;
+    assert_eq!(kept.iter().map(|event| &event.details).collect::<Vec<_>>(), [&agreed]);
+    assert_eq!(evenings(&anna).await, []);
+
+    // Other things to do are done when somebody says so.
+    service.deliver("emil@post.example", &letter("Plumber <hi@pipes.example>", "Bill", "300 kr, please."));
+    let bill = overview("the bill", |found| found.to_do.len() == 1).await.to_do.remove(0).line;
+    let (said, _) = uses(&emil, "browse_mail", json!({ "place": "to_do" })).await;
+    assert!(said.contains("to do: Pay the plumber") && !said.contains("Class 3B"), "{said}");
+    let points = emil.summarize_mail(bill.id).await.unwrap().points;
+    assert_eq!(points, ["300 kr", "For the plumber"]);
+    let (said, failed) = uses(&emil, "change_mail", json!({ "ids": [bill.id], "what": "done" })).await;
+    assert!(!failed && emil.mail_overview().await.unwrap().to_do.is_empty(), "{said}");
+    emil.change_mail(vec![bill.id], Change::Done(false)).await.unwrap();
+    assert_eq!(emil.mail_overview().await.unwrap().to_do.len(), 1);
     hub.running.stop().await.unwrap();
 }
 

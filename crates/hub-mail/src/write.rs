@@ -4,8 +4,13 @@
 //! waits a moment, in which they can still stop it.
 
 use hub_ai::{Message, Stop, ToolDefinition};
-use hub_protocol::mail::{
-    Begins, DRAFTS, Draft, DraftContent, DraftState, LARGEST_MAIL, MAIL, MailAccess, NewDraft, Party, SendDraft, Wish,
+use hub_calendar::{CalendarError, Viewer};
+use hub_protocol::{
+    calendar::EventDetails,
+    mail::{
+        Begins, DRAFTS, Draft, DraftContent, DraftState, LARGEST_MAIL, MAIL, MailAccess, NewDraft, Party, SendDraft,
+        Wish,
+    },
 };
 use jiff::{Timestamp, ToSpan, tz::TimeZone};
 use mail_builder::{MessageBuilder, headers::address::Address};
@@ -16,6 +21,7 @@ use uuid::Uuid;
 use crate::{
     Mail, MailError, Reader, Result,
     content::{self, bare_subject},
+    digest::told,
     invalid, is_address,
     server::Trouble,
     store::{DraftRow, MailRow, MailboxRow, Store},
@@ -136,6 +142,7 @@ impl Mail {
             bcc: vec![],
             subject: String::new(),
             text: String::new(),
+            event: None,
         };
         let (mut answers, mut passes_on, mut files) = (None, None, vec![]);
         if let (Some(mail), Some(begins)) = (begins_with, new.begins) {
@@ -160,11 +167,15 @@ impl Mail {
         store.draft(id).await
     }
 
-    pub async fn change_draft(&self, reader: Reader, id: Uuid, content: DraftContent) -> Result<Draft> {
+    pub async fn change_draft(&self, reader: Reader, id: Uuid, mut content: DraftContent) -> Result<Draft> {
         let store = self.open(reader).await?;
-        let before = store.draft_row(id).await?.mailbox;
+        let before = store.draft_row(id).await?.content();
         store.mailbox(content.mailbox).await?;
-        self.allow(reader, &store, &[before, content.mailbox], MailAccess::Organize).await?;
+        self.allow(reader, &store, &[before.mailbox, content.mailbox], MailAccess::Organize).await?;
+        if reader.is_assistant {
+            // It could put what stands in a private mail into a calendar of the family.
+            content.event = before.event;
+        }
         store.change_draft(id, &content, reader.is_assistant).await?;
         self.tell(reader.user, DRAFTS);
         store.draft(id).await
@@ -244,6 +255,7 @@ impl Mail {
         let is_ready = store.set_state_of(id, how.version, &["writing", "failed", "waiting"], &waits).await?;
         if is_ready {
             store.remind_draft(id, how.remind_at).await?;
+            store.event_is_for(id, reader.person).await?;
             self.send_later(reader.user, id, until);
             self.tell(reader.user, DRAFTS);
         }
@@ -289,6 +301,12 @@ impl Mail {
                 // From here on a problem of the hub must not look as if the mail had not gone out.
                 let content = content::read(&raw).ok_or(MailError::NotFound)?;
                 store.sent(id, &mailbox, content, keep.then_some(&raw)).await?;
+                if let (Some(event), Some(person)) = (row.event, row.event_for) {
+                    let is_kept = self.keep_appointment(Viewer { user, person }, event.0).await;
+                    if let Some(thread) = row.thread.filter(|_| is_kept) {
+                        store.remembered(thread).await?;
+                    }
+                }
                 if let Some(at) = row.remind_at {
                     self.wake_at(user, at.to_jiff());
                 }
@@ -308,6 +326,25 @@ impl Mail {
             }
         }
         Ok(())
+    }
+
+    /// The person has agreed to something, and now whoever it is with knows. The mail is out, so this cannot fail any more:
+    /// if the calendar is gone, it goes into the first one that is their own. Says whether it is in one.
+    async fn keep_appointment(&self, viewer: Viewer, event: EventDetails) -> bool {
+        let (calendars, zone) = (&self.0.setup.calendars, self.zone().await);
+        let kept = match calendars.add_event(viewer, event.clone(), &zone).await {
+            Err(CalendarError::NotFound) => match self.own_calendar(viewer).await {
+                Ok(Some(calendar)) => {
+                    calendars.add_event(viewer, EventDetails { calendar, ..event }, &zone).await.map(drop)
+                }
+                other => other.map(drop),
+            },
+            kept => kept.map(drop),
+        };
+        if let Err(error) = &kept {
+            tracing::error!("What somebody agreed to by mail is not in their calendar: {error}");
+        }
+        kept.is_ok()
     }
 
     /// Hands a mail to the service.
@@ -410,6 +447,26 @@ impl Mail {
         name.and_then(|name| TimeZone::get(&name).ok()).unwrap_or_else(TimeZone::system)
     }
 
+    /// A conversation for the AI to read, with at most so many characters of it. The newest mails count the most.
+    pub(crate) async fn retell(&self, store: &Store, thread: Uuid, most: usize, zone: &TimeZone) -> Result<String> {
+        let mut left = most;
+        let mut told = vec![];
+        let mails = store.mails_of(thread).await?;
+        for mail in mails.iter().rev() {
+            let body: String = mail.body.chars().take(left).collect();
+            left -= body.chars().count();
+            let who = if mail.is_mine { "the person".into() } else { mail.sender.0.to_string() };
+            let at = zone.to_datetime(mail.at.to_jiff()).strftime("%A, %Y-%m-%d %H:%M");
+            told.push(format!("<mail from=\"{}\" at=\"{at}\">\n{body}\n</mail>", escaped(&who)));
+            if left == 0 {
+                break;
+            }
+        }
+        told.reverse();
+        let subject = mails.last().map(|mail| bare_subject(&mail.subject)).unwrap_or_default();
+        Ok(format!("\nThe conversation \"{subject}\":\n{}\n", told.join("\n")))
+    }
+
     /// Has the AI write a draft, or change it. It does not send anything.
     pub async fn write(&self, reader: Reader, id: Uuid, wish: &Wish) -> Result<Draft> {
         let store = self.open(reader).await?;
@@ -428,20 +485,10 @@ impl Mail {
             zone.to_datetime(Timestamp::now()).strftime("%A, %Y-%m-%d %H:%M")
         );
         if let Some(thread) = row.thread {
-            let mut left = MOST_TO_READ;
-            let mut mails = vec![];
-            for mail in store.mails_of(thread).await?.iter().rev() {
-                let body: String = mail.body.chars().take(left).collect();
-                left -= body.chars().count();
-                let who = if mail.is_mine { "the person".into() } else { mail.sender.0.to_string() };
-                let at = zone.to_datetime(mail.at.to_jiff()).strftime("%A, %Y-%m-%d %H:%M");
-                mails.push(format!("<mail from=\"{}\" at=\"{at}\">\n{body}\n</mail>", escaped(&who)));
-                if left == 0 {
-                    break;
-                }
-            }
-            mails.reverse();
-            facts += &format!("\nThe conversation \"{}\":\n{}\n", bare_subject(&content.subject), mails.join("\n"));
+            facts += &self.retell(&store, thread, MOST_TO_READ, &zone).await?;
+        }
+        if let Some(event) = &content.event {
+            facts += &format!("\nWith this mail the person agrees to: {}, {}\n", event.title, told(&event.when));
         }
         let to: Vec<_> = content.to.iter().chain(&content.cc).map(ToString::to_string).collect();
         facts += &format!("\nThe mail goes to: {}\n", if to.is_empty() { "nobody yet".into() } else { to.join(", ") });

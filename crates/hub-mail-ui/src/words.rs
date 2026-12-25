@@ -1,6 +1,9 @@
-use gpui_kit::SharedString;
+use gpui_kit::{Hsla, SharedString};
+use hub_app::words::many;
+use hub_calendar_ui::day;
 use hub_client::protocol::mail::{Change, Doubt, Fits, FolderRole, Kind, Mail, Party, Place};
-use hub_ui::Icon;
+use hub_ui::{Colors, Icon};
+use jiff::civil::Date;
 
 use crate::when;
 
@@ -62,6 +65,50 @@ pub fn receivers(to: &[Party], cc: &[Party], mine: &[String]) -> String {
     format!("to {}", list(&names))
 }
 
+/// How much something that has a last day presses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Urgency {
+    Late,
+    Soon,
+    Later,
+}
+
+impl Urgency {
+    pub fn color(self, colors: &Colors) -> Hsla {
+        match self {
+            Self::Late => colors.critical,
+            Self::Soon => colors.waiting_text,
+            Self::Later => colors.text_secondary,
+        }
+    }
+}
+
+/// By when somebody has to do something.
+pub fn due(due: Date, today: Date) -> (String, Urgency) {
+    match (due - today).get_days() {
+        ..=-1 => ("Overdue".into(), Urgency::Late),
+        0 => ("Due today".into(), Urgency::Soon),
+        1 => ("Due tomorrow".into(), Urgency::Soon),
+        days => {
+            let urgency = if days < 4 { Urgency::Soon } else { Urgency::Later };
+            (format!("Due {}", day(due, today)), urgency)
+        }
+    }
+}
+
+/// The title over what there is to do and what is new, and the line below it.
+pub fn overview(to_do: usize, new: usize) -> (String, String) {
+    let new_mail = match new {
+        0 => "No new mail".to_owned(),
+        _ => many(new, "new email", "new emails"),
+    };
+    match (to_do, new) {
+        (0, 0) => ("You're all caught up".into(), "No new mail, and nothing left to do.".into()),
+        (0, _) => (new_mail, "Nothing left to do.".into()),
+        _ => (many(to_do, "thing to do", "things to do"), format!("{new_mail}.")),
+    }
+}
+
 fn list(names: &[&str]) -> String {
     match names {
         [] => String::new(),
@@ -98,6 +145,7 @@ pub fn place(place: Place) -> (&'static str, Icon) {
     match place {
         Place::Inbox(_) => ("Inbox", Icon::Named("mail")),
         Place::ToAnswer => ("Needs reply", Icon::Reply),
+        Place::ToDo => ("To do", Icon::Check),
         Place::Flagged => ("Flagged", Icon::Named("flag-it")),
         Place::Snoozed => ("Snoozed", Icon::Clock),
         Place::Label(_) => ("Label", Icon::Named("tag")),
@@ -125,6 +173,7 @@ pub fn nothing(place: Place) -> (&'static str, &'static str) {
         Place::Inbox(Some(Kind::News)) => ("No newsletters", "Newsletters and promotions."),
         Place::Inbox(_) => ("All caught up", "No new mail."),
         Place::ToAnswer => ("No emails need a reply", "Emails that need a reply show up here."),
+        Place::ToDo => ("Nothing to do", "Emails that ask you to do something show up here."),
         Place::Flagged => ("No flagged emails", "Flag emails to find them here."),
         Place::Snoozed => ("Nothing is snoozed", "Snoozed emails come back to the inbox at the time you choose."),
         Place::Label(_) => ("No emails with this label", "Drag emails here, or press L to label them."),
@@ -152,7 +201,13 @@ pub fn done(change: Change, count: usize) -> Option<String> {
         Change::Mute(true) => Some(what("Muted")),
         Change::Mute(false) => Some(what("Unmuted")),
         Change::Vouch(true) => Some(what("Marked as safe")),
-        Change::Read(_) | Change::Flag(_) | Change::ToAnswer(_) | Change::Vouch(false) | Change::Label { .. } => None,
+        Change::Done(true) => Some(what("Marked as done")),
+        Change::Read(_)
+        | Change::Flag(_)
+        | Change::ToAnswer(_)
+        | Change::Done(false)
+        | Change::Vouch(false)
+        | Change::Label { .. } => None,
     }
 }
 
@@ -243,10 +298,10 @@ pub fn leaves(place: Place, change: Change) -> bool {
         (Place::Trash, Change::Move(to)) => to != FolderRole::Trash,
         (Place::Inbox(_), Change::Move(to)) => to != FolderRole::Inbox,
         (Place::Snoozed, Change::Move(_) | Change::MoveTo(_) | Change::Snooze(None) | Change::Mute(true)) => true,
-        (Place::Inbox(_) | Place::ToAnswer, Change::Snooze(until)) => until.is_some(),
-        (Place::Inbox(_) | Place::ToAnswer, Change::Mute(on)) => on,
+        (Place::Inbox(_) | Place::ToAnswer | Place::ToDo, Change::Snooze(until)) => until.is_some(),
+        (Place::Inbox(_) | Place::ToAnswer | Place::ToDo, Change::Mute(on)) => on,
         (Place::Label(here), Change::Label { label, on }) => here == label && !on,
-        (Place::Flagged | Place::ToAnswer | Place::Sent | Place::Label(_), Change::Move(to)) => {
+        (Place::Flagged | Place::ToAnswer | Place::ToDo | Place::Sent | Place::Label(_), Change::Move(to)) => {
             matches!(to, FolderRole::Spam | FolderRole::Trash)
         }
         (Place::Folder(_), Change::Move(_)) => true,
@@ -254,6 +309,7 @@ pub fn leaves(place: Place, change: Change) -> bool {
         (Place::Inbox(_) | Place::Archive | Place::Spam | Place::Trash, Change::MoveTo(_)) => true,
         (Place::Inbox(Some(here)), Change::Sort(to)) => here != to,
         (Place::Flagged, Change::Flag(on)) | (Place::ToAnswer, Change::ToAnswer(on)) => !on,
+        (Place::ToAnswer | Place::ToDo, Change::Done(on)) => on,
         _ => false,
     }
 }
@@ -283,6 +339,25 @@ mod tests {
         );
         let many: Vec<_> = (0..6).map(|at| party("", &format!("p{at}@example.com"))).collect();
         assert_eq!(receivers(&many, &[], &mine), "to p0@example.com, p1@example.com, p2@example.com and 3 others");
+    }
+
+    #[test]
+    fn what_is_due_soon_stands_out() {
+        let today = jiff::civil::date(2027, 1, 12);
+        let said = |days: i32| due(today.checked_add(jiff::Span::new().days(days)).unwrap(), today);
+        assert_eq!(said(-3), ("Overdue".into(), Urgency::Late));
+        assert_eq!(said(0), ("Due today".into(), Urgency::Soon));
+        assert_eq!(said(1), ("Due tomorrow".into(), Urgency::Soon));
+        assert_eq!(said(2), ("Due Thursday 14 January".into(), Urgency::Soon));
+        assert_eq!(said(9), ("Due Thursday 21 January".into(), Urgency::Later));
+    }
+
+    #[test]
+    fn the_overview_begins_with_what_matters_most() {
+        assert_eq!(overview(3, 1), ("3 things to do".into(), "1 new email.".into()));
+        assert_eq!(overview(1, 0), ("1 thing to do".into(), "No new mail.".into()));
+        assert_eq!(overview(0, 2), ("2 new emails".into(), "Nothing left to do.".into()));
+        assert_eq!(overview(0, 0).0, "You're all caught up");
     }
 
     #[test]
