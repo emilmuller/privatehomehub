@@ -319,6 +319,9 @@ impl Mail {
         if details.changes.iter().any(|change| matches!(change, Change::Snooze(_))) {
             return invalid("A rule can't snooze emails");
         }
+        if details.changes.iter().any(|change| matches!(change, Change::Done(_))) {
+            return invalid("A rule can't mark emails as done");
+        }
         if details.changes.iter().any(|change| matches!(change, Change::Vouch(_))) {
             return invalid("A rule can't say that emails are safe");
         }

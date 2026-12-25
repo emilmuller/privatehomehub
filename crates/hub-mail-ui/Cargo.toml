@@ -12,6 +12,7 @@ futures.workspace = true
 gpui-kit.workspace = true
 hub-accounts-ui.workspace = true
 hub-app.workspace = true
+hub-calendar-ui.workspace = true
 hub-chat-ui.workspace = true
 hub-client.workspace = true
 hub-elements-ui.workspace = true
@@ -25,6 +26,9 @@ jiff.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 uuid.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
 
 [lints]
 workspace = true

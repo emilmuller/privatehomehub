@@ -15,7 +15,10 @@ use hub_app::{Account, DraggedFiles, HomeAssistant, ask_files, failure, gone, on
 use hub_chat_ui::look;
 use hub_client::{
     Error, Session,
-    protocol::mail::{Draft, DraftContent, DraftState, LARGEST_MAIL, MailAccess, Mailbox, SendDraft, Wish},
+    protocol::{
+        calendar::{Calendar, EventDetails},
+        mail::{Draft, DraftContent, DraftState, LARGEST_MAIL, MailAccess, Mailbox, ReplyIdea, SendDraft, Wish},
+    },
 };
 use hub_ui::{
     ActiveStyle, AssistantIcon, Button, Choice, FileIcon, Icon, Kind, Notice, Picked, StyledText, Sure, Tone, high,
@@ -24,11 +27,13 @@ use hub_ui::{
 use jiff::Timestamp;
 use uuid::Uuid;
 
+mod event;
 mod format;
 mod leaving;
 mod template;
 
 use crate::{
+    ideas::ideas,
     post::Post,
     receivers::{Changed, Receivers},
 };
@@ -64,7 +69,7 @@ pub struct Composer {
     /// What the assistant should say.
     wish: Entity<InputState>,
     /// What was there before the assistant wrote.
-    before: Option<SharedString>,
+    before: Option<Before>,
     is_writing: bool,
     is_sending: bool,
     /// Files on their way to the hub.
@@ -77,6 +82,10 @@ pub struct Composer {
     is_untouched: bool,
     /// When it comes back to the inbox if nobody answers.
     remind_at: Option<Timestamp>,
+    /// Replies that would fit what it answers.
+    ideas: Vec<ReplyIdea>,
+    /// Those that take events, once there is one.
+    calendars: Vec<Calendar>,
     /// The bar with the buttons for formatting is there, and which of them are on where somebody writes.
     shows_formats: bool,
     formats_on: [bool; 6],
@@ -102,6 +111,11 @@ fn words_to_ask(text: &str, is_answer: bool) -> &'static str {
         (true, true) => "What do you want to reply?",
         (true, false) => "What should the email say?",
     }
+}
+
+struct Before {
+    text: SharedString,
+    event: Option<EventDetails>,
 }
 
 impl Composer {
@@ -149,7 +163,7 @@ impl Composer {
         changes.push(cx.subscribe_in(&wish, window, |this, _, event: &InputEvent, window, cx| match event {
             InputEvent::PressEnter { .. } => {
                 let words = this.wish.read(cx).value().trim().to_owned();
-                this.have_written(words, window, cx);
+                this.have_written(&words, this.before(cx), window, cx);
             }
             _ => cx.notify(),
         }));
@@ -158,7 +172,7 @@ impl Composer {
             DraftState::Failed { reason } => Some(reason.clone().into()),
             _ => None,
         };
-        let this = Self {
+        let mut this = Self {
             shows_more: !content.cc.is_empty() || !content.bcc.is_empty(),
             post,
             to,
@@ -175,6 +189,8 @@ impl Composer {
             saved: content,
             is_untouched: is_new,
             remind_at: draft.remind_at,
+            ideas: Vec::new(),
+            calendars: Vec::new(),
             shows_formats: false,
             formats_on: [false; 6],
             draft,
@@ -182,7 +198,14 @@ impl Composer {
             _changes: changes,
         };
         this.draw_formats(cx);
+        this.look_for_calendars(cx);
         this
+    }
+
+    /// Before somebody wrote anything, they can choose one of these.
+    pub fn suggest(&mut self, ideas: Vec<ReplyIdea>, cx: &mut Context<Self>) {
+        self.ideas = ideas;
+        cx.notify();
     }
 
     /// Once it is drawn.
@@ -210,6 +233,7 @@ impl Composer {
             bcc: self.bcc.read(cx).chosen().to_vec(),
             subject: self.subject.read(cx).value().to_string(),
             text: self.text.read(cx).value().to_string(),
+            event: self.draft.content.event.clone(),
         }
     }
 
@@ -229,6 +253,7 @@ impl Composer {
         let content = draft.content.clone();
         self.saved = content.clone();
         self.draft = draft;
+        self.look_for_calendars(cx);
         self.to.update(cx, |to, cx| to.set(content.to, cx));
         self.cc.update(cx, |cc, cx| cc.set(content.cc, cx));
         self.bcc.update(cx, |bcc, cx| bcc.set(content.bcc, cx));
@@ -276,7 +301,10 @@ impl Composer {
             let draft = answer.await?;
             let _ = this.update(cx, |this, _| {
                 this.saved = content;
+                // Somebody may have changed it meanwhile.
+                let event = this.draft.content.event.take();
                 this.draft = draft;
+                this.draft.content.event = event;
             });
             Ok(())
         })
@@ -310,13 +338,18 @@ impl Composer {
         cx.notify();
     }
 
-    fn have_written(&mut self, words: String, window: &mut Window, cx: &mut Context<Self>) {
+    fn before(&self, cx: &App) -> Before {
+        Before { text: self.text.read(cx).value(), event: self.draft.content.event.clone() }
+    }
+
+    /// `words` say what the mail should say, and `before` is what somebody can go back to.
+    fn have_written(&mut self, words: &str, before: Before, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_writing {
             return;
         }
         self.is_writing = true;
-        let before = self.text.read(cx).value();
-        let call = async move |session: Session, id| session.write_mail(id, &Wish { words }).await;
+        let wish = Wish { words: words.to_owned() };
+        let call = async move |session: Session, id| session.write_mail(id, &wish).await;
         let done = |this: &mut Self, answer, window: &mut Window, cx: &mut Context<Self>| {
             this.is_writing = false;
             match answer {
@@ -342,7 +375,8 @@ impl Composer {
 
     fn go_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(before) = self.before.take() {
-            self.text.update(cx, |text, cx| text.set_value(before, window, cx));
+            self.text.update(cx, |text, cx| text.set_value(before.text, window, cx));
+            self.draft.content.event = before.event;
             self.draw_formats(cx);
             self.ask_for_words(window, cx);
             self.save_soon(cx);
@@ -591,8 +625,8 @@ impl Composer {
                 let this = cx.weak_entity();
                 let button = Button::new("rewrite", "Rewrite").opens_menu();
                 menu("rewrite-menu", button, Anchor::TopRight, options, move |index, window, cx| {
-                    let words = CHANGES[index].1.to_owned();
-                    let _ = this.update(cx, |this, cx| this.have_written(words, window, cx));
+                    let words = CHANGES[index].1;
+                    let _ = this.update(cx, |this, cx| this.have_written(words, this.before(cx), window, cx));
                 })
                 .into_any_element()
             }
@@ -600,16 +634,28 @@ impl Composer {
                 .kind(if has_words { Kind::Primary } else { Kind::Standard })
                 .on_click(cx.listener(|this, _, window, cx| {
                     let words = this.wish.read(cx).value().trim().to_owned();
-                    this.have_written(words, window, cx);
+                    this.have_written(&words, this.before(cx), window, cx);
                 }))
                 .into_any_element(),
         };
-        let quick = (self.draft.thread.is_some() && !has_text && !self.is_writing).then(|| {
-            let chips = QUICK.iter().enumerate().map(|(index, (label, words))| {
-                Button::new(("quick", index), *label)
-                    .on_click(cx.listener(move |this, _, window, cx| this.have_written((*words).into(), window, cx)))
-            });
-            div().flex().flex_wrap().gap(px(6.)).pl(px(32.)).pb(px(8.)).children(chips.collect::<Vec<_>>())
+        // Whoever passes something on has nobody to answer.
+        let answers = self.draft.thread.is_some() && !self.draft.content.to.is_empty();
+        let quick = (answers && !has_text && !self.is_writing).then(|| {
+            let chips = if self.ideas.is_empty() {
+                let chips = QUICK.iter().enumerate().map(|(index, (label, words))| {
+                    Button::new(("quick", index), *label).on_click(cx.listener(move |this, _, window, cx| {
+                        this.have_written(words, this.before(cx), window, cx);
+                    }))
+                });
+                div().flex().flex_wrap().gap(px(6.)).children(chips.collect::<Vec<_>>()).into_any_element()
+            } else {
+                let this = cx.weak_entity();
+                let pick = move |idea: &ReplyIdea, window: &mut Window, cx: &mut App| {
+                    let _ = this.update(cx, |this, cx| this.take(idea, window, cx));
+                };
+                ideas("quick", &self.ideas, pick, cx)
+            };
+            div().pl(px(32.)).pb(px(10.)).child(chips)
         });
         let line = match self.is_writing {
             true => div()
@@ -769,6 +815,7 @@ impl Render for Composer {
             .children(self.helper(cx))
             .child(self.with_format_keys(text, cx))
             .child(smooth("by-ai").in_gap(px(12.)).children(by_ai))
+            .child(smooth("event").in_gap(px(12.)).children(self.event(cx)))
             .child(smooth("files").in_gap(px(12.)).children(self.files(cx)))
             .child(smooth("reminder").in_gap(px(12.)).children(self.reminder(cx)))
             .child(smooth("trouble").in_gap(px(12.)).children(trouble))

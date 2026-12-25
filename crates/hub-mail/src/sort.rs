@@ -42,6 +42,8 @@ such as \"Wants to move dinner to Friday 18:00\", and never \"An email about din
 to_answer: true only if a person waits for a written answer from them. Never for what a program sent.
 to_remember: true only if there is a day in the future to put into a calendar: an appointment, something to pay, a \
 trip, a deadline. Never for offers and opening hours.
+to_do: true only if they have to do something because of it, whatever it is: answer, pay, sign, choose, book, bring. \
+Never for offers and tips.
 scam: true only if it wants to trick them: it pretends to be a bank, a parcel service, an authority, a company or \
 someone they know to get money, passwords, codes or card details, or to have them open something. Pushy adverts are not \
 a scam, and neither is a real invoice. A line that begins with \"Warning\" is what the mail server found out about it. A \
@@ -66,6 +68,8 @@ struct Entry {
     to_answer: bool,
     #[serde(default)]
     to_remember: bool,
+    #[serde(default)]
+    to_do: bool,
     #[serde(default)]
     scam: bool,
     #[serde(default)]
@@ -94,10 +98,11 @@ fn tool() -> ToolDefinition {
                     "gist": { "type": "string" },
                     "to_answer": { "type": "boolean" },
                     "to_remember": { "type": "boolean" },
+                    "to_do": { "type": "boolean" },
                     "scam": { "type": "boolean" },
                     "rules": { "type": "array", "items": { "type": "integer" } },
                 },
-                "required": ["number", "kind", "gist", "to_answer", "to_remember", "scam", "rules"],
+                "required": ["number", "kind", "gist", "to_answer", "to_remember", "to_do", "scam", "rules"],
             } } },
             "required": ["mails"],
         }),
@@ -146,7 +151,7 @@ impl Mail {
             let to_judge = store.to_judge(TOGETHER - threads.len() as i64).await?;
             threads.extend(to_judge.keys().filter(|thread| !threads.contains(thread)).copied().collect::<Vec<_>>());
             if threads.is_empty() {
-                return Ok(());
+                break;
             }
             let mut rules = self.rules_in(user, &store).await?;
             rules.retain(|rule| {
@@ -162,11 +167,12 @@ impl Mail {
                 let Some(at) = entry.number.checked_sub(1).filter(|at| *at < threads.len()) else { continue };
                 let thread = threads[at];
                 let gist = text::beginning(&entry.gist, 140);
-                let Entry { kind, scam, .. } = entry;
+                let Entry { kind, scam, to_do, .. } = entry;
                 if at < to_sort {
                     // Nobody has to answer or pay whoever wants to trick them.
                     let (to_answer, to_remember) = (entry.to_answer && !scam, entry.to_remember && !scam);
-                    store.sorted(&Sorted { thread, kind, gist, to_answer, to_remember }, looked_at).await?;
+                    let to_do = to_do && !scam;
+                    store.sorted(&Sorted { thread, kind, gist, to_answer, to_remember, to_do }, looked_at).await?;
                     if scam {
                         store.is_scam(thread).await?;
                     }
@@ -187,6 +193,9 @@ impl Mail {
             self.tell(user, hub_protocol::mail::MAIL);
             self.notices_changed(user);
         }
+        self.read_whole(user, &store).await?;
+        self.notices_changed(user);
+        Ok(())
     }
 
     async fn describe(

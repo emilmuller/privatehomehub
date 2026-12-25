@@ -8,7 +8,10 @@ use hub_client::{
     protocol::{accounts::NewAccount, mail::*},
 };
 use hub_pretend_mail::{PretendMail, Skills};
-use jiff::{Span, ToSpan, ZonedDateTime, civil::time};
+use jiff::{
+    Span, ToSpan, ZonedDateTime,
+    civil::{Date, Weekday, date, time},
+};
 use mail_builder::{MessageBuilder, headers::message_id::MessageId, headers::raw::Raw};
 use serde_json::{Value, json};
 
@@ -81,6 +84,15 @@ const THOUGHTS: &[(&str, &str, &str, bool, bool)] = &[
 
 /// What somebody sends who is after the money of the family.
 const SCAMS: &[&str] = &["New number, and a small favour", "Your payment did not go through"];
+
+/// Those that somebody has to do something about.
+const TO_DO: &[&str] = &[
+    "Cabin at Easter?",
+    "Parents' evening for class 3B",
+    "The boat",
+    "Your electricity invoice",
+    "Minutes from the street meeting",
+];
 
 const SOUPS: &str = include_str!("mail/soups.html");
 const INVOICE: &str = include_str!("mail/invoice.html");
@@ -407,7 +419,7 @@ async fn arrange(bob: &Session, now: &ZonedDateTime) -> anyhow::Result<()> {
     for (to, subject, text, at) in drafts {
         let draft = bob.begin_mail(&NewDraft { mailbox: Some(mailbox), begins: None }).await?;
         let (to, subject, text) = (vec![person(to)], subject.into(), text.into());
-        let content = DraftContent { mailbox, to, cc: vec![], bcc: vec![], subject, text };
+        let content = DraftContent { mailbox, to, cc: vec![], bcc: vec![], subject, text, event: None };
         bob.change_mail_draft(draft.id, &content).await?;
         if at.is_some() {
             bob.send_mail(draft.id, &SendDraft { at, ..SendDraft::default() }).await?;
@@ -507,15 +519,83 @@ pub fn sorted(question: &str) -> Value {
         match known {
             Some((subject, kind, gist, to_answer, to_remember)) => json!({
                 "number": number, "kind": kind, "gist": gist, "to_answer": to_answer, "to_remember": to_remember,
-                "scam": SCAMS.contains(subject), "rules": rules,
+                "to_do": TO_DO.contains(subject), "scam": SCAMS.contains(subject), "rules": rules,
             }),
             None => json!({
                 "number": number, "kind": "for_you", "gist": "Something the pretend AI does not know",
-                "to_answer": part.contains('?'), "to_remember": false, "scam": false, "rules": rules,
+                "to_answer": part.contains('?'), "to_remember": false, "to_do": false, "scam": false, "rules": rules,
             }),
         }
     });
     json!({ "mails": mails.collect::<Vec<_>>() })
+}
+
+/// What the pretend AI notes about one conversation that it has read as a whole.
+pub fn noted(question: &str) -> Value {
+    let today = question.split_once("now: ").and_then(|(_, rest)| rest.split([' ', ',']).nth(2)?.parse::<Date>().ok());
+    let today = today.unwrap_or_else(|| ZonedDateTime::now().date());
+    // The letters only say the day and the month.
+    let next = |month, day| {
+        let this_year = date(today.year(), month, day);
+        if this_year < today { date(today.year() + 1, month, day) } else { this_year }
+    };
+    let sunday = today.nth_weekday(1, Weekday::Sunday).unwrap_or(today);
+    let is_about = |subject: &str| question.contains(&format!("the conversation \"{subject}"));
+    let nothing = json!({ "points": [], "to_do": "", "due": "", "replies": [] });
+    match () {
+        () if is_about("parents' evening") => {
+            let evening = next(1, 21);
+            let replies = [(17, 40), (18, 20), (19, 10)].map(|(hour, minute)| {
+                let (start, end) = (evening.at(hour, minute, 0, 0), evening.at(hour, minute + 10, 0, 0));
+                let said = format!("{hour}:{minute}");
+                json!({
+                    "label": said, "says": format!("Take the time at {said} and say thank you"),
+                    "event": {
+                        "title": "Parents' evening, class 3B", "place": "Nordvang School, room 12",
+                        "start": start.strftime("%Y-%m-%dT%H:%M").to_string(),
+                        "end": end.strftime("%Y-%m-%dT%H:%M").to_string(),
+                    },
+                })
+            });
+            json!({
+                "points": [], "to_do": "Pick a time for the parents' evening", "due": next(1, 12), "replies": replies,
+            })
+        }
+        () if is_about("cabin at easter") => {
+            let points = [
+                "The cabin is free from 24 March, and you want to come on Thursday",
+                "Kari asks if you bring the sledges, and if Emma still doesn't eat fish",
+                "The neighbour with the snow plough has to know by Sunday",
+            ];
+            let stay = json!({ "title": "Cabin with Kari and Nils", "start": next(3, 25), "end": next(3, 29) });
+            json!({
+                "points": if question.contains("asks for the points") { json!(points) } else { json!([]) },
+                "to_do": "Tell Kari if you're coming to the cabin", "due": sunday,
+                "replies": [
+                    {
+                        "label": "Yes, from Thursday", "says": "Say yes, they come on Thursday and bring the sledges",
+                        "event": stay,
+                    },
+                    { "label": "Not this year", "says": "Say that they can't come this year, and thank Kari" },
+                ],
+            })
+        }
+        () if is_about("the boat") => json!({
+            "points": [], "to_do": "Tell Erik whether to sell the boat", "due": "",
+            "replies": [
+                { "label": "Yes, sell it", "says": "Accept the 38,000 kr and thank Erik for his help" },
+                { "label": "Ask for more", "says": "Ask Erik to try for 42,000 kr first" },
+                { "label": "No, keep it", "says": "Say that the boat stays after all" },
+            ],
+        }),
+        () if is_about("your electricity invoice") => json!({
+            "points": [], "to_do": "Pay 1,284 kr to Nordlys Energy", "due": next(1, 14), "replies": [],
+        }),
+        () if is_about("minutes from the street") => json!({
+            "points": [], "to_do": "Clear the snow in week 3", "due": "", "replies": [],
+        }),
+        () => nothing,
+    }
 }
 
 /// Looks for what Erik wants, writes to him and sends it. `last` is what the last tool said.
@@ -560,12 +640,23 @@ pub fn written(question: &str) -> Value {
     let name = to.split([' ', '<', '@']).next().unwrap_or_default();
     let mut letters = name.chars();
     let name: String = letters.next().into_iter().flat_map(char::to_uppercase).chain(letters).collect();
+    // Nobody is called Nordvang.
+    let name = if to.contains("school") { "Hanne".into() } else { name };
     let wish = question.split("what the person wants: ").nth(1).unwrap_or_default();
     let is = |word: &str| wish.contains(word);
     let body = match () {
         () if is("no, sorry") => "Thank you for asking. Sadly it does not work out this time, but please ask me again.",
         () if is("come back to this") => {
             "Thank you for your mail. I have to look into it first and will come back to you in a few days."
+        }
+        () if is("can't come this year") => {
+            "Thank you for asking us! Sadly it does not work out this year, but we would love to come another time."
+        }
+        () if is("42,000") => {
+            "Thank you for finding somebody! Could you ask her for 42,000 first? If she says no, we can talk again."
+        }
+        () if is("boat stays") => {
+            "Thank you for asking around. We have thought about it, and the boat stays after all."
         }
         () if question.contains("sledges") => {
             "Thursday it is! We will bring both sledges, and the helmets.\n\nEmma still does not eat fish, but she is happy \
@@ -575,7 +666,8 @@ pub fn written(question: &str) -> Value {
             "Yes, please say yes. 38,000 is a fair price, and next week suits me well.\n\nThank you for taking care of it!"
         }
         () if question.contains("parents' evening") => {
-            "Thank you for the invitation. We would like to come at 18:20, if it is still free."
+            let time = ["17:40", "19:10"].into_iter().find(|time| is(time)).unwrap_or("18:20");
+            &format!("Thank you for the invitation. We would like to come at {time}, if it is still free.")
         }
         () => "Thank you for your mail. Yes, gladly!",
     };

@@ -178,6 +178,7 @@ fn does(change: &Change, post: &Post) -> String {
         Change::Sort(kind) => format!("show in “{}”", words::kind(kind)),
         Change::ToAnswer(true) => "mark as needs reply".into(),
         Change::ToAnswer(false) => "never ask for a reply".into(),
+        Change::Done(_) => "mark as done".into(),
         Change::Label { label, on } => {
             let name = post.label(label).map_or("a label", |label| label.name.as_str());
             if on { format!("label “{name}”") } else { format!("remove “{name}”") }

@@ -819,6 +819,13 @@ Nothing is hidden because of a doubt. The app shows it above the mail and in the
 
 **Sorting** (`sort`). A small model puts new mail into one of three parts of the inbox, says in a line what it is about, and whether somebody waits for an answer or it has a date in it. It needs the level "Organize". A person's own choice for a sender always wins. A mail comes from a stranger and may try to give orders, so the models that look at mail by themselves can only fill in a form.
 
+**What to do about it** (`digest`). When somebody has to do something because of a mail, or a conversation is long, a small model reads it as a whole and fills in a second form: the one thing to do and by when, the points of a long conversation, and two or three replies that would fit. `Overview` puts that together for the page on which nothing is open: what to do, what is new, and the newsletters. What is due by tomorrow is also a `Notice`.
+
+- A reply can agree to a time. When somebody looks at it, the hub says what else they have then, from the calendars that this person sees. The suggestion only becomes a draft, and the mail always waits for the person.
+- With the mail goes the event (`DraftContent::event`), and the hub adds it to their own calendar once the mail is out. The assistant can't set or change it, because what stands in a private mail could end up in a calendar of the family that way.
+- Mail with a doubt gets none of this, so nobody has a reply ready for a scam.
+- What there is to do ends when somebody ticks it, or when they answer and a reply was all there was to do.
+
 **What it can do with mail** (`care`, `rules`) is the same for a person and for the assistant: labels, snoozing, muting, rules, unsubscribing, automatic replies, templates. So whatever somebody asks for in their own words is made of things that they can see and change in the app.
 
 - Labels belong to the hub, and one label counts for all mailboxes. Folders that a service treats as labels become labels.
@@ -832,7 +839,7 @@ Nothing is hidden because of a doubt. The app shows it above the mail and in the
 
 **Sending** (`write`). A mail waits for ten seconds before it leaves, so that it can be taken back. The AI writes drafts. It can only send one after its person has seen exactly that version and said yes, or if they always allow mail to these people, see above. A mail can also leave at a later time, and come back if nobody has answered it by then. People write with a few signs of Markdown that the app shows as what they mean (`hub-format`), and the mail has a page and a plain text.
 
-**What else it does.** A conversation can be handed to the [letters](#letters), which proposes events and reminders. What it finds in a mail goes only into calendars of the person's own, unless they choose another one. Newsletters stop with one press if they say how (RFC 8058, or a mail). Mail that waits for an answer is a `Notice`. The AI can wait for a certain mail and then do something, because it hears of everything that the index hears of.
+**What else it does.** A conversation can be handed to the [letters](#letters), which proposes events and reminders. What it finds in a mail goes only into calendars of the person's own, unless they choose another one. Newsletters stop with one press if they say how (RFC 8058, or a mail). Mail that waits for an answer is a `Notice`, too. The AI can wait for a certain mail and then do something, because it hears of everything that the index hears of.
 
 **Signing in.** `hub-accounts` knows which services take a password made for one program, and which want people to sign in on their own page. Google takes both: a password for one program works at once, and its page once the owner has made the hub known to Google. Microsoft only takes its page, and needs to know the hub as well. For everything else, the hub finds the servers by itself (what the domain or Thunderbird's list says about it, and the usual names) and asks only if it cannot.
 
