@@ -436,7 +436,7 @@ impl Composer {
         .detach();
     }
 
-    fn add_files(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn add_files(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
         for path in paths.into_iter().filter(|path| path.is_file()) {
             let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
             let is_too_large = path.metadata().is_ok_and(|about| about.len() > LARGEST_MAIL);

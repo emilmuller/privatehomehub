@@ -1,6 +1,6 @@
 //! The whole page: chats on the left, and the open one beside them.
 
-use std::{collections::HashMap, rc::Rc, sync::Arc};
+use std::{collections::HashMap, path::PathBuf, rc::Rc, sync::Arc};
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
@@ -9,11 +9,12 @@ use gpui_kit::{
     Stateful, Subscription, Task, Window, div, px,
 };
 use hub_app::{
-    BRING, Go, Hit, HubIs, InTab, Reference, Sign, Thing, go_to, go_to_and, keep_in, kept, own_window, show, show_and,
-    words::capital,
+    BRING, Go, Hit, HubIs, InTab, Reference, Sign, Taker, Thing, go_to, go_to_and, keep_in, kept, own_window, show,
+    show_and, words::capital,
 };
 use hub_chat_ui::days::short_time;
 use hub_client::{
+    Source,
     messenger::{Address, Body, ChatKind, ChatView, MemberRole, MemberView, Message},
     protocol::HubKey,
 };
@@ -29,6 +30,7 @@ use crate::{
     MESSAGES,
     assistants::{self, ai_face, all_called, label},
     chats::Chats,
+    composer::Composer,
     conversation::Conversation,
     deeds::{deeds, describe, leave},
     details::Details,
@@ -885,6 +887,35 @@ pub fn write_to(person: Uuid, cx: &mut App) {
     }
 }
 
+/// Every chat takes files, the one with the newest message first. They wait there until somebody sends them.
+pub fn takers(_: &[PathBuf], cx: &mut App) -> Vec<Taker> {
+    let chats = Chats::of(cx).read(cx).view().chats.clone();
+    let taker = |chat: &Arc<ChatView>| {
+        let id = chat.id;
+        let names: Vec<_> = others(chat).map(|member| first_name(&member.name)).collect();
+        let note = if chat.kind == ChatKind::Group { names.join(", ") } else { String::new() };
+        let take = move |files: Vec<PathBuf>, cx: &mut App| {
+            let files = files.into_iter().map(Source::File).collect();
+            write_in(id, move |composer, window, cx| composer.add(files, window, cx), cx);
+        };
+        Taker::new(sign_of(id, cx), chat.title.clone(), note, take).one_of_many()
+    };
+    chats.iter().filter(|chat| !chat.gone).map(taker).collect()
+}
+
+/// Shows a chat in its own window, and does something where people write there.
+fn write_in(chat: Uuid, does: impl FnOnce(&mut Composer, &mut Window, &mut Context<Composer>) + 'static, cx: &mut App) {
+    let begin = move |window: &mut Window, cx: &mut App| {
+        Messages::of(window, cx).update(cx, |page, cx| {
+            page.show(chat, window, cx);
+            let Some(open) = &page.open else { return };
+            open.read(cx).composer.clone().update(cx, |composer, cx| does(composer, window, cx));
+        });
+    };
+    let thing = thing_of(chat, cx);
+    show_and(thing, Some(Box::new(begin)), cx);
+}
+
 /// Begins a message to somebody, who is at home here or a friend. Whoever writes reads it over and sends it.
 pub fn begin_message(to: Uuid, text: String, cx: &mut App) {
     let Some(address) = address_of(to, cx) else { return };
@@ -893,15 +924,7 @@ pub fn begin_message(to: Uuid, text: String, cx: &mut App) {
         direct(chats, address).or_else(|| chats.start(&[address], "", "", lives_here, cx))
     });
     let Some(chat) = chat else { return };
-    let begin = move |window: &mut Window, cx: &mut App| {
-        Messages::of(window, cx).update(cx, |page, cx| {
-            page.show(chat, window, cx);
-            let Some(open) = &page.open else { return };
-            open.read(cx).composer.clone().update(cx, |composer, cx| composer.begin(&text, window, cx));
-        });
-    };
-    let thing = thing_of(chat, cx);
-    show_and(thing, Some(Box::new(begin)), cx);
+    write_in(chat, move |composer, window, cx| composer.begin(&text, window, cx), cx);
 }
 
 /// The chat with nobody but this person.

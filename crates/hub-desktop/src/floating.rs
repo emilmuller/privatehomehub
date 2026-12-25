@@ -84,6 +84,13 @@ pub fn toggle<V: Render + 'static>(
     });
 }
 
+/// Closes the one of this kind, if there is one, to open it for something else.
+pub fn close_kind(kind: &'static str, cx: &mut App) {
+    if let Some(open) = cx.default_global::<Open>().0.remove(kind) {
+        cx.defer(move |cx| drop(open.update(cx, |_, window, _| window.remove_window())));
+    }
+}
+
 /// Closes the one that this window is.
 pub fn close(kind: &'static str, window: &mut Window, cx: &mut App) {
     cx.default_global::<Open>().0.remove(kind);
