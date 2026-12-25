@@ -23,7 +23,7 @@ use crate::{
 pub const KEPT: u32 = 30;
 
 /// More than that at once is not undone row by row. That would take as long as a restore point.
-pub const MOST_ROWS: usize = 2000;
+pub const MOST_ROWS: usize = 10_000;
 
 /// What the topic is called on which apps hear of new ones.
 pub const CHANGES: &str = "changes";

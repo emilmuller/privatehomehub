@@ -16,6 +16,7 @@ use hub_client::{
         Audience, ChangeFile, Changed, Circle, Destination, HubLink, NewAlbum, NewFolder, NewPlace, ProblemCode,
         SavePlace,
         calendar::*,
+        changes::Change,
         contacts::{Contact, Ways},
         search::Find,
         wiki::{NewWikiMemo, SaveWikiPage},
@@ -147,6 +148,13 @@ async fn nobody_else_notices_a_surprise() {
     assert!(hears_something(&mut to_anna, Duration::from_secs(5)).await.is_some());
     assert!(sees_calendar(&anna, surprises.id).await);
     assert_eq!(anna.event(party.id).await.unwrap().details.title, "Party for Leo");
+    let of_the_circle = |changes: Vec<Change>| changes.into_iter().filter(|change| change.audience == of).collect();
+    let changes: Vec<Change> = of_the_circle(anna.recent_changes(None).await.unwrap().changes);
+    let baker_is_new = changes.iter().find(|change| change.things[0].name == "Baker Olsen").unwrap();
+    assert_eq!((baker_is_new.by.as_ref().map(|by| by.id), baker_is_new.can_undo), (Some(emil_id), true));
+    let of_leo = leo.recent_changes(None).await.unwrap().changes;
+    assert!(of_leo.iter().all(|change| change.audience == Audience::Home && change.id != baker_is_new.id));
+    assert_eq!(refusal(leo.undo_change(baker_is_new.id).await.unwrap_err()), ProblemCode::NotFound);
     assert_eq!(anna.file(cake.id).await.unwrap().space, of);
     assert_eq!(&anna.content(cake.id, 0..10).await.unwrap()[..], b"Three eggs");
     let into = Destination { space: of, parent: Some(presents.id) };

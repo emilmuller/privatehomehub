@@ -130,8 +130,8 @@ impl RecentChanges {
         }
         if days.is_empty() {
             let words = match self.only_assistant {
-                true => "The assistant hasn't changed anything in the last 30 days.",
-                false => "Changes to events, tasks, contacts and other things at home appear here.",
+                true => "No changes by the assistant in the last 30 days",
+                false => "No changes in the last 30 days",
             };
             return div().text_body(&style).text_color(style.colors.text_secondary).child(words).into_any_element();
         }
@@ -277,7 +277,7 @@ fn details(change: &Change, cx: &App) -> Div {
     let things: Vec<_> = things.collect();
     let more = (change.more > 0)
         .then(|| div().text_caption(&style).text_color(c.text_secondary).child(format!("And {} more", change.more)));
-    div().pl(px(56.)).pr(px(14.)).pb(px(12.)).flex().flex_col().gap(px(8.)).children(things).children(more)
+    div().pl(px(56.)).pr(px(14.)).pt(px(4.)).pb(px(12.)).flex().flex_col().gap(px(8.)).children(things).children(more)
 }
 
 /// Whether it only says that something is done, which the title says already.
@@ -360,6 +360,7 @@ impl Render for RecentChanges {
             usize::from(self.only_assistant),
             move |index, window, cx| choose(&index, window, cx),
         );
+        let is_anything_there = self.all.ready().is_some_and(|all| !all.changes.is_empty());
         let list = match self.all.ready().cloned() {
             Some(all) => self.list(&all, cx),
             None => self.all.show(cx, |_| div().into_any_element()),
@@ -375,7 +376,7 @@ impl Render for RecentChanges {
                 .flex()
                 .flex_col()
                 .gap(px(16.))
-                .child(div().flex().child(whose))
+                .children(is_anything_there.then(|| div().flex().child(whose)))
                 .child(smooth("said").in_gap(px(16.)).children(said))
                 .child(list),
             cx,

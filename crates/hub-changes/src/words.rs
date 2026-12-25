@@ -63,8 +63,14 @@ const HIDDEN: &[&str] = &[
     "undone_at",
 ];
 
+/// What the hub remembers for itself about something. It is undone with the rest, but tells people nothing.
+const UNSAID: &[&str] = &["followed_calendars", "imported_events", "connected_calendars", "connected_events"];
+
+/// The page for documents has its own way to delete them, and does so with what came out of them.
+const ELSEWHERE: &str = "paper";
+
 /// What says most about something that is new or gone.
-const TELLING: &[&str] = &["starts", "due", "birthday", "calendar_id", "list", "who"];
+const TELLING: &[&str] = &["starts", "due", "birthday", "phones", "calendar_id", "list", "who"];
 
 /// How people call what is in these columns. Others are called what they are called.
 const FIELDS: &[(&str, &str)] = &[
@@ -133,7 +139,8 @@ impl Row {
                 Some(id) => About::Row(id),
                 // Such as what belongs to a project.
                 None => {
-                    let known = columns.values().filter_map(id).find(|id| names.of.contains_key(id));
+                    let mut ids = of("thing_id").into_iter().chain(columns.values().filter_map(id));
+                    let known = ids.find(|id| names.of.contains_key(id));
                     known.map_or(About::Table, About::Thing)
                 }
             },
@@ -149,7 +156,7 @@ fn id(value: &Value) -> Option<Uuid> {
 pub fn things(rows: &[Row], names: &Names, zone: &TimeZone) -> Vec<ChangedThing> {
     let mut order: Vec<(String, About)> = Vec::new();
     let mut of: HashMap<(String, About), Vec<&Row>> = HashMap::new();
-    for row in rows {
+    for row in rows.iter().filter(|row| !UNSAID.contains(&row.table.as_str())) {
         let about = row.about(names);
         // The rows of a thing are in several tables, and those of a table are not all the same thing.
         let key = match about {
@@ -188,6 +195,9 @@ fn thing(table: &str, about: &About, rows: &[&Row], names: &Names, zone: &TimeZo
             own.or_else(|| known.map(|(kind, _)| kind.clone())).unwrap_or_else(|| singular(table))
         }
     };
+    if kind == ELSEWHERE {
+        return None;
+    }
     let named = |columns: &Columns| ["name", "title", "what", "text"].iter().find_map(|column| text(columns, column));
     let name = last.and_then(named).or_else(|| known.map(|(_, name)| name.clone())).unwrap_or_default();
     let how = match (main.first(), main.last()) {
@@ -211,7 +221,7 @@ fn thing(table: &str, about: &About, rows: &[&Row], names: &Names, zone: &TimeZo
         ("customizations", _) => How::Changed,
         _ => how,
     };
-    let fields = fields(rows, how, names, zone);
+    let fields = fields(id, rows, how, names, zone);
     // Such as the time at which something was looked at.
     if how == How::Changed && fields.is_empty() {
         return None;
@@ -230,8 +240,8 @@ fn is_first_version(rows: &[&Row], names: &Names) -> bool {
     rows.iter().filter_map(id).any(|id| names.first_versions.contains(&id))
 }
 
-/// What is different in all of these rows together.
-fn fields(rows: &[&Row], how: How, names: &Names, zone: &TimeZone) -> Vec<Field> {
+/// What is different in all of these rows together, which are about the thing with this id.
+fn fields(about: Option<Uuid>, rows: &[&Row], how: How, names: &Names, zone: &TimeZone) -> Vec<Field> {
     let mut all: Vec<Field> = Vec::new();
     let nothing = Columns::new();
     for row in rows {
@@ -254,9 +264,10 @@ fn fields(rows: &[&Row], how: How, names: &Names, zone: &TimeZone) -> Vec<Field>
         columns.retain(|column| {
             let is_hidden = HIDDEN.contains(&column.as_str()) || column.as_str() == "name" && how != How::Changed;
             let counts = how == How::Changed || TELLING.contains(&column.as_str());
-            !is_hidden
-                && counts
-                && was.get(*column).unwrap_or(&Value::Null) != became.get(*column).unwrap_or(&Value::Null)
+            let [was, became] = [was, became].map(|columns| columns.get(*column).unwrap_or(&Value::Null));
+            // Such as the file in the row that says to which project it belongs.
+            let is_itself = [was, became].into_iter().filter_map(id).any(|id| Some(id) == about);
+            !is_hidden && counts && !is_itself && was != became && !(is_empty(was) && is_empty(became))
         });
         for column in columns {
             let say = |columns: &Columns| columns.get(column).and_then(|value| said(column, value, names, zone));
@@ -270,6 +281,17 @@ fn fields(rows: &[&Row], how: How, names: &Names, zone: &TimeZone) -> Vec<Field>
     }
     all.retain(|field| field.was.is_none() && field.became.is_none() || field.was != field.became);
     all
+}
+
+/// A text that was never filled in and one that is empty are the same to people.
+fn is_empty(value: &Value) -> bool {
+    match value {
+        Value::Null => true,
+        Value::String(text) => text.trim().is_empty(),
+        Value::Array(all) => all.is_empty(),
+        Value::Object(all) => all.is_empty(),
+        Value::Bool(_) | Value::Number(_) => false,
+    }
 }
 
 fn said(column: &str, value: &Value, names: &Names, zone: &TimeZone) -> Option<Said> {
@@ -407,7 +429,10 @@ mod tests {
         );
         let mut counted = event.clone();
         counted["version"] = 3.into();
-        assert!(told(&[row("events", event, counted)], &names).is_empty());
+        assert!(told(&[row("events", event.clone(), counted)], &names).is_empty());
+        let mut unfilled = event.clone();
+        unfilled["notes"] = Value::Null;
+        assert!(told(&[row("events", event, unfilled)], &names).is_empty());
         // It was there only for a moment.
         assert!(
             told(&[row("entities", Value::Null, entity.clone()), row("entities", entity, Value::Null)], &names)
@@ -436,6 +461,10 @@ mod tests {
             told(&[row("wine_bottles", cellar(3), cellar(2))], &Names::default()),
             ["changed wine bottle Barolo, Bottles left: 3>2"]
         );
+        let names_of_projects = names(&[(1, "file", "Plan.pdf"), (2, "project", "Bathroom")]);
+        let member = json!({ "project_id": id(2), "thing_id": id(1), "added_at": "2027-01-02T10:00:00+00:00" });
+        let told_of_it = told(&[row("project_things", Value::Null, member)], &names_of_projects);
+        assert_eq!(told_of_it, ["changed file Plan.pdf, Project: >Bathroom"]);
         let phones = |number: &str| json!({ "id": id(8), "phones": [{ "label": "Work", "value": number }] });
         let names = names(&[(8, "contact", "Dr. Moe")]);
         assert_eq!(told(&[row("contacts", phones("1"), phones("2"))], &names), ["changed contact Dr. Moe, Phone: 1>2"]);

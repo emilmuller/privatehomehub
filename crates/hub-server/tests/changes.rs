@@ -60,7 +60,7 @@ async fn everybody_sees_who_changed_what_and_can_undo_it() {
     anna.save_contact(&contact("Secret", Audience::Private, "3")).await.unwrap();
     anna.remove_contact(dentist.id).await.unwrap();
 
-    let all = ["Anna deleted Kari Vik", "Anna changed Kari Vik", "Emil added Kari Lund"];
+    let all = ["Anna deleted Kari Vik", "Anna changed Kari Vik", "Emil Müller added Kari Lund"];
     assert_eq!(told(&emil).await, all);
     // What is private is only in the list of whom it belongs to.
     assert_eq!(told(&anna).await, [all[0], "Anna added Secret", all[1], all[2]]);

@@ -135,9 +135,9 @@ pub static DEEDS: &[Deed] = &[
         "/changes/{id}/undo",
         Shared,
         "{ id }",
-        "Undoes everything of one change of changes.list. What somebody has changed since stays, and stayed says how much that is. Take it back with changes.redo.",
+        "Undoes everything of one change of changes.list. What someone has changed since stays, and stayed says how much that is. Take it back with changes.redo.",
     ),
-    deed("changes.redo", "POST", "/changes/{id}/redo", Shared, "{ id }", "Does again what somebody has undone."),
+    deed("changes.redo", "POST", "/changes/{id}/redo", Shared, "{ id }", "Does again what someone has undone."),
     // The app itself
     deed(
         "app.pages",
