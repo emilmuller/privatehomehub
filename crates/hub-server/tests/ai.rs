@@ -3801,7 +3801,7 @@ async fn it_makes_things_in_any_conversation() {
     assert!(is_private(&mut books, id).await);
     ai.say(id, "Nowhere").await.unwrap();
     let details = until_idle(&ai, id).await;
-    assert!(results(&details).pop().unwrap().0.contains("No computer of the person is called “fridge”"), "{details:?}");
+    assert!(results(&details).pop().unwrap().0.contains("No computer of the person is called “Fridge”"), "{details:?}");
 
     // Another device of theirs can only use this one once that is allowed here.
     let found = FoundHub::find(&hub.running.address.to_string()).await.unwrap();
