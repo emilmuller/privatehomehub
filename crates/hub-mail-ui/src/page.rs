@@ -6,8 +6,8 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, MouseButton, MouseDownEvent, Pixels, Point,
-    ScrollStrategy, SharedString, Stateful, Subscription, Task, UniformListScrollHandle, Window, div, point, px,
-    uniform_list,
+    ScrollStrategy, SharedString, Stateful, Subscription, Task, UniformListScrollHandle, Window, canvas, div, point,
+    px, uniform_list,
 };
 use hub_accounts_ui::{service_tile, service_tiles};
 use hub_app::{
@@ -38,12 +38,13 @@ use crate::{
     assistant::Assistant,
     composer::{Composer, Done},
     connect::Connect,
+    designed,
     filter::Filter,
     keys::{self, *},
     lines::{self, DraggedMail},
     overview::{Go, Overview},
     post::Post,
-    reading::{Reading, Wants},
+    reading::{Reading, Wants, make_room},
     rules::RuleForm,
     settings::{Settings, Topic, Went},
     who::Act,
@@ -56,6 +57,12 @@ const LIST: f32 = 372.;
 const THREE: f32 = 1020.;
 /// Whoever only passes by did not read it.
 const SEEN_AFTER: Duration = Duration::from_millis(700);
+/// How long the pointer stays on what somebody may want to open, and does not only pass over.
+const POINTED: Duration = Duration::from_millis(40);
+/// How long to wait with the next one, so that the one that somebody has just opened comes first.
+const STEPPED: Duration = Duration::from_millis(120);
+/// So many are ready to be opened at the most.
+const MOST_AHEAD: usize = 4;
 /// What deletes permanently looks different from the trash.
 const ERASE: Icon = Icon::Named("delete-forever");
 /// How long to wait before asking for more once that did not work.
@@ -102,6 +109,10 @@ pub struct MailPage {
     _patience: Option<Task<()>>,
     open: Option<Entity<Reading>>,
     _open: Option<Subscription>,
+    /// Those that somebody may open next, so that they are there at once. The last is the likeliest.
+    ahead: Vec<Entity<Reading>>,
+    /// The one that is about to be among them.
+    nearing: Option<(Uuid, Task<()>)>,
     seen: Option<Task<()>>,
     /// Several at once.
     chosen: BTreeSet<Uuid>,
@@ -139,6 +150,7 @@ impl MailPage {
 
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         keys::bind(cx);
+        designed::get_ready();
         let post = Post::of(cx);
         cx.observe_in(&post, window, |this, _, window, cx| {
             this.hear_of_drafts(window, cx);
@@ -179,6 +191,8 @@ impl MailPage {
             _patience: None,
             open: None,
             _open: None,
+            ahead: Vec::new(),
+            nearing: None,
             seen: None,
             chosen: BTreeSet::new(),
             anchor: None,
@@ -411,7 +425,10 @@ impl MailPage {
             return cx.notify();
         }
         self.leave(cx);
-        let open = cx.new(|cx| Reading::new(thread, window, cx));
+        let open = match self.ahead.iter().position(|one| one.read(cx).id == thread) {
+            Some(at) => self.ahead.remove(at),
+            None => self.make(thread, cx),
+        };
         self._open = Some(cx.subscribe_in(&open, window, |this, open, wants: &Wants, window, cx| match wants {
             Wants::Change(change) => {
                 let id = open.read(cx).id;
@@ -425,8 +442,46 @@ impl MailPage {
             Wants::About(act) => this.about(vec![open.read(cx).id], act, window, cx),
             Wants::Activity => this.show_activity(Some(open.read(cx).id), window, cx),
         }));
+        open.update(cx, |open, cx| open.come(window, cx));
         self.open = Some(open);
         cx.notify();
+    }
+
+    fn make(&self, thread: Uuid, cx: &mut Context<Self>) -> Entity<Reading> {
+        let known = self.list.ready().and_then(|lines| lines.iter().find(|line| line.id == thread));
+        let subject = known.map(|line| words::subject(&line.subject));
+        cx.new(|cx| Reading::new(thread, subject, cx))
+    }
+
+    /// Gets a conversation ready that somebody may open next, unless they think of something else before.
+    fn near(&mut self, thread: Uuid, after: Duration, cx: &mut Context<Self>) {
+        if self.lists_drafts(cx) || self.opened(cx) == Some(thread) {
+            return;
+        }
+        let soon = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(after).await;
+            let _ = this.update(cx, |this, cx| {
+                let known = this.ahead.iter().position(|one| one.read(cx).id == thread);
+                let next = match known {
+                    Some(at) => this.ahead.remove(at),
+                    None => this.make(thread, cx),
+                };
+                this.ahead.push(next);
+                if this.ahead.len() > MOST_AHEAD {
+                    this.ahead.remove(0);
+                }
+            });
+        });
+        self.nearing = Some((thread, soon));
+    }
+
+    /// The pointer came to a conversation in the list, or left it.
+    fn point_at(&mut self, thread: Uuid, is_there: bool, cx: &mut Context<Self>) {
+        if is_there {
+            self.near(thread, POINTED, cx);
+        } else if self.nearing.as_ref().is_some_and(|(near, _)| *near == thread) {
+            self.nearing = None;
+        }
     }
 
     /// Everything that a search finds, wherever it is.
@@ -519,9 +574,16 @@ impl MailPage {
     }
 
     fn select(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let before = self.opened(cx).and_then(|open| self.listed(cx).iter().position(|id| *id == open));
+        let is_down = before.is_none_or(|before| before <= row);
         if let Some(id) = self.listed(cx).get(row) {
             self.scroll.scroll_to_item(row, ScrollStrategy::Nearest);
             self.show_line(*id, window, cx);
+        }
+        // Whoever goes through the list with the keys mostly goes on to the next one.
+        let next = if is_down { Some(row + 1) } else { row.checked_sub(1) };
+        if let Some(id) = next.and_then(|next| self.listed(cx).get(next).copied()) {
+            self.near(id, STEPPED, cx);
         }
     }
 
@@ -735,6 +797,9 @@ impl MailPage {
             Beside::Overview
         };
         let body = Turn::to("mail-pane", beside, window, cx).draw(|beside| self.beside(beside, cx));
+        let measure =
+            canvas(|place, window, cx| make_room(place.size.width, window.scale_factor(), cx), |_, (), _, _| {});
+        let body = div().relative().size_full().child(measure.absolute().inset_0()).child(body);
         screen(self.toolbar(is_alone, cx), body, cx).into_any_element()
     }
 

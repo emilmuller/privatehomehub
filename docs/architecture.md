@@ -879,6 +879,7 @@ People let the hub into the mailboxes they have elsewhere, and `hub-mail` keeps 
 
 - The hub cleans the page first: no scripts, no forms, nothing that reaches out into the internet. Its pictures only have numbers, and the marks that say who follows a link are gone.
 - The hub gets the pictures when the mail comes in, and after the rules went through it. So whoever sent it learns that a hub took it, and not whether, when or where somebody reads it. Pictures that are only there to count readers are left out, and the app says whose they were. Spam never gets any. Each mailbox has a switch to be asked first (`loads_pictures`).
+- A conversation is ready before somebody opens it (`near` in `hub-mail-ui`): as soon as the pointer rests on it for a moment, or while the one before it is open. The sender must not learn of that. So if the hub doesn't have all the pictures of a mail yet (`reaches_out`), the app only asks for them once somebody really opens it.
 - `hub-page` draws the page in the app with [Blitz](https://github.com/DioxusLabs/blitz), an engine written in Rust, so there is no browser inside the app. Each page has a thread of its own, limits for how large and deep it may be, and no way to the hub or the internet. The app only gets pictures of its parts.
 - In the dark, light plain surfaces become dark and the ink on them light (`dark.rs`). Photos and strong colours stay as they are.
 - Pages and pictures are only a cache in the mail database of their owner. Everything in it can be made again.
