@@ -108,6 +108,8 @@ impl Facts {
                 Span { start: hour.from, end: hour.until() }.shares(day) > 0 && hour.until() > known.asked.now
             })
             .collect();
+        // A notice about it stands beside these words, and nobody has to read it twice.
+        let is_said = is_heavy(known, date);
         Self {
             date,
             is_today,
@@ -115,11 +117,11 @@ impl Facts {
             theirs: theirs.collect(),
             over: that_day().filter(|plan| is_mine(plan, known) && plan.is_timed() && is_over(plan)).count(),
             mine,
-            weather: weather_in_words(&hours, known),
+            weather: weather_in_words(&hours, known, is_said),
             wet: hours
                 .iter()
                 .find(|hour| is_wet(hour) && known.asked.zone.to_datetime(hour.from).hour() >= 6)
-                .filter(|hour| hour.from > known.asked.now && !is_heavy(known, date))
+                .filter(|hour| hour.from > known.asked.now && !is_said)
                 .map(|hour| (known.asked.clock(hour.from), kind_of(hour).to_owned())),
         }
     }
@@ -325,8 +327,9 @@ fn kind_of(hour: &WeatherHour) -> &'static str {
     }
 }
 
-/// The weather without numbers, because those change with every forecast and the words should not.
-fn weather_in_words(hours: &[&WeatherHour], known: &Known) -> Option<String> {
+/// The weather without numbers, because those change with every forecast and the words should not. Only how warm it gets
+/// if a notice says already that it will rain or snow a lot.
+fn weather_in_words(hours: &[&WeatherHour], known: &Known, is_said: bool) -> Option<String> {
     let parts = [("morning", 6..12), ("afternoon", 12..18), ("evening", 18..24)];
     let in_part =
         |hour: &WeatherHour, part: &std::ops::Range<i8>| part.contains(&known.asked.zone.to_datetime(hour.from).hour());
@@ -353,5 +356,9 @@ fn weather_in_words(hours: &[&WeatherHour], known: &Known) -> Option<String> {
         ..=29. => "warm",
         _ => "hot",
     };
-    (!words.is_empty()).then(|| format!("{}. It is {feels}.", words.join(", ")))
+    if words.is_empty() {
+        return None;
+    }
+    let sky = if is_said { String::new() } else { format!("{}. ", words.join(", ")) };
+    Some(format!("{sky}It is {feels}."))
 }

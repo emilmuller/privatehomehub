@@ -110,6 +110,7 @@ impl Front {
             return;
         }
         self.answered = number;
+        hub_ui::mark("the hub said what is on Home");
         let is_watched = self.is_watched() && !std::mem::take(&mut self.anew);
         let new = match &self.shown {
             Some(shown) if is_watched => {

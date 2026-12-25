@@ -96,7 +96,8 @@ pub fn notes(all: &[Device]) -> Vec<Note> {
             [one] => format!("{} is open", in_its_room(one)),
             all => format!("{} doors and windows are open", all.len()),
         };
-        notes.push(note(Weight::Mind, "door", words, &open));
+        let icon = if open.iter().all(|device| is(device, &["window"])) { "window-pane" } else { "door" };
+        notes.push(note(Weight::Mind, icon, words, &open));
     }
     let low =
         find(&|device| is(device, &["battery"]) && (device.value.is_some_and(|value| value < LOW) || is_on(device)));

@@ -34,7 +34,7 @@ pub fn icon(device: &Device) -> Icon {
         (_, "power" | "energy" | "current" | "voltage") => "energy",
         (_, "battery") => "battery",
         (_, "door" | "opening" | "garage_door") => "door",
-        (_, "window") => "blinds",
+        (_, "window") => "window-pane",
         (_, "lock") => "lock",
         (_, "motion" | "occupancy" | "presence" | "vibration") => "motion",
         (_, "smoke" | "gas" | "carbon_monoxide") => "fire",
