@@ -124,7 +124,7 @@ impl MailPage {
         }
     }
 
-    pub(super) fn drafts(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn drafts(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let drafts = self.drafts_here(cx);
         if drafts.is_empty() {
             return match self.here {
@@ -133,11 +133,12 @@ impl MailPage {
             };
         }
         let count = drafts.len();
+        self.arrange(drafts.iter().map(|draft| draft.id), window, cx);
         let rows = cx.processor(move |this: &mut Self, range: Range<usize>, _: &mut Window, cx: &mut Context<Self>| {
             let now = ZonedDateTime::now();
             let open = this.opened(cx).filter(|_| this.chosen.is_empty());
             let drafts = drafts.get(range).unwrap_or_default();
-            drafts.iter().map(|draft| this.draft_row(draft, open, &now, cx)).collect::<Vec<_>>()
+            drafts.iter().map(|draft| this.placed(draft.id, this.draft_row(draft, open, &now, cx))).collect::<Vec<_>>()
         });
         let list = uniform_list("drafts", count, rows).track_scroll(&self.scroll);
         with_bar(list.size_full().px(px(6.)), &self.scroll).into_any_element()
