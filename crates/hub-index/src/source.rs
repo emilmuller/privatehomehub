@@ -147,6 +147,17 @@ pub trait Source: Send + Sync {
     fn get_ready(&self) {}
 }
 
+/// Knows what things on one shelf have to do with things on another, such as an event that everybody sees with a contact
+/// that only one person knows. Neither of their databases can say that, because whoever sees only one of the two must not
+/// hear of it.
+pub trait Across: Send + Sync {
+    /// What those of these that are on this shelf belong to. That can be on any shelf.
+    fn belong_to<'a>(&'a self, shelf: Audience, ids: &'a [Uuid]) -> BoxFuture<'a, anyhow::Result<Vec<Uuid>>>;
+
+    /// What those belong to whom a text names, out of everybody on these shelves.
+    fn named<'a>(&'a self, shelves: &'a [Audience], text: &'a str) -> BoxFuture<'a, anyhow::Result<Vec<Uuid>>>;
+}
+
 /// A number for the version of a thing whose source has none. It is the same for as long as nothing about it changes.
 pub fn version_of(thing: &Thing) -> u64 {
     let at = thing.at.map(|at| at.to_string()).unwrap_or_default();

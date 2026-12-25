@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+use hub_contacts::Tie;
 use hub_dates::read::KnownPerson;
 use hub_home::{Home, HomeConnection, Part, Preview};
 use hub_postgres::quote_name;
@@ -211,6 +212,7 @@ impl Row {
             status: self.status,
             reminders: self.reminders.clone(),
             people: self.people.clone(),
+            guests: None,
             about: self.about.clone(),
             meeting: self.meeting,
         }
@@ -237,7 +239,8 @@ const EVENT: &str = "select e.id, to_jsonb(e) || jsonb_build_object(
         'people', coalesce((
             select jsonb_agg(jsonb_build_object('person', l.from_id, 'reply', coalesce(l.attributes->>'reply', 'waiting'))
                 order by l.created_at, l.id)
-            from links l where l.to_id = e.id and l.relation = 'attends'), '[]'),
+            from links l join entities p on p.id = l.from_id
+            where l.to_id = e.id and l.relation = 'attends' and p.kind <> 'contact'), '[]'),
         'about', coalesce((
             select jsonb_agg(l.to_id order by l.created_at, l.id)
             from links l where l.from_id = e.id and l.relation = 'is about'), '[]'))
@@ -307,6 +310,10 @@ impl Store {
             Ok(store)
         })
         .await
+    }
+
+    pub fn home(&self) -> &Home {
+        &self.home
     }
 
     pub async fn connection(&self) -> Result<HomeConnection> {
@@ -517,6 +524,33 @@ impl Store {
             .fetch_optional(&mut *self.connection().await?)
             .await?;
         Ok(readable(row.into_iter().collect()).into_iter().next())
+    }
+
+    /// Those of them that are here.
+    pub async fn events(&self, ids: &[Uuid]) -> Result<Vec<Row>> {
+        let rows =
+            sqlx::query_as(AssertSqlSafe(format!("{EVENT} where e.id = any($1) order by e.starts desc limit 100")))
+                .bind(ids)
+                .fetch_all(&mut *self.connection().await?)
+                .await?;
+        Ok(readable(rows))
+    }
+
+    /// Contacts in this database that somebody has linked with one of these events as if they lived here. The AI does that,
+    /// and whoever sees this event sees the contact as well. Everything else is in [`hub_contacts::Ties`].
+    pub async fn linked_contacts(&self, events: &[Uuid]) -> Result<Vec<Tie>> {
+        let links = "select l.from_id as contact, l.to_id as thing from links l join entities c on c.id = l.from_id
+            where l.to_id = any($1) and l.relation = 'attends' and c.kind = 'contact' order by l.created_at, l.id";
+        Ok(sqlx::query_as(links).bind(events).fetch_all(&mut *self.connection().await?).await?)
+    }
+
+    pub async fn unlink_contacts(&self, event: Uuid, contacts: &[Uuid]) -> Result<()> {
+        sqlx::query("delete from links where to_id = $1 and relation = 'attends' and from_id = any($2)")
+            .bind(event)
+            .bind(contacts)
+            .execute(&mut *self.connection().await?)
+            .await?;
+        Ok(())
     }
 
     /// Those with these names in calendar files.
@@ -763,6 +797,7 @@ impl Store {
             id,
             name,
             birthday: birthday.and_then(|day| day.parse().ok()),
+            is_contact: false,
         };
         Ok(rows.into_iter().map(person).collect())
     }
@@ -932,11 +967,15 @@ async fn update(tx: &mut PgConnection, row: &Row) -> Result<()> {
 async fn connect(tx: &mut PgConnection, row: &Row) -> Result<()> {
     let people: Vec<Uuid> = row.people.iter().map(|person| person.person).collect();
     let replies: Vec<String> = row.people.iter().map(|person| reply_name(person.reply).into()).collect();
-    sqlx::query("delete from links where to_id = $1 and relation = 'attends' and from_id <> all($2)")
-        .bind(row.id)
-        .bind(&people)
-        .execute(&mut *tx)
-        .await?;
+    // Who else comes is for `guests` to say.
+    sqlx::query(
+        "delete from links where to_id = $1 and relation = 'attends' and from_id <> all($2)
+             and from_id not in (select id from entities where kind = 'contact')",
+    )
+    .bind(row.id)
+    .bind(&people)
+    .execute(&mut *tx)
+    .await?;
     sqlx::query(
         "insert into links (from_id, relation, to_id, attributes)
          select p.id, 'attends', $1, jsonb_build_object('reply', p.reply)

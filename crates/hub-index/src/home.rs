@@ -6,7 +6,10 @@
 //!
 //! A feature keeps out what nobody looks for with `Home::leave_out_of_search`.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    sync::Arc,
+};
 
 use futures::future::BoxFuture;
 use hub_home::{Home, HomeConnection, PrivateHomes};
@@ -16,12 +19,13 @@ use serde_json::Value;
 use sqlx::{AssertSqlSafe, PgConnection};
 use uuid::Uuid;
 
-use crate::{Audience, Source, version_of};
+use crate::{Across, Audience, Only, Source, version_of};
 
 /// See the module above.
 pub struct HomeSource {
     home: Home,
     private_homes: PrivateHomes,
+    across: Arc<dyn Across>,
     /// Kinds of entities that other sources tell about.
     told: Vec<&'static str>,
 }
@@ -100,8 +104,8 @@ pub(crate) fn as_text(name: &str) -> String {
 impl HomeSource {
     pub const NAME: &str = "home";
 
-    pub fn new(home: Home, private_homes: PrivateHomes, told: Vec<&'static str>) -> Self {
-        Self { home, private_homes, told }
+    pub fn new(home: Home, private_homes: PrivateHomes, across: Arc<dyn Across>, told: Vec<&'static str>) -> Self {
+        Self { home, private_homes, across, told }
     }
 
     /// `None` for somebody who keeps nothing yet.
@@ -247,6 +251,26 @@ impl Source for HomeSource {
                 connected.push("select to_id from links where from_id = any($1)".into());
             }
             look(&mut connection, connected, &[id]).await
+        })
+    }
+
+    fn inside<'a>(&'a self, audience: Audience, ids: &'a [Uuid]) -> BoxFuture<'a, anyhow::Result<Vec<Uuid>>> {
+        self.across.belong_to(audience, ids)
+    }
+
+    fn look_for<'a>(
+        &'a self,
+        audience: Audience,
+        text: &'a str,
+        only: &'a Only,
+    ) -> BoxFuture<'a, anyhow::Result<Vec<(Uuid, f32)>>> {
+        Box::pin(async move {
+            let named = self.across.named(&only.reach, text).await?;
+            if named.is_empty() {
+                return Ok(Vec::new());
+            }
+            // They fit as well as anything that has the name in it.
+            Ok(self.still_there(audience, &named).await?.into_iter().map(|id| (id, 1.0)).collect())
         })
     }
 }

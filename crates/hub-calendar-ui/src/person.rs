@@ -59,7 +59,7 @@ fn with<'a>(
     let me = cx.global::<Account>().me.person.id;
     let is_ahead = move |it: &&Occurrence| {
         let calendar = known.calendars.iter().find(|calendar| calendar.id == it.calendar);
-        it.whose(calendar, me).contains(&person)
+        (it.whose(calendar, me).contains(&person) || it.guests.iter().any(|guest| guest.contact == person))
             && it.status != EventStatus::Cancelled
             && it.look != Look::Task { done: true }
             && it.ends_at > now
@@ -78,6 +78,14 @@ pub fn next_with(person: Uuid, cx: &mut App) -> Entity<With> {
 pub struct With {
     person: Uuid,
     known: Loaded<next::Known>,
+}
+
+impl With {
+    /// Whether there is nothing to show, now that the hub has said so.
+    pub fn is_empty(&self, cx: &App) -> bool {
+        let now = ZonedDateTime::now().timestamp();
+        self.known.ready().is_none_or(|known| with(self.person, known, now, cx).next().is_none())
+    }
 }
 
 impl Render for With {

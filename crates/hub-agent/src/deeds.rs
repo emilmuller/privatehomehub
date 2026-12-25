@@ -382,6 +382,29 @@ pub static DEEDS: &[Deed] = &[
     )
     .tells(Tells::WhoeverSeesIt("/shares/calendars/{id}")),
     deed("calendars.delete", "DELETE", "/calendars/{id}", Final, "{ id }", "With all events in it."),
+    deed(
+        "guests.add",
+        "PUT",
+        "/calendar/events/{id}/guests/{contact}",
+        Shared,
+        "{ id: id of the event, contact: id from contacts.find }",
+        "Adds a contact to an event, such as a colleague to a lunch. Of an event that repeats, it is every time. Only \
+         those who can see both the event and the contact see that they come. A title that names a private contact shows \
+         the name to everyone who sees the calendar, so put such an event into a private one or name it without them. \
+         For people at home, use links instead. Undo it with guests.remove.",
+    )
+    .says_who()
+    .tells(Tells::WhoeverSeesIt("/calendar/events/{id}/guests/{contact}")),
+    deed(
+        "guests.remove",
+        "DELETE",
+        "/calendar/events/{id}/guests/{contact}",
+        Shared,
+        "{ id: id of the event, contact: id }",
+        "Undo it with guests.add.",
+    )
+    .says_who()
+    .tells(Tells::WhoeverSeesIt("/calendar/events/{id}/guests/{contact}")),
     // What the hub noticed
     deed(
         "notices.list",

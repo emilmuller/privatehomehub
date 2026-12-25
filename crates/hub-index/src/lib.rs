@@ -46,7 +46,7 @@ pub use news::{Change, How, News};
 pub use reader::Reader;
 pub use rerank::Reranker;
 pub use routes::router;
-pub use source::{Audience, HIDDEN, OPEN, OUTSIDE, Only, Source, is_private, version_from, version_of};
+pub use source::{Across, Audience, HIDDEN, OPEN, OUTSIDE, Only, Source, is_private, version_from, version_of};
 
 use source::PRIVATE;
 use work::Pending;
@@ -120,10 +120,10 @@ impl Index {
 
     /// Adds what is in the database of the family and in the private one of each person. Call it after the others, because
     /// it leaves out what they tell about.
-    pub fn add_homes(&self, home: Home, private_homes: PrivateHomes) {
+    pub fn add_homes(&self, home: Home, private_homes: PrivateHomes, across: Arc<dyn Across>) {
         *self.0.circles.write().unwrap_or_else(PoisonError::into_inner) = Some(private_homes.circles().clone());
         let told = self.sources().iter().flat_map(|source| source.kinds()).copied().collect();
-        self.add(Arc::new(HomeSource::new(home, private_homes, told)));
+        self.add(Arc::new(HomeSource::new(home, private_homes, across, told)));
     }
 
     /// The model that reads everything from now on. The one before it goes on answering until that is done, so it is needed

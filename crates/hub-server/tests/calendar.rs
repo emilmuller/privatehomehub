@@ -65,6 +65,7 @@ fn event(calendar: Uuid, title: &str, when: When, repeat: Option<Repeat>) -> Eve
         status: EventStatus::Confirmed,
         reminders: vec![],
         people: vec![],
+        guests: None,
         about: vec![],
         meeting: None,
     }

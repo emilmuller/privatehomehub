@@ -365,6 +365,7 @@ async fn who_has_time(world: &mut World) -> anyhow::Result<()> {
         status: EventStatus::Confirmed,
         reminders: vec![],
         people: vec![],
+        guests: None,
         about: vec![],
         meeting: None,
     };

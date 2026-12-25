@@ -36,7 +36,8 @@ use hub_client::{
             record::{self, Did, Record},
         },
         apps::{Access, Allowed},
-        calendar::{Calendar, CalendarContent, CalendarDetails, EventDetails, NewCalendar},
+        calendar::{self, Calendar, CalendarContent, CalendarDetails, EventDetails, EventStatus, NewCalendar},
+        contacts::Contact,
         customize::{CustomizationState, Customize},
         homes::{self, CALENDARS, SCREENS},
         mail::{
@@ -4421,6 +4422,55 @@ async fn showing_something_to_more_people_takes_a_yes() {
         assert_eq!(emil.sharing(CALENDARS, &id).await.unwrap().audience, expected);
     }
 
+    // Whom only somebody knows can come to what everyone sees, because the others do not hear of it.
+    let contact = |audience, name: &str| Contact { audience, name: name.into(), ..Contact::new() };
+    let (maja, kari) = (contact(Audience::Private, "Maja Strand"), contact(Audience::Home, "Kari Lund"));
+    emil.save_contact(&maja).await.unwrap();
+    emil.save_contact(&kari).await.unwrap();
+    let day = jiff::ZonedDateTime::now().date();
+    emil.show_to(CALENDARS, &id, Audience::Home).await.unwrap();
+    let event = EventDetails {
+        calendar: id.parse().unwrap(),
+        title: "Climbing".into(),
+        when: calendar::When::Days { first: day, last: day },
+        repeat: None,
+        location: String::new(),
+        notes: String::new(),
+        color: None,
+        icon: None,
+        busy: true,
+        status: EventStatus::Confirmed,
+        reminders: vec![],
+        people: vec![],
+        guests: None,
+        about: vec![],
+        meeting: None,
+    };
+    let event = emil.add_event(&event).await.unwrap().id;
+    for (action, contact, comes) in [
+        ("guests.add", &maja, vec!["Maja Strand"]),
+        ("guests.add", &kari, vec!["Maja Strand", "Kari Lund"]),
+        ("guests.remove", &maja, vec!["Kari Lund"]),
+    ] {
+        let input = json!({ "id": event, "contact": contact.id });
+        let change = json!({ "what": "Change who comes", "action": action, "input": input });
+        let chat = new_chat(&emil.ai()).await;
+        let (text, failed) = next(&emil, chat, "use_hub", change).await.unwrap();
+        assert!(!failed, "{text}");
+        let there = emil.event(event).await.unwrap().details.guests.unwrap();
+        assert_eq!(there.iter().map(|guest| guest.name.as_str()).collect::<Vec<_>>(), comes);
+        let annas = anna.event(event).await.unwrap().details.guests.unwrap();
+        assert!(annas.iter().all(|guest| guest.contact == kari.id), "{annas:?}");
+        // What the assistant looks up for everyone does not have them either.
+        for database in ["home", "private"] {
+            let (text, _) = uses(&emil, "agenda", json!({ "database": database, "from": day })).await;
+            let is_there = |name: &str| comes.contains(&name) && (database == "private" || name != "Maja Strand");
+            for name in ["Maja Strand", "Kari Lund"] {
+                assert_eq!(text.contains(name), is_there(name), "{name} in {database}: {text}");
+            }
+        }
+    }
+
     // The same goes for a detail about somebody.
     let me = emil.me().await.unwrap().person.id;
     let chat = new_chat(&emil.ai()).await;
@@ -5017,6 +5067,7 @@ async fn an_email_that_offers_times_takes_one_click_to_answer() {
     overview("that the reply is out", |found| found.to_do.is_empty()).await;
     assert!(!emil.mail_thread(line.id).await.unwrap().line.to_remember);
     let kept = evenings(&emil).await;
+    let agreed = EventDetails { guests: Some(vec![]), ..agreed };
     assert_eq!(kept.iter().map(|event| &event.details).collect::<Vec<_>>(), [&agreed]);
     assert_eq!(evenings(&anna).await, []);
 

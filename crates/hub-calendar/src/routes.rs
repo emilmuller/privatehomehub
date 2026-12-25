@@ -42,6 +42,7 @@ pub fn router(gate: Gate, calendars: Calendars) -> Router {
         .route("/calendar/events", post(add_event))
         .route("/calendar/events/{id}", get(event).put(change_event))
         .route("/calendar/events/{id}/delete", post(delete_event))
+        .route("/calendar/events/{id}/guests/{contact}", get(guest).put(add_guest).delete(remove_guest))
         .route("/calendar/undo/{id}", post(undo))
         .route("/calendar/read", post(read))
         .route("/calendar/preview", post(show_preview))
@@ -101,6 +102,7 @@ impl From<CalendarError> for ApiError {
             CalendarError::Account(error) => Self::internal(error),
             CalendarError::Home(error) => error.into(),
             CalendarError::Homes(error) => error.into(),
+            CalendarError::Contacts(error) => error.into(),
             CalendarError::Database(error) => error.into(),
         }
     }
@@ -337,6 +339,30 @@ async fn delete_event(
 ) -> Result<StatusCode> {
     calendars.delete_event(viewer(&me), id, delete, &place.zone()?).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn guest(
+    State(calendars): State<Calendars>,
+    me: SignedIn,
+    Path((id, contact)): Path<(Uuid, Uuid)>,
+) -> Result<Json<Guest>> {
+    Ok(Json(calendars.guest(viewer(&me), id, contact).await?))
+}
+
+async fn add_guest(
+    State(calendars): State<Calendars>,
+    me: SignedIn,
+    Path((id, contact)): Path<(Uuid, Uuid)>,
+) -> Result<Json<Guest>> {
+    Ok(Json(calendars.invite(viewer(&me), id, contact, true).await?))
+}
+
+async fn remove_guest(
+    State(calendars): State<Calendars>,
+    me: SignedIn,
+    Path((id, contact)): Path<(Uuid, Uuid)>,
+) -> Result<Json<Guest>> {
+    Ok(Json(calendars.invite(viewer(&me), id, contact, false).await?))
 }
 
 async fn undo(State(calendars): State<Calendars>, me: SignedIn, Path(id): Path<Uuid>) -> Result<StatusCode> {

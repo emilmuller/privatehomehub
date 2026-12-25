@@ -182,6 +182,7 @@ async fn event(world: &World, title: &str, day: Date, from: (i8, i8), minutes: i
         status: EventStatus::Confirmed,
         reminders: vec![],
         people: vec![],
+        guests: None,
         about: vec![],
         meeting: None,
     };

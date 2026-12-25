@@ -12,6 +12,7 @@ mod editor;
 mod element;
 mod elsewhere;
 mod family;
+mod guests;
 mod holidays;
 mod hours;
 pub mod layout;

@@ -7212,6 +7212,7 @@ dependencies = [
  "calcard",
  "futures",
  "hub-accounts",
+ "hub-contacts",
  "hub-dates",
  "hub-dav",
  "hub-emoji",
