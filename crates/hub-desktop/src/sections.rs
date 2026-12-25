@@ -42,6 +42,7 @@ pub static SETTINGS_FOR: &[(&str, &[Section])] = &[
             pages::PASSKEYS,
             hub_apps_ui::CONNECTED_APPS,
             hub_import_ui::BRING,
+            hub_export_ui::EXPORT,
         ],
     ),
     ("This computer", &[pages::NOTIFICATIONS, hub_calls_ui::CALL_SETTINGS, pages::START_AND_LOCK, pages::FILES_HERE]),

@@ -1,0 +1,106 @@
+use std::{fmt::Write, path::Path, sync::Arc};
+
+use hub_client::{
+    Error, SentFile,
+    messenger::{Attachment, Body, ChatView},
+};
+use jiff::{Timestamp, tz::TimeZone};
+use uuid::Uuid;
+
+use crate::{Export, Part, names::Names};
+
+/// How WhatsApp calls the file with the messages. The files that were sent lie next to it. Many programs know that, our
+/// own import among them.
+const CHAT: &str = "_chat.txt";
+
+/// A chat while it is written down.
+struct Chat {
+    id: Uuid,
+    folder: std::path::PathBuf,
+    names: Names,
+    text: String,
+}
+
+impl Export<'_> {
+    pub async fn messages(&mut self, chats: &[Arc<ChatView>], to: &Path) -> Result<(), Error> {
+        // Those that somebody brought along from another service.
+        let old = self.session.old_chats().await?;
+        let all = chats.len() + old.len();
+        let mut names = Names::default();
+        for (done, view) in chats.iter().filter(|chat| !chat.messages.is_empty()).enumerate() {
+            self.tell(Part::Messages, done, all);
+            let mut chat = Chat::new(view.id, to, &view.title, &mut names);
+            for message in view.messages.iter() {
+                let words = match &message.body {
+                    Body::Text { text, files, .. } => {
+                        for file in files {
+                            self.attach(&mut chat, message.at, &message.name, file).await?;
+                        }
+                        text.as_str()
+                    }
+                    Body::Location { .. } => "Shared location",
+                    Body::Call { video: true, .. } => "Video call",
+                    Body::Call { video: false, .. } => "Voice call",
+                    Body::TakenBack => "This message was deleted",
+                    Body::Unreadable => "This message can't be read on this device",
+                    Body::Event(_) => continue,
+                };
+                chat.say(message.at, &message.name, words);
+            }
+            self.write(chat.folder.join(CHAT), chat.text).await?;
+        }
+        for (done, old) in old.iter().enumerate() {
+            self.tell(Part::Messages, chats.len() + done, all);
+            let mut chat = Chat::new(old.id, to, &old.title, &mut names);
+            for page in &old.pages {
+                for message in self.session.old_page(old.id, page.id).await? {
+                    let who = message.from.and_then(|index| old.people.get(index));
+                    let who = who.map(|who| who.name.as_str()).unwrap_or_default();
+                    for file in &message.files {
+                        self.attach(&mut chat, message.at, who, file).await?;
+                    }
+                    let words = if message.is_left_out && message.text.is_empty() { "<Media omitted>" } else { &message.text };
+                    chat.say(message.at, who, words);
+                }
+            }
+            self.write(chat.folder.join(CHAT), chat.text).await?;
+        }
+        Ok(())
+    }
+
+    async fn attach(&mut self, chat: &mut Chat, at: Timestamp, who: &str, file: &Attachment) -> Result<(), Error> {
+        let name = chat.names.file(&file.name);
+        let to = chat.folder.join(&name);
+        let is_there = tokio::fs::metadata(&to).await.is_ok_and(|there| there.len() == file.size);
+        if !is_there {
+            tokio::fs::create_dir_all(&chat.folder).await.map_err(crate::disk)?;
+            if let Err(error) = self.session.save_chat_file(chat.id, &SentFile::from(file), &to).await {
+                self.leave_out(name, error)?;
+                chat.say(at, who, "<Media omitted>");
+                return Ok(());
+            }
+        }
+        self.outcome.files += 1;
+        chat.say(at, who, &format!("<attached: {name}>"));
+        Ok(())
+    }
+}
+
+impl Chat {
+    fn new(id: Uuid, to: &Path, title: &str, names: &mut Names) -> Self {
+        let mut own = Names::default();
+        own.file(CHAT);
+        Self { id, folder: to.join(names.folder(title)), names: own, text: String::new() }
+    }
+
+    fn say(&mut self, at: Timestamp, who: &str, words: &str) {
+        if words.is_empty() {
+            return;
+        }
+        let at = at.to_zoned_datetime(TimeZone::system()).strftime("%Y-%m-%d, %H:%M:%S").to_string();
+        // A colon ends the name.
+        let who = who.replace(':', "");
+        let who = if who.is_empty() { who } else { format!("{who}: ") };
+        let _ = writeln!(self.text, "[{at}] {who}{}", words.trim_end());
+    }
+}
