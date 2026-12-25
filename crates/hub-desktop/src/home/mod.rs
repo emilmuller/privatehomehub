@@ -112,6 +112,7 @@ pub struct Home {
     /// What somebody is dragging in the menu.
     carrying: Option<dock::Carrying>,
     row: Rc<Cell<dock::Row>>,
+    row_focus: FocusHandle,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -184,6 +185,7 @@ impl Home {
             known: remember::people(),
             carrying: None,
             row: Rc::default(),
+            row_focus: cx.focus_handle(),
         };
         home.set_the_scene(window, cx);
         home

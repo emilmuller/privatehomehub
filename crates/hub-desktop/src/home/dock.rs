@@ -121,11 +121,18 @@ impl Home {
             .flex_none()
             .gap(GAP)
             .w(whole)
+            .track_focus(&self.row_focus)
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
                 match event.keystroke.key.as_str() {
                     "right" => window.focus_next(cx),
                     "left" => window.focus_prev(cx),
                     "up" if this.up != Some(Up::More) => this.pull(Some(Up::More), window, cx),
+                    // To the last one of those above.
+                    "up" => (0..count).for_each(|_| {
+                        if this.row_focus.contains_focused(window, cx) {
+                            window.focus_prev(cx);
+                        }
+                    }),
                     _ => return,
                 }
                 cx.stop_propagation();
