@@ -5,10 +5,12 @@
 use std::path::{Path, PathBuf};
 
 use gpui_kit::{App, Rgba};
-use hub_icons::{Layer, Lead};
 use image::RgbaImage;
 
-use crate::{ActiveStyle, window_icon::paint};
+use crate::{
+    ActiveStyle,
+    window_icon::{drawing, paint},
+};
 
 /// Windows that stand together on the taskbar. Pinned there, they start again from there.
 pub struct TaskbarGroup<'a> {
@@ -22,6 +24,7 @@ pub struct TaskbarGroup<'a> {
 }
 
 /// Something to do right away, from the menu of a group.
+#[derive(Clone, PartialEq)]
 pub struct TaskbarTask {
     pub name: String,
     /// What the program takes to do it.
@@ -62,14 +65,14 @@ fn number(count: usize, pixels: u32, cx: &App) -> Option<RgbaImage> {
         middle + size * 0.355,
         crate::window_icon::hex(style.colors.on_waiting),
     );
-    paint(&svg, pixels, cx)
+    paint(&svg, pixels, &cx.svg_renderer())
 }
 
 /// The icon of the app for the corner by the clock, as wide and high as it is shown there, with four bytes for each pixel.
 /// A dot on it says that something is new.
 pub fn clock_icon(is_new: bool, cx: &App) -> Option<(Vec<u8>, u32)> {
     let pixels = clock_icon_size();
-    let mut picture = paint(&hub_icons::svg("homehub", pixels, Layer::Colors(Lead::default()))?, pixels, cx)?;
+    let mut picture = paint(&drawing("homehub", pixels)?, pixels, &cx.svg_renderer())?;
     if is_new {
         dot(&mut picture, cx.style().colors.waiting.into());
     }
@@ -211,10 +214,10 @@ mod on_windows {
         }
     }
 
-    /// Fills the menus of the groups with these ids. Windows keeps them, also for when the app does not run.
+    /// Fills the menus of the groups with these ids. Windows keeps them, also for when the app does not run. It writes files,
+    /// which no window should have to wait for.
     pub fn set_taskbar_tasks(menus: Vec<(String, Vec<TaskbarTask>)>) {
-        // It writes files, which nobody should have to wait for.
-        thread::spawn(move || {
+        let writes = thread::spawn(move || {
             // SAFETY: the thread belongs to this function, which ends what it begins here.
             #[allow(unsafe_code)]
             let ready = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
@@ -231,6 +234,8 @@ mod on_windows {
                 }
             }
         });
+        // Menus that are filled later must not be overtaken by these.
+        let _ = writes.join();
     }
 
     fn write_tasks(group: &str, tasks: &[TaskbarTask]) -> Result<()> {

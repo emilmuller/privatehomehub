@@ -2,14 +2,15 @@
 //! and how far something is, and its menu does things right away, also when the app does not run.
 
 use std::{
-    collections::HashSet,
-    fs, io,
-    path::{Path, PathBuf},
+    collections::{BTreeSet, HashSet},
+    io,
+    path::PathBuf,
+    sync::{Mutex, PoisonError},
 };
 
-use gpui_kit::{App, SharedString, Window};
+use gpui_kit::{App, Global, SharedString, SvgRenderer, Task, Window};
 use hub_ui::{
-    Going, Icon, Sign, TaskbarGroup, TaskbarMarks, TaskbarTask, icon_file, icon_file_changed, set_taskbar_group,
+    Going, Icon, Sign, TaskbarGroup, TaskbarMarks, TaskbarTask, icon_file_changed, keep_icon_file, set_taskbar_group,
     set_taskbar_marks, set_taskbar_tasks,
 };
 
@@ -31,6 +32,15 @@ pub struct Quick {
     pub ask: String,
 }
 
+/// The menus as they were filled last, by the id of their group.
+#[derive(Default)]
+struct Menus {
+    known: Vec<(String, Vec<TaskbarTask>)>,
+    filling: Option<Task<()>>,
+}
+
+impl Global for Menus {}
+
 pub(crate) fn init(cx: &mut App) {
     if cfg!(target_os = "windows") {
         when_badges(mark_all, cx);
@@ -47,9 +57,14 @@ pub(crate) fn join(key: &str, window: &Window, cx: &mut App) {
     let Some(whole) = thing(key, cx) else { return };
     let Sign::Icon(icon) = whole.sign else { return };
     let ready = || -> io::Result<()> {
-        let icon = icon_path(icon, cx)?;
+        let (path, painter) = (icon_path(icon)?, cx.svg_renderer());
+        match path.exists() {
+            true => cx.background_executor().spawn(async move { keep_icons(&[icon], &painter) }).detach(),
+            // Windows looks at it right away. That is so only once, because the file stays.
+            false => keep_icons(&[icon], &painter),
+        }
         let command = format!("\"{}\" {OPEN} {key}", std::env::current_exe()?.display());
-        let group = TaskbarGroup { id: &group(Some(key)), name: &whole.title, command: &command, icon: &icon };
+        let group = TaskbarGroup { id: &group(Some(key)), name: &whole.title, command: &command, icon: &path };
         set_taskbar_group(&group, window);
         Ok(())
     };
@@ -59,20 +74,36 @@ pub(crate) fn join(key: &str, window: &Window, cx: &mut App) {
 }
 
 /// Fills the menus on the taskbar: those of the things with these keys, and the one of the app itself, which has none.
-pub fn fill_taskbar_menus(menus: Vec<(Option<&'static str>, Vec<Quick>)>, cx: &App) {
+pub fn fill_taskbar_menus(menus: Vec<(Option<&'static str>, Vec<Quick>)>, cx: &mut App) {
     if !cfg!(target_os = "windows") {
         return;
     }
+    let icons: Vec<Icon> = menus.iter().flat_map(|(_, menu)| menu).map(|quick| quick.icon).collect();
     let task = |quick: Quick| -> io::Result<_> {
-        Ok(TaskbarTask { icon: icon_path(quick.icon, cx)?, name: quick.name, arguments: quick.ask })
+        Ok(TaskbarTask { icon: icon_path(quick.icon)?, name: quick.name, arguments: quick.ask })
     };
     let menu = |(key, menu): (Option<&str>, Vec<Quick>)| -> io::Result<_> {
         Ok((group(key), menu.into_iter().map(task).collect::<io::Result<_>>()?))
     };
-    match menus.into_iter().map(menu).collect::<io::Result<_>>() {
-        Ok(menus) => set_taskbar_tasks(menus),
-        Err(error) => tracing::warn!(%error, "the icons on the taskbar have no menus"),
+    let menus: Vec<_> = match menus.into_iter().map(menu).collect::<io::Result<_>>() {
+        Ok(menus) => menus,
+        Err(error) => return tracing::warn!(%error, "the icons on the taskbar have no menus"),
+    };
+    let painter = cx.svg_renderer();
+    let last = cx.default_global::<Menus>();
+    if last.known == menus {
+        return;
     }
+    last.known.clone_from(&menus);
+    let before = last.filling.take();
+    let filling = cx.background_executor().spawn(async move {
+        if let Some(before) = before {
+            before.await;
+        }
+        keep_icons(&icons, &painter);
+        set_taskbar_tasks(menus);
+    });
+    cx.global_mut::<Menus>().filling = Some(filling);
 }
 
 /// The id of the windows that show the thing with this key.
@@ -83,21 +114,35 @@ fn group(key: Option<&str>) -> String {
     }
 }
 
-/// An icon as a file, which is what Windows wants.
-fn icon_path(icon: Icon, cx: &App) -> io::Result<PathBuf> {
+/// Where an icon is as a file, which is what Windows wants. What is pinned leads there, so that always stays the same.
+fn icon_path(icon: Icon) -> io::Result<PathBuf> {
     let folder = crate::folder().ok_or_else(|| io::Error::other("this user has no folder for app data"))?;
-    let path = folder.join("icons").join(format!("{}.ico", icon.name()));
-    let picture = icon_file(icon, cx).ok_or_else(|| io::Error::other("the icon cannot be painted"))?;
-    let before = fs::read(&path).ok();
-    if before.as_ref() != Some(&picture) {
-        fs::create_dir_all(path.parent().unwrap_or(Path::new("")))?;
-        fs::write(&path, picture)?;
-        // An update can bring a new drawing. What is pinned leads to the same file, so that has to stay where it is.
-        if before.is_some() {
+    Ok(folder.join("icons").join(format!("{}.ico", icon.name())))
+}
+
+/// Paints the files of icons that are not there yet, and of those that have another drawing since an update.
+fn keep_icons(icons: &[Icon], painter: &SvgRenderer) {
+    /// Those that are right. No drawing changes while the app runs.
+    static KEPT: Mutex<BTreeSet<&str>> = Mutex::new(BTreeSet::new());
+
+    let keep = |icon: Icon| -> io::Result<()> {
+        // One after the other, so that nobody reads what somebody else is still writing.
+        let mut kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
+        if kept.contains(icon.name()) {
+            return Ok(());
+        }
+        let path = icon_path(icon)?;
+        if keep_icon_file(icon, &path, painter)? {
             icon_file_changed(&path);
         }
+        kept.insert(icon.name());
+        Ok(())
+    };
+    for icon in icons {
+        if let Err(error) = keep(*icon) {
+            tracing::warn!(%error, icon = icon.name(), "the taskbar has no file for an icon");
+        }
     }
-    Ok(path)
 }
 
 /// Says on every window what is new there and how far something is. Home speaks for everything that has no window, so
