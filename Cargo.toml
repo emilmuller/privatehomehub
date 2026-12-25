@@ -427,3 +427,81 @@ opt-level = 3
 lto = "thin"
 codegen-units = 1
 strip = "symbols"
+
+# The app, which everyone downloads. Built for size it is 100 MB smaller, and only what is listed here would notice.
+[profile.app]
+inherits = "release"
+opt-level = "s"
+
+[profile.app.package]
+# Drawing has to keep up with the screen.
+gpui-fast = { opt-level = 3 }
+gpui-fast-d3d11 = { opt-level = 3 }
+gpui-fast-scheduler = { opt-level = 3 }
+gpui-fast-windows = { opt-level = 3 }
+gpui_sum_tree = { opt-level = 3 }
+harfrust = { opt-level = 3 }
+kurbo = { opt-level = 3 }
+lyon_geom = { opt-level = 3 }
+lyon_path = { opt-level = 3 }
+skrifa = { opt-level = 3 }
+taffy = { opt-level = 3 }
+# The map, designed emails, the sky and drawings.
+hub-astronomy = { opt-level = 3 }
+hub-map = { opt-level = 3 }
+hub-page = { opt-level = 3 }
+resvg = { opt-level = 3 }
+stylo = { opt-level = 3 }
+tiny-skia = { opt-level = 3 }
+tiny-skia-path = { opt-level = 3 }
+vello_common = { opt-level = 3 }
+vello_cpu = { opt-level = 3 }
+# Photos and documents.
+fdeflate = { opt-level = 3 }
+heifer-av1-dec = { opt-level = 3 }
+heifer-hevc-dec = { opt-level = 3 }
+hub-media = { opt-level = 3 }
+image = { opt-level = 3 }
+image-webp = { opt-level = 3 }
+miniz_oxide = { opt-level = 3 }
+png = { opt-level = 3 }
+zune-inflate = { opt-level = 3 }
+zune-jpeg = { opt-level = 3 }
+# Sound and videos, also those of calls.
+hub-sound = { opt-level = 3 }
+hub-soundtrack = { opt-level = 3 }
+hub-video = { opt-level = 3 }
+rten = { opt-level = 3 }
+rten-base = { opt-level = 3 }
+rten-gemm = { opt-level = 3 }
+rten-simd = { opt-level = 3 }
+rten-tensor = { opt-level = 3 }
+rten-vecmath = { opt-level = 3 }
+rubato = { opt-level = 3 }
+rust_h264 = { opt-level = 3 }
+rustfft = { opt-level = 3 }
+sonora = { opt-level = 3 }
+sonora-aec3 = { opt-level = 3 }
+sonora-agc2 = { opt-level = 3 }
+sonora-common-audio = { opt-level = 3 }
+sonora-fft = { opt-level = 3 }
+sonora-ns = { opt-level = 3 }
+sonora-simd = { opt-level = 3 }
+symphonia-bundle-mp3 = { opt-level = 3 }
+symphonia-codec-aac = { opt-level = 3 }
+symphonia-core = { opt-level = 3 }
+# Encryption.
+aes = { opt-level = 3 }
+aes-gcm = { opt-level = 3 }
+argon2 = { opt-level = 3 }
+blake2 = { opt-level = 3 }
+blake3 = { opt-level = 3 }
+chacha20 = { opt-level = 3 }
+curve25519-dalek = { opt-level = 3 }
+ghash = { opt-level = 3 }
+libcrux-ml-dsa = { opt-level = 3 }
+libcrux-ml-kem = { opt-level = 3 }
+libcrux-sha3 = { opt-level = 3 }
+polyval = { opt-level = 3 }
+sha2 = { opt-level = 3 }
+sha3 = { opt-level = 3 }
