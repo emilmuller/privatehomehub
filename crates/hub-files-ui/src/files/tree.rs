@@ -95,7 +95,7 @@ impl Explorer {
         let on_key = move |key: ListKey<Row>, window: &mut Window, cx: &mut App| on_key(&key, window, cx);
         let list = self
             .tree_keys
-            .over(div(), all, Some(&selected), on_key)
+            .over(div(), all, Some(&selected), on_key, cx)
             .id("tree")
             .track_scroll(self.tree_keys.scroll())
             .role(Role::Tree)

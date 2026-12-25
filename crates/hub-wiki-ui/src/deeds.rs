@@ -1,10 +1,13 @@
 //! What can be done with a page, from the list and from the page itself.
 
 use gpui_kit::{App, SharedString, Window};
-use hub_app::{Account, can_undo, did_not_work, gone, online, open_tab, open_window};
+use hub_app::{Account, ToShare, can_undo, did_not_work, gone, online, open_tab, open_window, share};
 use hub_client::{
     Error, Session,
-    protocol::wiki::{SaveWikiPage, WikiCard},
+    protocol::{
+        homes,
+        wiki::{SaveWikiPage, WikiCard},
+    },
 };
 use hub_ui::{AskName, Icon, Picked, shortcut};
 
@@ -19,7 +22,8 @@ pub fn deeds(card: &WikiCard) -> (Vec<Picked>, impl Fn(usize, &mut Window, &mut 
     let options = vec![
         Picked::from("Open in new tab").icon(Icon::Named("tab-add")),
         Picked::from("Open in new window").icon(Icon::Apart),
-        Picked::from("Rename").icon(Icon::Named("rename")).keys(shortcut("F2")).divided(),
+        Picked::from("Share").icon(Icon::Named("share")).divided(),
+        Picked::from("Rename").icon(Icon::Named("rename")).keys(shortcut("F2")),
         Picked::from("Use in every conversation").icon(Icon::Named("pin")).chosen(card.always),
         Picked::from("Delete").icon(Icon::Delete).keys(shortcut("Delete")).divided(),
     ];
@@ -27,8 +31,9 @@ pub fn deeds(card: &WikiCard) -> (Vec<Picked>, impl Fn(usize, &mut Window, &mut 
     let run = move |index: usize, window: &mut Window, cx: &mut App| match index {
         0 => open_tab(thing(&card), window, cx),
         1 => open_window(thing(&card), cx),
-        2 => rename(&card, window, cx),
-        3 => {
+        2 => share(ToShare::new(homes::WIKI, card.id, card.name.clone()), window, cx),
+        3 => rename(&card, window, cx),
+        4 => {
             let always = !card.always;
             change(&card, move |page| page.always = always, cx);
         }

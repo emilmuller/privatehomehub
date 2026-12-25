@@ -7,13 +7,14 @@ use std::{
 use gpui_kit::component::input::{Escape, MoveDown};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Bounds, Div, ElementId, FocusHandle, KeyDownEvent, Pixels, Point, Role, ScrollHandle, SharedString, Stateful,
-    UniformListScrollHandle, Window, canvas, point, px, size,
+    App, BorderStyle, Bounds, Div, ElementId, FocusHandle, Hsla, KeyDownEvent, Pixels, Point, Role, ScrollHandle,
+    SharedString, Stateful, UniformListScrollHandle, Window, canvas, point, px, quad, size, transparent_black,
 };
 
 use crate::{
-    Icon,
+    ActiveStyle, Icon,
     choose::{is_for_menu, right_click},
+    focus::rings,
     frame::{item, marked, side_icon},
     in_view::way_to,
 };
@@ -164,15 +165,23 @@ impl ListKeys {
     }
 
     /// The same as [`Self::around`] for a list that is drawn from `rows`: what each one stands for, and its name. `here` is
-    /// the selected one.
+    /// the selected one. While nothing is, the ring of the keyboard goes around the whole list.
     pub fn over<E: InteractiveElement, Row: Clone + PartialEq + 'static>(
         &self,
         list: E,
         rows: Vec<(Row, SharedString)>,
         here: Option<&Row>,
         on_key: impl Fn(ListKey<Row>, &mut Window, &mut App) + 'static,
+        cx: &App,
     ) -> E {
         let at = here.and_then(|here| rows.iter().position(|(row, _)| row == here));
+        let list = match at {
+            Some(_) => list,
+            None => {
+                let rings = rings(&cx.style());
+                list.focus_visible(move |this| this.shadow(rings))
+            }
+        };
         let (count, rows): (_, Rc<[_]>) = (rows.len(), rows.into());
         let names = rows.clone();
         let known = Rows::new(count, at).named(move |row, _| names[row].1.clone());
@@ -273,7 +282,7 @@ impl ListKeys {
     /// Makes this one of the rows. The selected one looks like where somebody is in every other list.
     pub fn row(&self, row: Stateful<Div>, is_selected: bool, cx: &App) -> Stateful<Div> {
         let row = marked(row, is_selected, cx).role(Role::ListItem).aria_selected(is_selected);
-        if is_selected { row.child(self.mark()) } else { row }
+        if is_selected { row.child(self.mark(cx)) } else { row }
     }
 
     /// The same as a [`side_item_with`](crate::side_item_with) for something that can be selected.
@@ -301,9 +310,15 @@ impl ListKeys {
         self.item_with(id, side_icon(icon, is_selected, cx), name, None, is_selected, cx)
     }
 
-    /// Keeps the selected row in view.
-    fn mark(&self) -> impl IntoElement + use<> {
+    /// Keeps the selected row in view, and shows whoever uses the keyboard that the keys go to it.
+    fn mark(&self, cx: &App) -> impl IntoElement + use<> {
         let (is_new, scroll, spot) = (self.is_new.clone(), self.scroll.clone(), self.spot.clone());
+        let (focus, style) = (self.focus.clone(), cx.style());
+        let ring = move |bounds: Bounds<Pixels>, width: f32, color: Hsla| {
+            let radius = style.metrics.control_radius;
+            quad(bounds, radius, transparent_black(), px(width), color, BorderStyle::Solid)
+        };
+        let colors = cx.style().colors.clone();
         canvas(
             move |bounds, window, _| {
                 spot.set(bounds);
@@ -317,7 +332,12 @@ impl ListKeys {
                     window.request_animation_frame();
                 }
             },
-            |_, (), _, _| {},
+            move |bounds, (), window, _| {
+                if focus.is_focused(window) && window.last_input_was_keyboard() {
+                    window.paint_quad(ring(bounds, 3., colors.focus_inner));
+                    window.paint_quad(ring(bounds, 2., colors.focus_outer));
+                }
+            },
         )
         .absolute()
         .inset_0()

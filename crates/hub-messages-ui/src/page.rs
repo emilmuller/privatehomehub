@@ -18,9 +18,9 @@ use hub_client::{
     protocol::HubKey,
 };
 use hub_ui::{
-    ActiveStyle, Button, Edge, Field, Icon, Kind, ListKey, ListKeys, Notice, Portrait, RightClickMenu, Scrolls, StyledText, Tone, Toolbar,
-    Turn, badge, high, menu, motion::Rise, name_and_time, page_width, progress_ring, pt, quiet_badge, screen, side,
-    side_title, side_width,
+    ActiveStyle, Button, Edge, Field, Icon, Kind, ListKey, ListKeys, Notice, Portrait, RightClickMenu, Scrolls,
+    StyledText, Tone, Toolbar, Turn, badge, high, menu, motion::Rise, name_and_time, page_width, progress_ring, pt,
+    quiet_badge, screen, side, side_title, side_width,
 };
 use jiff::{Timestamp, ZonedDateTime};
 use uuid::Uuid;
@@ -343,15 +343,10 @@ impl Messages {
         let spots = rows.iter().map(|(spot, _)| *spot).collect();
         let field = div().child(Field::new(&self.search, "Search chats").bare().icon(Icon::Search));
         let field = self.keys.field_over(field, rows.clone(), on_key(), clear);
-        let content = div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .child(title)
-            .child(field.flex_none().px(px(10.)).pb(px(8.)))
-            .child(
+        let content =
+            div().size_full().flex().flex_col().child(title).child(field.flex_none().px(px(10.)).pb(px(8.))).child(
                 self.keys
-                    .over(div(), rows, selected.as_ref(), on_key())
+                    .over(div(), rows, selected.as_ref(), on_key(), cx)
                     .id("chats")
                     .track_scroll(self.keys.scroll())
                     .flex_1()

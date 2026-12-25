@@ -28,9 +28,9 @@ use hub_client::{
 use hub_talk_ui::Listener;
 use hub_ui::{
     ActiveStyle, AfterClick, AskName, Avatar, Button, Edge, Field, Icon, Kind, Lasso, Lassoed, ListKey, ListKeys,
-    Notice, Picked, Reachable, Scrolls, Side, StyledText, Tone, Toolbar, begin_lasso, give_up_lasso, high, is_searching, lasso,
-    list_room, on_scrolled, open_menu, page_width, progress_ring, pt, screen, side, side_icon, side_item, side_title,
-    smooth, switch, with_list,
+    Notice, Picked, Reachable, Scrolls, Side, StyledText, Tone, Toolbar, begin_lasso, give_up_lasso, high,
+    is_searching, lasso, list_room, on_scrolled, open_menu, page_width, progress_ring, pt, screen, side, side_icon,
+    side_item, side_title, smooth, switch, with_list,
 };
 use jiff::{Timestamp, ToSpan, civil::Date, tz::TimeZone};
 use uuid::Uuid;
@@ -893,17 +893,18 @@ impl Photos {
     fn places(&self, window: &Window, cx: &mut Context<Self>) -> Side {
         let here = self.selected();
         let mut rows: Vec<(Showing, SharedString)> = Vec::new();
-        let mut item = |to: Showing, id: ElementId, icon, name: SharedString, count: Option<u64>, cx: &mut Context<Self>| {
-            rows.push((to.clone(), name.clone()));
-            let is_here = here.as_ref() == Some(&to);
-            let count = count.map(|count| words::count(count).into());
-            let item = self.keys.item_with(id, side_icon(icon, is_here, cx), name, count, is_here, cx);
-            item.on_click(cx.listener(move |this, _, window, cx| {
-                if this.showing != to {
-                    this.lead_to(to.clone(), window, cx);
-                }
-            }))
-        };
+        let mut item =
+            |to: Showing, id: ElementId, icon, name: SharedString, count: Option<u64>, cx: &mut Context<Self>| {
+                rows.push((to.clone(), name.clone()));
+                let is_here = here.as_ref() == Some(&to);
+                let count = count.map(|count| words::count(count).into());
+                let item = self.keys.item_with(id, side_icon(icon, is_here, cx), name, count, is_here, cx);
+                item.on_click(cx.listener(move |this, _, window, cx| {
+                    if this.showing != to {
+                        this.lead_to(to.clone(), window, cx);
+                    }
+                }))
+            };
         let count = self.wall.ready().map(|wall| wall.len() as u64);
         let mut items = vec![
             item(Showing::Timeline, "timeline".into(), Icon::Photos, "All photos".into(), count, cx),
@@ -948,7 +949,7 @@ impl Photos {
         let on_key = cx.listener(Self::on_list_key);
         let content = div().size_full().flex().flex_col().child(side_title("Photos", div(), window, cx)).child(
             self.keys
-                .over(div(), rows, here.as_ref(), move |key, window, cx| on_key(&key, window, cx))
+                .over(div(), rows, here.as_ref(), move |key, window, cx| on_key(&key, window, cx), cx)
                 .id("photo-places")
                 .track_scroll(self.keys.scroll())
                 .flex()

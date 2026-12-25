@@ -12,15 +12,18 @@ use gpui_kit::{
     AnyElement, AnyView, App, ClickEvent, Context, Entity, FocusHandle, KeyBinding, Pixels, Point, SharedString,
     Subscription, Task, Window, actions, div, px,
 };
-use hub_app::{Account, InTab, Loaded, audiences, can_undo, failure, keep_in, online, seen_by};
+use hub_app::{
+    Account, InTab, Loaded, ToShare, audiences, can_undo, failure, keep_in, online, seen_by, seen_by_icon, share,
+    words::many,
+};
 use hub_client::protocol::{
-    Audience,
+    Audience, homes,
     search::{Find, Found},
     wiki::{SaveWikiPage, WikiCard, WikiPage},
 };
 use hub_ui::{
-    ActiveStyle, AfterClick, Button, Edge, Field, Icon, ListKey, ListKeys, Notice, RightClickMenu, Scrolls, Side,
-    StyledText, Sure, Tone, badge, high, side, side_heading, side_title, smooth, turns, with_list,
+    ActiveStyle, AfterClick, Button, Edge, Field, Icon, ListKey, ListKeys, Notice, Picked, RightClickMenu, Scrolls,
+    Side, StyledText, Sure, Tone, badge, high, search_key, side, side_heading, side_title, smooth, turns, with_list,
 };
 use uuid::Uuid;
 
@@ -279,7 +282,7 @@ impl WikiPages {
         let cards = self.cards.ready().map_or(&[][..], |cards| cards);
         let of_each = audiences(cx).into_iter().map(|of| (of, folders(cards.iter().filter(|card| card.of == of))));
         let folders: HashMap<Audience, Vec<String>> = of_each.collect();
-        let (of, folder) = beside.unwrap_or((Audience::Home, String::new()));
+        let (of, folder) = beside.unwrap_or((Audience::Private, String::new()));
         let editor = cx.new(|cx| match page {
             Some(page) => Editor::of(&page, folders, window, cx),
             None => Editor::blank(of, folder, name, folders, window, cx),
@@ -372,7 +375,7 @@ impl WikiPages {
         let content =
             div().size_full().flex().flex_col().child(side_title(WIKI.name, new, window, cx)).child(search).child(
                 self.keys
-                    .over(div(), lines, at.as_ref(), on_key())
+                    .over(div(), lines, at.as_ref(), on_key(), cx)
                     .id("wiki-pages")
                     .track_scroll(self.keys.scroll())
                     .flex_1()
@@ -431,7 +434,9 @@ impl WikiPages {
             ListKey::Fold(line) => {
                 let above = match line {
                     Line::Folder(of, path) => path.rsplit_once('/').map(|(above, _)| (*of, above.to_owned())),
-                    Line::To(here) => card(here).filter(|card| !card.folder.is_empty()).map(|card| (card.of, card.folder)),
+                    Line::To(here) => {
+                        card(here).filter(|card| !card.folder.is_empty()).map(|card| (card.of, card.folder))
+                    }
                 };
                 if let Some(above) = above {
                     self.folder = Some(above);
@@ -450,7 +455,11 @@ impl WikiPages {
     fn fold(&mut self, of: Audience, path: &str, hides: Option<bool>, cx: &mut Context<Self>) {
         let hides = hides.unwrap_or(!self.is_folded(of, path));
         let folded = self.folded.entry(of).or_default();
-        if hides { folded.insert(path.to_owned()) } else { folded.remove(path) };
+        if hides {
+            folded.insert(path.to_owned())
+        } else {
+            folded.remove(path)
+        };
         cx.notify();
     }
 
@@ -525,8 +534,9 @@ impl WikiPages {
     ) -> AnyElement {
         let c = cx.style().colors.clone();
         let arrow = if is_open { Icon::ChevronDown } else { Icon::ChevronRight };
-        let folding = path.clone();
+        let (folding, shared) = (path.clone(), path.clone());
         let is_here = self.folder.as_ref().is_some_and(|(whose, at)| *whose == of && *at == path);
+        let page = cx.weak_entity();
         self.keys
             .item(format!("{of}-{path}"), arrow, name, is_here, cx)
             .pl(px(DEEPER * depth as f32 + 10.))
@@ -539,6 +549,15 @@ impl WikiPages {
                     this.move_page(card, path.clone(), cx);
                 }
             }))
+            .right_click_menu(move |_, cx| {
+                let deeds = page.upgrade().map(|page| page.read(cx).folder_deeds(of, &shared));
+                let (options, run) = deeds.map_or((Vec::new(), None), |(options, run)| (options, Some(run)));
+                (options, move |index: usize, window: &mut Window, cx: &mut App| {
+                    if let Some(run) = &run {
+                        run(index, window, cx);
+                    }
+                })
+            })
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.folder = Some((of, folding.clone()));
                 this.fold(of, &folding, None, cx);
@@ -553,6 +572,7 @@ impl WikiPages {
         let here = Here::Page(card.of, card.id);
         let is_here = self.selected() == Some(Line::To(here));
         let (held, menu_of, opens) = (card.clone(), card.clone(), card.clone());
+        let is_result = text.is_some();
         div()
             .id(card.id)
             .aria_label(card.name.clone())
@@ -585,8 +605,30 @@ impl WikiPages {
                     .child(div().text_body(&style).truncate().child(card.name.clone()))
                     .children(text.map(|text| div().text_caption(&style).truncate().child(text))),
             )
+            // In the list, the pages stand below a heading that says so.
+            .when(is_result, |this| {
+                this.child(seen_by_icon(card.of).size(px(12.)).flex_none().text_color(c.text_tertiary))
+            })
             .when(card.open > 0, |this| this.child(badge(card.open as usize, &style)))
             .into_any_element()
+    }
+
+    /// What can be done with the pages that are in the folder now. The folder is where they are, and nothing by itself.
+    fn folder_deeds(&self, of: Audience, path: &str) -> (Vec<Picked>, impl Fn(usize, &mut Window, &mut App) + use<>) {
+        let cards = self.cards.ready().map_or(&[][..], |cards| cards).iter();
+        let folder = search_key(path);
+        let is_in = |card: &&WikiCard| {
+            let there = search_key(&card.folder);
+            let below = there.strip_prefix(folder.as_str());
+            card.of == of && below.is_some_and(|below| below.is_empty() || below.starts_with('/'))
+        };
+        let pages: Vec<(Uuid, Audience)> = cards.filter(is_in).map(|card| (card.id, card.of)).collect();
+        let name = path.rsplit('/').next().unwrap_or_default().to_owned();
+        let run = move |_: usize, window: &mut Window, cx: &mut App| {
+            let what = format!("“{name}” ({})", many(pages.len(), "page", "pages"));
+            share(ToShare::all(homes::WIKI, pages.clone(), what), window, cx);
+        };
+        (vec![Picked::from("Share").icon(Icon::Named("share"))], run)
     }
 
     fn results(&self, words: &str, lines: &mut Lines, cx: &mut Context<Self>) -> Vec<AnyElement> {

@@ -211,7 +211,7 @@ impl Page {
             .child(div().flex_none().px(px(10.)).pb(px(8.)).child(new))
             .child(field.flex_none().px(px(10.)).pb(px(4.)))
             .child(
-                keys.over(div(), rows, here.as_ref(), on_key())
+                keys.over(div(), rows, here.as_ref(), on_key(), cx)
                     .id("chats-and-projects")
                     .track_scroll(keys.scroll())
                     .flex_1()

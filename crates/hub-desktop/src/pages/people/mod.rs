@@ -17,8 +17,8 @@ use std::{collections::HashMap, rc::Rc};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, App, ClickEvent, Context, ElementId, Entity, MouseButton, MouseDownEvent, SharedString,
-    Window, div, px,
+    Anchor, AnyElement, App, ClickEvent, Context, ElementId, Entity, MouseButton, MouseDownEvent, SharedString, Window,
+    div, px,
 };
 use hub_app::{
     Account, Circles, HomePeople, Loaded, Part, Section, did_not_work, failure, go_to_and, keep_in, online, show,
@@ -32,9 +32,9 @@ use hub_client::{
 use hub_homes_ui::{HomesPage, OTHER_HOMES, Wish};
 use hub_messages_ui::{Friend, InShort, Steady, can_write_to, friends, where_people_are, write_to};
 use hub_ui::{
-    ActiveStyle, AfterClick, Avatar, Button, Card, Edge, Field, Icon, Link, ListKey, ListKeys, Notice, Picked, Scrolls, Side, StyledText,
-    Tile, Tone, Toolbar, Turn, flyout, high, home_sign, list_room, motion::Rise, open_menu, options, page_width,
-    screen, side, side_heading, side_icon, side_title, smooth, switch, with_list,
+    ActiveStyle, AfterClick, Avatar, Button, Card, Edge, Field, Icon, Link, ListKey, ListKeys, Notice, Picked, Scrolls,
+    Side, StyledText, Tile, Tone, Toolbar, Turn, flyout, high, home_sign, list_room, motion::Rise, open_menu, options,
+    page_width, screen, side, side_heading, side_icon, side_title, smooth, switch, with_list,
 };
 use jiff::{ZonedDateTime, civil::Date};
 use uuid::Uuid;
@@ -242,14 +242,15 @@ impl People {
             here => Row::To(here),
         };
         let mut rows: Vec<(Row, SharedString)> = Vec::new();
-        let mut item = |row: Row, id: ElementId, front: AnyElement, name: SharedString, count, cx: &mut Context<Self>| {
-            rows.push((row.clone(), name.clone()));
-            let item = self.keys.item_with(id, front, name, count, row == here, cx);
-            item.on_click(cx.listener(move |this, event: &ClickEvent, _, cx| match (event.click_count(), &row) {
-                (2, Row::To(Here::Person(id))) => show(person::thing(*id, cx), cx),
-                _ => this.go_to(&row, cx),
-            }))
-        };
+        let mut item =
+            |row: Row, id: ElementId, front: AnyElement, name: SharedString, count, cx: &mut Context<Self>| {
+                rows.push((row.clone(), name.clone()));
+                let item = self.keys.item_with(id, front, name, count, row == here, cx);
+                item.on_click(cx.listener(move |this, event: &ClickEvent, _, cx| match (event.click_count(), &row) {
+                    (2, Row::To(Here::Person(id))) => show(person::thing(*id, cx), cx),
+                    _ => this.go_to(&row, cx),
+                }))
+            };
         let icon = |icon, row: &Row, cx: &App| side_icon(icon, *row == here, cx).into_any_element();
         let row = Row::To(Here::Everybody);
         let front = icon(Icon::People, &row, cx);
@@ -285,7 +286,7 @@ impl People {
         let on_key = move |key, window: &mut Window, cx: &mut App| on_key(&key, window, cx);
         let content = div().size_full().flex().flex_col().child(side_title(PEOPLE.name, div(), window, cx)).child(
             self.keys
-                .over(div(), rows, Some(&here), on_key)
+                .over(div(), rows, Some(&here), on_key, cx)
                 .id("people-places")
                 .track_scroll(self.keys.scroll())
                 .flex()

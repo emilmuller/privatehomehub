@@ -574,7 +574,7 @@ async fn what_matters_in_a_chat_is_kept_until_somebody_takes_it_back() {
         message
     };
     let memos = async |who: &Session, of| {
-        let memos = who.wiki_memos(of, 0).await.unwrap().into_iter();
+        let memos = who.wiki_memos(of, None).await.unwrap().into_iter();
         memos.map(|memo| (memo.text, memo.by.unwrap_or_default(), memo.private)).collect::<Vec<_>>()
     };
     let sees_kept = async |text: Option<&str>| {

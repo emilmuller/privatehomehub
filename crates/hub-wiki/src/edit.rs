@@ -5,9 +5,10 @@
 
 use std::collections::HashMap;
 
+use hub_protocol::Audience;
 use jiff::civil::Date;
 use jiff_sqlx::ToSqlx;
-use sqlx::{PgPool, Postgres, Transaction, types::Json};
+use sqlx::{PgConnection, PgPool, Postgres, Transaction, types::Json};
 use uuid::Uuid;
 
 use crate::{
@@ -75,6 +76,29 @@ pub(crate) fn folder_of(folder: &str) -> Result<String> {
     if folder.len() > LONGEST_FOLDER { Err(refused("The name of the folder is too long")) } else { Ok(folder) }
 }
 
+/// Takes out a page with all versions and with what is only there for it. What was kept from talks is not touched.
+pub(crate) async fn without_trace(tx: &mut PgConnection, page: Uuid) -> Result<()> {
+    let sources: Vec<Uuid> = sqlx::query_scalar(
+        "select source from line_sources s join lines l on l.id = s.line where l.page = $1
+         union select source from edit_sources where page = $1",
+    )
+    .bind(page)
+    .fetch_all(&mut *tx)
+    .await?;
+    for gone in ["delete from questions where page = $1", "delete from pages where id = $1"] {
+        sqlx::query(gone).bind(page).execute(&mut *tx).await?;
+    }
+    sqlx::query(
+        "delete from sources s where id = any($1) and kind <> 'memo'
+             and not exists (select from line_sources where source = s.id)
+             and not exists (select from questions where source = s.id)",
+    )
+    .bind(sources)
+    .execute(tx)
+    .await?;
+    Ok(())
+}
+
 impl Draft {
     /// Waits until nobody else is changing the page.
     pub async fn of(pool: &PgPool, page: Uuid) -> Result<Self> {
@@ -84,11 +108,43 @@ impl Draft {
     /// The same for one that was taken away.
     pub async fn of_former(pool: &PgPool, page: Uuid) -> Result<Self> {
         let mut tx = pool.begin().await?;
-        let back = sqlx::query("update pages set gone_at = null where id = $1 and gone_at is not null");
+        // One that others see now is not gone, only somewhere else.
+        let back = "update pages set gone_at = null where id = $1 and gone_at is not null and moved_to is null";
+        let back = sqlx::query(back);
         if let Err(error) = back.bind(page).execute(&mut *tx).await {
             return Err(if is_twice(&error) { refused("Another page already has this name") } else { error.into() });
         }
         Self::in_a(tx, page).await
+    }
+
+    /// A page that comes from another wiki. It can have been here before, and after an interruption it can still be here.
+    pub async fn arriving(pool: &PgPool, page: &PageRow) -> Result<Self> {
+        let mut tx = pool.begin().await?;
+        let arrived = sqlx::query(
+            "insert into pages (id, folder, name, known_as, former, always, added_by) values ($1, $2, $3, $4, $5, $6, $7)
+             on conflict (id) do update set gone_at = null, moved_to = null, folder = excluded.folder,
+                 name = excluded.name, known_as = excluded.known_as, former = excluded.former,
+                 always = excluded.always, added_by = excluded.added_by",
+        )
+        .bind(page.id)
+        .bind(&page.folder)
+        .bind(&page.name)
+        .bind(&page.known_as)
+        .bind(&page.former)
+        .bind(page.always)
+        .bind(page.added_by)
+        .execute(&mut *tx)
+        .await;
+        if let Err(error) = arrived {
+            return Err(match is_twice(&error) {
+                true => refused(format!(
+                    "The people you chose already have a page called “{}”. Rename one of the two pages first",
+                    page.name
+                )),
+                false => error.into(),
+            });
+        }
+        Self::in_a(tx, page.id).await
     }
 
     async fn in_a(mut tx: Transaction<'static, Postgres>, page: Uuid) -> Result<Self> {
@@ -106,12 +162,13 @@ impl Draft {
         Ok(Self { tx, version: page.version + 1, page, lines, next, is_changed: false })
     }
 
-    pub async fn new(pool: &PgPool, folder: &str, name: &str, always: bool) -> Result<Self> {
+    /// `added_by` is the account of whoever adds it, also with the help of the AI.
+    pub async fn new(pool: &PgPool, folder: &str, name: &str, always: bool, added_by: Option<Uuid>) -> Result<Self> {
         let (folder, name) = (folder_of(folder)?, name_of(name)?);
         let mut tx = pool.begin().await?;
         // If somebody makes one with the same name right now, this waits for them.
         let query = format!(
-            "insert into pages (id, folder, name, known_as, always) values ($1, $2, $3, $4, $5)
+            "insert into pages (id, folder, name, known_as, always, added_by) values ($1, $2, $3, $4, $5, $6)
              on conflict (known_as) where gone_at is null do nothing returning {PAGE}"
         );
         let page: Option<PageRow> = sqlx::query_as(sqlx::AssertSqlSafe(query))
@@ -120,6 +177,7 @@ impl Draft {
             .bind(&name)
             .bind(known_as(&name))
             .bind(always)
+            .bind(added_by)
             .fetch_optional(&mut *tx)
             .await?;
         let page = page.ok_or_else(|| is_taken(&name))?;
@@ -285,6 +343,43 @@ impl Draft {
         self.lines.clear();
         self.is_changed = true;
         Ok(())
+    }
+
+    /// The lines of earlier versions, the last ones first.
+    pub async fn former_lines(&mut self) -> Result<Vec<Line>> {
+        let query = format!(
+            "select {LINE} from lines where page = $1 and gone_in is not null order by gone_in desc, number desc"
+        );
+        Ok(sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(self.page.id).fetch_all(&mut *self.tx).await?)
+    }
+
+    /// The first of two lines says something else than the other.
+    pub async fn set_against(&mut self, line: Uuid, other: Uuid) -> Result<()> {
+        let query = sqlx::query("update lines set against = $1 where id = $2");
+        query.bind(other).bind(line).execute(&mut *self.tx).await?;
+        Ok(())
+    }
+
+    /// The page goes to these people. Its versions stay here, for whoever could see them before.
+    pub async fn leave_for(mut self, audience: Audience) -> Result<()> {
+        sqlx::query("update lines set gone_in = $1 where page = $2 and gone_in is null")
+            .bind(self.version)
+            .bind(self.page.id)
+            .execute(&mut *self.tx)
+            .await?;
+        sqlx::query("update pages set gone_at = now(), moved_to = $1, version = $2 where id = $3")
+            .bind(audience.to_string())
+            .bind(self.version)
+            .bind(self.page.id)
+            .execute(&mut *self.tx)
+            .await?;
+        Ok(self.tx.commit().await?)
+    }
+
+    /// The page goes, and nobody here finds any trace of it.
+    pub async fn leave_nothing(mut self) -> Result<()> {
+        without_trace(&mut self.tx, self.page.id).await?;
+        Ok(self.tx.commit().await?)
     }
 
     /// Makes it so for everybody, and says which version it is now. If nothing is different, there is no new one.

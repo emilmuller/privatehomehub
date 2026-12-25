@@ -116,7 +116,7 @@ impl Reachable for Stateful<Div> {
 }
 
 /// The ring inside of something, where one around it would be cut off or lie on what is next to it.
-fn rings(style: &Style) -> Vec<BoxShadow> {
+pub(crate) fn rings(style: &Style) -> Vec<BoxShadow> {
     let ring = |color: Hsla, width: f32| BoxShadow::new(px(0.), px(0.), color).spread_radius(px(width)).inset();
     vec![ring(style.colors.focus_outer, 2.), ring(style.colors.focus_inner, 3.)]
 }

@@ -40,7 +40,7 @@ impl Job for Remember {
     const CHANGES: bool = true;
 
     fn title(input: &Self::Input) -> String {
-        format!("Saving to memory: {}", input.text)
+        format!("Saving to memory{}: {}", Place::for_whom(input.visible_to.as_ref()), input.text)
     }
 
     async fn permission(work: &Work, input: &Self::Input) -> Result<Option<Request>, Failure> {

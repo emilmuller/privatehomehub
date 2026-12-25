@@ -591,6 +591,8 @@ impl MapPage {
                 self.row = None;
                 self.arrange(cx);
             }
+            // All rows are on one level.
+            ListKey::Fold(_) | ListKey::Unfold(_) => {}
         }
     }
 

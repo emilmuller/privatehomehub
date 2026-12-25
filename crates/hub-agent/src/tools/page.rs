@@ -15,7 +15,7 @@ use uuid::Uuid;
 
 use super::{Failure, Job, Output, Request, Work, sharing, web};
 use crate::{
-    account::Account,
+    account::{Account, WorksFor},
     clock,
     knowledge::{self, Shelf},
     secrecy::Secrecy,
@@ -129,7 +129,7 @@ async fn shown(account: &Account, shelf: &Shelf, page: &WikiPage, zone: &TimeZon
     if !card.folder.is_empty() {
         let _ = write!(text, ", in {}", card.folder);
     }
-    let _ = writeln!(text, "{})", if card.always { ", always in mind" } else { "" });
+    let _ = writeln!(text, "{}, id {})", if card.always { ", always in mind" } else { "" }, card.id);
     if !card.about.is_empty() {
         let _ = writeln!(text, "{}", card.about);
     }
@@ -181,6 +181,7 @@ fn in_words(source: &WikiSource, zone: &TimeZone) -> String {
     let mut about = vec![match source.kind.as_str() {
         "memo" => format!("“{}”", words(&source.text)),
         "hand" => "written here".into(),
+        "shared" => "shared by someone who knows where it is from".into(),
         kind => format!("{kind} “{}”", words(&source.title)),
     }];
     about.extend(source.by.clone());
@@ -337,7 +338,7 @@ impl Job for WritePage {
     const CHANGES: bool = true;
 
     fn title(input: &Self::Input) -> String {
-        format!("Editing the wiki: {}", input.name)
+        format!("Editing the wiki{}: {}", super::Place::for_whom(input.visible_to.as_ref()), input.name)
     }
 
     async fn permission(work: &Work, input: &Self::Input) -> Result<Option<Request>, Failure> {
@@ -414,6 +415,10 @@ impl Job for WritePage {
             steps,
             why: input.why,
             private: shelf.is_private,
+            for_whom: match account.works_for {
+                WorksFor::Person { user, .. } if !work.is_tidying() => Some(user),
+                _ => None,
+            },
             zone: account.zone().await?,
         };
         let written = shelf.wiki.write(write).await?;

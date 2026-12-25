@@ -100,7 +100,13 @@ impl Render for Settings {
                     )
                     .child(
                         self.keys
-                            .over(div(), all, Some(&self.section.id), move |key, window, cx| on_key(&key, window, cx))
+                            .over(
+                                div(),
+                                all,
+                                Some(&self.section.id),
+                                move |key, window, cx| on_key(&key, window, cx),
+                                cx,
+                            )
                             .id("settings-list")
                             .track_scroll(self.keys.scroll())
                             .flex()

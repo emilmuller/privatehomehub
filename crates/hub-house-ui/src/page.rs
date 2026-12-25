@@ -111,7 +111,8 @@ impl HousePage {
             .keys
             .item("everything", Icon::Named("smart-home"), ALL, self.room.is_none(), cx)
             .on_click(cx.listener(|this, _, _, cx| this.go(None, cx)));
-        let named = rooms.iter().filter_map(|room| room.name).map(|name| (Some(name.to_owned()), name.to_owned().into()));
+        let named =
+            rooms.iter().filter_map(|room| room.name).map(|name| (Some(name.to_owned()), name.to_owned().into()));
         let rows = std::iter::once((None, ALL.into())).chain(named).collect();
         let on_key = cx.listener(|this, key: &ListKey<Option<String>>, window, cx| match key {
             ListKey::Select(room) => this.go(room.clone(), cx),
@@ -143,7 +144,7 @@ impl HousePage {
         });
         let content = div().size_full().flex().flex_col().child(side_title(HOUSE.name, div(), window, cx)).child(
             self.keys
-                .over(div(), rows, Some(&self.room), move |key, window, cx| on_key(&key, window, cx))
+                .over(div(), rows, Some(&self.room), move |key, window, cx| on_key(&key, window, cx), cx)
                 .id("house-rooms")
                 .track_scroll(self.keys.scroll())
                 .flex()

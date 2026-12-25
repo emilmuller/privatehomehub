@@ -53,9 +53,23 @@ impl Session {
         self.get(&format!("/wiki/{of}/pages/{id}/history")).await
     }
 
-    /// What the AI kept from talks, the last first. `skip` is how many of them somebody has seen already.
-    pub async fn wiki_memos(&self, of: Audience, skip: u32) -> Result<Vec<WikiMemo>, Error> {
-        self.get(&format!("/wiki/memos?of={of}&skip={skip}")).await
+    /// What the AI kept from talks, the last first, for these people or for all that there is to see. `before` is the last
+    /// one that somebody has seen already.
+    pub async fn wiki_memos(
+        &self,
+        of: impl Into<Option<Audience>>,
+        before: Option<Uuid>,
+    ) -> Result<Vec<WikiMemo>, Error> {
+        let of = of.into().map(|of| format!("of={of}"));
+        let before = before.map(|before| format!("before={before}"));
+        let asked: Vec<String> = of.into_iter().chain(before).collect();
+        self.get(&format!("/wiki/memos?{}", asked.join("&"))).await
+    }
+
+    /// The ones that this person has said and that others see.
+    pub async fn shared_wiki_memos(&self, before: Option<Uuid>) -> Result<Vec<WikiMemo>, Error> {
+        let before = before.map(|before| format!("&before={before}")).unwrap_or_default();
+        self.get(&format!("/wiki/memos?shared=true{before}")).await
     }
 
     /// Something that the AI should know from now on.

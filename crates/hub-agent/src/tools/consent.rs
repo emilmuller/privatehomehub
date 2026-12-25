@@ -199,7 +199,7 @@ async fn said_alone(work: &Work) -> Result<Vec<String>, Failure> {
         return Ok(Vec::new());
     }
     // What they always want, in their words.
-    let memos = account.own_shelf(false).await?.wiki.memos(MOST_MEMOS, 0).await?;
+    let memos = account.own_shelf(false).await?.wiki.memos(MOST_MEMOS, None).await?;
     let theirs = memos.into_iter().rev().filter(|memo| !memo.is_chat && !memo.outside && !memo.private);
     let earlier = theirs.map(|memo| format!("Some time ago: {}", cut(&memo.quote, LONGEST_OFFER)));
     Ok(earlier.chain(talks.into_iter().rev().flatten()).collect())

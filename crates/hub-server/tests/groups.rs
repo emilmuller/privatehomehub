@@ -156,7 +156,7 @@ async fn nobody_else_notices_a_surprise() {
     assert_eq!(emil.files(of, Some(presents.id), 0).await.unwrap().len(), 1);
     assert!(emil.albums().await.unwrap().iter().any(|one| one.id == album.id));
     assert!(emil.wiki_page(of, page).await.unwrap().text.starts_with("A telescope, the red one."));
-    assert_eq!(anna.wiki_memos(of, 0).await.unwrap()[0].text, "Leo is afraid of balloons");
+    assert_eq!(anna.wiki_memos(of, None).await.unwrap()[0].text, "Leo is afraid of balloons");
     until("Anna finds the party", || async {
         (finds(&anna, "party").await.contains(&"Party for Leo".to_owned())).then_some(())
     })

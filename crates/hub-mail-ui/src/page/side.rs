@@ -137,7 +137,7 @@ impl MailPage {
         let on_key = move |key: ListKey<Here>, window: &mut Window, cx: &mut App| on_key(&key, window, cx);
         let content = div().size_full().flex().flex_col().child(side_title(MAIL.name, tools, window, cx)).child(
             self.places
-                .over(div(), rows, Some(&here).filter(|_| !is_searching), on_key)
+                .over(div(), rows, Some(&here).filter(|_| !is_searching), on_key, cx)
                 .id("mail-places")
                 .track_scroll(self.places.scroll())
                 .flex_1()
