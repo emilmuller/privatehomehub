@@ -10,7 +10,7 @@ use hub_protocol::{
     ProblemCode,
     updates::{AutomaticUpdates, Updates as Overview},
 };
-use hub_release::{Error, Sealed};
+use hub_release::{Error, Part, Sealed};
 use hub_web::{Administrator, ApiError, Gate};
 use tokio_util::io::ReaderStream;
 
@@ -34,9 +34,13 @@ pub fn router(gate: Gate, updates: Updates) -> Router {
 }
 
 /// For every app, also before anybody has signed in: an app that is too old to sign in has to be able to get its new
-/// version. Everything here is public anyway. **These two never change**, because old apps know no others.
+/// version. Everything here is public anyway. **These never change**, because old apps know no others.
 pub fn open_router(updates: Updates) -> Router {
-    Router::new().route("/app/release", get(release)).route("/app/package/{target}", get(package)).with_state(updates)
+    Router::new()
+        .route("/app/release", get(release))
+        .route("/app/package/{target}", get(app))
+        .route("/helper/package/{target}", get(helper))
+        .with_state(updates)
 }
 
 async fn overview(State(updates): State<Updates>, _: Administrator) -> Json<Overview> {
@@ -71,8 +75,16 @@ async fn release(State(updates): State<Updates>) -> Result<Json<Sealed>, ApiErro
     updates.for_apps().await.map(Json).map_err(problem)
 }
 
-async fn package(State(updates): State<Updates>, Path(target): Path<String>) -> Result<impl IntoResponse, ApiError> {
-    let file = updates.app_for(&target).await.map_err(problem)?;
+async fn app(State(updates): State<Updates>, Path(target): Path<String>) -> Result<impl IntoResponse, ApiError> {
+    package(&updates, Part::App, &target).await
+}
+
+async fn helper(State(updates): State<Updates>, Path(target): Path<String>) -> Result<impl IntoResponse, ApiError> {
+    package(&updates, Part::Helper, &target).await
+}
+
+async fn package(updates: &Updates, part: Part, target: &str) -> Result<impl IntoResponse, ApiError> {
+    let file = updates.package_for(part, target).await.map_err(problem)?;
     let file = tokio::fs::File::open(file).await.map_err(ApiError::internal)?;
     let length = file.metadata().await.map_err(ApiError::internal)?.len();
     Ok(([(CONTENT_LENGTH, length)], Body::from_stream(ReaderStream::with_capacity(file, 1 << 16))))

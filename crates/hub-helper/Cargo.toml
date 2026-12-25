@@ -1,0 +1,32 @@
+[package]
+name = "hub-helper"
+description = "Lets the AI work on a computer that doesn't have the app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "homehub-helper"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+dirs.workspace = true
+futures.workspace = true
+hub-autostart.workspace = true
+hub-client.workspace = true
+hub-local.workspace = true
+hub-release.workspace = true
+keepawake.workspace = true
+self-replace.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal", "sync", "time"] }
+tracing.workspace = true
+tracing-subscriber.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true

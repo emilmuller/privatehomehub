@@ -88,7 +88,8 @@ fn main() -> anyhow::Result<()> {
 }
 
 fn part(name: &str) -> Result<Part, String> {
-    [Part::Hub, Part::App].into_iter().find(|part| part.name() == name).ok_or_else(|| "either hub or app".into())
+    let mut parts = [Part::Hub, Part::App, Part::Helper].into_iter();
+    parts.find(|part| part.name() == name).ok_or_else(|| "hub, app or helper".into())
 }
 
 fn new_key(file: &Path) -> anyhow::Result<()> {
@@ -126,6 +127,8 @@ fn pack(part: Part, target: &str, from: &Path, to: &Path) -> anyhow::Result<()> 
     let programs = match part {
         Part::Hub => vec![hub_keeper::SERVER, hub_keeper::KEEPER],
         Part::App => vec!["homehub"],
+        Part::Helper => vec!["homehub-helper"],
+        Part::Other => vec![],
     };
     let mut files: Vec<PathBuf> = programs.iter().map(|program| from.join(format!("{program}{ending}"))).collect();
     if is_windows && part == Part::Hub {

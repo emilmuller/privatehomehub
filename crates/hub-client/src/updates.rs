@@ -9,7 +9,7 @@ use crate::{
     hub::{problem, read, url},
 };
 
-/// A newer version of this app, which the hub has for it.
+/// A newer version of this program, which the hub has for it.
 #[derive(Clone)]
 pub struct NewApp {
     hub: Hub,
@@ -21,6 +21,15 @@ impl Hub {
     /// The app that was made together with this hub, if it is newer than this one. The hub only passes it on: this
     /// checks who made it.
     pub async fn newer_app(&self) -> Result<Option<NewApp>, Error> {
+        self.newer(Part::App).await
+    }
+
+    /// The same for the helper of a computer without the app.
+    pub async fn newer_helper(&self) -> Result<Option<NewApp>, Error> {
+        self.newer(Part::Helper).await
+    }
+
+    async fn newer(&self, part: Part) -> Result<Option<NewApp>, Error> {
         if !hub_release::trusts_somebody() {
             return Ok(None);
         }
@@ -34,7 +43,7 @@ impl Hub {
         if release.version <= version() {
             return Ok(None);
         }
-        let package = release.package(Part::App)?.clone();
+        let package = release.package(part)?.clone();
         Ok(Some(NewApp { hub: self.clone(), release, package }))
     }
 }
@@ -44,7 +53,7 @@ impl NewApp {
     /// it is, from 0 to 1.
     pub async fn get(&self, programs: &Path, mut heard: impl FnMut(f32) + Send) -> Result<(), Error> {
         let (http, address) = self.hub.road.now(true);
-        let path = format!("/app/package/{}", self.package.target);
+        let path = format!("/{}/package/{}", self.package.part.name(), self.package.target);
         let reply = http.get(url(&address, &path)).send().await?;
         if !reply.status().is_success() {
             return Err(problem(reply).await);

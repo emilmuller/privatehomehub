@@ -25,10 +25,10 @@ impl Updates {
         Ok(sealed)
     }
 
-    /// The file with the app for a system. The first device that asks waits until the hub has it.
-    pub async fn app_for(&self, target: &str) -> Result<PathBuf> {
+    /// The file with the app or the helper for a system. The first device that asks waits until the hub has it.
+    pub async fn package_for(&self, part: Part, target: &str) -> Result<PathBuf> {
         let release = self.for_apps().await?.open()?;
-        let package = release.package_for(Part::App, target)?;
+        let package = release.package_for(part, target)?;
         let packages = self.0.books.packages();
         let file = packages.join(&package.fingerprint);
         let _alone = self.0.apps.lock().await;
