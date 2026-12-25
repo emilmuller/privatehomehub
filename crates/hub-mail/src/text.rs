@@ -45,21 +45,24 @@ impl Whole {
     }
 }
 
-/// Without a last line like "On Monday, Kim wrote:", in whatever language.
+/// Whether a line is one like "On Monday, 4 January, Kim wrote:", in whatever language.
+pub fn introduces(line: &str) -> bool {
+    line.ends_with(':') && line.chars().count() < 250 && line.chars().any(|c| c.is_ascii_digit())
+}
+
+/// Without a last line that says who wrote what follows.
 fn without_introduction(text: &str) -> &str {
     let text = text.trim_end();
     let line = text.rfind('\n').map_or(0, |at| at + 1);
     let last = text[line..].trim();
-    // The line can be broken in two, when the address in it is long.
-    let is_one =
-        |line: &str| line.ends_with(':') && line.chars().count() < 250 && line.chars().any(|c| c.is_ascii_digit());
-    if is_one(last) {
+    if introduces(last) {
         return text[..line].trim_end();
     }
+    // The line can be broken in two, when the address in it is long.
     let before = text[..line].trim_end();
     let begin = before.rfind('\n').map_or(0, |at| at + 1);
     let both = format!("{} {last}", &before[begin..]);
-    if last.ends_with(':') && last.contains('@') && is_one(&both) { before[..begin].trim_end() } else { text }
+    if last.ends_with(':') && last.contains('@') && introduces(&both) { before[..begin].trim_end() } else { text }
 }
 
 /// Where the lines begin that only repeat something, if nothing else follows.
@@ -175,13 +178,13 @@ fn plain_words(word: &str) -> String {
     out
 }
 
-fn attribute(element: &Element, name: &str) -> String {
-    element.node.attr(name).map(|value| value.to_string()).unwrap_or_default()
+fn attribute(node: &Node<'_>, name: &str) -> String {
+    node.attr(name).map(|value| value.to_string()).unwrap_or_default()
 }
 
 /// Most newsletters begin with a line that only shows in lists.
 fn is_hidden(element: &Element) -> bool {
-    let style: String = attribute(element, "style").to_lowercase().split_whitespace().collect();
+    let style: String = attribute(element.node, "style").to_lowercase().split_whitespace().collect();
     let hides = ["display:none", "visibility:hidden", "max-height:0", "font-size:0", "mso-hide:all"];
     // `font-size:0.9em` is small and not gone.
     let is_zero = |rule: &str| {
@@ -193,8 +196,8 @@ fn is_hidden(element: &Element) -> bool {
 }
 
 /// Where programs put the mails that they repeat.
-fn repeats(element: &Element) -> bool {
-    let (class, id) = (attribute(element, "class"), attribute(element, "id"));
+pub fn repeats(node: &Node<'_>) -> bool {
+    let (class, id) = (attribute(node, "class"), attribute(node, "id"));
     let has = |names: &[&str]| class.split(' ').any(|class| names.contains(&class));
     has(&[
         "gmail_quote",
@@ -205,21 +208,21 @@ fn repeats(element: &Element) -> bool {
         "tutanota_quote",
     ]) || ["divRplyFwdMsg", "appendonsend", "isReplyContent", "OLK_SRC_BODY_SECTION"].contains(&id.as_str())
         || id.starts_with("mail-editor-reference-message")
-        || element.tag == "blockquote" && attribute(element, "type").eq_ignore_ascii_case("cite")
-        || is_line_of_outlook(element)
+        || node.tag_name() == Some("blockquote") && attribute(node, "type").eq_ignore_ascii_case("cite")
+        || is_line_of_outlook(node)
 }
 
 /// Outlook only draws a line above the names of who wrote what is below.
-fn is_line_of_outlook(element: &Element) -> bool {
-    let style: String = attribute(element, "style").to_lowercase().split_whitespace().collect();
-    element.tag == "div"
+fn is_line_of_outlook(node: &Node<'_>) -> bool {
+    let style: String = attribute(node, "style").to_lowercase().split_whitespace().collect();
+    node.tag_name() == Some("div")
         && ["border-top:solid#e1e1e1", "border-top:solid#b5c4df"].iter().any(|line| style.contains(line))
 }
 
 /// Everything after these belongs to what is repeated, not only what is in them.
-fn is_only_the_beginning(element: &Element) -> bool {
-    let (class, id) = (attribute(element, "class"), attribute(element, "id"));
-    is_line_of_outlook(element)
+pub fn is_only_the_beginning(node: &Node<'_>) -> bool {
+    let (class, id) = (attribute(node, "class"), attribute(node, "id"));
+    is_line_of_outlook(node)
         || class.contains("moz-cite-prefix")
         || ["divRplyFwdMsg", "appendonsend"].contains(&id.as_str())
 }
@@ -234,9 +237,9 @@ fn block(handlers: &dyn Handlers, element: &Element) -> Option<HandlerResult> {
     }
     let content = inside(handlers, element);
     let content = content.trim_matches('\n');
-    if repeats(element) {
+    if repeats(element.node) {
         // The end is found by the last one of these. Without one, everything below is repeated.
-        let end = if is_only_the_beginning(element) { String::new() } else { END.to_string() };
+        let end = if is_only_the_beginning(element.node) { String::new() } else { END.to_string() };
         return Some(format!("\n\n{BEGIN}{content}{end}\n\n").into());
     }
     Some(if content.trim().is_empty() { "".into() } else { format!("\n\n{content}\n\n").into() })
@@ -278,7 +281,7 @@ fn table(handlers: &dyn Handlers, element: &Element) -> Option<HandlerResult> {
     let is_row = |node: &Node| node.tag_name() == Some("tr");
     let is_table = |node: &Node| node.tag_name() == Some("table");
     let holds_another = element.node.children().iter().any(|child| child.find(is_table).is_some());
-    if is_hidden(element) || repeats(element) || holds_another {
+    if is_hidden(element) || repeats(element.node) || holds_another {
         return block(handlers, element);
     }
     let mut rows = vec![];
@@ -315,7 +318,7 @@ fn table(handlers: &dyn Handlers, element: &Element) -> Option<HandlerResult> {
 fn link(handlers: &dyn Handlers, element: &Element) -> Option<HandlerResult> {
     let content = inside(handlers, element);
     let words = content.split_whitespace().collect::<Vec<_>>().join(" ");
-    let address = attribute(element, "href").trim().replace([' ', '\n', '\t'], "");
+    let address = attribute(element.node, "href").trim().replace([' ', '\n', '\t'], "");
     let is_page = ["https://", "http://", "mailto:", "tel:"].iter().any(|kind| address.starts_with(kind));
     if words.is_empty() {
         let picture = element.node.find(|node| node.tag_name() == Some("img") && node.attr("alt").is_some());
@@ -349,7 +352,7 @@ pub fn from_page(html: &str) -> Whole {
     };
     let blocks =
         vec!["div", "tbody", "thead", "tfoot", "td", "th", "section", "article", "header", "footer", "main", "center"];
-    let quote = |handlers: &dyn Handlers, element: &Element| match repeats(element) {
+    let quote = |handlers: &dyn Handlers, element: &Element| match repeats(element.node) {
         true => block(handlers, element),
         false => handlers.fallback(element),
     };

@@ -311,7 +311,7 @@ impl Welcome {
             .gap(px(11.))
             .h(px(20.))
             .text_caption(&cx.style())
-            .child(AssistantIcon::new("searching", px(12.)).working(true))
+            .child(progress_ring("searching", px(14.), cx))
             .child("Searching your network…");
         let page = column()
             .child(heading("Connect to your hub", "Choose a hub on your network.", cx))

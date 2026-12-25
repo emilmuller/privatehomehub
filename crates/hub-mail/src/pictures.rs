@@ -1,4 +1,4 @@
-//! The pictures of mails that somebody designed. The hub gets them when a mail comes in, long before anybody opens it. So
+//! The pages of mails, and the pictures in them. The hub gets those when a mail comes in, long before anybody opens it. So
 //! whoever sent it only learns that a hub took it, and not whether, when or where somebody reads it.
 //!
 //! What is here can be thrown away at any time. See [`crate::page`] for what a page may have in it at all.
@@ -12,7 +12,7 @@ use sqlx::{FromRow, PgConnection, types::Json};
 use uuid::Uuid;
 
 use crate::{
-    Mail, MailError, Reader, Result, content,
+    Mail, MailError, Reader, Result, content, earlier,
     page::{Page, Picture},
     store::Store,
 };
@@ -162,6 +162,7 @@ impl Mail {
             pictures: page.pictures.len() as u32,
             holds_back: !page.loads && page.pictures.iter().any(|picture| picture.from.is_some()),
             trackers: page.trackers,
+            has_earlier: page.html.contains(earlier::MARK),
             html: page.html,
         })
     }

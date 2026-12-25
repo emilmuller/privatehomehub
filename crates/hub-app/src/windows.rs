@@ -20,10 +20,10 @@ use gpui_kit::{
     SharedString, Size, Subscription, Task, Window, WindowBounds, WindowId, canvas, div, point, px, size,
 };
 use hub_ui::{
-    ActiveStyle, Arranged, AssistantIcon, Button, Faces, Icon, Picked, Sign, Style, StyledText, app_window_options,
-    drag_area, face_icon, forget_window, glides, has_material, high, keep_on_top, mark_windows, menu_layer, open_menu,
-    set_arranged, set_corner, set_rail, set_strip, set_title, set_window_face, set_window_icon, show_window_menu,
-    smooth, turns, window_buttons, window_menu_arrow,
+    ActiveStyle, Arranged, Button, Faces, Icon, Picked, Sign, Style, StyledText, app_window_options, drag_area,
+    face_icon, forget_window, glides, has_material, high, keep_on_top, mark_windows, menu_layer, open_menu,
+    progress_ring, set_arranged, set_corner, set_rail, set_strip, set_title, set_window_face, set_window_icon,
+    show_window_menu, smooth, turns, window_buttons, window_menu_arrow,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -1627,7 +1627,7 @@ pub fn connection_line(cx: &App) -> impl IntoElement + use<> {
             .border_t_1()
             .border_color(style.colors.divider)
             .text_caption(&style)
-            .child(AssistantIcon::new("looking", px(10.)).working(true))
+            .child(progress_ring("looking", px(12.), cx))
             .child(div().min_w_0().truncate().child(match last_heard(cx) {
                 Some(from) => format!("Can't connect to your hub. Last updated {}. Retrying…", words::at(from)),
                 None => "Can't connect to your hub. Retrying…".into(),

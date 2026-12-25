@@ -1,7 +1,10 @@
-use std::rc::Rc;
+use std::{collections::BTreeMap, rc::Rc};
 
 use gpui_kit::{App, Context, Entity};
-use hub_app::{About, Account, Loaded, Nudge, Says, keep, nudge, on_change, online, set_badge};
+use hub_app::{
+    About, Account, Loaded, Nudge, Says, did_not_work, gone, keep, nudge, on_change, online, set_badge, words::many,
+};
+use hub_client::Session;
 use hub_client::protocol::mail::{
     Counts, DRAFTS, Draft, DraftState, FindNews, Kind, Label, Mailbox, NewMail, Template,
 };
@@ -19,6 +22,8 @@ pub struct Post {
     pub templates: Vec<Template>,
     /// What somebody is writing, the last one first.
     pub drafts: Vec<Draft>,
+    /// Those that somebody deleted, and whether the hub knows. An answer from before that still has them.
+    deleted: BTreeMap<Uuid, bool>,
     /// The newest mail that was there the last time, so that only what comes after it is news.
     newest: Option<Uuid>,
     /// Somebody asks what is new at this moment, or has to ask again right after that.
@@ -49,6 +54,7 @@ impl Post {
             labels: Vec::new(),
             templates: Vec::new(),
             drafts: Vec::new(),
+            deleted: BTreeMap::new(),
             newest: None,
             asks: false,
             asks_again: false,
@@ -122,11 +128,59 @@ impl Post {
     pub fn load_drafts(&self, cx: &mut Context<Self>) {
         let session = Account::session(cx);
         let answer = online(cx, async move { session.mail_drafts().await });
+        // One that is there although the hub had deleted it by now is there because somebody took that back.
+        let known: Vec<Uuid> = self.deleted.iter().filter(|(_, is_done)| **is_done).map(|(id, _)| *id).collect();
         cx.spawn(async move |this, cx| {
             let Ok(drafts) = answer.await else { return };
             let _ = this.update(cx, |this, cx| {
+                this.deleted.retain(|id, _| !known.contains(id));
                 this.drafts = drafts;
+                this.drafts.retain(|draft| !this.deleted.contains_key(&draft.id));
                 cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Deletes drafts, also those that wait for their time. Somebody can take that back.
+    pub fn delete_drafts(&mut self, drafts: Vec<Uuid>, cx: &mut Context<Self>) {
+        let words = match drafts.len() {
+            0 => return,
+            1 => "Draft deleted".to_owned(),
+            count => format!("Deleted {}", many(count, "draft", "drafts")),
+        };
+        self.deleted.extend(drafts.iter().map(|id| (*id, false)));
+        self.drafts.retain(|draft| !drafts.contains(&draft.id));
+        cx.notify();
+        let (session, all) = (Account::session(cx), drafts.clone());
+        let answer = online(cx, async move {
+            for id in all {
+                match session.remove_mail_draft(id).await {
+                    // Somebody deleted it on another device a moment ago.
+                    Err(error) if error.is_not_found() => {}
+                    answer => answer?,
+                }
+            }
+            Ok(())
+        });
+        cx.spawn(async move |this, cx| {
+            let answer = answer.await;
+            let _ = this.update(cx, |this, cx| match answer {
+                Ok(()) => {
+                    this.deleted.extend(drafts.iter().map(|id| (*id, true)));
+                    let back = async move |session: Session| {
+                        for id in drafts {
+                            session.restore_mail_draft(id).await?;
+                        }
+                        Ok(())
+                    };
+                    gone(words, back, cx);
+                }
+                Err(error) => {
+                    this.deleted.retain(|id, _| !drafts.contains(id));
+                    did_not_work("Couldn't delete the draft.", &error, cx);
+                    this.load_drafts(cx);
+                }
             });
         })
         .detach();

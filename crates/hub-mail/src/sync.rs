@@ -433,13 +433,41 @@ impl Visit {
         Ok(did_something)
     }
 
+    /// Deletes mails in the open folder permanently.
+    async fn erase(&mut self, uids: &[i64]) -> Result<(), Stopped> {
+        let uids = set(uids.iter().copied());
+        if self.can.expunges_some {
+            self.store_flags(&uids, "+FLAGS.SILENT (\\Deleted)").await?;
+            return self.expunge(&uids).await;
+        }
+        // Without this, others that somebody only marked to be deleted would go as well. So they lose the mark for a moment.
+        let others = tokio::time::timeout(PATIENCE, self.room.uid_search("DELETED")).await??;
+        let others = (!others.is_empty()).then(|| set(others.into_iter().map(i64::from)));
+        if let Some(others) = &others {
+            self.store_flags(others, "-FLAGS.SILENT (\\Deleted)").await?;
+        }
+        self.store_flags(&uids, "+FLAGS.SILENT (\\Deleted)").await?;
+        let gone = async { self.room.expunge().await?.try_collect::<Vec<_>>().await };
+        tokio::time::timeout(PATIENCE * 3, gone).await??;
+        match &others {
+            Some(others) => self.store_flags(others, "+FLAGS.SILENT (\\Deleted)").await,
+            None => Ok(()),
+        }
+    }
+
+    async fn expunge(&mut self, uids: &str) -> Result<(), Stopped> {
+        let gone = async { self.room.uid_expunge(uids).await?.try_collect::<Vec<_>>().await };
+        tokio::time::timeout(PATIENCE * 3, gone).await??;
+        Ok(())
+    }
+
     async fn run(&mut self, errand: &ErrandRow) -> Result<(), Stopped> {
         match &errand.what.0 {
             Errand::Mark { folder, uid, message_id, flag, on } => {
                 self.be_in(folder).await?;
                 let Some(uid) = self.number(*uid, message_id).await? else { return Ok(()) };
                 let sign = if *on { '+' } else { '-' };
-                self.store_flags(uid, &format!("{sign}FLAGS.SILENT ({flag})")).await
+                self.store_flags(&uid.to_string(), &format!("{sign}FLAGS.SILENT ({flag})")).await
             }
             Errand::Move { from, uid, message_id, to, keep } => {
                 let to = self.path_of(*to).await?;
@@ -455,14 +483,10 @@ impl Visit {
                 if *keep {
                     return Ok(());
                 }
-                self.store_flags(uid, "+FLAGS.SILENT (\\Deleted)").await?;
+                self.store_flags(&uids, "+FLAGS.SILENT (\\Deleted)").await?;
                 // Without this, others that somebody only marked to be deleted would go as well. They stay marked, and
                 // the service removes them when somebody says so.
-                if self.can.expunges_some {
-                    let gone = async { self.room.uid_expunge(&uids).await?.try_collect::<Vec<_>>().await };
-                    tokio::time::timeout(PATIENCE, gone).await??;
-                }
-                Ok(())
+                if self.can.expunges_some { self.expunge(&uids).await } else { Ok(()) }
             }
             Errand::Keep { folder } => {
                 let raw = errand.raw.as_deref().unwrap_or_default();
@@ -477,6 +501,15 @@ impl Visit {
                 self.store.folder_moved(self.mailbox.id, folder, &path).await?;
                 Ok(())
             }
+            Errand::Erase { folder, validity, mails } => {
+                let said = self.enter(folder).await?;
+                let is_same = said.uid_validity.map(i64::from) == *validity;
+                let mut uids = vec![];
+                for (uid, message_id) in mails {
+                    uids.extend(self.number(uid.filter(|_| is_same), message_id).await?);
+                }
+                if uids.is_empty() { Ok(()) } else { self.erase(&uids).await }
+            }
             Errand::RemoveLabel { folder } => {
                 self.leave(folder).await?;
                 tokio::time::timeout(PATIENCE, self.room.delete(folder)).await??;
@@ -490,8 +523,8 @@ impl Visit {
         if self.open.as_deref() == Some(folder) { self.enter("INBOX").await.map(drop) } else { Ok(()) }
     }
 
-    async fn store_flags(&mut self, uid: i64, what: &str) -> Result<(), Stopped> {
-        let mark = async { self.room.uid_store(uid.to_string(), what).await?.try_collect::<Vec<_>>().await };
+    async fn store_flags(&mut self, uids: &str, what: &str) -> Result<(), Stopped> {
+        let mark = async { self.room.uid_store(uids, what).await?.try_collect::<Vec<_>>().await };
         tokio::time::timeout(PATIENCE, mark).await??;
         Ok(())
     }

@@ -27,7 +27,7 @@ pub fn icon(device: &Device) -> Icon {
         (DeviceKind::Vacuum, _) => "robot",
         (DeviceKind::Mower, _) => "plant",
         (DeviceKind::Valve, _) => "water",
-        (DeviceKind::Scene, _) => "magic-edit",
+        (DeviceKind::Scene, _) => "palette",
         (DeviceKind::Setting, _) => "adjust",
         (_, "temperature" | "heat" | "cold") => "temperature",
         (_, "humidity" | "moisture" | "water" | "precipitation") => "water",

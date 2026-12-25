@@ -140,6 +140,89 @@ async fn mail_arrives_and_what_somebody_does_with_it_reaches_the_service() {
 }
 
 #[tokio::test]
+async fn mail_goes_permanently_only_from_the_trash_and_from_spam() {
+    for skills in [Skills::ALL, Skills::NONE] {
+        let (service, hub) = hub(skills).await;
+        service.add_mailbox(ANNA, "hers");
+        let (emil, anna) = family(&hub).await;
+        for id in ["one", "two", "three", "four"] {
+            service.deliver(EMIL, &letter("Bo <bo@friends.example>", id, id, "", "Hello"));
+        }
+        // Somebody marked this one in another program, but did not say yet that it should go.
+        let marked = letter("Bo <bo@friends.example>", "marked", "marked", "", "Hello");
+        service.put(EMIL, "Trash", &marked, &["\\Deleted"], Timestamp::now());
+        let own = emil.add_mailbox(&mailbox(EMIL, "abcd efgh")).await.unwrap();
+        let found = threads(&emil, INBOX, |found| found.len() == 4).await;
+        let id = |subject: &str| found.iter().find(|line| line.subject == subject).unwrap().id;
+        let everything = Erase::All { role: FolderRole::Trash, mailbox: Some(own.id) };
+
+        // Nothing goes from anywhere else, and nobody else gets to it.
+        let one = Erase::Threads(vec![id("one")]);
+        assert_eq!(emil.erase_mail(&one).await.unwrap().mails, 0);
+        assert!(emil.erase_mail(&Erase::All { role: FolderRole::Inbox, mailbox: None }).await.is_err());
+        emil.change_mail(vec![id("one"), id("two")], Change::Move(FolderRole::Trash)).await.unwrap();
+        emil.change_mail(vec![id("three")], Change::Move(FolderRole::Spam)).await.unwrap();
+        assert_eq!(anna.erase_mail(&one).await.unwrap().mails, 0);
+        assert_eq!(anna.erase_mail(&everything).await.unwrap().mails, 0);
+
+        // Right away, although the service has not heard yet that they moved.
+        assert_eq!(emil.erase_mail(&one).await.unwrap().mails, 1);
+        assert!(emil.mail_thread(id("one")).await.is_err());
+        assert_eq!(threads(&emil, Place::Trash, |_| true).await.len(), 1);
+        assert_eq!(emil.erase_mail(&everything).await.unwrap().mails, 1);
+        assert!(threads(&emil, Place::Trash, |_| true).await.is_empty());
+        let there = service.clone();
+        within("deleting them there", move || {
+            let texts = |folder: &str| there.letters(EMIL, folder).iter().map(|one| one.text()).collect::<Vec<_>>();
+            let (trash, spam) = (texts("Trash"), texts("Junk"));
+            let marked = there.letters(EMIL, "Trash").iter().filter(|one| one.is("\\Deleted")).count();
+            let is_done = trash.len() == 1 && trash[0].contains("marked") && marked == 1 && spam.len() == 1;
+            Box::pin(async move { is_done.then_some(()) })
+        })
+        .await;
+        // It does not come back when the hub looks again.
+        emil.look_for_mail().await.unwrap();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(threads(&emil, Place::Trash, |_| true).await.is_empty());
+        assert_eq!(threads(&emil, INBOX, |_| true).await.len(), 1);
+        assert_eq!(threads(&emil, Place::Spam, |_| true).await.len(), 1);
+        hub.running.stop().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_deleted_draft_can_come_back() {
+    let (service, hub) = hub(Skills::ALL).await;
+    let emil = owner(&hub).await;
+    service.deliver(EMIL, &letter("Kari Berg <kari@friends.example>", "Dinner", "one", "", "Friday at six?"));
+    emil.add_mailbox(&mailbox(EMIL, "abcd efgh")).await.unwrap();
+    let thread = threads(&emil, INBOX, |found| found.len() == 1).await[0].id;
+    let mail = emil.mail_thread(thread).await.unwrap().mails[0].id;
+    let draft = emil.begin_mail(&NewDraft { mailbox: None, begins: Some(Begins::Answer(mail)) }).await.unwrap();
+    let content = DraftContent { text: "Gladly!".into(), ..draft.content };
+    emil.change_mail_draft(draft.id, &content).await.unwrap();
+    emil.attach_to_mail(draft.id, "way.txt", "text/plain", b"left, then right".to_vec()).await.unwrap();
+
+    emil.remove_mail_draft(draft.id).await.unwrap();
+    assert!(emil.mail_drafts().await.unwrap().is_empty() && emil.mail_draft(draft.id).await.is_err());
+    assert!(emil.change_mail_draft(draft.id, &content).await.is_err());
+    assert_eq!(threads(&emil, INBOX, |_| true).await.len(), 1, "what it answers stays");
+    let back = emil.restore_mail_draft(draft.id).await.unwrap();
+    assert_eq!((back.content.text.as_str(), back.files.len(), back.thread), ("Gladly!", 1, Some(thread)));
+    assert!(emil.restore_mail_draft(draft.id).await.is_err());
+
+    // One that waits for its time does not leave while it is gone. It does once it is back, unless that is over.
+    let at = Timestamp::now() + 1.hours();
+    emil.send_mail(draft.id, &SendDraft { version: None, at: Some(at), remind_at: None }).await.unwrap();
+    emil.remove_mail_draft(draft.id).await.unwrap();
+    let hub = hub.restart().await;
+    let back = emil.restore_mail_draft(draft.id).await.unwrap();
+    assert!(matches!(back.state, DraftState::Waiting { .. }));
+    assert!(service.sent().is_empty());
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test]
 async fn a_password_works_however_it_was_pasted() {
     let (service, hub) = hub(Skills::ALL).await;
     let emil = owner(&hub).await;

@@ -141,7 +141,7 @@ impl Render for Ringing {
         let other = self.other.clone();
         let kind = if self.call.video { "Video call" } else { "Voice call" };
         // In a group, the name matters more. What kind of call it is, the picture in front says.
-        let mut words = other.group.clone().unwrap_or_else(|| kind.to_owned());
+        let mut words = other.group.clone().map_or_else(|| kind.to_owned(), |(_, title)| title);
         let mut name = other.name.clone();
         let hides = reveals(cx) == Reveals::Nothing;
         if hides {
