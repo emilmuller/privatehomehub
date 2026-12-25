@@ -91,6 +91,9 @@ impl From<VaultError> for ApiError {
             VaultError::Removed => {
                 Self::refused("This account was removed. An administrator can restore it under “People”")
             }
+            VaultError::RemovedJustNow => {
+                Self::refused("An account can only be deleted permanently 30 days after it was removed")
+            }
             VaultError::NeedsCarer => Self::refused("Someone has to manage a child account"),
             VaultError::StaysChild => Self::refused("A child account can't be an administrator"),
             VaultError::Database(_) | VaultError::Migration(_) => Self::internal(error),

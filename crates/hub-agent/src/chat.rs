@@ -281,7 +281,8 @@ impl Agents {
     }
 
     /// Deletes everything the AI remembers of a chat, and what it planned there. The same for a group at home that nobody is
-    /// in any more, by its id.
+    /// in any more, and for an account that is deleted, by its id: all that is in their databases, and what the index has
+    /// of it.
     pub async fn forget_all_of(&self, memory: Uuid) -> anyhow::Result<()> {
         let account = lock(&self.0.accounts).remove(&memory);
         if let Some(account) = account.as_ref().and_then(|cell| cell.get()) {

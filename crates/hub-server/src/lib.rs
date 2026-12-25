@@ -9,6 +9,7 @@ mod config;
 mod control;
 mod databases;
 mod diary;
+mod erase;
 mod for_home;
 mod hands;
 mod install;
@@ -132,6 +133,7 @@ pub struct Hub {
     plugins: Plugins,
     index: Index,
     index_work: JoinHandle<()>,
+    erasing: JoinHandle<()>,
     search_model_work: JoinHandle<()>,
     wikis: Wikis,
     wiki_work: JoinHandle<()>,
@@ -534,7 +536,7 @@ impl Hub {
         };
         let between_homes = app::between_homes(app.clone());
         let outside = app::outside(app.clone()).into_make_service();
-        let router = app::router(app);
+        let router = app::router(app.clone());
         let inside = Arc::new(Inside { router: router.clone(), vault: databases.vault.clone() });
         // Up to here nobody has used this hub, and none of its own work has begun. So this is the last moment at which
         // nothing would be lost if the version before had to come back.
@@ -621,6 +623,7 @@ impl Hub {
             search_model_work: tokio::spawn(search_models.work()),
             index,
             wiki_work: tokio::spawn(wikis.clone().work()),
+            erasing: tokio::spawn(erase::go_on(app)),
             wikis,
             homes,
             plugins,
@@ -696,6 +699,7 @@ impl Hub {
         self.source_work.abort();
         self.update_work.abort();
         self.index_work.abort();
+        self.erasing.abort();
         self.search_model_work.abort();
         self.wiki_work.abort();
         self.home_work.abort();

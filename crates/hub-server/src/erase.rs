@@ -1,0 +1,36 @@
+//! Deletes what belonged to an account or a group for good. Only a backup brings it back.
+
+use uuid::Uuid;
+
+use crate::app::App;
+
+/// Deletes everything that a removed account kept for itself, and then the account. It can be called again if it did not
+/// get through. What this person shared with others stays, and so does the person.
+pub async fn account(app: &App, user: Uuid) -> anyhow::Result<()> {
+    // Whatever still brings something in comes first.
+    app.sources.forget(user).await?;
+    app.mail.forget(user).await?;
+    app.messages.forget(user).await?;
+    belongings(app, user).await?;
+    app.vault.finish_deleting(user).await?;
+    Ok(())
+}
+
+/// Goes on with the accounts that were being deleted when the hub was switched off.
+pub async fn go_on(app: App) {
+    let begun = match app.vault.being_deleted().await {
+        Ok(begun) => begun,
+        Err(error) => return tracing::error!("Nobody knows which accounts were being deleted: {error}"),
+    };
+    for user in begun {
+        if let Err(error) = account(&app, user).await {
+            tracing::error!("An account could not be deleted: {error:#}");
+        }
+    }
+}
+
+/// What only one account, or only the people of one group, could see.
+pub async fn belongings(app: &App, owner: Uuid) -> anyhow::Result<()> {
+    app.files.forget_owner(owner).await?;
+    app.agents.forget_all_of(owner).await
+}

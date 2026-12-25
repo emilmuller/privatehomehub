@@ -108,6 +108,13 @@ impl Mail {
         theirs.iter().for_each(|account| drop(workers.remove(&account.id)));
     }
 
+    /// Deletes everything of these mailboxes from the hub, passwords included. They stay as they are at their services.
+    pub async fn forget(&self, user: Uuid) -> Result<()> {
+        self.let_go(user);
+        self.0.stores.remove(user).await?;
+        Ok(self.accounts().forget(user)?)
+    }
+
     /// Goes on for somebody whose account was restored.
     pub async fn take_up(&self, user: Uuid) {
         self.accounts().set_resting(user, false);
