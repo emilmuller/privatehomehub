@@ -1,0 +1,199 @@
+//! What is longer than its place scrolls, with a bar that shows where you are and how much there is.
+//!
+//! Everything that scrolls uses [`Scrolls`] or [`with_bar`] and nothing else, so that no place is without its bar.
+
+use gpui_kit::accesskit::{Node, Role};
+use gpui_kit::base::{
+    Scrollbar, ScrollbarAxis, ScrollbarHandle, ScrollbarMode, ScrollbarMotion, ScrollbarStyles, ScrollbarTheme,
+};
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    A11ySubtreeBuilder, AnyElement, App, Bounds, Div, ElementId, GlobalElementId, InspectorElementId, Interactivity,
+    LayoutId, Pixels, ScrollHandle, StyleRefinement, Window, div, px,
+};
+
+use crate::Colors;
+use crate::motion::OPEN;
+
+/// The strip at the edge that the bar has for itself.
+const STRIP: Pixels = px(12.);
+/// From the edge to the bar.
+const INSET: Pixels = px(2.);
+const THIN: Pixels = px(5.);
+/// Under the pointer, there is something to take hold of.
+const WIDE: Pixels = px(8.);
+/// However long a list is, its bar can still be caught.
+const SHORTEST: Pixels = px(36.);
+
+/// How the bars look, here and in the parts of the kit that have their own, such as long text fields and chats. It's always
+/// there where there is more to see: whoever doesn't know that something goes on below never looks.
+pub(crate) fn bars(colors: &Colors) -> ScrollbarTheme {
+    let (rest, near) = (colors.text_disabled, colors.text_tertiary);
+    let styles = ScrollbarStyles::default()
+        .track(|track| track.bg(gpui_kit::transparent_black()).width(STRIP))
+        .thumb(|thumb| thumb.bg(rest).width(THIN).inset(INSET).radius(THIN / 2.).min_length(SHORTEST))
+        .thumb_hover(|thumb| thumb.bg(near).width(WIDE).radius(WIDE / 2.))
+        .thumb_active(|thumb| thumb.bg(near).width(WIDE).radius(WIDE / 2.));
+    ScrollbarTheme::new()
+        .with_mode(ScrollbarMode::Always)
+        .with_motion(ScrollbarMotion::default().with_expand(OPEN))
+        .with_styles(styles)
+}
+
+/// For a box that is smaller than what is in it.
+pub trait Scrolls: StatefulInteractiveElement + Element {
+    fn scrolls(self) -> Scrolling<Self> {
+        Scrolling::new(self.overflow_y_scroll(), ScrollbarAxis::Vertical)
+    }
+
+    fn scrolls_sideways(self) -> Scrolling<Self> {
+        Scrolling::new(self.overflow_x_scroll(), ScrollbarAxis::Horizontal)
+    }
+
+    fn scrolls_both_ways(self) -> Scrolling<Self> {
+        Scrolling::new(self.overflow_scroll(), ScrollbarAxis::Both)
+    }
+}
+
+impl<E: StatefulInteractiveElement + Element> Scrolls for E {}
+
+/// For a list that only draws the rows in sight and keeps by itself where it is. It fills the box that comes back.
+pub fn with_bar(list: impl IntoElement, handle: &(impl ScrollbarHandle + Clone)) -> Div {
+    div().relative().size_full().child(list).child(Scrollbar::vertical(handle).viewport_from_layout())
+}
+
+/// The box itself, with its bar on top. The bar takes no room and nothing around the box notices it.
+pub struct Scrolling<E> {
+    /// Only gone for the moment in which the box is told what follows its way.
+    inside: Option<E>,
+    handle: Option<ScrollHandle>,
+    axis: ScrollbarAxis,
+    has_bar: bool,
+}
+
+impl<E: StatefulInteractiveElement + Element> Scrolling<E> {
+    fn new(inside: E, axis: ScrollbarAxis) -> Self {
+        Self { inside: Some(inside), handle: None, axis, has_bar: true }
+    }
+
+    /// Without one, something else has to show where it is, such as the years beside all photos.
+    pub fn bar(mut self, has_bar: bool) -> Self {
+        self.has_bar = has_bar;
+        self
+    }
+
+    /// Whoever wants to know how far it is, or to move it. Otherwise it keeps that for itself.
+    pub fn track_scroll(mut self, handle: &ScrollHandle) -> Self {
+        self.handle = Some(handle.clone());
+        self
+    }
+
+    fn inside(&self) -> &E {
+        self.inside.as_ref().expect("the box is only taken out for a moment")
+    }
+
+    fn inside_mut(&mut self) -> &mut E {
+        self.inside.as_mut().expect("the box is only taken out for a moment")
+    }
+}
+
+impl<E: StatefulInteractiveElement + Element> Styled for Scrolling<E> {
+    fn style(&mut self) -> &mut StyleRefinement {
+        &mut self.interactivity().base_style
+    }
+}
+
+impl<E: StatefulInteractiveElement + Element> InteractiveElement for Scrolling<E> {
+    fn interactivity(&mut self) -> &mut Interactivity {
+        self.inside_mut().interactivity()
+    }
+}
+
+impl<E: StatefulInteractiveElement + Element> StatefulInteractiveElement for Scrolling<E> {}
+
+impl<E: StatefulInteractiveElement + Element + ParentElement> ParentElement for Scrolling<E> {
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+        self.inside_mut().extend(elements);
+    }
+}
+
+impl<E: StatefulInteractiveElement + Element> Element for Scrolling<E> {
+    type RequestLayoutState = (E::RequestLayoutState, ScrollHandle);
+    type PrepaintState = (E::PrepaintState, Option<AnyElement>);
+
+    fn id(&self) -> Option<ElementId> {
+        self.inside().id()
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        self.inside().source_location()
+    }
+
+    fn request_layout(
+        &mut self,
+        id: Option<&GlobalElementId>,
+        inspector: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        let known = |known: Option<ScrollHandle>, _: &mut Window| {
+            let known = known.unwrap_or_default();
+            (known.clone(), known)
+        };
+        let handle = match (&self.handle, id) {
+            (Some(handle), _) => handle.clone(),
+            (None, Some(id)) => window.with_element_state(id, known),
+            (None, None) => ScrollHandle::new(),
+        };
+        self.inside = self.inside.take().map(|inside| inside.track_scroll(&handle));
+        let (layout, state) = self.inside_mut().request_layout(id, inspector, window, cx);
+        (layout, (state, handle))
+    }
+
+    fn prepaint(
+        &mut self,
+        id: Option<&GlobalElementId>,
+        inspector: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        (state, handle): &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self::PrepaintState {
+        let inside = self.inside_mut().prepaint(id, inspector, bounds, state, window, cx);
+        // Only now it's known how much there is, and how far the box goes.
+        let bar = self.has_bar.then(|| {
+            let mut bar = Scrollbar::new(handle).axis(self.axis).into_any_element();
+            bar.prepaint_as_root(bounds.origin, bounds.size.into(), window, cx);
+            bar
+        });
+        (inside, bar)
+    }
+
+    fn paint(
+        &mut self,
+        id: Option<&GlobalElementId>,
+        inspector: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        (state, _): &mut Self::RequestLayoutState,
+        (inside, bar): &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.inside_mut().paint(id, inspector, bounds, state, inside, window, cx);
+        if let Some(bar) = bar {
+            bar.paint(window, cx);
+        }
+    }
+
+    fn a11y_role(&self) -> Option<Role> {
+        self.inside().a11y_role()
+    }
+
+    fn write_a11y_info(&self, node: &mut Node) {
+        self.inside().write_a11y_info(node);
+    }
+
+    fn a11y_synthetic_children(&mut self, (inside, _): &mut Self::PrepaintState, builder: &mut A11ySubtreeBuilder) {
+        self.inside_mut().a11y_synthetic_children(inside, builder);
+    }
+}

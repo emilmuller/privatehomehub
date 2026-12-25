@@ -19,7 +19,7 @@ use hub_client::protocol::{
     projects::{Project, ProjectChange},
 };
 use hub_ui::{
-    ActiveStyle, AfterClick, Button, Icon, Kind, Notice, Tone, Toolbar, list_room, page_bounds, page_width,
+    ActiveStyle, AfterClick, Button, Icon, Kind, Notice, Tone, Toolbar, Turn, list_room, page_bounds, page_width,
     smooth as smooth_box, with_list,
 };
 use jiff::{SignedDuration, Timestamp};
@@ -95,6 +95,14 @@ pub(crate) enum Shown {
     Start(Option<Uuid>),
     Chat(Open),
     Tasks,
+}
+
+/// What stands over the field.
+#[derive(Clone, PartialEq)]
+enum Top {
+    Greeting,
+    Project(Uuid),
+    Chat(Entity<Timeline>),
 }
 
 pub(crate) struct Open {
@@ -729,13 +737,19 @@ impl Page {
             Some(project) => (height - if project.computer.is_some() { 200. } else { 150. }).max(120.),
             None => (height * 0.52).min(height - 290.).max(90.),
         };
-        let top = match &self.shown {
-            Shown::Chat(open) => open.timeline.clone().into_any_element(),
-            _ => match &project {
-                Some(project) => self.project_head(project, window, cx),
-                None => self.greeting(cx),
-            },
+        let top = match (&self.shown, &project) {
+            (Shown::Chat(open), _) => Top::Chat(open.timeline.clone()),
+            (_, Some(project)) => Top::Project(project.id),
+            (_, None) => Top::Greeting,
         };
+        let top = Turn::to("top", top, window, cx).draw(|top| match top {
+            Top::Chat(timeline) => timeline.clone().into_any_element(),
+            Top::Project(id) => match self.assistant.read(cx).project(*id).cloned() {
+                Some(project) => self.project_head(&project, window, cx),
+                None => div().into_any_element(),
+            },
+            Top::Greeting => self.greeting(cx),
+        });
         let bottom = (calm > 0.).then(|| match &project {
             Some(project) => self.project_chats(project, window, cx),
             None => self.first_steps(window, cx),

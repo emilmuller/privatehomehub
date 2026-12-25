@@ -7,7 +7,7 @@ use gpui_kit::{
 use hub_app::{DraggedFiles, ToShare, go_to, share};
 use hub_client::protocol::homes::FILES;
 use hub_ui::{
-    ActiveStyle, Edge, FileIcon, Icon, Picked, Side, home_sign, open_menu, side, side_heading, side_item,
+    ActiveStyle, Edge, FileIcon, Icon, Picked, Scrolls, Side, home_sign, open_menu, side, side_heading, side_item,
     side_item_with, side_title,
 };
 
@@ -63,7 +63,7 @@ impl Explorer {
             .role(Role::Tree)
             .flex_1()
             .min_h_0()
-            .overflow_y_scroll()
+            .scrolls()
             .flex()
             .flex_col()
             .gap(px(1.))

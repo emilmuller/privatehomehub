@@ -5,7 +5,7 @@ use futures::{Stream, TryStreamExt};
 use hub_protocol::{
     Album, Audience, ChangeFile, Deed, Destination, Edit, Face, File, FileDetails, FolderPlace, Found, HomePhotos,
     InPhotos, KeepPhoto, KeepsOrder, Location, NewAlbum, NewFolder, NewTag, NewUpload, PhotoFacts, PhotoSort, Photos,
-    PreviewSize, Rename, Replaces, Seen, Tag, Tree, UploadState, WallPhoto,
+    PhotosApart, PreviewSize, Rename, Replaces, Seen, Tag, Tree, UploadState, WallPhoto,
 };
 use jiff::{Timestamp, ZonedDateTime};
 use reqwest::{Method, header::RANGE};
@@ -407,6 +407,10 @@ impl Session {
             PhotoSort::Paper => "paper",
         };
         self.get(&format!("/photos/apart/{sort}")).await
+    }
+
+    pub async fn count_photos_apart(&self) -> Result<PhotosApart, Error> {
+        self.get("/photos/apart").await
     }
 
     /// Says what a photo is. With `None` it is one among all others.

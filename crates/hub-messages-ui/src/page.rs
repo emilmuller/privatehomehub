@@ -18,9 +18,9 @@ use hub_client::{
     protocol::HubKey,
 };
 use hub_ui::{
-    ActiveStyle, Button, Edge, Field, Icon, Kind, Notice, Portrait, RightClickMenu, StyledText, Tone, Toolbar, badge,
-    high, menu, motion::Rise, name_and_time, page_width, progress_ring, pt, quiet_badge, screen, side, side_title,
-    side_width, to_go_to,
+    ActiveStyle, Button, Edge, Field, Icon, Kind, Notice, Portrait, RightClickMenu, Scrolls, StyledText, Tone, Toolbar,
+    Turn, badge, high, menu, motion::Rise, name_and_time, page_width, progress_ring, pt, quiet_badge, screen, side,
+    side_title, side_width, to_go_to,
 };
 use jiff::{Timestamp, ZonedDateTime};
 use uuid::Uuid;
@@ -317,7 +317,7 @@ impl Messages {
                     .id("chats")
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
+                    .scrolls()
                     .px(px(6.))
                     .pb(px(8.))
                     .flex()
@@ -928,12 +928,21 @@ pub fn find_everywhere(words: &str, cx: &mut App) -> Task<Vec<Hit>> {
     Task::ready(hits.take(6).collect())
 }
 
+/// What stands beside the list.
+#[derive(Clone, PartialEq)]
+enum Beside {
+    Chat(Entity<Conversation>),
+    /// One from another app.
+    Old(Entity<OldTalk>),
+    Nothing,
+}
+
 impl Render for Messages {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let view = self.chats.read(cx).view().clone();
-        let chat = self.open.as_ref().and_then(|open| view.chat(open.read(cx).id).cloned());
-        if chat.is_none() && self.only.is_none() {
-            self.open = None;
+        let is_there = |open: &Entity<Conversation>, cx: &App| view.chat(open.read(cx).id).is_some();
+        if self.only.is_none() {
+            self.open.take_if(|open| !is_there(open, cx));
         }
         let shows_list = self.only.is_none();
         let spot = self.spot(cx);
@@ -950,25 +959,29 @@ impl Render for Messages {
         // It was deleted, or somebody else signed in.
         let old = self.old.take_if(|old| !self.old_chats.read(cx).has(old.read(cx).id));
         drop(old);
-        if let Some(old) = &self.old {
-            old.update(cx, |old, _| old.room = room);
-            let old = div().size_full().child(old.clone());
-            return self.list_beside(old, window, cx);
-        }
-        if let Some(open) = &self.open {
-            open.update(cx, |open, _| open.room = room);
-        }
-        let (toolbar, middle) = match (&chat, &self.open) {
-            (Some(chat), Some(open)) => {
-                let middle = div().size_full().child(open.clone()).into_any_element();
-                (self.header(chat, room, cx), middle)
-            }
-            _ => {
-                let toolbar = Toolbar::new(if shows_list { "" } else { MESSAGES.name }).bare();
-                (if shows_list { toolbar.inner() } else { toolbar }, self.welcome(cx))
-            }
+        let beside = match (&self.old, &self.open) {
+            (Some(old), _) => Beside::Old(old.clone()),
+            (None, Some(open)) if is_there(open, cx) => Beside::Chat(open.clone()),
+            _ => Beside::Nothing,
         };
-        let page = screen(toolbar, middle, cx);
+        let page = Turn::to("beside", beside, window, cx).draw(|beside| match beside {
+            Beside::Old(old) => {
+                old.update(cx, |old, _| old.room = room);
+                old.clone().into_any_element()
+            }
+            Beside::Chat(open) => {
+                open.update(cx, |open, _| open.room = room);
+                // One that was deleted has no name any more, and is only seen while it goes.
+                let chat = view.chat(open.read(cx).id).cloned();
+                let header = chat.map_or_else(|| Toolbar::new("").inner(), |chat| self.header(&chat, room, cx));
+                screen(header, open.clone(), cx).into_any_element()
+            }
+            Beside::Nothing => {
+                let toolbar = Toolbar::new(if shows_list { "" } else { MESSAGES.name }).bare();
+                let toolbar = if shows_list { toolbar.inner() } else { toolbar };
+                screen(toolbar, self.welcome(cx), cx).into_any_element()
+            }
+        });
         if shows_list { self.list_beside(page, window, cx) } else { page }
     }
 }

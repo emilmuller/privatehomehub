@@ -5,7 +5,7 @@ use gpui_kit::{
     relative,
 };
 use hub_client::protocol::calendar::{EventStatus, Occurrence, When};
-use hub_ui::{ActiveStyle, Button, Icon, StyledText, daylight::Daylight, pt, region};
+use hub_ui::{ActiveStyle, Button, Icon, Scrolls, StyledText, daylight::Daylight, pt, region};
 use jiff::{
     SpanRelativeTo, Unit,
     civil::{Date, Time},
@@ -119,7 +119,7 @@ pub fn draw(page: &CalendarPage, window: &mut Window, cx: &mut Context<CalendarP
                         .font_weight(gpui_kit::FontWeight::MEDIUM)
                         .gap(px(5.))
                         .children(page.icon(occurrence, 14.))
-                        .child(crate::tint::name(&occurrence.title, tint.solid, tint.solid))
+                        .child(crate::tint::name(&occurrence.title))
                 }),
         );
     }
@@ -160,7 +160,7 @@ pub fn draw(page: &CalendarPage, window: &mut Window, cx: &mut Context<CalendarP
                 .id("hours")
                 .flex_1()
                 .min_h_0()
-                .overflow_y_scroll()
+                .scrolls()
                 .track_scroll(&page.hours)
                 .child(drag::take(pull::follow(grid.id("pull"), cx), cx)),
         )
@@ -539,7 +539,7 @@ fn draw_block(
     );
     let title = if one_line {
         // In a column it would grow downwards instead.
-        crate::tint::name(&occurrence.title, tint.soft, tint.soft_hover).when(height > 40., |this| this.flex_none())
+        crate::tint::name(&occurrence.title).when(height > 40., |this| this.flex_none())
     } else {
         // The last line that has room ends in dots, instead of being cut in half.
         let lines = ((height - if name_only { 6. } else { 22. }) / 16.) as usize;

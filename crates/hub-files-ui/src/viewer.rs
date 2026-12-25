@@ -26,8 +26,8 @@ use hub_client::{
 };
 use hub_talk_ui::Conversation;
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Icon, Kind, Picked, Platform, Style, StyledText, TitleBar, details_row, high, menu_at,
-    on_photo, open_menu, page_bounds, progress_ring_on, smooth, window_menu_button,
+    ActiveStyle, Avatar, Button, Icon, Kind, Picked, Platform, Scrolls, Style, StyledText, TitleBar, details_row, high,
+    menu_at, on_photo, open_menu, page_bounds, progress_ring_on, smooth, window_menu_button,
 };
 use jiff::tz::TimeZone;
 use uuid::Uuid;
@@ -1586,7 +1586,7 @@ impl Viewer {
             .bg(Hsla { a: mix(0.075, 0.9, covered), ..hsla(0., 0., mix(1., 0.11, covered), 1.) })
             .border_1()
             .border_color(faint(0.09))
-            .overflow_y_scroll()
+            .scrolls()
             .p(px(24.))
             .child(
                 div()

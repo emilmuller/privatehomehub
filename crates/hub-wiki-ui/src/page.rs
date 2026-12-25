@@ -9,7 +9,7 @@ use std::{
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Entity, FocusHandle, KeyBinding, MouseButton, MouseDownEvent, Pixels, Point,
+    AnyElement, AnyView, App, Context, Entity, FocusHandle, KeyBinding, MouseButton, MouseDownEvent, Pixels, Point,
     SharedString, Subscription, Task, Window, actions, div, px,
 };
 use hub_app::{Account, InTab, Loaded, audiences, can_undo, failure, keep_in, online, seen_by};
@@ -19,8 +19,8 @@ use hub_client::protocol::{
     wiki::{SaveWikiPage, WikiCard, WikiPage},
 };
 use hub_ui::{
-    ActiveStyle, AfterClick, Button, Edge, Field, Icon, Notice, Picked, Side, StyledText, Sure, Tone, badge, high,
-    open_menu, side, side_heading, side_item, side_title, smooth, to_go_to, with_list,
+    ActiveStyle, AfterClick, Button, Edge, Field, Icon, Notice, Picked, Scrolls, Side, StyledText, Sure, Tone, badge,
+    high, open_menu, side, side_heading, side_item, side_title, smooth, to_go_to, turns, with_list,
 };
 use uuid::Uuid;
 
@@ -340,7 +340,7 @@ impl WikiPages {
                     .id("wiki-pages")
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
+                    .scrolls()
                     .px(px(8.))
                     .pb(px(12.))
                     .flex()
@@ -523,11 +523,11 @@ impl WikiPages {
 impl Render for WikiPages {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.tell(window, cx);
-        let shown = match &self.shown {
-            Shown::Overview(shown) => shown.clone().into_any_element(),
-            Shown::Memories(shown) => shown.clone().into_any_element(),
-            Shown::Reading(shown) => shown.clone().into_any_element(),
-            Shown::Editor(shown) => shown.clone().into_any_element(),
+        let shown: AnyView = match &self.shown {
+            Shown::Overview(shown) => shown.clone().into(),
+            Shown::Memories(shown) => shown.clone().into(),
+            Shown::Reading(shown) => shown.clone().into(),
+            Shown::Editor(shown) => shown.clone().into(),
         };
         let trouble = self
             .trouble
@@ -538,7 +538,7 @@ impl Render for WikiPages {
             .flex()
             .flex_col()
             .child(smooth("trouble").children(trouble))
-            .child(div().flex_1().min_h_0().child(shown));
+            .child(div().flex_1().min_h_0().child(turns("shown", shown, window, cx)));
         let list = self.list(window, cx);
         div()
             .key_context("Wiki")

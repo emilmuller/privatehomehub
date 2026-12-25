@@ -150,7 +150,8 @@ fn attached<'m>(mail: &'m Message<'m>) -> Vec<MessagePart<'m>> {
 fn invite(parts: &[MessagePart<'_>]) -> (Option<Invite>, Vec<usize>) {
     let read = |(index, part): (usize, &MessagePart<'_>)| {
         let mime = mime_of(part);
-        let is_calendar = mime == "text/calendar" || mime == "application/ics" || name_of(part, index).ends_with(".ics");
+        let is_calendar =
+            mime == "text/calendar" || mime == "application/ics" || name_of(part, index).ends_with(".ics");
         if !is_calendar || part.decoded_len() > LARGEST_INVITE {
             return None;
         }
@@ -404,8 +405,7 @@ pub fn read(raw: &[u8]) -> Option<Content> {
     let attached = attached(&mail);
     let (invite, same) = invite(&attached);
     let files = attached.into_iter().enumerate();
-    let files =
-        files.filter(|(index, part)| is_file(part) && !same.contains(index) && !is_for_programs(part));
+    let files = files.filter(|(index, part)| is_file(part) && !same.contains(index) && !is_for_programs(part));
     let files = files.map(|(index, part)| MailFile {
         index: index as u32,
         name: name_of(&part, index),

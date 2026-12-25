@@ -29,7 +29,8 @@ use hub_files_ui::PhotoOfTheDay;
 use hub_messages_ui::SharingPill;
 use hub_screens_ui::Screens;
 use hub_ui::{
-    ActiveStyle, Backdrop, RightClickMenu, Shape, flow, has_scene, high, mark, melt, motion::Fades, over_photo, smooth,
+    ActiveStyle, Backdrop, RightClickMenu, Scrolls, Shape, flow, has_scene, high, mark, melt, motion::Fades,
+    over_photo, smooth,
 };
 
 use crate::{
@@ -411,7 +412,7 @@ impl Home {
             .id("page")
             .flex_1()
             .min_h_0()
-            .overflow_y_scroll()
+            .scrolls()
             .track_scroll(&self.scroll)
             .child(div().flex().flex_col().min_h_full().pb(row - ends).child(above).child(shelf).children(below));
         // A click beside the menu lets it down, and does nothing else.

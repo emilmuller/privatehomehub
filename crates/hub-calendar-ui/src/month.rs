@@ -391,7 +391,7 @@ fn chip(
             .font_weight(gpui_kit::FontWeight::MEDIUM)
             .hover(|this| this.opacity(0.88))
             .shadow_xs()
-            .child(crate::tint::name(&occurrence.title, tint.solid, tint.solid))
+            .child(crate::tint::name(&occurrence.title))
             .into_any_element();
     }
     let time = region().time(page.zone.to_datetime(occurrence.starts_at).time());
@@ -403,9 +403,7 @@ fn chip(
         .text_color(tint.text)
         .child(div().absolute().left_0().top_0().bottom_0().w(px(3.)).bg(tint.solid))
         .children(icon)
-        .child(
-            crate::tint::name(&occurrence.title, tint.soft, tint.soft_hover).font_weight(gpui_kit::FontWeight::MEDIUM),
-        )
+        .child(crate::tint::name(&occurrence.title).font_weight(gpui_kit::FontWeight::MEDIUM))
         .when(page.room.get().0 / 7. > ROOM_FOR_TIMES, |this| {
             this.child(div().flex_none().text_size(pt(11.)).opacity(0.75).child(time))
         })
@@ -427,7 +425,6 @@ pub fn event(
     let icon = occurrence.icon.clone().or_else(|| page.calendar(occurrence.calendar)?.details.icon.clone());
     div()
         .id(id)
-        .group(crate::tint::EVENT)
         .aria_label(title.clone())
         .when(occurrence.status == EventStatus::Cancelled, |this| this.line_through())
         .on_click(cx.listener(move |this, _, window, cx| {

@@ -2,7 +2,7 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyView, Context, Entity, EventEmitter, SharedString, Window, div, px};
-use hub_ui::{PAGE_WIDTH, Segmented, Toolbar, motion::Rise, screen};
+use hub_ui::{PAGE_WIDTH, Scrolls, Segmented, Toolbar, motion::Rise, screen};
 
 use crate::{away::Replies, rules::Rules, subscriptions::Subscriptions, templates::Templates};
 
@@ -72,16 +72,15 @@ impl Render for Settings {
         let topics = Segmented::of("mail-topics", names, here, move |index, _, cx| {
             let _ = this.update(cx, |_, cx| cx.emit(Went::To(Topic::ALL[index])));
         });
-        let content =
-            div().id("mail-settings-page").size_full().overflow_y_scroll().px(px(28.)).pt(px(6.)).pb(px(36.)).child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(20.))
-                    .max_w(PAGE_WIDTH)
-                    .child(div().flex().child(topics))
-                    .child(div().child(view).rise(self.topic.name(), 0)),
-            );
+        let content = div().id("mail-settings-page").size_full().scrolls().px(px(28.)).pt(px(6.)).pb(px(36.)).child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(20.))
+                .max_w(PAGE_WIDTH)
+                .child(div().flex().child(topics))
+                .child(div().child(view).rise(self.topic.name(), 0)),
+        );
         screen(Toolbar::new("Mail settings").inner().bare(), content, cx)
     }
 }

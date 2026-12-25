@@ -19,7 +19,7 @@ use hub_app::{
 use hub_client::protocol::search::{Find, Found};
 use hub_files_ui::Shelf;
 use hub_screens_ui::Screens;
-use hub_ui::{ActiveStyle, Icon, Style, StyledText, high, pt, shortcut};
+use hub_ui::{ActiveStyle, Icon, Scrolls, Style, StyledText, high, pt, shortcut};
 
 use jiff::{Timestamp, ZonedDateTime, civil::Time, tz::TimeZone};
 use uuid::Uuid;
@@ -674,7 +674,7 @@ impl Render for Finder {
                     .flex_col()
                     .min_h_0()
                     .p(px(6.))
-                    .overflow_y_scroll()
+                    .scrolls()
                     .track_scroll(&self.scroll)
                     .children(lines),
             );
