@@ -1779,6 +1779,48 @@ async fn what_it_knows_rests_on_what_was_said_and_on_what_is_there() {
     hub.running.stop().await.unwrap();
 }
 
+#[tokio::test]
+async fn the_keeper_has_to_do_what_it_says() {
+    let hub = TestHub::start().await;
+    let emil = owner(&hub).await;
+    let model = model(&emil, 100_000, |seen| match seen.last() {
+        letter if letter.contains("No line of the wiki rests on these memos") => {
+            let source = json!({ "id": id_in(&letter, "plate"), "quote": "the plate EL 41822" });
+            let step = json!({ "do": "add", "under": "Papers", "text": "Plate EL 41822", "sources": [source] });
+            let page = json!({ "name": "The car", "folder": "House", "about": { "text": "The Volvo" }, "steps": [step],
+                               "why": "It was new" });
+            Say { calls: vec![("write_page", page)], ..Say::default() }
+        }
+        _ if seen.last_is_result() => say("The plate is on the page now. The weather is not worth a page."),
+        _ => say("I made the page The car and wrote down the plate."),
+    })
+    .await;
+    for text in ["The Volvo has the plate EL 41822", "It rains today"] {
+        emil.add_wiki_memo(&NewWikiMemo { of: Audience::Home, text: text.into() }).await.unwrap();
+    }
+    emil.ai().tidy().await.unwrap();
+    for _ in 0..100 {
+        if !emil.wiki().await.unwrap().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let cards = emil.wiki().await.unwrap();
+    assert_eq!(cards.iter().map(|card| (&*card.name, &*card.about)).collect::<Vec<_>>(), [("The car", "The Volvo")]);
+    let page = emil.wiki_page(Audience::Home, cards[0].id).await.unwrap();
+    assert_eq!(page.lines.iter().map(|line| &*line.text).collect::<Vec<_>>(), ["## Papers", "Plate EL 41822"]);
+
+    // What it leaves out after that, it has decided.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    emil.ai().tidy().await.unwrap();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let seen = model.seen.lock().unwrap();
+    let of_the_keeper = seen.iter().filter(|seen| seen.to_string().contains("you maintain the wiki of a family"));
+    assert_eq!(of_the_keeper.count(), 3);
+    drop(seen);
+    hub.running.stop().await.unwrap();
+}
+
 fn said_by_emil(text: &str) -> hub_agent::Said {
     hub_agent::Said {
         message: Uuid::now_v7(),
