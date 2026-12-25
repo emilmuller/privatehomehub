@@ -130,9 +130,12 @@ pub struct Attachment {
     /// What a video looks like, or a smaller picture when this one is so large that it would take a while to come.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preview: Option<Preview>,
-    /// How long a video is.
+    /// How long a video or a voice message is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seconds: Option<u32>,
+    /// How loud a voice message is over time, a byte for each part of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waves: Option<Bytes>,
 }
 
 /// A JPEG that the hub keeps like the file itself.
@@ -150,6 +153,11 @@ impl Attachment {
     /// Whether this is a video that can show what is in it.
     pub fn is_video(&self) -> bool {
         self.shape.is_some() && self.preview.is_some() && self.media.starts_with("video/")
+    }
+
+    /// Whether somebody said this, here or in another app.
+    pub fn is_voice(&self) -> bool {
+        self.waves.is_some() || self.name.to_lowercase().ends_with(".opus")
     }
 }
 

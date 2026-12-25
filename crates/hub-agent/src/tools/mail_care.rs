@@ -91,6 +91,7 @@ impl Names {
             Change::Label { label: id, on: false } => format!("remove the label “{}”", label(*id)),
             Change::Mute(_) => "mute".into(),
             Change::Snooze(_) => "snooze".into(),
+            Change::Vouch(_) => "mark as safe".into(),
         };
         details.changes.iter().map(one).collect::<Vec<_>>().join(", ")
     }

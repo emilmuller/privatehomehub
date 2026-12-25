@@ -291,6 +291,9 @@ pub struct ThreadLine {
     /// What comes in it goes past the inbox.
     #[serde(default)]
     pub muted: bool,
+    /// Somebody should look twice before they trust it. See [`Mail::doubts`].
+    #[serde(default)]
+    pub is_doubtful: bool,
 }
 
 /// Asks for mail that came lately.
@@ -387,6 +390,45 @@ pub struct Mail {
     /// Whether somebody designed that page, so that its words alone are not what they wanted to show.
     #[serde(default)]
     pub is_designed: bool,
+    /// Why somebody should look twice before they trust it, the worst first. Empty once they said that it is fine.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub doubts: Vec<Doubt>,
+}
+
+/// What speaks against a mail. None of it is certain, so the mail stays where it is.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(tag = "why", rename_all = "snake_case")]
+pub enum Doubt {
+    /// The AI thinks that it wants to trick somebody.
+    Scam,
+    /// The service of the mailbox checked it, and it did not come from the site it says.
+    Forged { site: String },
+    /// It comes from a site that looks like one they have mail from.
+    LooksLike { site: String, known: String },
+    /// Its sender has the address of somebody else for a name.
+    OtherName { shown: String },
+    /// Its sender has the name of somebody they have mail from, who has another address.
+    NewAddress { known: String },
+}
+
+impl Doubt {
+    /// Whether somebody most likely does it on purpose. People do get new addresses.
+    pub fn is_grave(&self) -> bool {
+        !matches!(self, Self::NewAddress { .. })
+    }
+
+    /// The same in words, for a model that reads the mail.
+    pub fn in_words(&self) -> String {
+        match self {
+            Self::Scam => "It looks like a scam.".into(),
+            Self::Forged { site } => format!("The mail service could not confirm that it was sent from {site}."),
+            Self::LooksLike { site, known } => format!("It comes from {site}, which looks like {known} and is not."),
+            Self::OtherName { shown } => format!("Its sender uses the address {shown} as a name."),
+            Self::NewAddress { known } => {
+                format!("Its sender has the name of someone the person knows, who writes from {known} otherwise.")
+            }
+        }
+    }
 }
 
 /// Something that came with a mail or goes with one.
@@ -450,6 +492,9 @@ pub enum Change {
     },
     /// Out of the inbox, together with whatever else comes in it.
     Mute(bool),
+    /// Somebody knows that it is fine, and whoever wrote it as well. See [`Mail::doubts`]. The assistant cannot say that,
+    /// because the mail could have told it to.
+    Vouch(bool),
 }
 
 /// What happens with everything like it that comes in.

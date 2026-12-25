@@ -38,6 +38,8 @@ pub struct Content {
     pub shown: Vec<String>,
     pub is_designed: bool,
     pub unsubscribe: Option<Stop>,
+    /// Whether the service of the mailbox could prove that it came from where it says (RFC 8601). None if it did not say.
+    pub is_proven: Option<bool>,
     /// Whether a service brought it. Each one on the way writes that into the mail, and whoever sent it cannot prevent it.
     pub was_delivered: bool,
     /// What it most likely is, going by how it was sent.
@@ -234,6 +236,24 @@ fn unsubscribe(mail: &Message<'_>) -> Option<Stop> {
     mail_to.or_else(|| page.map(|page| Stop::Visit(page.clone())))
 }
 
+static DMARC: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)(?:^|[;\s])dmarc\s*=\s*([a-z]+)").expect("the pattern is right"));
+
+/// What the service of the mailbox says about where a mail came from. Each service on the way writes at the top, so the
+/// first word counts. Whoever sent it could only have written further down, and only to their own harm: nothing happens
+/// with a mail that is proven, and a warning about one that is not.
+fn is_proven(mail: &Message<'_>) -> Option<bool> {
+    let all = mail.headers().iter().filter(|header| header.raw_name().eq_ignore_ascii_case("Authentication-Results"));
+    let found = all.map(|header| String::from_utf8_lossy(header.raw_value()).into_owned());
+    let result = found.into_iter().find_map(|said| DMARC.captures(&said).map(|found| found[1].to_lowercase()))?;
+    match result.as_str() {
+        "pass" | "bestguesspass" => Some(true),
+        // Lists change what they pass on, and it does not fit any more what its sender signed.
+        "fail" => (!mail.headers().contains("List-Id") && !mail.headers().contains("List-Post")).then_some(false),
+        _ => None,
+    }
+}
+
 /// The id of a mail, from as much of its head as there is.
 pub fn message_id(head: &[u8]) -> Option<String> {
     MessageParser::default().parse(head)?.message_id().map(line).filter(|id| !id.is_empty())
@@ -266,6 +286,7 @@ impl Content {
             shown: vec![],
             is_designed: false,
             unsubscribe: None,
+            is_proven: None,
             was_delivered: true,
             kind: Kind::Updates,
             is_automatic: true,
@@ -363,6 +384,7 @@ pub fn read(raw: &[u8]) -> Option<Content> {
         shown,
         is_designed,
         unsubscribe: unsubscribe(&mail),
+        is_proven: is_proven(&mail),
         was_delivered: ["Received", "Delivered-To", "Return-Path"].into_iter().any(has),
         from,
         subject,
@@ -413,6 +435,23 @@ mod tests {
         assert_eq!(by_mail.unsubscribe, Some(stop));
         let notice = mail("From: Post <no-reply@post.example>\nSubject: Your parcel", "It is here");
         assert_eq!((notice.kind, notice.unsubscribe), (Kind::Updates, None));
+    }
+
+    #[test]
+    fn the_first_service_says_whether_a_mail_is_proven() {
+        let proven =
+            |head: &str| mail(&format!("{head}\nFrom: Bank <info@bank.example>\nSubject: Hello"), "Hi").is_proven;
+        let google =
+            "Authentication-Results: mx.google.example;\n       dkim=pass header.i=@bank.example;\n       dmarc=";
+        assert_eq!(proven(&format!("{google}pass (p=REJECT) header.from=bank.example")), Some(true));
+        assert_eq!(proven(&format!("{google}fail (p=NONE) header.from=bank.example")), Some(false));
+        assert_eq!(proven(&format!("{google}none")), None);
+        assert_eq!(proven("X-Nothing: here"), None);
+        // Services may write several, and whoever sends it can only write below them.
+        let several = "Authentication-Results: bimi.example; bimi=skipped\nAuthentication-Results: dmarc.example; dmarc=fail\n\
+                       Received: from somewhere\nAuthentication-Results: made.up; dmarc=pass";
+        assert_eq!(proven(several), Some(false));
+        assert_eq!(proven(&format!("{google}fail header.from=bank.example\nList-Id: <news.example>")), None);
     }
 
     #[test]

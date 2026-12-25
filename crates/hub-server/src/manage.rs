@@ -97,6 +97,11 @@ async fn people(
     State(vault): State<Vault>,
     _: SignedIn,
 ) -> Result<Json<Vec<PersonSummary>>, ApiError> {
+    Ok(Json(everybody(&home, &vault).await?))
+}
+
+/// Whom the home knows, and who of them has an account.
+pub async fn everybody(home: &Home, vault: &Vault) -> anyhow::Result<Vec<PersonSummary>> {
     let mut accounts: HashMap<_, _> = vault.accounts().await?.into_iter().collect();
     let mut carers = vault.carers().await?;
     let mut removed: HashMap<_, _> = vault.removed_accounts().await?.into_iter().collect();
@@ -108,7 +113,7 @@ async fn people(
         removed: removed.remove(&person.id),
         person,
     };
-    Ok(Json(home.people().await?.into_iter().map(summary).collect()))
+    Ok(home.people().await?.into_iter().map(summary).collect())
 }
 
 /// Whoever adds somebody looks after them, until somebody says otherwise or they have an account. If a child does, it is

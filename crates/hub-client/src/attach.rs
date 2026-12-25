@@ -78,8 +78,10 @@ pub struct Prepared {
     pub preview: Option<Bytes>,
     /// A small square one for the person who sends it, right away.
     pub small: Option<RgbaImage>,
-    /// How long a video is.
+    /// How long a video or a voice message is.
     pub seconds: Option<u32>,
+    /// How loud a voice message is over time. Whoever recorded it knows, and has to say so.
+    pub waves: Option<Vec<u8>>,
 }
 
 impl Prepared {
@@ -89,8 +91,16 @@ impl Prepared {
         let picture = source.picture()?;
         // Not everything that can show a JPEG knows what iPhones make.
         let is_common = ["image/jpeg", "image/png", "image/gif", "image/webp"].contains(&media.as_str());
-        let mut prepared =
-            Prepared { media, size, shape: None, glimpse: None, preview: None, small: None, seconds: None };
+        let mut prepared = Prepared {
+            media,
+            size,
+            shape: None,
+            glimpse: None,
+            preview: None,
+            small: None,
+            seconds: None,
+            waves: None,
+        };
         let Some((picture, seconds)) = picture else {
             return Ok(prepared);
         };
@@ -137,8 +147,9 @@ impl Session {
             Source::File(path) => self.send_chat_file(chat, &path, sent).await?,
             Source::Memory { content, .. } => self.send_chat_bytes(chat, content).await?,
         };
-        let Prepared { media, size, shape, glimpse, seconds, .. } = prepared;
-        Ok(Attachment { id, key, name, media, size, shape, glimpse: glimpse.map(Into::into), preview, seconds })
+        let Prepared { media, size, shape, glimpse, seconds, waves, .. } = prepared;
+        let (glimpse, waves) = (glimpse.map(Into::into), waves.map(Into::into));
+        Ok(Attachment { id, key, name, media, size, shape, glimpse, preview, seconds, waves })
     }
 }
 

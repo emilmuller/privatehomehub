@@ -52,6 +52,10 @@ impl Post for InHouse {
         self.messages.read(self.me, chat, number).await.map_err(problem)
     }
 
+    async fn set_options(&self, chat: Uuid, options: ChatOptions) -> Result<(), PostError> {
+        self.messages.set_options(self.me, chat, options).await.map_err(problem)
+    }
+
     async fn writing(&self, chat: Uuid) -> Result<(), PostError> {
         self.messages.writing(self.me, chat).await.map_err(problem)
     }

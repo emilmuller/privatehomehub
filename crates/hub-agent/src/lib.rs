@@ -23,6 +23,7 @@ mod initiative;
 mod knowledge;
 mod mcp;
 mod minutes;
+mod people;
 mod post;
 mod projects;
 mod routes;
@@ -72,7 +73,7 @@ use hub_notice::Notices;
 use hub_plugins::Plugins;
 use hub_postgres::{AccountDatabases, PerAccount};
 use hub_protocol::{
-    Era,
+    Era, PersonSummary,
     ai::{Absence, AiTrouble},
 };
 use hub_safe::Safe;
@@ -116,8 +117,8 @@ pub struct Setup {
     pub atlas: Atlas,
     /// Whether an account has a mailbox on the hub.
     pub has_mail: HasMail,
-    /// Who looks after somebody, if the account is a child's.
-    pub carers: Carers,
+    /// Everybody whom the home knows, and who looks after whom.
+    pub people: People,
     /// The devices of the house, and whatever else plugins can do.
     pub plugins: Plugins,
     /// The homes that are connected with this one, and what they see here.
@@ -137,8 +138,7 @@ const FAMILY: Uuid = Uuid::from_bytes(*b"the family's hub");
 
 pub type HasMail = Box<dyn Fn(Uuid) -> bool + Send + Sync>;
 
-/// Asked with a person. `None` for everybody who is not a child with an account.
-pub type Carers = Box<dyn Fn(Uuid) -> BoxFuture<'static, anyhow::Result<Option<Vec<Uuid>>>> + Send + Sync>;
+pub type People = Box<dyn Fn() -> BoxFuture<'static, anyhow::Result<Vec<PersonSummary>>> + Send + Sync>;
 
 /// What the work for all accounts has in common.
 pub struct Shared {
@@ -152,7 +152,7 @@ pub struct Shared {
     calendar_providers: hub_calendar::Providers,
     files: Files,
     has_mail: HasMail,
-    carers: Carers,
+    people: People,
     atlas: Atlas,
     plugins: Plugins,
     homes: Homes,
@@ -290,7 +290,7 @@ impl Agents {
             files: setup.files,
             atlas: setup.atlas,
             has_mail: setup.has_mail,
-            carers: setup.carers,
+            people: setup.people,
             plugins: setup.plugins,
             homes: setup.homes,
             screens: setup.screens,
