@@ -181,7 +181,7 @@ mod tests {
     }
 
     fn now() -> ZonedDateTime {
-        "2026-12-22T09:00:00Z".parse::<Timestamp>().unwrap().to_zoned(TimeZone::UTC)
+        "2026-12-22T09:00:00Z".parse::<Timestamp>().unwrap().to_zoned_datetime(TimeZone::UTC)
     }
 
     #[test]
