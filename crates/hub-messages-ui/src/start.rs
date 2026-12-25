@@ -150,6 +150,7 @@ impl NewChat {
             let (key, on) = (home.key, self.with_ai(home.key, cx));
             let words = match (home.is_mine, on) {
                 (true, true) => "Can read this chat from the start".to_owned(),
+                (false, true) if homes.len() > 2 => "Joins when every other home allows it".to_owned(),
                 (false, true) => format!("Joins when {} allows it", home.name),
                 (_, false) => "Not in this chat".to_owned(),
             };

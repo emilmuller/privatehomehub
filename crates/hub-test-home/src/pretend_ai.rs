@@ -286,8 +286,9 @@ fn decide(messages: &[Value]) -> Say {
     // The hub shows a chat as lines that begin with the time, and the last one is what is new.
     let last = question.lines().rfind(|line| line.starts_with('[')).unwrap_or_default();
     if is_told("Decide whether the AI should say something now") {
-        let is_for_me =
-            ["dentist", "shopping list", "pack", "remind", "electricity"].iter().any(|word| last.contains(word));
+        let is_for_me = ["dentist", "shopping list", "pack", "remind", "electricity", "snow"]
+            .iter()
+            .any(|word| last.contains(word));
         return Say { text: if is_for_me { "speak" } else { "quiet" }, ..Say::default() };
     }
     if is_told("Somebody writes to their assistant") {
@@ -501,6 +502,14 @@ fn in_a_chat(last: &str, turn: usize) -> Say {
         _ if about("dentist") => {
             Say { text: "Leo has a dentist appointment on Wednesday from 14:15 to 15:00.", ..Say::default() }
         }
+        // Whoever comes second has read the answer of the other one, and knows something that is not in it.
+        _ if about("snow") && about("(the ai of ") => {
+            Say { text: "The last part of the road is steep, so take snow chains.", ..Say::default() }
+        }
+        _ if about("snow") => Say {
+            text: "There's about 30 cm on the ground, and another 10 cm of snow is expected on Saturday.",
+            ..Say::default()
+        },
         _ if about("shopping list") => shopping(turn),
         _ if about("pack") => packing(last, turn),
         _ if about("electricity") => piece("", ELECTRICITY, "Electricity", ELECTRICITY_CODE),
