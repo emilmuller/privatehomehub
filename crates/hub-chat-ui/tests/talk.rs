@@ -106,8 +106,11 @@ fn what_the_ai_does_between_two_answers_is_one_row() {
         output: "Done".into(),
         failed: false,
         pictures: vec![],
+        changed_on: None,
         changes: vec![],
         paper: None,
+        sent: vec![],
+        deed: None,
     }));
     let states = |talk: &Talk| match &talk.rows()[..] {
         [Row::Work { steps, .. }, ..] => steps.iter().map(|step| step.state).collect::<Vec<_>>(),
@@ -119,8 +122,11 @@ fn what_the_ai_does_between_two_answers_is_one_row() {
         output: "No".into(),
         failed: true,
         pictures: vec![],
+        changed_on: None,
         changes: vec![],
         paper: None,
+        sent: vec![],
+        deed: None,
     }));
     talk.apply(AiEvent::Conversation { conversation: conversation(ConversationState::Idle) });
     assert_eq!(states(&talk), [StepState::Done, StepState::Done, StepState::Failed]);
@@ -137,8 +143,11 @@ fn a_letter_is_shown_with_what_was_found_in_it() {
         output: "Read".into(),
         failed: false,
         pictures: vec![],
+        changed_on: None,
         changes: vec![],
         paper: Some(paper),
+        sent: vec![],
+        deed: None,
     }));
     let rows = talk.rows();
     assert!(matches!(&rows[0], Row::Person(said) if said.files.first().is_some_and(|(id, _)| *id == file)));
@@ -264,8 +273,11 @@ fn something_always_says_that_the_ai_is_at_work_and_never_in_another_line() {
         output: "Done".into(),
         failed: false,
         pictures: vec![],
+        changed_on: None,
         changes: vec![],
         paper: None,
+        sent: vec![],
+        deed: None,
     }));
     assert!(is_at_work(&talk));
     talk.apply(thinks(0, "\n\n"));

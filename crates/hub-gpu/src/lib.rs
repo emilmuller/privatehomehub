@@ -1,12 +1,37 @@
 //! Lets the graphics card draw a picture that nobody sees until the app shows it. It has nothing to do with how the app
 //! draws its windows, so whatever is slow here never holds up a click.
 
-use std::sync::OnceLock;
+mod paper;
 
-use anyhow::{Context, Result};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+
+use anyhow::{Context, Result, bail};
 use image::{DynamicImage, GenericImageView};
 
+pub use paper::Paper;
 pub use wgpu;
+
+/// Something that the graphics card draws, as often as it changes.
+pub trait Scene: Sized + Send + 'static {
+    /// All that has to be known for one picture.
+    type Shot: Send + 'static;
+
+    /// The graphics card that has everything which is needed to draw it.
+    fn gpu(&self) -> &Gpu;
+
+    /// How large the picture is, in pixels.
+    fn size(shot: &Self::Shot) -> (u32, u32);
+
+    /// Tells the graphics card what to draw, which it does while the program goes on. See [`Gpu::finish`].
+    fn draw(&mut self, shot: &Self::Shot, onto: &Paper);
+
+    /// One picture in the memory of the computer.
+    fn picture(&mut self, shot: &Self::Shot) -> Result<Picture> {
+        let paper = self.gpu().paper(Self::size(shot));
+        self.draw(shot, &paper);
+        self.gpu().read(&paper)
+    }
+}
 
 /// A picture as blue, green, red and alpha, with the length of a line in bytes.
 pub struct Picture {
@@ -27,8 +52,10 @@ pub struct Gpu {
     pub name: String,
     /// Whether it is one, and not the processor that pretends to be.
     pub is_real: bool,
+    /// What went wrong, which the graphics card tells whenever it likes.
+    trouble: Arc<Mutex<Option<String>>>,
     /// Make a picture half as large, one for each kind of picture.
-    halves: [OnceLock<Painter>; 2],
+    halves: [OnceLock<Painter>; 3],
 }
 
 impl Gpu {
@@ -62,7 +89,19 @@ impl Gpu {
             ..Default::default()
         }))?;
         let is_real = device_type != wgpu::DeviceType::Cpu;
-        Ok(Self { device, queue, name, is_real, halves: Default::default() })
+        let trouble = Arc::<Mutex<Option<String>>>::default();
+        let note = |trouble: &Arc<Mutex<Option<String>>>| {
+            let trouble = trouble.clone();
+            move |words: String| {
+                trouble.lock().unwrap_or_else(PoisonError::into_inner).get_or_insert(words);
+            }
+        };
+        let (wrong, lost) = (note(&trouble), note(&trouble));
+        device.on_uncaptured_error(Arc::new(move |error: wgpu::Error| wrong(error.to_string())));
+        device.set_device_lost_callback(move |reason, words| {
+            lost(format!("the graphics card is gone: {reason:?} {words}"))
+        });
+        Ok(Self { device, queue, name, is_real, trouble, halves: Default::default() })
     }
 
     /// Hands a picture to the graphics card, with smaller copies for where it is far away.
@@ -92,9 +131,7 @@ impl Gpu {
             wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(width * depth), rows_per_image: None },
             texture.size(),
         );
-        let halve = self.halves[usize::from(depth == 1)].get_or_init(|| {
-            self.painter(&self.shader(include_str!("halve.wgsl")), ["corner", "picture"], format, None)
-        });
+        let halve = self.halve(format);
         let level = |level| {
             texture.create_view(&wgpu::TextureViewDescriptor {
                 base_mip_level: level,
@@ -109,6 +146,36 @@ impl Gpu {
         }
         self.queue.submit([encoder.finish()]);
         texture.create_view(&Default::default())
+    }
+
+    fn halve(&self, format: wgpu::TextureFormat) -> &Painter {
+        let kind = match format {
+            COLOUR => 2,
+            wgpu::TextureFormat::R8Unorm => 1,
+            _ => 0,
+        };
+        self.halves[kind]
+            .get_or_init(|| self.painter(&self.shader(include_str!("halve.wgsl")), ["corner", "picture"], format, None))
+    }
+
+    /// Paints on every sheet of `before` in this order, and then the picture. The graphics card works on it from then on.
+    pub fn paint(&self, before: &[(&wgpu::TextureView, &[Step<'_>])], onto: &Paper, last: &[Step<'_>]) {
+        let mut encoder = self.device.create_command_encoder(&Default::default());
+        for (sheet, steps) in before {
+            paint(self, &mut encoder, sheet, steps);
+        }
+        paint(self, &mut encoder, &onto.view, last);
+        onto.hand_over(&mut encoder);
+        self.queue.submit([encoder.finish()]);
+    }
+
+    /// Waits until the graphics card has done everything until now. If any of it went wrong, nothing works from then on.
+    pub fn finish(&self) -> Result<()> {
+        self.device.poll(wgpu::PollType::wait_indefinitely())?;
+        match &*self.trouble.lock().unwrap_or_else(PoisonError::into_inner) {
+            Some(words) => bail!("{words}"),
+            None => Ok(()),
+        }
     }
 
     /// Lets a shader work out what is in a room of this many steps in each direction. `entry` runs once for every
@@ -336,56 +403,5 @@ fn paint(gpu: &Gpu, encoder: &mut wgpu::CommandEncoder, onto: &wgpu::TextureView
             }
             None => pass.draw(0..3, 0..1),
         }
-    }
-}
-
-/// Where the last step is painted, and the way back from the graphics card.
-pub struct Print {
-    pub size: (u32, u32),
-    texture: wgpu::Texture,
-    back: wgpu::Buffer,
-}
-
-impl Print {
-    pub fn new(gpu: &Gpu, size: (u32, u32)) -> Self {
-        let usage = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC;
-        let back = gpu.device.create_buffer(&wgpu::BufferDescriptor {
-            label: None,
-            size: u64::from(Self::stride(size.0)) * u64::from(size.1),
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
-        Self { size, texture: gpu.flat(size, COLOUR, usage), back }
-    }
-
-    /// The bytes of a line, with what the graphics card wants at its end.
-    fn stride(width: u32) -> u32 {
-        (width * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
-    }
-
-    /// Paints on every sheet of `before` in this order, and then the picture.
-    pub fn paint(&self, gpu: &Gpu, before: &[(&wgpu::TextureView, &[Step<'_>])], last: &[Step<'_>]) -> Result<Picture> {
-        let mut encoder = gpu.device.create_command_encoder(&Default::default());
-        for (sheet, steps) in before {
-            paint(gpu, &mut encoder, sheet, steps);
-        }
-        paint(gpu, &mut encoder, &self.texture.create_view(&Default::default()), last);
-        let stride = Self::stride(self.size.0);
-        encoder.copy_texture_to_buffer(
-            self.texture.as_image_copy(),
-            wgpu::TexelCopyBufferInfo {
-                buffer: &self.back,
-                layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(stride), rows_per_image: None },
-            },
-            self.texture.size(),
-        );
-        gpu.queue.submit([encoder.finish()]);
-        let (tell, told) = std::sync::mpsc::channel();
-        self.back.slice(..).map_async(wgpu::MapMode::Read, move |result| drop(tell.send(result)));
-        gpu.device.poll(wgpu::PollType::wait_indefinitely())?;
-        told.recv()??;
-        let bytes = self.back.slice(..).get_mapped_range()?.to_vec();
-        self.back.unmap();
-        Ok(Picture { size: self.size, bytes, stride })
     }
 }

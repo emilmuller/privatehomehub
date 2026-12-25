@@ -11,6 +11,7 @@ use axum::{
     extract::{Request, State},
     response::Response,
 };
+use hub_home::Entry;
 use hub_protocol::ai::{Content, Conversation, ConversationKind, ConversationState};
 use hub_web::{ApiError, AppUser, Area, OutsideApp};
 use jiff::Timestamp;
@@ -34,7 +35,7 @@ use crate::{
     Agents,
     account::Account,
     books::{Books, NewLetter, Origin, Talk},
-    chat,
+    chat, hidden,
     secrecy::Secrecy,
     tools::{self, Failure, Place, USE_DEVICES, Work},
 };
@@ -103,6 +104,7 @@ struct AskInput {
 #[derive(Clone)]
 struct Server {
     account: Arc<Account>,
+    app: String,
     user: AppUser,
     can_write: bool,
 }
@@ -110,7 +112,8 @@ struct Server {
 pub async fn answer(State(agents): State<Agents>, app: OutsideApp, request: Request) -> Result<Response, ApiError> {
     let user = app.may(AREA.read())?;
     let can_write = app.may(AREA.write()).is_ok();
-    let server = Server { account: agents.account(user.user_id, user.person_id).await?, user, can_write };
+    let account = agents.account(user.user_id, user.person_id).await?;
+    let server = Server { account, app: app.name().into(), user, can_write };
     let config = StreamableHttpServerConfig::default()
         // Every request says who it is from, so there is nothing to remember in between.
         .with_legacy_session_mode(false)
@@ -160,7 +163,9 @@ impl Server {
             return Err(Failure(format!("There is no tool called {name}, or this app may not use it")));
         }
         if name == ASK {
-            return self.ask(serde_json::from_value(input)?).await;
+            let output = self.ask(serde_json::from_value(input)?).await?;
+            self.note(vec![], None, "Answers of the assistant").await;
+            return Ok(output);
         }
         let is_open =
             |database: &Value| database.as_str().is_none_or(|name| Place::from(name.to_owned()) == Place::Home);
@@ -176,7 +181,18 @@ impl Server {
         if !output.secrecy.is_open() && !self.user.private {
             return Err(Failure("This app has no access to private things.".into()));
         }
+        let title = hidden::text(&tool.title(&input));
+        let deeds = if tool.changes() { vec![work.doer.deed] } else { vec![] };
+        self.note(deeds, Some(title.clone()).filter(|_| !tool.changes()), &title).await;
         Ok(output.text)
+    }
+
+    /// Lets the person read in Activity what the app looked at and changed. All of that has left the home with it.
+    async fn note(&self, deeds: Vec<Uuid>, source: Option<String>, what: &str) {
+        let entry = Entry::hub(format!("app:{}", self.user.app_id), format!("{} used the hub", self.app))
+            .because("You connected this app")
+            .sent(&self.app, what);
+        self.account.note(Entry { deeds, sources: source.into_iter().collect(), ..entry }).await;
     }
 
     /// The tools expect a conversation. This one is not written down anywhere, because it happens in the other app.
@@ -201,7 +217,15 @@ impl Server {
         // Whatever the app writes down may repeat something private it has seen.
         let mut work = Work::new(
             self.account.clone(),
-            Talk { shown, head: None, secrecy: Secrecy::Own, asks_first: false, about: vec![] },
+            Talk {
+                shown,
+                head: None,
+                secrecy: Secrecy::Own,
+                asks_first: false,
+                about: vec![],
+                is_in_a_folder: false,
+                written_on: None,
+            },
             Origin::Person,
         );
         work.is_outside = !self.user.private;

@@ -1,7 +1,7 @@
 //! What stands beside the chat in the window of the assistant: a button for a new chat, the projects with their chats, all
 //! other chats, and the tasks. The field at the top finds chats by their names and by what was said in them.
 
-use std::{collections::HashSet, ops::Range, time::Duration};
+use std::{cell::RefCell, collections::HashSet, ops::Range, time::Duration};
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
@@ -19,8 +19,8 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, AssistantIcon, Button, Edge, Field, Icon, Picked, Scrolls, Side, StyledText, Sure, high,
-    name_and_time, open_menu, pt, side, side_heading, side_item, side_title, to_go_to,
+    ActiveStyle, AssistantIcon, Button, Edge, Field, Icon, ListKey, ListKeys, Picked, Scrolls, Side, StyledText, Sure,
+    high, name_and_time, open_menu, side, side_heading, side_item, side_title,
 };
 use jiff::ZonedDateTime;
 use uuid::Uuid;
@@ -29,7 +29,7 @@ use crate::{
     ASSISTANT,
     assistant::Assistant,
     days::short_time,
-    jobs,
+    hands, jobs,
     page::{self, Page, Place, Shown, thing_of},
     project,
 };
@@ -48,9 +48,18 @@ const IN_A_PROJECT: usize = 6;
 const BEFORE: usize = 14;
 const SHOWN: usize = 62;
 
+/// A row of the list that somebody can select.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Row {
+    Project(Uuid),
+    Chat(Uuid),
+}
+
 /// What people are doing with the list.
-#[derive(Default)]
 pub struct List {
+    pub keys: ListKeys,
+    /// The rows as they were just drawn, with their names.
+    pub rows: RefCell<Vec<(Row, SharedString)>>,
     field: Option<(Entity<InputState>, Subscription)>,
     /// What was said, for the words that are in the field.
     found: Vec<Found>,
@@ -68,6 +77,22 @@ pub struct List {
 }
 
 impl List {
+    pub fn new(cx: &mut App) -> Self {
+        Self {
+            keys: ListKeys::new(cx),
+            rows: RefCell::default(),
+            field: None,
+            found: Vec::new(),
+            is_done: false,
+            looking: None,
+            naming: None,
+            unfolded: HashSet::new(),
+            shows_all_of: HashSet::new(),
+            shows: None,
+            shows_archive: false,
+        }
+    }
+
     fn words(&self, cx: &App) -> Vec<String> {
         self.field.as_ref().map(|(field, _)| words(&field.read(cx).value())).unwrap_or_default()
     }
@@ -109,9 +134,48 @@ fn stays(content: impl IntoElement) -> Stateful<Div> {
 }
 
 impl Page {
+    pub(crate) fn selected(&self, cx: &App) -> Option<Row> {
+        match self.shown {
+            Shown::Start(project) => project.map(Row::Project),
+            _ => self.open_id(cx).map(Row::Chat),
+        }
+    }
+
+    pub(crate) fn select(&mut self, row: &Row, cx: &mut Context<Self>) {
+        match row {
+            Row::Project(id) => self.start(Some(*id), cx),
+            Row::Chat(id) => self.show(*id, cx),
+        }
+    }
+
+    fn on_list_key(&mut self, key: &ListKey<Row>, window: &mut Window, cx: &mut Context<Self>) {
+        match key {
+            ListKey::Select(row) => self.select(row, cx),
+            ListKey::Open(_) => self.write(window, cx),
+            ListKey::Rename(Row::Chat(id)) => self.rename(*id, window, cx),
+            ListKey::Rename(Row::Project(id)) => self.rename_project(*id, window, cx),
+            ListKey::Delete(Row::Chat(id)) => self.delete(*id, window, cx),
+            ListKey::Delete(Row::Project(id)) => self.delete_project(*id, window, cx),
+            ListKey::Unfold(Row::Project(id)) => {
+                self.list.unfolded.insert(*id);
+            }
+            ListKey::Fold(Row::Project(id)) => {
+                self.list.unfolded.remove(id);
+            }
+            ListKey::Fold(Row::Chat(id)) => {
+                if let Some(project) = self.assistant.read(cx).conversation(*id).and_then(|chat| chat.project) {
+                    self.start(Some(project), cx);
+                }
+            }
+            _ => {}
+        }
+        cx.notify();
+    }
+
     pub(crate) fn list(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Side {
         let field = self.find_field(window, cx);
         let words = self.list.words(cx);
+        self.list.rows.take();
         let running = self.jobs(cx).read(cx).running(cx);
         let lines = if words.is_empty() { self.all_lines(cx) } else { self.found_lines(&words, cx) };
         let style = cx.style();
@@ -126,16 +190,30 @@ impl Page {
         let is_here = matches!(self.shown, Shown::Tasks);
         let tasks = side_item("tasks", Icon::Clock, jobs::NAME, count, is_here, cx)
             .on_click(cx.listener(|this, _, _, cx| this.show_tasks(cx)));
+        let (rows, here, keys) = (self.list.rows.borrow().clone(), self.selected(cx), &self.list.keys);
+        let on_key = || {
+            let on_key = cx.listener(Self::on_list_key);
+            move |key: ListKey<Row>, window: &mut Window, cx: &mut App| on_key(&key, window, cx)
+        };
+        let clear = cx.listener(|this, (): &(), window, cx| {
+            if let Some((field, _)) = &this.list.field {
+                field.update(cx, |field, cx| field.set_value("", window, cx));
+                this.find(cx);
+            }
+        });
+        let clear = move |window: &mut Window, cx: &mut App| clear(&(), window, cx);
+        let field = keys.field_over(stays(field), rows.clone(), on_key(), clear);
         let list = div()
             .size_full()
             .flex()
             .flex_col()
             .child(side_title(ASSISTANT.name, div(), window, cx))
             .child(div().flex_none().px(px(10.)).pb(px(8.)).child(new))
-            .child(stays(field).flex_none().px(px(10.)).pb(px(4.)))
+            .child(field.flex_none().px(px(10.)).pb(px(4.)))
             .child(
-                div()
+                keys.over(div(), rows, here.as_ref(), on_key(), cx)
                     .id("chats-and-projects")
+                    .track_scroll(keys.scroll())
                     .flex_1()
                     .min_h_0()
                     .scrolls()
@@ -148,7 +226,8 @@ impl Page {
                     // A folder that somebody drops here becomes a project.
                     .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
                         if let Some(folder) = paths.paths().iter().find(|path| path.is_dir()) {
-                            this.enter(folder.clone(), None, window, cx);
+                            let folder = folder.to_string_lossy().into_owned();
+                            this.enter(hands::here(cx), folder, None, window, cx);
                         }
                     }))
                     .child(lines),
@@ -272,6 +351,7 @@ impl Page {
         let style = cx.style();
         let c = &style.colors;
         let is_here = matches!(self.shown, Shown::Start(Some(open)) if open == id);
+        self.list.rows.borrow_mut().push((Row::Project(id), project.name.clone().into()));
         let is_unfolded = self.list.unfolded.contains(&id);
         // What needs a look can be seen although nobody unfolds it.
         let first = |state| (!is_unfolded).then(|| chats.iter().find(|chat| chat.state == state)).flatten();
@@ -279,7 +359,7 @@ impl Page {
         let mark = match (first(ConversationState::Waiting), first(ConversationState::Working)) {
             (Some(_), _) => Some(div().size(px(8.)).rounded_full().bg(c.waiting).into_any_element()),
             (_, Some(_)) => {
-                Some(AssistantIcon::new(("project-light", number), px(12.)).working(true).into_any_element())
+                Some(AssistantIcon::new(("project-light", number), px(14.)).working(true).into_any_element())
             }
             _ => is_new.then(|| div().size(px(8.)).rounded_full().bg(c.accent).into_any_element()),
         };
@@ -325,7 +405,7 @@ impl Page {
             .h(high(32.))
             .pl(px(4.))
             .pr(px(10.))
-            .map(|this| to_go_to(this, is_here, cx))
+            .map(|this| self.list.keys.row(this, is_here, cx))
             .on_click(cx.listener(move |this, _, window, cx| {
                 if is_here {
                     cx.stop_propagation();
@@ -385,13 +465,14 @@ impl Page {
         if let Some((_, name, _)) = self.list.naming.as_ref().filter(|(naming, ..)| *naming == id) {
             return stays(Field::new(name, "Name").bare()).px(px(2.)).py(px(2.)).into_any_element();
         }
+        self.list.rows.borrow_mut().push((Row::Chat(id), title(&chat.title)));
         let is_here = self.open_id(cx) == Some(id);
         let is_new = !is_here && self.assistant.read(cx).is_new(chat);
         let number = id.as_u64_pair().1;
         let dot = |color| Some(div().flex_none().size(px(8.)).rounded_full().bg(color).into_any_element());
         let mark = match chat.state {
             ConversationState::Working => {
-                Some(AssistantIcon::new(("light", number), px(12.)).working(true).into_any_element())
+                Some(AssistantIcon::new(("light", number), px(14.)).working(true).into_any_element())
             }
             ConversationState::Waiting => dot(c.waiting),
             ConversationState::Failed => {
@@ -402,7 +483,7 @@ impl Page {
         };
         let time = mark.is_none().then(|| {
             let at = short_time(chat.updated_at, &ZonedDateTime::now());
-            div().text_size(pt(11.)).text_color(c.text_tertiary).child(at).into_any_element()
+            div().text_caption(&style).text_color(c.text_tertiary).child(at).into_any_element()
         });
         let group = SharedString::from(format!("line-{id}"));
         let more = Button::icon_only(("more", number), Icon::More, "More").small().on_click(cx.listener(
@@ -427,7 +508,7 @@ impl Page {
             .gap(px(8.))
             .h(high(30.))
             .px(px(10.))
-            .map(|this| to_go_to(this, is_here, cx))
+            .map(|this| self.list.keys.row(this, is_here, cx))
             .on_drag(DraggedChat { id, title }, |chat, _, _, cx| cx.new(|_| chat.clone()))
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 if event.click_count() == 2 {
@@ -444,7 +525,7 @@ impl Page {
                 }),
             )
             .children(task)
-            .child(name_and_time(name, time.map(|time| at_rest(group.clone(), time))).flex_1())
+            .child(name_and_time(name, time.map(|time| at_rest(group.clone(), time)), &style).flex_1())
             .children(mark.map(|mark| at_rest(group.clone(), mark)))
             .child(tools(group, [more], cx))
             .into_any_element()
@@ -668,8 +749,9 @@ impl Page {
         let assistant = self.assistant.read(cx);
         let chats: Vec<Conversation> = named(assistant, words).take(8).cloned().collect();
         let projects: Vec<Project> = called(assistant, words).take(5).cloned().collect();
-        let chats: Vec<_> = chats.iter().map(|one| self.line(one, cx)).collect();
+        // As they stand below each other.
         let projects: Vec<_> = projects.iter().map(|project| self.project_lines(project, cx)).collect();
+        let chats: Vec<_> = chats.iter().map(|one| self.line(one, cx)).collect();
         let places: Vec<_> = self.list.found.iter().map(|found| self.found_place(found, words, cx)).collect();
         let style = cx.style();
         let nothing = chats.is_empty() && projects.is_empty() && places.is_empty() && self.list.is_done;

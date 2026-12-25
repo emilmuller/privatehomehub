@@ -1,0 +1,245 @@
+//! The computers of a person that the AI can work on.
+//!
+//! On each of them runs the app, or the helper where there is no app. It listens to the hub on a line of its own and does
+//! what comes: the calls of the AI, and what the person asks for in an app on another device. The hub only passes things
+//! on. Nothing of the work depends on the app that asked for it, so that one can close at any time.
+
+use jiff::Timestamp;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use uuid::Uuid;
+
+use super::{
+    Freedom,
+    computer::{FileChange, Picture},
+};
+use crate::Bytes;
+
+/// What one computer has to do.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "event", rename_all = "snake_case")]
+pub enum ComputerEvent {
+    /// Said first at every new connection. Calls may have come while there was none, see [`ComputerReady`].
+    Connected,
+    Call {
+        call: ComputerCall,
+    },
+    /// Nobody needs it any more.
+    Cancel {
+        id: Uuid,
+    },
+    /// Somebody wrote something while a command runs. It goes on in the background, so that the AI can read it.
+    Hurry {
+        conversation: Uuid,
+    },
+    /// The person wants something in an app on another device.
+    Ask {
+        id: Uuid,
+        ask: Ask,
+    },
+    ConversationDeleted {
+        conversation: Uuid,
+    },
+    #[serde(other)]
+    Unknown,
+}
+
+/// Work for a computer.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ComputerCall {
+    pub id: Uuid,
+    pub conversation: Uuid,
+    /// Refers to [`AiPart::Call::id`](super::AiPart::Call::id).
+    #[serde(default)]
+    pub call: String,
+    /// The entry of the conversation that this call belongs to. The AI has written all calls of an answer before it saw
+    /// what came of the first one.
+    #[serde(default)]
+    pub answer: Uuid,
+    pub folder: String,
+    pub name: String,
+    pub input: Value,
+}
+
+/// Sent by a computer when it is ready to work, also after it lost the connection.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ComputerReady {
+    /// Calls it has started and will still answer.
+    pub running: Vec<Uuid>,
+    pub about: AboutComputer,
+    /// Those that the person has chosen for the AI there.
+    pub folders: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ComputerResult {
+    pub output: String,
+    pub failed: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pictures: Vec<Picture>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub changes: Vec<FileChange>,
+    /// Everything it saw was made in this conversation, so nothing private of the person can be in it.
+    #[serde(default)]
+    pub is_all_own: bool,
+}
+
+/// What a computer says about itself.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AboutComputer {
+    /// Such as `macOS 26.2`.
+    pub system: String,
+    /// What commands run in there, such as `Git Bash`.
+    pub shell: String,
+    /// Programs for making things, such as `Xcode 26.2`.
+    pub programs: Vec<String>,
+    /// Whether Python can run there in a way that it only reaches the folder of its conversation. Nobody has to allow that.
+    pub has_sandbox: bool,
+    /// Whether every conversation gets a folder there when it needs one. Otherwise only those have one for which the person
+    /// has chosen it.
+    pub is_for_every_chat: bool,
+    /// Whether the person has allowed on this computer that their other devices use it: choose folders there, and say how
+    /// much the AI may do in them.
+    pub is_shared: bool,
+}
+
+/// One of the person's computers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KnownComputer {
+    /// Its device.
+    pub id: Uuid,
+    /// Such as `Emil-stationary`.
+    pub name: String,
+    /// Such as `windows`.
+    pub platform: String,
+    /// It runs the helper and not the app.
+    pub is_helper: bool,
+    /// It is on and listens to the hub right now.
+    pub is_on: bool,
+    pub last_seen_at: Timestamp,
+    pub about: AboutComputer,
+}
+
+/// What an app can ask one of the person's computers for. The AI cannot, it has its [calls](ComputerCall).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "for", rename_all = "snake_case")]
+pub enum Ask {
+    /// What the AI should know about a folder before it begins. Answered with
+    /// [`Surroundings`](super::computer::Surroundings).
+    LookAround { conversation: Uuid, folder: String },
+    /// What is in a folder, or in the one that people start in. Answered with [`FoldersThere`].
+    Folders {
+        #[serde(default)]
+        folder: Option<String>,
+    },
+    /// Makes a folder for a new project. If there is one with this name already, it is meant. Answered with its path.
+    NewFolder {
+        name: String,
+        /// Among the projects when left out.
+        #[serde(default)]
+        within: Option<String>,
+    },
+    /// Lets the AI work in a folder, as freely as the last time if that is left out. Answered with the [`Freedom`].
+    UseFolder {
+        folder: String,
+        #[serde(default)]
+        freedom: Option<Freedom>,
+    },
+    /// Makes a folder for the files of a conversation without one, or finds the one that it got before. Answered with its
+    /// path.
+    OwnFolder {
+        conversation: Uuid,
+        /// What it is about, for the name of the folder.
+        name: String,
+        /// Whether the person wrote it at this computer.
+        is_from_here: bool,
+    },
+    /// The files in a folder, those that were changed last first. Answered with their paths in it.
+    Names { folder: String },
+    /// Answered with a [`FileThere`].
+    ReadFile { folder: String, path: String },
+    /// Puts a file into a folder. Answered with what it is called there.
+    AddFile { folder: String, name: String, data: Bytes },
+    /// Copies a file from the same computer into a folder, unless it is in there already. Answered with what it is called
+    /// there.
+    BringIn { folder: String, file: String },
+    /// What some steps of the AI did together. Answered with [`StepsThere`].
+    Steps { steps: Vec<Step> },
+    /// Puts files back to how they were before some steps, or with `again` to how they were after them. Answered with
+    /// [`Undone`].
+    Undo {
+        folder: String,
+        steps: Vec<Step>,
+        #[serde(default)]
+        again: bool,
+        /// Even if somebody has changed them since.
+        #[serde(default)]
+        anyway: bool,
+    },
+    /// Stops a command that runs there. Answered with nothing.
+    StopCommand { conversation: Uuid, number: u32 },
+}
+
+/// What came of an [`Ask`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "went", rename_all = "snake_case")]
+pub enum Told {
+    Well {
+        answer: Value,
+    },
+    /// In words for people.
+    Wrong {
+        why: String,
+    },
+}
+
+/// The folders in a folder, for whoever chooses one.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FoldersThere {
+    pub folder: String,
+    /// The one around it, if there is one that can be chosen from.
+    pub around: Option<String>,
+    pub folders: Vec<FolderThere>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FolderThere {
+    pub name: String,
+    pub path: String,
+    /// Whether somebody already makes something in it.
+    pub is_project: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileThere {
+    /// The complete path on that computer.
+    pub path: String,
+    pub data: Bytes,
+}
+
+/// What the AI did with one call.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Step {
+    pub conversation: Uuid,
+    /// Refers to [`AiPart::Call::id`](super::AiPart::Call::id).
+    pub call: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StepsThere {
+    /// One change for each file.
+    pub changes: Vec<FileChange>,
+    /// Whether they are undone. Nothing if that computer cannot undo them.
+    pub is_undone: Option<bool>,
+}
+
+/// How undoing went.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Undone {
+    /// The files that are now as they were.
+    Done(Vec<String>),
+    /// Somebody has changed these since. Nothing was touched.
+    ChangedSince(Vec<String>),
+}

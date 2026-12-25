@@ -7,6 +7,7 @@
 use std::{io::stdin, time::Instant};
 
 use anyhow::{Context, Result};
+use hub_gpu::Scene;
 use hub_sky::{Glass, Picture, Shot, Sky, Weather};
 use image::{Rgb, RgbImage};
 
@@ -17,7 +18,7 @@ fn main() -> Result<()> {
     let size: (u32, u32) = (size.0.parse()?, size.1.parse()?);
     let started = Instant::now();
     let mut sky = Sky::new(None)?;
-    println!("ready after {:.0?} on {}", started.elapsed(), sky.card());
+    println!("ready after {:.0?} on {}", started.elapsed(), sky.gpu().name);
     for line in stdin().lines() {
         let line = line?;
         let mut words = line.split_whitespace();
@@ -65,11 +66,11 @@ fn main() -> Result<()> {
             }
         }
         // Each picture makes the clouds of the last one finer.
-        let mut picture = sky.draw(&shot)?;
+        let mut picture = sky.picture(&shot)?;
         let started = Instant::now();
         for _ in 1..pictures {
             shot.life += 0.05;
-            picture = sky.draw(&shot)?;
+            picture = sky.picture(&shot)?;
         }
         println!("{name}: {:.1?} for each picture", started.elapsed() / (pictures - 1).max(1));
         let Picture { size: (width, height), bytes, stride } = picture;

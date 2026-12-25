@@ -147,7 +147,7 @@ impl Job for AskHome {
     }
 
     fn is_offered(talk: &Talk) -> bool {
-        !is_helper(talk) && talk.shown.computer.is_some()
+        !is_helper(talk) && talk.is_in_a_folder
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {

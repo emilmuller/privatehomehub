@@ -6,6 +6,7 @@ use axum::{
 use hub_dates::time_zone;
 use hub_protocol::{
     ProblemCode,
+    activity::{Activity, Filter, ModelRequest},
     changes::{Changes, Reverted},
 };
 use hub_web::{ApiError, Gate, SignedIn};
@@ -15,16 +16,21 @@ use uuid::Uuid;
 
 use crate::{ChangesError, History, Viewer};
 
-pub fn router<S>() -> Router<S>
-where
-    S: Clone + Send + Sync + 'static,
-    Gate: FromRef<S>,
-    History: FromRef<S>,
-{
+/// What the routes work with.
+#[derive(Clone, FromRef)]
+struct RouterState {
+    gate: Gate,
+    history: History,
+}
+
+pub fn router(gate: Gate, history: History) -> Router {
     Router::new()
         .route("/changes", get(all))
         .route("/changes/{id}/undo", post(undo))
         .route("/changes/{id}/redo", post(redo))
+        .route("/activity", get(activity))
+        .route("/activity/{id}/requests", get(requests))
+        .with_state(RouterState { gate, history })
 }
 
 impl From<ChangesError> for ApiError {
@@ -41,17 +47,42 @@ impl From<ChangesError> for ApiError {
     }
 }
 
+/// How many changes somebody can ask for by their ids.
+const MOST: usize = 200;
+
 type Reply<T> = Result<Json<T>, ApiError>;
 
 #[derive(Deserialize)]
 struct Asked {
     time_zone: String,
     before: Option<Timestamp>,
+    /// Only these, with commas between them.
+    only: Option<String>,
 }
 
 async fn all(State(history): State<History>, me: SignedIn, Query(asked): Query<Asked>) -> Reply<Changes> {
     let zone = time_zone(&asked.time_zone).map_err(|error| ApiError::refused(error.to_string()))?;
-    Ok(Json(history.all(Viewer::from(&me.device), asked.before, &zone).await?))
+    let viewer = Viewer::from(&me.device);
+    let Some(only) = asked.only else { return Ok(Json(history.all(viewer, asked.before, &zone).await?)) };
+    let ids: Vec<Uuid> = only.split(',').filter_map(|id| id.parse().ok()).take(MOST).collect();
+    Ok(Json(Changes { changes: history.among(viewer, &ids, &zone).await?, next: None }))
+}
+
+#[derive(Deserialize)]
+struct AskedActivity {
+    time_zone: String,
+    before: Option<Timestamp>,
+    #[serde(default)]
+    show: Filter,
+}
+
+async fn activity(State(history): State<History>, me: SignedIn, Query(asked): Query<AskedActivity>) -> Reply<Activity> {
+    let zone = time_zone(&asked.time_zone).map_err(|error| ApiError::refused(error.to_string()))?;
+    Ok(Json(history.activity(Viewer::from(&me.device), asked.before, asked.show, &zone).await?))
+}
+
+async fn requests(State(history): State<History>, me: SignedIn, Path(id): Path<Uuid>) -> Reply<Vec<ModelRequest>> {
+    Ok(Json(history.requests(Viewer::from(&me.device), id).await?))
 }
 
 async fn undo(State(history): State<History>, me: SignedIn, Path(id): Path<Uuid>) -> Reply<Reverted> {

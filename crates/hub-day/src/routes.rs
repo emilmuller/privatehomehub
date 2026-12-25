@@ -9,13 +9,15 @@ use hub_web::{ApiError, Gate, SignedIn};
 
 use crate::{DayError, Days};
 
-pub fn router<S>() -> Router<S>
-where
-    S: Clone + Send + Sync + 'static,
-    Gate: FromRef<S>,
-    Days: FromRef<S>,
-{
-    Router::new().route("/day", get(day))
+/// What the routes work with.
+#[derive(Clone, FromRef)]
+struct RouterState {
+    gate: Gate,
+    days: Days,
+}
+
+pub fn router(gate: Gate, days: Days) -> Router {
+    Router::new().route("/day", get(day)).with_state(RouterState { gate, days })
 }
 
 async fn day(State(days): State<Days>, me: SignedIn, Query(here): Query<Here>) -> Result<Json<Day>, ApiError> {

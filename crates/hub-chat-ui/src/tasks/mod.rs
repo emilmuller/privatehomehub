@@ -15,7 +15,7 @@ use hub_client::{
     protocol::ai::{AiEvent, ConversationState, NewTask, Schedule, ScheduleChange, TaskRun, Undone},
 };
 use hub_ui::{
-    ActiveStyle, Button, Card, Icon, Kind, StyledText, badge, go_on_with, progress_ring, pt, row, smooth, switch,
+    ActiveStyle, Button, Card, Icon, Kind, StyledText, badge, go_on_with, progress_ring, row, smooth, switch,
 };
 use jiff::{SignedDuration, Timestamp, tz::TimeZone};
 use uuid::Uuid;
@@ -324,8 +324,7 @@ impl Tasks {
             .bordered(false)
             .px(px(0.))
             .py(px(0.))
-            .text_size(style.metrics.body)
-            .line_height(pt(20.))
+            .letters(style.metrics.body)
             .aria_label("New task");
         // It is laid out like the rows below it, and grows with what is in it.
         let line = |this: Div| this.flex().items_center().min_h(px(32.));
@@ -439,9 +438,7 @@ impl Tasks {
         let (id, conversation) = (task.id, task.conversation);
         let number = id.as_u64_pair().1;
         let heading = |words: &'static str| div().text_caption(&style).text_color(c.text_tertiary).child(words);
-        let text = |words: &str| {
-            div().text_body(&style).text_color(c.text_secondary).line_height(pt(21.)).child(words.to_owned())
-        };
+        let text = |words: &str| div().text_note(&style).child(words.to_owned());
         let editing = self.editing.as_ref().filter(|(edited, ..)| *edited == id).map(|(_, text, _)| text);
         let what = match editing {
             Some(text) => div()
@@ -455,8 +452,7 @@ impl Tasks {
                         .bordered(false)
                         .px(px(12.))
                         .py(px(8.))
-                        .text_size(style.metrics.body)
-                        .line_height(pt(20.))
+                        .letters(style.metrics.body)
                         .aria_label("Task"),
                 )
                 .into_any_element(),

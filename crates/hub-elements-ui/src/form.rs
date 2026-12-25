@@ -6,12 +6,22 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, FocusHandle, Focusable, SharedString, WeakEntity, Window, div, px};
-use hub_client::protocol::screens::{Act, Doing, Field, FieldKind, Form};
+use hub_app::names;
+use hub_client::protocol::{
+    calendar::{Meaning, ReadText, TaskRepeat, When},
+    screens::{Act, Doing, Field, FieldKind, Form},
+};
+use hub_dates::read::read_event;
+use hub_repeat_ui::{RepeatChoice, RepeatEvent};
 use hub_ui::{
     ActiveStyle, Button, Card, Choice, DateField, Icon, LongField, Notice, Picked, StyledText, Tone, close_dialog,
-    date_state, dialog_buttons, dialog_content, switch,
+    date_state, dialog_buttons, dialog_content, region, switch,
 };
-use jiff::civil::{Date, Time};
+use jiff::{
+    ZonedDateTime,
+    civil::{Date, Time},
+};
+use serde::Deserialize;
 use serde_json::{Map, Value};
 
 use crate::live::Live;
@@ -28,6 +38,17 @@ pub struct FormView {
     is_told: bool,
     /// What the hub knows already. Only for a form that is saved without a button.
     saved: Option<Map<String, Value>>,
+    /// What the text of a field that [reads](Field::reads) says besides its title.
+    understood: Option<Understood>,
+}
+
+/// Such as "Water the plants every Saturday".
+#[derive(PartialEq)]
+struct Understood {
+    /// What is left of it.
+    title: String,
+    day: Date,
+    repeat: Option<TaskRepeat>,
 }
 
 /// What somebody has put into a field.
@@ -37,6 +58,9 @@ enum Entry {
     Date(Entity<DatePickerState>),
     Choice(Option<usize>),
     Switch(bool),
+    /// The places of those who are picked, in this order.
+    People(Vec<usize>),
+    Repeat(Entity<RepeatChoice>),
 }
 
 impl Entry {
@@ -76,6 +100,7 @@ impl FormView {
             is_sending: false,
             is_told: false,
             saved: None,
+            understood: None,
         };
         this.start(window, cx);
         this.saved = this.values(cx).ok();
@@ -84,6 +109,59 @@ impl FormView {
 
     fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.fields = self.form.fields.iter().map(|field| entry(field, window, cx)).collect();
+        self.begin_repeats(cx);
+    }
+
+    /// The day in the form, or today as long as there is none.
+    fn day(&self, cx: &App) -> Option<Date> {
+        self.fields.iter().find_map(|entry| match entry {
+            Entry::Date(state) => state.read(cx).date().start(),
+            _ => None,
+        })
+    }
+
+    /// What repeats begins on the day in the form.
+    fn begin_repeats(&self, cx: &mut Context<Self>) {
+        let day = self.day(cx).unwrap_or_else(|| ZonedDateTime::now().date());
+        for entry in &self.fields {
+            if let Entry::Repeat(repeat) = entry {
+                repeat.update(cx, |repeat, cx| repeat.follow(When::Days { first: day, last: day }, cx));
+            }
+        }
+    }
+
+    fn set_day(&self, day: Option<Date>, window: &mut Window, cx: &mut Context<Self>) {
+        let dates = self.fields.iter().filter_map(|entry| match entry {
+            Entry::Date(state) => Some(state.clone()),
+            _ => None,
+        });
+        for state in dates.collect::<Vec<_>>() {
+            let picked = day.map_or(gpui_kit::component::calendar::Date::Single(None), Into::into);
+            state.update(cx, |state, cx| state.set_date(picked, window, cx));
+        }
+    }
+
+    /// Puts what the text says about when into the fields for that. They are there to be seen, and to be changed.
+    fn understand(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let has_day = self.fields.iter().any(|entry| matches!(entry, Entry::Date(_)));
+        let Some(Entry::Line(input)) = self.fields.get(index).filter(|_| has_day) else { return };
+        let understood = understand(&input.read(cx).value(), ZonedDateTime::now().date());
+        if understood == self.understood {
+            return;
+        }
+        self.understood = understood;
+        let (day, repeat) = match &self.understood {
+            Some(known) => (Some(known.day), known.repeat.clone()),
+            None => (None, None),
+        };
+        self.set_day(day, window, cx);
+        self.begin_repeats(cx);
+        for entry in &self.fields {
+            if let Entry::Repeat(choice) = entry {
+                choice.update(cx, |choice, cx| choice.set(repeat.clone(), cx));
+            }
+        }
+        cx.notify();
     }
 
     /// Ready for the next one. In a quick form, what was picked is often the same again, such as whom things are for.
@@ -101,6 +179,8 @@ impl FormView {
         if let Some(focus) = self.focus(cx) {
             window.focus(&focus, cx);
         }
+        self.understood = None;
+        self.begin_repeats(cx);
         filled
     }
 
@@ -134,6 +214,7 @@ impl FormView {
                 same.and_then(Option::take).map_or_else(|| entry(field, window, cx), |(_, entry)| entry)
             })
             .collect();
+        self.begin_repeats(cx);
         self.saved = self.values(cx).ok();
         cx.notify();
     }
@@ -171,7 +252,10 @@ impl FormView {
                                 read_time(&text).ok_or_else(|| format!("{name}: enter a time, such as 18:30"))?;
                             time.strftime("%H:%M").to_string().into()
                         }
-                        _ => text.into(),
+                        _ => match &self.understood {
+                            Some(known) if field.reads => known.title.clone().into(),
+                            _ => text.into(),
+                        },
                     }
                 }
                 Entry::Long(input) => match input.read(cx).value().trim() {
@@ -186,6 +270,14 @@ impl FormView {
                     picked.and_then(|index| field.options.get(index)).map_or(Value::Null, |o| o.value.clone().into())
                 }
                 Entry::Switch(on) => (*on).into(),
+                Entry::People(picked) => {
+                    let picked = picked.iter().filter_map(|index| field.options.get(*index));
+                    picked.map(|option| Value::from(option.value.clone())).collect()
+                }
+                Entry::Repeat(repeat) => {
+                    let repeat = repeat.read(cx).value();
+                    repeat.and_then(|repeat| serde_json::to_value(repeat).ok()).unwrap_or_default()
+                }
             };
             if value.is_null() && !field.optional {
                 return Err(if field.label.is_empty() {
@@ -203,8 +295,14 @@ impl FormView {
     fn in_words(&self, values: Map<String, Value>) -> Map<String, Value> {
         let named = values.into_iter().map(|(name, value)| {
             let Some(field) = self.form.fields.iter().find(|field| field.name == name) else { return (name, value) };
-            let picked = field.options.iter().find(|option| value.as_str() == Some(&option.value));
-            let value = picked.map_or(value, |option| option.label.clone().into());
+            let label = |value: Value| {
+                let picked = field.options.iter().find(|option| value.as_str() == Some(&option.value));
+                picked.map_or(value, |option| option.label.clone().into())
+            };
+            let value = match value {
+                Value::Array(picked) => picked.into_iter().map(label).collect(),
+                other => label(other),
+            };
             (if field.label.is_empty() { name } else { field.label.clone() }, value)
         });
         named.collect()
@@ -323,7 +421,31 @@ impl FormView {
                 .into_any_element()
             }
             Entry::Long(input) => LongField::new(input, label.clone()).into_any_element(),
-            Entry::Date(state) => div().flex().w_full().child(DateField::new(state, label.clone())).into_any_element(),
+            Entry::Date(state) => {
+                let shown = DateField::new(state, label.clone());
+                let without = field.placeholder.clone().unwrap_or_else(|| "None".into());
+                let shown = if field.optional { shown.optional(without) } else { shown };
+                div().flex().w_full().child(shown).into_any_element()
+            }
+            Entry::People(picked) => {
+                let options = field.options.iter().enumerate();
+                let options =
+                    options.map(|(at, one)| (one.value.parse().ok(), one.label.as_str(), picked.contains(&at)));
+                let pick = cx.listener(move |this, at: &usize, window, cx| {
+                    if let Entry::People(picked) = &mut this.fields[index] {
+                        match picked.iter().position(|known| known == at) {
+                            Some(place) => _ = picked.remove(place),
+                            None => picked.push(*at),
+                        }
+                    }
+                    this.changed(window, cx);
+                    cx.notify();
+                });
+                let people = names(label, options, move |at, window, cx| pick(&at, window, cx), cx);
+                let hint = field.placeholder.clone().map(|hint| div().text_caption(&style).child(hint));
+                div().flex().flex_col().gap(px(6.)).child(people).children(hint).into_any_element()
+            }
+            Entry::Repeat(repeat) => repeat.clone().into_any_element(),
             Entry::Choice(picked) => {
                 // Without a button, nobody could go back to having chosen nothing.
                 let can_clear = self.form.live && field.optional && picked.is_some();
@@ -363,9 +485,15 @@ impl FormView {
     /// Just one line to add something, the way most lists begin, perhaps with something to pick beside it.
     fn is_quick(&self) -> bool {
         let is_plain = self.form.fields.iter().skip(1).all(|field| field.label.is_empty());
-        let kinds =
-            matches!(self.fields.as_slice(), [Entry::Line(_)] | [Entry::Line(_), Entry::Choice(_) | Entry::Date(_)]);
+        let is_small = |entry: &Entry| matches!(entry, Entry::Choice(_) | Entry::Date(_) | Entry::Repeat(_));
+        let kinds = matches!(self.fields.as_slice(), [Entry::Line(_), rest @ ..] if rest.iter().all(is_small));
         !self.in_dialog && self.form.title.is_none() && is_plain && kinds
+    }
+
+    /// Which field this is, if it reads what it says.
+    fn reader(&self, input: &Entity<InputState>) -> Option<usize> {
+        let mut all = self.form.fields.iter().zip(&self.fields);
+        all.position(|(field, entry)| field.reads && matches!(entry, Entry::Line(line) if line == input))
     }
 
     fn button(&self, cx: &mut Context<Self>) -> Button {
@@ -398,10 +526,17 @@ fn entry(field: &Field, window: &mut Window, cx: &mut Context<FormView>) -> Entr
                 value = read_time(&value).map(|time| time.strftime("%H:%M").to_string()).unwrap_or_default();
             }
             let input = cx.new(|cx| InputState::new(window, cx).placeholder(hint).default_value(value));
-            cx.subscribe_in(&input, window, |this: &mut FormView, _, event, window, cx| match event {
+            cx.subscribe_in(&input, window, |this: &mut FormView, input, event, window, cx| match event {
                 InputEvent::PressEnter { .. } if !this.form.live => this.send(window, cx),
                 InputEvent::PressEnter { .. } | InputEvent::Blur => this.changed(window, cx),
-                InputEvent::Change if this.trouble.take().is_some() => cx.notify(),
+                InputEvent::Change => {
+                    if let Some(index) = this.reader(input) {
+                        this.understand(index, window, cx);
+                    }
+                    if this.trouble.take().is_some() {
+                        cx.notify();
+                    }
+                }
                 _ => {}
             })
             .detach();
@@ -425,6 +560,7 @@ fn entry(field: &Field, window: &mut Window, cx: &mut Context<FormView>) -> Entr
                 state.update(cx, |state, cx| state.set_date(date, window, cx));
             }
             cx.subscribe_in(&state, window, |this: &mut FormView, _, _: &DatePickerEvent, window, cx| {
+                this.begin_repeats(cx);
                 this.changed(window, cx);
             })
             .detach();
@@ -435,7 +571,68 @@ fn entry(field: &Field, window: &mut Window, cx: &mut Context<FormView>) -> Entr
             Entry::Choice(field.options.iter().position(|option| option.value == value))
         }
         FieldKind::Switch => Entry::Switch(field.value == Value::Bool(true)),
+        FieldKind::People => {
+            let known = |id: &Value| field.options.iter().position(|option| Some(&*option.value) == id.as_str());
+            Entry::People(field.value.as_array().into_iter().flatten().filter_map(known).collect())
+        }
+        FieldKind::Repeat => {
+            let value = TaskRepeat::deserialize(&field.value).ok();
+            let (today, is_slim) = (ZonedDateTime::now().date(), field.label.is_empty());
+            let choice = cx.new(|cx| {
+                let choice = match field.after_done {
+                    true => RepeatChoice::for_task(value, today, window, cx),
+                    false => RepeatChoice::new(
+                        value.map(|value| value.repeat),
+                        When::Days { first: today, last: today },
+                        window,
+                        cx,
+                    ),
+                };
+                if is_slim { choice.slim() } else { choice }
+            });
+            cx.subscribe_in(&choice, window, |this: &mut FormView, choice, event, window, cx| {
+                match event {
+                    RepeatEvent::StartsOn(day) => this.set_day(Some(*day), window, cx),
+                    // What repeats begins on some day, which is there to be seen.
+                    RepeatEvent::Changed if this.day(cx).is_none() && choice.read(cx).value().is_some() => {
+                        let day = choice.read(cx).starts();
+                        this.set_day(Some(day), window, cx);
+                    }
+                    RepeatEvent::Changed | RepeatEvent::Special(_) => {}
+                }
+                this.changed(window, cx);
+                cx.notify();
+            })
+            .detach();
+            Entry::Repeat(choice)
+        }
     }
+}
+
+/// What a sentence says about when, if it does. A task has no time, so that stays part of what it is called.
+fn understand(text: &str, today: Date) -> Option<Understood> {
+    let typed = ReadText {
+        text: text.trim().to_owned(),
+        now: today.at(0, 0, 0, 0),
+        time_zone: hub_client::time_zone(),
+        clock_24: region().clock_24,
+    };
+    let draft = read_event(&typed, &[]).ok()?;
+    let says_when = |part: &hub_client::protocol::calendar::TextPart| {
+        let words = typed.text.get(part.start..part.end).unwrap_or_default();
+        matches!(part.meaning, Meaning::When | Meaning::Repeat)
+            // The day can also be what it is about, such as the Christmas presents.
+            && !draft.title.split_whitespace().any(|word| word == words)
+    };
+    if draft.title.is_empty() || !draft.words.iter().any(says_when) {
+        return None;
+    }
+    let title = match &draft.when {
+        When::Days { .. } => draft.title,
+        When::Times { start, .. } => format!("{}, {}", draft.title, region().time(start.time())),
+    };
+    let repeat = draft.repeat.map(|repeat| TaskRepeat { repeat, after_done: false });
+    Some(Understood { title, day: draft.when.start().date(), repeat })
 }
 
 fn read_time(text: &str) -> Option<Time> {
@@ -471,6 +668,21 @@ impl Render for FormView {
                 Some(Entry::Line(input)) => input.read(cx).value().trim().is_empty(),
                 _ => true,
             };
+            let repeats = self.fields.iter().find_map(|entry| match entry {
+                Entry::Repeat(repeat) => repeat.read(cx).in_a_line(&style),
+                _ => None,
+            });
+            let mut fields = fields.into_iter();
+            let name = fields.next();
+            // Where there is no room for all of it in one line, the name gets one of its own.
+            let count = fields.len() as f32;
+            let others = div()
+                .flex()
+                .when(count > 0., |this| this.flex_1().min_w(px(160. * count + 80.)))
+                .items_center()
+                .gap(px(10.))
+                .children(fields.map(|field| div().flex_1().min_w_0().child(field)))
+                .child(self.button(cx).large().disabled(is_empty));
             return div()
                 .flex()
                 .flex_col()
@@ -479,14 +691,13 @@ impl Render for FormView {
                 .child(
                     div()
                         .flex()
+                        .flex_wrap()
                         .items_center()
                         .gap(px(10.))
-                        .children(fields.into_iter().enumerate().map(|(index, field)| match index {
-                            0 => div().flex_1().min_w_0().child(field),
-                            _ => div().flex_none().w(px(170.)).child(field),
-                        }))
-                        .child(self.button(cx).large().disabled(is_empty)),
+                        .children(name.map(|name| div().flex_1().flex_grow(1000.).min_w(px(260.)).child(name)))
+                        .child(others),
                 )
+                .children(repeats)
                 .children(trouble)
                 .into_any_element();
         }
@@ -521,6 +732,24 @@ impl Render for FormView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_task_can_say_when_it_is() {
+        let friday = jiff::civil::date(2026, 12, 25);
+        let read = |text| understand(text, friday).map(|known| (known.title, known.day.to_string(), known.repeat));
+        let weekly = TaskRepeat {
+            repeat: hub_client::protocol::calendar::Repeat::Rule { rule: "FREQ=WEEKLY;BYDAY=SA".into() },
+            after_done: false,
+        };
+        assert_eq!(
+            read("Water the plants every Saturday"),
+            Some(("Water the plants".into(), "2026-12-26".into(), Some(weekly)))
+        );
+        assert_eq!(read("Call grandma tomorrow"), Some(("Call grandma".into(), "2026-12-26".into(), None)));
+        for plain in ["", "Fix the bike", "Buy Easter eggs", "every Saturday", "5 light bulbs"] {
+            assert_eq!(read(plain), None, "{plain}");
+        }
+    }
 
     #[test]
     fn times_are_read_the_way_people_write_them() {

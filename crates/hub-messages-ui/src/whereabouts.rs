@@ -4,12 +4,13 @@ use std::time::Duration;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Entity, EventEmitter, FontWeight, Role, SharedString, Subscription, Task, Window, div, px,
+    AnyElement, App, Context, EventEmitter, FontWeight, MouseButton, MouseDownEvent, Pixels, Point, Role, SharedString,
+    Subscription, Task, Window, div, px,
 };
 use hub_app::{Hit, HomeLocation, words};
 use hub_client::messenger::{Address, Message, Position, Sharing};
 use hub_map_ui::{Looks, Marker, Pieces, SURE, Spot, Wish};
-use hub_ui::{ActiveStyle, Avatar, Button, Icon, StyledText, high, smooth};
+use hub_ui::{ActiveStyle, Avatar, Button, Icon, ListKeys, StyledText, high, smooth};
 use jiff::{Timestamp, ZonedDateTime};
 use uuid::Uuid;
 
@@ -74,7 +75,28 @@ impl Somebody {
         all
     }
 
-    fn spot(&self) -> Option<Spot> {
+    /// Opens the chat where they share it.
+    pub fn write(&self, cx: &mut App) {
+        show_chat(self.sharing[0].chat, cx);
+    }
+
+    /// Ends it in every chat. Only for whoever is signed in.
+    pub fn stop(&self, cx: &mut App) {
+        let chats = Chats::of(cx);
+        self.sharing.iter().for_each(|sharing| chats.read(cx).stop_sharing_location(sharing));
+    }
+
+    /// What the list and the map call them.
+    pub fn called(&self) -> SharedString {
+        if self.is_me { "You".into() } else { first_name(&self.name).to_owned().into() }
+    }
+
+    /// How long it still goes on.
+    pub fn left(&self) -> SharedString {
+        left(self.until(), &ZonedDateTime::now())
+    }
+
+    pub fn spot(&self) -> Option<Spot> {
         self.position.map(|position| Spot { latitude: position.latitude, longitude: position.longitude })
     }
 
@@ -85,13 +107,12 @@ impl Somebody {
     /// On the map.
     pub fn marker(&self) -> Option<Marker> {
         let (position, spot) = (self.position?, self.spot()?);
-        let words = if self.is_me { "You".into() } else { first_name(&self.name).to_owned().into() };
         Some(Marker {
             id: self.address.mark(),
             spot,
             accuracy: position.accuracy,
             heading: position.heading,
-            looks: Looks::Person { person: self.person, name: self.name.clone(), words },
+            looks: Looks::Person { person: self.person, name: self.name.clone(), words: self.called() },
             is_old: self.is_old(),
         })
     }
@@ -169,20 +190,24 @@ pub fn find_everywhere(words: &str, cx: &mut App) -> Task<Vec<Hit>> {
 
 /// Everybody who shares where they are, one below the other, for the page with the map.
 pub struct Sharers {
-    chats: Entity<Chats>,
+    keys: ListKeys,
     people: Vec<Somebody>,
-    /// Whom the map stays with.
-    leading: Option<Uuid>,
+    /// By their marker.
+    selected: Option<Uuid>,
     _changes: [Subscription; 4],
 }
 
-/// Somebody wants to see this one on the map.
-pub struct FindOnMap(pub Uuid);
+/// What somebody does with a person in the list. They are named by their marker.
+pub enum OnSharer {
+    Selected(Uuid),
+    /// A right click, at this point of the window.
+    Asked(Uuid, Point<Pixels>),
+}
 
-impl EventEmitter<FindOnMap> for Sharers {}
+impl EventEmitter<OnSharer> for Sharers {}
 
 impl Sharers {
-    pub fn new(cx: &mut Context<Self>) -> Self {
+    pub fn new(keys: ListKeys, cx: &mut Context<Self>) -> Self {
         let (chats, places, pieces) = (Chats::of(cx), Places::of(cx), Pieces::of(cx));
         let changes = [
             cx.observe(&chats, |this, _, cx| this.arrange(cx)),
@@ -192,7 +217,7 @@ impl Sharers {
             cx.observe(&pieces, |_, _, cx| cx.notify()),
         ];
         let people = Somebody::all(cx);
-        Self { chats, people, leading: None, _changes: changes }
+        Self { keys, people, selected: None, _changes: changes }
     }
 
     fn arrange(&mut self, cx: &mut Context<Self>) {
@@ -208,9 +233,14 @@ impl Sharers {
         self.people.iter().filter_map(Somebody::marker)
     }
 
-    pub fn set_leading(&mut self, leading: Option<Uuid>, cx: &mut Context<Self>) {
-        if self.leading != leading {
-            self.leading = leading;
+    /// The one whose marker has this id.
+    pub fn get(&self, mark: Uuid) -> Option<&Somebody> {
+        self.people.iter().find(|somebody| somebody.address.mark() == mark)
+    }
+
+    pub fn set_selected(&mut self, selected: Option<Uuid>, cx: &mut Context<Self>) {
+        if self.selected != selected {
+            self.selected = selected;
             cx.notify();
         }
     }
@@ -220,38 +250,39 @@ impl Sharers {
         let c = &style.colors;
         let mark = somebody.address.mark();
         let id = mark.as_u64_pair().1;
-        let is_led = self.leading == Some(mark);
-        let name: SharedString =
-            if somebody.is_me { "You".into() } else { first_name(&somebody.name).to_owned().into() };
+        let is_here = self.selected == Some(mark);
+        let name = somebody.called();
         let words = somebody.words(cx);
         let ends = left(somebody.until(), now);
-        let chat = somebody.sharing[0].chat;
-        let shared = somebody.sharing.clone();
+        let them = somebody.clone();
         let act = match somebody.is_me {
-            true => Button::new(("stop", id), "Stop").on_click(cx.listener(move |this, _, _, cx| {
+            true => Button::new(("stop", id), "Stop").on_click(move |_, _, cx| {
                 cx.stop_propagation();
-                shared.iter().for_each(|sharing| this.chats.read(cx).stop_sharing_location(sharing));
-            })),
+                them.stop(cx);
+            }),
             false => {
                 Button::icon_only(("write", id), Icon::Comment, format!("Message {name}")).on_click(move |_, _, cx| {
                     cx.stop_propagation();
-                    show_chat(chat, cx);
+                    them.write(cx);
                 })
             }
         };
         let can_find = somebody.position.is_some();
-        div()
+        let row = div()
             .id(("somebody", id))
-            .role(Role::Button)
             .aria_label(format!("{name}. {words}"))
             .flex()
             .items_center()
             .gap(px(11.))
             .p(px(9.))
-            .rounded(style.metrics.control_radius)
-            .when(is_led, |this| this.bg(c.selected))
-            .when(!is_led, |this| this.hover(|this| this.bg(c.subtle_hover)))
-            .when(can_find, |this| this.on_click(cx.listener(move |_, _, _, cx| cx.emit(FindOnMap(mark)))))
+            .when(can_find, |this| {
+                this.on_click(cx.listener(move |_, _, _, cx| cx.emit(OnSharer::Selected(mark)))).on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |_, event: &MouseDownEvent, _, cx| {
+                        cx.emit(OnSharer::Asked(mark, event.position));
+                    }),
+                )
+            })
             .child(
                 div()
                     .flex_none()
@@ -272,8 +303,8 @@ impl Sharers {
                     )
                     .child(div().text_caption(&style).truncate().child(words)),
             )
-            .child(act)
-            .into_any_element()
+            .child(act);
+        self.keys.row(row, is_here, cx).into_any_element()
     }
 }
 

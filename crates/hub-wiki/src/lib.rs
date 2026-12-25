@@ -31,6 +31,7 @@ mod person;
 mod place;
 mod questions;
 mod routes;
+mod share;
 mod sources;
 mod text;
 
@@ -59,6 +60,7 @@ pub use page::Sight;
 pub use person::Person;
 pub use questions::Ask;
 pub use routes::router;
+pub use share::SharedPages;
 pub use sources::{For, Kept, KeptFrom, NewMemo, Origin};
 pub use text::links;
 
@@ -111,6 +113,8 @@ pub struct Wiki {
     /// Whoever it belongs to. What they may not see is not there for the pages either.
     reader: Reader,
     sees_home: bool,
+    /// Who it belongs to, if somebody with an account looks at their own.
+    person: Option<Uuid>,
     /// Several people read it, and each of them knows all of it. Only in the one of a person there is something that the AI
     /// must not talk about in front of others.
     is_shared: bool,
@@ -161,6 +165,7 @@ impl Wikis {
             audience: Audience::Home,
             reader: Reader::home(),
             sees_home: true,
+            person: None,
             is_shared: true,
         }
     }
@@ -198,7 +203,7 @@ impl Wikis {
     pub async fn of(&self, of: protocol::Audience, user: Uuid, person: Uuid) -> Result<Wiki> {
         match self.whose(of, user, person)? {
             Audience::Home => Ok(self.home()),
-            Audience::Own(whose) => Ok(self.wiki_of(self.own(whose).await?)),
+            Audience::Own(whose) => Ok(Wiki { person: Some(person), ..self.wiki_of(self.own(whose).await?) }),
         }
     }
 
@@ -215,7 +220,14 @@ impl Wikis {
 
     /// All that somebody may read, the one of the family first. The one of a circle is only there once something is in it.
     pub async fn all_of(&self, user: Uuid, person: Uuid) -> Result<Vec<Wiki>> {
-        let mut all = vec![self.home(), self.mine(user).await?];
+        let mut all = vec![self.home(), self.of(protocol::Audience::Private, user, person).await?];
+        all.extend(self.of_circles(person).await?);
+        Ok(all)
+    }
+
+    /// Those of the circles that this person belongs to.
+    async fn of_circles(&self, person: Uuid) -> Result<Vec<Wiki>> {
+        let mut all = Vec::new();
         for circle in self.0.circles.of(person) {
             all.extend(self.if_there(Audience::Own(circle.id)).await?);
         }
@@ -251,7 +263,7 @@ impl Wikis {
         let sees_home = sees_home.load(Ordering::SeqCst);
         let reader = Reader::chat(whose, sees_home);
         let is_shared = self.0.circles.is_there(whose);
-        Wiki { all: self.clone(), pool, audience: Audience::Own(whose), reader, sees_home, is_shared }
+        Wiki { all: self.clone(), pool, audience: Audience::Own(whose), reader, sees_home, person: None, is_shared }
     }
 
     /// Lets go of what nobody has any more, every night.

@@ -20,7 +20,8 @@ use hub_client::protocol::{Person, calendar::*, colors::GRAY, weather::Forecast}
 use hub_files_ui::Shelf;
 use hub_ui::{
     ActiveStyle, AfterClick, Button, Icon, Notice, Picked, Picture, Segmented, Tone, Toolbar, daylight::Days,
-    list_folds, list_room, menu, motion::Slides, open_menu, page_width, region, screen, smooth, status_bar, with_list,
+    list_folds, list_room, menu, motion::Slides, open_menu, page_width, region, screen, smooth, status_bar, wide,
+    with_list,
 };
 use jiff::{
     ToSpan, ZonedDateTime,
@@ -258,7 +259,7 @@ impl CalendarPage {
         // Somewhere in the morning, or a bit above the current time.
         let hours = ScrollHandle::new();
         let first_hour = if now.hour() < 13 { 7.25 } else { f32::from(now.hour()) - 5. };
-        hours.set_offset(gpui_kit::point(px(0.), px(-first_hour * crate::week::HOUR)));
+        hours.set_offset(gpui_kit::point(px(0.), px(-first_hour * crate::week::hour_high())));
 
         let clock = cx.spawn(async move |this, cx| {
             loop {
@@ -917,7 +918,7 @@ impl Render for CalendarPage {
         }
         let room = page_width(window, cx);
         let folds = list_folds(window, cx);
-        let shows_panel = folds || self.panel.unwrap_or(room > px(820.));
+        let shows_panel = folds || self.panel.unwrap_or(room > wide(820.));
         let taken = if shows_panel { list_room(crate::side::NAME, crate::side::WIDTH, window, cx) } else { 0. };
         let room = room - px(taken);
         // The days are laid out for the room there is now. What was measured last would be one frame behind while someone

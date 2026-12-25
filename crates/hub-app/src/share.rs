@@ -11,7 +11,10 @@ use hub_client::{
     Error, Session,
     protocol::{
         Audience,
-        homes::{ALBUMS, Access, CALENDARS, FILES, HOMES, HomeState, Homes, OtherHome, SCREENS, Sharing, THINGS},
+        homes::{
+            ALBUMS, Access, CALENDARS, CONTACTS, FILES, HOMES, HomeState, Homes, OtherHome, SCREENS, Sharing, THINGS,
+            WIKI,
+        },
     },
 };
 use hub_ui::{
@@ -86,6 +89,15 @@ pub fn access_words(access: Access) -> &'static str {
         Access::Busy => "Can view busy times",
         Access::Read => "Can view",
         Access::Edit => "Can edit",
+    }
+}
+
+/// What another home gets with it, for before somebody picks it.
+fn access_means(access: Access) -> &'static str {
+    match access {
+        Access::Busy => "Only when you're busy, without any details",
+        Access::Read => "All of it, without changing anything",
+        Access::Edit => "All of it, and they can add and change things",
     }
 }
 
@@ -278,10 +290,11 @@ impl Share {
             (_, HomeState::Away { .. }) => Some("Offline".into()),
             _ => None,
         };
-        let options = std::iter::once("Not shared").chain(sharing.ways.iter().map(|way| access_words(*way)));
+        let ways = sharing.ways.iter().map(|way| Picked::from(access_words(*way)).note(access_means(*way)));
+        let options = std::iter::once(Picked::from("Not shared")).chain(ways);
         let selected = access.and_then(|access| sharing.ways.iter().position(|way| *way == access));
         let (this, ways) = (cx.weak_entity(), sharing.ways.clone());
-        let choice = Choice::new(("access", id.as_u64_pair().1), options.map(Picked::from).collect(), {
+        let choice = Choice::new(("access", id.as_u64_pair().1), options.collect(), {
             Some(selected.map_or(0, |index| index + 1))
         })
         .width(px(186.))
@@ -356,7 +369,7 @@ impl Share {
     /// Which other homes see it.
     fn elsewhere(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         // It would only say that no other home can have it.
-        if self.thing.area == THINGS {
+        if [CONTACTS, THINGS, WIKI].contains(&&*self.thing.area) {
             return None;
         }
         let style = cx.style();

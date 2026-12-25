@@ -18,19 +18,29 @@ use crate::{
 
 type Reply<T> = Result<Json<T>, ApiError>;
 
-pub fn router<S>() -> Router<S>
-where
-    S: Clone + Send + Sync + 'static,
-    Gate: FromRef<S>,
-    Posts: FromRef<S>,
-{
+/// What the routes work with.
+#[derive(Clone, FromRef)]
+struct RouterState {
+    gate: Gate,
+    posts: Posts,
+}
+
+/// What the routes for other homes work with.
+#[derive(Clone, FromRef)]
+struct BetweenHomesState {
+    posts: Posts,
+    homes: Homes,
+}
+
+pub fn router(gate: Gate, posts: Posts) -> Router {
     Router::new()
         .route("/posts", get(newest).post(write))
         .route("/posts/looked", put(look))
         .route("/posts/{id}", get(post).patch(change).delete(remove))
-        .merge(hub_talk::router::<Posts, S>("/posts"))
+        .merge(hub_talk::router::<Posts, RouterState>("/posts"))
         // A long post in a language with large letters.
         .layer(DefaultBodyLimit::max(256 * 1024))
+        .with_state(RouterState { gate, posts })
 }
 
 #[derive(Deserialize)]
@@ -72,13 +82,11 @@ async fn remove(State(posts): State<Posts>, me: SignedIn, Path(id): Path<Uuid>) 
 
 /// What hubs of other homes can ask for under `/v1`. They only see posts that somebody shared with them, and get the
 /// photos in them from `hub-files`.
-pub fn between_homes<S>() -> Router<S>
-where
-    S: Clone + Send + Sync + 'static,
-    Posts: FromRef<S>,
-    Homes: FromRef<S>,
-{
-    Router::new().route("/posts", get(outlines).post(lent)).merge(hub_talk::between_homes::<Posts, S>(POSTS))
+pub fn between_homes(posts: Posts, homes: Homes) -> Router {
+    Router::new()
+        .route("/posts", get(outlines).post(lent))
+        .merge(hub_talk::between_homes::<Posts, BetweenHomesState>(POSTS))
+        .with_state(BetweenHomesState { posts, homes })
 }
 
 async fn outlines(State(posts): State<Posts>, home: FromHome) -> Reply<Vec<Outline>> {

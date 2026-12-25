@@ -5381,8 +5381,6 @@ dependencies = [
 [[package]]
 name = "gpui-fast-d3d11"
 version = "0.1.24"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aa510f3e9f7fab0440928a7e65b9e41547fc415a99ab2b195e1eb5161a9f5393"
 dependencies = [
  "anyhow",
  "etagere 0.3.1",
@@ -7246,6 +7244,7 @@ dependencies = [
  "hub-elements-ui",
  "hub-files-ui",
  "hub-protocol",
+ "hub-repeat-ui",
  "hub-ui",
  "jiff 1.1.1",
  "serde_json",
@@ -7445,12 +7444,17 @@ dependencies = [
 name = "hub-contacts"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "axum",
  "calcard",
+ "futures",
  "hub-home",
+ "hub-homes",
+ "hub-notice",
  "hub-protocol",
  "hub-web",
  "jiff 1.1.1",
+ "serde",
  "serde_json",
  "sqlx",
  "thiserror 2.0.21",
@@ -7621,12 +7625,15 @@ dependencies = [
  "gpui-kit",
  "hub-app",
  "hub-client",
+ "hub-dates",
  "hub-figures",
+ "hub-repeat-ui",
  "hub-ui",
  "hub-written",
  "image",
  "jiff 1.1.1",
  "markdown",
+ "serde",
  "serde_json",
  "tracing",
  "uuid",
@@ -7837,6 +7844,7 @@ dependencies = [
  "image",
  "pollster 1.0.3",
  "wgpu",
+ "windows 0.62.2",
 ]
 
 [[package]]
@@ -8011,6 +8019,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-installer"
+version = "0.1.0"
+dependencies = [
+ "hub-release",
+ "hub-setup",
+ "hub-stamp",
+ "tempfile",
+ "windows 0.62.2",
+]
+
+[[package]]
 name = "hub-internet"
 version = "0.1.0"
 dependencies = [
@@ -8065,6 +8084,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "blake3",
+ "dirs 7.0.0",
  "encoding_rs",
  "futures",
  "gethostname",
@@ -8074,6 +8094,8 @@ dependencies = [
  "http-body-util",
  "hub-browser",
  "hub-client",
+ "hub-python",
+ "hub-sandbox",
  "hyper",
  "hyper-util",
  "ignore",
@@ -8087,6 +8109,7 @@ dependencies = [
  "regex",
  "serde",
  "serde_json",
+ "sysinfo 0.40.5",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -8338,6 +8361,7 @@ dependencies = [
  "hub-chat-ui",
  "hub-client",
  "hub-elements-ui",
+ "hub-files-ui",
  "hub-map-ui",
  "hub-position",
  "hub-ui",
@@ -8780,6 +8804,18 @@ dependencies = [
  "url",
  "zeroize",
  "zstd",
+]
+
+[[package]]
+name = "hub-repeat-ui"
+version = "0.1.0"
+dependencies = [
+ "gpui-kit",
+ "hub-app",
+ "hub-client",
+ "hub-dates",
+ "hub-ui",
+ "jiff 1.1.1",
 ]
 
 [[package]]
@@ -9244,11 +9280,14 @@ dependencies = [
  "ashpd 0.14.3",
  "file_icon_provider",
  "futures",
+ "gpui-fast-d3d11",
  "gpui-kit",
  "hub-earth",
  "hub-emoji",
+ "hub-gpu",
  "hub-icons",
  "hub-scenes",
+ "hub-sky",
  "hub-themes",
  "image",
  "jiff 1.1.1",
@@ -9258,6 +9297,7 @@ dependencies = [
  "serde_json",
  "sys-locale",
  "tracing",
+ "tracing-subscriber",
  "unicode-normalization",
  "uuid",
  "windows 0.62.2",
@@ -9400,6 +9440,7 @@ dependencies = [
  "blake3",
  "futures",
  "hub-home",
+ "hub-homes",
  "hub-index",
  "hub-live",
  "hub-postgres",

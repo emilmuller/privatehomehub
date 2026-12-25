@@ -3,6 +3,7 @@
 //! An app loads what it shows with ordinary requests and keeps it current with one stream of [`AiEvent`]s.
 
 pub mod computer;
+pub mod computers;
 pub mod page;
 
 use std::collections::BTreeMap;
@@ -13,7 +14,7 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use self::computer::{FileChange, Picture, RunningCommand};
-use crate::{changes::ChangedThing, notices::Notice, screens::Look};
+use crate::{activity::Sent, changes::ChangedThing, notices::Notice, screens::Look};
 
 /// Whether the AI can be used, and what this person may choose from.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -59,9 +60,36 @@ pub struct Made {
     pub remembered: u64,
     pub written: u64,
     pub milliseconds: u64,
+    /// What the money went to. Empty if it was free.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub costs: Vec<Cost>,
     /// Set when it stepped in for the model that was chosen.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instead: Option<Instead>,
+    /// The model for small tasks answered, because the message needed nothing else.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_simple: bool,
+}
+
+/// A part of what an answer cost.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Cost {
+    pub of: CostOf,
+    pub tokens: u64,
+    pub dollars: f64,
+}
+
+/// What a model gets paid for. The first four are what it reads, as in the parts of a
+/// [`ModelRequest`](crate::activity::ModelRequest).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CostOf {
+    Instructions,
+    Tools,
+    Background,
+    Conversation,
+    Output,
+    WebSearch,
 }
 
 /// For whom a model stepped in.
@@ -460,7 +488,7 @@ pub struct Conversation {
     pub updated_at: Timestamp,
 }
 
-/// A folder on somebody's own computer that the AI may work in. The app there does the work.
+/// A folder on somebody's own computer that the AI may work in. The app or the helper there does the work.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Computer {
     pub device_id: Uuid,
@@ -471,6 +499,10 @@ pub struct Computer {
     pub platform: String,
     #[serde(default)]
     pub freedom: Freedom,
+    /// Nobody has chosen this folder. It was made for the files of one conversation, see
+    /// [`Ask::OwnFolder`](computers::Ask::OwnFolder).
+    #[serde(default)]
+    pub is_own: bool,
 }
 
 impl Computer {
@@ -480,7 +512,8 @@ impl Computer {
     }
 }
 
-/// What the AI may do in a folder without a question. Only the app on that computer can change it.
+/// What the AI may do in a folder without a question. It is written down on that computer, which only lets the person's
+/// other devices change it if they may [use it](computers::AboutComputer::is_shared).
 ///
 /// Whatever it is, commands that only look never need a question, and those that reach further than the folder or
 /// cannot be taken back always do.
@@ -518,6 +551,9 @@ pub struct ConversationChange {
     /// Nil takes it out of its project.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub project: Option<Uuid>,
+    /// Where it works, and how freely. In a project with a folder, the project decides that.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub computer: Option<Computer>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub archived: Option<bool>,
 }
@@ -640,9 +676,18 @@ pub enum EntryBody {
         /// What it did to files on the person's computer.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         changes: Vec<FileChange>,
+        /// Where those files are. The conversation may work somewhere else by now.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        changed_on: Option<Computer>,
         /// The letter it read, which is shown with what the hub would add because of it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         paper: Option<Uuid>,
+        /// What left the home with it.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        sent: Vec<Sent>,
+        /// The [`Change`](crate::changes::Change) that it may have made, together with other steps.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        deed: Option<Uuid>,
     },
     /// The AI summarised everything before this to have room for more. Earlier entries are still there for people.
     Summary {
@@ -676,6 +721,9 @@ pub struct ChatAnswer {
     pub parts: Vec<AnswerPart>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub made: Option<Made>,
+    /// By which members who live where the AI does can ask what the model got to read for the last of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entry: Option<Uuid>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -718,7 +766,7 @@ impl ChatAnswer {
 
 impl From<String> for ChatAnswer {
     fn from(text: String) -> Self {
-        Self { parts: vec![AnswerPart::Text { text }], made: None }
+        Self { parts: vec![AnswerPart::Text { text }], ..Self::default() }
     }
 }
 
@@ -731,6 +779,12 @@ pub struct ChatStep {
     /// Nothing while it is still going on.
     pub output: Option<String>,
     pub failed: bool,
+    /// What left the home with it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sent: Vec<Sent>,
+    /// The [`Change`](crate::changes::Change) that it may have made.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deed: Option<Uuid>,
 }
 
 /// A tool call that is not finished.
@@ -786,7 +840,15 @@ pub enum WaitsFor {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reaches: Option<String>,
     },
-    /// The app on that computer has to do it.
+    /// The AI needs a folder of the person, who chooses it on any of their computers. [`Answer::Folder`] says which.
+    Folder {
+        /// What it is for, in a sentence.
+        question: String,
+        /// The name of the computer that the AI has in mind.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        computer: Option<String>,
+    },
+    /// That computer has to do it.
     Computer { device_id: Uuid },
 }
 
@@ -828,40 +890,10 @@ pub enum Answer {
     Text {
         text: String,
     },
-}
-
-/// Work for the computer the app runs on.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ComputerCall {
-    pub id: Uuid,
-    pub conversation: Uuid,
-    /// Refers to [`AiPart::Call::id`].
-    #[serde(default)]
-    pub call: String,
-    /// The entry of the conversation that this call belongs to. The AI has written all calls of an answer before it saw
-    /// what came of the first one.
-    #[serde(default)]
-    pub answer: Uuid,
-    pub folder: String,
-    pub name: String,
-    pub input: Value,
-}
-
-/// Sent by an app when it is ready to work, also after it lost the connection.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct ComputerReady {
-    /// Calls it has started and will still answer.
-    pub running: Vec<Uuid>,
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct ComputerResult {
-    pub output: String,
-    pub failed: bool,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub pictures: Vec<Picture>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub changes: Vec<FileChange>,
+    /// From now on the conversation works there.
+    Folder {
+        computer: Computer,
+    },
 }
 
 /// Something that happens by itself, later or again and again.
@@ -1139,10 +1171,6 @@ pub enum AiEvent {
         conversation: Uuid,
         call: String,
     },
-    /// Somebody wrote something while a command runs. It goes on in the background, so that the AI can read it.
-    ComputerHurry {
-        conversation: Uuid,
-    },
     /// How a command on the person's computer is getting on. Sent again and again while it prints, and once at its end.
     Command {
         command: RunningCommand,
@@ -1164,14 +1192,8 @@ pub enum AiEvent {
     /// What this person has of a project is different, such as its folder. What everybody has of it is a topic of
     /// [`Changed`](crate::Changed).
     ProjectsChanged,
-    /// Only sent to the computer that should do it.
-    ComputerCall {
-        call: ComputerCall,
-    },
-    /// Only sent to the computer that is doing it.
-    ComputerCancel {
-        id: Uuid,
-    },
+    /// One of this person's computers is on or off now, or allows something else.
+    ComputersChanged,
     #[serde(other)]
     Unknown,
 }

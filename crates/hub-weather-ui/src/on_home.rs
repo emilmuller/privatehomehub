@@ -8,13 +8,11 @@ use hub_client::protocol::{
     weather::{Forecast, WeatherHour},
 };
 use hub_ui::{ActiveStyle, StyledText, Tile, home_place, region, sign, tile_words};
-use jiff::{SignedDuration, Timestamp, civil::Date, tz::TimeZone};
+use jiff::{Timestamp, civil::Date, tz::TimeZone};
 
 use crate::{WEATHER, week, words};
 
-/// So many hours are from one step to the next, which is enough to see how the day goes on.
-const STEP: i64 = 2;
-/// How wide a step is at least.
+/// How wide an hour is at least.
 const CELL: Pixels = px(46.);
 /// What is said about now, beside the days.
 const NOW: Pixels = px(300.);
@@ -52,26 +50,21 @@ fn tile(forecast: &Forecast, hour: &WeatherHour, now: Timestamp, zone: &TimeZone
     div().flex_none().child(Tile::new("weather", format!("Weather. {big}. {small}"), go).child(words))
 }
 
-/// The next hours, side by side.
+/// The next hours, side by side. None is left out, because what is said above them can be about any of them.
 fn hours(forecast: &Forecast, now: Timestamp, zone: &TimeZone, width: Pixels, cx: &App) -> Div {
     let style = cx.style();
     let c = &style.colors;
-    let count = ((width - px(24.)) / CELL).floor().clamp(3., 8.) as i64;
-    let cells = (1..=count).filter_map(|step| {
-        let moment = now + SignedDuration::from_hours(step * STEP);
-        let hour = forecast.at(moment)?;
-        // On the hour, as people think of it. A step further ahead may stand for several hours.
-        let time = zone.to_datetime(moment).time().with().minute(0).second(0).subsec_nanosecond(0).build().ok()?;
-        let cell = div()
+    let count = ((width - px(24.)) / CELL).floor().clamp(3., 12.) as usize;
+    let cells = forecast.hours.iter().filter(|hour| hour.from > now).take(count).map(|hour| {
+        div()
             .flex()
             .flex_col()
             .flex_1()
             .items_center()
             .gap(px(2.))
-            .child(div().text_caption(&style).text_color(c.text_secondary).child(region().time(time)))
+            .child(div().text_caption(&style).text_color(c.text_secondary).child(words::clock(hour.from, zone)))
             .child(words::icon(hour.sky, hour.night).size(px(24.)).painted())
-            .child(div().text_body(&style).child(region().temperature(hour.temperature)));
-        Some(cell)
+            .child(div().text_body(&style).child(region().temperature(hour.temperature)))
     });
     div().flex().px(px(6.)).pt(px(4.)).pb(px(8.)).children(cells.collect::<Vec<_>>())
 }

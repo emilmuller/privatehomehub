@@ -21,12 +21,15 @@ use hub_client::{
 use hub_files_ui::{Pictures, show_photos};
 use hub_map::{Palette, Sight, Spot};
 use hub_map_ui::{MapEvent, MapView, Marker, Wish, on_wish, show_on_map, symbol, take_wish};
-use hub_messages_ui::{FindOnMap, ShareWhere, Sharers, find_people_on_map};
-use hub_ui::{ActiveStyle, AfterClick, AskName, Icon, Toolbar, open_list, screen, with_list};
+use hub_messages_ui::{OnSharer, ShareWhere, Sharers, Somebody, find_people_on_map};
+use hub_ui::{ActiveStyle, AfterClick, AskName, Icon, ListKey, ListKeys, Rows, Toolbar, close_list, screen, with_list};
 use jiff::{ToSpan, ZonedDateTime};
 use uuid::Uuid;
 
-use crate::settings::Settings;
+use crate::{
+    card::{About, Card},
+    settings::Settings,
+};
 
 /// Somebody who stops typing for this long wants to see what there is. The hub answers without asking anybody.
 const PAUSE: Duration = Duration::from_millis(140);
@@ -66,10 +69,25 @@ struct There {
     events: Arc<[Occurrence]>,
 }
 
+/// What can be selected in the list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Row {
+    Person(Uuid),
+    Saved(Uuid),
+    /// What the search found, by its place in the list.
+    Found(usize),
+}
+
 pub struct MapPage {
     pub(crate) map: Entity<MapView>,
     pub(crate) sharers: Entity<Sharers>,
     share: Entity<ShareWhere>,
+    /// The row of the list that is selected. It stays so while its card is closed.
+    pub(crate) row: Option<Row>,
+    pub(crate) keys: ListKeys,
+    card: Entity<Card>,
+    /// Somebody whose card is open, by their marker. If there is one, no place is shown.
+    person: Option<Uuid>,
     pub(crate) words: Entity<InputState>,
     pub(crate) found: Option<Vec<MapPlace>>,
     pub(crate) searching: Option<Task<()>>,
@@ -105,6 +123,11 @@ fn empty(name: impl Into<String>, spot: Spot) -> MapPlace {
         phone: None,
         website: None,
     }
+}
+
+fn of_saved(saved: &SavedPlace) -> MapPlace {
+    let NewPlace { name, address, latitude, longitude } = saved.place.clone();
+    MapPlace { address, ..empty(name, Spot { latitude, longitude }) }
 }
 
 /// Whether somebody who writes these words means the saved place with this name: "the Sports Hall", or "Sports Hall, door 2".
@@ -186,17 +209,24 @@ impl MapPage {
     }
 
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let (map, sharers) = (cx.new(MapView::new), cx.new(Sharers::new));
+        let keys = ListKeys::new(cx);
+        keys.focus(window, cx);
+        let (map, sharers) = (cx.new(MapView::new), cx.new(|cx| Sharers::new(keys.clone(), cx)));
+        let page = cx.entity().downgrade();
+        let card = cx.new(|cx| Card::new(page, cx));
         let words = cx.new(|cx| InputState::new(window, cx).placeholder("Search for a place or address"));
         let pictures = Pictures::of(cx);
         let changes = [
             cx.subscribe_in(&map, window, |this, _, event, window, cx| this.on_map(event, window, cx)),
             cx.observe(&sharers, |this, _, cx| this.arrange(cx)),
-            cx.subscribe(&sharers, |this, _, FindOnMap(who), cx| this.lead_to(*who, cx)),
+            cx.subscribe_in(&sharers, window, |this, _, event, window, cx| match event {
+                OnSharer::Selected(who) => this.select(Row::Person(*who), window, cx),
+                OnSharer::Asked(who, at) => this.offer(About::Person(*who), *at, window, cx),
+            }),
             cx.subscribe_in(&words, window, |this, _, event: &InputEvent, window, cx| match event {
                 InputEvent::PressEnter { .. } => {
-                    if let Some(first) = this.found.as_ref().and_then(|found| found.first()).cloned() {
-                        this.choose(first, window, cx);
+                    if this.found.as_ref().is_some_and(|found| !found.is_empty()) {
+                        this.select(Row::Found(0), window, cx);
                     }
                 }
                 InputEvent::Change => this.search(cx),
@@ -221,6 +251,10 @@ impl MapPage {
             map,
             sharers,
             share,
+            row: None,
+            keys,
+            card,
+            person: None,
             words,
             found: None,
             searching: None,
@@ -247,12 +281,12 @@ impl MapPage {
     fn fulfil(&mut self, wish: Wish, cx: &mut Context<Self>) {
         match wish {
             Wish::Everyone => {
+                self.row = None;
                 self.close(cx);
                 self.map.update(cx, |map, cx| map.show_all(cx));
             }
             Wish::Somebody(who) => {
-                self.close(cx);
-                self.lead_to(who, cx);
+                self.show_person(who, cx);
             }
             Wish::Place { name, address, spot } => {
                 let place = MapPlace { address: address.into(), ..empty(name, spot) };
@@ -354,6 +388,15 @@ impl MapPage {
     pub(crate) fn arrange(&mut self, cx: &mut Context<Self>) {
         let c = cx.style().colors.clone();
         let mut markers = Vec::new();
+        // Whoever stopped sharing is not on the map any more.
+        if self.somebody(cx).is_none() {
+            self.person = None;
+        }
+        let card = self.shown.as_ref().map(|_| mark("shown", 0)).or(self.person);
+        let card = card.map(|id| (id, self.card.clone().into()));
+        self.map.update(cx, |map, cx| map.set_card(card, cx));
+        let person = self.row.and_then(|row| if let Row::Person(who) = row { Some(who) } else { None });
+        self.sharers.update(cx, |sharers, cx| sharers.set_selected(person, cx));
         let chosen = self.shown.as_ref().map(Shown::spot);
         let is_free = |spot: Spot| chosen.is_none_or(|chosen| chosen.distance(spot) > 3.);
         if self.settings.photos {
@@ -423,41 +466,175 @@ impl MapPage {
         match event {
             MapEvent::Picked(id) => self.pick_marker(*id, window, cx),
             MapEvent::Clicked(spot, sight) => self.click(*spot, sight.clone(), window, cx),
+            MapEvent::Asked { marker, spot, sight, at } => {
+                let about = match marker {
+                    Some(id) => self.about_marker(*id, cx),
+                    // A pin shows which place the menu is about.
+                    None => {
+                        self.pick_spot(*spot, sight.clone(), window, cx);
+                        self.about_shown()
+                    }
+                };
+                if let Some(about) = about {
+                    self.offer(about, *at, window, cx);
+                }
+            }
             MapEvent::Moved => self.count_photos(cx),
             MapEvent::Opened => {}
         }
-        let leading = self.map.read(cx).leading();
-        self.sharers.update(cx, |sharers, cx| sharers.set_leading(leading, cx));
+    }
+
+    // What is selected
+
+    /// Whose card is open.
+    pub(crate) fn somebody<'a>(&self, cx: &'a App) -> Option<&'a Somebody> {
+        self.sharers.read(cx).get(self.person?)
+    }
+
+    /// What the list shows at the moment, from top to bottom.
+    pub(crate) fn rows(&self, cx: &App) -> Vec<Row> {
+        if self.is_searching() {
+            return (0..self.found.as_ref().map_or(0, Vec::len)).map(Row::Found).collect();
+        }
+        let people = self.sharers.read(cx).markers().map(|marker| Row::Person(marker.id));
+        people.chain(self.saved.ready().into_iter().flatten().map(|saved| Row::Saved(saved.id))).collect()
+    }
+
+    fn name_of(&self, row: Row, cx: &App) -> SharedString {
+        match self.about_row(row, cx) {
+            Some(About::Place(shown)) => shown.place.name.into(),
+            Some(About::Person(who)) => self.sharers.read(cx).get(who).map(Somebody::called).unwrap_or_default(),
+            None => SharedString::default(),
+        }
+    }
+
+    pub(crate) fn about_row(&self, row: Row, cx: &App) -> Option<About> {
+        let place = match row {
+            Row::Person(who) => return Some(About::Person(who)),
+            Row::Saved(id) => of_saved(self.saved.ready()?.iter().find(|saved| saved.id == id)?),
+            Row::Found(number) => self.found.as_ref()?.get(number)?.clone(),
+        };
+        Some(About::Place(Box::new(self.as_shown(place, cx))))
+    }
+
+    pub(crate) fn about_shown(&self) -> Option<About> {
+        let shown = self.shown.clone().map(|shown| About::Place(Box::new(shown)));
+        shown.or(self.person.map(About::Person))
+    }
+
+    /// Nothing for photos: all that can be done with those is to look at them.
+    fn about_marker(&self, id: Uuid, cx: &App) -> Option<About> {
+        if self.sharers.read(cx).get(id).is_some() {
+            return Some(About::Person(id));
+        }
+        if id == mark("shown", 0) {
+            return self.about_shown();
+        }
+        self.about_row(Row::Saved(id), cx).or_else(|| Some(About::Place(Box::new(self.at_marker(id, cx)?))))
+    }
+
+    pub(crate) fn is_searching(&self) -> bool {
+        self.found.is_some() || self.searching.is_some()
+    }
+
+    /// Marks a row and shows on the map what it is about. The list stays as it is.
+    pub(crate) fn select(&mut self, row: Row, window: &mut Window, cx: &mut Context<Self>) {
+        match row {
+            Row::Person(who) => {
+                self.show_person(who, cx);
+                self.keys.focus(window, cx);
+                // Where the list hangs over the map, it would cover it.
+                close_list(window, cx);
+            }
+            Row::Saved(id) => {
+                let saved = self.saved.ready().and_then(|all| all.iter().find(|saved| saved.id == id)).cloned();
+                if let Some(saved) = saved {
+                    self.choose_saved(&saved, window, cx);
+                }
+            }
+            Row::Found(number) => {
+                let place = self.found.as_ref().and_then(|found| found.get(number)).cloned();
+                if let Some(place) = place {
+                    self.choose(place, window, cx);
+                    self.row = Some(row);
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn on_key(&mut self, key: ListKey, window: &mut Window, cx: &mut Context<Self>) {
+        match key {
+            ListKey::Select(number) => {
+                if let Some(row) = self.rows(cx).get(number) {
+                    self.select(*row, window, cx);
+                }
+            }
+            ListKey::Open(number) => {
+                if let Some(row) = self.rows(cx).get(number) {
+                    self.select(*row, window, cx);
+                    self.card.update(cx, |card, cx| card.focus(window, cx));
+                }
+            }
+            ListKey::Rename(number) => {
+                if let Some(Row::Saved(id)) = self.rows(cx).get(number) {
+                    self.rename(*id, window, cx);
+                }
+            }
+            ListKey::Delete(number) => {
+                if let Some(Row::Saved(id)) = self.rows(cx).get(number) {
+                    self.remove(*id, cx);
+                }
+            }
+            ListKey::Close if self.shown.is_some() || self.person.is_some() => self.close(cx),
+            ListKey::Close => {
+                self.row = None;
+                self.arrange(cx);
+            }
+            // All rows are on one level.
+            ListKey::Fold(_) | ListKey::Unfold(_) => {}
+        }
+    }
+
+    fn show_person(&mut self, who: Uuid, cx: &mut Context<Self>) {
+        (self.shown, self.trouble) = (None, None);
+        (self.person, self.row) = (Some(who), Some(Row::Person(who)));
+        self.arrange(cx);
+        self.lead_to(who, cx);
     }
 
     fn lead_to(&mut self, who: Uuid, cx: &mut Context<Self>) {
         self.map.update(cx, |map, cx| map.lead_to(who, cx));
-        self.sharers.update(cx, |sharers, cx| sharers.set_leading(Some(who), cx));
     }
 
     fn pick_marker(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
+        if self.sharers.read(cx).get(id).is_some() {
+            return self.select(Row::Person(id), window, cx);
+        }
         let saved = self.saved.ready().and_then(|all| all.iter().find(|saved| saved.id == id)).cloned();
         if let Some(saved) = saved {
             return self.choose_saved(&saved, window, cx);
         }
-        if id.is_nil()
-            && let Some(home) = HomeLocation::get(cx).cloned()
-        {
-            let spot = Spot { latitude: home.latitude, longitude: home.longitude };
-            let place = MapPlace { address: home.address, ..empty("Home", spot) };
-            return self.choose(place, window, cx);
-        }
-        let events = self.events.ready().into_iter().flatten().enumerate();
-        let there = events.into_iter().find(|(number, _)| mark("event", number) == id).map(|(_, there)| there.clone());
-        if let Some(there) = there {
-            let color = self.color(&there.events[0], cx);
-            let shown = Shown { icon: Icon::Calendar, color, events: there.events, ..self.as_shown(there.place, cx) };
+        if let Some(shown) = self.at_marker(id, cx) {
             return self.take(shown, window, cx);
         }
         let group = self.photos.iter().find(|group| mark("photo", group.photo) == id).cloned();
         if let Some(group) = group {
             self.open_photos(&group, cx);
         }
+    }
+
+    /// The home or an event.
+    fn at_marker(&self, id: Uuid, cx: &App) -> Option<Shown> {
+        if id.is_nil() {
+            let home = HomeLocation::get(cx)?.clone();
+            let spot = Spot { latitude: home.latitude, longitude: home.longitude };
+            return Some(self.as_shown(MapPlace { address: home.address, ..empty("Home", spot) }, cx));
+        }
+        let mut events = self.events.ready()?.iter().enumerate();
+        let there = events.find(|(number, _)| mark("event", number) == id)?.1.clone();
+        let color = self.color(&there.events[0], cx);
+        Some(Shown { icon: Icon::Calendar, color, events: there.events, ..self.as_shown(there.place, cx) })
     }
 
     fn open_photos(&mut self, group: &PhotosThere, cx: &mut Context<Self>) {
@@ -477,11 +654,16 @@ impl MapPage {
     }
 
     fn click(&mut self, spot: Spot, sight: Option<Sight>, window: &mut Window, cx: &mut Context<Self>) {
+        // The first click on the map only puts away what somebody looked at.
+        if sight.is_none() && (self.shown.is_some() || self.person.is_some()) {
+            self.row = None;
+            return self.close(cx);
+        }
+        self.pick_spot(spot, sight, window, cx);
+    }
+
+    fn pick_spot(&mut self, spot: Spot, sight: Option<Sight>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(sight) = sight else {
-            // The first click on the map only puts away what somebody looked at.
-            if self.shown.is_some() {
-                return self.close(cx);
-            }
             let shown = Shown { is_looking: true, ..self.as_shown(empty("Selected location", spot), cx) };
             self.take(shown, window, cx);
             return self.look(spot, "", cx);
@@ -529,11 +711,17 @@ impl MapPage {
             there.distance(spot) < 3.
         };
         let saved = self.saved.ready().and_then(|all| all.iter().find(is_it)).map(|saved| saved.id);
+        // At a saved place there may be something soon as well.
+        let there = |there: &&There| {
+            Spot { latitude: there.place.latitude, longitude: there.place.longitude }.distance(spot) < 3.
+        };
+        let events = self.events.ready().filter(|_| self.settings.events).and_then(|all| all.iter().find(there));
+        let events = events.map(|there| there.events.clone()).unwrap_or_default();
         let (icon, color) = match saved {
             Some(_) => (Icon::Named("bookmark"), cx.style().colors.accent),
             None => looks(&place, cx),
         };
-        Shown { place, icon, color, saved, events: Arc::default(), is_looking: false }
+        Shown { place, icon, color, saved, events, is_looking: false }
     }
 
     pub(crate) fn choose(&mut self, place: MapPlace, window: &mut Window, cx: &mut Context<Self>) {
@@ -542,22 +730,23 @@ impl MapPage {
     }
 
     pub(crate) fn choose_saved(&mut self, saved: &SavedPlace, window: &mut Window, cx: &mut Context<Self>) {
-        let NewPlace { name, address, latitude, longitude } = saved.place.clone();
-        self.choose(MapPlace { address, ..empty(name, Spot { latitude, longitude }) }, window, cx);
+        self.choose(of_saved(saved), window, cx);
     }
 
     /// Shows a place that somebody picked.
     fn take(&mut self, shown: Shown, window: &mut Window, cx: &mut Context<Self>) {
-        self.clear_search(window, cx);
         self.show(shown, cx);
-        open_list(window, cx);
+        self.keys.focus(window, cx);
+        // Where the list hangs over the map, it would cover it.
+        close_list(window, cx);
     }
 
     fn show(&mut self, shown: Shown, cx: &mut Context<Self>) {
         let spot = shown.spot();
         let is_large = ["City", "Town"].contains(&shown.place.kind.as_str());
         self.looking = Task::ready(());
-        self.shown = Some(shown);
+        self.row = shown.saved.map(Row::Saved);
+        (self.shown, self.person) = (Some(shown), None);
         self.trouble = None;
         self.arrange(cx);
         self.map.update(cx, |map, cx| match is_large {
@@ -566,18 +755,31 @@ impl MapPage {
         });
     }
 
+    /// Closes the card, and the keys go to the list again.
+    pub(crate) fn leave_card(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close(cx);
+        self.keys.focus(window, cx);
+    }
+
+    /// Closes the card.
     pub(crate) fn close(&mut self, cx: &mut Context<Self>) {
-        (self.shown, self.trouble) = (None, None);
+        (self.shown, self.person, self.trouble) = (None, None, None);
         self.arrange(cx);
     }
 
     // Search
 
-    fn clear_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn clear_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         (self.found, self.searching) = (None, None);
+        self.forget_found();
         if !self.words.read(cx).value().is_empty() {
             self.words.update(cx, |words, cx| words.set_value("", window, cx));
         }
+    }
+
+    /// Other words find other places, so the row that was selected is not there any more.
+    fn forget_found(&mut self) {
+        self.row = self.row.filter(|row| !matches!(row, Row::Found(_)));
     }
 
     fn search(&mut self, cx: &mut Context<Self>) {
@@ -599,6 +801,7 @@ impl MapPage {
                 this.searching = None;
                 match answer {
                     Ok(mut found) => {
+                        this.forget_found();
                         // Their own places come first.
                         let begin = words.to_lowercase();
                         let saved = this.saved.ready().into_iter().flatten().map(|saved| saved.place.clone());
@@ -620,11 +823,8 @@ impl MapPage {
 
     // Saved places
 
-    pub(crate) fn save(&mut self, audience: Audience, cx: &mut Context<Self>) {
-        let Some(MapPlace { name, address, latitude, longitude, .. }) = self.shown.as_ref().map(|it| it.place.clone())
-        else {
-            return;
-        };
+    pub(crate) fn save(&mut self, place: MapPlace, audience: Audience, cx: &mut Context<Self>) {
+        let MapPlace { name, address, latitude, longitude, .. } = place;
         let new = SavePlace { audience, place: NewPlace { name, address, latitude, longitude } };
         let session = Account::session(cx);
         let call = online(cx, async move { session.save_place(&new).await });
@@ -717,7 +917,16 @@ impl Render for MapPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let bar = Toolbar::new("").inner().places("Map").right(self.share.clone());
         let page = screen(bar, div().relative().size_full().overflow_hidden().child(self.map.clone()), cx);
-        with_list(self.list(window, cx), page, AfterClick::Stays, window, cx)
+        let page = with_list(self.list(window, cx), page, AfterClick::Stays, window, cx);
+        let rows = self.rows(cx);
+        let at = self.row.and_then(|row| rows.iter().position(|other| *other == row));
+        let this = cx.entity().downgrade();
+        let on_key = move |key, window: &mut Window, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| this.on_key(key, window, cx));
+        };
+        let names: Vec<SharedString> = rows.iter().map(|row| self.name_of(*row, cx)).collect();
+        let rows = Rows::new(rows.len(), at).named(move |row, _| names[row].clone());
+        self.keys.around(div().size_full(), rows, on_key).child(page)
     }
 }
 

@@ -7,16 +7,18 @@ use gpui_kit::component::text::{TextView, TextViewState};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, AnyView, App, ClickEvent, Context, Entity, EventEmitter, MouseButton, Pixels, ScrollAnchor,
+    Anchor, AnyElement, AnyView, App, ClickEvent, Context, Entity, EventEmitter, MouseButton, ScrollAnchor,
     ScrollHandle, SharedString, StyleRefinement, Subscription, WeakEntity, Window, div, px,
 };
 use hub_app::{
-    Account, Loaded, can_undo, every_minute, failure, gone, on_change, online, seen_by, seen_by_icon, words::ago,
+    Account, Loaded, ToShare, can_undo, every_minute, failure, on_change, online, seen_by, seen_by_icon, share,
+    words::ago,
 };
 use hub_client::{
     Error, Session,
     protocol::{
         Audience,
+        homes::WIKI,
         wiki::{SaveWikiPage, SettleWiki, WikiCard, WikiEdit, WikiLine, WikiPage, WikiSource, with_notes},
     },
 };
@@ -25,8 +27,7 @@ use hub_elements_ui::{
     look, ready, with_figures,
 };
 use hub_ui::{
-    ActiveStyle, Beside, Button, Coming, Icon, InView, Kind, Notice, Picked, Scrolls, StyledText, Tone, Toolbar, high,
-    menu,
+    ActiveStyle, Beside, Button, Icon, InView, Kind, Notice, Scrolls, StyledText, Tone, Toolbar, high, menu,
     motion::{Fades, Rise},
     progress_ring, screen, smooth,
 };
@@ -35,12 +36,11 @@ use uuid::Uuid;
 use crate::{
     blocks::{Block, Change, Piece, Target, mark, next_mark, pieces, rewritten, target},
     change::{unchanged, undo},
+    deeds::deeds,
     source::{self, Preview, changed_since},
     words::{edited, path},
 };
 
-/// Lines longer than this are hard to read.
-const READING_WIDTH: Pixels = px(760.);
 const HISTORY_WIDTH: f32 = 300.;
 
 /// Where somebody wants to go from here.
@@ -153,22 +153,28 @@ impl Reading {
 
     fn load(&mut self, cx: &mut Context<Self>) {
         let (session, of, id, then) = (Account::session(cx), self.of, self.id, self.then);
-        let coming = self.laid.ready().is_none().then(|| Coming::new(cx));
         let answer = online(cx, async move {
-            match then {
+            let answer = match then {
                 Some(version) => session.wiki_page_then(of, id, version).await,
                 None => session.wiki_page(of, id).await,
-            }
+            };
+            // Others may see it by now, or not any more, and then it is with them.
+            let moved_to = match &answer {
+                Err(error) if error.is_not_found() => {
+                    session.wiki().await?.into_iter().find(|card| card.id == id && card.of != of).map(|card| card.of)
+                }
+                _ => None,
+            };
+            Ok((answer, moved_to))
         });
         cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            let _ = this.update(cx, |this, cx| {
+            let (answer, moved_to) = answer.await.unwrap_or_else(|error| (Err(error), None));
+            let _ = this.update(cx, |this, cx| match moved_to {
+                Some(of) => cx.emit(Leads::To(of, id)),
                 // Somebody may look at another version by now.
-                if this.then == then {
-                    this.arrived(answer, cx);
-                }
+                None if this.then == then => this.arrived(answer, cx),
+                None => {}
             });
-            drop(coming);
         })
         .detach();
         if self.history.is_some() {
@@ -316,27 +322,6 @@ impl Reading {
         self.ask(call, |_, _, _| {}, cx);
     }
 
-    fn remove(&mut self, cx: &mut Context<Self>) {
-        let Some(version) = self.laid.ready().map(|laid| laid.page.version) else { return };
-        let (session, of, id) = (Account::session(cx), self.of, self.id);
-        let answer = online(cx, async move { session.remove_wiki_page(of, id).await });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| match answer {
-                Ok(()) => {
-                    let back = async move |session: Session| session.go_back_in_wiki(of, id, version).await.map(drop);
-                    gone("Page deleted", back, cx);
-                    cx.emit(Leads::Away);
-                }
-                Err(error) => {
-                    this.trouble = Some(failure(&error, cx));
-                    cx.notify();
-                }
-            })
-        })
-        .detach();
-    }
-
     fn write(&mut self, what: Edited, window: &mut Window, cx: &mut Context<Self>) {
         let line = match what {
             Edited::Line(number) => self.laid.ready().and_then(|laid| laid.line(number)),
@@ -457,8 +442,7 @@ impl Reading {
         with_figures(TextView::new(state))
             .selectable(true)
             .style(look::markdown(&style, cx))
-            .text_size(look::text_size(&style))
-            .line_height(look::line_height(&style))
+            .text_reading(&style)
             .text_color(ink)
             .list_style(StyleRefinement::default().text_color(style.colors.text_tertiary))
             .link(move |link, _| (target(&link.url, &links).is_some() || is_safe(&link.url)).then(|| link.clone()))
@@ -605,13 +589,8 @@ impl Reading {
                 Some(chip.into_any_element())
             })
             .collect();
-        let field = Textarea::new(&edit.text)
-            .appearance(false)
-            .px(px(0.))
-            .py(px(0.))
-            .text_size(look::text_size(&style))
-            .line_height(look::line_height(&style))
-            .aria_label("Text");
+        let field =
+            Textarea::new(&edit.text).appearance(false).px(px(0.)).py(px(0.)).text_reading(&style).aria_label("Text");
         let is_line = matches!(edit.what, Edited::Line(_));
         div()
             .relative()
@@ -822,13 +801,7 @@ impl Reading {
             .border_color(c.divider)
             .child(div().text_title(&style).child(card.name.clone()))
             .when(!card.about.is_empty(), |this| {
-                this.child(
-                    div()
-                        .text_size(look::text_size(&style))
-                        .line_height(look::line_height(&style))
-                        .text_color(c.text_secondary)
-                        .child(card.about.clone()),
-                )
+                this.child(div().text_reading(&style).text_color(c.text_secondary).child(card.about.clone()))
             })
             .child(
                 div()
@@ -837,7 +810,13 @@ impl Reading {
                     .gap_x(px(16.))
                     .gap_y(px(4.))
                     .pt(px(4.))
-                    .child(quiet(seen_by_icon(card.of), seen_by(card.of, cx)))
+                    .child(
+                        quiet(seen_by_icon(card.of), format!("Visible to: {}", seen_by(card.of, cx)).into())
+                            .id("visible-to")
+                            .cursor_pointer()
+                            .hover(|this| this.text_color(c.accent_text))
+                            .on_click(cx.listener(|this, _, window, cx| this.share(window, cx))),
+                    )
                     .when(self.is_current(), |this| this.child(quiet(by, changed.into())))
                     .when(card.always, |this| {
                         this.child(quiet(Icon::Named("pin"), "Used in every conversation".into()))
@@ -846,35 +825,33 @@ impl Reading {
             .into_any_element()
     }
 
+    fn share(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(laid) = self.laid.ready() {
+            share(ToShare::new(WIKI, self.id, laid.page.card.name.clone()), window, cx);
+        }
+    }
+
     fn toolbar(&self, cx: &mut Context<Self>) -> Toolbar {
         let Some(laid) = self.laid.ready() else { return Toolbar::new("").inner() };
         let page = laid.page.clone();
-        let always = page.card.always;
-        let options = vec![
-            Picked::from("Use in every conversation").icon(Icon::Named("pin")).chosen(always),
-            Picked::from("Delete").icon(Icon::Delete).divided(),
-        ];
-        let this = cx.weak_entity();
+        let (options, run) = deeds(&page.card);
         let trigger = Button::icon_only("more", Icon::More, "More");
-        let more = menu("page-menu", trigger, Anchor::TopRight, options, move |index, _, cx| {
-            let _ = this.update(cx, |this, cx| match index {
-                0 => {
-                    let Some(page) = this.laid.ready().map(|laid| laid.page.clone()) else { return };
-                    this.save(SaveWikiPage { always: !always, ..unchanged(&page) }, cx);
-                }
-                _ => this.remove(cx),
-            });
-        });
+        let more = menu("page-menu", trigger, Anchor::TopRight, options, run);
         let history = Button::icon_only("history", Icon::History, "Version history")
             .on_click(cx.listener(|this, _, _, cx| this.toggle_history(cx)));
         let edit = Button::new("edit-page", "Edit")
             .icon(Icon::Edit)
             .folds()
             .on_click(cx.listener(move |_, _, _, cx| cx.emit(Leads::Edit(page.clone()))));
+        let share = Button::new("share-page", "Share")
+            .icon(Icon::Named("share"))
+            .kind(Kind::Subtle)
+            .folds()
+            .on_click(cx.listener(|this, _, window, cx| this.share(window, cx)));
         let place = laid.page.card.folder.as_str();
         let toolbar = Toolbar::new("").inner();
         let toolbar = if place.is_empty() { toolbar } else { toolbar.detail(path(place)) };
-        let toolbar = if self.is_current() { toolbar.right(edit) } else { toolbar };
+        let toolbar = if self.is_current() { toolbar.right(share).right(edit) } else { toolbar };
         toolbar.right(history).right(more)
     }
 
@@ -940,7 +917,7 @@ impl Reading {
         });
         let column = div()
             .w_full()
-            .max_w(READING_WIDTH)
+            .max_w(cx.style().metrics.measure)
             .child(smooth("notices").children(
                 (!notices.is_empty()).then(|| div().flex().flex_col().gap(px(10.)).pb(px(18.)).children(notices)),
             ))

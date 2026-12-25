@@ -6,12 +6,15 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Window, div, px};
 use hub_client::protocol::weather::{SunDay, WeatherDay};
 use hub_dates::sun_on;
-use hub_ui::{ActiveStyle, StyledText, pt, region};
+use hub_ui::{ActiveStyle, StyledText, high, region};
 use jiff::{civil::Date, tz::TimeZone};
 
 use crate::words;
 
-pub const HEIGHT: f32 = 74.;
+pub fn height() -> f32 {
+    high(74.).into()
+}
+
 /// Narrower than this nobody can read one.
 const LEAST: f32 = 82.;
 
@@ -62,12 +65,12 @@ pub fn draw(
                             .flex()
                             .flex_col()
                             .text_right()
-                            .child(div().text_strong(&style).line_height(pt(16.)).child(region().temperature(day.high)))
+                            .child(div().text_strong(&style).child(region().temperature(day.high)))
                             .child(div().text_caption(&style).child(region().temperature(day.low))),
                     ),
             )
     });
-    div().flex().gap(px(2.)).h(px(HEIGHT)).children(cells.collect::<Vec<_>>()).into_any_element()
+    div().flex().gap(px(2.)).h(px(height())).children(cells.collect::<Vec<_>>()).into_any_element()
 }
 
 /// Short enough to have ten of them side by side.

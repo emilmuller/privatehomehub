@@ -5,7 +5,7 @@ use gpui_kit::{
     relative,
 };
 use hub_client::protocol::calendar::{EventStatus, Occurrence, When};
-use hub_ui::{ActiveStyle, Button, Icon, Scrolls, StyledText, daylight::Daylight, pt, region};
+use hub_ui::{ActiveStyle, Button, Icon, Scrolls, StyledText, daylight::Daylight, high, pt, region};
 use jiff::{
     SpanRelativeTo, Unit,
     civil::{Date, Time},
@@ -15,7 +15,7 @@ use crate::{
     drag::{self, Dragged, grab_in_days},
     layout::{self, Block},
     marks::marks,
-    month::{ROOM_FOR_FACES, event},
+    month::{event, room_for_faces},
     page::{CalendarPage, Tints, View},
     photos::{row, share, strip},
     pull::{self, Pull},
@@ -25,13 +25,27 @@ use crate::{
 };
 
 /// The height of an hour.
-pub const HOUR: f32 = 48.;
-pub const LABELS: f32 = 56.;
+pub fn hour_high() -> f32 {
+    pt(48.).into()
+}
+
+pub fn hours_wide() -> f32 {
+    pt(56.).into()
+}
+
 /// The same for a place elsewhere.
-const ELSEWHERE: f32 = 54.;
+fn elsewhere_wide() -> f32 {
+    pt(54.).into()
+}
+
 /// A day has to be this wide to show from when to when something is.
-const ROOM_FOR_ENDS: f32 = 130.;
-const LANE: f32 = 25.;
+fn room_for_ends() -> f32 {
+    pt(130.).into()
+}
+
+fn lane() -> f32 {
+    high(25.).into()
+}
 
 /// One day or a week, with its hours.
 pub fn draw(page: &CalendarPage, window: &mut Window, cx: &mut Context<CalendarPage>) -> AnyElement {
@@ -68,7 +82,7 @@ pub fn draw(page: &CalendarPage, window: &mut Window, cx: &mut Context<CalendarP
         _ => row(page, &days, (page.room.get().0 - labels(page)) / count as f32, window, cx),
     };
     let photos = photos.map(|photos| div().flex_none().ml(left).child(photos));
-    let mut strip = div().relative().flex().flex_none().ml(px(labels(page))).h(px(lanes as f32 * LANE + 10.));
+    let mut strip = div().relative().flex().flex_none().ml(px(labels(page))).h(px(lanes as f32 * lane() + 10.));
     for day in &days {
         strip = strip.child(whole_day(*day, cx));
     }
@@ -82,8 +96,8 @@ pub fn draw(page: &CalendarPage, window: &mut Window, cx: &mut Context<CalendarP
         strip = strip.child(
             div()
                 .absolute()
-                .top(px(4. + bar.lane as f32 * LANE))
-                .h(px(LANE - 3.))
+                .top(px(4. + bar.lane as f32 * lane()))
+                .h(px(lane() - 3.))
                 .left(relative(bar.from as f32 / count as f32))
                 .w(relative((bar.to - bar.from + 1) as f32 / count as f32))
                 .pl(px(if bar.continues_before { 0. } else { 3. }))
@@ -103,7 +117,7 @@ pub fn draw(page: &CalendarPage, window: &mut Window, cx: &mut Context<CalendarP
                         .text_color(if done { c.text_tertiary } else { c.text })
                         .children(circle(occurrence, 14., tint, cx))
                         .child(title.child(occurrence.title.clone()))
-                        .when(width > ROOM_FOR_FACES, |this| this.children(faces(page, occurrence, 17.)))
+                        .when(width > room_for_faces(), |this| this.children(faces(page, occurrence, 17.)))
                 } else {
                     event(("whole", bar.index), page, occurrence, tint, grab, cx)
                         .flex()
@@ -133,7 +147,7 @@ pub fn draw(page: &CalendarPage, window: &mut Window, cx: &mut Context<CalendarP
         .flex()
         .flex_none()
         .w_full()
-        .h(px(24. * HOUR))
+        .h(px(24. * hour_high()))
         .children(elsewhere)
         .child(hour_labels(page, &light, cx));
     for day in &days {
@@ -169,7 +183,7 @@ pub fn draw(page: &CalendarPage, window: &mut Window, cx: &mut Context<CalendarP
 
 /// How much of the page the hours take, with those of other places.
 pub fn labels(page: &CalendarPage) -> f32 {
-    LABELS + page.elsewhere.len() as f32 * ELSEWHERE
+    hours_wide() + page.elsewhere.len() as f32 * elsewhere_wide()
 }
 
 /// Whose hours are below: the other places with the time there, and the way to choose them.
@@ -187,7 +201,7 @@ fn clocks(page: &CalendarPage, cx: &mut Context<CalendarPage>) -> AnyElement {
             .justify_end()
             .items_end()
             .flex_none()
-            .w(px(ELSEWHERE))
+            .w(px(elsewhere_wide()))
             .pl(px(6.))
             .pr(px(4.))
             .pb(px(7.))
@@ -205,7 +219,9 @@ fn clocks(page: &CalendarPage, cx: &mut Context<CalendarPage>) -> AnyElement {
         .flex_none()
         .w(px(labels(page)))
         .children(places)
-        .child(div().flex().flex_none().items_end().justify_end().w(px(LABELS)).pr(px(4.)).pb(px(3.)).child(world))
+        .child(
+            div().flex().flex_none().items_end().justify_end().w(px(hours_wide())).pr(px(4.)).pb(px(3.)).child(world),
+        )
         .into_any_element()
 }
 
@@ -225,10 +241,10 @@ fn hours_elsewhere(page: &CalendarPage, index: usize, day: Date, cx: &mut Contex
         let is_late = !(7..22).contains(&time.hour());
         div()
             .absolute()
-            .top(px(hour as f32 * HOUR - 8.))
+            .top(px(hour as f32 * hour_high() - 8.))
             .right(px(16.))
-            .text_caption(&style)
-            .text_size(pt(11.))
+            .text_fine(&style)
+            .text_color(c.text_secondary)
             .when(is_late, |this| this.text_color(c.text_tertiary))
             .child(region().time(time.time()))
     });
@@ -237,7 +253,7 @@ fn hours_elsewhere(page: &CalendarPage, index: usize, day: Date, cx: &mut Contex
     div()
         .relative()
         .flex_none()
-        .w(px(ELSEWHERE))
+        .w(px(elsewhere_wide()))
         .h_full()
         .border_r_1()
         .border_color(c.divider)
@@ -267,7 +283,7 @@ fn heading(page: &CalendarPage, day: Date, cx: &mut Context<CalendarPage>) -> An
         .flex_none()
         .items_center()
         .justify_center()
-        .size(px(32.))
+        .size(pt(32.))
         .rounded_full()
         .text_subtitle(&style)
         .text_as_large_as(pt(18.))
@@ -291,9 +307,10 @@ fn heading(page: &CalendarPage, day: Date, cx: &mut Context<CalendarPage>) -> An
         facts.push(light.moon.name().to_owned());
         let facts = facts.join("  \u{b7}  ");
         // The weather matters more than the moon. This is what the hours and the date leave for both.
-        let room = page.room.get().0 - 290.;
-        let facts = Some(facts).filter(|facts| facts.chars().count() as f32 * 6.6 + 200. < room);
-        let room = room - facts.as_ref().map_or(0., |facts| facts.chars().count() as f32 * 6.6);
+        let room = page.room.get().0 - pt(290.).as_f32();
+        let width = |facts: &String| facts.chars().count() as f32 * pt(6.6).as_f32();
+        let facts = Some(facts).filter(|facts| width(facts) + 200. < room);
+        let room = room - facts.as_ref().map_or(0., width);
         return heading
             .px(px(10.))
             .child(number)
@@ -363,7 +380,7 @@ fn hour_labels(page: &CalendarPage, light: &Daylight, cx: &mut Context<CalendarP
     div()
         .relative()
         .flex_none()
-        .w(px(LABELS))
+        .w(px(hours_wide()))
         .h_full()
         .child(div().absolute().top_0().bottom_0().right(px(4.)).child(light.ribbon(
             0,
@@ -378,10 +395,10 @@ fn hour_labels(page: &CalendarPage, light: &Daylight, cx: &mut Context<CalendarP
                     let hidden = shows_today && (now - hour as f32).abs() < 0.28;
                     div()
                         .absolute()
-                        .top(px(hour as f32 * HOUR - 8.))
+                        .top(px(hour as f32 * hour_high() - 8.))
                         .right(px(16.))
-                        .text_caption(&style)
-                        .text_size(pt(11.))
+                        .text_fine(&style)
+                        .text_color(style.colors.text_secondary)
                         .when(hidden, |this| this.invisible())
                         .child(region().time(Time::constant(hour, 0, 0, 0)))
                 })
@@ -391,14 +408,13 @@ fn hour_labels(page: &CalendarPage, light: &Daylight, cx: &mut Context<CalendarP
             this.child(
                 div()
                     .absolute()
-                    .top(px(now * HOUR - 9.))
+                    .top(px(now * hour_high() - 9.))
                     .right(px(11.))
                     .px(px(5.))
                     .py(px(1.))
                     .rounded_full()
                     .bg(style.colors.critical)
-                    .text_caption(&style)
-                    .text_size(pt(11.))
+                    .text_fine(&style)
                     .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                     .text_color(if style.dark { gpui_kit::black() } else { gpui_kit::white() })
                     .child(region().time(page.now.time())),
@@ -449,7 +465,7 @@ fn column(
     let blocks = layout::blocks(visible.iter().enumerate(), day, &page.zone);
     let blocks: Vec<AnyElement> =
         blocks.into_iter().map(|block| draw_block(page, day, &visible[block.index], block, tints, cx)).collect();
-    let now = (f32::from(page.now.hour()) + f32::from(page.now.minute()) / 60.) * HOUR;
+    let now = (f32::from(page.now.hour()) + f32::from(page.now.minute()) / 60.) * hour_high();
 
     div()
         .id(SharedString::from(format!("column-{day}")))
@@ -489,7 +505,7 @@ fn draw_block(
     let over = page.zone.to_datetime(occurrence.ends_at) <= page.now;
     let tint = tints.of(occurrence, cx);
     let tint = if over { tint.faded(&style) } else { tint };
-    let height = block.height * 24. * HOUR;
+    let height = block.height * 24. * hour_high();
     let days = if page.view == View::Day { 1. } else { 7. };
     let whole_width = page.room.get().0 / days * block.width;
     let icon = page.icon(occurrence, 14.).map(|icon| icon.when(over, |this| this.opacity(0.6)));
@@ -500,7 +516,7 @@ fn draw_block(
     };
     let only_icon = icon.is_some() && whole_width < 64.;
     let width = whole_width - if icon.is_some() && !only_icon { 19. } else { 0. };
-    let wide = width > ROOM_FOR_ENDS;
+    let wide = width > room_for_ends();
     // Words are never broken into pieces. In a narrow block the end of the line is cut off instead.
     let longest = occurrence.title.split_whitespace().map(|word| word.chars().count()).max().unwrap_or(0);
     let words_fit = longest as f32 * 7.6 <= width - 30.;
@@ -525,31 +541,29 @@ fn draw_block(
             .whitespace_nowrap()
             .bg(tint.solid)
             .text_color(tint.on_solid)
-            .text_size(pt(11.))
-            .line_height(pt(16.))
+            .text_fine(&style)
             .font_weight(gpui_kit::FontWeight::SEMIBOLD)
             .child(time(occurrence.ends_at))
     });
-    let time = div().flex_none().truncate().text_size(pt(11.)).line_height(pt(15.)).opacity(0.8).child(
-        if height > 40. && wide {
-            format!("{} to {}", time(occurrence.starts_at), time(occurrence.ends_at))
-        } else {
-            time(occurrence.starts_at)
-        },
-    );
+    let time = div().flex_none().truncate().text_fine(&style).opacity(0.85).child(if height > 40. && wide {
+        format!("{} to {}", time(occurrence.starts_at), time(occurrence.ends_at))
+    } else {
+        time(occurrence.starts_at)
+    });
     let title = if one_line {
         // In a column it would grow downwards instead.
         crate::tint::name(&occurrence.title).when(height > 40., |this| this.flex_none())
     } else {
         // The last line that has room ends in dots, instead of being cut in half.
-        let lines = ((height - if name_only { 6. } else { 22. }) / 16.) as usize;
+        let line = style.metrics.caption.line.as_f32();
+        let lines = ((height - if name_only { 6. } else { 22. }) / line) as usize;
         div().min_w_0().text_ellipsis().line_clamp(lines.max(1)).child(occurrence.title.clone())
     };
-    let title = title.text_size(pt(12.5)).line_height(pt(16.)).font_weight(gpui_kit::FontWeight::SEMIBOLD);
+    let title = title.letters(style.metrics.caption).font_weight(gpui_kit::FontWeight::SEMIBOLD);
     let start = page.zone.to_datetime(occurrence.starts_at);
     let top = pull::minute(day, (block.top * 24. * 60.).round() as i64);
     let before = (top - start).total((Unit::Minute, SpanRelativeTo::days_are_24_hours())).unwrap_or_default() as i64;
-    let grab = move |at: Point<Pixels>| before + (f32::from(at.y) / HOUR * 60.) as i64;
+    let grab = move |at: Point<Pixels>| before + (f32::from(at.y) / hour_high() * 60.) as i64;
     let drawn = event(("block", block.index), page, occurrence, tint, grab, cx)
         .relative()
         .size_full()
@@ -584,7 +598,7 @@ fn draw_block(
                 })
                 .when(width > 44. && !name_only && (height > 40. || name_fits), |this| this.child(time))
                 .when(height > 78. && !occurrence.location.is_empty(), |this| {
-                    this.child(div().truncate().text_size(pt(11.)).opacity(0.8).child(occurrence.location.clone()))
+                    this.child(div().truncate().text_fine(&style).opacity(0.85).child(occurrence.location.clone()))
                 }),
         )
         .children(until);

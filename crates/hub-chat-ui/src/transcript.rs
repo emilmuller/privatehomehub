@@ -4,28 +4,26 @@
 use std::{
     collections::{HashMap, HashSet},
     ops::Range,
-    path::PathBuf,
     rc::Rc,
     sync::Arc,
     time::{Duration, Instant},
 };
 
-use base64::{Engine, engine::general_purpose::STANDARD};
 use futures::future::BoxFuture;
 use gpui_kit::base::motion::{MotionReveal, transition};
 use gpui_kit::component::text::{TextView, TextViewState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClipboardItem, Context, Div, Entity, EventEmitter, Image, ImageFormat, ObjectFit, SharedString,
-    Transformation, Window, div, img, percentage, px, svg,
+    AnyElement, App, ClipboardItem, Context, Div, ElementId, Entity, EventEmitter, ObjectFit, SharedString, Stateful,
+    Subscription, Transformation, Window, div, img, percentage, px, svg,
 };
-use hub_app::{Account, Loaded, failure, go_to_screen_called, online};
+use hub_app::{Account, Loaded, failure, go_to_screen_called, kept, online};
 use hub_client::{
     Session,
     protocol::{
         ai::{
-            Absence, AiEvent, Answer, Begun, Call, ChatAnswer, ChatStep, Content, Conversation, ConversationChange,
-            ConversationKind, ConversationState, Instead, Made, NewMessage, WaitsFor,
+            AiEvent, Answer, Begun, Call, ChatAnswer, ChatStep, Computer, Content, Conversation, ConversationChange,
+            ConversationKind, ConversationState, NewMessage, WaitsFor,
             computer::{CommandState, RunningCommand},
         },
         projects::Project,
@@ -35,8 +33,8 @@ use hub_client::{
 use hub_elements_ui::{Live, Program, Room, ready, with_figures};
 use hub_papers_ui::Suggestions;
 use hub_ui::{
-    ActiveStyle, AssistantIcon, Button, Coming, Icon, Kind, Notice, Scrolls, Style, StyledText, Tone, dialog_content,
-    high, open_beside, paper, pt, smooth,
+    ActiveStyle, AssistantIcon, Button, DetailRows, Icon, Kind, Notice, Scrolls, Style, StyledText, Tone,
+    dialog_content, high, open_beside, paper, smooth,
 };
 use jiff::Timestamp;
 use uuid::Uuid;
@@ -46,12 +44,17 @@ use crate::{
     bubble::{self, Side},
     changes::{self, Card, Lines, Resizes},
     code::{Code, Given},
-    exactly, hands, look,
+    exactly, hands,
+    how::How,
+    look,
+    made::{in_short, sent_in_full},
+    model_input::Of,
     motion::{FOLDING, appear, quick},
     places::{self, with_places},
     planned::{Planned, PlannedEvent},
     talk::{Built, Changed, Effect, Row, Said, Shot, Shown, Step, StepKind, StepState, Talk, Turn},
     terminal,
+    workplace::{Workplace, Workplaces},
     written::Writings,
 };
 
@@ -114,8 +117,9 @@ pub struct Transcript {
     /// When rows appeared that were not there from the beginning.
     born: HashMap<usize, Instant>,
     texts: HashMap<usize, Entity<TextViewState>>,
-    /// Where the AI works, if that is on this computer. Its answers lead to the files in there.
-    folder: Option<Arc<PathBuf>>,
+    /// Where the AI works. Its answers lead to the files in there.
+    folder: Option<Arc<Workplace>>,
+    _knows: Option<Subscription>,
     writings: Writings,
     /// The pieces of answers that were in view, by the calls that made them.
     pieces: HashMap<SharedString, Entity<Live>>,
@@ -123,13 +127,14 @@ pub struct Transcript {
     letters: HashMap<SharedString, Entity<Suggestions>>,
     /// The changes that the AI shows before it makes them, for as long as nobody has answered.
     planned: HashMap<Uuid, Entity<Planned>>,
+    /// How the answers came about that somebody looked into.
+    hows: HashMap<usize, Entity<How>>,
     /// What the AI did to files, by the number of its row.
     changes: HashMap<usize, (Arc<Changed>, Entity<Card>)>,
     /// The same for the steps that somebody looked into, and what the AI looked at there.
     lines: HashMap<SharedString, Rc<[(SharedString, Option<Lines>)]>>,
     /// What went into the steps that were opened, and what came out.
     written: HashMap<SharedString, Rc<Written>>,
-    pictures: HashMap<SharedString, Rc<[Arc<Image>]>>,
     opened: HashSet<Fold>,
     /// The row that is opening or closing, and since when.
     folding: Option<(usize, Instant)>,
@@ -304,6 +309,7 @@ impl Transcript {
         Self {
             within: None,
             behind: HashMap::new(),
+            hows: HashMap::new(),
             said_after: None,
             id,
             talk,
@@ -315,6 +321,7 @@ impl Transcript {
             born: HashMap::new(),
             texts: HashMap::new(),
             folder: None,
+            _knows: None,
             writings: Writings::default(),
             pieces: HashMap::new(),
             letters: HashMap::new(),
@@ -322,7 +329,6 @@ impl Transcript {
             changes: HashMap::new(),
             lines: HashMap::new(),
             written: HashMap::new(),
-            pictures: HashMap::new(),
             opened: HashSet::new(),
             folding: None,
             copied: None,
@@ -373,7 +379,6 @@ impl Transcript {
         let ai = Account::session(cx).ai();
         let answer = online(cx, async move { ai.conversation(id).await });
         self.loads += 1;
-        let coming = self.talk.ready().is_none().then(|| Coming::new(cx));
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| {
@@ -401,7 +406,6 @@ impl Transcript {
                 cx.emit(Moved::Loaded);
                 cx.notify();
             });
-            drop(coming);
         })
         .detach();
     }
@@ -538,11 +542,32 @@ impl Transcript {
         .detach();
     }
 
+    fn find_workplace(&mut self, cx: &mut Context<Self>) {
+        let computer = self.conversation().and_then(|conversation| conversation.computer.clone());
+        let folder = computer.map(|computer| Workplace::of(&computer, cx));
+        if folder.as_ref() == self.folder.as_deref() {
+            return;
+        }
+        if self._knows.is_none() && folder.as_ref().is_some_and(|folder| !folder.is_here) {
+            let known = Workplaces::known(cx);
+            self._knows = Some(cx.observe(&known, |this, _, cx| this.find_workplace(cx)));
+        }
+        self.folder = folder.map(Arc::new);
+        // More of the names in there are files now.
+        for row in &self.rows {
+            if let Row::Answer { number, text, .. } = row
+                && let Some(state) = self.texts.get(number)
+            {
+                let text = self.in_markdown(text);
+                state.update(cx, |state, cx| state.set_text(&text, cx));
+            }
+        }
+        cx.notify();
+    }
+
     /// Finds out what changed in the conversation and only touches that.
     fn arrange(&mut self, is_live: bool, cx: &mut Context<Self>) {
-        let computer = self.conversation().and_then(|conversation| conversation.computer.as_ref());
-        let folder = computer.filter(|computer| hands::is_here(computer, cx)).map(|computer| computer.folder.clone());
-        self.folder = folder.map(|folder| Arc::new(folder.into()));
+        self.find_workplace(cx);
         let (rows, dates) = self.talk.ready().map(Talk::dated_rows).unwrap_or_default();
         let same = |(a, b): &(&Row, &Row)| a == b;
         let start = rows.iter().zip(&self.rows).take_while(same).count();
@@ -572,6 +597,12 @@ impl Transcript {
                 }
                 _ => {}
             }
+        }
+        if is_live
+            && rows[start..new].iter().any(|row| matches!(row, Row::Changed { .. }))
+            && let Some(folder) = &self.folder
+        {
+            folder.look_again(cx);
         }
         // The box around a running command opens and closes.
         let runs = |rows: &[Row], index: usize| matches!(rows.get(index), Some(Row::Work { steps, .. }) if awaited(steps).is_some());
@@ -823,7 +854,10 @@ impl Transcript {
     /// What the AI did to files, with the way back.
     fn changed(&mut self, number: usize, changed: &Arc<Changed>, cx: &mut Context<Self>) -> AnyElement {
         let Some(id) = self.id else { return div().into_any_element() };
-        let computer = self.conversation().and_then(|conversation| conversation.computer.clone());
+        let now = self.conversation().and_then(|conversation| conversation.computer.clone());
+        // Whoever signs in again is another device, with the same folder.
+        let is_elsewhere = |on: &&Computer| now.as_ref().is_none_or(|now| now.folder != on.folder);
+        let computer = changed.on.as_ref().filter(is_elsewhere).cloned().or(now.clone());
         let (_, card) = self.changes.entry(number).or_insert_with(|| {
             let card = cx.new(|cx| Card::new(id, computer, changed, cx));
             cx.subscribe(&card, move |this, _, Resizes(since), cx| {
@@ -902,13 +936,8 @@ impl Transcript {
             Some(folder) => with_places(view, folder),
             None => view,
         };
-        let words = view
-            .selectable(true)
-            .stream_fade(is_writing)
-            .style(look::markdown(&style, cx))
-            .text_size(look::text_size(&style))
-            .line_height(look::line_height(&style))
-            .text_color(style.colors.text);
+        let words =
+            view.selectable(true).stream_fade(is_writing).style(look::markdown(&style, cx)).text_reading(&style);
         let copied = self.is_copied(&Copied::Answer(number));
         let copy = Button::icon_only(
             ("copy", number),
@@ -936,9 +965,9 @@ impl Transcript {
                         div()
                             .relative()
                             .min_w_0()
-                            .max_w(px(WIDTH))
+                            .max_w(bubble::widest(&style))
                             .child(bubble::background(Side::Ai, corners, 0., cx))
-                            .child(div().relative().px(px(16.)).py(px(11.)).child(words)),
+                            .child(div().relative().px(bubble::BESIDE).py(px(11.)).child(words)),
                     )
                     // There from the start, so that the text does not get narrower when it is done.
                     .when(self.within.is_none(), |this| {
@@ -999,15 +1028,9 @@ impl Transcript {
                 .enumerate()
                 .map(|(place, step)| self.step(index, Fold::TurnStep(number, place), false, step, window, cx))
                 .collect();
-            let made = in_full(&turn.made).into_iter().map(|words| {
-                div()
-                    .flex()
-                    .gap(px(12.))
-                    .child(Icon::Chip.size(px(14.)).mt(px(3.)).mx(px(1.)).text_color(c.text_tertiary))
-                    .child(div().flex_1().min_w_0().text_body(&style).text_color(c.text_secondary).child(words))
-            });
+            let how = div().pl(px(8.)).child(self.how(number, turn, cx));
             let all = div().w_full().flex().flex_col().pt(px(8.)).pb(px(4.)).children(steps);
-            let all = all.child(div().flex().flex_col().gap(px(8.)).children(made)).opacity(openness);
+            let all = all.child(how).opacity(openness);
             MotionReveal::new(("turn-steps", number), openness, all.into_any_element())
         });
         div()
@@ -1018,6 +1041,26 @@ impl Transcript {
             .child(div().ml(px(8.)).children(words))
             .children(more)
             .into_any_element()
+    }
+
+    fn how(&mut self, number: usize, turn: &Arc<Turn>, cx: &mut Context<Self>) -> Entity<How> {
+        if let Some(how) = self.hows.get(&number).filter(|how| how.read(cx).turn == *turn) {
+            return how.clone();
+        }
+        let of = match &self.within {
+            Some(InChat { chat, .. }) => Some(Of::Chat(*chat)),
+            None => self.id.map(Of::Conversation),
+        };
+        let turn = turn.clone();
+        let how = cx.new(|cx| How::new(turn, of, cx));
+        // It gets higher when the hub answers.
+        cx.observe(&how, |_, _, cx| {
+            cx.emit(Moved::Hold);
+            cx.notify();
+        })
+        .detach();
+        self.hows.insert(number, how.clone());
+        how
     }
 
     /// What the AI did, in one line that opens up.
@@ -1173,7 +1216,8 @@ impl Transcript {
     }
 
     fn has_more(&self, step: &Step) -> bool {
-        let is_known = !(step.input.is_empty() && step.output.is_empty() && step.changes.is_empty());
+        let is_known =
+            !(step.input.is_empty() && step.output.is_empty() && step.changes.is_empty() && step.sent.is_empty());
         // In a chat, what is behind a step comes when somebody wants to see it.
         step.kind != StepKind::Thinking && (is_known || (self.within.is_some() && !step.call.is_empty()))
     }
@@ -1248,14 +1292,17 @@ impl Transcript {
                 }
             }
         }
-        parts.extend(self.pictures_of(step).iter().map(|picture| {
-            let picture = img(picture.clone()).max_w_full().max_h(px(320.)).rounded(px(10.));
+        parts.extend(step.pictures.iter().map(|seen| {
+            let picture = img(seen.shot.picture.clone()).max_w_full().max_h(px(320.)).rounded(px(10.));
             div().flex().child(picture).into_any_element()
         }));
         for (name, lines) in self.lines_of(step, cx).iter() {
             let name = (step.changes.len() > 1).then(|| changes::path(name, cx));
             let lines = lines.as_ref().map(|lines| lines.draw(window, cx));
             parts.push(div().flex().flex_col().gap(px(4.)).children(name).children(lines).into_any_element());
+        }
+        if !step.sent.is_empty() {
+            parts.push(DetailRows::new().sent(sent_in_full(&step.sent)).into_any_element());
         }
         let links = div().flex().ml(px(-8.)).children(exactly).children(helper);
         Some(div().flex().flex_col().gap(px(6.)).children(parts).child(links))
@@ -1287,20 +1334,6 @@ impl Transcript {
             lines.collect()
         };
         self.lines.entry(step.call.clone()).or_insert_with(make).clone()
-    }
-
-    fn pictures_of(&mut self, step: &Step) -> Rc<[Arc<Image>]> {
-        if step.pictures.is_empty() {
-            return Rc::default();
-        }
-        let make = || {
-            let pictures = step.pictures.iter().filter_map(|picture| {
-                let bytes = STANDARD.decode(&picture.data).ok()?;
-                Some(Arc::new(Image::from_bytes(ImageFormat::from_mime_type(&picture.media_type)?, bytes)))
-            });
-            pictures.collect()
-        };
-        self.pictures.entry(step.call.clone()).or_insert_with(make).clone()
     }
 
     /// One step, as a point on a line from the first to the last one.
@@ -1396,7 +1429,7 @@ impl Transcript {
                 .flex()
                 .gap(px(12.))
                 .child(icon.size(px(16.)).mt(px(2.)).text_color(c.accent_text))
-                .child(div().flex_1().min_w_0().text_strong(&style).line_height(pt(22.)).child(question))
+                .child(div().flex_1().min_w_0().text_strong(&style).child(question))
         };
         let radius = style.metrics.card_radius;
         let card =
@@ -1444,25 +1477,24 @@ impl Transcript {
                     )
                     .into_any_element()
             }
+            Some(WaitsFor::Folder { question, computer }) => {
+                let choices = self.folders_to_choose(id, computer.as_deref(), cx);
+                let none = Answer::Deny { text: String::new() };
+                let none = Button::new("no-folder", "Skip")
+                    .kind(Kind::Subtle)
+                    .on_click(cx.listener(move |this, _, _, cx| this.answer(id, none.clone(), cx)));
+                card.child(head(Icon::Folder, question))
+                    .child(div().flex().flex_col().gap(px(8.)).children(choices))
+                    .child(div().flex().justify_end().child(none))
+                    .into_any_element()
+            }
             Some(WaitsFor::Question { question, details, choices }) => {
                 let choices: Vec<_> = choices
                     .into_iter()
                     .enumerate()
                     .map(|(place, choice)| {
                         let words = SharedString::from(choice.clone());
-                        div()
-                            .id(("choice", place))
-                            .flex()
-                            .items_center()
-                            .gap(px(12.))
-                            .px(px(14.))
-                            .min_h(px(42.))
-                            .rounded(px(12.))
-                            .border_1()
-                            .border_color(c.control_border)
-                            .bg(c.control)
-                            .hover(|this| this.bg(c.control_hover).border_color(c.accent_text.opacity(0.5)))
-                            .active(|this| this.bg(c.control_pressed))
+                        choice_row(("choice", place), &style)
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.answer(id, Answer::Text { text: choice.clone() }, cx);
                             }))
@@ -1470,8 +1502,7 @@ impl Transcript {
                     })
                     .collect();
                 let hint = if choices.is_empty() { "Type your reply below" } else { "Or type a reply below" };
-                let details = (!details.is_empty())
-                    .then(|| div().text_body(&style).text_color(c.text_secondary).line_height(pt(21.)).child(details));
+                let details = (!details.is_empty()).then(|| div().text_note(&style).child(details));
                 card.child(head(Icon::Assistant, question))
                     .children(details)
                     .when(!choices.is_empty(), |this| this.child(div().flex().flex_col().gap(px(8.)).children(choices)))
@@ -1480,6 +1511,74 @@ impl Transcript {
             }
             _ => div().into_any_element(),
         }
+    }
+
+    /// The folders that the person may mean, those on the computer first that the AI has in mind.
+    fn folders_to_choose(&self, call: Uuid, wanted: Option<&str>, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        const MOST_PROJECTS: usize = 3;
+        let style = cx.style();
+        let c = &style.colors;
+        let (ready, others) = hands::computers(cx);
+        let wanted = wanted.map(str::to_lowercase);
+        let is_wanted = |name: &str| wanted.as_ref().is_some_and(|wanted| *wanted == name.to_lowercase());
+        let names: HashMap<_, _> = ready.iter().map(|(id, _)| (*id, hands::own_name(*id, cx))).collect();
+        let rank = |id: &Uuid| !names.get(id).is_some_and(|name| is_wanted(name));
+        let row = |number: usize, icon: Icon, name: SharedString, note: SharedString| {
+            choice_row(("folder", number), &style)
+                .child(icon.size(px(16.)).flex_none().text_color(c.text_secondary))
+                .child(div().min_w_0().truncate().text_body(&style).child(name))
+                .child(div().flex_1())
+                .child(div().flex_none().text_caption(&style).text_color(c.text_secondary).child(note))
+        };
+        let known = kept::<Assistant>(cx).map(|assistant| {
+            let projects = assistant.read(cx).projects().filter(|project| !project.archived);
+            let mut known: Vec<_> = projects.filter_map(|project| project.computer.clone()).collect();
+            known.retain(|computer| names.contains_key(&computer.device_id));
+            known.sort_by_key(|computer| rank(&computer.device_id));
+            known.truncate(MOST_PROJECTS);
+            known
+        });
+        let mut rows = Vec::new();
+        for computer in known.unwrap_or_default() {
+            let (name, note) = (hands::name(&computer.folder), hands::on_which(&computer, cx));
+            let folder = computer.folder.clone();
+            rows.push(row(rows.len(), Icon::Folder, name, note).on_click(cx.listener(move |this, _, _, cx| {
+                this.use_folder(call, computer.device_id, folder.clone(), cx);
+            })));
+        }
+        let mut ready = ready;
+        ready.sort_by_key(|(id, _)| rank(id));
+        for (computer, name) in ready {
+            let icon = if computer == hands::here(cx) { Icon::Search } else { Icon::Laptop };
+            rows.push(row(rows.len(), icon, "Select a folder".into(), name).on_click(cx.listener(
+                move |_, _, window, cx| {
+                    let chosen = hands::pick_folder(computer, window, cx);
+                    cx.spawn(async move |this, cx| {
+                        let Some(folder) = chosen.await else { return };
+                        let _ = this.update(cx, |this, cx| this.use_folder(call, computer, folder, cx));
+                    })
+                    .detach();
+                },
+            )));
+        }
+        for (name, why) in others.into_iter().filter(|(name, _)| is_wanted(name)) {
+            let row = row(rows.len(), Icon::Laptop, name, why.into());
+            rows.push(row.on_click(|_, _, cx| hands::show_computers(cx)));
+        }
+        rows.into_iter().map(IntoElement::into_any_element).collect()
+    }
+
+    /// Answers with a folder as soon as its computer has it ready.
+    fn use_folder(&mut self, call: Uuid, computer: Uuid, folder: String, cx: &mut Context<Self>) {
+        let chosen = hands::choose(computer, folder, cx);
+        cx.spawn(async move |this, cx| {
+            let chosen = chosen.await;
+            this.update(cx, |this, cx| match chosen {
+                Ok(computer) => this.answer(call, Answer::Folder { computer }, cx),
+                Err(why) => Assistant::listening(cx).update(cx, |assistant, cx| assistant.fails(why, cx)),
+            })
+        })
+        .detach();
     }
 
     fn problem(&mut self, problem: SharedString, cx: &mut Context<Self>) -> AnyElement {
@@ -1511,6 +1610,24 @@ impl Transcript {
     }
 }
 
+/// One of several answers to choose from.
+fn choice_row(id: impl Into<ElementId>, style: &Style) -> Stateful<Div> {
+    let c = &style.colors;
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .gap(px(12.))
+        .px(px(14.))
+        .min_h(px(42.))
+        .rounded(px(12.))
+        .border_1()
+        .border_color(c.control_border)
+        .bg(c.control)
+        .hover(|this| this.bg(c.control_hover).border_color(c.accent_text.opacity(0.5)))
+        .active(|this| this.bg(c.control_pressed))
+}
+
 /// An email that wants to go out, the way a mail program shows it: who and what about on top, then what it says.
 fn email(whole: &str, style: &Style) -> Div {
     let c = &style.colors;
@@ -1540,15 +1657,7 @@ fn email(whole: &str, style: &Style) -> Div {
                 .text_caption(style)
                 .children(lines.collect::<Vec<_>>()),
         )
-        .child(
-            div()
-                .px(px(14.))
-                .py(px(12.))
-                .text_body(style)
-                .line_height(pt(21.))
-                .text_color(c.text)
-                .child(text.trim_end().to_owned()),
-        )
+        .child(div().px(px(14.)).py(px(12.)).text_reading(style).child(text.trim_end().to_owned()))
 }
 
 /// The command that the AI waits for right now.
@@ -1574,7 +1683,7 @@ pub fn said_bubble(
     let pictures = (!said.pictures.is_empty()).then(|| {
         // One is large enough to see what it is, and several stand next to each other.
         let (widest, highest) = if said.pictures.len() == 1 { (280., 320.) } else { (150., 150.) };
-        let shots = said.pictures.iter().map(move |Shot { picture, shape }| {
+        let shots = said.pictures.iter().map(move |Shot { picture, shape, .. }| {
             let width = f32::min(widest, highest * shape);
             div()
                 .flex_none()
@@ -1626,10 +1735,10 @@ pub fn said_bubble(
     div()
         .relative()
         .min_w_0()
-        .max_w(px(bubble::WIDEST))
+        .max_w(bubble::widest(&style))
         .when(is_faint, |this| this.opacity(0.7))
         .child(bubble::background(Side::Mine, bubble::corners(Side::Mine, shape.opens, shape.closes), 0., cx))
-        .child(div().relative().px(px(15.)).py(px(9.)).children(pictures).children(files).children(words))
+        .child(div().relative().px(bubble::BESIDE).py(px(8.)).children(pictures).children(files).children(words))
 }
 
 /// The small words under a message.
@@ -1639,7 +1748,6 @@ pub fn under(words: impl IntoElement, cx: &App) -> AnyElement {
         .px(px(8.))
         .pt(px(5.))
         .text_caption(&style)
-        .text_size(pt(11.5))
         .text_color(style.colors.text_tertiary)
         .child(words)
         .into_any_element()
@@ -1747,94 +1855,6 @@ fn shortened(cx: &App) -> impl IntoElement + use<> {
         .child(line())
         .child("Earlier messages were summarized")
         .child(line())
-}
-
-/// Which model it was, how long it took and what it cost, in a few words.
-fn in_short(made: &[Made]) -> Option<SharedString> {
-    let mut names: Vec<&str> = Vec::new();
-    for one in made {
-        if !names.contains(&one.by.name.as_str()) {
-            names.push(&one.by.name);
-        }
-    }
-    if names.is_empty() {
-        return None;
-    }
-    let place = if made.iter().all(|one| one.by.at_home) { " (local)" } else { "" };
-    let who = match made.iter().rev().find_map(|one| Some((&one.by.name, one.instead.as_ref()?))) {
-        Some((standin, instead)) => format!("{standin}{place}, fallback for {}", instead.of),
-        None => format!("{}{place}", names.join(" and ")),
-    };
-    let seconds = made.iter().map(|one| one.milliseconds).sum::<u64>().div_ceil(1000);
-    let time = if seconds < 90 { format!("{seconds} s") } else { format!("{} min", (seconds + 30) / 60) };
-    let mut words = format!("{who} · {time}");
-    let dollars = made.iter().map(|one| one.dollars).sum::<f64>();
-    if dollars > 0. {
-        words.push_str(&format!(" · {}", price(dollars)));
-    }
-    Some(words.into())
-}
-
-fn price(dollars: f64) -> String {
-    if dollars < 0.01 { "less than $0.01".into() } else { format!("${dollars:.2}") }
-}
-
-/// The same for each model, with everything there is to know.
-fn in_full(made: &[Made]) -> Vec<SharedString> {
-    let mut all: Vec<(Made, usize)> = Vec::new();
-    for one in made {
-        match all.iter_mut().find(|(sum, _)| sum.by == one.by) {
-            Some((sum, times)) => {
-                sum.dollars += one.dollars;
-                sum.read += one.read;
-                sum.remembered += one.remembered;
-                sum.written += one.written;
-                sum.milliseconds += one.milliseconds;
-                *times += 1;
-            }
-            None => all.push((one.clone(), 1)),
-        }
-    }
-    let words = |(sum, times): (Made, usize)| {
-        let place = if sum.by.at_home { "local" } else { "cloud" };
-        let times = if times == 1 { "1 request".to_owned() } else { format!("{times} requests") };
-        let cost = if sum.dollars > 0. { format!("${:.4}", sum.dollars) } else { "free".into() };
-        let thousands = |count: u64| {
-            let digits = count.to_string();
-            let parts: Vec<&str> =
-                digits.as_bytes().rchunks(3).rev().filter_map(|part| str::from_utf8(part).ok()).collect();
-            parts.join("\u{202f}")
-        };
-        format!(
-            "{} ({}), {}, {place}. {times}. Input: {} tokens ({} cached). Output: {} tokens. Cost: {cost}.",
-            sum.by.name,
-            sum.by.model,
-            sum.by.provider,
-            thousands(sum.read),
-            thousands(sum.remembered),
-            thousands(sum.written),
-        )
-        .into()
-    };
-    let why = made.iter().filter_map(|one| one.instead.as_ref()).map(why_absent);
-    let mut whys: Vec<SharedString> = Vec::new();
-    for why in why {
-        if !whys.contains(&why) {
-            whys.push(why);
-        }
-    }
-    whys.into_iter().chain(all.into_iter().map(words)).collect()
-}
-
-fn why_absent(Instead { of, why }: &Instead) -> SharedString {
-    match why {
-        Absence::Unreachable => format!("{of} didn't respond."),
-        Absence::NoCredit => format!("The account for {of} is out of credit."),
-        Absence::KeyRefused => format!("The provider of {of} rejected the API key."),
-        Absence::LimitReached => format!("{of} is paused because you've reached this month's limit."),
-        Absence::Failed => format!("{of} couldn't continue this chat."),
-    }
-    .into()
 }
 
 /// A conversation to look at in a window of its own.

@@ -8,7 +8,7 @@ use hub_calendar_ui::{board::faces, show_family};
 use hub_client::protocol::front::{HomeKind, HomePlaced, HomeSize, HomeThing};
 use hub_day_ui::{day_line, in_words, private_tile};
 use hub_files_ui::PhotoOfTheDay;
-use hub_ui::{ActiveStyle, Icon, Outlook, StyledText, Tile, outlook, pt, sign, tile_words, wide};
+use hub_ui::{ActiveStyle, Icon, Outlook, StyledText, Tile, outlook, sign, tile_words, wide};
 use jiff::ZonedDateTime;
 
 use super::{Home, INNER, NARROW, SLIM, Up, WIDE};
@@ -94,13 +94,12 @@ impl Home {
                     .on_click(|_, _, cx| go_to(WEATHER, cx))
             });
         let brief = self.today.read(cx).brief();
-        let (letters, height) = if is_large { (16., 24.) } else { (14., 21.) };
+        let letters = if is_large { style.metrics.reading } else { style.metrics.body };
         // Its line is there before it is, because it comes a moment later and nothing should move for it.
         let brief = div()
             .max_w(wide(680.))
-            .min_h(pt(height))
-            .text_size(pt(letters))
-            .line_height(pt(height))
+            .min_h(letters.line)
+            .letters(letters)
             .children((!brief.pieces.is_empty()).then(|| in_words(brief, style.colors.text)));
         div()
             .flex()

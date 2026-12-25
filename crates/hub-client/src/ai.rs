@@ -1,13 +1,12 @@
 use futures::Stream;
 use hub_protocol::{
     RestorePoint,
+    activity::ModelRequest,
     ai::{
         AiEvent, AiOffer, AiProvider, AiSettings, AiSpending, AiStatus, AiTrouble, Answer, AutonomySettings, Begun,
-        ChatStep, ChooseModel, ComputerCall, ComputerReady, ComputerResult, Content, Conversation, ConversationChange,
-        ConversationDetails, FirstWords, HouseholdAutonomy, Ideas, LookedAround, NewConversation, NewMessage, NewTask,
-        Notification, Permission, Preview, Queued, Schedule, ScheduleChange, Skill, SkillGoBack, SkillName,
-        SkillVersion, Undone,
-        computer::{ComputerNews, RunningCommand},
+        ChatStep, ChooseModel, Content, Conversation, ConversationChange, ConversationDetails, FirstWords,
+        HouseholdAutonomy, Ideas, LookedAround, NewConversation, NewMessage, NewTask, Notification, Permission,
+        Preview, Queued, Schedule, ScheduleChange, Skill, SkillGoBack, SkillName, SkillVersion, Undone,
     },
     projects::{AddThings, NewProject, Project, ProjectChange, ProjectThing},
     screens::{Look, Touch},
@@ -89,6 +88,11 @@ impl Ai {
         self.get(&format!("/conversations/{id}")).await
     }
 
+    /// Exactly what a model got to read for one answer.
+    pub async fn model_request(&self, conversation: Uuid, answer: Uuid) -> Result<ModelRequest, Error> {
+        self.get(&format!("/conversations/{conversation}/answers/{answer}/request")).await
+    }
+
     /// Shows a piece of an answer, after doing something with it if there is something to do. It is known by the call
     /// that made it.
     pub async fn piece(&self, conversation: Uuid, call: &str, touch: &Touch) -> Result<Look, Error> {
@@ -100,6 +104,11 @@ impl Ai {
     /// not found once somebody has joined who was not there for it.
     pub async fn chat_step(&self, chat: Uuid, call: &str) -> Result<ChatStep, Error> {
         self.0.get(&format!("/chats/{chat}/ai/steps/{call}")).await
+    }
+
+    /// Like [`Ai::model_request`], for an answer in a chat between people. The same limits as for [`Ai::chat_step`].
+    pub async fn chat_model_request(&self, chat: Uuid, answer: Uuid) -> Result<ModelRequest, Error> {
+        self.0.get(&format!("/chats/{chat}/ai/answers/{answer}/request")).await
     }
 
     /// Like [`Ai::piece`], for an answer in a chat between people. The same limits as for [`Ai::chat_step`].
@@ -190,25 +199,6 @@ impl Ai {
     /// What a change that waits for an answer would do by now. `clock_24` says how whoever looks writes times.
     pub async fn preview(&self, call: Uuid, clock_24: bool) -> Result<Preview, Error> {
         self.get(&format!("{}&clock_24={clock_24}", here(&format!("/calls/{call}/preview")))).await
-    }
-
-    /// Says that this computer can work, and returns what is waiting for it.
-    pub async fn computer_ready(&self, running: Vec<Uuid>) -> Result<Vec<ComputerCall>, Error> {
-        self.post("/computer/ready", &ComputerReady { running }).await
-    }
-
-    pub async fn computer_result(&self, call: Uuid, result: &ComputerResult) -> Result<(), Error> {
-        self.post(&format!("/calls/{call}/result"), result).await
-    }
-
-    /// Says how a command on this computer is getting on.
-    pub async fn computer_runs(&self, command: &RunningCommand) -> Result<(), Error> {
-        self.post("/computer/commands", command).await
-    }
-
-    /// Something happened on this computer that a conversation should know.
-    pub async fn computer_news(&self, conversation: Uuid, news: &ComputerNews) -> Result<(), Error> {
-        self.post(&format!("/conversations/{conversation}/news"), news).await
     }
 
     pub async fn schedules(&self) -> Result<Vec<Schedule>, Error> {
@@ -313,11 +303,11 @@ impl Ai {
         self.post(&format!("/restore-points/{restore_point}/restore"), &()).await
     }
 
-    async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, Error> {
+    pub(crate) async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, Error> {
         self.0.get(&format!("/ai{path}")).await
     }
 
-    async fn post<T: DeserializeOwned>(&self, path: &str, body: &impl Serialize) -> Result<T, Error> {
+    pub(crate) async fn post<T: DeserializeOwned>(&self, path: &str, body: &impl Serialize) -> Result<T, Error> {
         self.0.post(&format!("/ai{path}"), body).await
     }
 

@@ -10,7 +10,7 @@ mod release;
 mod source;
 
 pub use key::{Fingerprint, ReleaseKey};
-pub use package::{Package, Part, fingerprint, pack, unpack};
+pub use package::{Package, Part, fingerprint, pack, unpack, unpack_from};
 pub use release::{Release, Sealed};
 pub use semver::Version;
 pub use source::{RELEASE_FILE, Source, save};

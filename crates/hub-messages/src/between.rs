@@ -38,7 +38,7 @@ use uuid::Uuid;
 use crate::{
     GuestWish, Messages, MessagesError, PAGE, Result, Sender,
     calls::FarJoin,
-    chats::{Copied, LetterRow, MEMBERS, MemberRow, hold_archives, members_of, put_copy, put_letter, touch},
+    chats::{Copied, LetterRow, MEMBERS, MemberRow, hold, hold_archives, members_of, put_copy, put_letter, touch},
     hub_key,
     now::{Now, Queues},
     routes::LARGEST_LETTER,
@@ -315,6 +315,15 @@ impl Messages {
         known.push(here);
         let forgotten = async {
             let mut tx = self.0.pool.begin().await?;
+            let ended: Vec<Uuid> = sqlx::query_scalar(
+                "select id from chats where keeper <> all($1)
+                 union select chat from members where home <> all($1)
+                 union select chat from visitors where home <> all($1)",
+            )
+            .bind(&known)
+            .fetch_all(&mut *tx)
+            .await?;
+            hold(&mut tx, &ended).await?;
             sqlx::query("delete from chats where keeper <> all($1)").bind(&known).execute(&mut *tx).await?;
             sqlx::query("delete from identities where home <> all($1)").bind(&known).execute(&mut *tx).await?;
             let lonely: Vec<Uuid> = sqlx::query_scalar(
@@ -932,12 +941,14 @@ impl Messages {
 
 // What other hubs can ask
 
-pub fn between_homes<S>() -> Router<S>
-where
-    S: Clone + Send + Sync + 'static,
-    Homes: FromRef<S>,
-    Messages: FromRef<S>,
-{
+/// What the routes for other homes work with.
+#[derive(Clone, FromRef)]
+struct BetweenHomesState {
+    homes: Homes,
+    messages: Messages,
+}
+
+pub fn between_homes(homes: Homes, messages: Messages) -> Router {
     Router::new()
         .route("/chats", get(visited).post(start))
         .route("/chats/people", get(findable))
@@ -954,6 +965,7 @@ where
         .route("/chats/{id}/files/{file}/taken-back", post(taken_back))
         // The same as from an app, with a little around it.
         .layer(DefaultBodyLimit::max(LARGEST_LETTER + 64 * 1024))
+        .with_state(BetweenHomesState { homes, messages })
 }
 
 type Answer<T> = std::result::Result<T, ApiError>;

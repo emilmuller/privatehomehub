@@ -14,7 +14,7 @@ use hub_client::{
         mail::{Answer, AnswerInvitation, DayPlan, Guest, Invitation, InvitationState, ReplyIdea, Told},
     },
 };
-use hub_ui::{ActiveStyle, Avatar, Button, Field, Icon, Kind, StyledText, pt, region, smooth};
+use hub_ui::{ActiveStyle, Avatar, Button, Field, Icon, Kind, StyledText, region, smooth};
 use jiff::ZonedDateTime;
 use uuid::Uuid;
 
@@ -203,8 +203,8 @@ fn leaf(when: &When, is_open: bool, size: f32, cx: &App) -> Div {
                 .bg(band)
                 .flex()
                 .justify_center()
-                .text_size(pt(11.))
-                .line_height(pt(18.))
+                .py(px(1.))
+                .text_fine(&style)
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(on_band)
                 .child(day.strftime("%b").to_string()),
@@ -217,7 +217,7 @@ fn leaf(when: &When, is_open: bool, size: f32, cx: &App) -> Div {
                 .when(!is_open, |this| this.text_color(c.text_secondary))
                 .child(day.day().to_string()),
         )
-        .child(div().pb(px(4.)).text_caption(&style).text_size(pt(11.)).child(day.strftime("%a").to_string()))
+        .child(div().pb(px(4.)).text_fine(&style).text_color(c.text_secondary).child(day.strftime("%a").to_string()))
 }
 
 /// When it is, and when it was before that.

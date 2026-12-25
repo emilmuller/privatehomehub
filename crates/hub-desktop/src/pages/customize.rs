@@ -37,6 +37,9 @@ const LINE: Pixels = px(46.);
 /// How many changes there are to see before somebody asks for more.
 const FEW: usize = 8;
 
+const ONLY_YOU: &str = "Only you see these changes.";
+const FOR_EVERYONE: &str = "Everyone sees these changes.";
+
 /// The pages of the app and everything that was changed about it. What the AI can do here people can do as well.
 struct Customizing {
     wish: Entity<InputState>,
@@ -454,13 +457,14 @@ impl Customizing {
                     choose(&index, window, cx);
                 },
             )
+            .notes([ONLY_YOU, FOR_EVERYONE])
         });
         let reset = Button::new("reset", "Reset")
             .icon(Icon::Undo)
             .on_click(cx.listener(|this, _, _, cx| this.change(Arrangement { reset: true, ..Default::default() }, cx)));
         let words = match self.for_everyone {
-            true => "Everyone sees these changes.",
-            false => "Only you see these changes.",
+            true => FOR_EVERYONE,
+            false => ONLY_YOU,
         };
         let front = Icon::Named("screen").size(px(24.)).text_color(cx.style().colors.text_secondary);
         let actions = whose.map(IntoElement::into_any_element).into_iter().chain([reset.into_any_element()]);

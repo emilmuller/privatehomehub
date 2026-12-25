@@ -69,11 +69,7 @@ pub(crate) struct Changes {
 }
 
 /// Everything that other homes can ask for. `features` are the routes that features open for them.
-pub fn between_homes<S>(features: Router<S>) -> Router<S>
-where
-    S: Clone + Send + Sync + 'static,
-    Homes: FromRef<S>,
-{
+pub fn between_homes(homes: Homes, features: Router) -> Router {
     let own = Router::new()
         .route("/meet", post(meet))
         .route("/ready", post(ready))
@@ -83,7 +79,8 @@ where
         .route("/shared", get(shared))
         .route("/people", get(people))
         .route("/people/{id}/picture", get(picture))
-        .layer(DefaultBodyLimit::max(64 * 1024));
+        .layer(DefaultBodyLimit::max(64 * 1024))
+        .with_state(homes);
     Router::new().nest("/v1", own.merge(features)).fallback(async || ApiError::not_found())
 }
 

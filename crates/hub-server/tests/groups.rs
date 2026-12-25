@@ -16,7 +16,7 @@ use hub_client::{
         Audience, ChangeFile, Changed, Circle, Destination, NewAlbum, NewFolder, NewPlace, ProblemCode, SavePlace,
         calendar::*,
         changes::Change,
-        contacts::{Contact, Ways},
+        contacts::Contact,
         homes::{ALBUMS, CALENDARS, FILES, SCREENS, THINGS},
         screens::{Doing, Look, Part, Touch},
         search::Find,
@@ -127,14 +127,8 @@ async fn nobody_else_notices_a_surprise() {
     let memo = NewWikiMemo { of, text: "Leo is afraid of balloons".into() };
     let memo = emil.add_wiki_memo(&memo).await.unwrap();
 
-    let baker = Contact {
-        id: Uuid::now_v7(),
-        audience: of,
-        name: "Baker Olsen".into(),
-        about: "Makes the cake for Leo".into(),
-        birthday: None,
-        ways: Ways::default(),
-    };
+    let baker =
+        Contact { audience: of, name: "Baker Olsen".into(), about: "Makes the cake for Leo".into(), ..Contact::new() };
     emil.save_contact(&baker).await.unwrap();
 
     // Anna is in on it, and gets it right away.
@@ -156,7 +150,7 @@ async fn nobody_else_notices_a_surprise() {
     assert_eq!(emil.files(of, Some(presents.id), 0).await.unwrap().len(), 1);
     assert!(emil.albums().await.unwrap().iter().any(|one| one.id == album.id));
     assert!(emil.wiki_page(of, page).await.unwrap().text.starts_with("A telescope, the red one."));
-    assert_eq!(anna.wiki_memos(of, 0).await.unwrap()[0].text, "Leo is afraid of balloons");
+    assert_eq!(anna.wiki_memos(of, None).await.unwrap()[0].text, "Leo is afraid of balloons");
     until("Anna finds the party", || async {
         (finds(&anna, "party").await.contains(&"Party for Leo".to_owned())).then_some(())
     })

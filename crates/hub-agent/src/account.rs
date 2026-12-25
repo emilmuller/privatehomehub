@@ -3,7 +3,6 @@
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex, MutexGuard, RwLock},
-    time::Duration,
 };
 
 use hub_home::{Home, HomeError, PrivateHome, RestorePoints};
@@ -12,12 +11,12 @@ use hub_live::Listening;
 use hub_protocol::{
     self as protocol,
     ai::{
-        AiEvent, AutonomySettings, ComputerCall, ComputerResult, Conversation, ConversationKind, Draft, Queued,
-        computer::{CommandState, LOOK_AROUND, RunningCommand, Surroundings},
+        AiEvent, AutonomySettings, Conversation, ConversationKind, Draft, Queued,
+        computer::{CommandState, RunningCommand},
     },
 };
 use tokio::{
-    sync::{Notify, broadcast, oneshot, watch},
+    sync::{Notify, broadcast, watch},
     task::JoinHandle,
 };
 use uuid::Uuid;
@@ -27,14 +26,12 @@ use crate::{
     books::{Books, Letter},
     chat::Chat,
     clock,
+    computers::Computers,
     groups::{Group, Groups},
     happenings, initiative, minutes,
     standins::Candidate,
     tidy, timer, work,
 };
-
-/// A computer that is away for so long is off, or the app there is closed.
-const GONE_AFTER: Duration = Duration::from_secs(15);
 
 const MOST_COMMANDS: usize = 200;
 
@@ -82,23 +79,13 @@ pub struct Account {
     pub looking_around: tokio::sync::Mutex<()>,
     /// What this person has chosen, as it is in the books.
     pub autonomy: RwLock<AutonomySettings>,
-    events: broadcast::Sender<Event>,
+    events: broadcast::Sender<AiEvent>,
     workers: Mutex<HashMap<Uuid, Worker>>,
     drafts: Mutex<HashMap<Uuid, Draft>>,
-    /// Computers that are ready to work, with the number of their connections.
-    computers: Mutex<HashMap<Uuid, usize>>,
-    /// What the hub itself wants to know from a computer. Nobody else sees these calls.
-    asked: Mutex<HashMap<Uuid, oneshot::Sender<ComputerResult>>>,
+    pub computers: Computers,
     /// Commands that run on people's computers, with the device they run on.
     commands: Mutex<Vec<(Uuid, RunningCommand)>>,
     background: Mutex<Vec<JoinHandle<()>>>,
-}
-
-#[derive(Clone)]
-pub struct Event {
-    /// Set when it is only for one device.
-    pub device: Option<Uuid>,
-    pub event: AiEvent,
 }
 
 /// The task that works on one conversation. There is never more than one, so nothing has to be locked.
@@ -134,8 +121,7 @@ impl Account {
             events: broadcast::channel(1024).0,
             workers: Mutex::default(),
             drafts: Mutex::default(),
-            computers: Mutex::default(),
-            asked: Mutex::default(),
+            computers: Computers::default(),
             commands: Mutex::default(),
             background: Mutex::default(),
         });
@@ -238,14 +224,10 @@ impl Account {
     }
 
     pub fn emit(&self, event: AiEvent) {
-        let _ = self.events.send(Event { device: None, event });
+        let _ = self.events.send(event);
     }
 
-    pub fn emit_to(&self, device: Uuid, event: AiEvent) {
-        let _ = self.events.send(Event { device: Some(device), event });
-    }
-
-    pub fn listen(&self) -> broadcast::Receiver<Event> {
+    pub fn listen(&self) -> broadcast::Receiver<AiEvent> {
         self.events.subscribe()
     }
 
@@ -336,8 +318,9 @@ impl Account {
         let name = self.chosen(talk).await?;
         let settings = &self.hub.settings;
         Ok(match talk.kind {
-            // Nobody waits for it, and it reads a lot for a few sentences.
-            ConversationKind::Tidying => settings.tidying_line(name.as_deref()),
+            // Nobody waits for it, and it reads a lot for a few sentences. Once somebody wants what was suggested, it is a
+            // task, and the best one does it.
+            ConversationKind::Tidying | ConversationKind::Idea => settings.tidying_line(name.as_deref()),
             _ => settings.line(name.as_deref()),
         })
     }
@@ -428,75 +411,6 @@ impl Account {
         }
     }
 
-    pub fn computer_connected(self: &Arc<Self>, device: Uuid) -> Connected {
-        *lock(&self.computers).entry(device).or_default() += 1;
-        let account = self.clone();
-        tokio::spawn(async move { account.computer_changed(device).await });
-        Connected { account: self.clone(), device }
-    }
-
-    pub fn is_connected(&self, device: Uuid) -> bool {
-        lock(&self.computers).contains_key(&device)
-    }
-
-    /// Work that waits for a computer says so when it is off, and goes on when it is back.
-    async fn computer_changed(self: &Arc<Self>, device: Uuid) {
-        match self.books.waiting_for(device).await {
-            Ok(waiting) => waiting.into_iter().for_each(|conversation| self.nudge(conversation)),
-            Err(error) => tracing::warn!("Work that waits for a computer cannot be found: {error}"),
-        }
-    }
-
-    /// Commands end together with the app.
-    async fn computer_left(self: Arc<Self>, device: Uuid) {
-        // Connections break and come back all the time.
-        tokio::time::sleep(GONE_AFTER).await;
-        if self.is_connected(device) || self.hub.is_stopping() {
-            return;
-        }
-        let ended: Vec<RunningCommand> = {
-            let commands = lock(&self.commands);
-            let mine = commands.iter().filter(|(on, command)| *on == device && command.state == CommandState::Running);
-            mine.map(|(_, command)| RunningCommand { state: CommandState::Stopped, ..command.clone() }).collect()
-        };
-        ended.into_iter().for_each(|command| self.command(device, command));
-        self.computer_changed(device).await;
-    }
-
-    /// What lies in the folder of a conversation. None when the computer does not answer.
-    pub async fn look_around(&self, talk: &Conversation) -> Option<Surroundings> {
-        const LONGEST: Duration = Duration::from_secs(5);
-        let computer = talk.computer.as_ref().filter(|computer| self.is_connected(computer.device_id))?;
-        let (tell, told) = oneshot::channel();
-        let id = Uuid::now_v7();
-        lock(&self.asked).insert(id, tell);
-        let call = ComputerCall {
-            id,
-            conversation: talk.id,
-            call: String::new(),
-            answer: Uuid::nil(),
-            folder: computer.folder.clone(),
-            name: LOOK_AROUND.into(),
-            input: serde_json::json!({}),
-        };
-        self.emit_to(computer.device_id, AiEvent::ComputerCall { call });
-        let answer = tokio::time::timeout(LONGEST, told).await;
-        lock(&self.asked).remove(&id);
-        let result = answer.ok()?.ok().filter(|result| !result.failed)?;
-        serde_json::from_str(&result.output).ok()
-    }
-
-    /// Takes the answer to a question of the hub itself. Gives it back when nobody asked for it.
-    pub fn answered(&self, id: Uuid, result: ComputerResult) -> Option<ComputerResult> {
-        match lock(&self.asked).remove(&id) {
-            Some(tell) => {
-                let _ = tell.send(result);
-                None
-            }
-            None => Some(result),
-        }
-    }
-
     /// How a command is getting on, for everybody who looks at the conversation.
     pub fn command(&self, device: Uuid, command: RunningCommand) {
         let mut commands = lock(&self.commands);
@@ -519,6 +433,11 @@ impl Account {
         mine.map(|(_, command)| command.clone()).collect()
     }
 
+    pub fn commands_on(&self, device: Uuid) -> Vec<RunningCommand> {
+        let commands = lock(&self.commands);
+        commands.iter().filter(|(on, _)| *on == device).map(|(_, command)| command.clone()).collect()
+    }
+
     pub fn forget_commands(&self, conversation: Uuid) {
         lock(&self.commands).retain(|(_, command)| command.conversation != conversation);
     }
@@ -527,27 +446,6 @@ impl Account {
 pub fn queued(letters: Vec<Letter>) -> Vec<Queued> {
     let from_people = letters.into_iter().filter(|letter| !letter.notice);
     from_people.map(|letter| Queued { id: letter.id, content: letter.content }).collect()
-}
-
-/// A computer counts as connected for as long as this exists.
-pub struct Connected {
-    account: Arc<Account>,
-    device: Uuid,
-}
-
-impl Drop for Connected {
-    fn drop(&mut self) {
-        let mut computers = lock(&self.account.computers);
-        if let Some(count) = computers.get_mut(&self.device) {
-            *count -= 1;
-            if *count == 0 {
-                computers.remove(&self.device);
-                if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-                    runtime.spawn(self.account.clone().computer_left(self.device));
-                }
-            }
-        }
-    }
 }
 
 pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {

@@ -11,9 +11,11 @@ jobs:
       matrix:
         os: [windows-2025, macos-15]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       - run: cargo test -p hub-sandbox -- --nocapture --test-threads=1
       - if: always()
         run: cargo test -p hub-python -- --nocapture --test-threads=1
+      - if: always()
+        run: cargo test -p hub-local -- --test-threads=2

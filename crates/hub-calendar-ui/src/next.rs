@@ -3,7 +3,7 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{App, ClickEvent, Window, div, px};
 use hub_client::protocol::{Audience, Person, calendar::*};
-use hub_ui::{ActiveStyle, Avatar, Icon, Picture, StyledText, Tile, plate, pt, region, words_below};
+use hub_ui::{ActiveStyle, Avatar, Icon, Picture, StyledText, Tile, plate, region, words_below};
 use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
 
 use crate::{layout, open_event, tint::Tint, words};
@@ -99,7 +99,7 @@ pub(crate) fn line(index: usize, strong: bool, found: Found, now: &ZonedDateTime
         // Without a picture of its own it is a leaf of the calendar.
         None => {
             let day = now.time_zone().to_datetime(occurrence.starts_at).day();
-            div().text_strong(&style).text_size(pt(15.)).child(day.to_string()).into_any_element()
+            div().text_strong(&style).child(day.to_string()).into_any_element()
         }
     };
     let sign = plate(sign, Tint::of(&color, &style).solid.opacity(0.42));
@@ -163,6 +163,7 @@ pub mod tests {
         Occurrence {
             calendar: Default::default(),
             event: None,
+            audience: None,
             original: None,
             title: "Dentist".into(),
             when: When::Times {

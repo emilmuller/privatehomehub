@@ -10,8 +10,9 @@ use std::{
 use base64::{Engine, engine::general_purpose::STANDARD};
 use gpui_kit::{Image, ImageFormat, SharedString};
 use hub_client::protocol::{
+    activity::Sent,
     ai::{
-        self as protocol, AiEvent, AiPart, AnswerPart, Call, ChatAnswer, ChatStep, Content, Conversation,
+        self as protocol, AiEvent, AiPart, AnswerPart, Call, ChatAnswer, ChatStep, Computer, Content, Conversation,
         ConversationDetails, ConversationKind, ConversationState, Draft, Entry, EntryBody, Made, Queued, WaitsFor,
         computer::{ChangeKind, CommandState, FileChange, Picture, RunningCommand},
     },
@@ -75,6 +76,12 @@ pub struct Turn {
     pub steps: Vec<Step>,
     /// Each time a model was asked.
     pub made: Vec<Made>,
+    /// The last thing that a model wrote, by which the hub knows what it got to read for it.
+    pub last: Option<Uuid>,
+    /// What left the home, besides what the models read.
+    pub sent: Vec<Sent>,
+    /// What it may have changed.
+    pub deeds: Vec<Uuid>,
 }
 
 /// What the AI did to files between two things that somebody said.
@@ -83,6 +90,8 @@ pub struct Changed {
     /// The calls that did it, first to last.
     pub calls: Vec<SharedString>,
     pub files: Vec<ChangedFile>,
+    /// Where they are.
+    pub on: Option<Computer>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -93,14 +102,18 @@ pub struct ChangedFile {
     pub removed: usize,
     /// One for each time it was changed.
     pub diffs: Vec<SharedString>,
+    /// How it looks, if it is a picture.
+    pub shot: Option<Shot>,
 }
 
 impl Changed {
     pub fn by<'a>(steps: impl Iterator<Item = &'a Step>) -> Self {
         let mut calls = Vec::new();
         let mut files: BTreeMap<&str, ChangedFile> = BTreeMap::new();
+        let mut on = None;
         for step in steps.filter(|step| !step.changes.is_empty()) {
             calls.push(step.call.clone());
+            on = step.changed_on.clone().or(on);
             for change in step.changes.iter() {
                 let file = files.entry(&change.path).or_insert_with(|| ChangedFile {
                     path: change.path.clone().into(),
@@ -108,7 +121,10 @@ impl Changed {
                     added: 0,
                     removed: 0,
                     diffs: Vec::new(),
+                    shot: None,
                 });
+                let is_it = |seen: &&Seen| seen.file.as_ref().is_some_and(|file| *file == change.path);
+                file.shot = step.pictures.iter().find(is_it).map(|seen| seen.shot.clone());
                 file.kind = match (file.kind, change.kind) {
                     // What is new stays new, whatever was done to it afterwards.
                     (ChangeKind::Created, ChangeKind::Changed) => ChangeKind::Created,
@@ -120,7 +136,7 @@ impl Changed {
                 file.diffs.extend((!change.diff.is_empty()).then(|| change.diff.clone().into()));
             }
         }
-        Self { calls, files: files.into_values().collect() }
+        Self { calls, files: files.into_values().collect(), on }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -203,11 +219,13 @@ pub struct Said {
     pub is_sending: bool,
 }
 
-/// A picture that somebody sent, and its width divided by its height, so that it has its place before it is drawn.
+/// A picture, and its width divided by its height, so that it has its place before it is drawn.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Shot {
     pub picture: Arc<Image>,
     pub shape: f32,
+    /// In its own dots. Larger than that, it would only be blurry.
+    pub width: f32,
 }
 
 impl Shot {
@@ -216,7 +234,22 @@ impl Shot {
         let reader = image::ImageReader::new(Cursor::new(&bytes)).with_guessed_format().ok()?;
         let (width, height) = reader.into_dimensions().ok()?;
         let picture = Arc::new(Image::from_bytes(ImageFormat::from_mime_type(media_type)?, bytes));
-        Some(Self { picture, shape: width.max(1) as f32 / height.max(1) as f32 })
+        Some(Self { picture, shape: width.max(1) as f32 / height.max(1) as f32, width: width.max(1) as f32 })
+    }
+}
+
+/// A picture that the AI looked at.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Seen {
+    /// The file that it is, if it has just made one.
+    pub file: Option<SharedString>,
+    pub shot: Shot,
+}
+
+impl Seen {
+    fn read(picture: Picture) -> Option<Self> {
+        let shot = Shot::read(&picture.media_type, &picture.data)?;
+        Some(Self { file: picture.file.map(SharedString::from), shot })
     }
 }
 
@@ -238,11 +271,14 @@ pub struct Step {
     pub given: Arc<Value>,
     pub output: SharedString,
     /// What the AI looked at.
-    pub pictures: Arc<[Picture]>,
+    pub pictures: Arc<[Seen]>,
     /// What it did to files on somebody's computer.
     pub changes: Arc<[FileChange]>,
+    pub changed_on: Option<Computer>,
     /// The command that it started there, while it runs.
     pub command: Option<Arc<RunningCommand>>,
+    /// What left the home with it.
+    pub sent: Arc<[Sent]>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -414,7 +450,8 @@ enum Piece {
     Notice(SharedString, Option<SharedString>),
     Interrupted,
     Shortened,
-    Made(Made),
+    /// With what the model wrote.
+    Made(Made, Option<Uuid>),
 }
 
 pub struct Talk {
@@ -442,9 +479,12 @@ pub struct Talk {
 struct Came {
     output: SharedString,
     has_failed: bool,
-    pictures: Arc<[Picture]>,
+    pictures: Arc<[Seen]>,
     changes: Arc<[FileChange]>,
+    changed_on: Option<Computer>,
     paper: Option<Uuid>,
+    sent: Arc<[Sent]>,
+    deed: Option<Uuid>,
 }
 
 /// What an event did to a conversation.
@@ -562,7 +602,7 @@ impl Talk {
                 AnswerPart::Unknown(_) => {}
             }
         }
-        talk.pieces.extend(answer.made.clone().map(Piece::Made));
+        talk.pieces.extend(answer.made.clone().map(|made| Piece::Made(made, answer.entry)));
         talk
     }
 
@@ -578,6 +618,7 @@ impl Talk {
         }
         if let Some(came) = self.results.get_mut(step) {
             came.output = found.output.clone().unwrap_or_default().into();
+            (came.sent, came.deed) = (found.sent.clone().into(), found.deed);
         }
     }
 
@@ -681,15 +722,17 @@ impl Talk {
             }
             EntryBody::Ai { parts, interrupted, made } => {
                 self.pieces.extend(parts.into_iter().filter_map(piece));
-                self.pieces.extend(made.map(Piece::Made));
+                self.pieces.extend(made.map(|made| Piece::Made(made, Some(entry.id))));
                 if interrupted {
                     self.pieces.push(Piece::Interrupted);
                 }
             }
-            EntryBody::Result { call, output, failed, pictures, changes, paper } => {
+            EntryBody::Result { call, output, failed, pictures, changes, changed_on, paper, sent, deed } => {
                 self.commands.retain(|started_by, command| *started_by != call || command.in_background);
-                let (pictures, changes) = (pictures.into(), changes.into());
-                let came = Came { output: output.into(), has_failed: failed, pictures, changes, paper };
+                let pictures = pictures.into_iter().filter_map(Seen::read).collect();
+                let changes = changes.into();
+                let (output, sent) = (output.into(), sent.into());
+                let came = Came { output, has_failed: failed, pictures, changes, changed_on, paper, sent, deed };
                 self.results.insert(call, came);
             }
             EntryBody::Summary { .. } => self.pieces.push(Piece::Shortened),
@@ -728,6 +771,8 @@ impl Talk {
                         }
                         None => (Came::default(), StepState::Running),
                     };
+                    rows.turn.sent.extend(came.sent.iter().cloned());
+                    rows.turn.deeds.extend(came.deed.filter(|deed| !rows.turn.deeds.contains(deed)));
                     let step = Step {
                         kind: *kind,
                         title: title.clone(),
@@ -738,7 +783,9 @@ impl Talk {
                         output: came.output,
                         pictures: came.pictures,
                         changes: came.changes,
+                        changed_on: came.changed_on,
                         command: self.commands.get(id).cloned(),
+                        sent: came.sent,
                     };
                     if state == StepState::Done
                         && self.results.contains_key(id)
@@ -760,7 +807,10 @@ impl Talk {
                     }
                     rows.step(step);
                 }
-                Piece::Made(made) => rows.turn.made.push(made.clone()),
+                Piece::Made(made, wrote) => {
+                    rows.turn.made.push(made.clone());
+                    rows.turn.last = *wrote;
+                }
                 Piece::Notice(text, Some(report)) => {
                     rows.finish();
                     // The rest of what happens by itself are commands on somebody's computer.
@@ -846,7 +896,10 @@ impl Talk {
 
     fn waiting(&self) -> impl Iterator<Item = &Call> {
         let is_for_people = |waits_for: &WaitsFor| match waits_for {
-            WaitsFor::Approval { .. } | WaitsFor::Question { .. } | WaitsFor::Preview { .. } => true,
+            WaitsFor::Approval { .. }
+            | WaitsFor::Question { .. }
+            | WaitsFor::Folder { .. }
+            | WaitsFor::Preview { .. } => true,
             WaitsFor::Computer { .. } => false,
         };
         self.calls.iter().filter(move |call| call.waits_for.as_ref().is_some_and(is_for_people))
@@ -1033,8 +1086,8 @@ impl StepKind {
             "agenda" => Self::Calendar,
             "describe_data" | "query" | "change_data" | "run_script" => Self::Data,
             "search_web" | "web_fetch" | "browser_open" | "browser_use" | "browser_look" => Self::Web,
-            "read_page" | "write_page" | "save_detail" | "save_skill" | "remove_skill" | "search" | "remember"
-            | "forget" | "read_conversation" => Self::Knowledge,
+            "read_page" | "write_page" | "leave_out" | "save_detail" | "save_skill" | "remove_skill" | "search"
+            | "remember" | "forget" | "read_conversation" => Self::Knowledge,
             "create_schedule" | "list_schedules" | "change_schedule" | "notify" => Self::Time,
             "open_screen" | "save_screen" | "remove_screen" => Self::Screen,
             "show" => Self::Showing,

@@ -4,29 +4,39 @@
 use std::net::IpAddr;
 
 use hub_protocol::ai::{
-    Freedom, WaitsFor,
-    computer::{Edit, FileAt, FindIn, FolderAt, LookAtCommand, NewFile, Program, StopCommand},
+    ConversationKind, Freedom, WaitsFor,
+    computer::{Edit, FileAt, FindIn, FolderAt, LookAtCommand, NewFile, Program, PythonScript, StopCommand},
     page::PageUse,
 };
 use reqwest::Url;
+use schemars::JsonSchema;
+use serde::Deserialize;
+use uuid::Uuid;
 
 use super::{
     Failure, Job, Output, Request, Work,
-    commands::{Reach, judge},
+    commands::{Judged, Reach, judge},
 };
 use crate::books::Talk;
 
 const ONLY_LOOKING: &str = "This folder is read-only: look and plan, but change nothing. Tell the person what you \
                             would do. They can allow changes with the menu below the conversation";
 
+const ONLY_DIRECTLY: &str = "Tools for the computer have to be called directly, not from a script";
+
 fn device(work: &Work) -> Option<WaitsFor> {
     work.talk.shown.computer.as_ref().map(|computer| WaitsFor::Computer { device_id: computer.device_id })
 }
 
-/// What is allowed for good counts for one folder on one computer.
+/// Stands for the folders that conversations have got for themselves.
+pub const OWN_FOLDERS: &str = "own";
+
+/// What is allowed for good counts for one folder on one computer, or for all that conversations have for themselves
+/// there. Nobody wants to allow the same again in every conversation.
 fn keys(work: &Work, what: &[String]) -> Vec<String> {
     let Some(computer) = &work.talk.shown.computer else { return vec![] };
-    what.iter().map(|what| format!("computer:{}:{}:{what}", computer.device_id, computer.folder)).collect()
+    let folder = if computer.is_own { OWN_FOLDERS } else { &computer.folder };
+    what.iter().map(|what| format!("computer:{}:{folder}:{what}", computer.device_id)).collect()
 }
 
 fn freedom(work: &Work) -> Freedom {
@@ -92,7 +102,10 @@ fn runs_by_itself(path: &str) -> bool {
 }
 
 fn to_run(work: &Work, input: &Program) -> Asked {
-    let judged = judge(&input.command);
+    may_run(work, judge(&input.command), &input.purpose, &input.command)
+}
+
+fn may_run(work: &Work, judged: Judged, purpose: &str, details: &str) -> Asked {
     let is_free = match judged.reach {
         Reach::Looks => true,
         Reach::Works => freedom(work) == Freedom::Everything,
@@ -104,17 +117,24 @@ fn to_run(work: &Work, input: &Program) -> Asked {
     if freedom(work) == Freedom::Look {
         return Err(Failure(format!("{ONLY_LOOKING}. Commands that only read work, such as `git log`")));
     }
-    let purpose = match input.purpose.trim().trim_end_matches('.') {
+    let purpose = match purpose.trim().trim_end_matches('.') {
         "" => String::new(),
         purpose => format!("{purpose}. "),
     };
     let more = if judged.reach == Reach::Far { " It affects more than this folder." } else { "" };
     let question = format!("{purpose}Allow this command on {}?{more}", place(work));
     let can_always = judged.reach != Reach::Far;
-    let kinds = judged.kinds.unwrap_or_else(|| vec![input.command.clone()]);
+    let kinds = judged.kinds.unwrap_or_else(|| vec![details.to_owned()]);
     let always = can_always.then(|| kinds.iter().map(|kind| format!("“{kind}”")).collect::<Vec<_>>().join(", "));
     let what: Vec<_> = kinds.iter().map(|kind| format!("run:{kind}")).collect();
-    Ok(Some(Request { keys: keys(work, &what), question, details: input.command.clone(), can_always, always }))
+    Ok(Some(Request { keys: keys(work, &what), question, details: details.into(), can_always, always }))
+}
+
+/// One without a folder gets one when it calls the first of these tools. Ideas only look, and whoever looks after the wiki
+/// has other work.
+fn works_with_files(talk: &Talk) -> bool {
+    talk.shown.computer.is_some()
+        || matches!(talk.shown.kind, ConversationKind::Chat | ConversationKind::Task | ConversationKind::Helper)
 }
 
 macro_rules! on_the_computer {
@@ -134,7 +154,7 @@ macro_rules! on_the_computer {
             }
 
             fn is_offered(talk: &Talk) -> bool {
-                talk.shown.computer.is_some()
+                works_with_files(talk)
             }
 
             async fn permission(work: &Work, input: &Self::Input) -> Asked {
@@ -147,7 +167,7 @@ macro_rules! on_the_computer {
             }
 
             async fn run(_: &Work, _: Self::Input) -> Result<Output, Failure> {
-                Err(Failure("Tools for the computer have to be called directly, not from a script".into()))
+                Err(Failure(ONLY_DIRECTLY.into()))
             }
         }
     };
@@ -235,6 +255,121 @@ on_the_computer!(
     },
     to_run
 );
+
+pub struct RunPython;
+
+impl Job for RunPython {
+    type Input = PythonScript;
+    const NAME: &'static str = "run_python";
+    const ABOUT: &'static str = "Runs a Python script on the computer of the person, in the folder of this conversation: \
+        draws pictures and charts, makes documents and spreadsheets, calculates, works through data. Python and the \
+        packages are installed automatically. You get what it prints, and you see the pictures that it saves. The person \
+        gets every file that it saves. It has no internet, and nobody can answer its questions.";
+    const CHANGES: bool = true;
+    const IS_ON_THE_COMPUTER: bool = true;
+
+    fn title(input: &Self::Input) -> String {
+        match input.purpose.trim().trim_end_matches('.') {
+            "" => "Running Python".into(),
+            purpose => purpose.into(),
+        }
+    }
+
+    fn is_offered(talk: &Talk) -> bool {
+        works_with_files(talk)
+    }
+
+    /// In the folder of a conversation it reaches nothing else, and what it does there can be undone.
+    async fn permission(work: &Work, input: &Self::Input) -> Asked {
+        if let Some(computer) = &work.talk.shown.computer
+            && computer.is_own
+            && work.account.has_sandbox(computer.device_id).await?
+        {
+            return Ok(None);
+        }
+        let judged = Judged { reach: Reach::Works, kinds: Some(vec!["python".into()]) };
+        may_run(work, judged, &input.purpose, &input.code)
+    }
+
+    fn waits_for(work: &Work, _: &Self::Input) -> Option<WaitsFor> {
+        device(work)
+    }
+
+    async fn run(_: &Work, _: Self::Input) -> Result<Output, Failure> {
+        Err(Failure(ONLY_DIRECTLY.into()))
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct ComputerInput {
+    /// The name of the computer. The one that this conversation works on when left out.
+    #[serde(default)]
+    computer: Option<String>,
+    /// Whether the work is in a folder that the person already has, such as the one of a program they are writing. Then
+    /// they choose it, and you get to know which one it is. Otherwise it is a new folder for this conversation.
+    #[serde(default)]
+    their_folder: bool,
+    /// What you need it for, in a sentence for the person.
+    why: String,
+}
+
+pub struct UseComputer;
+
+impl Job for UseComputer {
+    type Input = ComputerInput;
+    const NAME: &'static str = "use_computer";
+    const ABOUT: &'static str = "Changes where you work: on another computer of the person, or in a folder of theirs. From \
+        then on, all tools for files and commands work there. A new folder needs no question, and for one of theirs they \
+        only have to click.";
+    const CHANGES: bool = true;
+
+    fn title(input: &Self::Input) -> String {
+        match &input.computer {
+            Some(computer) => format!("Switching to {computer}"),
+            None => "Choosing a folder".into(),
+        }
+    }
+
+    fn is_offered(talk: &Talk) -> bool {
+        !talk.is_in_a_folder && works_with_files(talk)
+    }
+
+    fn waits_for(_: &Work, input: &Self::Input) -> Option<WaitsFor> {
+        let ComputerInput { computer, their_folder, why } = input;
+        their_folder.then(|| WaitsFor::Folder { question: why.clone(), computer: computer.clone() })
+    }
+
+    /// Nobody has to allow it, but nobody should be asked for a folder on a computer that isn't there either.
+    async fn permission(work: &Work, input: &Self::Input) -> Result<Option<Request>, Failure> {
+        named(work, input.computer.as_deref()).await.map(|_| None)
+    }
+
+    async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
+        let on = named(work, input.computer.as_deref()).await?;
+        let computer = work.account.give_folder(&work.talk, on).await?;
+        Ok(described(work.account.workplace(&work.talk, &computer).await?).into())
+    }
+}
+
+/// The computer that the AI means, if it names one.
+async fn named(work: &Work, name: Option<&str>) -> Result<Option<Uuid>, Failure> {
+    let Some(name) = name else { return Ok(None) };
+    let known = work.account.known_computers().await?;
+    let wanted = name.trim().trim_matches(['“', '”', '"']).to_lowercase();
+    if let Some(computer) = known.iter().find(|computer| computer.name.to_lowercase() == wanted) {
+        return Ok(Some(computer.id));
+    }
+    let names = known.iter().map(|computer| format!("“{}”", computer.name)).collect::<Vec<_>>().join(", ");
+    Err(Failure(match names.as_str() {
+        "" => format!("No computer of the person is called “{name}”. None of theirs is connected to the hub."),
+        names => format!("No computer of the person is called “{name}”. They have: {names}"),
+    }))
+}
+
+/// What the AI has to know about the place where it works from now on.
+pub fn described(place: Vec<(String, String)>) -> String {
+    place.into_iter().map(|(name, text)| format!("## {name}\n{text}")).collect::<Vec<_>>().join("\n\n")
+}
 
 on_the_computer!(
     LookAtRunning,

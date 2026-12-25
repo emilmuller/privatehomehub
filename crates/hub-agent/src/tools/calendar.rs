@@ -25,8 +25,7 @@ const MOST: usize = 250;
 
 #[derive(Deserialize, JsonSchema)]
 pub struct AgendaInput {
-    /// home for the calendars of the family, private for everything the person sees: those of the family, of their
-    /// groups and their own. The name of a group for its own ones together with those of the family.
+    /// home for the calendars of the family, private for those and all others that the person sees.
     database: Place,
     /// Such as 2026-12-24.
     #[schemars(with = "String")]
@@ -41,8 +40,7 @@ pub struct AgendaInput {
     /// Only what has this in its title or place.
     #[serde(default)]
     text: Option<String>,
-    /// True to also get the ids and dates of all special days, such as easter-sunday and full-moon. A calendar with the
-    /// content special_days shows them, and repeat can be relative to them.
+    /// Also the ids and dates of special days such as easter-sunday and full-moon, which repeat can be relative to.
     #[serde(default)]
     special_days: bool,
 }
@@ -52,10 +50,9 @@ pub struct LookAtAgenda;
 impl Job for LookAtAgenda {
     type Input = AgendaInput;
     const NAME: &'static str = "agenda";
-    const ABOUT: &'static str = "Shows what is on in the calendar between two days: every occurrence of what repeats, \
-        birthdays, public holidays, moon phases and what comes from calendars on the internet. Use it instead of SQL for every \
-        question about what happens when or who has time, and to check events you wrote. The table events alone only \
-        has the first day of what repeats.";
+    const ABOUT: &'static str = "Shows what is on in all calendars between two days, with everything that repeats, birthdays \
+        and holidays. For every question about when something is or who has time, and to check events you wrote. SQL only \
+        finds the first day of what repeats.";
 
     fn title(input: &Self::Input) -> String {
         match input.until.filter(|until| *until != input.from) {
@@ -166,11 +163,11 @@ async fn agenda(account: &Account, input: AgendaInput) -> Result<Output, Failure
         wanted.as_ref().is_none_or(|text| has(&occurrence.title, text) || has(&occurrence.location, text))
     };
     let all: Vec<&Occurrence> = found.agenda.occurrences.iter().filter(shown).collect();
-    let audience = |id: Uuid| {
-        let calendar = found.calendars.iter().find(|calendar| calendar.id == id);
-        calendar.map_or(Audience::Home, |calendar| calendar.audience)
+    let audience = |occurrence: &Occurrence| {
+        let calendar = found.calendars.iter().find(|calendar| calendar.id == occurrence.calendar);
+        occurrence.audience.or(calendar.map(|calendar| calendar.audience)).unwrap_or(Audience::Home)
     };
-    let secrecy: Secrecy = all.iter().map(|occurrence| audience(occurrence.calendar)).collect();
+    let secrecy: Secrecy = all.iter().map(|occurrence| audience(occurrence)).collect();
 
     let mut text = days(&all, input.from, &zone, |occurrence| {
         let id = occurrence.event.map(|id| {

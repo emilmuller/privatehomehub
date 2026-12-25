@@ -5,15 +5,17 @@ use std::time::{Duration, Instant};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnimationExt, AnyElement, App, Bounds, ClickEvent, Context, Div, ElementId, Entity, FontWeight, Hsla,
-    MouseMoveEvent, Pixels, Point, SharedString, Size, SpringAnimation, Subscription, WeakEntity, Window, WindowBounds,
-    canvas, div, fill, hsla, linear_color_stop, linear_gradient, point, px, size,
+    MouseMoveEvent, Pixels, Point, SharedString, Size, SpringAnimation, TimedTransformation, Transformation,
+    WeakEntity, Window, WindowBounds, canvas, div, fill, hsla, linear_color_stop, linear_gradient, point, px, size,
+    svg,
 };
 use hub_app::{app_id, go_to, plain_frame};
 use hub_call_in::Waiting;
 use hub_calls::{CallView, Caller, Devices, Ending, Person, Place, Stage, Trouble};
 use hub_ui::{
-    ActiveStyle, Avatar, Button, CAN_STAY_ON_TOP, Icon, Link, Picked, Sign, Style, StyledText, TitleBar,
-    app_window_options, by_night, colors_of, keep_on_top, motion::GLIDE, open_menu, pt, set_corner, set_title, smooth,
+    ActiveStyle, Avatar, Button, CAN_STAY_ON_TOP, Faces, Follows, GROUP, Icon, Link, Picked, Sign, Style, StyledText,
+    TitleBar, app_window_options, by_night, colors_of, high, keep_on_top, motion::GLIDE, open_menu, pt, set_corner,
+    set_title, smooth,
 };
 
 use crate::{
@@ -107,7 +109,7 @@ struct CallWindow {
     /// When and where the pointer moved last.
     moved: (Instant, Point<Pixels>),
     is_over_bar: bool,
-    _follows: [Subscription; 6],
+    _follows: Follows,
 }
 
 /// How large the row of buttons is. In a narrow window it is smaller, so that it never touches the edges.
@@ -215,9 +217,8 @@ impl CallWindow {
         });
         if let Some((call, other, people, invited, waiting)) = active {
             if other != self.other {
-                let person = other.person.filter(|_| other.group.is_none());
                 set_title(other.title(), window);
-                set_corner(Sign::Face { name: other.title().to_owned().into(), person }, window, cx);
+                set_corner(Sign::Face { name: other.title().to_owned().into(), person: other.face() }, window, cx);
                 self.other = other;
             }
             (self.people, self.invited, self.waiting) = (people, invited, waiting);
@@ -298,7 +299,7 @@ impl CallWindow {
             .flex()
             .items_center()
             .gap(px(8.))
-            .h(px(34.))
+            .h(high(34.))
             .pl(px(12.))
             .pr(px(4.))
             .rounded_full()
@@ -602,15 +603,19 @@ impl CallWindow {
             .relative()
             .flex_none()
             .size(wide)
-            .when(calling, |this| this.child(waves("calling", wide, gpui_kit::white(), Duration::from_millis(3200))))
+            .when(calling, |this| this.child(waves(wide, gpui_kit::white(), Duration::from_millis(3200))))
             .child(div().relative().child(Avatar::new(self.other.name.clone()).of(self.other.person).size(wide)))
     }
 
-    /// Everybody in a group who may come, as long as nobody is there.
-    fn faces(&self, wide: Pixels) -> Div {
+    /// The photo of a group or everybody who may come, as long as nobody is there.
+    fn faces(&self, wide: Pixels, cx: &App) -> Div {
         const MOST: usize = 5;
+        let group = Avatar::new(self.other.title().to_owned());
+        if let Some(chat) = self.other.face().filter(|chat| Faces::knows(*chat, cx)) {
+            return div().child(group.of(chat).size(wide).round(GROUP));
+        }
         if self.invited.is_empty() {
-            return div().child(Avatar::new(self.other.title().to_owned()).size(wide * 0.8));
+            return div().child(group.size(wide * 0.8));
         }
         let each = wide * if self.invited.len() > 2 { 0.6 } else { 0.8 };
         let faces = self.invited.iter().take(MOST).enumerate().map(|(turn, other)| {
@@ -635,7 +640,7 @@ impl CallWindow {
             let me = Other { name: "You".into(), ..Other::default() };
             let is_quiet = self.call.as_ref().is_some_and(|call| !call.giving.voice);
             let me = Sits { who: &me, is_quiet, speaks: false, lost: false, has_name };
-            return Some(tile(turn, me, picture, space).into_any_element());
+            return Some(tile(turn, me, picture, space, &cx.style()).into_any_element());
         };
         let sitting = person.seat.and_then(|seat| seen.others.iter().find(|it| it.seat == seat));
         let picture = sitting.filter(|_| person.giving.camera).and_then(|sitting| {
@@ -645,7 +650,7 @@ impl CallWindow {
         });
         let is_quiet = !person.giving.voice && person.seat.is_some();
         let sits = Sits { who: other, is_quiet, speaks: person.speaks, lost: person.lost, has_name };
-        Some(tile(turn, sits, picture, space).into_any_element())
+        Some(tile(turn, sits, picture, space, &cx.style()).into_any_element())
     }
 
     /// Everybody, side by side or next to a screen that somebody shares, and where that screen is.
@@ -681,7 +686,7 @@ impl CallWindow {
             let at = place.origin;
             let tile = div().absolute().left(at.x).top(at.y).w(place.size.width).h(place.size.height).child(tile);
             let is_last = hidden > 0 && turn + 1 == shown;
-            let tile = tile.when(is_last, |this| this.child(more(hidden)));
+            let tile = tile.when(is_last, |this| this.child(more(hidden, &cx.style())));
             Some(tile.into_any_element())
         });
         (screen, tiles.collect())
@@ -724,7 +729,7 @@ fn is_tiny(space: Size<Pixels>) -> bool {
 }
 
 /// How many more there are than those who can be seen.
-fn more(hidden: usize) -> Div {
+fn more(hidden: usize, style: &Style) -> Div {
     div()
         .absolute()
         .top(px(6.))
@@ -732,8 +737,7 @@ fn more(hidden: usize) -> Div {
         .px(px(7.))
         .rounded_full()
         .bg(hsla(0., 0., 0., 0.6))
-        .text_size(pt(12.))
-        .line_height(pt(18.))
+        .text_fine(style)
         .text_color(gpui_kit::white())
         .child(format!("+{hidden}"))
 }
@@ -744,7 +748,13 @@ fn radius(space: Size<Pixels>) -> Pixels {
 }
 
 /// A picture, or a face in front of its colors, and the name.
-fn tile(turn: usize, sits: Sits, picture: Option<AnyElement>, space: Size<Pixels>) -> impl IntoElement + use<> {
+fn tile(
+    turn: usize,
+    sits: Sits,
+    picture: Option<AnyElement>,
+    space: Size<Pixels>,
+    style: &Style,
+) -> impl IntoElement + use<> {
     let Sits { who, is_quiet, speaks, lost, has_name } = sits;
     let (is_tiny, round_by) = (is_tiny(space), radius(space));
     let quiet = Icon::Named("mic-off").size(px(14.)).plain().text_color(gpui_kit::white());
@@ -760,8 +770,7 @@ fn tile(turn: usize, sits: Sits, picture: Option<AnyElement>, space: Size<Pixels
         .py(px(2.))
         .rounded_full()
         .bg(hsla(0., 0., 0., 0.5))
-        .text_size(pt(if is_tiny { 11. } else { 13. }))
-        .line_height(pt(if is_tiny { 16. } else { 20. }))
+        .letters(if is_tiny { style.metrics.fine } else { style.metrics.caption })
         .text_color(gpui_kit::white())
         .when(is_quiet, |this| this.child(quiet))
         .when(has_name, |this| this.child(div().min_w_0().truncate().child(who.label())));
@@ -790,7 +799,7 @@ fn tile(turn: usize, sits: Sits, picture: Option<AnyElement>, space: Size<Pixels
         .justify_center()
         .rounded(round_by)
         .bg(hsla(0., 0., 0.04, 0.72))
-        .text_size(pt(if is_tiny { 11. } else { 14. }))
+        .letters(if is_tiny { style.metrics.fine } else { style.metrics.body })
         .text_color(gpui_kit::white())
         .child(words);
     let ring = if speaks && !lost { GREEN } else { hsla(0., 0., 1., 0.05) };
@@ -806,22 +815,30 @@ fn tile(turn: usize, sits: Sits, picture: Option<AnyElement>, space: Size<Pixels
         .child(div().absolute().inset_0().rounded(round_by).border_3().border_color(ring))
 }
 
-/// Rings that go out from a face.
-pub fn waves(id: &'static str, wide: Pixels, color: Hsla, each: Duration) -> impl IntoElement {
-    use gpui_kit::Animation;
-    let ring = move |turn: f32| {
-        let grown = wide * (1. + 0.62 * turn);
-        div()
-            .absolute()
-            .left((wide - grown) / 2.)
-            .top((wide - grown) / 2.)
-            .size(grown)
-            .rounded_full()
-            .bg(color.opacity(0.26 * (1. - turn).powi(2)))
+/// Rings that go out from a face. The graphics card moves them, so nothing around them is drawn again.
+pub fn waves(wide: Pixels, color: Hsla, each: Duration) -> impl IntoElement {
+    const RING: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><circle cx="12" cy="12" r="12"/></svg>"##;
+    /// How large one is in the end, next to the face.
+    const GROWN: f32 = 1.62;
+    let largest = wide * GROWN;
+    // `turn` is how far it is on its way.
+    let pose = |turn: f32| {
+        let grown = (1. + (GROWN - 1.) * turn) / GROWN;
+        Transformation::scale(size(grown, grown)).with_alpha(0.26 * (1. - turn).powi(2))
     };
-    div().absolute().inset_0().with_animation(ElementId::from(id), Animation::new(each).repeat(), move |this, t| {
-        this.child(ring(t)).child(ring((t + 0.5).fract()))
-    })
+    // The second one goes on where the first one starts anew, so that they look like many.
+    let rings = [(0., 0.5), (0.5, 1.)].map(|(from, to)| {
+        let goes = TimedTransformation::new(each / 2).from(pose(from)).to(pose(to));
+        svg()
+            .data(RING)
+            .absolute()
+            .left((wide - largest) / 2.)
+            .top((wide - largest) / 2.)
+            .size(largest)
+            .text_color(color)
+            .with_timed_transformation(goes)
+    });
+    div().absolute().inset_0().children(rings)
 }
 
 /// Colors that suit a face, as if a light behind it had them.
@@ -889,6 +906,7 @@ impl Render for CallWindow {
         let trouble: Vec<Trouble> =
             self.call.iter().flat_map(|call| call.trouble.clone()).filter(|_| self.goodbye.is_none()).collect();
         let is_small = self.is_small;
+        let style = cx.style();
         let row = Row::new(is_small, view.width);
         // A picture of one's own is a quarter as wide as the window, within reason.
         let tile_size = |ratio: f32| {
@@ -907,7 +925,7 @@ impl Render for CallWindow {
                 .justify_center()
                 .px(px(20.))
                 .bg(hsla(0., 0., 0.04, 0.68))
-                .text_size(pt(if is_small { 13. } else { 18. }))
+                .letters(if is_small { style.metrics.caption } else { style.metrics.subtitle })
                 .text_color(gpui_kit::white())
                 .child(words.clone())
         });
@@ -915,7 +933,6 @@ impl Render for CallWindow {
         // Once is enough.
         let beside_name = if gone.is_some() { SharedString::default() } else { words.clone() };
         by_night(cx, |cx| {
-            let style = cx.style();
             let c = &style.colors;
             let name = SharedString::from(self.other.title().to_owned());
             let change = if is_small { "Expand" } else { "Mini window" };
@@ -967,15 +984,17 @@ impl Render for CallWindow {
                     .items_center()
                     .justify_center()
                     .pb(px(if is_small { 34. } else { 60. }))
-                    .child(if is_group { self.faces(wide) } else { self.face(wide) })
+                    .child(if is_group { self.faces(wide, cx) } else { self.face(wide) })
                     .child(
                         div()
                             .mt(px(if is_small { 8. } else { 26. }))
                             .max_w_full()
                             .px(px(20.))
                             .truncate()
-                            .text_size(pt(if is_small { 15. } else { 26. }))
-                            .line_height(pt(if is_small { 20. } else { 34. }))
+                            .map(|this| match is_small {
+                                true => this.letters(style.metrics.body),
+                                false => this.text_as_large_as(pt(26.)),
+                            })
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(c.text)
                             .child(name),

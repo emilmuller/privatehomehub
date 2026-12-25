@@ -226,6 +226,17 @@ pub enum Repeat {
     },
 }
 
+/// How a task repeats, such as cleaning a bathroom. It is written like the repeat of an event, with one thing more.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskRepeat {
+    #[serde(flatten)]
+    pub repeat: Repeat,
+    /// The next time is counted from the day it was done, and not from the day it was due. Of a rule, only how often
+    /// counts then: every week is a week later, whatever the weekday.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub after_done: bool,
+}
+
 /// Finds days that move around: start from an anchor, then move from there.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DayRule {
@@ -486,6 +497,10 @@ pub struct Occurrence {
     pub calendar: Uuid,
     /// What to open: the event, or for live calendars the thing itself. None for holidays and special days.
     pub event: Option<Uuid>,
+    /// Who can see it, if these are fewer than those who can see its calendar. The birthday of a contact that only one
+    /// person knows is in the calendar with all the others, for that person.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audience: Option<Audience>,
     /// Which occurrence of a repeating event this is. Send it along to change only this one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub original: Option<DateTime>,
@@ -556,6 +571,9 @@ pub struct TouchProvided {
     /// Where it was moved to, or where something new goes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub when: Option<When>,
+    /// How something new repeats.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repeat: Option<Repeat>,
     /// Where whoever does it is.
     pub time_zone: String,
 }

@@ -1,162 +1,248 @@
-//! Tools that most conversations do without.
+//! Tools that a conversation does without until it needs them.
 //!
 //! The model reads what every tool is for and takes before each conversation. That costs money and time, and the more there
-//! are, the harder it is to choose. So only the ones that are needed all the time are there from the start. The others
-//! are in groups, and one line about each group is enough to know when to open it.
+//! are, the harder it is to choose. So only what nearly every question needs is there from the start. The others are in
+//! groups, and one line about each group is enough to know when to open it. What the AI has to know about them comes
+//! with them, see [`crate::guides`].
 //!
-//! What a task does each time is known before it begins, and nobody watches. So it starts with even fewer, together with
-//! those for the kinds of things that it is about.
+//! What works without anybody watching begins with those that are usual there, and a task also with those for the kinds of
+//! things that it is about.
+
+use std::collections::HashSet;
 
 use hub_ai::ToolDefinition;
 use hub_protocol::ai::ConversationKind;
-use serde_json::json;
 
 use super::{
-    Failure, Job, Output, Tool, Work, browser, find, hub, is_offered, library, map, memory, offered, page, piece,
-    plugin, project, schedule, screen, skill, whereabouts,
+    Failure, Job, Output, Tool, Work, ask, browser, computer, data, delegate, find, house, hub, is_offered, letter,
+    library, map, memory, message, offered, page, past, piece, plugin, project, schedule, screen, script, skill,
+    whereabouts,
 };
-use crate::{account::Account, books::Talk};
+use crate::{account::Account, books::Talk, guides::Guide};
 
 struct Group {
     name: &'static str,
-    /// When to open it.
+    /// When to open it. Paid for in every conversation, so it is short.
     about: &'static str,
     tools: &'static [&'static str],
+    /// What the AI is told as soon as it is open.
+    guides: &'static [Guide],
     /// A task about these kinds of things has it open each time from the start.
     kinds: &'static [&'static str],
-    /// Everywhere else it is open anyway.
-    only_in_runs: bool,
+    /// Open from the start where the AI works by itself or in a folder on somebody's computer.
+    is_usual: bool,
 }
 
 impl Group {
     fn is_open(&self, talk: &Talk) -> bool {
-        match talk.is_run() {
-            true => self.kinds.iter().any(|kind| talk.about.iter().any(|one| one == kind)),
+        let is_about = |kind: &&str| talk.about.iter().any(|one| one == kind);
+        let is_at_work = talk.shown.kind != ConversationKind::Chat || talk.is_in_a_folder;
+        talk.is_run() && self.kinds.iter().any(is_about)
+            || self.is_usual && is_at_work
             // Setting up a task means changing it.
-            false => self.only_in_runs || self.name == TASKS && talk.shown.task.is_some(),
-        }
+            || self.name == TASKS && talk.shown.task.is_some() && !talk.is_run()
+            || self.name == PROJECTS && talk.shown.project.is_some()
+            || self.name == COMPUTER && talk.is_in_a_folder
     }
 }
 
+/// The groups that decide what the AI is told about the home.
+pub const DATA: &str = "data";
+pub const SCREENS: &str = "screens";
+pub const HOUSE: &str = "house";
+pub const PLUGINS: &str = "plugins";
+pub const WIKI: &str = "wiki";
 const TASKS: &str = "tasks";
+const PROJECTS: &str = "projects";
+const COMPUTER: &str = "computer";
 
 const GROUPS: &[Group] = &[
     Group {
-        name: "app",
-        about: "what people do in the app themselves, for them: posts, comments and reactions, albums, calendars and who \
-            sees them, documents, calls, settings, people and accounts. Never add a child or anyone else with SQL, \
-            because then nobody can manage them in the app",
-        tools: &[<hub::UseHub as Job>::NAME],
+        name: COMPUTER,
+        about: "make pictures, charts, documents, sounds, games, websites and programs, and run Python and any command on \
+            a computer of the person",
+        tools: &[
+            <computer::RunPython as Job>::NAME,
+            <computer::RunCommand as Job>::NAME,
+            <computer::ListFiles as Job>::NAME,
+            <computer::ReadFile as Job>::NAME,
+            <computer::SearchFiles as Job>::NAME,
+            <computer::WriteFile as Job>::NAME,
+            <computer::EditFile as Job>::NAME,
+            <computer::LookAtRunning as Job>::NAME,
+            <computer::StopRunning as Job>::NAME,
+            <computer::UsePage as Job>::NAME,
+            <computer::UseComputer as Job>::NAME,
+        ],
+        guides: &[Guide::Making],
         kinds: &[],
-        only_in_runs: false,
+        is_usual: false,
+    },
+    Group {
+        name: DATA,
+        about: "everything they keep track of, in databases: read, add and change it with SQL",
+        tools: &[<data::DescribeData as Job>::NAME, <data::Query as Job>::NAME, <data::ChangeData as Job>::NAME],
+        guides: &[Guide::Data, Guide::Audience],
+        kinds: &[],
+        is_usual: true,
+    },
+    Group {
+        name: "app",
+        about: "what people do in the app: events and calendars, posts, comments, albums, documents, calls, settings, \
+            people and their details, accounts",
+        tools: &[<hub::UseHub as Job>::NAME],
+        guides: &[Guide::Audience],
+        kinds: &[],
+        is_usual: false,
+    },
+    Group {
+        name: "show",
+        about: "a chart, table, list to tick off, event, form, choices or drawing in your answer",
+        tools: &[<piece::Show as Job>::NAME],
+        guides: &[],
+        kinds: &[],
+        is_usual: false,
+    },
+    Group {
+        name: TASKS,
+        about: "do something later, regularly or whenever something happens, also reminders, and change what you do already",
+        tools: &[
+            <schedule::CreateSchedule as Job>::NAME,
+            <schedule::ListSchedules as Job>::NAME,
+            <schedule::ChangeSchedule as Job>::NAME,
+        ],
+        guides: &[Guide::LaterWork],
+        kinds: &[],
+        is_usual: false,
+    },
+    Group {
+        name: "people",
+        about: "write to someone at home or ask them something, read the chats you are in, notify the person or ask \
+            them to choose",
+        tools: &[
+            <message::SendMessage as Job>::NAME,
+            <message::ReadChat as Job>::NAME,
+            <ask::AskPerson as Job>::NAME,
+            <ask::Notify as Job>::NAME,
+        ],
+        guides: &[],
+        kinds: &[],
+        is_usual: true,
+    },
+    Group {
+        name: "letters",
+        about: "a letter, invoice, invitation or school note that they give you: open it at once, it shows the events, \
+            reminders and tasks in it",
+        tools: &[<letter::ReadLetter as Job>::NAME],
+        guides: &[],
+        kinds: &["mail", "file"],
+        is_usual: false,
+    },
+    Group {
+        name: "mail",
+        about: "their email: browse, read, organize, reply, write, send, answer invitations",
+        tools: super::OF_THE_MAIL,
+        guides: &[],
+        kinds: &["mail"],
+        is_usual: false,
+    },
+    Group {
+        name: "mail_settings",
+        about: "rules for incoming mail, blocked senders, newsletters, automatic replies",
+        tools: super::OF_THE_MAILBOX,
+        guides: &[],
+        kinds: &[],
+        is_usual: false,
     },
     Group {
         name: "files",
-        about: "photos, videos and files: browse albums and folders, organize, share, rename and move them. search \
-            finds them already",
+        about: "browse, organize, share and rename photos, videos and files",
         tools: &[
             <library::BrowseFiles as Job>::NAME,
             <library::ChangeFiles as Job>::NAME,
             <library::ArrangePhotos as Job>::NAME,
         ],
+        guides: &[Guide::Audience],
         kinds: &["photo", "video", "file", "album"],
-        only_in_runs: false,
+        is_usual: false,
     },
     Group {
-        name: "mail",
-        about: "their email: browse the inbox, read, organize, label, snooze, reply, write and send it, answer \
-                invitations, save attachments",
-        tools: super::OF_THE_MAIL,
-        kinds: &["mail"],
-        only_in_runs: false,
-    },
-    Group {
-        name: "mail_settings",
-        about: "how their mail is set up: rules for incoming mail, blocked senders, newsletters and how to unsubscribe \
-                from them, automatic replies",
-        tools: super::OF_THE_MAILBOX,
+        name: HOUSE,
+        about: "lights, heating, locks and other devices, and what plugins do",
+        tools: &[<house::UseDevices as Job>::NAME, <plugin::UsePlugin as Job>::NAME],
+        guides: &[],
         kinds: &[],
-        only_in_runs: false,
-    },
-    Group {
-        name: TASKS,
-        about: "what you already do later or regularly for them: look at it, change, pause or end it",
-        tools: &[<schedule::ListSchedules as Job>::NAME, <schedule::ChangeSchedule as Job>::NAME],
-        kinds: &[],
-        only_in_runs: false,
-    },
-    Group {
-        name: "plans",
-        about: "do something later, regularly or when something happens, besides this task",
-        tools: &[<schedule::CreateSchedule as Job>::NAME],
-        kinds: &[],
-        only_in_runs: true,
+        is_usual: true,
     },
     Group {
         name: "map",
-        about: "find places and businesses, link to directions, and see where people are at the moment",
+        about: "places, businesses and directions, and where people are now",
         tools: &[<map::FindPlaces as Job>::NAME, <whereabouts::WhereAreThey as Job>::NAME],
+        guides: &[],
         kinds: &["event", "place"],
-        only_in_runs: true,
+        is_usual: false,
     },
     Group {
-        name: "pieces",
-        about: "show something to look at or to press in this conversation, such as a chart, a list or choices",
-        tools: &[<piece::Show as Job>::NAME],
+        name: WIKI,
+        about: "read an earlier conversation, write wiki pages, save how you do something as a skill, forget something",
+        tools: &[
+            <past::ReadConversation as Job>::NAME,
+            <page::WritePage as Job>::NAME,
+            <memory::Forget as Job>::NAME,
+            <skill::SaveSkill as Job>::NAME,
+            <skill::RemoveSkill as Job>::NAME,
+        ],
+        guides: &[Guide::Wiki, Guide::Audience],
         kinds: &[],
-        only_in_runs: true,
+        is_usual: false,
     },
     Group {
-        name: "skills",
-        about: "write down how you do something that will come up again",
-        tools: &[<skill::SaveSkill as Job>::NAME],
-        kinds: &[],
-        only_in_runs: true,
-    },
-    Group {
-        name: "screens",
-        about: "build and change screens in the app: lists to tick off, trackers, plans, boards, overviews",
+        name: SCREENS,
+        about: "build new screens for the app: lists, trackers, plans, boards",
         tools: &[
             <screen::OpenScreen as Job>::NAME,
             <screen::SaveScreen as Job>::NAME,
             <screen::RemoveScreen as Job>::NAME,
         ],
+        guides: &[Guide::Building],
         kinds: &[],
-        only_in_runs: false,
+        is_usual: false,
+    },
+    Group {
+        name: PLUGINS,
+        about: "connect a smart home, a device or a service",
+        tools: &[<plugin::LookAtPlugins as Job>::NAME, <plugin::SavePlugin as Job>::NAME],
+        guides: &[Guide::Building],
+        kinds: &[],
+        is_usual: false,
     },
     Group {
         name: "browser",
-        about: "a real browser, for web pages that web_fetch cannot read and for everything that takes clicks or \
-                typing",
+        about: "a real browser, for pages that web_fetch cannot read and for clicking and typing",
         tools: &[
             <browser::BrowserOpen as Job>::NAME,
             <browser::BrowserUse as Job>::NAME,
             <browser::BrowserLook as Job>::NAME,
         ],
+        guides: &[],
         kinds: &[],
-        only_in_runs: false,
+        is_usual: false,
     },
     Group {
-        name: "projects",
-        about: "projects, which are things people work on for longer: begin one, write down what holds for it, add files, \
-            events, people or conversations to it, look into one",
+        name: PROJECTS,
+        about: "projects that they work on for longer",
         tools: &[<project::LookAtProjects as Job>::NAME, <project::SaveProject as Job>::NAME],
+        guides: &[],
         kinds: &[],
-        only_in_runs: false,
+        is_usual: false,
     },
     Group {
-        name: "plugins",
-        about: "connect the hub with a smart home, a device or a service, and manage what is connected",
-        tools: &[<plugin::LookAtPlugins as Job>::NAME, <plugin::SavePlugin as Job>::NAME],
+        name: "scripts",
+        about: "calculations, many similar steps or hundreds of texts in one go, and helpers for big independent parts",
+        tools: &[<script::RunScript as Job>::NAME, <delegate::Delegate as Job>::NAME],
+        guides: &[],
         kinds: &[],
-        only_in_runs: false,
-    },
-    Group {
-        name: "wiki",
-        about: "write or correct a page of the wiki yourself, remove something from memory, delete a skill",
-        tools: &[<page::WritePage as Job>::NAME, <memory::Forget as Job>::NAME, <skill::RemoveSkill as Job>::NAME],
-        kinds: &[],
-        only_in_runs: false,
+        is_usual: true,
     },
 ];
 
@@ -164,24 +250,62 @@ pub const OPEN_TOOLS: &str = <OpenTools as Job>::NAME;
 
 /// The tools of this conversation, and which of them are only there on request.
 pub fn definitions(account: &Account, talk: &Talk) -> Vec<ToolDefinition> {
-    // Whoever looks after the wiki has few tools and needs all of them.
-    let is_tidying = talk.shown.kind == ConversationKind::Tidying;
-    let is_there = |group: &&Group| !is_tidying && !group.is_open(talk) && !in_group(group, account, talk).is_empty();
-    let groups: Vec<_> = GROUPS.iter().filter(is_there).collect();
+    let groups = closed(account, talk);
     let define = |tool: &'static dyn Tool| {
         let mut definition = tool.definition();
         if tool.name() == OPEN_TOOLS {
             for group in &groups {
-                let names = in_group(group, account, talk).join(", ");
-                definition.description.push_str(&format!("\n- {}: {} ({names})", group.name, group.about));
+                definition.description.push_str(&format!("\n- {}: {}", group.name, group.about));
             }
-            let names: Vec<_> = groups.iter().map(|group| group.name).collect();
-            definition.input["properties"]["groups"]["items"] = json!({ "type": "string", "enum": names });
         }
         definition.on_request = groups.iter().any(|group| group.tools.contains(&tool.name()));
         definition
     };
     offered(account, talk).filter(|tool| tool.name() != OPEN_TOOLS || !groups.is_empty()).map(define).collect()
+}
+
+/// The groups that are only there on request.
+fn closed(account: &Account, talk: &Talk) -> Vec<&'static Group> {
+    // Whoever looks after the wiki has few tools and needs all of them.
+    let is_tidying = talk.shown.kind == ConversationKind::Tidying;
+    let is_closed = |group: &&Group| !is_tidying && !group.is_open(talk) && !in_group(group, account, talk).is_empty();
+    GROUPS.iter().filter(is_closed).collect()
+}
+
+/// What is open in a conversation by now.
+pub struct Open {
+    groups: Vec<&'static Group>,
+    talks_to_somebody: bool,
+}
+
+impl Open {
+    /// `in_use` are the tools that were opened or used in it so far.
+    pub fn now(account: &Account, talk: &Talk, in_use: &HashSet<String>) -> Self {
+        let closed = closed(account, talk);
+        let is_open = |group: &&Group| {
+            let is_closed = closed.iter().any(|one| one.name == group.name);
+            !in_group(group, account, talk).is_empty()
+                && (!is_closed || group.tools.iter().any(|tool| in_use.contains(*tool)))
+        };
+        let groups = GROUPS.iter().filter(is_open).collect();
+        Self { groups, talks_to_somebody: talk.shown.kind == ConversationKind::Chat }
+    }
+
+    pub fn has(&self, name: &str) -> bool {
+        self.groups.iter().any(|group| group.name == name)
+    }
+
+    /// What the AI has to be told by now.
+    pub fn guides(&self) -> Vec<Guide> {
+        let mut guides = Vec::new();
+        let always = (!self.talks_to_somebody).then_some(Guide::LaterWork);
+        for guide in self.groups.iter().flat_map(|group| group.guides).copied().chain(always) {
+            if !guides.contains(&guide) {
+                guides.push(guide);
+            }
+        }
+        guides
+    }
 }
 
 fn in_group(group: &Group, account: &Account, talk: &Talk) -> Vec<&'static str> {
@@ -206,9 +330,8 @@ pub struct OpenToolsInput {
 impl Job for OpenTools {
     type Input = OpenToolsInput;
     const NAME: &'static str = "open_tools";
-    const ABOUT: &'static str = "You have more tools than you see here. Open the groups that a task needs, all at once, and \
-        use them right after. They stay for this conversation. Never tell someone that you cannot do something before you \
-        have looked here:";
+    const ABOUT: &'static str = "Loads more tools, which then stay in this conversation. Name all groups that the request \
+        needs at once:";
 
     fn title(_: &Self::Input) -> String {
         "Loading tools".into()
@@ -222,10 +345,20 @@ impl Job for OpenTools {
             let group = GROUPS.iter().find(is_wanted);
             let there = group.map(|group| in_group(group, &work.account, &work.talk)).unwrap_or_default();
             if there.is_empty() {
-                return Err(Failure(format!("There is no group “{wanted}”")));
+                let names = closed(&work.account, &work.talk).iter().map(|group| group.name).collect::<Vec<_>>();
+                return Err(Failure(format!("There is no group “{wanted}”. These exist: {}", names.join(", "))));
             }
             names.extend(there);
         }
-        Ok(format!("These are ready to use now: {}", names.join(", ")).into())
+        let mut text = format!("These are ready to use now: {}", names.join(", "));
+        if names.contains(&<computer::RunCommand as Job>::NAME) {
+            // How commands are written depends on the computer.
+            let place = match work.account.place_for(&work.talk).await {
+                Ok(place) => computer::described(place),
+                Err(why) => why.to_string(),
+            };
+            text = format!("{text}\n\n{place}");
+        }
+        Ok(text.into())
     }
 }

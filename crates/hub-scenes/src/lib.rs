@@ -9,7 +9,7 @@ mod small;
 
 use anyhow::{Result, bail};
 use hub_earth::Earth;
-use hub_gpu::{Gpu, Print};
+use hub_gpu::{Gpu, Paper, Scene as _};
 use hub_themes::Scene;
 use jiff::Timestamp;
 
@@ -18,7 +18,7 @@ use photo::Hung;
 
 pub use hub_earth::Spot;
 pub use hub_gpu::Picture;
-pub use small::small;
+pub use small::{small, still};
 
 /// One picture of a scene. Every scene arrives when a window opens, moves a little with the pointer, and comes closer
 /// when somebody signs in.
@@ -46,14 +46,14 @@ impl Shot {
 }
 
 /// A scene with everything that the graphics card needs for it. It takes a moment to get there, so do this and
-/// [`Stage::draw`] in the background.
+/// everything else with it in the background.
 pub struct Stage(On);
 
 enum On {
     /// The earth has a card of its own, because the app can begin with it before it knows which theme there is.
     Earth(Box<Earth>),
-    Ball(Gpu, Box<Ball>, Option<Print>),
-    Photo(Gpu, Box<Hung>, Option<Print>),
+    Ball(Gpu, Box<Ball>),
+    Photo(Gpu, Box<Hung>),
 }
 
 impl Stage {
@@ -62,9 +62,9 @@ impl Stage {
         let ball = |kind| -> Result<On> {
             let gpu = Gpu::find(card)?;
             let ball = Box::new(Ball::new(kind, &gpu)?);
-            Ok(On::Ball(gpu, ball, None))
+            Ok(On::Ball(gpu, ball))
         };
-        Ok(Self(match scene {
+        let stage = Self(match scene {
             Scene::None => bail!("there is nothing to see"),
             Scene::Earth => On::Earth(Box::new(Earth::new(moment, card)?)),
             Scene::Moon => ball(Kind::Moon)?,
@@ -72,43 +72,33 @@ impl Stage {
             Scene::Photo(photo) => {
                 let gpu = Gpu::find(card)?;
                 let hung = Box::new(Hung::new(*photo, &gpu)?);
-                On::Photo(gpu, hung, None)
+                On::Photo(gpu, hung)
             }
-        }))
+        });
+        stage.gpu().finish()?;
+        Ok(stage)
     }
+}
 
-    /// What the graphics card that draws it is called.
-    pub fn card(&self) -> &str {
+impl hub_gpu::Scene for Stage {
+    type Shot = Shot;
+
+    fn gpu(&self) -> &Gpu {
         match &self.0 {
-            On::Earth(earth) => earth.card(),
-            On::Ball(gpu, ..) | On::Photo(gpu, ..) => &gpu.name,
+            On::Earth(earth) => earth.gpu(),
+            On::Ball(gpu, _) | On::Photo(gpu, _) => gpu,
         }
     }
 
-    /// Whether a graphics card draws it. The processor can as well, but needs all of its strength for it.
-    pub fn is_light_work(&self) -> bool {
-        match &self.0 {
-            On::Earth(earth) => earth.is_light_work(),
-            On::Ball(gpu, ..) | On::Photo(gpu, ..) => gpu.is_real,
-        }
+    fn size(shot: &Shot) -> (u32, u32) {
+        shot.size
     }
 
-    pub fn draw(&mut self, shot: &Shot) -> Result<Picture> {
-        let fit = |print: &mut Option<Print>, gpu: &Gpu| {
-            if print.as_ref().is_none_or(|print| print.size != shot.size) {
-                *print = Some(Print::new(gpu, shot.size));
-            }
-        };
+    fn draw(&mut self, shot: &Shot, onto: &Paper) {
         match &mut self.0 {
-            On::Earth(earth) => earth.draw(&earth::seen(shot)),
-            On::Ball(gpu, ball, print) => {
-                fit(print, gpu);
-                ball.draw(gpu, print.as_ref().expect("it was just made"), shot)
-            }
-            On::Photo(gpu, hung, print) => {
-                fit(print, gpu);
-                hung.draw(gpu, print.as_ref().expect("it was just made"), shot)
-            }
+            On::Earth(earth) => earth.draw(&earth::seen(shot), onto),
+            On::Ball(gpu, ball) => ball.draw(gpu, onto, shot),
+            On::Photo(gpu, hung) => hung.draw(gpu, onto, shot),
         }
     }
 }

@@ -39,6 +39,18 @@ pub enum Effect {
     Final,
 }
 
+/// Who gets to read something new because of a deed, such as a name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tells {
+    /// It says nothing that anybody could read, such as one that turns a photo.
+    Nobody,
+    Home,
+    /// Everyone at home if what it takes has `true` there.
+    HomeIf(&'static str),
+    /// Those who see the thing already, which the hub says at this path.
+    WhoeverSeesIt(&'static str),
+}
+
 #[derive(Clone, Copy)]
 pub struct Deed {
     pub name: &'static str,
@@ -55,6 +67,8 @@ pub struct Deed {
     pub private: bool,
     /// Each thing in the answer says who sees it, and nothing in it is for fewer people than that.
     pub says_who: bool,
+    /// Whom it tells something in words of the AI, when what it takes does not say so.
+    pub tells: Tells,
     /// Where the hub says who sees it until now. Showing it to anybody else needs a yes.
     pub so_far: Option<&'static str>,
     /// Leaves out what the AI does not need.
@@ -81,6 +95,7 @@ const fn deed(
         effect,
         private: true,
         says_who: false,
+        tells: Tells::Nobody,
         so_far: None,
         shorten: None,
         is_harmless,
@@ -95,6 +110,10 @@ impl Deed {
 
     const fn says_who(self) -> Self {
         Self { says_who: true, ..self }
+    }
+
+    const fn tells(self, tells: Tells) -> Self {
+        Self { tells, ..self }
     }
 
     const fn so_far(self, path: &'static str) -> Self {
@@ -121,8 +140,10 @@ pub static DEEDS: &[Deed] = &[
         "/people",
         Shared,
         "{ name: string }",
-        "Adds someone without an account, such as a child.",
+        "Adds someone who lives here and has no account, such as a child. Everyone at home sees them. Anyone else, such as \
+         a colleague, a friend or a doctor, is a contact: contacts.add.",
     )
+    .tells(Tells::Home)
     .open(),
     deed(
         "people.rename",
@@ -132,6 +153,7 @@ pub static DEEDS: &[Deed] = &[
         "{ id, name: string }",
         "Undo it with the old name.",
     )
+    .tells(Tells::Home)
     .open(),
     deed(
         "people.birthday",
@@ -141,6 +163,7 @@ pub static DEEDS: &[Deed] = &[
         "{ id, body: \"2019-05-17\" | null }",
         "Their birthday, which the calendar shows every year.",
     )
+    .tells(Tells::Home)
     .open(),
     deed("people.remove", "DELETE", "/people/{id}", Final, "{ id }", "Only for someone without an account.").open(),
     deed(
@@ -174,6 +197,38 @@ pub static DEEDS: &[Deed] = &[
     .so_far("/facts/{id}"),
     deed("facts.delete", "DELETE", "/facts/{id}", Shared, "{ id }", "Undo it with changes.undo."),
     deed(
+        "contacts.find",
+        "GET",
+        "/contacts/find?text",
+        Looks,
+        "{ text?: string /* words from the name, the description or an address */ }",
+        "People and businesses outside the home, how to reach them, who added them and who can see each.",
+    )
+    .says_who(),
+    deed(
+        "contacts.add",
+        "POST",
+        "/contacts",
+        Shared,
+        "{ audience: \"private\" | \"home\" | names of the others, name: string, about?: \"Works with me at the clinic\", birthday?: \"1990-05-04\", phones?: [{ label: \"Work\", value: \"+47 22 33 44 55\" }], emails?, addresses?, links?: the same way }",
+        "Adds someone from outside the home. Whoever someone knows from work or elsewhere is private, until they share \
+         them. Only what the whole family needs, such as the dentist or the school, is for home. Undo it with \
+         contacts.delete.",
+    )
+    .says_who(),
+    deed(
+        "contacts.change",
+        "PUT",
+        "/contacts/{id}",
+        Shared,
+        "{ id, audience, and what should be different of what contacts.add takes }",
+        "Give the audience it has now, or the one it should have. What is left out stays, and a list is replaced as a \
+         whole. Only whoever added a contact can hide it from others. Undo it with the old values.",
+    )
+    .says_who()
+    .so_far("/contacts/{id}"),
+    deed("contacts.delete", "DELETE", "/contacts/{id}", Shared, "{ id }", "Undo it with changes.undo."),
+    deed(
         "groups.list",
         "GET",
         "/circles",
@@ -200,8 +255,17 @@ pub static DEEDS: &[Deed] = &[
         "Renames a group, or changes who is in it. Whoever comes in sees everything that is there already.",
     ),
     deed("assistant.rename", "PUT", "/assistant/name", Shared, "{ name: string }", "What the whole family calls you.")
+    .tells(Tells::Home)
         .open(),
-    // What everybody changed
+    // What happened, and what everybody changed
+    deed(
+        "activity.list",
+        "GET",
+        "/activity?time_zone&before&show",
+        Looks,
+        "{ show?: \"everything\" | \"people\" | \"assistant\" | \"hub\" | \"outside\", before?: string /* next of the last answer, for older ones */ }",
+        "Everything that happened in the last 30 days, the newest first: what people changed, what you did, why, what you looked at and with which model, and what the hub does automatically. outside is only what was sent outside of the home, and to whom. The person sees the same on the page Activity.",
+    ),
     deed(
         "changes.list",
         "GET",
@@ -235,7 +299,8 @@ pub static DEEDS: &[Deed] = &[
         Shared,
         "{ pages?: { [key]: { pinned?: boolean /* to Home */, hidden?: boolean, name?: string /* empty for the usual one */, icon?: string } }, order?: string[] /* keys of everything pinned to Home; other pages are listed by name */, reset?: boolean /* back to how the app came */, for_everyone?: boolean, why: string }",
         "Pins pages to Home, puts these in order, and hides or renames pages, for this person or for everyone, which only administrators can do. The keys are in app.pages. Every app follows at once. Take it back with app.undo and the id in the answer.",
-    ),
+    )
+    .tells(Tells::HomeIf("for_everyone")),
     deed(
         "app.changes",
         "GET",
@@ -314,7 +379,8 @@ pub static DEEDS: &[Deed] = &[
         Shared,
         "{ id, version: number, and everything calendars.add takes except for audience }",
         "Give all of it as calendars.list shows it, with what should be different. Undo it the same way.",
-    ),
+    )
+    .tells(Tells::WhoeverSeesIt("/shares/calendars/{id}")),
     deed("calendars.delete", "DELETE", "/calendars/{id}", Final, "{ id }", "With all events in it."),
     // What the hub noticed
     deed(
@@ -575,6 +641,7 @@ pub static DEEDS: &[Deed] = &[
         "{ address: string, latitude: number, longitude: number, country?: \"NO\" }",
         "Where the home is, for the weather, holidays and maps. Only for administrators. Undo it with the old place.",
     )
+    .tells(Tells::Home)
     .open(),
     deed(
         "photo_sources.list",
@@ -593,7 +660,8 @@ pub static DEEDS: &[Deed] = &[
         Shared,
         "{ id, name?: string, room?: string, hidden?: boolean }",
         "Calls a device something else for everyone, puts it in another room, or hides it. An empty name restores the original one.",
-    ),
+    )
+    .tells(Tells::Home),
     deed(
         "plugins.pause",
         "POST",
@@ -691,8 +759,8 @@ pub static DEEDS: &[Deed] = &[
         "PUT",
         "/shares/{area:word}/{item}/audience",
         Shared,
-        "{ area: \"calendars\" | \"photos\" | \"files\" | \"screens\" | \"things\", item: string /* the id of a calendar, an album, a folder or file, a screen, or of anything else in entities, such as a list */, audience: \"home\" | \"private\" | names of the others }",
-        "Shows something to these people at home and to nobody else, with everything in it. A screen takes along the tables that were made for it, and a thing what belongs to it in other tables. So never copy or make it again for that. Undo it by showing it to those who saw it before.",
+        "{ area: \"calendars\" | \"photos\" | \"files\" | \"screens\" | \"contacts\" | \"things\" | \"wiki\", item: string /* the id of a calendar, an album, a folder or file, a screen, a contact, of anything else in entities, such as a list, or of a page or a memo of the wiki */, audience: \"home\" | \"private\" | names of the others }",
+        "Shows something to these people at home and to nobody else, with everything in it. A screen takes along the tables that were made for it, and a thing what belongs to it in other tables. A page keeps its sources that the others can't see to itself. So never copy or make it again for that. Undo it by showing it to those who saw it before.",
     )
     .so_far("/shares/{area:word}/{item}"),
     deed(

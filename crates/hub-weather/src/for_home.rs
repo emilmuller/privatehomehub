@@ -5,9 +5,9 @@ use hub_notice::{Answer, Asked};
 use hub_protocol::{
     front::{HomeKind, HomeSize},
     notices::{Thing, ThingKind},
-    weather::{Forecast, WeatherHour},
+    weather::{Forecast, Turn, WeatherHour},
 };
-use jiff::{SignedDuration, civil::Date};
+use jiff::{SignedDuration, Timestamp, civil::Date};
 
 use crate::WeatherService;
 
@@ -37,7 +37,7 @@ fn offer(forecast: &Forecast, asked: &Asked) -> Option<Offer> {
     let ahead: Vec<&WeatherHour> =
         forecast.hours.iter().filter(|hour| hour.until() > asked.now && hour.from < asked.now + AHEAD).collect();
     let mut facts = vec![format!("Now {}, {}", degrees(now.temperature), now.sky.words().to_lowercase())];
-    let changes = changes(&ahead, asked);
+    let changes = changes(forecast, now, asked);
     facts.extend(changes.clone());
     let whole = |name: &str, day: Date| {
         let day = forecast.day(day)?;
@@ -70,21 +70,23 @@ fn from(what: &str, hour: &WeatherHour, asked: &Asked) -> String {
 }
 
 /// When it begins to rain or snow, or when it stops.
-fn changes(ahead: &[&WeatherHour], asked: &Asked) -> Option<String> {
-    let is_wet = |hour: &WeatherHour| hour.sky.is_wet() && hour.precipitation >= 0.1 * f64::from(hour.hours);
-    let first = ahead.first()?;
-    if is_wet(first) {
-        let dry = ahead.iter().find(|hour| !is_wet(hour))?;
-        return Some(format!("{} until {}", first.sky.words(), asked.clock(dry.from)));
+fn changes(forecast: &Forecast, now: &WeatherHour, asked: &Asked) -> Option<String> {
+    let is_soon = |at: &Timestamp| *at < asked.now + AHEAD;
+    match forecast.turn(asked.now)? {
+        Turn::Starts(hour) if is_soon(&hour.from) => Some(from(&hour.sky.words(), hour, asked)),
+        Turn::Stops { at, on_and_off, again } if is_soon(&at) => {
+            let how = if on_and_off { " on and off" } else { "" };
+            let again = again.filter(is_soon).map(|again| format!(" and again from {}", asked.clock(again)));
+            Some(format!("{}{how} until {}{}", now.sky.words(), asked.clock(at), again.unwrap_or_default()))
+        }
+        _ => None,
     }
-    let wet = ahead.iter().find(|hour| is_wet(hour))?;
-    Some(from(&wet.sky.words(), wet, asked))
 }
 
 #[cfg(test)]
 mod tests {
     use hub_protocol::weather::{Conditions, Sky, Strength};
-    use jiff::{Timestamp, tz::TimeZone};
+    use jiff::tz::TimeZone;
     use uuid::Uuid;
 
     use super::*;
@@ -131,6 +133,8 @@ mod tests {
         assert_eq!(it.facts, "Now 0°C, cloudy. Light snow from 14:00");
         assert_eq!((it.worth, it.why.as_str()), (Worth::Useful, "Light snow from 14:00"));
         assert_eq!(seen(&[0.6, 0.6, 0.], |_| {}).why, "Light snow until 14:00");
+        assert_eq!(seen(&[0.6, 0., 0.6, 0.], |_| {}).why, "Light snow on and off until 15:00");
+        assert_eq!(seen(&[0.6, 0., 0., 0., 0.6], |_| {}).why, "Light snow until 13:00 and again from 16:00");
         assert_eq!(seen(&[0.6; 3], |_| {}).why, "Light snow");
         assert_eq!(seen(&[0.; 20], |_| {}).worth, Worth::Usual);
     }

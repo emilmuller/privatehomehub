@@ -7,7 +7,8 @@ use gpui_kit::{AnyElement, App, Context, Div, EntityId, FontWeight, Role, Shared
 use hub_app::HomePeople;
 use hub_client::protocol::screens::{Act, Column, Item, Tag};
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Nearby, Reachable, Scrolls, Style, StyledText, Tick, motion::Rise, pt, up_and_down,
+    ActiveStyle, Avatar, Button, Nearby, Reachable, Scrolls, Style, StyledText, Tick, motion::Rise, together,
+    up_and_down,
 };
 use serde_json::{Map, Value};
 
@@ -116,7 +117,7 @@ impl Draw<'_, '_, '_> {
                 .child(div().text_color(style.colors.text_disabled).child(count.to_string()))
         });
         let has_head = head.is_some();
-        let has_people = items.iter().any(|item| item.person.is_some());
+        let has_people = items.iter().any(|item| item.person.is_some() || !item.people.is_empty());
         let mut rows = Vec::new();
         for (number, (item, key)) in items.iter().zip(keys(items, path)).enumerate() {
             let row = self.row(item, &key, has_people);
@@ -366,7 +367,6 @@ fn title(item: &Item, done: bool, style: &Style) -> Div {
     let c = &style.colors;
     div()
         .text_body(style)
-        .text_size(pt(14.5))
         .font_weight(FontWeight::MEDIUM)
         .when(done, |this| this.text_color(c.text_tertiary).line_through())
         .child(item.title.clone())
@@ -378,12 +378,16 @@ fn nobody(style: &Style) -> AnyElement {
     ring.border_color(style.colors.text_disabled.opacity(0.6)).into_any_element()
 }
 
-/// What an item is recognised by: a person, an icon, or a colour.
+/// What an item is recognised by: those whose it is, an icon, or a colour.
 fn front(item: &Item, done: bool, style: &Style, cx: &App) -> Option<AnyElement> {
     let c = &style.colors;
     let tint = item.color.map_or(c.accent_text, |color| ink(color, style));
-    let drawn = if let Some(person) = &item.person {
-        Avatar::new(person.clone()).of(HomePeople::called(person, cx)).size(px(30.)).into_any_element()
+    let face = |name: &String| Avatar::new(name.clone()).of(HomePeople::called(name, cx));
+    let people: Vec<&String> = item.person.iter().chain(&item.people).collect();
+    let drawn = if let [first, second, ..] = people[..] {
+        together(face(first), face(second), px(30.), c.card).into_any_element()
+    } else if let [only] = people[..] {
+        face(only).size(px(30.)).into_any_element()
     } else if let Some(name) = &item.icon {
         div()
             .flex()

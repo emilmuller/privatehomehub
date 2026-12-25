@@ -15,16 +15,12 @@ use hub_protocol::{
     PersonPicture, PersonSummary, Place, ProblemCode, RestorePoint, RestorePointReason, Role, clean_name,
     contacts::Ways,
 };
-use hub_vault::{SignedInDevice, Vault, VaultError};
+use hub_vault::{DEVICES, SignedInDevice, Vault, VaultError};
 use hub_web::{Administrator, ApiError, Owner, SignedIn};
 use jiff::Timestamp;
 use uuid::Uuid;
 
-use crate::{
-    app::App,
-    erase,
-    live::{ACCOUNTS, DEVICES},
-};
+use crate::{app::App, erase, live::ACCOUNTS};
 
 /// Apps cut out the face before they send it, so nobody ever sends more.
 const LARGEST_PICTURE: usize = 8 << 20;

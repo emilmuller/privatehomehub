@@ -11,13 +11,11 @@ use std::{
     time::Duration,
 };
 
-use hub_client::protocol::ai::computer::{CommandState, ComputerNews, LookAtCommand, Program, RunningCommand};
+use hub_client::protocol::ai::{
+    computer::{CommandState, ComputerNews, LookAtCommand, Program, RunningCommand},
+    computers::Step,
+};
 use jiff::Timestamp;
-#[cfg(unix)]
-use process_wrap::tokio::ProcessGroup;
-use process_wrap::tokio::{ChildWrapper, CommandWrap, KillOnDrop};
-#[cfg(windows)]
-use process_wrap::tokio::{CreationFlags, JobObject};
 use regex::Regex;
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
@@ -27,7 +25,7 @@ use tokio::{
 };
 use uuid::Uuid;
 
-use crate::{history::Step, lock, printed::Printed, shell::Shell};
+use crate::{lock, printed::Printed, process::Process, shell::Shell};
 
 const USUAL: u64 = 120;
 const LONGEST: u64 = 1800;
@@ -39,22 +37,21 @@ const BRIEF: Duration = Duration::from_millis(900);
 const BEAT: Duration = Duration::from_millis(200);
 /// So many of each conversation stay to be looked at.
 const KEPT: usize = 20;
+/// How long the end of a command is told again when the hub didn't get it.
+const PATIENCE: Duration = Duration::from_secs(60);
 /// What people see of a running command, in characters.
 const SHOWN: usize = 4000;
 
-/// For Windows, so that no window flashes up.
-#[cfg(windows)]
-pub const NO_WINDOW: u32 = 0x0800_0000;
-
 /// What happens by itself, for the hub.
-pub enum Told {
-    Now(RunningCommand),
+pub enum Happened {
+    /// How a command is getting on, and whom to wake if the hub didn't get that.
+    Now(RunningCommand, Arc<Notify>),
     News(Uuid, ComputerNews),
 }
 
 pub struct Commands {
     all: Mutex<Vec<Arc<Job>>>,
-    tell: UnboundedSender<Told>,
+    tell: UnboundedSender<Happened>,
 }
 
 struct Job {
@@ -67,6 +64,10 @@ struct Job {
     /// Counts what came, so that somebody can wait for more.
     more: watch::Sender<usize>,
     state: watch::Sender<CommandState>,
+    /// Whether it really runs, and nothing has to be prepared for it any more.
+    has_begun: watch::Sender<bool>,
+    /// Why it could not begin.
+    trouble: Mutex<Option<String>>,
     in_background: watch::Sender<bool>,
     /// How much of the output the AI has got.
     seen: AtomicUsize,
@@ -77,20 +78,39 @@ struct Job {
 }
 
 impl Commands {
-    pub fn new(tell: UnboundedSender<Told>) -> Self {
+    pub fn new(tell: UnboundedSender<Happened>) -> Self {
         Self { all: Mutex::default(), tell }
     }
 
-    /// Runs it, and waits as long as the AI wants. Whoever stops waiting for this stops the command.
-    pub async fn run(&self, folder: &Path, step: &Step, input: &Program) -> Result<String, String> {
-        let job = self.start(folder, step, input)?;
+    /// Runs a command in the shell, see [`run`](Self::run).
+    pub async fn run_in_shell(&self, folder: &Path, step: &Step, input: &Program) -> Result<String, String> {
+        let mut command = Shell::here().command(&input.command);
+        // What waits for an answer that never comes would wait forever, so only what runs in the background gets one.
+        command.current_dir(folder).stdin(if input.background { Stdio::piped() } else { Stdio::null() });
+        let is_in_background = input.background;
+        self.run(step, input, async move |_| Process::start(command, is_in_background, None).map_err(cannot_start))
+            .await
+    }
+
+    /// Runs what `begin` starts, and waits for it as long as the AI wants. Whoever stops waiting for this stops the
+    /// command. Before `begin` starts it, it may prepare something and tell people what that is.
+    pub async fn run<F>(&self, step: &Step, input: &Program, begin: impl FnOnce(Tell) -> F) -> Result<String, String>
+    where
+        F: Future<Output = Result<Process, String>> + Send + 'static,
+    {
+        let job = self.add(step, input);
+        tokio::spawn(show(job.clone(), self.tell.clone()));
+        tokio::spawn(keep(job.clone(), begin(Tell(job.clone())), self.tell.clone()));
         let mut waiting = StopOnDrop(Some(job.clone()));
         if input.background {
             job.settle(BEGINNING, QUIET).await;
         } else {
             let seconds = input.seconds.unwrap_or(USUAL).clamp(1, LONGEST);
             let mut in_background = job.in_background.subscribe();
-            let patience = timeout(Duration::from_secs(seconds), job.end());
+            let patience = async {
+                let _ = job.has_begun.subscribe().wait_for(|has_begun| *has_begun).await;
+                timeout(Duration::from_secs(seconds), job.end()).await
+            };
             tokio::select! {
                 _ = patience => {}
                 _ = in_background.wait_for(|is_there| *is_there) => {}
@@ -101,6 +121,9 @@ impl Commands {
         match state {
             CommandState::Running => drop(job.in_background.send_replace(true)),
             _ => job.end_is_known.store(true, Relaxed),
+        }
+        if let Some(trouble) = lock(&job.trouble).clone() {
+            return Err(trouble);
         }
         let out = job.new_output();
         let text = |note: String| if out.trim().is_empty() { note } else { format!("{}\n{note}", out.trim_end()) };
@@ -116,23 +139,7 @@ impl Commands {
         }
     }
 
-    fn start(&self, folder: &Path, step: &Step, input: &Program) -> Result<Arc<Job>, String> {
-        let mut command = Shell::here().command(&input.command);
-        // What waits for an answer that never comes would wait forever, so only what runs in the background gets one.
-        let stdin = if input.background { Stdio::piped() } else { Stdio::null() };
-        command.current_dir(folder).stdin(stdin).stdout(Stdio::piped()).stderr(Stdio::piped());
-        let mut command = CommandWrap::from(command);
-        #[cfg(windows)]
-        command.wrap(CreationFlags(NO_WINDOW));
-        if input.background {
-            command.wrap(KillOnDrop); // Together with this app, even when that ends without a goodbye.
-        }
-        #[cfg(windows)]
-        command.wrap(JobObject);
-        #[cfg(unix)]
-        command.wrap(ProcessGroup::leader());
-        let mut child = command.spawn().map_err(|error| format!("The command couldn't be started: {error}"))?;
-
+    fn add(&self, step: &Step, input: &Program) -> Arc<Job> {
         let mut all = lock(&self.all);
         let mine = |job: &&Arc<Job>| job.step.conversation == step.conversation;
         let number = all.iter().filter(mine).map(|job| job.number).max().unwrap_or(0) + 1;
@@ -149,16 +156,16 @@ impl Commands {
             printed: Mutex::default(),
             more: watch::Sender::new(0),
             state: watch::Sender::new(CommandState::Running),
+            has_begun: watch::Sender::new(false),
+            trouble: Mutex::default(),
             in_background: watch::Sender::new(input.background),
             seen: AtomicUsize::new(0),
             end_is_known: AtomicBool::new(false),
-            stdin: tokio::sync::Mutex::new(child.stdin().take()),
+            stdin: tokio::sync::Mutex::default(),
             stop: Notify::new(),
         });
         all.push(job.clone());
-        tokio::spawn(show(job.clone(), self.tell.clone()));
-        tokio::spawn(keep(job.clone(), child, self.tell.clone()));
-        Ok(job)
+        job
     }
 
     fn find(&self, conversation: Uuid, number: u32) -> Result<Arc<Job>, String> {
@@ -216,7 +223,7 @@ impl Commands {
         Ok("Stopped, together with everything it had started".into())
     }
 
-    /// Somebody at this computer does not want it any more. The AI hears about it when it goes on.
+    /// The person does not want it any more. The AI hears about it when it goes on.
     pub fn stop_for_the_person(&self, conversation: Uuid, number: u32) {
         let Ok(job) = self.find(conversation, number) else { return };
         if *job.state.borrow() != CommandState::Running {
@@ -225,7 +232,7 @@ impl Commands {
         job.stop.notify_one();
         if *job.in_background.borrow() && !job.end_is_known.swap(true, Relaxed) {
             let text = format!("The person has stopped command {number} (`{}`).", job.command);
-            let _ = self.tell.send(Told::News(conversation, ComputerNews { text, now: false }));
+            let _ = self.tell.send(Happened::News(conversation, ComputerNews { text, now: false }));
         }
     }
 
@@ -236,6 +243,11 @@ impl Commands {
         for job in all.iter().filter(|job| job.step.conversation == conversation).filter(running) {
             job.in_background.send_replace(true);
         }
+    }
+
+    /// For what else the hub should hear.
+    pub fn happened(&self, what: Happened) {
+        let _ = self.tell.send(what);
     }
 
     pub fn forget(&self, conversation: Uuid) {
@@ -267,6 +279,15 @@ impl Drop for StopOnDrop {
 }
 
 impl Job {
+    fn print(&self, bytes: &[u8]) {
+        let all = {
+            let mut printed = lock(&self.printed);
+            printed.add(bytes);
+            printed.count()
+        };
+        self.more.send_replace(all);
+    }
+
     async fn end(&self) {
         let _ = self.state.subscribe().wait_for(|state| *state != CommandState::Running).await;
     }
@@ -317,26 +338,42 @@ fn in_words(state: CommandState, job: &Job) -> String {
     }
 }
 
-/// Waits for the end of a command, or for somebody who ends it.
-async fn keep(job: Arc<Job>, mut child: Box<dyn ChildWrapper>, tell: UnboundedSender<Told>) {
-    let reading =
-        futures::future::join(collect(child.stdout().take(), job.clone()), collect(child.stderr().take(), job.clone()));
-    // On its own, because something that the command leaves running can go on printing.
-    let mut reading = tokio::spawn(reading);
-    let state = tokio::select! {
-        // The command itself. The wrapper around it would wait for everything it has started.
-        status = child.inner_mut().wait() => {
-            let _ = timeout(Duration::from_millis(500), &mut reading).await;
-            CommandState::Ended { code: status.ok().and_then(|status| status.code()) }
+/// What people hear before a command begins, such as that something is installed for it. The AI does not need to know.
+pub struct Tell(Arc<Job>);
+
+impl Tell {
+    pub fn tell(&self, line: &str) {
+        self.0.print(format!("{line}\n").as_bytes());
+    }
+}
+
+pub fn cannot_start(error: std::io::Error) -> String {
+    format!("The command couldn't be started: {error}")
+}
+
+/// Begins a command, and waits for its end or for somebody who ends it.
+async fn keep(
+    job: Arc<Job>,
+    begin: impl Future<Output = Result<Process, String>> + Send,
+    tell: UnboundedSender<Happened>,
+) {
+    let begun = tokio::select! {
+        begun = begin => Some(begun),
+        () = job.stop.notified() => None,
+    };
+    job.seen.store(lock(&job.printed).count(), Relaxed);
+    let state = match begun {
+        Some(Ok(process)) => watch_over(&job, process).await,
+        Some(Err(trouble)) => {
+            job.print(trouble.as_bytes());
+            *lock(&job.trouble) = Some(trouble);
+            CommandState::Ended { code: Some(1) }
         }
-        () = job.stop.notified() => {
-            let _ = child.start_kill();
-            let _ = timeout(Duration::from_secs(3), &mut reading).await;
-            CommandState::Stopped
-        }
+        None => CommandState::Stopped,
     };
     job.stdin.lock().await.take();
     job.state.send_replace(state);
+    job.has_begun.send_replace(true);
     // The AI may just be waiting for this.
     sleep(Duration::from_millis(500)).await;
     if *job.in_background.borrow() && !job.end_is_known.swap(true, Relaxed) {
@@ -345,7 +382,26 @@ async fn keep(job: Arc<Job>, mut child: Box<dyn ChildWrapper>, tell: UnboundedSe
         if !printed.trim().is_empty() {
             let _ = write!(text, " Output since you last looked:\n{}", printed.trim_end());
         }
-        let _ = tell.send(Told::News(job.step.conversation, ComputerNews { text, now: true }));
+        let _ = tell.send(Happened::News(job.step.conversation, ComputerNews { text, now: true }));
+    }
+}
+
+async fn watch_over(job: &Arc<Job>, mut process: Process) -> CommandState {
+    *job.stdin.lock().await = process.stdin.take();
+    let output = [process.stdout.take(), process.stderr.take()];
+    // On its own, because something that the command leaves running can go on printing.
+    let mut reading = tokio::spawn(futures::future::join_all(output.map(|from| collect(from, job.clone()))));
+    job.has_begun.send_replace(true);
+    tokio::select! {
+        code = process.end() => {
+            let _ = timeout(Duration::from_millis(500), &mut reading).await;
+            CommandState::Ended { code }
+        }
+        () = job.stop.notified() => {
+            process.stop();
+            let _ = timeout(Duration::from_secs(3), &mut reading).await;
+            CommandState::Stopped
+        }
     }
 }
 
@@ -353,33 +409,37 @@ async fn collect(from: Option<impl AsyncRead + Unpin>, job: Arc<Job>) {
     let Some(mut from) = from else { return };
     let mut buffer = vec![0; 16 * 1024];
     while let Ok(count @ 1..) = from.read(&mut buffer).await {
-        let all = {
-            let mut printed = lock(&job.printed);
-            printed.add(&buffer[..count]);
-            printed.count()
-        };
-        job.more.send_replace(all);
+        job.print(&buffer[..count]);
     }
 }
 
 /// Lets people watch, but not more often than they can see.
-async fn show(job: Arc<Job>, tell: UnboundedSender<Told>) {
+async fn show(job: Arc<Job>, tell: UnboundedSender<Happened>) {
     let (mut state, mut more) = (job.state.subscribe(), job.more.subscribe());
     if timeout(BRIEF, state.wait_for(|state| *state != CommandState::Running)).await.is_ok() {
         return;
     }
     let mut in_background = job.in_background.subscribe();
+    let again = Arc::new(Notify::new());
     loop {
         let now = job.now();
         let is_over = now.state != CommandState::Running;
-        if tell.send(Told::Now(now)).is_err() || is_over {
+        if tell.send(Happened::Now(now, again.clone())).is_err() {
             return;
+        }
+        if is_over {
+            // Nothing else will come that says it.
+            if timeout(PATIENCE, again.notified()).await.is_err() {
+                return;
+            }
+            continue;
         }
         sleep(BEAT).await;
         tokio::select! {
             _ = more.changed() => {}
             _ = state.changed() => {}
             _ = in_background.changed() => {}
+            () = again.notified() => {}
         }
     }
 }

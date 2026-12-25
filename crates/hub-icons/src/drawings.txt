@@ -76,12 +76,12 @@ comment: message message-circle message-square speech
   white w1.5 line 7,8 17,8
   white w1.5 line 7,12 13,12
 assistant: ai bot brain
-  !ink blob 20.48,7.1 23.18,11.79 21.58,17.78 16.89,20.48 12.21,23.18 6.22,21.58 3.52,16.89 2.79,15.62 3.22,13.98 4.5,13.25 5.78,12.51 7.41,12.95 8.15,14.22 10.11,17.63 14.47,18.8 17.87,16.83 21.27,14.87 22.45,10.51 20.48,7.1
-  !ink blob 3.52,16.89 0.82,12.21 2.42,6.22 7.1,3.52 11.79,0.82 17.78,2.42 20.48,7.1 21.21,8.38 20.78,10.02 19.5,10.75 18.22,11.49 16.59,11.05 15.85,9.78 13.89,6.37 9.53,5.2 6.13,7.17 2.73,9.13 1.55,13.49 3.52,16.89
-  !accent circle 12,12 2.8
-  blue blob 21.53,6.5 24.56,11.76 22.76,18.49 17.5,21.53 12.24,24.56 5.51,22.76 2.47,17.5 1.65,16.07 2.14,14.23 3.57,13.4 5.01,12.57 6.84,13.07 7.67,14.5 9.88,18.33 14.77,19.64 18.6,17.43 22.42,15.22 23.74,10.33 21.53,6.5
-  sky blob 2.47,17.5 -0.56,12.24 1.24,5.51 6.5,2.47 11.76,-0.56 18.49,1.24 21.53,6.5 22.35,7.93 21.86,9.77 20.43,10.6 18.99,11.43 17.16,10.93 16.33,9.5 14.12,5.67 9.23,4.36 5.4,6.57 1.58,8.78 0.26,13.67 2.47,17.5
-  amber circle 12,12 3.1
+  *ink spark 14.4,12.4 8.6
+  !accent spark 5,5 3.8
+  !accent spark 5.2,19.4 3.1
+  blue spark 14.3,12.4 9.6
+  amber spark 4.7,4.8 4.5
+  sky spark 4.9,19.8 3.8
 calendar: calendar-days calendar-check calendar-clock event date
   *ink rect 3.5,4.5 20.5,20.5 2.5
   ink line 8,2.5 8,6
@@ -157,19 +157,19 @@ people: users family contacts users-round
   sky shape 11,20~1 11,12.5~6 23,12.5~6 23,20~1
   ^blue circle 8.5,7 4
   ^blue shape 1,21~1 1,12.5~7.5 16,12.5~7.5 16,21~1
-group: friends chosen-people
-  ink arc 12,12.8 8.2 -58 0
-  ink arc 12,12.8 8.2 60 120
-  ink arc 12,12.8 8.2 180 238
-  !accent circle 12,4.6 2.7
-  !ink circle 19.1,16.9 2.7
-  !ink circle 4.9,16.9 2.7
-  sky w2.2 arc 12,12.8 8.2 -58 0
-  sky w2.2 arc 12,12.8 8.2 60 120
-  sky w2.2 arc 12,12.8 8.2 180 238
-  blue circle 12,4.6 3.4
-  blue circle 19.1,16.9 3.4
-  blue circle 4.9,16.9 3.4
+group: friends chosen-people users-three
+  accent circle 4.6,10.2 2.2
+  accent circle 19.4,10.2 2.2
+  accent line 1.6,18.5 1.6,17~2.6 4,15
+  accent line 22.4,18.5 22.4,17~2.6 20,15
+  ink circle 12,7.6 3.6
+  *ink shape 6,20.5~1 6,14.5~5 18,14.5~5 18,20.5~1
+  sky circle 4.6,9.6 2.8
+  sky circle 19.4,9.6 2.8
+  sky shape 0.5,20~1 0.5,13.6~4 9,13.6~4 9,20~1
+  sky shape 15,20~1 15,13.6~4 23.5,13.6~4 23.5,20~1
+  ^blue circle 12,6.6 3.9
+  ^blue shape 5.2,21.5~1 5.2,12.2~6.8 18.8,12.2~6.8 18.8,21.5~1
 person: user user-round circle-user contact
   *accent circle 12,7.5 4.3
   *ink shape 4,21~1.2 4,15~5.5 20,15~5.5 20,21~1.2
@@ -340,7 +340,7 @@ bin: trash-can
   white w1.3 line 14.3,11 14,17.5
   slate w1.6 line 9,5 9,2.5~1 15,2.5~1 15,5
   ^slate rect 2.5,4.5 21.5,7.3 1
-archive: archive-box inbox
+archive: archive-box
   *ink line 4.5,9 4.5,20~2 19.5,20~2 19.5,9
   ink rect 3,4 21,9 1.2
   accent line 9.5,13 14.5,13
@@ -1993,6 +1993,9 @@ delete: trash trash-2
   accent line 9,7 9,4~1.2 15,4~1.2 15,7
   ink line 10,11 10,16
   ink line 14,11 14,16
+inbox: tray move-to-inbox
+  *ink shape 6.5,4.5~2 17.5,4.5~2 21,13 21,19.5~2.5 3,19.5~2.5 3,13
+  accent line 3,13 8,13 10,16~0.8 14,16~0.8 16,13 21,13
 delete-forever: trash-x
   *ink line 6,7 7,20~2.2 17,20~2.2 18,7
   ink line 4,7 20,7
@@ -2130,9 +2133,11 @@ hang-up: decline
 effects: virtual-background background-blur
   ink circle 10.5,11 3.3
   ink line 4,20.5 4,16.6~4 17,16.6~4 17,20.5
-  !accent spark 18.2,6.2 4.6
-  !accent spark 5,5.4 2.7
-  !accent spark 20.6,13.6 2.2
+  !accent circle 18.5,9 1.9
+  !accent circle 14.5,4.2 1.5
+  !accent circle 8,3.8 1.2
+  !accent circle 20.8,14 1.2
+  !accent circle 3.8,7.6 1
 screen-share: cast
   *ink rect 3,4 21,17 2.5
   ink line 8,21 16,21

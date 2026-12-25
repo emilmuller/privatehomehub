@@ -51,7 +51,7 @@ impl EventEmitter<QuickEvent> for Quick {}
 
 impl Quick {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let text = cx.new(|cx| InputState::new(window, cx).placeholder("Type a new event or task"));
+        let text = cx.new(|cx| InputState::new(window, cx).placeholder("New event or task"));
         cx.subscribe_in(&text, window, |this, _, event: &InputEvent, window, cx| match event {
             InputEvent::Change => this.read(false, window, cx),
             InputEvent::PressEnter { .. } => this.add(window, cx),
@@ -206,6 +206,7 @@ impl Quick {
             with: calendar.to_add.clone()?,
             title: Some(draft.title.clone()),
             when: Some(When::Days { first: day, last: day }),
+            repeat: draft.repeat.clone(),
             time_zone: hub_client::time_zone(),
         };
         Some((calendar.id, day, touch))
@@ -308,8 +309,7 @@ impl Quick {
         let is_event = plan.is_none();
         let when = plan.and_then(|(_, _, touch)| touch.when).unwrap_or_else(|| draft.when.clone());
         let mut parts = vec![part(Icon::Clock, words::when(&when, today)).into_any_element()];
-        parts
-            .extend(draft.repeats.clone().filter(|_| is_event).map(|text| part(Icon::Repeat, text).into_any_element()));
+        parts.extend(draft.repeats.clone().map(|text| part(Icon::Repeat, text).into_any_element()));
         if is_event && !draft.location.is_empty() {
             parts.push(part(Icon::Place, draft.location.clone()).into_any_element());
         }
@@ -472,7 +472,7 @@ impl Render for Quick {
                                 .focus_bordered(false)
                                 .aria_label("Add an event or a task")
                                 .px(px(0.))
-                                .text_size(style.metrics.body),
+                                .letters(style.metrics.body),
                         ),
                     )
                     .when(is_understood, |this| {

@@ -1,4 +1,4 @@
-//! Shows a page that was made for white paper on dark paper.
+//! Shows a page that was made for white paper on another one, which mostly is dark.
 //!
 //! Nearly nobody who designs a page thinks of the night. So what is bright and has no real colour gets dark, and the words on
 //! it bright. Everything else stays as it is: photos, buttons in the colour of a shop, a dark header, and what is written on
@@ -16,6 +16,8 @@ use peniko::{
     color::{AlphaColor, Oklab, Srgb},
 };
 use std::sync::Arc;
+
+use crate::Paper;
 
 /// What is darker than this is dark on purpose.
 const DARK: f32 = 0.6;
@@ -40,6 +42,10 @@ fn is_plain([light, a, b, _]: Lab) -> bool {
     light >= DARK && a.hypot(b) <= VIVID
 }
 
+fn is_white([light, a, b, _]: Lab) -> bool {
+    light > 0.995 && a.hypot(b) < 0.005
+}
+
 /// A bright surface gets as dark as the paper, and what stood out from white by a little still does.
 fn surface(paper: Lab, [light, a, b, opaque]: Lab) -> Lab {
     let light = paper[0] + (1. - light) * (DARK - paper[0]) / (1. - DARK);
@@ -59,13 +65,25 @@ fn ink([light, a, b, opaque]: Lab) -> Lab {
 pub struct Dark {
     /// None for white.
     paper: Option<Lab>,
+    /// Whether the paper is behind the page already.
+    is_clear: bool,
     /// Pictures that would disappear, and what is shown instead.
     pictures: HashMap<u64, Option<ImageData>>,
 }
 
 impl Dark {
-    pub fn behind(&mut self, paper: Option<[u8; 3]>) {
-        self.paper = paper.map(|[red, green, blue]| lab(Color::from_rgb8(red, green, blue)));
+    pub fn behind(&mut self, paper: Paper) {
+        self.is_clear = matches!(paper, Paper::Clear(_));
+        self.paper = match paper {
+            Paper::White => None,
+            Paper::Toned([red, green, blue]) | Paper::Clear([red, green, blue]) => {
+                Some(lab(Color::from_rgb8(red, green, blue)))
+            }
+        };
+    }
+
+    fn is_dark(&self) -> bool {
+        self.paper.is_some_and(|paper| paper[0] < DARK)
     }
 
     pub fn over<'a, S: PaintScene>(&'a mut self, scene: &'a mut S, scale: f32, size: (u32, u32)) -> OnPaper<'a, S> {
@@ -87,6 +105,9 @@ pub struct OnPaper<'a, S> {
 impl<S: PaintScene> OnPaper<'_, S> {
     /// The paper itself.
     pub fn paper(&mut self) {
+        if self.dark.is_clear {
+            return;
+        }
         let (size, white) = (self.size, Color::WHITE);
         self.fill(Fill::NonZero, Affine::IDENTITY, white, None, &size, AntiAliasing::Disabled);
     }
@@ -106,7 +127,7 @@ impl<S: PaintScene> OnPaper<'_, S> {
             return old;
         }
         if thickness <= self.thin {
-            return match (self.is_kept(place.center()), was[0] < DARK) {
+            return match (self.is_kept(place.center()) || !self.dark.is_dark(), was[0] < DARK) {
                 (true, _) => old,
                 (false, true) => color(ink(was)),
                 (false, false) => {
@@ -116,6 +137,10 @@ impl<S: PaintScene> OnPaper<'_, S> {
             };
         }
         let is_kept = !is_plain(was);
+        // White on white is nothing that anybody would see.
+        if self.dark.is_clear && is_white(was) && !self.surfaces.iter().any(|(other, _)| other.overlaps(place)) {
+            return Color::TRANSPARENT;
+        }
         if was[3] >= 0.5 {
             self.put(place, is_kept);
         }
@@ -136,6 +161,10 @@ impl<S: PaintScene> OnPaper<'_, S> {
     }
 
     fn picture(&mut self, old: &ImageData, place: Rect) -> Option<ImageData> {
+        if !self.dark.is_dark() {
+            self.put(place, true);
+            return None;
+        }
         let behind_is_kept = self.is_kept(place.center());
         let has_holes = self.dark.pictures.entry(old.data.id()).or_insert_with(|| brightened(old));
         match has_holes {
@@ -291,7 +320,7 @@ impl<S: PaintScene> PaintScene for OnPaper<'_, S> {
         anti_aliasing: AntiAliasing,
     ) {
         let mut brush = brush.into();
-        if let (Some(_), Paint::Solid(old), Some(first)) = (self.dark.paper, &brush, glyphs.clone().next()) {
+        if let (true, Paint::Solid(old), Some(first)) = (self.dark.is_dark(), &brush, glyphs.clone().next()) {
             // A little above the line that they stand on.
             let at = Point::new(first.x.into(), f64::from(first.y) - f64::from(font_size) * 0.3);
             if !self.is_kept(transform * at) {
