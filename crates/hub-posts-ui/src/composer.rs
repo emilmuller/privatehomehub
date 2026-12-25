@@ -403,10 +403,12 @@ impl Composer {
         }
         let icon = if self.homes.is_empty() { Icon::Home } else { Icon::Named("homes") };
         let button = Button::new("who-sees-it", words).icon(icon).opens_menu();
-        let options = homes
-            .iter()
-            .map(|(id, name)| Picked::from(name.clone()).icon(Icon::Named("homes")).chosen(self.homes.contains(id)));
-        let options = [Picked::from("My home").icon(Icon::Home).chosen(true)].into_iter().chain(options).collect();
+        let options = homes.iter().map(|(id, name)| {
+            let home = Picked::from(name.clone()).icon(Icon::Named("homes")).chosen(self.homes.contains(id));
+            home.note("Everyone there can see the text and photos")
+        });
+        let mine = Picked::from("My home").icon(Icon::Home).chosen(true).note("Everyone at home can always see it");
+        let options = [mine].into_iter().chain(options).collect();
         let this = cx.weak_entity();
         let button = menu("audience", button, Anchor::TopLeft, options, move |index, _, cx| {
             let Some((id, _)) = index.checked_sub(1).and_then(|index| homes.get(index)) else { return };

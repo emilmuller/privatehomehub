@@ -95,6 +95,7 @@ fn main() {
     app.run(move |cx| {
         hub_ui::init(cx);
         hub_app::init(cx);
+        hub_find_ui::init(cx);
         hub_elements_ui::asks(hub_chat_ui::ask, cx);
         hub_elements_ui::draws(hub_calendar_ui::element, cx);
         hub_elements_ui::draws(hub_files_ui::element, cx);

@@ -10,6 +10,8 @@
 //! and gets as far as the person allows in each mailbox ([`MailAccess`]). The search of the hub ([`finding`]) keeps mail on
 //! the shelf of its owner, and the overview of their day ([`noticing`]) is theirs as well.
 //!
+//! Whatever happens to a conversation is written down with who did it and why ([`history`]), so that nobody has to guess.
+//!
 //! What a mail says comes from outside and could try to talk the AI into something. So the models that look at mails by
 //! themselves can do nothing but fill in a form.
 
@@ -21,6 +23,7 @@ mod digest;
 mod doubts;
 mod earlier;
 mod finding;
+mod history;
 mod invitations;
 mod looks;
 mod noticing;
@@ -61,10 +64,10 @@ use hub_postgres::{AccountDatabases, PerAccount};
 use hub_protocol::{
     Destination, Era,
     accounts::{BeginSignIn, FinishSignIn, Service, SignIn, SignInPage},
-    ai::Schedule,
+    ai::{AiChoice, Schedule},
     mail::{
-        AboutAddress, Away, Change, ChangeThreads, Counts, Erase, Erased, FindNews, FindThreads, FoundService, MAIL,
-        MailAccess, MailFile, MailNews, Mailbox, MailboxDetails, MailboxState, NewMailbox, Party, Rule, Thread,
+        AboutAddress, Away, Change, ChangeThreads, Counts, Did, Erase, Erased, FindNews, FindThreads, FoundService,
+        MAIL, MailAccess, MailFile, MailNews, Mailbox, MailboxDetails, MailboxState, NewMailbox, Party, Rule, Thread,
         Threads,
     },
     notices::{Thing, ThingKind},
@@ -77,6 +80,7 @@ use uuid::Uuid;
 
 use asked::Asked;
 use content::Stop;
+use history::By;
 use server::{IMAP_PORT, Leads, Lines, SMTP_PORT, Server, Servers, Trouble};
 use store::{MailRow, MailboxRow, Store};
 use sync::{Stopped, Visit};
@@ -100,6 +104,15 @@ pub struct Purpose {
     pub reason: Option<&'static str>,
 }
 
+/// What a model said.
+pub struct Answered {
+    pub reply: Reply,
+    /// The one that answered.
+    pub by: AiChoice,
+    /// Where people can read what exactly it was asked.
+    pub request: Uuid,
+}
+
 /// Asks a model once, for the account whose mail it is about, with instructions, tools and messages.
 pub type Ask = dyn for<'a> Fn(
         Uuid,
@@ -107,7 +120,7 @@ pub type Ask = dyn for<'a> Fn(
         &'a str,
         &'a [ToolDefinition],
         &'a [Message],
-    ) -> futures::future::BoxFuture<'a, anyhow::Result<Reply>>
+    ) -> futures::future::BoxFuture<'a, anyhow::Result<Answered>>
     + Send
     + Sync;
 
@@ -593,6 +606,9 @@ impl Mail {
             mail.invitation = invitations.remove(&mail.id).map(Box::new);
         }
         self.who(reader).await.in_thread(&mut thread);
+        if reader.is_assistant {
+            store.note_opened(thread.line.id).await?;
+        }
         let old = store.outdated_in(thread.line.id, READ_AGAIN).await?;
         if !old.is_empty() {
             let mail = self.clone();
@@ -635,7 +651,7 @@ impl Mail {
             }
             self.wake_at(reader.user, until);
         }
-        store.change(&threads, change.change).await?;
+        store.change(&threads, &[change.change], &reader.into()).await?;
         if matches!(change.change, Change::Vouch(true)) {
             // Now there may be something to do about it.
             self.sort_soon(reader.user);
@@ -843,6 +859,7 @@ impl Mail {
         let paper =
             papers.hand_in(reader_of_papers(reader), &[file.id], Some(Thing::new(ThingKind::Mail, thread))).await?;
         store.remembered(thread).await?;
+        store.note(&[thread], &By::sorter_for(reader).did(vec![Did::Remembered])).await?;
         self.tell(reader.user, MAIL);
         Ok(paper)
     }
@@ -883,6 +900,8 @@ impl Mail {
             Stop::Visit(_) => return invalid("You can only unsubscribe on their page"),
         }
         store.unsubscribed(&mail.sender.address).await?;
+        let from = mail.sender.address.clone();
+        store.note(&[mail.thread], &By::from(reader).did(vec![Did::Unsubscribed(from)])).await?;
         self.tell(reader.user, MAIL);
         Ok(())
     }

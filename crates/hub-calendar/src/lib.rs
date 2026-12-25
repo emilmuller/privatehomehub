@@ -14,6 +14,7 @@ pub mod invited;
 mod items;
 mod meetings;
 mod outside;
+pub mod plan;
 mod provide;
 mod routes;
 mod series;
@@ -23,6 +24,7 @@ mod undo;
 mod world;
 
 pub use homes::between_homes;
+pub use hub_dates::describe;
 pub use provide::{Answer, Asked, Provided, Provider, Providers, Touched};
 pub use routes::{AREA, outside_router, router};
 
@@ -31,7 +33,7 @@ use std::collections::HashMap;
 use futures::future::try_join_all;
 use hub_accounts::Accounts;
 use hub_dates::{DateError, catalogue, holidays, read::KnownPerson};
-use hub_home::{Doer, Home, HomeError, Preview, PrivateHomes};
+use hub_home::{Doer, Home, HomeError, Journal, Preview, PrivateHomes};
 use hub_homes::{Homes, HomesError};
 use hub_internet::Internet;
 use hub_live::Live;
@@ -97,6 +99,7 @@ pub struct Calendars {
     undos: undo::Undos,
     accounts: Accounts,
     live: Live,
+    journal: Journal,
     worker: outside::Worker,
 }
 
@@ -266,7 +269,8 @@ impl Calendars {
         live: Live,
     ) -> Self {
         let (undos, worker) = Default::default();
-        Self { family, private, homes, internet, providers, undos, accounts, live, worker }
+        let journal = Journal::new(family.clone(), private.clone());
+        Self { family, private, homes, internet, providers, undos, accounts, live, journal, worker }
     }
 
     async fn stores(&self, viewer: Viewer) -> Result<Stores> {

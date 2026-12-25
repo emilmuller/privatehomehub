@@ -13,7 +13,9 @@ use hub_client::protocol::{
         AnswerInvitation, Change, Invitation, MAIL, MailAccess, Overview as Found, OverviewLine, ReplyIdea, ThreadLine,
     },
 };
-use hub_ui::{ActiveStyle, AssistantIcon, Field, Icon, Scrolls, StyledText, Tick, motion::Rise, smooth, to_go_to};
+use hub_ui::{
+    ActiveStyle, AssistantIcon, Button, Field, Icon, Kind, Scrolls, StyledText, Tick, motion::Rise, smooth, to_go_to,
+};
 use jiff::ZonedDateTime;
 use uuid::Uuid;
 
@@ -50,6 +52,8 @@ pub enum Go {
     Take(Uuid, ReplyIdea),
     Change(Uuid, Change),
     Newsletters,
+    /// What the assistant, the rules and other apps did with all of it.
+    Activity,
 }
 
 impl EventEmitter<Go> for Overview {}
@@ -371,13 +375,24 @@ impl Overview {
             .flex_col()
             .gap(px(16.))
             .child(
-                div().flex().items_center().gap(px(16.)).child(AssistantIcon::new("mail-light", px(46.))).child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(div().text_title(&style).child(title))
-                        .child(div().text_body(&style).text_color(c.text_secondary).child(more)),
-                ),
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(16.))
+                    .child(AssistantIcon::new("mail-light", px(46.)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().text_title(&style).child(title))
+                            .child(div().text_body(&style).text_color(c.text_secondary).child(more)),
+                    )
+                    .child(
+                        Button::new("mail-activity", "Activity")
+                            .icon(Icon::History)
+                            .kind(Kind::Subtle)
+                            .on_click(cx.listener(|_, _, _, cx| cx.emit(Go::Activity))),
+                    ),
             )
             .child(self.ask(cx))
             .child(smooth("to-do").children(to_do))

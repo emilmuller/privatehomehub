@@ -90,6 +90,16 @@ impl History {
         }
         Err(ChangesError::NotFound)
     }
+
+    /// The same for a single one of them.
+    pub async fn request(&self, viewer: Viewer, id: Uuid) -> Result<ModelRequest> {
+        for (_, home) in self.homes(viewer).await? {
+            if let Some(request) = home.request_of_activity(id).await? {
+                return Ok(request);
+            }
+        }
+        Err(ChangesError::NotFound)
+    }
 }
 
 /// Those that are a part of something else that this person can see.
@@ -113,6 +123,7 @@ fn only_changes(change: Change) -> Item {
         person: change.by.clone(),
         title: String::new(),
         times: 1,
+        amount: None,
         state: State::Done,
         status: None,
         next_at: None,
@@ -148,6 +159,7 @@ fn item(audience: Audience, kept: Kept, changes: &mut Vec<Change>) -> Item {
         person: None,
         title: entry.title,
         times,
+        amount: entry.amount,
         state: entry.state,
         status: entry.status,
         next_at: entry.next_at,

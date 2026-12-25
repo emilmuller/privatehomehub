@@ -2,11 +2,12 @@
 //!
 //! [`page`] holds the places and fetches their forecasts. [`stage`] shows one of them: [`living`] is the sky behind
 //! everything, [`front`] what the weather is like at the moment that [`time`] says, and [`week`] and [`strip`] are the
-//! days and the hours to go to another one. [`notes`] are the warnings and the rain of the next minutes. [`table`] has all
+//! days and the hours to go to another one. [`lines`] is what all charts draw alike. [`notes`] are the warnings and the rain of the next minutes. [`table`] has all
 //! of it in numbers, [`weeks`] what is known about three weeks, and [`on_home`](mod@on_home) the few that
 //! Home shows.
 
 mod front;
+mod lines;
 mod living;
 mod notes;
 mod on_home;

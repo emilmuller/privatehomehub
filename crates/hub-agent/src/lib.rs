@@ -13,6 +13,7 @@ mod children;
 mod clock;
 mod context;
 mod deeds;
+mod engines;
 mod finds;
 mod folder;
 mod groups;
@@ -43,6 +44,7 @@ mod timer;
 mod tools;
 mod unasked;
 mod watching;
+mod websites;
 mod whereabouts;
 mod work;
 mod writing;
@@ -75,13 +77,14 @@ use hub_files::Files;
 use hub_home::{Home, Journal, PrivateHomes, RestorePoints};
 use hub_homes::Homes;
 use hub_index::Index;
+use hub_internet::Internet;
 use hub_live::Live;
 use hub_notice::Notices;
 use hub_plugins::Plugins;
 use hub_postgres::{AccountDatabases, PerAccount};
 use hub_protocol::{
     Era, PersonSummary,
-    ai::{Absence, AiTrouble, AiUse},
+    ai::{Absence, AiChoice, AiTrouble, AiUse},
 };
 use hub_safe::Safe;
 use hub_screens::Screens;
@@ -91,12 +94,13 @@ use uuid::Uuid;
 
 use account::{Account, Space, WorksFor, lock};
 use books::Books;
+use engines::Engines;
 use groups::{Group, Groups};
 use post::Post;
 use settings::{Settings, Wishes};
 use spending::Spending;
 use standins::{Candidate, Standins};
-use tools::Web;
+use websites::Seal;
 use whereabouts::Whereabouts;
 
 /// What the harness needs from the hub.
@@ -114,7 +118,7 @@ pub struct Setup {
     pub live: Live,
     /// False lets the AI open web pages on this computer and in the network at home. Only for tests.
     pub only_public_web: bool,
-    /// Where the browser may leave its things while it runs. It is emptied.
+    /// Where browsers may leave their things while they run. It is emptied.
     pub browser_folder: PathBuf,
     /// The parts of the hub that fill calendars.
     pub calendar_providers: hub_calendar::Providers,
@@ -148,13 +152,24 @@ pub type HasMail = Box<dyn Fn(Uuid) -> bool + Send + Sync>;
 pub type People = Box<dyn Fn() -> BoxFuture<'static, anyhow::Result<Vec<PersonSummary>>> + Send + Sync>;
 
 /// What the work for all accounts has in common.
+/// What a model said to a part of the hub.
+pub struct Answered {
+    pub reply: Reply,
+    /// The one that answered. The first choice may not have been there.
+    pub by: AiChoice,
+    /// Under this id people can read what exactly it was asked, see [`Shared::note_request`].
+    pub request: Uuid,
+}
+
 pub struct Shared {
     era: Era,
     settings: Settings,
     spending: Spending,
     standins: Standins,
-    web: Web,
+    internet: Internet,
+    engines: Engines,
     browsers: Browsers,
+    seal: Seal,
     home: Space,
     calendar_providers: hub_calendar::Providers,
     files: Files,
@@ -218,7 +233,7 @@ impl Shared {
         line: &[Candidate],
         occasion: &Occasion,
         request: &Request<'_>,
-    ) -> Result<(Candidate, Reply), AskError> {
+    ) -> Result<(Candidate, Reply, Uuid), AskError> {
         let mut failed = HashSet::new();
         let mut problem = AskError::NoModel;
         loop {
@@ -238,24 +253,25 @@ impl Shared {
                 }
             };
             match self.reply_and_note(who, occasion, request).await {
-                Ok(reply) => return Ok((who.clone(), reply)),
+                Ok((reply, request)) => return Ok((who.clone(), reply, request)),
                 Err(error) => problem = error.into(),
             }
             failed.insert(who.1.name.clone());
         }
     }
 
+    /// Also says under which id people can read what the model was asked.
     async fn reply_and_note(
         &self,
         who: &Candidate,
         occasion: &Occasion,
         request: &Request<'_>,
-    ) -> hub_ai::Result<Reply> {
+    ) -> hub_ai::Result<(Reply, Uuid)> {
         let began = Instant::now();
         let reply = self.reply(who, request, |_| {}).await?;
         let made = journal::made(who, request, reply.usage, began.elapsed().as_millis() as u64);
-        self.note_request(occasion, request, &reply, made).await;
-        Ok(reply)
+        let id = self.note_request(occasion, request, &reply, made).await;
+        Ok((reply, id))
     }
 
     /// One short answer. A model that thinks for so long that nothing comes of it has to answer without thinking. If it still
@@ -279,11 +295,11 @@ impl Shared {
             max_thinking: Some(max_thinking),
             ..Request::default()
         };
-        let (who, mut reply) = self.reply_in_turn(line, occasion, &request(MOST_THINKING)).await?;
+        let (who, mut reply, _) = self.reply_in_turn(line, occasion, &request(MOST_THINKING)).await?;
         // The others stop by themselves, and asking them again would only cost the same once more.
         if reply.stop == Stop::Length && who.0.endpoint.is_at_home() {
             tracing::info!(model = who.0.name, job, "The model thought for too long, so it answers without");
-            reply = self.reply_and_note(&who, occasion, &request(0)).await?;
+            (reply, _) = self.reply_and_note(&who, occasion, &request(0)).await?;
         }
         if reply.stop == Stop::Length {
             tracing::warn!(model = who.0.name, job, "The answer was cut off, because the model wrote too much");
@@ -334,9 +350,11 @@ impl Agents {
         let shared = Shared {
             era: setup.era,
             spending: Spending::open(setup.settings_file.with_file_name("ai-spending.json")),
+            seal: Seal::new(setup.safe.clone()),
             settings: Settings::open(setup.settings_file, setup.safe)?,
             standins: Standins::default(),
-            web: Web::new(setup.only_public_web)?,
+            internet: Internet::new(setup.only_public_web)?,
+            engines: Engines::new()?,
             browsers: Browsers::new(
                 setup.browser_folder,
                 // Tests run their web server on the same computer.
@@ -377,11 +395,12 @@ impl Agents {
     /// Goes on with everything that was planned or not finished when the hub was switched off. Takes the id of every
     /// account and of the person it belongs to.
     pub async fn resume(self, accounts: Vec<(Uuid, Uuid)>) {
+        let mut profiles = Vec::new();
         for (user, person) in accounts {
             let resumed = async {
                 // Whoever never used the AI has nothing to go on with.
                 if self.0.books.is_there(user).await? {
-                    self.account(user, person).await?;
+                    profiles.extend(self.account(user, person).await?.browser_profiles().await?);
                 }
                 anyhow::Ok(())
             };
@@ -389,6 +408,7 @@ impl Agents {
                 tracing::error!("The AI cannot go on with the work for an account: {error:#}");
             }
         }
+        self.0.shared.browsers.tidy(&profiles).await;
         self.start_keepers().await;
     }
 
@@ -397,7 +417,10 @@ impl Agents {
         let account = lock(&self.0.accounts).remove(&user).and_then(|cell| cell.get().cloned());
         if let Some(account) = account {
             // Tools that are running get a moment.
-            tokio::spawn(async move { account.stop().await });
+            tokio::spawn(async move {
+                account.stop().await;
+                account.put_browsers_away().await;
+            });
         }
     }
 
@@ -457,7 +480,7 @@ impl Agents {
         system: &str,
         tools: &[ToolDefinition],
         messages: &[Message],
-    ) -> Result<Reply, AskError> {
+    ) -> Result<Answered, AskError> {
         // Without knowing what they have chosen, nobody else may see it.
         let what = if is_small { AiUse::Reading } else { AiUse::Assistant };
         let line = async { anyhow::Ok(self.account(user, person).await?.line_for(what).await?) };
@@ -469,7 +492,8 @@ impl Agents {
         let at_ease = |(model, choice)| (Model { effort: Effort::Low, web_search: false, ..model }, choice);
         let line: Vec<_> = line.into_iter().map(at_ease).collect();
         let request = Request { system, tools, messages, job: "part of the hub", ..Request::default() };
-        Ok(self.0.shared.reply_in_turn(&line, occasion, &request).await?.1)
+        let ((_, by), reply, request) = self.0.shared.reply_in_turn(&line, occasion, &request).await?;
+        Ok(Answered { reply, by, request })
     }
 
     /// One short answer from the model for small jobs, such as a better name for something. None without an AI, or
@@ -588,7 +612,8 @@ impl Agents {
         *self.0.shared.hands.write().unwrap_or_else(|e| e.into_inner()) = None;
         let accounts = self.opened();
         futures::future::join_all(accounts.iter().map(|account| account.stop())).await;
-        futures::future::join_all(self.0.books.opened().iter().map(|books| books.pool.close())).await;
+        // What they remember goes into the books.
         self.0.shared.browsers.stop().await;
+        futures::future::join_all(self.0.books.opened().iter().map(|books| books.pool.close())).await;
     }
 }

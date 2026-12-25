@@ -31,7 +31,7 @@ use std::{
 use tokio::sync::Mutex;
 use uuid::Uuid;
 
-pub use deed::{Alone, Along, Deed, Plan, Target};
+pub use deed::{Alone, Along, Deed, Plan, Target, may_act};
 pub use gate::{Internet, Reach, is_this_computer};
 pub use hub_protocol::ai::page::{Step, Way};
 pub use kept::{Keep, Profile};
@@ -154,14 +154,16 @@ impl Browsers {
         }
     }
 
-    /// Nobody is asked about a step on this page any more, so it does not have to stay open for that.
-    pub async fn drop_plan(&self, conversation: Uuid) {
+    /// Nobody waits for the person here any more, neither for a yes nor until they are done with a page.
+    pub async fn take_back(&self, conversation: Uuid) {
         let inner = self.inner.lock().await;
-        let tabs: Vec<_> = inner.open.iter().filter(|((its, _), _)| *its == conversation).collect();
-        for (_, open) in tabs {
-            if let Ok(mut tab) = open.tab.try_lock() {
-                tab.drop_plan();
-            }
+        let tabs: Vec<_> =
+            inner.open.iter().filter(|((its, _), _)| *its == conversation).map(|(_, open)| open.tab.clone()).collect();
+        drop(inner);
+        for tab in tabs {
+            let mut tab = tab.lock().await;
+            tab.drop_plan();
+            tab.set_private(false);
         }
     }
 

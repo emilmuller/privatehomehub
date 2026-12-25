@@ -4,12 +4,12 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use hub_dates::read::KnownPerson;
 use hub_home::{Home, HomeConnection, Part, Preview};
-use hub_postgres::quote_name;
+use hub_postgres::{quote_name, quote_text};
 use hub_protocol::{
     Audience,
     calendar::{
         Calendar, CalendarContent, CalendarDetails, CalendarProblem, Event, EventDetails, EventStatus, Participant,
-        Repeat, Reply, SeriesPart, When,
+        Repeat, SeriesPart, When,
     },
 };
 use jiff::{
@@ -17,7 +17,7 @@ use jiff::{
     civil::{Date, DateTime, Time},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use serde_json::Value;
+use serde_json::{Value, json};
 use sqlx::{AssertSqlSafe, Connection, PgConnection, migrate::Migrator, types::Json};
 use uuid::Uuid;
 
@@ -89,7 +89,7 @@ const DONE: &str = "_calendar_migrations";
 
 #[derive(Clone)]
 pub struct Store {
-    home: Home,
+    pub(crate) home: Home,
     pub audience: Audience,
 }
 
@@ -307,6 +307,11 @@ impl Store {
             Ok(store)
         })
         .await
+    }
+
+    /// Whose calendars these are.
+    pub fn home(&self) -> &Home {
+        &self.home
     }
 
     pub async fn connection(&self) -> Result<HomeConnection> {
@@ -721,7 +726,7 @@ impl Store {
                         return Err(CalendarError::Conflict);
                     }
                 }
-                Back::Return(row) => update(&mut tx, &row).await?,
+                Back::Return(row) => make(&mut tx, &Change::Update(*row)).await?,
                 Back::Restore(whole) => restore(&mut tx, whole).await?,
             }
         }
@@ -819,15 +824,78 @@ pub struct Whole {
 }
 
 pub(crate) async fn make(tx: &mut PgConnection, change: &Change) -> Result<()> {
-    match change {
-        Change::Add(row) => insert(tx, row).await,
-        Change::Update(row) => update(tx, row).await,
-        Change::Delete(id) => {
-            sqlx::query("delete from events where id = $1").bind(id).execute(tx).await?;
-            Ok(())
+    let (statements, given) = steps(change);
+    for (number, statement) in statements.into_iter().enumerate() {
+        let done = sqlx::query(statement).bind(&given).execute(&mut *tx).await?;
+        if number == 0 && matches!(change, Change::Update(_)) && done.rows_affected() == 0 {
+            return Err(CalendarError::Conflict);
         }
     }
+    Ok(())
 }
+
+/// The same as statements that need nothing else, for whoever wants to run them in their own way.
+pub fn written(change: &Change) -> Vec<String> {
+    let (statements, given) = steps(change);
+    let given = quote_text(&given.to_string());
+    statements.into_iter().map(|statement| statement.replace("$1", &given)).collect()
+}
+
+/// What to do, one after another. `$1` is the event in each of them.
+fn steps(change: &Change) -> (Vec<&'static str>, Value) {
+    let (first, row): (&[&str], _) = match change {
+        Change::Add(row) => (&[ADD_NAME, ADD_EVENT], row),
+        Change::Update(row) => (&[CHANGE_EVENT, CHANGE_NAME], row),
+        Change::Delete(id) => return (vec![DELETE_EVENT], json!({ "id": id })),
+    };
+    let is_new = matches!(change, Change::Add(_));
+    let people = if is_new { &[ADD_PEOPLE][..] } else { &[REMOVE_PEOPLE, ADD_PEOPLE] };
+    let things = if is_new { &[ADD_THINGS][..] } else { &[REMOVE_THINGS, ADD_THINGS] };
+    let people = if is_new && row.people.is_empty() { &[] } else { people };
+    let things = if is_new && row.about.is_empty() { &[] } else { things };
+    ([first, people, things].concat(), json!(row))
+}
+
+const ADD_NAME: &str =
+    "insert into entities (id, kind, name) select ($1::jsonb->>'id')::uuid, 'event', $1::jsonb->>'title'";
+
+const ADD_EVENT: &str =
+    "insert into events (id, calendar_id, starts, ends, time_zone, end_time_zone, repeat, skipped, series_id,
+         original, location, notes, color, icon, busy, status, reminders, uid, file, created_by, version, meeting)
+     select id, calendar_id, starts, ends, time_zone, end_time_zone, nullif(repeat, 'null'), skipped, series_id,
+         original, location, notes, color, icon, busy, status, reminders, uid, file, created_by, version, meeting
+     from jsonb_populate_record(null::events, $1::jsonb)";
+
+const CHANGE_EVENT: &str =
+    "update events e set calendar_id = r.calendar_id, starts = r.starts, ends = r.ends, time_zone = r.time_zone,
+         end_time_zone = r.end_time_zone, repeat = nullif(r.repeat, 'null'), skipped = r.skipped,
+         series_id = r.series_id, original = r.original, location = r.location, notes = r.notes, color = r.color,
+         icon = r.icon, busy = r.busy, status = r.status, reminders = r.reminders, uid = r.uid, file = r.file,
+         meeting = r.meeting
+     from jsonb_populate_record(null::events, $1::jsonb) r
+     where e.id = r.id and e.version = r.version";
+
+const CHANGE_NAME: &str =
+    "update entities set name = $1::jsonb->>'title', updated_at = now() where id = ($1::jsonb->>'id')::uuid";
+
+const DELETE_EVENT: &str = "delete from events where id = ($1::jsonb->>'id')::uuid";
+
+// These bring the links of an event in line with it. Links to things that do not exist are left out.
+const REMOVE_PEOPLE: &str = "delete from links where to_id = ($1::jsonb->>'id')::uuid and relation = 'attends'
+         and from_id not in (select (p->>'person')::uuid from jsonb_array_elements($1::jsonb->'people') p)";
+
+const ADD_PEOPLE: &str = "insert into links (from_id, relation, to_id, attributes)
+     select n.id, 'attends', ($1::jsonb->>'id')::uuid, jsonb_build_object('reply', p->>'reply')
+     from jsonb_array_elements($1::jsonb->'people') p join entities n on n.id = (p->>'person')::uuid
+     on conflict (from_id, relation, to_id) do update set attributes = links.attributes || excluded.attributes";
+
+const REMOVE_THINGS: &str = "delete from links where from_id = ($1::jsonb->>'id')::uuid and relation = 'is about'
+         and to_id not in (select a::uuid from jsonb_array_elements_text($1::jsonb->'about') a)";
+
+const ADD_THINGS: &str = "insert into links (from_id, relation, to_id)
+     select ($1::jsonb->>'id')::uuid, 'is about', n.id
+     from jsonb_array_elements_text($1::jsonb->'about') a join entities n on n.id = a::uuid
+     on conflict do nothing";
 
 /// An event and the changed occurrences that would be deleted with it.
 async fn whole(tx: &mut PgConnection, id: Uuid) -> Result<Whole> {
@@ -890,85 +958,4 @@ async fn rename(tx: &mut PgConnection, id: Uuid, name: &str) -> Result<()> {
     let update = sqlx::query("update entities set name = $2, updated_at = now() where id = $1");
     update.bind(id).bind(name).execute(tx).await?;
     Ok(())
-}
-
-async fn insert(tx: &mut PgConnection, row: &Row) -> Result<()> {
-    add_entity(tx, row.id, "event", &row.title).await?;
-    sqlx::query(
-        "insert into events (id, calendar_id, starts, ends, time_zone, end_time_zone, repeat, skipped, series_id,
-             original, location, notes, color, icon, busy, status, reminders, uid, file, created_by, version,
-             meeting)
-         select id, calendar_id, starts, ends, time_zone, end_time_zone, nullif(repeat, 'null'), skipped, series_id,
-             original, location, notes, color, icon, busy, status, reminders, uid, file, created_by, version,
-             meeting
-         from jsonb_populate_record(null::events, $1)",
-    )
-    .bind(Json(row))
-    .execute(&mut *tx)
-    .await?;
-    connect(tx, row).await
-}
-
-async fn update(tx: &mut PgConnection, row: &Row) -> Result<()> {
-    let changed = sqlx::query(
-        "update events e set calendar_id = r.calendar_id, starts = r.starts, ends = r.ends, time_zone = r.time_zone,
-             end_time_zone = r.end_time_zone, repeat = nullif(r.repeat, 'null'), skipped = r.skipped,
-             series_id = r.series_id, original = r.original, location = r.location, notes = r.notes, color = r.color, icon = r.icon,
-             busy = r.busy, status = r.status, reminders = r.reminders, uid = r.uid, file = r.file, meeting = r.meeting
-         from jsonb_populate_record(null::events, $1) r
-         where e.id = r.id and e.version = r.version",
-    )
-    .bind(Json(row))
-    .execute(&mut *tx)
-    .await?;
-    if changed.rows_affected() == 0 {
-        return Err(CalendarError::Conflict);
-    }
-    rename(tx, row.id, &row.title).await?;
-    connect(tx, row).await
-}
-
-/// Brings the links of an event in line with it. Links to things that do not exist are left out.
-async fn connect(tx: &mut PgConnection, row: &Row) -> Result<()> {
-    let people: Vec<Uuid> = row.people.iter().map(|person| person.person).collect();
-    let replies: Vec<String> = row.people.iter().map(|person| reply_name(person.reply).into()).collect();
-    sqlx::query("delete from links where to_id = $1 and relation = 'attends' and from_id <> all($2)")
-        .bind(row.id)
-        .bind(&people)
-        .execute(&mut *tx)
-        .await?;
-    sqlx::query(
-        "insert into links (from_id, relation, to_id, attributes)
-         select p.id, 'attends', $1, jsonb_build_object('reply', p.reply)
-         from unnest($2::uuid[], $3::text[]) p(id, reply) join entities using (id)
-         on conflict (from_id, relation, to_id) do update set attributes = links.attributes || excluded.attributes",
-    )
-    .bind(row.id)
-    .bind(&people)
-    .bind(&replies)
-    .execute(&mut *tx)
-    .await?;
-    sqlx::query("delete from links where from_id = $1 and relation = 'is about' and to_id <> all($2)")
-        .bind(row.id)
-        .bind(&row.about)
-        .execute(&mut *tx)
-        .await?;
-    sqlx::query(
-        "insert into links (from_id, relation, to_id)
-         select $1, 'is about', id from unnest($2::uuid[]) a(id) join entities using (id) on conflict do nothing",
-    )
-    .bind(row.id)
-    .bind(&row.about)
-    .execute(&mut *tx)
-    .await?;
-    Ok(())
-}
-
-fn reply_name(reply: Reply) -> &'static str {
-    match reply {
-        Reply::Waiting => "waiting",
-        Reply::Yes => "yes",
-        Reply::Maybe => "maybe",
-        Reply::No => "no",
-    }
 }

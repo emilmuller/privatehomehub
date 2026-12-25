@@ -31,9 +31,9 @@ use std::{
     time::Duration,
 };
 
-use hub_home::Home;
+use hub_home::{Home, Journal};
 use hub_live::{Live, To};
-use hub_protocol::weather::{Forecast, More, WeatherDay, WeatherHour};
+use hub_protocol::weather::{Forecast, LaterDay, More, WeatherDay, WeatherHour};
 use hub_vault::Vault;
 use jiff::{SignedDuration, Timestamp, ToSpan, civil::Date, tz::TimeZone};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -101,12 +101,19 @@ struct Kept {
 }
 
 impl WeatherService {
-    pub fn open(folder: PathBuf, services: Services, home: Home, vault: Vault, live: Live) -> anyhow::Result<Self> {
+    pub fn open(
+        folder: PathBuf,
+        services: Services,
+        home: Home,
+        vault: Vault,
+        live: Live,
+        journal: Journal,
+    ) -> anyhow::Result<Self> {
         std::fs::create_dir_all(&folder)?;
         let places = std::fs::read_dir(&folder)?.flatten().filter_map(|file| place(&file.path())).collect();
         let alerts = read(&folder.join(ALERTS)).unwrap_or_default();
         Ok(Self(Arc::new(Inner {
-            met: Met::new(services)?,
+            met: Met::new(services, journal)?,
             home,
             vault,
             live,
@@ -169,7 +176,7 @@ impl WeatherService {
             soon,
             warnings: alerts.warnings(area, now),
             lights: alerts.lights(area, now),
-            weeks: weeks.value.iter().flatten().filter(|day| day.day >= today).cloned().collect(),
+            weeks: weeks.value.iter().flatten().filter(|day| day.day >= today).take(LaterDay::AHEAD).cloned().collect(),
             air: air.value.iter().flatten().filter(|air| air.from >= since).copied().collect(),
             sea: sea.value.iter().flatten().filter(|sea| sea.from >= since).copied().collect(),
         };

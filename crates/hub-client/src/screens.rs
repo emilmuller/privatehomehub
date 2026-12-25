@@ -21,6 +21,11 @@ impl Session {
         if touch.act.is_none() { self.ask(&path, &touch).await } else { self.post(&path, &touch).await }
     }
 
+    /// The one on which people find something from the database, if there is one.
+    pub async fn screen_showing(&self, thing: Uuid) -> Result<Option<Uuid>, Error> {
+        self.get(&format!("/screens/showing/{thing}")).await
+    }
+
     /// What the screens have to say on Home, by their id.
     pub async fn glances(&self) -> Result<Glances, Error> {
         let here = [("time_zone", time_zone())];

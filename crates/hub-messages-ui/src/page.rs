@@ -20,8 +20,8 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, Button, Edge, Faces, Field, Icon, Kind, ListKey, ListKeys, Notice, Portrait, RightClickMenu, Scrolls,
-    StyledText, Tone, Toolbar, Turn, badge, high, menu, motion::Rise, name_and_time, page_width, progress_ring,
-    quiet_badge, screen, side, side_title, side_width, wide,
+    StyledText, Tone, Toolbar, Turn, badge, fold_arrow, high, menu, motion::Rise, name_and_time, page_width,
+    progress_ring, quiet_badge, screen, side, side_title, side_width, smooth, wide,
 };
 use jiff::{Timestamp, ZonedDateTime};
 use uuid::Uuid;
@@ -413,18 +413,16 @@ impl Messages {
                 this.shows_old = !this.shows_old;
                 cx.notify();
             }))
-            .child((if is_open { Icon::ChevronDown } else { Icon::ChevronRight }).size(px(14.)))
+            .child(fold_arrow(is_open, px(14.), cx))
             .child(div().flex_1().text_caption(&style).font_weight(FontWeight::SEMIBOLD).child("Imported chats"))
             .child(div().text_caption(&style).text_color(c.text_tertiary).child(all.len().to_string()))
             .text_color(c.text_secondary);
-        let mut lines = vec![head.into_any_element()];
-        if !is_open {
-            return lines;
-        }
-        for chat in found {
+        let lines = found.into_iter().map(|chat| {
             let id = chat.id;
             let is_selected = selected == Some(Spot::Old(id));
-            rows.push((Spot::Old(id), chat.title.clone().into()));
+            if is_open {
+                rows.push((Spot::Old(id), chat.title.clone().into()));
+            }
             let time = chat
                 .last()
                 .map(|last| div().text_caption(&style).text_color(c.text_tertiary).child(short_time(last, now)));
@@ -450,9 +448,11 @@ impl Messages {
                         .child(name_and_time(div().text_body(&style).child(chat.title.clone()), time, &style))
                         .child(div().truncate().text_caption(&style).child(chat.service.clone())),
                 );
-            lines.push(line.into_any_element());
-        }
-        lines
+            line.into_any_element()
+        });
+        let lines = div().flex().flex_col().gap(px(1.)).children(lines);
+        let lines = smooth("chats-from-before").in_gap(px(1.)).folded(!is_open).child(lines);
+        vec![head.into_any_element(), lines.into_any_element()]
     }
 
     fn line(

@@ -5,6 +5,9 @@
 //! with people: passwords, keys, who may sign in, and everything that needs a screen.
 //!
 //! A new feature adds its lines to [`DEEDS`], and needs a tool of its own only if the AI has to get it in another form.
+//!
+//! The AI pays for every line that it reads, so it never gets all of them. The first word of a name says to which of the
+//! [`PARTS`] a deed belongs, and each part is a tool.
 
 use std::sync::Arc;
 
@@ -71,6 +74,8 @@ pub struct Deed {
     pub tells: Tells,
     /// Where the hub says who sees it until now. Showing it to anybody else needs a yes.
     pub so_far: Option<&'static str>,
+    /// Where the hub says how it is now, if it wants to hear all of it again. The AI only says what should be different.
+    pub onto: Option<&'static str>,
     /// Leaves out what the AI does not need.
     pub shorten: Option<fn(Value) -> Value>,
     /// It changes nothing that anybody would want to undo, so the AI may also do it without being asked.
@@ -97,6 +102,7 @@ const fn deed(
         says_who: false,
         tells: Tells::Nobody,
         so_far: None,
+        onto: None,
         shorten: None,
         is_harmless,
     }
@@ -120,6 +126,10 @@ impl Deed {
         Self { so_far: Some(path), ..self }
     }
 
+    const fn onto(self, path: &'static str) -> Self {
+        Self { onto: Some(path), ..self }
+    }
+
     const fn shortened(self, by: fn(Value) -> Value) -> Self {
         Self { shorten: Some(by), ..self }
     }
@@ -130,6 +140,77 @@ impl Deed {
 }
 
 use Effect::{Final, Looks, Mine, Shared};
+
+/// The deeds about one thing, which are a tool of their own.
+pub struct Part {
+    pub tool: &'static str,
+    /// Finishes the sentence “Does what people do in the app with …”.
+    pub about: &'static str,
+    /// The first words of the names.
+    names: &'static [&'static str],
+}
+
+pub const PEOPLE: usize = 0;
+pub const CALENDARS: usize = 1;
+pub const POSTS: usize = 2;
+pub const PHOTOS: usize = 3;
+pub const SHARING: usize = 4;
+pub const PLACES: usize = 5;
+pub const HISTORY: usize = 6;
+pub const LETTERS: usize = 7;
+pub const MAILBOXES: usize = 8;
+pub const HOUSE: usize = 9;
+pub const APP: usize = 10;
+
+pub const PARTS: [Part; 11] = [
+    Part {
+        tool: "use_people",
+        about: "the people at home, what is good to know about them, contacts and groups",
+        names: &["people", "facts", "contacts", "groups"],
+    },
+    Part { tool: "use_calendars", about: "whole calendars", names: &["calendars"] },
+    Part { tool: "use_posts", about: "posts", names: &["posts"] },
+    Part {
+        tool: "use_photos",
+        about: "single photos, and how photos are organized",
+        names: &["photos", "photo_sources"],
+    },
+    Part { tool: "use_sharing", about: "what others see, at home and in other homes", names: &["share", "homes"] },
+    Part { tool: "use_places", about: "the weather and addresses", names: &["weather", "places"] },
+    Part {
+        tool: "use_history",
+        about: "what happened and what was changed",
+        names: &["activity", "changes", "restore_points"],
+    },
+    Part { tool: "use_letters", about: "letters that the hub has read", names: &["letters"] },
+    Part { tool: "use_mailboxes", about: "mailboxes and drafts", names: &["mail"] },
+    Part { tool: "use_house", about: "the devices in the house and plugins", names: &["house", "plugins"] },
+    Part {
+        tool: "use_app",
+        about: "the app itself: its pages, Home, themes, notices, backups and where they are signed in",
+        names: &["app", "assistant", "home", "themes", "notices", "projects", "backups", "devices", "apps"],
+    },
+];
+
+impl Part {
+    fn has(&self, deed: &Deed) -> bool {
+        self.names.contains(&deed.name.split('.').next().unwrap_or_default())
+    }
+
+    /// One line for each, for the description of the tool.
+    pub fn list(&self) -> String {
+        let lines = DEEDS.iter().filter(|deed| self.has(deed)).map(|deed| {
+            let input = if deed.input.is_empty() { String::new() } else { format!(" {}", deed.input) };
+            format!("- {}{input}: {}", deed.name, deed.about)
+        });
+        lines.collect::<Vec<_>>().join("\n")
+    }
+}
+
+/// Whether this tool does what is in one of the [`PARTS`].
+pub fn is_part(tool: &str) -> bool {
+    PARTS.iter().any(|part| part.tool == tool)
+}
 
 pub static DEEDS: &[Deed] = &[
     // People
@@ -190,11 +271,12 @@ pub static DEEDS: &[Deed] = &[
         "PUT",
         "/facts/{id}",
         Shared,
-        "{ id, and everything facts.add takes }",
-        "Give all of it as facts.list shows it, with what should be different, such as who can see it.",
+        "{ id, audience, and what should be different of what facts.add takes }",
+        "Give the audience it has now, or the one it should have. What is left out stays. Undo it with the old values.",
     )
     .says_who()
-    .so_far("/facts/{id}"),
+    .so_far("/facts/{id}")
+    .onto("/facts/{id}"),
     deed("facts.delete", "DELETE", "/facts/{id}", Shared, "{ id }", "Undo it with changes.undo."),
     deed(
         "contacts.find",
@@ -572,7 +654,7 @@ pub static DEEDS: &[Deed] = &[
          tilt 0 and the whole crop restore it.",
     ),
     deed(
-        "photos.on_home",
+        "home.photo",
         "PUT",
         "/photos/home",
         Mine,
@@ -625,7 +707,7 @@ pub static DEEDS: &[Deed] = &[
     )
     .open()
     .shortened(weather),
-    deed("home.location", "GET", "/home/location", Looks, "", "Where the home is.").open(),
+    deed("places.home", "GET", "/home/location", Looks, "", "Where the home is.").open(),
     deed(
         "places.find",
         "GET",
@@ -636,7 +718,7 @@ pub static DEEDS: &[Deed] = &[
     )
     .open(),
     deed(
-        "home.move",
+        "places.move_home",
         "PUT",
         "/home/location",
         Shared,
@@ -656,7 +738,7 @@ pub static DEEDS: &[Deed] = &[
     deed("photo_sources.look", "POST", "/sources/{id}/look", Mine, "{ id }", "Asks one of them now what is new."),
     // The house. use_devices switches things, and look_at_plugins knows the plugins
     deed(
-        "devices.change",
+        "house.change",
         "PATCH",
         "/house/{id}",
         Shared,
@@ -689,7 +771,7 @@ pub static DEEDS: &[Deed] = &[
         "",
         "Where copies of the hub are, when the last one was made and whether something is wrong. Only for administrators.",
     ),
-    deed("backups.run", "POST", "/backups/run", Mine, "", "Makes copies now instead of tonight. Only for administrators.")
+    deed("backups.run", "POST", "/backups/run", Mine, "", "Makes copies now, without waiting for the next time. Only for administrators.")
         .harmless(),
     deed(
         "restore_points.list",
@@ -801,15 +883,6 @@ pub static DEEDS: &[Deed] = &[
 
 pub fn find(name: &str) -> Option<&'static Deed> {
     DEEDS.iter().find(|deed| deed.name == name.trim())
-}
-
-/// All of them, one per line, for the description of the tool.
-pub fn list() -> String {
-    let lines = DEEDS.iter().map(|deed| {
-        let input = if deed.input.is_empty() { String::new() } else { format!(" {}", deed.input) };
-        format!("- {}{input}: {}", deed.name, deed.about)
-    });
-    lines.collect::<Vec<_>>().join("\n")
 }
 
 impl Deed {
@@ -932,6 +1005,19 @@ mod tests {
 
     fn given(value: Value) -> Map<String, Value> {
         value.as_object().cloned().unwrap()
+    }
+
+    #[test]
+    fn every_deed_is_in_one_tool() {
+        for deed in DEEDS {
+            let parts = PARTS.iter().filter(|part| part.has(deed)).count();
+            assert_eq!(parts, 1, "{} is in {parts} of them", deed.name);
+        }
+        for part in &PARTS {
+            // In characters. Whatever makes one longer is better off in a part of its own.
+            let length = part.list().len();
+            assert!((1..6_000).contains(&length), "{} has {length}", part.tool);
+        }
     }
 
     #[test]

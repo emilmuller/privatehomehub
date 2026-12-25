@@ -32,7 +32,7 @@ use windows::{
             },
             Dxgi::{
                 Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC},
-                IDXGIResource1,
+                IDXGIDevice, IDXGIResource1,
             },
         },
         System::Threading::{CreateEventW, WaitForSingleObject},
@@ -41,6 +41,15 @@ use windows::{
 };
 
 use super::dynamic_textures;
+
+/// What the graphics card that draws the windows is called. `DirectXRenderer::gpu_specs` also asks for the version of the
+/// driver, which Windows may have to load for it, while the window waits.
+pub fn card_name() -> Result<String> {
+    let (device, _) = dynamic_textures::device()?;
+    let about = unsafe { device.cast::<IDXGIDevice>()?.GetAdapter()?.GetDesc()? };
+    let length = about.Description.iter().position(|letter| *letter == 0).unwrap_or(about.Description.len());
+    Ok(String::from_utf16_lossy(&about.Description[..length]))
+}
 
 /// One picture for the window, and the sheets on which the other device draws it. Belongs to the thread of the window.
 pub struct SharedTexture {
@@ -68,26 +77,31 @@ pub struct Sheets {
 unsafe impl Send for Sheets {}
 unsafe impl Sync for Sheets {}
 
-impl SharedTexture {
+/// The sheets before the window has them. It takes a while to make large ones, so that can happen on any thread:
+/// Direct3D 11 lets all of them make textures at the same time, and only the context belongs to the window.
+pub struct NewSheets {
+    size: Size<DevicePixels>,
+    device: ID3D11Device,
+    textures: Vec<(ID3D11Texture2D, ID3D11ShaderResourceView)>,
+    sheets: Sheets,
+}
+
+// Nothing here belongs to a thread, see above.
+unsafe impl Send for NewSheets {}
+
+impl NewSheets {
     /// Sheets for a BGRA8 picture of this size, on the graphics card that draws the windows. Fails on versions of
     /// Windows 10 from before 2017, and while there is no window.
-    pub fn new(size: Size<DevicePixels>, sheets: usize) -> Result<Self> {
-        ensure!(sheets > 1, "one sheet is shown while the other device draws on another");
-        let (device, context) = dynamic_textures::device()?;
-        let context: ID3D11DeviceContext4 = context.cast().context("this version of Windows has no fences")?;
+    pub fn new(size: Size<DevicePixels>, count: usize) -> Result<Self> {
+        ensure!(count > 1, "one sheet is shown while the other device draws on another");
+        let (device, _) = dynamic_textures::device()?;
         let mut fence = None;
-        unsafe { device.cast::<ID3D11Device5>()?.CreateFence(0, D3D11_FENCE_FLAG_NONE, &mut fence) }?;
+        let newer: ID3D11Device5 = device.cast().context("this version of Windows has no fences")?;
+        unsafe { newer.CreateFence(0, D3D11_FENCE_FLAG_NONE, &mut fence) }?;
         let fence = fence.context("the device returned no fence")?;
-        let sheets = (0..sheets).map(|_| sheet(&device, size)).collect::<Result<Vec<_>>>()?;
-        let free = sheets.iter().map(|_| AtomicU64::new(0)).collect();
-        let texture = DynamicTexture::new_gpu(size)?;
-        let drawn = Arc::new(AtomicU64::new(0));
-        Ok(Self { texture, device, context, sheets, shown: None, fence, turn: 0, free, drawn })
-    }
-
-    /// What to paint in the window. It shows nothing before the first [`Self::show`].
-    pub fn texture(&self) -> DynamicTexture {
-        self.texture
+        let textures = (0..count).map(|_| sheet(&device, size)).collect::<Result<Vec<_>>>()?;
+        let free = textures.iter().map(|_| AtomicU64::new(0)).collect();
+        Ok(Self { size, device, textures, sheets: Sheets { fence, free } })
     }
 
     /// One for each sheet, for `ID3D12Device::OpenSharedHandle`. The sheets live for as long as either side has them.
@@ -97,11 +111,32 @@ impl SharedTexture {
             let handle = unsafe { resource.CreateSharedHandle(None, GENERIC_ALL.0, PCWSTR::null()) }?;
             Ok(unsafe { OwnedHandle::from_raw_handle(handle.0) })
         };
-        self.sheets.iter().map(handle).collect()
+        self.textures.iter().map(handle).collect()
     }
 
     pub fn sheets(&self) -> Sheets {
-        Sheets { fence: self.fence.clone(), free: self.free.clone() }
+        self.sheets.clone()
+    }
+
+    pub fn size(&self) -> Size<DevicePixels> {
+        self.size
+    }
+}
+
+impl SharedTexture {
+    /// Brings the sheets into the window. Call it on its thread.
+    pub fn new(new: NewSheets) -> Result<Self> {
+        let NewSheets { size, device, textures, sheets: Sheets { fence, free } } = new;
+        let (_, context) = dynamic_textures::device()?;
+        let context = context.cast().context("this version of Windows has no fences")?;
+        let texture = DynamicTexture::new_gpu(size)?;
+        let drawn = Arc::new(AtomicU64::new(0));
+        Ok(Self { texture, device, context, sheets: textures, shown: None, fence, turn: 0, free, drawn })
+    }
+
+    /// What to paint in the window. It shows nothing before the first [`Self::show`].
+    pub fn texture(&self) -> DynamicTexture {
+        self.texture
     }
 
     /// Shows what is on this sheet from the next frame on. The other device has to be done with it. The window draws no
