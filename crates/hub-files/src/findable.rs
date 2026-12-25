@@ -357,9 +357,11 @@ impl Source for Files {
         })
     }
 
-    fn inside<'a>(&'a self, audience: Audience, ids: &'a [Uuid]) -> BoxFuture<'a, anyhow::Result<Vec<Uuid>>> {
+    fn inside<'a>(&'a self, shelf: Audience, ids: &'a [Uuid]) -> BoxFuture<'a, anyhow::Result<Vec<Uuid>>> {
         Box::pin(async move {
-            let Some(audience) = self.audience_for(audience).await? else { return Ok(Vec::new()) };
+            // Whoever can reach the shelf of a contact finds the photos that it is in, on any shelf.
+            let with_contacts = self.photos_with_contacts(shelf, ids).await?;
+            let Some(audience) = self.audience_for(shelf).await? else { return Ok(with_contacts) };
             // What everybody sees does not say that it is in a private album.
             let inside = sqlx::query_scalar(
                 "with recursive below as (
@@ -371,7 +373,9 @@ impl Source for Files {
             )
             .bind(ids)
             .bind(audience);
-            Ok(inside.fetch_all(&self.0.pool).await?)
+            let mut inside: Vec<Uuid> = inside.fetch_all(&self.0.pool).await?;
+            inside.extend(with_contacts);
+            Ok(inside)
         })
     }
 

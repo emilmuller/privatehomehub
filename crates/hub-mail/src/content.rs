@@ -93,7 +93,7 @@ fn parties(list: Option<AddressList<'_>>) -> Vec<Party> {
         let name = line(one.name().unwrap_or_default());
         // Many programs write the address twice.
         let name = if name.eq_ignore_ascii_case(&address) { String::new() } else { name };
-        address.contains('@').then_some(Party { name, address })
+        address.contains('@').then_some(Party::new(name, address))
     };
     mailboxes.filter_map(party).take(200).collect()
 }
@@ -351,7 +351,7 @@ impl Content {
         Self {
             message_id: format!("{what}@made-up.homehub"),
             refs: vec![],
-            from: Party { name: String::new(), address: "?".into() },
+            from: Party::new("", "?"),
             to: vec![],
             cc: vec![],
             reply_to: vec![],
@@ -377,7 +377,7 @@ impl Content {
 /// Reads a mail, also if only its beginning is there.
 pub fn read(raw: &[u8]) -> Option<Content> {
     let mail = MessageParser::default().parse(raw)?;
-    let from = parties(mail.from()).into_iter().next().unwrap_or(Party { name: String::new(), address: "?".into() });
+    let from = parties(mail.from()).into_iter().next().unwrap_or(Party::new("", "?"));
     let subject = line(mail.subject().unwrap_or_default());
     let ids = |list: Option<mail_parser::TextList<'_>>| -> Vec<String> {
         list.into_iter().flat_map(|list| list.iter().map(line).collect::<Vec<_>>()).collect()

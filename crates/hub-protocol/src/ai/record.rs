@@ -11,6 +11,9 @@ pub struct Record {
     /// In the order in which they began.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub acts: Vec<Act>,
+    /// The name of what it works on, such as the subject of an email. For steps that only find out while they run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub about: Option<String>,
     /// How long the step took, once it is over. Waiting for a person doesn't count.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub milliseconds: Option<u64>,
@@ -65,7 +68,7 @@ pub enum Did {
     },
     /// Looked for a text on a page.
     LookedFor { text: String, page: WebPage },
-    /// Did something on the page that is open, such as `Select “Search”`.
+    /// Did something on the page that is open, such as `Select “Search”`. Afterwards, the page is where that led.
     Used {
         what: String,
         page: WebPage,
@@ -112,13 +115,17 @@ impl Record {
         self.acts.iter().rev().find(|act| act.took.is_none())
     }
 
-    /// What the requests to models cost that the step made itself. None if there weren't any.
-    pub fn dollars(&self) -> Option<f64> {
-        let made = self.acts.iter().filter_map(|act| match &act.did {
-            Did::Asked { made: Some(made), .. } => Some(made.dollars),
+    /// What the requests to models took that the step made itself.
+    pub fn requests(&self) -> impl Iterator<Item = &Made> {
+        self.acts.iter().filter_map(|act| match &act.did {
+            Did::Asked { made, .. } => made.as_ref(),
             _ => None,
-        });
-        made.fold(None, |sum, dollars| Some(sum.unwrap_or_default() + dollars))
+        })
+    }
+
+    /// What these requests cost. None if there weren't any.
+    pub fn dollars(&self) -> Option<f64> {
+        self.requests().fold(None, |sum, made| Some(sum.unwrap_or_default() + made.dollars))
     }
 
     /// Every page that it found or opened, each once. Those that an answer is based on know their words.

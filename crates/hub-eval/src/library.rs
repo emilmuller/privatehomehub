@@ -2,7 +2,7 @@
 
 use hub_client::{
     Session,
-    protocol::{Audience, Destination, File, KeepsOrder, NewFolder},
+    protocol::{Audience, Destination, File, KeepsOrder, NewFolder, Tagged},
 };
 use uuid::Uuid;
 
@@ -134,7 +134,7 @@ async fn says_who_it_is(world: &mut World) -> anyhow::Result<()> {
     let anna = world.anna.me().await?.person.id;
     let mut tagged = Vec::new();
     for id in rome.iter().chain(&oslo) {
-        if world.emil.tags(*id).await?.iter().any(|tag| tag.tag.person == anna) {
+        if world.emil.tags(*id).await?.iter().any(|tag| tag.tag.who == Tagged::Person(anna)) {
             tagged.push(*id);
         }
     }

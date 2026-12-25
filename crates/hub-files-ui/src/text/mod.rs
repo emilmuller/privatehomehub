@@ -13,7 +13,7 @@ use gpui_kit::{
     Anchor, AnyElement, App, ClipboardItem, Context, Entity, KeyDownEvent, SharedString, StyleRefinement, Subscription,
     Task, Window, div, px, relative,
 };
-use hub_app::{Account, InTab, Thing, failure, on_change, online, open, show, words::ago};
+use hub_app::{Account, InTab, Thing, failure, on_change, online, online_at_quit, open, show, words::ago};
 use hub_client::{
     Error, Session,
     protocol::{Bytes, File},
@@ -128,11 +128,11 @@ impl Reader {
         let quits = cx.on_app_quit(|this, cx| {
             let saved = this.unsaved().filter(|_| !this.is_saving).map(|(file, there)| {
                 let (session, text) = (this.session.clone(), this.text.clone());
-                online(cx, async move { keep(&session, file, there, text).await.map(drop) })
+                online_at_quit(cx, async move { _ = keep(&session, file, there, text).await })
             });
             async move {
                 if let Some(saved) = saved {
-                    let _ = saved.await;
+                    saved.await;
                 }
             }
         });

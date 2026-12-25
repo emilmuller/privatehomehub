@@ -324,7 +324,7 @@ pub async fn look_around(account: &Arc<Account>) -> anyhow::Result<bool> {
 async fn find_something(account: &Arc<Account>) -> anyhow::Result<bool> {
     let now = Timestamp::now();
     let facts = facts(account, now).await?;
-    let line = account.hub.settings.tidying_line(account.books.model().await?.as_deref());
+    let line = account.line_for(AiUse::Suggestions).await?;
     let occasion =
         account.occasion("initiative", "Looked for something to help with").because(match account.autonomy() {
             Autonomy::OnlyWhenAsked => "Autonomy is set to “Only when asked”",

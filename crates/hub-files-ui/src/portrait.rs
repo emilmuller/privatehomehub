@@ -13,7 +13,7 @@ use gpui_kit::{
 use hub_app::{Account, HomeAssistant, Loaded, PICTURES, ask_file, failure, online, words};
 use hub_client::{
     Error, Session,
-    protocol::{Face, FileKind, Person, PreviewSize, WallPhoto},
+    protocol::{Face, FileKind, Person, PreviewSize, Tagged, WallPhoto},
 };
 use hub_ui::{
     ActiveStyle, Avatar, Button, Faces, Icon, Notice, Scrolls, StyledText, Tone, close_dialog, dialog_buttons,
@@ -723,7 +723,7 @@ async fn read(file: PathBuf) -> Result<Vec<u8>, Option<Error>> {
 async fn face_of(session: &Session, photo: Uuid, person: Option<Uuid>) -> Option<Face> {
     let person = person?;
     let (tags, faces) = tokio::join!(session.tags(photo), session.faces(photo));
-    let theirs = tags.ok()?.into_iter().find(|tag| tag.tag.person == person && tag.tag.home.is_none());
+    let theirs = tags.ok()?.into_iter().find(|tag| tag.tag.who == Tagged::Person(person));
     theirs.and_then(|tag| tag.tag.face).or_else(|| match faces.unwrap_or_default().as_slice() {
         [only] => Some(*only),
         _ => None,

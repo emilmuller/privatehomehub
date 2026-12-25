@@ -271,7 +271,8 @@ impl Index {
             places.push(self.place(*audience).await?);
         }
         let with = self.with(audiences, &find.with).await;
-        let only = Only { kinds: find.kinds.clone(), with, from: find.from, until: find.until };
+        let reach = if reader.only_open { vec![Audience::Home] } else { audiences.to_vec() };
+        let only = Only { kinds: find.kinds.clone(), with, from: find.from, until: find.until, reach };
         let suggested = if find.is_typing {
             self.sources().iter().for_each(|source| source.get_ready());
             self.models().iter().for_each(|model| model.get_ready());

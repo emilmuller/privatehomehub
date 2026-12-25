@@ -34,7 +34,6 @@ mod routes;
 mod secrecy;
 mod settings;
 mod show;
-mod simple;
 mod skills;
 mod spending;
 mod standins;
@@ -43,6 +42,7 @@ mod tidy;
 mod timer;
 mod tools;
 mod unasked;
+mod watching;
 mod whereabouts;
 mod work;
 mod writing;
@@ -81,7 +81,7 @@ use hub_plugins::Plugins;
 use hub_postgres::{AccountDatabases, PerAccount};
 use hub_protocol::{
     Era, PersonSummary,
-    ai::{Absence, AiTrouble},
+    ai::{Absence, AiTrouble, AiUse},
 };
 use hub_safe::Safe;
 use hub_screens::Screens;
@@ -93,7 +93,7 @@ use account::{Account, Space, WorksFor, lock};
 use books::Books;
 use groups::{Group, Groups};
 use post::Post;
-use settings::Settings;
+use settings::{Settings, Wishes};
 use spending::Spending;
 use standins::{Candidate, Standins};
 use tools::Web;
@@ -438,7 +438,7 @@ impl Agents {
 
     /// Whether the owner has chosen an AI, so that somebody can be asked.
     pub fn is_ready(&self) -> bool {
-        self.0.shared.settings.model(None).is_some()
+        self.0.shared.settings.has_models()
     }
 
     /// What all parts of the hub noticed for somebody, the AI among them.
@@ -459,13 +459,12 @@ impl Agents {
         messages: &[Message],
     ) -> Result<Reply, AskError> {
         // Without knowing what they have chosen, nobody else may see it.
-        let chosen = async { anyhow::Ok(self.account(user, person).await?.books.model().await?) };
-        let chosen = chosen.await.map_err(|error| {
+        let what = if is_small { AiUse::Reading } else { AiUse::Assistant };
+        let line = async { anyhow::Ok(self.account(user, person).await?.line_for(what).await?) };
+        let line = line.await.map_err(|error| {
             tracing::error!("Cannot say which model somebody has chosen: {error:#}");
             AskError::NoModel
         })?;
-        let settings = &self.0.shared.settings;
-        let line = if is_small { settings.small_line(chosen.as_deref()) } else { settings.line(chosen.as_deref()) };
         // None of this takes much thought. Searching the web would tell others what is in the request.
         let at_ease = |(model, choice)| (Model { effort: Effort::Low, web_search: false, ..model }, choice);
         let line: Vec<_> = line.into_iter().map(at_ease).collect();
@@ -476,7 +475,8 @@ impl Agents {
     /// One short answer from the model for small jobs, such as a better name for something. None without an AI, or
     /// when the limit of the owner is reached, so whoever asks needs a way to do without.
     pub async fn ask_briefly(&self, occasion: &Occasion, system: &str, facts: String) -> Option<String> {
-        self.answer_briefly(self.0.shared.settings.small_line(None), occasion, system, facts).await
+        self.answer_briefly(self.0.shared.settings.line(AiUse::Small, &Wishes::default()), occasion, system, facts)
+            .await
     }
 
     /// Like [`Agents::ask_briefly`], about something that is only for this person. When they have chosen a model at home,
@@ -488,8 +488,8 @@ impl Agents {
         system: &str,
         facts: String,
     ) -> Option<String> {
-        let chosen = self.account(user, person).await.ok()?.books.model().await.ok()?;
-        self.answer_briefly(self.0.shared.settings.small_line(chosen.as_deref()), occasion, system, facts).await
+        let line = self.account(user, person).await.ok()?.line_for(AiUse::Small).await.ok()?;
+        self.answer_briefly(line, occasion, system, facts).await
     }
 
     async fn answer_briefly(

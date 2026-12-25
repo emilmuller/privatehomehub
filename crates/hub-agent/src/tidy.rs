@@ -223,7 +223,7 @@ fn has_a_wiki(account: &Account) -> bool {
 }
 
 async fn is_due(account: &Account) -> anyhow::Result<bool> {
-    if !has_a_wiki(account) || account.hub.settings.model(None).is_none() {
+    if !has_a_wiki(account) || !account.hub.settings.has_models() {
         return Ok(false);
     }
     let (is_quiet, said): (bool, i64) = sqlx::query_as(sqlx::AssertSqlSafe(format!(
@@ -561,7 +561,7 @@ fn beginning(text: &str, longest: usize) -> String {
 async fn at_home_for(account: &Account, people: &[Uuid]) -> anyhow::Result<Option<String>> {
     anyhow::ensure!(!people.is_empty(), "nobody is in this group any more");
     for person in account.hub.post.accounts_of(people).await? {
-        let chosen = person.books.model().await?;
+        let chosen = person.books.wishes().await?.model;
         if let Some(name) = chosen.filter(|name| account.hub.settings.is_at_home(name)) {
             return Ok(Some(name));
         }

@@ -3,11 +3,11 @@
 use std::{path::PathBuf, pin::Pin, rc::Rc};
 
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, App, ElementId, Entity, Pixels, Point, Window, point, px};
-use hub_app::{ask_files, ask_folders, ask_for_whom, ask_hub, for_whom};
+use gpui_kit::{Anchor, App, Context, ElementId, Entity, Pixels, Point, Window, point, px};
+use hub_app::{AddWho, Known, WhoPicked, ask_files, ask_folders, ask_for_whom, ask_hub, for_whom};
 use hub_client::{
     Session,
-    protocol::{Album, Audience, NewAlbum, Person},
+    protocol::{Album, Audience, NewAlbum, Tagged},
 };
 use hub_ui::{AskName, Button, Icon, Kind, Picked, menu};
 use uuid::Uuid;
@@ -114,16 +114,25 @@ fn new_album(
     AskName::new("New album", "Name", "Create").ask(make, then, window, cx);
 }
 
-pub fn person(
-    id: impl Into<ElementId>,
-    trigger: Button,
-    people: Vec<Person>,
-    on_pick: impl Fn(Person, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
-    let options = people.iter().map(|person| Picked::from(person.name.clone()).icon(Icon::Person)).collect();
-    menu(id, trigger, Anchor::BottomCenter, options, move |index, window, cx| {
-        on_pick(people[index].clone(), window, cx);
-    })
+/// A button for whom to tag. `without` says who is tagged already.
+pub fn who<V: 'static>(
+    button: impl Fn() -> Button + 'static,
+    anchor: Anchor,
+    without: impl Fn(&App) -> Vec<Uuid> + 'static,
+    window: &mut Window,
+    cx: &mut Context<V>,
+    on_pick: impl Fn(&mut V, Tagged, &mut Context<V>) + 'static,
+) -> Entity<AddWho> {
+    let add = cx.new(|cx| AddWho::new(button, anchor, without, window, cx));
+    cx.subscribe(&add, move |this, _, WhoPicked(known), cx| on_pick(this, tagged(known), cx)).detach();
+    add
+}
+
+pub fn tagged(known: &Known) -> Tagged {
+    match known.contact {
+        Some(_) => Tagged::Contact(known.id),
+        None => Tagged::Person(known.id),
+    }
 }
 
 pub fn quiet(id: &'static str, label: &'static str, icon: Icon) -> Button {

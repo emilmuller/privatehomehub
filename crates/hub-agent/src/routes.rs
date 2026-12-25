@@ -16,11 +16,12 @@ use hub_protocol::{
     RestorePoint,
     activity::ModelRequest,
     ai::{
-        AiEvent, AiOffer, AiPrice, AiProtocol, AiProvider, AiSettings, AiSpending, AiStatus, AiTrouble, Answer,
-        AutonomySettings, Begun, ChooseModel, Computer, ComputerCall, ComputerReady, ComputerResult, Content,
-        Conversation, ConversationChange, ConversationDetails, ConversationKind, FirstWords, HouseholdAutonomy, Ideas,
-        LookedAround, NewConversation, NewMessage, NewTask, Notification, Permission, Preview, Queued, Schedule,
-        ScheduleChange, Skill, SkillGoBack, SkillName, SkillVersion, Undone, WaitsFor,
+        AiEvent, AiOffer, AiPrice, AiProtocol, AiProvider, AiSettings, AiSpending, AiStatus, AiTrouble, AiUse,
+        AiUseNow, AiUses, Answer, AutonomySettings, Begun, ChooseForUse, ChooseModel, Computer, ComputerCall,
+        ComputerReady, ComputerResult, Content, Conversation, ConversationChange, ConversationDetails,
+        ConversationKind, FirstWords, HouseholdAutonomy, Ideas, LookedAround, NewConversation, NewMessage, NewTask,
+        Notification, Permission, Preview, Queued, Schedule, ScheduleChange, Skill, SkillGoBack, SkillName,
+        SkillVersion, Undone, WaitsFor,
         computer::{ComputerNews, RunningCommand},
     },
     projects::{AddThings, NewProject, Project, ProjectChange, ProjectThing},
@@ -42,7 +43,8 @@ use crate::{
     hidden, ideas, mcp,
     projects::ProjectError,
     secrecy::Secrecy,
-    settings, show, skills, tasks, tidy, timer, tools, work,
+    settings::{self, Wishes},
+    show, skills, tasks, tidy, timer, tools, watching, work,
 };
 
 type Reply<T> = Result<Json<T>, ApiError>;
@@ -73,6 +75,7 @@ pub fn router(gate: Gate, agents: Agents) -> Router {
         .route("/conversations/{id}/answers/{answer}/request", get(model_request))
         .route("/conversations/{id}/pieces/{call}", post(touch_piece))
         .route("/conversations/{id}/kept/{kept}", get(kept))
+        .route("/conversations/{id}/browser", get(browser))
         .route("/conversations/{id}/stop", post(stop))
         .route("/conversations/{id}/continue", post(go_on))
         .route("/projects", get(all_projects).post(make_project))
@@ -80,6 +83,7 @@ pub fn router(gate: Gate, agents: Agents) -> Router {
         .route("/projects/{id}/things", get(project_things).post(add_things))
         .route("/projects/{id}/things/{thing}", delete(take_thing_out))
         .route("/model", put(choose_model))
+        .route("/uses", get(uses).put(choose_for_use))
         .route("/queued/{id}", delete(take_back))
         .route("/calls/{id}/answer", post(answer))
         .route("/calls/{id}/preview", get(preview))
@@ -154,24 +158,54 @@ impl Mine {
 async fn status(State(agents): State<Agents>, mine: Mine) -> Reply<AiStatus> {
     let settings = &agents.0.shared.settings;
     let models = settings.choices();
+    let line = mine.account.line_for(AiUse::Assistant).await?;
     Ok(Json(AiStatus {
         ready: !models.is_empty(),
-        model: settings.choice(mine.account.books.model().await?.as_deref()).map(|choice| choice.name),
+        model: line.into_iter().next().map(|(_, choice)| choice.name),
         models,
         standins: settings.get().standins.clone(),
     }))
 }
 
-async fn choose_model(State(agents): State<Agents>, mine: Mine, choice: Sent<ChooseModel>) -> Reply<()> {
+async fn choose_model(mine: Mine, choice: Sent<ChooseModel>) -> Reply<()> {
     let model = choice?.0.model.filter(|model| !model.is_empty());
-    if let Some(model) = &model
-        && !agents.0.shared.settings.choices().iter().any(|choice| choice.name == *model)
-    {
-        return Err(ApiError::bad_request("There is no such model"));
-    }
+    is_known(&mine.account, model.as_deref())?;
     mine.account.books.set_model(model.as_deref()).await?;
     mine.account.emit(AiEvent::ModelChosen { model });
     Ok(Json(()))
+}
+
+/// Which model does what for this person.
+async fn uses(mine: Mine) -> Reply<AiUses> {
+    let settings = &mine.account.hub.settings;
+    let now = |wishes: &Wishes| {
+        let now = AiUse::ALL.map(|what| {
+            let (line, chosen_by) = settings.line_and_why(what, wishes);
+            AiUseNow { what, model: line.into_iter().next().map(|(_, choice)| choice), chosen_by }
+        });
+        now.into()
+    };
+    let (own, home) = (now(&mine.account.books.wishes().await?), now(&Wishes::default()));
+    Ok(Json(AiUses { own, home, hundred: settings.cost_of_a_hundred() }))
+}
+
+async fn choose_for_use(mine: Mine, choice: Sent<ChooseForUse>) -> Reply<AiUses> {
+    let ChooseForUse { what, model } = choice?.0;
+    is_known(&mine.account, model.as_deref())?;
+    mine.account.books.set_model_for(what, model.as_deref()).await?;
+    if what == AiUse::Assistant {
+        mine.account.emit(AiEvent::ModelChosen { model });
+    }
+    uses(mine).await
+}
+
+fn is_known(account: &Account, model: Option<&str>) -> Result<(), ApiError> {
+    match model {
+        Some(name) if !account.hub.settings.choices().iter().any(|choice| choice.name == name) => {
+            Err(ApiError::bad_request("There is no such model"))
+        }
+        _ => Ok(()),
+    }
 }
 
 async fn settings(State(agents): State<Agents>, _: Administrator) -> Json<AiSettings> {
@@ -329,6 +363,15 @@ async fn conversation(mine: Mine, Path(id): Path<Uuid>) -> Reply<ConversationDet
 async fn kept(mine: Mine, Path((id, kept)): Path<(Uuid, Uuid)>) -> Result<impl IntoResponse, ApiError> {
     let (media_type, content) = mine.account.books.kept(id, kept).await?.ok_or_else(ApiError::not_found)?;
     Ok(([(CONTENT_TYPE, media_type)], content))
+}
+
+/// The page that is open for this conversation, live for as long as somebody looks on.
+async fn browser(mine: Mine, Path(id): Path<Uuid>) -> Result<impl IntoResponse, ApiError> {
+    mine.talk(id).await?;
+    let view = mine.account.hub.browsers.view(id).await.ok_or_else(ApiError::not_found)?;
+    let glimpses = watching::watch(mine.account.hub.browsers.clone(), id, view);
+    let content = axum::body::Body::from_stream(glimpses.map(Ok::<_, Infallible>));
+    Ok(([(CONTENT_TYPE, "application/octet-stream")], content))
 }
 
 /// Exactly what a model got to read before it wrote this, and what it wrote.
@@ -655,7 +698,7 @@ async fn schedules(mine: Mine) -> Reply<Vec<Schedule>> {
 
 /// Somebody has written down what they want. The AI works out the rest.
 async fn add_task(mine: Mine, task: Sent<NewTask>) -> Reply<Schedule> {
-    if mine.account.hub.settings.model(None).is_none() {
+    if !mine.account.hub.settings.has_models() {
         return Err(ApiError::bad_request("Set up an AI model first"));
     }
     let added = tasks::add(&mine.account, task?.0).await;

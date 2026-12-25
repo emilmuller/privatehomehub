@@ -1,13 +1,14 @@
-use futures::Stream;
+use futures::{Stream, StreamExt};
 use hub_protocol::{
     RestorePoint,
     activity::ModelRequest,
     ai::{
-        AiEvent, AiOffer, AiProvider, AiSettings, AiSpending, AiStatus, AiTrouble, Answer, AutonomySettings, Begun,
-        ChatStep, ChooseModel, ComputerCall, ComputerReady, ComputerResult, Content, Conversation, ConversationChange,
-        ConversationDetails, FirstWords, HouseholdAutonomy, Ideas, LookedAround, NewConversation, NewMessage, NewTask,
-        Notification, Permission, Preview, Queued, Schedule, ScheduleChange, Skill, SkillGoBack, SkillName,
-        SkillVersion, Undone,
+        AiEvent, AiOffer, AiProvider, AiSettings, AiSpending, AiStatus, AiTrouble, AiUses, Answer, AutonomySettings,
+        Begun, ChatStep, ChooseForUse, ChooseModel, ComputerCall, ComputerReady, ComputerResult, Content, Conversation,
+        ConversationChange, ConversationDetails, FirstWords, HouseholdAutonomy, Ideas, LookedAround, NewConversation,
+        NewMessage, NewTask, Notification, Permission, Preview, Queued, Schedule, ScheduleChange, Skill, SkillGoBack,
+        SkillName, SkillVersion, Undone,
+        browser::{BrowserNews, Glimpse, Unpack},
         computer::{ComputerNews, RunningCommand},
     },
     projects::{AddThings, NewProject, Project, ProjectChange, ProjectThing},
@@ -32,6 +33,15 @@ impl Session {
 }
 
 impl Ai {
+    /// Which model does what for the person who asks.
+    pub async fn uses(&self) -> Result<AiUses, Error> {
+        self.get("/uses").await
+    }
+
+    pub async fn choose_for_use(&self, choice: &ChooseForUse) -> Result<AiUses, Error> {
+        self.with(Method::PUT, "/uses", choice).await
+    }
+
     /// Chooses the model for everything the AI does for this person. The default one when there is no name.
     pub async fn choose_model(&self, model: Option<String>) -> Result<(), Error> {
         self.with(Method::PUT, "/model", &ChooseModel { model }).await
@@ -93,6 +103,24 @@ impl Ai {
     /// Exactly what a model got to read for one answer.
     pub async fn model_request(&self, conversation: Uuid, answer: Uuid) -> Result<ModelRequest, Error> {
         self.get(&format!("/conversations/{conversation}/answers/{answer}/request")).await
+    }
+
+    /// The page that the assistant has open for this conversation, live. It ends when its browser is closed, and is not
+    /// found as long as there is none.
+    pub async fn browser(&self, conversation: Uuid) -> Result<impl Stream<Item = Glimpse> + Send + use<>, Error> {
+        let path = format!("/ai/conversations/{conversation}/browser");
+        // A copy for later would wait for the end.
+        let bytes = self.0.send_large(Method::GET, &path, |request| request).await?.bytes_stream();
+        let begin = (Box::pin(bytes), Unpack::default());
+        Ok(futures::stream::unfold(begin, |(mut bytes, mut unpack)| async move {
+            loop {
+                match unpack.take() {
+                    Some(Glimpse::News(BrowserNews::Gone)) => return None,
+                    Some(glimpse) => return Some((glimpse, (bytes, unpack))),
+                    None => unpack.push(&bytes.next().await?.ok()?),
+                }
+            }
+        }))
     }
 
     /// Something large that a step in a conversation put aside, see

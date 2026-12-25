@@ -20,7 +20,7 @@ use crate::{
     books::{Body, Entry},
     chat::QUIET,
     context::Seen,
-    hidden, journal, simple, tools,
+    hidden, journal, tools,
 };
 
 /// In characters.
@@ -129,7 +129,13 @@ impl Composer {
                         answer.entry = Some(entry.id);
                     }
                 }
-                Body::Result { call, name, failed, .. } => {
+                Body::Result { call, name, failed, extras, .. } => {
+                    // What models did inside of a step is a part of what the answer took, but it is not theirs.
+                    let by = answer.made.as_ref().map(|made| made.by.clone());
+                    extras.record.requests().for_each(|made| add(&mut answer.made, made));
+                    if let Some((made, by)) = answer.made.as_mut().zip(by) {
+                        made.by = by;
+                    }
                     let is_there =
                         |part: &AnswerPart| matches!(part, AnswerPart::Step { call: other, .. } if other == call);
                     if !answer.parts.iter().any(is_there) {
@@ -221,6 +227,7 @@ fn add(sum: &mut Option<Made>, made: &Made) {
     };
     sum.by = made.by.clone();
     sum.dollars += made.dollars;
+    sum.costs.extend(made.costs.iter().cloned());
     sum.read += made.read;
     sum.remembered += made.remembered;
     sum.written += made.written;
@@ -262,10 +269,7 @@ pub async fn request(account: &Account, talk: Uuid, answer: Uuid) -> anyhow::Res
     let path = entries(account, talk).await?;
     let Some(at) = path.iter().position(|entry| entry.id == answer) else { return Ok(None) };
     let Body::Ai { reply, made: Some(made) } = &path[at].body else { return Ok(None) };
-    let input = match made.is_simple {
-        true => simple::looked_at(account, &path[..at]).await?,
-        false => journal::input(&Seen::of(&path[..at]).request("look", "", false)),
-    };
+    let input = journal::input(&Seen::of(&path[..at]).request("look", "", false));
     Ok(Some(ModelRequest { at: path[at].created_at, made: made.clone(), input, output: journal::output(reply) }))
 }
 

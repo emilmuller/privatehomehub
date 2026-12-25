@@ -128,7 +128,7 @@ mod tests {
     use super::*;
 
     fn mail(is_mine: bool, is_hidden: bool) -> Thing {
-        let party = |name: &str| Party { name: name.into(), address: format!("{name}@post.example") };
+        let party = |name: &str| Party::new(name, format!("{name}@post.example"));
         let file = MailFile { index: 0, name: "Boots.pdf".into(), mime: "application/pdf".into(), size: 1 };
         let mail = MailRow {
             id: Uuid::nil(),
@@ -154,6 +154,7 @@ mod tests {
             thread: Uuid::nil(),
             doubts: Json(vec![]),
             is_vouched: false,
+            is_proven: None,
         };
         thing(mail, is_hidden)
     }

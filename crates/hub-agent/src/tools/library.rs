@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use hub_files::Viewer;
 use hub_protocol::{
     Audience, ChangeFile, DeedKind, Destination, File, FolderPlace, NewAlbum, NewFolder, NewTag, PhotoFacts, PhotoSort,
-    ai::Area,
+    Tagged, ai::Area,
 };
 use jiff::{civil::DateTime, tz::TimeZone};
 use schemars::JsonSchema;
@@ -18,7 +18,7 @@ use super::{
     reading::{about, viewer},
     sharing,
 };
-use crate::{account::WorksFor, clock, groups::Names, secrecy::Secrecy, unasked::Back};
+use crate::{account::WorksFor, clock, groups::Names, recorder, secrecy::Secrecy, unasked::Back};
 
 const MOST: usize = 200;
 
@@ -143,7 +143,11 @@ impl Job for BrowseFiles {
             }
             Part::Folder => {
                 let spaces = match input.folder {
-                    Some(folder) => vec![files.file(&viewer, folder).await?.space],
+                    Some(folder) => {
+                        let folder = files.file(&viewer, folder).await?;
+                        recorder::about([&*folder.name]);
+                        vec![folder.space]
+                    }
                     None => viewer.spaces().map(|(space, _)| space).filter(|space| fits(*space)).collect(),
                 };
                 for space in spaces {
@@ -445,6 +449,9 @@ impl Job for ChangeFiles {
                 (vec![folder], String::new(), "The folder is empty.".into())
             }
         };
+        if input.change != FileChange::CreateFolder {
+            recorder::about(changed.iter().map(|file| &*file.name));
+        }
         let text = format!("Done with {}:\n{}{hint}{failed}", changed.len(), lines(&changed, names, &zone));
         Ok(Output::new(text, secrecy(&changed)))
     }
@@ -461,7 +468,7 @@ enum Arrangement {
     RenameAlbum,
     /// The photos themselves stay.
     DeleteAlbum,
-    /// Says that a person is in the photos.
+    /// Says that a person or a contact is in the photos. Only those who can see the contact see that.
     TagPerson,
     /// Says that a person is not in the photos.
     UntagPerson,
@@ -502,7 +509,7 @@ pub struct ArrangePhotosInput {
     /// Who sees a new album. An album of the home only holds photos of the home.
     #[serde(default)]
     place: Option<Place>,
-    /// The id of the person.
+    /// The id of the person or the contact.
     #[serde(default)]
     person: Option<Uuid>,
     /// When the earliest of them was taken, as local time, such as 1994-07-12T15:00:00.
@@ -646,15 +653,15 @@ impl Job for ArrangePhotos {
             }
             Arrangement::TagPerson => {
                 let person = needed(input.person, "a person")?;
-                let tag = || NewTag { person, home: None, name: String::new(), face: None };
-                let (tags, failed) = each(photos, |id| files.add_tag(viewer, id, tag())).await?;
+                let who = files.whom(viewer, person).await?;
+                let (tags, failed) = each(photos, |id| files.add_tag(viewer, id, NewTag::of(who))).await?;
                 done(tags.len(), failed, "untag_person undoes it.")
             }
             Arrangement::UntagPerson => {
                 let person = needed(input.person, "a person")?;
                 let untag = |id| async move {
                     for tag in files.tags(viewer, id).await? {
-                        if tag.tag.person == person && tag.tag.home.is_none() {
+                        if [Tagged::Person(person), Tagged::Contact(person)].contains(&tag.tag.who) {
                             files.remove_tag(viewer, id, tag.id).await?;
                         }
                     }
