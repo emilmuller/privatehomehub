@@ -725,6 +725,10 @@ pub struct NewMessage {
     /// Where the person is, such as `Europe/Oslo`. The AI needs it for times.
     #[serde(default)]
     pub time_zone: Option<String>,
+    /// The AI wrote these words, and the person pressed something of it that sends them. This is what stood there, or
+    /// nothing if nobody can tell what they saw, such as in a design. So the words prove nothing about what they want.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pressed: Option<String>,
 }
 
 /// A conversation that begins with a message, so that there is never one with nothing in it.
@@ -928,6 +932,9 @@ pub enum WaitsFor {
         /// Whether [`Answer::AllowInConversation`] means more than this one time.
         #[serde(default = "yes")]
         can_repeat: bool,
+        /// How it looks, if it is something to look at, such as a screen.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        look: Option<Box<Look>>,
     },
     /// The AI has a question. Any text is an answer, the choices are only suggestions.
     Question {

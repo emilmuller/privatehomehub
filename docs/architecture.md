@@ -169,6 +169,8 @@ flowchart LR
     mail --> sites
     agent --> internet
     agent --> ai[hub-ai]
+    agent --> snapshot[hub-snapshot]
+    snapshot --> design[hub-design]
     agent --> web
     web --> vault[hub-vault]
     web --> home[hub-home]
@@ -215,6 +217,8 @@ flowchart LR
 | `hub-agent` | The AI at work: conversations, tools, schedules, permissions, and what it learns |
 | `hub-icons` | Our own icons, and draws them for an exact number of pixels |
 | `hub-screens` | What the AI builds into the app: screens, additions, rules and how the pages are arranged. Runs the programs and says what is to be seen |
+| `hub-design` | Reads what the AI designs with HTML, SVG and Tailwind classes, says what an app cannot draw, and chooses colors that fit the theme and can be read. No I/O. |
+| `hub-snapshot` | Draws a design as a picture, so that the AI can look at its own work |
 | `hub-plugins` | Programs that connect the hub with something else, such as Home Assistant, and the devices in the house |
 | `hub-search` | Finds things by their words and by what they mean, on shelves that hold what the same people may see. Knows nothing about people or the hub. |
 | `hub-index` | Everything in the hub that can be found, on a shelf for each group of people that may see it. Every part of the hub tells it what it has. |
@@ -527,6 +531,7 @@ The hub's AI, and with it everyone at home, can add, change and remove features 
 | A new page | a program with `view` | `hub-screens`, table `screens` |
 | Something more on a page of ours, such as a field on every event | `adds` in a program | the same |
 | Another page in the place of ours | `replaces` in a program | the same |
+| How a thing looks wherever it is shown, such as a flight | an element, which is a program with `draw` and an example | the same, `elements.rs` |
 | Something that always happens | `rules` in a program | the same, `rules.rs` |
 | Which pages there are, their names and icons, and what is pinned to Home | an `Arrangement` | `arrange.rs`, table `customizations` |
 | A device or a service | a plugin | `hub-plugins` |
@@ -1056,6 +1061,15 @@ Its answers there are `ChatAnswer`s (`answer.rs`): words, steps and pieces to us
 - Before a screen is saved, the hub runs it, tries its actions and opens every tab, and takes all of that back. The AI reads what people would see.
 - Every version stays, so each change can be undone, and one that breaks is rolled back automatically. The same programs also change the rest of the app, see [Changing the app without a new version](#changing-the-app-without-a-new-version).
 - When the AI is asked for something that nothing here does, it builds what is missing and then finishes the request (“When you cannot do it yet” in `context.rs`).
+
+**Elements it designs** (`hub-design`). Where no ready-made part fits, a program writes its own with ``html`…` ``: boxes and words with Tailwind classes, SVG, icons and photos of the family. No app runs HTML. The hub takes it apart once (`design.js`, `Reader`) and hands out a tree of `Node`s (`hub-protocol/src/design.rs`), which each app draws with its own means (`hub-elements-ui/src/design.rs`). So a design scrolls, moves and reacts like the rest of the app, and nothing in it can load anything or run by itself. HTML it is because every model writes it well.
+
+- Whatever an app could not draw is a doubt, in words that say what to write instead. The AI reads all of them before it goes on, so nothing is left out silently.
+- Colors are names, and the app decides what they are (`colors.rs`): `sky-600` is another blue in the dark. Words get as much contrast as they need for what they stand on, also on a gradient or on a shape in a drawing. On a photo nobody can know, so words there are solid.
+- What changes with the time is a value of its own (`countdown`, `time_ago`, `clock`, `during`). The app works it out with every frame, and the hub is not asked. A press, a slider or new data gives a new tree, and the app moves from one to the other.
+- An element is a design that was saved with a tag, such as `<boarding-pass>`, for the whole home, a group or one person. It gets what the program around it hands over and has no database, no `me` and no actions (`NO_DATA`), so an element that somebody else made learns nothing and does nothing by itself. Whoever changes one sees which programs use it and whether they still work. Settings > Customize shows all of them with their examples.
+- How to design is only told once the AI opens the tools `design` (`designing.md`), because an answer with a chart does without. `preview_design` and `save_element` give it a picture (`hub-snapshot`), on a computer by day and on a phone by night. When it asks whether it may add an element or a screen for others, the card shows how that looks (`Job::look`), above the code.
+- A press can say something to the AI (`ask`). Those are the words of whoever wrote the program and not of the person, so they come with what stood on the button (`NewMessage::pressed`), and in a design with nothing. They never count as what somebody asked for in so many words, which matters for everything that reaches others.
 
 **In the app** (`hub-chat-ui`), `talk` turns what the hub sends into rows and draws nothing. Pieces of an answer say where they belong in it, so an app that opens in the middle neither misses nor repeats anything. The AI looks the same everywhere: `hub_ui::Light`, which breathes while it works. `assistant.rs` has everything the app knows about chats and projects, once for all windows, and `page.rs` is what one window shows of it: a chat, a project, or the page where something new begins. The window of the assistant has a list beside it (`list.rs`), and a chat can have a window of its own. Messages is only for people, and the AI is there as a member of their chats. `changes.rs` shows which lines are different, `terminal.rs` what a command prints, `code.rs` which language the input and output of a tool are in (`code_colors` in `hub-ui` has the syntax colors for the whole app), `background.rs` what goes on meanwhile, and `preview.rs` the page that is being made.
 

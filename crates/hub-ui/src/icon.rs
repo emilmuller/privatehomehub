@@ -1,12 +1,12 @@
-use std::{borrow::Cow, collections::HashMap, sync::Arc};
+use std::{borrow::Cow, collections::HashMap, sync::Arc, time::Duration};
 
 use gpui_kit::{
     App, AssetSource, Global, Hsla, IntoElement, Pixels, Refineable, RenderImage, RenderOnce, SharedString,
-    StyleRefinement, Styled, Window, div, img, prelude::*, px, svg,
+    StyleRefinement, Styled, TimedTransformation, Transformation, Window, div, img, prelude::*, px, radians, svg,
 };
 use hub_icons::{Layer, Lead};
 
-use crate::{ActiveStyle, Style};
+use crate::{ActiveStyle, Style, motion::moves_in_lists};
 
 /// Icons by meaning. `hub-icons` draws them, all in lines and those of things also painted in color.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -259,7 +259,7 @@ impl Icon {
     /// Icons are drawn for exactly this size. Those next to words are 16, and 12, 20, 24, 32 and 40 are there for other
     /// places. With only these, all icons in the app belong together.
     pub fn size(self, size: Pixels) -> SizedIcon {
-        SizedIcon { icon: self, size, look: Wish::Fitting, style: StyleRefinement::default() }
+        SizedIcon { icon: self, size, look: Wish::Fitting, turned: 0., spins: false, style: StyleRefinement::default() }
     }
 }
 
@@ -270,6 +270,9 @@ impl IntoElement for Icon {
         self.size(px(16.)).into_element()
     }
 }
+
+/// How long an icon takes to turn once.
+const SPIN: Duration = Duration::from_millis(1000);
 
 /// From this size on, an icon stands for itself. Smaller ones are next to words.
 const LARGE: Pixels = px(28.);
@@ -282,6 +285,8 @@ pub struct SizedIcon {
     icon: Icon,
     size: Pixels,
     look: Wish,
+    turned: f32,
+    spins: bool,
     style: StyleRefinement,
 }
 
@@ -303,6 +308,18 @@ impl SizedIcon {
     /// In its own colors, also where it is small. For the sign of a window or a place, and for a heart that was given.
     pub fn painted(mut self) -> Self {
         self.look = Wish::Painted;
+        self
+    }
+
+    /// Turned to the right by this many degrees, such as an arrow in the direction of the wind.
+    pub fn turned(mut self, degrees: f32) -> Self {
+        self.turned = degrees;
+        self
+    }
+
+    /// Turns all the time, for something that is going on.
+    pub fn spins(mut self) -> Self {
+        self.spins = true;
         self
     }
 }
@@ -335,7 +352,7 @@ impl Lines {
 
 impl RenderOnce for SizedIcon {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let Self { icon, size, look, mut style } = self;
+        let Self { icon, size, look, turned, spins, mut style } = self;
         let given = style.text.color.take();
         let scale = window.scale_factor();
         let pixels = (f32::from(size) * scale).round() as u32;
@@ -360,8 +377,16 @@ impl RenderOnce for SizedIcon {
             return place.children(image.map(|image| img(image).size(exact)));
         }
         let ink = given.unwrap_or_else(|| window.text_style().color);
-        let lines =
-            |layer, color| svg().path(path(name, pixels, layer)).absolute().inset_0().size(exact).text_color(color);
+        let turned = Transformation::rotate(radians(turned.to_radians()));
+        let lines = |layer, color| {
+            let lines = svg().path(path(name, pixels, layer)).absolute().inset_0().size(exact).text_color(color);
+            if spins {
+                lines.with_timed_transformation(TimedTransformation::rotation(SPIN, turned))
+            } else {
+                lines.with_transformation(turned)
+            }
+        };
+        let place = place.when(spins, |this| this.child(moves_in_lists()));
         match if look == Wish::Plain { Lines::One } else { Lines::of(ink, &cx.style()) } {
             Lines::Two(accent) => place.child(lines(Layer::Ink, ink)).child(lines(Layer::Accent, accent)),
             Lines::One => place.child(lines(Layer::Shape, ink)),

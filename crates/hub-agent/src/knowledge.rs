@@ -203,7 +203,7 @@ pub async fn who_said(account: &Account, talk: Uuid, is_private: bool, quote: &s
             .fetch_all(&account.books.pool)
             .await?;
             let said = rows.into_iter().find(|(.., body)| match &body.0 {
-                Body::Person { content, .. } => says(&text_of(content), quote),
+                Body::Person { content, pressed: None, .. } => says(&text_of(content), quote),
                 Body::Result { output, failed, .. } => !failed && says(output, quote),
                 _ => false,
             });
