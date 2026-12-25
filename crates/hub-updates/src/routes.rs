@@ -83,7 +83,7 @@ async fn helper(State(updates): State<Updates>, Path(target): Path<String>) -> R
     package(&updates, Part::Helper, &target).await
 }
 
-async fn package(updates: &Updates, part: Part, target: &str) -> Result<impl IntoResponse, ApiError> {
+async fn package(updates: &Updates, part: Part, target: &str) -> Result<impl IntoResponse + use<>, ApiError> {
     let file = updates.package_for(part, target).await.map_err(problem)?;
     let file = tokio::fs::File::open(file).await.map_err(ApiError::internal)?;
     let length = file.metadata().await.map_err(ApiError::internal)?.len();
