@@ -1,18 +1,20 @@
 name: Main
 
-# Builds and tests main after every push, so that nobody finds out hours later that something broke. While one of these
-# runs, only the newest push waits for the next. What came out is a note on the commit, see scripts/main.py. A test that
-# fails does not make the run fail, because GitHub would send an email for each one.
+# One small look at main after a push, in the background: do the programs build, does a hub start, and would a home take
+# this version as an update. Everything else is tested for a release, see tests.yml. Nobody has to wait for this. While
+# one of these runs, only the newest push waits for the next.
+#
+# What came out is a mark at the commit. The run itself never fails, because GitHub would send an email for each time.
 on:
   push:
     branches: [main]
-    paths-ignore: ["docs/**", "README.md", "CLAUDE.md", "scripts/*.ps1", "scripts/*.sh"]
-  workflow_dispatch:
+    paths: ["crates/**", "Cargo.*", "rust-toolchain.toml", ".cargo/**", ".github/workflows/main.yml"]
 
 concurrency: main
 
 permissions:
   contents: read
+  statuses: write
 
 env:
   CARGO_TERM_COLOR: never
@@ -20,110 +22,57 @@ env:
   CARGO_PROFILE_DEV_DEBUG: 0
 
 jobs:
-  test:
+  look:
     strategy:
       fail-fast: false
       matrix:
-        # The tests of the server run a complete hub each. They take the longest, so three computers share them.
         include:
-          - { job: hub-1, on: ubuntu-24.04, part: "--partition hash:1/3", cache: hub, saves: true }
-          - { job: hub-2, on: ubuntu-24.04, part: "--partition hash:2/3", cache: hub }
-          - { job: hub-3, on: ubuntu-24.04, part: "--partition hash:3/3", cache: hub }
-          - { job: Linux, on: ubuntu-24.04, cache: Linux, saves: true }
-          - { job: Windows, on: windows-2025, cache: Windows, saves: true }
-    name: ${{ matrix.job }}
+          - { system: Linux, on: ubuntu-24.04 }
+          - { system: Windows, on: windows-2025 }
+    name: ${{ matrix.system }}
     runs-on: ${{ matrix.on }}
-    timeout-minutes: 90
-    env:
-      CRATES: ${{ matrix.cache == 'hub' && '-p hub-server' || '--workspace --exclude hub-server' }}
-      ONLY: ${{ matrix.cache == 'hub' && '--crate hub-server' || '' }}
+    timeout-minutes: 60
     defaults:
       run:
         shell: bash
     steps:
       - uses: actions/checkout@v7
 
-      - name: Get the libraries for the app
+      - name: Get the libraries for the app, and PostgreSQL
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update -q
           sudo apt-get install -yq --no-install-recommends libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
             libfontconfig-dev libasound2-dev libgdk-pixbuf-2.0-dev
+          .github/get-postgres.sh
 
-      # See tests.yml.
-      - name: Load the driver for synced files, and use the faster disk
-        if: runner.os == 'Windows'
-        run: |
-          fltmc load cldflt || true
-          fltmc attach cldflt "${RUNNER_TEMP:0:2}"
-          printf 'TEMP=%s\nTMP=%s\n' "$RUNNER_TEMP" "$RUNNER_TEMP" >> "$GITHUB_ENV"
-
-      - name: Get PostgreSQL
-        run: .github/get-postgres.sh
-
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: nextest
-
-      # Only what comes from elsewhere. It rarely changes and is most of the work.
+      # What comes from elsewhere rarely changes and is most of the work.
       - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: ${{ matrix.cache }}
-          save-if: ${{ matrix.saves || false }}
 
-      - name: Build
+      - name: Build the hub and the app, start a hub, and ask it what a new version asks
+        id: linux
+        if: runner.os == 'Linux'
+        continue-on-error: true
         run: |
-          set -o pipefail
-          cargo build --locked --tests --examples --keep-going $CRATES 2>&1 | tee "$RUNNER_TEMP/build.log" \
-            || echo "::warning::Something does not build"
+          cargo build --locked --workspace --bins --test updates
+          cargo test --locked --workspace --test updates
 
-      - name: Test
-        run: |
-          set -o pipefail
-          crates="$(python scripts/main.py rest --log "$RUNNER_TEMP/build.log" $ONLY)"
-          if [ "$crates" != nothing ]; then
-            cargo nextest run --locked --profile main --no-tests pass $crates ${{ matrix.part }} \
-              || echo "::warning::Something fails"
-          fi
+      - name: Check the hub and the app
+        id: windows
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        run: cargo check --locked --workspace --bins
 
-      - name: Sum up
-        run: |
-          python scripts/main.py result --job ${{ matrix.job }} --log "$RUNNER_TEMP/build.log" \
-            --junit target/nextest/main/junit.xml --to "$RUNNER_TEMP/${{ matrix.job }}.json"
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: result-${{ matrix.job }}
-          path: ${{ runner.temp }}/${{ matrix.job }}.json
-          retention-days: 7
-
-  report:
-    needs: test
-    if: always()
-    runs-on: ubuntu-24.04
-    permissions:
-      # For the note and the mark at the commit.
-      contents: write
-      statuses: write
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: result-*
-          path: results
-
-      - name: Write down what works
+      - name: Mark the commit
+        if: always()
         env:
           GH_TOKEN: ${{ github.token }}
-          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          WORKS: ${{ steps.linux.outcome == 'success' || steps.windows.outcome == 'success' }}
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git fetch -q origin "+refs/notes/tests:refs/notes/tests" || true
-          python scripts/main.py report results --jobs hub-1 hub-2 hub-3 Linux Windows --run "$RUN" \
-            --summary "$GITHUB_STEP_SUMMARY" --status status.txt
-          gh api "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f context=main -f target_url="$RUN" \
-            -f state="$(sed -n 's/^state=//p' status.txt)" -f description="$(sed -n 's/^description=//p' status.txt)"
+          case "$WORKS" in
+            true) state=success said="It builds and works" ;;
+            *) state=failure said="It does not build, or the hub does not work" ;;
+          esac
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f context="${{ matrix.system }}" -f state="$state" \
+            -f description="$said" \
+            -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > /dev/null
