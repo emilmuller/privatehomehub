@@ -35,8 +35,8 @@ use hub_client::{
 use hub_elements_ui::{Live, Program, Room, ready, with_figures};
 use hub_papers_ui::Suggestions;
 use hub_ui::{
-    ActiveStyle, AssistantIcon, Button, Icon, Kind, Notice, Style, StyledText, Tone, dialog_content, high, open_beside,
-    paper, pt, smooth,
+    ActiveStyle, AssistantIcon, Button, Coming, Icon, Kind, Notice, Scrolls, Style, StyledText, Tone, dialog_content,
+    high, open_beside, paper, pt, smooth,
 };
 use jiff::Timestamp;
 use uuid::Uuid;
@@ -373,9 +373,10 @@ impl Transcript {
         let ai = Account::session(cx).ai();
         let answer = online(cx, async move { ai.conversation(id).await });
         self.loads += 1;
+        let coming = self.talk.ready().is_none().then(|| Coming::new(cx));
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
-            this.update(cx, |this, cx| {
+            let _ = this.update(cx, |this, cx| {
                 this.loads -= 1;
                 // The answers can overtake each other, so each of them needs all of it.
                 let since = if this.loads == 0 { std::mem::take(&mut this.since) } else { this.since.clone() };
@@ -399,7 +400,8 @@ impl Transcript {
                 }
                 cx.emit(Moved::Loaded);
                 cx.notify();
-            })
+            });
+            drop(coming);
         })
         .detach();
     }
@@ -1038,7 +1040,7 @@ impl Transcript {
             (last, _) if running.is_some_and(|step| last.is_none() || !step.is_vague()) => {
                 running.map(Step::words).unwrap_or_default()
             }
-            (None, _) => "Thought about it".into(),
+            (None, _) => "Thought process".into(),
             (Some(last), 1) => last.words(),
             (Some(last), count) => {
                 let more = count - 1;
@@ -1193,7 +1195,7 @@ impl Transcript {
             let inside = look::exact(&style)
                 .id((name, place))
                 .max_h(px(220.))
-                .overflow_y_scroll()
+                .scrolls()
                 .child(div().flex().flex_col().gap(px(8.)).children(inside));
             div().flex().flex_col().gap(px(4.)).child(title).child(inside)
         };
@@ -1415,7 +1417,7 @@ impl Transcript {
                                 .max_h(px(180.))
                                 .child(Code::asked(&call.name, &details).draw(("details", id.as_u128() as u64), cx)),
                         };
-                        this.child(exactly.overflow_y_scroll())
+                        this.child(exactly.scrolls())
                     })
                     .child(
                         div()

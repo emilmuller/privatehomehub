@@ -1,18 +1,20 @@
 use std::{cell::Cell, future::Future, rc::Rc, time::Duration};
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, SharedString, Task, div, px};
+use gpui_kit::{AnyElement, App, Context, SharedString, Task, Window, div, px};
 use hub_client::{Error, Session};
-use hub_ui::{Notice, Tone, progress_ring};
+use hub_ui::{Button, Coming, Notice, Tone, progress_ring};
 
 use crate::{
     Account, failure,
-    news::{Turns, on_news},
+    news::{Turns, fetch_again, on_news},
     on_change, online,
 };
 
 /// Changes that come so close to each other are one.
 const A_MOMENT: Duration = Duration::from_millis(250);
+/// For how long it at least looks as if something is fetched again.
+const TRYING: Duration = Duration::from_millis(600);
 
 /// Something that comes from the hub.
 #[derive(Clone, Default)]
@@ -80,9 +82,19 @@ impl<T: Send + 'static> Loaded<T> {
         place: impl Fn(&mut V) -> &mut Self + Clone + 'static,
         call: impl Fn(Session) -> F + 'static,
     ) -> impl Fn(&mut Context<V>) + 'static {
-        let ask = move |_: &mut V, cx: &mut Context<V>| Self::ask(cx, place.clone(), call(Account::session(cx)));
-        let turns = Turns::new(ask);
-        move |cx| turns.take(cx)
+        let first = Rc::new(Cell::new(None));
+        let coming = first.clone();
+        let ask = move |_: &mut V, cx: &mut Context<V>| {
+            Self::ask(cx, place.clone(), call(Account::session(cx)), coming.take())
+        };
+        let (turns, is_new) = (Turns::new(ask), Cell::new(true));
+        move |cx| {
+            // What is only fetched again keeps nobody waiting.
+            if is_new.replace(false) {
+                first.set(Some(Coming::new(cx)));
+            }
+            turns.take(cx);
+        }
     }
 
     /// Fetches it once and puts it in place. What was there stays in view in the meantime, and a failure only replaces
@@ -92,13 +104,15 @@ impl<T: Send + 'static> Loaded<T> {
         place: impl Fn(&mut V) -> &mut Self + 'static,
         call: impl Future<Output = Result<T, Error>> + Send + 'static,
     ) {
-        Self::ask(cx, place, call).detach();
+        let coming = Coming::new(cx);
+        Self::ask(cx, place, call, Some(coming)).detach();
     }
 
     fn ask<V: 'static>(
         cx: &mut Context<V>,
         place: impl Fn(&mut V) -> &mut Self + 'static,
         call: impl Future<Output = Result<T, Error>> + Send + 'static,
+        coming: Option<Coming>,
     ) -> Task<()> {
         let answer = online(cx, call);
         cx.spawn(async move |this, cx| {
@@ -116,6 +130,7 @@ impl<T: Send + 'static> Loaded<T> {
                 }
                 cx.notify();
             });
+            drop(coming);
         })
     }
 
@@ -143,9 +158,37 @@ impl<T: Send + 'static> Loaded<T> {
                 .py(px(32.))
                 .child(progress_ring("loading", px(28.), cx))
                 .into_any_element(),
-            Self::Failed(words) => {
-                Notice::new(Tone::Critical, "Couldn't load this").text(words.clone()).into_any_element()
-            }
+            Self::Failed(words) => could_not_load("Couldn't load this", words.clone()),
         }
+    }
+}
+
+/// Says that something is not there, and lets people try again. What shows it follows the hub with [`Loaded::follow`] or
+/// [`on_change`], because that is what asks again.
+pub fn could_not_load(title: impl Into<SharedString>, why: SharedString) -> AnyElement {
+    Notice::new(Tone::Critical, title).text(why).child(div().flex().pt(px(8.)).child(TryAgain)).into_any_element()
+}
+
+/// The button that has every page fetch what it shows again.
+#[derive(IntoElement)]
+pub struct TryAgain;
+
+impl RenderOnce for TryAgain {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let tries = window.use_keyed_state("tries-again", cx, |_, _| None::<Task<()>>);
+        Button::new("try-again", "Try again").busy(tries.read(cx).is_some()).on_click(move |_, _, cx| {
+            fetch_again(cx);
+            // Without a hub the answer is there at once, and it would look as if nothing had happened.
+            tries.update(cx, |tries, cx| {
+                *tries = Some(cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(TRYING).await;
+                    let _ = this.update(cx, |this, cx| {
+                        *this = None;
+                        cx.notify();
+                    });
+                }));
+                cx.notify();
+            });
+        })
     }
 }

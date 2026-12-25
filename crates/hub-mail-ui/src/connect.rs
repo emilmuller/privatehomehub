@@ -141,8 +141,7 @@ impl Connect {
             .detach();
             state
         };
-        let session = Account::session(cx);
-        Loaded::fetch(cx, |this: &mut Self| &mut this.services, ForMail::services(session));
+        Loaded::follow(cx, &[], |this: &mut Self| &mut this.services, ForMail::services);
         Self {
             step: Step::Begin,
             turn: 0,

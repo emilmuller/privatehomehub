@@ -559,7 +559,7 @@ impl Render for RuleForm {
         let (ways, goes) = self.ways(cx);
         let here = goes.iter().position(|way| *way == self.goes);
         let this = cx.weak_entity();
-        let way = Choice::new("goes", ways, here).label("Where it goes").on_pick(move |index, _, cx| {
+        let way = Choice::new("goes", ways, here).label("Move to").on_pick(move |index, _, cx| {
             let _ = this.update(cx, |this, cx| {
                 this.goes = goes[index];
                 cx.notify();

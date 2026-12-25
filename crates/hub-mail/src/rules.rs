@@ -311,10 +311,10 @@ impl Mail {
     /// Fails if a rule makes no sense, or if the assistant may not have it.
     async fn check(&self, reader: Reader, store: &Store, details: &RuleDetails) -> Result<()> {
         if details.fits.is_empty() {
-            return invalid("Say which emails the rule is for");
+            return invalid("Add at least one condition");
         }
         if details.changes.is_empty() {
-            return invalid("Say what should happen with these emails");
+            return invalid("Add at least one action");
         }
         if details.changes.iter().any(|change| matches!(change, Change::Snooze(_))) {
             return invalid("A rule can't snooze emails");

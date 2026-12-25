@@ -6,7 +6,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, FocusHandle, Focusable, SharedString, WeakEntity, Window, div, px};
-use hub_client::protocol::screens::{Act, Field, FieldKind, Form};
+use hub_client::protocol::screens::{Act, Doing, Field, FieldKind, Form};
 use hub_ui::{
     ActiveStyle, Button, Card, Choice, DateField, Icon, LongField, Notice, Picked, StyledText, Tone, close_dialog,
     date_state, dialog_buttons, dialog_content, switch,
@@ -22,6 +22,8 @@ pub struct FormView {
     fields: Vec<Entry>,
     page: WeakEntity<Live>,
     trouble: Option<SharedString>,
+    /// The hub has not answered yet.
+    is_sending: bool,
     /// The AI has the answers. They stay to be seen, because the conversation goes on below.
     is_told: bool,
     /// What the hub knows already. Only for a form that is saved without a button.
@@ -65,7 +67,16 @@ impl FormView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut this = Self { form, in_dialog, fields: Vec::new(), page, trouble: None, is_told: false, saved: None };
+        let mut this = Self {
+            form,
+            in_dialog,
+            fields: Vec::new(),
+            page,
+            trouble: None,
+            is_sending: false,
+            is_told: false,
+            saved: None,
+        };
         this.start(window, cx);
         this.saved = this.values(cx).ok();
         this
@@ -76,13 +87,30 @@ impl FormView {
     }
 
     /// Ready for the next one. In a quick form, what was picked is often the same again, such as whom things are for.
-    fn start_over(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    ///
+    /// Gives back what was filled in.
+    fn start_over(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<Entry> {
         let is_quick = self.is_quick();
-        for (field, old) in self.form.fields.iter().zip(&mut self.fields) {
-            if !(is_quick && matches!(old, Entry::Choice(_))) {
-                *old = entry(field, window, cx);
-            }
+        let next = self.form.fields.iter().zip(&self.fields).map(|(field, old)| match old {
+            Entry::Choice(picked) if is_quick => Entry::Choice(*picked),
+            _ => entry(field, window, cx),
+        });
+        let next = next.collect();
+        // The hands are still on the keyboard.
+        let filled = std::mem::replace(&mut self.fields, next);
+        if let Some(focus) = self.focus(cx) {
+            window.focus(&focus, cx);
         }
+        filled
+    }
+
+    /// Whether nobody has typed anything since it started.
+    fn is_untouched(&self, cx: &App) -> bool {
+        self.form.fields.iter().zip(&self.fields).all(|(field, entry)| match entry {
+            Entry::Line(input) if field.kind != FieldKind::Time => *input.read(cx).value() == *text_of(&field.value),
+            Entry::Long(input) => *input.read(cx).value() == *text_of(&field.value),
+            _ => true,
+        })
     }
 
     /// The screen has changed. Only fields that mean something else now start over.
@@ -190,26 +218,27 @@ impl FormView {
     }
 
     fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.is_told {
+        if self.is_told || self.is_sending {
             return;
         }
+        cx.notify();
+        let values = match self.values(cx) {
+            Err(trouble) => return self.trouble = Some(trouble.into()),
+            Ok(values) => values,
+        };
+        self.trouble = None;
         if self.form.live {
-            match self.values(cx) {
-                Err(trouble) => self.trouble = Some(trouble.into()),
-                Ok(values) => {
-                    self.trouble = None;
-                    self.saved = Some(values.clone());
-                    let done = self.form.done.clone();
-                    let _ = self.page.update(cx, |page, cx| page.press(&done, values, window, cx));
-                }
-            }
-            return cx.notify();
+            self.saved = Some(values.clone());
+            let done = self.form.done.clone();
+            let _ = self.page.update(cx, |page, cx| page.press(&done, values, window, cx));
+            return;
         }
-        match self.values(cx) {
-            Err(trouble) => self.trouble = Some(trouble.into()),
-            Ok(values) => {
-                self.trouble = None;
-                let done = self.form.done.clone();
+        match self.form.done.clone() {
+            Act::Run { action, with, confirm: None } => {
+                let doing = Doing { action, with, values };
+                if self.in_dialog { self.save(doing, window, cx) } else { self.add(doing, window, cx) }
+            }
+            done => {
                 let tells = matches!(done, Act::Ask(_));
                 let values = if tells { self.in_words(values) } else { values };
                 let _ = self.page.update(cx, |page, cx| page.press(&done, values, window, cx));
@@ -219,14 +248,63 @@ impl FormView {
                     self.is_told = true;
                 } else {
                     self.start_over(window, cx);
-                    // The hands are still on the keyboard.
-                    if let Some(focus) = self.focus(cx) {
-                        window.focus(&focus, cx);
-                    }
                 }
             }
         }
-        cx.notify();
+    }
+
+    /// The dialog stays until the hub has it, so that nothing that was typed is lost.
+    fn save(&mut self, doing: Doing, window: &mut Window, cx: &mut Context<Self>) {
+        let Ok(answer) = self.page.update(cx, |page, cx| page.run(doing, cx)) else {
+            return close_dialog(window, cx);
+        };
+        self.is_sending = true;
+        let page = self.page.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let outcome = answer.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.is_sending = false;
+                cx.notify();
+                match outcome {
+                    Ok(words) => {
+                        close_dialog(window, cx);
+                        if let Some(words) = words {
+                            let _ = page.update(cx, |page, cx| page.say(words, Tone::Success, cx));
+                        }
+                    }
+                    Err(trouble) => this.trouble = Some(trouble.words),
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// The next one can be typed right away. If the hub does not take this one, it comes back.
+    fn add(&mut self, doing: Doing, window: &mut Window, cx: &mut Context<Self>) {
+        let Ok(answer) = self.page.update(cx, |page, cx| page.run(doing, cx)) else { return };
+        let filled = self.start_over(window, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let outcome = answer.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                cx.notify();
+                match outcome {
+                    Ok(None) => {}
+                    Ok(Some(words)) => {
+                        let _ = this.page.update(cx, |page, cx| page.say(words, Tone::Success, cx));
+                    }
+                    Err(trouble) => {
+                        this.trouble = Some(trouble.words);
+                        if this.fields.len() == filled.len() && this.is_untouched(cx) {
+                            this.fields = filled;
+                            if let Some(focus) = this.focus(cx) {
+                                window.focus(&focus, cx);
+                            }
+                        }
+                    }
+                }
+            });
+        })
+        .detach();
     }
 
     fn field(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
@@ -304,6 +382,7 @@ impl FormView {
         let words = if self.is_told { "Sent".into() } else { words };
         Button::new("done", words)
             .disabled(self.is_told)
+            .busy(self.is_sending)
             .on_click(cx.listener(|this, _, window, cx| this.send(window, cx)))
     }
 }

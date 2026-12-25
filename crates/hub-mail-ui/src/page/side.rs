@@ -120,7 +120,7 @@ impl MailPage {
                 .id("mail-places")
                 .flex_1()
                 .min_h_0()
-                .overflow_y_scroll()
+                .scrolls()
                 .px(px(6.))
                 .pb(px(8.))
                 .flex()

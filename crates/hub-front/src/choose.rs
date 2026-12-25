@@ -92,7 +92,7 @@ pub fn say_once(offers: &mut [Offer], wishes: &HashMap<String, Wish>) {
         let offer = &mut offers[index];
         let is_told = |thing: &Thing| told.iter().any(|told| is_same(told, thing));
         if offer.worth < Worth::Matters && !offer.tells.is_empty() && offer.tells.iter().all(is_told) {
-            offer.worth = Worth::Little;
+            (offer.worth, offer.is_told) = (Worth::Little, true);
         }
         told.extend(offer.tells.iter().cloned());
     }
@@ -283,6 +283,7 @@ impl Table {
             why: match offer.worth {
                 _ if self.wish(offer).show == Some(false) => "You chose to never show it",
                 _ if offer.is_behind() && has_background => "Something else is in the background",
+                _ if offer.is_told => "Something else on Home already says it",
                 Worth::Little => "There's little to see in it right now",
                 _ => "Other things matter more right now",
             }

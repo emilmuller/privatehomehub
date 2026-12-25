@@ -3,7 +3,7 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyView, App, Context, Empty, Entity, Window};
-use hub_app::{Section, Thing, now_showing, on_arrangement, shown_in};
+use hub_app::{InTab, Section, Thing, on_arrangement, shown_in};
 use hub_elements_ui::{Additions, Screens, additions};
 use hub_ui::Arranged;
 
@@ -82,7 +82,7 @@ impl Render for OurPage {
         let (id, name) = (self.section.id, self.section.name_here(cx));
         // What it shows can have a name of its own, such as that of a folder.
         if shown_in(window.window_handle().window_id(), cx).is_some_and(|key| key == id) {
-            now_showing(id, name.clone(), self.section.icon_here(cx), window, cx);
+            InTab::here(window, cx).shows(id, name.clone(), self.section.icon_here(cx), window, cx);
         }
         if let Some(page) = self.stand_in(cx) {
             return page.clone().into_any_element();

@@ -24,7 +24,8 @@ use hub_client::{
 };
 use hub_elements_ui::written::Writings;
 use hub_ui::{
-    ActiveStyle, Avatar, Button, EmojiPicker, Icon, Link, PickedEmoji, StyledText, flyout, go_on_with, pt, smooth, well,
+    ActiveStyle, Avatar, Button, EmojiPicker, Icon, Link, Nearby, PickedEmoji, Reachable, StyledText, Sure, flyout,
+    go_on_with, pt, smooth, well,
 };
 use jiff::Timestamp;
 use std::{
@@ -227,6 +228,19 @@ impl Conversation {
         cx.notify();
     }
 
+    /// `author` is who wrote it, if that is somebody else.
+    fn ask_to_delete(comment: Uuid, author: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
+        let title = match author {
+            Some(author) => format!("Delete {author}'s comment?"),
+            None => "Delete comment?".to_owned(),
+        };
+        let this = cx.weak_entity();
+        let delete = move |cx: &mut App| {
+            let _ = this.update(cx, |this, cx| this.take_back(comment, cx));
+        };
+        Sure::ask(title, "This can't be undone.", "Delete", "Cancel", delete, window, cx);
+    }
+
     fn take_back(&mut self, comment: Uuid, cx: &mut Context<Self>) {
         let Some(about) = self.about else { return };
         self.pending.take_back(comment);
@@ -317,6 +331,7 @@ impl Conversation {
                     .rounded(style.metrics.control_radius)
                     .hover(|this| this.bg(c.subtle_hover))
                     .active(|this| this.bg(c.subtle_pressed))
+                    .reachable(cx)
                     .on_click(cx.listener(|this, _, _, cx| this.love(cx)))
                     .child(icon)
                     .child(div().min_w_0().text_body(&style).text_color(c.text_secondary).child(words)),
@@ -359,21 +374,11 @@ impl Conversation {
                     .child(words),
             )
             .when(*removable, |this| {
-                this.child(
-                    div()
-                        .id("take-back")
-                        .role(Role::Button)
-                        .aria_label(if is_mine { "Delete" } else { "Delete" })
-                        .flex_none()
-                        .self_start()
-                        .p(px(6.))
-                        .rounded_full()
-                        .opacity(0.)
-                        .group_hover("comment", |this| this.opacity(1.))
-                        .hover(|this| this.bg(c.subtle_hover))
-                        .on_click(cx.listener(move |this, _, _, cx| this.take_back(id, cx)))
-                        .child(Icon::Close.size(px(12.)).text_color(c.text_secondary)),
-                )
+                let author = (!is_mine).then(|| author.name.clone());
+                let delete = Button::icon_only("delete", Icon::Delete, "Delete").small().on_click(
+                    cx.listener(move |_, _, window, cx| Self::ask_to_delete(id, author.as_deref(), window, cx)),
+                );
+                this.child(div().flex_none().self_start().child(Nearby::new("tools", "comment").child(delete)))
             })
             .into_any_element()
     }

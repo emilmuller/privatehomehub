@@ -485,7 +485,7 @@ impl Pen<'_> {
                 let add = Step::Add { at, text, gap: false, cites, against, check_on };
                 let added = Box::pin(self.step(draft, &add)).await?;
                 self.notes.extend(added.map(|new| {
-                    format!("Line {number} is by {by}, so it stays. Line {new} is against it, until a person decides.")
+                    format!("{by} wrote line {number}, so it wasn't changed. Line {new} contradicts it, and a person has to decide.")
                 }));
                 Ok(added)
             }

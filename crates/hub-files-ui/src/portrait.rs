@@ -16,8 +16,8 @@ use hub_client::{
     protocol::{Face, FileKind, Person, PreviewSize, WallPhoto},
 };
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Faces, Icon, Notice, StyledText, Tone, close_dialog, dialog_buttons, open_dialog,
-    progress_ring_on, smooth,
+    ActiveStyle, Avatar, Button, Faces, Icon, Notice, Scrolls, StyledText, Tone, close_dialog, dialog_buttons,
+    open_dialog, progress_ring_on, smooth,
 };
 use image::{DynamicImage, codecs::jpeg::JpegEncoder, imageops::FilterType};
 use uuid::Uuid;
@@ -641,7 +641,7 @@ impl Choosing {
             .m(px(-4.))
             .h(STAGE + px(44.))
             .flex_1()
-            .overflow_y_scroll()
+            .scrolls()
             .child(from_here)
             .children(tiles)
             .children(nothing)

@@ -24,9 +24,10 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, AfterClick, Button, Edge, Field, Icon, Kind as Look, Notice, Picked, RightClickMenu, Segmented, Side,
-    StyledText, Tone, Toolbar, drag_area, high, menu, motion::Rise, open_menu, page_bounds, page_width, progress_ring,
-    screen, share_ring, side, side_heading, side_item, side_item_with, side_title, smooth, to_go_to, with_list,
+    ActiveStyle, AfterClick, Button, Edge, Field, Icon, Kind as Look, Notice, Picked, RightClickMenu, Scrolls,
+    Segmented, Side, StyledText, Tone, Toolbar, drag_area, high, menu, motion::Rise, open_menu, page_bounds,
+    page_width, progress_ring, screen, share_ring, side, side_heading, side_item, side_item_with, side_title, smooth,
+    to_go_to, with_bar, with_list,
 };
 use jiff::{Timestamp, ZonedDateTime};
 use uuid::Uuid;
@@ -594,7 +595,7 @@ impl MailPage {
             div()
                 .id("new-mail")
                 .size_full()
-                .overflow_y_scroll()
+                .scrolls()
                 .child(
                     div().w_full().max_w(px(780.)).mx_auto().px(px(28.)).pt(px(4.)).pb(px(40.)).child(writing.clone()),
                 )
