@@ -25,7 +25,7 @@ use crate::{
     scene::{Down, show},
     style::{Outside, Worn, has_scene, worn},
 };
-use frost::{Cover, Frost, Lie, frost};
+use frost::{Cover, Frost, Lie, TITLE_BAR, frost};
 pub(crate) use frost::{Foot, MELTS};
 
 /// A photo for a [`Backdrop`].
@@ -333,9 +333,10 @@ impl Backdrop {
         Lie { width, height, end, melts: self.melts.map(Pixels::as_f32), people }
     }
 
-    /// How dark it has to be under words to read them, from 0 to 1.
+    /// How dark it has to be under the title bar to read the words in it, from 0 to 1.
     fn veil(&self) -> f32 {
-        (0.16 + 0.5 * self.brightness).min(0.62)
+        const DARK_ENOUGH: f32 = 0.33;
+        (1. - DARK_ENOUGH / self.brightness.max(DARK_ENOUGH)).max(0.14)
     }
 
     /// Prepares the glass for what there is to see.
@@ -416,9 +417,10 @@ impl Render for Backdrop {
         }
         let veil = self.veil();
         // So that the words in the title bar read well.
-        let shade = div().absolute().top_0().left_0().right_0().h(px(130.)).bg(linear_gradient(
+        const SHADE: f32 = 150.;
+        let shade = div().absolute().top_0().left_0().right_0().h(px(SHADE)).bg(linear_gradient(
             180.,
-            linear_color_stop(black().opacity(veil * 0.85), 0.),
+            linear_color_stop(black().opacity(veil), TITLE_BAR / SHADE * 0.6),
             linear_color_stop(black().opacity(0.), 1.),
         ));
         div()

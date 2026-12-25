@@ -135,6 +135,24 @@ pub fn words_below(
         .child(div().truncate().text_color(style.colors.text_secondary).child(small.into()))
 }
 
+/// A line in a list: a name, and when something was at the end of it. The name matters more, so the time goes away where
+/// there is no room for both, however narrow somebody makes the list.
+pub fn name_and_time(name: gpui_kit::Div, time: Option<gpui_kit::Div>) -> gpui_kit::Div {
+    // As high as the words of a body. What does not fit wraps to a second line, which nobody sees.
+    let line = px(20.);
+    div()
+        .min_w_0()
+        .h(line)
+        .overflow_hidden()
+        .flex()
+        .flex_wrap()
+        .content_start()
+        .justify_between()
+        .gap_x(px(8.))
+        .child(name.flex_none().h(line).max_w_full().truncate())
+        .children(time.map(|time| time.flex_none().h(line).line_height(line)))
+}
+
 /// The name of what is pulled up over Home, with quiet words on the same line and `tools` at the end of it.
 pub fn head(
     name: impl Into<SharedString>,

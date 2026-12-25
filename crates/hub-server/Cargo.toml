@@ -39,6 +39,7 @@ hub-release.workspace = true
 hub-themes.workspace = true
 hub-updates.workspace = true
 hub-index.workspace = true
+hub-search-models.workspace = true
 hub-internet.workspace = true
 hub-live.workspace = true
 hub-look.workspace = true

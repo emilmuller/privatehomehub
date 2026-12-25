@@ -1,10 +1,10 @@
 //! What the calendar knows about one person: what is on with them, and their birthday.
 
-use std::{collections::HashSet, time::Duration};
+use std::collections::HashSet;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Entity, Task, Window, div, px};
-use hub_app::{Account, Loaded, online};
+use gpui_kit::{App, Context, Entity, Window, div, px};
+use hub_app::{Account, Loaded, every_minute, online};
 use hub_client::{
     Error, Session,
     protocol::{Person, calendar::*},
@@ -109,22 +109,13 @@ impl Render for With {
 /// What comes next for everybody, for a page that shows them side by side.
 pub struct Everybody {
     known: Loaded<next::Known>,
-    _clock: Task<()>,
 }
 
 pub fn next_for_everybody(cx: &mut App) -> Entity<Everybody> {
     cx.new(|cx| {
         follow(cx, |this: &mut Everybody| &mut this.known);
-        // Things are over at some time, without anybody changing them.
-        let clock = cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(Duration::from_secs(60)).await;
-                if this.update(cx, |_, cx| cx.notify()).is_err() {
-                    return;
-                }
-            }
-        });
-        Everybody { known: Loaded::Loading, _clock: clock }
+        every_minute(cx);
+        Everybody { known: Loaded::Loading }
     })
 }
 

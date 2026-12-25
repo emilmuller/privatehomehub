@@ -12,11 +12,11 @@ const COARSE: usize = 160;
 /// Width of what is shown. The window stretches it, which shows no edges because there are none.
 const SHOWN: usize = 480;
 
-/// The picture as it is behind glass, and how bright it is where words go.
+/// The picture as it is behind glass, and how bright it is under the title bar.
 pub struct Frost {
     pub picture: Arc<RenderImage>,
     pub foot: Option<Foot>,
-    /// From 0 to 1, in the upper left part.
+    /// From 0 to 1. The brightest places count, such as sky between leaves, because words are lost there first.
     pub brightness: f32,
 }
 
@@ -66,6 +66,9 @@ impl Lie {
         Cover { zoom, left: out / 2., top }
     }
 }
+
+/// How far down the words in the title bar reach.
+pub const TITLE_BAR: f32 = 40.;
 
 /// From where a picture begins to melt to where nothing of it is left.
 pub const MELTS: f32 = 210.;
@@ -156,11 +159,10 @@ fn between(pixels: &[Pixel], (width, height): (usize, usize), left: f32, top: f3
 }
 
 fn brightness(pixels: &[Pixel], (width, height): (usize, usize), lie: Lie) -> f32 {
-    let rows = ((height as f32 * lie.end / lie.height * 0.6) as usize).clamp(1, height);
-    let columns = width * 55 / 100;
-    let part = pixels.chunks(width).take(rows).flat_map(|row| &row[..columns]);
-    let light: f32 = part.map(|pixel| lightness(*pixel)).sum();
-    light / (rows * columns) as f32 / 255.
+    let rows = ((height as f32 * TITLE_BAR / lie.height).ceil() as usize).clamp(1, height);
+    let mut lights: Vec<f32> = pixels[..rows * width].iter().map(|pixel| lightness(*pixel)).collect();
+    let bright = lights.len() * 9 / 10;
+    *lights.select_nth_unstable_by(bright, f32::total_cmp).1 / 255.
 }
 
 /// Pictures hold blue, green, red and opacity.

@@ -1,8 +1,10 @@
 use std::sync::Arc;
 
-use gpui_kit::{AnyElement, App, Context, Entity, Pixels, Window};
+use gpui_kit::prelude::*;
+use gpui_kit::{AnyElement, App, Context, Entity, ObjectFit, Pixels, Window, div, img, px};
 use hub_app::show;
-use hub_client::protocol::{Person, WallPhoto};
+use hub_client::protocol::{Person, PreviewSize, WallPhoto};
+use hub_ui::{ActiveStyle, Icon};
 use uuid::Uuid;
 
 use crate::{
@@ -42,6 +44,18 @@ impl Shelf {
     /// Fills whatever it is put in, which has to be `relative`. `large` is for more than about 500 pixels.
     pub fn photo(&self, it: &WallPhoto, large: bool, radius: Pixels, window: &mut Window, cx: &mut App) -> AnyElement {
         photo(it, large, radius, 1., &self.0, window, cx)
+    }
+
+    /// A small square of a photo of which only the id is known. The icon stands there until the picture arrives.
+    pub fn square(&self, id: Uuid, side: Pixels, icon: Icon, cx: &mut App) -> AnyElement {
+        let picture = self.0.update(cx, |pictures, cx| pictures.get(id, PreviewSize::Small, cx));
+        let square = div().flex_none().flex().items_center().justify_center().size(side).rounded(px(6.));
+        match picture {
+            Some(picture) => square
+                .child(img(picture.image).size_full().rounded(px(6.)).object_fit(ObjectFit::Cover))
+                .into_any_element(),
+            None => square.child(icon.size(px(16.)).text_color(cx.style().colors.text_secondary)).into_any_element(),
+        }
     }
 }
 
