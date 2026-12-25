@@ -55,13 +55,11 @@ pub fn choice(
             .items_start()
             .gap(px(10.))
             .child(
-                div()
-                    .relative()
-                    .flex_none()
-                    .size(px(16.))
-                    .mt(px(1.))
-                    .child(sign(Icon::Check, "may", may))
-                    .child(sign(Icon::Named("minus"), "may-not", !may)),
+                div().relative().flex_none().size(px(16.)).mt(px(1.)).child(sign(Icon::Check, "may", may)).child(sign(
+                    Icon::Named("minus"),
+                    "may-not",
+                    !may,
+                )),
             )
             .child(
                 div()

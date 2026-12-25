@@ -2,7 +2,7 @@
 
 use std::{ops::Range, sync::Arc};
 
-use gpui_kit::component::input::{InlineToken, InlineTokenContext};
+use gpui_kit::component::input::{InlineToken, InlineTokenContext, InputContent};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, MouseButton, Pixels, SharedString, Window, deferred, div, px, relative};
 use hub_ui::{ActiveStyle, FileIcon, StyledText, motion::Rise};
@@ -32,9 +32,29 @@ pub struct Mention {
 pub fn typed(text: &str, cursor: usize) -> Option<Range<usize>> {
     let before = text.get(..cursor)?;
     let start = before.rfind('@')?;
-    let is_apart =
-        before[..start].chars().next_back().is_none_or(|sign| sign.is_whitespace() || "([\"'".contains(sign));
-    (is_apart && !before[start..].contains(char::is_whitespace)).then_some(start..cursor)
+    (is_apart(text, start) && !before[start..].contains(char::is_whitespace)).then_some(start..cursor)
+}
+
+fn is_apart(text: &str, at: usize) -> bool {
+    text[..at].chars().next_back().is_none_or(|sign| sign.is_whitespace() || "([\"'".contains(sign))
+}
+
+/// A text from another time, with the files that were mentioned in it and that are still there.
+pub fn written(text: &str, is_there: impl Fn(&str) -> bool) -> InputContent {
+    let mut content = InputContent::new(text);
+    for (at, _) in text.match_indices('@').filter(|(at, _)| is_apart(text, *at)) {
+        let rest = &text[at + 1..];
+        let path = match rest.strip_prefix('"') {
+            Some(quoted) => quoted.split('"').next(),
+            None => rest.split(char::is_whitespace).next(),
+        };
+        let Some(token) = path.filter(|path| !path.is_empty() && is_there(path)).map(token) else { continue };
+        let range = at..at + token.text().len();
+        if text.get(range.clone()) == Some(token.text()) {
+            content = content.clone().with_token(range, token).unwrap_or(content);
+        }
+    }
+    content
 }
 
 /// `files` are in the order that counts where nothing else does.
@@ -147,7 +167,7 @@ impl Mention {
 
 #[cfg(test)]
 mod tests {
-    use super::{find, split, token, typed};
+    use super::{find, split, token, typed, written};
 
     #[test]
     fn only_an_at_sign_of_its_own_means_a_file() {
@@ -157,6 +177,14 @@ mod tests {
         assert_eq!((at("bob@home"), at("@money.py and")), (None, None));
         assert_eq!(typed("æ @a b", 5), Some(3..5));
         assert_eq!(typed("nothing", 3), None);
+    }
+
+    #[test]
+    fn mentions_are_known_again() {
+        let there = |path: &str| ["a.rs", "To do.txt"].contains(&path);
+        let content = written("See @a.rs and @\"To do.txt\", but not @b.rs or bob@a.rs @\"", there);
+        let mentioned: Vec<_> = content.tokens().iter().map(|span| span.token().text().to_string()).collect();
+        assert_eq!(mentioned, ["@a.rs", "@\"To do.txt\""]);
     }
 
     #[test]

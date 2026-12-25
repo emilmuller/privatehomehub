@@ -93,7 +93,10 @@ impl Source for Mail {
             let Some(store) = self.shelf(audience).await? else { return Ok(vec![]) };
             let hidden = store.hidden(ids).await?;
             let mails = store.findable_mails(ids).await?.into_iter();
-            Ok(mails.map(|mail| (hidden.contains(&mail.id), mail)).map(|(is_hidden, mail)| thing(mail, is_hidden)).collect())
+            Ok(mails
+                .map(|mail| (hidden.contains(&mail.id), mail))
+                .map(|(is_hidden, mail)| thing(mail, is_hidden))
+                .collect())
         })
     }
 

@@ -1004,7 +1004,10 @@ impl Store {
 
     /// Lets these be, because the AI has nothing to say about them.
     pub async fn give_up_sorting(&self, threads: &[Uuid]) -> Result<()> {
-        sqlx::query("update threads set sorted_at = now() where id = any($1)").bind(threads).execute(&self.pool).await?;
+        sqlx::query("update threads set sorted_at = now() where id = any($1)")
+            .bind(threads)
+            .execute(&self.pool)
+            .await?;
         Ok(())
     }
 

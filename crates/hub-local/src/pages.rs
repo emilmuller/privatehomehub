@@ -175,7 +175,7 @@ impl Pages {
             tab.go_to(address).await.map_err(wrong)?;
         }
         let problem = tab.act(&input.steps).await.err().map(|error| error.to_string());
-        if address.is_some() || input.part.is_some() {
+        if input.part.is_some() {
             // It wants to have all of it.
             lock(&self.texts).remove(&conversation);
         }
