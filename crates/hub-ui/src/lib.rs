@@ -62,6 +62,7 @@ mod system;
 mod taskbar;
 mod theme_preview;
 mod tick;
+mod watch;
 mod window;
 mod window_icon;
 
@@ -70,8 +71,8 @@ pub use assistant_icon::AssistantIcon;
 pub use busy::{Busy, share_ring};
 pub use button::{Button, Kind, Link};
 pub use choose::{
-    Choice, DateField, Menu, ON_OFF, Picked, Pictured, RightClickMenu, Segmented, date_state, flyout, menu, menu_at,
-    menu_layer, on_off, open_menu, options, switch,
+    Choice, DateField, Menu, ON_OFF, Picked, Pictured, RightClickMenu, Segmented, date_state, floats, flyout, menu,
+    menu_at, menu_layer, on_off, open_menu, options, switch,
 };
 pub use code_colors::code_colors;
 pub use code_field::CodeField;
@@ -117,8 +118,8 @@ pub use sign::Sign;
 pub use slider::Slider;
 pub use smooth::{Smooth, smooth};
 pub use style::{
-    ActiveStyle, Appearance, Metrics, Outlook, Platform, Style, StyledText, font_for_pictures, has_scene, home_place,
-    outlook, set_night, set_place, set_weather, wear, worn,
+    ActiveStyle, Appearance, Metrics, Outlook, Platform, Style, StyledText, TextSize, font_for_pictures, has_scene,
+    high, home_place, outlook, pt, set_night, set_place, set_weather, wear, wide, worn,
 };
 pub use system::has_material;
 pub use taskbar::{
@@ -127,6 +128,7 @@ pub use taskbar::{
 };
 pub use theme_preview::ThemePreview;
 pub use tick::Tick;
+pub use watch::mark;
 pub use window::{
     CAN_STAY_ON_TOP, TitleBar, app_window_options, keep_on_top, let_others_come_to_front, remove_system_shadow,
     see_through, window_buttons,
@@ -144,4 +146,5 @@ pub fn init(cx: &mut App) {
     drawer::init(cx);
     choose::init(cx);
     cx.set_global(Faces::default());
+    watch::init(cx);
 }

@@ -73,6 +73,7 @@ use crate::{
     books::{Origin, Talk},
     groups::listed,
     secrecy::Secrecy,
+    tasks,
 };
 
 tokio::task_local! {
@@ -100,7 +101,7 @@ impl Work {
     pub fn new(account: Arc<Account>, talk: Talk, origin: Origin) -> Self {
         let person = match &account.works_for {
             WorksFor::Person { person, .. } => Some(*person),
-            WorksFor::Chat(_) | WorksFor::Home => None,
+            WorksFor::Chat(_) | WorksFor::Home | WorksFor::Group(_) => None,
         };
         Self {
             account,
@@ -435,7 +436,7 @@ const FOR_TIDYING: &[&str] = &[
     <skill::RemoveSkill as Job>::NAME,
 ];
 
-/// What the keeper of the wiki of the family does without. It has no conversations with anybody.
+/// What the keeper of the wiki of the family or of a group does without. It has no conversations with anybody.
 const FOR_PEOPLE: &[&str] = &[
     <memory::Remember as Job>::NAME,
     <past::ReadConversation as Job>::NAME,
@@ -521,6 +522,7 @@ const OF_THE_MAIL: &[&str] = &[
     <mail_care::SetAutomaticReply as Job>::NAME,
 ];
 
+pub const READ_DOCUMENT: &str = <reading::ReadDocument as Job>::NAME;
 pub const ASK_PERSON: &str = <ask::AskPerson as Job>::NAME;
 /// The call with which the hub itself asks somebody for another person at home.
 pub const ANSWER_FOR: &str = <ask::AnswerFor as Job>::NAME;
@@ -574,7 +576,7 @@ pub fn is_offered(tool: &dyn Tool, account: &Account, talk: &Talk) -> bool {
         && (!is_search || !account.hub.settings.searching_line().is_empty())
         && (!is_tidying || FOR_TIDYING.contains(&tool.name()))
         && (!is_in_a_folder || tool.is_on_the_computer() || IN_A_FOLDER.contains(&tool.name()))
-        && (!matches!(account.works_for, WorksFor::Home)
+        && (!matches!(account.works_for, WorksFor::Home | WorksFor::Group(_))
             || !FOR_PEOPLE.contains(&tool.name()) && (is_tidying || !ONLY_OF_SOMEBODY.contains(&tool.name())))
         && (!is_idea || !tool.changes() || FOR_IDEAS.contains(&tool.name()) || may_change())
         && (!is_screen || screen::can_build(account, talk.shown.kind))
@@ -640,8 +642,15 @@ pub async fn missing_permission(tool: &dyn Tool, work: &Work, input: &Value) -> 
     Ok(request.keys.is_empty().then_some(request))
 }
 
+/// What a small model leaves to the better one in a task: what others read in the name of the person, and what interrupts
+/// the person.
+const FOR_THE_BETTER_ONE: &[&str] = &[<mail::WriteMail as Job>::NAME, <mail::SendMail as Job>::NAME, ASK_PERSON];
+
 /// Why a call has to wait until somebody asks for it, or says yes to a suggestion.
 pub fn refused(tool: &dyn Tool, work: &Work, input: &Value) -> Result<(), Failure> {
+    if FOR_THE_BETTER_ONE.contains(&tool.name()) && tasks::is_regular_part(&work.account, &work.talk) {
+        return Err(Failure("A better model writes mail and asks questions. Give this away with hand_over".into()));
+    }
     if !work.is_unasked() || !tool.changes() || FOR_IDEAS.contains(&tool.name()) {
         return Ok(());
     }

@@ -27,8 +27,8 @@ use hub_client::{
 use hub_talk_ui::Listener;
 use hub_ui::{
     ActiveStyle, AfterClick, Avatar, Button, Edge, Field, Icon, Kind, Lasso, Lassoed, Notice, Picked, Side, StyledText,
-    Tone, Toolbar, begin_lasso, close_dialog, give_up_lasso, is_searching, lasso, list_room, on_scrolled, open_menu,
-    page_width, progress_ring, screen, side, side_item, side_title, smooth, switch, with_list,
+    Tone, Toolbar, begin_lasso, close_dialog, give_up_lasso, high, is_searching, lasso, list_room, on_scrolled,
+    open_menu, page_width, progress_ring, pt, screen, side, side_item, side_title, smooth, switch, with_list,
 };
 use jiff::{Timestamp, ToSpan, civil::Date, tz::TimeZone};
 use uuid::Uuid;
@@ -1095,12 +1095,12 @@ impl Photos {
                         .items_end()
                         .gap(px(10.))
                         .child(
-                            div().text_title(&style).text_as_large_as(px(20.)).child(month.strftime("%B").to_string()),
+                            div().text_title(&style).text_as_large_as(pt(20.)).child(month.strftime("%B").to_string()),
                         )
                         .child(
                             div()
                                 .text_title(&style)
-                                .text_as_large_as(px(20.))
+                                .text_as_large_as(pt(20.))
                                 .font_weight(gpui_kit::FontWeight::LIGHT)
                                 .text_color(style.colors.text_tertiary)
                                 .child(month.strftime("%Y").to_string()),
@@ -1223,7 +1223,7 @@ impl Photos {
                         .right(px(22.))
                         .top(px(thumb - 18.))
                         .px(px(14.))
-                        .h(px(36.))
+                        .h(high(36.))
                         .flex()
                         .items_center()
                         .rounded_full()
@@ -1493,7 +1493,7 @@ impl Photos {
                     .flex_1()
                     .items_center()
                     .justify_center()
-                    .h(px(36.))
+                    .h(high(36.))
                     .rounded_full()
                     .child(icon.size(px(16.)))
             };

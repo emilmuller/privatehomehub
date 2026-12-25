@@ -111,6 +111,9 @@ pub struct Wiki {
     /// Whoever it belongs to. What they may not see is not there for the pages either.
     reader: Reader,
     sees_home: bool,
+    /// Several people read it, and each of them knows all of it. Only in the one of a person there is something that the AI
+    /// must not talk about in front of others.
+    is_shared: bool,
 }
 
 /// The database of an account, a circle or a chat.
@@ -152,12 +155,32 @@ impl Wikis {
 
     /// The one of the family. Only for who lives here, and for work that rests on nothing but what everybody may see.
     pub fn home(&self) -> Wiki {
-        self.wiki(self.0.home.clone(), Audience::Home, Reader::home(), true)
+        Wiki {
+            all: self.clone(),
+            pool: self.0.home.clone(),
+            audience: Audience::Home,
+            reader: Reader::home(),
+            sees_home: true,
+            is_shared: true,
+        }
     }
 
     /// The one of a person, by their account.
     pub async fn mine(&self, user: Uuid) -> Result<Wiki> {
         Ok(self.wiki_of(self.own(user).await?))
+    }
+
+    /// The one of a circle, for work that all who are in it can see.
+    pub async fn circle(&self, id: Uuid) -> Result<Wiki> {
+        if !self.0.circles.is_there(id) {
+            return Err(WikiError::NotFound);
+        }
+        Ok(self.wiki_of(self.own(id).await?))
+    }
+
+    /// Whether this account, circle or chat has one yet.
+    pub async fn is_there(&self, whose: Uuid) -> Result<bool> {
+        Ok(self.0.own.is_there(whose).await?)
     }
 
     /// The one of a chat with the AI in it. While a guest is there, it does not see the home, and whatever rests on
@@ -168,7 +191,7 @@ impl Wikis {
             sqlx::query("update this_wiki set sees_home = $1").bind(sees_home).execute(&own.pool).await?;
             self.0.index.look_again(PAGES, Audience::Own(memory));
         }
-        Ok(self.wiki_of(own))
+        Ok(Wiki { is_shared: true, ..self.wiki_of(own) })
     }
 
     /// The one that this person means by it.
@@ -226,11 +249,9 @@ impl Wikis {
     fn wiki_of(&self, Own { whose, pool, sees_home }: Own) -> Wiki {
         // Somebody who lives here has the same shelves as a chat of people who all do.
         let sees_home = sees_home.load(Ordering::SeqCst);
-        self.wiki(pool, Audience::Own(whose), Reader::chat(whose, sees_home), sees_home)
-    }
-
-    fn wiki(&self, pool: PgPool, audience: Audience, reader: Reader, sees_home: bool) -> Wiki {
-        Wiki { all: self.clone(), pool, audience, reader, sees_home }
+        let reader = Reader::chat(whose, sees_home);
+        let is_shared = self.0.circles.is_there(whose);
+        Wiki { all: self.clone(), pool, audience: Audience::Own(whose), reader, sees_home, is_shared }
     }
 
     /// Lets go of what nobody has any more, every night.

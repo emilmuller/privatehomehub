@@ -19,8 +19,8 @@ use hub_client::protocol::{
     wiki::{SaveWikiPage, WikiCard, WikiPage},
 };
 use hub_ui::{
-    ActiveStyle, AfterClick, Button, Edge, Field, Icon, Notice, Picked, Side, StyledText, Sure, Tone, badge, open_menu,
-    side, side_heading, side_item, side_title, smooth, to_go_to, with_list,
+    ActiveStyle, AfterClick, Button, Edge, Field, Icon, Notice, Picked, Side, StyledText, Sure, Tone, badge, high,
+    open_menu, side, side_heading, side_item, side_title, smooth, to_go_to, with_list,
 };
 use uuid::Uuid;
 
@@ -115,7 +115,7 @@ impl Render for Held {
                 .flex()
                 .items_center()
                 .gap(px(8.))
-                .h(px(32.))
+                .h(high(32.))
                 .px(px(12.))
                 .rounded(px(9.))
                 .bg(c.flyout)

@@ -16,7 +16,7 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, Button, Field, Icon, Kind, Notice, StyledText, Tone, close_dialog, dialog_buttons, dialog_content,
-    motion::Rise,
+    high, motion::Rise, pt,
 };
 use uuid::Uuid;
 
@@ -359,7 +359,7 @@ impl Elsewhere {
                 .flex()
                 .items_center()
                 .gap(px(12.))
-                .h(px(34.))
+                .h(high(34.))
                 .child(div().w(px(3.)).h(px(20.)).rounded_full().bg(tint.solid))
                 .child(div().flex_1().min_w_0().truncate().text_body(&style).child(occurrence.title.clone()))
                 .child(div().flex_none().text_caption(&style).child(words::when(&occurrence.when, self.known.today)))
@@ -464,7 +464,7 @@ impl Elsewhere {
                 .flex()
                 .items_center()
                 .gap(px(12.))
-                .h(px(40.))
+                .h(high(40.))
                 .px(px(10.))
                 .rounded(style.metrics.control_radius)
                 .when(!is_here, |this| {
@@ -508,7 +508,7 @@ impl Elsewhere {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .child(div().text_strong(&style).text_as_large_as(px(16.)).child("Choose calendars"))
+                        .child(div().text_strong(&style).text_as_large_as(pt(16.)).child("Choose calendars"))
                         .child(div().text_caption(&style).truncate().child(account.username.clone())),
                 ),
             )

@@ -5,7 +5,7 @@ use gpui_kit::{
     relative,
 };
 use hub_client::protocol::calendar::{EventStatus, Occurrence, When};
-use hub_ui::{ActiveStyle, Button, Icon, StyledText, daylight::Daylight, region};
+use hub_ui::{ActiveStyle, Button, Icon, StyledText, daylight::Daylight, pt, region};
 use jiff::{
     SpanRelativeTo, Unit,
     civil::{Date, Time},
@@ -228,7 +228,7 @@ fn hours_elsewhere(page: &CalendarPage, index: usize, day: Date, cx: &mut Contex
             .top(px(hour as f32 * HOUR - 8.))
             .right(px(16.))
             .text_caption(&style)
-            .text_size(px(11.))
+            .text_size(pt(11.))
             .when(is_late, |this| this.text_color(c.text_tertiary))
             .child(region().time(time.time()))
     });
@@ -270,7 +270,7 @@ fn heading(page: &CalendarPage, day: Date, cx: &mut Context<CalendarPage>) -> An
         .size(px(32.))
         .rounded_full()
         .text_subtitle(&style)
-        .text_as_large_as(px(18.))
+        .text_as_large_as(pt(18.))
         .when(is_today, |this| this.bg(c.accent).text_color(c.on_accent))
         .child(day.day().to_string());
     let moon = light.moon.draw(px(13.), lit, unlit);
@@ -381,7 +381,7 @@ fn hour_labels(page: &CalendarPage, light: &Daylight, cx: &mut Context<CalendarP
                         .top(px(hour as f32 * HOUR - 8.))
                         .right(px(16.))
                         .text_caption(&style)
-                        .text_size(px(11.))
+                        .text_size(pt(11.))
                         .when(hidden, |this| this.invisible())
                         .child(region().time(Time::constant(hour, 0, 0, 0)))
                 })
@@ -398,7 +398,7 @@ fn hour_labels(page: &CalendarPage, light: &Daylight, cx: &mut Context<CalendarP
                     .rounded_full()
                     .bg(style.colors.critical)
                     .text_caption(&style)
-                    .text_size(px(11.))
+                    .text_size(pt(11.))
                     .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                     .text_color(if style.dark { gpui_kit::black() } else { gpui_kit::white() })
                     .child(region().time(page.now.time())),
@@ -525,12 +525,12 @@ fn draw_block(
             .whitespace_nowrap()
             .bg(tint.solid)
             .text_color(tint.on_solid)
-            .text_size(px(11.))
-            .line_height(px(16.))
+            .text_size(pt(11.))
+            .line_height(pt(16.))
             .font_weight(gpui_kit::FontWeight::SEMIBOLD)
             .child(time(occurrence.ends_at))
     });
-    let time = div().flex_none().truncate().text_size(px(11.)).line_height(px(15.)).opacity(0.8).child(
+    let time = div().flex_none().truncate().text_size(pt(11.)).line_height(pt(15.)).opacity(0.8).child(
         if height > 40. && wide {
             format!("{} to {}", time(occurrence.starts_at), time(occurrence.ends_at))
         } else {
@@ -545,7 +545,7 @@ fn draw_block(
         let lines = ((height - if name_only { 6. } else { 22. }) / 16.) as usize;
         div().min_w_0().text_ellipsis().line_clamp(lines.max(1)).child(occurrence.title.clone())
     };
-    let title = title.text_size(px(12.5)).line_height(px(16.)).font_weight(gpui_kit::FontWeight::SEMIBOLD);
+    let title = title.text_size(pt(12.5)).line_height(pt(16.)).font_weight(gpui_kit::FontWeight::SEMIBOLD);
     let start = page.zone.to_datetime(occurrence.starts_at);
     let top = pull::minute(day, (block.top * 24. * 60.).round() as i64);
     let before = (top - start).total((Unit::Minute, SpanRelativeTo::days_are_24_hours())).unwrap_or_default() as i64;
@@ -584,7 +584,7 @@ fn draw_block(
                 })
                 .when(width > 44. && !name_only && (height > 40. || name_fits), |this| this.child(time))
                 .when(height > 78. && !occurrence.location.is_empty(), |this| {
-                    this.child(div().truncate().text_size(px(11.)).opacity(0.8).child(occurrence.location.clone()))
+                    this.child(div().truncate().text_size(pt(11.)).opacity(0.8).child(occurrence.location.clone()))
                 }),
         )
         .children(until);

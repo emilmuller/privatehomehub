@@ -369,6 +369,23 @@ fn what_the_sentence_names_is_said() {
 }
 
 #[test]
+fn heavy_snow_is_said_once() {
+    let snow = |much: f64| {
+        known(BOB, "08:00").weather(move |hour| match hour {
+            20..26 => (Sky::Snow, much, -2.),
+            _ => (Sky::Cloudy, 0., -2.),
+        })
+    };
+    let facts = |known: &Known| Facts::new(known, TODAY).text();
+    let (light, heavy) = (snow(0.5), snow(2.));
+    assert_eq!(light.brief(), "Nothing planned today. Snow from 20:00.");
+    assert!(light.kinds().is_empty() && facts(&light).contains("snow in the evening"));
+    assert_eq!(heavy.brief(), "Nothing planned today.");
+    assert_eq!(heavy.kinds(), ["heavy-snow"]);
+    assert!(facts(&heavy).ends_with("Weather: It is freezing.\n"), "the AI does not say it again either");
+}
+
+#[test]
 fn in_the_evening_it_is_about_tomorrow() {
     let known =
         |now| known(BOB, now).with(FAMILY, "Movie night", 0, "20:30-22:00", &[]).with(OWN, "Run", 1, "7:00-7:45", &[]);

@@ -27,6 +27,7 @@ fn shared(work: &Work) -> Result<Vec<SharedChat>, Failure> {
         // What people say to each other is theirs, so the AI of the household writes to each of them alone.
         WorksFor::Home => Ok(vec![]),
         WorksFor::Chat(_) => Err(Failure("You only know the chat you are in".into())),
+        WorksFor::Group(_) => Err(Failure("Not here".into())),
     }
 }
 
@@ -178,7 +179,7 @@ fn way(work: &Work, to: &str) -> Result<Way, Failure> {
     let user = match &work.account.works_for {
         WorksFor::Person { user, .. } => Some(*user),
         WorksFor::Home => None,
-        WorksFor::Chat(_) => return Err(Failure("Not here".into())),
+        WorksFor::Chat(_) | WorksFor::Group(_) => return Err(Failure("Not here".into())),
     };
     let neighbours = self::chats(work)?.neighbours();
     let (you, others): (Vec<_>, Vec<_>) = neighbours.into_iter().partition(|neighbour| Some(neighbour.account) == user);

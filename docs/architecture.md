@@ -351,9 +351,11 @@ A user interface crate depends on `hub-app` and `hub-ui` and exports a `Section`
 - `Section::finds` adds what only the app knows to the search for everything, such as chats, which the hub cannot read. The index of the hub finds the rest, `creates` says what Ctrl+N makes, and `reopens` brings back the smaller windows of a section, such as one chat, when the app starts again.
 - `failure(&error, cx)` turns an error into words and notices when the user was signed out. `words` also has dates and sizes.
 - `cx.style()` has the colours, sizes and fonts of the platform. Use them and the controls in `hub-ui` instead of your own, and add what is missing there, so that it exists once and suits Windows, macOS and GNOME.
+- Everyone can choose how large text is (`TextSize`), so a size of text or a line in the code goes through `pt`, and the height or width of what is around text through `high` and `wide`. `px` is for everything else.
+- `PlaceSearch` finds a place on the map, and `SavedPlaces` offers those that are saved already below any field that asks for one.
 - `gpui-kit` brings the matching `gpui`. Never add `gpui` on its own.
 
-`HUB_STYLE=windows HUB_THEME=light cargo desktop` shows the app as it looks elsewhere.
+`HUB_STYLE=windows HUB_THEME=light cargo desktop` shows the app as it looks elsewhere. `HUB_WATCH=1` writes down when its windows stood still, for how long, and what happened around that (`watch.rs` in `hub-ui`). `hub_ui::mark` adds a line of your own.
 
 ### What makes a page clear
 
@@ -422,7 +424,7 @@ The hub makes one a day if something changed and keeps the last 14. It also make
 
 `hub-search` is the engine and `hub-index` connects it to the hub. The app and the AI ask the same index, at `POST /v1/search` and `Index::search`.
 
-**Who may see what.** Each group of people that may see the same things has a shelf of its own, in a folder of its own under `index`: the family, each account, and each chat that the AI is in. A search opens the shelves of whoever asks and never touches the others. So there is no filter that could be forgotten, and not even the order of the hits says anything about what somebody else has. Before a hit is shown, whoever keeps the thing is asked whether it is still there for these people, and without an answer it stays out.
+**Who may see what.** Each group of people that may see the same things has a shelf of its own, in a folder of its own under `index`: the family, each account, each group at home, and each chat that the AI is in. A search opens the shelves of whoever asks and never touches the others. So there is no filter that could be forgotten, and not even the order of the hits says anything about what somebody else has. Before a hit is shown, whoever keeps the thing is asked whether it is still there for these people, and without an answer it stays out.
 
 **How it hears of changes.** Triggers on every table of `home` and the private databases say which ids the changed rows mention (`hub_rows` in `hub-home/src/announce.rs`), also for tables that the AI makes. Whatever somebody has just changed is taken in before the next answer, for which it waits up to 400 ms. To know that nothing is still on its way, a search sends a mark after the news (`Source::send_mark`) and waits until it comes in. When the hub starts, every source says what it has and in which version, so nothing is missed that happened meanwhile.
 
@@ -452,7 +454,7 @@ The index can be made again at any time. It is in no backup and no restore point
 
 **Many at once** (`edit.rs`, `person.rs`). Whoever changes a page holds its row in the database, and the others wait for a few milliseconds. An app sends the text together with the numbers of the lines that the person had in front of them. What they did is worked out from that and done to the page as it is by then. If two people changed the same line, both lines are there afterwards and one is against the other. Nothing is ever refused because somebody else was faster. The test `a_storm_of_changes` lets 24 people and six keepers change one page while others take back what it rests on.
 
-**Who may see what.** The family has one wiki, and each account and each chat with the AI has its own database. A line is only shown to whoever may see all of its sources, now and in earlier versions, and the search finds only those lines. Lines from private conversations have a mark. Where the AI works on something that others will see, they are not there, and nothing private can be written on an open line.
+**Who may see what.** The family has one wiki, and each account, each group at home and each chat with the AI has its own database. A line is only shown to whoever may see all of its sources, now and in earlier versions, and the search finds only those lines. In the wiki of a person, lines from private conversations have a mark. What several people share has none, because each of them knows all of it. Where the AI works on something that others will see, they are not there, and nothing private can be written on an open line.
 
 **Taking back.** When a memo is taken back, because somebody presses the button, or changes or takes back the message, every line that rests on it is deleted from all versions, and the other sources of those lines are looked at again. A thing that is gone from the hub hides its lines at once, and after 30 days they are deleted.
 
@@ -462,7 +464,7 @@ The index can be made again at any time. It is in no backup and no restore point
 
 **What people say to each other** (`minutes.rs`). In a chat that the AI is a member of, a small model looks once at what is new, as soon as the chat has been quiet for a minute and a half. It picks what somebody will want to know in a few months, which is rarely anything, and names the messages that say so. A second question makes sure that they really do, and the same checks as for the wiki refuse numbers and days that nobody said. Everybody sees the memo at the message, and whoever is in the chat can take it back. The chat and the wiki are brought together by comparing them (`Agents::agree`), whichever of them has changed and whatever was missed while the hub was off. In a chat, only the AI's own word counts for what it keeps, and only for messages that were said while everybody was there. When the AI is sent away from a chat, the wiki of that chat goes, and the memos of the people stay.
 
-**The keepers** (`tidy.rs`). About once a day, when it is quiet, the AI puts each wiki in order: that of the family, that of each person and that of each chat that is not the whole family. It gets the memos that no page has yet, what was said, what is new in the hub, the lines that have to be looked at again, and what a program finds wrong with the pages (`hub-wiki/src/care.rs`). What it was given only counts as done when it is over. Private conversations have a go of their own and lead to private lines. What was said to a model at home is only read by that model. Mail is left out, because most of it is from strangers. The keeper of the family works for nobody in particular (`WorksFor::Home`) and sees what everybody at home sees.
+**The keepers** (`tidy.rs`). About once a day, when it is quiet, the AI puts each wiki in order: that of the family, that of each person, that of each group at home and that of each chat that is not the whole family. It gets the memos that no page has yet, what was said, what is new in the hub, the lines that have to be looked at again, and what a program finds wrong with the pages (`hub-wiki/src/care.rs`). What it was given only counts as done when it is over. Private conversations have a go of their own and lead to private lines. What was said to a model at home is only read by that model. Mail is left out, because most of it is from strangers. The keeper of the family works for nobody in particular (`WorksFor::Home`) and sees what everybody at home sees. The one of a group (`WorksFor::Group`) sees the same and what is in that group, and nothing else of the people in it. It begins once something is in the group, and only changes the wiki of the group. When one of these people has chosen a model at home, it uses that one.
 
 ## Everything is live
 
@@ -1200,7 +1202,7 @@ Where somebody was is nobody's business:
 - Phones write into every photo where it was taken, which is often where somebody lives. The list leaves that out, and `hub-media/src/unplaced.rs` overwrites it in the file while it is sent. Nothing moves, so any part of a video can still be sent on its own. In videos everything goes that is neither picture nor sound, because cameras have many ways to write down where they went.
 - Formats in which nobody can tell are only shown small. So are PNG files that say where they are from, because their checksums would not be right any more.
 
-`cargo test-home --friends` starts a second home on the same computer, connected with the first. Test homes only ever look for others on the same computer (`--homes-only-here`).
+`cargo test-home --friends` starts a second home on the same computer, connected with the first. Test homes only ever look for others on the same computer (`--homes-only-here`). Meeting links from them work everywhere.
 
 ## Posts and comments
 

@@ -56,7 +56,13 @@ impl Circles {
 
     /// Whether an id is that of a circle, and not of an account or a chat.
     pub fn is_there(&self, id: Uuid) -> bool {
-        !self.look(|circle| circle.id == id).is_empty()
+        self.get(id).is_some()
+    }
+
+    /// For parts of the hub that work for all who are in it. Whoever asks for a person uses
+    /// [`for_person`](Self::for_person).
+    pub fn get(&self, id: Uuid) -> Option<Circle> {
+        self.look(|circle| circle.id == id).pop()
     }
 
     /// For parts of the hub that work for everybody, such as the search. It must not get to people.

@@ -38,7 +38,10 @@ pub fn ask(photos: &[WallPhoto], place: Option<Location>, window: &mut Window, c
             let before = before.date().at(before.hour(), before.minute(), 0, 0);
             let when = date_state(true, window, cx);
             when.update(cx, |when, cx| when.set_date_time(before, window, cx));
-            let place = cx.new(|cx| PlaceSearch::new("Location", "Such as Rome", place, window, cx).towns(first, cx));
+            let place = cx.new(|cx| {
+                let place = PlaceSearch::new("Location", "Such as Rome", place, window, cx);
+                place.towns(first, cx).with_saved(window, cx)
+            });
             cx.subscribe(&place, |this, _, PlacePicked(place), cx| {
                 this.picked = Some(place.clone());
                 cx.notify();

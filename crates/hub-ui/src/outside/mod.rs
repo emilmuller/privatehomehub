@@ -24,6 +24,7 @@ use crate::{
     live::{Live, NewStill},
     scene::{Down, show},
     style::{Outside, Worn, has_scene, worn},
+    watch::mark,
 };
 use frost::{Cover, Frost, Lie, TITLE_BAR, frost};
 pub(crate) use frost::{Foot, MELTS};
@@ -51,13 +52,17 @@ pub struct Backdrop {
     is_clear: bool,
     /// Whether it is about the scene and not about a photo. The theme may have none, until somebody chooses another.
     wants_scene: bool,
+    /// Whether something else than the scene is about to come, see [`Self::wait_for_photo`].
+    waits_long: bool,
     /// Whether somebody is in, so that the scene is close.
     is_home: bool,
     /// The photo that was shown before.
     before: Option<Scene>,
     /// Counts the pictures, so that each one fades in once.
     turn: usize,
-    /// When the photo is there in full.
+    /// Whether the photo has been drawn once. That can take a moment, so only then it begins to fade in.
+    is_drawn: bool,
+    /// When the photo is there in full, once it has been drawn.
     there: Instant,
     /// Counts the photos, however sharp they are, because what a photo melts into looks the same.
     count: usize,
@@ -131,6 +136,8 @@ const ARRIVE: Duration = Duration::from_millis(450);
 const UNVEIL: Duration = Duration::from_millis(650);
 /// Until then a photo is there, or somebody who stays signed in is inside, and nobody needs the scene.
 const PATIENCE: Duration = Duration::from_millis(900);
+/// So long somebody can wait for a photo that is sure to come. After that, a scene is better than nothing.
+const LONG_PATIENCE: Duration = Duration::from_secs(5);
 
 impl Backdrop {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -159,15 +166,7 @@ impl Backdrop {
             }
         })
         .detach();
-        let turning = cx.spawn_in(window, async move |this, cx| {
-            cx.background_executor().timer(PATIENCE).await;
-            this.update_in(cx, |this, window, cx| {
-                if this.photo.is_none() && !this.is_clear {
-                    this.show_scene(window, cx);
-                }
-            })
-            .ok();
-        });
+        let turning = Self::scene_after(PATIENCE, window, cx);
         Self {
             window: id,
             photo: None,
@@ -175,9 +174,11 @@ impl Backdrop {
             last_scene: None,
             is_clear: false,
             wants_scene: false,
+            waits_long: false,
             is_home: false,
             before: None,
             turn: 0,
+            is_drawn: false,
             there: Instant::now(),
             count: 0,
             wait: Duration::ZERO,
@@ -194,14 +195,14 @@ impl Backdrop {
     pub fn show(&mut self, photo: Option<Scene>, window: &mut Window, cx: &mut Context<Self>) {
         let is_same = match (&self.photo, &photo) {
             (Some(now), Some(new)) => Arc::ptr_eq(&now.picture, &new.picture),
-            (None, None) => true,
+            (None, None) => self.wants_scene,
             _ => false,
         };
         if is_same && !std::mem::take(&mut self.is_clear) {
             return;
         }
         let is_sharper = self.photo.as_ref().zip(photo.as_ref()).is_some_and(|(now, new)| now.photo == new.photo);
-        if is_sharper && Instant::now() < self.there {
+        if is_sharper && (!self.is_drawn || Instant::now() < self.there) {
             // It takes over where the soft one is on its way. The one before still fades below them.
             self.photo = photo;
             return cx.notify();
@@ -210,22 +211,14 @@ impl Backdrop {
         self.turn += 1;
         self.wait = Duration::ZERO;
         if self.photo.is_some() {
+            mark("there is a photo to draw");
             self.wants_scene = false;
+            self.is_drawn = false;
+            // Whatever is there stays until the photo comes.
+            self.turning = Task::ready(());
             if let Some(shown) = &self.scene {
                 shown.come_down(cx);
-                self.wait = shown.until_close(cx);
             }
-            self.there = Instant::now() + self.wait + ARRIVE;
-            // Once the photo hides the scene, nobody has to draw it any more.
-            let hidden = self.wait + ARRIVE;
-            self.turning = cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(hidden).await;
-                this.update(cx, |this, cx| {
-                    (this.scene, this.last_scene) = (None, None);
-                    cx.notify();
-                })
-                .ok();
-            });
         } else {
             if let Some(old) = cx.default_global::<Frosted>().0.remove(&self.window) {
                 old.gone(cx);
@@ -239,11 +232,49 @@ impl Backdrop {
         cx.notify();
     }
 
-    /// A photo is about to come, so nobody needs a scene until then.
-    pub fn wait_for_photo(&mut self) {
-        if self.scene.is_none() {
-            self.turning = Task::ready(());
+    /// The photo has been drawn once, without anybody seeing it. Now it comes.
+    fn fade_in(&mut self, turn: usize, cx: &mut Context<Self>) {
+        if self.is_drawn || self.turn != turn {
+            return;
         }
+        mark("the photo begins to fade in");
+        self.is_drawn = true;
+        self.wait = self.scene.as_ref().map_or(Duration::ZERO, |shown| shown.until_close(cx));
+        let whole = self.wait + ARRIVE;
+        self.there = Instant::now() + whole;
+        // Once the photo hides the scene, nobody has to draw it any more.
+        self.turning = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(whole).await;
+            this.update(cx, |this, cx| {
+                (this.scene, this.last_scene) = (None, None);
+                cx.notify();
+            })
+            .ok();
+        });
+        cx.notify();
+    }
+
+    /// A photo is about to come, or nothing at all, so nobody needs a scene until then.
+    pub fn wait_for_photo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // One that nobody has seen yet does not have to come either.
+        if self.scene.as_ref().is_some_and(|shown| shown.is_there) || std::mem::replace(&mut self.waits_long, true) {
+            return;
+        }
+        self.scene = None;
+        self.turning = Self::scene_after(LONG_PATIENCE, window, cx);
+    }
+
+    /// Shows the scene if there is nothing else by then.
+    fn scene_after(patience: Duration, window: &Window, cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(patience).await;
+            this.update_in(cx, |this, window, cx| {
+                if this.photo.is_none() && !this.is_clear {
+                    this.show_scene(window, cx);
+                }
+            })
+            .ok();
+        })
     }
 
     /// Takes everything away, so that the window looks like all others.
@@ -363,6 +394,7 @@ impl Backdrop {
             let painted = cx.background_executor().spawn(async move { frost(&picture, lie) });
             let Frost { picture: glazed, foot, shade } = painted.await;
             this.update(cx, |this, cx| {
+                mark("the glass is ready");
                 this.shade = shade;
                 let mut old = cx.default_global::<Frosted>().0.remove(&this.window);
                 // Another picture melts softly into the place of the one before. The same one at another size is there.
@@ -401,9 +433,13 @@ impl Render for Backdrop {
         let (whole, wait) = (self.wait + ARRIVE, self.wait.as_secs_f32() / (self.wait + ARRIVE).as_secs_f32());
         let comes = move |t: f32| ease_in_out(((t - wait) / (1. - wait)).max(0.));
         let photo = self.photo.clone().map(|photo| {
-            fill(photo).with_animation(("photo", self.turn), Animation::new(whole).with_easing(comes), |this, t| {
-                this.opacity(t)
-            })
+            if !self.is_drawn {
+                let turn = self.turn;
+                cx.on_next_frame(window, move |this, _, cx| this.fade_in(turn, cx));
+                return fill(photo).opacity(0.).into_any_element();
+            }
+            let comes = Animation::new(whole).with_easing(comes);
+            fill(photo).with_animation(("photo", self.turn), comes, |this, t| this.opacity(t)).into_any_element()
         });
         let has_photo = photo.is_some();
         // A photo stays until the next one covers it, and otherwise it goes together with whoever it belongs to.

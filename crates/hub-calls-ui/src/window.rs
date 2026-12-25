@@ -13,7 +13,7 @@ use hub_call_in::Waiting;
 use hub_calls::{CallView, Caller, Devices, Ending, Person, Place, Stage, Trouble, screens};
 use hub_ui::{
     ActiveStyle, Avatar, Button, CAN_STAY_ON_TOP, Icon, Link, Picked, Sign, Style, StyledText, TitleBar,
-    app_window_options, by_night, colors_of, keep_on_top, motion::GLIDE, open_menu, set_corner, smooth,
+    app_window_options, by_night, colors_of, keep_on_top, motion::GLIDE, open_menu, pt, set_corner, smooth,
 };
 
 use crate::{
@@ -106,7 +106,7 @@ struct CallWindow {
     /// When and where the pointer moved last.
     moved: (Instant, Point<Pixels>),
     is_over_bar: bool,
-    _follows: [Subscription; 5],
+    _follows: [Subscription; 6],
 }
 
 struct Seen {
@@ -727,8 +727,8 @@ fn more(hidden: usize) -> Div {
         .px(px(7.))
         .rounded_full()
         .bg(hsla(0., 0., 0., 0.6))
-        .text_size(px(12.))
-        .line_height(px(18.))
+        .text_size(pt(12.))
+        .line_height(pt(18.))
         .text_color(gpui_kit::white())
         .child(format!("+{hidden}"))
 }
@@ -755,8 +755,8 @@ fn tile(turn: usize, sits: Sits, picture: Option<AnyElement>, space: Size<Pixels
         .py(px(2.))
         .rounded_full()
         .bg(hsla(0., 0., 0., 0.5))
-        .text_size(px(if is_tiny { 11. } else { 13. }))
-        .line_height(px(if is_tiny { 16. } else { 20. }))
+        .text_size(pt(if is_tiny { 11. } else { 13. }))
+        .line_height(pt(if is_tiny { 16. } else { 20. }))
         .text_color(gpui_kit::white())
         .when(is_quiet, |this| this.child(quiet))
         .when(has_name, |this| this.child(div().min_w_0().truncate().child(who.label())));
@@ -785,7 +785,7 @@ fn tile(turn: usize, sits: Sits, picture: Option<AnyElement>, space: Size<Pixels
         .justify_center()
         .rounded(round_by)
         .bg(hsla(0., 0., 0.04, 0.72))
-        .text_size(px(if is_tiny { 11. } else { 14. }))
+        .text_size(pt(if is_tiny { 11. } else { 14. }))
         .text_color(gpui_kit::white())
         .child(words);
     let ring = if speaks && !lost { GREEN } else { hsla(0., 0., 1., 0.05) };
@@ -902,7 +902,7 @@ impl Render for CallWindow {
                 .justify_center()
                 .px(px(20.))
                 .bg(hsla(0., 0., 0.04, 0.68))
-                .text_size(px(if is_small { 13. } else { 18. }))
+                .text_size(pt(if is_small { 13. } else { 18. }))
                 .text_color(gpui_kit::white())
                 .child(words.clone())
         });
@@ -967,8 +967,8 @@ impl Render for CallWindow {
                             .max_w_full()
                             .px(px(20.))
                             .truncate()
-                            .text_size(px(if is_small { 15. } else { 26. }))
-                            .line_height(px(if is_small { 20. } else { 34. }))
+                            .text_size(pt(if is_small { 15. } else { 26. }))
+                            .line_height(pt(if is_small { 20. } else { 34. }))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(c.text)
                             .child(name),

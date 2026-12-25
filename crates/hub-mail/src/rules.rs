@@ -589,7 +589,6 @@ mod tests {
             seen: false,
             flagged: false,
             thread: Uuid::nil(),
-            is_proven: None,
             doubts: Json(vec![]),
             is_vouched: false,
         }

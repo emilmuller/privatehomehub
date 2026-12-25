@@ -9,7 +9,7 @@ use gpui_kit::{
 use hub_app::{Hit, HomeLocation, words};
 use hub_client::messenger::{Address, Message, Position, Sharing};
 use hub_map_ui::{Looks, Marker, Pieces, SURE, Spot, Wish};
-use hub_ui::{ActiveStyle, Avatar, Button, Icon, StyledText, smooth};
+use hub_ui::{ActiveStyle, Avatar, Button, Icon, StyledText, high, smooth};
 use jiff::{Timestamp, ZonedDateTime};
 use uuid::Uuid;
 
@@ -336,7 +336,7 @@ impl Render for SharingPill {
             .aria_label("Stop sharing location")
             .flex()
             .items_center()
-            .h(px(20.))
+            .h(high(20.))
             .px(px(9.))
             .rounded_full()
             .bg(c.waiting)
@@ -353,7 +353,7 @@ impl Render for SharingPill {
                 .flex_none()
                 .items_center()
                 .gap(px(9.))
-                .h(px(26.))
+                .h(high(26.))
                 .pl(px(10.))
                 .pr(px(3.))
                 .rounded_full()

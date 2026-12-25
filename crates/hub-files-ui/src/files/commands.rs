@@ -4,7 +4,7 @@
 use gpui_kit::component::Selectable;
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, Context, Div, Window, div, px};
-use hub_ui::{ActiveStyle, Button, Icon, Kind, Picked, menu, page_width};
+use hub_ui::{ActiveStyle, Button, Icon, Kind, Picked, high, menu, page_width};
 
 use super::{Explorer, deeds::Deed, habits::View, keys::keys, order::Column, places::Where, spans};
 use crate::pick::{self, Wanted};
@@ -44,7 +44,7 @@ impl Explorer {
             .flex()
             .flex_none()
             .w_full()
-            .h(px(42.))
+            .h(high(42.))
             .px(px(8.))
             .pb(px(4.))
             .gap(px(2.))

@@ -103,6 +103,9 @@ impl Agents {
                 (To::User(user), WorksFor::Person { user: own, .. }) => user == *own,
                 (To::User(memory), WorksFor::Chat(chat)) => chat.memory() == memory,
                 (To::User(_), WorksFor::Home) => false,
+                (To::User(id), WorksFor::Group(group)) => group.id() == id,
+                // The keeper of the wiki of the family sees to it.
+                (To::Everyone, WorksFor::Group(_)) => false,
             };
             if may_know && let Err(error) = note(&account, &what, to != To::Everyone, group).await {
                 tracing::error!("The AI has missed that something happened: {error:#}");
@@ -120,6 +123,9 @@ impl Agents {
                         Audience::Home => To::Everyone,
                         Audience::Own(user) => To::User(user),
                     };
+                    if let Audience::Own(id) = audience {
+                        self.look_after_group(id).await;
+                    }
                     let is_own = |change: &&Change| ITS_OWN.contains(&&*change.thing.kind);
                     let what = changes.iter().filter(|change| !is_own(change)).map(|change| in_words(change, audience));
                     self.happened(to, what.collect()).await;
@@ -160,7 +166,7 @@ fn in_words(change: &Change, audience: Audience) -> Happening {
     }
     if let How::Different { before } = &change.how {
         let before = text(before);
-        if before != now {
+        if !before.is_empty() && before != now {
             words += &format!("\nBefore:\n{}", tools::cut(&before, LONGEST / 2));
         }
     }
@@ -186,9 +192,11 @@ async fn note(account: &Account, what: &[Happening], is_own: bool, group: Option
         // What a group shares doesn't belong in the wiki of one of them.
         WorksFor::Person { .. } => is_own && group.is_none(),
         WorksFor::Chat(_) => false,
-        WorksFor::Home => true,
+        WorksFor::Home | WorksFor::Group(_) => true,
     };
     let looks_around = account.autonomy() > Autonomy::OnlyWhenAsked;
+    // Those who share a wiki have nothing in there that some of them may not know.
+    let has_secrets = !matches!(account.works_for, WorksFor::Group(_));
     let column = |text: fn(&Happening) -> String| what.iter().map(text).collect::<Vec<_>>();
     let done = sqlx::query(
         "insert into happenings (kind, text, chat, private, thing, is_new, is_own, groups, tidied)
@@ -199,7 +207,7 @@ async fn note(account: &Account, what: &[Happening], is_own: bool, group: Option
     .bind(column(|one| one.kind.replace('\0', "")))
     .bind(column(|one| one.text.replace('\0', "")))
     .bind(what.iter().map(|one| one.chat).collect::<Vec<_>>())
-    .bind(what.iter().map(|one| one.private).collect::<Vec<_>>())
+    .bind(what.iter().map(|one| one.private && has_secrets).collect::<Vec<_>>())
     .bind(what.iter().map(|one| one.thing).collect::<Vec<_>>())
     .bind(is_own)
     .bind(looks_around)

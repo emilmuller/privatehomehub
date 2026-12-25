@@ -78,7 +78,7 @@ impl Elsewhere {
         }
         let user = match work.account.works_for {
             WorksFor::Person { user, .. } => Some(user),
-            WorksFor::Chat(_) | WorksFor::Home => None,
+            WorksFor::Chat(_) | WorksFor::Home | WorksFor::Group(_) => None,
         };
         // A page of one person or of a group shows what is in the home as well, but no other page shows what is theirs.
         let is_here = |page: &SeenPage| match place {

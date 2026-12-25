@@ -13,7 +13,7 @@ use hub_ui::{
     ActiveStyle, AssistantIcon, Avatar, Button, CodeField, Door, Field, Icon, Kind, Link, Notice, Portrait, StyledText,
     TitleBar, Tone, by_night, has_scene, logo,
     motion::{ARRIVE, Rise},
-    on_photo, progress_ring, sheet, smooth, switch,
+    on_photo, progress_ring, pt, sheet, smooth, switch,
 };
 
 use hub_app::words::and;
@@ -695,8 +695,8 @@ pub(super) fn heading(title: impl Into<SharedString>, text: impl Into<SharedStri
         .flex_col()
         .gap(px(6.))
         .pb(px(6.))
-        .child(div().text_title(&style).text_size(px(34.)).line_height(px(40.)).child(title.into()))
-        .child(div().text_body(&style).text_size(px(15.)).text_color(style.colors.text_secondary).child(text.into()))
+        .child(div().text_title(&style).text_size(pt(34.)).line_height(pt(40.)).child(title.into()))
+        .child(div().text_body(&style).text_size(pt(15.)).text_color(style.colors.text_secondary).child(text.into()))
 }
 
 /// Four bars that fill up as the password gets better.

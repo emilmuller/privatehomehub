@@ -5,7 +5,7 @@ use std::rc::Rc;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, SharedString, Window, div, px};
 use hub_client::protocol::Person;
-use hub_ui::{ActiveStyle, Avatar, StyledText};
+use hub_ui::{ActiveStyle, Avatar, StyledText, high};
 use uuid::Uuid;
 
 /// Everybody at home as a row of names. A click tells whom somebody picked or no longer wants.
@@ -26,7 +26,7 @@ pub fn who(
             .flex()
             .items_center()
             .gap(px(8.))
-            .h(px(32.))
+            .h(high(32.))
             .pl(px(4.))
             .pr(px(12.))
             .rounded_full()

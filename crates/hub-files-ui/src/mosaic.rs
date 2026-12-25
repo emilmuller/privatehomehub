@@ -4,7 +4,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, Pixels, Role, Window, black, div, px, white};
 use hub_app::words;
 use hub_client::protocol::WallPhoto;
-use hub_ui::{ActiveStyle, Icon, StyledText};
+use hub_ui::{ActiveStyle, Icon, StyledText, pt};
 
 use crate::{
     cover::{filling, photo},
@@ -156,7 +156,7 @@ fn cell(
                     .justify_center()
                     .rounded(radius)
                     .bg(black().opacity(0.5))
-                    .child(div().heading(&style, px(24.)).text_color(white()).child(format!("+{more}"))),
+                    .child(div().heading(&style, pt(24.)).text_color(white()).child(format!("+{more}"))),
             )
         })
 }

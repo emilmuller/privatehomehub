@@ -10,8 +10,8 @@ use gpui_kit::{
 use hub_app::{DraggedFiles, go_to, words};
 use hub_client::protocol::{File, FileKind};
 use hub_ui::{
-    ActiveStyle, Button, Field, FileIcon, Icon, Picked, StyledText, Toolbar, is_searching, menu, open_menu, page_width,
-    status_bar,
+    ActiveStyle, Button, Field, FileIcon, Icon, Picked, StyledText, Toolbar, high, is_searching, menu, open_menu,
+    page_width, status_bar,
 };
 
 use super::{Explorer, keys::keys, places::Where, spans, things};
@@ -131,7 +131,7 @@ impl Explorer {
                 .min_w(px(24.))
                 .max_w(px(200.))
                 .px(px(6.))
-                .h(px(22.))
+                .h(high(22.))
                 .flex()
                 .items_center()
                 .rounded(px(4.))
@@ -280,7 +280,7 @@ impl Explorer {
                 .flex()
                 .items_center()
                 .gap(px(8.))
-                .h(px(30.))
+                .h(high(30.))
                 .px(px(8.))
                 .rounded(px(5.))
                 .text_body(&style)

@@ -19,7 +19,7 @@ use gpui_kit::{
 use hub_client::protocol::screens::Color;
 pub use hub_figures::ready;
 use hub_figures::{Figure, Look, Series, diagram, formula, is_formula};
-use hub_ui::{ActiveStyle, Button, Icon, Style, StyledText};
+use hub_ui::{ActiveStyle, Button, Icon, Style, StyledText, pt};
 use markdown::mdast;
 
 use crate::{
@@ -381,8 +381,8 @@ fn plain(source: &SharedString, style: &Style) -> impl IntoElement {
         .border_color(style.colors.control_border)
         .bg(style.colors.field)
         .font_family(style.mono_font.clone())
-        .text_size(px(13.))
-        .line_height(px(20.))
+        .text_size(pt(13.))
+        .line_height(pt(20.))
         .child(source.clone())
 }
 

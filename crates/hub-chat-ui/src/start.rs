@@ -5,7 +5,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Div, FontWeight, Stateful, Window, div, px};
 use hub_app::{Account, HomeAssistant, words::ago};
 use hub_client::protocol::ai::{Content, Conversation, ConversationState, Notification};
-use hub_ui::{ActiveStyle, Icon, StyledText, side_heading};
+use hub_ui::{ActiveStyle, Icon, StyledText, high, side_heading};
 use jiff::ZonedDateTime;
 use uuid::Uuid;
 
@@ -189,7 +189,7 @@ fn chip(icon: Icon, name: &'static str, cx: &App) -> Stateful<Div> {
         .flex()
         .items_center()
         .gap(px(8.))
-        .h(px(36.))
+        .h(high(36.))
         .px(px(14.))
         .rounded_full()
         .border_1()

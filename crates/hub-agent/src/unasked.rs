@@ -71,6 +71,8 @@ impl Account {
             WorksFor::Home => self.chosen_autonomy().level,
             // In a chat it takes part in what people say, which is another matter.
             WorksFor::Chat(_) => Autonomy::OnlyWhenAsked,
+            // It keeps a wiki and does nothing else.
+            WorksFor::Group(_) => Autonomy::OnlyWhenAsked,
         }
     }
 

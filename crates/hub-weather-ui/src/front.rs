@@ -4,7 +4,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Div, Hsla, SharedString, Transformation, div, percentage, px, svg};
 use hub_client::protocol::weather::{SunDay, WeatherHour};
 use hub_dates::sun_on;
-use hub_ui::{ActiveStyle, StyledText, region};
+use hub_ui::{ActiveStyle, StyledText, pt, region};
 use jiff::{Timestamp, civil::Date, tz::TimeZone};
 
 use crate::words;
@@ -75,7 +75,7 @@ pub fn facts(hour: Option<&WeatherHour>, day: Date, zone: &TimeZone, place: (f64
             )
         });
     // What does not fit goes to a second line, which is out of sight.
-    div().flex().flex_wrap().h(px(36.)).overflow_hidden().gap_x(px(24.)).children(facts)
+    div().flex().flex_wrap().h(pt(16.) + pt(20.)).overflow_hidden().gap_x(px(24.)).children(facts)
 }
 
 fn sun(day: Date, zone: &TimeZone, (latitude, longitude): (f64, f64)) -> Vec<Fact> {

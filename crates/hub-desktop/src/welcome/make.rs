@@ -13,8 +13,8 @@ use hub_app::{online, words::capital};
 use hub_client::{Error, Hub, protocol::HubLink};
 use hub_setup::{Computer, Done, Place, Stage};
 use hub_ui::{
-    ActiveStyle, Button, Door, Icon, Link, Notice, StyledText, Tone, motion::Rise, progress_ring, share_ring, smooth,
-    switch,
+    ActiveStyle, Button, Door, Icon, Link, Notice, StyledText, Tone, high, motion::Rise, progress_ring, share_ring,
+    smooth, switch,
 };
 use tokio::sync::mpsc::unbounded_channel;
 
@@ -371,7 +371,7 @@ impl Welcome {
                 .flex()
                 .items_center()
                 .gap(px(12.))
-                .h(px(24.))
+                .h(high(24.))
                 .text_body(&style)
                 .when(part > now, |this| this.text_color(style.colors.text_secondary))
                 .child(front)
