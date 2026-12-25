@@ -77,6 +77,20 @@ impl MailPage {
         cx.notify();
     }
 
+    /// To one of them from somewhere else in the app. The list may not have it yet.
+    pub fn go_to_draft(&mut self, draft: Draft, window: &mut Window, cx: &mut Context<Self>) {
+        let is_leaving = matches!(draft.state, DraftState::Waiting { .. } | DraftState::Sending);
+        self.go_to(if is_leaving { Here::Scheduled } else { Here::Drafts }, self.mailbox, window, cx);
+        if !is_leaving {
+            return self.write(draft, false, window, cx);
+        }
+        if let Some(thread) = draft.thread {
+            self.show(thread, window, cx);
+        }
+        (self.waiting, self.anchor) = (Some(draft.id), Some(draft.id));
+        cx.notify();
+    }
+
     /// Into the text of what is open.
     pub(super) fn begin_typing(&self, window: &mut Window, cx: &mut Context<Self>) {
         let answer = || self.open.as_ref().and_then(|open| open.read(cx).answer.clone());
@@ -110,7 +124,7 @@ impl MailPage {
         }
     }
 
-    pub(super) fn drafts(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn drafts(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let drafts = self.drafts_here(cx);
         if drafts.is_empty() {
             return match self.here {
@@ -119,11 +133,12 @@ impl MailPage {
             };
         }
         let count = drafts.len();
+        self.arrange(drafts.iter().map(|draft| draft.id), window, cx);
         let rows = cx.processor(move |this: &mut Self, range: Range<usize>, _: &mut Window, cx: &mut Context<Self>| {
             let now = ZonedDateTime::now();
             let open = this.opened(cx).filter(|_| this.chosen.is_empty());
             let drafts = drafts.get(range).unwrap_or_default();
-            drafts.iter().map(|draft| this.draft_row(draft, open, &now, cx)).collect::<Vec<_>>()
+            drafts.iter().map(|draft| this.placed(draft.id, this.draft_row(draft, open, &now, cx))).collect::<Vec<_>>()
         });
         let list = uniform_list("drafts", count, rows).track_scroll(&self.scroll);
         with_bar(list.size_full().px(px(6.)), &self.scroll).into_any_element()

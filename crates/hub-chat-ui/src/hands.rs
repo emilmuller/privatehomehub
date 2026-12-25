@@ -5,7 +5,9 @@
 use std::sync::Arc;
 
 use gpui_kit::{App, Context, Entity, SharedString, Task, Window};
-use hub_app::{Account, ask_folder, failure, folder, go_to, keep, kept, online, online_at_quit, own_folder};
+use hub_app::{
+    Account, ask_folder, failure, folder, go_to, is_test_copy, keep, kept, online, online_at_quit, own_folder,
+};
 use hub_client::protocol::ai::{
     Computer, Freedom,
     computers::{Ask, KeepFile, KnownComputer},
@@ -33,7 +35,9 @@ impl Hands {
     fn new(cx: &mut Context<Self>) -> Self {
         let Account { session, me } = cx.global::<Account>().clone();
         let place = own_folder(cx).unwrap_or_else(std::env::temp_dir);
-        let folders = Arc::new(Folders::open(place.join("folders-for-the-ai.json"), me.user_id));
+        let folders = Folders::open(place.join("folders-for-the-ai.json"), me.user_id);
+        // Trying things out leaves nothing among somebody's documents.
+        let folders = Arc::new(if is_test_copy() { folders.with_documents(place.join("documents")) } else { folders });
         let history = History::open(&place.join("changes-by-the-ai.redb"));
         let history = history.inspect_err(|error| tracing::warn!("Nothing can be undone: {error}")).ok();
         let pages = Pages::new(place.join("browser"));

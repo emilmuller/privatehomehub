@@ -1,5 +1,6 @@
 //! The Private Home Hub server as a library, so that tests can run a complete one.
 
+mod across;
 mod addresses;
 mod app;
 mod arrivals;
@@ -45,7 +46,7 @@ use hub_backup::Backups;
 use hub_calendar::{Calendars, Viewer};
 use hub_changes::History;
 use hub_chat_ai::ChatAi;
-use hub_contacts::Contacts;
+use hub_contacts::{Contacts, Ties};
 use hub_day::Days;
 use hub_facts::Facts;
 use hub_files::{Files, SharedAlbums, SharedFiles};
@@ -83,6 +84,7 @@ pub use run::{End, run};
 pub use start_by_itself::StartByItself;
 pub use trial::{Trouble, first_questions};
 
+use across::ThroughContacts;
 use app::{About, App};
 use away::Away;
 use databases::Databases;
@@ -178,10 +180,11 @@ impl Hub {
 
         let era = hub_backup::era(&data)?;
         let store = hub_backup::open_store(&data).await?;
+        let journal = Journal::new(databases.home.clone(), databases.private_homes.clone());
         let homes = Homes::open(
             databases.homes.clone(),
             databases.vault.clone(),
-            (databases.home.clone(), databases.private_homes.circles().clone()),
+            (databases.home.clone(), databases.private_homes.circles().clone(), journal.clone()),
             live.clone(),
             secrets.identity()?,
             secrets.bridge()?,
@@ -193,6 +196,8 @@ impl Hub {
         let from_others = hub_blobs::Store::open(&from_others, data.join("uploads")).await?;
         let index = Index::new(data.join("index"));
         let models = config.models.clone().unwrap_or_else(|| data.join("models"));
+        let ties = Ties::open(databases.contacts.clone()).await?;
+        let contacts = Contacts::new(databases.home.clone(), databases.private_homes.clone(), ties);
         let files = Files::open(
             databases.files.clone(),
             databases.vault.clone(),
@@ -202,6 +207,7 @@ impl Hub {
             databases.home.clone(),
             homes.clone(),
             databases.private_homes.clone(),
+            contacts.clone(),
             databases.restore_points.clone(),
             hub_files::Models {
                 folder: models.clone(),
@@ -214,7 +220,6 @@ impl Hub {
         )
         .await?;
 
-        let journal = Journal::new(databases.home.clone(), databases.private_homes.clone());
         let weather = WeatherService::open(
             data.join("weather"),
             config.weather_service.as_deref().map(hub_weather::Services::all_at).unwrap_or_default(),
@@ -281,6 +286,7 @@ impl Hub {
             only_public_web: !config.allow_local_web,
             browser_folder: data.join("browser"),
             calendar_providers: calendar_providers.clone(),
+            ties: contacts.ties().clone(),
             files: files.clone(),
             atlas: atlas.clone(),
             has_mail: {
@@ -313,6 +319,7 @@ impl Hub {
             private_homes: databases.private_homes.clone(),
             vault: databases.vault.clone(),
             providers: calendar_providers.clone(),
+            ties: contacts.ties().clone(),
             agents: agents.clone(),
         }));
         let messages = Messages::open(
@@ -357,7 +364,7 @@ impl Hub {
             databases.private_homes.clone(),
             homes.clone(),
             internet.clone(),
-            calendar_providers,
+            (calendar_providers, contacts.ties().clone()),
             outside_accounts.clone(),
             live.clone(),
         );
@@ -369,7 +376,6 @@ impl Hub {
             calendars.clone(),
             letter_reader(agents.clone()),
         );
-        let contacts = Contacts::new(databases.home.clone(), databases.private_homes.clone());
         let facts = Facts::new(databases.home.clone(), databases.private_homes.clone());
         let mail = Mail::new(hub_mail::Setup {
             era,
@@ -382,6 +388,7 @@ impl Hub {
             calendars: calendars.clone(),
             index: index.clone(),
             live: live.clone(),
+            journal: journal.clone(),
             contacts: contacts.clone(),
             sorter: mail_reader(agents.clone(), databases.vault.clone(), true),
             writer: mail_reader(agents.clone(), databases.vault.clone(), false),
@@ -485,7 +492,8 @@ impl Hub {
         resting.iter().for_each(|(user, _)| sources.set_resting(*user, true));
         // Last, because it leaves out what the others tell about.
         index.add(Arc::new(mail.clone()));
-        index.add_homes(databases.home.clone(), databases.private_homes.clone());
+        let across = Arc::new(ThroughContacts(contacts.clone()));
+        index.add_homes(databases.home.clone(), databases.private_homes.clone(), across);
         let tls = Arc::new(identity.server_config()?);
         let away = Away::new(
             secrets.away()?,

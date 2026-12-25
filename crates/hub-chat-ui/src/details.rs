@@ -21,7 +21,7 @@ use hub_client::{
 use hub_files_ui::{choose_photos, open_by_id, upload_into};
 use hub_ui::{
     ActiveStyle, Asked, Button, FileIcon, Icon, IconChoice, IconChosen, LongField, Picked, StyledText, close_dialog,
-    dialog_buttons, high, open_dialog, open_menu, progress_ring, smooth,
+    dialog_buttons, high, in_order, open_dialog, open_menu, progress_ring, smooth,
 };
 use uuid::Uuid;
 
@@ -284,7 +284,7 @@ impl Details {
         let things = self.things.ready().unwrap_or(&empty);
         let files: Vec<_> = things.iter().filter(|thing| is_file(thing)).collect();
         let most = if self.shows_all { files.len() } else { AT_FIRST };
-        let rows: Vec<_> = files.iter().take(most).map(|thing| self.thing(thing, cx)).collect();
+        let rows: Vec<_> = files.iter().take(most).map(|thing| (thing.id, self.thing(thing, cx))).collect();
         let more = (files.len() > most).then(|| {
             Button::new("all-files", format!("Show all {}", files.len())).small().on_click(cx.listener(
                 |this, _, _, cx| {
@@ -314,10 +314,13 @@ impl Details {
             .trouble
             .clone()
             .map(|words| div().px(px(14.)).pb(px(12.)).text_caption(&style).text_color(c.critical).child(words));
-        let has_rows = !rows.is_empty();
         Self::part("Files", Some(add), cx)
             .children(nothing)
-            .when(has_rows, |this| this.child(div().flex().flex_col().px(px(6.)).pb(px(8.)).children(rows)))
+            .child(div().px(px(6.)).when(!rows.is_empty(), |this| this.pb(px(8.))).child(in_order(
+                "files",
+                px(0.),
+                rows,
+            )))
             .children(more.map(|more| div().flex().px(px(12.)).pb(px(10.)).child(more)))
             .child(smooth("uploading").children(uploading))
             .child(smooth("files-trouble").children(trouble))
@@ -329,8 +332,12 @@ impl Details {
         if others.is_empty() {
             return None;
         }
-        let rows: Vec<_> = others.iter().map(|thing| self.thing(thing, cx)).collect();
-        Some(Self::part("Related", None, cx).child(div().flex().flex_col().px(px(6.)).pb(px(8.)).children(rows)))
+        let rows: Vec<_> = others.iter().map(|thing| (thing.id, self.thing(thing, cx))).collect();
+        Some(Self::part("Related", None, cx).child(div().px(px(6.)).pb(px(8.)).child(in_order(
+            "related",
+            px(0.),
+            rows,
+        ))))
     }
 
     fn thing(&self, about: &ProjectThing, cx: &mut Context<Self>) -> AnyElement {
@@ -584,7 +591,7 @@ impl Render for Instructions {
         let note = format!("The assistant reads this in every chat of the project.{shared}");
         let save =
             Button::new("save", "Save").primary().on_click(cx.listener(|this, _, window, cx| this.save(window, cx)));
-        let cancel = Button::new("cancel", "Cancel").on_click(|_, window, cx| close_dialog(window, cx));
+        let cancel = Button::cancel("cancel").on_click(|_, window, cx| close_dialog(window, cx));
         div()
             .flex()
             .flex_col()

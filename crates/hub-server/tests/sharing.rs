@@ -2,6 +2,8 @@
 
 mod common;
 
+use std::time::Duration;
+
 use common::{
     TestHub,
     friends::{Friends, friends, until, upload},
@@ -13,6 +15,7 @@ use hub_client::{
         Audience, ChangeFile, Destination, File, FileKind, NewAlbum, NewFolder, NewUpload, PreviewSize, ProblemCode,
         Replaces, UploadState,
         about::Fact,
+        activity::{By, Filter, Item as ActivityItem},
         calendar::*,
         homes::{ALBUMS, Access, FILES, OtherHome, Received, SCREENS},
         screens::{Act, Doing, Item, Look, Part, Touch},
@@ -60,6 +63,7 @@ fn event(calendar: Uuid, title: &str, day: Date) -> EventDetails {
         status: EventStatus::Confirmed,
         reminders: vec![45],
         people: vec![],
+        guests: None,
         about: vec![],
         meeting: None,
     }
@@ -685,5 +689,105 @@ async fn details_about_people_never_leave_the_home() {
     let both = fill_calendar(emil, "Everything", Audience::Home, content).await;
     for calendar in [live, both] {
         refused(emil.share_with_home("calendars", &calendar.id.to_string(), *kari_home, Access::Busy).await);
+    }
+}
+
+/// Waits for a line on the page Activity. The hub gathers what happens many times for a moment before it writes it.
+async fn reads(session: &Session, title: &str) -> ActivityItem {
+    for _ in 0..150 {
+        let all = session.activity(None, Filter::Everything).await.unwrap().items;
+        if let Some(found) = all.into_iter().find(|item| item.title == title) {
+            return found;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    let all = session.activity(None, Filter::Everything).await.unwrap().items;
+    panic!("nobody reads “{title}” in {:?}", all.iter().map(|item| &item.title).collect::<Vec<_>>())
+}
+
+fn who(item: &ActivityItem) -> Option<&str> {
+    item.person.as_ref().map(|person| person.name.as_str())
+}
+
+/// What left the home, and where it went.
+fn sent(item: &ActivityItem) -> Vec<(&str, &str)> {
+    item.sent.iter().flatten().map(|sent| (sent.to.as_str(), sent.what.as_str())).collect()
+}
+
+#[tokio::test]
+async fn people_read_what_went_to_another_home() {
+    let friends = friends().await;
+    let Friends { emil, anna, kari, kari_home, .. } = &friends;
+    let ours = emil.hub().info().name.clone();
+    let name = "Kari's place";
+
+    // Connecting tells the other home something as well.
+    let connected = reads(emil, &format!("Connected with {name}")).await;
+    assert_eq!(
+        (connected.by, connected.reason.as_deref()),
+        (By::Hub, Some("Someone there accepted an invitation from Emil Müller"))
+    );
+    assert_eq!(sent(&connected), [(name, "The name of this home and its address on the internet")]);
+    let connected = reads(kari, &format!("Connected with {ours}")).await;
+    assert_eq!((connected.by, who(&connected)), (By::Person, Some("Kari")));
+
+    let football = add_calendar(emil, "Football", Audience::Home).await;
+    emil.share_with_home("calendars", &football.id.to_string(), *kari_home, Access::Edit).await.unwrap();
+    let shared = reads(anna, &format!("Shared the calendar Football with {name}")).await;
+    assert_eq!((shared.by, who(&shared), shared.audience), (By::Person, Some("Emil Müller"), Audience::Home));
+    assert_eq!(sent(&shared), [(name, "The calendar Football, to view and edit")]);
+
+    // Whom others see is something that people decide for themselves.
+    let me = anna.me().await.unwrap().person.id;
+    for (on, said) in [(true, "Became visible"), (false, "Stopped being visible")] {
+        anna.let_find(*kari_home, me, on).await.unwrap();
+        assert_eq!(who(&reads(emil, &format!("{said} to {name}")).await), Some("Anna"));
+    }
+
+    // What Anna keeps to herself is only in her own list.
+    let photo = upload(anna, Audience::Private, "placed.jpg", PHOTO).await;
+    let album = NewAlbum { space: Audience::Private, name: "Gifts".into() };
+    let album = anna.create_album(&album).await.unwrap();
+    anna.add_to_album(album.id, photo.id).await.unwrap();
+    anna.share_with_home(ALBUMS, &album.id.to_string(), *kari_home, Access::Read).await.unwrap();
+    let shared = reads(anna, &format!("Shared the album Gifts with {name}")).await;
+    assert_eq!((who(&shared), shared.audience), (Some("Anna"), Audience::Private));
+    let theirs = until("the photo", || async {
+        let albums = kari.albums().await.unwrap();
+        let album = albums.into_iter().find(|album| album.name == "Gifts")?;
+        kari.album(album.id, 0).await.unwrap().pop().filter(|photo| photo.has_preview)
+    })
+    .await;
+    // The same photo twice is one photo.
+    kari.preview(theirs.id, PreviewSize::Small).await.unwrap();
+    kari.preview(theirs.id, PreviewSize::Large).await.unwrap();
+
+    // Somebody there changes something here.
+    let calendar = sees_calendar(kari, "Football").await;
+    kari.add_event(&event(calendar.id, "Barbecue", date(2027, 5, 20))).await.unwrap();
+    has(emil, football.id, &["Barbecue"]).await;
+    let all = emil.activity(None, Filter::People).await.unwrap().items;
+    let added = all.iter().flat_map(|item| &item.changes);
+    let added = added.filter(|change| change.things.iter().any(|thing| thing.name == "Barbecue")).last().unwrap();
+    assert_eq!((&added.by, added.home.as_deref()), (&None, Some(name)));
+
+    let photos = reads(anna, &format!("Sent photos to {name}")).await;
+    assert_eq!((photos.by, photos.amount.as_ref().unwrap().number), (By::Hub, 1));
+    assert_eq!(sent(&photos), [(name, "Photos in the album Gifts, without the location")]);
+    let updates = reads(emil, &format!("Sent updates to {name}")).await;
+    assert!(sent(&updates).contains(&(name, "The calendar Football")), "{updates:?}");
+    let changes = reads(kari, &format!("Sent changes to {ours}")).await;
+    assert_eq!(sent(&changes), [(ours.as_str(), "Changes to the calendar Football")]);
+
+    emil.unshare_with_home("calendars", &football.id.to_string(), *kari_home).await.unwrap();
+    let stopped = reads(anna, &format!("Stopped sharing the calendar Football with {name}")).await;
+    assert_eq!((who(&stopped), sent(&stopped).len()), (Some("Emil Müller"), 0));
+    emil.end_home(*kari_home).await.unwrap();
+    assert_eq!(who(&reads(anna, &format!("Disconnected from {name}")).await), Some("Emil Müller"));
+    assert_eq!(reads(kari, &format!("{ours} disconnected")).await.by, By::Hub);
+
+    for session in [emil, kari] {
+        let all = session.activity(None, Filter::Everything).await.unwrap().items;
+        assert!(all.iter().all(|item| !format!("{item:?}").contains("Gifts")), "{all:?}");
     }
 }

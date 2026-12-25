@@ -493,7 +493,7 @@ impl Card {
             .gap(px(8.))
             .pl(px(40.))
             .child(Button::new("anyway", "Undo anyway").on_click(cx.listener(|this, _, _, cx| this.undo(true, cx))))
-            .child(Button::new("leave", "Cancel").kind(Kind::Subtle).on_click(cx.listener(|this, _, _, cx| {
+            .child(Button::cancel("leave").kind(Kind::Subtle).on_click(cx.listener(|this, _, _, cx| {
                 this.in_the_way = None;
                 this.resizes(cx);
             })));

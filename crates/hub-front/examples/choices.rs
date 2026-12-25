@@ -75,11 +75,11 @@ fn upcoming(worth: Worth, facts: &str) -> Offer {
 }
 
 fn schedule(worth: Worth, facts: &str) -> Offer {
-    offer(Schedule, "Family schedule", &[Large], worth, facts)
+    offer(Schedule, "Family schedule", &[Medium], worth, facts)
 }
 
 fn weather(worth: Worth, facts: &str) -> Offer {
-    offer(Weather, "Weather", &[Small, Medium, Large], worth, facts)
+    offer(Weather, "Weather", &[Medium, Small, Large], worth, facts)
 }
 
 fn house(worth: Worth, facts: &str) -> Offer {
@@ -376,18 +376,15 @@ impl Situation {
         let is_day = |pick: &&Pick| pick.key == "day";
         let fits = self.offers.iter().filter(|offer| offer.worth > Little && offer.sizes[0] != Background).count();
         let words = |pick: &&Pick| pick.why.split_whitespace().count();
-        let large = front.iter().filter(|pick| !is_day(pick)).position(|pick| pick.size == Large);
+        let large = front.iter().filter(|pick| !is_day(pick) && pick.size == Large).count();
         let mut checks = vec![
             (
                 "the summary is first and large".to_owned(),
                 front.first().is_some_and(|pick| is_day(pick) && pick.size == Large),
             ),
             (format!("{} things in front", front.len()), (fits.min(3)..=6).contains(&front.len())),
-            ("what is large is last".into(), large.is_none_or(|at| at + 2 >= front.len())),
-            (
-                "at most two medium in front of a picture".into(),
-                front.len() == picks.len() || front.iter().filter(|pick| pick.size == Medium).count() <= 2,
-            ),
+            ("one more thing is large at most".into(), large <= 1),
+            ("at most four are medium".into(), front.iter().filter(|pick| pick.size == Medium).count() <= 4),
             ("every reason is said briefly".into(), front.iter().all(|pick| (2..=WORDS).contains(&words(pick)))),
             ("nothing without anything to see".into(), front.iter().all(|pick| worth(pick) > Some(Little))),
         ];

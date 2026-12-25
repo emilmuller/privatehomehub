@@ -346,6 +346,23 @@ fn in_short(mut schema: Value) -> Value {
                     *all = kind;
                 }
             }
+            // A model that reads `const` sometimes answers with `{"const": "now"}` instead of `now`.
+            if let Some(options) = all.get("oneOf").and_then(options) {
+                all.remove("oneOf");
+                let about: Vec<_> =
+                    all.get("description").and_then(Value::as_str).map(str::to_owned).into_iter().collect();
+                let each = options.iter().filter_map(|(name, about)| Some(format!("- {name}: {}", about.as_ref()?)));
+                let about: Vec<_> = about.into_iter().chain(each).collect();
+                if !about.is_empty() {
+                    all.insert("description".into(), about.join("\n").into());
+                }
+                all.insert("type".into(), "string".into());
+                all.insert("enum".into(), options.into_iter().map(|(name, _)| Value::from(name)).collect());
+            }
+            if let Some(only) = all.get("const").filter(|only| only.is_string()).cloned() {
+                all.remove("const");
+                all.insert("enum".into(), vec![only].into());
+            }
             let is_a_schema = all.contains_key("type") || all.contains_key("anyOf") || all.contains_key("$schema");
             if is_a_schema {
                 for key in ["format", "minimum", "default", "$schema", "title"] {
@@ -362,6 +379,24 @@ fn in_short(mut schema: Value) -> Value {
         _ => {}
     }
     schema
+}
+
+/// The names that somebody can choose from, each with what it does, if a schema is nothing but that.
+fn options(one_of: &Value) -> Option<Vec<(String, Option<String>)>> {
+    let mut all = Vec::new();
+    for kind in one_of.as_array()? {
+        let about = kind.get("description").and_then(Value::as_str).map(|about| about.replace('\n', " "));
+        match (kind.get("const"), kind.get("enum")) {
+            (Some(Value::String(name)), _) => all.push((name.clone(), about)),
+            (None, Some(Value::Array(names))) => {
+                for name in names {
+                    all.push((name.as_str()?.to_owned(), about.clone()));
+                }
+            }
+            _ => return None,
+        }
+    }
+    Some(all)
 }
 
 /// What stands where a text stops being JSON.
@@ -1037,6 +1072,18 @@ mod tests {
     ];
 
     /// Whoever adds a tool has to choose. A test in the hub hides a word in a mail and has the AI try each of the first.
+    #[test]
+    fn choices_are_plain_names() {
+        for tool in TOOLS.iter() {
+            let schema = tool.definition().input.to_string();
+            assert!(!schema.contains(r#""const""#), "{}: {schema}", tool.name());
+        }
+        let event = TOOLS.iter().find(|tool| tool.name() == "save_event").unwrap().definition().input;
+        let mode = &event["properties"]["mode"];
+        assert_eq!(mode["enum"], serde_json::json!(["now", "try", "preview"]));
+        assert!(mode["description"].as_str().unwrap().contains("- try: Changes nothing"), "{mode}");
+    }
+
     #[test]
     fn it_is_known_which_tools_reach_others() {
         for tool in TOOLS.iter() {

@@ -186,13 +186,13 @@ impl Mail {
         store.let_drafts_go().await?;
         for draft in store.drafts().await? {
             match draft.state {
-                DraftState::Waiting { until } if self.0.setup.era.has_lost(until) => {
+                DraftState::Waiting { until, .. } if self.0.setup.era.has_lost(until) => {
                     let reason = "The hub was restored from an older backup and may have sent this before. Check your \
                                   Sent folder to see if it was sent";
                     let failed = DraftState::Failed { reason: reason.into() };
                     store.set_draft_state(draft.id, &["waiting"], &failed).await?;
                 }
-                DraftState::Waiting { until } => self.send_later(user, draft.id, until),
+                DraftState::Waiting { until, .. } => self.send_later(user, draft.id, until),
                 DraftState::Sending => {
                     let reason =
                         "The hub was turned off while sending this. Check your Sent folder to see if it was sent";
@@ -249,11 +249,12 @@ impl Mail {
             else {
                 return;
             };
-            let wait = match stopped {
+            let (reason, wait) = match stopped {
                 Stopped::Here(MailError::NotFound | MailError::Accounts(hub_accounts::Error::NotFound)) => return,
                 Stopped::There(trouble @ (Trouble::Wrong | Trouble::SignIn(_))) => {
-                    self.set_state(user, &signals, MailboxState::SignIn { reason: trouble.to_string() });
-                    LOCKED_OUT
+                    let reason = trouble.to_string();
+                    self.set_state(user, &signals, MailboxState::SignIn { reason: reason.clone() });
+                    (Some(reason), LOCKED_OUT)
                 }
                 other => {
                     tracing::info!("A mailbox is not up to date: {other}");
@@ -263,12 +264,16 @@ impl Mail {
                     };
                     failures += 1;
                     // Connections break all the time, and nobody has to know.
-                    if failures > 2 {
+                    let reason = (failures > 2).then_some(reason);
+                    if let Some(reason) = reason.clone() {
                         self.set_state(user, &signals, MailboxState::Trouble { reason });
                     }
-                    (FIRST_WAIT * 2u32.pow((failures - 1).min(10))).min(LONGEST_WAIT)
+                    (reason, (FIRST_WAIT * 2u32.pow((failures - 1).min(10))).min(LONGEST_WAIT))
                 }
             };
+            if let (Some(reason), Ok(account)) = (reason, self.accounts().get(user, mailbox)) {
+                self.cannot_fetch(&account, &reason, Timestamp::now() + wait).await;
+            }
             tokio::select! {
                 () = signals.again.notified() => {}
                 () = tokio::time::sleep(wait) => {}
@@ -280,7 +285,8 @@ impl Mail {
     async fn stay(&self, user: Uuid, mailbox: Uuid, signals: &Signals, failures: &mut u32) -> Result<(), Stopped> {
         let store = self.store(user).await?;
         let row = store.mailbox(mailbox).await?;
-        let mut visit = self.visit(user, store.clone(), row).await?;
+        let account = self.accounts().get(user, mailbox).map_err(MailError::from)?;
+        let mut visit = self.visit(user, store.clone(), row.clone()).await?;
         let mut folders = visit.learn_folders().await?;
         self.tell(user, MAIL);
         // What is there but not here yet, for each folder.
@@ -308,7 +314,12 @@ impl Mail {
                     index += 1;
                     continue;
                 }
-                match visit.look(folder, is_inbox || round % CLOSELY == 0).await? {
+                let looked = visit.look(folder, is_inbox || round % CLOSELY == 0).await?;
+                match std::mem::take(&mut visit.fetched) {
+                    0 => {}
+                    new => self.has_fetched(&account, &row, new, visit.can.idle),
+                }
+                match looked {
                     Looked::Same { nothing_new } => {
                         missing[index] = 0;
                         index += 1;
@@ -345,6 +356,9 @@ impl Mail {
             }
             *failures = 0;
             self.set_state(user, signals, MailboxState::Current);
+            if looks_at_all {
+                self.has_fetched(&account, &row, 0, visit.can.idle);
+            }
             if std::mem::take(&mut is_new) {
                 // Only now the hub knows whom the person has mail with.
                 self.sort_soon(user);
@@ -407,7 +421,7 @@ impl Visit {
             };
             return Ok((self, news));
         }
-        let Self { room, store, mailbox, can, open } = self;
+        let Self { room, store, mailbox, can, open, fetched } = self;
         let mut idle = room.idle();
         tokio::time::timeout(PATIENCE, idle.init()).await??;
         let news = {
@@ -425,6 +439,6 @@ impl Visit {
             }
         };
         let room = tokio::time::timeout(PATIENCE, idle.done()).await??;
-        Ok((Self { room, store, mailbox, can, open }, news))
+        Ok((Self { room, store, mailbox, can, open, fetched }, news))
     }
 }

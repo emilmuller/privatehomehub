@@ -20,7 +20,7 @@ use axum::{
 };
 use futures::future::BoxFuture;
 use hub_home::reads::tables_in;
-use hub_homes::{FromHome, Got, HomeNews, Homes, HomesError, Shareable, Shared, Sharer, Thing};
+use hub_homes::{FromHome, Gave, Got, HomeNews, Homes, HomesError, Parcel, Shareable, Shared, Sharer, Thing};
 use hub_live::To;
 use hub_protocol::{
     Audience, HomeOf, ProblemCode, clean_name,
@@ -189,7 +189,9 @@ impl Screens {
             tracing::warn!(?read, "“{}” reads more than it was shared with, so other homes don't see it", row.name);
             return Ok(waits());
         }
-        Ok(outward(ran.looks.pop().ok_or(ScreenError::NotFound)?, can_edit))
+        let look = ran.looks.pop().ok_or(ScreenError::NotFound)?;
+        self.homes.gave(from.id, SCREENS, &id.to_string(), Gave::ItsState);
+        Ok(outward(look, can_edit))
     }
 
     /// The pages that other homes share with this one.
@@ -232,6 +234,7 @@ impl Screens {
             }
             other => other.into(),
         })?;
+        self.homes.sent(asking.user, [got.home], &Parcel::Visit { page: got.name.clone() });
         Ok(outward(look, got.access() == Access::Edit))
     }
 

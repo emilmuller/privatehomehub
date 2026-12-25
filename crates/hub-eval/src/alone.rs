@@ -85,6 +85,7 @@ pub async fn event_details(
         status: EventStatus::Confirmed,
         reminders: vec![],
         people: vec![],
+        guests: None,
         about: vec![],
         meeting: None,
     })

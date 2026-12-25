@@ -1,5 +1,5 @@
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Entity, Role, SharedString, WeakEntity, Window, div, px};
+use gpui_kit::{AnyElement, App, ClickEvent, Context, Entity, Role, SharedString, WeakEntity, Window, div, px};
 use hub_app::{Account, Loaded, OtherHomes, failure, go_to_screen, gone, online, seen_by_whom, show, thing};
 use hub_astronomy_ui::SkyPicture;
 use hub_calls_ui::MeetingLink;
@@ -14,6 +14,7 @@ use uuid::Uuid;
 
 use crate::{
     editor::{Editor, reminder},
+    guests,
     page::{CalendarPage, Known, show_day},
     tasks,
     tint::Tint,
@@ -180,7 +181,7 @@ impl Details {
             let content = div().flex().flex_col().gap(px(4.)).child("Video meeting").child(meeting);
             lines.push(line(Icon::Named("video-call"), content.into_any_element()));
         }
-        if !o.people.is_empty() {
+        if !o.people.is_empty() || !o.guests.is_empty() {
             let people: Vec<_> = o.people.iter().filter_map(|person| self.known.person(person.person)).collect();
             let people = people.into_iter().map(|person| {
                 let key = format!("people:{}", person.id);
@@ -204,8 +205,23 @@ impl Details {
                     })
                     .child(Avatar::new(person.name.clone()).of(person.id).size(px(22.)))
                     .child(person.name)
+                    .into_any_element()
             });
-            let content = div().flex().flex_wrap().ml(px(-3.)).mt(px(-3.)).children(people.collect::<Vec<_>>());
+            let guests = o.guests.iter().map(|guest| {
+                let chip = guests::chip(guest, 22., cx).gap(px(7.)).pl(px(3.)).pr(px(9.)).py(px(2.));
+                let Some(way) = guests::way_to(guest, cx) else { return chip.into_any_element() };
+                let open = move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                    close_dialog(window, cx);
+                    way(window, cx);
+                };
+                chip.role(Role::Button)
+                    .aria_label(guest.name.clone())
+                    .hover(|this| this.bg(c.subtle_hover))
+                    .on_click(open)
+                    .into_any_element()
+            });
+            let all: Vec<AnyElement> = people.chain(guests).collect();
+            let content = div().flex().flex_wrap().ml(px(-3.)).mt(px(-3.)).children(all);
             lines.push(line(Icon::People, content.into_any_element()));
         }
         if !o.reminders.is_empty() {

@@ -18,7 +18,7 @@ use axum::{
 };
 use futures::{FutureExt, future::BoxFuture};
 use hub_bridge::{Bridge, Doorkeeper, Place, Reach, Relays, Welcome};
-use hub_protocol::HubKey;
+use hub_protocol::{HubKey, homes::Way};
 use hub_tls::HubIdentity;
 
 struct Everybody;
@@ -70,10 +70,10 @@ async fn main() {
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
     println!("{me}: connected after {:?}", started.elapsed());
-    while bridge.is_direct(other) != Some(true) && started.elapsed() < Duration::from_secs(12) {
+    while bridge.way(other) != Some(Way::Direct) && started.elapsed() < Duration::from_secs(12) {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    println!("{me}: direct: {:?} after {:?}", bridge.is_direct(other), started.elapsed());
+    println!("{me}: {:?} after {:?}", bridge.way(other), started.elapsed());
 
     let mut flow = bridge.flow(other, 1);
     if !is_first {

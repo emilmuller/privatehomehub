@@ -13,6 +13,7 @@ mod element;
 mod elsewhere;
 mod family;
 mod file;
+mod guests;
 mod holidays;
 mod hours;
 pub mod layout;
@@ -42,7 +43,7 @@ pub use element::element;
 use hub_app::{Create, Part, Section, tint};
 use hub_ui::Icon;
 use jiff::{ZonedDateTime, tz::TimeZone};
-pub use on_home::upcoming;
+pub use on_home::{Beside, LINE, has_tasks, to_do, upcoming};
 pub use open::{open_event, open_event_of, open_event_on};
 pub use page::{fill_in, show_day, show_family};
 pub use person::{
@@ -51,7 +52,7 @@ pub use person::{
 pub use quick::{Quick, QuickEvent};
 pub use tasks::{done, tick};
 pub use tint::Tint;
-pub use words::{day, when};
+pub use words::{day, here, when};
 
 /// The tables on the hub that decide what a calendar shows. A change in one of them is on the screen right away.
 const TOPICS: &[&str] = &[

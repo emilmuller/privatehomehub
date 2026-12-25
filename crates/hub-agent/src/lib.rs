@@ -27,6 +27,7 @@ mod journal;
 mod knowledge;
 mod mcp;
 mod minutes;
+mod own;
 mod parcels;
 mod people;
 mod post;
@@ -64,7 +65,7 @@ pub use whereabouts::Located;
 
 use std::{
     collections::{HashMap, HashSet},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -100,9 +101,9 @@ use books::Books;
 use engines::Engines;
 use groups::{Group, Groups};
 use post::Post;
-use settings::{Settings, Wishes};
+use settings::{Limits, Settings, Wishes};
 use spending::Spending;
-use standins::{Candidate, Standins};
+use standins::{Candidate, Payer, Standins};
 use websites::Seal;
 use whereabouts::Whereabouts;
 
@@ -125,6 +126,8 @@ pub struct Setup {
     pub browser_folder: PathBuf,
     /// The parts of the hub that fill calendars.
     pub calendar_providers: hub_calendar::Providers,
+    /// Which contacts come to events.
+    pub ties: hub_calendar::Ties,
     /// What the AI looks into for the person it works for.
     pub files: Files,
     /// Says in words where something is.
@@ -172,6 +175,8 @@ pub struct Shared {
     era: Era,
     settings: Settings,
     spending: Spending,
+    /// The models that people brought for themselves.
+    own: own::Shelf,
     standins: Standins,
     internet: Internet,
     engines: Engines,
@@ -179,6 +184,7 @@ pub struct Shared {
     seal: Seal,
     home: Space,
     calendar_providers: hub_calendar::Providers,
+    ties: hub_calendar::Ties,
     files: Files,
     has_mail: HasMail,
     devices: Devices,
@@ -202,12 +208,12 @@ impl Shared {
     /// Asks a model, within the limit of the owner, and remembers whether it answered.
     async fn reply(
         &self,
-        who @ (model, choice): &Candidate,
+        who: &Candidate,
         request: &Request<'_>,
         mut on_piece: impl FnMut(Piece) + Send,
     ) -> hub_ai::Result<Reply> {
         // People can see what a step asks a model for, and what that model does.
-        let mut recorded = recorder::Request::begin(choice);
+        let mut recorded = recorder::Request::begin(&who.choice);
         let began = Instant::now();
         let on_piece = |piece| {
             if let Some(recorded) = &mut recorded {
@@ -215,23 +221,33 @@ impl Shared {
             }
             on_piece(piece);
         };
-        let reply = self.spending.reply(self.settings.monthly_limit(), model, request, on_piece).await;
+        let (spending, limits, person) = self.purse(&who.payer);
+        let reply = spending.reply((limits, person), &who.model, request, on_piece).await;
         if let Some(recorded) = recorded {
             let took = began.elapsed().as_millis() as u64;
             let answer = reply.as_ref().map(|reply| (reply, journal::made(who, request, reply.usage, took)));
             recorded.end(request, answer.map_err(ToString::to_string)).await;
         }
         match &reply {
-            Ok(_) => self.standins.answered(choice),
-            Err(error) => self.standins.failed(choice, error),
+            Ok(_) => self.standins.answered(who),
+            Err(error) => self.standins.failed(who, error),
         }
         reply
     }
 
     /// Why there is no use in asking this one now.
-    fn absence(&self, (model, choice): &Candidate) -> Option<Absence> {
-        let is_too_expensive = || !self.spending.has_room(model, self.settings.monthly_limit());
-        self.standins.absence(choice).or_else(|| is_too_expensive().then_some(Absence::LimitReached))
+    fn absence(&self, who: &Candidate) -> Option<Absence> {
+        let (spending, limits, person) = self.purse(&who.payer);
+        let is_too_expensive = || !spending.has_room(&who.model, limits, person);
+        self.standins.absence(who).or_else(|| is_too_expensive().then_some(Absence::LimitReached))
+    }
+
+    /// Where it is counted what somebody pays, how much that may be, and for whom it is.
+    fn purse<'a>(&'a self, payer: &'a Payer) -> (&'a Spending, Limits, Option<Uuid>) {
+        match payer {
+            Payer::Home(person) => (&self.spending, self.settings.limits(*person), *person),
+            Payer::Person(own) => (&own.spending, own.limits(), None),
+        }
     }
 
     /// Asks one after the other until somebody answers, for jobs that nobody watches. When none of them is there, the
@@ -245,7 +261,7 @@ impl Shared {
         let mut failed = HashSet::new();
         let mut problem = AskError::NoModel;
         loop {
-            let absence = |candidate: &Candidate| match failed.contains(&candidate.1.name) {
+            let absence = |candidate: &Candidate| match failed.contains(&candidate.choice.name) {
                 true => Some(Absence::Failed),
                 false => self.absence(candidate),
             };
@@ -264,7 +280,7 @@ impl Shared {
                 Ok((reply, request)) => return Ok((who.clone(), reply, request)),
                 Err(error) => problem = error.into(),
             }
-            failed.insert(who.1.name.clone());
+            failed.insert(who.choice.name.clone());
         }
     }
 
@@ -305,12 +321,12 @@ impl Shared {
         };
         let (who, mut reply, _) = self.reply_in_turn(line, occasion, &request(MOST_THINKING)).await?;
         // The others stop by themselves, and asking them again would only cost the same once more.
-        if reply.stop == Stop::Length && who.0.endpoint.is_at_home() {
-            tracing::info!(model = who.0.name, job, "The model thought for too long, so it answers without");
+        if reply.stop == Stop::Length && who.model.endpoint.is_at_home() {
+            tracing::info!(model = who.model.name, job, "The model thought for too long, so it answers without");
             (reply, _) = self.reply_and_note(&who, occasion, &request(0)).await?;
         }
         if reply.stop == Stop::Length {
-            tracing::warn!(model = who.0.name, job, "The answer was cut off, because the model wrote too much");
+            tracing::warn!(model = who.model.name, job, "The answer was cut off, because the model wrote too much");
             return Err(AskError::CutOff);
         }
         Ok(reply.text().trim().to_owned())
@@ -355,11 +371,13 @@ struct Inner {
 
 impl Agents {
     pub fn new(setup: Setup) -> anyhow::Result<Self> {
+        let folder = setup.settings_file.parent().unwrap_or(Path::new("."));
         let shared = Shared {
             era: setup.era,
             spending: Spending::open(setup.settings_file.with_file_name("ai-spending.json")),
             seal: Seal::new(setup.safe.clone()),
-            settings: Settings::open(setup.settings_file, setup.safe)?,
+            own: own::Shelf::new(folder, setup.safe.clone(), !setup.only_public_web)?,
+            settings: Settings::open(setup.settings_file.clone(), setup.safe, settings::OF_THE_HOME)?,
             standins: Standins::default(),
             internet: Internet::new(setup.only_public_web)?,
             engines: Engines::new()?,
@@ -371,6 +389,7 @@ impl Agents {
             journal: Journal::new(setup.home.clone(), setup.private_homes.clone()),
             home: Space { home: setup.home, restore_points: setup.restore_points },
             calendar_providers: setup.calendar_providers,
+            ties: setup.ties,
             files: setup.files,
             atlas: setup.atlas,
             has_mail: setup.has_mail,
@@ -498,11 +517,12 @@ impl Agents {
             AskError::NoModel
         })?;
         // None of this takes much thought. Searching the web would tell others what is in the request.
-        let at_ease = |(model, choice)| (Model { effort: Effort::Low, web_search: false, ..model }, choice);
+        let at_ease =
+            |one: Candidate| Candidate { model: Model { effort: Effort::Low, web_search: false, ..one.model }, ..one };
         let line: Vec<_> = line.into_iter().map(at_ease).collect();
         let request = Request { system, tools, messages, job: "part of the hub", ..Request::default() };
-        let ((_, by), reply, request) = self.0.shared.reply_in_turn(&line, occasion, &request).await?;
-        Ok(Answered { reply, by, request })
+        let (who, reply, request) = self.0.shared.reply_in_turn(&line, occasion, &request).await?;
+        Ok(Answered { reply, by: who.choice, request })
     }
 
     /// One short answer from the model for small jobs, such as a better name for something. None without an AI, or
@@ -533,7 +553,7 @@ impl Agents {
         facts: String,
     ) -> Option<String> {
         // Searching the web would tell others what is in the request.
-        let alone = |(model, choice)| (Model { web_search: false, ..model }, choice);
+        let alone = |one: Candidate| Candidate { model: Model { web_search: false, ..one.model }, ..one };
         let line: Vec<_> = line.into_iter().map(alone).collect();
         let answer = self.0.shared.few_words(&line, "few words", occasion, system, facts).await;
         answer.ok().filter(|text| !text.is_empty())
@@ -582,7 +602,8 @@ impl Agents {
         };
         let news = self.0.live.listen(id, person);
         let groups = Groups::new(&works_for, self.0.shared.home.home.clone(), self.0.private_homes.clone());
-        let account = Account::new(works_for, self.0.shared.clone(), books, private, groups, news);
+        let own = person.map(|person| self.0.shared.own.open(id, person)).transpose()?;
+        let account = Account::new(works_for, self.0.shared.clone(), books, private, groups, own, news);
         account.load_autonomy().await?;
         account.resume().await?;
         Ok(account)
@@ -600,11 +621,9 @@ impl Agents {
 
     /// Work that waits for a model tries again, because the owner has changed something about the models.
     async fn go_on_everywhere(&self) -> sqlx::Result<()> {
-        self.0.shared.standins.forget();
+        self.0.shared.standins.forget(None);
         for account in self.opened() {
-            for conversation in account.books.stop_waiting().await? {
-                account.nudge(conversation);
-            }
+            account.go_on().await?;
         }
         Ok(())
     }

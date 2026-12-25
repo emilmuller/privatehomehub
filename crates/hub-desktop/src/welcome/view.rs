@@ -314,8 +314,9 @@ impl Welcome {
             .text_caption(&cx.style())
             .child(progress_ring("searching", px(14.), cx))
             .child("Searching your network…");
+        let about = "Your hub is the computer at home that stores your data and runs your assistant.";
         let page = column()
-            .child(heading("Connect to your hub", "Choose a hub on your network.", cx))
+            .child(heading("Connect to your hub", about, cx))
             .child(self.notice(cx))
             .child(self.failure(cx))
             .child(self.sleeper(cx));
@@ -346,10 +347,9 @@ impl Welcome {
                 .hint("Paste your invitation, or enter the hub's address, such as 192.168.1.20."),
         )
         .child(self.go_on("Continue", cx))
-        .children(
-            (!has_door && Self::can_make_hub())
-                .then(|| Door::new("no-hub", "No hub yet?", "Set up a new one").icon(Icon::Add).on_click(no_hub)),
-        )
+        .children((!has_door && Self::can_make_hub()).then(|| {
+            Door::new("no-hub", "No hub yet?", "Use this computer as your hub").icon(Icon::Add).on_click(no_hub)
+        }))
     }
 
     fn set_up(&self, cx: &mut Context<Self>) -> Div {

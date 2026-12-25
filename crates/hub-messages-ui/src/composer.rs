@@ -24,7 +24,8 @@ use hub_client::{
     messenger::{Attachment, Content, Text},
 };
 use hub_ui::{
-    ActiveStyle, Button, EmojiPicker, Icon, PickedEmoji, StyledText, flyout, go_on_with, high, progress_ring_on, well,
+    ActiveStyle, Button, EmojiPicker, Icon, PickedEmoji, StyledText, flyout, for_screen, go_on_with, high,
+    progress_ring_on, well,
 };
 use speaking::{Speaking, Voice};
 use uuid::Uuid;
@@ -32,7 +33,6 @@ use uuid::Uuid;
 use crate::{
     chats::Chats,
     how_long::{Done, HowLong, To},
-    pictures::for_screen,
 };
 
 /// Half as high as the field with one line, so that its ends are round.

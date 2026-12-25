@@ -186,6 +186,7 @@ pub mod tests {
             busy: true,
             status: EventStatus::Confirmed,
             people: vec![],
+            guests: vec![],
             reminders: vec![],
             meeting: None,
         }

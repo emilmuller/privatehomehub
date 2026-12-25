@@ -71,6 +71,11 @@ async fn fetch(session: Session, ids: Vec<Uuid>, search: Option<String>) -> Resu
 }
 
 impl Shown {
+    /// Whether there is nothing to show, or not yet.
+    pub fn is_empty(&self) -> bool {
+        self.files.ready().is_none_or(Vec::is_empty)
+    }
+
     fn lines(&self, files: &[File], window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;

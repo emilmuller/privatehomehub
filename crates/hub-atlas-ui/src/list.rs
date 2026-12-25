@@ -6,8 +6,8 @@ use gpui_kit::{AnyElement, App, Context, Hsla, MouseButton, MouseDownEvent, Wind
 use hub_client::protocol::{Audience, MapPlace};
 use hub_map::Spot;
 use hub_ui::{
-    ActiveStyle, Choice, Edge, Field, Icon, Notice, Rows, Scrolls, Side, StyledText, Tone, progress_ring, region, side,
-    side_heading, side_title, switch,
+    ActiveStyle, Choice, DetailRows, Details, Edge, Field, Icon, Notice, Rows, Scrolls, Side, StyledText, Tone,
+    in_order, progress_ring, region, side, side_heading, side_title, switch,
 };
 
 use crate::{
@@ -123,10 +123,12 @@ impl MapPage {
             let (row, is_here) = (Row::Saved(saved.id), self.row == Some(Row::Saved(saved.id)));
             let is_mine = saved.audience == Audience::Private;
             let icon = if is_mine { Icon::Lock } else { Icon::Named("bookmark") };
-            self.keys
+            let line = self
+                .keys
                 .item(("saved", number), icon, saved.place.name.clone(), is_here, cx)
                 .on_click(cx.listener(move |this, _, window, cx| this.select(row, window, cx)))
-                .on_mouse_down(MouseButton::Right, self.asks(row, cx))
+                .on_mouse_down(MouseButton::Right, self.asks(row, cx));
+            (saved.id, line)
         });
         let items: Vec<_> = items.collect();
         let settings = self.settings;
@@ -149,6 +151,14 @@ impl MapPage {
                 this.set_settings(Settings { directions: MapApp::ALL[index], ..this.settings }, cx);
             });
         });
+        let details = DetailRows::new()
+            .lines("Map", ["Your hub downloads whole areas from OpenStreetMap and Overture Maps, and keeps them."])
+            .lines("Search", ["Your hub searches in what it has downloaded. No one outside sees what you search for."])
+            .lines(
+                "Directions",
+                [format!("{} opens and gets the destination, but nothing else.", settings.directions.name())],
+            )
+            .sent(["Source Cooperative, which hosts the map, and Overture Maps: which area to download"]);
         div()
             .flex()
             .flex_col()
@@ -159,13 +169,14 @@ impl MapPage {
             })
             .child(side_heading("Saved places", cx))
             .when(items.is_empty(), |this| this.child(quiet("Click on a place to save it")))
-            .children(items)
+            .child(in_order("saved", px(0.), items))
             .child(side_heading("Show on map", cx))
             .child(layer("layer-saved", "Saved places", settings.saved, |settings, on| settings.saved = on))
             .child(layer("layer-events", "Upcoming events", settings.events, |settings, on| settings.events = on))
             .child(layer("layer-photos", "Photos", settings.photos, |settings, on| settings.photos = on))
             .child(side_heading("Open directions in", cx))
             .child(div().px(px(10.)).child(app))
+            .child(div().pt(px(12.)).child(Details::new("map-data", details).alone("Data and privacy").in_list()))
             .into_any_element()
     }
 }

@@ -87,6 +87,9 @@ pub struct Entry {
     pub key: String,
     #[serde(skip)]
     pub by_assistant: bool,
+    /// Who did it, or for whom the assistant did it. Nobody for what happens by itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub person: Option<Uuid>,
     /// What happened, such as `Backed up 214 files`.
     pub title: String,
     /// How many files, photos or whatever else it was about. What happens again on the same day adds up.
@@ -130,6 +133,15 @@ impl Entry {
 
     pub fn assistant(key: impl Into<String>, title: impl Into<String>) -> Self {
         Self { by_assistant: true, ..Self::hub(key, title) }
+    }
+
+    /// Something that a person does and that changes nothing in the databases, such as sharing an album. Without a doer,
+    /// the hub did it. Everybody who does the same on one day has a line of their own.
+    pub fn by(self, doer: Option<&Doer>) -> Self {
+        let Some(Doer { person, is_assistant, .. }) = doer else { return self };
+        let who = if *is_assistant { "assistant" } else { "person" };
+        let key = format!("{}:{who}:{}", self.key, person.unwrap_or_default());
+        Self { key, by_assistant: self.by_assistant || *is_assistant, person: person.or(self.person), ..self }
     }
 
     /// Why it happened, such as `Every night at 3:00`.
@@ -232,6 +244,7 @@ impl Entry {
             sent: joined(earlier.sent, said.sent, MOST),
             deeds: joined(earlier.deeds, said.deeds, MOST_DEEDS),
             conversation: said.conversation.or(earlier.conversation),
+            person: said.person.or(earlier.person),
             ..said
         }
     }
@@ -333,7 +346,10 @@ impl Journal {
             let mut waiting = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
             let earlier = waiting.remove(&key);
             let is_first = earlier.is_none();
-            waiting.insert(key.clone(), entry.after(earlier.unwrap_or_default()));
+            // Something new among what is always the same is still new.
+            let is_routine = entry.is_routine && earlier.as_ref().is_none_or(|earlier| earlier.is_routine);
+            let whole = Entry { is_routine, ..entry.after(earlier.unwrap_or_default()) };
+            waiting.insert(key.clone(), whole);
             if !is_first {
                 return;
             }
@@ -403,10 +419,26 @@ impl Home {
                     && known.entry.state == entry.state
                     && entry.sent.iter().all(|sent| known.entry.sent.contains(sent)) =>
             {
+                if (&known.entry.status, known.entry.next_at) != (&entry.status, entry.next_at) {
+                    // Nothing new, but why it does not work and when it is tried again should be right.
+                    sqlx::query(
+                        "update hub.activity
+                         set entry = entry || jsonb_build_object('status', $2::text, 'next_at', $3::jsonb) where id = $1",
+                    )
+                    .bind(known.id)
+                    .bind(&entry.status)
+                    .bind(Json(entry.next_at))
+                    .execute(&mut *tx)
+                    .await?;
+                    tell(&mut tx).await?;
+                    tx.commit().await?;
+                }
                 return Ok(());
             }
             Some(known) => {
-                let goes_on = entry.is_part || matches!(known.entry.state, State::Running | State::Waiting);
+                // Of what the hub does all the time, only the news is here, so nobody knows how often it was.
+                let is_known = entry.is_part || entry.is_routine;
+                let goes_on = is_known || matches!(known.entry.state, State::Running | State::Waiting);
                 let times = if goes_on { known.times } else { known.times + 1 };
                 (known.id, times, entry.clone().after(known.entry))
             }
@@ -470,22 +502,23 @@ impl Home {
 
     /// The newest of what the assistant and the hub did, or what was before `before`.
     pub async fn activity(&self, before: Option<Timestamp>, most: usize, filter: Filter) -> Result<Vec<Kept>> {
-        let by_assistant = match filter {
-            Filter::People => return Ok(Vec::new()),
-            Filter::Assistant => Some(true),
-            Filter::Hub => Some(false),
+        let by = match filter {
+            Filter::People => Some("person"),
+            Filter::Assistant => Some("assistant"),
+            Filter::Hub => Some("hub"),
             Filter::Everything | Filter::Outside => None,
         };
         let rows: Vec<KeptRow> = sqlx::query_as(
             "select a.id, a.at, a.times, a.by_assistant, a.deeds, a.entry,
                  (select count(*) from hub.activity_requests r where r.activity = a.id) as requests
              from hub.activity a
-             where ($1::timestamptz is null or a.at < $1) and ($2::boolean is null or a.by_assistant = $2)
+             where ($1::timestamptz is null or a.at < $1) and ($2::text is null or $2 = case
+                     when a.by_assistant then 'assistant' when a.entry ? 'person' then 'person' else 'hub' end)
                and (a.is_outside or not $3)
              order by a.at desc, a.id desc limit $4",
         )
         .bind(before.map(|at| at.to_sqlx()))
-        .bind(by_assistant)
+        .bind(by)
         .bind(filter == Filter::Outside)
         .bind(most as i64)
         .fetch_all(&mut *self.connection().await?)
@@ -579,6 +612,21 @@ mod tests {
         let whole = looked(0).after(whole);
         assert_eq!(number(&whole), Some(4));
         assert_eq!(number(&looked(0)), None);
+    }
+
+    #[test]
+    fn everybody_has_a_line_of_their_own() {
+        let shared = |doer: Option<Doer>| Entry::hub("share", "Shared the album Summer").by(doer.as_ref());
+        let [anna, bob] = [Uuid::now_v7(), Uuid::now_v7()].map(Some);
+        let all = [None, Some(Doer::new(anna, false)), Some(Doer::new(bob, false)), Some(Doer::new(bob, true))];
+        let all = all.map(shared);
+        let keys: HashSet<&str> = all.iter().map(|entry| entry.key.as_str()).collect();
+        assert_eq!(keys.len(), 4);
+        assert_eq!(all[1], shared(Some(Doer::new(anna, false))));
+        assert_eq!(
+            all.map(|entry| (entry.person, entry.by_assistant)),
+            [(None, false), (anna, false), (bob, false), (bob, true)]
+        );
     }
 
     #[test]
