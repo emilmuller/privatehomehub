@@ -77,7 +77,7 @@ fn main() -> anyhow::Result<ExitCode> {
 async fn start() -> anyhow::Result<ExitCode> {
     let Arguments { config, command } = Arguments::parse();
     let log = tracing_subscriber::fmt()
-        .with_env_filter(EnvFilter::try_from_env("HOMEHUB_LOG").unwrap_or_else(|_| EnvFilter::new("info,sqlx=warn")))
+        .with_env_filter(EnvFilter::try_from_env("HOMEHUB_LOG").unwrap_or_else(|_| EnvFilter::new(hub_server::LOG)))
         .with_target(false);
     if config.kept {
         log.with_ansi(false).with_writer(log_files(&config)?).init();

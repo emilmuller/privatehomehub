@@ -36,8 +36,9 @@ use crate::single::Ask;
 const NAME: &str = "Private Home Hub";
 
 fn main() {
-    let filter =
-        EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("warn,hub_client=info,homehub=info"));
+    // The reader of web pages warns of every text that is misplaced in a table, which is in most emails.
+    let filter = EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| EnvFilter::new("warn,html5ever=error,hub_client=info,homehub=info"));
     tracing_subscriber::fmt().with_env_filter(filter).init();
 
     let mut asked: Vec<String> = std::env::args().skip(1).collect();

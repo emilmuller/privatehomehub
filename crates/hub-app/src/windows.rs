@@ -20,7 +20,7 @@ use gpui_kit::{
 };
 use hub_ui::{
     ActiveStyle, Arranged, AssistantIcon, Button, Faces, Icon, Picked, Sign, Style, StyledText, app_window_options,
-    drag_area, face_icon, forget_window, has_material, high, keep_on_top, menu_layer, open_menu, set_arranged,
+    drag_area, face_icon, forget_window, glides, has_material, high, keep_on_top, menu_layer, open_menu, set_arranged,
     set_corner, set_rail, set_strip, set_window_face, set_window_icon, show_window_menu, smooth, window_buttons,
     window_menu_arrow,
 };
@@ -1562,6 +1562,7 @@ pub fn plain_frame(content: impl IntoElement, window: &Window, cx: &App) -> gpui
         .children(menu_layer(window, cx))
         .child(drags_go_on())
         .child(notice_use())
+        .child(glides())
 }
 
 #[cfg(test)]

@@ -21,7 +21,7 @@ use hub_client::protocol::search::{Find, Found};
 use hub_files_ui::Shelf;
 use hub_screens_ui::Screens;
 use hub_ui::{
-    ActiveStyle, FLOATING_SHADOW, Icon, Style, StyledText, floating_sheet, high,
+    ActiveStyle, FLOATING_SHADOW, Icon, Style, StyledText, floating_sheet, glides, high,
     motion::{PAGE, settle},
     pt, remove_system_shadow, see_through, shortcut,
 };
@@ -749,6 +749,7 @@ impl Render for Finder {
             }))
             .on_mouse_down(MouseButton::Left, cx.listener(|_, _, window, cx| Self::close(window, cx)))
             .child(card)
+            .child(glides())
             .with_animation("comes-in", Animation::new(PAGE).with_easing(settle), |this, t| {
                 this.opacity(t).relative().top(px(-8. * (1. - t)))
             })
