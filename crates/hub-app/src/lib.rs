@@ -17,6 +17,7 @@
 //! - [`HomePeople`] finds somebody by their name, and `hub_ui::Avatar` shows their picture.
 //! - [`Section`] is a place to go in the app. Every feature exports one, and [`set_badge`] says that something new is
 //!   there.
+//! - [`arrangement`] is what somebody has changed about the pages: their names, their order, and which ones are hidden.
 //! - [`nudge`] gets somebody's attention, also when they are busy with something else. Whatever comes up by itself asks
 //!   [`reveals`] how much of it may be on the screen.
 //! - [`now_doing`] shows quietly how far something is that takes long, while people do other things.
@@ -26,6 +27,7 @@
 //! - [`PlaceSearch`] is a field for a place on the map.
 //! - [`words`] says things the way the whole app says them.
 
+mod arranged;
 mod ask_files;
 mod doing;
 mod dragged;
@@ -49,6 +51,7 @@ mod undo;
 mod windows;
 pub mod words;
 
+pub use arranged::{arrange, arrangement, follow_arrangement, hide_page, is_arranged, on_arrangement, when_arranged};
 pub use ask_files::{Offer, PICTURES, ask_file, ask_files, ask_folder, ask_folders};
 pub use doing::{Doing, all_doing, done_doing, now_doing, on_doing};
 pub use dragged::DraggedFiles;

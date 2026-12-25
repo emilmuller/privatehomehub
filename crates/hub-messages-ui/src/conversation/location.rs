@@ -9,7 +9,7 @@ use hub_chat_ui::bubble::Side;
 use hub_client::messenger::{Address, Body, ChatView, MemberRole, Message, Sharing};
 use hub_map_ui::{LABEL, MapEvent, MapView};
 use hub_position::Problem;
-use hub_ui::{ActiveStyle, Button, Icon, Light, Link, Picked, flyout, menu, on_photo};
+use hub_ui::{ActiveStyle, AssistantIcon, Button, Icon, Link, Picked, flyout, menu, on_photo};
 use jiff::{Timestamp, ZonedDateTime};
 
 use super::{Conversation, number};
@@ -157,7 +157,7 @@ impl Conversation {
                 .text_size(px(12.))
                 .line_height(px(17.))
                 .text_color(quiet)
-                .child(Light::new(("location-light", number(sharing.id)), px(11.)))
+                .child(AssistantIcon::new(("location-light", number(sharing.id)), px(11.)))
                 .child(format!("Also shared with {}", HomeAssistant::called(cx)))
         });
         let mine = message.is_mine.then(|| self.steer(sharing, cx));

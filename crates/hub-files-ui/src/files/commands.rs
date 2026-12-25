@@ -116,12 +116,14 @@ impl Explorer {
         let (uploads, page) = (self.uploads.clone(), cx.weak_entity());
         let options = vec![
             Picked::from("New folder").icon(Icon::Named("folder-add")).keys(keys("Ctrl+Shift+N")),
+            Picked::from("New note").icon(Icon::Notes),
             Picked::from("Upload files").icon(Icon::File).divided(),
             Picked::from("Upload folder").icon(Icon::Upload),
         ];
         let pick = move |index: usize, window: &mut Window, cx: &mut App| match index {
             0 => drop(page.update(cx, |page, cx| page.make_folder(cx))),
-            1 => pick::ask_for(uploads.clone(), target, Wanted::Files, window, cx),
+            1 => drop(page.update(cx, |page, cx| page.make_note(cx))),
+            2 => pick::ask_for(uploads.clone(), target, Wanted::Files, window, cx),
             _ => pick::ask_for(uploads.clone(), target, Wanted::Folder, window, cx),
         };
         menu("add-menu", button, Anchor::TopLeft, options, pick).into_any_element()

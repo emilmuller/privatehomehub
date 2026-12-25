@@ -17,7 +17,7 @@ use hub_ui::{
 use uuid::Uuid;
 
 use super::{
-    Explorer, as_photo,
+    Explorer, as_photo, date_of,
     deeds::is_cut,
     grid::Grid,
     habits::{Look, View},
@@ -277,7 +277,10 @@ impl Explorer {
         }
         match file.kind {
             FileKind::Folder => things(file.inside.unwrap_or_default() as usize),
-            _ => format!("{}, {}", words::size(file.size as i64), words::ago(file.trashed_at.unwrap_or(file.added_at))),
+            _ => {
+                let date = file.trashed_at.unwrap_or_else(|| date_of(file));
+                format!("{}, {}", words::size(file.size as i64), words::ago(date))
+            }
         }
     }
 
@@ -609,6 +612,7 @@ impl Explorer {
                 Picked::from("New folder").icon(Icon::Named("folder-add")).keys(keys("Ctrl+Shift+N")),
                 Box::new(|this, _, cx| this.make_folder(cx)),
             ));
+            all.push((Picked::from("New note").icon(Icon::Notes), Box::new(|this, _, cx| this.make_note(cx))));
             if self.can_paste(cx) {
                 all.push((
                     Picked::from("Paste").icon(Icon::Named("paste")).keys(keys("Ctrl+V")),

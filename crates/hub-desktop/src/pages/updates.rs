@@ -180,7 +180,7 @@ impl Updates {
                 None,
             ),
             NewVersion::Here { version, .. } => (
-                Icon::Sparkle.size(px(24.)).text_color(style.colors.accent_text).into_any_element(),
+                Icon::Refresh.size(px(24.)).text_color(style.colors.accent_text).into_any_element(),
                 format!("App update available: version {version}"),
                 "The app restarts and reopens your windows. Otherwise it updates the next time you open it.".into(),
                 Some(

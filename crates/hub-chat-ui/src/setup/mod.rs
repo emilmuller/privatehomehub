@@ -24,7 +24,9 @@ use hub_client::{
         ai::{AiProvider, AiSettings, AiSpending, AiTrouble},
     },
 };
-use hub_ui::{ActiveStyle, Icon, Light, Notice, StyledText, Tile, Tone, motion::Rise, page, progress_ring, smooth};
+use hub_ui::{
+    ActiveStyle, AssistantIcon, Icon, Notice, StyledText, Tile, Tone, motion::Rise, page, progress_ring, smooth,
+};
 
 use adding::Adding;
 use models::Details;
@@ -295,7 +297,7 @@ impl Setup {
                             .flex_col()
                             .items_center()
                             .gap(px(6.))
-                            .child(div().pb(px(16.)).child(Light::new("setup", px(60.)).working(is_asking)))
+                            .child(div().pb(px(16.)).child(AssistantIcon::new("setup", px(60.)).working(is_asking)))
                             .child(div().text_title(&style).child(title))
                             .child(
                                 div()

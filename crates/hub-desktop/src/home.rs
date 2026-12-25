@@ -7,7 +7,10 @@ use gpui_kit::{
     EventEmitter, FocusHandle, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent, ObjectFit, Pixels, ScrollHandle,
     SharedString, Task, Window, canvas, div, img, px,
 };
-use hub_app::{Account, Badges, HomeLocation, Loaded, all_doing, go_to, go_to_screen, on_doing, on_windows_change};
+use hub_app::{
+    Account, Badges, HomeLocation, Loaded, all_doing, arrangement, go_to, go_to_screen, on_arrangement, on_doing,
+    on_windows_change,
+};
 use hub_chat_ui::AtHand;
 use hub_client::protocol::PersonSummary;
 use hub_day_ui::{Folded, Today, Whole, card, day_line, faces, in_words, private_tile, tile};
@@ -16,8 +19,8 @@ use hub_house_ui::{AtHome, HOUSE};
 use hub_messages_ui::SharingPill;
 use hub_screens_ui::Screens;
 use hub_ui::{
-    ActiveStyle, Backdrop, Busy, Icon, Light, Outlook, Picked, Profile, Scene, StyledText, Tile, Toolbar, front,
-    glance, has_scene, melt, menu, motion::Rise, outlook, over_photo, pane, smooth, two_lines,
+    ActiveStyle, AssistantIcon, Backdrop, Busy, Icon, Outlook, Picked, Profile, Scene, StyledText, Tile, Toolbar,
+    front, glance, has_scene, melt, menu, motion::Rise, outlook, over_photo, pane, smooth, two_lines,
 };
 use jiff::ZonedDateTime;
 
@@ -25,12 +28,11 @@ use crate::{
     apps,
     commands::keys,
     desktop::Going,
-    dock::Dock,
     locate,
     pages::{PEOPLE, TOPICS},
     remember::{self, Person},
     search,
-    sections::{self, places},
+    sections::{self, listed, screen_key},
     share,
     updates::{self, NewVersion},
 };
@@ -73,8 +75,8 @@ pub struct Home {
     photo: Entity<PhotoOfTheDay>,
     scene: Option<Scene>,
     at_hand: Entity<AtHand>,
-    /// What the sections have to show.
-    glances: Vec<AnyView>,
+    /// What the sections have to show, by their id, also those that are hidden at the moment.
+    glances: Vec<(&'static str, AnyView)>,
     screens: Entity<Screens>,
     /// That others see where this person is right now, which should never be a surprise.
     sharing: Entity<SharingPill>,
@@ -110,17 +112,18 @@ const WEATHER: &str = "weather";
 
 impl Home {
     pub fn new(backdrop: Entity<Backdrop>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let glances = places(cx).into_iter().filter_map(|section| Some(section.glance?(window, cx))).collect();
+        let sections = listed(cx).filter_map(|section| Some((section.id, section.glance?)));
+        let sections: Vec<_> = sections.collect();
+        let glances = sections.into_iter().map(|(id, glance)| (id, glance(window, cx))).collect();
         on_doing(cx);
         updates::on_news(cx);
         cx.observe_global::<HomeLocation>(|_, cx| cx.notify()).detach();
         cx.observe_global::<Account>(|_, cx| cx.notify()).detach();
         cx.observe_global::<Badges>(|_, cx| cx.notify()).detach();
         on_windows_change(cx, |_, cx| cx.notify()).detach();
+        on_arrangement(cx, |_, cx| cx.notify());
         let screens = Screens::all(cx);
         cx.observe(&screens, |_, _, cx| cx.notify()).detach();
-        let dock = Dock::of(cx);
-        cx.observe(&dock, |_, _, cx| cx.notify()).detach();
         Loaded::follow(cx, TOPICS, |this: &mut Self| &mut this.people, |session| async move { session.people().await });
         let photo = cx.new(PhotoOfTheDay::new);
         cx.observe_in(&photo, window, |this, _, window, cx| this.show_photo(window, cx)).detach();
@@ -301,7 +304,7 @@ impl Home {
         if let NewVersion::Here { news, .. } = cx.global::<NewVersion>() {
             let small = news.first().cloned().unwrap_or_else(|| "Your open windows will be restored".into());
             let use_it = |_: &ClickEvent, _: &mut Window, cx: &mut App| updates::use_it(cx);
-            lines.push(line("new-version", Icon::Sparkle, "Update the app", small, use_it, cx));
+            lines.push(line("new-version", Icon::Refresh, "Update the app", small, use_it, cx));
         }
         // The hub works without it, but much of what it says about the day only fits once it knows.
         let nobody_said = *cx.global::<HomeLocation>() == HomeLocation::Nowhere;
@@ -327,6 +330,11 @@ impl Home {
         }
         for (screen, known) in self.screens.read(cx).glances() {
             let id = screen.id;
+            // Nobody wants to hear from a page they have hidden.
+            let page = screen.replaces.clone().map_or_else(|| screen_key(id), SharedString::from);
+            if arrangement(cx).is_hidden(&page) {
+                continue;
+            }
             let open = move |_: &ClickEvent, _: &mut Window, cx: &mut App| go_to_screen(id, cx);
             let (big, small) = (known.big.clone(), known.small.clone());
             lines.push(line(("screen", id.as_u64_pair().1), hub_screens_ui::icon(&screen.icon), big, small, open, cx));
@@ -401,7 +409,7 @@ fn ask_field(has_room: bool, cx: &App) -> impl IntoElement {
                 .hover(move |this| this.bg(over))
                 .active(move |this| this.bg(pressed)),
         )
-        .child(Light::new("ask-light-itself", px(18.)))
+        .child(AssistantIcon::new("ask-light-itself", px(18.)))
         .child(
             div()
                 .flex_1()
@@ -507,7 +515,11 @@ impl Home {
         // As wide as the field above it, so that the two begin at the same place. What is between stays calm.
         let is_slim = whole.width < SLIM;
         let beside = if is_slim { px(250.) } else { (room * 0.32).clamp(px(280.), px(420.)) };
-        let glances = self.glances.iter().map(|glance| glance.clone().into_any_element());
+        // What stands in for a page has its own way to show something.
+        let screens = self.screens.read(cx);
+        let is_shown = |of: &str| !arrangement(cx).is_hidden(of) && screens.instead_of(of).is_none();
+        let glances = self.glances.iter().filter(|(of, _)| is_shown(of));
+        let glances = glances.map(|(_, glance)| glance.clone().into_any_element());
         let parts: Vec<_> = glances.map(|glance| (false, glance)).chain(at_home.map(|part| (true, part))).collect();
         // In a low window the photo and what there is to open come first.
         let has_room = whole.height > px(560.) || is_narrow;

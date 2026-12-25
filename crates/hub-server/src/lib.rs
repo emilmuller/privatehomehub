@@ -106,6 +106,7 @@ pub struct Hub {
     outside_calendar_work: JoinHandle<()>,
     meeting_work: JoinHandle<()>,
     weather_work: JoinHandle<()>,
+    rule_work: JoinHandle<()>,
     file_work: JoinHandle<()>,
     agents: Agents,
     ai_work: JoinHandle<()>,
@@ -504,6 +505,7 @@ impl Hub {
                 live.clone(),
             )),
             weather_work: tokio::spawn(weather.keep_up()),
+            rule_work: tokio::spawn(screens.keep_rules(live.clone(), databases.vault.clone())),
             calendars,
             file_work: tokio::spawn(files.work()),
             ai_work: tokio::spawn(agents.clone().resume(accounts)),
@@ -568,6 +570,7 @@ impl Hub {
         self.outside_calendar_work.abort();
         self.meeting_work.abort();
         self.weather_work.abort();
+        self.rule_work.abort();
         self.file_work.abort();
         self.ai_work.abort();
         self.ai_care.abort();

@@ -13,10 +13,7 @@ use std::{
 use base64::{Engine, engine::general_purpose::STANDARD};
 use futures::future::BoxFuture;
 use gpui_kit::base::motion::{MotionReveal, transition};
-use gpui_kit::component::{
-    shimmer::ShimmerText,
-    text::{TextView, TextViewState},
-};
+use gpui_kit::component::text::{TextView, TextViewState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, ClipboardItem, Context, Div, Entity, EventEmitter, Image, ImageFormat, SharedString,
@@ -37,7 +34,8 @@ use hub_client::{
 };
 use hub_elements_ui::{Live, Program, Room, ready, with_figures};
 use hub_ui::{
-    ActiveStyle, Button, Icon, Kind, Light, Notice, Style, StyledText, Tone, dialog_content, open_beside, paper, smooth,
+    ActiveStyle, AssistantIcon, Button, Icon, Kind, Notice, Style, StyledText, Tone, dialog_content, open_beside,
+    paper, smooth,
 };
 use jiff::Timestamp;
 use uuid::Uuid;
@@ -725,6 +723,7 @@ impl Transcript {
         let program = Program {
             name: format!("Output of “{}”", shown.title).into(),
             room: Room::Between,
+            on: None,
             is_live: shown.is_live,
             touch,
             ask,
@@ -987,7 +986,7 @@ impl Transcript {
             cx,
         );
         let front = if running.is_some() {
-            Light::new(("work-light", number), px(16.)).working(true).into_any_element()
+            AssistantIcon::new(("work-light", number), px(16.)).working(true).into_any_element()
         } else if did().any(|step| step.state == StepState::Failed) {
             Icon::Warning.size(px(16.)).text_color(c.waiting_text).into_any_element()
         } else {
@@ -1019,10 +1018,7 @@ impl Transcript {
                 this.toggle(fold, index, cx);
             }))
             .child(front)
-            .child(match running {
-                Some(_) => shimmer(words, cx).into_any_element(),
-                None => div().text_body(&style).text_color(c.text_secondary).truncate().child(words).into_any_element(),
-            })
+            .child(div().text_body(&style).text_color(c.text_secondary).truncate().child(words))
             .children(changes::counts(added, removed, cx))
             .child(
                 svg()
@@ -1222,7 +1218,7 @@ impl Transcript {
         let is_open = self.opened.contains(&fold);
         let has_more = self.has_more(step);
         let icon = match step.state {
-            StepState::Running => Light::new(("step-light", place), px(14.)).working(true).into_any_element(),
+            StepState::Running => AssistantIcon::new(("step-light", place), px(14.)).working(true).into_any_element(),
             StepState::Failed => Icon::Warning.size(px(14.)).text_color(c.waiting_text).into_any_element(),
             StepState::Done => step.kind.icon().size(px(14.)).text_color(c.text_tertiary).into_any_element(),
         };
@@ -1366,7 +1362,7 @@ impl Transcript {
                 let hint = if choices.is_empty() { "Type your reply below" } else { "Or type a reply below" };
                 let details = (!details.is_empty())
                     .then(|| div().text_body(&style).text_color(c.text_secondary).line_height(px(21.)).child(details));
-                card.child(head(Icon::Sparkle, question))
+                card.child(head(Icon::Assistant, question))
                     .children(details)
                     .when(!choices.is_empty(), |this| this.child(div().flex().flex_col().gap(px(8.)).children(choices)))
                     .child(div().text_caption(&style).child(hint))
@@ -1516,25 +1512,17 @@ pub fn message(content: Vec<Content>) -> NewMessage {
     NewMessage { content, time_zone, ..Default::default() }
 }
 
-/// The light, and what the AI is doing.
+/// The icon of the assistant, and what it is doing.
 pub fn status(words: &'static str, cx: &App) -> impl IntoElement + use<> {
+    let style = cx.style();
     div()
         .flex()
         .items_center()
         .gap(px(10.))
         .h(px(34.))
-        .child(Light::new("beginning", px(16.)).working(true))
-        .child(shimmer(words.into(), cx))
-}
-
-fn shimmer(words: SharedString, cx: &App) -> impl IntoElement + use<> {
-    let style = cx.style();
-    let bright = style.colors.text;
-    div()
-        .text_body(&style)
-        .text_color(style.colors.text_tertiary)
-        .min_w_0()
-        .child(ShimmerText::new(words).highlight_color(bright).duration(std::time::Duration::from_millis(1800)))
+        .child(AssistantIcon::new("beginning", px(16.)).working(true))
+        // Only the icon moves. A shimmer over the words would draw the whole chat again for every picture of it.
+        .child(div().min_w_0().text_body(&style).text_color(style.colors.text_secondary).child(words))
 }
 
 fn aside(icon: Icon, words: SharedString, cx: &App) -> impl IntoElement + use<> {

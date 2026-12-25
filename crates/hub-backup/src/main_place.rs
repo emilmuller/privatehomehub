@@ -207,6 +207,7 @@ impl Backups {
             Some(place) => Spot { name: clean_name(&to.name)?, place: Some(place) },
             None => Spot::default(),
         };
+        settings::ensure_secure(&new.config(&self.0.data))?;
         ensure!(
             !new.config(&self.0.data).is_frozen(),
             "Restoring files from there takes hours. You can use it for backups, but not as the main storage"

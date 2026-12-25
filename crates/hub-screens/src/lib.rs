@@ -8,32 +8,52 @@
 //! make one that shows it what others keep to themselves. A private screen belongs to one person, is kept in their
 //! private database and can change only that.
 
+mod arrange;
+mod brings;
 mod check;
-mod dock;
+mod heal;
 mod noticing;
 mod on_calendar;
 mod outline;
 mod routes;
+mod rules;
 mod run;
+mod versions;
 
+pub use brings::{Brings, Every, Rules};
 pub use check::{is_icon, no_icon};
+pub use heal::Watch;
 pub use outline::outline;
 pub use routes::router;
+use run::On;
 pub use run::{Attempt, Reach, Result as Ran, Task, Viewer, run};
+pub use versions::{
+    Change, Maker, ONLY_ADMINISTRATORS_REPLACE, Row, Version, code_of, furnish, history, list, remove, save, undo,
+};
+
+use std::sync::LazyLock;
 
 use hub_home::{Home, HomeError, PrivateHomes};
 use hub_plugins::Plugins;
 use hub_protocol::{
+    ProblemCode,
     calendar::Audience,
-    screens::{Dated, Dock, Doing, Glances, Look, Screen, Touch},
+    customize,
+    screens::{Dated, Doing, Glances, Look, Screen, Subject, Touch},
 };
 use hub_web::ApiError;
 use jiff::{civil::Date, tz::TimeZone};
-use serde_json::Map;
+use serde_json::{Map, json};
 use uuid::Uuid;
 
 /// How the AI learns to build them.
-pub const GUIDE: &str = concat!(include_str!("guide.md"), "\n", include_str!("parts.md"));
+pub static GUIDE: LazyLock<String> = LazyLock::new(|| {
+    let spots = customize::SPOTS.iter().map(|spot| format!("- `{}`: {}.", spot.id, spot.about));
+    let pages = customize::PAGES.iter().map(|page| format!("{} ({})", page.id, page.name));
+    let guide = include_str!("guide.md").replace("{spots}", &spots.collect::<Vec<_>>().join("\n"));
+    let guide = guide.replace("{pages}", &pages.collect::<Vec<_>>().join(", "));
+    format!("{guide}\n{PARTS}")
+});
 
 /// What a program can use. This is all it takes for something small.
 pub const PARTS: &str = include_str!("parts.md");
@@ -45,29 +65,22 @@ pub enum ScreenError {
     /// The program does not work. The text says why.
     #[error("{0}")]
     Broken(String),
+    /// What somebody did there works, but not what is to be seen after it. So nothing has changed.
+    #[error("{0}")]
+    Unshown(String),
+    /// It ran into the limits. The program may be fine and the computer busy.
+    #[error("{0}")]
+    Slow(String),
     /// The program did not do it, and says why in words for people.
     #[error("{0}")]
     Refused(String),
+    /// Somebody else has to decide that, says this in words for people.
+    #[error("{0}")]
+    Forbidden(String),
     #[error("{0}")]
     Home(#[from] HomeError),
     #[error("{0}")]
     Database(#[from] sqlx::Error),
-}
-
-/// The newest version of a screen.
-#[derive(Debug, Clone, sqlx::FromRow)]
-pub struct Row {
-    pub screen: Uuid,
-    pub name: String,
-    pub icon: String,
-    pub about: String,
-    pub code: String,
-}
-
-impl Row {
-    fn shown(self, private: bool) -> Screen {
-        Screen { id: self.screen, name: self.name, icon: self.icon, about: self.about, private, mine: None }
-    }
 }
 
 /// Whether people take these for the same name.
@@ -80,35 +93,6 @@ fn defines(code: &str, name: &str) -> bool {
     [format!("function {name}("), format!("const {name} "), format!("{name} =")]
         .iter()
         .any(|start| code.contains(start))
-}
-
-#[derive(Debug, Clone, sqlx::FromRow)]
-pub struct Version {
-    pub id: Uuid,
-    pub why: String,
-    pub created_at: jiff_sqlx::Timestamp,
-}
-
-/// What a screen becomes.
-pub struct Change<'a> {
-    pub screen: Uuid,
-    pub name: &'a str,
-    pub icon: &'a str,
-    pub about: &'a str,
-    pub code: &'a str,
-    /// What is new, in one sentence.
-    pub why: &'a str,
-}
-
-/// Puts the table for screens into a database.
-pub async fn furnish(home: &Home) -> Result<(), HomeError> {
-    // The AI can delete it like any other table. This brings it back, and does nothing when all is well.
-    let mut connection = home.connection().await?;
-    sqlx::raw_sql(include_str!("screens.sql")).execute(&mut *connection).await?;
-    home.announce_new_tables(&mut connection).await?;
-    drop(connection);
-    // The apps list them all, and what is shown on them has tables of its own.
-    home.leave_out_of_search(&[("screens", &["*"])]).await
 }
 
 /// A screen that is there from the first day.
@@ -148,10 +132,7 @@ pub async fn move_in(home: &Home, whose: Audience) -> Result<(), ScreenError> {
     furnish(home).await?;
     let all: &[First] = match whose {
         Audience::Family => &[CHORES, PACKING],
-        Audience::OnlyMe => {
-            dock::furnish(home).await?;
-            &[PACKING]
-        }
+        Audience::OnlyMe => &[PACKING],
     };
     for first in all {
         let mut connection = home.connection().await?;
@@ -172,57 +153,9 @@ pub async fn move_in(home: &Home, whose: Audience) -> Result<(), ScreenError> {
         home.announce_new_tables(&mut connection).await?;
         drop(connection);
         let First { name, icon, about, code, .. } = *first;
-        save(home, &Change { screen, name, icon, about, code, why }).await?;
+        save(home, &Change { screen, name, icon, about, code, why, ..Change::default() }).await?;
     }
     Ok(())
-}
-
-/// The screens in one database, the oldest first, so that they keep their places.
-pub async fn list(home: &Home) -> Result<Vec<Row>, ScreenError> {
-    let query = "select screen, name, icon, about, code from (
-            select distinct on (screen) *, min(created_at) over (partition by screen) as first from screens
-            where screen is not null order by screen, id desc
-        ) newest where not removed order by first, screen";
-    match sqlx::query_as(query).fetch_all(&mut *home.connection().await?).await {
-        // The AI can delete the table like any other. Then there are no screens until somebody makes one.
-        Err(sqlx::Error::Database(error)) if matches!(error.code().as_deref(), Some("42P01" | "42703")) => Ok(vec![]),
-        other => Ok(other?),
-    }
-}
-
-pub async fn save(home: &Home, change: &Change<'_>) -> Result<(), ScreenError> {
-    let insert = "insert into screens (screen, name, icon, about, code, why) values ($1, $2, $3, $4, $5, $6)";
-    let run = async || -> Result<(), ScreenError> {
-        let query = sqlx::query(insert).bind(change.screen).bind(change.name).bind(change.icon);
-        let query = query.bind(change.about).bind(change.code).bind(change.why);
-        query.execute(&mut *home.connection().await?).await?;
-        Ok(())
-    };
-    if let Err(first) = run().await {
-        tracing::debug!("Saving a screen failed, so its table is made again: {first}");
-        furnish(home).await?;
-        return run().await;
-    }
-    Ok(())
-}
-
-pub async fn remove(home: &Home, screen: Uuid, why: &str) -> Result<(), ScreenError> {
-    let query = "insert into screens (screen, name, icon, about, code, why, removed)
-        select screen, name, icon, about, code, $2, true from screens where screen = $1 order by id desc limit 1";
-    let done = sqlx::query(query).bind(screen).bind(why).execute(&mut *home.connection().await?).await?;
-    if done.rows_affected() == 0 { Err(ScreenError::NotFound) } else { Ok(()) }
-}
-
-/// The newest versions of a screen, the newest first.
-pub async fn history(home: &Home, screen: Uuid) -> Result<Vec<Version>, ScreenError> {
-    let query = "select id, why, created_at from screens where screen = $1 order by id desc limit 20";
-    Ok(sqlx::query_as(query).bind(screen).fetch_all(&mut *home.connection().await?).await?)
-}
-
-/// The program of an earlier version.
-pub async fn code_of(home: &Home, screen: Uuid, version: Uuid) -> Result<Option<String>, ScreenError> {
-    let query = sqlx::query_scalar("select code from screens where screen = $1 and id = $2");
-    Ok(query.bind(screen).bind(version).fetch_optional(&mut *home.connection().await?).await?)
 }
 
 /// What the apps use.
@@ -249,29 +182,45 @@ impl Screens {
         let own = self.private.open(asking.user).await?.home;
         let (shared, private) = tokio::try_join!(list(&self.family), list(&own))?;
         let mut all: Vec<Screen> = shared.into_iter().map(|row| row.shown(false)).collect();
-        for row in private {
-            match all.iter_mut().find(|screen| !screen.private && is_same(&screen.name, &row.name)) {
-                Some(screen) if screen.mine.is_none() => screen.mine = Some(row.screen),
-                _ => all.push(row.shown(true)),
+        for own in private.into_iter().map(|row| row.shown(true)) {
+            // Two that stand in for different pages, or are none, are not the two halves of one place.
+            let is_other_half = |screen: &&mut Screen| {
+                let has_room = !screen.private && screen.mine.is_none() && screen.page && own.page;
+                has_room && screen.replaces == own.replaces && is_same(&screen.name, &own.name)
+            };
+            match all.iter_mut().find(is_other_half) {
+                Some(screen) => {
+                    screen.mine = Some(own.id);
+                    screen.adds.extend(own.adds);
+                }
+                None => all.push(own),
             }
         }
         Ok(all)
     }
 
-    async fn dock(&self, asking: Asking) -> Result<Dock, ScreenError> {
-        dock::read(&self.private.open(asking.user).await?.home).await
-    }
-
-    async fn keep_dock(&self, asking: Asking, dock: Dock) -> Result<(), ScreenError> {
-        dock::keep(&self.private.open(asking.user).await?.home, dock).await
-    }
-
     async fn touch(&self, asking: Asking, id: Uuid, touch: Touch) -> Result<Look, ScreenError> {
         let own = self.private.open(asking.user).await?.home;
         let viewer = self.viewer(asking, touch.time_zone.as_deref()).await?;
-        let task = touch.act.map_or(Task::Look, Task::Act);
         let (reach, row) = self.find(&own, id).await?;
-        let mut ran = run(reach, &row.code, &viewer, touch.state, task).await?;
+        let Touch { state, act, on, .. } = touch;
+        let on = match on {
+            Some(subject) if row.brings().adds.contains(&subject.spot) => match thing(reach, subject).await? {
+                Some(on) => Some(on),
+                None => return Ok(Look::default()),
+            },
+            // It added something there until just now, or it cannot know the thing.
+            Some(_) => return Ok(Look::default()),
+            None => None,
+        };
+        let mut ran = match (act, on) {
+            (None, None) => heal::show(reach, &row, &viewer, &state, || Task::Look).await?,
+            (None, Some(on)) => heal::show(reach, &row, &viewer, &state, || Task::Add(on.clone(), None)).await?,
+            (Some(doing), None) => heal::show(reach, &row, &viewer, &state, || Task::Act(doing.clone())).await?,
+            (Some(doing), Some(on)) => {
+                heal::show(reach, &row, &viewer, &state, || Task::Add(on.clone(), Some(doing.clone()))).await?
+            }
+        };
         ran.looks.pop().ok_or(ScreenError::NotFound)
     }
 
@@ -280,7 +229,7 @@ impl Screens {
         let own = self.private.open(user).await?.home;
         let (shared, private) = tokio::try_join!(list(&self.family), list(&own))?;
         let all = shared.into_iter().map(|row| (row, false)).chain(private.into_iter().map(|row| (row, true)));
-        let dated = all.filter(|(row, _)| defines(&row.code, "calendar"));
+        let dated = all.filter(|(row, _)| row.brings().calendar);
         Ok(dated.map(|(row, private)| row.shown(private)).collect())
     }
 
@@ -295,7 +244,7 @@ impl Screens {
         let own = self.private.open(user).await?.home;
         let (reach, row) = self.find(&own, screen).await?;
         let viewer = self.viewer(Asking { user, person }, zone).await?;
-        Ok(run(reach, &row.code, &viewer, Map::new(), Task::Calendar(from, to)).await?.dated)
+        Ok(heal::show(reach, &row, &viewer, &Map::new(), || Task::Calendar(from, to)).await?.dated)
     }
 
     /// Runs an action of a screen from outside of it, such as a tick in the calendar.
@@ -316,8 +265,8 @@ impl Screens {
         let viewer = self.viewer(asking, zone).await?;
         let reach = Reach { own: &self.family, family: None, house: Some(&self.plugins) };
         let mut glances = Glances::new();
-        for row in list(&self.family).await?.into_iter().filter(|row| row.code.contains("glance")) {
-            match run(reach, &row.code, &viewer, Map::new(), Task::Glance).await {
+        for row in list(&self.family).await?.into_iter().filter(|row| row.brings().glance) {
+            match heal::show(reach, &row, &viewer, &Map::new(), || Task::Glance).await {
                 Ok(Ran { glance: Some(glance), .. }) => drop(glances.insert(row.screen, glance)),
                 Ok(_) => {}
                 Err(error) => tracing::debug!("The screen {} has no glance: {error}", row.name),
@@ -329,7 +278,9 @@ impl Screens {
     async fn remove(&self, asking: Asking, id: Uuid) -> Result<(), ScreenError> {
         let own = self.private.open(asking.user).await?.home;
         let (reach, _) = self.find(&own, id).await?;
-        remove(reach.own, id, "Removed in the app").await
+        remove(reach.own, id, "Deleted in the app", Maker { person: Some(asking.person), assistant: false })
+            .await
+            .map(drop)
     }
 
     async fn find<'a>(&'a self, own: &'a Home, id: Uuid) -> Result<(Reach<'a>, Row), ScreenError> {
@@ -347,12 +298,33 @@ impl Screens {
     }
 }
 
+/// Looks up what a program is asked to add something to. The app only says which one it is, and here is decided whether
+/// the program may know of it: one for everyone never hears of what somebody keeps to themselves. Then it is nothing.
+async fn thing(reach: Reach<'_>, Subject { spot, id, day }: Subject) -> Result<Option<On>, ScreenError> {
+    let Some(kind) = customize::spot(&spot).map(|spot| spot.kind) else {
+        return Ok(Some(On { spot, thing: json!({ "day": day }) }));
+    };
+    let own = if reach.family.is_some() { "private" } else { "home" };
+    for (home, place) in std::iter::once((reach.own, own)).chain(reach.family.map(|family| (family, "home"))) {
+        let query = sqlx::query_scalar("select name from entities where id = $1 and kind = $2").bind(id).bind(kind);
+        let name: Option<String> = query.fetch_optional(&mut *home.connection().await?).await?;
+        if let Some(name) = name {
+            let thing = json!({ "id": id, "kind": kind, "name": name, "day": day, "place": place });
+            return Ok(Some(On { spot, thing }));
+        }
+    }
+    Ok(None)
+}
+
 impl From<ScreenError> for ApiError {
     fn from(error: ScreenError) -> Self {
         match error {
             ScreenError::NotFound => Self::not_found(),
-            ScreenError::Broken(problem) => Self::bad_request(problem),
+            ScreenError::Broken(problem) | ScreenError::Unshown(problem) | ScreenError::Slow(problem) => {
+                Self::bad_request(problem)
+            }
             ScreenError::Refused(words) => Self::refused(words),
+            ScreenError::Forbidden(words) => Self::new(ProblemCode::NotAllowed, words),
             ScreenError::Home(error) => Self::internal(error),
             ScreenError::Database(error) => Self::internal(error),
         }

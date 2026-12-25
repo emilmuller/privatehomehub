@@ -7,7 +7,7 @@ use gpui_kit::{
 };
 use hub_client::{Hub, protocol::LinkPurpose};
 use hub_ui::{
-    ActiveStyle, Avatar, Button, CodeField, Door, Field, Icon, Kind, Light, Link, Notice, Portrait, StyledText,
+    ActiveStyle, AssistantIcon, Avatar, Button, CodeField, Door, Field, Icon, Kind, Link, Notice, Portrait, StyledText,
     TitleBar, Tone, by_night, has_scene, logo,
     motion::{ARRIVE, Rise},
     on_photo, progress_ring, sheet, smooth, switch,
@@ -276,7 +276,7 @@ impl Welcome {
             .gap(px(11.))
             .h(px(20.))
             .text_caption(&cx.style())
-            .child(Light::new("searching", px(12.)).working(true))
+            .child(AssistantIcon::new("searching", px(12.)).working(true))
             .child("Searching your network…");
         let page = column()
             .child(heading("Connect to your hub", "Choose a hub on your network.", cx))
@@ -371,10 +371,10 @@ impl Welcome {
         let has_name = !self.form.is_empty(Ask::Assistant, cx);
         let text = "Your home has an AI assistant that answers questions and helps in your chats.";
         column()
-            .child(Light::new("assistant", px(56.)).working(has_name))
+            .child(AssistantIcon::new("assistant", px(56.)).working(has_name))
             .child(heading("Name your assistant", text, cx))
             .child(self.notice(cx))
-            .child(self.field(Ask::Assistant, "Name").icon(Icon::Sparkle).hint("You can change this later."))
+            .child(self.field(Ask::Assistant, "Name").icon(Icon::Assistant).hint("You can change this later."))
             .child(self.go_on("Finish", cx))
     }
 

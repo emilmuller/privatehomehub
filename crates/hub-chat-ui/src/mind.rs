@@ -26,14 +26,11 @@ use crate::{
     naming::Naming,
 };
 
-pub const MIND: Section =
-    Section::new("assistant-mind", "Assistant", Icon::Sparkle, |window, cx| cx.new(|cx| Mind::new(window, cx)).into())
-        .setting()
-        .parts(&[
-            Part::of("Memories", Icon::Sparkle),
-            Part::of("Skills", Icon::Sparkle),
-            Part::of("Permissions", Icon::Sparkle),
-        ]);
+pub const MIND: Section = Section::new("assistant-mind", "Assistant", Icon::Assistant, |window, cx| {
+    cx.new(|cx| Mind::new(window, cx)).into()
+})
+.setting()
+.parts(&[Part::of("Memories", Icon::Notes), Part::of("Skills", Icon::Idea), Part::of("Permissions", Icon::Shield)]);
 
 pub struct Mind {
     part: usize,
