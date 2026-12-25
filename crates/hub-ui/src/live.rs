@@ -64,7 +64,8 @@ pub struct Beat {
 pub enum Good {
     /// Until the screen can show the next one, for as long as something flies or falls.
     Never,
-    /// This long while the scene moves at its full pace, and longer the slower it moves.
+    /// This long while the scene moves at its full pace, and up to twice as long when it is calm. It moves slower then,
+    /// so fewer pictures are as smooth.
     Moving(Duration),
     /// Until this much has passed, for what stands still.
     For(Duration),
@@ -108,7 +109,9 @@ pub struct NewStill;
 
 impl<S: Scene> EventEmitter<NewStill> for Live<S> {}
 
-/// For [`Good::Moving`], when a scene only drifts. So little changes that more would be a waste.
+/// For [`Good::Moving`], when a scene only turns, such as a planet. So little changes that more would be a waste.
+pub const TURNING: Duration = Duration::from_millis(80);
+/// The same for one with wind and waves in it.
 pub const DRIFTING: Duration = Duration::from_millis(50);
 /// The same for one in which something falls or flies.
 pub const FALLING: Duration = Duration::from_millis(16);
@@ -326,7 +329,7 @@ impl<S: Scene> Live<S> {
             _ if !is_seen => UNSEEN,
             Good::Never => FLYING,
             Good::Moving(_) if follows => FLYING,
-            Good::Moving(time) if self.pace > 0.02 => time.div_f32(self.pace.clamp(CALMLY, 1.)),
+            Good::Moving(time) if self.pace > 0.02 => time.div_f32(self.pace.clamp(CALMLY, 1.).sqrt()),
             Good::Moving(_) => STILL,
             Good::For(time) => time,
         }

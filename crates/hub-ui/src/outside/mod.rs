@@ -10,8 +10,8 @@ use std::{
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt, App, Context, Entity, Global, ObjectFit, Pixels, RenderImage, Size, Subscription, Task,
-    Window, WindowId, black, div, ease_in_out, img, linear_color_stop, linear_gradient, px,
+    Animation, AnimationExt, App, Context, Entity, Global, Hsla, ObjectFit, Pixels, RenderImage, Size, Subscription,
+    Task, Window, WindowId, black, div, ease_in_out, img, linear_color_stop, linear_gradient, px,
 };
 use hub_scenes::Stage;
 use uuid::Uuid;
@@ -62,7 +62,8 @@ pub struct Backdrop {
     wait: Duration,
     /// How far down the picture begins to melt, if it does not fill the window.
     melts: Option<Pixels>,
-    brightness: f32,
+    /// Lies over the top of the picture, so that the words in the title bar read well.
+    shade: Hsla,
     size: Size<Pixels>,
     painting: Task<()>,
     turning: Task<()>,
@@ -177,7 +178,7 @@ impl Backdrop {
             count: 0,
             wait: Duration::ZERO,
             melts: None,
-            brightness: 0.,
+            shade: black().opacity(0.14),
             size: Size::default(),
             painting: Task::ready(()),
             turning,
@@ -313,12 +314,6 @@ impl Backdrop {
         Lie { width, height, end, melts: self.melts.map(Pixels::as_f32), people }
     }
 
-    /// How dark it has to be under the title bar to read the words in it, from 0 to 1.
-    fn veil(&self) -> f32 {
-        const DARK_ENOUGH: f32 = 0.33;
-        (1. - DARK_ENOUGH / self.brightness.max(DARK_ENOUGH)).max(0.14)
-    }
-
     /// Prepares the glass for what there is to see.
     fn refocus(&mut self, wait: Duration, window: &mut Window, cx: &mut Context<Self>) {
         self.painting = cx.spawn_in(window, async move |this, cx| {
@@ -332,9 +327,9 @@ impl Backdrop {
             });
             let Ok(Some((picture, lie, size, turn))) = asked else { return };
             let painted = cx.background_executor().spawn(async move { frost(&picture, lie) });
-            let Frost { picture: glazed, foot, brightness } = painted.await;
+            let Frost { picture: glazed, foot, shade } = painted.await;
             this.update(cx, |this, cx| {
-                this.brightness = brightness;
+                this.shade = shade;
                 let mut old = cx.default_global::<Frosted>().0.remove(&this.window);
                 // Another picture melts softly into the place of the one before. The same one at another size is there.
                 let before =
@@ -387,13 +382,11 @@ impl Render for Backdrop {
                 false => layer.opacity(0.).into_any_element(),
             }
         });
-        let veil = self.veil();
-        // So that the words in the title bar read well.
-        const SHADE: f32 = 150.;
+        const SHADE: f32 = 128.;
         let shade = div().absolute().top_0().left_0().right_0().h(px(SHADE)).bg(linear_gradient(
             180.,
-            linear_color_stop(black().opacity(veil), TITLE_BAR / SHADE * 0.6),
-            linear_color_stop(black().opacity(0.), 1.),
+            linear_color_stop(self.shade, TITLE_BAR / SHADE * 0.6),
+            linear_color_stop(self.shade.opacity(0.), 1.),
         ));
         div()
             .absolute()
