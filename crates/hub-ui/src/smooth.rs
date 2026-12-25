@@ -14,7 +14,7 @@ use gpui_kit::{
     Length, Pixels, Size, Style, Window, div, point, px, relative,
 };
 
-use crate::motion::settle;
+use crate::{motion::settle, pull::pulls};
 
 /// Long enough to follow with the eyes, and short enough not to be waited for.
 const GLIDES: Duration = Duration::from_millis(180);
@@ -61,13 +61,16 @@ impl Smooth {
     }
 }
 
+/// The width of the window, and how often something in it was made wider or narrower.
+type Room = (Pixels, usize);
+
 #[derive(Clone, Copy)]
 struct Glide {
     from: Pixels,
     to: Pixels,
     since: Instant,
-    /// The width of the window, which changes heights at once.
-    window: Pixels,
+    /// How much room there was. A window or a list that people make wider changes heights at once.
+    room: Room,
 }
 
 impl Glide {
@@ -132,7 +135,7 @@ impl Element for Smooth {
                 (glide, glide)
             })
         });
-        let glide = glide.filter(|glide| glide.window == window.viewport_size().width && !cx.reduce_motion());
+        let glide = glide.filter(|glide| glide.room == room(window, cx) && !cx.reduce_motion());
         let moving = glide.is_some_and(|glide| !glide.is_there());
         if self.is_folded && !moving && glide.is_none_or(|glide| glide.to == px(0.)) {
             self.children.clear();
@@ -176,10 +179,10 @@ impl Element for Smooth {
         cx: &mut App,
     ) {
         let wanted = if self.is_folded { px(0.) } else { window.layout_bounds(laid.place).size.height };
-        let size = window.viewport_size().width;
+        let room = room(window, cx);
         if let Some(id) = id {
             let starts = window.with_element_state(id, |glide: Option<Option<Glide>>, _| {
-                let still = Glide { from: wanted, to: wanted, since: Instant::now(), window: size };
+                let still = Glide { from: wanted, to: wanted, since: Instant::now(), room };
                 let next = match glide.flatten() {
                     Some(glide) if laid.held && (glide.to - wanted).abs() > THERE => {
                         Glide { from: bounds.size.height, to: wanted, ..still }
@@ -218,6 +221,10 @@ impl Element for Smooth {
         let mask = laid.moving.then(|| mask(bounds, window));
         window.with_content_mask(mask, |window| laid.inside.paint(window, cx));
     }
+}
+
+fn room(window: &Window, cx: &App) -> Room {
+    (window.viewport_size().width, pulls(cx))
 }
 
 /// Cuts at the bottom only, because shadows and rings may stick out at the sides.

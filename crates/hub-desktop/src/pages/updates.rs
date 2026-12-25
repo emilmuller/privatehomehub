@@ -1,7 +1,7 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Div, SharedString, Window, div, px};
 use hub_app::{
-    Account, Loaded, Section, failure, online,
+    Account, Loaded, Part, Section, failure, online,
     words::{ago, capital, size},
 };
 use hub_client::{
@@ -18,8 +18,9 @@ use jiff::{Timestamp, tz::TimeZone};
 
 use crate::updates::{self, NewVersion};
 
-pub const UPDATES: Section =
-    Section::new("updates", "Updates", Icon::Refresh, |_, cx| cx.new(Updates::new).into()).setting();
+pub const UPDATES: Section = Section::new("updates", "Updates", Icon::Refresh, |_, cx| cx.new(Updates::new).into())
+    .setting()
+    .parts(&[Part::of("Install automatically", Icon::Refresh)]);
 
 /// The versions of the hub and of this app. They change by themselves, so this is mostly to see that all is well.
 pub struct Updates {

@@ -2,7 +2,7 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Entity, Focusable, SharedString, Window, div, px};
-use hub_app::{Account, Loaded, Section, failure, go_to};
+use hub_app::{Account, Loaded, Part, Section, failure, go_to};
 use hub_client::protocol::{Role, StartByItself};
 use hub_ui::{ActiveStyle, Button, Card, Choice, Icon, Notice, Picked, Tone, on_off, page, row, smooth};
 
@@ -15,7 +15,13 @@ use crate::{
 };
 
 pub const START_AND_LOCK: Section =
-    Section::new("start-and-lock", "Startup and lock", Icon::Lock, |_, cx| cx.new(StartAndLock::new).into()).setting();
+    Section::new("start-and-lock", "Startup and lock", Icon::Lock, |_, cx| cx.new(StartAndLock::new).into())
+        .setting()
+        .parts(&[
+            Part::of("Auto-lock", Icon::Lock),
+            Part::of("PIN", Icon::Lock),
+            Part::of("Sign-in on this computer", Icon::Lock),
+        ]);
 
 struct StartAndLock {
     /// Whether the app starts with the computer. Nothing if it cannot do that here.
