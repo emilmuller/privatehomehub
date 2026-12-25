@@ -988,11 +988,19 @@ impl Transcript {
         );
         let front = if running.is_some() {
             Light::new(("work-light", number), px(16.)).working(true).into_any_element()
-        } else if did().any(|step| step.state == StepState::Failed) {
+        } else if did().next_back().is_some_and(Step::has_failed) {
             Icon::Warning.size(px(16.)).text_color(c.waiting_text).into_any_element()
         } else {
             did().next_back().map_or(StepKind::Thinking, |step| step.kind).icon().size(px(16.)).into_any_element()
         };
+        // What went wrong on the way matters less once it goes on.
+        let failed = match (did().filter(|step| step.has_failed()).count(), did().count()) {
+            (0, _) => None,
+            (_, 1) => Some("Failed".into()),
+            (failed, _) => Some(format!("{failed} failed")),
+        };
+        let is_over = did().next_back().is_some_and(Step::has_failed);
+        let failed = failed.filter(|_| running.is_none()).map(|words| failure_note(words, is_over, cx));
         let (added, removed) = Changed::by(steps.iter()).lines();
         let live = awaited(steps)
             .map(|command| div().w_full().pl(px(26.)).pt(px(6.)).pb(px(6.)).child(terminal::live(&command, cx)));
@@ -1024,6 +1032,7 @@ impl Transcript {
                 None => div().text_body(&style).text_color(c.text_secondary).truncate().child(words).into_any_element(),
             })
             .children(changes::counts(added, removed, cx))
+            .children(failed)
             .child(
                 svg()
                     .path("icons/chevron-right.svg")
@@ -1165,7 +1174,7 @@ impl Transcript {
         if let Some(known) = self.written.get(&step.call).filter(|known| known.came == step.output) {
             return known.clone();
         }
-        let mut given = Given::of(&step.given);
+        let mut given = Given::of(step);
         given.codes = given.codes.into_iter().map(|(name, code)| (name, code.shortened())).collect();
         let is_there = !step.output.trim().is_empty();
         let output = is_there.then(|| Code::output(&step.given, &step.output).shortened());
@@ -1235,6 +1244,7 @@ impl Transcript {
             .text_color(c.text_secondary)
             .child(step.words())
             .children(changes::counts(added, removed, cx))
+            .children(step.has_failed().then(|| failure_note("Failed".into(), true, cx)))
             .when(has_more, |this| {
                 this.hover(|this| this.text_color(c.text)).on_click({
                     let call = step.call.clone();
@@ -1535,6 +1545,13 @@ fn shimmer(words: SharedString, cx: &App) -> impl IntoElement + use<> {
         .text_color(style.colors.text_tertiary)
         .min_w_0()
         .child(ShimmerText::new(words).highlight_color(bright).duration(std::time::Duration::from_millis(1800)))
+}
+
+/// Behind a step. Quiet if the AI went on and it worked in the end.
+fn failure_note(words: String, is_over: bool, cx: &App) -> impl IntoElement + use<> {
+    let style = cx.style();
+    let color = if is_over { style.colors.waiting_text } else { style.colors.text_tertiary };
+    div().flex_none().text_caption(&style).text_color(color).child(words)
 }
 
 fn aside(icon: Icon, words: SharedString, cx: &App) -> impl IntoElement + use<> {

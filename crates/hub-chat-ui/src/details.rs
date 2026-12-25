@@ -447,8 +447,10 @@ impl Details {
                     .flex_col()
                     .child(div().truncate().text_body(&style).child(hands::name(&computer.folder)))
                     .child(
+                        // Where it begins and how it ends say most.
                         div()
                             .truncate()
+                            .text_ellipsis_middle()
                             .text_caption(&style)
                             .text_color(if is_missing { c.critical } else { c.text_tertiary })
                             .child(note),

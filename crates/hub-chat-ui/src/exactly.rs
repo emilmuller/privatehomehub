@@ -7,7 +7,7 @@ use std::{
     rc::Rc,
 };
 
-use gpui_kit::component::input::{Editor, EditorState, LineDecoration, LineDecorationProvider, Position};
+use gpui_kit::component::input::{Editor, EditorState, LineDecoration, LineDecorationProvider, Position, TabSize};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, ClipboardItem, Context, Entity, SharedString, Window, div, px};
 use hub_local::{CodeEditor, code_editor};
@@ -36,20 +36,26 @@ struct Exactly {
 }
 
 pub fn open(step: &Step, window: &mut Window, cx: &mut App) {
-    let given = Given::of(&step.given);
+    let given = Given::of(step);
     let mut parts = given.codes.clone();
     if let [(name, _)] = &mut parts[..] {
         *name = step.kind.input_name().into();
     }
+    // The longest one is why somebody wants to see everything, unless something went wrong.
+    let mut shown = (0..parts.len()).max_by_key(|at| parts[*at].1.text.len()).unwrap_or(0);
     if !step.output.trim().is_empty() {
-        parts.push((step.kind.output_name().into(), Code::output(&step.given, &step.output)));
+        let output = Code::output(&step.given, &step.output);
+        if step.has_failed() || parts.get(shown).is_none_or(|(_, longest)| longest.text.len() <= output.text.len()) {
+            shown = parts.len();
+        }
+        parts.push((step.kind.output_name().into(), output));
     }
     let make = move |window: &mut Window, cx: &mut App| {
         let parts = parts.into_iter().map(|(name, code)| {
             let state = editor(&code, window, cx);
             (name, code, state)
         });
-        let view = Exactly { given, parts: parts.collect(), ..Exactly::default() };
+        let view = Exactly { given, parts: parts.collect(), shown, ..Exactly::default() };
         cx.new(|_| view)
     };
     open_beside(step.title.clone(), px(860.), make, window, cx);
@@ -116,6 +122,7 @@ fn editor(code: &Code, window: &mut Window, cx: &mut App) -> Entity<EditorState>
         // Other numbers than those of the file would be wrong.
         let state = state.line_number(code.language.is_some() && code.first_line == 1);
         let state = state.language(code.language.clone().unwrap_or_default());
+        let state = state.tab_size(TabSize { tab_size: code.indentation(), hard_tabs: false });
         let mut state = state.default_value(code.text.clone());
         if code.is_json() {
             state.set_highlighter_factory(json::highlighter(), cx);
@@ -169,7 +176,7 @@ impl Render for Exactly {
                 .h(px((lines as f32 + 2.) * 19.).clamp(px(120.), px(520.)))
                 .font_family(style.mono_font.clone())
                 .text_size(px(12.5));
-            div().rounded(px(10.)).overflow_hidden().bg(c.subtle_hover).px(px(6.)).py(px(6.)).child(editor)
+            div().rounded(px(10.)).overflow_hidden().bg(c.subtle_hover).py(px(6.)).child(editor)
         });
         div()
             .flex()

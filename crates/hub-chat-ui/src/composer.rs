@@ -442,14 +442,13 @@ impl Composer {
         div()
             .flex()
             .items_center()
-            .self_start()
             .max_w_full()
             .gap(px(8.))
             .h(px(30.))
             .px(px(11.))
             .rounded_full()
             .bg(c.selected)
-            .text_caption(&style)
+            .text_size(style.metrics.body - px(1.))
             .child(Icon::Folder.size(px(14.)).flex_none().text_color(c.accent_text))
             .child(div().truncate().text_color(c.text).child(name(&computer.folder)))
             .child(div().flex_none().text_color(c.text_secondary).child(place))
@@ -468,7 +467,7 @@ impl Composer {
             if at == 0 { one.heading("What the assistant can do without asking") } else { one }
         });
         let this = cx.weak_entity();
-        let trigger = Button::new("freedom", words).icon(icon).kind(Kind::Subtle).opens_menu();
+        let trigger = Button::new("freedom", words).icon(icon).kind(Kind::Subtle).small().opens_menu();
         menu("freedom-menu", trigger, Anchor::BottomLeft, options.collect(), move |index, _, cx| {
             let _ = this.update(cx, |_, cx| cx.emit(Said::Freely(LEVELS[index].0)));
         })
