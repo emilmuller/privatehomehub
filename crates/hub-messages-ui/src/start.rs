@@ -12,8 +12,8 @@ use hub_client::{
     protocol::{HubKey, chats::Contact},
 };
 use hub_ui::{
-    ActiveStyle, Asked, Avatar, Button, EmojiPicker, Field, Icon, Kind, Light, PickedEmoji, StyledText, close_dialog,
-    dialog_buttons, dialog_content, flyout, open_dialog, switch,
+    ActiveStyle, Asked, AssistantIcon, Avatar, Button, EmojiPicker, Field, Icon, Kind, PickedEmoji, StyledText,
+    close_dialog, dialog_buttons, dialog_content, flyout, open_dialog, switch,
 };
 use uuid::Uuid;
 
@@ -265,7 +265,9 @@ pub fn ai_switch<V: 'static, F: Fn(&mut V, bool, &mut Context<V>) + 'static>(
         .bg(c.subtle_hover)
         .border_1()
         .border_color(c.divider)
-        .child(div().pt(px(3.)).opacity(if on { 1. } else { 0.4 }).child(Light::new("ai-switch-light", px(24.))))
+        .child(
+            div().pt(px(3.)).opacity(if on { 1. } else { 0.4 }).child(AssistantIcon::new("ai-switch-light", px(24.))),
+        )
         .child(
             div()
                 .flex_1()

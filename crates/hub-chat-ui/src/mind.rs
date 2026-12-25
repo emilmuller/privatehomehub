@@ -26,9 +26,10 @@ use crate::{
     naming::Naming,
 };
 
-pub const MIND: Section =
-    Section::new("assistant-mind", "Assistant", Icon::Sparkle, |window, cx| cx.new(|cx| Mind::new(window, cx)).into())
-        .setting();
+pub const MIND: Section = Section::new("assistant-mind", "Assistant", Icon::Assistant, |window, cx| {
+    cx.new(|cx| Mind::new(window, cx)).into()
+})
+.setting();
 
 pub struct Mind {
     part: usize,

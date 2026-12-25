@@ -206,7 +206,7 @@ impl Finder {
             .is_some_and(|known| known.hits.iter().any(|hit| hit.title.to_lowercase() == words.to_lowercase()));
         let at = if is_said_to_somebody(&words) && !is_place { 0 } else { groups.len() };
         let ask = Hit {
-            icon: Icon::Sparkle,
+            icon: Icon::Assistant,
             color: Some(cx.style().colors.accent_text),
             title: format!("Ask your assistant: {words}").into(),
             note: "".into(),

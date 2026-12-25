@@ -8,7 +8,7 @@ use std::time::Duration;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Animation, AnimationElement, AnimationExt, App, Context, ElementId, Entity, SpringAnimation,
-    SpringAnimationElement, SpringConfig, Window, px,
+    SpringAnimationElement, SpringConfig, Window, anchored, px,
 };
 
 /// For what lights up under the pointer.
@@ -69,6 +69,13 @@ pub(crate) trait Late: IntoElement + 'static {
 }
 
 impl<E: IntoElement + 'static> Late for E {}
+
+/// Goes beside an SVG with a [`TimedTransformation`](gpui_kit::TimedTransformation), which the graphics card moves without
+/// anything being drawn again. A list that somebody scrolls keeps a picture of its rows, and nothing moves in a picture. It
+/// takes none of a row that has an anchored element in it, and this is an empty one.
+pub(crate) fn moves_in_lists() -> impl IntoElement {
+    anchored()
+}
 
 pub(crate) trait Opens: Rise {
     /// Comes out of whatever opened it, which is above it, or below it if it goes `up`.

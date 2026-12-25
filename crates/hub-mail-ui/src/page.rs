@@ -21,9 +21,9 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, AfterClick, Button, Edge, Field, Icon, Kind as Look, Light, Notice, Picked, Segmented, StyledText,
-    Tone, Toolbar, drag_area, menu, motion::Rise, open_menu, page_width, progress_ring, screen, share_ring, side,
-    side_heading, side_item, side_item_with, side_title, smooth, to_go_to, with_list,
+    ActiveStyle, AfterClick, AssistantIcon, Button, Edge, Field, Icon, Kind as Look, Notice, Picked, Segmented,
+    StyledText, Tone, Toolbar, drag_area, menu, motion::Rise, open_menu, page_width, progress_ring, screen, share_ring,
+    side, side_heading, side_item, side_item_with, side_title, smooth, to_go_to, with_list,
 };
 use jiff::ZonedDateTime;
 use uuid::Uuid;
@@ -1044,7 +1044,7 @@ impl MailPage {
                         .items_center()
                         .gap(px(8.))
                         .child(div().flex_1().min_w_0().truncate().text_body(&style).child(to))
-                        .when(draft.by_ai, |this| this.child(Icon::Sparkle.size(px(14.))))
+                        .when(draft.by_ai, |this| this.child(Icon::Assistant.size(px(14.))))
                         .child(
                             div()
                                 .flex_none()
@@ -1184,7 +1184,7 @@ impl MailPage {
             .items_center()
             .justify_center()
             .gap(px(10.))
-            .child(Light::new("mail-light", px(54.)))
+            .child(AssistantIcon::new("mail-light", px(54.)))
             .child(div().pt(px(12.)).text_title(&style).child(title))
             .child(div().text_body(&style).text_color(c.text_secondary).child(note))
             .children(answer.map(|answer| div().pt(px(6.)).child(answer)))

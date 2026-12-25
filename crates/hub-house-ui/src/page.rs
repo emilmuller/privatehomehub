@@ -180,7 +180,7 @@ impl HousePage {
                     "Some of our smart home devices aren't assigned to a room. Assign them based on their names.";
                 hub_chat_ui::ask(words.into(), cx);
             };
-            Button::new("sort", "Assign rooms with AI").icon(Icon::Sparkle).kind(Kind::Subtle).on_click(ask)
+            Button::new("sort", "Assign rooms with AI").icon(Icon::Assistant).kind(Kind::Subtle).on_click(ask)
         });
         // In the room itself, the page has its name.
         let name = (!is_alone).then(|| {

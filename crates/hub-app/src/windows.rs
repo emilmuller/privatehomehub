@@ -19,9 +19,9 @@ use gpui_kit::{
     Size, Subscription, Task, Window, WindowBounds, WindowId, canvas, div, point, px, size,
 };
 use hub_ui::{
-    ActiveStyle, Button, Faces, Icon, Light, Picked, Sign, Style, StyledText, app_window_options, drag_area, face_icon,
-    forget_window, has_material, keep_on_top, menu_layer, open_menu, set_corner, set_rail, set_strip, set_window_face,
-    set_window_icon, show_window_menu, smooth, window_buttons, window_menu_button,
+    ActiveStyle, AssistantIcon, Button, Faces, Icon, Picked, Sign, Style, StyledText, app_window_options, drag_area,
+    face_icon, forget_window, has_material, keep_on_top, menu_layer, open_menu, set_corner, set_rail, set_strip,
+    set_window_face, set_window_icon, show_window_menu, smooth, window_buttons, window_menu_button,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -1522,7 +1522,7 @@ pub fn frame(content: impl IntoElement, window: &Window, cx: &App) -> gpui_kit::
             .border_t_1()
             .border_color(c.divider)
             .text_caption(&style)
-            .child(Light::new("looking", px(10.)).working(true))
+            .child(AssistantIcon::new("looking", px(10.)).working(true))
             .child(div().min_w_0().truncate().child("Can't connect to your hub. Retrying…"))
     });
     plain_frame(content, window, cx).child(div().flex_none().w_full().child(smooth("hub-is-away").children(looking)))

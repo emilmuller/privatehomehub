@@ -174,7 +174,7 @@ impl Page {
         let ready = self.connected.ready().is_some();
         let has_code = self.has_code(cx);
         let code = way(
-            Icon::Sparkle,
+            Icon::Named("key"),
             "Connect with a code",
             "Enter the code the app shows. For newer apps and AI assistants.",
             cx,

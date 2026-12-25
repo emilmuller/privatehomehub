@@ -19,8 +19,8 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, Button, Edge, Field, Icon, Light, Picked, StyledText, Sure, open_menu, side, side_heading, side_item,
-    side_title, to_go_to,
+    ActiveStyle, AssistantIcon, Button, Edge, Field, Icon, Picked, StyledText, Sure, open_menu, side, side_heading,
+    side_item, side_title, to_go_to,
 };
 use jiff::ZonedDateTime;
 use uuid::Uuid;
@@ -278,7 +278,9 @@ impl Page {
         let is_new = !is_unfolded && chats.iter().any(|chat| self.assistant.read(cx).is_new(chat));
         let mark = match (first(ConversationState::Waiting), first(ConversationState::Working)) {
             (Some(_), _) => Some(div().size(px(8.)).rounded_full().bg(c.waiting).into_any_element()),
-            (_, Some(_)) => Some(Light::new(("project-light", number), px(12.)).working(true).into_any_element()),
+            (_, Some(_)) => {
+                Some(AssistantIcon::new(("project-light", number), px(12.)).working(true).into_any_element())
+            }
             _ => is_new.then(|| div().size(px(8.)).rounded_full().bg(c.accent).into_any_element()),
         };
         let group = SharedString::from(format!("project-{id}"));
@@ -388,7 +390,9 @@ impl Page {
         let number = id.as_u64_pair().1;
         let dot = |color| Some(div().flex_none().size(px(8.)).rounded_full().bg(color).into_any_element());
         let mark = match chat.state {
-            ConversationState::Working => Some(Light::new(("light", number), px(12.)).working(true).into_any_element()),
+            ConversationState::Working => {
+                Some(AssistantIcon::new(("light", number), px(12.)).working(true).into_any_element())
+            }
             ConversationState::Waiting => dot(c.waiting),
             ConversationState::Failed => {
                 Some(Icon::Warning.size(px(12.)).text_color(c.waiting_text).into_any_element())
@@ -800,7 +804,7 @@ pub fn find_everywhere(words: &str, cx: &mut App) -> Task<Vec<Hit>> {
     for chat in named(assistant, &words).take(4) {
         known.push(chat.id);
         let within = assistant.project_of(chat).map_or(note.clone(), |project| project.name.clone().into());
-        hits.push(hit(Icon::Sparkle, &chat.title, within, show(chat.id, None)));
+        hits.push(hit(Icon::Assistant, &chat.title, within, show(chat.id, None)));
     }
     let session = Account::session(cx);
     let asked = words.join(" ");
@@ -809,7 +813,7 @@ pub fn find_everywhere(words: &str, cx: &mut App) -> Task<Vec<Hit>> {
         for found in answer.await.unwrap_or_default() {
             if !known.contains(&found.id) && hits.len() < 8 {
                 let note = excerpt(&found.text, &words).0.into();
-                hits.push(hit(Icon::Sparkle, &found.title, note, show(found.id, found.part_id)));
+                hits.push(hit(Icon::Assistant, &found.title, note, show(found.id, found.part_id)));
             }
         }
         hits

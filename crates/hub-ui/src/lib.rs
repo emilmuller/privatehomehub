@@ -14,6 +14,7 @@
 //! To see the app in another light, start it with `HUB_THEME` set to `light` or `dark`. `HUB_STYLE` set to `windows`,
 //! `macos` or `gnome` shows how it looks on another system.
 
+mod assistant_icon;
 mod busy;
 mod button;
 mod choose;
@@ -34,7 +35,6 @@ mod glass;
 mod icon;
 mod icon_choice;
 mod lasso;
-mod light;
 pub mod live;
 pub mod motion;
 mod name;
@@ -59,6 +59,7 @@ mod tick;
 mod window;
 mod window_icon;
 
+pub use assistant_icon::AssistantIcon;
 pub use busy::{Busy, share_ring};
 pub use button::{Button, Kind, Link};
 pub use choose::{
@@ -86,7 +87,6 @@ pub use glass::{FLOATING_SHADOW, floating_sheet, glass, melt, pane, paper, sheet
 pub use icon::{Assets, Icon, logo};
 pub use icon_choice::{IconChoice, IconChosen, fitting_icon};
 pub use lasso::{Lasso, Lassoed, begin as begin_lasso, give_up as give_up_lasso, lasso, on_scrolled};
-pub use light::{Light, glow, shine};
 pub use name::{NameForm, ask_name};
 pub use on_photo::{OnPhoto, by_night, on_photo, over_photo};
 pub use outside::{Backdrop, Place, Scene, Sky, Weather};
