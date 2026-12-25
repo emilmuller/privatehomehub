@@ -15,7 +15,7 @@ use hub_client::protocol::{
 };
 use hub_ui::{
     ActiveStyle, Asked, Button, Field, Icon, Notice, StyledText, Sure, Tone, close_dialog, dialog_buttons, open_dialog,
-    pt, smooth,
+    smooth,
 };
 use uuid::Uuid;
 
@@ -23,16 +23,16 @@ use crate::post::Post;
 
 /// What stands on a conversation that has it.
 pub fn chip(label: &Label, cx: &App) -> gpui_kit::Div {
-    let tint = Tint::of(&label.color, &cx.style());
+    let style = cx.style();
+    let tint = Tint::of(&label.color, &style);
     div()
         .flex_none()
-        .max_w(px(110.))
+        .max_w(px(120.))
         .px(px(6.))
         .rounded(px(5.))
         .bg(tint.soft)
         .text_color(tint.text)
-        .text_size(pt(11.))
-        .line_height(pt(17.))
+        .text_fine(&style)
         .truncate()
         .child(label.name.clone())
 }

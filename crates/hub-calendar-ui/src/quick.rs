@@ -51,7 +51,7 @@ impl EventEmitter<QuickEvent> for Quick {}
 
 impl Quick {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let text = cx.new(|cx| InputState::new(window, cx).placeholder("Type a new event or task"));
+        let text = cx.new(|cx| InputState::new(window, cx).placeholder("New event or task"));
         cx.subscribe_in(&text, window, |this, _, event: &InputEvent, window, cx| match event {
             InputEvent::Change => this.read(false, window, cx),
             InputEvent::PressEnter { .. } => this.add(window, cx),
@@ -472,7 +472,7 @@ impl Render for Quick {
                                 .focus_bordered(false)
                                 .aria_label("Add an event or a task")
                                 .px(px(0.))
-                                .text_size(style.metrics.body),
+                                .letters(style.metrics.body),
                         ),
                     )
                     .when(is_understood, |this| {

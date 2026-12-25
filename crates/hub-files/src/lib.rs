@@ -38,8 +38,9 @@ mod upkeep;
 mod uploads;
 mod wall;
 
-use std::{collections::HashSet, path::PathBuf, sync::Arc, time::Duration};
+use std::{collections::HashSet, panic::AssertUnwindSafe, path::PathBuf, sync::Arc, time::Duration};
 
+use futures::FutureExt;
 use hub_blobs::{Key, Store};
 use hub_home::{Home, PrivateHomes, RestorePoints};
 use hub_homes::Homes;
@@ -197,7 +198,11 @@ where
     // Repeating the same complaint every minute would hide everything else.
     let mut last = None;
     loop {
-        let error = work().await.err().map(|error| error.to_string());
+        // A picture that makes one of these crash must not take the others along.
+        let error = match AssertUnwindSafe(async { work().await }).catch_unwind().await {
+            Ok(done) => done.err().map(|error| error.to_string()),
+            Err(_) => Some("it crashed".into()),
+        };
         if let Some(error) = error.as_ref().filter(|_| error != last) {
             tracing::error!("{what} failed: {error}");
         }

@@ -345,11 +345,11 @@ impl Designed {
     // Drawing
 
     /// Tells the page how it should look now, and what of it somebody sees.
-    fn fit(&mut self, place: Bounds<Pixels>, seen: Bounds<Pixels>, scale: f32, paper: Paper) {
+    fn fit(&mut self, place: Bounds<Pixels>, seen: Bounds<Pixels>, (scale, text): (f32, f32), paper: Paper) {
         self.place = place;
         let Some(page) = self.page.as_ref().filter(|_| !self.waits) else { return };
         let width = place.size.width.as_f32().max(80.);
-        let look = Look { width, scale, paper, hides_earlier: !self.shows_earlier };
+        let look = Look { width, scale, text, paper, hides_earlier: !self.shows_earlier };
         if self.look != Some(look) {
             self.look = Some(look);
             page.look(look);
@@ -422,6 +422,7 @@ impl Render for Designed {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
         let c = style.colors.clone();
+        let text = style.metrics.text;
         let is_sheet = self.is_sheet(cx);
         let night = c.on_pane(c.card);
         let (paper, ground) = match (is_sheet, style.dark && !self.is_bright) {
@@ -458,7 +459,7 @@ impl Render for Designed {
                 let (pointer, is_over) = (window.mouse_position(), area.is_hovered(window));
                 this.update(cx, |this, _| {
                     let has_moved = this.place != place;
-                    this.fit(place, seen, scale, paper);
+                    this.fit(place, seen, (scale, text), paper);
                     if has_moved {
                         this.moved(pointer, is_over);
                     }

@@ -353,7 +353,8 @@ A user interface crate depends on `hub-app` and `hub-ui` and exports a `Section`
 - `Section::finds` adds what only the app knows to the search for everything, such as chats, which the hub cannot read. The index of the hub finds the rest, `creates` says what Ctrl+N makes, and `reopens` brings back the smaller windows of a section, such as one chat, when the app starts again.
 - `failure(&error, cx)` turns an error into words and notices when the user was signed out. `words` also has dates and sizes.
 - `cx.style()` has the colours, sizes and fonts of the platform. Use them and the controls in `hub-ui` instead of your own, and add what is missing there, so that it exists once and suits Windows, macOS and GNOME.
-- Everyone can choose how large text is (`TextSize`), so a size of text or a line in the code goes through `pt`, and the height or width of what is around text through `high` and `wide`. `px` is for everything else.
+- Text has a name from the type ramp, such as `text_body`, and never a size of its own. What people read from beginning to end is `text_reading`, in a column no wider than `metrics.measure`. [reading.md](reading.md) has the rules and the research behind them, and `cargo test -p hub-wording` checks them.
+- Everyone can choose how large text is (`TextSize`) and in which font they read (`ReadingFont`), so the size of an icon beside text goes through `pt`, and the height or width of what is around text through `high` and `wide`. `px` is for everything else.
 - `PlaceSearch` finds a place on the map, and `SavedPlaces` offers those that are saved already below any field that asks for one.
 - `gpui-kit` brings the matching `gpui`. Never add `gpui` on its own.
 
@@ -390,6 +391,7 @@ Rules:
 
 - The administrator role only connects to the `postgres` database, never to `home` or a copy of it. Code left there could otherwise run with full rights.
 - Get connections to `home` from `Home::connection()`. It waits while a restore point is being made.
+- Every open connection is a process that takes a few megabytes, and a home has dozens of databases. So a connection is closed after two minutes (`provision.rs`), and opened again when it is needed. Only one that listens for changes stays open.
 - Migrations of `home` meet tables that may have changed on their own, so they check before they change.
 - Something private to one person never goes into `home`, because everyone's AI can read `home`. It belongs into that person's own database, which `hub_home::PrivateHomes::open` creates on first use and which looks and behaves like `home`. The AI then gets the connection of the person it works for and no other, so PostgreSQL enforces the privacy and not a prompt.
 - What only some people at home see goes into the database of their group, see [Who sees what](#who-sees-what).
@@ -639,6 +641,8 @@ On Windows the app asks Windows for the hubs it knows of instead of listening it
 A hub that cannot start writes the reason into `trouble.txt` in its data folder, because nobody reads the log of a program without a window. An app on the same computer finds it with `hub_client::local_trouble`.
 
 The log is in `logs` in the data folder, and the one of the keeper in `update-hub` next to the programs.
+
+What a part of the hub does in the background, such as fetching mail, is a job in `hub-server/src/jobs.rs`. `Hub::start` hands it over with `Jobs::keep`, under the name of the page in the app that it belongs to. After a crash the job starts again, first after a second and then after longer pauses, up to ten minutes. If it crashes three times in a row, the owner and the administrators see a notice on Home. So a job has to be able to start again: it reads what is left to do from its database, and it doesn't take anything out of its struct that it needs the next time. Work on many things, such as mailboxes, letters or photos, catches a crash for each of them, so that one bad photo doesn't stop the others.
 
 Only one hub can use a data folder. If the last one was killed, the next one finds its PostgreSQL still running, stops it and starts its own.
 

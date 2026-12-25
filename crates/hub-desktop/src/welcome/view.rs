@@ -3,7 +3,8 @@ use std::{collections::HashSet, time::Duration};
 use gpui_kit::component::input::InputContentType;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt, AnyElement, Context, Div, Entity, Pixels, SharedString, Window, div, px, relative,
+    Animation, AnimationExt, AnyElement, Context, Div, Entity, FontWeight, Pixels, SharedString, Window, div, px,
+    relative,
 };
 use hub_client::{
     Error, Hub,
@@ -717,8 +718,8 @@ pub(super) fn heading(title: impl Into<SharedString>, text: impl Into<SharedStri
         .flex_col()
         .gap(px(6.))
         .pb(px(6.))
-        .child(div().text_title(&style).text_size(pt(34.)).line_height(pt(40.)).child(title.into()))
-        .child(div().text_body(&style).text_size(pt(15.)).text_color(style.colors.text_secondary).child(text.into()))
+        .child(div().heading(&style, pt(34.)).font_weight(FontWeight::SEMIBOLD).child(title.into()))
+        .child(div().text_note(&style).child(text.into()))
 }
 
 /// Four bars that fill up as the password gets better.

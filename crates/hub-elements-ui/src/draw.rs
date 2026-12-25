@@ -82,8 +82,7 @@ impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
                 let text = with_figures(TextView::markdown(SharedString::from(path.to_owned()), text))
                     .selectable(true)
                     .style(look)
-                    .text_size(style.metrics.body)
-                    .line_height(pt(22.));
+                    .letters(style.metrics.body);
                 div().w_full().child(text).into_any_element()
             }
             Part::Row { parts } => {
@@ -409,7 +408,7 @@ fn words(text: &str, size: Size, color: Option<Color>, style: &Style) -> Div {
     let text = text.to_owned();
     let drawn = match size {
         Size::Small => div().text_caption(style),
-        Size::Normal => div().text_body(style).line_height(pt(22.)),
+        Size::Normal => div().text_body(style),
         Size::Heading => div().pt(px(10.)).text_subtitle(style),
         Size::Big => div().text_title(style),
     };

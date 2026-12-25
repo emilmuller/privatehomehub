@@ -6,7 +6,7 @@ use std::sync::{Arc, LazyLock};
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Div, SharedString, div, px};
 use hub_client::protocol::ai::computer::RunningCommand;
-use hub_ui::{ActiveStyle, AssistantIcon, Button, Icon, Kind, StyledText, high, pt, smooth};
+use hub_ui::{ActiveStyle, AssistantIcon, Button, Icon, Kind, StyledText, high, smooth};
 use regex::Regex;
 
 use crate::{
@@ -72,8 +72,7 @@ impl Page {
                     .flex_none()
                     .max_w(px(280.))
                     .truncate()
-                    .font_family(style.mono_font.clone())
-                    .text_size(pt(12.))
+                    .text_code(&style)
                     .text_color(c.text)
                     .child(SharedString::from(command.command.clone())),
             )

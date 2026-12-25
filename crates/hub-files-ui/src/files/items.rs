@@ -11,7 +11,7 @@ use gpui_kit::{
 use hub_app::{DraggedFiles, Loaded, OtherHomes, could_not_load, is_anything_done, undo, words};
 use hub_client::protocol::{Audience, File, FileKind, homes::FILES};
 use hub_ui::{
-    ActiveStyle, Edge, Field, FileIcon, Icon, Lasso, Lassoed, Picked, StyledText, begin_lasso, home_sign, lasso,
+    ActiveStyle, Edge, Field, FileIcon, Icon, Lasso, Lassoed, Picked, StyledText, begin_lasso, high, home_sign, lasso,
     open_menu, progress_ring, pull_edge, pulled, with_bar,
 };
 use uuid::Uuid;
@@ -34,7 +34,6 @@ use crate::{
     uploads::Target,
 };
 
-const HEAD: f32 = 28.;
 const EDGE: &str = "edge-of-column";
 /// What the name keeps, however wide the columns after it are.
 const LEAST_FOR_NAME: f32 = 220.;
@@ -537,7 +536,7 @@ impl Explorer {
         div()
             .flex()
             .flex_none()
-            .h(px(HEAD))
+            .h(high(28.))
             .px(px(16.))
             .border_b_1()
             .border_color(c.divider)

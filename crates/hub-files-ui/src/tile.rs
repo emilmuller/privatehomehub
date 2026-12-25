@@ -6,7 +6,7 @@ use gpui_kit::{
 };
 use hub_app::seen_by_icon;
 use hub_client::protocol::{Audience, WallPhoto};
-use hub_ui::{ActiveStyle, Icon, pt, ring_inside};
+use hub_ui::{ActiveStyle, Icon, StyledText, ring_inside};
 
 use crate::{chosen::choose_button, cover, motion::mix, pictures::Pictures};
 
@@ -123,9 +123,10 @@ impl RenderOnce for Inside {
                 .bg(Hsla { a: 0.62, ..black() })
                 .child(icon.size(px(12.)).plain().text_color(white()))
         };
+        let style = cx.style();
         let with_words = |icon: Icon, words: String| {
             badge(icon).w_auto().pl(px(7.)).pr(px(9.)).gap(px(4.)).child(
-                div().text_size(pt(11.5)).font_weight(gpui_kit::FontWeight::SEMIBOLD).text_color(white()).child(words),
+                div().text_fine(&style).font_weight(gpui_kit::FontWeight::SEMIBOLD).text_color(white()).child(words),
             )
         };
         div()
