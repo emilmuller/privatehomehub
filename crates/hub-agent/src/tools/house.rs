@@ -11,7 +11,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::{Failure, Job, Output, Request, Work};
+use super::{Failure, Job, Output, Request, Sent, Work};
 use crate::{account::Account, unasked::Back};
 
 pub const USE_DEVICES: &str = "use_devices";
@@ -170,6 +170,18 @@ impl Job for UseDevices {
             can_always: false,
             always: None,
         }))
+    }
+
+    async fn sent(work: &Work, input: &Self::Input) -> Result<Vec<Sent>, Failure> {
+        let plugins = &work.account.hub.plugins;
+        let abilities = plugins.abilities();
+        let plan = plan(&plugins.devices().await?, &input.orders)?;
+        let sent = plan.iter().filter_map(|(device, command)| {
+            let ability = abilities.iter().find(|ability| ability.plugin == device.plugin)?;
+            let what = format!("{}: {}", device.name, command.name);
+            (!ability.reaches.is_empty()).then(|| Sent { to: ability.reaches.join(", "), what })
+        });
+        Ok(sent.collect())
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {

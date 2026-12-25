@@ -74,7 +74,7 @@ impl Job for ReadLetter {
         }
         let place = Some(Thing::new(ThingKind::Chat, work.talk.shown.id));
         let mut paper: Paper = ask(account, "POST", "/papers".into(), Some(&NewPaper { files, place })).await?;
-        work.show_paper(paper.id);
+        work.show(|extras| extras.paper = Some(paper.id));
         let begun = tokio::time::Instant::now();
         while paper.state == PaperState::Reading && begun.elapsed() < PATIENCE {
             tokio::time::sleep(PAUSE).await;

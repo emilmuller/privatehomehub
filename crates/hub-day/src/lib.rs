@@ -62,8 +62,9 @@ const AT_ONCE: usize = 8;
 
 type Result<T> = anyhow::Result<T>;
 
-/// Asks a small model for somebody: what it is told, and the facts. None without an AI, or when it has no answer.
-pub type Ask = dyn Fn(Viewer, &'static str, String) -> BoxFuture<'static, Option<String>> + Send + Sync;
+/// Asks a small model for somebody: what this is for in words for people, what it is told, and the facts. None without an AI,
+/// or when it has no answer.
+pub type Ask = dyn Fn(Viewer, &'static str, &'static str, String) -> BoxFuture<'static, Option<String>> + Send + Sync;
 
 /// What this needs from the hub.
 pub struct Setup {
@@ -260,7 +261,11 @@ impl Days {
         let Some(turn) = self.turn(viewer.user, &question) else { return };
         let this = self.clone();
         tokio::spawn(async move {
-            let Some(answer) = (this.0.setup.ask)(viewer, nature::QUESTION, question).await else { return };
+            let Some(answer) =
+                (this.0.setup.ask)(viewer, "Read what new plans are about", nature::QUESTION, question).await
+            else {
+                return;
+            };
             let mut read = nature::answers(&words, &answer);
             // Whatever it left out is not asked for again and again.
             for words in words {
@@ -304,7 +309,8 @@ impl Days {
             return Ok(true);
         }
         let viewer = Viewer { user: asked.user, person: asked.person };
-        let Some(answer) = (self.0.setup.ask)(viewer, brief::QUESTION, facts.text()).await else { return Ok(false) };
+        let answer = (self.0.setup.ask)(viewer, "Summarized a day", brief::QUESTION, facts.text()).await;
+        let Some(answer) = answer else { return Ok(false) };
         let Some(brief) = facts.read(&answer) else {
             tracing::info!("The words for a day said something that is not in the facts, so they are not used");
             return Ok(false);

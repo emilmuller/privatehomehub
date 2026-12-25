@@ -10,7 +10,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
 
-use super::{Failure, Job, Output, Request, Work, cut, skill::Edit, skill::edited};
+use super::{Failure, Job, Output, Request, Sent, Work, cut, skill::Edit, skill::edited};
 use crate::{
     account::{Account, WorksFor},
     deeds::HubRequest,
@@ -296,6 +296,15 @@ impl Job for UsePlugin {
             can_always: !careful,
             always: None,
         }))
+    }
+
+    async fn sent(work: &Work, input: &Self::Input) -> Result<Vec<Sent>, Failure> {
+        let ability = ability(&work.account, input)?;
+        if ability.reaches.is_empty() {
+            return Ok(vec![]);
+        }
+        let what = format!("{}: {}", ability.name, serde_json::Value::from(input.input.clone()));
+        Ok(vec![Sent { to: ability.reaches.join(", "), what: super::first_words(&what, 500) }])
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
