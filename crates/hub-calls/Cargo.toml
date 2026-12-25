@@ -26,8 +26,10 @@ uuid.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
+futures.workspace = true
 hub-protocol.workspace = true
 hub-relay.workspace = true
+hub-release.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
 tracing-subscriber.workspace = true
 
