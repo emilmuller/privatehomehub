@@ -90,12 +90,8 @@ impl Setup {
             );
             let is_open = self.details.as_ref().is_some_and(|details| details.model == model.name);
             let name = model.name.clone();
-            let look = Button::icon_only(
-                ("details", index),
-                if is_open { Icon::ChevronUp } else { Icon::ChevronDown },
-                format!("Details for {name}"),
-            )
-            .on_click(cx.listener(move |this, _, window, cx| this.look_at(&name, window, cx)));
+            let look = Button::arrow_only(("details", index), is_open, format!("Details for {name}"))
+                .on_click(cx.listener(move |this, _, window, cx| this.look_at(&name, window, cx)));
             let front = AssistantIcon::new(("model", index), px(26.));
             let details = self.details.as_ref().filter(|_| is_open).map(|details| self.details(details, model, cx));
             div()

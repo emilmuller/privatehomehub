@@ -13,6 +13,7 @@ use std::{
 };
 
 use futures::TryStreamExt;
+use hub_home::Entry;
 use hub_protocol::{Face, FaceIn, Guess, InPhotos};
 use hub_vision::{Faces, Seen, Vector};
 use image::RgbImage;
@@ -193,6 +194,8 @@ impl Files {
             .bind(round)
             .execute(&self.0.pool)
             .await?;
+            let said = Entry::hub("faces", "Looked for people in photos").because("Someone turned on face recognition");
+            self.say(audience, said.counting(1, "photo", "photos")).await?;
         }
     }
 

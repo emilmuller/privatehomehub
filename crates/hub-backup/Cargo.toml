@@ -12,6 +12,7 @@ anyhow.workspace = true
 axum.workspace = true
 hub-blobs.workspace = true
 hub-files.workspace = true
+hub-home.workspace = true
 hub-internet.workspace = true
 hub-live.workspace = true
 hub-notice.workspace = true

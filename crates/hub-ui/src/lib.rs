@@ -93,7 +93,7 @@ pub use code_colors::code_colors;
 pub use code_field::CodeField;
 pub use colors::{Colors, contrast, legible};
 pub use copyable::Copyable;
-pub use details::DetailRows;
+pub use details::{DetailRows, Details};
 pub use dialog::{
     Asked, Sure, close_dialog, close_dialogs, dialog_buttons, dialog_content, dialog_room, open_beside, open_dialog,
     open_one_beside,
@@ -128,7 +128,7 @@ pub use outside::{Backdrop, Place, Scene, Sky, Weather};
 pub use page::{PAGE_WIDTH, heading, note_width, page, row};
 pub use painting::Painting;
 pub use parts::{
-    Card, Door, FRONT, Launcher, Notice, Tile, Tone, badge, details_row, front, head, name_and_time, plate,
+    Card, Door, FRONT, Launcher, Notice, Tile, Tone, badge, details_row, fold_arrow, front, head, name_and_time, plate,
     progress_ring, progress_ring_on, quiet_badge, sign, tile_words, two_lines, words_below,
 };
 pub use passing::passing;
@@ -142,7 +142,7 @@ pub use search::search_key;
 pub use shortcuts::{Shortcuts, key_caps, shortcut, show_shortcuts};
 pub use sign::Sign;
 pub use slider::Slider;
-pub use smooth::{Smooth, smooth};
+pub use smooth::{Branch, JustClosed, Smooth, branches, smooth};
 pub use style::{
     ActiveStyle, Appearance, Follows, Letters, Metrics, Outlook, Platform, READING_FONTS, ReadingFont, Style,
     StyledText, TextSize, font_for_pictures, has_scene, high, home_place, outlook, pt, set_night, set_place,

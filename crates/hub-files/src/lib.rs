@@ -45,7 +45,7 @@ use std::{collections::HashSet, panic::AssertUnwindSafe, path::PathBuf, sync::Ar
 use futures::FutureExt;
 use hub_blobs::{Key, Store};
 use hub_contacts::Contacts;
-use hub_home::{Home, PrivateHomes, RestorePoints};
+use hub_home::{Home, Journal, PrivateHomes, RestorePoints};
 use hub_homes::Homes;
 use hub_index::Index;
 use hub_live::Live;
@@ -89,6 +89,7 @@ struct Inner {
     /// What people say about files.
     said: Books,
     private_homes: PrivateHomes,
+    journal: Journal,
     restore_points: RestorePoints,
     eyes: search::Eyes,
     new_pictures: Notify,
@@ -136,6 +137,7 @@ impl Files {
         sqlx::migrate!().run(&pool).await?;
         tree::begin_era(&pool, era).await?;
         let said = Books::open(pool.clone(), homes.clone(), live.clone(), ALBUMS).await?;
+        let journal = Journal::new(home.clone(), private_homes.clone());
         Ok(Self(Arc::new(Inner {
             pool,
             era,
@@ -150,6 +152,7 @@ impl Files {
             homes,
             said,
             private_homes,
+            journal,
             restore_points,
             eyes: search::Eyes::new(models),
             new_pictures: Notify::new(),

@@ -1,7 +1,7 @@
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, SharedString, Window, div, px};
+use gpui_kit::{AnyElement, App, ElementId, Role, SharedString, Window, div, px};
 
-use crate::{ActiveStyle, StyledText};
+use crate::{ActiveStyle, StyledText, fold_arrow, high, smooth};
 
 /// Wide enough for the longest of [`DetailRows`]' own names.
 const NAMES: f32 = 84.;
@@ -71,6 +71,65 @@ impl DetailRows {
             self.rows.push((name.into(), all));
         }
         self
+    }
+}
+
+/// The last line of a [`Card`](crate::Card) without an edge, for something that the hub does by itself: when, for how long,
+/// how it is protected and what leaves the home. It is closed until somebody asks, so the page stays short.
+#[derive(IntoElement)]
+pub struct Details {
+    id: ElementId,
+    name: SharedString,
+    rows: DetailRows,
+    is_alone: bool,
+}
+
+impl Details {
+    pub fn new(id: impl Into<ElementId>, rows: DetailRows) -> Self {
+        Self { id: id.into(), name: "Details".into(), rows, is_alone: false }
+    }
+
+    /// For a card that has nothing else in it, so that people know what the details are about.
+    pub fn alone(mut self, name: impl Into<SharedString>) -> Self {
+        (self.name, self.is_alone) = (name.into(), true);
+        self
+    }
+}
+
+impl RenderOnce for Details {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let opened = window.use_keyed_state((self.id.clone(), "open"), cx, |_, _| false);
+        let is_open = *opened.read(cx);
+        let style = cx.style();
+        let c = &style.colors;
+        let line = div()
+            .id("line")
+            .role(Role::Button)
+            .aria_label(self.name.clone())
+            .aria_expanded(is_open)
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .min_h(high(40.))
+            .px(px(20.))
+            .text_body(&style)
+            .text_color(c.text_secondary)
+            .hover(|this| this.bg(c.subtle_hover))
+            .active(|this| this.bg(c.subtle_pressed))
+            .on_click(move |_, _, cx| {
+                opened.update(cx, |is_open, cx| {
+                    *is_open = !*is_open;
+                    cx.notify();
+                });
+            })
+            .child(fold_arrow(is_open, px(14.), cx))
+            .child(self.name);
+        let rows = div().pl(px(42.)).pr(px(20.)).pt(px(2.)).pb(px(16.)).child(self.rows);
+        div()
+            .id(self.id)
+            .when(!self.is_alone, |this| this.border_t_1().border_color(c.divider))
+            .child(line)
+            .child(smooth("rows").children(is_open.then_some(rows)))
     }
 }
 

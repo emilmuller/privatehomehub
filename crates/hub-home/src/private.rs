@@ -86,7 +86,7 @@ impl PrivateHomes {
 
     async fn prepare(&self, user: Uuid, database: &AccountDatabase<'_>) -> Result<PrivateHome> {
         let (its, admin) = database.with_admin();
-        let restore_points = RestorePoints::new(admin.clone(), its);
+        let restore_points = RestorePoints::new(admin.clone(), its, &self.live, To::User(user));
         restore_points.clean_up().await?;
         let home = Home::open(database.pool(), &restore_points, &self.live, To::User(user)).await?;
         let audience = if self.circles.is_there(user) { Audience::Circle(user) } else { Audience::Private };
