@@ -5,7 +5,7 @@ use std::{rc::Rc, time::Duration};
 use futures::future::join_all;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, App, Context, Div, Entity, Focusable, MouseButton, SharedString, Stateful, StyleRefinement,
+    Anchor, AnyElement, App, Context, Div, Entity, Focusable, KeyDownEvent, MouseButton, SharedString, Stateful, StyleRefinement,
     Task, Window, div, px,
 };
 use hub_app::{
@@ -21,9 +21,9 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, AfterClick, Button, Edge, Icon, Kind, Notice, Picked, Scrolls, Segmented, Side, StyledText, Tone,
-    Toolbar, close_list, list_folds, list_room, menu, open_menu, over_photo, progress_ring, region, screen, side,
-    side_heading, side_item, side_item_with, side_title, with_list,
+    ActiveStyle, AfterClick, Button, Edge, Icon, Kind, ListKey, ListKeys, Notice, Picked, Rows, Scrolls, Segmented,
+    Side, StyledText, Tone, Toolbar, close_list, list_folds, list_room, menu, open_menu, over_photo, progress_ring,
+    region, screen, side, side_heading, side_title, with_list,
 };
 use jiff::Timestamp;
 use serde_json::json;
@@ -71,6 +71,7 @@ pub struct WeatherPage {
     is_busy: bool,
     /// The sky over the place that is shown, with everything in front of it.
     stage: Entity<Stage>,
+    keys: ListKeys,
     _clock: Task<()>,
 }
 
@@ -154,6 +155,7 @@ impl WeatherPage {
             trouble: None,
             is_busy: false,
             stage,
+            keys: ListKeys::new(cx),
             _clock: every_minute(cx),
         }
     }
@@ -193,7 +195,43 @@ impl WeatherPage {
 
     fn go(&mut self, place: Option<Location>, cx: &mut Context<Self>) {
         self.showing = place;
+        self.keys.reveal();
         cx.notify();
+    }
+
+    /// Up and down go from place to place, left and right through the hours.
+    fn on_key(&mut self, key: &ListKey, window: &mut Window, cx: &mut Context<Self>) {
+        let all = self.all();
+        match key {
+            ListKey::Select(at) => self.go(all.get(*at).and_then(|spot| spot.place.clone()), cx),
+            ListKey::Open(_) => self.take_keys(window, cx),
+            ListKey::Delete(at) => {
+                if let Some(spot) = all.get(*at).filter(|spot| spot.place.is_some()) {
+                    self.remove(spot, cx);
+                }
+            }
+            ListKey::Fold(_) => self.stage.update(cx, |stage, cx| stage.step(-1, cx)),
+            ListKey::Unfold(_) => self.stage.update(cx, |stage, cx| stage.step(1, cx)),
+            ListKey::Close => self.stage.update(cx, |stage, cx| stage.go(None, cx)),
+            ListKey::Rename(_) => {}
+        }
+    }
+
+    /// What the list and the sky leave.
+    fn on_other_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let is_in_list = self.keys.is_focused(window);
+        match event.keystroke.key.as_str() {
+            "space" if is_in_list => self.stage.update(cx, |stage, cx| stage.play(cx)),
+            to @ ("up" | "down") if !is_in_list => {
+                let all = self.all();
+                let at = all.iter().position(|spot| is_same(spot.place.as_ref(), self.showing.as_ref())).unwrap_or(0);
+                let to = if to == "up" { at.saturating_sub(1) } else { (at + 1).min(all.len() - 1) };
+                self.keys.focus(window, cx);
+                self.go(all[to].place.clone(), cx);
+            }
+            _ => return,
+        }
+        cx.stop_propagation();
     }
 
     fn here(&self, all: &[Spot]) -> Option<Spot> {
@@ -339,18 +377,15 @@ impl WeatherPage {
         let item = match weather {
             Some(hour) => {
                 let icon = words::icon(hour.sky, hour.night).size(px(18.));
-                side_item_with(id, icon, spot.name.clone(), degrees, is_here, cx)
+                self.keys.item_with(id, icon, spot.name.clone(), degrees, is_here, cx)
             }
             None => {
                 let icon = if spot.place.is_none() { Icon::Home } else { Icon::Place };
-                side_item(id, icon, spot.name.clone(), None, is_here, cx)
+                self.keys.item(id, icon, spot.name.clone(), is_here, cx)
             }
         };
         let place = spot.place.clone();
-        let item = item.on_click(cx.listener(move |this, _, window, cx| {
-            this.take_keys(window, cx);
-            this.go(place.clone(), cx);
-        }));
+        let item = item.on_click(cx.listener(move |this, _, _, cx| this.go(place.clone(), cx)));
         let (options, on_pick) = Self::deeds(spot, cx);
         if options.is_empty() {
             return item;
@@ -420,9 +455,15 @@ impl WeatherPage {
 
     fn places(&self, all: &[Spot], window: &Window, cx: &mut Context<Self>) -> Div {
         let items: Vec<_> = all.iter().enumerate().map(|(at, spot)| self.item(at, spot, cx)).collect();
+        let at = all.iter().position(|spot| is_same(spot.place.as_ref(), self.showing.as_ref()));
+        let names: Vec<_> = all.iter().map(|spot| spot.name.clone()).collect();
+        let rows = Rows::new(all.len(), at).named(move |row, _| names[row].clone());
+        let on_key = cx.listener(Self::on_key);
         div().size_full().flex().flex_col().child(side_title("Weather", div(), window, cx)).child(
-            div()
+            self.keys
+                .around(div(), rows, move |key, window, cx| on_key(&key, window, cx))
                 .id("weather-places")
+                .track_scroll(self.keys.scroll())
                 .flex()
                 .flex_col()
                 .flex_1()
@@ -605,6 +646,7 @@ impl Render for WeatherPage {
         div()
             .relative()
             .size_full()
+            .on_key_down(cx.listener(Self::on_other_key))
             .bg(cx.style().colors.pane)
             .children(sky.map(|sky| div().absolute().inset_0().child(sky)))
             .child(whole)

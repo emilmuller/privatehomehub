@@ -1,4 +1,5 @@
 use std::{
+    cmp::Ordering,
     collections::HashMap,
     rc::Rc,
     time::{Duration, Instant},
@@ -18,9 +19,10 @@ use gpui_kit::component::time_field::{HourCycle, TimePrecision};
 use gpui_kit::component::{Selectable, Sizable};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnimationExt, AnyElement, App, Bounds, ClickEvent, Div, ElementId, Entity, EntityId, Font, FontWeight,
-    Global, Hsla, MouseButton, Pixels, Point, Role, SharedString, SpringAnimation, TextRun, Toggled, Window, WindowId,
-    anchored, canvas, deferred, div, point, px, transparent_black,
+    Anchor, AnimationExt, AnyElement, App, Bounds, ClickEvent, Context, Div, ElementId, Entity, EntityId, Font,
+    FontWeight, Global, Hitbox, HitboxBehavior, Hsla, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Pixels, PlatformInput, Point, Role, SharedString, SpringAnimation, TextRun, Toggled, WeakEntity, Window,
+    WindowId, anchored, canvas, deferred, div, point, px, transparent_black,
 };
 use uuid::Uuid;
 
@@ -274,10 +276,17 @@ const SAME_PRESS: Duration = Duration::from_millis(400);
 
 impl RenderOnce for Menu {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let spot = window.use_keyed_state((self.id.clone(), "spot"), cx, |_, _| Bounds::<Pixels>::default());
+        let spot = window.use_keyed_state((self.id.clone(), "spot"), cx, |window, cx: &mut Context<Spot>| {
+            let (here, id) = (cx.weak_entity(), window.window_handle().window_id());
+            cx.default_global::<Spots>().0.push((id, here));
+            Spot::default()
+        });
         let (from, id) = (spot.entity_id(), window.window_handle().window_id());
         let is_open = cx.try_global::<OpenMenus>().and_then(|menus| menus.open.get(&id)?.from) == Some(from);
         let Self { anchor, options, selected, on_pick, wide, .. } = self;
+        // A choice is about a setting, and not what can be done with a row.
+        let offers = (!wide).then(|| (options.clone(), on_pick.clone()));
+        spot.update(cx, |spot, _| spot.offers = offers);
         let open = {
             let spot = spot.clone();
             Rc::new(move |by_key: bool, window: &mut Window, cx: &mut App| {
@@ -287,7 +296,7 @@ impl RenderOnce for Menu {
                 if menus.closed.take().is_some_and(|closed| is_same_press(&closed)) {
                     return;
                 }
-                let place = Place::By { target: *spot.read(cx), anchor, wide };
+                let place = Place::By { target: spot.read(cx).bounds, anchor, wide };
                 let at = by_key.then(|| selected.unwrap_or(0));
                 let menu = OpenMenu::new(place, options.clone(), on_pick.clone());
                 put_up(OpenMenu { at, selected, from: Some(from), ..menu }, window, cx);
@@ -300,7 +309,7 @@ impl RenderOnce for Menu {
             .when(wide, |this| this.w_full())
             .child((self.trigger)(is_open))
             .child(
-                canvas(move |bounds, _, cx| spot.update(cx, |spot, _| *spot = bounds), |_, (), _, _| {})
+                canvas(move |bounds, _, cx| spot.update(cx, |spot, _| spot.bounds = bounds), |_, (), _, _| {})
                     .absolute()
                     .inset_0(),
             )
@@ -312,6 +321,75 @@ impl RenderOnce for Menu {
                 }
             })
     }
+}
+
+/// Where a [`Menu`] is, and what it offers.
+#[derive(Default)]
+struct Spot {
+    bounds: Bounds<Pixels>,
+    offers: Option<(Vec<Picked>, OnPick)>,
+}
+
+/// Those of every window. One that is no longer drawn is gone by itself.
+#[derive(Default)]
+struct Spots(Vec<(WindowId, WeakEntity<Spot>)>);
+
+impl Global for Spots {}
+
+/// Goes into a row that has three dots, as a child of it. A right click anywhere on the row then offers what they do.
+pub fn dots_for_right_click() -> impl IntoElement {
+    let paint = |bounds: Bounds<Pixels>, hitbox: Hitbox, window: &mut Window, _: &mut App| {
+        window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+            if !phase.bubble() || event.button != MouseButton::Right || !hitbox.is_hovered(window) {
+                return;
+            }
+            let here = window.window_handle().window_id();
+            let spots = &mut cx.default_global::<Spots>().0;
+            spots.retain(|(_, spot)| spot.upgrade().is_some());
+            let spots: Vec<_> = spots.iter().filter(|(id, _)| *id == here).filter_map(|(_, spot)| spot.upgrade()).collect();
+            let spots = spots.iter().map(|spot| spot.read(cx));
+            let inside = spots.filter(|spot| spot.offers.is_some() && bounds.contains(&spot.bounds.center()));
+            // They are at the end of the row.
+            let dots = inside.max_by(|one, other| one.bounds.left().partial_cmp(&other.bounds.left()).unwrap_or(Ordering::Equal));
+            if let Some((options, on_pick)) = dots.and_then(|spot| spot.offers.clone()) {
+                cx.stop_propagation();
+                put_up(OpenMenu::new(Place::At(event.position), options, on_pick), window, cx);
+            }
+        });
+    };
+    canvas(|bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal), paint).absolute().inset_0()
+}
+
+/// Whether these keys open the menu of what the keyboard is on.
+pub(crate) fn is_for_menu(keys: &Keystroke) -> bool {
+    match keys.key.as_str() {
+        "menu" => true,
+        "f10" => keys.modifiers.shift,
+        _ => false,
+    }
+}
+
+/// Clicks on something with the right button for those who use the keyboard, and goes to the first entry of its menu.
+pub(crate) fn right_click(on: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+    let position = point(on.left() + px(24.).min(on.size.width / 2.), on.center().y);
+    window.defer(cx, move |window, cx| {
+        let (before, button, modifiers) = (window.mouse_position(), MouseButton::Right, Modifiers::default());
+        let id = window.window_handle().window_id();
+        let turns = |cx: &mut App| cx.default_global::<OpenMenus>().turns;
+        let known = turns(cx);
+        let down = MouseDownEvent { button, position, modifiers, click_count: 1, first_mouse: false };
+        window.dispatch_event(PlatformInput::MouseDown(down), cx);
+        window.dispatch_event(PlatformInput::MouseUp(MouseUpEvent { button, position, modifiers, click_count: 1 }), cx);
+        // The pointer has not moved.
+        let back = MouseMoveEvent { position: before, pressed_button: None, modifiers };
+        window.dispatch_event(PlatformInput::MouseMove(back), cx);
+        if turns(cx) != known
+            && let Some(menu) = cx.global_mut::<OpenMenus>().open.get_mut(&id)
+        {
+            menu.at = Some(0);
+            window.refresh();
+        }
+    });
 }
 
 /// The same list at some place on the window, for a right click. `on_close` is called when it should go away, also after

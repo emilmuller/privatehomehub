@@ -7,9 +7,9 @@ use gpui_kit::{AnyElement, App, ClickEvent, Context, Div, Entity, MouseButton, S
 use hub_app::{Account, Hit, Loaded, could_not_load, go_to, keep_in};
 use hub_client::protocol::house::{Device, DeviceKind};
 use hub_ui::{
-    ActiveStyle, AfterClick, Button, Edge, Icon, Kind, Scrolls, Side, StyledText, Toolbar, Turn, list_room,
-    motion::Rise, page_width, paper, progress_ring, screen, side, side_heading, side_item, side_title, smooth,
-    with_list,
+    ActiveStyle, AfterClick, Button, Edge, Icon, Kind, ListKey, ListKeys, Scrolls, Side, StyledText, Toolbar, Turn,
+    list_room, motion::Rise, page_width, paper, progress_ring, screen, side, side_heading, side_icon, side_item,
+    side_title, smooth, with_list,
 };
 
 use crate::{
@@ -85,31 +85,48 @@ pub struct HousePage {
     with_hidden: bool,
     /// Where somebody wanted to see the rest too.
     unfolded: HashSet<Option<String>>,
+    keys: ListKeys,
 }
 
 impl HousePage {
     pub fn of(window: &mut Window, cx: &mut App) -> Entity<Self> {
-        keep_in(window, cx, |_, cx| {
+        keep_in(window, cx, |window, cx| {
             let house = House::of(cx);
             cx.observe(&house, |_, _, cx| cx.notify()).detach();
-            Self { house, room: None, with_hidden: false, unfolded: HashSet::new() }
+            let keys = ListKeys::new(cx);
+            keys.focus(window, cx);
+            Self { house, room: None, with_hidden: false, unfolded: HashSet::new(), keys }
         })
     }
 
     fn go(&mut self, room: Option<String>, cx: &mut Context<Self>) {
         self.room = room;
+        self.keys.reveal();
         cx.notify();
     }
 
     fn list(&self, rooms: &[Room<'_>], hidden: usize, window: &Window, cx: &mut Context<Self>) -> Side {
-        let all = side_item("everything", Icon::Named("smart-home"), "All devices", None, self.room.is_none(), cx)
+        const ALL: &str = "All devices";
+        let all = self
+            .keys
+            .item("everything", Icon::Named("smart-home"), ALL, self.room.is_none(), cx)
             .on_click(cx.listener(|this, _, _, cx| this.go(None, cx)));
+        let named = rooms.iter().filter_map(|room| room.name).map(|name| (Some(name.to_owned()), name.to_owned().into()));
+        let rows = std::iter::once((None, ALL.into())).chain(named).collect();
+        let on_key = cx.listener(|this, key: &ListKey<Option<String>>, window, cx| match key {
+            ListKey::Select(room) => this.go(room.clone(), cx),
+            // On to the devices.
+            ListKey::Open(_) => window.focus_next(cx),
+            _ => {}
+        });
         let items =
             rooms.iter().filter_map(|room| Some((room.name?, room))).enumerate().map(|(index, (name, room))| {
                 let count = room.warmth.as_ref().map(|(value, unit)| words::measure(*value, Some(unit)).into());
                 let to = name.to_owned();
                 let is_here = self.room.as_deref() == Some(name);
-                side_item(("room", index), sign_of(name), name.to_owned(), count, is_here, cx)
+                let front = side_icon(sign_of(name), is_here, cx);
+                self.keys
+                    .item_with(("room", index), front, name.to_owned(), count, is_here, cx)
                     .on_click(cx.listener(move |this, _, _, cx| this.go(Some(to.clone()), cx)))
             });
         let items: Vec<_> = items.collect();
@@ -125,8 +142,10 @@ impl HousePage {
             }))
         });
         let content = div().size_full().flex().flex_col().child(side_title(HOUSE.name, div(), window, cx)).child(
-            div()
+            self.keys
+                .over(div(), rows, Some(&self.room), move |key, window, cx| on_key(&key, window, cx))
                 .id("house-rooms")
+                .track_scroll(self.keys.scroll())
                 .flex()
                 .flex_col()
                 .flex_1()

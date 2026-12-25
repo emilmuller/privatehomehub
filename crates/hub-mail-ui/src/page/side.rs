@@ -3,6 +3,8 @@
 use super::*;
 use crate::labels;
 
+const INBOX: Place = Place::Inbox(Some(Kind::ForYou));
+
 /// Does this with what somebody drops here.
 fn takes(item: Stateful<Div>, change: Change, cx: &mut Context<MailPage>) -> Stateful<Div> {
     item.drag_over::<DraggedMail>(|this, _, _, cx| this.bg(cx.style().colors.accent.opacity(0.18))).on_drop(
@@ -26,10 +28,11 @@ impl MailPage {
                 (here, place) => here == Here::In(place) && !is_searching,
             };
             let mailbox = self.mailbox;
-            let item =
-                side_item(name, icon, name, count, is_here, cx).on_click(cx.listener(move |this, _, window, cx| {
+            let item = self.place_item(name, side_icon(icon, is_here, cx), name, count, is_here, cx).on_click(
+                cx.listener(move |this, _, window, cx| {
                     this.go_to(Here::In(place), mailbox, window, cx);
-                }));
+                }),
+            );
             let taken = match place {
                 Place::Inbox(_) => Change::Move(FolderRole::Inbox),
                 Place::ToAnswer => Change::ToAnswer(true),
@@ -44,7 +47,7 @@ impl MailPage {
         let of_writing = |here: Here, name: &'static str, icon: Icon, count: usize, cx: &mut Context<Self>| {
             let mailbox = self.mailbox;
             let is_here = self.here == here && !is_searching;
-            side_item(name, icon, name, number(count as u32), is_here, cx)
+            self.place_item(name, side_icon(icon, is_here, cx), name, number(count as u32), is_here, cx)
                 .on_click(cx.listener(move |this, _, window, cx| this.go_to(here, mailbox, window, cx)))
         };
         let snoozed = item(Place::Snoozed, None, cx)
@@ -58,12 +61,12 @@ impl MailPage {
         // Drawn a little larger than the icons below it, in the same room.
         let face = HomeAssistant::face("mail-assistant-face", px(20.), cx);
         let face = div().flex().flex_none().items_center().justify_center().size(px(16.)).child(face);
-        let assistant =
-            side_item_with("mail-assistant", face, HomeAssistant::name(cx), number(questions as u32), is_here, cx)
-                .on_click(cx.listener(move |this, _, window, cx| this.go_to(Here::Assistant, mailbox, window, cx)));
+        let assistant = self
+            .place_item("mail-assistant", face, HomeAssistant::name(cx), number(questions as u32), is_here, cx)
+            .on_click(cx.listener(move |this, _, window, cx| this.go_to(Here::Assistant, mailbox, window, cx)));
         let main = [
             Some(assistant),
-            Some(item(Place::Inbox(Some(Kind::ForYou)), number(counts.for_you), cx)),
+            Some(item(INBOX, number(counts.for_you), cx)),
             Some(item(Place::ToAnswer, number(counts.to_answer), cx)),
             Some(item(Place::Flagged, None, cx)),
             Some(snoozed),
@@ -75,6 +78,13 @@ impl MailPage {
             Some(item(Place::Spam, None, cx)),
             Some(item(Place::Trash, None, cx)),
         ];
+        let mut rows: Vec<(Here, SharedString)> = vec![(Here::Assistant, HomeAssistant::name(cx).into())];
+        let of_place = |place: Place| (Here::In(place), words::place(place).0.into());
+        rows.extend([INBOX, Place::ToAnswer, Place::Flagged, Place::Snoozed].map(of_place));
+        rows.push((Here::Drafts, "Drafts".into()));
+        rows.extend((scheduled > 0 || self.here == Here::Scheduled).then(|| (Here::Scheduled, "Scheduled".into())));
+        rows.extend([Place::Sent, Place::Archive, Place::Spam, Place::Trash].map(of_place));
+        rows.extend(labels.iter().map(|label| (Here::In(Place::Label(label.id)), label.name.clone().into())));
         let labels: Vec<_> = labels.iter().map(|label| self.label(label, is_searching, cx)).collect();
         let boxes: Vec<_> = mailboxes.iter().map(|mailbox| self.mailbox(mailbox, mailboxes.len() > 1, cx)).collect();
         // The folders of the one that is picked, or of the only one. Those that are labels are there already.
@@ -84,6 +94,9 @@ impl MailPage {
         };
         let folders = picked.map(|mailbox| {
             let own = mailbox.folders.iter().filter(|folder| folder.role.is_none() && folder.label.is_none());
+            let own: Vec<&Folder> = own.collect();
+            rows.extend(own.iter().map(|folder| (Here::In(Place::Folder(folder.id)), folder.name.clone().into())));
+            let own = own.into_iter();
             own.map(|folder| self.folder(folder, is_searching, cx)).collect::<Vec<_>>()
         });
         let folders = folders.filter(|folders| !folders.is_empty());
@@ -115,9 +128,18 @@ impl MailPage {
                 Button::icon_only("write", Icon::Compose, "New email")
                     .on_click(cx.listener(|this, _, window, cx| this.write_new(window, cx))),
             );
+        // All parts of the inbox are one place here.
+        let here = match self.here {
+            Here::In(Place::Inbox(_)) => Here::In(INBOX),
+            here => here,
+        };
+        let on_key = cx.listener(Self::on_place_key);
+        let on_key = move |key: ListKey<Here>, window: &mut Window, cx: &mut App| on_key(&key, window, cx);
         let content = div().size_full().flex().flex_col().child(side_title(MAIL.name, tools, window, cx)).child(
-            div()
+            self.places
+                .over(div(), rows, Some(&here).filter(|_| !is_searching), on_key)
                 .id("mail-places")
+                .track_scroll(self.places.scroll())
                 .flex_1()
                 .min_h_0()
                 .scrolls()
@@ -141,13 +163,51 @@ impl MailPage {
         side("mail-places", Edge::Left, PLACES, content, cx)
     }
 
+    /// One of the places, which are gone through with the arrow keys.
+    fn place_item(
+        &self,
+        id: impl Into<ElementId>,
+        front: impl IntoElement,
+        name: impl Into<SharedString>,
+        count: Option<SharedString>,
+        is_here: bool,
+        cx: &App,
+    ) -> Stateful<Div> {
+        self.places.item_with(id, front, name, count, is_here, cx)
+    }
+
+    fn on_place_key(&mut self, key: &ListKey<Here>, window: &mut Window, cx: &mut Context<Self>) {
+        let label = |here: &Here, cx: &App| match here {
+            Here::In(Place::Label(id)) => self.post.read(cx).label(*id).cloned(),
+            _ => None,
+        };
+        match key {
+            ListKey::Select(here) => self.look_at(*here, self.mailbox, window, cx),
+            // On to its conversations.
+            ListKey::Open(_) | ListKey::Unfold(_) => self.keys.focus(window, cx),
+            ListKey::Rename(here) => {
+                if let Some(label) = label(here, cx) {
+                    labels::change_label(label, window, cx);
+                }
+            }
+            ListKey::Delete(here) => {
+                if let Some(label) = label(here, cx) {
+                    labels::remove_label(&label, window, cx);
+                }
+            }
+            ListKey::Fold(_) | ListKey::Close => {}
+        }
+        cx.notify();
+    }
+
     fn label(&self, label: &Label, is_searching: bool, cx: &mut Context<Self>) -> AnyElement {
         let place = Here::In(Place::Label(label.id));
         let count = Some(label.unread).filter(|count| *count > 0).map(|count| count.to_string().into());
         let mailbox = self.mailbox;
         let is_here = self.here == place && !is_searching;
         let front = labels::sign(label, cx);
-        let item = side_item_with(label.id, front, label.name.clone(), count, is_here, cx)
+        let item = self
+            .place_item(label.id, front, label.name.clone(), count, is_here, cx)
             .on_click(cx.listener(move |this, _, window, cx| this.go_to(place, mailbox, window, cx)));
         let known = label.clone();
         takes(item, Change::Label { label: label.id, on: true }, cx)
@@ -168,7 +228,9 @@ impl MailPage {
         let count = Some(folder.unread).filter(|count| *count > 0).map(|count| count.to_string().into());
         let mailbox = self.mailbox;
         let is_here = self.here == place && !is_searching;
-        let item = side_item(folder.id, Icon::Folder, folder.name.clone(), count, is_here, cx)
+        let icon = side_icon(Icon::Folder, is_here, cx);
+        let item = self
+            .place_item(folder.id, icon, folder.name.clone(), count, is_here, cx)
             .on_click(cx.listener(move |this, _, window, cx| this.go_to(place, mailbox, window, cx)));
         takes(item, Change::MoveTo(folder.id), cx).into_any_element()
     }

@@ -469,11 +469,22 @@ impl Explorer {
         cx: &mut Context<Self>,
         then: impl FnOnce(&mut Self, Vec<File>, &mut Window, &mut Context<Self>) + 'static,
     ) {
+        self.with_files(dragged.ids.clone(), window, cx, then);
+    }
+
+    /// Does something with files that may not be in the list here.
+    pub fn with_files(
+        &mut self,
+        ids: Arc<[Uuid]>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, Vec<File>, &mut Window, &mut Context<Self>) + 'static,
+    ) {
         let here = |id: &Uuid| self.files().iter().find(|file| file.id == *id).cloned();
-        if let Some(files) = dragged.ids.iter().map(here).collect::<Option<Vec<File>>>() {
+        if let Some(files) = ids.iter().map(here).collect::<Option<Vec<File>>>() {
             return then(self, files, window, cx);
         }
-        let (session, ids) = (Account::session(cx), dragged.ids.clone());
+        let session = Account::session(cx);
         let answer = online(cx, async move {
             let mut files = Vec::new();
             for id in ids.iter() {
@@ -770,7 +781,11 @@ impl Explorer {
         if !keep || name.is_empty() || name == file.name {
             return;
         }
-        let (id, old, session) = (file.id, file.name.clone(), Account::session(cx));
+        self.give_name(file.id, file.name.clone(), name, cx);
+    }
+
+    pub fn give_name(&mut self, id: Uuid, old: String, name: String, cx: &mut Context<Self>) {
+        let session = Account::session(cx);
         self.run(cx, async move {
             let change = ChangeFile { name: Some(name), ..Default::default() };
             match session.change_file(id, &change).await {

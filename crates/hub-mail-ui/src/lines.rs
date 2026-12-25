@@ -8,7 +8,7 @@ use gpui_kit::{
 use hub_app::{HomePeople, drag_label};
 use hub_chat_ui::days::short_time;
 use hub_client::protocol::mail::{Label, ThreadLine};
-use hub_ui::{ActiveStyle, Avatar, Icon, StyledText, high, pt, to_go_to};
+use hub_ui::{ActiveStyle, Avatar, Icon, StyledText, high, pt};
 use jiff::ZonedDateTime;
 use uuid::Uuid;
 
@@ -40,7 +40,6 @@ pub struct Look<'a> {
     pub mine: &'a [String],
     /// Those that say something here.
     pub labels: &'a [&'a Label],
-    pub is_open: bool,
     /// One of several that somebody picked.
     pub is_chosen: bool,
     /// Whether it says that somebody waits for an answer. Where all of them do, nobody has to.
@@ -128,9 +127,7 @@ pub fn draw(
     let row = div()
         .id(ElementId::Uuid(line.id))
         .group(group.clone())
-        .role(Role::Tab)
         .aria_label(format!("{who}. {subject}. {about}{warns}"))
-        .aria_selected(look.is_open)
         .relative()
         .flex()
         .items_start()
@@ -140,7 +137,7 @@ pub fn draw(
         .pl(px(14.))
         .pr(px(12.))
         .pt(px(10.));
-    to_go_to(row, look.is_open || look.is_chosen, cx)
+    row
         // What is new has the one orange thing in the row.
         .when(line.unread, |this| {
             this.child(div().absolute().left(px(4.)).top(px(24.)).size(px(7.)).rounded_full().bg(c.waiting))

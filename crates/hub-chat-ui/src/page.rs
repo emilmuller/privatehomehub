@@ -152,7 +152,7 @@ impl Page {
             jobs: None,
             setup: None,
             model: None,
-            list: List::default(),
+            list: List::new(cx),
             details: None,
             watched: None,
             preview: None,
@@ -715,7 +715,17 @@ impl Render for Page {
         let main = self.with_preview(main, room, window, cx);
         let pane = pane.child(self.toolbar(window, cx)).child(div().flex_1().min_h_0().w_full().child(main));
         match self.place {
-            Place::Window => with_list(self.list(window, cx), pane, AfterClick::Goes, window, cx),
+            Place::Window => {
+                let list = self.list(window, cx);
+                let (rows, here, keys) = (self.list.rows.take(), self.selected(cx), self.list.keys.clone());
+                let rows = rows.into_iter().map(|(row, _)| row).collect();
+                let select = cx.listener(|this, row: &list::Row, window, cx| {
+                    this.select(row, cx);
+                    this.write(window, cx);
+                });
+                let whole = with_list(list, pane, AfterClick::Goes, window, cx);
+                keys.from_anywhere(whole, rows, here.as_ref(), move |row, window, cx| select(&row, window, cx))
+            }
             _ => pane,
         }
     }

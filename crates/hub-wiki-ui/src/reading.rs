@@ -11,7 +11,7 @@ use gpui_kit::{
     ScrollHandle, SharedString, StyleRefinement, Subscription, WeakEntity, Window, div, px,
 };
 use hub_app::{
-    Account, Loaded, can_undo, every_minute, failure, gone, on_change, online, seen_by, seen_by_icon, words::ago,
+    Account, Loaded, can_undo, every_minute, failure, on_change, online, seen_by, seen_by_icon, words::ago,
 };
 use hub_client::{
     Error, Session,
@@ -25,7 +25,7 @@ use hub_elements_ui::{
     look, ready, with_figures,
 };
 use hub_ui::{
-    ActiveStyle, Beside, Button, Coming, Icon, InView, Kind, Notice, Picked, Scrolls, StyledText, Tone, Toolbar, high,
+    ActiveStyle, Beside, Button, Coming, Icon, InView, Kind, Notice, Scrolls, StyledText, Tone, Toolbar, high,
     menu,
     motion::{Fades, Rise},
     progress_ring, screen, smooth,
@@ -35,6 +35,7 @@ use uuid::Uuid;
 use crate::{
     blocks::{Block, Change, Piece, Target, mark, next_mark, pieces, rewritten, target},
     change::{unchanged, undo},
+    deeds::deeds,
     source::{self, Preview, changed_since},
     words::{edited, path},
 };
@@ -314,27 +315,6 @@ impl Reading {
         let (of, id) = (self.of, self.id);
         let call = async move |session: Session| Ok((session.go_back_in_wiki(of, id, version).await?, false));
         self.ask(call, |_, _, _| {}, cx);
-    }
-
-    fn remove(&mut self, cx: &mut Context<Self>) {
-        let Some(version) = self.laid.ready().map(|laid| laid.page.version) else { return };
-        let (session, of, id) = (Account::session(cx), self.of, self.id);
-        let answer = online(cx, async move { session.remove_wiki_page(of, id).await });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| match answer {
-                Ok(()) => {
-                    let back = async move |session: Session| session.go_back_in_wiki(of, id, version).await.map(drop);
-                    gone("Page deleted", back, cx);
-                    cx.emit(Leads::Away);
-                }
-                Err(error) => {
-                    this.trouble = Some(failure(&error, cx));
-                    cx.notify();
-                }
-            })
-        })
-        .detach();
     }
 
     fn write(&mut self, what: Edited, window: &mut Window, cx: &mut Context<Self>) {
@@ -849,22 +829,9 @@ impl Reading {
     fn toolbar(&self, cx: &mut Context<Self>) -> Toolbar {
         let Some(laid) = self.laid.ready() else { return Toolbar::new("").inner() };
         let page = laid.page.clone();
-        let always = page.card.always;
-        let options = vec![
-            Picked::from("Use in every conversation").icon(Icon::Named("pin")).chosen(always),
-            Picked::from("Delete").icon(Icon::Delete).divided(),
-        ];
-        let this = cx.weak_entity();
+        let (options, run) = deeds(&page.card);
         let trigger = Button::icon_only("more", Icon::More, "More");
-        let more = menu("page-menu", trigger, Anchor::TopRight, options, move |index, _, cx| {
-            let _ = this.update(cx, |this, cx| match index {
-                0 => {
-                    let Some(page) = this.laid.ready().map(|laid| laid.page.clone()) else { return };
-                    this.save(SaveWikiPage { always: !always, ..unchanged(&page) }, cx);
-                }
-                _ => this.remove(cx),
-            });
-        });
+        let more = menu("page-menu", trigger, Anchor::TopRight, options, run);
         let history = Button::icon_only("history", Icon::History, "Version history")
             .on_click(cx.listener(|this, _, _, cx| this.toggle_history(cx)));
         let edit = Button::new("edit-page", "Edit")

@@ -5,7 +5,7 @@ use std::{collections::BTreeSet, ops::Range, time::Duration};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, App, ClickEvent, Context, Div, Entity, FocusHandle, MouseButton, MouseDownEvent, Pixels, Point,
+    Anchor, AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, MouseButton, MouseDownEvent, Pixels, Point,
     ScrollStrategy, SharedString, Stateful, Subscription, Task, UniformListScrollHandle, Window, div, point, px,
     uniform_list,
 };
@@ -24,10 +24,10 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, AfterClick, Button, Edge, Field, Icon, Kind as Look, Notice, Picked, RightClickMenu, Scrolls,
-    Segmented, Side, StyledText, Tone, Toolbar, drag_area, high, menu, motion::Rise, open_menu, page_bounds,
-    page_width, progress_ring, screen, share_ring, side, side_heading, side_item, side_item_with, side_title, smooth,
-    to_go_to, with_bar, with_list,
+    ActiveStyle, AfterClick, Button, Edge, Field, Icon, Kind as Look, ListKey, ListKeys, Notice, Picked,
+    RightClickMenu, Rows, Scrolls, Segmented, Side, StyledText, Tone, Toolbar, drag_area, high, menu, motion::Rise,
+    open_menu, page_bounds, page_width, progress_ring, screen, share_ring, side, side_heading, side_icon, side_item,
+    side_item_with, side_title, smooth, to_go_to, with_bar, with_list,
 };
 use jiff::{Timestamp, ZonedDateTime};
 use uuid::Uuid;
@@ -97,7 +97,10 @@ pub struct MailPage {
     search: Entity<InputState>,
     searches: Option<Task<()>>,
     scroll: UniformListScrollHandle,
-    focus: FocusHandle,
+    /// The keys of the conversations.
+    keys: ListKeys,
+    /// The keys of the places on the left.
+    places: ListKeys,
     trouble: Option<SharedString>,
     welcome: Option<Entity<Welcome>>,
     settings: Option<Entity<Settings>>,
@@ -138,8 +141,9 @@ impl MailPage {
         cx.subscribe_in(&overview, window, |this, _, go: &Go, window, cx| this.follow(go, window, cx)).detach();
         let assistant = cx.new(|cx| Assistant::new(overview.clone(), cx));
         cx.observe(&assistant, |_, _, cx| cx.notify()).detach();
-        let focus = cx.focus_handle();
-        focus.focus(window, cx);
+        let scroll = UniformListScrollHandle::new();
+        let keys = ListKeys::long(&scroll, cx);
+        keys.focus(window, cx);
         let mut this = Self {
             post,
             here: Here::In(Place::Inbox(Some(Kind::ForYou))),
@@ -160,8 +164,9 @@ impl MailPage {
             leaving: Vec::new(),
             search,
             searches: None,
-            scroll: UniformListScrollHandle::new(),
-            focus,
+            scroll,
+            keys,
+            places: ListKeys::new(cx),
             trouble: None,
             welcome: None,
             settings: None,
@@ -269,7 +274,13 @@ impl MailPage {
         cx.notify();
     }
 
+    /// Shows the conversations of a place, and the keys go to them.
     fn go_to(&mut self, here: Here, mailbox: Option<Uuid>, window: &mut Window, cx: &mut Context<Self>) {
+        self.look_at(here, mailbox, window, cx);
+        self.keys.focus(window, cx);
+    }
+
+    fn look_at(&mut self, here: Here, mailbox: Option<Uuid>, window: &mut Window, cx: &mut Context<Self>) {
         let is_searching = !self.words(cx).is_empty();
         if self.here == here && self.mailbox == mailbox && !is_searching {
             // Back to the list, where there is only room for one of them.
@@ -291,7 +302,6 @@ impl MailPage {
         self.trouble = None;
         self.scroll.scroll_to_item(0, ScrollStrategy::Top);
         self.close(cx);
-        self.focus.focus(window, cx);
         self.load(cx);
         cx.notify();
     }
@@ -369,7 +379,7 @@ impl MailPage {
     /// From elsewhere in the app, whatever list is here.
     pub fn show_alone(&mut self, thread: Uuid, window: &mut Window, cx: &mut Context<Self>) {
         self.show(thread, window, cx);
-        self.focus.focus(window, cx);
+        self.keys.focus(window, cx);
     }
 
     /// Somebody reads it, so it is not new any more a moment later.
@@ -412,7 +422,7 @@ impl MailPage {
     }
 
     fn click(&mut self, thread: Uuid, event: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
-        self.focus.focus(window, cx);
+        self.keys.focus(window, cx);
         let keys = event.modifiers();
         if keys.secondary(cx) {
             if self.chosen.is_empty() {
@@ -434,16 +444,52 @@ impl MailPage {
         cx.notify();
     }
 
+    /// The rows of the list, and which of them is open.
+    fn rows(&self, cx: &App) -> (usize, Option<usize>) {
+        if self.here == Here::Drafts && self.words(cx).is_empty() {
+            let open = self.writing.as_ref().map(|writing| writing.read(cx).draft.id);
+            let drafts: Vec<Uuid> = self.post.read(cx).open_drafts().map(|draft| draft.id).collect();
+            return (drafts.len(), drafts.iter().position(|draft| Some(*draft) == open));
+        }
+        let Some(lines) = self.list.ready().filter(|_| self.here != Here::Scheduled) else { return (0, None) };
+        let open = self.open.as_ref().filter(|_| self.writing.is_none()).map(|open| open.read(cx).id);
+        (lines.len(), lines.iter().position(|line| Some(line.id) == open))
+    }
+
     fn step(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(lines) = self.list.ready().filter(|lines| !lines.is_empty()) else { return };
-        let here = self.open.as_ref().and_then(|open| {
-            let id = open.read(cx).id;
-            lines.iter().position(|line| line.id == id)
-        });
-        let to = here.map_or(0, |here| here.saturating_add_signed(by).min(lines.len() - 1));
-        let id = lines[to].id;
-        self.scroll.scroll_to_item(to, ScrollStrategy::Nearest);
+        let (count, at) = self.rows(cx);
+        if let Some(last) = count.checked_sub(1) {
+            self.select(at.map_or(0, |at| at.saturating_add_signed(by).min(last)), window, cx);
+        }
+    }
+
+    /// Shows what is in this row, and the keys stay with the list.
+    fn select(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.keys.reveal();
+        if self.here == Here::Drafts && self.words(cx).is_empty() {
+            let draft = self.post.read(cx).open_drafts().nth(row).cloned();
+            if let Some(draft) = draft {
+                self.put(draft, false, false, window, cx);
+            }
+            return;
+        }
+        let Some(id) = self.list.ready().and_then(|lines| Some(lines.get(row)?.id)) else { return };
+        self.scroll.scroll_to_item(row, ScrollStrategy::Nearest);
         self.show(id, window, cx);
+    }
+
+    /// The keys that are not among those of the page, see [`keys`].
+    fn on_key(&mut self, key: ListKey, window: &mut Window, cx: &mut Context<Self>) {
+        match key {
+            ListKey::Select(row) => self.select(row, window, cx),
+            ListKey::Open(_) if self.writing.is_some() => {
+                let writing = self.writing.clone();
+                writing.iter().for_each(|writing| writing.update(cx, |writing, cx| writing.focus_later(window, cx)));
+            }
+            ListKey::Fold(_) => self.places.focus(window, cx),
+            _ => {}
+        }
+        cx.notify();
     }
 
     // Writing
@@ -480,6 +526,11 @@ impl MailPage {
     }
 
     fn write(&mut self, draft: Draft, is_new: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.put(draft, is_new, true, window, cx);
+    }
+
+    /// Shows what somebody writes. `writes` if they go on with it now.
+    fn put(&mut self, draft: Draft, is_new: bool, writes: bool, window: &mut Window, cx: &mut Context<Self>) {
         // An answer stands below what it answers.
         if let Some(thread) = draft.thread {
             self.show(thread, window, cx);
@@ -494,7 +545,9 @@ impl MailPage {
         }
         self.close(cx);
         let writing = cx.new(|cx| Composer::new(draft, is_new, window, cx));
-        writing.update(cx, |writing, cx| writing.focus_later(window, cx));
+        if writes {
+            writing.update(cx, |writing, cx| writing.focus_later(window, cx));
+        }
         self._writing = Some(cx.subscribe(&writing, |this, _, done: &Done, cx| {
             match done {
                 Done::Written => return,

@@ -302,13 +302,10 @@ impl Setup {
 
     fn as_a_page(&self, cx: &Context<Self>) -> AnyElement {
         let body = div().flex().flex_col().gap(px(16.)).child(self.trouble());
-        let body = match (&self.adding, self.settings.ready()) {
-            (Some(adding), _) => body.child(div().max_w(px(520.)).child(self.adding(adding, cx)).rise("adding", 0)),
-            (None, None) => body.child(self.waiting(cx)),
-            (None, Some(settings)) if settings.models.is_empty() => {
-                body.child(self.sources(0, cx)).child(self.advanced(cx))
-            }
-            (None, Some(settings)) => body
+        let body = match self.settings.ready() {
+            None => body.child(self.waiting(cx)),
+            Some(settings) if settings.models.is_empty() => body.child(self.sources(0, cx)).child(self.advanced(cx)),
+            Some(settings) => body
                 .child(self.models(settings, cx))
                 .child(self.standins(settings, cx))
                 .child(self.services(settings, cx))
