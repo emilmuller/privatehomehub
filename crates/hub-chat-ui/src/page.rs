@@ -14,15 +14,14 @@ use gpui_kit::{
     Window, div, px,
 };
 use hub_app::{
-    Account, DraggedFiles, Loaded, Thing, failure, go_to_and, keep_in, now_showing, online, own_window,
-    show as show_thing,
+    Account, DraggedFiles, InTab, Loaded, Thing, failure, go_to_and, keep_in, online, own_window, show as show_thing,
 };
 use hub_client::protocol::{
     ai::{AiEvent, Answer, Begun, Computer, Content, ConversationState, NewConversation, Notification},
     projects::{Project, ProjectChange},
 };
 use hub_ui::{
-    ActiveStyle, AfterClick, Button, Icon, Kind, Notice, Tone, Toolbar, list_room, page_bounds, page_width,
+    ActiveStyle, AfterClick, Button, Icon, Kind, Notice, Tone, Toolbar, Turn, list_room, page_bounds, page_width,
     smooth as smooth_box, with_list,
 };
 use jiff::{SignedDuration, Timestamp};
@@ -53,6 +52,8 @@ const REST: SignedDuration = SignedDuration::from_mins(60);
 
 pub struct Page {
     pub(crate) place: Place,
+    /// The tab with this page.
+    tab: InTab,
     pub(crate) assistant: Entity<Assistant>,
     pub(crate) shown: Shown,
     /// Those that were opened since the window is there, so that going back to one is instant.
@@ -98,6 +99,14 @@ pub(crate) enum Shown {
     Tasks,
 }
 
+/// What stands over the field.
+#[derive(Clone, PartialEq)]
+enum Top {
+    Greeting,
+    Project(Uuid),
+    Chat(Entity<Timeline>),
+}
+
 pub(crate) struct Open {
     pub transcript: Entity<Transcript>,
     timeline: Entity<Timeline>,
@@ -138,6 +147,7 @@ impl Page {
         let in_view = assistant.update(cx, |assistant, _| assistant.add_page(window.window_handle().window_id()));
         let mut this = Self {
             place,
+            tab: InTab::here(window, cx),
             shown: Shown::Start(None),
             known: HashMap::new(),
             composer: None,
@@ -191,7 +201,7 @@ impl Page {
             (_, Shown::Start(None)) => (ASSISTANT.id.into(), None),
             (_, Shown::Tasks) => (ASSISTANT.id.into(), Some(jobs::NAME.into())),
         };
-        now_showing(key, title.unwrap_or(ASSISTANT.name.into()), ASSISTANT.icon, window, cx);
+        self.tab.shows(key, title.unwrap_or(ASSISTANT.name.into()), ASSISTANT.icon, window, cx);
     }
 
     /// Shows what somebody left here. A chat goes on for a while, and later there is room for a new one.
@@ -773,13 +783,19 @@ impl Page {
             Some(project) => (height - if project.computer.is_some() { 200. } else { 150. }).max(120.),
             None => (height * 0.52).min(height - 290.).max(90.),
         };
-        let top = match &self.shown {
-            Shown::Chat(open) => open.timeline.clone().into_any_element(),
-            _ => match &project {
-                Some(project) => self.project_head(project, window, cx),
-                None => self.greeting(cx),
-            },
+        let top = match (&self.shown, &project) {
+            (Shown::Chat(open), _) => Top::Chat(open.timeline.clone()),
+            (_, Some(project)) => Top::Project(project.id),
+            (_, None) => Top::Greeting,
         };
+        let top = Turn::to("top", top, window, cx).draw(|top| match top {
+            Top::Chat(timeline) => timeline.clone().into_any_element(),
+            Top::Project(id) => match self.assistant.read(cx).project(*id).cloned() {
+                Some(project) => self.project_head(&project, window, cx),
+                None => div().into_any_element(),
+            },
+            Top::Greeting => self.greeting(cx),
+        });
         let bottom = (calm > 0.).then(|| match &project {
             Some(project) => self.project_chats(project, window, cx),
             None => self.first_steps(window, cx),

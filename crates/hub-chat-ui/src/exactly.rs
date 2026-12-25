@@ -10,7 +10,7 @@ use std::{
 use gpui_kit::component::Sizable;
 use gpui_kit::component::input::{Editor, EditorState, LineDecoration, LineDecorationProvider, Position, TabSize};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, ClipboardItem, Context, Entity, SharedString, Window, div, px};
+use gpui_kit::{App, ClipboardItem, Context, Div, Entity, SharedString, Window, div, px};
 use hub_client::protocol::ai::computers::{Ask, FileThere};
 use hub_local::{CodeEditor, code_editor};
 use hub_ui::{ActiveStyle, Button, Icon, Segmented, open_beside, pt};
@@ -195,7 +195,7 @@ impl LineDecorationProvider for Marked {
     }
 }
 
-fn editor(code: &Code, window: &mut Window, cx: &mut App) -> Entity<EditorState> {
+pub fn editor(code: &Code, window: &mut Window, cx: &mut App) -> Entity<EditorState> {
     cx.new(|cx| {
         let state = EditorState::new(window, cx).soft_wrap(true);
         // Other numbers than those of the file would be wrong.
@@ -212,10 +212,24 @@ fn editor(code: &Code, window: &mut Window, cx: &mut App) -> Entity<EditorState>
     })
 }
 
+pub fn draw(code: &Code, state: &Entity<EditorState>, cx: &App) -> Div {
+    let style = cx.style();
+    // As high as its lines, but never higher than what fits on every screen.
+    let lines: usize = code.text.lines().map(|line| 1 + line.chars().count() / 110).sum();
+    let editor = Editor::new(state)
+        .readonly(true)
+        .appearance(false)
+        .bordered(false)
+        // With as little around it as there can be, so that a marked line goes from edge to edge.
+        .xsmall()
+        .h(px((lines as f32 + 1.) * 19.).clamp(px(120.), px(520.)))
+        .font_family(style.mono_font.clone())
+        .text_size(pt(12.5));
+    div().rounded(px(10.)).overflow_hidden().bg(style.colors.code).py(px(12.)).child(editor)
+}
+
 impl Render for Exactly {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let style = cx.style();
-        let c = &style.colors;
         let pick = cx.entity().downgrade();
         let names = (self.parts.len() > 1).then(|| {
             let names = self.parts.iter().map(|(name, ..)| name.clone()).collect();
@@ -247,20 +261,7 @@ impl Render for Exactly {
             })
         });
         let left = div().flex().gap(px(8.)).children(names).children(program).children(folder);
-        let editor = self.parts.get(self.shown).map(|(_, code, state)| {
-            // As high as its lines, but never higher than what fits on every screen.
-            let lines: usize = code.text.lines().map(|line| 1 + line.chars().count() / 110).sum();
-            let editor = Editor::new(state)
-                .readonly(true)
-                .appearance(false)
-                .bordered(false)
-                // With as little around it as there can be, so that a marked line goes from edge to edge.
-                .xsmall()
-                .h(px((lines as f32 + 1.) * 19.).clamp(px(120.), px(520.)))
-                .font_family(style.mono_font.clone())
-                .text_size(pt(12.5));
-            div().rounded(px(10.)).overflow_hidden().bg(c.code).py(px(12.)).child(editor)
-        });
+        let editor = self.parts.get(self.shown).map(|(_, code, state)| draw(code, state, cx));
         div()
             .flex()
             .flex_col()

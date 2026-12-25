@@ -54,7 +54,8 @@ const options = all => all.map(one => ({ value: one.id, label: one.name }));
 
 // What is on one list, or what has a day until then on all of them. There, what was just ticked off can still be put back.
 const things = ({ list = null, until = null }) => sql`
-    select i.id, i.list, i.name, i.who, i.due, i.every::text as every, p.name as person, i.done_at is not null as done
+    select i.id, i.list, i.name, i.who, i.due, i.every::text as every, p.name as person, i.done_at is not null as done,
+        i.first_due, i.repeat_of, i.done_at, i.created_at
     from to_dos i join to_do_lists l on l.id = i.list left join entities p on p.id = i.who
     where (i.list = ${list}::uuid and (l.kind = 'packing' or i.done_at is null or i.done_at > now() - interval '7 days'))
        or (i.due <= ${until}::date and (i.done_at is null or i.done_at > now() - interval '1 hour'))
@@ -152,7 +153,10 @@ function row_for(i, all, with_list) {
             is_plain(on) && field("every", "Repeat", more(i.every)),
             is_plain(on) && others.length > 1 && field("list", "List", { kind: "choice", options: options(others), value: i.list }),
         ], act("change", { id: i.id }), { title: kind(on).edit, button: "Save" }),
-        buttons: [button("Delete", act("remove", { id: i.id }), { icon: "delete" })],
+        buttons: [button("Delete", act("remove", { id: i.id }), { icon: "delete", undo: act("restore", {
+            id: i.id, list: i.list, name: i.name, who: i.who, due: i.due, every: i.every, first_due: i.first_due,
+            repeat_of: i.repeat_of, done_at: i.done_at, created_at: i.created_at,
+        }) })],
     };
 }
 
@@ -288,7 +292,16 @@ const actions = {
         } else sql`update to_dos set done_at = case when ${done} then now() end where id = ${id}::uuid`;
     },
     tick_all({ ids, done }) { sql`update to_dos set done_at = case when ${done} then now() end where id = any(${ids})`; },
-    remove({ id }) { sql`delete from to_dos where id = ${id}::uuid`; },
+    remove({ id }) {
+        const [gone] = sql`delete from to_dos where id = ${id}::uuid returning name`;
+        if (gone) return `“${gone.name}” deleted`;
+    },
+    restore({ id, list, name, who, due, every, first_due, repeat_of, done_at, created_at }) {
+        sql`insert into to_dos (id, list, name, who, due, every, first_due, repeat_of, done_at, created_at) values
+            (${id}::uuid, ${list}::uuid, ${name}, ${who}::uuid, ${due}::date, ${every}::interval, ${first_due}::date,
+            (select id from to_dos where id = ${repeat_of}::uuid), ${done_at}::timestamptz, ${created_at}::timestamptz)
+            on conflict (id) do nothing`;
+    },
 };
 
 // What is overdue or has nobody, and what is not packed the day before. Whoever has something to do today sees it among

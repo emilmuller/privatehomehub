@@ -267,14 +267,12 @@ impl Store {
 
     /// The hub knows now what this one means. Whoever has asked before no longer waits for an answer to that.
     async fn is_understood(&self, row: &InvitationRow, ends_at: Option<Timestamp>, waits: bool) -> Result<()> {
-        sqlx::query(
-            "update invitations set is_new = false, waits = $2, ends_at = $3 where mail = $1",
-        )
-        .bind(row.mail)
-        .bind(waits)
-        .bind(ends_at.map(|at| at.to_sqlx()))
-        .execute(&self.pool)
-        .await?;
+        sqlx::query("update invitations set is_new = false, waits = $2, ends_at = $3 where mail = $1")
+            .bind(row.mail)
+            .bind(waits)
+            .bind(ends_at.map(|at| at.to_sqlx()))
+            .execute(&self.pool)
+            .await?;
         Ok(())
     }
 
@@ -344,7 +342,11 @@ impl Store {
         ))
         .fetch_all(&self.pool)
         .await?;
-        Ok(rows.into_iter().filter(|(.., mailbox)| self.has(*mailbox)).map(|(thread, mail, _)| (thread, mail)).collect())
+        Ok(rows
+            .into_iter()
+            .filter(|(.., mailbox)| self.has(*mailbox))
+            .map(|(thread, mail, _)| (thread, mail))
+            .collect())
     }
 
     /// Those of these conversations whose newest mail has something for the calendar.
@@ -392,13 +394,11 @@ pub async fn keep_invite(tx: &mut PgConnection, mailbox: Uuid, mail: Uuid, invit
 
 /// The person does not want to answer the invitations in these conversations, or wants to after all.
 pub async fn set_aside(tx: &mut PgConnection, threads: &[Uuid], on: bool) -> Result<()> {
-    sqlx::query(
-        "update invitations set is_set_aside = $2 where mail in (select id from mails where thread = any($1))",
-    )
-    .bind(threads)
-    .bind(on)
-    .execute(tx)
-    .await?;
+    sqlx::query("update invitations set is_set_aside = $2 where mail in (select id from mails where thread = any($1))")
+        .bind(threads)
+        .bind(on)
+        .execute(tx)
+        .await?;
     Ok(())
 }
 
@@ -526,9 +526,8 @@ impl Mail {
                 InvitationState::Offers
             };
             let its: Option<&Kept> = kept.get(&says.name()).or_else(|| kept.get(&says.uid));
-            let is_settled = |said: &&AnswerRow| {
-                state == InvitationState::Cancelled || said.mail == row.mail && !said.asks_again
-            };
+            let is_settled =
+                |said: &&AnswerRow| state == InvitationState::Cancelled || said.mail == row.mail && !said.asks_again;
             let (answer, told) = match (on_their_way.get(&row.mail), about.answer(row)) {
                 (Some((_, answer)), _) => (Some(*answer), Told::Soon),
                 (None, Some(said)) => (Some(said).filter(is_settled).and_then(AnswerRow::answer), Told::Sent),
@@ -539,7 +538,8 @@ impl Mail {
             let was = about.before(row).filter(|_| !row.is_cancelled()).and_then(|before| before.says(&zone));
             let was = was.filter(|was| is_moved(&says, was)).map(|was| was.next(now, &zone));
             let guests = says.guests.iter().filter(|guest| {
-                guest.party.address != me.address && Some(&guest.party.address) != says.organizer.as_ref().map(|from| &from.address)
+                guest.party.address != me.address
+                    && Some(&guest.party.address) != says.organizer.as_ref().map(|from| &from.address)
             });
             let invitation = Invitation {
                 state,
@@ -554,10 +554,7 @@ impl Mail {
                 when,
                 plans: None,
                 events: says.events as u32,
-                details: EventDetails {
-                    calendar: its.map(|kept| kept.calendar).unwrap_or_default(),
-                    ..says.details
-                },
+                details: EventDetails { calendar: its.map(|kept| kept.calendar).unwrap_or_default(), ..says.details },
             };
             found.insert(row.mail, invitation);
         }
@@ -599,7 +596,8 @@ impl Mail {
         let changed = store.changed_lately().await?;
         let mails: Vec<Uuid> = changed.iter().map(|(_, mail)| *mail).collect();
         let mut invitations = self.invitations(reader, &store, &mails).await?;
-        let changed = changed.into_iter().filter_map(|(thread, mail)| Some((thread, (mail, invitations.remove(&mail)?))));
+        let changed =
+            changed.into_iter().filter_map(|(thread, mail)| Some((thread, (mail, invitations.remove(&mail)?))));
         let is_news = |one: &Invitation| one.state == InvitationState::Cancelled || one.was.is_some();
         Ok(changed.filter(|(_, (_, one))| is_news(one)).collect())
     }
@@ -811,7 +809,12 @@ mod tests {
 
     #[test]
     fn the_newest_counts() {
-        let rows = vec![row(0, 2, "request", ""), row(1, 5, "request", ""), row(0, 6, "request", ""), row(0, 7, "request", "x")];
+        let rows = vec![
+            row(0, 2, "request", ""),
+            row(1, 5, "request", ""),
+            row(0, 6, "request", ""),
+            row(0, 7, "request", "x"),
+        ];
         let about = About { rows: rows.clone(), answers: vec![] };
         assert_eq!(about.newest(&rows[0]).mail, rows[1].mail);
         assert_eq!(about.newest(&rows[3]).mail, rows[3].mail);

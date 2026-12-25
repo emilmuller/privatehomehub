@@ -42,7 +42,8 @@ pub fn show_shortcuts(left: Vec<Shortcuts>, right: Vec<Shortcuts>, window: &mut 
     open_dialog("Keyboard shortcuts", px(720.), |_, cx| cx.new(|_| List { left, right }), window, cx);
 }
 
-fn group(group: &Shortcuts, cx: &App) -> Div {
+/// Keys as they look on a keyboard, next to each other.
+pub fn key_caps(keys: impl IntoIterator<Item = String>, cx: &App) -> Div {
     let style = cx.style();
     let c = &style.colors;
     let cap = |key: String| {
@@ -61,6 +62,12 @@ fn group(group: &Shortcuts, cx: &App) -> Div {
             .text_color(c.text)
             .child(key)
     };
+    div().flex().flex_none().gap(px(3.)).children(keys.into_iter().map(cap).collect::<Vec<_>>())
+}
+
+fn group(group: &Shortcuts, cx: &App) -> Div {
+    let style = cx.style();
+    let c = &style.colors;
     let lines = group.lines.iter().map(|(what, keys)| {
         let caps = keys.split(' ').map(shortcut).flat_map(|keys| match cfg!(target_os = "macos") {
             true => vec![keys],
@@ -72,7 +79,7 @@ fn group(group: &Shortcuts, cx: &App) -> Div {
             .h(px(28.))
             .gap(px(10.))
             .child(div().flex_1().min_w_0().truncate().text_color(c.text_secondary).child(what.clone()))
-            .child(div().flex().flex_none().gap(px(3.)).children(caps.map(cap).collect::<Vec<_>>()))
+            .child(key_caps(caps, cx))
     });
     let lines: Vec<_> = lines.collect();
     div().flex().flex_col().gap(px(2.)).child(div().pb(px(4.)).text_strong(&style).child(group.name)).children(lines)

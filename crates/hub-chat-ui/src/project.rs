@@ -6,7 +6,7 @@ use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, AnyElement, AnyWindowHandle, App, ClickEvent, Context, Entity, Focusable, FontWeight, MouseButton,
-    MouseDownEvent, Pixels, Point, SharedString, WeakEntity, Window, div, px,
+    MouseDownEvent, Pixels, Point, SharedString, Task, WeakEntity, Window, div, px,
 };
 use hub_app::Account;
 use hub_client::protocol::{
@@ -14,8 +14,8 @@ use hub_client::protocol::{
     projects::{NewProject, Project, ProjectChange},
 };
 use hub_ui::{
-    ActiveStyle, Asked, AssistantIcon, Button, Field, FileIcon, Icon, IconChoice, LongField, NameForm, Notice, Picked,
-    Picture, Segmented, StyledText, Sure, Tone, ask_name, close_dialog, dialog_buttons, dialog_content, high, menu,
+    ActiveStyle, AskName, Asked, AssistantIcon, Button, Field, FileIcon, Icon, IconChoice, LongField, Notice, Picked,
+    Picture, Scrolls, Segmented, StyledText, Sure, Tone, close_dialog, dialog_buttons, dialog_content, high, menu,
     open_dialog, open_menu, smooth,
 };
 use jiff::ZonedDateTime;
@@ -68,14 +68,11 @@ pub(crate) fn ask_other_name(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let make = move |window: &mut Window, cx: &mut Context<NameForm>| {
-        let form = NameForm::new("Name", "Save", window, cx, move |name, window, cx| {
-            close_dialog(window, cx);
-            act(name, cx);
-        });
-        form.starting_with(&now, window, cx)
+    let save = move |name: String, cx: &mut App| {
+        act(name, cx);
+        Task::ready(Ok(()))
     };
-    ask_name(title, make, window, cx);
+    AskName::new(title, "Name", "Save").now(now).ask(save, |(), _, _| {}, window, cx);
 }
 
 impl Page {
@@ -324,7 +321,7 @@ impl Page {
         div()
             .id("project-chats")
             .size_full()
-            .overflow_y_scroll()
+            .scrolls()
             .flex()
             .flex_col()
             .items_center()

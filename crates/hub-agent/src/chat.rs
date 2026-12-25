@@ -11,6 +11,7 @@ use std::sync::{Arc, RwLock};
 use anyhow::Context;
 use hub_index::Audience;
 use hub_protocol::{
+    activity::ModelRequest,
     ai::{AiEvent, Answer, ChatAnswer, ChatStep, Content, ConversationKind, WaitsFor},
     screens::{Look, Touch},
 };
@@ -29,6 +30,7 @@ use crate::{
     answer::{self, Composer},
     books::{Body, Books, CallState, NewLetter, Origin, StoredCall, Talk},
     clock, context,
+    journal::Occasion,
     secrecy::Secrecy,
     standins::Candidate,
     tools,
@@ -165,6 +167,11 @@ impl Chat {
         self.has_guests
     }
 
+    /// The way people read about it.
+    pub fn called(&self) -> String {
+        self.room().name.map_or_else(|| "a chat".into(), |name| format!("the chat “{name}”"))
+    }
+
     /// See [`Room::memory`].
     pub fn memory(&self) -> Uuid {
         self.room().memory
@@ -299,6 +306,12 @@ impl Agents {
     pub async fn step_in_room(&self, memory: Uuid, call: &str) -> anyhow::Result<Option<ChatStep>> {
         let Some((account, talk)) = self.open_room(memory).await? else { return Ok(None) };
         answer::step(&account, talk, call).await
+    }
+
+    /// What a model got to read for an answer in this chat, under the same condition.
+    pub async fn request_in_room(&self, memory: Uuid, answer: Uuid) -> anyhow::Result<Option<ModelRequest>> {
+        let Some((account, talk)) = self.open_room(memory).await? else { return Ok(None) };
+        answer::request(&account, talk, answer).await
     }
 
     /// Shows a piece of an answer in this chat as it is now, after doing something with it if there is something to do.
@@ -469,7 +482,10 @@ async fn should_speak(account: &Account, chat: &Chat, said: &[Said]) -> anyhow::
     };
     let question =
         format!("<chat>\n{recent}\n</chat>\n\nThe last {} messages are new. Should the AI speak?", said.len());
-    let speaks = match ask_small(account, "whether to speak", &instructions, question).await {
+    let occasion = account
+        .occasion(format!("listen:{}", chat.memory()), format!("Read new messages in {}", chat.called()))
+        .because("To see whether to reply");
+    let speaks = match ask_small(account, "whether to speak", &occasion, &instructions, question).await {
         Ok(decision) => decision.contains("speak"),
         // The AI itself would hear the same, and nobody called it.
         Err(error) if is_refused(&error) => {
@@ -518,11 +534,12 @@ fn is_refused(error: &anyhow::Error) -> bool {
 pub(crate) async fn ask_small(
     account: &Account,
     job: &'static str,
+    occasion: &Occasion,
     instructions: &str,
     question: String,
 ) -> anyhow::Result<String> {
     let line = account.hub.settings.small_line(account.books.model().await?.as_deref());
-    Ok(ask(account, &line, job, instructions, question).await?.to_lowercase())
+    Ok(ask(account, &line, job, occasion, instructions, question).await?.to_lowercase())
 }
 
 /// A few words from the first of these that answers.
@@ -530,10 +547,11 @@ pub(crate) async fn ask(
     account: &Account,
     line: &[Candidate],
     job: &'static str,
+    occasion: &Occasion,
     instructions: &str,
     question: String,
 ) -> anyhow::Result<String> {
-    Ok(account.hub.few_words(line, job, instructions, question).await?)
+    Ok(account.hub.few_words(line, job, occasion, instructions, question).await?)
 }
 
 /// The call that waits for a permission from the chat.
@@ -555,7 +573,8 @@ async fn answer_to(account: &Account, call: &StoredCall, said: &[Said]) -> anyho
     let written = written.join("\n");
     let asked = question(call).unwrap_or_default();
     let ask = format!("<question>\n{asked}\n</question>\n\n<answers>\n{written}\n</answers>\n\nYes, no or other?");
-    let answer = ask_small(account, "whether it is a yes", IS_IT_A_YES, ask).await?;
+    let occasion = account.occasion(format!("answer:{}", call.conversation), "Read the answer to a question in a chat");
+    let answer = ask_small(account, "whether it is a yes", &occasion, IS_IT_A_YES, ask).await?;
     Ok(match answer.trim_matches(|c: char| !c.is_alphabetic()) {
         "yes" => Some(Answer::AllowOnce),
         "no" => Some(Answer::Deny { text: written }),

@@ -4,8 +4,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, FocusHandle, KeyDownEvent, SharedString, Task, Window, div, px};
 use hub_client::protocol::ai::computers::{Ask, FolderThere, FoldersThere};
 use hub_ui::{
-    ActiveStyle, Asked, Button, FileIcon, Icon, Kind, NameForm, Notice, StyledText, Tone, ask_name, close_dialog,
-    dialog_buttons, high, open_dialog, progress_ring, smooth,
+    ActiveStyle, AskName, Asked, Button, FileIcon, Icon, Kind, Notice, StyledText, Tone, close_dialog, dialog_buttons,
+    high, open_dialog, progress_ring, smooth,
 };
 use tokio::sync::oneshot;
 use uuid::Uuid;
@@ -92,29 +92,14 @@ impl Browse {
 
     fn ask_new_folder(&self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(within) = self.there.as_ref().map(|there| there.folder.clone()) else { return };
-        let this = cx.weak_entity();
-        let make = move |window: &mut Window, cx: &mut Context<NameForm>| {
-            NameForm::new("Name", "Create", window, cx, move |name, window, cx| {
-                close_dialog(window, cx);
-                let _ = this.update(cx, |this, cx| this.make_folder(name, within.clone(), cx));
-            })
+        let (computer, this) = (self.computer, cx.weak_entity());
+        let make = move |name, cx: &mut App| {
+            hands::ask::<String>(computer, Ask::NewFolder { name, within: Some(within.clone()) }, cx)
         };
-        ask_name("New folder", make, window, cx);
-    }
-
-    fn make_folder(&mut self, name: String, within: String, cx: &mut Context<Self>) {
-        let made = hands::ask::<String>(self.computer, Ask::NewFolder { name, within: Some(within) }, cx);
-        cx.spawn(async move |this, cx| {
-            let made = made.await;
-            this.update(cx, |this, cx| match made {
-                Ok(folder) => this.go(Some(folder), cx),
-                Err(trouble) => {
-                    this.trouble = Some(trouble);
-                    cx.notify();
-                }
-            })
-        })
-        .detach();
+        let open = move |folder, _: &mut Window, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| this.go(Some(folder), cx));
+        };
+        AskName::new("New folder", "Name", "Create").ask(make, open, window, cx);
     }
 
     fn head(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {

@@ -18,6 +18,7 @@ pretend-passkeys = ["hub-client/pretend-passkeys"]
 auto-launch.workspace = true
 dirs.workspace = true
 futures.workspace = true
+global-hotkey.workspace = true
 gpui-kit.workspace = true
 hub-app.workspace = true
 hub-apps-ui.workspace = true

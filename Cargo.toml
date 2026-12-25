@@ -209,6 +209,8 @@ idna = "1.1.0"
 image = { version = "0.25.10", default-features = false, features = ["bmp", "gif", "jpeg", "png", "tiff", "webp"] }
 imara-diff = "0.2.0"
 interprocess = { version = "2.4.11", features = ["tokio"] }
+# The shortcut that works in every program. By the makers of `tray-icon`.
+global-hotkey = "0.11.0"
 tray-icon = "0.29.0"
 jiff = { version = "1.1.1", features = ["serde"] }
 jiff-sqlx = { version = "1.0.0", features = ["postgres"] }
@@ -306,7 +308,7 @@ uuid = { version = "1.29.3", features = ["v4", "v7", "v8", "serde"] }
 wgpu = "31.0.1"
 windows = { version = "0.62.2", features = [
     "Foundation_Collections", "Globalization", "System_UserProfile", "UI_ViewManagement", "Win32_Foundation",
-    "Win32_Graphics_Dwm", "Win32_Security_Cryptography", "Win32_UI_WindowsAndMessaging",
+    "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Security_Cryptography", "Win32_UI_WindowsAndMessaging",
 ] }
 windows-collections = "0.3.2"
 # What `windows` needs to let us be asked by it.

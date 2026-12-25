@@ -9,8 +9,8 @@ use gpui_kit::{
     Task, Window, div, px,
 };
 use hub_app::{
-    Account, HomeLocation, HomeWeather, Loaded, PlacePicked, PlaceSearch, can_undo, failure, for_whom, go_to, gone,
-    keep_in, on_change, online,
+    Account, HomeLocation, HomeWeather, Loaded, PlacePicked, PlaceSearch, can_undo, could_not_load, failure, for_whom,
+    go_to, gone, keep_in, on_change, online,
 };
 use hub_client::{
     Error, Session,
@@ -21,9 +21,9 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, AfterClick, Button, Edge, Icon, Kind, Notice, Picked, Segmented, Side, StyledText, Tone, Toolbar,
-    close_list, list_folds, list_room, menu, open_menu, over_photo, progress_ring, region, screen, side, side_heading,
-    side_item, side_item_with, side_title, with_list,
+    ActiveStyle, AfterClick, Button, Edge, Icon, Kind, Notice, Picked, Scrolls, Segmented, Side, StyledText, Tone,
+    Toolbar, close_list, list_folds, list_room, menu, open_menu, over_photo, progress_ring, region, screen, side,
+    side_heading, side_item, side_item_with, side_title, with_list,
 };
 use jiff::Timestamp;
 use serde_json::json;
@@ -427,7 +427,7 @@ impl WeatherPage {
                 .flex_col()
                 .flex_1()
                 .min_h_0()
-                .overflow_y_scroll()
+                .scrolls()
                 .gap(px(1.))
                 .px(px(8.))
                 .pb(px(12.))
@@ -592,9 +592,7 @@ impl Render for WeatherPage {
             }
             (None, None, failed) => {
                 let content = match failed {
-                    Some(words) => {
-                        Notice::new(Tone::Critical, "Couldn't load the forecast").text(words).into_any_element()
-                    }
+                    Some(words) => could_not_load("Couldn't load the forecast", words),
                     None => waiting(cx),
                 };
                 screen(Toolbar::new("").inner().places("Weather"), middle(content), cx).into_any_element()

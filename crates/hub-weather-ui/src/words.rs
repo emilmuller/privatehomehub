@@ -1,10 +1,10 @@
 //! How the weather is said and which pictures and colours go with it.
 
 use gpui_kit::{Hsla, rgb};
-use hub_client::protocol::weather::{CloudLayers, Forecast, Sky, WeatherHour};
+use hub_client::protocol::weather::{CloudLayers, Forecast, Sky, Turn, WeatherHour};
 use hub_sky::Weather;
 use hub_ui::{Style, region};
-use jiff::{SignedDuration, Timestamp, tz::TimeZone};
+use jiff::{Timestamp, tz::TimeZone};
 
 pub use hub_app::weather_icon as icon;
 
@@ -72,24 +72,18 @@ pub fn millimetres(amount: f64) -> String {
 
 /// The one thing about the next day that is worth knowing: when it begins to rain, or when it stops.
 pub fn coming(forecast: &Forecast, now: Timestamp, zone: &TimeZone) -> Option<String> {
-    let end = now + SignedDuration::from_hours(24);
-    let ahead: Vec<&WeatherHour> = forecast.hours.iter().filter(|hour| hour.until() > now && hour.from < end).collect();
-    let first = ahead.first()?;
-    let is_wet = |hour: &WeatherHour| hour.sky.is_wet() && hour.precipitation >= 0.1;
-    let today = zone.to_datetime(now).date();
-    let at = |moment: Timestamp| {
-        let day = if zone.to_datetime(moment).date() == today { "" } else { " tomorrow" };
-        format!("{}{day}", clock(moment, zone))
-    };
-    if is_wet(first) {
-        return Some(match ahead.iter().find(|hour| !is_wet(hour)) {
-            Some(dry) => format!("Stops around {}.", at(dry.from)),
-            None => "Continues for the next 24 hours.".into(),
-        });
-    }
-    Some(match ahead.iter().find(|hour| is_wet(hour)) {
-        Some(wet) => format!("Dry until {}, then {}.", at(wet.from), wet.sky.words().to_lowercase()),
-        None => "Dry for the next 24 hours.".into(),
+    let is_today = |moment: Timestamp| zone.to_datetime(moment).date() == zone.to_datetime(now).date();
+    let clock = |moment| clock(moment, zone);
+    let at = |moment| if is_today(moment) { clock(moment) } else { format!("{} tomorrow", clock(moment)) };
+    Some(match forecast.turn(now)? {
+        Turn::StaysDry => "Dry for the next 24 hours.".into(),
+        Turn::Starts(hour) => format!("Dry until {}, then {}.", at(hour.from), hour.sky.words().to_lowercase()),
+        Turn::Stops { at: stops, on_and_off: true, .. } => format!("On and off until {}.", at(stops)),
+        Turn::Stops { at: stops, again: None, .. } => format!("Stops around {}.", at(stops)),
+        // If both are tomorrow, it is said once.
+        Turn::Stops { at: stops, again: Some(again), .. } => format!("Dry from {} to {}.", clock(stops), at(again)),
+        Turn::Continues { on_and_off: true } => "On and off for the next 24 hours.".into(),
+        Turn::Continues { on_and_off: false } => "Continues for the next 24 hours.".into(),
     })
 }
 
@@ -106,6 +100,7 @@ pub fn long(seconds: i64) -> String {
 #[cfg(test)]
 mod tests {
     use hub_client::protocol::weather::{Conditions, Strength};
+    use jiff::SignedDuration;
 
     use super::*;
 
@@ -122,7 +117,8 @@ mod tests {
             },
             night: false,
             temperature: 0.,
-            precipitation: if *wet { 0.4 } else { 0. },
+            // Yr shows rain and snow also where it expects less than it can say.
+            precipitation: 0.,
             chance: None,
             wind: 0.,
             gusts: None,
@@ -143,6 +139,10 @@ mod tests {
         let say = |wet: &[bool]| coming(&forecast(wet), now, &TimeZone::UTC).unwrap();
         assert!(say(&[false, false, true]).ends_with(", then light snow."));
         assert!(say(&[true, true, false]).starts_with("Stops around "));
+        assert!(say(&[true, true, false, false, false, true]).starts_with("Dry from "));
+        assert!(say(&[true, false, true, false, false]).starts_with("On and off until "));
+        assert_eq!(say(&[true, false, true]), "On and off for the next 24 hours.");
+        assert_eq!(say(&[true; 24]), "Continues for the next 24 hours.");
         let mut tomorrow = [false; 24];
         tomorrow[8] = true;
         assert!(say(&tomorrow).contains(" tomorrow, then"));

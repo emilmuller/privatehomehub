@@ -19,8 +19,8 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Card, Field, Icon, Notice, Picked, StyledText, Tone, Toolbar, menu, open_menu, screen,
-    smooth,
+    ActiveStyle, Avatar, Button, Card, Field, Icon, Notice, Picked, Scrolls, StyledText, Tone, Toolbar, menu,
+    open_menu, screen, smooth,
 };
 use uuid::Uuid;
 
@@ -371,11 +371,7 @@ impl Render for ContactsPage {
             .mx_auto()
             .child(smooth("said").in_gap(px(12.)).children(trouble.or(imported)))
             .child(body);
-        screen(
-            toolbar,
-            div().id("contacts").size_full().overflow_y_scroll().px(px(24.)).pt(px(16.)).pb(px(28.)).child(page),
-            cx,
-        )
-        .bg(style.colors.pane)
+        screen(toolbar, div().id("contacts").size_full().scrolls().px(px(24.)).pt(px(16.)).pb(px(28.)).child(page), cx)
+            .bg(style.colors.pane)
     }
 }

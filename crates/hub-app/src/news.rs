@@ -16,6 +16,11 @@ pub(crate) struct News(Option<Task<()>>);
 
 impl EventEmitter<Changed> for News {}
 
+/// Somebody wants what did not load to be fetched again.
+struct Again;
+
+impl EventEmitter<Again> for News {}
+
 struct TheNews(Entity<News>);
 
 impl Global for TheNews {}
@@ -191,6 +196,20 @@ impl<F> Turns<F> {
         })
         .detach();
     }
+}
+
+/// Has every page fetch what it shows again, the same way as when the hub was offline and is back.
+pub fn fetch_again(cx: &mut App) {
+    cx.global::<TheNews>().0.clone().update(cx, |_, cx| {
+        cx.emit(Changed::EVERYTHING);
+        cx.emit(Again);
+    });
+}
+
+/// Runs `then` on [`fetch_again`], for what hears about its changes in another way than with [`on_change`].
+pub fn on_fetch_again<V: 'static>(cx: &mut Context<V>, mut then: impl FnMut(&mut V, &mut Context<V>) + 'static) {
+    let news = cx.global::<TheNews>().0.clone();
+    cx.subscribe(&news, move |this, _, _: &Again, cx| then(this, cx)).detach();
 }
 
 pub(crate) fn on_news<V: 'static>(

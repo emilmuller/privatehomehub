@@ -1,6 +1,7 @@
 use futures::Stream;
 use hub_protocol::{
     RestorePoint,
+    activity::ModelRequest,
     ai::{
         AiEvent, AiOffer, AiProvider, AiSettings, AiSpending, AiStatus, AiTrouble, Answer, AutonomySettings, Begun,
         ChatStep, ChooseModel, Content, Conversation, ConversationChange, ConversationDetails, FirstWords,
@@ -87,6 +88,11 @@ impl Ai {
         self.get(&format!("/conversations/{id}")).await
     }
 
+    /// Exactly what a model got to read for one answer.
+    pub async fn model_request(&self, conversation: Uuid, answer: Uuid) -> Result<ModelRequest, Error> {
+        self.get(&format!("/conversations/{conversation}/answers/{answer}/request")).await
+    }
+
     /// Shows a piece of an answer, after doing something with it if there is something to do. It is known by the call
     /// that made it.
     pub async fn piece(&self, conversation: Uuid, call: &str, touch: &Touch) -> Result<Look, Error> {
@@ -98,6 +104,11 @@ impl Ai {
     /// not found once somebody has joined who was not there for it.
     pub async fn chat_step(&self, chat: Uuid, call: &str) -> Result<ChatStep, Error> {
         self.0.get(&format!("/chats/{chat}/ai/steps/{call}")).await
+    }
+
+    /// Like [`Ai::model_request`], for an answer in a chat between people. The same limits as for [`Ai::chat_step`].
+    pub async fn chat_model_request(&self, chat: Uuid, answer: Uuid) -> Result<ModelRequest, Error> {
+        self.0.get(&format!("/chats/{chat}/ai/answers/{answer}/request")).await
     }
 
     /// Like [`Ai::piece`], for an answer in a chat between people. The same limits as for [`Ai::chat_step`].

@@ -10,8 +10,8 @@ use hub_client::{
     protocol::{LinkDetails, LinkPurpose},
 };
 use hub_ui::{
-    ActiveStyle, AssistantIcon, Avatar, Button, CodeField, Door, Field, Icon, Kind, Link, Notice, Portrait, StyledText,
-    TitleBar, Tone, by_night, has_scene, logo,
+    ActiveStyle, AssistantIcon, Avatar, Button, CodeField, Door, Field, Icon, Kind, Link, Notice, Portrait, Scrolls,
+    StyledText, TitleBar, Tone, by_night, has_scene, logo,
     motion::{ARRIVE, Rise},
     on_photo, progress_ring, pt, sheet, smooth, switch,
 };
@@ -61,7 +61,7 @@ impl Welcome {
             .pb(px(28.))
             .rise((self.page_name(), self.before.len()), 1);
         // The next page may need more room or less.
-        let page = div().id("form").min_h_0().overflow_y_scroll().child(smooth("page").child(page));
+        let page = div().id("form").min_h_0().scrolls().child(smooth("page").child(page));
         // Beside what there is to see in the scene, or below it where there is no room beside it.
         let size = window.viewport_size();
         let has_room = has_scene(cx) && size.width > size.height * 1.05;

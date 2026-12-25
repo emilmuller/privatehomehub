@@ -21,6 +21,7 @@ mod happenings;
 mod hidden;
 mod ideas;
 mod initiative;
+mod journal;
 mod knowledge;
 mod mcp;
 mod minutes;
@@ -47,6 +48,7 @@ mod writing;
 pub use chat::{Member, Room, Said, Spoken, TouchError, calls};
 pub use deeds::{DEEDS, Deed, Effect, Hands, HubRequest};
 pub use happenings::Happening;
+pub use journal::Occasion;
 pub use mcp::AREA;
 pub use minutes::{Amends, Minute, Shown};
 pub use post::{Chats, Line, Neighbour, SharedChat};
@@ -60,6 +62,7 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
+    time::Instant,
 };
 
 use futures::future::BoxFuture;
@@ -67,7 +70,7 @@ use hub_ai::{Effort, Message, Model, Piece, Reply, Request, Stop, ToolDefinition
 use hub_atlas::Atlas;
 use hub_browser::{Browsers, Reach};
 use hub_files::Files;
-use hub_home::{Home, PrivateHomes, RestorePoints};
+use hub_home::{Home, Journal, PrivateHomes, RestorePoints};
 use hub_homes::Homes;
 use hub_index::Index;
 use hub_live::Live;
@@ -167,6 +170,8 @@ pub struct Shared {
     index: Index,
     wikis: Wikis,
     notices: Notices,
+    /// Where people can read what the AI did.
+    journal: Journal,
     whereabouts: Whereabouts,
     post: Post,
     hands: deeds::Held,
@@ -196,8 +201,13 @@ impl Shared {
     }
 
     /// Asks one after the other until somebody answers, for jobs that nobody watches. When none of them is there, the
-    /// first one says what is wrong.
-    async fn reply_in_turn(&self, line: &[Candidate], request: &Request<'_>) -> Result<(Candidate, Reply), AskError> {
+    /// first one says what is wrong. People can read what it was for, and exactly what was asked.
+    async fn reply_in_turn(
+        &self,
+        line: &[Candidate],
+        occasion: &Occasion,
+        request: &Request<'_>,
+    ) -> Result<(Candidate, Reply), AskError> {
         let mut failed = HashSet::new();
         let mut problem = AskError::NoModel;
         loop {
@@ -208,14 +218,33 @@ impl Shared {
             let who = match standins::next(line, absence, |_| true) {
                 Some(turn) => turn.who,
                 None if failed.is_empty() && !line.is_empty() => &line[0],
-                None => return Err(problem),
+                None => {
+                    // Without any model, nothing was tried.
+                    if !line.is_empty() {
+                        self.note_problem(occasion, problem.to_string()).await;
+                    }
+                    return Err(problem);
+                }
             };
-            match self.reply(who, request, |_| {}).await {
+            match self.reply_and_note(who, occasion, request).await {
                 Ok(reply) => return Ok((who.clone(), reply)),
                 Err(error) => problem = error.into(),
             }
             failed.insert(who.1.name.clone());
         }
+    }
+
+    async fn reply_and_note(
+        &self,
+        who: &Candidate,
+        occasion: &Occasion,
+        request: &Request<'_>,
+    ) -> hub_ai::Result<Reply> {
+        let began = Instant::now();
+        let reply = self.reply(who, request, |_| {}).await?;
+        let made = journal::made(who, reply.usage, began.elapsed().as_millis() as u64, None);
+        self.note_request(occasion, request, &reply, made).await;
+        Ok(reply)
     }
 
     /// One short answer. A model that thinks for so long that nothing comes of it has to answer without thinking. If it still
@@ -224,6 +253,7 @@ impl Shared {
         &self,
         line: &[Candidate],
         job: &'static str,
+        occasion: &Occasion,
         system: &str,
         question: String,
     ) -> Result<String, AskError> {
@@ -238,11 +268,11 @@ impl Shared {
             max_thinking: Some(max_thinking),
             ..Request::default()
         };
-        let (who, mut reply) = self.reply_in_turn(line, &request(MOST_THINKING)).await?;
+        let (who, mut reply) = self.reply_in_turn(line, occasion, &request(MOST_THINKING)).await?;
         // The others stop by themselves, and asking them again would only cost the same once more.
         if reply.stop == Stop::Length && who.0.endpoint.is_at_home() {
             tracing::info!(model = who.0.name, job, "The model thought for too long, so it answers without");
-            reply = self.reply(&who, &request(0), |_| {}).await?;
+            reply = self.reply_and_note(&who, occasion, &request(0)).await?;
         }
         if reply.stop == Stop::Length {
             tracing::warn!(model = who.0.name, job, "The answer was cut off, because the model wrote too much");
@@ -301,6 +331,7 @@ impl Agents {
                 // Tests run their web server on the same computer.
                 Reach { this_computer: !setup.only_public_web, ..Reach::PUBLIC },
             ),
+            journal: Journal::new(setup.home.clone(), setup.private_homes.clone()),
             home: Space { home: setup.home, restore_points: setup.restore_points },
             calendar_providers: setup.calendar_providers,
             files: setup.files,
@@ -405,27 +436,14 @@ impl Agents {
         &self.0.shared.notices
     }
 
-    /// Asks the model of the hub once, for a part of the hub that needs something understood. The model sees nothing but
-    /// this request, and what comes back does nothing by itself. It counts towards the limit of the owner.
-    /// How hard it thinks is up to that part, because it knows what its work needs.
-    pub async fn ask(
-        &self,
-        effort: Effort,
-        system: &str,
-        tools: &[ToolDefinition],
-        messages: &[Message],
-    ) -> Result<Reply, AskError> {
-        let at_ease = |(model, choice)| (Model { effort, ..model }, choice);
-        let line = self.0.shared.settings.line(None).into_iter().map(at_ease).collect();
-        self.ask_line(line, system, tools, messages).await
-    }
-
-    /// Like [`Agents::ask`], about something that is only for this person, such as their mail. When they have chosen a
-    /// model at home, it stays there. What is easy and comes up often is a small job.
+    /// Asks a model once, for a part of the hub that needs something understood that is only for this person, such as their
+    /// mail. The model sees nothing but this request, and what comes back does nothing by itself. It counts towards the limit
+    /// of the owner. When they have chosen a model at home, it stays there. What is easy and comes up often is a small job.
     pub async fn ask_for(
         &self,
         (user, person): (Uuid, Uuid),
         is_small: bool,
+        occasion: &Occasion,
         system: &str,
         tools: &[ToolDefinition],
         messages: &[Message],
@@ -438,42 +456,43 @@ impl Agents {
         })?;
         let settings = &self.0.shared.settings;
         let line = if is_small { settings.small_line(chosen.as_deref()) } else { settings.line(chosen.as_deref()) };
-        let at_ease = |(model, choice)| (Model { effort: Effort::Low, ..model }, choice);
-        self.ask_line(line.into_iter().map(at_ease).collect(), system, tools, messages).await
-    }
-
-    async fn ask_line(
-        &self,
-        line: Vec<Candidate>,
-        system: &str,
-        tools: &[ToolDefinition],
-        messages: &[Message],
-    ) -> Result<Reply, AskError> {
-        // Searching the web would tell others what is in the request.
-        let alone = |(model, choice)| (Model { web_search: false, ..model }, choice);
-        let line: Vec<_> = line.into_iter().map(alone).collect();
+        // None of this takes much thought. Searching the web would tell others what is in the request.
+        let at_ease = |(model, choice)| (Model { effort: Effort::Low, web_search: false, ..model }, choice);
+        let line: Vec<_> = line.into_iter().map(at_ease).collect();
         let request = Request { system, tools, messages, job: "part of the hub", ..Request::default() };
-        Ok(self.0.shared.reply_in_turn(&line, &request).await?.1)
+        Ok(self.0.shared.reply_in_turn(&line, occasion, &request).await?.1)
     }
 
     /// One short answer from the model for small jobs, such as a better name for something. None without an AI, or
     /// when the limit of the owner is reached, so whoever asks needs a way to do without.
-    pub async fn ask_briefly(&self, system: &str, facts: String) -> Option<String> {
-        self.answer_briefly(self.0.shared.settings.small_line(None), system, facts).await
+    pub async fn ask_briefly(&self, occasion: &Occasion, system: &str, facts: String) -> Option<String> {
+        self.answer_briefly(self.0.shared.settings.small_line(None), occasion, system, facts).await
     }
 
     /// Like [`Agents::ask_briefly`], about something that is only for this person. When they have chosen a model at home,
     /// it stays there.
-    pub async fn ask_briefly_for(&self, user: Uuid, person: Uuid, system: &str, facts: String) -> Option<String> {
+    pub async fn ask_briefly_for(
+        &self,
+        (user, person): (Uuid, Uuid),
+        occasion: &Occasion,
+        system: &str,
+        facts: String,
+    ) -> Option<String> {
         let chosen = self.account(user, person).await.ok()?.books.model().await.ok()?;
-        self.answer_briefly(self.0.shared.settings.small_line(chosen.as_deref()), system, facts).await
+        self.answer_briefly(self.0.shared.settings.small_line(chosen.as_deref()), occasion, system, facts).await
     }
 
-    async fn answer_briefly(&self, line: Vec<Candidate>, system: &str, facts: String) -> Option<String> {
+    async fn answer_briefly(
+        &self,
+        line: Vec<Candidate>,
+        occasion: &Occasion,
+        system: &str,
+        facts: String,
+    ) -> Option<String> {
         // Searching the web would tell others what is in the request.
         let alone = |(model, choice)| (Model { web_search: false, ..model }, choice);
         let line: Vec<_> = line.into_iter().map(alone).collect();
-        let answer = self.0.shared.few_words(&line, "few words", system, facts).await;
+        let answer = self.0.shared.few_words(&line, "few words", occasion, system, facts).await;
         answer.ok().filter(|text| !text.is_empty())
     }
 

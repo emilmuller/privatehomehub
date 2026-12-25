@@ -11,6 +11,7 @@ use futures::{StreamExt, stream::BoxStream};
 use hub_notice::Here;
 use hub_protocol::{
     RestorePoint,
+    activity::ModelRequest,
     ai::{
         AiEvent, AiOffer, AiPrice, AiProtocol, AiProvider, AiSettings, AiSpending, AiStatus, AiTrouble, Answer,
         AutonomySettings, Begun, ChooseModel, Computer, Content, Conversation, ConversationChange, ConversationDetails,
@@ -33,6 +34,7 @@ use uuid::Uuid;
 use crate::{
     Agents,
     account::{self, Account},
+    answer,
     books::{Body, Books, CallState, NewLetter, Origin, StoredCall, Talk, text_of},
     computers::NotDone,
     context,
@@ -66,6 +68,7 @@ where
         .route("/events", get(events))
         .route("/conversations", get(conversations).post(start))
         .route("/conversations/{id}", get(conversation).patch(change).delete(remove))
+        .route("/conversations/{id}/answers/{answer}/request", get(model_request))
         .route("/conversations/{id}/pieces/{call}", post(touch_piece))
         .route("/conversations/{id}/stop", post(stop))
         .route("/conversations/{id}/continue", post(go_on))
@@ -326,6 +329,11 @@ async fn conversation(mine: Mine, Path(id): Path<Uuid>) -> Reply<ConversationDet
     }))
 }
 
+/// Exactly what a model got to read before it wrote this, and what it wrote.
+async fn model_request(mine: Mine, Path((id, answer)): Path<(Uuid, Uuid)>) -> Reply<ModelRequest> {
+    Ok(Json(answer::request(&mine.account, id, answer).await?.ok_or_else(ApiError::not_found)?))
+}
+
 async fn change(mine: Mine, Path(id): Path<Uuid>, change: Sent<ConversationChange>) -> Reply<Conversation> {
     let change = change?.0;
     mine.talk(id).await?;
@@ -345,17 +353,20 @@ async fn change(mine: Mine, Path(id): Path<Uuid>, change: Sent<ConversationChang
     .await?;
     mine.account.changed(CONVERSATIONS, id);
     let talk = mine.talk(id).await?;
+    mine.account.note_title(&talk.shown).await;
     mine.account.show(talk.shown.clone());
     Ok(Json(talk.shown))
 }
 
 async fn remove(mine: Mine, Path(id): Path<Uuid>) -> Reply<()> {
     let account = &mine.account;
+    let talk = mine.talk(id).await?;
     // The work on it notices that there is nothing left to work on.
     let done = sqlx::query("delete from conversations where id = $1").bind(id).execute(&account.books.pool).await?;
     if done.rows_affected() == 0 {
         return Err(ApiError::not_found());
     }
+    account.forget_activity(&talk.shown).await;
     account.nudge(id);
     account.forget_commands(id);
     account.changed(CONVERSATIONS, id);

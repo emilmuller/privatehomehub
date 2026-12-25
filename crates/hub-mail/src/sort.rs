@@ -164,7 +164,8 @@ impl Mail {
             });
             let looked_at = Timestamp::now();
             let facts = self.describe(&store, &threads, &rules, &to_judge).await?;
-            let reply = (self.0.setup.sorter)(user, SORTER, &[tool()], &[Message::user(facts)]).await?;
+            let reply =
+                (self.0.setup.sorter)(user, "Sorted new mail", SORTER, &[tool()], &[Message::user(facts)]).await?;
             let form = reply.calls().find(|call| call.name == "sort_mail");
             let form = form.and_then(|call| serde_json::from_value::<Form>(call.input.clone()).ok());
             let entries = form.filter(|_| reply.stop != Stop::Refused).map(|form| form.mails).unwrap_or_default();

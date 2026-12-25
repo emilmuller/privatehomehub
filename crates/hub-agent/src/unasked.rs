@@ -38,23 +38,63 @@ const DAYS_KEPT: i32 = 30;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Back {
-    Rows { place: Audience, recorded: Recorded },
-    Screen { place: Audience, version: Uuid },
-    Draft { id: Uuid },
-    Mail { changes: Vec<ChangeThreads> },
-    MailRule { id: Uuid },
+    Rows {
+        place: Audience,
+        recorded: Recorded,
+    },
+    Screen {
+        place: Audience,
+        version: Uuid,
+    },
+    Draft {
+        id: Uuid,
+    },
+    Mail {
+        changes: Vec<ChangeThreads>,
+    },
+    MailRule {
+        id: Uuid,
+    },
     /// Out of the calendar again. An answer that went out to somebody is not undone.
-    Invitation { mail: Uuid },
-    Schedule { id: Uuid },
-    RenameFile { id: Uuid, name: String },
-    MoveFile { id: Uuid, to: Destination },
-    ToTrash { id: Uuid },
-    FromTrash { id: Uuid },
-    RemoveAlbum { id: Uuid },
-    RenameAlbum { id: Uuid, name: String },
-    AddToAlbum { album: Uuid, photos: Vec<Uuid> },
-    RemoveFromAlbum { album: Uuid, photos: Vec<Uuid> },
-    Device { id: Uuid, commands: Vec<Command> },
+    Invitation {
+        mail: Uuid,
+    },
+    Schedule {
+        id: Uuid,
+    },
+    RenameFile {
+        id: Uuid,
+        name: String,
+    },
+    MoveFile {
+        id: Uuid,
+        to: Destination,
+    },
+    ToTrash {
+        id: Uuid,
+    },
+    FromTrash {
+        id: Uuid,
+    },
+    RemoveAlbum {
+        id: Uuid,
+    },
+    RenameAlbum {
+        id: Uuid,
+        name: String,
+    },
+    AddToAlbum {
+        album: Uuid,
+        photos: Vec<Uuid>,
+    },
+    RemoveFromAlbum {
+        album: Uuid,
+        photos: Vec<Uuid>,
+    },
+    Device {
+        id: Uuid,
+        commands: Vec<Command>,
+    },
 }
 
 impl Account {

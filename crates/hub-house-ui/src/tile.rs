@@ -6,12 +6,12 @@ use std::{cell::Cell, rc::Rc};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnimationExt, AnyElement, App, BoxShadow, ClickEvent, Context, DragMoveEvent, Empty, Hsla, MouseButton, Pixels,
-    Point, Role, SharedString, SpringAnimation, Window, black, canvas, div, linear_color_stop, linear_gradient, px,
-    relative,
+    Point, Role, SharedString, SpringAnimation, Task, Window, black, canvas, div, linear_color_stop, linear_gradient,
+    px, relative,
 };
 use hub_client::protocol::house::{ChangeDevice, Command, Device, DeviceKind};
 use hub_ui::{
-    ActiveStyle, Button, Icon, Kind, NameForm, Picked, StyledText, ask_name, close_dialog,
+    ActiveStyle, AskName, Button, Icon, Kind, Picked, StyledText,
     motion::{GLIDE, TOUCH},
     open_menu, paper,
 };
@@ -336,14 +336,11 @@ pub fn change(id: Uuid, change: ChangeDevice, cx: &mut App) {
 
 pub fn rename(device: &Device, window: &mut Window, cx: &mut App) {
     let (id, name) = (device.id, device.name.clone());
-    let make = move |window: &mut Window, cx: &mut Context<NameForm>| {
-        NameForm::new("Name", "Rename", window, cx, move |name, window, cx| {
-            close_dialog(window, cx);
-            change(id, ChangeDevice { name: Some(name), ..Default::default() }, cx);
-        })
-        .starting_with(&name, window, cx)
+    let rename = move |name: String, cx: &mut App| {
+        change(id, ChangeDevice { name: Some(name), ..Default::default() }, cx);
+        Task::ready(Ok(()))
     };
-    ask_name("Rename", make, window, cx);
+    AskName::new("Rename", "Name", "Rename").now(name).ask(rename, |(), _, _| {}, window, cx);
 }
 
 /// One of the rooms that there are, or a new one.
@@ -363,13 +360,11 @@ pub fn ask_room(device: &Device, place: Point<Pixels>, window: &mut Window, cx: 
         } else if index > rooms.len() {
             change(id, to(String::new()), cx);
         } else {
-            let make = move |window: &mut Window, cx: &mut Context<NameForm>| {
-                NameForm::new("Room name", "Move", window, cx, move |room, window, cx| {
-                    close_dialog(window, cx);
-                    change(id, to(room), cx);
-                })
+            let go = move |room: String, cx: &mut App| {
+                change(id, to(room), cx);
+                Task::ready(Ok(()))
             };
-            ask_name("Another room", make, window, cx);
+            AskName::new("Another room", "Room name", "Move").ask(go, |(), _, _| {}, window, cx);
         }
     };
     open_menu(place, options, pick, window, cx);

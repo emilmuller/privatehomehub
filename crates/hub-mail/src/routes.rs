@@ -10,10 +10,10 @@ use hub_protocol::{
     Destination, File, ProblemCode,
     accounts::{BeginSignIn, FinishSignIn, Service, SignInPage},
     mail::{
-        AnswerInvitation, Away, ChangeThreads, Counts, Draft, DraftContent, FileLook, FindNews, FindThreads, FoundService, Invitation, LARGEST_MAIL,
-        Label, MailNews, MailPage, Mailbox, MailboxDetails, NewDraft, NewLabel, NewMailbox, NewRule, Overview, Party,
-        Rule, RuleDetails, SendDraft, StopSubscription, Subscription, Template, TemplateContent, Thread, Threads,
-        TriedRule, Wish,
+        AnswerInvitation, Away, ChangeThreads, Counts, Draft, DraftContent, FileLook, FindNews, FindThreads,
+        FoundService, Invitation, LARGEST_MAIL, Label, MailNews, MailPage, Mailbox, MailboxDetails, NewDraft, NewLabel,
+        NewMailbox, NewRule, Overview, Party, Rule, RuleDetails, SendDraft, StopSubscription, Subscription, Template,
+        TemplateContent, Thread, Threads, TriedRule, Wish,
     },
     papers::Paper,
 };

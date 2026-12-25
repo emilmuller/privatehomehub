@@ -19,8 +19,8 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, AssistantIcon, Button, Edge, Field, Icon, Picked, Side, StyledText, Sure, high, name_and_time,
-    open_menu, pt, side, side_heading, side_item, side_title, to_go_to,
+    ActiveStyle, AssistantIcon, Button, Edge, Field, Icon, Picked, Scrolls, Side, StyledText, Sure, high,
+    name_and_time, open_menu, pt, side, side_heading, side_item, side_title, to_go_to,
 };
 use jiff::ZonedDateTime;
 use uuid::Uuid;
@@ -138,7 +138,7 @@ impl Page {
                     .id("chats-and-projects")
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
+                    .scrolls()
                     .px(px(8.))
                     .pb(px(12.))
                     .drag_over::<ExternalPaths>({

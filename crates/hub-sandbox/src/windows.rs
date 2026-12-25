@@ -376,7 +376,8 @@ unsafe fn is_open(acl: *const ACL, to: &Sid, rights: u32) -> bool {
 /// What every program of Windows expects, and what this one was given. Each as `name=value`, in order, with nothing at
 /// the end.
 fn environment(own: &[(&'static str, OsString)]) -> Vec<u16> {
-    const USUAL: [&str; 9] = [
+    // Windows starts nothing in a container without the last ones, and then puts folders of the container there.
+    const USUAL: [&str; 12] = [
         "SystemRoot",
         "SystemDrive",
         "windir",
@@ -386,6 +387,9 @@ fn environment(own: &[(&'static str, OsString)]) -> Vec<u16> {
         "NUMBER_OF_PROCESSORS",
         "PROCESSOR_ARCHITECTURE",
         "ProgramData",
+        "LOCALAPPDATA",
+        "TEMP",
+        "TMP",
     ];
     let root = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
     let mut path = root.clone();

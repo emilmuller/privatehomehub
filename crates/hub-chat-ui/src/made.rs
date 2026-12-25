@@ -1,0 +1,120 @@
+//! Which model did something: in a few words for the line that is always there, and with everything for those who look.
+
+use gpui_kit::SharedString;
+use hub_client::protocol::{
+    activity::Sent,
+    ai::{Absence, Instead, Made},
+};
+
+/// Which model it was, how long it took and what it cost, in a few words.
+pub fn in_short(made: &[Made]) -> Option<SharedString> {
+    let mut names: Vec<&str> = Vec::new();
+    for one in made {
+        if !names.contains(&one.by.name.as_str()) {
+            names.push(&one.by.name);
+        }
+    }
+    if names.is_empty() {
+        return None;
+    }
+    let place = if made.iter().all(|one| one.by.at_home) { " (local)" } else { "" };
+    let who = match made.iter().rev().find_map(|one| Some((&one.by.name, one.instead.as_ref()?))) {
+        Some((standin, instead)) => format!("{standin}{place}, fallback for {}", instead.of),
+        None => format!("{}{place}", names.join(" and ")),
+    };
+    let seconds = made.iter().map(|one| one.milliseconds).sum::<u64>().div_ceil(1000);
+    let time = if seconds < 90 { format!("{seconds} s") } else { format!("{} min", (seconds + 30) / 60) };
+    let mut words = format!("{who} · {time}");
+    let dollars = made.iter().map(|one| one.dollars).sum::<f64>();
+    if dollars > 0. {
+        words.push_str(&format!(" · {}", price(dollars)));
+    }
+    Some(words.into())
+}
+
+/// What left the home, one line for each place where it went: `duckduckgo.com: Web search: “…”`.
+pub fn sent_in_full(all: &[Sent]) -> Vec<SharedString> {
+    let mut lines: Vec<(&str, Vec<&str>)> = Vec::new();
+    for Sent { to, what } in all {
+        match lines.iter_mut().find(|(known, _)| known == to) {
+            Some((_, whats)) if whats.contains(&what.as_str()) => {}
+            Some((_, whats)) => whats.push(what),
+            None => lines.push((to, vec![what])),
+        }
+    }
+    lines.into_iter().map(|(to, whats)| format!("{to}: {}", whats.join(", ")).into()).collect()
+}
+
+/// What the providers of the models got, which is all that the models read, unless they run at home.
+pub fn read_elsewhere(made: &[Made]) -> Vec<Sent> {
+    let mut all: Vec<Sent> = Vec::new();
+    for one in made.iter().filter(|one| !one.by.at_home) {
+        let sent = Sent { to: one.by.provider.clone(), what: format!("Everything {} read for this", one.by.name) };
+        if !all.contains(&sent) {
+            all.push(sent);
+        }
+    }
+    all
+}
+
+fn price(dollars: f64) -> String {
+    if dollars < 0.01 { "less than $0.01".into() } else { format!("${dollars:.2}") }
+}
+
+/// The same for each model, with everything there is to know.
+pub fn in_full(made: &[Made]) -> Vec<SharedString> {
+    let mut all: Vec<(Made, usize)> = Vec::new();
+    for one in made {
+        match all.iter_mut().find(|(sum, _)| sum.by == one.by) {
+            Some((sum, times)) => {
+                sum.dollars += one.dollars;
+                sum.read += one.read;
+                sum.remembered += one.remembered;
+                sum.written += one.written;
+                sum.milliseconds += one.milliseconds;
+                *times += 1;
+            }
+            None => all.push((one.clone(), 1)),
+        }
+    }
+    let words = |(sum, times): (Made, usize)| {
+        let place = if sum.by.at_home { "local" } else { "cloud" };
+        let times = if times == 1 { "1 request".to_owned() } else { format!("{times} requests") };
+        let cost = if sum.dollars > 0. { format!("${:.4}", sum.dollars) } else { "free".into() };
+        let thousands = |count: u64| {
+            let digits = count.to_string();
+            let parts: Vec<&str> =
+                digits.as_bytes().rchunks(3).rev().filter_map(|part| str::from_utf8(part).ok()).collect();
+            parts.join("\u{202f}")
+        };
+        format!(
+            "{} ({}), {}, {place}. {times}. Input: {} tokens ({} cached). Output: {} tokens. Cost: {cost}.",
+            sum.by.name,
+            sum.by.model,
+            sum.by.provider,
+            thousands(sum.read),
+            thousands(sum.remembered),
+            thousands(sum.written),
+        )
+        .into()
+    };
+    let why = made.iter().filter_map(|one| one.instead.as_ref()).map(why_absent);
+    let mut whys: Vec<SharedString> = Vec::new();
+    for why in why {
+        if !whys.contains(&why) {
+            whys.push(why);
+        }
+    }
+    whys.into_iter().chain(all.into_iter().map(words)).collect()
+}
+
+fn why_absent(Instead { of, why }: &Instead) -> SharedString {
+    match why {
+        Absence::Unreachable => format!("{of} didn't respond."),
+        Absence::NoCredit => format!("The account for {of} is out of credit."),
+        Absence::KeyRefused => format!("The provider of {of} rejected the API key."),
+        Absence::LimitReached => format!("{of} is paused because you've reached this month's limit."),
+        Absence::Failed => format!("{of} couldn't continue this chat."),
+    }
+    .into()
+}
