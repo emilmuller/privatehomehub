@@ -114,7 +114,7 @@ pub fn in_corner(face: impl IntoElement, name: String, words: impl IntoElement, 
         .child(face)
         .child(div().flex_1().min_w_0().child(name).child(words))
         .child(buttons);
-    let sheet = div().relative().size_full().child(floating_sheet(px(20.))).child(content);
+    let sheet = div().relative().size_full().child(floating_sheet(px(20.), &style)).child(content);
     div().size_full().p(FLOATING_SHADOW).font_family(style.text_font.clone()).child(sheet)
 }
 
