@@ -104,6 +104,10 @@ pub enum ThingKind {
     EmergencyAccess,
     /// People and businesses outside the home. It has no id.
     Contacts,
+    /// An account at another service, such as a mailbox. The id is the one of a [`ConnectedAccount`].
+    ///
+    /// [`ConnectedAccount`]: crate::accounts::ConnectedAccount
+    Account,
     /// Something that a later hub knows about.
     #[serde(other)]
     Other,

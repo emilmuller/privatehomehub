@@ -19,7 +19,7 @@ use hub_internet::{
         header::{CONTENT_TYPE, HeaderMap, HeaderValue},
     },
 };
-use hub_protocol::accounts::{BeginSignIn, FinishSignIn, Registration, SignInPage};
+use hub_protocol::accounts::{BeginSignIn, FinishSignIn, Part, Registration, SignInPage};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -27,7 +27,7 @@ use url::{Url, form_urlencoded};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-use crate::{Account, Accounts, Error, Login, Part, Result, services};
+use crate::{Account, Accounts, Error, Login, Result, services};
 
 /// How a service lets people sign in on a page of its own.
 pub struct Web {
@@ -64,6 +64,7 @@ impl Web {
         match part {
             Part::Calendars => self.calendars,
             Part::Mail => Some(self.mail),
+            Part::Unknown => None,
         }
     }
 }
@@ -75,13 +76,25 @@ pub(crate) struct Tokens {
     until: Timestamp,
     /// Gets the next one.
     refresh: String,
+    /// What the hub may do, in the words of the service. Empty if somebody signed in before the hub remembered that.
+    #[serde(default)]
+    scopes: Vec<String>,
+}
+
+impl Tokens {
+    pub fn allow(&self, service: &str, part: Part) -> bool {
+        let scopes = services::web(service).and_then(|web| web.scopes(part));
+        scopes.is_some_and(|scopes| self.scopes.iter().any(|scope| scope.eq_ignore_ascii_case(scopes.needed)))
+    }
 }
 
 /// Somebody who is on the page right now.
 pub(crate) struct Visit {
     user: Uuid,
     service: String,
-    part: Part,
+    parts: Vec<Part>,
+    /// The name of the account that they want to sign in to again.
+    again: Option<String>,
     state: String,
     verifier: Zeroizing<String>,
     redirect: String,
@@ -89,6 +102,13 @@ pub(crate) struct Visit {
 }
 
 pub(crate) type Waiting = Arc<Mutex<HashMap<Uuid, Visit>>>;
+
+/// Somebody signed in on a page. The account is not kept yet, because nobody knows whether it is of any use.
+pub(crate) struct SignedInTo {
+    pub account: Account,
+    /// What they wanted it for.
+    pub parts: Vec<Part>,
+}
 
 /// Nobody needs longer to sign in.
 const PATIENCE: Duration = Duration::from_secs(20 * 60);
@@ -156,19 +176,31 @@ impl Accounts {
         }
     }
 
-    /// Where to find the calendars of somebody who signed in on a page.
-    pub fn place_for_calendars(&self, account: &Account) -> Option<String> {
-        let web = services::web(&account.service)?;
-        web.calendars?;
-        let email: String = form_urlencoded::byte_serialize(account.username.as_bytes()).collect();
-        Some(self.really(&web.place.replace("{email}", &email)))
+    /// Where to find the calendars of an account, the most likely place first. `typed` is what its person said.
+    pub fn places_for_calendars(&self, account: &Account, typed: Option<&str>) -> Vec<String> {
+        if account.has_password() {
+            return services::places_for_calendars(&account.service, typed, &account.username);
+        }
+        let web = services::web(&account.service).filter(|web| web.calendars.is_some());
+        web.map(|web| self.really(&services::with_email(web.place, &account.username))).into_iter().collect()
     }
 
-    /// Prepares the page on which somebody signs in.
-    pub fn begin(&self, user: Uuid, part: Part, wanted: &BeginSignIn) -> Result<SignInPage> {
+    /// Prepares the page on which somebody signs in. `parts` is all they want the account for, and `again` the name of the
+    /// account that it has to be, if there is one.
+    pub(crate) fn begin(
+        &self,
+        user: Uuid,
+        wanted: &BeginSignIn,
+        parts: Vec<Part>,
+        again: Option<String>,
+    ) -> Result<SignInPage> {
         let web = services::web(&wanted.service).ok_or(Error::NotFound)?;
-        let scopes = web.scopes(part).ok_or(Error::NotFound)?;
+        let scopes: Vec<_> = parts.iter().filter_map(|part| web.scopes(*part)).map(|scopes| scopes.wanted).collect();
+        if scopes.is_empty() {
+            return Err(Error::NotFound);
+        }
         let registration = self.registration(&wanted.service)?;
+        let username = again.as_ref().or(wanted.username.as_ref());
         let (state, verifier) = (random(), Zeroizing::new(random()));
         let redirect = format!("http://{}:{}", web.this_device, wanted.port);
         let challenge = BASE64URL_NOPAD.encode(digest::digest(&digest::SHA256, verifier.as_bytes()).as_ref());
@@ -178,23 +210,24 @@ impl Accounts {
             .append_pair("client_id", &registration.id)
             .append_pair("redirect_uri", &redirect)
             .append_pair("response_type", "code")
-            .append_pair("scope", &format!("{} {}", web.who, scopes.wanted))
+            .append_pair("scope", &format!("{} {}", web.who, scopes.join(" ")))
             .append_pair("code_challenge", &challenge)
             .append_pair("code_challenge_method", "S256")
             .append_pair("state", &state)
             // Many people have more than one, and the browser would pick for them.
             .append_pair("prompt", "select_account")
-            .extend_pairs(wanted.username.iter().map(|name| ("login_hint", name)));
+            .extend_pairs(username.map(|name| ("login_hint", name)));
         let (id, service) = (Uuid::now_v7(), wanted.service.clone());
-        let visit = Visit { user, service, part, state: state.clone(), verifier, redirect, since: Instant::now() };
+        let since = Instant::now();
+        let visit = Visit { user, service, parts, again, state: state.clone(), verifier, redirect, since };
         let mut waiting = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
         waiting.retain(|_, visit| visit.since.elapsed() < PATIENCE);
         waiting.insert(id, visit);
         Ok(SignInPage { id, address: address.into(), state })
     }
 
-    /// Takes what the page answered. The account is not kept yet, because nobody knows whether it is of any use.
-    pub async fn finish(&self, user: Uuid, finish: &FinishSignIn) -> Result<Account> {
+    /// Takes what the page answered.
+    pub(crate) async fn finish(&self, user: Uuid, finish: &FinishSignIn) -> Result<SignedInTo> {
         let visit = {
             let mut waiting = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
             let is_theirs = waiting.get(&finish.id).is_some_and(|visit| visit.user == user);
@@ -217,28 +250,25 @@ impl Accounts {
         ];
         let granted = self.ask(&visit.service, &form).await?;
         let web = services::web(&visit.service).ok_or(Error::NotFound)?;
-        // People can untick what a program wants.
-        let needed = web.scopes(visit.part).ok_or(Error::NotFound)?.needed;
-        let scopes = granted.scope.as_deref().unwrap_or(needed);
-        if !scopes.split(' ').any(|scope| scope.eq_ignore_ascii_case(needed)) {
-            let words = match visit.part {
-                Part::Calendars => {
-                    "The hub has no access to your calendars. Sign in again, and keep the calendar permission selected"
-                }
-                Part::Mail => {
-                    "The hub has no access to your mail. Sign in again, and keep the mail permission selected"
-                }
-            };
-            return Err(Error::SignIn(words.into()));
-        }
+        // People can untick what a program wants. A service that says nothing gave all of it.
+        let scopes: Vec<String> = match &granted.scope {
+            Some(scopes) => scopes.split(' ').map(str::to_owned).collect(),
+            None => visit.parts.iter().filter_map(|part| Some(web.scopes(*part)?.needed.to_owned())).collect(),
+        };
         let (Some(refresh), Some(username)) = (granted.refresh_token, granted.id_token.as_deref().and_then(email_in))
         else {
             return Err(Error::SignIn("The provider didn't say who signed in. Please try again".into()));
         };
+        if let Some(again) = visit.again.filter(|again| again.to_lowercase() != username.to_lowercase()) {
+            return Err(Error::SignIn(format!(
+                "You signed in as {username}, but this is the account {again}. Please try again, or add {username} as an \
+                 account of its own"
+            )));
+        }
         let until = until(granted.expires_in);
         let mut account = Account::new(user, &visit.service, &username, "");
-        account.login = Login::Tokens(Tokens { access: granted.access_token, until, refresh });
-        Ok(account)
+        account.login = Login::Tokens(Tokens { access: granted.access_token, until, refresh, scopes });
+        Ok(SignedInTo { account, parts: visit.parts })
     }
 
     /// The key for right now.
@@ -265,6 +295,7 @@ impl Accounts {
             until: until(granted.expires_in),
             // Some give out a new one every time.
             refresh: granted.refresh_token.unwrap_or_else(|| tokens.refresh.clone()),
+            scopes: tokens.scopes.clone(),
         };
         self.change(account.user, account.id, |account| account.login = Login::Tokens(new))?;
         Ok(access)

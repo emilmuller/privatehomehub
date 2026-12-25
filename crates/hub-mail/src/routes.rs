@@ -8,12 +8,11 @@ use axum::{
 };
 use hub_protocol::{
     Destination, File, ProblemCode,
-    accounts::{BeginSignIn, FinishSignIn, Service, SignInPage},
     mail::{
         AboutAddress, AnswerInvitation, Away, ChangeThreads, Counts, Deed, Draft, DraftContent, Erase, Erased,
-        FileLook, FindNews, FindThreads, FoundService, Invitation, LARGEST_MAIL, Label, MailActivity, MailNews,
-        MailPage, Mailbox, MailboxDetails, NewDraft, NewLabel, NewMailbox, NewRule, Overview, Party, Rule, RuleDetails,
-        SendDraft, StopSubscription, Subscription, Template, TemplateContent, Thread, Threads, TriedRule, Wish,
+        FileLook, FindNews, FindThreads, Invitation, LARGEST_MAIL, Label, MailActivity, MailNews, MailPage, Mailbox,
+        MailboxDetails, NewDraft, NewLabel, NewRule, Overview, Party, Rule, RuleDetails, SendDraft, StopSubscription,
+        Subscription, Template, TemplateContent, Thread, Threads, TriedRule, Wish,
     },
     papers::Paper,
 };
@@ -33,12 +32,8 @@ struct RouterState {
 /// Every request opens only the mail of whoever makes it.
 pub fn router(gate: Gate, mail: Mail) -> Router {
     Router::new()
-        .route("/mail/services", get(services))
-        .route("/mail/services/find", post(find_service))
-        .route("/mail/accounts/begin", post(begin_sign_in))
-        .route("/mail/accounts/finish", post(finish_sign_in))
-        .route("/mail/mailboxes", get(mailboxes).post(add_mailbox))
-        .route("/mail/mailboxes/{id}", put(change_mailbox).delete(remove_mailbox))
+        .route("/mail/mailboxes", get(mailboxes))
+        .route("/mail/mailboxes/{id}", put(change_mailbox))
         .route("/mail/mailboxes/{id}/away", put(set_away))
         .route("/mail/look", post(look_now))
         .route("/mail/counts", get(counts))
@@ -87,13 +82,10 @@ pub fn router(gate: Gate, mail: Mail) -> Router {
 impl From<MailError> for ApiError {
     fn from(error: MailError) -> Self {
         match error {
-            MailError::NotFound | MailError::Accounts(hub_accounts::Error::NotFound) => Self::not_found(),
+            MailError::NotFound => Self::not_found(),
             MailError::Invalid(why) | MailError::Service(why) => Self::bad_request(why),
-            MailError::Accounts(hub_accounts::Error::SignIn(why) | hub_accounts::Error::Later(why)) => {
-                Self::bad_request(why)
-            }
             MailError::NotAllowed { address, access } => Self::new(ProblemCode::NotAllowed, access.refusal(&address)),
-            MailError::Accounts(error) => Self::internal(error),
+            MailError::Accounts(error) => error.into(),
             MailError::Files(error) => error.into(),
             MailError::Papers(error) => error.into(),
             MailError::Contacts(error) => error.into(),
@@ -111,28 +103,8 @@ fn reader(me: &SignedIn) -> Reader {
     Reader { user: me.user_id, person: me.person_id, is_assistant: me.is_assistant }
 }
 
-async fn services(State(mail): State<Mail>, _: SignedIn) -> Json<Vec<Service>> {
-    Json(mail.services())
-}
-
-async fn find_service(State(mail): State<Mail>, _: SignedIn, Body(email): Body<String>) -> Reply<FoundService> {
-    Ok(Json(mail.find_service(&email).await?))
-}
-
-async fn begin_sign_in(State(mail): State<Mail>, me: SignedIn, Body(wanted): Body<BeginSignIn>) -> Reply<SignInPage> {
-    Ok(Json(mail.begin_sign_in(reader(&me), &wanted)?))
-}
-
-async fn finish_sign_in(State(mail): State<Mail>, me: SignedIn, Body(finish): Body<FinishSignIn>) -> Reply<Mailbox> {
-    Ok(Json(mail.finish_sign_in(reader(&me), &finish).await?))
-}
-
 async fn mailboxes(State(mail): State<Mail>, me: SignedIn) -> Reply<Vec<Mailbox>> {
     Ok(Json(mail.mailboxes(reader(&me)).await?))
-}
-
-async fn add_mailbox(State(mail): State<Mail>, me: SignedIn, Body(new): Body<NewMailbox>) -> Reply<Mailbox> {
-    Ok(Json(mail.add_mailbox(reader(&me), new).await?))
 }
 
 async fn change_mailbox(
@@ -151,11 +123,6 @@ async fn set_away(
     Body(away): Body<Option<Away>>,
 ) -> Reply<Mailbox> {
     Ok(Json(mail.set_away(reader(&me), id, away.as_ref()).await?))
-}
-
-async fn remove_mailbox(State(mail): State<Mail>, me: SignedIn, Path(id): Path<Uuid>) -> Done {
-    mail.remove_mailbox(reader(&me), id).await?;
-    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn look_now(State(mail): State<Mail>, me: SignedIn) -> Done {

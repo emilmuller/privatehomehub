@@ -235,9 +235,14 @@ impl Mail {
     }
 
     fn set_state(&self, user: Uuid, signals: &Signals, state: MailboxState) {
-        let changed = std::mem::replace(&mut *lock(&signals.state), state.clone()) != state;
-        if changed {
-            self.tell(user, MAIL);
+        let before = std::mem::replace(&mut *lock(&signals.state), state.clone());
+        if before == state {
+            return;
+        }
+        self.tell(user, MAIL);
+        // How far it is with something is no news to anybody else.
+        if !matches!((before, state), (MailboxState::Fetching { .. }, MailboxState::Fetching { .. })) {
+            hub_accounts::tell(&self.0.setup.live, user);
         }
     }
 

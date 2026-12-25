@@ -10,11 +10,7 @@ use jiff::{Timestamp, civil::Date};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{
-    accounts::{NewAccount, Service},
-    calendar::EventDetails,
-    contacts::Known,
-};
+use crate::{accounts::Service, calendar::EventDetails, contacts::Known};
 
 pub use history::{Author, Deed, Did, MailActivity, MailDeed};
 pub use invitations::{Answer, AnswerInvitation, DayPlan, Guest, Invitation, InvitationState, Told};
@@ -168,24 +164,6 @@ pub enum FolderRole {
     Archive,
     Spam,
     Trash,
-}
-
-/// Lets the hub into a mailbox with a password.
-#[derive(Clone, Serialize, Deserialize)]
-pub struct NewMailbox {
-    /// The address in it is the server that has the mail, if somebody had to say.
-    pub account: NewAccount,
-    /// The server that sends mail, the same.
-    #[serde(default)]
-    pub sends: Option<String>,
-}
-
-/// What an email address says about where its mail is.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct FoundService {
-    pub service: Service,
-    /// The hub could not find out which servers to use.
-    pub needs_servers: bool,
 }
 
 /// The parts of the inbox.

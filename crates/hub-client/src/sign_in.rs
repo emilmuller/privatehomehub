@@ -3,11 +3,13 @@
 
 use std::{net::Ipv4Addr, time::Duration};
 
-use hub_protocol::accounts::{BeginSignIn, FinishSignIn, SignInPage};
+use hub_protocol::accounts::{BeginSignIn, FinishSignIn, Part, SignInPage};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
 };
+
+use uuid::Uuid;
 
 use crate::{Error, Session};
 
@@ -16,13 +18,6 @@ const PATIENCE: Duration = Duration::from_secs(20 * 60);
 
 const DONE: &str = include_str!("signed_in.html");
 
-/// What the hub will do with an account.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SignInFor {
-    Calendars,
-    Mail,
-}
-
 /// Somebody is about to sign in somewhere else.
 pub struct PageSignIn {
     listener: TcpListener,
@@ -30,20 +25,20 @@ pub struct PageSignIn {
 }
 
 impl PageSignIn {
-    /// Asks the hub for the page of a service. `username` is who they are there, if they said so.
+    /// Asks the hub for the page of a service. `username` is who they are there, if they said so, and `account` the one to
+    /// sign in to again, if it has to be that one.
     pub async fn begin(
         session: &Session,
-        what: SignInFor,
         service: &str,
+        parts: Vec<Part>,
         username: Option<String>,
+        account: Option<Uuid>,
     ) -> Result<Self, Error> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
-        let wanted = BeginSignIn { service: service.into(), port: listener.local_addr()?.port(), username };
-        let path = match what {
-            SignInFor::Calendars => "/calendar/accounts/begin",
-            SignInFor::Mail => "/mail/accounts/begin",
-        };
-        let page = session.post(path, &wanted).await?;
+        let port = listener.local_addr()?.port();
+        let page = session
+            .post("/accounts/begin", &BeginSignIn { service: service.into(), parts, port, username, account })
+            .await?;
         Ok(Self { listener, page })
     }
 
