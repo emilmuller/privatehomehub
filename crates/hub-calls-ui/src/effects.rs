@@ -307,10 +307,7 @@ impl Render for Effects {
                 let _ = this.update(cx, |this, cx| this.change(|look| look.light = on, cx));
             };
             let words = div().flex_1().flex().flex_col().child(LOW_LIGHT).child(
-                div()
-                    .text_caption(&style)
-                    .text_color(c.text_secondary)
-                    .child("Brightens your face in a dark room"),
+                div().text_caption(&style).text_color(c.text_secondary).child("Brightens your face in a dark room"),
             );
             div().flex().items_center().child(words).child(on_off("light", LOW_LIGHT, look.light, cx, turn))
         };
