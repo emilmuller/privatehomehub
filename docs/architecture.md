@@ -348,7 +348,7 @@ A user interface crate depends on `hub-app` and `hub-ui` and exports a `Section`
 - `cx.style()` has the colours, sizes and fonts of the platform. Use them and the controls in `hub-ui` instead of your own, and add what is missing there, so that it exists once and suits Windows, macOS and GNOME.
 - `gpui-kit` brings the matching `gpui`. Never add `gpui` on its own.
 
-`HUB_STYLE=windows HUB_THEME=light cargo desktop` shows the app as it looks elsewhere.
+`HUB_STYLE=windows HUB_THEME=light cargo desktop` shows the app as it looks elsewhere. `HUB_WATCH=1` writes down when its windows stood still, for how long, and what happened around that (`watch.rs` in `hub-ui`). `hub_ui::mark` adds a line of your own.
 
 ### What makes a page clear
 
