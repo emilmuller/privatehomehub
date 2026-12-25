@@ -10,6 +10,7 @@
 use std::{collections::BTreeSet, sync::Arc, time::Duration};
 
 use anyhow::Context;
+use hub_protocol::ai::AiUse;
 use hub_wiki::{KeptFrom, NewMemo, Origin};
 use jiff::{SignedDuration, Timestamp, tz::TimeZone};
 use jiff_sqlx::Timestamp as SqlTimestamp;
@@ -151,7 +152,7 @@ async fn due_in(account: &Account) -> anyhow::Result<Option<Duration>> {
     .fetch_one(&account.books.pool)
     .await?;
     let (Some(first), Some(last)) = new else { return Ok(None) };
-    if account.hub.settings.model(None).is_none() {
+    if !account.hub.settings.has_models() {
         return Ok(Some(AGAIN));
     }
     let due = (last.to_jiff() + QUIET).min(first.to_jiff() + LONGEST_WAIT);
@@ -305,7 +306,7 @@ fn chat_of(account: &Account) -> anyhow::Result<Uuid> {
 }
 
 async fn ask(account: &Account, job: &'static str, instructions: &str, question: String) -> anyhow::Result<String> {
-    let line = account.hub.settings.small_line(account.books.model().await?.as_deref());
+    let line = account.line_for(AiUse::Wiki).await?;
     let chat = account.chat().context("this is not a chat")?;
     let title = format!("Looked for things to remember in {}", chat.called());
     let occasion = account.occasion(format!("minutes:{}", chat.memory()), title);

@@ -200,7 +200,7 @@ async fn people_see_what_happens_and_the_ai_hears_what_goes_wrong() {
         matches!(&page, Sight::Page { address, title } if address.ends_with("#blue") && title == "Pressed"),
         "{page:?}"
     );
-    let picture = image::load_from_memory(&tab.picture().await.unwrap()).unwrap();
+    let picture = image::load_from_memory(&tab.picture(85).await.unwrap()).unwrap();
     assert_eq!((picture.width(), picture.height()), (800, 600));
 
     // While pictures are taken, nobody's size is forgotten.
@@ -216,10 +216,10 @@ async fn people_see_what_happens_and_the_ai_hears_what_goes_wrong() {
     assert!(problem.contains("Use the format 18:30"), "{problem}");
     for width in [500, 600, 450, 700] {
         let view = tab.view();
-        let (picture, ()) = tokio::join!(tab.picture(), async { view.set_size(Size { width, ..view.size() }) });
+        let (picture, ()) = tokio::join!(tab.picture(85), async { view.set_size(Size { width, ..view.size() }) });
         picture.unwrap();
         tokio::time::sleep(std::time::Duration::from_millis(150)).await;
-        let picture = image::load_from_memory(&tab.picture().await.unwrap()).unwrap();
+        let picture = image::load_from_memory(&tab.picture(85).await.unwrap()).unwrap();
         assert_eq!(picture.width(), width * 2);
     }
     drop(tab);

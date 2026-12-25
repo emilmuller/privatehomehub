@@ -20,7 +20,8 @@ use hub_client::protocol::{Person, calendar::*, colors::GRAY, weather::Forecast}
 use hub_files_ui::Shelf;
 use hub_ui::{
     ActiveStyle, AfterClick, Button, Icon, Notice, Picked, Picture, Segmented, Tone, Toolbar, daylight::Days,
-    list_folds, list_room, menu, motion::Slides, open_menu, page_width, region, screen, smooth, status_bar, with_list,
+    list_folds, list_room, menu, motion::Slides, open_menu, page_width, region, screen, smooth, status_bar, wide,
+    with_list,
 };
 use jiff::{
     ToSpan, ZonedDateTime,
@@ -917,7 +918,7 @@ impl Render for CalendarPage {
         }
         let room = page_width(window, cx);
         let folds = list_folds(window, cx);
-        let shows_panel = folds || self.panel.unwrap_or(room > px(820.));
+        let shows_panel = folds || self.panel.unwrap_or(room > wide(820.));
         let taken = if shows_panel { list_room(crate::side::NAME, crate::side::WIDTH, window, cx) } else { 0. };
         let room = room - px(taken);
         // The days are laid out for the room there is now. What was measured last would be one frame behind while someone

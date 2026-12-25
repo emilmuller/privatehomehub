@@ -1,17 +1,22 @@
 //! A video that plays where its first picture was, with what one needs to stop it or to look for a moment in it.
 
-use std::{cell::Cell, io, ops::Range, rc::Rc, time::Duration};
+use std::{
+    cell::{Cell, RefCell},
+    io,
+    ops::Range,
+    rc::Rc,
+    time::Duration,
+};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, Context, DevicePixels, DynamicTexture, Entity, EventEmitter, Hsla, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Role, SharedString, Size, Task, Window, black, canvas,
-    div, point, px, white,
+    AnyElement, App, Bounds, Context, Entity, EventEmitter, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Pixels, Point, Role, SharedString, Task, Window, black, canvas, div, point, px, white,
 };
 use hub_app::{Account, StaysOn, runtime, stay_on};
 use hub_client::{Session, protocol::File};
 use hub_player::{Image, Player, Source, Status};
-use hub_ui::{ActiveStyle, Icon, StyledText, motion::Glide, on_photo, progress_ring_on};
+use hub_ui::{ActiveStyle, Icon, MovingPicture, StyledText, motion::Glide, on_photo, progress_ring_on};
 use tokio::runtime::Handle;
 use uuid::Uuid;
 
@@ -66,7 +71,7 @@ pub struct Film {
     pub file: Uuid,
     player: Player,
     status: Status,
-    texture: Option<(DynamicTexture, Size<DevicePixels>)>,
+    picture: Option<Rc<RefCell<MovingPicture>>>,
     habits: Entity<Habits>,
     held: Option<Held>,
     /// Where the lines are in the window.
@@ -105,12 +110,11 @@ impl Film {
                 }
             }
         });
-        cx.on_release(|this: &mut Self, _| this.forget()).detach();
         let mut this = Self {
             file: file.id,
             status: player.status(),
             player,
-            texture: None,
+            picture: None,
             habits,
             held: None,
             line: Rc::default(),
@@ -125,28 +129,21 @@ impl Film {
         this
     }
 
-    fn forget(&mut self) {
-        if let Some((texture, _)) = self.texture.take() {
-            texture.remove();
-        }
-    }
-
     fn show(&mut self, image: &Image, window: &mut Window, cx: &mut Context<Self>) {
-        let size = Size { width: DevicePixels(image.width as i32), height: DevicePixels(image.height as i32) };
-        let row = image.width * 4;
-        let shown = match self.texture {
-            Some((texture, before)) if before == size => {
-                let whole = Bounds { origin: Point::default(), size };
-                window.update_dynamic_texture(texture, whole, &image.data, row)
+        let (size, row) = ((image.width, image.height), image.width * 4);
+        if let Some(picture) = &self.picture {
+            let mut picture = picture.borrow_mut();
+            // The graphics card may have been reset.
+            if picture.size() == size && picture.write(&image.data, row, window).is_ok() {
+                return;
             }
-            _ => window.create_dynamic_texture(size, &image.data, row).map(|texture| {
-                self.forget();
-                self.texture = Some((texture, size));
+        }
+        match MovingPicture::new(size, &image.data, row, window) {
+            Ok(picture) => {
+                self.picture = Some(Rc::new(RefCell::new(picture)));
                 cx.notify();
-            }),
-        };
-        if let Err(error) = shown {
-            tracing::debug!(%error, "a picture could not be shown");
+            }
+            Err(error) => tracing::debug!(%error, "a picture could not be shown"),
         }
     }
 
@@ -452,12 +449,8 @@ impl Film {
 
     /// The picture, which fills its parent.
     pub fn picture(&self) -> Option<AnyElement> {
-        let (texture, _) = self.texture?;
-        let paint = move |bounds: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
-            if let Err(error) = window.paint_dynamic_texture(bounds, texture) {
-                tracing::debug!(%error, "a picture is gone");
-            }
-        };
+        let picture = self.picture.clone()?;
+        let paint = move |bounds, (), window: &mut Window, _: &mut App| picture.borrow().paint(bounds, window);
         Some(canvas(|_, _, _| {}, paint).absolute().inset_0().into_any_element())
     }
 

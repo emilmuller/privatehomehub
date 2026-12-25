@@ -8,7 +8,7 @@ use gpui_kit::{
 use hub_app::{HomePeople, drag_label};
 use hub_chat_ui::days::short_time;
 use hub_client::protocol::mail::{Draft, DraftState, Label, ThreadLine};
-use hub_ui::{ActiveStyle, Avatar, Icon, StyledText, high, to_go_to};
+use hub_ui::{ActiveStyle, Avatar, Icon, StyledText, high};
 use jiff::ZonedDateTime;
 use uuid::Uuid;
 
@@ -42,7 +42,6 @@ pub struct Look<'a> {
     pub mine: &'a [String],
     /// Those that say something here.
     pub labels: &'a [&'a Label],
-    pub is_open: bool,
     /// One of several that somebody picked.
     pub is_chosen: bool,
     /// Whether it says that somebody waits for an answer. Where all of them do, nobody has to.
@@ -65,7 +64,6 @@ struct Line {
     /// Labels and states behind the subject.
     chips: Vec<AnyElement>,
     is_new: bool,
-    is_open: bool,
     is_chosen: bool,
     /// What a screen reader says after everything else.
     ends: &'static str,
@@ -135,7 +133,6 @@ pub fn draw(
         time,
         chips: chips.chain(state).collect(),
         is_new: line.unread,
-        is_open: look.is_open,
         is_chosen: look.is_chosen,
         ends: if line.is_doubtful { ". Suspicious" } else { "" },
     };
@@ -145,7 +142,7 @@ pub fn draw(
 /// Something that somebody writes, or that waits for the time they chose for it.
 pub fn draft(
     draft: &Draft,
-    (is_open, is_chosen): (bool, bool),
+    is_chosen: bool,
     now: &ZonedDateTime,
     tools: impl IntoElement,
     choose: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -182,7 +179,6 @@ pub fn draft(
         time,
         chips: Vec::new(),
         is_new: false,
-        is_open,
         is_chosen,
         ends: "",
     };
@@ -199,7 +195,7 @@ fn lay(
 ) -> Stateful<Div> {
     let style = cx.style();
     let c = &style.colors;
-    let Line { id, who, face, subject, about, is_trouble, signs, time, chips, is_new, is_open, is_chosen, ends } = line;
+    let Line { id, who, face, subject, about, is_trouble, signs, time, chips, is_new, is_chosen, ends } = line;
     let weight = if is_new { FontWeight::SEMIBOLD } else { FontWeight::NORMAL };
     let group = SharedString::from(id.to_string());
     let avatar = match is_chosen {
@@ -218,12 +214,7 @@ fn lay(
     let subject_line =
         || div().flex_1().min_w_0().truncate().text_body(&style).font_weight(weight).child(subject.clone());
     let about_line = || div().truncate().text_body(&style).text_color(ink).child(about.clone());
-    let row = div()
-        .id(ElementId::Uuid(id))
-        .group(group.clone())
-        .role(Role::Tab)
-        .aria_label(format!("{who}. {subject}. {about}{}", ends))
-        .aria_selected(is_open);
+    let row = div().id(ElementId::Uuid(id)).group(group.clone()).aria_label(format!("{who}. {subject}. {about}{ends}"));
     let below = div()
         .relative()
         .child(
@@ -253,7 +244,7 @@ fn lay(
         .pl(px(14.))
         .pr(px(12.))
         .pt(px(10.));
-    to_go_to(row, is_open || is_chosen, cx)
+    row
         // What is new has the one orange thing in the row.
         .when(is_new, |this| {
             this.child(div().absolute().left(px(4.)).top(px(24.)).size(px(7.)).rounded_full().bg(c.waiting))

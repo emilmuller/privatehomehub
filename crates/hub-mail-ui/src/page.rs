@@ -5,7 +5,7 @@ use std::{collections::BTreeSet, ops::Range, time::Duration};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, App, ClickEvent, Context, Div, Entity, FocusHandle, MouseButton, MouseDownEvent, Pixels, Point,
+    Anchor, AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, MouseButton, MouseDownEvent, Pixels, Point,
     ScrollStrategy, SharedString, Stateful, Subscription, Task, UniformListScrollHandle, Window, div, point, px,
     uniform_list,
 };
@@ -24,10 +24,10 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, AfterClick, Button, Edge, Field, Icon, Kind as Look, Notice, Picked, RightClickMenu, Scrolls,
-    Segmented, Side, StyledText, Tone, Toolbar, drag_area, high, menu, motion::Rise, open_menu, page_bounds,
-    page_width, progress_ring, screen, share_ring, side, side_heading, side_item, side_item_with, side_title, smooth,
-    with_bar, with_list,
+    ActiveStyle, AfterClick, Button, Edge, Field, Icon, Kind as Look, ListKey, ListKeys, Notice, Picked,
+    RightClickMenu, Rows, Scrolls, Segmented, Side, StyledText, Tone, Toolbar, high, list_title, menu, motion::Rise,
+    open_menu, page_bounds, page_width, progress_ring, screen, share_ring, side, side_heading, side_icon, side_item,
+    side_item_with, side_title, smooth, wide, with_bar, with_list,
 };
 use jiff::{Timestamp, ZonedDateTime};
 use uuid::Uuid;
@@ -103,7 +103,10 @@ pub struct MailPage {
     search: Entity<InputState>,
     searches: Option<Task<()>>,
     scroll: UniformListScrollHandle,
-    focus: FocusHandle,
+    /// The keys of the conversations.
+    keys: ListKeys,
+    /// The keys of the places on the left.
+    places: ListKeys,
     trouble: Option<SharedString>,
     welcome: Option<Entity<Welcome>>,
     settings: Option<Entity<Settings>>,
@@ -144,8 +147,9 @@ impl MailPage {
         cx.subscribe_in(&overview, window, |this, _, go: &Go, window, cx| this.follow(go, window, cx)).detach();
         let assistant = cx.new(|cx| Assistant::new(overview.clone(), cx));
         cx.observe(&assistant, |_, _, cx| cx.notify()).detach();
-        let focus = cx.focus_handle();
-        focus.focus(window, cx);
+        let scroll = UniformListScrollHandle::new();
+        let keys = ListKeys::long(&scroll, cx);
+        keys.focus(window, cx);
         let mut this = Self {
             post,
             here: Here::In(Place::Inbox(Some(Kind::ForYou))),
@@ -168,8 +172,9 @@ impl MailPage {
             dropped: Vec::new(),
             search,
             searches: None,
-            scroll: UniformListScrollHandle::new(),
-            focus,
+            scroll,
+            keys,
+            places: ListKeys::new(cx),
             trouble: None,
             welcome: None,
             settings: None,
@@ -279,7 +284,13 @@ impl MailPage {
         cx.notify();
     }
 
+    /// Shows the conversations of a place, and the keys go to them.
     fn go_to(&mut self, here: Here, mailbox: Option<Uuid>, window: &mut Window, cx: &mut Context<Self>) {
+        self.look_at(here, mailbox, window, cx);
+        self.keys.focus(window, cx);
+    }
+
+    fn look_at(&mut self, here: Here, mailbox: Option<Uuid>, window: &mut Window, cx: &mut Context<Self>) {
         let is_searching = !self.words(cx).is_empty();
         if self.here == here && self.mailbox == mailbox && !is_searching {
             // Back to the list, where there is only room for one of them.
@@ -301,7 +312,6 @@ impl MailPage {
         self.trouble = None;
         self.scroll.scroll_to_item(0, ScrollStrategy::Top);
         self.close(cx);
-        self.focus.focus(window, cx);
         self.load(cx);
         cx.notify();
     }
@@ -381,7 +391,7 @@ impl MailPage {
     /// From elsewhere in the app, whatever list is here.
     pub fn show_alone(&mut self, thread: Uuid, window: &mut Window, cx: &mut Context<Self>) {
         self.show(thread, window, cx);
-        self.focus.focus(window, cx);
+        self.keys.focus(window, cx);
     }
 
     /// Somebody reads it, so it is not new any more a moment later.
@@ -421,7 +431,7 @@ impl MailPage {
 
     /// A click on a line of the list, whatever it has.
     fn click(&mut self, id: Uuid, event: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
-        self.focus.focus(window, cx);
+        self.keys.focus(window, cx);
         let keys = event.modifiers();
         if keys.secondary(cx) {
             if self.chosen.is_empty() {
@@ -447,13 +457,34 @@ impl MailPage {
         if self.lists_drafts(cx) { self.show_draft(id, window, cx) } else { self.show(id, window, cx) }
     }
 
+    /// How many are in the list, and which of them is open.
+    fn rows(&self, cx: &App) -> Rows {
+        let (listed, open) = (self.listed(cx), self.opened(cx));
+        Rows::new(listed.len(), open.and_then(|open| listed.iter().position(|id| *id == open)))
+    }
+
     fn step(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
         let listed = self.listed(cx);
         let Some(last) = listed.len().checked_sub(1) else { return };
         let here = self.opened(cx).and_then(|open| listed.iter().position(|id| *id == open));
-        let to = here.map_or(0, |here| here.saturating_add_signed(by).min(last));
-        self.scroll.scroll_to_item(to, ScrollStrategy::Nearest);
-        self.show_line(listed[to], window, cx);
+        self.select(here.map_or(0, |here| here.saturating_add_signed(by).min(last)), window, cx);
+    }
+
+    fn select(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(id) = self.listed(cx).get(row) {
+            self.scroll.scroll_to_item(row, ScrollStrategy::Nearest);
+            self.show_line(*id, window, cx);
+        }
+    }
+
+    /// The keys that are not among those of the page, see [`keys`].
+    fn on_key(&mut self, key: ListKey, window: &mut Window, cx: &mut Context<Self>) {
+        match key {
+            ListKey::Select(row) => self.select(row, window, cx),
+            ListKey::Fold(_) => self.places.focus(window, cx),
+            _ => {}
+        }
+        cx.notify();
     }
 
     // Writing
@@ -723,7 +754,7 @@ impl Render for MailPage {
         if mailboxes.is_empty() {
             return screen(Toolbar::new(MAIL.name).bare(), self.welcome(cx), cx);
         }
-        let is_wide = page_width(window, cx) >= px(THREE);
+        let is_wide = page_width(window, cx) >= wide(THREE);
         let is_searching = !self.words(cx).is_empty();
         let whole = match self.here {
             Here::Settings(topic) if !is_searching => Some(self.settings(topic, window, cx)),

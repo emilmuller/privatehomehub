@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Pixels, div, linear_color_stop, linear_gradient, px};
 use hub_client::messenger::{ChatKind, ChatView, Emblem, MemberRole, MemberView, Reach};
-use hub_ui::{ActiveStyle, Avatar, Faces, GROUP, Picture, colors_of};
+use hub_ui::{ActiveStyle, Avatar, Faces, GROUP, Picture, colors_of, together};
 use uuid::Uuid;
 
 use crate::assistants::ai_face;
@@ -63,30 +63,9 @@ pub fn several(people: &[(String, Option<Uuid>)], title: &str, size: Pixels, cx:
         [] => emblem("💬", title, size),
         [(name, person)] => Avatar::new(name.clone()).of(*person).size(size).into_any_element(),
         [(first, first_person), (second, second_person), ..] => {
-            let small = size * 0.66;
-            let rim = cx.style().colors.window;
-            div()
-                .relative()
-                .flex_none()
-                .size(size)
-                .child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .right_0()
-                        .child(Avatar::new(second.clone()).of(*second_person).size(small)),
-                )
-                .child(
-                    div()
-                        .absolute()
-                        .left(px(-1.))
-                        .bottom(px(-1.))
-                        .p(px(1.5))
-                        .rounded_full()
-                        .bg(rim)
-                        .child(Avatar::new(first.clone()).of(*first_person).size(small)),
-                )
-                .into_any_element()
+            let front = Avatar::new(first.clone()).of(*first_person);
+            let behind = Avatar::new(second.clone()).of(*second_person);
+            together(front, behind, size, cx.style().colors.window).into_any_element()
         }
     }
 }

@@ -88,11 +88,19 @@ const RAWS: usize = 4;
 /// How many mails of an old conversation are read again when somebody opens it.
 const READ_AGAIN: i64 = 5;
 
-/// Asks a model once, for the account whose mail it is about: what this is for in words for people, instructions, tools and
-/// messages.
+/// What a model is asked for, in words for people.
+#[derive(Debug, Clone, Copy)]
+pub struct Purpose {
+    /// Such as `Sorted new mail`.
+    pub title: &'static str,
+    /// Why the hub does it, unless that is plain.
+    pub reason: Option<&'static str>,
+}
+
+/// Asks a model once, for the account whose mail it is about, with instructions, tools and messages.
 pub type Ask = dyn for<'a> Fn(
         Uuid,
-        &'static str,
+        Purpose,
         &'a str,
         &'a [ToolDefinition],
         &'a [Message],

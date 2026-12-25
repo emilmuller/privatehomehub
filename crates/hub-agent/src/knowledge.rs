@@ -17,12 +17,13 @@ use crate::{
     account::{Account, WorksFor},
     books::{Body, text_of},
     clock,
+    context::NONE,
     secrecy::Secrecy,
     tools,
 };
 
 /// The list of pages that are only looked up takes at most this many characters.
-const LONGEST_LIST: usize = 8000;
+const LONGEST_LIST: usize = 3000;
 
 /// How many of the last messages somebody may quote from.
 const MESSAGES: i64 = 1000;
@@ -316,7 +317,7 @@ pub fn path(card: &WikiCard) -> String {
 
 fn short(lines: Vec<String>) -> String {
     if lines.is_empty() {
-        return "None yet.".into();
+        return NONE.into();
     }
     let mut text = String::new();
     for (shown, line) in lines.iter().enumerate() {

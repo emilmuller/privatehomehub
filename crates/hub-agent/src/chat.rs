@@ -12,7 +12,7 @@ use anyhow::Context;
 use hub_index::Audience;
 use hub_protocol::{
     activity::ModelRequest,
-    ai::{AiEvent, Answer, ChatAnswer, ChatStep, Content, ConversationKind, WaitsFor},
+    ai::{AiEvent, AiUse, Answer, ChatAnswer, ChatStep, Content, ConversationKind, WaitsFor},
     screens::{Look, Touch},
 };
 use jiff::{Timestamp, tz::TimeZone};
@@ -32,6 +32,7 @@ use crate::{
     clock, context,
     journal::Occasion,
     secrecy::Secrecy,
+    spending::what_for,
     standins::Candidate,
     tools,
 };
@@ -348,6 +349,12 @@ impl Agents {
         answer::step(&account, talk, call).await
     }
 
+    /// Something large that a step in this chat put aside, with its type, under the same condition.
+    pub async fn kept_in_room(&self, memory: Uuid, kept: Uuid) -> anyhow::Result<Option<(String, Vec<u8>)>> {
+        let Some((account, talk)) = self.open_room(memory).await? else { return Ok(None) };
+        Ok(account.books.kept(talk, kept).await?)
+    }
+
     /// What a model got to read for an answer in this chat, under the same condition.
     pub async fn request_in_room(&self, memory: Uuid, answer: Uuid) -> anyhow::Result<Option<ModelRequest>> {
         let Some((account, talk)) = self.open_room(memory).await? else { return Ok(None) };
@@ -581,7 +588,8 @@ pub(crate) async fn ask_small(
     instructions: &str,
     question: String,
 ) -> anyhow::Result<String> {
-    let line = account.hub.settings.small_line(account.books.model().await?.as_deref());
+    let what = Some(what_for(job)).filter(|what| what.is_small()).unwrap_or(AiUse::Small);
+    let line = account.line_for(what).await?;
     Ok(ask(account, &line, job, occasion, instructions, question).await?.to_lowercase())
 }
 

@@ -2,10 +2,13 @@
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Subscription, Window, div, px};
+use gpui_kit::{AnyElement, App, Context, Entity, Focusable, SharedString, Subscription, Window, div, px};
 use hub_app::{Account, online};
 use hub_client::protocol::ai::{AiOffer, AiPrice, AiProtocol, AiProvider};
-use hub_ui::{ActiveStyle, Button, Card, Choice, Field, Icon, Link, Picked, Scrolls, StyledText, motion::Rise};
+use hub_ui::{
+    ActiveStyle, Asked, Button, Card, Choice, Field, Icon, Link, Picked, Scrolls, StyledText, close_dialog,
+    dialog_buttons, dialog_content, motion::Rise, open_dialog,
+};
 
 use super::{
     Setup, explain,
@@ -75,6 +78,11 @@ impl Adding {
         SERVICES.get(self.service).filter(|_| self.source == Source::Other)
     }
 
+    /// Where typing starts.
+    fn first(&self) -> &Entity<InputState> {
+        if self.needs_address() { &self.address } else { &self.key }
+    }
+
     fn needs_address(&self) -> bool {
         match &self.task {
             Task::Connect => self.source == Source::Home || self.is_something_else(),
@@ -134,33 +142,58 @@ impl Adding {
 
 impl Setup {
     pub(super) fn add(&mut self, source: Source, window: &mut Window, cx: &mut Context<Self>) {
-        let found = self.at_home.first().and_then(|provider| provider.address.clone());
-        let found = found.filter(|_| source == Source::Home);
-        self.begin(source, Task::Connect, found, window, cx);
-        if source == Source::Home && !self.at_home.is_empty() {
-            // Nothing to type, so nothing to press either.
-            self.connect(cx);
-        }
+        self.take_on(source, Task::Connect, window, cx);
     }
 
     pub(super) fn add_model(&mut self, provider: AiProvider, window: &mut Window, cx: &mut Context<Self>) {
-        self.begin(source_of(&provider), Task::AnotherModel(provider), None, window, cx);
-        self.connect(cx);
+        self.take_on(source_of(&provider), Task::AnotherModel(provider), window, cx);
     }
 
     pub(super) fn renew(&mut self, provider: AiProvider, window: &mut Window, cx: &mut Context<Self>) {
-        let address = provider.address.clone();
-        self.begin(source_of(&provider), Task::Renew(provider), address, window, cx);
+        self.take_on(source_of(&provider), Task::Renew(provider), window, cx);
     }
 
-    fn begin(
-        &mut self,
-        source: Source,
-        task: Task,
-        address: Option<String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    /// In a dialog over the settings, or as the next step where the first AI is still missing.
+    fn take_on(&mut self, source: Source, task: Task, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.is_page {
+            return self.begin(source, task, window, cx);
+        }
+        let title: SharedString = match (&task, source) {
+            (Task::Connect, Source::Home) => "Connect local AI".into(),
+            (Task::Connect, Source::Other) => "Connect a provider".into(),
+            (Task::Connect, _) => format!("Connect {}", source.name()).into(),
+            (Task::AnotherModel(_), _) => "Add another model".into(),
+            (Task::Renew(provider), _) => provider.name.clone().into(),
+        };
+        let setup = cx.entity();
+        let make = move |window: &mut Window, cx: &mut App| {
+            let first = setup.update(cx, |setup, cx| {
+                setup.begin(source, task, window, cx);
+                setup.adding.as_ref().map(|adding| adding.first().focus_handle(cx))
+            });
+            let view = cx.new(|cx| AddingDialog::new(setup, window, cx));
+            match first {
+                Some(first) => Asked::focused(view, first),
+                None => view.into(),
+            }
+        };
+        // This is still busy with the click.
+        window.defer(cx, move |window, cx| open_dialog(title, px(480.), make, window, cx));
+    }
+
+    fn begin(&mut self, source: Source, task: Task, window: &mut Window, cx: &mut Context<Self>) {
+        let at_home = self.at_home.first().filter(|_| source == Source::Home);
+        let address = match &task {
+            Task::Connect => at_home.and_then(|provider| provider.address.clone()),
+            Task::Renew(provider) => provider.address.clone(),
+            Task::AnotherModel(_) => None,
+        };
+        // Nothing to type, so nothing to press either.
+        let is_known = match &task {
+            Task::Connect => at_home.is_some(),
+            Task::AnotherModel(_) => true,
+            Task::Renew(_) => false,
+        };
         let mut field = |placeholder: &'static str, value: String, is_secret: bool| {
             cx.new(|cx| InputState::new(window, cx).masked(is_secret).placeholder(placeholder).default_value(value))
         };
@@ -204,9 +237,11 @@ impl Setup {
             connected: None,
             _typed: typed.into_iter().chain([searched]).collect(),
         };
-        let first = if adding.needs_address() { &adding.address } else { &adding.key };
-        first.update(cx, |first, cx| first.focus(window, cx));
+        adding.first().update(cx, |first, cx| first.focus(window, cx));
         self.adding = Some(adding);
+        if is_known {
+            self.connect(cx);
+        }
         cx.notify();
     }
 
@@ -319,10 +354,28 @@ impl Setup {
                 .child(div().flex_1().text_subtitle(&style).child(title))
                 .child(adding.source.icon().size(px(20.)).text_color(c.accent_text)),
         );
-        // What was typed has done its job once there is an answer.
+        let (content, next) = self.step(adding, cx);
+        card.child(content).child(next.large().wide()).into_any_element()
+    }
+
+    /// What has to be typed or chosen now, and the button that goes on. What was typed has done its job once there is an
+    /// answer.
+    fn step(&self, adding: &Adding, cx: &Context<Self>) -> (AnyElement, Button) {
         match &adding.connected {
-            Some(connected) => card.child(self.connected(adding, connected, cx)).into_any_element(),
-            None => card.child(self.typing(adding, cx)).into_any_element(),
+            Some(connected) => {
+                let add = Button::new("use", "Add model").primary().busy(self.is_saving);
+                let add = add.on_click(cx.listener(|this, _, _, cx| this.finish(cx)));
+                (self.connected(adding, connected, cx).into_any_element(), add)
+            }
+            None => {
+                let is_new = matches!(adding.task, Task::Connect);
+                let connect = Button::new("connect", if is_new { "Connect" } else { "Save" })
+                    .primary()
+                    .busy(adding.is_asking || self.is_saving)
+                    .disabled(adding.provider(&self.at_home, cx).is_none())
+                    .on_click(cx.listener(|this, _, _, cx| this.connect(cx)));
+                (self.typing(adding, cx).into_any_element(), connect)
+            }
         }
     }
 
@@ -388,7 +441,6 @@ impl Setup {
                 .child(div().text_body(&style).text_color(c.text_secondary).child("Don't have a key?"))
                 .child(Link::new("keys", "Get one", move |_, _, cx| cx.open_url(page)))
         });
-        let is_missing = adding.provider(&self.at_home, cx).is_none();
         div()
             .flex()
             .flex_col()
@@ -399,15 +451,6 @@ impl Setup {
             .children(language)
             .child(div().flex().flex_col().items_start().gap(px(8.)).child(key).children(link))
             .children(model)
-            .child(
-                Button::new("connect", if is_new { "Connect" } else { "Save" })
-                    .primary()
-                    .large()
-                    .wide()
-                    .busy(adding.is_asking || self.is_saving)
-                    .disabled(is_missing)
-                    .on_click(cx.listener(|this, _, _, cx| this.connect(cx))),
-            )
     }
 
     /// It answered: which model, and what for.
@@ -486,14 +529,6 @@ impl Setup {
             .child(models)
             .children(room)
             .children(purpose)
-            .child(
-                Button::new("use", "Add model")
-                    .primary()
-                    .large()
-                    .wide()
-                    .busy(self.is_saving)
-                    .on_click(cx.listener(|this, _, _, cx| this.finish(cx))),
-            )
             .rise("connected", 0)
     }
 
@@ -553,6 +588,47 @@ impl Setup {
             )
             // As high as before when there is less to show, so that nothing below moves while somebody types.
             .child(div().id("offers").h(px(264.)).scrolls().flex().flex_col().children(rows).children(nothing))
+    }
+}
+
+/// The same over the settings, which stay as they are behind it.
+struct AddingDialog(Entity<Setup>);
+
+impl AddingDialog {
+    fn new(setup: Entity<Setup>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        cx.observe_in(&setup, window, |_, setup, window, cx| {
+            // It is done.
+            if setup.read(cx).adding.is_none() {
+                close_dialog(window, cx);
+            }
+            cx.notify();
+        })
+        .detach();
+        cx.on_release(|this, cx| this.0.update(cx, |setup, _| (setup.adding, setup.problem) = (None, None))).detach();
+        Self(setup)
+    }
+}
+
+impl Render for AddingDialog {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let drawn = self.0.update(cx, |setup, cx| {
+            let adding = setup.adding.as_ref()?;
+            // From the models back to what was typed for them.
+            let back = (adding.connected.is_some() && matches!(adding.task, Task::Connect)).then(|| {
+                let back = Button::new("back", "Back").on_click(cx.listener(|this, _, _, cx| this.step_back(cx)));
+                back.into_any_element()
+            });
+            Some((setup.step(adding, cx), back, setup.trouble().into_any_element()))
+        });
+        let Some(((content, next), back, trouble)) = drawn else { return div() };
+        let content = div().flex().flex_col().gap(px(16.)).child(content).child(trouble);
+        let cancel = Button::new("cancel", "Cancel").on_click(|_, window, cx| close_dialog(window, cx));
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(14.))
+            .child(dialog_content(content, window, cx))
+            .child(dialog_buttons(next, cancel, back, cx))
     }
 }
 

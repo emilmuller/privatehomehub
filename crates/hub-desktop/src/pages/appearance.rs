@@ -4,8 +4,8 @@ use hub_app::{HomeLocation, HomeThemes, Part, Section};
 use hub_themes::{Choice, Season, Theme, When, themes};
 use hub_ui::{
     ActiveStyle, Appearance, Button, Card, Choice as Dropdown, Icon, Notice, PAGE_WIDTH, Picked, Pictured, Place,
-    ReadingFont, Segmented, StyledText, TextSize, ThemePreview, Tick, Tone, home_place, page, page_width, pt, row,
-    smooth, switch, worn,
+    ReadingFont, Segmented, StyledText, TextSize, ThemePreview, Tick, Tone, has_scene, home_place, live::Trouble, page,
+    page_width, pt, row, smooth, switch, worn,
 };
 use jiff::ZonedDateTime;
 
@@ -38,6 +38,7 @@ impl AppearancePage {
     fn new(_: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.observe_global::<HomeLocation>(|_, cx| cx.notify()).detach();
         cx.observe_global::<HomeThemes>(|_, cx| cx.notify()).detach();
+        Trouble::observe(cx, |_, cx| cx.notify()).detach();
         cx.observe_global::<ReadingFont>(|_, cx| cx.notify()).detach();
         let system = cx.text_system().clone();
         let fonts = cx.background_spawn(async move { ReadingFont::installed(&system) });
@@ -306,6 +307,19 @@ impl AppearancePage {
         ))
     }
 
+    /// Why the background stands still, or is not there. Otherwise it looks as if the theme was broken.
+    fn stands_still(&self, cx: &App) -> Option<Notice> {
+        if !has_scene(cx) {
+            return None;
+        }
+        if cx.reduce_motion() {
+            let words = "Animation effects are turned off in the settings of this computer.";
+            return Some(Notice::new(Tone::Info, "The background isn't moving").text(words));
+        }
+        let Trouble { title, text } = Trouble::now(cx)?;
+        Some(Notice::new(Tone::Caution, title).text(text))
+    }
+
     /// Themes that come and go with the year. Nobody gets them without asking for it.
     fn year(&self, cx: &mut Context<Self>) -> Card {
         let style = cx.style();
@@ -414,7 +428,8 @@ impl Render for AppearancePage {
                 .child(
                     smooth("trouble")
                         .in_gap(px(22.))
-                        .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words))),
+                        .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words)))
+                        .children(self.stands_still(cx)),
                 )
                 .child(self.mode(cx))
                 .child(self.text(cx))

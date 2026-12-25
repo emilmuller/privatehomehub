@@ -45,18 +45,6 @@ pub fn span(first: Date, last: Date) -> (String, String) {
     (words, year)
 }
 
-pub fn next_days(days: &[When]) -> String {
-    let mut words: Vec<String> = Vec::new();
-    let mut year = None;
-    for when in days.iter().take(4) {
-        let day = when.start().date();
-        let with_year = year.is_some_and(|year| year != day.year());
-        words.push(day.strftime(if with_year { "%a %-d %b %Y" } else { "%a %-d %b" }).to_string());
-        year = Some(day.year());
-    }
-    words.join("   ·   ")
-}
-
 /// The week number as calendars print it (ISO 8601).
 pub fn week_number(day: Date) -> i8 {
     // The week belongs to the year that its Thursday is in.

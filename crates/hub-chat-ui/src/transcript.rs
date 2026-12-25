@@ -221,6 +221,7 @@ impl Transcript {
             queued: vec![],
             draft: None,
             commands: vec![],
+            results: vec![],
         };
         let mut this = Self::empty(None, Loaded::Ready(Talk::new(details)));
         this.show_sending(content, cx);

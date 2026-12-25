@@ -3,10 +3,9 @@
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    Bounds, ContentMask, Context, DevicePixels, DynamicTexture, Entity, Pixels, Point, Size, Window, canvas, px, size,
-};
+use gpui_kit::{Bounds, ContentMask, Context, Entity, Pixels, Size, Window, canvas, px, size};
 use hub_calls::{Caller, Image, Place};
+use hub_ui::MovingPicture;
 
 /// How a picture fits into a space of another shape.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,7 +57,7 @@ impl Frame {
 /// The picture that can be seen, on the graphics card.
 #[derive(Default)]
 struct Shown {
-    texture: Option<(DynamicTexture, Size<DevicePixels>)>,
+    picture: Option<MovingPicture>,
     /// As it came, with all its corners, to cut them once more in another space.
     whole: Option<Arc<Image>>,
     /// Where it was drawn last, if its corners are round.
@@ -67,52 +66,42 @@ struct Shown {
 
 impl Shown {
     fn forget(&mut self) {
-        self.whole = None;
-        if let Some((texture, _)) = self.texture.take() {
-            texture.remove();
-        }
+        (self.whole, self.picture) = (None, None);
     }
 
-    /// Takes the next picture. Returns whether it has a texture of its own now.
-    fn show(&mut self, picture: Arc<Image>, window: &mut Window) -> gpui_kit::Result<bool> {
+    /// Takes the next picture. Returns whether it is a new one for the window, which has to be painted.
+    fn show(&mut self, image: Arc<Image>, window: &mut Window) -> gpui_kit::Result<bool> {
         let cut = self.frame.map(|frame| {
-            let mut image = Image::clone(&picture);
-            frame.cut(&image).apply(&mut image);
-            image
+            let mut cut = Image::clone(&image);
+            frame.cut(&cut).apply(&mut cut);
+            cut
         });
-        let data = cut.as_ref().map_or(&picture.data, |image| &image.data);
-        let size = Size { width: DevicePixels(picture.width as i32), height: DevicePixels(picture.height as i32) };
-        let row = picture.width * 4;
-        let is_new = match self.texture {
-            Some((texture, before)) if before == size => {
-                window.update_dynamic_texture(texture, Bounds { origin: Point::default(), size }, data, row)?;
-                false
-            }
-            _ => {
-                let texture = window.create_dynamic_texture(size, data, row)?;
-                self.forget();
-                self.texture = Some((texture, size));
-                true
-            }
+        let data = cut.as_ref().map_or(&image.data, |image| &image.data);
+        let (size, row) = ((image.width, image.height), image.width * 4);
+        // The graphics card may have been reset, and then it takes a new one.
+        let is_written = match &mut self.picture {
+            Some(picture) if picture.size() == size => picture.write(data, row, window).is_ok(),
+            _ => false,
         };
-        self.whole = Some(picture);
-        Ok(is_new)
+        if !is_written {
+            self.picture = Some(MovingPicture::new(size, data, row, window)?);
+        }
+        self.whole = Some(image);
+        Ok(!is_written)
     }
 
     /// Gets ready to be drawn here. A tile can change its size between two pictures, and then the corners of the one
-    /// that is there have to be cut again. That takes a new texture, because a change of the old one comes a frame late.
+    /// that is there have to be cut again. That takes a new one, because a change of the old one comes a frame late.
     fn fit(&mut self, frame: Option<Frame>, window: &mut Window) {
         if self.frame == frame {
             return;
         }
         self.frame = frame;
         let Some(whole) = self.whole.clone() else { return };
-        let before = self.texture.take();
+        let before = self.picture.take();
         if let Err(error) = self.show(whole, window) {
             tracing::debug!(%error, "the corners could not be cut again");
-            self.texture = before;
-        } else if let Some((texture, _)) = before {
-            texture.remove();
+            self.picture = before;
         }
     }
 }
@@ -163,7 +152,6 @@ impl Moving {
                 }
             })
             .detach();
-            cx.on_release(|this: &mut Self, _| this.forget()).detach();
             Self { caller, place, shown: Rc::default() }
         })
     }
@@ -206,7 +194,7 @@ impl Moving {
     }
 
     pub fn is_there(&self) -> bool {
-        self.shown.borrow().texture.is_some()
+        self.shown.borrow().picture.is_some()
     }
 
     /// Fills its parent. The corners can be round.
@@ -220,19 +208,16 @@ impl Moving {
             move |bounds: Bounds<Pixels>, (), window, _| {
                 let mut shown = shown.borrow_mut();
                 shown.fit((radius > px(0.)).then_some(Frame { fit, space: bounds.size, radius }), window);
-                let Some((texture, whole)) = shown.texture else { return };
-                let (wide, high) = (whole.width.0 as f32, whole.height.0 as f32);
+                let Some(picture) = &shown.picture else { return };
+                let (wide, high) = picture.size();
+                let (wide, high) = (wide as f32, high as f32);
                 let zoom = fit.zoom(bounds.size, wide, high);
                 let drawn = size(px(wide * zoom), px(high * zoom));
                 // The next pictures come in the size in which they are drawn.
                 let pixels = |length: Pixels| (length.as_f32() * window.scale_factor()).ceil() as u32;
                 caller.drawn_at(place, pixels(drawn.width), pixels(drawn.height));
                 window.with_content_mask(Some(ContentMask { bounds }), |window| {
-                    if let Err(error) =
-                        window.paint_dynamic_texture(Bounds::centered_at(bounds.center(), drawn), texture)
-                    {
-                        tracing::debug!(%error, "a picture is gone");
-                    }
+                    picture.paint(Bounds::centered_at(bounds.center(), drawn), window);
                 });
             },
         );

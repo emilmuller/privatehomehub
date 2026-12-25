@@ -18,9 +18,9 @@ use hub_client::{
     protocol::HubKey,
 };
 use hub_ui::{
-    ActiveStyle, Button, Edge, Faces, Field, Icon, Kind, Notice, Portrait, RightClickMenu, Scrolls, StyledText, Tone,
-    Toolbar, Turn, badge, high, menu, motion::Rise, name_and_time, page_width, progress_ring, quiet_badge, screen,
-    side, side_title, side_width, to_go_to,
+    ActiveStyle, Button, Edge, Faces, Field, Icon, Kind, ListKey, ListKeys, Notice, Portrait, RightClickMenu, Scrolls,
+    StyledText, Tone, Toolbar, Turn, badge, high, menu, motion::Rise, name_and_time, page_width, progress_ring,
+    quiet_badge, screen, side, side_title, side_width, wide,
 };
 use jiff::{Timestamp, ZonedDateTime};
 use uuid::Uuid;
@@ -30,7 +30,7 @@ use crate::{
     assistants::{self, ai_face, all_called, label},
     chats::Chats,
     conversation::Conversation,
-    deeds::deeds,
+    deeds::{deeds, describe, leave},
     details::Details,
     faces::{face, others},
     old::{self, OldChats, OldTalk, old_face},
@@ -42,7 +42,7 @@ const LIST_WIDTH: f32 = 292.;
 /// With less over a chat, its tools say less, so that its name keeps its room.
 const ROOM_FOR_WORDS: f32 = 640.;
 /// With less room than this there is only the list.
-const NARROW: Pixels = px(700.);
+const NARROW: f32 = 700.;
 
 /// What is next to the list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,6 +101,9 @@ pub struct Messages {
     search: Entity<InputState>,
     /// There is only room for the list, so chats open in windows next to it.
     is_narrow: bool,
+    keys: ListKeys,
+    /// The row that is selected while there is only room for the list.
+    picked: Option<Spot>,
     /// What somebody left here, while the chats are still being opened.
     back_to: Option<Spot>,
     /// What the window knows that this shows.
@@ -150,7 +153,9 @@ impl Messages {
             known: HashMap::new(),
             only,
             search,
-            is_narrow: page_width(window, cx) < NARROW,
+            is_narrow: page_width(window, cx) < wide(NARROW),
+            keys: ListKeys::new(cx),
+            picked: None,
             back_to: None,
             told: None,
             _changes: changes,
@@ -201,8 +206,32 @@ impl Messages {
         }
     }
 
+    /// The selected row of the list.
+    fn selected(&self, cx: &App) -> Option<Spot> {
+        if self.is_narrow { self.picked } else { self.spot(cx) }
+    }
+
+    fn on_key(&mut self, key: &ListKey<Spot>, window: &mut Window, cx: &mut Context<Self>) {
+        match *key {
+            ListKey::Select(spot) if self.is_narrow => self.picked = Some(spot),
+            ListKey::Select(Spot::Chat(id)) => self.put(id, false, window, cx),
+            ListKey::Select(Spot::Old(id)) | ListKey::Open(Spot::Old(id)) => self.show_old(id, cx),
+            ListKey::Open(Spot::Chat(id)) => self.show(id, window, cx),
+            ListKey::Rename(Spot::Chat(id)) if self.is_group(id, cx) => describe(id, window, cx),
+            ListKey::Delete(Spot::Chat(id)) if self.is_group(id, cx) => leave(id, window, cx),
+            _ => {}
+        }
+        cx.notify();
+    }
+
+    fn is_group(&self, id: Uuid, cx: &App) -> bool {
+        self.chats.read(cx).view().chat(id).is_some_and(|chat| chat.kind == ChatKind::Group && !chat.gone)
+    }
+
     fn show(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_narrow && self.only.is_none() {
+            self.picked = Some(Spot::Chat(id));
+            cx.notify();
             return open_apart(id, cx);
         }
         self.put(id, true, window, cx);
@@ -252,6 +281,8 @@ impl Messages {
 
     fn show_old(&mut self, id: Uuid, cx: &mut Context<Self>) {
         if self.is_narrow {
+            self.picked = Some(Spot::Old(id));
+            cx.notify();
             if let Some(thing) = old::thing(&old::key_of(id), cx) {
                 show(thing, cx);
             }
@@ -275,22 +306,23 @@ impl Messages {
 
     // Drawing
 
-    fn list(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+    /// The list, and its rows from the top to the bottom.
+    fn list(&self, window: &Window, cx: &mut Context<Self>) -> (Div, Vec<Spot>) {
         let style = cx.style();
         let words = self.search.read(cx).value().trim().to_lowercase();
         let view = self.chats.read(cx).view().clone();
         let now = ZonedDateTime::now();
-        let selected = self.open.as_ref().filter(|_| !self.is_narrow && self.old.is_none());
-        let selected = selected.map(|open| open.read(cx).id);
-        let mut lines: Vec<AnyElement> = Vec::new();
+        let selected = self.selected(cx);
+        let (mut lines, mut rows) = (Vec::new(), Vec::new());
         for chat in &view.chats {
             let found = (!words.is_empty()).then(|| find(chat, &words));
             if matches!(found, Some(None)) {
                 continue;
             }
-            lines.push(self.line(chat, found.flatten(), selected, &now, cx));
+            rows.push((Spot::Chat(chat.id), chat.title.clone().into()));
+            lines.push(self.line(chat, found.flatten(), selected == Some(Spot::Chat(chat.id)), &now, cx));
         }
-        lines.extend(self.old_lines(&words, &now, cx));
+        lines.extend(self.old_lines(&words, selected, &mut rows, &now, cx));
         let is_empty = lines.is_empty();
         let new = Button::icon_only("new-chat", Icon::Compose, "New chat")
             .on_click(cx.listener(|this, _, window, cx| this.start(Vec::new(), window, cx)));
@@ -301,21 +333,23 @@ impl Messages {
             true => Toolbar::new(MESSAGES.name).bare().right(new).into_any_element(),
             false => side_title(MESSAGES.name, new, window, cx).into_any_element(),
         };
-        let content = div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .child(title)
-            .child(
-                div()
-                    .flex_none()
-                    .px(px(10.))
-                    .pb(px(8.))
-                    .child(Field::new(&self.search, "Search chats").bare().icon(Icon::Search)),
-            )
-            .child(
-                div()
+        let on_key = || {
+            let on_key = cx.listener(Self::on_key);
+            move |key: ListKey<Spot>, window: &mut Window, cx: &mut App| on_key(&key, window, cx)
+        };
+        let search = self.search.clone();
+        let clear = move |window: &mut Window, cx: &mut App| {
+            search.update(cx, |search, cx| search.set_value("", window, cx));
+        };
+        let spots = rows.iter().map(|(spot, _)| *spot).collect();
+        let field = div().child(Field::new(&self.search, "Search chats").bare().icon(Icon::Search));
+        let field = self.keys.field_over(field, rows.clone(), on_key(), clear);
+        let content =
+            div().size_full().flex().flex_col().child(title).child(field.flex_none().px(px(10.)).pb(px(8.))).child(
+                self.keys
+                    .over(div(), rows, selected.as_ref(), on_key(), cx)
                     .id("chats")
+                    .track_scroll(self.keys.scroll())
                     .flex_1()
                     .min_h_0()
                     .scrolls()
@@ -329,15 +363,29 @@ impl Messages {
                         this.child(div().p(px(16.)).text_center().text_caption(&style).child("No results"))
                     }),
             );
-        content
+        (content, spots)
     }
 
     fn list_beside(&self, page: impl IntoElement, window: &Window, cx: &mut Context<Self>) -> Div {
-        side("chats-list", Edge::Left, LIST_WIDTH, self.list(window, cx), cx).lay(page, cx)
+        let (list, spots) = self.list(window, cx);
+        let whole = side("chats-list", Edge::Left, LIST_WIDTH, list, cx).lay(page, cx);
+        let select = cx.listener(|this, spot: &Spot, window, cx| match *spot {
+            Spot::Chat(id) => this.show(id, window, cx),
+            Spot::Old(id) => this.show_old(id, cx),
+        });
+        let select = move |spot: Spot, window: &mut Window, cx: &mut App| select(&spot, window, cx);
+        self.keys.from_anywhere(whole, spots, self.selected(cx).as_ref(), select)
     }
 
     /// Chats from other apps, under one line that opens them. Whoever looks for something sees them right away.
-    fn old_lines(&self, words: &str, now: &ZonedDateTime, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn old_lines(
+        &self,
+        words: &str,
+        selected: Option<Spot>,
+        rows: &mut Vec<(Spot, SharedString)>,
+        now: &ZonedDateTime,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         let style = cx.style();
         let c = &style.colors;
         let all = self.old_chats.read(cx).all().to_vec();
@@ -371,26 +419,27 @@ impl Messages {
         if !is_open {
             return lines;
         }
-        let selected = self.old.as_ref().filter(|_| !self.is_narrow).map(|old| old.read(cx).id);
         for chat in found {
             let id = chat.id;
-            let is_selected = selected == Some(id);
+            let is_selected = selected == Some(Spot::Old(id));
+            rows.push((Spot::Old(id), chat.title.clone().into()));
             let time = chat
                 .last()
                 .map(|last| div().text_caption(&style).text_color(c.text_tertiary).child(short_time(last, now)));
             let line = div()
                 .id(ElementId::Uuid(id))
-                .role(Role::Tab)
                 .aria_label(chat.title.clone())
-                .aria_selected(is_selected)
                 .flex()
                 .flex_none()
                 .items_center()
                 .gap(px(10.))
                 .h(high(46.))
                 .px(px(9.))
-                .map(|this| to_go_to(this, is_selected, cx))
-                .on_click(cx.listener(move |this, _, _, cx| this.show_old(id, cx)))
+                .map(|this| self.keys.row(this, is_selected, cx))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.keys.focus(window, cx);
+                    this.show_old(id, cx);
+                }))
                 .child(old_face(chat, px(30.)))
                 .child(
                     div()
@@ -408,7 +457,7 @@ impl Messages {
         &self,
         chat: &Arc<ChatView>,
         found: Option<String>,
-        selected: Option<Uuid>,
+        is_selected: bool,
         now: &ZonedDateTime,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -430,10 +479,10 @@ impl Messages {
             is_pinned: chat.options.pinned,
             is_muted: chat.options.is_muted(Timestamp::now()),
             is_lively,
-            is_selected: selected == Some(id),
         };
         entry
             .draw(ElementId::Uuid(id), face(chat, px(36.), cx), now, cx)
+            .map(|this| self.keys.row(this, is_selected, cx))
             .when(chat.gone, |this| this.opacity(0.55))
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| match event.click_count() {
                 2 => open_apart(id, cx),
@@ -462,7 +511,7 @@ impl Messages {
         let ais: Vec<&MemberView> = chat.ais().collect();
         let going = hub_calls_ui::going(chat.id, cx);
         // Next to the call, the face alone says it, so that the name of the chat keeps its room.
-        let has_words = going.is_none() && room >= px(ROOM_FOR_WORDS);
+        let has_words = going.is_none() && room >= wide(ROOM_FOR_WORDS);
         let ai = (!ais.is_empty()).then(|| {
             let rim = c.window;
             // Those behind look out from under the ones before them.
@@ -532,7 +581,7 @@ impl Messages {
         }
         if let Some(going) = going {
             let people = if going.people == 1 { "1 person".to_owned() } else { format!("{} people", going.people) };
-            let words = match room >= px(ROOM_FOR_WORDS) {
+            let words = match room >= wide(ROOM_FOR_WORDS) {
                 true if going.is_here => "You're in this call".to_owned(),
                 true => format!("Join the call · {people}"),
                 false if going.is_here => "Call in progress".to_owned(),
@@ -691,7 +740,6 @@ struct Entry {
     is_pinned: bool,
     is_muted: bool,
     is_lively: bool,
-    is_selected: bool,
 }
 
 impl Entry {
@@ -736,16 +784,13 @@ impl Entry {
         let signs = [self.is_muted.then(|| sign("bell-off", "Muted")), self.is_pinned.then(|| sign("pin", "Pinned"))];
         div()
             .id(id)
-            .role(Role::Tab)
             .aria_label(self.title)
-            .aria_selected(self.is_selected)
             .flex()
             .flex_none()
             .items_center()
             .gap(px(10.))
             .h(high(54.))
             .px(px(9.))
-            .map(|this| to_go_to(this, self.is_selected, cx))
             .child(face)
             .child(
                 div().flex_1().min_w_0().flex().flex_col().child(name_and_time(title, time, &style)).child(
@@ -965,11 +1010,11 @@ impl Render for Messages {
             self.told = spot;
             InTab::here(window, cx).shows(whole(spot), MESSAGES.name_here(cx), MESSAGES.icon_here(cx), window, cx);
         }
-        self.is_narrow = page_width(window, cx) < NARROW;
+        self.is_narrow = page_width(window, cx) < wide(NARROW);
         let list = if shows_list { side_width("chats-list", LIST_WIDTH, cx) } else { 0. };
         let room = page_width(window, cx) - px(list);
         if self.is_narrow && shows_list {
-            return div().size_full().child(self.list(window, cx).bg(cx.style().colors.side));
+            return div().size_full().child(self.list(window, cx).0.bg(cx.style().colors.side));
         }
         // It was deleted, or somebody else signed in.
         let old = self.old.take_if(|old| !self.old_chats.read(cx).has(old.read(cx).id));

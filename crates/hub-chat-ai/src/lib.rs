@@ -538,7 +538,8 @@ impl ChatAi {
                     Body::Event(Event::AiCame { ai, .. }) => ai.as_ref().is_some_and(|ai| ai.address == me),
                     _ => false,
                 });
-                let heard = before.map_or(0, |before| before.heard);
+                // Whoever comes in has read everything that was said before, and that holds for an AI that comes back.
+                let heard = before.map_or(chat.read, |before| before.heard);
                 let after = came.and_then(|message| message.number).unwrap_or(0).max(heard);
                 (AiRoom { chat: chat.id, memory: Uuid::now_v7(), people, heard }, after)
             }

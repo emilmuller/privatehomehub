@@ -3,8 +3,7 @@ use std::rc::Rc;
 use gpui_kit::component::{Selectable, tooltip::Tooltip};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, ClickEvent, Div, ElementId, FontWeight, Pixels, Role, SharedString, Stateful, Window, div, px,
-    transparent_black,
+    App, ClickEvent, Div, ElementId, FontWeight, Role, SharedString, Stateful, Window, div, px, transparent_black,
 };
 
 use crate::{
@@ -13,6 +12,7 @@ use crate::{
     frame::page_width,
     motion::{Late, Warm, blend, hovered},
     parts::progress_ring_on,
+    style::wide,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -28,7 +28,7 @@ pub enum Kind {
 }
 
 /// A narrower page has none for the words on a button that [`folds`](Button::folds).
-const ROOM_FOR_WORDS: Pixels = px(620.);
+const ROOM_FOR_WORDS: f32 = 620.;
 
 pub(crate) type OnClick = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
@@ -162,7 +162,7 @@ impl Selectable for Button {
 
 impl RenderOnce for Button {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        if self.folds && self.icon.is_some() && page_width(window, cx) < ROOM_FOR_WORDS {
+        if self.folds && self.icon.is_some() && page_width(window, cx) < wide(ROOM_FOR_WORDS) {
             (self.name, self.hint, self.leads_to_menu) = (self.label.take(), None, false);
         }
         let style = cx.style();

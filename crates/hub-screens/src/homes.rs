@@ -121,13 +121,15 @@ async fn shown_by(reach: Reach<'_>, code: &str) -> Result<Vec<String>, ScreenErr
     Ok(all.into_iter().collect())
 }
 
-pub fn between_homes<S>() -> Router<S>
-where
-    S: Clone + Send + Sync + 'static,
-    Homes: FromRef<S>,
-    Screens: FromRef<S>,
-{
-    Router::new().route("/screens/{id}", post(visit))
+/// What the routes for other homes work with.
+#[derive(Clone, FromRef)]
+struct BetweenHomesState {
+    homes: Homes,
+    screens: Screens,
+}
+
+pub fn between_homes(homes: Homes, screens: Screens) -> Router {
+    Router::new().route("/screens/{id}", post(visit)).with_state(BetweenHomesState { homes, screens })
 }
 
 async fn visit(
@@ -364,10 +366,11 @@ impl Guest {
     fn item(&self, item: Item) -> Item {
         let mut tags = item.tags;
         // Somebody here can have the same name, and this is not their portrait.
-        tags.extend(item.person.map(|text| Tag { text, color: None }));
+        tags.extend(item.person.into_iter().chain(item.people).map(|text| Tag { text, color: None }));
         Item {
             tags,
             person: None,
+            people: vec![],
             check: self.press(item.check),
             press: self.press(item.press),
             buttons: item.buttons.into_iter().filter_map(|button| self.button(button)).collect(),

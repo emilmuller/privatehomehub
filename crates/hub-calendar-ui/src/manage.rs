@@ -10,6 +10,7 @@ use hub_client::{
     Session,
     protocol::{Audience, calendar::*, colors, homes::CALENDARS},
 };
+use hub_repeat_ui::special;
 use hub_ui::{
     ActiveStyle, Asked, Button, Choice, Field, Icon, IconChoice, Kind, Notice, Picture, Scrolls, StyledText, Tone,
     close_dialog, dialog_buttons, dialog_content, high, open_dialog, region, smooth,
@@ -24,7 +25,6 @@ use crate::{
     page::Known,
     person::set_birthday,
     provided::{Choices, Chosen},
-    special,
     ticks::Ticks,
     tint::{Tint, color_dots},
 };

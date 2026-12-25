@@ -133,7 +133,7 @@ fn small_month(page: &CalendarPage, room: f32, cx: &mut Context<CalendarPage>) -
         let name = words::days_after(start, day).strftime("%a").to_string();
         div().flex_1().text_center().child(name.chars().take(2).collect::<String>())
     });
-    let circle = (room / 7.).floor().min(24.);
+    let circle = (room / 7.).floor().min(pt(24.).into());
     // Always six weeks, so that nothing below it jumps.
     let weeks = (0..6).map(|week| {
         let days = (0..7).map(|day| {

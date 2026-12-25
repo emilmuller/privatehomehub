@@ -1,7 +1,6 @@
 //! What the AI knows and what it may do, in the settings. People can see all of it and change it.
 
 use gpui_kit::component::input::{InputEvent, InputState};
-use gpui_kit::component::text::{TextView, TextViewState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, Subscription, Window, div, px};
 use hub_app::{
@@ -12,20 +11,23 @@ use hub_client::{
     Error,
     protocol::{
         Audience,
-        ai::{AiEvent, Permission, Skill, SkillGoBack, SkillName, SkillVersion},
+        ai::{AiEvent, Permission, Skill},
         wiki::{NewWikiMemo, WikiMemo},
     },
 };
-use hub_elements_ui::links::safe_links;
-use hub_ui::{ActiveStyle, Button, Card, Field, Icon, Kind, Notice, Segmented, StyledText, Tone, heading, page, row};
+use hub_ui::{
+    ActiveStyle, Button, Card, Field, Icon, Notice, Picked, Reachable, RightClickMenu, Segmented, StyledText, Tone,
+    heading, page, row,
+};
 use uuid::Uuid;
 
 use crate::{
     assistant::Assistant,
     autonomy::HowMuch,
     jobs::{edges, nothing},
-    look,
     naming::Naming,
+    skill,
+    uses::OwnUses,
 };
 
 pub const MIND: Section =
@@ -36,6 +38,7 @@ pub const MIND: Section =
             Part::of("Permissions", Icon::Shield).entered(|window, cx| Mind::enter(PERMISSIONS, window, cx)),
             Part::of("Memories", Icon::Notes).entered(|window, cx| Mind::enter(MEMORY, window, cx)),
             Part::of("Skills", Icon::Idea).entered(|window, cx| Mind::enter(MEMORY, window, cx)),
+            Part::of("Models by task", Icon::Chip).entered(|window, cx| Mind::enter(USES, window, cx)),
         ]);
 
 pub struct Mind {
@@ -43,24 +46,18 @@ pub struct Mind {
     skills: Loaded<Vec<Skill>>,
     memos: Loaded<Vec<WikiMemo>>,
     how_much: Entity<HowMuch>,
+    uses: Entity<OwnUses>,
     permissions: Loaded<Vec<Permission>>,
-    skill: Option<Open>,
     new_memo: Entity<InputState>,
     trouble: Option<gpui_kit::SharedString>,
     naming: Entity<Naming>,
     _typing: Subscription,
 }
 
-/// The skill somebody reads.
-struct Open {
-    name: SkillName,
-    text: Entity<TextViewState>,
-    history: Loaded<Vec<SkillVersion>>,
-}
-
-const PARTS: [&str; 2] = ["Permissions", "Memory"];
+const PARTS: [&str; 3] = ["Permissions", "Memory", "Models"];
 const PERMISSIONS: usize = 0;
 const MEMORY: usize = 1;
+const USES: usize = 2;
 
 impl Mind {
     fn of(window: &mut Window, cx: &mut App) -> Entity<Self> {
@@ -72,7 +69,7 @@ impl Mind {
     }
 
     fn show(&mut self, part: usize, cx: &mut Context<Self>) {
-        (self.part, self.skill, self.trouble) = (part, None, None);
+        (self.part, self.trouble) = (part, None);
         cx.notify();
     }
 
@@ -88,8 +85,8 @@ impl Mind {
             skills: Loaded::Loading,
             memos: Loaded::Loading,
             how_much: cx.new(|cx| HowMuch::new(true, cx)),
+            uses: cx.new(OwnUses::new),
             permissions: Loaded::Loading,
-            skill: None,
             new_memo,
             trouble: None,
             naming: cx.new(|cx| Naming::new(window, cx)),
@@ -127,13 +124,7 @@ impl Mind {
             let answer = answer.await;
             this.update(cx, |this, cx| {
                 match answer {
-                    Ok(skills) => {
-                        this.skills = Loaded::Ready(skills);
-                        // The AI may have changed the one that is being read.
-                        if let Some(name) = this.skill.take().map(|open| open.name) {
-                            this.read(name, cx);
-                        }
-                    }
+                    Ok(skills) => this.skills = Loaded::Ready(skills),
                     Err(error) => {
                         let words = failure(&error, cx);
                         if this.skills.ready().is_none() {
@@ -193,37 +184,6 @@ impl Mind {
         self.ask(async move { ai.take_permission(&key).await }, cx);
     }
 
-    fn find(&self, name: &SkillName) -> Option<&Skill> {
-        self.skills.ready()?.iter().find(|skill| skill.name == *name)
-    }
-
-    fn read(&mut self, name: SkillName, cx: &mut Context<Self>) {
-        let Some(skill) = self.find(&name) else {
-            self.skill = None;
-            return;
-        };
-        let words = plain_links(&skill.text);
-        let text = cx.new(|cx| TextViewState::markdown(&words, cx));
-        self.skill = Some(Open { name: name.clone(), text, history: Loaded::Loading });
-        let ai = Account::session(cx).ai();
-        let answer = online(cx, async move { (ai.skill_history(&name).await, name) });
-        cx.spawn(async move |this, cx| {
-            let (answer, name) = answer.await;
-            this.update(cx, |this, cx| {
-                let history = match answer {
-                    Ok(history) => Loaded::Ready(history),
-                    Err(error) => Loaded::Failed(failure(&error, cx)),
-                };
-                if let Some(open) = this.skill.as_mut().filter(|open| open.name == name) {
-                    open.history = history;
-                }
-                cx.notify();
-            })
-        })
-        .detach();
-        cx.notify();
-    }
-
     fn trouble(&self) -> Option<AnyElement> {
         let words = self.trouble.clone()?;
         Some(Notice::new(Tone::Caution, "Something went wrong").text(words).into_any_element())
@@ -242,20 +202,33 @@ impl Mind {
                 );
             }
             let rows = all.iter().enumerate().map(|(index, skill)| {
-                let name = skill.name.clone();
-                let whose = if name.shared { Icon::People } else { Icon::Lock };
+                let whose = if skill.name.shared { Icon::People } else { Icon::Lock };
+                let (to_open, for_menu) = (skill.clone(), skill.clone());
                 div()
                     .id(("skill", index))
                     .map(|this| edges(this, index == 0, index + 1 == all.len(), &style))
                     .hover(|this| this.bg(c.subtle_hover))
-                    .on_click(cx.listener(move |this, _, _, cx| this.read(name.clone(), cx)))
+                    .reachable(cx)
+                    .on_click(move |_, window, cx| skill::open(&to_open, window, cx))
+                    .right_click_menu(move |_, _| {
+                        let options = vec![
+                            Picked::from("Open").icon(Icon::Apart),
+                            Picked::from("Remove").icon(Icon::Delete).divided(),
+                        ];
+                        let known = for_menu.clone();
+                        let run = move |index: usize, window: &mut Window, cx: &mut App| match index {
+                            0 => skill::open(&known, window, cx),
+                            _ => skill::remove(known.name.clone(), cx),
+                        };
+                        (options, run)
+                    })
                     .child(row(
                         Icon::Idea.size(px(20.)).text_color(c.accent_text),
                         capital(&skill.name.name),
                         skill.about.clone(),
                         vec![
                             whose.size(px(14.)).text_color(c.text_tertiary).into_any_element(),
-                            Icon::ChevronRight.size(px(14.)).text_color(c.text_tertiary).into_any_element(),
+                            Icon::Apart.size(px(14.)).text_color(c.text_tertiary).into_any_element(),
                         ],
                         index == 0,
                         cx,
@@ -325,68 +298,16 @@ impl Mind {
             .into_any_element()
     }
 
-    fn open_skill(&self, open: &Open, cx: &Context<Self>) -> Option<AnyElement> {
-        let style = cx.style();
-        let c = &style.colors;
-        let skill = self.find(&open.name)?;
-        let whose = if skill.name.shared { "Everyone at home" } else { "Private" };
-        let about = format!("{whose} · Edited {}", ago(skill.changed_at));
-        let text = safe_links(TextView::new(&open.text))
-            .selectable(true)
-            .style(look::markdown(&style, cx))
-            .text_reading(&style)
-            .text_color(c.text);
-        let removed = skill.name.clone();
-        let history = open.history.show(cx, |all| {
-            let rows = all.iter().enumerate().map(|(index, version)| {
-                let to = SkillGoBack { skill: open.name.clone(), version: version.id };
-                let actions = if index == 0 {
-                    Vec::new()
-                } else {
-                    let back = Button::new(("back", index), "Restore").on_click(cx.listener(move |this, _, _, cx| {
-                        let (ai, to) = (Account::session(cx).ai(), to.clone());
-                        this.ask(async move { ai.skill_go_back(&to).await }, cx);
-                    }));
-                    vec![back.into_any_element()]
-                };
-                let why = if version.why.is_empty() { "Created" } else { &version.why };
-                let front = Icon::History.size(px(16.)).text_color(c.text_tertiary);
-                row(front, why.to_owned(), capital(&ago(version.skill.changed_at)), actions, index == 0, cx)
-            });
-            Card::new().flush().children(rows.collect::<Vec<_>>()).into_any_element()
-        });
-        let page = div()
+    /// Which model does what for whoever looks at it.
+    fn uses(&self, cx: &Context<Self>) -> AnyElement {
+        let words = "A local model keeps what it reads in your home.";
+        div()
             .flex()
             .flex_col()
-            .gap(px(16.))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .child(Button::icon_only("all", Icon::Back, "Back").on_click(cx.listener(|this, _, _, cx| {
-                        this.skill = None;
-                        cx.notify();
-                    })))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(div().text_subtitle(&style).truncate().child(capital(&skill.name.name)))
-                            .child(div().text_caption(&style).child(about)),
-                    )
-                    .child(Button::new("remove-skill", "Remove").kind(Kind::Danger).on_click(cx.listener(
-                        move |this, _, _, cx| {
-                            let (ai, name) = (Account::session(cx).ai(), removed.clone());
-                            this.skill = None;
-                            this.ask(async move { ai.remove_skill(&name).await }, cx);
-                        },
-                    ))),
-            )
-            .child(Card::new().child(text))
-            .child(heading("Version history", "Restore any earlier version.", cx))
-            .child(history);
-        Some(page.into_any_element())
+            .gap(px(12.))
+            .child(heading("Models by task", words, cx))
+            .child(self.uses.clone())
+            .into_any_element()
     }
 
     /// Everything it may do.
@@ -442,10 +363,8 @@ impl Render for Mind {
         });
         let shown = match self.part {
             PERMISSIONS => self.may(cx),
-            _ => {
-                let open = self.skill.as_ref().and_then(|open| self.open_skill(open, cx));
-                open.unwrap_or_else(|| self.knowledge(cx))
-            }
+            USES => self.uses(cx),
+            _ => self.knowledge(cx),
         };
         let body = div()
             .flex()
@@ -455,33 +374,6 @@ impl Render for Mind {
             .child(div().flex().child(parts))
             .children(self.trouble())
             .child(shown);
-        page("mind", "Assistant", "Name, permissions and memory.", body, cx)
-    }
-}
-
-/// `[[name]]` and `[[name|words]]` as emphasised words.
-fn plain_links(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some((before, after)) = rest.split_once("[[") {
-        out.push_str(before);
-        let Some((link, more)) = after.split_once("]]") else {
-            out.push_str("[[");
-            rest = after;
-            continue;
-        };
-        out.push_str(&format!("**{}**", link.rsplit('|').next().unwrap_or(link).trim()));
-        rest = more;
-    }
-    out + rest
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn links_become_words() {
-        assert_eq!(plain_links("The [[garden]] and [[Anna|her]] plants [["), "The **garden** and **her** plants [[");
+        page("mind", "Assistant", "Name, permissions, memory and models.", body, cx)
     }
 }

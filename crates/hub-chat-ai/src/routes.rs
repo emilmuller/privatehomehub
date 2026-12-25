@@ -3,6 +3,8 @@
 use axum::{
     Json, Router,
     extract::{FromRef, Path, State},
+    http::header::CONTENT_TYPE,
+    response::IntoResponse,
     routing::{get, post},
 };
 use hub_agent::TouchError;
@@ -16,16 +18,20 @@ use uuid::Uuid;
 
 use crate::ChatAi;
 
-pub fn router<S>() -> Router<S>
-where
-    S: Clone + Send + Sync + 'static,
-    Gate: FromRef<S>,
-    ChatAi: FromRef<S>,
-{
+/// What the routes work with.
+#[derive(Clone, FromRef)]
+struct RouterState {
+    gate: Gate,
+    chat_ai: ChatAi,
+}
+
+pub fn router(gate: Gate, chat_ai: ChatAi) -> Router {
     Router::new()
         .route("/chats/{id}/ai/steps/{call}", get(step))
+        .route("/chats/{id}/ai/kept/{kept}", get(kept))
         .route("/chats/{id}/ai/answers/{answer}/request", get(model_request))
         .route("/chats/{id}/ai/pieces/{call}", post(touch_piece))
+        .with_state(RouterState { gate, chat_ai })
 }
 
 type Result<T> = std::result::Result<Json<T>, ApiError>;
@@ -33,6 +39,16 @@ type Result<T> = std::result::Result<Json<T>, ApiError>;
 async fn step(State(ai): State<ChatAi>, me: SignedIn, Path((chat, call)): Path<(Uuid, String)>) -> Result<ChatStep> {
     let memory = ai.memory_for(chat, me.user_id).await.ok_or_else(ApiError::not_found)?;
     Ok(Json(ai.0.agents.step_in_room(memory, &call).await?.ok_or_else(ApiError::not_found)?))
+}
+
+async fn kept(
+    State(ai): State<ChatAi>,
+    me: SignedIn,
+    Path((chat, kept)): Path<(Uuid, Uuid)>,
+) -> std::result::Result<impl IntoResponse, ApiError> {
+    let memory = ai.memory_for(chat, me.user_id).await.ok_or_else(ApiError::not_found)?;
+    let (media_type, content) = ai.0.agents.kept_in_room(memory, kept).await?.ok_or_else(ApiError::not_found)?;
+    Ok(([(CONTENT_TYPE, media_type)], content))
 }
 
 async fn model_request(

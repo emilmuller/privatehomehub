@@ -16,7 +16,7 @@ use crate::{
     layout::{self, Bar},
     marks::{GAP, marks},
     page::{CalendarPage, Tints},
-    photos::{LEAST, behind, beside, collage},
+    photos::{LEAST, NUMBER, behind, beside, collage},
     tasks::{circle, done, faces},
     tint::Tint,
     words,
@@ -264,8 +264,11 @@ fn day_cell(
     };
     let highlight = c.selected;
     // Beside the number and the moon.
-    let room = day_width(page) - if day.day() == 1 { 60. } else { 44. } - 21.;
+    let number = pt(if words.len() > 2 { 42. } else { 22. });
+    let room = day_width(page) - number.as_f32() - 41.;
     let room = if photos.is_some() && is_full { room - 28. } else { room };
+    let with_number = is_full && room > NUMBER - 10.;
+    let room = if photos.as_ref().is_some_and(|photos| with_number && photos.count > 1) { room - NUMBER } else { room };
     let marks = marks(page, day, 16., room, on_photo, cx);
     let moon = page.sky.on(day, &page.zone, cx).moon;
     let (lit, unlit) = crate::tint::moon(&style);
@@ -298,7 +301,7 @@ fn day_cell(
             let shown = if taken == 0 {
                 behind(page, day, &photos, (width, height), window, cx)
             } else if is_full {
-                beside(page, day, &photos, if words.len() > 2 { 52. } else { 32. }, window, cx)
+                beside(page, day, &photos, number.as_f32() + 10., with_number, window, cx)
             } else {
                 let size = (width - 2. * EDGE, free);
                 let photos = collage(page, day, &photos, size, Fill::Height, window, cx);
@@ -312,7 +315,7 @@ fn day_cell(
                 .absolute()
                 .top(px(5.))
                 .right(px(8.))
-                .h(px(22.))
+                .h(pt(22.))
                 .flex()
                 .items_center()
                 .gap(px(GAP))
@@ -330,17 +333,11 @@ fn day_cell(
                 .flex()
                 .items_center()
                 .justify_center()
-                .h(px(22.))
-                .min_w(px(22.))
+                .h(pt(22.))
+                .w(number)
                 .mt(px(5.))
                 .ml(px(5.))
-                .px(px(5.))
-                .w_auto()
-                .flex_none()
-                .max_w(px(48.))
                 .rounded_full()
-                .when(words.len() > 2, |this| this.w(px(42.)).px_0())
-                .when(words.len() <= 2, |this| this.w(px(22.)).px_0())
                 .letters(style.metrics.caption)
                 .text_color(color)
                 .when(is_today, |this| this.bg(c.accent).font_weight(gpui_kit::FontWeight::SEMIBOLD))

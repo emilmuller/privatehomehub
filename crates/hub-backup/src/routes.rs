@@ -12,13 +12,15 @@ use crate::{Backups, problem};
 
 type Reply<T> = Result<Json<T>, ApiError>;
 
+/// What the routes work with.
+#[derive(Clone, FromRef)]
+struct RouterState {
+    gate: Gate,
+    backups: Backups,
+}
+
 /// Everything under `/v1` that has to do with backups. Only for administrators.
-pub fn router<S>() -> Router<S>
-where
-    S: Clone + Send + Sync + 'static,
-    Backups: FromRef<S>,
-    Gate: FromRef<S>,
-{
+pub fn router(gate: Gate, backups: Backups) -> Router {
     Router::new()
         .route("/backups", get(overview).post(add))
         .route("/backups/home", put(move_files).delete(turn_around))
@@ -28,6 +30,7 @@ where
         .route("/backups/offers", get(offers))
         .route("/backups/disks", get(disks))
         .route("/backups/recovery-key", get(recovery_key))
+        .with_state(RouterState { gate, backups })
 }
 
 async fn overview(State(backups): State<Backups>, _: Administrator) -> Reply<BackupOverview> {

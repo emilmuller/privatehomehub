@@ -57,14 +57,20 @@ pub const AREA: Area = Area {
     path: Some("/files/"),
 };
 
+/// What the routes work with.
+#[derive(Clone, FromRef)]
+struct RouterState {
+    gate: Gate,
+    files: Files,
+}
+
 /// For apps from elsewhere.
-pub fn outside_router<S>() -> Router<S>
-where
-    S: Clone + Send + Sync + 'static,
-    Gate: FromRef<S>,
-    Files: FromRef<S>,
-{
-    Router::new().route("/files", any(serve)).route("/files/", any(serve)).route("/files/{*path}", any(serve))
+pub fn outside_router(gate: Gate, files: Files) -> Router {
+    Router::new()
+        .route("/files", any(serve))
+        .route("/files/", any(serve))
+        .route("/files/{*path}", any(serve))
+        .with_state(RouterState { gate, files })
 }
 
 async fn serve(State(files): State<Files>, app: OutsideApp, request: Request) -> Result<Response, ApiError> {

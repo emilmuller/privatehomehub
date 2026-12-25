@@ -34,6 +34,11 @@ pub(crate) fn init(cx: &App) {
     .detach();
 }
 
+/// Whether anybody wants to know.
+pub(crate) fn is_watched() -> bool {
+    BEGAN.get().is_some()
+}
+
 /// Writes down that something happened, for whoever wants to know what a window was busy with.
 pub fn mark(what: &str) {
     if let Some(began) = BEGAN.get() {

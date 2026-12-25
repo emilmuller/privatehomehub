@@ -7,8 +7,8 @@ use crate::{ActiveStyle, StyledText};
 const NAMES: f32 = 84.;
 
 /// What is behind one line about something that happened. Everywhere in the app it is the same names in the same order, and
-/// only those that there is something to say about: status, reason, sources, changes, who sees it, which model it was, and
-/// what left the home.
+/// only those that there is something to say about: status, reason, sources, changes, who sees it, which model it was, what
+/// it cost, and what left the home.
 #[derive(IntoElement, Default)]
 pub struct DetailRows {
     rows: Vec<(SharedString, Vec<AnyElement>)>,
@@ -43,6 +43,11 @@ impl DetailRows {
 
     pub fn model(self, all: impl IntoIterator<Item = impl Into<SharedString>>) -> Self {
         self.lines("Model", all)
+    }
+
+    /// What the money went to.
+    pub fn cost(self, all: impl IntoIterator<Item = impl Into<SharedString>>) -> Self {
+        self.lines("Cost", all)
     }
 
     /// Everything that left the home, with where it went. Say so if there is nothing.

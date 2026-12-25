@@ -940,12 +940,14 @@ impl Messages {
 
 // What other hubs can ask
 
-pub fn between_homes<S>() -> Router<S>
-where
-    S: Clone + Send + Sync + 'static,
-    Homes: FromRef<S>,
-    Messages: FromRef<S>,
-{
+/// What the routes for other homes work with.
+#[derive(Clone, FromRef)]
+struct BetweenHomesState {
+    homes: Homes,
+    messages: Messages,
+}
+
+pub fn between_homes(homes: Homes, messages: Messages) -> Router {
     Router::new()
         .route("/chats", get(visited).post(start))
         .route("/chats/people", get(findable))
@@ -962,6 +964,7 @@ where
         .route("/chats/{id}/files/{file}/taken-back", post(taken_back))
         // The same as from an app, with a little around it.
         .layer(DefaultBodyLimit::max(LARGEST_LETTER + 64 * 1024))
+        .with_state(BetweenHomesState { homes, messages })
 }
 
 type Answer<T> = std::result::Result<T, ApiError>;
