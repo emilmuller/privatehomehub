@@ -136,6 +136,63 @@ async fn the_owner_can_have_help() {
 }
 
 #[tokio::test]
+async fn an_account_can_be_removed_and_restored() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let [emils, annas] = [&emil, &anna].map(async |who| who.me().await.unwrap().person.id);
+    let (emils, annas) = (emils.await, annas.await);
+    let saved = anna.save();
+
+    // Nobody can remove the owner, and members nobody at all.
+    assert_eq!(refusal(anna.remove_account(emils).await.unwrap_err()), ProblemCode::NotAllowed);
+    assert_eq!(refusal(emil.remove_account(emils).await.unwrap_err()), ProblemCode::Refused);
+
+    // She is signed out at once, everywhere, and cannot come back in.
+    let mut changes = anna.changes();
+    assert_eq!(changes.next().await, Some(Changed::EVERYTHING));
+    emil.remove_account(annas).await.unwrap();
+    while changes.next().await.is_some() {}
+    assert!(anna.me().await.unwrap_err().is_signed_out());
+    let found = FoundHub::find(&hub.running.address.to_string()).await.unwrap();
+    let refused = found.sign_in("anna", "battery staple").await.unwrap_err();
+    assert_eq!(refusal(refused), ProblemCode::Refused);
+    assert!(matches!(found.sign_in("anna", "something else").await, Err(Error::WrongPassword)));
+
+    // The others see it. She gets no second account, and nobody takes her out of the home for good by accident.
+    let people = emil.people().await.unwrap();
+    let known = people.iter().find(|person| person.person.id == annas).unwrap();
+    assert!(known.account.is_none());
+    assert_eq!(known.removed.as_ref().unwrap().username, "anna");
+    assert_eq!(refusal(emil.invite(annas).await.unwrap_err()), ProblemCode::Refused);
+    assert_eq!(refusal(emil.remove_person(annas).await.unwrap_err()), ProblemCode::Refused);
+
+    // It stays that way after a restart, and everything is as before once it is restored.
+    let hub = hub.restart().await;
+    let emil = FoundHub::find(&hub.running.address.to_string()).await.unwrap();
+    let emil = emil.sign_in("emil", "correct horse").await.unwrap();
+    let found = FoundHub::find(&hub.running.address.to_string()).await.unwrap();
+    assert!(found.sign_in("anna", "battery staple").await.is_err());
+    emil.restore_account(annas).await.unwrap();
+    assert!(Session::restore(saved).await.unwrap().me().await.unwrap_err().is_signed_out());
+    let anna = found.sign_in("anna", "battery staple").await.unwrap();
+    assert_eq!(anna.me().await.unwrap().person.id, annas);
+
+    // Only the owner removes an administrator.
+    let leo = emil.add_person("Leo").await.unwrap();
+    let link: HubLink = emil.invite(leo.id).await.unwrap().link.parse().unwrap();
+    let leos = FoundHub::from_link(&link).await.unwrap();
+    let leos = leos.sign_up(&link, form("leo", "", "a long password")).await.unwrap();
+    for person in [annas, leo.id] {
+        emil.change_role(person, Role::Administrator).await.unwrap();
+    }
+    assert_eq!(refusal(anna.remove_account(leo.id).await.unwrap_err()), ProblemCode::NotAllowed);
+    emil.change_role(leo.id, Role::Member).await.unwrap();
+    anna.remove_account(leo.id).await.unwrap();
+    assert!(leos.me().await.unwrap_err().is_signed_out());
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test]
 async fn staying_signed_in_and_recovering() {
     let hub = TestHub::start().await;
     let saved = owner(&hub).await.save();

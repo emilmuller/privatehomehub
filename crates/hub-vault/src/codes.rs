@@ -54,7 +54,7 @@ impl Vault {
     /// no code here, or if there were too many wrong ones.
     pub async fn try_code(&self, username: &str, key_thumbprint: &[u8; 32]) -> Result<Option<Code>> {
         let row: Option<(Uuid, Vec<u8>, i32)> = sqlx::query_as(
-            "update codes c set tries = c.tries + 1 from users u, devices d
+            "update codes c set tries = c.tries + 1 from accounts u, devices d
              where u.username = $1 and c.user_id = u.id and c.key_thumbprint = $2 and c.tries < $3
                and d.user_id = u.id and d.key_thumbprint = c.key_thumbprint
                and d.last_seen_at > now() - make_interval(days => $4)

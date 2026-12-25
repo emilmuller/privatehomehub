@@ -85,6 +85,12 @@ impl From<VaultError> for ApiError {
             VaultError::UsernameTaken => Self::new(ProblemCode::UsernameTaken, "This username is already taken"),
             VaultError::NotFound => Self::not_found(),
             VaultError::StaysOwner => Self::refused("A hub always has one owner, so this can't be changed"),
+            VaultError::OnlyOwner => {
+                Self::new(ProblemCode::NotAllowed, "Only the hub's owner can remove an administrator")
+            }
+            VaultError::Removed => {
+                Self::refused("This account was removed. An administrator can restore it under “People”")
+            }
             VaultError::Database(_) | VaultError::Migration(_) => Self::internal(error),
         }
     }
