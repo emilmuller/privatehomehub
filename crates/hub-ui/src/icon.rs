@@ -15,6 +15,7 @@ pub enum Icon {
     Album,
     Apart,
     Archive,
+    Assistant,
     Attach,
     Back,
     Bell,
@@ -77,7 +78,6 @@ pub enum Icon {
     Shield,
     SignOut,
     Smile,
-    Sparkle,
     Success,
     Table,
     Undo,
@@ -97,6 +97,7 @@ impl Icon {
         Self::Album,
         Self::Apart,
         Self::Archive,
+        Self::Assistant,
         Self::Attach,
         Self::Back,
         Self::Bell,
@@ -160,7 +161,6 @@ impl Icon {
         Self::Shield,
         Self::SignOut,
         Self::Smile,
-        Self::Sparkle,
         Self::Success,
         Self::Table,
         Self::Undo,
@@ -244,7 +244,7 @@ impl Icon {
             Self::Shield => "shield",
             Self::SignOut => "sign-out",
             Self::Smile => "smile",
-            Self::Sparkle => "assistant",
+            Self::Assistant => "assistant",
             Self::Success => "success",
             Self::Table => "table",
             Self::Undo => "undo",
@@ -399,11 +399,13 @@ pub(crate) fn painted(
 }
 
 /// Where [`Assets`] finds a part of an icon.
-fn path(name: &str, pixels: u32, layer: Layer) -> SharedString {
+pub(crate) fn path(name: &str, pixels: u32, layer: Layer) -> SharedString {
     let layer = match layer {
         Layer::Ink => "ink",
         Layer::Accent => "accent",
         Layer::Shape | Layer::Colors(_) => "shape",
+        Layer::Part(number) => &format!("part-{number}"),
+        Layer::PartLight(number) => &format!("part-light-{number}"),
     };
     format!("icons/{layer}/{pixels}/{name}.svg").into()
 }
@@ -424,9 +426,11 @@ impl AssetSource for Assets {
         let parts: Vec<_> = path.split('/').collect();
         let svg = match parts.as_slice() {
             [layer, pixels, name] => {
-                let layer = match *layer {
-                    "ink" => Layer::Ink,
-                    "accent" => Layer::Accent,
+                let layer = match (*layer, layer.rsplit_once('-')) {
+                    ("ink", _) => Layer::Ink,
+                    ("accent", _) => Layer::Accent,
+                    (_, Some(("part", number))) => Layer::Part(number.parse()?),
+                    (_, Some(("part-light", number))) => Layer::PartLight(number.parse()?),
                     _ => Layer::Shape,
                 };
                 hub_icons::svg(name, pixels.parse()?, layer)

@@ -223,6 +223,26 @@ pub fn links(text: &str) -> BTreeSet<String> {
     names.filter(|name| !name.is_empty() && name.len() <= 120 && !name.contains('\n')).map(str::to_owned).collect()
 }
 
+/// The text as somebody reads it, with the words of a link and not how it is written.
+pub fn without_links(text: &str) -> String {
+    let mut read = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some((before, after)) = rest.split_once("[[") {
+        read += before;
+        match after.split_once("]]").filter(|(inside, _)| !inside.contains('\n')) {
+            Some((inside, behind)) => {
+                read += inside.split_once('|').map_or(inside, |(_, words)| words);
+                rest = behind;
+            }
+            None => {
+                read += "[[";
+                rest = after;
+            }
+        }
+    }
+    read + rest
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -303,5 +323,7 @@ Size 38 since the autumn. [^1][^2]
     fn links_are_found() {
         let text = "[[Emma]] plays with [[football club|the club]], see [[ ]] and [[unfinished\n and [single].";
         assert_eq!(links(text).into_iter().collect::<Vec<_>>(), ["Emma", "football club"]);
+        let read = without_links(text);
+        assert_eq!(read, "Emma plays with the club, see   and [[unfinished\n and [single].");
     }
 }

@@ -26,7 +26,11 @@ use crate::{
 pub const BACKUPS: Section = Section::new("backups", "Storage and backup", Icon::Server, |window, cx| {
     cx.new(|cx| BackupsPage::new(window, cx)).into()
 })
-.parts(&[Part::of("Restore points", Icon::History), Part::of("Recovery key", Icon::Key)])
+.parts(&[
+    Part::of("Restore points", Icon::History),
+    Part::of("Recovery key", Icon::Key),
+    Part::of("Backups", Icon::Server),
+])
 .setting()
 .for_owners();
 

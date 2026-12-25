@@ -1046,6 +1046,9 @@ impl Thread {
     }
 
     async fn remember_permission(&self, work: &Work, call: &StoredCall, answer: &Answer) -> Result<()> {
+        if !matches!(answer, Answer::AllowInConversation | Answer::AllowAlways) {
+            return Ok(());
+        }
         let Some(tool) = tools::find(&call.call.name) else { return Ok(()) };
         let request = tool.permission(work, &call.call.input).await.ok().flatten();
         let Some(request) = request else { return Ok(()) };

@@ -998,7 +998,7 @@ impl StepKind {
             Self::Screen => Icon::Named("layout-grid"),
             Self::Helper => Icon::People,
             Self::Showing => Icon::Named("chart"),
-            Self::Other => Icon::Sparkle,
+            Self::Other => Icon::Named("tools"),
         }
     }
 }

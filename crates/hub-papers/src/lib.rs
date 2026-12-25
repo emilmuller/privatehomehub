@@ -249,6 +249,7 @@ impl Papers {
             people: self.0.home.people().await?.into_iter().map(|person| (person.id, person.name)).collect(),
             calendars: calendars.into_iter().filter(takes_events).collect(),
             has_chores: self.has_chores().await?,
+            is_email: sheets.iter().any(Sheet::is_email),
         };
         let mut pause = Duration::from_secs(5);
         loop {

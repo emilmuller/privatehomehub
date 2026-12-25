@@ -24,7 +24,7 @@ use hub_client::{
 };
 use hub_papers_ui::Suggestions;
 use hub_ui::{
-    ActiveStyle, Avatar, Button, FileIcon, Icon, Kind, Light, Notice, Picked, StyledText, Sure, Tone, menu,
+    ActiveStyle, AssistantIcon, Avatar, Button, FileIcon, Icon, Kind, Notice, Picked, StyledText, Sure, Tone, menu,
     motion::Rise, progress_ring, smooth,
 };
 use jiff::ZonedDateTime;
@@ -322,7 +322,7 @@ impl Reading {
     }
 
     fn open_file(&mut self, mail: Uuid, file: &MailFile, window: &Window, cx: &mut Context<Self>) {
-        if open::is_program(&file.name) {
+        if !open::can_open(&file.name) {
             return self.save_file(mail, file, window, cx);
         }
         let (session, index) = (Account::session(cx), file.index);
@@ -459,7 +459,7 @@ impl Reading {
         });
         let deeds = (!deeds.is_empty())
             .then(|| div().flex().flex_wrap().gap(px(8.)).when(has_words, |this| this.pl(px(36.))).children(deeds));
-        let light = has_words.then(|| Light::new("advice", px(22.)).working(self.busy.is_some()));
+        let light = has_words.then(|| AssistantIcon::new("advice", px(22.)).working(self.busy.is_some()));
         Some(
             div()
                 .flex()

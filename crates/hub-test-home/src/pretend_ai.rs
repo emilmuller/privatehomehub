@@ -124,7 +124,6 @@ pub fn take_out(settings: &mut AiSettings) {
 
 /// Has a few conversations, so that there is something to look at.
 pub async fn move_in(owner: &Session) -> anyhow::Result<()> {
-    let ai = owner.ai();
     for question in [
         "What can you do for us?",
         "Can you keep an eye on a few things for me? I drink my coffee black, and please don't disturb me before 7. Emma is \
@@ -136,11 +135,23 @@ pub async fn move_in(owner: &Session) -> anyhow::Result<()> {
         "Get the living room ready for a film",
         "The boiler hums. What should I check?",
     ] {
-        let id = ai.start(&NewConversation::default()).await?.id;
-        ai.say(id, question).await?;
-        projects::wait(owner, id).await?;
+        ask(owner, question).await?;
     }
-    projects::fill(owner).await
+    projects::fill(owner).await?;
+    change_the_app(owner).await
+}
+
+/// Lets it add something to pages of the app, as a family would want it.
+pub async fn change_the_app(owner: &Session) -> anyhow::Result<()> {
+    ask(owner, "I want to see who drives on every event in the calendar").await?;
+    ask(owner, "Can the page of each person show their sizes?").await
+}
+
+/// Starts a conversation with it, and waits for the answer.
+async fn ask(owner: &Session, question: &str) -> anyhow::Result<()> {
+    let id = owner.ai().start(&NewConversation::default()).await?.id;
+    owner.ai().say(id, question).await?;
+    projects::wait(owner, id).await
 }
 
 /// Waits until it has nothing left to do. Helpers go on after a conversation has answered, and the hub also asks for
@@ -332,6 +343,8 @@ fn decide(messages: &[Value]) -> Say {
             () if about("birthday page") || about("pocket money") => coding::title(&question),
             () if about("birthday") => "Planning a birthday",
             () if about("shopping") => "A shopping list for everyone",
+            () if about("who drives") => "Drivers for events",
+            () if about("their sizes") => "Sizes for everyone",
             () if about("pack") => "What to pack",
             () if about("electricity") => "Our electricity use",
             () if about("boiler") => "Humming boiler",
@@ -352,6 +365,18 @@ fn decide(messages: &[Value]) -> Say {
         && let Some(say) = coding::turn(&question, turn)
     {
         return say;
+    }
+    if about("who drives") {
+        return drivers().turn(turn);
+    }
+    if about("their sizes") {
+        return sizes().turn(turn);
+    }
+    if about("next to the calendar") {
+        return beside_the_calendar().turn(turn);
+    }
+    if about("notice board") {
+        return notice_board().turn(turn);
     }
     if about("shopping") {
         return shopping().turn(turn);
@@ -496,16 +521,95 @@ fn shopping() -> Build {
             "create table if not exists shopping (id uuid primary key default uuidv7(), name text not null, bought \
              boolean not null default false)",
             "comment on table shopping is 'What the family has to buy.'",
-            "insert into shopping (name, bought) values ('Milk', false), ('Rye bread', false), ('Clementines', true), \
-             ('Light bulbs for the hall', false), ('Coffee', true)",
+            "insert into shopping (name, bought) select * from (values ('Milk', false), ('Rye bread', false), \
+             ('Clementines', true), ('Light bulbs for the hall', false), ('Coffee', true)) items \
+             where not exists (select from shopping)",
         ],
         screen: json!({
             "name": "Shopping", "place": "home", "icon": "basket", "why": "Things to buy",
-            "about": "Shopping",
+            "about": "What to buy",
             "code": include_str!("screens/shopping.js"),
             "trials": [{ "action": "add", "input": { "name": "Matches" } }]
         }),
         last: "The shopping list is ready. Everyone at home can see it in the app, add items and tick them off.",
+    }
+}
+
+fn drivers() -> Build {
+    Build {
+        thinking: "The calendar has no driver for events, so I add a field to every event.",
+        first: "Events don't have a driver yet. I'll add that.",
+        tables: &[
+            "create table if not exists drives (id uuid primary key references entities on delete cascade, who uuid \
+             references entities on delete set null, seats int)",
+            "comment on table drives is 'Who drives to an event, and how many seats are free'",
+            "insert into drives (id, who, seats) select e.id, (select p.id from people p join entities n using (id) \
+             where n.name like 'Alice%'), 2 from events join entities e using (id) where e.name ilike '%dentist%' or \
+             e.name ilike '%football%' on conflict do nothing",
+        ],
+        screen: json!({
+            "name": "Driver", "place": "home", "icon": "car", "why": "Added a driver and free seats to events",
+            "about": "Who drives to an event",
+            "code": include_str!("screens/driver.js"),
+        }),
+        last: "Every event now has a driver and free seats. Open an event to choose who drives. Everyone at home sees it.",
+    }
+}
+
+fn sizes() -> Build {
+    Build {
+        thinking: "Sizes belong on the page of each person, so they can be edited right there.",
+        first: "I'll add sizes to the page of each person.",
+        tables: &[
+            "create table if not exists sizes (id uuid primary key references entities on delete cascade, shoes text, \
+             clothes text, note text)",
+            "comment on table sizes is 'What size of shoes and clothes somebody wears'",
+            "insert into sizes (id, shoes, clothes, note) select id, case when e.name like 'Leo%' then '29' else '37' end, \
+             case when e.name like 'Leo%' then '122' else 'S' end, 'Buy a size up for winter' from people join entities e \
+             using (id) where e.name like 'Leo%' or e.name like 'Emma%' on conflict do nothing",
+        ],
+        screen: json!({
+            "name": "Sizes", "place": "home", "icon": "shirt", "why": "Added sizes to the page of each person",
+            "about": "The sizes that somebody wears",
+            "code": include_str!("screens/sizes.js"),
+        }),
+        last: "The page of each person now has sizes. Changes are saved automatically, and everyone at home sees them.",
+    }
+}
+
+/// Something beside a whole page of the app.
+fn beside_the_calendar() -> Build {
+    Build {
+        thinking: "They want to see the shopping list while they plan the week.",
+        first: "I'll put the shopping list next to the calendar.",
+        tables: shopping().tables,
+        screen: json!({
+            "name": "Shopping next to the calendar", "place": "home", "icon": "basket",
+            "why": "Added the shopping list next to the calendar", "about": "What is left to buy, beside the calendar",
+            "code": include_str!("screens/beside.js"),
+        }),
+        last: "The shopping list is now next to the calendar.",
+    }
+}
+
+/// Another page in the place of one of the app.
+fn notice_board() -> Build {
+    Build {
+        thinking: "They want something simpler than posts.",
+        first: "I'll make a notice board and show it instead of Posts.",
+        tables: &[
+            "create table if not exists notices (id uuid primary key default uuidv7(), text text not null, pinned \
+             boolean not null default false)",
+            "comment on table notices is 'Short notices for everyone at home'",
+            "insert into notices (text, pinned) values ('The code for the bike shed has changed', true), ('Leftovers in \
+             the fridge until Friday', false)",
+        ],
+        screen: json!({
+            "name": "Notice board", "place": "home", "icon": "pin", "why": "Replaced Posts with a notice board",
+            "about": "Short notices for everyone at home",
+            "code": include_str!("screens/board.js"),
+        }),
+        last: "Posts now shows a notice board. To get Posts back, select Undo in Settings > Customize.",
     }
 }
 

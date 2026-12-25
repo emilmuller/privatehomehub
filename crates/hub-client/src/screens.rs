@@ -1,4 +1,7 @@
-use hub_protocol::screens::{Dock, Glances, Look, Screen, Touch};
+use hub_protocol::{
+    customize::{Arrangement, Customization, Customize},
+    screens::{Glances, Look, Screen, Touch},
+};
 use reqwest::Method;
 use uuid::Uuid;
 
@@ -23,13 +26,33 @@ impl Session {
         read(self.send(Method::GET, "/screens/glances", |request| request.query(&here)).await?).await
     }
 
-    /// What this person pinned to their Home.
-    pub async fn dock(&self) -> Result<Dock, Error> {
-        self.get("/dock").await
+    /// How the pages of the app are for this person.
+    pub async fn arrangement(&self) -> Result<Arrangement, Error> {
+        self.get("/arrangement").await
     }
 
-    pub async fn keep_dock(&self, dock: &Dock) -> Result<(), Error> {
-        self.send(Method::PUT, "/dock", |request| request.json(dock)).await.map(drop)
+    /// How they are for everyone, without what this person has changed for themselves.
+    pub async fn arrangement_of_everyone(&self) -> Result<Arrangement, Error> {
+        self.get("/arrangement?for_everyone=true").await
+    }
+
+    /// Pins, hides or renames pages.
+    pub async fn customize(&self, wanted: &Customize) -> Result<Customization, Error> {
+        self.post("/customizations", wanted).await
+    }
+
+    /// Everything that was changed about the app, the newest first.
+    pub async fn customizations(&self) -> Result<Vec<Customization>, Error> {
+        self.get("/customizations").await
+    }
+
+    pub async fn undo_customization(&self, id: Uuid) -> Result<(), Error> {
+        self.send(Method::POST, &format!("/customizations/{id}/undo"), |request| request).await.map(drop)
+    }
+
+    /// Does again what somebody has undone, or brings an earlier version of a screen back.
+    pub async fn restore_customization(&self, id: Uuid) -> Result<(), Error> {
+        self.send(Method::POST, &format!("/customizations/{id}/restore"), |request| request).await.map(drop)
     }
 
     /// Takes it out of the apps. What it showed stays.

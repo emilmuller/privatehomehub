@@ -713,13 +713,15 @@ impl Books {
 
     // Permissions
 
-    pub async fn is_allowed(&self, talk: Uuid, key: &str) -> Result<bool> {
+    /// `for_good` says whether it also counts when it was allowed for every conversation.
+    pub async fn is_allowed(&self, talk: Uuid, key: &str, for_good: bool) -> Result<bool> {
         sqlx::query_scalar(
             "select exists (select from permissions
-             where key = $1 and (conversation_id is null or conversation_id = $2))",
+             where key = $1 and (conversation_id = $2 or $3 and conversation_id is null))",
         )
         .bind(key)
         .bind(talk)
+        .bind(for_good)
         .fetch_one(&self.pool)
         .await
     }

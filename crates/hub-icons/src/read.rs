@@ -2,6 +2,8 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use crate::Lead;
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Point {
     pub x: f32,
@@ -97,7 +99,22 @@ pub struct Icon {
 
 impl Icon {
     pub fn has_colors(&self) -> bool {
-        self.shapes.iter().any(|shape| matches!(shape.paint, Paint::Color(_)))
+        self.painted().next().is_some()
+    }
+
+    /// The shapes of the painted version, each with the name of its color.
+    pub fn painted(&self) -> impl Iterator<Item = (&Shape, &'static str)> {
+        self.shapes.iter().filter_map(|shape| match shape.paint {
+            Paint::Color(color) => Some((shape, color)),
+            Paint::Ink | Paint::Accent => None,
+        })
+    }
+}
+
+impl Color {
+    /// What it goes from and to when this color leads.
+    pub fn led_by(&self, lead: Lead) -> [String; 2] {
+        [self.from, self.to].map(|color| if self.says { color.to_owned() } else { lead.of(color).into_owned() })
     }
 }
 

@@ -7,10 +7,10 @@ use gpui_kit::{
 };
 use hub_client::{Hub, protocol::LinkPurpose};
 use hub_ui::{
-    ActiveStyle, Avatar, Button, CodeField, Door, Field, Icon, Kind, Light, Link, Notice, Portrait, StyledText,
+    ActiveStyle, AssistantIcon, Avatar, Button, CodeField, Door, Field, Icon, Kind, Link, Notice, Portrait, StyledText,
     TitleBar, Tone, by_night, has_scene, logo,
     motion::{ARRIVE, Rise},
-    on_photo, progress_ring, sheet, smooth,
+    on_photo, progress_ring, sheet, smooth, switch,
 };
 
 use super::{Ask, Step, Strength, Welcome};
@@ -276,7 +276,7 @@ impl Welcome {
             .gap(px(11.))
             .h(px(20.))
             .text_caption(&cx.style())
-            .child(Light::new("searching", px(12.)).working(true))
+            .child(AssistantIcon::new("searching", px(12.)).working(true))
             .child("Searching your network…");
         let page = column()
             .child(heading("Connect to your hub", "Choose a hub on your network.", cx))
@@ -362,7 +362,7 @@ impl Welcome {
                         self.strength.filter(|_| self.trouble.is_none()).map(|strength| meter(strength, cx)),
                     )),
             )
-            .children(self.next_time(cx))
+            .child(self.next_time(cx))
             .child(self.go_on(action, cx))
             .child(div().text_caption(&cx.style()).child("Nobody can recover your password for you, so keep it safe."))
     }
@@ -371,10 +371,10 @@ impl Welcome {
         let has_name = !self.form.is_empty(Ask::Assistant, cx);
         let text = "Your home has an AI assistant that answers questions and helps in your chats.";
         column()
-            .child(Light::new("assistant", px(56.)).working(has_name))
+            .child(AssistantIcon::new("assistant", px(56.)).working(has_name))
             .child(heading("Name your assistant", text, cx))
             .child(self.notice(cx))
-            .child(self.field(Ask::Assistant, "Name").icon(Icon::Sparkle).hint("You can change this later."))
+            .child(self.field(Ask::Assistant, "Name").icon(Icon::Assistant).hint("You can change this later."))
             .child(self.go_on("Finish", cx))
     }
 
@@ -408,7 +408,7 @@ impl Welcome {
                     .password()
                     .content_type(InputContentType::Password),
             )
-            .children(self.next_time(cx))
+            .child(self.next_time(cx))
             .child(div().flex().flex_col().gap(px(10.)).child(self.go_on("Sign in", cx)).children(
                 passkeys::are_possible().then(|| {
                     Button::new("passkey", "Sign in with a passkey")
@@ -507,22 +507,30 @@ impl Welcome {
         (!self.is_shared()).then(|| Link::new("somebody", "Use another account", go))
     }
 
-    /// A question that only comes up when somebody else uses this computer too.
-    fn next_time(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+    /// Whoever has this computer to themselves only says whether they stay signed in. Those who share it have more to
+    /// choose from.
+    fn next_time(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let style = cx.style();
         let pick = cx.listener(|this, way_in: &WayIn, _, cx| {
             this.way_in = *way_in;
             cx.notify();
         });
-        let style = cx.style();
-        self.is_shared().then(|| {
+        let choice = if self.is_shared() {
             div()
                 .flex()
                 .flex_col()
                 .gap(px(6.))
                 .child(div().text_label(&style).child("Next time, sign in with"))
                 .child(div().flex().child(self.way_in.choice(move |way_in, window, cx| pick(&way_in, window, cx))))
-                .child(div().text_caption(&style).child(self.way_in.words()))
-        })
+        } else {
+            let before = self.who.as_ref().map(|known| known.person.way_in);
+            let otherwise = before.filter(|way_in| *way_in != WayIn::Open).unwrap_or(WayIn::Password);
+            let stays = self.way_in == WayIn::Open;
+            div().flex().child(switch("stay", "Stay signed in", stays, cx, move |stays, window, cx| {
+                pick(if stays { &WayIn::Open } else { &otherwise }, window, cx)
+            }))
+        };
+        div().flex().flex_col().gap(px(6.)).child(choice).child(div().text_caption(&style).child(self.way_in.words()))
     }
 
     pub(super) fn field(&self, ask: Ask, label: &'static str) -> Field {

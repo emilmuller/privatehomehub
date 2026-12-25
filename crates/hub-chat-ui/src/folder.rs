@@ -141,7 +141,11 @@ impl Page {
             (Icon::Globe, "Web page", "Make a beautiful web page. Ask me first what it's about and who it's for."),
             (Icon::Play, "Game", "Make a small game that we can play on this computer. Suggest three ideas first."),
             (Icon::Settings, "Tool", "Make a small program that saves me time. Ask me which tasks I repeat often."),
-            (Icon::Sparkle, "Surprise me", "Make something small and fun that I wouldn't expect, and show it to me."),
+            (
+                Icon::Named("gift"),
+                "Surprise me",
+                "Make something small and fun that I wouldn't expect, and show it to me.",
+            ),
         ];
         const THERE: [(Icon, &str, &str); 4] = [
             (Icon::Book, "Explain this project", "Explain what this project does, how it's built and how to run it."),

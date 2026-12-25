@@ -77,6 +77,9 @@ pub struct Found {
     pub marks: Vec<(u32, u32)>,
     /// Only this person can see it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub own: bool,
+    /// It is their own, and the assistant keeps it from others too.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub private: bool,
     /// How good it is, from 0 to 1.
     pub score: f32,

@@ -38,12 +38,7 @@ impl Freezer {
             Some(endpoint) => endpoint.trim_end_matches('/').to_owned(),
             None => format!("https://s3.{}.amazonaws.com", s3.region),
         };
-        let prefix = s3.prefix.trim_matches('/');
-        let mut base = format!("{endpoint}/{}", s3.bucket);
-        for part in prefix.split('/').filter(|part| !part.is_empty()) {
-            base.push('/');
-            base.extend(percent_encoding::utf8_percent_encode(part, UNSAFE));
-        }
+        let base = address_of(&format!("{endpoint}/{}", s3.bucket), &s3.prefix);
         Ok(Self {
             http: reqwest::Client::builder().timeout(Duration::from_secs(60)).build()?,
             signer: Signer::new(
@@ -98,6 +93,16 @@ impl Freezer {
         let request = http::Request::from_parts(parts, body);
         Ok(self.http.execute(request.try_into()?).await?)
     }
+}
+
+/// The address of a folder.
+pub(crate) fn address_of(base: &str, folder: &str) -> String {
+    let mut address = base.to_owned();
+    for part in folder.split('/').filter(|part| !part.is_empty()) {
+        address.push('/');
+        address.extend(percent_encoding::utf8_percent_encode(part, UNSAFE));
+    }
+    address
 }
 
 const UNSAFE: &percent_encoding::AsciiSet =

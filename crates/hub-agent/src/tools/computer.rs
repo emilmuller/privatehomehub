@@ -56,7 +56,8 @@ fn to_change(work: &Work, path: &str, question: String, details: String) -> Aske
 }
 
 /// A page that only shows what lies on this computer is part of looking. Whatever it reaches on the internet could learn
-/// what is in the folder, so somebody has to allow each host. Fonts and libraries are left to `hub-local`.
+/// what is in the folder, so somebody has to allow each host, unless everything is allowed there and nothing else is
+/// known here that is private. Fonts and libraries are left to `hub-local`.
 fn to_see(work: &Work, input: &PageUse) -> Asked {
     let opened = input.open.as_deref().and_then(|open| Url::parse(open.trim()).ok());
     let opened = opened.filter(|url| matches!(url.scheme(), "http" | "https") && !is_this_computer(url));
@@ -64,7 +65,7 @@ fn to_see(work: &Work, input: &PageUse) -> Asked {
     let mut hosts: Vec<String> = opened.into_iter().chain(input.hosts.iter().map(|host| host.to_lowercase())).collect();
     hosts.sort();
     hosts.dedup();
-    if hosts.is_empty() || freedom(work) == Freedom::Everything {
+    if hosts.is_empty() || freedom(work) == Freedom::Everything && !work.is_private() {
         return Ok(None);
     }
     Ok(Some(Request {

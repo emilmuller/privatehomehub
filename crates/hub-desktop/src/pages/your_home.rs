@@ -1,7 +1,7 @@
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Entity, SharedString, Window, div, px};
-use hub_app::{Account, HomeLocation, HomeWeather, Loaded, Section, failure, online};
+use hub_app::{Account, HomeLocation, HomeWeather, Loaded, Part, Section, failure, online};
 use hub_client::{
     Error,
     protocol::{AWAY, Role, StartByItself, clean_name},
@@ -12,7 +12,12 @@ use crate::locate;
 
 pub const YOUR_HOME: Section =
     Section::new("your-home", "Your home", Icon::Home, |window, cx| cx.new(|cx| YourHome::new(window, cx)).into())
-        .setting();
+        .setting()
+        .parts(&[
+            Part::of("Remote access", Icon::Home),
+            Part::of("Weather", Icon::Home),
+            Part::of("Start with the computer", Icon::Home),
+        ]);
 
 /// What the home is called, where it is, and what else is the same for everybody in it.
 pub struct YourHome {
