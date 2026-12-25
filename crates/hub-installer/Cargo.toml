@@ -1,0 +1,25 @@
+[package]
+name = "hub-installer"
+description = "The file that people download to install the app: the packed app, and what unpacks it"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "homehub-setup"
+path = "src/main.rs"
+
+[dependencies]
+hub-release.workspace = true
+hub-setup.workspace = true
+tempfile.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows.workspace = true
+
+[build-dependencies]
+hub-stamp.workspace = true
+
+[lints]
+workspace = true
