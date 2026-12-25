@@ -110,9 +110,12 @@ impl Along for Watcher<'_> {
     async fn after(&mut self, _: &Deed, tab: &Tab) {
         let Some((recorder, place)) = self.recorder.as_deref().zip(self.place.take()) else { return };
         let kept = picture(Some(recorder), tab).await;
+        let address = if tab.is_private() { None } else { tab.address().await.ok() };
         recorder.change(place, |did| {
-            if let Did::Used { picture, .. } = did {
+            if let Did::Used { picture, page, .. } = did {
                 *picture = kept;
+                // The picture shows where the step has led.
+                page.address = address.map_or_else(|| std::mem::take(&mut page.address), Into::into);
             }
         });
         recorder.end(place, None);

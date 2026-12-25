@@ -32,7 +32,7 @@ use hub_client::{
             ConversationState, CostOf, EntryBody, Freedom, HouseholdAutonomy, Idea, IdeaOutcome, Instead, NOT_NOW,
             NewConversation, NewMessage, NewTask, Preview, Schedule, ScheduleChange, SkillGoBack, SkillName, WaitsFor,
             Watch, When,
-            browser::Hand,
+            browser::{BrowserNews, Glimpse, Hand},
             computer::CommandState,
             record::{self, Did, Record},
         },
@@ -2985,7 +2985,7 @@ async fn it_uses_websites_and_asks_first_once_it_knows_something_private() {
     tokio::spawn(async move { axum::serve(listener, site).await.unwrap() });
 
     let hub = TestHub::start().await;
-    let emil = owner(&hub).await;
+    let (emil, anna) = family(&hub).await;
     let steps = |to: &str| {
         json!({ "purpose": "Looking for trains",
             "steps": [{ "type": { "into": 1, "text": to } }, { "click": 2 }] })
@@ -3017,15 +3017,35 @@ async fn it_uses_websites_and_asks_first_once_it_knows_something_private() {
 
     // Every step on a page is there in words, with a picture of what came of it.
     let steps = records(&waiting);
-    let (Did::Opened { page, picture }, Did::Used { picture: Some(kept), .. }) =
-        (&steps[0].acts[0].did, &steps[1].acts[1].did)
-    else {
-        panic!("{steps:?}");
-    };
+    let Did::Opened { page, picture } = &steps[0].acts[0].did else { panic!("{steps:?}") };
     assert!(page.title == "Trains" && picture.is_some(), "{page:?}");
-    let used = steps[1].acts.iter().map(|act| if let Did::Used { what, .. } = &act.did { what } else { "" });
-    assert_eq!(used.collect::<Vec<_>>(), ["Typing “Oslo” in “To”", "Clicking “Search”"]);
+    let used: Vec<_> = steps[1].acts.iter().map(|act| &act.did).collect();
+    // Between the two, the model for small tasks says whether the button needs a yes.
+    let [Did::Used { what, .. }, Did::Asked { .. }, Did::Used { what: next, page, picture: Some(kept) }] = &used[..]
+    else {
+        panic!("{used:?}");
+    };
+    assert_eq!((what.as_str(), next.as_str()), ("Typing “Oslo” in “To”", "Clicking “Search”"));
+    assert!(page.address.ends_with("/found?to=Oslo"), "{page:?}");
     assert!(ai.kept(chat, kept.id).await.unwrap().starts_with(&[0xff, 0xd8]));
+
+    // An app that also works without the hub sees the page live, too, and nobody else does.
+    let copies = tempfile::tempdir().unwrap();
+    let live = emil.with_copies(copies.path().to_owned()).ai().browser(chat).await.unwrap();
+    let mut live = std::pin::pin!(live);
+    let (mut address, mut has_picture) = (String::new(), false);
+    let look = async {
+        while address.is_empty() || !has_picture {
+            match live.next().await.expect("the page stays open") {
+                Glimpse::Picture(picture) => has_picture = picture.starts_with(&[0xff, 0xd8]),
+                Glimpse::News(BrowserNews::Page { address: new, .. }) => address = new,
+                Glimpse::News(_) => {}
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(20), look).await.expect("the page can be seen");
+    assert!(address.starts_with("http://127.0.0.1"), "{address}");
+    assert!(anna.ai().browser(chat).await.is_err());
 }
 
 /// A shop where Kari has an account. Returns its address and how often somebody has ordered or deleted something there.
@@ -3044,7 +3064,8 @@ async fn shop() -> (String, Arc<Mutex<Vec<&'static str>>>) {
                 <input name="secret" type="password"><button>Sign in</button></form>"#
             }
             true => {
-                r#"<title>Shop</title><h1>Hello Kari</h1><button onclick="said.textContent = 'In the cart'">Add tea</button>
+                r#"<title>Shop</title><h1>Hello Kari</h1><form>
+                <button type="button" onclick="said.textContent = 'In the cart'">Add tea</button></form>
                 <p id="said"></p><form method="post" action="/delete"><button>Delete my account</button></form>
                 <form method="post" action="/order"><p>Tea, 249,00 kr</p><input name="cardnumber" value="4111">
                 <button>Order now</button></form>"#
@@ -3084,7 +3105,7 @@ fn is_somewhere(folder: &std::path::Path, text: &str) -> bool {
     })
 }
 
-fn wanted(details: &ConversationDetails) -> Option<(Uuid, WaitsFor)> {
+fn waits_for(details: &ConversationDetails) -> Option<(Uuid, WaitsFor)> {
     details.calls.iter().find_map(|call| Some((call.id, call.waits_for.clone()?)))
 }
 
@@ -3136,8 +3157,8 @@ async fn it_uses_websites_as_whoever_has_signed_in_there_and_asks_before_what_co
 
     let chat = new_chat(&ai).await;
     ai.say(chat, "Order tea").await.unwrap();
-    let asked = until(&ai, chat, "a sign-in", |details| wanted(details).is_some()).await;
-    let Some((sign_in, WaitsFor::TakeOver { site, sign_in: Some(page), .. })) = wanted(&asked) else {
+    let asked = until(&ai, chat, "a sign-in", |details| waits_for(details).is_some()).await;
+    let Some((sign_in, WaitsFor::TakeOver { site, sign_in: Some(page), .. })) = waits_for(&asked) else {
         panic!("{asked:?}")
     };
     assert_eq!((site.as_str(), &page), ("shop.localhost", &address));
@@ -3177,12 +3198,13 @@ async fn it_uses_websites_as_whoever_has_signed_in_there_and_asks_before_what_co
     ai.answer(sign_in, &Answer::AllowOnce).await.unwrap();
 
     // What is harmless is done, and the rest is held back until they say yes to exactly that.
-    let is_about_a_step = |details: &ConversationDetails| matches!(wanted(details), Some((_, WaitsFor::Approval { .. })));
+    let is_about_a_step =
+        |details: &ConversationDetails| matches!(waits_for(details), Some((_, WaitsFor::Approval { .. })));
     let asked = until(&ai, chat, "a question", is_about_a_step).await;
     let told = results(&asked);
     assert!(told[1].0.contains("(signed in as the person)") && told[1].0.contains("Hello Kari"), "{told:?}");
     assert!(told[2].1 && told[2].0.contains("In the cart") && !told[2].0.contains("4111"), "{told:?}");
-    let Some((order, WaitsFor::Approval { question, details, can_always, can_repeat, .. })) = wanted(&asked) else {
+    let Some((order, WaitsFor::Approval { question, details, can_always, can_repeat, .. })) = waits_for(&asked) else {
         panic!("{asked:?}")
     };
     assert_eq!((question.as_str(), can_always, can_repeat), ("Order tea for 249 kr", false, false));

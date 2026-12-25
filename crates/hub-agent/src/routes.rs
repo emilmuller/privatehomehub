@@ -11,7 +11,7 @@ use axum::{
     routing::{any, delete, get, patch, post, put},
 };
 use futures::StreamExt;
-use hub_browser::{Held, Press, View};
+use hub_browser::{Held, Press, Size, View};
 use hub_notice::Here;
 use hub_protocol::{
     ProblemCode, RestorePoint,
@@ -45,7 +45,7 @@ use crate::{
     hidden, ideas, mcp,
     projects::ProjectError,
     secrecy::Secrecy,
-    settings, show, skills, tasks, tidy, timer, tools,
+    settings, show, skills, tasks, tidy, timer, tools, watching,
     websites::{self as pages, WebsiteError},
     work,
 };
@@ -78,6 +78,7 @@ pub fn router(gate: Gate, agents: Agents) -> Router {
         .route("/conversations/{id}/answers/{answer}/request", get(model_request))
         .route("/conversations/{id}/pieces/{call}", post(touch_piece))
         .route("/conversations/{id}/kept/{kept}", get(kept))
+        .route("/conversations/{id}/browser", get(browser).post(use_page))
         .route("/conversations/{id}/stop", post(stop))
         .route("/conversations/{id}/continue", post(go_on))
         .route("/projects", get(all_projects).post(make_project))
@@ -113,7 +114,6 @@ pub fn router(gate: Gate, agents: Agents) -> Router {
         .route("/websites/{id}", delete(forget_website))
         .route("/websites/{id}/done", post(end_sign_in))
         .route("/websites/{id}/cancel", post(cancel_sign_in))
-        .route("/conversations/{id}/browser", post(use_page))
         .route("/restore-points", get(restore_points))
         .route("/restore-points/{id}/restore", post(restore))
         .layer(DefaultBodyLimit::max(256 * 1024));
@@ -339,6 +339,14 @@ async fn conversation(mine: Mine, Path(id): Path<Uuid>) -> Reply<ConversationDet
 async fn kept(mine: Mine, Path((id, kept)): Path<(Uuid, Uuid)>) -> Result<impl IntoResponse, ApiError> {
     let (media_type, content) = mine.account.books.kept(id, kept).await?.ok_or_else(ApiError::not_found)?;
     Ok(([(CONTENT_TYPE, media_type)], content))
+}
+
+/// The page that is open for this conversation, live for as long as somebody looks on.
+async fn browser(mine: Mine, Path(id): Path<Uuid>) -> Result<impl IntoResponse, ApiError> {
+    let view = page(&mine, id).await?;
+    let glimpses = watching::watch(mine.account.hub.browsers.clone(), id, view);
+    let content = axum::body::Body::from_stream(glimpses.map(Ok::<_, Infallible>));
+    Ok(([(CONTENT_TYPE, "application/octet-stream")], content))
 }
 
 /// Exactly what a model got to read before it wrote this, and what it wrote.
@@ -584,6 +592,10 @@ async fn use_page(mine: Mine, Path(id): Path<Uuid>, hands: Sent<Vec<Hand>>) -> R
             }
             Hand::Write { text } => view.write(&text),
             Hand::Open { address } => view.open(&pages::complete(&address).ok_or(WebsiteError::NoAddress)?),
+            Hand::Resize { width, height } => {
+                let (width, height) = (width.clamp(320, 2560), height.clamp(240, 1600));
+                view.set_size(Size { width, height, ..view.size() });
+            }
             Hand::Back => view.back(),
             Hand::Reload => view.reload(),
         }

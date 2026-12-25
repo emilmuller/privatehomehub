@@ -54,8 +54,21 @@ impl Provider for Files {
         "photos"
     }
 
-    fn about(&self, viewer: hub_calendar::Viewer) -> Answer<'_, Vec<ProviderAbout>> {
-        Box::pin(async move { Ok(vec![self.about_calendar(viewer).await.map_err(in_words)?]) })
+    fn about(&self, _: hub_calendar::Viewer) -> Answer<'_, Vec<ProviderAbout>> {
+        let about = ProviderAbout {
+            id: "photos".into(),
+            name: "Photos".into(),
+            about: "The best photos of each day".into(),
+            icon: "📷".into(),
+            options: vec![],
+            offer: Some(Audience::Home),
+            to_add: None,
+        };
+        Box::pin(async move { Ok(vec![about]) })
+    }
+
+    fn options<'a>(&'a self, viewer: hub_calendar::Viewer, _: &'a str) -> Answer<'a, Vec<ProviderOption>> {
+        Box::pin(async move { self.choices(viewer).await.map_err(in_words) })
     }
 
     fn days<'a>(&'a self, asked: &'a Asked) -> Answer<'a, Vec<Provided>> {
@@ -74,7 +87,7 @@ fn in_words(error: FilesError) -> String {
 }
 
 impl Files {
-    async fn about_calendar(&self, viewer: hub_calendar::Viewer) -> Result<ProviderAbout> {
+    async fn choices(&self, viewer: hub_calendar::Viewer) -> Result<Vec<ProviderOption>> {
         let viewer = self.viewer(viewer.user, viewer.person, false).await?;
         let choice = |(id, name): (Uuid, String)| OptionChoice { id: id.to_string(), name };
         let albums = self.albums(&viewer).await?.into_iter().map(|album| choice((album.id, album.name))).collect();
@@ -85,15 +98,7 @@ impl Files {
             about: String::new(),
             kind: OptionKind::Choice { any: any.into(), choices },
         };
-        Ok(ProviderAbout {
-            id: "photos".into(),
-            name: "Photos".into(),
-            about: "The best photos of each day".into(),
-            icon: "📷".into(),
-            options: vec![option(ALBUM, "Album", "All photos", albums), option(PERSON, "With", "Everyone", people)],
-            offer: Some(Audience::Home),
-            to_add: None,
-        })
+        Ok(vec![option(ALBUM, "Album", "All photos", albums), option(PERSON, "With", "Everyone", people)])
     }
 
     async fn photo_days(&self, viewer: &Viewer, asked: &Asked) -> Result<Vec<Provided>> {

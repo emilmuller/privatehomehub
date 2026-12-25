@@ -8,7 +8,7 @@ use hub_app::{
     words::{ago, capital},
 };
 use hub_client::protocol::ai::{AiEvent, Website};
-use hub_ui::{ActiveStyle, Button, Card, Field, Icon, Kind, Notice, StyledText, Tone, heading, row};
+use hub_ui::{ActiveStyle, Button, Card, Field, Icon, Kind, Notice, Tone, heading, row};
 use uuid::Uuid;
 
 use crate::{assistant::Assistant, take_over};

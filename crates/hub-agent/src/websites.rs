@@ -253,11 +253,12 @@ impl Account {
 
     /// Nobody is signed in there any more, and nothing is left of it.
     pub async fn forget_website(&self, id: Uuid) -> Result<()> {
-        self.hub.browsers.forget(id).await;
         let gone = sqlx::query("delete from websites where id = $1").bind(id).execute(&self.books.pool).await?;
+        // The browsers of everyone are in one place, so what isn't theirs ends here.
         if gone.rows_affected() == 0 {
             return Err(WebsiteError::NotFound);
         }
+        self.hub.browsers.forget(id).await;
         self.emit(AiEvent::WebsitesChanged);
         Ok(())
     }

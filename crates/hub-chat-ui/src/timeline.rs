@@ -100,6 +100,7 @@ impl Timeline {
             }
             Moved::End => self.scroller.update(cx, |scroller, cx| scroller.scroll_to_end(cx)),
             Moved::Hold => self.held.begin(&self.scroller, cx),
+            Moved::Ticked => {}
         }
         cx.notify();
     }

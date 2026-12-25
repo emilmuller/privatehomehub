@@ -234,6 +234,25 @@ pub fn suggest(name: &str, people: &[&str], languages: &Languages) -> Vec<&'stat
     best.into_iter().map(|(_, emoji)| emoji).collect()
 }
 
+/// What stands best for something with this English name. The hub asks for the same few names again and again, such as for
+/// each day that a list has in the calendar, and going through all emoji takes a moment.
+pub fn best(name: &str) -> Option<&'static Emoji> {
+    /// More are not worth the memory.
+    const MOST: usize = 2000;
+    static KNOWN: LazyLock<Mutex<HashMap<String, Option<&'static Emoji>>>> = LazyLock::new(Mutex::default);
+    let known = || KNOWN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(emoji) = known().get(name) {
+        return *emoji;
+    }
+    let emoji = suggest(name, &[], &Languages::of("en", None)).first().copied();
+    let mut known = known();
+    if known.len() >= MOST {
+        known.clear();
+    }
+    known.insert(name.to_owned(), emoji);
+    emoji
+}
+
 /// Leaves out what is there for a man, for a woman and for neither, and signs of the zodiac, which are names of people.
 fn is_plain(emoji: &Emoji) -> bool {
     let is_of_one = emoji.as_str().contains(['♂', '♀', '👨', '👩']);

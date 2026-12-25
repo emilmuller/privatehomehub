@@ -2,34 +2,37 @@
 //! enter what only they may enter. The assistant gets nothing of the page until they are done.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Entity, SharedString, Window, div, px};
+use gpui_kit::{App, Context, Entity, Focusable, SharedString, Window, div, px};
 use hub_app::{Account, failure, online};
-use hub_client::protocol::ai::{Answer, Website};
+use hub_client::protocol::ai::{Answer, Website, browser::Hand};
 use hub_ui::{
-    ActiveStyle, AssistantIcon, Button, Icon, Kind, Notice, StyledText, Tone, close_dialog, dialog_buttons,
+    ActiveStyle, AssistantIcon, Button, Icon, Kind, Notice, StyledText, Tone, close_dialog, dialog_buttons, high,
     open_one_beside,
 };
 use uuid::Uuid;
 
-use crate::live::{Gone, Live};
+use crate::own_hands::{OwnHands, Trouble};
 
 /// Wide enough for the pages that websites show on a computer.
 const WIDTH: f32 = 1040.;
+/// How high the page is, and what is around it in the window. Small screens have less room for it.
 const HEIGHT: f32 = 660.;
+const AROUND: f32 = 250.;
+const SMALLEST: f32 = 320.;
 
 /// Whose page it is.
 enum Whose {
     /// They sign in, and the assistant can use the website as them from then on. None until the hub has opened it.
     Website(Option<Website>),
-    /// The one that the assistant has open in this chat.
-    Chat(Uuid),
+    /// The one that the assistant has open in a chat.
+    Chat,
 }
 
 struct TakeOver {
     whose: Whose,
     /// The call of the assistant that waits for it.
     call: Option<Uuid>,
-    page: Option<Entity<Live>>,
+    page: Option<Entity<OwnHands>>,
     is_busy: bool,
     trouble: Option<SharedString>,
 }
@@ -48,7 +51,7 @@ pub fn sign_in(address: &str, call: Option<Uuid>, window: &mut Window, cx: &mut 
 pub fn take_over(conversation: Uuid, call: Uuid, window: &mut Window, cx: &mut App) {
     let make = move |window: &mut Window, cx: &mut App| {
         cx.new(|cx| {
-            let mut this = TakeOver::new(Whose::Chat(conversation), Some(call));
+            let mut this = TakeOver::new(Whose::Chat, Some(call));
             this.show(conversation, window, cx);
             this
         })
@@ -91,12 +94,17 @@ impl TakeOver {
     }
 
     fn show(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
-        let page = cx.new(|cx| Live::new(id, window, cx));
-        cx.subscribe(&page, |this, _, _: &Gone, cx| {
-            if !this.is_busy {
-                this.trouble = Some("The page was closed. Close this window and open it again.".into());
-                cx.notify();
+        let page = cx.new(|cx| OwnHands::new(id, window, cx));
+        cx.observe(&page, |_, _, cx| cx.notify()).detach();
+        cx.subscribe(&page, |this, _, trouble: &Trouble, cx| {
+            if this.is_busy {
+                return;
             }
+            this.trouble = Some(match trouble {
+                Trouble::Gone => "The page was closed. Close this window and open it again.".into(),
+                Trouble::Lost(error) => failure(error, cx),
+            });
+            cx.notify();
         })
         .detach();
         self.page = Some(page);
@@ -114,7 +122,7 @@ impl TakeOver {
         let website = match &self.whose {
             Whose::Website(Some(website)) => Some(website.id),
             Whose::Website(None) => return,
-            Whose::Chat(_) => None,
+            Whose::Chat => None,
         };
         (self.is_busy, self.trouble) = (true, None);
         let (ai, call) = (Account::session(cx).ai(), self.call);
@@ -147,34 +155,92 @@ impl TakeOver {
     }
 }
 
+/// Where they are, as in every browser, because they are about to enter a password there.
+fn address_bar(page: &Entity<OwnHands>, cx: &App) -> impl IntoElement + use<> {
+    let style = cx.style();
+    let c = &style.colors;
+    let address = page.read(cx).page(cx).address();
+    let (scheme, rest) = address.split_once("://").unwrap_or(("", &address));
+    let (host, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+    let (icon, tint) = if scheme == "https" { (Icon::Lock, c.text_secondary) } else { (Icon::Globe, c.waiting_text) };
+    let button = |id, icon, name, hand: Hand| {
+        let page = page.clone();
+        Button::icon_only(id, icon, name).small().on_click(move |_, window, cx| {
+            page.read(cx).does(hand.clone());
+            window.focus(&page.focus_handle(cx), cx);
+        })
+    };
+    div()
+        .flex()
+        .items_center()
+        .gap(px(4.))
+        .h(high(40.))
+        .px(px(6.))
+        .border_b_1()
+        .border_color(c.divider)
+        .bg(c.card)
+        .child(button("back", Icon::Back, "Back", Hand::Back))
+        .child(button("reload", Icon::Refresh, "Reload", Hand::Reload))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap(px(7.))
+                .pl(px(6.))
+                .text_body(&style)
+                .child(icon.size(px(13.)).text_color(tint))
+                .child(div().flex_none().text_color(c.text).child(SharedString::from(host.to_owned())))
+                .child(
+                    div().min_w_0().truncate().text_color(c.text_tertiary).child(SharedString::from(path.to_owned())),
+                ),
+        )
+}
+
 impl Render for TakeOver {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
         let c = &style.colors;
         let (title, about) = match &self.whose {
             Whose::Website(_) => (
                 "Couldn't open the website",
-                "Your assistant can't see this page or what you type. When you're done, it can use this website as you, \
-                 and you stay signed in until you sign out in Settings.",
+                "Sign in as you always do. Your assistant can't see this page or what you type. When you're done, it can use \
+                 this website as you. You can sign out in Settings > Assistant > Websites.",
             ),
-            Whose::Chat(_) => {
+            Whose::Chat => {
                 ("Couldn't continue", "Your assistant can't see this page or what you type until you're done.")
             }
         };
-        let has_page = self.page.is_some();
-        let page = match &self.page {
-            Some(page) => page.clone().into_any_element(),
-            None => div()
-                .size_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(AssistantIcon::new("opens", px(22.)).working(self.trouble.is_none()))
-                .into_any_element(),
+        let room = window.display(cx).map(|display| f32::from(display.visible_bounds().size.height) - AROUND);
+        let height = px(room.unwrap_or(HEIGHT).clamp(SMALLEST, HEIGHT));
+        let is_used = self.page.as_ref().is_some_and(|page| page.focus_handle(cx).is_focused(window));
+        let is_there = self.page.as_ref().is_some_and(|page| page.read(cx).page(cx).is_there());
+        let waits = || {
+            let light = AssistantIcon::new("opens", px(22.)).working(self.trouble.is_none());
+            div().absolute().inset_0().flex().items_center().justify_center().child(light)
         };
+        let page = div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .overflow_hidden()
+            .rounded(style.metrics.card_radius)
+            .border_1()
+            .border_color(if is_used { c.accent } else { c.card_border })
+            .children(self.page.as_ref().map(|page| address_bar(page, cx)))
+            .child(
+                div()
+                    .relative()
+                    .h(height)
+                    .w_full()
+                    .bg(c.subtle_hover)
+                    .children(self.page.clone())
+                    .when(!is_there, |this| this.child(waits())),
+            );
         let done = Button::new("done", "Done")
             .kind(Kind::Primary)
-            .disabled(!has_page || self.is_busy)
+            .disabled(!is_there || self.is_busy)
             .on_click(cx.listener(|this, _, window, cx| this.done(window, cx)));
         let cancel = Button::new("cancel", "Cancel").on_click(|_, window, cx| close_dialog(window, cx));
         div()
@@ -186,19 +252,9 @@ impl Render for TakeOver {
                     .flex()
                     .gap(px(10.))
                     .child(Icon::Lock.size(px(16.)).mt(px(2.)).text_color(c.accent_text))
-                    .child(div().flex_1().min_w_0().text_body(&style).text_color(c.text_secondary).child(about)),
+                    .child(div().flex_1().min_w_0().text_note(&style).text_color(c.text_secondary).child(about)),
             )
-            .child(
-                div()
-                    .h(px(HEIGHT))
-                    .w_full()
-                    .overflow_hidden()
-                    .rounded(style.metrics.card_radius)
-                    .border_1()
-                    .border_color(c.divider)
-                    .bg(c.subtle_hover)
-                    .child(page),
-            )
+            .child(page)
             .children(self.trouble.clone().map(|words| Notice::new(Tone::Caution, title).text(words)))
             .child(dialog_buttons(done, cancel, None, cx))
     }
