@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, EventEmitter, SharedString, Window, div, px};
-use hub_app::{Account, Loaded, Section, failure, online, words};
+use hub_app::{Account, Loaded, Part, Section, failure, online, words};
 use hub_client::{
     Error,
     protocol::{
@@ -36,7 +36,12 @@ pub use search::SEARCH;
 pub const MODELS: Section =
     Section::new("ai-models", "AI models", Icon::Chip, |window, cx| cx.new(|cx| Setup::new(true, window, cx)).into())
         .for_owners()
-        .setting();
+        .setting()
+        .parts(&[
+            Part::of("Providers", Icon::Chip),
+            Part::of("Fallback models", Icon::Chip),
+            Part::of("Usage and limits", Icon::Chip),
+        ]);
 
 pub struct Setup {
     /// Whether it is a page of the settings. Otherwise it stands where the first AI is still missing.
