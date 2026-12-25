@@ -1,4 +1,4 @@
-use futures::Stream;
+use futures::{Stream, StreamExt};
 use hub_protocol::{
     RestorePoint,
     activity::ModelRequest,
@@ -8,6 +8,7 @@ use hub_protocol::{
         ConversationChange, ConversationDetails, FirstWords, HouseholdAutonomy, Ideas, LookedAround, NewConversation,
         NewMessage, NewTask, Notification, Permission, Preview, Queued, Schedule, ScheduleChange, Skill, SkillGoBack,
         SkillName, SkillVersion, Undone,
+        browser::{BrowserNews, Glimpse, Unpack},
         computer::{ComputerNews, RunningCommand},
     },
     projects::{AddThings, NewProject, Project, ProjectChange, ProjectThing},
@@ -102,6 +103,24 @@ impl Ai {
     /// Exactly what a model got to read for one answer.
     pub async fn model_request(&self, conversation: Uuid, answer: Uuid) -> Result<ModelRequest, Error> {
         self.get(&format!("/conversations/{conversation}/answers/{answer}/request")).await
+    }
+
+    /// The page that the assistant has open for this conversation, live. It ends when its browser is closed, and is not
+    /// found as long as there is none.
+    pub async fn browser(&self, conversation: Uuid) -> Result<impl Stream<Item = Glimpse> + Send + use<>, Error> {
+        let path = format!("/ai/conversations/{conversation}/browser");
+        // A copy for later would wait for the end.
+        let bytes = self.0.send_large(Method::GET, &path, |request| request).await?.bytes_stream();
+        let begin = (Box::pin(bytes), Unpack::default());
+        Ok(futures::stream::unfold(begin, |(mut bytes, mut unpack)| async move {
+            loop {
+                match unpack.take() {
+                    Some(Glimpse::News(BrowserNews::Gone)) => return None,
+                    Some(glimpse) => return Some((glimpse, (bytes, unpack))),
+                    None => unpack.push(&bytes.next().await?.ok()?),
+                }
+            }
+        }))
     }
 
     /// Something large that a step in a conversation put aside, see

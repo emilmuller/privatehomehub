@@ -15,10 +15,10 @@ use axum::{
 use hub_blobs::ByteStream;
 use hub_homes::{FromHome, Homes};
 use hub_protocol::{
-    Album, Audience, Bytes, ChangeFile, Deed, Destination, Edit, Face, File, FileDetails, FolderPlace, Found,
-    HomePhotos, InPhotos, KeepPhoto, KeepsOrder, Location, MapArea, NewAlbum, NewFolder, NewTag, NewUpload, PhotoFacts,
-    PhotoSort, Photos, PhotosApart, PhotosThere, PreviewSize, Rename, Seen, Tag, Tree, UploadState, WallPhoto,
-    homes::ALBUMS,
+    Album, Audience, Bytes, ChangeFile, ContactInPhotos, Deed, Destination, Edit, Face, File, FileDetails, FolderPlace,
+    Found, HomePhotos, InPhotos, KeepPhoto, KeepsOrder, Location, MapArea, NewAlbum, NewFolder, NewTag, NewUpload,
+    PhotoFacts, PhotoSort, Photos, PhotosApart, PhotosThere, PreviewSize, Rename, Seen, Tag, Tree, UploadState,
+    WallPhoto, homes::ALBUMS,
 };
 use hub_web::{ApiError, Gate, SignedIn};
 use jiff::{Timestamp, civil::Date};
@@ -69,6 +69,7 @@ pub fn router(gate: Gate, files: Files) -> Router {
         .route("/files/{id}/tags/{tag}", axum::routing::delete(remove_tag))
         .route("/files/{id}/faces", get(faces))
         .route("/photos/people", get(people_in_photos))
+        .route("/photos/contacts", get(contacts_in_photos))
         .route("/people/{id}/face", put(recognise).delete(forget_face))
         .route("/folders", get(folders).post(create_folder))
         .route("/photos", get(photos))
@@ -680,6 +681,10 @@ async fn remove_tag(As(files, me): As, Path((id, tag)): Path<(Uuid, Uuid)>) -> R
 
 async fn faces(As(files, me): As, Path(id): Path<Uuid>) -> Reply<Vec<Face>> {
     Ok(Json(files.faces(&me, id).await?))
+}
+
+async fn contacts_in_photos(As(files, me): As) -> Reply<Vec<ContactInPhotos>> {
+    Ok(Json(files.contacts_in_photos(&me).await?))
 }
 
 async fn people_in_photos(As(files, me): As) -> Reply<Vec<InPhotos>> {

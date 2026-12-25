@@ -17,7 +17,7 @@ use gpui_kit::component::text::{TextView, TextViewState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, ClipboardItem, Context, Div, Entity, EventEmitter, Image, ImageFormat, ObjectFit, SharedString,
-    Transformation, Window, div, img, percentage, px, svg,
+    Task, Transformation, Window, div, img, percentage, px, svg,
 };
 use hub_app::{Account, Loaded, failure, go_to_screen_called, online};
 use hub_client::{
@@ -42,6 +42,7 @@ use jiff::Timestamp;
 use uuid::Uuid;
 
 use crate::{
+    acts::{self, Headline, Stills},
     assistant::Assistant,
     bubble::{self, Side},
     changes::{self, Card, Lines, Resizes},
@@ -49,13 +50,14 @@ use crate::{
     exactly, hands,
     how::How,
     look,
-    made::{in_short, sent_in_full},
+    made::{in_full, in_short, read_elsewhere, sent_in_full},
     model_input::Of,
     motion::{FOLDING, appear, quick},
     places::{self, with_places},
     planned::{Planned, PlannedEvent},
     talk::{Built, Changed, Effect, Row, Said, Shot, Shown, Step, StepKind, StepState, Talk, Turn},
     terminal,
+    watch::{self, Watch},
     written::Writings,
 };
 
@@ -138,6 +140,8 @@ pub struct Transcript {
     /// What went into the steps that were opened, and what came out.
     written: HashMap<SharedString, Rc<Written>>,
     pictures: HashMap<SharedString, Rc<[Arc<Image>]>>,
+    /// What the web pages looked like that steps opened.
+    stills: Entity<Stills>,
     opened: HashSet<Fold>,
     /// The row that is opening or closing, and since when.
     folding: Option<(usize, Instant)>,
@@ -149,6 +153,10 @@ pub struct Transcript {
     shining: Option<(usize, Instant)>,
     /// Said in the conversation itself, such as that a message did not get to the hub.
     trouble: Option<SharedString>,
+    /// The browser of the assistant, as long as it uses it.
+    watch: Option<Entity<Watch>>,
+    /// Counts the seconds as long as something runs.
+    clock: Option<Task<()>>,
 }
 
 /// Something that can be folded open.
@@ -159,7 +167,12 @@ enum Fold {
     /// How an answer came about, and one step of it.
     Turn(usize),
     TurnStep(usize, usize),
+    /// All pages that a search found, by its number in the step.
+    Pages(StepPlace, usize),
 }
+
+/// Whether it is a step of an answer as a whole, the number of the row and the one of the step in it.
+type StepPlace = (bool, usize, usize);
 
 /// Where a row stands among what was said by the same one.
 #[derive(Debug, Clone, Copy)]
@@ -184,13 +197,15 @@ pub enum Moved {
     End,
     /// What was clicked should stay where it is, also at the end of the conversation.
     Hold,
+    /// Only something in a line is different, such as how long it runs already.
+    Ticked,
 }
 
 impl EventEmitter<Moved> for Transcript {}
 
 impl Transcript {
     pub fn open(id: Uuid, cx: &mut Context<Self>) -> Self {
-        let mut this = Self::empty(Some(id), Loaded::Loading);
+        let mut this = Self::empty(Some(id), Loaded::Loading, cx);
         this.load(cx);
         this
     }
@@ -223,7 +238,7 @@ impl Transcript {
             commands: vec![],
             results: vec![],
         };
-        let mut this = Self::empty(None, Loaded::Ready(Talk::new(details)));
+        let mut this = Self::empty(None, Loaded::Ready(Talk::new(details)), cx);
         this.show_sending(content, cx);
         this
     }
@@ -251,7 +266,7 @@ impl Transcript {
         is_writing: bool,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut this = Self::empty(None, Loaded::Loading);
+        let mut this = Self::empty(None, Loaded::Loading, cx);
         this.within = Some(within);
         this.set_answer(answer, at, is_writing, cx);
         this
@@ -313,8 +328,17 @@ impl Transcript {
         .detach();
     }
 
-    fn empty(id: Option<Uuid>, talk: Loaded<Talk>) -> Self {
+    fn empty(id: Option<Uuid>, talk: Loaded<Talk>, cx: &mut Context<Self>) -> Self {
+        let stills = cx.new(Stills::new);
+        cx.observe(&stills, |_, _, cx| {
+            cx.emit(Moved::Ticked);
+            cx.notify();
+        })
+        .detach();
         Self {
+            stills,
+            watch: None,
+            clock: None,
             within: None,
             behind: HashMap::new(),
             hows: HashMap::new(),
@@ -585,8 +609,13 @@ impl Transcript {
                 _ => {}
             }
         }
-        // The box around a running command opens and closes.
-        let runs = |rows: &[Row], index: usize| matches!(rows.get(index), Some(Row::Work { steps, .. }) if awaited(steps).is_some());
+        // The box around a running command opens and closes, and the line under a step that says what goes on.
+        let runs = |rows: &[Row], index: usize| match rows.get(index) {
+            Some(Row::Work { steps, .. }) => {
+                (awaited(steps).is_some(), Headline::of(steps).now.is_some(), is_browsing(steps))
+            }
+            _ => (false, false, false),
+        };
         if let Some(index) = (start..new).find(|index| runs(&rows, *index) != runs(&self.rows, *index)) {
             self.folding = Some((index, Instant::now()));
         }
@@ -599,19 +628,89 @@ impl Transcript {
             }
         }
         self.rows = rows;
+        self.count_seconds(cx);
+        self.look_on(cx);
         let waits = |id: &Uuid| self.rows.iter().any(|row| matches!(row, Row::Wait(call) if call.id == *id));
         self.planned.retain(|id, _| waits(id));
         cx.emit(Moved::Rows(start..new));
         cx.notify();
     }
 
+    /// Draws the lines again every second that say how long something runs, as long as something does.
+    fn count_seconds(&mut self, cx: &mut Context<Self>) {
+        let runs = |row: &Row| matches!(row, Row::Work { steps, .. } if steps.iter().any(|step| step.began.is_some()));
+        if !self.rows.iter().any(runs) {
+            self.clock = None;
+        } else if self.clock.is_none() {
+            self.clock = Some(cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor().timer(Duration::from_secs(1)).await;
+                    let ticked = this.update(cx, |_, cx| {
+                        cx.emit(Moved::Ticked);
+                        cx.notify();
+                    });
+                    if ticked.is_err() {
+                        return;
+                    }
+                }
+            }));
+        }
+    }
+
+    fn browsing(&self) -> Option<usize> {
+        self.rows.iter().rposition(|row| matches!(row, Row::Work { steps, .. } if is_browsing(steps)))
+    }
+
+    /// Shows the browser of the assistant for as long as it uses it.
+    fn look_on(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.id.filter(|_| self.browsing().is_some()) else {
+            self.watch = None;
+            return;
+        };
+        if self.watch.is_some() {
+            return;
+        }
+        let watch = cx.new(|cx| Watch::new(id, cx));
+        let mut was_there = false;
+        cx.observe(&watch, move |this, watch, cx| {
+            let is_there = watch.read(cx).is_there();
+            if is_there != was_there {
+                was_there = is_there;
+                this.folding = this.browsing().map(|row| (row, Instant::now()));
+            }
+            cx.emit(Moved::Ticked);
+            cx.notify();
+        })
+        .detach();
+        self.watch = Some(watch);
+    }
+
+    fn of(&self) -> Option<Of> {
+        match &self.within {
+            Some(InChat { chat, is_ours, .. }) => is_ours.then_some(Of::Chat(*chat)),
+            None => self.id.map(Of::Conversation),
+        }
+    }
+
     fn toggle(&mut self, fold: Fold, row: usize, cx: &mut Context<Self>) {
         if !self.opened.remove(&fold) {
             self.opened.insert(fold);
+            self.open_only_step(fold, row, cx);
         }
         cx.emit(Moved::Hold);
         self.folding = Some((row, Instant::now()));
         cx.notify();
+    }
+
+    /// Whoever opens some steps wants to know about the one that did something, if there is only one.
+    fn open_only_step(&mut self, fold: Fold, row: usize, cx: &mut Context<Self>) {
+        let (Fold::Work(number), Some(Row::Work { steps, .. })) = (fold, self.rows.get(row)) else { return };
+        let mut did = steps.iter().enumerate().filter(|(_, step)| step.kind != StepKind::Thinking);
+        if let (Some((at, step)), None) = (did.next(), did.next()) {
+            let call = step.call.clone();
+            self.opened.insert(Fold::Step(number, at));
+            self.look_into(call, cx);
+        }
     }
 
     /// All of it as one, for a chat where the answer is one of the messages. `reactions` go under the words, in front of
@@ -983,7 +1082,7 @@ impl Transcript {
             window,
             cx,
         );
-        let words: Vec<SharedString> = time.into_iter().chain(in_short(&turn.made)).collect();
+        let words: Vec<SharedString> = time.into_iter().chain(in_short(&turn.made, turn.took)).collect();
         let words = (!words.is_empty()).then(|| {
             div()
                 .id(("how", number))
@@ -1011,11 +1110,13 @@ impl Transcript {
             let all = all.child(how).opacity(openness);
             MotionReveal::new(("turn-steps", number), openness, all.into_any_element())
         });
+        let sources = acts::draw_sources(&format!("turn-{}-{number}", cx.entity_id()), &turn.sources, cx);
         div()
             .w_full()
             .flex()
             .flex_col()
             .items_start()
+            .children(sources.map(|sources| div().w_full().max_w(px(WIDTH)).pl(px(8.)).pt(px(6.)).child(sources)))
             .child(div().ml(px(8.)).children(words))
             .children(more)
             .into_any_element()
@@ -1025,11 +1126,7 @@ impl Transcript {
         if let Some(how) = self.hows.get(&number).filter(|how| how.read(cx).turn == *turn) {
             return how.clone();
         }
-        let of = match &self.within {
-            Some(InChat { chat, is_ours, .. }) => is_ours.then_some(Of::Chat(*chat)),
-            None => self.id.map(Of::Conversation),
-        };
-        let turn = turn.clone();
+        let (of, turn) = (self.of(), turn.clone());
         let how = cx.new(|cx| How::new(turn, of, cx));
         // It gets higher when the hub answers.
         cx.observe(&how, |_, _, cx| {
@@ -1056,18 +1153,12 @@ impl Transcript {
         let is_open = self.opened.contains(&fold);
         let running = steps.iter().rev().find(|step| step.state == StepState::Running);
         let did = || steps.iter().filter(|step| step.kind != StepKind::Thinking);
-        let words: SharedString = match (did().next_back(), did().count()) {
-            // What it did last stays there while it thinks, because words that come and go only disturb.
-            (last, _) if running.is_some_and(|step| last.is_none() || !step.is_vague()) => {
-                running.map(Step::words).unwrap_or_default()
-            }
-            (None, _) => "Thought process".into(),
-            (Some(last), 1) => last.words(),
-            (Some(last), count) => {
-                let more = count - 1;
-                format!("{} and {more} more step{}", last.words(), if more == 1 { "" } else { "s" }).into()
-            }
-        };
+        let Headline { words, facts, now } = Headline::of(steps);
+        // Below it stands what they are called then, and nothing should be there twice.
+        let is_list = steps.len() > 1;
+        let words = if is_open && is_list { acts::counted(steps.len(), "step").into() } else { words };
+        let facts = facts.filter(|_| !(is_open && is_list));
+        let now = now.filter(|_| !is_open);
         let openness = transition(
             SharedString::from(format!("work-{}-{number}", cx.entity_id())),
             if is_open { 1.0_f32 } else { 0. },
@@ -1091,8 +1182,13 @@ impl Transcript {
         let is_over = did().next_back().is_some_and(Step::has_failed);
         let failed = failed.filter(|_| running.is_none()).map(|words| failure_note(words, is_over, cx));
         let (added, removed) = Changed::by(steps.iter()).lines();
-        let live = awaited(steps)
-            .map(|command| div().w_full().pl(px(26.)).pt(px(6.)).pb(px(6.)).child(terminal::live(&command, cx)));
+        let below = |live: AnyElement| div().w_full().pl(px(26.)).pt(px(6.)).pb(px(6.)).child(live);
+        let watch = self.watch.clone().filter(|watch| is_browsing(steps) && watch.read(cx).is_there());
+        let live = match (awaited(steps), watch) {
+            (Some(command), _) => Some(below(terminal::live(&command, cx).into_any_element())),
+            (None, Some(watch)) => Some(below(watch::in_chat(&watch, cx).into_any_element())),
+            (None, None) => None,
+        };
         let alone = match steps {
             [step] => Some(step.call.clone()),
             _ => None,
@@ -1105,7 +1201,7 @@ impl Transcript {
             .max_w_full()
             .ml(px(-10.))
             .px(px(10.))
-            .h(high(34.))
+            .min_h(high(34.))
             .rounded(px(10.))
             .hover(|this| this.bg(c.subtle_hover))
             .text_color(c.text_secondary)
@@ -1116,7 +1212,19 @@ impl Transcript {
                 this.toggle(fold, index, cx);
             }))
             .child(front)
-            .child(div().text_body(&style).text_color(c.text_secondary).truncate().child(words))
+            .child(
+                div()
+                    .text_body(&style)
+                    .text_color(c.text_secondary)
+                    .min_w_0()
+                    // Open, it is there with all of its words.
+                    .when(!is_open, |this| this.truncate())
+                    .when(is_open, |this| this.py(px(6.)))
+                    .child(words),
+            )
+            .children(
+                facts.map(|facts| div().flex_none().text_caption(&style).text_color(c.text_tertiary).child(facts)),
+            )
             .children(changes::counts(added, removed, cx))
             .children(failed)
             .child(
@@ -1131,7 +1239,7 @@ impl Transcript {
             let all: Vec<AnyElement> = match steps {
                 // Its name stands there already.
                 [step] if self.has_more(step) => {
-                    let details = self.details(0, step, window, cx);
+                    let details = self.details((false, number, 0), index, step, window, cx);
                     let details = smooth("step-more").children(details);
                     vec![div().w_full().pl(px(26.)).pb(px(8.)).child(details).into_any_element()]
                 }
@@ -1151,6 +1259,10 @@ impl Transcript {
             .items_start()
             .w_full()
             .child(line)
+            .child(smooth(("now", number)).children(now.map(|now| {
+                let now = div().w_full().truncate().text_caption(&style).text_color(c.text_tertiary).child(now);
+                div().w_full().pl(px(26.)).pb(px(6.)).child(now)
+            })))
             .children(list)
             .child(smooth(("live", number)).children(live))
             .into_any_element()
@@ -1194,22 +1306,33 @@ impl Transcript {
     }
 
     fn has_more(&self, step: &Step) -> bool {
-        let is_known =
-            !(step.input.is_empty() && step.output.is_empty() && step.changes.is_empty() && step.sent.is_empty());
+        let is_known = !(step.input.is_empty()
+            && step.output.is_empty()
+            && step.changes.is_empty()
+            && step.sent.is_empty()
+            && step.record.acts.is_empty());
         // In a chat, what is behind a step comes when somebody wants to see it.
         step.kind != StepKind::Thinking && (is_known || (self.within.is_some() && !step.call.is_empty()))
     }
 
     /// What went into a step and what came out. Nothing while that is on its way.
-    fn details(&mut self, place: usize, step: &Step, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
+    fn details(
+        &mut self,
+        at: StepPlace,
+        row: usize,
+        step: &Step,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
         let style = cx.style();
         let c = &style.colors;
+        let (.., place) = at;
         if matches!(self.behind.get(&step.call), Some(Behind::OutOfReach)) {
             let words =
                 "Only people from the assistant's home who were in this chat from the start can see the details.";
             return Some(div().text_caption(&style).text_color(c.text_tertiary).child(words));
         }
-        if step.input.is_empty() && step.output.is_empty() {
+        if step.input.is_empty() && step.output.is_empty() && step.record.acts.is_empty() {
             return None;
         }
         let exact = |name: &'static str, inside: Vec<AnyElement>| {
@@ -1234,10 +1357,10 @@ impl Transcript {
                 }));
             (!step.output.trim().is_empty()).then_some(copy)
         } else {
-            let step = step.clone();
+            let (of, step) = (self.of(), step.clone());
             let all = Button::new(("exactly", place), "Show all")
                 .kind(Kind::Subtle)
-                .on_click(move |_, window, cx| exactly::open(&step, window, cx));
+                .on_click(move |_, window, cx| exactly::open(&step, of, window, cx));
             Some(all)
         };
         let helper = (step.kind == StepKind::Helper && !step.call.is_empty() && self.id.is_some()).then(|| {
@@ -1247,6 +1370,21 @@ impl Transcript {
             )
         });
         let mut parts: Vec<AnyElement> = Vec::new();
+        if !step.record.acts.is_empty() {
+            let this = cx.weak_entity();
+            let show_all = move |act: usize, _: &mut Window, cx: &mut App| {
+                let _ = this.update(cx, |this, cx| this.toggle(Fold::Pages(at, act), row, cx));
+            };
+            let place = acts::Place {
+                key: format!("acts-{}-{at:?}", cx.entity_id()).into(),
+                of: self.of(),
+                stills: &self.stills,
+                shows_all: &|act| self.opened.contains(&Fold::Pages(at, act)),
+                show_all: Rc::new(show_all),
+            };
+            let all = acts::draw(&step.record, &place, window, cx);
+            parts.push(div().flex().flex_col().gap(px(10.)).pt(px(2.)).pb(px(6.)).children(all).into_any_element());
+        }
         match command {
             Some(_) if step.state == StepState::Running => {}
             Some(command) => parts.push(terminal::done(command, &step.output, cx).into_any_element()),
@@ -1279,9 +1417,21 @@ impl Transcript {
             let lines = lines.as_ref().map(|lines| lines.draw(window, cx));
             parts.push(div().flex().flex_col().gap(px(4.)).children(name).children(lines).into_any_element());
         }
-        if !step.sent.is_empty() {
-            parts.push(DetailRows::new().sent(sent_in_full(&step.sent)).into_any_element());
-        }
+        let made = acts::made(&step.record);
+        let mut sent = step.sent.to_vec();
+        sent.extend(read_elsewhere(&made));
+        let rows = DetailRows::new().model(in_full(&made));
+        let rows = rows.lines("Duration", step.record.milliseconds.map(acts::time));
+        let rows = if sent.is_empty() { rows } else { rows.sent(sent_in_full(&sent)) };
+        let whole = step.record.whole.as_ref().map(|whole| {
+            format!(
+                "The model received a shortened version. “Show all” has the whole output ({} KB).",
+                whole.size / 1024
+            )
+        });
+        let rows = rows.lines("Shortened", whole);
+        let rows = rows.lines("Hidden", acts::hides(step).then_some("Passwords and keys"));
+        parts.push(rows.into_any_element());
         let links = div().flex().ml(px(-8.)).children(exactly).children(helper);
         Some(div().flex().flex_col().gap(px(6.)).children(parts).child(links))
     }
@@ -1344,9 +1494,20 @@ impl Transcript {
         let (added, removed) = Changed::by(std::iter::once(step)).lines();
         let place = match fold {
             Fold::Work(place) | Fold::Step(_, place) | Fold::Turn(place) | Fold::TurnStep(_, place) => place,
+            Fold::Pages((.., place), _) => place,
+        };
+        let at = match fold {
+            Fold::TurnStep(number, place) => (true, number, place),
+            Fold::Step(number, _) | Fold::Work(number) | Fold::Turn(number) => (false, number, place),
+            Fold::Pages(at, _) => at,
         };
         let is_open = self.opened.contains(&fold);
         let has_more = self.has_more(step);
+        let facts = match step.state {
+            StepState::Running => acts::running(step.began),
+            _ => acts::facts(&[step]),
+        };
+        let facts = facts.map(|facts| div().flex_none().text_caption(&style).text_color(c.text_tertiary).child(facts));
         let icon = match step.state {
             StepState::Running => AssistantIcon::new(("step-light", place), px(14.)).working(true).into_any_element(),
             StepState::Failed => Icon::Warning.size(px(14.)).text_color(c.waiting_text).into_any_element(),
@@ -1359,9 +1520,14 @@ impl Transcript {
             .gap(px(6.))
             .text_body(&style)
             .text_color(c.text_secondary)
-            .child(step.words())
+            .child(div().min_w_0().child(step.words()))
+            .children(facts)
             .children(changes::counts(added, removed, cx))
             .children(step.has_failed().then(|| failure_note("Failed".into(), true, cx)))
+            .when(has_more, |this| {
+                let chevron = if is_open { Icon::ChevronDown } else { Icon::ChevronRight };
+                this.child(chevron.size(px(12.)).flex_none().text_color(c.text_tertiary))
+            })
             .when(has_more, |this| {
                 this.hover(|this| this.text_color(c.text)).on_click({
                     let call = step.call.clone();
@@ -1396,7 +1562,10 @@ impl Transcript {
                     .gap(px(6.))
                     .pb(px(12.))
                     .map(|this| {
-                        if is_thought {
+                        // Many models only say that they think, and not what.
+                        if is_thought && step.output.trim().is_empty() {
+                            this.child(title)
+                        } else if is_thought {
                             let thoughts = div().text_body(&style).text_color(c.text_secondary);
                             this.child(thoughts.w_full().child(step.output.clone()))
                         } else {
@@ -1404,7 +1573,7 @@ impl Transcript {
                         }
                     })
                     .when(has_more, |this| {
-                        let more = is_open.then(|| self.details(place, step, window, cx)).flatten();
+                        let more = is_open.then(|| self.details(at, index, step, window, cx)).flatten();
                         this.child(smooth(("step-more", place)).in_gap(px(6.)).children(more))
                     }),
             )
@@ -1565,6 +1734,12 @@ fn email(whole: &str, style: &Style) -> Div {
                 .children(lines.collect::<Vec<_>>()),
         )
         .child(div().px(px(14.)).py(px(12.)).text_reading(style).child(text.trim_end().to_owned()))
+}
+
+/// Whether the AI uses its browser right now, or thinks about what to do there next.
+fn is_browsing(steps: &[Step]) -> bool {
+    let last = steps.iter().rev().find(|step| step.kind != StepKind::Thinking);
+    last.is_some_and(|step| step.kind == StepKind::Browser) && steps.iter().any(|step| step.state == StepState::Running)
 }
 
 /// The command that the AI waits for right now.

@@ -184,7 +184,7 @@ fn me(mailbox: &MailboxRow, says: &Invited, row: &InvitationRow) -> Party {
             _ => own(),
         }
     };
-    Party { name: mailbox.name.clone(), address }
+    Party::new(mailbox.name.clone(), address)
 }
 
 /// Whether somebody wants to know from the person whether they come.
@@ -774,7 +774,7 @@ mod tests {
         ATTENDEE;PARTSTAT=ACCEPTED:mailto:erik@lund.example\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
 
     fn party(address: &str) -> Party {
-        Party { name: String::new(), address: address.into() }
+        Party::new("", address)
     }
 
     fn row(sequence: i32, day: i8, method: &str, occurrence: &str) -> InvitationRow {
@@ -849,7 +849,7 @@ mod tests {
         let row = row(0, 2, "request", "");
         let says = read(FILE, &TimeZone::UTC).unwrap();
         let me = me(&mailbox(), &says, &row);
-        assert_eq!(me, Party { name: "Bob Berg".into(), address: "post@bergs.example".into() });
+        assert_eq!(me, Party::new("Bob Berg", "post@bergs.example"));
         assert!(asks(&row, &says, &me) && said_elsewhere(&says, &me).is_none());
         // Nobody answers themselves.
         let own = MailboxRow { address: "kari@holm.example".into(), ..mailbox() };

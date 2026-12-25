@@ -1221,7 +1221,8 @@ impl Thread {
         self.account.emit(AiEvent::Call { call: shown.clone() });
         const LONGEST: Duration = Duration::from_secs(15 * 60);
         let recorder = Recorder::new(self.account.clone(), shown);
-        let run = tools::CALL.scope(call.call.id.clone(), tools::run(tool, work, input));
+        // Some tools are large, and this is deep inside of the turn already.
+        let run = Box::pin(tools::CALL.scope(call.call.id.clone(), tools::run(tool, work, input)));
         let result = tokio::time::timeout(LONGEST, recorder.during(run)).await;
         *record = recorder.finish();
         Ok(Some(result.unwrap_or_else(|_| Err(Failure("This took too long and was stopped".into())))))

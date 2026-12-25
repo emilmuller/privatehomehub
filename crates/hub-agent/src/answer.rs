@@ -129,7 +129,13 @@ impl Composer {
                         answer.entry = Some(entry.id);
                     }
                 }
-                Body::Result { call, name, failed, .. } => {
+                Body::Result { call, name, failed, extras, .. } => {
+                    // What models did inside of a step is a part of what the answer took, but it is not theirs.
+                    let by = answer.made.as_ref().map(|made| made.by.clone());
+                    extras.record.requests().for_each(|made| add(&mut answer.made, made));
+                    if let Some((made, by)) = answer.made.as_mut().zip(by) {
+                        made.by = by;
+                    }
                     let is_there =
                         |part: &AnswerPart| matches!(part, AnswerPart::Step { call: other, .. } if other == call);
                     if !answer.parts.iter().any(is_there) {
@@ -221,6 +227,7 @@ fn add(sum: &mut Option<Made>, made: &Made) {
     };
     sum.by = made.by.clone();
     sum.dollars += made.dollars;
+    sum.costs.extend(made.costs.iter().cloned());
     sum.read += made.read;
     sum.remembered += made.remembered;
     sum.written += made.written;

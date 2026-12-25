@@ -462,7 +462,7 @@ async fn arrange(bob: &Session, now: &ZonedDateTime) -> anyhow::Result<()> {
     };
     bob.change_mail(vec![about("The library misses three books")?], Change::Snooze(Some(morning(3)?))).await?;
     let mailbox = bob.mailboxes().await?.first().context("bob has a mailbox")?.id;
-    let person = |(name, address): (&str, &str)| Party { name: name.into(), address: address.into() };
+    let person = |(name, address): (&str, &str)| Party::new(name, address);
     let drafts = [
         (
             ("Jonas Tak", "post@takogbygg.example"),

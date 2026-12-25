@@ -92,7 +92,7 @@ pub fn record(given: &Record) -> Record {
         problem: act.problem.as_ref().map(|problem| text(problem)),
         ..act.clone()
     });
-    Record { acts: acts.collect(), ..given.clone() }
+    Record { acts: acts.collect(), about: given.about.as_ref().map(|about| text(about)), ..given.clone() }
 }
 
 #[cfg(test)]

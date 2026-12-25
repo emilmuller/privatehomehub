@@ -42,6 +42,7 @@ mod tidy;
 mod timer;
 mod tools;
 mod unasked;
+mod watching;
 mod whereabouts;
 mod work;
 mod writing;
