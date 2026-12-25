@@ -7,9 +7,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{
-    accounts::{NewAccount, Service},
-};
+use crate::accounts::{NewAccount, Service};
 
 /// What changes when mail comes, goes or is sorted. The hub says it only to the person whose mail it is.
 pub const MAIL: &str = "mail";

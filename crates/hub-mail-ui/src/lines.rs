@@ -102,7 +102,8 @@ pub fn draw(
         _ => None,
     };
     let chips: Vec<_> = look.labels.iter().take(2).map(|label| labels::chip(label, cx)).collect();
-    let subject_line = || div().flex_1().min_w_0().truncate().text_body(&style).font_weight(weight).child(subject.clone());
+    let subject_line =
+        || div().flex_1().min_w_0().truncate().text_body(&style).font_weight(weight).child(subject.clone());
     let about_line = || div().truncate().text_body(&style).text_color(c.text_secondary).child(about.clone());
     let below = div()
         .relative()

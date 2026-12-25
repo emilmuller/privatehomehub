@@ -355,8 +355,10 @@ impl Visit {
         self.be_in(path).await?;
         let mut sizes = vec![];
         let uids = set(old.iter().map(|(_, uid, ..)| *uid));
-        self.each(&uids, "(UID RFC822.SIZE)", |one| sizes.extend(one.uid.map(|uid| (uid, one.size.unwrap_or_default()))))
-            .await?;
+        self.each(&uids, "(UID RFC822.SIZE)", |one| {
+            sizes.extend(one.uid.map(|uid| (uid, one.size.unwrap_or_default())))
+        })
+        .await?;
         let mut contents = self.contents(&sizes).await?;
         let mut is_other = false;
         for (_, uid, mail, is_mine) in old {

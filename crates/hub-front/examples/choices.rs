@@ -161,9 +161,9 @@ fn situations() -> Vec<Situation> {
             offers: {
                 let mut offers = usual();
                 offers.push(notice(
-                    "Nobody can take Leo at 16:30",
+                    "Nobody can take Leo to football",
                     Matters,
-                    "Football today. You have a private event, and Alice works until 17:00.",
+                    "Today at 16:30. You have a private event, and Alice works until 17:00.",
                 ));
                 offers
             },
@@ -174,7 +174,7 @@ fn situations() -> Vec<Situation> {
                 ("Chores", Small),
                 ("Photo", Background),
             ],
-            has: vec!["Nobody can take Leo at 16:30", "Weather", "Photo"],
+            has: vec!["Nobody can take Leo to football", "Weather", "Photo"],
             ..Default::default()
         },
         Situation {

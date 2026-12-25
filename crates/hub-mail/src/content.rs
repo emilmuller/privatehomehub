@@ -464,10 +464,14 @@ mod tests {
 
     #[test]
     fn what_somebody_designed_is_told_apart() {
-        let html = |head: &str, html: &str| mail(&format!("From: a@b.example\nSubject: Hi\n{head}Content-Type: text/html"), html);
+        let html = |head: &str, html: &str| {
+            mail(&format!("From: a@b.example\nSubject: Hi\n{head}Content-Type: text/html"), html)
+        };
         let table = "<table bgcolor=#eeeeee><tr><td>Sale</td></tr></table>";
         assert!(html("List-Id: <news>\n", table).is_designed && !html("", table).is_designed);
         assert!(html("", &table.repeat(3)).is_designed && !html("In-Reply-To: <x@y>\n", &table.repeat(3)).is_designed);
-        assert!(!html("List-Id: <news>\n", "<p>Hi<img width=1 height=1 src='https://x.example/a.gif'></p>").is_designed);
+        assert!(
+            !html("List-Id: <news>\n", "<p>Hi<img width=1 height=1 src='https://x.example/a.gif'></p>").is_designed
+        );
     }
 }

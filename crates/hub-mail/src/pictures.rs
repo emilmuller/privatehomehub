@@ -113,8 +113,7 @@ impl Store {
                  jsonb_array_elements(p.pictures) one
              where {LOADS} and one ? 'from' and not exists (select from pictures where id = one ->> 'id')"
         );
-        let found: Vec<Json<Picture>> =
-            sqlx::query_scalar(sqlx::AssertSqlSafe(query)).fetch_all(&self.pool).await?;
+        let found: Vec<Json<Picture>> = sqlx::query_scalar(sqlx::AssertSqlSafe(query)).fetch_all(&self.pool).await?;
         Ok(found.into_iter().map(|picture| picture.0).collect())
     }
 

@@ -52,7 +52,8 @@ static STYLES: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?s)<style\b[^>]*>(.
 static NUMBER: LazyLock<Regex> = LazyLock::new(|| pattern(r#"(="|url\()picture:(\d+)"#));
 static IMG: LazyLock<Regex> = LazyLock::new(|| pattern(r#"<img(?:\s+[^\s="'>]+(?:="[^"]*")?)*\s*/?>"#));
 static ATTRIBUTE: LazyLock<Regex> = LazyLock::new(|| pattern(r#"\s([^\s="'>]+)="([^"]*)""#));
-static TINY: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?i)(?:^|[;\s])(width|height)\s*:\s*0*([0-3])(?:px)?\s*(?:;|!|$)"));
+static TINY: LazyLock<Regex> =
+    LazyLock::new(|| pattern(r"(?i)(?:^|[;\s])(width|height)\s*:\s*0*([0-3])(?:px)?\s*(?:;|!|$)"));
 
 /// What services that count readers call their pictures.
 static COUNTS_READERS: LazyLock<Regex> = LazyLock::new(|| {
@@ -71,10 +72,44 @@ static COUNTS_READERS: LazyLock<Regex> = LazyLock::new(|| {
 
 /// Parts of an address that only say who came from where.
 const MARKS: &[&str] = &[
-    "fbclid", "gclid", "gclsrc", "dclid", "gbraid", "wbraid", "msclkid", "yclid", "ttclid", "twclid", "igshid", "mc_eid",
-    "mc_cid", "_hsenc", "_hsmi", "__hssc", "__hstc", "hsctatracking", "mkt_tok", "oly_enc_id", "oly_anon_id", "vero_id",
-    "vero_conv", "wickedid", "rb_clickid", "ml_subscriber", "ml_subscriber_hash", "_ke", "_kx", "_openstat", "irclickid",
-    "s_cid", "ck_subscriber_id", "bsft_eid", "bsft_uid", "dm_i", "ef_id", "epik",
+    "fbclid",
+    "gclid",
+    "gclsrc",
+    "dclid",
+    "gbraid",
+    "wbraid",
+    "msclkid",
+    "yclid",
+    "ttclid",
+    "twclid",
+    "igshid",
+    "mc_eid",
+    "mc_cid",
+    "_hsenc",
+    "_hsmi",
+    "__hssc",
+    "__hstc",
+    "hsctatracking",
+    "mkt_tok",
+    "oly_enc_id",
+    "oly_anon_id",
+    "vero_id",
+    "vero_conv",
+    "wickedid",
+    "rb_clickid",
+    "ml_subscriber",
+    "ml_subscriber_hash",
+    "_ke",
+    "_kx",
+    "_openstat",
+    "irclickid",
+    "s_cid",
+    "ck_subscriber_id",
+    "bsft_eid",
+    "bsft_uid",
+    "dm_i",
+    "ef_id",
+    "epik",
 ];
 
 /// An address that does not say who follows it, as far as anybody can tell from outside.
@@ -178,7 +213,8 @@ impl Page {
             return None;
         }
         // The cleaner takes this away, and all of its colours with it. So it gets another name until it is through.
-        let html = BODY.replace_all(html, |found: &Captures<'_>| if found[1].is_empty() { "<div data-body" } else { "</div" });
+        let html =
+            BODY.replace_all(html, |found: &Captures<'_>| if found[1].is_empty() { "<div data-body" } else { "</div" });
         let pictures = Arc::new(Pictures { came_along, found: Default::default() });
         let numbers = pictures.clone();
         let mut cleaner = ammonia::Builder::default();
@@ -217,9 +253,8 @@ impl Page {
             });
         let html = cleaner.clean(&html).to_string();
         let html = ITS_BODY.replacen(&html, 1, "<body$1$2>");
-        let html = STYLES.replace_all(&html, |found: &Captures<'_>| {
-            found[0].replacen(&found[1], &pictures.style(&found[1]), 1)
-        });
+        let html = STYLES
+            .replace_all(&html, |found: &Captures<'_>| found[0].replacen(&found[1], &pictures.style(&found[1]), 1));
         let (found_pictures, mut own) = std::mem::take(&mut *lock(&pictures.found));
 
         let mut trackers: Vec<String> = vec![];
@@ -276,7 +311,10 @@ mod tests {
         for bad in ["spy", "x()", "refresh", "https://shop.example/hero", "Sale<", "<form", "<input", "mc_eid", "utm"] {
             assert!(!html.contains(bad), "{bad} in {html}");
         }
-        assert!(html.contains("<body bgcolor=\"red\"") && html.contains("color:red; background:url(picture:"), "{html}");
+        assert!(
+            html.contains("<body bgcolor=\"red\"") && html.contains("color:red; background:url(picture:"),
+            "{html}"
+        );
         assert!(html.contains("https://shop.example/sale?id=4#top"), "{html}");
         // The same picture has the same number, and the one that is there already needs no address.
         let from: Vec<_> = page.pictures.iter().map(|picture| picture.from.as_deref()).collect();

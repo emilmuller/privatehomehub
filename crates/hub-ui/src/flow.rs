@@ -21,6 +21,8 @@ const COMES: Duration = Duration::from_millis(220);
 const STAGGER: Duration = Duration::from_millis(36);
 /// So much more room it takes for something to stand below what looks different.
 const APART: Pixels = px(56.);
+/// Lines at the end of a column that nearly end where the page does go there, so that they stand in one row.
+const NEARLY: Pixels = px(32.);
 /// How far something rises when it comes.
 const RISES: Pixels = px(8.);
 
@@ -153,7 +155,9 @@ fn arrange(things: &[Block], columns: usize, below: Pixels) -> (Vec<(usize, Pixe
         }
     }
     let mut parts = vec![Part::from(px(0.), columns)];
-    let mut places = Vec::with_capacity(things.len());
+    let mut places: Vec<(usize, Pixels)> = Vec::with_capacity(things.len());
+    // What stands in each column of the last part.
+    let mut stacks: Vec<Vec<usize>> = vec![vec![]; columns];
     for thing in things {
         // What has no height takes no room either.
         let after = |top: Pixels| if thing.height > px(0.) { top + thing.height + below } else { top };
@@ -162,6 +166,7 @@ fn arrange(things: &[Block], columns: usize, below: Pixels) -> (Vec<(usize, Pixe
             let top = parts[last].top(0, columns);
             parts[last].until = Some(top);
             parts.push(Part::from(after(top), columns));
+            stacks.iter_mut().for_each(Vec::clear);
             places.push((0, top));
             continue;
         }
@@ -169,15 +174,27 @@ fn arrange(things: &[Block], columns: usize, below: Pixels) -> (Vec<(usize, Pixe
             let end = after(part.top(part.column(thing), thing.across));
             part.until.is_none_or(|until| end <= until + px(0.5))
         };
-        let part = parts.iter().position(fits).unwrap_or(last);
-        let part = &mut parts[part];
+        let at = parts.iter().position(fits).unwrap_or(last);
+        let part = &mut parts[at];
         let column = part.column(thing);
+        if at == last && thing.height > px(0.) {
+            stacks[column..column + thing.across].iter_mut().for_each(|stack| stack.push(places.len()));
+        }
         let top = part.top(column, thing.across);
         part.ends[column..column + thing.across].fill(after(top));
         part.above[column..column + thing.across].fill(Some(thing.shape));
         places.push((column, top));
     }
     let end = parts.iter().flat_map(|part| &part.ends).copied().fold(px(0.), Pixels::max);
+    let ends = parts.last().map(|part| part.ends.clone()).unwrap_or_default();
+    for (stack, its_end) in stacks.iter().zip(ends) {
+        let is_line = |index: &&usize| things[**index].shape == Shape::Line && things[**index].across == 1;
+        let lines = stack.iter().rev().take_while(is_line).count();
+        // Those that begin where the page does are in a row already.
+        if lines < stack.len() && end - its_end <= NEARLY {
+            stack[stack.len() - lines..].iter().for_each(|index| places[*index].1 += end - its_end);
+        }
+    }
     (places, if end > px(0.) { end - below } else { end })
 }
 
@@ -439,6 +456,21 @@ mod tests {
         // Much more is worth it.
         let (all, _) = shaped(&[(50., 1, Card, None), (140., 1, Line, None), (40., 1, Line, None)], 2);
         assert_eq!(all, [(0., 0.), (110., 0.), (0., 54.)]);
+    }
+
+    #[test]
+    fn lines_at_the_end_stand_in_one_row() {
+        let things = [(100., 1, Card, None), (90., 1, Card, None), (30., 1, Line, None), (30., 1, Line, Some(0))];
+        let (all, height) = shaped(&things, 2);
+        assert_eq!(all, [(0., 0.), (110., 0.), (110., 104.), (0., 104.)]);
+        assert_eq!(height, 134.);
+        // A card keeps its place, and so does what ends much higher.
+        let (all, _) = shaped(&[(100., 1, Card, None), (90., 1, Card, None)], 2);
+        assert_eq!(all, [(0., 0.), (110., 0.)]);
+        let (all, _) = shaped(&[(200., 1, Card, None), (90., 1, Card, None), (30., 1, Line, Some(1))], 2);
+        assert_eq!(all[2], (110., 94.));
+        let (all, _) = shaped(&[(50., 1, Line, None), (30., 1, Line, None)], 2);
+        assert_eq!(all, [(0., 0.), (110., 0.)]);
     }
 
     #[test]

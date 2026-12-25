@@ -7,7 +7,7 @@ use hub_client::protocol::{
     front::HomeSize,
     weather::{Forecast, WeatherHour},
 };
-use hub_ui::{ActiveStyle, StyledText, Tile, front, home_place, region, tile_words};
+use hub_ui::{ActiveStyle, StyledText, Tile, home_place, region, sign, tile_words};
 use jiff::{SignedDuration, Timestamp, civil::Date, tz::TimeZone};
 
 use crate::{WEATHER, week, words};
@@ -47,7 +47,7 @@ fn tile(forecast: &Forecast, hour: &WeatherHour, now: Timestamp, zone: &TimeZone
     let small = words::coming(forecast, now, zone).unwrap_or_default();
     let small = small.trim_end_matches('.').to_owned();
     let go = |_: &ClickEvent, _: &mut Window, cx: &mut App| go_to(WEATHER.id, cx);
-    let icon = front(words::icon(hour.sky, hour.night).size(px(34.)).painted());
+    let icon = sign(words::icon(hour.sky, hour.night).size(px(24.)).painted(), cx);
     let words = tile_words(icon, big.clone(), small.clone(), cx);
     div().flex_none().child(Tile::new("weather", format!("Weather. {big}. {small}"), go).child(words))
 }
