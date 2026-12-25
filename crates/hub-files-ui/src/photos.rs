@@ -19,8 +19,8 @@ use hub_app::{
 use hub_client::{
     Error, Session, Topics,
     protocol::{
-        Album, ChangeFile, Destination, File, Guess, HomeShows, InPhotos, NewAlbum, NewTag, Person, PersonSummary,
-        PhotoSort, Space, WallPhoto, homes::ALBUMS,
+        Album, ChangeFile, Destination, File, Guess, InPhotos, NewAlbum, NewTag, Person, PersonSummary, PhotoSort,
+        Space, WallPhoto, homes::ALBUMS,
     },
 };
 use hub_talk_ui::Listener;
@@ -651,7 +651,7 @@ impl Photos {
         let is_video = self.shown.iter().flat_map(|shown| shown.iter()).any(|it| it.id == photo && it.video);
         if !is_video && self.chosen.len() <= 1 {
             let show = move |_: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
-                show_on_home(HomeShows::Photo(photo), cx);
+                show_on_home(photo, cx);
             };
             all.push((Picked::from("Use on Home").icon(Icon::Home), Box::new(show)));
         }
@@ -1783,16 +1783,14 @@ fn album_menu(album: Uuid, name: SharedString) -> impl Fn(&MouseDownEvent, &mut 
     move |event, window, cx| {
         cx.stop_propagation();
         let options = vec![
-            Picked::from("Use on Home").icon(Icon::Home),
             Picked::from("Share with other homes").icon(Icon::Named("homes")),
             Picked::from("Rename").icon(Icon::Edit),
             Picked::from("Delete album").icon(Icon::Delete).divided(),
         ];
         let name = name.clone();
         let pick = move |picked: usize, window: &mut Window, cx: &mut App| match picked {
-            0 => show_on_home(HomeShows::Album(album), cx),
-            1 => share(ToShare::new(ALBUMS, album, name.clone()), window, cx),
-            2 => rename_album(album, name.clone(), window, cx),
+            0 => share(ToShare::new(ALBUMS, album, name.clone()), window, cx),
+            1 => rename_album(album, name.clone(), window, cx),
             _ => delete_album(album, cx),
         };
         open_menu(event.position, options, pick, window, cx);

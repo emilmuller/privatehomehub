@@ -1,25 +1,15 @@
-//! Everybody's day, and everything that needs somebody. Home unfolds it.
+//! Everything that needs somebody. Home unfolds it.
 
 use std::time::Duration;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    Anchor, AnyElement, App, Context, Div, Entity, EventEmitter, FontWeight, Pixels, Task, Window, div, px,
-};
+use gpui_kit::{Anchor, AnyElement, App, Context, Div, Entity, EventEmitter, Pixels, Task, Window, div, px};
 use hub_app::{Account, Loaded, can_undo, online};
-use hub_calendar_ui::{
-    Everybody, Plan,
-    board::{Board, Hands, ROW},
-    day as day_in_words, show_family,
-};
 use hub_client::protocol::notices::{NOTICES, NoticeKind, WantNotices};
 use hub_ui::{ActiveStyle, Button, Icon, Kind, Picked, StyledText, head, menu, smooth};
-use jiff::{ToSpan, ZonedDateTime, civil::Date};
 
 use crate::{Today, matters::Columns};
 
-/// The calendar is known so many days ahead.
-const AHEAD: i32 = 59;
 /// So much room for each column of notices, or more.
 const COLUMN: Pixels = px(390.);
 const A_FRAME: Duration = Duration::from_millis(16);
@@ -28,14 +18,11 @@ const CLOSES: Duration = Duration::from_millis(220);
 
 pub struct Whole {
     today: Entity<Today>,
-    everybody: Entity<Everybody>,
     /// The sorts of things that somebody has had an opinion about.
     kinds: Loaded<Vec<NoticeKind>>,
     columns: Columns,
     /// While something in the columns opens or closes.
     moves: Option<Task<()>>,
-    /// Another day than the one that matters now.
-    day: Option<Date>,
     width: Pixels,
     /// Whether it says what the private ones are. Nobody else at home sees those in their app, but somebody can look at
     /// this screen.
@@ -53,17 +40,7 @@ impl Whole {
         cx.observe(&today, |_, _, cx| cx.notify()).detach();
         const KINDS: &[&str] = &[NOTICES, "notice_kinds"];
         Loaded::follow(cx, KINDS, |this: &mut Self| &mut this.kinds, async |session| session.notice_kinds().await);
-        let everybody = today.read(cx).everybody.clone();
-        Self {
-            today,
-            everybody,
-            kinds: Loaded::Loading,
-            columns: Columns::default(),
-            moves: None,
-            day: None,
-            width: px(0.),
-            is_open: false,
-        }
+        Self { today, kinds: Loaded::Loading, columns: Columns::default(), moves: None, width: px(0.), is_open: false }
     }
 
     /// How much room there is from left to right.
@@ -77,67 +54,28 @@ impl Whole {
         cx.notify();
     }
 
-    /// Goes back to the day that matters now, and covers what is private again.
-    pub fn begin_again(&mut self, cx: &mut Context<Self>) {
-        (self.day, self.is_open) = (None, false);
-        cx.notify();
-    }
-
-    fn date(&self, cx: &App) -> Date {
-        self.day.unwrap_or_else(|| self.today.read(cx).date())
-    }
-
-    fn go(&mut self, days: i32, cx: &mut Context<Self>) {
-        let now = ZonedDateTime::now().date();
-        let day = self.date(cx).saturating_add(days.days());
-        self.day = Some(day.clamp(now, now.saturating_add(AHEAD.days())));
-        cx.notify();
-    }
-
-    fn head(&self, plans: &[Plan], has_private: bool, cx: &mut Context<Self>) -> Div {
-        let (day, now) = (self.date(cx), ZonedDateTime::now().date());
-        let name = day_in_words(day, now);
-        let date = day.strftime("%A %-d %B").to_string();
-        // Such as Christmas Eve, or somebody's birthday.
-        let marks = plans.iter().filter(|plan| plan.is_mark).map(|plan| plan.title.clone());
-        let more: Vec<String> = Some(date).filter(|date| *date != name).into_iter().chain(marks.take(3)).collect();
-        let turn = |id: &'static str, icon: Icon, name: &'static str, days: i32, is_over: bool| {
-            Button::icon_only(id, icon, name)
-                .disabled(is_over)
-                .on_click(cx.listener(move |this, _, _, cx| this.go(days, cx)))
-        };
+    fn head(&self, private: usize, cx: &mut Context<Self>) -> Div {
         let tools = div()
             .flex()
             .flex_none()
             .items_center()
-            .when(has_private, |this| {
-                let (icon, name) = match self.is_open {
-                    true => ("eye-off", "Hide private details"),
-                    false => ("eye", "Show private details"),
-                };
+            // While they are covered, the words below the others show them.
+            .when(private > 0 && self.is_open, |this| {
                 this.child(
-                    Button::icon_only("private", Icon::Named(icon), name)
-                        .on_click(cx.listener(|this, _, _, cx| this.show_private(!this.is_open, cx))),
+                    Button::icon_only("private", Icon::Named("eye-off"), "Hide private items")
+                        .on_click(cx.listener(|this, _, _, cx| this.show_private(false, cx))),
                 )
             })
-            .child(turn("earlier", Icon::ChevronLeft, "Previous day", -1, day <= now))
-            .child(turn("later", Icon::ChevronRight, "Next day", 1, day >= now.saturating_add(AHEAD.days())))
-            .child(Button::icon_only("calendar", Icon::Calendar, "Open in Calendar").on_click(cx.listener(
-                |this, _, _, cx| {
-                    show_family(this.date(cx), cx);
-                    cx.emit(Folded);
-                },
-            )))
             .child(
                 Button::icon_only("fold", Icon::ChevronDown, "Collapse")
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(Folded))),
             );
-        head(name, more.join("  ·  "), tools, cx)
+        head("Needs attention", String::new(), tools, cx)
     }
 
     /// Says how many private ones there are while they are covered.
-    fn covered(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let words = match self.today.read(cx).private() {
+    fn covered(&self, private: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let words = match private {
             _ if self.is_open => return None,
             0 => return None,
             1 => "Show 1 private item".to_owned(),
@@ -171,43 +109,17 @@ impl Whole {
             .detach();
         };
         let button = Button::new("quiet-button", words).kind(Kind::Subtle).small().opens_menu();
-        let style = cx.style();
+        let color = cx.style().colors.text_secondary;
         let menu = menu("quiet", button, Anchor::TopLeft, choices, pick);
-        Some(div().flex().text_color(style.colors.text_secondary).child(menu).into_any_element())
+        Some(div().flex().text_color(color).child(menu).into_any_element())
     }
 }
 
 impl Render for Whole {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let style = cx.style();
-        let now = ZonedDateTime::now();
-        let day = self.date(cx);
-        let plans = self.everybody.read(cx).on(day, cx);
-        let people = self.everybody.read(cx).people(cx);
         let today = self.today.read(cx);
         let notices = if self.is_open { today.notices() } else { today.for_all_eyes() };
-        let has_private = today.notices().iter().any(|notice| notice.private)
-            || plans.iter().flatten().any(|plan| plan.is_private && !plan.is_mark);
-        let plans: Option<Vec<Plan>> = plans.map(|plans| match self.is_open {
-            true => plans,
-            false => plans.into_iter().filter(|plan| !(plan.is_mark && plan.is_private)).map(Plan::covered).collect(),
-        });
-        let head = self.head(plans.as_deref().unwrap_or_default(), has_private, cx);
-        let today = self.today.read(cx);
-        let board = plans.map(|plans| {
-            let board = Board {
-                hands: Hands::of(&self.everybody),
-                day,
-                now: &now,
-                people: &people,
-                plans: &plans,
-                forecast: today.forecast(),
-                light: today.light(day, cx),
-                width: self.width.as_f32(),
-                row: ROW,
-            };
-            board.draw(cx)
-        });
+        let private = today.private();
         let count = ((self.width / COLUMN) as usize).clamp(1, 3);
         if self.columns.take(&notices, count) {
             self.moves = Some(cx.spawn(async move |this, cx| {
@@ -223,25 +135,28 @@ impl Render for Whole {
                 });
             }));
         }
-        let covered = self.covered(cx);
+        let covered = self.covered(private, cx);
         let list = self.columns.draw(&self.today, cx);
-        let notices = (list.is_some() || covered.is_some()).then(|| {
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(8.))
-                .pt(px(14.))
-                .child(div().text_caption(&style).font_weight(FontWeight::SEMIBOLD).child("Needs attention"))
-                .children(list)
-                .children(covered.map(|covered| div().flex().ml(px(-10.)).child(covered)))
+        let is_empty = list.is_none() && covered.is_none();
+        let style = cx.style();
+        let nothing = is_empty.then(|| {
+            div().px(px(2.)).text_body(&style).text_color(style.colors.text_secondary).child("Nothing needs attention")
         });
         div()
             .flex()
             .flex_col()
             .w(self.width)
-            .child(head)
-            .child(div().pt(px(10.)).child(smooth("board").children(board)))
-            .child(smooth("notices").children(notices))
+            .child(self.head(private, cx))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .pt(px(10.))
+                    .children(list)
+                    .children(covered.map(|covered| div().flex().ml(px(-10.)).child(covered)))
+                    .children(nothing),
+            )
             .child(smooth("quiet").children(self.quiet(cx).map(|quiet| div().pt(px(8.)).child(quiet))))
     }
 }

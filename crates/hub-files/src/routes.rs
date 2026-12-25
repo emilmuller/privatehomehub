@@ -15,8 +15,8 @@ use axum::{
 use hub_blobs::ByteStream;
 use hub_homes::{FromHome, Homes};
 use hub_protocol::{
-    Album, Bytes, ChangeFile, Deed, Destination, Edit, Face, File, FileDetails, FolderPlace, Found, HomeChoice,
-    HomePhotos, InPhotos, KeepsOrder, Location, MapArea, NewAlbum, NewFolder, NewTag, NewUpload, PhotoFacts, PhotoSort,
+    Album, Bytes, ChangeFile, Deed, Destination, Edit, Face, File, FileDetails, FolderPlace, Found, HomePhotos,
+    InPhotos, KeepPhoto, KeepsOrder, Location, MapArea, NewAlbum, NewFolder, NewTag, NewUpload, PhotoFacts, PhotoSort,
     Photos, PhotosThere, PreviewSize, Rename, Seen, Space, Tag, Tree, UploadState, WallPhoto, homes::ALBUMS,
 };
 use hub_web::{ApiError, Gate, SignedIn};
@@ -74,7 +74,7 @@ where
         .route("/photos/order/{id}/copies", axum::routing::delete(clear_copies))
         .route("/files/{id}/sort", put(sort_by_hand))
         .route("/files/{id}/alike", get(alike).put(choose_best).delete(stand_alone))
-        .route("/photos/home", get(home_photos).put(choose_for_home))
+        .route("/photos/home", get(home_photos).put(keep_on_home))
         .route("/photos/home/never/{id}", put(never_on_home).delete(allow_on_home))
         .route("/search", get(search))
         .route("/people/{id}/photos", get(photos_of))
@@ -235,8 +235,8 @@ async fn home_photos(As(files, me): As, Query(q): Query<DayQuery>) -> Reply<Home
     Ok(Json(files.home_photos(&me, q.today).await?))
 }
 
-async fn choose_for_home(As(files, me): As, body: Sent<HomeChoice>) -> Result<StatusCode, ApiError> {
-    files.choose_for_home(&me, body?.0).await?;
+async fn keep_on_home(As(files, me): As, body: Sent<KeepPhoto>) -> Result<StatusCode, ApiError> {
+    files.keep_on_home(&me, body?.photo).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

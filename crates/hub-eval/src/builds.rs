@@ -113,10 +113,8 @@ async fn hides_pages(world: &mut World) -> anyhow::Result<()> {
     let hidden = |of: &Arrangement| ["posts", "map"].map(|page| of.is_hidden(page));
     world.check_saw("both are gone", hidden(&mine) == [true, true], format!("{mine:?}"));
     world.check_saw("Anna still has them", hidden(&annas) == [false, false], format!("{annas:?}"));
-    let others = mine
-        .pages
-        .iter()
-        .filter(|(key, page)| !["posts", "map"].contains(&key.as_str()) && page.hidden == Some(true));
+    let others =
+        mine.pages.iter().filter(|(key, page)| !["posts", "map"].contains(&key.as_str()) && page.hidden == Some(true));
     world.check("and nothing else changed", others.count() == 0);
     world.check_plain(&answer, 300);
     Ok(())

@@ -70,6 +70,7 @@ hub-figures = { path = "crates/hub-figures" }
 hub-export = { path = "crates/hub-export" }
 hub-export-ui = { path = "crates/hub-export-ui" }
 hub-files = { path = "crates/hub-files" }
+hub-front = { path = "crates/hub-front" }
 hub-meet = { path = "crates/hub-meet" }
 hub-guests = { path = "crates/hub-guests" }
 hub-media = { path = "crates/hub-media" }

@@ -134,6 +134,11 @@ impl Arrangement {
         self.order = newer.order.or(self.order.take());
     }
 
+    /// The keys of the pages that nobody wants to see.
+    pub fn hidden(&self) -> impl Iterator<Item = &str> {
+        self.pages.iter().filter(|(_, page)| page.hidden.unwrap_or_default()).map(|(key, _)| key.as_str())
+    }
+
     pub fn is_hidden(&self, key: &str) -> bool {
         self.pages.get(key).and_then(|page| page.hidden).unwrap_or_default()
     }

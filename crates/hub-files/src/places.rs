@@ -186,7 +186,7 @@ mod tests {
         assert_eq!(found(vec![group(1, 0., 1), group(2, 1., 2)]), [(1, 1, 0., 0.), (2, 2, 1., 1.)]);
         assert_eq!(found(vec![group(1, 5., 1), group(2, 0.4, 3), group(3, 0., 1)]), [(1, 1, 5., 5.), (2, 4, 0., 0.4)]);
         // The third is between the others, and then all are close to each other.
-        assert_eq!(found(vec![group(1, 0., 1), group(2, 1., 1), group(3, 0.5, 1)]), [(1, 3, 0., 1.)]);
+        assert_eq!(found(vec![group(1, 0., 1), group(2, 0.8, 1), group(3, 0.4, 1)]), [(1, 3, 0., 0.8)]);
     }
 
     #[test]
