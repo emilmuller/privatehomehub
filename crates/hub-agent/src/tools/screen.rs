@@ -92,11 +92,16 @@ impl Job for OpenScreen {
             let broken = version.broken.as_ref().map(|problem| format!(" (does not work: {problem})"));
             format!("- {} {at}: {}{}", version.id, version.why, broken.unwrap_or_default())
         });
+        let seen_by = match seen_elsewhere(account, row.screen).await? {
+            Some(homes) => format!("shared with other homes: {homes}\n"),
+            None => String::new(),
+        };
         let text = format!(
-            "{}\n# The screen “{}”\nicon: {}\nabout: {}\n\n```js\n{}\n```\n\n## What it shows now\n{look}\n\
+            "{}\n# The screen “{}”\nid: {}\nicon: {}\nabout: {}\n{seen_by}\n```js\n{}\n```\n\n## What it shows now\n{look}\n\
              ## Versions\n{}",
             *GUIDE,
             row.name,
+            row.screen,
             row.icon,
             row.about,
             row.code,
@@ -261,6 +266,9 @@ impl Job for SaveScreen {
             }
             text.push_str(&shown(&ran, number));
         }
+        if let Some(homes) = seen_elsewhere(account, change.screen).await? {
+            text.push_str(&format!("\nShared with other homes: {homes}\n"));
+        }
         if !ran.doubts.is_empty() {
             text.push_str(&format!("\nPlease correct:\n- {}", ran.doubts.join("\n- ")));
         }
@@ -305,6 +313,20 @@ impl Job for RemoveScreen {
         work.can_go_back(Back::Screen { place: input.place, version }).await?;
         Ok("Removed.".into())
     }
+}
+
+/// The other homes that see a screen, for the AI.
+async fn seen_elsewhere(account: &Account, screen: Uuid) -> Result<Option<String>, Failure> {
+    let seen_by = account.hub.screens.seen_by(screen).await?;
+    let about = |(home, shows_more): (String, bool)| match shows_more {
+        true => format!(
+            "{home} (can't see it now, because it shows data that nobody has shared with them. Whoever shared it can do \
+             that again)"
+        ),
+        false => home,
+    };
+    let homes: Vec<String> = seen_by.into_iter().map(about).collect();
+    Ok((!homes.is_empty()).then(|| homes.join(", ")))
 }
 
 /// Why it waits for a yes, also although it could be undone.

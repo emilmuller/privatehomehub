@@ -78,6 +78,7 @@ impl Shareable for Calendars {
                 name: calendar.details.name,
                 icon: calendar.details.icon,
                 state,
+                shows: vec![],
             }))
         })
     }

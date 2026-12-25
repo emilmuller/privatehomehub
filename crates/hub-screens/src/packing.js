@@ -72,11 +72,12 @@ function overview(all) {
 }
 
 // Whatever lasts at least a night and is not too far away.
+// What is in the calendar of another home is their trip.
 function in_the_calendar(known) {
     return calendars.flatMap(run => run`
         select e.id, t.name, e.starts::date as starts, e.ends::date as ends, e.location
-        from events e join entities t using (id)
-        where e.repeat is null and e.series_id is null and e.status <> 'cancelled'
+        from events e join entities t using (id) join calendars c on c.id = e.calendar_id
+        where c.content->>'type' <> 'shared' and e.repeat is null and e.series_id is null and e.status <> 'cancelled'
           and e.ends - e.starts >= interval '18 hours' and e.ends::date > e.starts::date
           and e.ends::date >= ${today}::date and e.starts::date <= ${add_days(today, 120)}::date
         order by e.starts limit 30`).filter(e => !known.includes(e.id));

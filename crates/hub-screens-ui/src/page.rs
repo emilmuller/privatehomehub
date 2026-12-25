@@ -4,7 +4,8 @@ use std::rc::Rc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, App, Context, Entity, SharedString, Window, div, px};
-use hub_client::protocol::screens::Screen;
+use hub_app::{OtherHomes, ToShare, hide_shared, share};
+use hub_client::protocol::{homes::SCREENS, screens::Screen};
 use hub_elements_ui::{Half, Live, Program, Room, Screens, ask_for_change, ask_to_remove, icon};
 use hub_ui::{ActiveStyle, Button, Icon, Picked, Segmented, Tone, Toolbar, menu, screen};
 use uuid::Uuid;
@@ -90,19 +91,39 @@ impl ScreenPage {
 
     fn toolbar(&self, cx: &mut Context<Self>) -> Toolbar {
         let style = cx.style();
-        let options = vec![
-            Picked::from("Edit with AI").icon(Icon::Assistant).note("Describe what to change"),
-            match self.screen.replaces {
-                Some(_) => Picked::from("Restore original page").icon(Icon::Undo),
-                None => Picked::from("Delete screen").icon(Icon::Delete).note("The data isn't deleted"),
-            }
-            .divided(),
-        ];
+        #[derive(Clone, Copy)]
+        enum Act {
+            Change,
+            Share,
+            Hide,
+            Remove,
+        }
+        let remove = match self.screen.replaces {
+            Some(_) => Picked::from("Restore original page").icon(Icon::Undo),
+            None => Picked::from("Delete screen").icon(Icon::Delete).note("The data isn't deleted"),
+        };
+        let mut all = match self.screen.home {
+            // Whatever else there is to do with it is up to the home it belongs to.
+            Some(_) => vec![(Picked::from("Hide").icon(Icon::Named("eye-off")), Act::Hide)],
+            None => vec![
+                (Picked::from("Edit with AI").icon(Icon::Assistant).note("Describe what to change"), Act::Change),
+                (remove.divided(), Act::Remove),
+            ],
+        };
+        if self.screen.home.is_none() && self.screen.page {
+            all.insert(1, (Picked::from("Share with other homes").icon(Icon::Named("homes")), Act::Share));
+        }
+        let (options, acts): (Vec<Picked>, Vec<Act>) = all.into_iter().unzip();
         let page = cx.weak_entity();
         let pick = move |index: usize, window: &mut Window, cx: &mut App| {
-            let _ = page.update(cx, |page, cx| match index {
-                0 => ask_for_change(page.half(page.is_mine), window, cx),
-                _ => {
+            let _ = page.update(cx, |page, cx| match acts[index] {
+                Act::Change => ask_for_change(page.half(page.is_mine), window, cx),
+                Act::Share => {
+                    let half = page.half(page.is_mine);
+                    share(ToShare::new(SCREENS, half.id, half.name), window, cx);
+                }
+                Act::Hide => hide_shared(vec![page.screen.id], format!("“{}”", page.screen.name), cx),
+                Act::Remove => {
                     let this = cx.weak_entity();
                     let failed = move |words: SharedString, cx: &mut App| {
                         let _ = this.update(cx, |page, cx| {
@@ -116,8 +137,18 @@ impl ScreenPage {
         let more = Button::icon_only("more", Icon::More, "Screen options");
         let sign = icon(&self.screen.icon).size(px(16.)).text_color(style.colors.accent_text);
         let mut toolbar = Toolbar::new(self.screen.name.clone()).sign(div().pr(px(3.)).child(sign));
-        if self.screen.private {
-            toolbar = toolbar.detail("Private");
+        let seen = OtherHomes::who_see(SCREENS, self.half(self.is_mine).id, cx);
+        let mut about = Vec::new();
+        if let Some(home) = &self.screen.home {
+            about.push(format!("Shared by {}", home.name));
+        } else if self.screen.private {
+            about.push("Private".into());
+        }
+        if !seen.is_empty() {
+            about.push(format!("Shared with {}", seen.join(", ")));
+        }
+        if !about.is_empty() {
+            toolbar = toolbar.detail(about.join(". "));
         }
         if self.screen.mine.is_some() {
             let look = cx.listener(|this, mine: &bool, _, cx| this.look_at(*mine, cx));

@@ -71,7 +71,7 @@ use uuid::Uuid;
 pub use door::{FromHome, between_homes};
 pub use hub_bridge::{Flow, FlowSender, Reach as HowFar, Relays};
 pub use routes::router;
-pub use sharing::{Given, Got, Shareable, Sharer, Thing};
+pub use sharing::{Given, Got, Shareable, Shared, Sharer, Thing};
 
 use door::{Card, Meet, Resident};
 use sharing::SHARED;
@@ -152,6 +152,8 @@ pub struct Share<'a> {
     pub is_open: bool,
     /// What the other home can do with it.
     pub access: Access,
+    /// See [`Thing::shows`].
+    pub shows: &'a [String],
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -470,8 +472,11 @@ impl Homes {
         for person in self.0.home.people().await?.into_iter().filter(|person| find.contains(&person.id)) {
             let item = person.id.to_string();
             let access = Access::Read;
-            self.share(home, Share { area: PEOPLE, item: &item, label: &person.name, by, is_open: true, access })
-                .await?;
+            self.share(
+                home,
+                Share { area: PEOPLE, item: &item, label: &person.name, by, is_open: true, access, shows: &[] },
+            )
+            .await?;
         }
         Ok(())
     }

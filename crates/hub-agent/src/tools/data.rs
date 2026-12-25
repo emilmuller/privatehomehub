@@ -3,19 +3,23 @@
 //! PostgreSQL decides what is possible: the connection has the role of the database it is for. What is checked here
 //! only prevents accidents.
 
-use std::time::Duration;
+use std::{collections::BTreeSet, time::Duration};
 
 use hub_home::{
     sql::{self, Done, Trouble, check, is_disconnect, is_hard_to_undo, readable, starts_with},
     undo::{self, Recorded},
 };
 use hub_protocol::ai::Area;
-use hub_screens::{Reach, ScreenError, Viewer, Watch};
+use hub_screens::{Reach, ScreenError, Viewer, Watch, tables_named_in};
 use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer};
 use sqlx::{AssertSqlSafe, Connection, PgConnection};
 
-use super::{Failure, Job, Output, Place, Request, Work, first_words, screen, sharing};
+use super::{
+    Failure, Job, Output, Place, Request, Work,
+    elsewhere::{Elsewhere, Reached},
+    first_words, reaching_homes, screen, sharing,
+};
 use crate::{account::Space, unasked::Back};
 
 /// A program that needs longer than this is better off as several small ones.
@@ -191,6 +195,11 @@ impl Job for ChangeData {
     async fn permission(work: &Work, input: &Self::Input) -> Result<Option<Request>, Failure> {
         let question = format!("Share this with the whole family? {}", input.summary);
         let details = input.statements.join(";\n\n");
+        let reached = reached(work, input.database, &input.statements).await?;
+        let (owners, seen_by) = (Vec::from_iter(reached.owners), Vec::from_iter(reached.seen_by));
+        if let Some(request) = reaching_homes(work.is_private(), &owners, &seen_by, details.clone()) {
+            return Ok(Some(request));
+        }
         Ok((input.database == Place::Home).then(|| sharing(work, &question, details)).flatten())
     }
 
@@ -220,16 +229,55 @@ impl Job for ChangeData {
     }
 }
 
-async fn change(work: &Work, place: Place, statements: &[String]) -> Result<Vec<String>, Trouble> {
-    let space = place.space(&work.account);
-    let mut connection = sql::connect(&space.home, LONGEST_STATEMENT).await?;
+/// The other homes that see what these statements change. The hub runs them once to find out, and keeps nothing of it.
+async fn reached(work: &Work, place: Place, statements: &[String]) -> Result<Reached, Failure> {
+    let elsewhere = Elsewhere::of(work, place).await?;
+    // Nobody is asked about what they see here as long as nothing private is involved.
+    if elsewhere.is_empty() || elsewhere.is_ours() && !work.is_private() {
+        return Ok(Reached::default());
+    }
+    for statement in statements {
+        check(statement)?;
+    }
+    let mut tries = 0;
+    loop {
+        tries += 1;
+        match rehearse(work, place, statements, &elsewhere).await {
+            Err(trouble) if trouble.is_disconnect() && tries < TRIES => {}
+            other => return Ok(other?),
+        }
+    }
+}
+
+async fn rehearse(work: &Work, place: Place, statements: &[String], elsewhere: &Elsewhere) -> Result<Reached, Trouble> {
+    let home = &place.space(&work.account).home;
+    // What changes the shape of a table changes everything in it.
+    let mut reshaped = BTreeSet::new();
+    for statement in statements.iter().filter(|statement| !undo::can_undo(statement)) {
+        let named = tables_named_in(home, statement).await.map_err(unclear)?;
+        reshaped.extend(named);
+    }
+    let mut connection = sql::connect(home, LONGEST_STATEMENT).await?;
     let mut tx = connection.begin().await?;
-    let screens = Screens::begin(work, place, statements, &mut tx).await?;
-    let recording = if work.is_unasked() { Some(undo::record(&mut tx).await?) } else { None };
+    let recording = undo::record(&mut tx).await?;
+    execute(&mut tx, statements).await?;
+    let recorded = recording.end(&mut tx).await?;
+    let recorded = recorded.ok_or_else(|| {
+        let words =
+            "Nothing was changed. This is too much at once, because other homes may see it. Do it in smaller steps";
+        Trouble::Other(words.into())
+    })?;
+    let reached = elsewhere.reached(&mut tx, &recorded, &reshaped).await?;
+    tx.rollback().await?;
+    Ok(reached)
+}
+
+/// Runs all of them and says what happened. Whoever calls this decides whether it counts.
+async fn execute(tx: &mut PgConnection, statements: &[String]) -> Result<Vec<String>, Trouble> {
     let mut results = Vec::new();
     for (number, statement) in statements.iter().enumerate() {
         let statement = statement.trim().trim_end_matches(';');
-        let result = sql::execute(&mut tx, statement, MOST_ROWS).await.map_err(|error| match error {
+        let result = sql::execute(&mut *tx, statement, MOST_ROWS).await.map_err(|error| match error {
             Trouble::Database(sqlx::Error::Database(error)) if !is_disconnect(error.code().as_deref()) => {
                 let why = readable(&sqlx::Error::Database(error));
                 Trouble::Other(format!("Statement {} failed, so nothing was changed: {why}", number + 1))
@@ -238,6 +286,16 @@ async fn change(work: &Work, place: Place, statements: &[String]) -> Result<Vec<
         })?;
         results.push(format!("{}. {}", number + 1, told(&result)));
     }
+    Ok(results)
+}
+
+async fn change(work: &Work, place: Place, statements: &[String]) -> Result<Vec<String>, Trouble> {
+    let space = place.space(&work.account);
+    let mut connection = sql::connect(&space.home, LONGEST_STATEMENT).await?;
+    let mut tx = connection.begin().await?;
+    let screens = Screens::begin(work, place, statements, &mut tx).await?;
+    let recording = if work.is_unasked() { Some(undo::record(&mut tx).await?) } else { None };
+    let mut results = execute(&mut tx, statements).await?;
     let missing = space.home.missing_parts_seen_by(&mut tx).await?;
     if !missing.is_empty() {
         return Err(Trouble::Other(format!(

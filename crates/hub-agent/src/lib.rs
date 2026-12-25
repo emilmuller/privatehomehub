@@ -60,6 +60,7 @@ use hub_atlas::Atlas;
 use hub_browser::{Browsers, Reach};
 use hub_files::Files;
 use hub_home::{Home, PrivateHomes, RestorePoints};
+use hub_homes::Homes;
 use hub_index::Index;
 use hub_live::Live;
 use hub_notice::Notices;
@@ -70,6 +71,7 @@ use hub_protocol::{
     ai::{Absence, AiTrouble},
 };
 use hub_safe::Safe;
+use hub_screens::Screens;
 use hub_wiki::Wikis;
 use tokio::sync::{OnceCell, broadcast, watch};
 use uuid::Uuid;
@@ -110,6 +112,10 @@ pub struct Setup {
     pub has_mail: HasMail,
     /// The devices of the house, and whatever else plugins can do.
     pub plugins: Plugins,
+    /// The homes that are connected with this one, and what they see here.
+    pub homes: Homes,
+    /// The pages that people and the AI made.
+    pub screens: Screens,
     /// Everything that can be found.
     pub index: Index,
     /// What everybody knows. The AI writes it, and asks it before every conversation.
@@ -137,6 +143,8 @@ pub struct Shared {
     has_mail: HasMail,
     atlas: Atlas,
     plugins: Plugins,
+    homes: Homes,
+    screens: Screens,
     index: Index,
     wikis: Wikis,
     notices: Notices,
@@ -245,6 +253,8 @@ impl Agents {
             atlas: setup.atlas,
             has_mail: setup.has_mail,
             plugins: setup.plugins,
+            homes: setup.homes,
+            screens: setup.screens,
             index: setup.index,
             wikis: setup.wikis,
             notices: setup.notices,

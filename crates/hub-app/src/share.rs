@@ -9,7 +9,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, SharedString, Window, div, px};
 use hub_client::{
     Error, Session,
-    protocol::homes::{ALBUMS, Access, CALENDARS, FILES, HOMES, HomeState, Homes, OtherHome, Sharing},
+    protocol::homes::{ALBUMS, Access, CALENDARS, FILES, HOMES, HomeState, Homes, OtherHome, SCREENS, Sharing},
 };
 use hub_ui::{
     ActiveStyle, Button, Choice, Icon, Kind, Notice, Picked, StyledText, Tone, close_dialog, dialog_buttons, home_sign,
@@ -39,6 +39,9 @@ impl ToShare {
             CALENDARS => "They also see events you add later.",
             ALBUMS => "They also see photos you add later. Locations aren't shared.",
             FILES => "They also see files you add later. Locations of photos aren't shared.",
+            SCREENS => {
+                "They see the page as it is and as it changes. Events, photos, files and devices on it aren't shared."
+            }
             _ => "They also see what you add later.",
         }
     }
@@ -95,7 +98,8 @@ impl Share {
         let (area, item) = (thing.area.clone(), thing.item.clone());
         Loaded::follow(
             cx,
-            &[HOMES],
+            // A new version of a page can show more than the one that was shared.
+            &[HOMES, SCREENS],
             |this: &mut Self| &mut this.sharing,
             move |session| {
                 let (area, item) = (area.clone(), item.clone());
@@ -139,6 +143,7 @@ impl Share {
         let id = home.id;
         let with = sharing.with.iter().find(|with| with.home == id);
         let access = self.chosen.get(&id).copied().unwrap_or(with.map(|with| with.access));
+        let more = with.filter(|with| with.shows_more && access == Some(with.access)).map(|with| with.access);
         let state = match (with, home.state) {
             (Some(with), _) if access.is_some() => {
                 let by = with.by.and_then(|by| HomePeople::name(by, cx));
@@ -161,6 +166,15 @@ impl Share {
             let access = index.checked_sub(1).and_then(|index| ways.get(index).copied());
             _ = this.update(cx, |this, cx| this.choose(id, access, cx));
         });
+        let renew = more.map(|access| {
+            let words = "It now shows more. They can't see it until you share the new version.";
+            let button = Button::new(("renew", id.as_u64_pair().1), "Share new version")
+                .on_click(cx.listener(move |this, _, _, cx| this.choose(id, Some(access), cx)));
+            let words =
+                div().flex_1().min_w_0().text_caption(&style).text_color(style.colors.text_secondary).child(words);
+            // In line with the name above it.
+            div().flex().items_center().gap(px(12.)).pl(px(46.)).pb(px(6.)).child(words).child(button)
+        });
         let name = div()
             .flex()
             .flex_col()
@@ -170,15 +184,15 @@ impl Share {
             .children(state.map(|state| {
                 div().text_caption(&style).text_color(style.colors.text_secondary).truncate().child(state)
             }));
-        div()
+        let line = div()
             .flex()
             .items_center()
             .gap(px(12.))
             .py(px(6.))
             .child(home_sign(&home.name, px(34.)))
             .child(name)
-            .child(choice)
-            .into_any_element()
+            .child(choice);
+        div().flex().flex_col().child(line).children(renew).into_any_element()
     }
 }
 

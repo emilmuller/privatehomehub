@@ -13,10 +13,12 @@ use hub_client::{
     protocol::{
         FRIENDS_HOME_PORT, HubLink, NewAlbum, NewFolder, Space, TEST_HOME_PORT,
         calendar::{Audience, CalendarContent},
-        homes::{ALBUMS, Access, CALENDARS, FILES},
+        homes::{ALBUMS, Access, CALENDARS, FILES, SCREENS},
+        screens::{Doing, Touch},
     },
 };
 use hub_server::{Config, Hub};
+use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
 use crate::{
@@ -113,6 +115,18 @@ async fn share_plans(kari: &Session, bob: &Session, bobs_home: Uuid, data: &Path
     fs::remove_dir_all(&scratch)?;
     kari.share_with_home(FILES, &guide.to_string(), bobs_home, Access::Edit).await?;
 
+    // The page itself is one that every home has, and this list is what they take along together.
+    if let Some(packing) = kari.screens().await?.into_iter().find(|screen| screen.name == "Packing") {
+        let act = async |state: &Map<String, Value>, action: &str, with: Value| {
+            let doing = Doing { action: action.into(), with: serde_json::from_value(with)?, values: Map::new() };
+            let touch = Touch { state: state.clone(), act: Some(doing), ..Touch::default() };
+            anyhow::Ok(kari.screen(packing.id, &touch).await?.state)
+        };
+        let list = act(&Map::new(), "create", json!({ "name": "Weekend at the cabin" })).await?;
+        act(&list, "add", json!({ "list": list["list"], "name": CABIN_THINGS })).await?;
+        kari.share_with_home(SCREENS, &packing.id.to_string(), bobs_home, Access::Edit).await?;
+    }
+
     let kids = calendar::named(bob, "Kids").await?;
     if let Some(home) = bob.homes().await?.homes.first() {
         bob.share_with_home(CALENDARS, &kids.to_string(), home.id, Access::Busy).await?;
@@ -120,6 +134,7 @@ async fn share_plans(kari: &Session, bob: &Session, bobs_home: Uuid, data: &Path
     Ok(())
 }
 
+const CABIN_THINGS: &str = "Firewood; Sledges; Board games; Coffee; Head torches";
 const BOOKINGS: calendar::Plans =
     &[(0, "Hansens at the cabin from Friday to Sunday"), (2, "Bergs at the cabin from Friday to Sunday")];
 const ARRIVING: &str =

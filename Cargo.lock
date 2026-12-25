@@ -6657,6 +6657,7 @@ dependencies = [
  "hub-emoji",
  "hub-files",
  "hub-home",
+ "hub-homes",
  "hub-index",
  "hub-internet",
  "hub-live",
@@ -8375,11 +8376,14 @@ dependencies = [
 name = "hub-screens"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "axum",
+ "futures",
  "hub-calendar",
  "hub-dates",
  "hub-emoji",
  "hub-home",
+ "hub-homes",
  "hub-icons",
  "hub-live",
  "hub-notice",

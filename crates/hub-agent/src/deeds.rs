@@ -592,7 +592,7 @@ pub static DEEDS: &[Deed] = &[
         "GET",
         "/shares/{area:word}/{item}",
         Looks,
-        "{ area: \"calendars\" | \"photos\" | \"files\", item: string /* the id of a calendar, an album, or a folder or file */ }",
+        "{ area: \"calendars\" | \"photos\" | \"files\" | \"screens\", item: string /* the id of a calendar, an album, a folder or file, or a screen */ }",
         "Which homes see something, and what they can be allowed to do with it (`ways`).",
     ),
     deed(
@@ -600,8 +600,8 @@ pub static DEEDS: &[Deed] = &[
         "PUT",
         "/shares/{area:word}/{item}/homes/{home}",
         Final,
-        "{ area: \"calendars\" | \"photos\" | \"files\", item: string /* the id of a calendar, an album, or a folder or file */, home: string, access: \"busy\" | \"read\" | \"edit\" }",
-        "Lets another home see something, with everything that is added later, or changes what it may do. \"busy\" is for calendars and says only when there is something. \"edit\" lets everyone there change it too. Where photos were taken is never shared. homes.list knows the homes.",
+        "{ area: \"calendars\" | \"photos\" | \"files\" | \"screens\", item: string /* the id of a calendar, an album, a folder or file, or a screen */, home: string, access: \"busy\" | \"read\" | \"edit\" }",
+        "Lets another home see something, with everything that is added later, or changes what it may do. \"busy\" is for calendars and says only when there is something. \"edit\" lets everyone there change it too. Where photos were taken is never shared. A screen is shared with what it shows, but without events, photos, files and devices on it. homes.list knows the homes.",
     ),
     deed(
         "homes.stop_sharing",

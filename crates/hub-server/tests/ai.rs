@@ -11,7 +11,11 @@ use std::{
 };
 
 use axum::{Json, Router, extract::State, routing::post};
-use common::{TestHub, family, owner, refusal};
+use common::{
+    TestHub, family,
+    friends::{self, Friends, friends},
+    owner, refusal,
+};
 use data_encoding::BASE64;
 use futures::{Stream, StreamExt};
 use hub_client::{
@@ -27,8 +31,9 @@ use hub_client::{
             NewConversation, NewMessage, SkillGoBack, SkillName, WaitsFor, computer::CommandState,
         },
         apps::{Access, Allowed},
-        calendar::{Audience, Calendar, CalendarContent, EventDetails},
+        calendar::{Audience, Calendar, CalendarContent, CalendarDetails, EventDetails, NewCalendar},
         customize::{CustomizationState, Customize},
+        homes::{self, CALENDARS, SCREENS},
         mail::{
             Begins, Draft, DraftContent, DraftState, FindThreads, Kind, MailAccess, Mailbox, MailboxDetails, NewDraft,
             NewMailbox, Party, Place, ThreadLine, Wish,
@@ -3956,4 +3961,104 @@ async fn it_uses_the_house_and_connects_it_with_something_new() {
     let look = anna.screen(night.id, &doing("go", json!({}))).await.unwrap();
     assert_eq!(look.say.as_deref(), Some("Good night"));
     assert_eq!(lamp().await.is_on, Some(false));
+}
+
+/// Whatever gets into something that another home sees is there right away. So once the conversation knows something
+/// private, somebody has to allow that, and always if it belongs to the other home.
+#[tokio::test(flavor = "multi_thread")]
+async fn other_homes_get_nothing_private_without_a_yes() {
+    let friends = friends().await;
+    let Friends { hub, emil, kari, kari_home, our_home, .. } = &friends;
+    // It does what the person says word for word, and looks at their private things before if they want that.
+    model(emil, 100_000, |seen| {
+        let asked = |message: &Value| {
+            let text = Seen::text(message);
+            let from = text.find(r#"{"private""#).filter(|_| message["role"] == "user")?;
+            serde_json::Deserializer::from_str(&text[from..]).into_iter::<Value>().next()?.ok()
+        };
+        let Some(asked) = seen.messages().iter().rev().find_map(asked) else { return say("Done.") };
+        let change = json!({ "database": "home", "summary": "Write it down", "statements": [asked["sql"]] });
+        match (seen.last_is_result(), asked["private"] == true) {
+            (false, true) => call("query", json!({ "database": "private", "sql": "select 'a surprise' as what" })),
+            (true, true) if seen.last().contains("a surprise") => call("change_data", change),
+            (false, false) => call("change_data", change),
+            _ => say("Done."),
+        }
+    })
+    .await;
+    // The question that somebody has to answer, or none if it was done right away.
+    let ai = emil.ai();
+    let asks = async |private: bool, sql: String| {
+        let id = new_chat(&ai).await;
+        ai.say(id, &json!({ "private": private, "sql": sql }).to_string()).await.unwrap();
+        let is_done = |details: &ConversationDetails| match details.conversation.state {
+            ConversationState::Waiting => true,
+            _ => format!("{:?}", details.entries.last()).contains("Done."),
+        };
+        let details = until(&ai, id, "a question or the end", is_done).await;
+        match details.calls.first().and_then(|call| call.waits_for.clone()) {
+            Some(WaitsFor::Approval { question, .. }) => Some(question),
+            None => {
+                let last = results(&details).pop().unwrap();
+                assert!(!last.1, "{last:?}");
+                None
+            }
+            other => panic!("{other:?}"),
+        }
+    };
+    let calendar = async |session: &Session, name: &str| {
+        let details = CalendarDetails {
+            name: name.into(),
+            description: String::new(),
+            color: "#3F7AE0".into(),
+            icon: None,
+            people: vec![],
+            content: CalendarContent::Events,
+        };
+        session.add_calendar(&NewCalendar { audience: Audience::Family, details }).await.unwrap().id
+    };
+    let event = |calendar: Uuid| {
+        format!(
+            "with e as (insert into entities (kind, name) values ('event', 'Party') returning id)
+             insert into events (id, calendar_id, starts, ends) select id, '{calendar}', '2027-05-01 10:00', '2027-05-01 11:00' from e"
+        )
+    };
+    let chore = || "insert into packing_items (name) values ('A present')".to_owned();
+    let (cabin, ours) = tokio::join!(calendar(emil, "Cabin"), calendar(emil, "Only ours"));
+    let note = || "insert into entities (kind, name) values ('note', 'Something')".to_owned();
+
+    // At first Kari's home sees nothing here, so it is only about the own family.
+    let at_home = Some("Share this with the whole family? Write it down".to_owned());
+    assert_eq!(asks(true, event(cabin)).await, at_home);
+    assert_eq!(asks(false, event(cabin)).await, None);
+
+    let page = Uuid::now_v7();
+    let code = "const view = () => [list(sql`select name from packing_items`.map(item => item.name))]";
+    let save = "insert into screens (screen, name, icon, about, code) values ($1, 'Presents', 'gift', '', $2)";
+    sqlx::query(save).bind(page).bind(code).execute(&mut hub.home().await).await.unwrap();
+    for (area, item) in [(CALENDARS, cabin), (SCREENS, page)] {
+        emil.share_with_home(area, &item.to_string(), *kari_home, homes::Access::Read).await.unwrap();
+    }
+    let there = Some("Change something that Kari's place can see?".to_owned());
+    assert_eq!(asks(true, event(cabin)).await, there);
+    assert_eq!(asks(true, chore()).await, there);
+    assert_eq!(asks(true, "update entities set name = 'Lunch' where kind = 'event'".into()).await, there);
+    assert_eq!(asks(true, "alter table packing_items add column weight int".into()).await, there);
+    assert_eq!(asks(true, event(ours)).await, at_home);
+    assert_eq!(asks(true, note()).await, at_home);
+    assert_eq!(asks(false, event(cabin)).await, None);
+    // Nothing of what nobody has agreed to is there.
+    let count = "select count(*) from entities where kind in ('event', 'note')";
+    assert_eq!(sqlx::query_scalar::<_, i64>(count).fetch_one(&mut hub.home().await).await.unwrap(), 2);
+
+    // What belongs to them always needs a yes.
+    let theirs = calendar(kari, "Kari's cabin").await;
+    kari.share_with_home(CALENDARS, &theirs.to_string(), *our_home, homes::Access::Edit).await.unwrap();
+    let theirs = friends::until("the calendar", || async {
+        let calendars = emil.calendars().await.unwrap();
+        calendars.into_iter().find(|calendar| calendar.details.name == "Kari's cabin")
+    })
+    .await;
+    assert_eq!(asks(false, event(theirs.id)).await, Some("Send this to Kari's place?".to_owned()));
+    assert_eq!(asks(false, event(ours)).await, None);
 }

@@ -54,6 +54,7 @@ impl Shareable for SharedAlbums {
                 ways: vec![Access::Read, Access::Edit],
                 is_open: viewer.space(audience) == Space::Household,
                 state: album.version,
+                shows: vec![],
             }))
         })
     }
@@ -97,6 +98,7 @@ impl Shareable for SharedFiles {
                 ways: vec![Access::Read, Access::Edit],
                 is_open: viewer.space(item.audience) == Space::Household,
                 state: format!("{state:?}"),
+                shows: vec![],
             }))
         })
     }
