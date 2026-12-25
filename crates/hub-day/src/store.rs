@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use hub_home::{Home, HomeConnection, Part};
-use hub_protocol::{calendar::Audience, day::Piece};
+use hub_protocol::{Audience, day::Piece};
 use jiff::civil::Date;
 use jiff_sqlx::ToSqlx;
 use sqlx::{AssertSqlSafe, migrate::Migrator, types::Json};
@@ -49,7 +49,7 @@ impl Store {
         static PREPARING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
         let store = Self(home);
         store.0.needs(NATURES);
-        let is_private = audience == Audience::OnlyMe;
+        let is_private = audience == Audience::Private;
         if is_private {
             store.0.needs(WORDS);
         }

@@ -13,7 +13,7 @@ use std::{
 };
 
 use futures::{FutureExt, future::LocalBoxFuture};
-use hub_client::protocol::{ChangeFile, Destination, FileKind, NewFolder, Space};
+use hub_client::protocol::{Audience, ChangeFile, Destination, FileKind, NewFolder};
 use hub_sync::{
     books::Books,
     disk::{join, name, parent},
@@ -267,7 +267,7 @@ impl Storm {
         hub.breaks = Default::default();
         let all: Vec<_> = {
             let shelves = hub.shelves();
-            let sees = shelves.items.values().filter(|k| k.item.space == Space::Household || k.owner == hub.user);
+            let sees = shelves.items.values().filter(|k| k.item.space == Audience::Home || k.owner == hub.user);
             let mut all: Vec<_> = sees.cloned().collect();
             all.sort_by_key(|kept| kept.item.id);
             all
@@ -275,9 +275,9 @@ impl Storm {
         let is_folder = |k: &&hub_sync::pretend::Kept| k.item.kind == FileKind::Folder && !k.trashed;
         let folders: Vec<_> = all.iter().filter(is_folder).map(|k| (k.item.space, Some(k.item.id))).collect();
         let to = match self.dice.roll(4) {
-            0 => (Space::Household, None),
-            1 => (Space::Private, None),
-            _ => self.dice.pick(&folders).copied().unwrap_or((Space::Household, None)),
+            0 => (Audience::Home, None),
+            1 => (Audience::Private, None),
+            _ => self.dice.pick(&folders).copied().unwrap_or((Audience::Home, None)),
         };
         let to = Destination { space: to.0, parent: to.1 };
         let new = NAMES[self.dice.roll(NAMES.len())];
@@ -416,7 +416,7 @@ impl Storm {
                         .iter()
                         .any(|(at, ..)| at.strip_prefix(&below).is_some_and(|at| at.split('/').any(is_clutter)))
                 };
-                let sees = kept.item.space == Space::Household || kept.owner == computer.hub.user;
+                let sees = kept.item.space == Audience::Home || kept.owner == computer.hub.user;
                 if (kept.trashed || hidden(id) || !sees) && content.is_none() && holds_clutter() {
                     continue;
                 }
@@ -435,7 +435,7 @@ impl Storm {
                 }
             }
             for (id, kept) in &shelves.items {
-                let sees = kept.item.space == Space::Household || kept.owner == computer.hub.user;
+                let sees = kept.item.space == Audience::Home || kept.owner == computer.hub.user;
                 if sees && !kept.trashed && !hidden(*id) {
                     assert!(found.contains(id), "{c}: {} is missing {id}\n{}", kept.item.name, list(computer));
                 }

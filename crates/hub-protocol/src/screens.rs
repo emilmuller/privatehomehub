@@ -12,7 +12,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
-use crate::{house::DeviceKind, notices::Weight};
+use crate::{HomeOf, house::DeviceKind, notices::Weight};
 
 /// A screen as it appears in the list of places to go.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -38,6 +38,9 @@ pub struct Screen {
     /// The page of the apps that it stands in for.
     #[serde(default)]
     pub replaces: Option<String>,
+    /// Set if another home shares it. Its program and what it shows stay there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home: Option<HomeOf>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

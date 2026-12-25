@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 
-use hub_protocol::{ChangeFile, Destination, HomeOf, Space, WallPhoto};
+use hub_protocol::{Audience, ChangeFile, Destination, HomeOf, WallPhoto};
 use sqlx::types::Json;
 use uuid::Uuid;
 
@@ -28,12 +28,12 @@ impl Files {
             if !matches!(item.kind.as_str(), "photo" | "video") {
                 return Err(FilesError::BadRequest("Only photos and videos can be added here".into()));
             }
-            if viewer.space(item.audience) == Space::Private {
+            if viewer.space(item.audience) == Audience::Private {
                 private.push(item.id);
             }
         }
         for id in private {
-            let move_to = Some(Destination { space: Space::Household, parent: None });
+            let move_to = Some(Destination { space: Audience::Home, parent: None });
             self.change(viewer, id, ChangeFile { move_to, whole: true, ..ChangeFile::default() }).await?;
         }
         let mut tx = self.0.pool.begin().await?;
@@ -78,7 +78,7 @@ impl Files {
                 .fetch_all(&self.0.pool)
                 .await?;
         let ids: Vec<Uuid> = within.iter().map(|within| within.item).collect();
-        let household = self.viewer_of_the_home().await?.audience(Space::Household);
+        let household = self.viewer_of_the_home().await?.audience(Audience::Home);
         let query = items!("where i.id = any($1) and i.audience = $2 and i.trashed_at is null");
         let items: Vec<Item> = sqlx::query_as(query).bind(ids).bind(household).fetch_all(&self.0.pool).await?;
         let items: HashMap<Uuid, Item> = items.into_iter().map(|item| (item.id, item)).collect();

@@ -6658,6 +6658,7 @@ dependencies = [
  "hub-emoji",
  "hub-files",
  "hub-home",
+ "hub-homes",
  "hub-index",
  "hub-internet",
  "hub-live",
@@ -7500,6 +7501,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-format"
+version = "0.1.0"
+dependencies = [
+ "ammonia",
+ "markdown",
+]
+
+[[package]]
 name = "hub-front"
 version = "0.1.0"
 dependencies = [
@@ -7566,6 +7575,7 @@ dependencies = [
  "hub-postgres",
  "hub-protocol",
  "jiff 1.1.1",
+ "jiff-sqlx",
  "serde",
  "serde_json",
  "sqlx",
@@ -7836,6 +7846,7 @@ dependencies = [
  "hub-accounts",
  "hub-ai",
  "hub-files",
+ "hub-format",
  "hub-home",
  "hub-index",
  "hub-internet",
@@ -7878,6 +7889,7 @@ dependencies = [
  "hub-app",
  "hub-chat-ui",
  "hub-client",
+ "hub-format",
  "hub-papers-ui",
  "hub-ui",
  "jiff 1.1.1",
@@ -8455,12 +8467,15 @@ dependencies = [
 name = "hub-screens"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "axum",
+ "futures",
  "hub-calendar",
  "hub-dates",
  "hub-emoji",
  "hub-front",
  "hub-home",
+ "hub-homes",
  "hub-icons",
  "hub-live",
  "hub-notice",

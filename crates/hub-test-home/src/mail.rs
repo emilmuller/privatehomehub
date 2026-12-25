@@ -202,6 +202,24 @@ const LETTERS: &[Letter] = &[
     },
 ];
 
+/// What the newsletters sent in the weeks before, and whether anybody opened them.
+#[rustfmt::skip]
+const EARLIER_NEWS: &[(&str, (&str, &str), bool, &[&str])] = &[
+    ("soups", ("The Slow Kitchen", "hello@slowkitchen.example"), true, &[
+        "Seven biscuits, one dough", "What to do with a whole pumpkin", "Bread for people without time",
+        "The best of the mushrooms", "Apples, apples, apples",
+    ]),
+    ("slopes", ("Fjell & Co", "news@fjellco.example"), false, &[
+        "Last chance: jackets", "Only today: free shipping", "You forgot something", "New in: headlamps", "Black week begins",
+        "Black week goes on", "Black week is almost over", "Wool for everyone", "We miss you",
+    ]),
+    ("source", ("Source Weekly", "weekly@source.example"), true, &["Small tools, big maps", "A database in one file", "Terminals again"]),
+    ("garden", ("Green Fingers", "post@greenfingers.example"), false, &["Bulbs in the ground", "Leaves are not rubbish", "The last roses"]),
+];
+
+/// They have numbers from here on.
+const EARLIER: usize = 1000;
+
 const EMPTY: Letter = Letter {
     talk: "",
     from: ("", ""),
@@ -230,6 +248,7 @@ pub async fn fill(family: &Family, post: &PretendMail) -> anyhow::Result<()> {
         post.add_mailbox(address, PASSWORD);
     }
     post.add_folder(BOB.1, "House", None);
+    post.add_folder(BOB.1, "Archive", Some("\\Archive"));
     let now = ZonedDateTime::now();
     // The oldest first, as they would have come.
     let mut letters: Vec<_> = LETTERS.iter().map(|letter| (letter.came(&now), letter)).collect();
@@ -246,9 +265,111 @@ pub async fn fill(family: &Family, post: &PretendMail) -> anyhow::Result<()> {
         let folder = if letter.folder.is_empty() { "INBOX" } else { letter.folder };
         post.put(BOB.1, folder, &raw, &flags, came.timestamp()).context("there is no such folder")?;
     }
+    for (talk, from, is_read, subjects) in EARLIER_NEWS {
+        for (week, subject) in subjects.iter().enumerate() {
+            let days = 9 + 7 * i64::try_from(week)?;
+            let letter = Letter { talk, from: *from, to: &[BOB], subject, at: (days, 6, 0), is_news: true, ..EMPTY };
+            let came = letter.came(&now);
+            let raw = Letter { text: "There is more about it on our page.", ..letter }.raw(EARLIER + week, &came)?;
+            let flags: &[&str] = if *is_read { &["\\Seen"] } else { &[] };
+            post.put(BOB.1, "Archive", &raw, flags, came.timestamp()).context("there is no archive")?;
+        }
+    }
     connect(&family.bob, BOB.1).await?;
     connect(&family.alice, ALICE.1).await?;
-    wait_for_sorting(&family.bob).await
+    wait_for_sorting(&family.bob).await?;
+    arrange(&family.bob, &now).await
+}
+
+/// What somebody has who uses mail every day: labels, rules, templates, and something that waits. Only in a new home:
+/// these would also touch a real mailbox that somebody has added.
+async fn arrange(bob: &Session, now: &ZonedDateTime) -> anyhow::Result<()> {
+    let all = bob.mail_threads(&FindThreads::default()).await?.threads;
+    let about = |subject: &str| {
+        let found = all.iter().find(|line| line.subject.ends_with(subject));
+        found.map(|line| line.id).with_context(|| format!("there is no mail about “{subject}”"))
+    };
+    let mut labels = vec![];
+    for name in ["Family", "School", "House", "Travel"] {
+        labels.push(bob.add_mail_label(&NewLabel { name: name.into(), color: None }).await?.id);
+    }
+    let [family, school, house, travel] = labels[..] else { anyhow::bail!("there are four labels") };
+    for (subject, label) in [
+        ("Cabin at Easter?", family),
+        ("Cabin at Easter?", travel),
+        ("Bilder fra bursdagen", family),
+        ("Offer for the roof", house),
+        ("The window in the hall", house),
+        ("Your train to Bergen", travel),
+    ] {
+        bob.change_mail(vec![about(subject)?], Change::Label { label, on: true }).await?;
+    }
+    let rules = [
+        (
+            Fits { from: vec!["@nordvang-school.example".into()], ..Fits::default() },
+            vec![Change::Label { label: school, on: true }, Change::Flag(true)],
+        ),
+        (
+            Fits { about: "Invoices and offers for the house".into(), ..Fits::default() },
+            vec![Change::Label { label: house, on: true }],
+        ),
+        (
+            Fits { from: vec!["orders@fjellco.example".into()], subject: vec!["receipt".into()], ..Fits::default() },
+            vec![Change::Read(true), Change::Move(FolderRole::Archive)],
+        ),
+    ];
+    for (fits, changes) in rules {
+        let details = RuleDetails { mailbox: None, fits, changes, is_on: true };
+        bob.add_mail_rule(&NewRule { details, also_old: true, task: None }).await?;
+    }
+    bob.add_mail_rule(&NewRule { details: RuleDetails::block("deals@w1nner.example"), also_old: false, task: None })
+        .await?;
+
+    for (name, subject, text) in [
+        ("Thank you", "", "Thank you for your email. I will look at it this week and get back to you.\n\nBob"),
+        (
+            "Sick child",
+            "Leo is at home today",
+            "Hello,\n\nLeo has a fever and stays at home today. I will let you know when he is back.\n\nBest regards,\nBob Berg",
+        ),
+        (
+            "Asking for an offer",
+            "Could you send us an offer?",
+            "Hello,\n\nwe are looking for someone who can help us with this:\n\n- \n\nCould you send us an offer, and say when you \
+             could begin?\n\nBest regards,\nBob Berg",
+        ),
+    ] {
+        let template = TemplateContent { name: name.into(), subject: subject.into(), text: text.into() };
+        bob.add_mail_template(&template).await?;
+    }
+
+    let morning = |days: i64| {
+        let day = now.date().saturating_add(Span::new().days(days));
+        anyhow::Ok(day.to_datetime(time(8, 0, 0, 0)).to_zoned_datetime(now.time_zone().clone())?.timestamp())
+    };
+    bob.change_mail(vec![about("The library misses three books")?], Change::Snooze(Some(morning(3)?))).await?;
+    let mailbox = bob.mailboxes().await?.first().context("bob has a mailbox")?.id;
+    let person = |(name, address): (&str, &str)| Party { name: name.into(), address: address.into() };
+    let drafts = [
+        (
+            ("Jonas Tak", "post@takogbygg.example"),
+            "The roof",
+            "Hi Jonas,\n\nthank you for the offer. **We would like to begin in May.** Two questions:\n\n\
+             1. Are the gutters *included*?\n2. How long does it take?\n\nBob",
+            Some(morning(1)?),
+        ),
+        (("Tove Nygård", "tove@skogveien.example"), "Snow in week 3", "Hi Tove,\n\nwe can take", None),
+    ];
+    for (to, subject, text, at) in drafts {
+        let draft = bob.begin_mail(&NewDraft { mailbox: Some(mailbox), begins: None }).await?;
+        let (to, subject, text) = (vec![person(to)], subject.into(), text.into());
+        let content = DraftContent { mailbox, to, cc: vec![], bcc: vec![], subject, text };
+        bob.change_mail_draft(draft.id, &content).await?;
+        if at.is_some() {
+            bob.send_mail(draft.id, &SendDraft { at, ..SendDraft::default() }).await?;
+        }
+    }
+    Ok(())
 }
 
 async fn connect(person: &Session, address: &str) -> anyhow::Result<()> {
@@ -287,7 +408,9 @@ impl Letter {
     fn raw(&self, index: usize, came: &ZonedDateTime) -> anyhow::Result<String> {
         let id = |index: usize| format!("{}-{index}@bergs.example", self.talk);
         let is_first = !self.subject.starts_with("Re: ");
-        let own = if is_first { format!("{}@bergs.example", self.talk) } else { id(index) };
+        // An earlier newsletter does not belong to a conversation.
+        let is_alone = index >= EARLIER;
+        let own = if is_first && !is_alone { format!("{}@bergs.example", self.talk) } else { id(index) };
         let mut mail = MessageBuilder::new()
             .from(self.from)
             .to(self.to.to_vec())
@@ -298,7 +421,12 @@ impl Letter {
             mail = mail.header("References", MessageId::new(format!("{}@bergs.example", self.talk)));
         }
         if self.is_news {
-            mail = mail.header("List-Unsubscribe", Raw::new(format!("<https://{}.example/stop>", self.talk)));
+            // Most can be told with a mail, and some only on their page.
+            let how = match self.talk {
+                "source" => format!("<https://{}.example/stop>", self.talk),
+                talk => format!("<mailto:stop@{talk}.example>"),
+            };
+            mail = mail.header("List-Unsubscribe", Raw::new(how));
         }
         if !self.text.is_empty() {
             mail = mail.text_body(self.text);
@@ -321,13 +449,18 @@ pub fn sorted(question: &str) -> Value {
             let subject = subject.to_lowercase();
             part.contains(&format!("subject: {subject}\n")) || part.contains(&format!("subject: re: {subject}\n"))
         });
+        // The only rule in plain words is about the house.
+        let is_about_house =
+            part.contains(" check=") && ["electricity", "the roof"].iter().any(|word| part.contains(word));
+        let rules: &[usize] = if is_about_house { &[1] } else { &[] };
         match known {
             Some((_, kind, gist, to_answer, to_remember)) => json!({
                 "number": number, "kind": kind, "gist": gist, "to_answer": to_answer, "to_remember": to_remember,
+                "rules": rules,
             }),
             None => json!({
                 "number": number, "kind": "for_you", "gist": "Something the pretend AI does not know",
-                "to_answer": part.contains('?'), "to_remember": false,
+                "to_answer": part.contains('?'), "to_remember": false, "rules": rules,
             }),
         }
     });

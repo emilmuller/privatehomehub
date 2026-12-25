@@ -9,6 +9,7 @@ mod answer;
 mod begun;
 mod books;
 mod chat;
+mod children;
 mod clock;
 mod context;
 mod deeds;
@@ -56,11 +57,13 @@ use std::{
     },
 };
 
+use futures::future::BoxFuture;
 use hub_ai::{Effort, Message, Model, Piece, Reply, Request, ToolDefinition};
 use hub_atlas::Atlas;
 use hub_browser::{Browsers, Reach};
 use hub_files::Files;
 use hub_home::{Home, PrivateHomes, RestorePoints};
+use hub_homes::Homes;
 use hub_index::Index;
 use hub_live::Live;
 use hub_notice::Notices;
@@ -71,6 +74,7 @@ use hub_protocol::{
     ai::{Absence, AiTrouble},
 };
 use hub_safe::Safe;
+use hub_screens::Screens;
 use hub_wiki::Wikis;
 use tokio::sync::{OnceCell, broadcast, watch};
 use uuid::Uuid;
@@ -109,8 +113,14 @@ pub struct Setup {
     pub atlas: Atlas,
     /// Whether an account has a mailbox on the hub.
     pub has_mail: HasMail,
+    /// Who looks after somebody, if the account is a child's.
+    pub carers: Carers,
     /// The devices of the house, and whatever else plugins can do.
     pub plugins: Plugins,
+    /// The homes that are connected with this one, and what they see here.
+    pub homes: Homes,
+    /// The pages that people and the AI made.
+    pub screens: Screens,
     /// Everything that can be found.
     pub index: Index,
     /// What everybody knows. The AI writes it, and asks it before every conversation.
@@ -124,6 +134,9 @@ const FAMILY: Uuid = Uuid::from_bytes(*b"the family's hub");
 
 pub type HasMail = Box<dyn Fn(Uuid) -> bool + Send + Sync>;
 
+/// Asked with a person. `None` for everybody who is not a child with an account.
+pub type Carers = Box<dyn Fn(Uuid) -> BoxFuture<'static, anyhow::Result<Option<Vec<Uuid>>>> + Send + Sync>;
+
 /// What the work for all accounts has in common.
 pub struct Shared {
     era: Era,
@@ -136,8 +149,11 @@ pub struct Shared {
     calendar_providers: hub_calendar::Providers,
     files: Files,
     has_mail: HasMail,
+    carers: Carers,
     atlas: Atlas,
     plugins: Plugins,
+    homes: Homes,
+    screens: Screens,
     index: Index,
     wikis: Wikis,
     notices: Notices,
@@ -245,7 +261,10 @@ impl Agents {
             files: setup.files,
             atlas: setup.atlas,
             has_mail: setup.has_mail,
+            carers: setup.carers,
             plugins: setup.plugins,
+            homes: setup.homes,
+            screens: setup.screens,
             index: setup.index,
             wikis: setup.wikis,
             notices: setup.notices,

@@ -4,7 +4,7 @@ use gpui_kit::{
     SpringAnimation, SpringConfig, Window, black, div, linear_color_stop, linear_gradient, px, transparent_black,
     white,
 };
-use hub_client::protocol::{Space, WallPhoto};
+use hub_client::protocol::{Audience, WallPhoto};
 use hub_ui::{ActiveStyle, Icon};
 
 use crate::{chosen::choose_button, cover, motion::mix, pictures::Pictures};
@@ -160,7 +160,7 @@ impl RenderOnce for Inside {
                             None => badge(Icon::Play),
                         })
                     })
-                    .when(self.photo.space == Space::Private, |this| this.child(badge(Icon::Lock))),
+                    .when(self.photo.space == Audience::Private, |this| this.child(badge(Icon::Lock))),
             )
     }
 }

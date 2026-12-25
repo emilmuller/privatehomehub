@@ -4,6 +4,7 @@ use std::collections::HashMap;
 
 use hub_notice::Asked;
 use hub_protocol::{
+    Audience,
     calendar::*,
     notices::{Does, Notice, Weight},
     weather::{Conditions, Forecast, Sky, Strength, WeatherHour},
@@ -63,9 +64,9 @@ fn known(me: Uuid, now: &str) -> Known {
 
 fn calendar(id: Uuid) -> Calendar {
     let (name, audience, people) = match id {
-        WORK => ("Alice's work", Audience::Family, vec![ALICE]),
-        OWN => ("Personal", Audience::OnlyMe, vec![]),
-        _ => ("Family", Audience::Family, vec![]),
+        WORK => ("Alice's work", Audience::Home, vec![ALICE]),
+        OWN => ("Personal", Audience::Private, vec![]),
+        _ => ("Family", Audience::Home, vec![]),
     };
     let details = CalendarDetails {
         name: name.into(),

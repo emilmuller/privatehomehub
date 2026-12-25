@@ -5,7 +5,7 @@ use std::collections::{HashMap, hash_map::Entry};
 
 use hub_home::{Home, HomeError};
 use hub_protocol::{
-    calendar::Audience,
+    Audience,
     customize::{Customization, CustomizationState},
     screens::{Addition, Screen},
 };
@@ -55,6 +55,7 @@ impl Row {
             page: brings.page,
             adds: adds.collect(),
             replaces: brings.replaces,
+            home: None,
         }
     }
 }
@@ -275,7 +276,7 @@ pub(crate) async fn changes(home: &Home, whose: Audience) -> Result<Vec<Customiz
         screen: Some(made.screen),
         title: made.name,
         why: made.why,
-        for_everyone: whose == Audience::Family,
+        for_everyone: whose == Audience::Home,
         by: made.made_by,
         by_assistant: made.by_assistant,
         at: made.created_at.to_jiff(),

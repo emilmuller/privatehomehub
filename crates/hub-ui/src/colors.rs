@@ -140,6 +140,11 @@ impl Greys {
 }
 
 impl Colors {
+    /// How a see-through color looks on a page. For parts of a text, whose colors would otherwise lie on each other.
+    pub fn on_pane(&self, color: Hsla) -> Hsla {
+        over(color, Hsla { a: 1., ..self.pane })
+    }
+
     /// `accent` is the one of the system. The tones of a theme bring another one.
     pub(crate) fn new(platform: Platform, dark: bool, accent: Accent, tones: Option<&Tones>) -> Self {
         let (greys, accent) = match tones {

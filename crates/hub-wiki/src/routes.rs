@@ -5,9 +5,11 @@ use axum::{
     routing::{delete, get, post},
 };
 use hub_home::Home;
-use hub_index::Audience;
-use hub_protocol::wiki::{
-    NewWikiMemo, SaveWikiPage, SavedWikiPage, SettleWiki, WikiCard, WikiEdit, WikiMemo, WikiOf, WikiPage, WikiQuestion,
+use hub_protocol::{
+    Audience,
+    wiki::{
+        NewWikiMemo, SaveWikiPage, SavedWikiPage, SettleWiki, WikiCard, WikiEdit, WikiMemo, WikiPage, WikiQuestion,
+    },
 };
 use hub_web::{ApiError, Body, Gate, SignedIn};
 use jiff::{Timestamp, tz::TimeZone};
@@ -86,7 +88,7 @@ struct Version {
 async fn page(
     State(wikis): State<Wikis>,
     me: SignedIn,
-    Path((of, id)): Path<(WikiOf, Uuid)>,
+    Path((of, id)): Path<(Audience, Uuid)>,
     Query(Version { version }): Query<Version>,
 ) -> Result<Json<WikiPage>> {
     Ok(Json(wikis.of(of, me.user_id).await?.page(id, version, Sight::All).await?))
@@ -105,7 +107,7 @@ async fn remove(
     State(wikis): State<Wikis>,
     State(home): State<Home>,
     me: SignedIn,
-    Path((of, id)): Path<(WikiOf, Uuid)>,
+    Path((of, id)): Path<(Audience, Uuid)>,
 ) -> Result<StatusCode> {
     wikis.of(of, me.user_id).await?.remove_page(&person(&home, &me).await?, id).await?;
     Ok(StatusCode::NO_CONTENT)
@@ -124,7 +126,7 @@ async fn all_history(State(wikis): State<Wikis>, me: SignedIn) -> Result<Json<Ve
 async fn history(
     State(wikis): State<Wikis>,
     me: SignedIn,
-    Path((of, id)): Path<(WikiOf, Uuid)>,
+    Path((of, id)): Path<(Audience, Uuid)>,
 ) -> Result<Json<Vec<WikiEdit>>> {
     Ok(Json(wikis.of(of, me.user_id).await?.history(Some(id), MOST_EDITS, Sight::All).await?))
 }
@@ -133,7 +135,7 @@ async fn go_back(
     State(wikis): State<Wikis>,
     State(home): State<Home>,
     me: SignedIn,
-    Path((of, id, version)): Path<(WikiOf, Uuid, u32)>,
+    Path((of, id, version)): Path<(Audience, Uuid, u32)>,
 ) -> Result<Json<WikiPage>> {
     Ok(Json(wikis.of(of, me.user_id).await?.go_back(&person(&home, &me).await?, id, version).await?))
 }
@@ -149,7 +151,7 @@ async fn settle(
 
 #[derive(Deserialize)]
 struct Skip {
-    of: WikiOf,
+    of: Audience,
     #[serde(default)]
     skip: u32,
 }
@@ -182,14 +184,18 @@ async fn remember(
         outside: false,
     };
     let whose = match of {
-        WikiOf::Home => Audience::Home,
-        WikiOf::Mine => Audience::Own(id),
+        Audience::Home => hub_index::Audience::Home,
+        Audience::Private => hub_index::Audience::Own(id),
     };
     let kept = wikis.remember(memo, &[For { whose, private: false }], &zone).await?;
     Ok(Json(wikis.of(of, id).await?.memo(kept.id).await?.ok_or(WikiError::NotFound)?))
 }
 
-async fn forget(State(wikis): State<Wikis>, me: SignedIn, Path((of, id)): Path<(WikiOf, Uuid)>) -> Result<StatusCode> {
+async fn forget(
+    State(wikis): State<Wikis>,
+    me: SignedIn,
+    Path((of, id)): Path<(Audience, Uuid)>,
+) -> Result<StatusCode> {
     wikis.of(of, me.user_id).await?.forget(id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -205,7 +211,7 @@ async fn questions(State(wikis): State<Wikis>, me: SignedIn) -> Result<Json<Vec<
 async fn settle_question(
     State(wikis): State<Wikis>,
     me: SignedIn,
-    Path((of, id)): Path<(WikiOf, Uuid)>,
+    Path((of, id)): Path<(Audience, Uuid)>,
 ) -> Result<StatusCode> {
     wikis.of(of, me.user_id).await?.settle_question(id).await?;
     Ok(StatusCode::NO_CONTENT)

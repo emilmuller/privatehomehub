@@ -13,7 +13,7 @@ use hub_ai::{Message, Price, Reply, Request, Usage};
 use hub_client::{
     Hub as FoundHub, Session, SignUp,
     protocol::{
-        HubLink, Location, Space,
+        Audience, HubLink, Location,
         accounts::NewAccount,
         ai::{
             AiPart, Answer, Content, ConversationDetails, ConversationState, EntryBody, NewConversation, NewMessage,
@@ -428,7 +428,7 @@ impl World {
         who: &Session,
         name: &str,
         content: &[u8],
-        space: Space,
+        space: Audience,
         word: &str,
     ) -> anyhow::Result<Uuid> {
         let folder = tempfile::tempdir()?;
@@ -530,7 +530,7 @@ fn sign_up(username: &str, name: &str) -> SignUp {
 
 async fn invite(owner: &Session, username: &str, name: &str) -> anyhow::Result<Session> {
     let person = owner.add_person(name.split(' ').next().unwrap_or(name)).await?;
-    let link: HubLink = owner.invite(person.id).await?.link.parse()?;
+    let link: HubLink = owner.invite(person.id, false).await?.link.parse()?;
     Ok(FoundHub::from_link(&link).await?.sign_up(&link, sign_up(username, name)).await?)
 }
 

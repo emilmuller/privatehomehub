@@ -14,8 +14,9 @@ use gpui_kit::{
 };
 use hub_app::{Account, Loaded, can_undo, failure, keep_in, now_showing, online};
 use hub_client::protocol::{
+    Audience,
     search::{Find, Found},
-    wiki::{SaveWikiPage, WikiCard, WikiOf, WikiPage},
+    wiki::{SaveWikiPage, WikiCard, WikiPage},
 };
 use hub_ui::{
     ActiveStyle, AfterClick, Button, Edge, Field, Icon, Notice, Picked, Side, StyledText, Sure, Tone, badge, open_menu,
@@ -45,8 +46,8 @@ const PAUSE: Duration = Duration::from_millis(150);
 pub enum Here {
     Overview,
     /// All of them, or one among them.
-    Memories(Option<(WikiOf, Uuid)>),
-    Page(WikiOf, Uuid),
+    Memories(Option<(Audience, Uuid)>),
+    Page(Audience, Uuid),
 }
 
 impl Here {
@@ -55,19 +56,19 @@ impl Here {
         match self {
             Self::Overview => WIKI.id.into(),
             Self::Memories(None) => format!("{}:memories", WIKI.id).into(),
-            Self::Memories(Some((WikiOf::Home, id))) => format!("{}:memory/{id}", WIKI.id).into(),
-            Self::Memories(Some((WikiOf::Mine, id))) => format!("{}:my-memory/{id}", WIKI.id).into(),
-            Self::Page(WikiOf::Home, id) => format!("{}:home/{id}", WIKI.id).into(),
-            Self::Page(WikiOf::Mine, id) => format!("{}:mine/{id}", WIKI.id).into(),
+            Self::Memories(Some((Audience::Home, id))) => format!("{}:memory/{id}", WIKI.id).into(),
+            Self::Memories(Some((Audience::Private, id))) => format!("{}:my-memory/{id}", WIKI.id).into(),
+            Self::Page(Audience::Home, id) => format!("{}:home/{id}", WIKI.id).into(),
+            Self::Page(Audience::Private, id) => format!("{}:mine/{id}", WIKI.id).into(),
         }
     }
 
     pub fn from_key(key: &str) -> Option<Self> {
         match key.split_once('/') {
-            Some(("home", id)) => id.parse().ok().map(|id| Self::Page(WikiOf::Home, id)),
-            Some(("mine", id)) => id.parse().ok().map(|id| Self::Page(WikiOf::Mine, id)),
-            Some(("memory", id)) => id.parse().ok().map(|id| Self::Memories(Some((WikiOf::Home, id)))),
-            Some(("my-memory", id)) => id.parse().ok().map(|id| Self::Memories(Some((WikiOf::Mine, id)))),
+            Some(("home", id)) => id.parse().ok().map(|id| Self::Page(Audience::Home, id)),
+            Some(("mine", id)) => id.parse().ok().map(|id| Self::Page(Audience::Private, id)),
+            Some(("memory", id)) => id.parse().ok().map(|id| Self::Memories(Some((Audience::Home, id)))),
+            Some(("my-memory", id)) => id.parse().ok().map(|id| Self::Memories(Some((Audience::Private, id)))),
             _ => (key == "memories").then_some(Self::Memories(None)),
         }
     }
@@ -90,7 +91,7 @@ pub struct WikiPages {
     found: Option<(String, Vec<Found>)>,
     searching: Option<Task<()>>,
     /// Folders whose pages are not shown.
-    folded: HashMap<WikiOf, HashSet<String>>,
+    folded: HashMap<Audience, HashSet<String>>,
     trouble: Option<SharedString>,
     /// What the tab says, so that it hears only of changes.
     told: Option<(SharedString, SharedString)>,
@@ -169,7 +170,7 @@ impl WikiPages {
         this
     }
 
-    fn card(&self, of: WikiOf, id: Uuid) -> Option<&WikiCard> {
+    fn card(&self, of: Audience, id: Uuid) -> Option<&WikiCard> {
         self.cards.ready()?.iter().find(|card| card.of == of && card.id == id)
     }
 
@@ -253,8 +254,8 @@ impl WikiPages {
             _ => None,
         };
         let cards = self.cards.ready().map_or(&[][..], |cards| cards);
-        let folders = [WikiOf::Home, WikiOf::Mine].map(|of| folders(cards.iter().filter(|card| card.of == of)));
-        let (of, folder) = beside.unwrap_or((WikiOf::Home, String::new()));
+        let folders = [Audience::Home, Audience::Private].map(|of| folders(cards.iter().filter(|card| card.of == of)));
+        let (of, folder) = beside.unwrap_or((Audience::Home, String::new()));
         let editor = cx.new(|cx| match page {
             Some(page) => Editor::of(&page, folders, window, cx),
             None => Editor::blank(of, folder, name, folders, window, cx),
@@ -363,7 +364,7 @@ impl WikiPages {
             place("memories", Icon::Notes, "Memories", Here::Memories(None), cx),
         ];
         let cards = self.cards.ready().map_or(&[][..], |cards| cards);
-        for of in [WikiOf::Home, WikiOf::Mine] {
+        for of in [Audience::Home, Audience::Private] {
             let mut own = cards.iter().filter(|card| card.of == of).peekable();
             if own.peek().is_none() {
                 continue;
@@ -382,7 +383,7 @@ impl WikiPages {
     }
 
     /// Pages can also be dropped here, to take them out of their folder.
-    fn heading(&self, of: WikiOf, cx: &mut Context<Self>) -> AnyElement {
+    fn heading(&self, of: Audience, cx: &mut Context<Self>) -> AnyElement {
         let c = cx.style().colors.clone();
         div()
             .id(whose(of))
@@ -403,7 +404,7 @@ impl WikiPages {
 
     fn folder(
         &self,
-        of: WikiOf,
+        of: Audience,
         path: String,
         name: String,
         depth: usize,

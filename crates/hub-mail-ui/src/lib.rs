@@ -7,13 +7,23 @@
 //! - [`words`] has everything that is only about words, so that it can be tested without a window.
 
 mod access;
+mod assistant;
+mod away;
 mod composer;
 mod connect;
+mod filter;
+mod keys;
+mod labels;
 mod lines;
 mod page;
 mod post;
 mod reading;
 mod receivers;
+mod rules;
+mod settings;
+mod subscriptions;
+mod templates;
+mod when;
 mod words;
 
 use std::rc::Rc;
@@ -24,6 +34,7 @@ use hub_ui::Icon;
 use uuid::Uuid;
 
 const ENVELOPE: Icon = Icon::Named("mail");
+const ENVELOPE_OPEN: Icon = Icon::Named("mail-open");
 
 pub const MAIL: Section = Section::new("mail", "Mail", ENVELOPE, |window, cx| page::MailPage::of(window, cx).into())
     .about("All your email in one place")

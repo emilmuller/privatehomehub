@@ -157,6 +157,12 @@ pub async fn list(account: &Account) -> sqlx::Result<Vec<(Schedule, bool)>> {
     Ok(rows.into_iter().map(&mut shown).collect())
 }
 
+/// One of them, without what it did.
+pub async fn one(account: &Account, id: Uuid) -> sqlx::Result<Option<Schedule>> {
+    let row = sqlx::query_as::<_, Row>("select * from schedules where id = $1").bind(id);
+    Ok(row.fetch_optional(&account.books.pool).await?.map(Schedule::from))
+}
+
 /// Without a conversation, it is a task that does its work in one of its own each time.
 pub async fn create(account: &Arc<Account>, new: NewSchedule, conversation: Option<Uuid>) -> anyhow::Result<Schedule> {
     let pool = &account.books.pool;

@@ -5,7 +5,7 @@ use std::{path::PathBuf, pin::Pin, rc::Rc};
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, App, Context, ElementId, Entity, Pixels, Point, Window, point, px};
 use hub_app::{Account, ask_files, ask_folders, failure, online};
-use hub_client::protocol::{Album, NewAlbum, Person, Space};
+use hub_client::protocol::{Album, Audience, NewAlbum, Person};
 use hub_ui::{Button, Icon, Kind, Picked, close_dialog, menu, open_menu};
 pub use hub_ui::{NameForm, ask_name};
 use uuid::Uuid;
@@ -32,8 +32,8 @@ fn for_whom() -> Vec<Picked> {
 }
 
 /// For an answer to [`for_whom`].
-fn space_of(index: usize) -> Space {
-    if index == 0 { Space::Household } else { Space::Private }
+fn space_of(index: usize) -> Audience {
+    if index == 0 { Audience::Home } else { Audience::Private }
 }
 
 fn photos_for(index: usize, uploads: Entity<Uploads>, window: &Window, cx: &mut App) {
@@ -67,7 +67,7 @@ pub fn album(
     id: impl Into<ElementId>,
     trigger: Button,
     albums: Vec<Album>,
-    space: Space,
+    space: Audience,
     on_pick: impl Fn(Uuid, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     // Into one of another home goes a copy, whoever can see the photo here.
@@ -110,7 +110,12 @@ pub fn ask_for_album(
     open_menu(at, for_whom(), pick, window, cx);
 }
 
-fn new_album(space: Space, on_made: impl Fn(Uuid, &mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App) {
+fn new_album(
+    space: Audience,
+    on_made: impl Fn(Uuid, &mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let on_made = Rc::new(on_made);
     let form = move |window: &mut Window, cx: &mut Context<NameForm>| {
         NameForm::new("Name", "Create", window, cx, move |name, window, cx| {

@@ -55,9 +55,7 @@ use hub_notice::Notices;
 use hub_papers::{Papers, Reader};
 use hub_plugins::Plugins;
 use hub_posts::Posts;
-use hub_protocol::{
-    HubKey, HubLink, RestorePoint, RestorePointReason, ai::Absence, calendar::Audience, normalize_username,
-};
+use hub_protocol::{Audience, HubKey, HubLink, RestorePoint, RestorePointReason, ai::Absence, normalize_username};
 use hub_screens::Screens;
 use hub_sources::Sources;
 use hub_updates::Updates;
@@ -111,6 +109,7 @@ pub struct Hub {
     shared_calendar_work: JoinHandle<()>,
     meeting_work: JoinHandle<()>,
     weather_work: JoinHandle<()>,
+    page_work: JoinHandle<()>,
     rule_work: JoinHandle<()>,
     file_work: JoinHandle<()>,
     agents: Agents,
@@ -248,7 +247,13 @@ impl Hub {
             !config.allow_local_web,
         )
         .await?;
-        let screens = Screens::new(databases.home.clone(), databases.private_homes.clone(), plugins.clone());
+        let screens = Screens::new(
+            databases.home.clone(),
+            databases.private_homes.clone(),
+            plugins.clone(),
+            homes.clone(),
+            live.clone(),
+        );
         let calendar_providers = hub_calendar::Providers::new(vec![
             Arc::new(screens.clone()),
             Arc::new(weather.clone()),
@@ -281,7 +286,16 @@ impl Hub {
                 let accounts = outside_accounts.clone();
                 Box::new(move |user| hub_mail::is_used_by(&accounts, user))
             },
+            carers: {
+                let vault = databases.vault.clone();
+                Box::new(move |person| {
+                    let vault = vault.clone();
+                    Box::pin(async move { Ok(vault.carers_of_child(person).await?) })
+                })
+            },
             plugins: plugins.clone(),
+            homes: homes.clone(),
+            screens: screens.clone(),
             index: index.clone(),
             wikis: wikis.clone(),
             notices: notices.clone(),
@@ -358,6 +372,7 @@ impl Hub {
             live: live.clone(),
             sorter: mail_reader(agents.clone(), databases.vault.clone(), true),
             writer: mail_reader(agents.clone(), databases.vault.clone(), false),
+            tasks: tasks(agents.clone(), databases.vault.clone()),
             pretend: config.mail_service.clone(),
         })?;
         let posts = Posts::open(
@@ -457,7 +472,7 @@ impl Hub {
         );
         let readers = readers(&databases).await?;
         let audiences = audiences(&databases, &chat_ai).await?;
-        if let Err(error) = hub_screens::move_in(&databases.home, Audience::Family).await {
+        if let Err(error) = hub_screens::move_in(&databases.home, Audience::Home).await {
             tracing::warn!(%error, "the home begins without the screens every home has");
         }
 
@@ -523,6 +538,7 @@ impl Hub {
             Arc::new(calendars.clone()),
             Arc::new(SharedAlbums(files.clone())),
             Arc::new(SharedFiles(files.clone())),
+            Arc::new(screens.clone()),
         ]);
         agents.give_hands(inside.clone());
         away.start(router.clone()).await?;
@@ -567,6 +583,7 @@ impl Hub {
                 live.clone(),
             )),
             weather_work: tokio::spawn(weather.keep_up()),
+            page_work: tokio::spawn(screens.clone().hear_from_homes()),
             rule_work: tokio::spawn(screens.keep_rules(live.clone(), databases.vault.clone())),
             calendars,
             file_work: tokio::spawn(files.work()),
@@ -640,6 +657,7 @@ impl Hub {
         self.shared_calendar_work.abort();
         self.meeting_work.abort();
         self.weather_work.abort();
+        self.page_work.abort();
         self.rule_work.abort();
         self.file_work.abort();
         self.ai_work.abort();
@@ -700,6 +718,17 @@ fn mail_reader(agents: Agents, vault: Vault, is_small: bool) -> Box<hub_mail::As
                 Err(AskError::Ai(error)) => Err(error.into()),
                 other => Ok(other?),
             }
+        })
+    })
+}
+
+fn tasks(agents: Agents, vault: Vault) -> Box<hub_mail::AskTask> {
+    Box::new(move |user, task| {
+        let (agents, vault) = (agents.clone(), vault.clone());
+        Box::pin(async move {
+            let owner = vault.owners().await?.into_iter().find(|(known, _)| *known == user);
+            let (user, person) = owner.context("there is no such account")?;
+            agents.task(user, person, task).await
         })
     })
 }
@@ -831,7 +860,7 @@ impl Maintenance {
     /// A link to choose a new password, for someone who forgot theirs.
     pub async fn recover(&self, username: &str) -> anyhow::Result<HubLink> {
         let username = normalize_username(username).map_err(|error| anyhow::anyhow!("the username {error}"))?;
-        let (secret, _) = self.databases.vault.recover_link(&username).await.map_err(|error| match error {
+        let (secret, _) = self.databases.vault.recover_link(&username, None).await.map_err(|error| match error {
             VaultError::NotFound => anyhow::anyhow!("there's no account with the username {username}"),
             other => other.into(),
         })?;

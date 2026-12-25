@@ -284,6 +284,7 @@ flowchart LR
 | `hub-messages-ui` | The screens for chats between people, and those who share where they are, for the page with the map. `rows` works out what stands where and draws nothing. |
 | `hub-elements-ui` | Draws what the AI makes, in a conversation or as a screen, and keeps it up to date. Events, photos, files and devices come from the crates they belong to. Also puts diagrams and formulas into any text. |
 | `hub-figures` | Draws diagrams from Mermaid and formulas from LaTeX as SVG, without a browser and in the colours it is given. Knows nothing of the desktop, so that phones can use it. |
+| `hub-format` | Bold text, lists, quotes and links in what somebody writes: which parts look how, what a button does to the text, and the page and the plain text that go out. Knows nothing of the desktop either. |
 | `hub-screens-ui` | The pages of the screens that the AI builds |
 | `hub-apps-ui` | The screen for connected apps |
 | `hub-desktop` | The desktop app |
@@ -526,6 +527,8 @@ There is one way to build something, and that is a program (`hub-screens`). Befo
 
 **Who takes care of the hub.** Whoever sets the hub up is its owner, and there is always exactly one. The owner can make others administrators under **People** (`Role` in `hub-protocol`). Administrators invite people, look after those without an account, and change everything that belongs to the hub: settings, updates, backups, plugins and connections. Routes for that take `hub_web::Administrator`, and the app asks `me.role.is_in_charge()`. Only two things are for the owner alone and take `hub_web::Owner`: saying who the administrators are, so that none of them can shut out the others, and the recovery key, because a backup and that key together open everybody's private data. No role lets anybody see what is private to somebody else, and nothing in the hub may make an exception from that. Where this document says that the owner does something, administrators can do it too.
 
+**Children.** Whoever adds a person without an account looks after them (`carers` in `hub-vault`), and administrators always can. When a child gets an account (`Role::Child`), those people go on: they decide what only the person decides otherwise, which is who can find them from other homes and whether photos are searched for their face. They can also sign out the child's devices and make a link for a new password. All of it asks `Vault::decides_for`. The owner of the hub does not come into it, unless nobody is left who looks after the child. The account is as private as any other, with one exception that cannot be avoided: whoever has the link for a new password can sign in with it. So the invitation says that, the child gets a notification for every such link, and every device is signed out when it is used. The assistant knows that it talks to a child, how old it is and whom to send it to (`children.rs` in `hub-agent`), and does not pass on what it hears. One day the parents hand the account over, and it is like any other. That cannot be undone, and nobody can turn the account of a grown-up into one of a child.
+
 **When somebody leaves**, an administrator removes the account under **People** (`removed.rs` in `hub-vault`). Nobody can sign in to it any more, every device and connected app is out at once, and the hub does nothing more for it: no mail comes in, no connected calendar or photo service is asked, and the assistant stops working (`remove_account` in `manage.rs`). Everything in it stays, so an administrator can restore it. In the database of the accounts, `users` has all of them and the view `accounts` only those in use. Whoever asks who lives here means the view. The owner cannot be removed, and only the owner removes an administrator.
 
 **What people look like.** Everybody chooses their own picture, and the owner chooses for those without an account. The hub cuts it to a square of 512 pixels without anything else that was in the file, and keeps it in the vault: the AI cannot change it, and going back to a restore point does not bring back an old one. `hub-app/src/faces.rs` holds the pictures of everybody in memory and hears at once when one changes. Only those of the people who use this computer are also in a folder, for the page to sign in. A page writes `Avatar::new(name).of(person)` and gets the picture, or the initials when there is none. It asks by id and never by name, because somebody in another home may have the same name. `hub_files_ui::choose_picture` is the window to choose one.
@@ -755,7 +758,18 @@ People let the hub into the mailboxes they have elsewhere, and `hub-mail` keeps 
 
 **Sorting** (`sort`). A small model puts new mail into one of three parts of the inbox, says in a line what it is about, and whether somebody waits for an answer or it has a date in it. It needs the level "Organize". A person's own choice for a sender always wins. A mail comes from a stranger and may try to give orders, so the models that look at mail by themselves can only fill in a form.
 
-**Sending** (`write`). A mail waits for ten seconds before it leaves, so that it can be taken back. The AI writes drafts. It can only send one after its person has seen exactly that version and said yes, or if they always allow mail to these people, see above.
+**What it can do with mail** (`care`, `rules`) is the same for a person and for the assistant: labels, snoozing, muting, rules, unsubscribing, automatic replies, templates. So whatever somebody asks for in their own words is made of things that they can see and change in the app.
+
+- Labels belong to the hub, and one label counts for all mailboxes. Folders that a service treats as labels become labels.
+- A snoozed conversation leaves the inbox and comes back at its time, or when somebody writes in it.
+- A rule says which mails it is for and what happens with them. Everything about it is exact, except for one condition in plain words (`Fits::about`), which the small model judges while it sorts. Blocking somebody is a rule as well. Every mail goes through the rules once, before anybody hears of it.
+- A rule that the assistant makes in a [task](#the-ai) belongs to that task. It rests while the task is paused, goes when the task is removed, and stands on its own if there was nothing else to do.
+- An automatic reply goes to each person at most once in four days, never to lists or programs, and to strangers only if somebody wants that, because it says that nobody is at home.
+- The assistant asks before it makes a rule that could hide mail, as soon as it has read something that comes from outside. No mail can talk it into hiding others.
+
+**Searching** (`asked`) understands what people know from Gmail, such as `from:kari has:attachment older_than:1m -label:school`. What it does not know is looked for as a word.
+
+**Sending** (`write`). A mail waits for ten seconds before it leaves, so that it can be taken back. The AI writes drafts. It can only send one after its person has seen exactly that version and said yes, or if they always allow mail to these people, see above. A mail can also leave at a later time, and come back if nobody has answered it by then. People write with a few signs of Markdown that the app shows as what they mean (`hub-format`), and the mail has a page and a plain text.
 
 **What else it does.** A conversation can be handed to the [letters](#letters), which proposes events and reminders. What it finds in a mail goes only into calendars of the person's own, unless they choose another one. Newsletters stop with one press if they say how (RFC 8058, or a mail). Mail that waits for an answer is a `Notice`. The AI can wait for a certain mail and then do something, because it hears of everything that the index hears of.
 
@@ -1100,7 +1114,7 @@ What a feature gets from `Homes`:
 | `tell` | Says that something changed. Cheap, merged when it comes quickly, and said again until the home has heard it. Lost if the home is away: `HomeNews::Came` is the moment to ask for everything again. |
 | `learn` | Asks how something is now after such news, to keep a copy of it. Never twice at the same time, so an old answer does not replace a newer one, once more if there was news meanwhile, and again if it fails while the home is there. |
 | `flow` | Packets that may get lost, for calls. Both hubs open a flow with the same number. |
-| `offers`, `given`, `got` | The things that can be shared, what a home may do with one of them, and what other homes have shared with this one. |
+| `offers`, `given`, `all_shared`, `got` | The things that can be shared, what a home may do with one of them, everything that homes see, and what other homes have shared with this one. |
 
 People of another home have an id here that this hub gave them, so an id from elsewhere never collides with somebody's here, whatever the other hub says.
 
@@ -1117,8 +1131,11 @@ People of another home have an id here that this hub gave them, so an id from el
 
 - *Calendars* (`hub-calendar/src/homes.rs`) become calendars of the kind `shared`, with their events in the same tables. The two hubs talk CalDAV about them, like any other calendar program, only over the connection between the homes. A home that may only see when something is on gets no titles, places, notes or people.
 - *Albums* and *folders* (`hub-files/src/lending.rs` gives, `elsewhere.rs` receives): `/files/{id}/content` and all the other routes for looking at files fetch them from the other home, also in parts, so apps hardly notice the difference. What is in a folder is asked for when somebody opens it. Whoever may change a folder can do everything in it, but the folder itself keeps its name and place. Photos that others add to an album are kept in a folder with the name of their home.
+- *Pages* that the assistant builds (`hub-screens/src/homes.rs`) run in the home they belong to. The other hub passes on what somebody does there and gets what is to be seen, so a page can be shared whatever it is for. Events, photos, files and devices on it have rules of their own and are left out, and so is everything that would speak to the assistant of the other home or open something there. Both hubs leave that out.
 - Moving something between two homes would leave one of them without it. So dragging copies.
-- The assistant may work with things of other homes, and with ours that others see. It asks before anything it writes reaches another home (`reaching_homes` in `hub-agent`).
+- The assistant may work with things of other homes, and with ours that others see. It asks before anything it writes reaches another home (`reaching_homes` in `hub-agent`). For changes to the data, the hub makes them once and takes them back, to see which rows they are and who sees those (`tools/elsewhere.rs`).
+
+**A page can change after it was shared**, and its program can read everything in its database. So the share remembers which tables the page read when somebody agreed (`shares.shows`). When a new version reads another one, the other home waits until somebody selects *Share new version*, which is in the Share dialog and on Home. The names of tables in the program say that early (`shown_by`), but a program could hide them. So for another home PostgreSQL says after each run what was really read (`run_watched`), and if that is more, nothing of it leaves the hub.
 
 Where somebody was is nobody's business:
 
@@ -1152,7 +1169,9 @@ What somebody wants to tell everybody is a post. What others say about it is a c
 `hub-backup` copies everything to each place the owner adds. One place and the recovery key are enough to bring back the whole hub on a new computer (`homehub-server restore`), including accounts, permissions and private data. Apps stay signed in, because the hub keeps its identity.
 
 - Places that are quick to read (a disk, S3, WebDAV) get whole files. Frozen ones (Amazon Deep Archive) get bundles, because every object and every early deletion costs money there.
-- A snapshot holds all databases and `secrets/`, sealed with the recovery key. It is a PostgreSQL base backup, so it needs no knowledge of what the AI has built. It is made every six hours, within the hour when files were added or deleted, and whenever the owner asks for a backup. The app shows its time as the time of the last backup, because that is what a restore goes back to. The last thing a run stores is the snapshot, so whatever it mentions is there. Its name says when it was made and in which era of the hub, and the first thing in it says which version made it.
+- A snapshot holds all databases and `secrets/`, sealed with the recovery key. It is a PostgreSQL base backup, so it needs no knowledge of what the AI has built. It is made every six hours, within the hour when files were added or deleted, and whenever the owner asks for a backup. The app shows its time as the time of the last backup, because that is what a restore goes back to. Its name says when it was made and in which era of the hub, and the first thing in it says which version made it.
+- A run stores the snapshot first and then the files, the newest first. Copying files for the first time can take days, and without the databases they are worth nothing. So a snapshot may mention files that are not there yet, and a hub that is restored from it says which ones are missing. After half an hour with the files of one place, the run ends and the next one begins at once, so neither the databases nor the other places wait for a long copy.
+- On a disk, files leave room for the snapshots of a year. When it is full, chats, calendars and accounts are still backed up.
 - Every part of the hub that keeps files has a `Ledger` (in `hub-blobs`), which says what is in use and what was deleted. All of them share one store, so photos, files and what people send in chats get the same backups.
 - Where the files themselves are is decided here too (`main_place.rs`), because it needs the same places, prices and disks. The setting is in `secrets/files.json`, so it is part of the snapshots: a hub that is brought back finds files it kept with a service right where they were. On a disk that is not connected, the hub writes nothing and calls nothing lost.
 - An address outside of the home has to start with `https://`. The files are sealed anyway, but the login is not.
@@ -1184,7 +1203,7 @@ A new hub that nobody has set up yet can become the one that was lost. In the ap
 2. The hub stops and starts over in the same process. `finish` runs at every start and puts what is ready in place. It can be interrupted at any moment, such as by a power cut, and goes on with the next start.
 3. The hub starts under its old identity, so the apps of the family find it and are still signed in. Files come back in the background, the newest first. What somebody looks at doesn't wait for that: previews are not in a backup, and are made when they are asked for.
 
-The new computer may have another system or another processor. So nothing in a snapshot may depend on the old one: the databases sort text with rules that are part of PostgreSQL, the hub writes the whole `postgresql.conf` at every start, and the key of the safe is sealed with the recovery key.
+The new computer may have another system or another processor. So nothing in a snapshot may depend on the old one: the databases sort text and compress long values with what is part of every PostgreSQL, the hub writes the whole `postgresql.conf` at every start, and the key of the safe is sealed with the recovery key.
 
 Until the restored hub has started once, it can be replaced again. After that it belongs to its owner.
 

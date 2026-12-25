@@ -701,7 +701,13 @@ impl Welcome {
         self.suggest_username(window, cx);
         if let Step::SetUp { hub, link } = &self.step {
             let hub_name = hub.info().name.clone();
-            let details = LinkDetails { purpose: LinkPurpose::Claim, hub_name, person_name: None, username: None };
+            let details = LinkDetails {
+                purpose: LinkPurpose::Claim,
+                hub_name,
+                person_name: None,
+                username: None,
+                managed_by: vec![],
+            };
             let step = Step::Account { hub: hub.clone(), link: link.clone(), details };
             self.go_to(step, window, cx);
         }

@@ -4,7 +4,7 @@ mod common;
 
 use common::{TestHub, family};
 use hub_client::protocol::{
-    Space,
+    Audience,
     apps::{Access, Allowed},
 };
 use reqwest::{Client, Method, Response, StatusCode};
@@ -70,8 +70,8 @@ async fn files_as_a_drive() {
     assert_eq!(drive.put("For%20everyone/House/rent.txt", b"").await, StatusCode::CREATED);
     assert_eq!(drive.put("For%20everyone/House/rent.txt", b"900").await, StatusCode::NO_CONTENT);
     assert_eq!(drive.put("For%20everyone/House/rent.txt", b"950 a month").await, StatusCode::NO_CONTENT);
-    let house = &in_app(Space::Household, None).await[0];
-    let rent = &in_app(Space::Household, Some(house.id)).await[0];
+    let house = &in_app(Audience::Home, None).await[0];
+    let rent = &in_app(Audience::Home, Some(house.id)).await[0];
     assert_eq!((rent.name.as_str(), rent.size), ("rent.txt", 11));
     // The empty file was nothing, but 900 may still be of interest to somebody.
     let versions = emil.trash().await.unwrap();
@@ -82,14 +82,14 @@ async fn files_as_a_drive() {
     assert_eq!((part.status(), part.text().await.unwrap().as_str()), (StatusCode::PARTIAL_CONTENT, "a m"));
     drive.put("For%20everyone/House/rent.tmp", b"1000").await;
     assert!(drive.moved("For%20everyone/House/rent.tmp", "For%20everyone/House/rent.txt").await.is_success());
-    let now = in_app(Space::Household, Some(house.id)).await;
+    let now = in_app(Audience::Home, Some(house.id)).await;
     assert_eq!((now.len(), now[0].id, now[0].size), (1, rent.id, 4));
 
     // Two files with one name are both there, and the mark leads to the right one.
     let device = tempfile::tempdir().unwrap();
     let path = device.path().join("rent.txt");
     std::fs::write(&path, "another").unwrap();
-    let other = emil.upload(&path, Space::Household, Some(house.id), |_| ()).await.unwrap();
+    let other = emil.upload(&path, Audience::Home, Some(house.id), |_| ()).await.unwrap();
     let id = other.id.simple().to_string();
     let mark = &id[id.len() - 6..];
     let name = format!("rent%20({mark}).txt");
@@ -118,7 +118,7 @@ async fn files_as_a_drive() {
     // Notes computers write for themselves work, but nobody has to look at them.
     assert_eq!(drive.put("For%20everyone/House/.DS_Store", b"view").await, StatusCode::CREATED);
     assert!(drive.list("For%20everyone/House/").await.contains(".DS_Store"));
-    assert_eq!(in_app(Space::Household, Some(house.id)).await.len(), 2);
+    assert_eq!(in_app(Audience::Home, Some(house.id)).await.len(), 2);
 
     // Photos are sorted by month, and nothing else can be put there.
     let mut photo = std::io::Cursor::new(Vec::new());

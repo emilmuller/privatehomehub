@@ -8,7 +8,7 @@ pub fn problem(error: &anyhow::Error, place: &PlaceConfig) -> String {
     let is_disk = matches!(place, PlaceConfig::Folder(_));
     let words = match (Trouble::of(error.as_ref()), is_disk) {
         (None, _) => return format!("{error:#}"),
-        (Some(Trouble::Full), true) => "The disk is full. Free up some space, or choose a larger disk",
+        (Some(Trouble::Full), true) => "There isn't enough space on the disk. Free up some, or choose a larger disk",
         (Some(Trouble::Full), false) => {
             "The service is out of space. Free up some space there, or choose a larger plan"
         }
@@ -41,7 +41,10 @@ mod tests {
         let disk = PlaceConfig::Folder(Folder { path: "/disk".into() });
         let error = |kind: io::ErrorKind| anyhow::Error::from(hub_blobs::Error::from(io::Error::from(kind)));
         let full = Err::<(), _>(error(io::ErrorKind::StorageFull)).context("Something about a file").unwrap_err();
-        assert_eq!(problem(&full, &disk), "The disk is full. Free up some space, or choose a larger disk");
+        assert_eq!(
+            problem(&full, &disk),
+            "There isn't enough space on the disk. Free up some, or choose a larger disk"
+        );
         assert_eq!(problem(&error(io::ErrorKind::ReadOnlyFilesystem), &disk), "The disk is write-protected");
         // Already in words.
         assert_eq!(problem(&anyhow::anyhow!("The disk isn't connected"), &disk), "The disk isn't connected");

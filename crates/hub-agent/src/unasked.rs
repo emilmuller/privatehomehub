@@ -39,6 +39,7 @@ pub enum Back {
     Screen { place: Place, version: Uuid },
     Draft { id: Uuid },
     Mail { changes: Vec<ChangeThreads> },
+    MailRule { id: Uuid },
     Schedule { id: Uuid },
     RenameFile { id: Uuid, name: String },
     MoveFile { id: Uuid, to: Destination },
@@ -100,7 +101,7 @@ impl Back {
     fn things(&self) -> Vec<Uuid> {
         match self {
             Self::Rows { recorded, .. } => recorded.things().collect(),
-            Self::Draft { id } | Self::Schedule { id } => vec![*id],
+            Self::Draft { id } | Self::Schedule { id } | Self::MailRule { id } => vec![*id],
             Self::RenameFile { id, .. } | Self::MoveFile { id, .. } => vec![*id],
             Self::ToTrash { id } | Self::FromTrash { id } | Self::Device { id, .. } => vec![*id],
             Self::RemoveAlbum { id } | Self::RenameAlbum { id, .. } => vec![*id],
@@ -251,6 +252,10 @@ async fn go_back(account: &Arc<Account>, back: Back) -> anyhow::Result<usize> {
                 let request = deeds::HubRequest { method: "POST", path: "/mail/threads/change".into(), body };
                 stayed += usize::from(ask(account, request).await.is_err());
             }
+        }
+        Back::MailRule { id } => {
+            let path = format!("/mail/rules/{id}");
+            ask(account, deeds::HubRequest { method: "DELETE", path, body: None }).await?;
         }
         Back::Schedule { id } => stayed = usize::from(!timer::remove(account, id).await?),
         Back::RenameFile { id, name } => {

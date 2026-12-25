@@ -57,6 +57,8 @@ If it takes two different times, such as each new email and every morning, use c
 
 Then do what can be done now. If their words mean what is there already as well, go through all of it, with run_script and \
 hub.ask_each when it is a lot. If it is something to do once, do it now, and finish with done in change_schedule.
+If the hub can do the rest exactly and without you, such as with save_mail_rule for everything from one sender, set that up instead and \
+finish with done as well. It costs nothing and misses nothing. Keep the task for what takes reading or judgement.
 Choose sensible defaults. Ask with ask_person only if something is open that would be bad to get wrong, and ask one thing. If the hub \
 cannot do a part of it, build what is missing or say so plainly.
 At the end, tell them here in two or three short sentences what you have done and what you do from now on.";
@@ -86,11 +88,10 @@ When {person} writes here, they want something about this time changed. If it sh
 of the task with change_schedule as well.";
 
 impl Agents {
-    /// Whether this person has this task and it is not paused.
-    pub async fn is_on(&self, user: Uuid, task: Uuid) -> bool {
-        let Some(account) = self.opened().into_iter().find(|account| account.is_of(user)) else { return false };
-        let is_on = sqlx::query_scalar("select enabled from schedules where id = $1").bind(task);
-        is_on.fetch_optional(&account.books.pool).await.ok().flatten().unwrap_or(false)
+    /// A task of this person, without what it did. None if it is gone.
+    pub async fn task(&self, user: Uuid, person: Uuid, id: Uuid) -> anyhow::Result<Option<Schedule>> {
+        let account = self.account(user, person).await?;
+        Ok(timer::one(&account, id).await?)
     }
 }
 

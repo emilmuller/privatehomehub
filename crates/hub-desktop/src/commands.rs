@@ -4,6 +4,7 @@ use gpui_kit::{Action, App, KeyBinding, Window, actions};
 use hub_app::{
     Account, bring_back, close_tab, new_tab, next_tab, save_windows, show_twice, stay_on_top, tab_to_window, undo,
 };
+use hub_ui::main_key;
 use serde::Deserialize;
 
 use crate::{desk, dock, search, sections::creates, shortcuts};
@@ -36,13 +37,6 @@ actions!(
 #[action(namespace = app, no_json)]
 pub struct Go(pub usize);
 
-/// With the key that shortcuts begin with: Command on a Mac and Ctrl elsewhere.
-macro_rules! main_key {
-    ($key:literal) => {
-        if cfg!(target_os = "macos") { concat!("cmd-", $key) } else { concat!("ctrl-", $key) }
-    };
-}
-
 /// The keys for the things on Home, in their order.
 const PLACES: [&str; 9] = [
     main_key!("1"),
@@ -55,15 +49,6 @@ const PLACES: [&str; 9] = [
     main_key!("8"),
     main_key!("9"),
 ];
-
-/// How this system writes a shortcut.
-pub fn keys(windows: &str) -> String {
-    if cfg!(target_os = "macos") {
-        windows.replace("Ctrl+", "⌘").replace("Shift+", "⇧").replace("Alt+", "⌥")
-    } else {
-        windows.to_owned()
-    }
-}
 
 pub fn init(cx: &mut App) {
     let mut bindings = vec![

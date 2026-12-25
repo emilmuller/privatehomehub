@@ -19,13 +19,12 @@ use hub_client::{
         View, Wish,
     },
     protocol::{
-        Bytes, HubLink, ProblemCode,
+        Audience, Bytes, HubLink, ProblemCode,
         ai::*,
-        calendar::{Audience, DeleteEvent, EventDetails, Scope},
+        calendar::{DeleteEvent, EventDetails, Scope},
         chats::{Chat, JoinCall, NewPosition, NewSignal, SealedPosition, SealedSignal},
         meet::{Decision, NewGuestLink},
         screens::Touch,
-        wiki::WikiOf,
     },
 };
 use uuid::Uuid;
@@ -146,7 +145,7 @@ async fn a_group_and_people_who_come_and_go() {
     let folder = tempfile::tempdir().unwrap();
     let (emil, anna) = family(&hub).await;
     let leo = emil.add_person("Leo").await.unwrap();
-    let link: HubLink = emil.invite(leo.id).await.unwrap().link.parse().unwrap();
+    let link: HubLink = emil.invite(leo.id, false).await.unwrap().link.parse().unwrap();
     let leo = FoundHub::from_link(&link).await.unwrap().sign_up(&link, form("leo", "Leo", "a dinosaur")).await.unwrap();
     let emil = Person::open(&emil, folder.path()).await;
     let anna = Person::open(&anna, folder.path()).await;
@@ -392,7 +391,7 @@ async fn the_ai_is_a_member_like_any_other() {
     .await;
     let asked = |text: &str| seen.lock().unwrap().iter().filter(|seen| seen.contains(text)).count();
     let leo = emil.add_person("Leo").await.unwrap();
-    let link: HubLink = emil.invite(leo.id).await.unwrap().link.parse().unwrap();
+    let link: HubLink = emil.invite(leo.id, false).await.unwrap().link.parse().unwrap();
     let leo = FoundHub::from_link(&link).await.unwrap().sign_up(&link, form("leo", "Leo", "a dinosaur")).await.unwrap();
     let emil = Person::open(&emil, folder.path()).await;
     let anna = Person::open(&anna, folder.path()).await;
@@ -519,7 +518,7 @@ async fn what_matters_in_a_chat_is_kept_until_somebody_takes_it_back() {
     .await;
     let asked = || seen.lock().unwrap().iter().filter(|seen| seen.contains("What is worth keeping")).count();
     let leo = emil.add_person("Leo").await.unwrap();
-    let link: HubLink = emil.invite(leo.id).await.unwrap().link.parse().unwrap();
+    let link: HubLink = emil.invite(leo.id, false).await.unwrap().link.parse().unwrap();
     let leo = FoundHub::from_link(&link).await.unwrap().sign_up(&link, form("leo", "Leo", "a dinosaur")).await.unwrap();
     let emil = Person::open(&emil, folder.path()).await;
     let anna = Person::open(&anna, folder.path()).await;
@@ -564,10 +563,10 @@ async fn what_matters_in_a_chat_is_kept_until_somebody_takes_it_back() {
     let shown = kept(&emil.chats.view().borrow(), chat);
     assert_eq!(shown[0].0, nuts);
     let of_both = [("Anna is allergic to nuts".to_owned(), "Anna".to_owned(), true)];
-    assert_eq!(memos(&emil.session, WikiOf::Mine).await, of_both);
-    assert_eq!(memos(&anna.session, WikiOf::Mine).await, of_both);
-    assert_eq!(memos(&leo, WikiOf::Mine).await, []);
-    assert_eq!(memos(&leo, WikiOf::Home).await, []);
+    assert_eq!(memos(&emil.session, Audience::Private).await, of_both);
+    assert_eq!(memos(&anna.session, Audience::Private).await, of_both);
+    assert_eq!(memos(&leo, Audience::Private).await, []);
+    assert_eq!(memos(&leo, Audience::Home).await, []);
     // Everything is looked at once.
     assert_eq!(asked(), 1);
     hub.running.chat_ai().look_over(chat).await.unwrap();
@@ -580,14 +579,14 @@ async fn what_matters_in_a_chat_is_kept_until_somebody_takes_it_back() {
     sees_kept(None).await;
     let is_gone = async || {
         for _ in 0..100 {
-            if memos(&emil.session, WikiOf::Mine).await.is_empty()
-                && memos(&anna.session, WikiOf::Mine).await.is_empty()
+            if memos(&emil.session, Audience::Private).await.is_empty()
+                && memos(&anna.session, Audience::Private).await.is_empty()
             {
                 return;
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        panic!("it is still there: {:?}", memos(&anna.session, WikiOf::Mine).await);
+        panic!("it is still there: {:?}", memos(&anna.session, Audience::Private).await);
     };
     is_gone().await;
 
@@ -643,7 +642,7 @@ async fn files_are_only_for_the_chat() {
 
     // Somebody else in the same home finds nothing, not even with the key.
     let leo = emil.session.add_person("Leo").await.unwrap();
-    let link: HubLink = emil.session.invite(leo.id).await.unwrap().link.parse().unwrap();
+    let link: HubLink = emil.session.invite(leo.id, false).await.unwrap().link.parse().unwrap();
     let leo = FoundHub::from_link(&link).await.unwrap().sign_up(&link, form("leo", "Leo", "a dinosaur")).await.unwrap();
     assert_eq!(common::refusal(leo.chat_file(chat, &sent).await.unwrap_err()), ProblemCode::NotFound);
     assert!(leo.send_chat_bytes(chat, "spam".into()).await.is_err());
@@ -733,7 +732,7 @@ async fn sharing_where_somebody_is() {
     let folder = tempfile::tempdir().unwrap();
     let (emil, anna) = family(&hub).await;
     let leo = emil.add_person("Leo").await.unwrap();
-    let link: HubLink = emil.invite(leo.id).await.unwrap().link.parse().unwrap();
+    let link: HubLink = emil.invite(leo.id, false).await.unwrap().link.parse().unwrap();
     let leo = FoundHub::from_link(&link).await.unwrap().sign_up(&link, form("leo", "Leo", "a dinosaur")).await.unwrap();
     let emil = Person::open(&emil, folder.path()).await;
     let anna = Person::open(&anna, folder.path()).await;
@@ -921,7 +920,7 @@ async fn links_for_guests_follow_the_calendar() {
     let (emil, anna) = family(&hub).await;
     let emil = Person::open(&emil, folder.path()).await;
     let calendars = emil.session.calendars().await.unwrap();
-    let calendar = calendars.iter().find(|it| it.audience == Audience::Family).unwrap().id;
+    let calendar = calendars.iter().find(|it| it.audience == Audience::Home).unwrap().id;
 
     // The event can be there before the hub knows the chat.
     let chat = emil.chats.start(ChatKind::Group, "New kitchen", "", &[], false).unwrap();

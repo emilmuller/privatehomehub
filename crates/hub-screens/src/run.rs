@@ -5,6 +5,7 @@
 
 use std::{
     borrow::Cow,
+    collections::{BTreeSet, HashMap},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -26,7 +27,7 @@ use jiff::{Timestamp, ToSpan, ZonedDateTime, civil::Date, tz::TimeZone};
 use rquickjs::{CatchResultExt, Context, Ctx, Exception, Function, Runtime, context::EvalOptions};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
-use sqlx::{Connection, PgConnection};
+use sqlx::{Connection, PgConnection, postgres::types::Oid};
 use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
 
@@ -109,6 +110,8 @@ pub struct Result {
     pub brings: Brings,
     /// Whether [`Task::Rule`] had anything to put right.
     pub has_changed: bool,
+    /// The tables that it used, if somebody wanted to know that.
+    pub used: BTreeSet<String>,
 }
 
 /// A program that runs into the limits may be fine, and only the computer was busy.
@@ -125,12 +128,35 @@ pub async fn run(
     state: Map<String, Value>,
     task: Task,
 ) -> std::result::Result<Result, ScreenError> {
+    go(reach, code, viewer, state, task, false).await
+}
+
+/// Runs it once, and has PostgreSQL say which tables it used. That is so whatever the program looks like: it can put the
+/// name of a table together from pieces, or have a function read it.
+pub(crate) async fn run_watched(
+    reach: Reach<'_>,
+    code: &str,
+    viewer: &Viewer,
+    state: Map<String, Value>,
+    task: Task,
+) -> std::result::Result<Result, ScreenError> {
+    go(reach, code, viewer, state, task, true).await
+}
+
+async fn go(
+    reach: Reach<'_>,
+    code: &str,
+    viewer: &Viewer,
+    state: Map<String, Value>,
+    task: Task,
+    watched: bool,
+) -> std::result::Result<Result, ScreenError> {
     let about = about(viewer, reach.family.is_none(), &state);
     let task = Arc::new(task);
     let mut tries = 0;
     loop {
         tries += 1;
-        match once(reach, code, &about, &task).await {
+        match once(reach, code, &about, &task, watched).await {
             Err(Failure::Home(problem)) if problem.is_disconnect() && tries < TRIES => {}
             Err(Failure::Home(problem)) => {
                 let is_away = problem.is_disconnect();
@@ -190,6 +216,7 @@ pub struct Seen {
     pub has_changed: bool,
     /// What somebody did went well, but showing how things are after it did not. Then nothing is kept of it.
     pub unshown: Option<String>,
+    pub used: BTreeSet<String>,
 }
 
 impl Task {
@@ -198,7 +225,13 @@ impl Task {
     }
 }
 
-async fn once(reach: Reach<'_>, code: &str, about: &Value, task: &Arc<Task>) -> std::result::Result<Seen, Failure> {
+async fn once(
+    reach: Reach<'_>,
+    code: &str,
+    about: &Value,
+    task: &Arc<Task>,
+    watched: bool,
+) -> std::result::Result<Seen, Failure> {
     let changes = task.changes();
     let mut own = open(reach.own).await?;
     let mut family = match reach.family {
@@ -210,7 +243,18 @@ async fn once(reach: Reach<'_>, code: &str, about: &Value, task: &Arc<Task>) -> 
         Some(family) => Some(family.begin_with("begin read only").await?),
         None => None,
     };
-    let (seen, orders) = serve(&mut own_tx, family_tx.as_deref_mut(), reach.house, code, about, task).await?;
+    let mut before = Vec::new();
+    if watched {
+        before.push(looks_at_tables(&mut own_tx).await?);
+        if let Some(family) = family_tx.as_deref_mut() {
+            before.push(looks_at_tables(family).await?);
+        }
+    }
+    let (mut seen, orders) = serve(&mut own_tx, family_tx.as_deref_mut(), reach.house, code, about, task).await?;
+    let used_by = std::iter::once(&mut *own_tx).chain(family_tx.as_deref_mut());
+    for (connection, before) in used_by.zip(&before) {
+        seen.used.extend(used(connection, before).await?);
+    }
     if changes && !matches!(**task, Task::Try(_)) && seen.refused.is_none() && seen.unshown.is_none() {
         // First, because if a door is blocked nothing else should look as if it were open.
         for (device, command) in orders {
@@ -256,8 +300,9 @@ pub(crate) async fn still_works(
 fn about(viewer: &Viewer, shared: bool, state: &Map<String, Value>) -> Value {
     let now = Timestamp::now();
     json!({
-        // A rule for everyone runs for nobody in particular.
-        "me": (!viewer.id.is_nil()).then(|| json!({ "id": viewer.id, "name": viewer.name })),
+        // A rule for everyone runs for nobody in particular. Somebody from another home has a name, but is nobody here.
+        "me": (!viewer.name.is_empty())
+            .then(|| json!({ "id": (!viewer.id.is_nil()).then_some(viewer.id), "name": viewer.name })),
         "today": now.to_zoned_datetime(viewer.zone.clone()).date().to_string(),
         "now": now.to_string(),
         "shared": shared,
@@ -368,6 +413,38 @@ async fn things_to_try(connection: &mut PgConnection, place: &str) -> std::resul
         }));
     }
     Ok(found)
+}
+
+/// How often this connection has looked at each table. It counts on until PostgreSQL has written down what was before.
+async fn looks_at_tables(connection: &mut PgConnection) -> std::result::Result<HashMap<Oid, i64>, Trouble> {
+    const LOOKS: &str = "
+        select relid, coalesce(seq_scan, 0) + coalesce(idx_scan, 0) from pg_stat_xact_user_tables
+        where seq_scan > 0 or idx_scan > 0";
+    Ok(sqlx::query_as(LOOKS).fetch_all(connection).await?.into_iter().collect())
+}
+
+/// The tables that were used since the beginning of the transaction. A lock on each of them stays until the end. What
+/// went wrong and was taken back leaves none, but still counts as a look.
+async fn used(
+    connection: &mut PgConnection,
+    before: &HashMap<Oid, i64>,
+) -> std::result::Result<BTreeSet<String>, Trouble> {
+    // Those of PostgreSQL itself at the end say how tables look, and not what is in them. This query needs some. And
+    // whatever changes a row looks up what the search leaves out.
+    const USED: &str = "
+        select distinct case when c.relnamespace <> 'public'::regnamespace then c.oid::regclass::text
+            else coalesce(root.relname, c.relname)::text end
+        from pg_class c left join pg_class root on root.oid = pg_partition_root(c.oid)
+        where c.relkind in ('r', 'p', 'f', 'm') and (
+            c.oid = any($1)
+            or c.oid in (select l.relation from pg_locks l where l.pid = pg_backend_pid() and l.locktype = 'relation')
+        ) and c.relnamespace <> 'pg_toast'::regnamespace and c.oid is distinct from to_regclass('hub.unsearched')
+        and not (c.relnamespace = 'pg_catalog'::regnamespace and c.relname in (
+            'pg_class', 'pg_namespace', 'pg_index', 'pg_attribute', 'pg_type', 'pg_enum', 'pg_range', 'pg_database'))";
+    let now = looks_at_tables(connection).await?;
+    let looked: Vec<Oid> =
+        now.iter().filter(|(table, looks)| before.get(table) != Some(looks)).map(|(t, _)| *t).collect();
+    Ok(sqlx::query_scalar(USED).bind(looked).fetch_all(connection).await?.into_iter().collect())
 }
 
 /// How many rows were written since the beginning of the transaction.

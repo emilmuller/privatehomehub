@@ -6,7 +6,8 @@
 use std::collections::{HashMap, HashSet};
 
 use hub_protocol::{
-    calendar::{Audience, CalendarContent, CalendarDetails, Imported},
+    Audience,
+    calendar::{CalendarContent, CalendarDetails, Imported},
     colors,
 };
 use uuid::Uuid;
@@ -34,8 +35,8 @@ impl Calendars {
     pub(crate) async fn drop_copies(&self, viewer: Uuid, connected: &Store, calendar: Uuid) -> Result<()> {
         let rows = connected.events_of(calendar).await?;
         let names: HashSet<String> = rows.iter().filter(|row| row.series_id.is_none()).map(ics::uid).collect();
-        let mut stores = vec![Store::open(self.private.open(viewer).await?.home, Audience::OnlyMe).await?];
-        if connected.audience == Audience::Family {
+        let mut stores = vec![Store::open(self.private.open(viewer).await?.home, Audience::Private).await?];
+        if connected.audience == Audience::Home {
             stores.push(connected.clone());
         }
         for store in stores {
@@ -80,7 +81,7 @@ impl Calendars {
                 store.add_calendar(check_calendar(details)?).await?.id
             }
         };
-        debug_assert_eq!(store.audience, Audience::OnlyMe);
+        debug_assert_eq!(store.audience, Audience::Private);
         for row in &mut file.rows {
             row.calendar_id = calendar;
         }

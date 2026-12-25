@@ -10,7 +10,7 @@ use std::{
 };
 
 use data_encoding::HEXLOWER;
-use hub_client::protocol::{Destination, FileKind, Space, TreeItem};
+use hub_client::protocol::{Audience, Destination, FileKind, TreeItem};
 use jiff::tz::TimeZone;
 use uuid::Uuid;
 
@@ -19,10 +19,10 @@ use uuid::Uuid;
 pub enum Node {
     /// The folder itself.
     Root,
-    Files(Space),
-    Photos(Space),
+    Files(Audience),
+    Photos(Audience),
     /// Photos that are in no folder, by the month they were taken in.
-    Month(Space, i16, i8),
+    Month(Audience, i16, i8),
     /// A file or folder on the hub.
     Item(Uuid),
 }
@@ -32,7 +32,7 @@ impl Node {
     pub fn destination(self, items: &HashMap<Uuid, TreeItem>) -> Option<Destination> {
         match self {
             // Sharing something by mistake is worse than not sharing it.
-            Self::Root => Some(Destination { space: Space::Private, parent: None }),
+            Self::Root => Some(Destination { space: Audience::Private, parent: None }),
             Self::Files(space) | Self::Photos(space) | Self::Month(space, ..) => {
                 Some(Destination { space, parent: None })
             }
@@ -51,9 +51,9 @@ impl Node {
 
 impl fmt::Display for Node {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let name = |space: &Space| match space {
-            Space::Household => "household",
-            Space::Private => "private",
+        let name = |space: &Audience| match space {
+            Audience::Home => "household",
+            Audience::Private => "private",
         };
         match self {
             Self::Root => write!(f, "root"),
@@ -72,8 +72,8 @@ impl FromStr for Node {
         let mut words = text.split(' ');
         let kind = words.next();
         let mut space = || match words.next() {
-            Some("household") => Ok(Space::Household),
-            Some("private") => Ok(Space::Private),
+            Some("household") => Ok(Audience::Home),
+            Some("private") => Ok(Audience::Private),
             _ => Err(()),
         };
         Ok(match kind {
@@ -152,10 +152,10 @@ pub struct Spot {
 }
 
 const TOPS: [(Node, &str); 4] = [
-    (Node::Files(Space::Household), "For everyone"),
-    (Node::Files(Space::Private), "Only me"),
-    (Node::Photos(Space::Household), "Photos for everyone"),
-    (Node::Photos(Space::Private), "Photos only for me"),
+    (Node::Files(Audience::Home), "For everyone"),
+    (Node::Files(Audience::Private), "Only me"),
+    (Node::Photos(Audience::Home), "Photos for everyone"),
+    (Node::Photos(Audience::Private), "Photos only for me"),
 ];
 
 /// Where everything belongs.
@@ -314,9 +314,9 @@ mod tests {
     fn tags_can_be_read_back() {
         for node in [
             Node::Root,
-            Node::Files(Space::Household),
-            Node::Photos(Space::Private),
-            Node::Month(Space::Household, 2026, 12),
+            Node::Files(Audience::Home),
+            Node::Photos(Audience::Private),
+            Node::Month(Audience::Home, 2026, 12),
             Node::Item(Uuid::from_u128(7)),
         ] {
             for content in [None, Some(Print([9; 32]))] {

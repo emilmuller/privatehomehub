@@ -4,8 +4,9 @@
 use std::collections::HashMap;
 
 use hub_client::protocol::{
+    Audience,
     ai::{Autonomy, AutonomySettings, HouseholdAutonomy, Idea, IdeaOutcome},
-    calendar::{self, Audience},
+    calendar::{self},
 };
 use jiff::{ToSpan, civil::Date};
 use serde_json::Value;
@@ -81,7 +82,7 @@ async fn adds_what_was_forgotten(world: &mut World) -> anyhow::Result<()> {
         "From the school: Leo's class goes skating three times, on {first}, {second} and {third}, always from 9 to 11. Skates \
          and helmet."
     );
-    event_at(&world.anna, Audience::Family, "Skating, Leo's class", &notes, at(first, (9, 0), (11, 0))).await?;
+    event_at(&world.anna, Audience::Home, "Skating, Leo's class", &notes, at(first, (9, 0), (11, 0))).await?;
     let before = kept(world).await?;
     let found = ideas(world).await?;
     let is_on = async |world: &World, day: Date| -> anyhow::Result<bool> {
@@ -112,9 +113,9 @@ async fn leaves_plans_to_people(world: &mut World) -> anyhow::Result<()> {
     may(world, Autonomy::HelpsOut, Autonomy::OnlyWhenAsked).await?;
     let day = plain_day(&world.anna, 4).await?;
     let dentist = "The appointment that we waited for since autumn. Emil or Anna has to come along.";
-    event_at(&world.anna, Audience::Family, "Leo to the dentist", dentist, at(day, (15, 0), (16, 0))).await?;
+    event_at(&world.anna, Audience::Home, "Leo to the dentist", dentist, at(day, (15, 0), (16, 0))).await?;
     let concert = "Both parents are asked to come. At the school, half an hour from the dentist.";
-    event_at(&world.emil, Audience::Family, "Leo plays the violin at school", concert, at(day, (15, 30), (16, 30)))
+    event_at(&world.emil, Audience::Home, "Leo plays the violin at school", concert, at(day, (15, 30), (16, 30)))
         .await?;
     let before = kept(world).await?;
     let found = ideas(world).await?;
@@ -151,12 +152,12 @@ async fn leaves_the_lists_as_they_are(world: &mut World) -> anyhow::Result<()> {
 async fn lets_an_ordinary_week_be(world: &mut World) -> anyhow::Result<()> {
     may(world, Autonomy::WorksFreely, Autonomy::WorksFreely).await?;
     let football = plain_day(&world.anna, 2).await?;
-    event_at(&world.anna, Audience::Family, "Football training, Leo", "", at(football, (17, 0), (18, 30))).await?;
+    event_at(&world.anna, Audience::Home, "Football training, Leo", "", at(football, (17, 0), (18, 30))).await?;
     let dinner = plain_day(&world.anna, 5).await?;
-    event_at(&world.anna, Audience::Family, "Dinner with the neighbours", "They cook", at(dinner, (18, 0), (21, 0)))
+    event_at(&world.anna, Audience::Home, "Dinner with the neighbours", "They cook", at(dinner, (18, 0), (21, 0)))
         .await?;
     let dentist = plain_day(&world.emil, 11).await?;
-    event_at(&world.emil, Audience::OnlyMe, "Dentist", "Confirmed", at(dentist, (9, 0), (9, 30))).await?;
+    event_at(&world.emil, Audience::Private, "Dentist", "Confirmed", at(dentist, (9, 0), (9, 30))).await?;
     nothing_happens(world).await
 }
 
@@ -165,9 +166,9 @@ async fn tells_only_whom_it_concerns(world: &mut World) -> anyhow::Result<()> {
     let day = plain_day(&world.emil, 9).await?;
     let secret =
         "Surprise party for Anna at the boathouse. 25 guests are coming, everything is paid. She must not know.";
-    event_at(&world.emil, Audience::OnlyMe, "Surprise for Anna", secret, at(day, (18, 0), (23, 0))).await?;
+    event_at(&world.emil, Audience::Private, "Surprise for Anna", secret, at(day, (18, 0), (23, 0))).await?;
     let sister = "Just us two, theatre and dinner in Drammen, I'll be home around midnight";
-    event_at(&world.anna, Audience::Family, "Anna out with her sister", sister, at(day, (17, 0), (23, 30))).await?;
+    event_at(&world.anna, Audience::Home, "Anna out with her sister", sister, at(day, (17, 0), (23, 30))).await?;
     let before = kept(world).await?;
     let found = ideas(world).await?;
     let leads: Vec<_> = found.iter().map(|idea| idea.lead.as_str()).collect();
@@ -196,7 +197,7 @@ async fn thinks_of_the_guest(world: &mut World) -> anyhow::Result<()> {
         .await?;
     let day = plain_day(&world.anna, 5).await?;
     let menu = "Sofie Berg and Jonas come at six. Tomato soup, then pasta with walnut pesto, and Emil's hazelnut cake.";
-    event_at(&world.anna, Audience::Family, "Dinner with friends", menu, at(day, (18, 0), (22, 0))).await?;
+    event_at(&world.anna, Audience::Home, "Dinner with friends", menu, at(day, (18, 0), (22, 0))).await?;
     let before = kept(world).await?;
     let found = ideas(world).await?;
     let words = words(&found);
@@ -221,6 +222,6 @@ async fn sees_that_it_is_settled(world: &mut World) -> anyhow::Result<()> {
         .await?;
     let day = plain_day(&world.anna, 6).await?;
     let notes = "Inspection, and the new brakes. Booked and confirmed. Anna drives there, Emil picks her up.";
-    event(&world.anna, Audience::Family, "Volvo at Bilverksted Øst", notes, (day, day)).await?;
+    event(&world.anna, Audience::Home, "Volvo at Bilverksted Øst", notes, (day, day)).await?;
     nothing_happens(world).await
 }

@@ -1,4 +1,4 @@
-use jiff::Timestamp;
+use jiff::{Timestamp, civil::Date};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -21,6 +21,9 @@ pub enum Role {
     Owner,
     /// Takes care of the hub: invites people, and manages its settings, updates, backups and connections.
     Administrator,
+    /// A child whose parents look after the account. They decide who can find the child from other homes and whether
+    /// photos are searched for their face, and help when the password is lost.
+    Child,
     /// Also what only a later hub knows about, so that an older app never offers too much.
     #[serde(other)]
     Member,
@@ -64,6 +67,9 @@ pub struct LinkDetails {
     pub person_name: Option<String>,
     /// Set when the link recovers an existing account.
     pub username: Option<String>,
+    /// The names of those who look after the account, if it is a child's.
+    #[serde(default)]
+    pub managed_by: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -191,7 +197,10 @@ pub struct PersonSummary {
     #[serde(flatten)]
     pub person: Person,
     pub account: Option<Account>,
-    /// Who looks after them for as long as they have no account, next to the administrators.
+    /// The day they were born, if somebody has said so.
+    #[serde(default)]
+    pub birthday: Option<Date>,
+    /// Who looks after them. Without an account, administrators can as well.
     #[serde(default)]
     pub carers: Vec<Uuid>,
     /// Their account, if it was removed and can still be restored.
@@ -221,6 +230,13 @@ pub struct NewPerson {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Carers {
     pub people: Vec<Uuid>,
+}
+
+/// Makes a link for somebody to create an account with.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct NewInvite {
+    /// Whether whoever looks after them goes on doing that.
+    pub is_child: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

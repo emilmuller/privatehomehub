@@ -16,6 +16,7 @@ pub fn area(id: &str) -> (Icon, &'static str) {
         "calendar" | "calendars" => (Icon::Calendar, "Calendar"),
         "photos" => (Icon::Photos, "Photos"),
         "files" => (Icon::Folder, "Files"),
+        "screens" => (Icon::Named("screen"), "Page"),
         "posts" => (Icon::Named("posts"), "Posts"),
         "chats" | "messages" => (Icon::Named("messages"), "Messages"),
         _ => (Icon::Link, "Shared"),
@@ -60,7 +61,7 @@ pub fn who_is_found(
             // One below the other, whatever they say.
             div().w(px(144.)).child(switch).into_any_element()
         } else {
-            let words = if on { "Visible" } else { "Chose to be hidden" };
+            let words = if on { "Visible" } else { "Hidden" };
             div().text_caption(&style).text_color(style.colors.text_secondary).child(words).into_any_element()
         };
         Some(

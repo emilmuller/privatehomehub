@@ -5,13 +5,18 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     Animation, AnimationExt, AnyElement, Context, Div, Entity, Pixels, SharedString, Window, div, px, relative,
 };
-use hub_client::{Hub, protocol::LinkPurpose};
+use hub_client::{
+    Hub,
+    protocol::{LinkDetails, LinkPurpose},
+};
 use hub_ui::{
     ActiveStyle, AssistantIcon, Avatar, Button, CodeField, Door, Field, Icon, Kind, Link, Notice, Portrait, StyledText,
     TitleBar, Tone, by_night, has_scene, logo,
     motion::{ARRIVE, Rise},
     on_photo, progress_ring, sheet, smooth, switch,
 };
+
+use hub_app::words::and;
 
 use super::{Ask, Step, Strength, Welcome};
 use crate::{
@@ -164,7 +169,7 @@ impl Welcome {
                         ("Choose a new password".to_owned(), format!("For {who} at {}.", hub.info().name))
                     }
                 };
-                self.account(details.purpose, title, text, cx)
+                self.account(details, title, text, cx)
             }
             Step::SignIn { hub, who } => self.sign_in(hub.info().name.clone(), who.as_ref(), cx),
             Step::Code { hub, who } => self.ask_code(&hub.info().name, &who.person, cx),
@@ -350,9 +355,21 @@ impl Welcome {
             )
     }
 
-    fn account(&self, purpose: LinkPurpose, title: String, text: String, cx: &mut Context<Self>) -> Div {
+    fn account(&self, details: &LinkDetails, title: String, text: String, cx: &mut Context<Self>) -> Div {
         let asks = self.asks();
-        let action = if purpose == LinkPurpose::Recover { "Save and sign in" } else { "Create account" };
+        let action = if details.purpose == LinkPurpose::Recover { "Save and sign in" } else { "Create account" };
+        let first_names: Vec<_> = details.managed_by.iter().filter_map(|name| name.split_whitespace().next()).collect();
+        let managers = and(&first_names);
+        let (managed, lost) = match &managers {
+            None => (None, "Nobody can recover your password for you, so keep it safe.".to_owned()),
+            Some(managers) => (
+                Some(Notice::new(Tone::Info, format!("Managed by {managers}")).text(
+                    "They can change your profile, sign out your devices, reset your password, and decide who in \
+                     other homes can contact you.",
+                )),
+                format!("If you forget your password, ask {managers}."),
+            ),
+        };
         column()
             .child(heading(title, text, cx))
             .child(self.notice(cx))
@@ -381,8 +398,9 @@ impl Welcome {
                     )),
             )
             .child(self.next_time(cx))
+            .children(managed)
             .child(self.go_on(action, cx))
-            .child(div().text_caption(&cx.style()).child("Nobody can recover your password for you, so keep it safe."))
+            .child(div().text_caption(&cx.style()).child(lost))
     }
 
     fn assistant(&self, cx: &mut Context<Self>) -> Div {
@@ -455,7 +473,10 @@ impl Welcome {
             .child(smooth("help").in_gap(GAP).children(self.shows_help.then(|| {
                 let command = "homehub-server recover USERNAME";
                 Notice::new(Tone::Info, "You need a reset link")
-                    .text("The hub's owner can create one by running this command on the hub's computer:")
+                    .text(
+                        "If someone manages your account, they can create one under “People”. Otherwise, the hub's \
+                         owner can run this command on the hub's computer:",
+                    )
                     .child(
                         div()
                             .pt(px(6.))

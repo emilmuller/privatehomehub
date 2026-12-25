@@ -15,11 +15,13 @@ pub const HOMES: &str = "homes";
 /// The area of what homes share that says who can be found, see [`HomeShare::area`].
 pub const PEOPLE: &str = "people";
 
-/// What the list of shares calls calendars, albums, and folders and files. Homes tell each other of changes by the same
+/// What the list of shares calls calendars, albums, folders and files, and pages. Homes tell each other of changes by the same
 /// words.
 pub const CALENDARS: &str = "calendars";
 pub const ALBUMS: &str = "photos";
 pub const FILES: &str = "files";
+/// Pages that the assistant builds.
+pub const SCREENS: &str = "screens";
 
 /// How long an invitation can be used.
 pub const INVITATION_DAYS: i64 = 7;
@@ -147,6 +149,10 @@ pub struct SharedWith {
     /// The person who shared it.
     pub by: Option<Uuid>,
     pub since: Timestamp,
+    /// Whether it shows more now than when it was shared, such as a page that reads something else too. The other home
+    /// does not see it until somebody shares it again.
+    #[serde(default)]
+    pub shows_more: bool,
 }
 
 /// Lets another home see something, or changes what it can do with it.

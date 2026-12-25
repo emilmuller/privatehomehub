@@ -32,7 +32,6 @@ mod side;
 mod special;
 mod tasks;
 mod ticks;
-mod tint;
 mod week;
 mod who;
 mod words;
@@ -41,7 +40,7 @@ mod world;
 use std::rc::Rc;
 
 pub use element::element;
-use hub_app::{Part, Section};
+use hub_app::{Part, Section, tint};
 use hub_ui::Icon;
 use jiff::{ZonedDateTime, tz::TimeZone};
 pub use on_home::upcoming;

@@ -7,7 +7,7 @@ use gpui_kit::{
 use hub_app::{Account, Loaded, failure, online, words};
 use hub_client::{
     Error, Session,
-    protocol::{Deed, DeedKind, KeepsOrder, Space},
+    protocol::{Audience, Deed, DeedKind, KeepsOrder},
 };
 use hub_ui::{ActiveStyle, Button, Icon, Kind, Notice, StyledText, Tone, smooth, switch};
 use uuid::Uuid;
@@ -94,8 +94,8 @@ impl Order {
         let keeps = self.keeps.ready().into_iter().flatten().map(|keeps| {
             let space = keeps.space;
             let (id, words) = match space {
-                Space::Household => ("order-household", "Shared photos"),
-                Space::Private => ("order-private", "Private photos"),
+                Audience::Home => ("order-household", "Shared photos"),
+                Audience::Private => ("order-private", "Private photos"),
             };
             let this = cx.entity().downgrade();
             switch(id, words, keeps.on, cx, move |on, _, cx| {
@@ -118,7 +118,7 @@ impl Order {
         let (icon, title) = told(deed);
         let id = deed.id;
         let undone = deed.undone;
-        let private = if deed.space == Space::Private { ", private" } else { "" };
+        let private = if deed.space == Audience::Private { ", private" } else { "" };
         let (words, sign) = if undone { ("Redo", Icon::Repeat) } else { ("Undo", Icon::Undo) };
         let button = Button::new(SharedString::from(format!("undo-{id}")), words)
             .icon(sign)

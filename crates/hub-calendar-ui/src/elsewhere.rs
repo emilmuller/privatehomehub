@@ -8,6 +8,7 @@ use hub_app::{Account, Loaded, failure, online};
 use hub_client::{
     Error, Session, SignInFor,
     protocol::{
+        Audience,
         accounts::{FinishSignIn, NewAccount, Service, SignIn},
         calendar::*,
         colors,
@@ -127,7 +128,7 @@ impl Elsewhere {
             typed,
             name,
             // Somebody's own account is their own business until they say otherwise.
-            audience: Audience::OnlyMe,
+            audience: Audience::Private,
             leaving: None,
             busy: false,
             trouble: None,
@@ -411,13 +412,13 @@ impl Elsewhere {
 
     fn who(&self, cx: &mut Context<Self>) -> AnyElement {
         let pick = cx.listener(|this, index: &usize, _, cx| {
-            this.audience = [Audience::OnlyMe, Audience::Family][*index];
+            this.audience = [Audience::Private, Audience::Home][*index];
             cx.notify();
         });
         Choice::new(
             "audience",
             vec!["Private".into(), "Everyone at home".into()],
-            Some(usize::from(self.audience == Audience::Family)),
+            Some(usize::from(self.audience == Audience::Home)),
         )
         .label("Visible to")
         .width(px(190.))

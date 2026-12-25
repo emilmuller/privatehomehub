@@ -107,6 +107,7 @@ async fn homes_connect_and_see_what_people_share() {
         label: "Surprise party",
         by: anna.me().await.unwrap().user_id,
         is_open: false,
+        shows: &[],
         access: Access::Read,
     };
     homes.share(here, secret).await.unwrap();

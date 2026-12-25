@@ -5,7 +5,7 @@ use std::{collections::HashMap, time::Duration};
 
 use gpui_kit::{AnyElement, App, Global, Pixels, SharedString, Task, Window, WindowId, px};
 use hub_client::{Error, Session};
-use hub_ui::{Button, Icon, passing};
+use hub_ui::{Button, Icon, passing, shortcut};
 
 use crate::{Account, failure, online, windows::last_window};
 
@@ -129,11 +129,7 @@ pub(crate) fn line(window: &Window, cx: &App) -> Option<AnyElement> {
     }
     let button = line
         .can_undo
-        .then(|| Button::new("undo", "Undo").icon(Icon::Undo).hint(undo_keys()).on_click(|_, _, cx| undo(cx)));
+        .then(|| Button::new("undo", "Undo").icon(Icon::Undo).hint(shortcut("Ctrl+Z")).on_click(|_, _, cx| undo(cx)));
     let clear = cx.try_global::<Clear>().and_then(|clear| clear.0.get(&line.window)).copied().unwrap_or(px(28.));
     Some(passing(("undo-line", line.id), line.words.clone(), button, clear + px(12.), cx))
-}
-
-fn undo_keys() -> &'static str {
-    if cfg!(target_os = "macos") { "⌘Z" } else { "Ctrl+Z" }
 }
