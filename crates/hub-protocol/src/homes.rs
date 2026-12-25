@@ -53,6 +53,9 @@ pub struct OtherHome {
     pub number: String,
     pub since: Timestamp,
     pub state: HomeState,
+    /// How the two hubs are connected right now.
+    #[serde(default)]
+    pub way: Option<Way>,
     /// Everybody there who can be found from here.
     pub people: Vec<PersonElsewhere>,
     /// What this home shares with it. What others share privately is left out.
@@ -60,6 +63,14 @@ pub struct OtherHome {
     /// What it shares with this home.
     #[serde(default)]
     pub received: Vec<Received>,
+}
+
+/// How everything gets from one hub to another. A relay cannot open any of it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "is")]
+pub enum Way {
+    Direct,
+    Relay { host: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

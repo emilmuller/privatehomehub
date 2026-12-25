@@ -424,7 +424,8 @@ impl Homes {
             }
             let state = told.insert((share.home, area.to_owned(), share.item), thing.state.clone());
             let is_touched = topics.is_none_or(|topics| thing.shows.iter().any(|one| topics.contains(one.as_str())));
-            if state.is_some_and(|state| state != thing.state || is_touched && !thing.shows.is_empty()) {
+            // The first time, nobody knows how it was when the other home asked for it.
+            if state.as_ref() != Some(&thing.state) || is_touched && !thing.shows.is_empty() {
                 self.tell(share.home, area);
             }
         }

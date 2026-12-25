@@ -1,4 +1,4 @@
-//! Which pages the apps show, what they are called and which ones are pinned to Home.
+//! Which pages the apps show, what they are called and in which order they are.
 //!
 //! What an owner changes for everyone is kept in the database of the family, and what somebody changes for themselves in
 //! their own. The apps get the family's changes with their own on top. Each change is a row that can be undone, and
@@ -86,15 +86,13 @@ impl Screens {
         Ok(all)
     }
 
-    /// Every page there is for somebody. Those pinned to Home come first, in their order, and the others by name. For the
-    /// AI, which cannot see the apps.
+    /// Every page there is for somebody, in their order. For the AI, which cannot see the apps.
     pub(crate) async fn pages(&self, asking: Asking) -> Result<Vec<ArrangedPage>, ScreenError> {
         let (arrangement, screens) = tokio::try_join!(self.arrangement(asking), self.list(asking))?;
         let page = |key: String, name: &str, about: &str, screen| ArrangedPage {
             name: arrangement.name(&key).unwrap_or(name).to_owned(),
             about: about.to_owned(),
             screen,
-            pinned: arrangement.is_pinned(&key),
             hidden: arrangement.is_hidden(&key),
             key,
         };
@@ -103,10 +101,7 @@ impl Screens {
         let made = made.map(|made| page(format!("{SCREEN}{}", made.id), &made.name, &made.about, Some(made.id)));
         let settings = page(SETTINGS.into(), SETTINGS_NAME, "appearance, notifications, the AI and the hub", None);
         let mut all: Vec<ArrangedPage> = own.chain(made).chain([settings]).collect();
-        let pinned = arrangement.pinned();
-        all.sort_by_cached_key(|page| {
-            (pinned.iter().position(|key| *key == page.key).unwrap_or(usize::MAX), page.name.to_lowercase())
-        });
+        all.sort_by_cached_key(|page| (arrangement.place(&page.key), page.name.to_lowercase()));
         Ok(all)
     }
 
@@ -131,17 +126,15 @@ impl Screens {
         let is_gone = |key: &str| key.starts_with(SCREEN) && name_of(key).is_none();
         // An app may not know yet that somebody has deleted a screen.
         changes.pages.retain(|key, _| !is_gone(key));
-        if let Some(order) = &mut changes.order {
-            order.retain(|key| !is_gone(key));
-        }
-        for key in changes.pages.keys().chain(changes.order.iter().flatten()) {
+        changes.order.retain(|key| !is_gone(key));
+        for key in changes.pages.keys().chain(&changes.order) {
             if name_of(key).is_none() {
                 return Err(ScreenError::Refused(format!("There is no page called “{key}”")));
             }
         }
         for (key, page) in &mut changes.pages {
             if key == SETTINGS && (page.hidden.is_some() || page.name.is_some() || page.icon.is_some()) {
-                return Err(ScreenError::Refused("Settings can be pinned to Home, but not hidden or renamed".into()));
+                return Err(ScreenError::Refused("Settings can be moved, but not hidden or renamed".into()));
             }
             if let Some(name) = &mut page.name {
                 *name = name.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -282,11 +275,11 @@ async fn arranged(home: &Home, whose: Audience) -> Result<Vec<Customization>, Sc
     let told = made.into_iter().filter_map(|made| {
         let changes: Arrangement = serde_json::from_value(made.changes).unwrap_or_default();
         // Only the last of many moves is one that can be seen. The one before it is back in the list once that is undone.
-        let is_a_move = changes.order.is_some() && changes.pages.is_empty() && !changes.reset;
+        let is_a_move = !changes.order.is_empty() && changes.pages.is_empty() && !changes.reset;
         if is_a_move && has_order && !made.is_undone {
             return None;
         }
-        has_order |= changes.order.is_some() && !made.is_undone;
+        has_order |= !changes.order.is_empty() && !made.is_undone;
         Some(Customization {
             id: made.id,
             screen: None,
@@ -316,7 +309,7 @@ fn title<'a>(changes: &Arrangement, name_of: impl Fn(&str) -> Option<&'a str>) -
     let mut pages = changes.pages.keys();
     match (pages.next(), pages.next()) {
         (Some(only), None) => name_of(only).unwrap_or("Pages"),
-        (None, _) if changes.order.is_some() => "Home",
+        (None, _) if !changes.order.is_empty() => "Home",
         _ => "Pages",
     }
 }
@@ -329,10 +322,6 @@ fn in_words<'a>(changes: &Arrangement, name_of: impl Fn(&str) -> Option<&'a str>
     }
     for (key, page) in &changes.pages {
         let name = name_of(key).unwrap_or_default();
-        words.extend(page.pinned.map(|pinned| match pinned {
-            true => format!("Pinned {name} to Home"),
-            false => format!("Unpinned {name} from Home"),
-        }));
         words.extend(page.hidden.map(|hidden| format!("{} {name}", if hidden { "Hid" } else { "Showed" })));
         words.extend(page.name.as_ref().map(|new| match new.is_empty() {
             true => format!("Reset the name of {name}"),
@@ -340,9 +329,8 @@ fn in_words<'a>(changes: &Arrangement, name_of: impl Fn(&str) -> Option<&'a str>
         }));
         words.extend(page.icon.as_ref().map(|_| format!("Changed the icon of {name}")));
     }
-    // A new pin comes with its place.
-    if changes.order.is_some() && changes.pages.values().all(|page| page.pinned.is_none()) {
-        words.push("Reordered the pinned pages".to_owned());
+    if !changes.order.is_empty() {
+        words.push("Reordered the pages".to_owned());
     }
     words.join(", ")
 }
@@ -356,11 +344,8 @@ mod tests {
         let changes = |text| serde_json::from_str::<Arrangement>(text).unwrap();
         let hidden = changes(r#"{"pages":{"posts":{"hidden":true},"mail":{"name":"Post"}}}"#);
         assert_eq!(in_words(&hidden, own_name), "Renamed Mail to Post, Hid Posts");
-        let pinned = changes(r#"{"pages":{"mail":{"pinned":true}},"order":["mail"]}"#);
-        assert_eq!(in_words(&pinned, own_name), "Pinned Mail to Home");
-        assert_eq!(title(&pinned, own_name), "Mail");
         let moved = changes(r#"{"order":["mail"]}"#);
-        assert_eq!(in_words(&moved, own_name), "Reordered the pinned pages");
+        assert_eq!(in_words(&moved, own_name), "Reordered the pages");
         assert_eq!(title(&moved, own_name), "Home");
         assert_eq!(in_words(&changes(r#"{"reset":true}"#), own_name), "Reset the pages");
     }

@@ -3,7 +3,7 @@ use std::{rc::Rc, time::Duration};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnimationExt, AnyElement, App, ClickEvent, ElementId, FontWeight, Hsla, MouseButton, Pixels, Point, Role,
-    SharedString, SpringAnimation, TimedTransformation, Transformation, Window, div, percentage, px, svg,
+    SharedString, Size, SpringAnimation, TimedTransformation, Transformation, Window, div, percentage, px, svg,
 };
 
 use crate::{
@@ -11,6 +11,7 @@ use crate::{
     button::OnClick,
     focus::KeyboardFocus,
     glass::paper,
+    icon::moving_icon,
     motion::{GLIDE, Late, Warm, blend, hovered, moves_in_lists},
     pt,
 };
@@ -120,24 +121,6 @@ pub fn two_lines(
     div().flex().items_center().gap(px(12.)).child(front).child(words_below(big, small, is_new, cx).flex_1())
 }
 
-/// The same for something that can be higher than what is beside it: what does not fit on the second line goes on below
-/// it, instead of being cut off.
-pub fn tile_words(
-    front: impl IntoElement,
-    big: impl Into<SharedString>,
-    small: impl Into<SharedString>,
-    cx: &App,
-) -> gpui_kit::Div {
-    let style = cx.style();
-    let words = div()
-        .flex_1()
-        .min_w_0()
-        .text_body(&style)
-        .child(div().truncate().child(big.into()))
-        .child(div().text_color(style.colors.text_secondary).line_clamp(2).text_ellipsis().child(small.into()));
-    div().flex().items_start().gap(px(12.)).child(front).child(words)
-}
-
 /// Only the words of [`two_lines`], for where something stands right after them.
 pub fn words_below(
     big: impl Into<SharedString>,
@@ -208,7 +191,10 @@ pub fn plate(picture: impl IntoElement, color: Hsla) -> gpui_kit::Div {
 
 /// The picture of a line on Home. All of them are on the same plate, so that they line up whatever they show.
 pub fn sign(picture: impl IntoElement, cx: &App) -> gpui_kit::Div {
-    plate(picture, cx.style().colors.text.opacity(0.13))
+    let style = cx.style();
+    // Black on white is stronger than white on black.
+    let much = if style.dark || style.on_photo { 0.13 } else { 0.07 };
+    plate(picture, style.colors.text.opacity(much))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -389,56 +375,59 @@ impl RenderOnce for Door {
 }
 
 type OnMenu = Rc<dyn Fn(Point<Pixels>, &mut Window, &mut App)>;
+type OnPress = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 
-/// Something to open: a large icon with its name under it, and how many new things wait there.
+/// How large a [`Launcher`] is, and where its icon is right now. Whoever draws it lets the icon move.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Pose {
+    pub size: Size<Pixels>,
+    /// How large the icon is while it rests.
+    pub icon: Pixels,
+    /// 1 while it rests. It grows upward.
+    pub scale: f32,
+    /// How far above its place it is.
+    pub lift: Pixels,
+    /// Whether there is room for the name below it.
+    pub is_named: bool,
+}
+
+/// Something to open: an icon with its name under it, and how many new things wait there.
 #[derive(IntoElement)]
 pub struct Launcher {
     id: ElementId,
-    picture: AnyElement,
+    icon: Icon,
     name: SharedString,
+    pose: Pose,
     waiting: usize,
     is_open: bool,
-    is_held: bool,
-    width: Pixels,
     on_click: OnClick,
     on_menu: Option<OnMenu>,
+    on_press: Option<OnPress>,
 }
 
 impl Launcher {
-    pub const WIDTH: Pixels = px(84.);
-
     pub fn new(
         id: impl Into<ElementId>,
         icon: Icon,
         name: impl Into<SharedString>,
+        pose: Pose,
         on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
         Self {
             id: id.into(),
-            picture: icon.size(px(32.)).painted().flex_none().into_any_element(),
+            icon,
             name: name.into(),
+            pose,
             waiting: 0,
             is_open: false,
-            is_held: false,
-            width: Self::WIDTH,
             on_click: Rc::new(on_click),
             on_menu: None,
+            on_press: None,
         }
     }
 
     pub fn waiting(mut self, waiting: usize) -> Self {
         self.waiting = waiting;
-        self
-    }
-
-    pub fn width(mut self, width: Pixels) -> Self {
-        self.width = width;
-        self
-    }
-
-    /// In place of the icon, and as large as that.
-    pub fn picture(mut self, picture: impl IntoElement) -> Self {
-        self.picture = picture.into_any_element();
         self
     }
 
@@ -448,21 +437,23 @@ impl Launcher {
         self
     }
 
-    /// While what it shows is there beside it, such as a menu.
-    pub fn held(mut self, is_held: bool) -> Self {
-        self.is_held = is_held;
-        self
-    }
-
     /// Called with where somebody clicked with the right button.
     pub fn on_menu(mut self, on_menu: impl Fn(Point<Pixels>, &mut Window, &mut App) + 'static) -> Self {
         self.on_menu = Some(Rc::new(on_menu));
+        self
+    }
+
+    /// Called when the button of the mouse goes down on it, and when it is let go wherever that is.
+    pub fn on_press(mut self, on_press: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
+        self.on_press = Some(Rc::new(on_press));
         self
     }
 }
 
 impl RenderOnce for Launcher {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        /// Below the icon, and below the name.
+        const FOOT: Pixels = px(8.);
         let style = cx.style();
         let c = &style.colors;
         let focus = KeyboardFocus::of(&self.id, window, cx);
@@ -471,24 +462,24 @@ impl RenderOnce for Launcher {
             0 => self.name.clone(),
             count => format!("{}, {count} new", self.name).into(),
         };
+        let Pose { size, icon, scale, lift, is_named } = self.pose;
+        let radius = style.metrics.card_radius;
+        let below = if is_named { FOOT + style.metrics.fine.line + px(5.) } else { (size.height - icon) / 2. };
+        let now = icon * scale;
+        let (left, bottom) = ((size.width - now) / 2., below + lift);
+        let badge = (self.waiting > 0).then(|| {
+            let right = (size.width + now) / 2.;
+            div().absolute().left(right - px(10.)).bottom(bottom + now - px(11.)).child(badge(self.waiting, &style))
+        });
         div()
             .id(self.id)
             .role(Role::Button)
             .aria_label(label)
             .track_focus(&focus.handle)
             .relative()
-            .flex()
-            .flex_col()
             .flex_none()
-            .items_center()
-            .gap(px(6.))
-            .w(self.width)
-            .pt(px(10.))
-            .pb(px(9.))
-            .rounded(style.metrics.card_radius)
-            .when(self.is_held, |this| this.bg(c.subtle_hover))
-            .hover(|this| this.bg(c.subtle_hover))
-            .active(|this| this.bg(c.subtle_pressed))
+            .w(size.width)
+            .h(size.height)
             .on_click(move |event, window, cx| on_click(event, window, cx))
             .when_some(self.on_menu, |this, on_menu| {
                 this.on_mouse_down(MouseButton::Right, move |event, window, cx| {
@@ -496,26 +487,23 @@ impl RenderOnce for Launcher {
                     on_menu(event.position, window, cx);
                 })
             })
-            .child(self.picture)
-            .child(div().max_w_full().px(px(1.)).truncate().text_caption(&style).text_color(c.text).child(self.name))
+            .when_some(self.on_press, |this, on_press| {
+                let (up, out) = (on_press.clone(), on_press.clone());
+                this.on_mouse_down(MouseButton::Left, move |_, window, cx| on_press(true, window, cx))
+                    .on_mouse_up(MouseButton::Left, move |_, window, cx| up(false, window, cx))
+                    .on_mouse_up_out(MouseButton::Left, move |_, window, cx| out(false, window, cx))
+            })
+            .child(div().absolute().left(left).bottom(bottom).child(moving_icon(self.icon, icon, scale, window, cx)))
+            .when(is_named, |this| {
+                let name = div().max_w_full().truncate().text_fine(&style).text_color(c.text).child(self.name);
+                this.child(div().absolute().left_0().right_0().bottom(FOOT).flex().justify_center().child(name))
+            })
             .when(self.is_open, |this| {
-                this.child(
-                    div()
-                        .absolute()
-                        .bottom(px(3.))
-                        .left(self.width / 2. - px(8.))
-                        .w(px(16.))
-                        .h(px(3.))
-                        .rounded_full()
-                        .bg(c.accent),
-                )
+                let line = div().w(px(14.)).h(px(3.)).rounded_full().bg(c.accent);
+                this.child(div().absolute().left_0().right_0().bottom(px(2.)).flex().justify_center().child(line))
             })
-            .when(self.waiting > 0, |this| {
-                this.child(
-                    div().absolute().top(px(5.)).left(self.width / 2. + px(6.)).child(badge(self.waiting, &style)),
-                )
-            })
-            .children(focus.ring(style.metrics.card_radius, &style))
+            .children(badge)
+            .children(focus.ring(radius, &style))
     }
 }
 
