@@ -26,7 +26,7 @@ use std::{
         Arc, Mutex, MutexGuard,
         atomic::{AtomicBool, Ordering::Relaxed},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use anyhow::ensure;
@@ -134,7 +134,22 @@ impl Backups {
                 continue;
             }
             self.set_running(false);
-            let _ = tokio::time::timeout(Duration::from_secs(60 * 60), self.0.wake.notified()).await;
+            self.wait().await;
+        }
+    }
+
+    /// For the next hour, for somebody who asks for a run, or for a disk that was not connected. Many people connect
+    /// theirs for a few minutes only.
+    async fn wait(&self) {
+        const LOOK: Duration = Duration::from_secs(10);
+        let next = Instant::now() + Duration::from_secs(60 * 60);
+        let mut away = self.settings().targets.clone();
+        away.retain(|target| target.ensure_connected().is_err());
+        while Instant::now() < next {
+            let is_asked = tokio::time::timeout(LOOK, self.0.wake.notified()).await.is_ok();
+            if is_asked || away.iter().any(|target| target.ensure_connected().is_ok()) {
+                return;
+            }
         }
     }
 
