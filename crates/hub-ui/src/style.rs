@@ -93,6 +93,11 @@ pub fn pt(size: f32) -> Pixels {
     grown(size, f32::from_bits(TEXT_SCALE.load(Relaxed)))
 }
 
+/// How much larger than usual text is, for what is measured in the size of its letters.
+pub fn text_scale() -> f32 {
+    f32::from_bits(TEXT_SCALE.load(Relaxed))
+}
+
 /// How high something with text in it is, such as a row. The room around its text does not grow.
 pub fn high(size: f32) -> Pixels {
     around_text(size, 0.75)

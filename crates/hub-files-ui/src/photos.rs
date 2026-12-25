@@ -13,8 +13,8 @@ use gpui_kit::{
     px, size, white,
 };
 use hub_app::{
-    Account, BRING, Create, DraggedFiles, Loaded, OtherHomes, Section, ToShare, can_undo, failure, go_to, go_to_and, gone,
-    hide_shared, keep, keep_in, offer_access, on_change, online, seen_by, seen_by_icon, share, show, words,
+    Account, BRING, Create, DraggedFiles, Loaded, OtherHomes, Section, ToShare, can_undo, failure, go_to, go_to_and,
+    gone, hide_shared, keep, keep_in, offer_access, on_change, online, seen_by, seen_by_icon, share, show, words,
 };
 use hub_client::{
     Error, Session, Topics,

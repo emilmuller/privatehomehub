@@ -89,6 +89,7 @@ fn main() {
         hub_elements_ui::draws(hub_calendar_ui::element, cx);
         hub_elements_ui::draws(hub_files_ui::element, cx);
         hub_elements_ui::draws(hub_house_ui::element, cx);
+        hub_elements_ui::shows_photos(hub_files_ui::designed_photo, cx);
         look::init(cx);
         desk::init(cx);
         commands::init(cx);

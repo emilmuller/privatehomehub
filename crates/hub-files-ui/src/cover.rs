@@ -17,29 +17,30 @@ const FADE: f32 = 0.22;
 pub fn photo(
     photo: &WallPhoto,
     large: bool,
-    radius: Pixels,
+    corners: impl Into<Corners<Pixels>>,
     zoom: f32,
     pictures: &Entity<Pictures>,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    let focus = photo.focus;
+    let (focus, corners) = (photo.focus, corners.into());
     layers(photo, large, pictures, window, cx, |image| match focus {
-        Some(focus) => framed(image, radius, move |frame, size| grown(around(focus, frame, size), zoom)),
-        None => filling(image, radius, zoom),
+        Some(focus) => framed(image, corners, move |frame, size| grown(around(focus, frame, size), zoom)),
+        None => filling(image, corners, zoom),
     })
 }
 
 /// The same, but all of it can be seen, which matters for a chart or a drawing.
 pub fn whole(
     photo: &WallPhoto,
-    radius: Pixels,
+    corners: impl Into<Corners<Pixels>>,
     pictures: &Entity<Pictures>,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
+    let corners = corners.into();
     layers(photo, false, pictures, window, cx, |image| {
-        framed(image, radius, |frame, size| ObjectFit::Contain.get_bounds(frame, size))
+        framed(image, corners, |frame, size| ObjectFit::Contain.get_bounds(frame, size))
     })
 }
 
@@ -108,22 +109,23 @@ fn layers(
 }
 
 /// Covers its frame with an image, cutting off what sticks out.
-pub fn filling(image: Arc<RenderImage>, radius: Pixels, zoom: f32) -> gpui_kit::Div {
-    framed(image, radius, move |frame, size| grown(ObjectFit::Cover.get_bounds(frame, size), zoom))
+pub fn filling(image: Arc<RenderImage>, corners: impl Into<Corners<Pixels>>, zoom: f32) -> gpui_kit::Div {
+    framed(image, corners, move |frame, size| grown(ObjectFit::Cover.get_bounds(frame, size), zoom))
 }
 
 /// `place` says where all of the image goes. Only what is inside of the frame is drawn.
 pub fn framed(
     image: Arc<RenderImage>,
-    radius: Pixels,
+    corners: impl Into<Corners<Pixels>>,
     place: impl Fn(Bounds<Pixels>, Size<DevicePixels>) -> Bounds<Pixels> + 'static,
 ) -> gpui_kit::Div {
+    let corners = corners.into();
     div().absolute().inset_0().child(
         canvas(
             |_, _, _| {},
             move |frame, _, window, _| {
                 let all = place(frame, image.size(0));
-                let _ = window.paint_image(frame, all, Corners::all(radius), image, 0, false);
+                let _ = window.paint_image(frame, all, corners, image, 0, false);
             },
         )
         .size_full(),

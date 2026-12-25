@@ -89,6 +89,7 @@ pub use field::{Field, LongField, go_on_with, is_searching};
 pub use file_icon::FileIcon;
 pub use file_kind::{is_markdown, is_text};
 pub use flow::{Flow, Shape, flow};
+pub use focus::KeyboardFocus;
 pub use frame::{
     Edge, KnownSides, Side, Toolbar, WindowMenu, drag_area, forget_window, page_bounds, page_width, screen, set_corner,
     set_rail, set_strip, show_window_menu, side, side_heading, side_item, side_item_with, side_title, side_width,
@@ -121,7 +122,7 @@ pub use slider::Slider;
 pub use smooth::{Smooth, smooth};
 pub use style::{
     ActiveStyle, Appearance, Metrics, Outlook, Platform, Style, StyledText, TextSize, font_for_pictures, has_scene,
-    high, home_place, outlook, pt, set_night, set_place, set_weather, wear, wide, worn,
+    high, home_place, outlook, pt, set_night, set_place, set_weather, text_scale, wear, wide, worn,
 };
 pub use system::has_material;
 pub use taskbar::{

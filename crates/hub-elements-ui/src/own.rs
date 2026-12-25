@@ -1,7 +1,7 @@
 //! Things of the home that a part only refers to, such as an event or a photo.
 
-use gpui_kit::{AnyView, App, Context, Global, Window};
-use hub_client::protocol::screens::Part;
+use gpui_kit::{AnyView, App, Context, Corners, Global, Pixels, Window};
+use hub_client::protocol::{design::Photo, screens::Part};
 
 use crate::Live;
 
@@ -39,4 +39,27 @@ pub fn draws(part: Draws, cx: &mut App) {
 pub fn view(part: &Part, window: &mut Window, cx: &mut Context<Live>) -> Option<AnyView> {
     let known = cx.default_global::<Known>().0.clone();
     known.into_iter().find_map(|draw| draw(part, window, cx))
+}
+
+/// Draws one photo that fills its place, with these corners. The last one says whether a click on it opens it.
+pub type ShowsPhoto = fn(&Photo, Corners<Pixels>, bool, &mut Window, &mut Context<Live>) -> AnyView;
+
+struct Photos(ShowsPhoto);
+
+impl Global for Photos {}
+
+/// Lets a crate draw the photos in what the AI designs. Called once, when the app starts.
+pub fn shows_photos(show: ShowsPhoto, cx: &mut App) {
+    cx.set_global(Photos(show));
+}
+
+pub fn photo(
+    photo: &Photo,
+    corners: Corners<Pixels>,
+    opens: bool,
+    window: &mut Window,
+    cx: &mut Context<Live>,
+) -> Option<AnyView> {
+    let show = cx.try_global::<Photos>()?.0;
+    Some(show(photo, corners, opens, window, cx))
 }

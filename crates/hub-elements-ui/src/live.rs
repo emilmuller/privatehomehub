@@ -18,7 +18,7 @@ use hub_client::{
 use hub_ui::{ActiveStyle, Asked, Button, Icon, Notice, PAGE_WIDTH, StyledText, Tone, motion::Rise, open_dialog};
 use serde_json::{Map, Value};
 
-use crate::{draw::Draw, drawing::Drawing, form::FormView, make_sure, own};
+use crate::{design, draw::Draw, drawing::Drawing, form::FormView, links::is_safe, make_sure, own};
 
 type Answer = BoxFuture<'static, Result<Look, Error>>;
 
@@ -66,6 +66,10 @@ pub struct Live {
     /// Things of the home that other crates draw, by where they are.
     own: HashMap<String, (Part, Option<AnyView>)>,
     pub(crate) drawings: HashMap<String, (String, Entity<Drawing>)>,
+    /// How the designs in it look right now, by where they are.
+    pub(crate) designs: HashMap<String, design::State>,
+    /// Somebody moves a slider. The hub is asked again once it has answered.
+    slides: bool,
     /// What somebody said after it, when the conversation went on.
     answer: Option<SharedString>,
     /// What it shows did not come from the hub just now.
@@ -108,6 +112,8 @@ impl Live {
             searches: HashMap::new(),
             own: HashMap::new(),
             drawings: HashMap::new(),
+            designs: HashMap::new(),
+            slides: false,
             answer: None,
             is_picture: false,
             ticked: HashMap::new(),
@@ -277,6 +283,11 @@ impl Live {
             }
             Act::Ask(words) => (self.program.ask)(with_answers(words, &values), cx),
             Act::Screen(name) => go_to_screen_called(name.clone().into(), cx),
+            Act::Link(address) => {
+                if is_safe(address) {
+                    cx.open_url(address);
+                }
+            }
             Act::Share { id, name } => share(ToShare::new(THINGS, id, name.clone()), window, cx),
         }
     }
@@ -311,6 +322,35 @@ impl Live {
         self.state.extend(changes);
         self.fetch(None, cx).detach();
         cx.notify();
+    }
+
+    /// What it remembers under this name.
+    pub(crate) fn remembered(&self, name: &str) -> Option<&Value> {
+        self.state.get(name)
+    }
+
+    /// Somebody moves a slider. The hub hears of it as often as it can answer, and always of where it stops.
+    pub(crate) fn slide(&mut self, name: String, value: f64, cx: &mut Context<Self>) {
+        self.state.insert(name, value.into());
+        cx.notify();
+        if !std::mem::replace(&mut self.slides, true) {
+            self.follow_slide(cx);
+        }
+    }
+
+    fn follow_slide(&mut self, cx: &mut Context<Self>) {
+        let (told, answer) = (self.state.clone(), self.fetch(None, cx));
+        cx.spawn(async move |this, cx| {
+            answer.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.state == told {
+                    this.slides = false;
+                } else {
+                    this.follow_slide(cx);
+                }
+            });
+        })
+        .detach();
     }
 
     /// Something was ticked: it looks like it at once.

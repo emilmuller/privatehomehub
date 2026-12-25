@@ -16,7 +16,7 @@ use hub_client::{
         customize::{Arrangement, Customization, CustomizationState, Customize, PageChange},
     },
 };
-use hub_elements_ui::{Half, Screens, ask_for_change, ask_to_remove};
+use hub_elements_ui::{Gallery, Half, Screens, ask_for_change, ask_to_remove};
 use hub_ui::{
     ActiveStyle, Button, Card, Field, Icon, NameForm, Notice, ON_OFF, Picked, Segmented, StyledText, Tone, ask_name,
     close_dialog, high, menu, on_off, page, row,
@@ -46,6 +46,8 @@ struct Customizing {
     of_everyone: Loaded<Arrangement>,
     /// What an administrator has just changed for everyone, until the hub says the same.
     just_now: Arrangement,
+    /// What the AI has designed for its answers and for pages.
+    elements: Entity<Gallery>,
     changes: Loaded<Vec<Customization>>,
     shows_all: bool,
     /// Those that the hub is undoing or restoring.
@@ -101,6 +103,7 @@ impl Customizing {
             for_everyone: false,
             of_everyone: Loaded::Loading,
             just_now: Arrangement::default(),
+            elements: cx.new(Gallery::new),
             changes: Loaded::Loading,
             shows_all: false,
             busy: HashSet::new(),
@@ -598,7 +601,7 @@ impl Render for Customizing {
                         .on_click(cx.listener(|this, _, window, cx| this.ask(window, cx))),
                 ),
         );
-        let heading = div().pt(px(8.)).text_subtitle(&style).child("Changes");
+        let heading = |words: &'static str| div().pt(px(8.)).text_subtitle(&style).child(words);
         let body = div()
             .id("customize-body")
             .flex()
@@ -608,7 +611,9 @@ impl Render for Customizing {
             .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words)))
             .child(ask)
             .child(self.pages(cx))
-            .child(heading)
+            .child(heading("Elements"))
+            .child(self.elements.clone())
+            .child(heading("Changes"))
             .child(self.history(cx));
         page("customize", "Customize", "Pin, hide, and rename pages. Undo changes to the app.", body, cx)
     }
