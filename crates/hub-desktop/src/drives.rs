@@ -145,7 +145,7 @@ pub fn settle(session: &Session, cx: &mut App) {
         // The hub does not accept the sign-in before this one any more.
         before = cx.global_mut::<Drives>().0.remove(at).drive;
     }
-    start(person, Some(session.clone()), saved, before, cx);
+    start(person, Some(session.without_copies()), saved, before, cx);
 }
 
 /// Whoever signs out leaves nothing in the open. Done when everything has been sent, or can't be for now.

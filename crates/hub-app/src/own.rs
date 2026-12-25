@@ -26,6 +26,11 @@ pub fn own_folder(cx: &App) -> Option<PathBuf> {
     folder_of(cx.global::<Account>().me.user_id)
 }
 
+/// Where this computer keeps what the hub answered somebody, for when the hub cannot be reached.
+pub fn copies_of(account: Uuid) -> Option<PathBuf> {
+    Some(folder_of(account)?.join("copies"))
+}
+
 /// Removes everything of an account from this computer. Nobody may be signed in with it.
 pub fn forget_account(account: Uuid, cx: &mut App) {
     crate::windows::forget_account(account, cx);

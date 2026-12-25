@@ -7394,6 +7394,7 @@ dependencies = [
  "eventsource-stream",
  "futures",
  "gethostname",
+ "http",
  "hub-away",
  "hub-crypto",
  "hub-map",

@@ -21,7 +21,7 @@ use serde::{Deserialize, Deserializer};
 use sqlx::{AssertSqlSafe, Connection, PgConnection};
 
 use super::{
-    Failure, Job, Output, Place, Request, Shown, Spot, Work,
+    Failure, Job, NOTHING_YET, Output, Place, Request, Shown, Spot, Work,
     elsewhere::{Elsewhere, Reached},
     first_words, reaching_homes, screen, sharing, still_asks,
 };
@@ -77,7 +77,7 @@ impl Job for DescribeData {
             let groups = account.groups.all().into_iter().map(|group| Audience::Circle(group.id));
             return Ok(Output::new(context::groups(account).await?, groups.collect::<Secrecy>()));
         }
-        let database = input.database.there(account).await?;
+        let Spot::There(database) = input.database.find(account).await? else { return Ok(NOTHING_YET.into()) };
         let wanted = (!input.tables.is_empty()).then_some(input.tables.as_slice());
         let tables = shape(&account.space(database).await?, wanted, true).await?;
         let text = match wanted {
@@ -137,7 +137,7 @@ impl Job for Query {
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
-        let database = input.database.there(&work.account).await?;
+        let Spot::There(database) = input.database.find(&work.account).await? else { return Ok(NOTHING_YET.into()) };
         let text = look(&work.account.space(database).await?, &input.sql).await?;
         Ok(Output::new(text, database))
     }

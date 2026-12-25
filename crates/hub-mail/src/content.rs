@@ -488,6 +488,25 @@ mod tests {
     }
 
     #[test]
+    fn what_is_misplaced_in_a_table_is_still_there() {
+        let html = "<table>Before<tr>In a row<td>Cell</td><b>Bold</b></tr><div>A box</div><tbody><p>A line</p><tr>
+            <a href='https://shop.example/sale'>To the sale</a><img src='https://shop.example/hat.png' width=90 height=90>
+            <td><table><tr><td>Inner</td></tr>Between</table></td></tr></tbody><center><h1>Big</h1></center></table>After";
+        let raw = format!("From: a@b.example\nSubject: Sale\nContent-Type: text/html\n\n{html}");
+        let (text, page) = (read(raw.as_bytes()).unwrap().text, page(raw.as_bytes()).unwrap());
+        for words in
+            ["Before", "In a row", "Cell", "Bold", "A box", "A line", "To the sale", "Inner", "Between", "Big", "After"]
+        {
+            for (at, all) in [("text", &text), ("page", &page.html)] {
+                assert_eq!(all.matches(words).count(), 1, "{words} in the {at}: {all}");
+            }
+        }
+        let sale = "https://shop.example/sale";
+        assert!(text.contains(sale) && page.html.contains(sale), "{text}\n{}", page.html);
+        assert_eq!(page.pictures.len(), 1);
+    }
+
+    #[test]
     fn photos_between_the_words_are_files() {
         // This is how phones send them.
         let raw = "From: a@b.example\r\nSubject: The sea\r\nContent-Type: multipart/mixed; boundary=x\r\n\r\n--x\r\n\

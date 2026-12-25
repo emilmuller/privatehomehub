@@ -47,7 +47,7 @@ pub use house::{USE_DEVICES, known as known_devices};
 pub use message::is_person;
 pub use page::known_things;
 pub use piece::{SHOW, is_end, title as shown_title, touch, words as shown_words};
-pub use place::{Place, Spot};
+pub use place::{NOTHING_YET, Place, Spot};
 pub use plugin::known as known_plugins;
 pub use suggest::{ReportInput, SuggestInput};
 pub use toolbox::{OPEN_TOOLS, definitions, opened_by};
@@ -539,6 +539,10 @@ const OF_THE_MAIL: &[&str] = &[
     <mail::ChangeMail as Job>::NAME,
     <mail::WriteMail as Job>::NAME,
     <mail::SendMail as Job>::NAME,
+];
+
+/// How it is set up.
+const OF_THE_MAILBOX: &[&str] = &[
     <mail_care::LookAtMailSettings as Job>::NAME,
     <mail_care::SaveMailRule as Job>::NAME,
     <mail_care::UnsubscribeFrom as Job>::NAME,
@@ -591,7 +595,7 @@ pub fn is_offered(tool: &dyn Tool, account: &Account, talk: &Talk) -> bool {
     let is_question = tool.name() == <ask::AskPerson as Job>::NAME;
     let is_project =
         [<project::LookAtProjects as Job>::NAME, <project::SaveProject as Job>::NAME].contains(&tool.name());
-    let is_mail = OF_THE_MAIL.contains(&tool.name());
+    let is_mail = OF_THE_MAIL.contains(&tool.name()) || OF_THE_MAILBOX.contains(&tool.name());
     let may_change = || tool.unasked().is_some_and(|area| account.may_change(area));
     let is_report = tool.name() == REPORT;
     tool.is_offered(talk)

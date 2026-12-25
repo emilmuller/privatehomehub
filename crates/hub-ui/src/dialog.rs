@@ -12,8 +12,8 @@ use gpui_kit::{
 };
 
 use crate::{
-    ActiveStyle, Button, Kind, Platform, Style, StyledText, choose::menu_layer, frame::drag_area, smooth::take_to_come,
-    style::wide, system::has_material, window::close_button,
+    ActiveStyle, Button, Kind, Platform, Style, StyledText, choose::menu_layer, frame::drag_area, glide::glides,
+    smooth::take_to_come, style::wide, system::has_material, window::close_button,
 };
 
 actions!(dialog, [CloseDialog]);
@@ -278,7 +278,7 @@ impl Render for DialogWindow {
                     .child(measure),
             );
         // Lists that open are not part of what is measured or scrolls.
-        div().relative().size_full().child(content).children(menu_layer(window, cx))
+        div().relative().size_full().child(content).children(menu_layer(window, cx)).child(glides())
     }
 }
 

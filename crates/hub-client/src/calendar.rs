@@ -1,17 +1,49 @@
+use std::sync::Arc;
+
 use hub_protocol::{
     Audience, Location,
     accounts::{FinishSignIn, NewAccount, Registration, Service},
     calendar::*,
 };
-use jiff::{civil::Date, tz::TimeZone};
+use jiff::{ToSpan, ZonedDateTime, civil::Date, tz::TimeZone};
 use reqwest::Method;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{Error, Session, hub::read};
+use crate::{Error, Session, copies::Copies, hub::read};
 
 /// Where this device is, such as `Europe/Copenhagen`.
 pub fn time_zone() -> String {
     TimeZone::system().iana_name().unwrap_or("UTC").to_owned()
+}
+
+/// The name of the copy of what is on.
+const COPIED: &str = "agenda";
+
+#[derive(Serialize, Deserialize)]
+struct CopiedAgenda {
+    request: AgendaRequest,
+    agenda: Agenda,
+}
+
+impl CopiedAgenda {
+    /// `None` if the copy does not have everything of this. Only the hub knows what is in a calendar that combines others.
+    fn part(self, asked: &AgendaRequest) -> Option<Agenda> {
+        let is_complete = self.request.from <= asked.from && asked.to <= self.request.to && asked.calendars.is_empty();
+        let mut agenda = is_complete.then_some(self.agenda)?;
+        let zone = TimeZone::get(&asked.time_zone).ok()?;
+        let start = |day: Date| Some(day.to_zoned_datetime(zone.clone()).ok()?.timestamp());
+        let (from, to) = (start(asked.from)?, start(asked.to)?);
+        // Whole days begin when they do where somebody is now, which can be elsewhere than when this was kept.
+        for one in &mut agenda.occurrences {
+            if let When::Days { first, last } = one.when {
+                (one.starts_at, one.ends_at) = (start(first)?, start(last.tomorrow().ok()?)?);
+            }
+        }
+        // What takes no time is there at the moment it starts.
+        agenda.occurrences.retain(|one| one.starts_at < to && (one.ends_at > from || one.starts_at >= from));
+        Some(agenda)
+    }
 }
 
 /// Everything here that depends on where you are uses the time zone of this device.
@@ -80,7 +112,26 @@ impl Session {
     }
 
     pub async fn agenda(&self, request: &AgendaRequest) -> Result<Agenda, Error> {
-        self.post("/calendar/agenda", request).await
+        let copy = |copies: Arc<Copies>| {
+            let request = request.clone();
+            move || copies.remembered::<CopiedAgenda>(COPIED)?.part(&request)
+        };
+        self.unless_silent(self.ask("/calendar/agenda", request), copy).await
+    }
+
+    /// Keeps what is on from last month until a year from now on this device, so that people can look at any part of it
+    /// while the hub cannot be reached. Only for a session [with copies](Self::with_copies).
+    pub async fn copy_agenda(&self) -> Result<(), Error> {
+        let month = ZonedDateTime::now().date().first_of_month();
+        let request = AgendaRequest {
+            from: month.saturating_sub(1.month()),
+            to: month.saturating_add(13.months()),
+            time_zone: time_zone(),
+            calendars: Vec::new(),
+        };
+        let agenda = self.post("/calendar/agenda", &request).await?;
+        self.copy(COPIED, CopiedAgenda { request, agenda });
+        Ok(())
     }
 
     pub async fn event(&self, id: Uuid) -> Result<Event, Error> {
