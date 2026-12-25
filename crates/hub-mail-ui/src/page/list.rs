@@ -267,8 +267,6 @@ impl MailPage {
     }
 
     fn row(&self, line: &ThreadLine, look: &lines::Look, now: &ZonedDateTime, cx: &mut Context<Self>) -> AnyElement {
-        let style = cx.style();
-        let c = &style.colors;
         let id = line.id;
         let tool = |name: &'static str, icon: Icon, hint: &'static str, change: Change, cx: &mut Context<Self>| {
             Button::icon_only((name, id.as_u64_pair().1), icon, hint).on_click(cx.listener(
@@ -303,17 +301,7 @@ impl MailPage {
             true => tool("read", ENVELOPE_OPEN, "Mark as read", Change::Read(true), cx),
             false => tool("unread", ENVELOPE, "Mark as unread", Change::Read(false), cx),
         };
-        let tools = div()
-            .flex()
-            .rounded(style.metrics.control_radius)
-            .bg(c.flyout)
-            .border_1()
-            .border_color(c.flyout_border)
-            .shadow_xs()
-            .child(read)
-            .children(snooze)
-            .child(archive)
-            .children(trash);
+        let tools = div().flex().child(read).children(snooze).child(archive).children(trash);
         // A click on the picture picks it, the way other mail programs do.
         let choose = cx.listener(move |this, _: &ClickEvent, _, cx| {
             cx.stop_propagation();

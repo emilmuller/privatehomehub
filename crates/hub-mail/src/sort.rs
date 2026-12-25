@@ -120,6 +120,7 @@ impl Mail {
             return Ok(());
         }
         self.go_through(user).await?;
+        self.get_new_pictures(user);
         let store = self.store(user).await?;
         loop {
             let mut threads = store.unsorted(TOGETHER).await?;
