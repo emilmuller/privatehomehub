@@ -364,16 +364,25 @@ fn meanwhile(shown: &HomePage, gone: &[(usize, HomePlaced)], new: &HomePage) -> 
     HomePage { things, others: new.others.clone(), automatic: new.automatic }
 }
 
-/// Why it is there and who chose it, each in a line of its own.
-pub fn why(placed: &HomePlaced) -> String {
-    let who = match (placed.by, placed.wish.show) {
-        (_, Some(true)) => return "You always show this on Home".into(),
-        (ChosenBy::Person, _) => return "You chose this for Home".into(),
-        (ChosenBy::Assistant, _) => "Chosen by the assistant",
-        (ChosenBy::Rules, _) => "Chosen automatically, without AI",
+/// Why it is there, in one sentence.
+pub fn why(placed: &HomePlaced) -> &str {
+    match (placed.by, placed.wish.show) {
+        (_, Some(true)) => "You always show this on Home",
+        (ChosenBy::Person, _) => "You chose this for Home",
+        _ if placed.why.is_empty() => &placed.name,
+        _ => &placed.why,
+    }
+}
+
+/// The same, with who chose it in a line of its own.
+pub fn why_and_who(placed: &HomePlaced) -> String {
+    let who = match placed.by {
+        _ if placed.wish.show == Some(true) => "",
+        ChosenBy::Person => "",
+        ChosenBy::Assistant => "\nChosen by the assistant",
+        ChosenBy::Rules => "\nChosen automatically, without AI",
     };
-    let why = if placed.why.is_empty() { &placed.name } else { &placed.why };
-    format!("{why}\n{who}")
+    format!("{}{who}", why(placed))
 }
 
 /// Tells the hub what somebody opened, which helps it to choose.
@@ -406,6 +415,7 @@ mod tests {
         let other = |kind: &HomeKind| HomeOther {
             thing: (*kind).into(),
             name: String::new(),
+            why: String::new(),
             passing: false,
             wish: Wish::default(),
         };

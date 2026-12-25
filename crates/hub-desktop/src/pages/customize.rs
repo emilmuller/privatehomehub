@@ -618,8 +618,6 @@ impl Render for Customizing {
 mod tests {
     use hub_client::protocol::customize::PAGES;
 
-    use super::*;
-
     #[test]
     fn the_hub_knows_every_page_that_can_be_customized() {
         for section in crate::sections::sections().filter(|section| !section.setting && !section.unlisted) {
