@@ -419,7 +419,9 @@ impl Home {
                 return Ok(());
             }
             Some(known) => {
-                let goes_on = entry.is_part || matches!(known.entry.state, State::Running | State::Waiting);
+                // Of what the hub does all the time, only the news is here, so nobody knows how often it was.
+                let is_known = entry.is_part || entry.is_routine;
+                let goes_on = is_known || matches!(known.entry.state, State::Running | State::Waiting);
                 let times = if goes_on { known.times } else { known.times + 1 };
                 (known.id, times, entry.clone().after(known.entry))
             }
@@ -593,6 +595,21 @@ mod tests {
         let whole = looked(0).after(whole);
         assert_eq!(number(&whole), Some(4));
         assert_eq!(number(&looked(0)), None);
+    }
+
+    #[test]
+    fn everybody_has_a_line_of_their_own() {
+        let shared = |doer: Option<Doer>| Entry::hub("share", "Shared the album Summer").by(doer.as_ref());
+        let [anna, bob] = [Uuid::now_v7(), Uuid::now_v7()].map(Some);
+        let all = [None, Some(Doer::new(anna, false)), Some(Doer::new(bob, false)), Some(Doer::new(bob, true))];
+        let all = all.map(shared);
+        let keys: HashSet<&str> = all.iter().map(|entry| entry.key.as_str()).collect();
+        assert_eq!(keys.len(), 4);
+        assert_eq!(all[1], shared(Some(Doer::new(anna, false))));
+        assert_eq!(
+            all.map(|entry| (entry.person, entry.by_assistant)),
+            [(None, false), (anna, false), (bob, false), (bob, true)]
+        );
     }
 
     #[test]

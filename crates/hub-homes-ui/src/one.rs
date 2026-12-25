@@ -251,7 +251,7 @@ fn parts(home: &OtherHome, all: &Homes, cx: &mut Context<HomesPage>) -> [Card; 5
     let received = part("Shared with you", "Visible to everyone at home.".into(), received);
 
     let since = div().pt(px(6.)).text_caption(&style).text_color(c.text_secondary);
-    let since = since.child(format!("Connected since {}", ago(home.since)));
+    let since = since.child(format!("Connected {}", ago(home.since)));
     let numbers = div().child(numbers(&home.name, &home.number, &all.number, cx)).child(since);
     let connection = Card::new()
         .flush()
