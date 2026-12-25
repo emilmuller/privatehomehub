@@ -16,7 +16,7 @@ use hub_messages_ui::{ShareWith, WhereIs, can_write_to, write_to};
 use hub_ui::{
     ActiveStyle, Avatar, Button, Changeable, Icon, Notice, StyledText, Tone, Toolbar, flyout, pt, smooth, switch,
 };
-use jiff::{Unit, ZonedDateTime, civil::Date};
+use jiff::{Unit, ZonedDateTime, civil::Date, tz::TimeZone};
 use uuid::Uuid;
 
 use super::{
@@ -209,7 +209,10 @@ impl Person {
                 Some(looked_after_by(person, people, cx).unwrap_or_else(|| "Child account".into()))
             }
             Some(account) => role_in_words(account.role).map(str::to_owned),
-            None if person.removed.is_some() => Some("Account removed".to_owned()),
+            None if let Some(removed) = &person.removed => {
+                let day = TimeZone::system().to_datetime(removed.at).strftime("%-d %B %Y");
+                Some(format!("Account removed on {day}"))
+            }
             None => looked_after_by(person, people, cx).or_else(|| Some("No account".to_owned())),
         };
         let words =

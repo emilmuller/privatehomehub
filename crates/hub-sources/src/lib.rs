@@ -185,4 +185,13 @@ impl Sources {
         self.tell(who.user);
         Ok(())
     }
+
+    /// Ends all the connections of an account, because it is deleted.
+    pub async fn forget(&self, user: Uuid) -> Result<()> {
+        for source in self.0.store.list(user).await? {
+            self.0.store.remove(source.id).await?;
+            self.0.safe.remove(&secret(source.id))?;
+        }
+        Ok(())
+    }
 }

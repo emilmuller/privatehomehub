@@ -451,6 +451,11 @@ impl Session {
         self.send(Method::POST, &format!("/people/{person}/account/restore"), |request| request).await.map(drop)
     }
 
+    /// Deletes an account that was removed 30 days ago or more, with everything that nobody else can see.
+    pub async fn delete_account(&self, person: Uuid) -> Result<(), Error> {
+        self.send(Method::DELETE, &format!("/people/{person}/account/permanently"), |request| request).await.map(drop)
+    }
+
     /// Who has a picture.
     pub async fn pictures(&self) -> Result<Vec<PersonPicture>, Error> {
         self.get("/people/pictures").await
