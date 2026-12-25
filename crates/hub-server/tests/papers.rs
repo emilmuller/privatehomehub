@@ -211,9 +211,10 @@ async fn a_letter_becomes_an_event_a_reminder_and_a_chore() {
 
     // The chore is on the list that everybody sees.
     let mut home = hub.home().await;
-    let chores = "select name || ' ' || due from chores join entities using (id) join people on people.id = who";
+    let chores = "select e.name || ': ' || t.name || ' ' || t.due from to_dos t join entities e on e.id = t.list
+        join people on people.id = t.who";
     let chores: Vec<String> = sqlx::query_scalar(chores).fetch_all(&mut home).await.unwrap();
-    assert_eq!(chores, ["Merk matboksen 2027-01-13"]);
+    assert_eq!(chores, ["Chores: Merk matboksen 2027-01-13"]);
 
     // After sharing, everybody gets from the event to the letter.
     let shared = emil.share_paper(paper.id).await.unwrap();
@@ -235,7 +236,7 @@ async fn a_letter_becomes_an_event_a_reminder_and_a_chore() {
     assert_eq!(paper.proposals[0].state, ProposalState::Waiting);
     assert!(anna.search_events("Museum with the class").await.unwrap().is_empty());
     emil.take_back_proposal(paper.id, paper.proposals[2].id).await.unwrap();
-    let left: i64 = sqlx::query_scalar("select count(*) from chores").fetch_one(&mut home).await.unwrap();
+    let left: i64 = sqlx::query_scalar("select count(*) from to_dos").fetch_one(&mut home).await.unwrap();
     assert_eq!(left, 0);
 
     // Forgetting the letter keeps what came out of it, and the shared original.

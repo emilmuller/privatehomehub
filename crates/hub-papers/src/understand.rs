@@ -348,6 +348,7 @@ mod tests {
             id: Uuid::new_v4(),
             audience,
             version: 1,
+            to_add: None,
             details: CalendarDetails {
                 name: name.into(),
                 description: String::new(),

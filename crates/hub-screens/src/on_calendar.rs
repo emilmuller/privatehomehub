@@ -1,5 +1,5 @@
 //! Screens in the calendar. A screen that defines `calendar(from, to)`, such as the chores, gets a calendar of its own.
-//! Ticking and moving there runs the actions of the screen, so it stays one and the same thing in both places.
+//! Ticking, moving and adding there runs the actions of the screen, so it stays one and the same thing in both places.
 
 use std::collections::HashMap;
 
@@ -10,7 +10,7 @@ use hub_protocol::{
     screens::{Act, Dated, Doing, Screen},
 };
 use jiff::{ToSpan, tz::TimeZone};
-use serde_json::Value;
+use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
 use crate::{ScreenError, Screens};
@@ -27,7 +27,7 @@ impl Provider for Screens {
     fn about(&self, user: Uuid) -> Answer<'_, Vec<ProviderAbout>> {
         Box::pin(async move {
             let screens = self.with_calendar(user).await.map_err(in_words)?;
-            Ok(screens.into_iter().map(about).collect())
+            Ok(screens.into_iter().map(|(screen, brings)| about(screen, brings.plans)).collect())
         })
     }
 
@@ -53,6 +53,9 @@ impl Provider for Screens {
         Box::pin(async move {
             let mut doing: Doing =
                 serde_json::from_value(touched.with.clone()).map_err(|_| "This can't be changed here".to_owned())?;
+            if let Some(title) = &touched.title {
+                doing.values.insert("title".into(), title.trim().into());
+            }
             match &touched.when {
                 Some(When::Days { first, .. }) => {
                     doing.values.insert("day".into(), first.to_string().into());
@@ -90,7 +93,7 @@ fn in_words(error: ScreenError) -> String {
     }
 }
 
-fn about(screen: Screen) -> ProviderAbout {
+fn about(screen: Screen, plans: bool) -> ProviderAbout {
     // Screens have the painted icons of the app, and calendars have emoji.
     let icon = hub_emoji::suggest(&screen.name, &[], &Languages::of("en", None)).first().copied();
     let icon = icon.or_else(|| emoji(&screen.icon)).map(|emoji| emoji.as_str().to_owned());
@@ -101,6 +104,7 @@ fn about(screen: Screen) -> ProviderAbout {
         icon: icon.unwrap_or_default(),
         options: vec![],
         offer: Some(if screen.private { Audience::OnlyMe } else { Audience::Family }),
+        to_add: plans.then(|| json!(Doing { action: "plan".into(), with: Map::new(), values: Map::new() })),
     }
 }
 

@@ -267,6 +267,7 @@ fn known() -> Known {
         id: Uuid::now_v7(),
         audience,
         version: 1,
+        to_add: None,
         details: CalendarDetails {
             name: name.into(),
             description: description.into(),

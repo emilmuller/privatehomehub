@@ -32,6 +32,10 @@ pub struct Calendar {
     pub version: i64,
     #[serde(flatten)]
     pub details: CalendarDetails,
+    /// Set if another part of the hub fills it and takes something new from here, such as a task for a day. Send it back
+    /// with [`TouchProvided`], a title and the day.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_add: Option<Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -543,13 +547,16 @@ impl Occurrence {
     }
 }
 
-/// Ticks off or moves something that another part of the hub put into a calendar. That part does it, so it is one and the
-/// same thing wherever people see it.
+/// Ticks off, moves or adds something in a calendar that another part of the hub fills. That part does it, so it is one
+/// and the same thing wherever people see it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TouchProvided {
-    /// [`Occurrence::check`] or [`Occurrence::to_move`].
+    /// [`Occurrence::check`], [`Occurrence::to_move`] or [`Calendar::to_add`].
     pub with: Value,
-    /// Where it was moved to.
+    /// What something new is called.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// Where it was moved to, or where something new goes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub when: Option<When>,
     /// Where whoever does it is.
@@ -612,6 +619,9 @@ pub struct ProviderAbout {
     /// away once somebody deletes it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub offer: Option<Audience>,
+    /// See [`Calendar::to_add`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_add: Option<Value>,
 }
 
 /// Something people can choose. Apps draw it by its kind, so that nobody has to write a form.

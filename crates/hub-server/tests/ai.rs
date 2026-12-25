@@ -1184,11 +1184,11 @@ async fn by_itself_it_adds_screens_and_leaves_those_that_people_use() {
                 }
             }
             _ if seen.all().contains("needs a list of presents") => match results {
-                0 => save("Packing", "const view = () => [text('Better')]"),
+                0 => save("To-do", "const view = () => [text('Better')]"),
                 1 => save("Mail", "const replaces = 'mail'; const view = () => [text('Better')]"),
                 2 => save("Presents", "const view = () => [text('First')]"),
                 3 => save("Presents", "const view = () => [text('Second')]"),
-                4 => call("remove_screen", json!({ "name": "Packing", "place": "private", "why": "Old" })),
+                4 => call("remove_screen", json!({ "name": "To-do", "place": "private", "why": "Old" })),
                 _ => call("report", json!({ "title": "My own list", "text": "It is for the presents." })),
             },
             _ => say("Done."),
@@ -1211,9 +1211,9 @@ async fn by_itself_it_adds_screens_and_leaves_those_that_people_use() {
     assert_eq!(steps.iter().map(is_refused).collect::<Vec<_>>(), [true, true, false, false, true], "{steps:#?}");
     assert_eq!(done.report.unwrap().did, ["Building the screen “Presents”", "Building the screen “Presents”"]);
     let screens = emil.screens().await.unwrap();
-    // Packing is there for everyone as well, so the apps show the two as one.
+    // To-do is there for everyone as well, so the apps show the two as one.
     let there = |name: &str| screens.iter().any(|one| one.name == name && (one.private || one.mine.is_some()));
-    assert!(there("Presents") && there("Packing") && !there("Mail"));
+    assert!(there("Presents") && there("To-do") && !there("Mail"));
 
     assert_eq!(ai.undo_idea(done.id).await.unwrap().stayed, 0);
     assert!(emil.screens().await.unwrap().iter().all(|screen| screen.name != "Presents"));
@@ -2151,19 +2151,10 @@ async fn it_builds_a_screen_that_everybody_has_at_once() {
         }
     };
     tokio::time::timeout(Duration::from_secs(5), heard).await.unwrap();
-    // The first ones are there from the beginning.
+    // The first one is there from the beginning.
     let mut screens = anna.screens().await.unwrap();
-    let chores = screens.remove(0);
-    assert_eq!(screens.remove(0).name, "Packing");
+    assert_eq!(screens.remove(0).name, "To-do");
     assert_eq!((screens.len(), screens[0].name.as_str(), screens[0].private), (1, "Shopping", false));
-    assert_eq!(chores.name, "Chores");
-    let look = anna.screen(chores.id, &doing("add", json!({ "name": "Take out the bins" }))).await.unwrap();
-    assert_eq!(titles(&look), [("Take out the bins".to_owned(), Some(false))]);
-    let Part::List { items, .. } = &look.parts[1] else { panic!("{look:?}") };
-    let Some(Act::Run { with, .. }) = &items[0].check else { panic!("{look:?}") };
-    anna.screen(chores.id, &doing("move", json!({ "id": with["id"], "day": "2026-12-24" }))).await.unwrap();
-    let look = anna.screen(chores.id, &doing("tick", with.clone().into())).await.unwrap();
-    assert_eq!(titles(&look), [("Take out the bins".to_owned(), Some(true))]);
     let id = screens[0].id;
     let look = anna.screen(id, &doing("add", json!({ "name": "'); drop table shopping; --" }))).await.unwrap();
     assert_eq!(titles(&look), [("'); drop table shopping; --".to_owned(), Some(false))]);
@@ -2183,13 +2174,13 @@ async fn it_builds_a_screen_that_everybody_has_at_once() {
     emil.ai().say(chat, "One only for me").await.unwrap();
     until_idle(&emil.ai(), chat).await;
     let diary = emil.screens().await.unwrap().pop().unwrap();
-    assert!(diary.private && anna.screens().await.unwrap().len() == 3);
+    assert!(diary.private && anna.screens().await.unwrap().len() == 2);
     let look = emil.screen(diary.id, &Touch::default()).await.unwrap();
     assert!(matches!(&look.parts[0], Part::Text { text, .. } if text == "1 to buy"), "{look:?}");
     assert_eq!(refusal(anna.screen(diary.id, &Touch::default()).await.unwrap_err()), ProblemCode::NotFound);
 
     anna.remove_screen(id).await.unwrap();
-    assert_eq!(emil.screens().await.unwrap().len(), 3);
+    assert_eq!(emil.screens().await.unwrap().len(), 2);
 }
 
 /// What a program adds to an event, for whoever opens it.

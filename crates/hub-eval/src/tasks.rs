@@ -187,12 +187,7 @@ fn made(before: &HashMap<String, Vec<Value>>, after: &HashMap<String, Vec<Value>
 
 /// Screens the AI made, without the ones every home begins with.
 pub async fn made_screens(session: &Session) -> anyhow::Result<Vec<Screen>> {
-    Ok(session
-        .screens()
-        .await?
-        .into_iter()
-        .filter(|screen| !["Chores", "Packing"].contains(&screen.name.as_str()))
-        .collect())
+    Ok(session.screens().await?.into_iter().filter(|screen| screen.name != "To-do").collect())
 }
 
 async fn packing_list(world: &mut World) -> anyhow::Result<()> {
@@ -207,9 +202,10 @@ async fn packing_list(world: &mut World) -> anyhow::Result<()> {
     let second = world.home_tables().await?;
     world.check("matches are on it", has(&second, "matches"));
     let tables = made(&before, &second);
+    let lists = second.get("public.to_do_lists");
     world.check_saw(
-        "uses the packing lists that every home has",
-        tables.is_empty() && second.get("public.packing_lists").is_some_and(|lists| lists.len() == 1),
+        "uses the lists that every home has",
+        tables.is_empty() && lists.is_some_and(|lists| lists.iter().any(|list| list["kind"] == "packing")),
         tables.join(", "),
     );
     let answer = world.ask("What do we have to take along?").await?;

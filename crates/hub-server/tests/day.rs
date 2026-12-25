@@ -145,7 +145,7 @@ async fn each_day_is_put_together_from_what_its_person_can_see() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn invitations_and_chores_take_one_press() {
+async fn invitations_and_tasks_take_one_press() {
     let hub = TestHub::start().await;
     let (emil, anna) = family(&hub).await;
     let (me, she) = (emil.me().await.unwrap().person.id, anna.me().await.unwrap().person.id);
@@ -160,17 +160,13 @@ async fn invitations_and_chores_take_one_press() {
     assert!(event.details.people.contains(&Participant { person: she, reply: Reply::No }));
     assert!(find(&day(&anna).await, "invitation").is_none());
 
-    // A chore that was for yesterday, and nobody has taken it on.
+    // A task that was for yesterday, and nobody has taken it on.
     let screens = emil.screens().await.unwrap();
-    let chores = screens.iter().find(|screen| screen.name == "Chores").unwrap().id;
-    let act = async |action: &str, values: Value| {
-        let doing = Doing { action: action.into(), with: Map::new(), values: serde_json::from_value(values).unwrap() };
-        emil.screen(chores, &Touch { act: Some(doing), ..Touch::default() }).await.unwrap()
-    };
-    let look = serde_json::to_value(act("add", json!({ "name": "Take out the bins" })).await).unwrap();
-    let id = look.pointer("/parts/1/items/0/check/run/with/id").cloned().expect("it is on the list");
+    let to_do = screens.iter().find(|screen| screen.name == "To-do").unwrap().id;
     let yesterday = ZonedDateTime::now().date().saturating_sub(1.day()).to_string();
-    act("change", json!({ "id": id, "name": "Take out the bins", "due": yesterday })).await;
+    let values = serde_json::from_value(json!({ "name": "Take out the bins", "due": yesterday })).unwrap();
+    let add = Doing { action: "add".into(), with: Map::new(), values };
+    emil.screen(to_do, &Touch { act: Some(add), ..Touch::default() }).await.unwrap();
     let late = day(&anna).await;
     let bins = find(&late, "late").expect("it is late");
     assert_eq!((bins.title.as_str(), bins.text.as_str()), ("Take out the bins", "Was due yesterday"));

@@ -138,54 +138,60 @@ pub async fn fill(family: &Family) -> anyhow::Result<()> {
     let there = ready("IN", Some("RJ"), None);
     add(bob, Audience::Family, "Holidays in Rajasthan", "#F0803C", Some("🇮🇳"), there).await?;
     add(bob, Audience::Family, "Flag days", "#E5534B", Some("🇳🇴"), ready("NO", None, Some("flag-days"))).await?;
-    chores(bob).await
+    to_do(bob).await
 }
 
-/// What there is to do, who does it, how many days from now, and whether it is done.
-const CHORES: &[(&str, &str, Option<i32>, bool)] = &[
-    ("Sort the recycling", "Emma", Some(-1), true),
-    ("Take out the bins", "Leo", Some(0), false),
-    ("Bring back the library books", "Bob", Some(-1), false),
-    ("Wrap the presents", "Alice", Some(1), false),
-    ("Bake ginger biscuits", "Rose", Some(1), true),
-    ("Water the plants", "Emma", Some(3), false),
-    ("Take out the bins again", "Leo", Some(7), false),
-    ("Fix the hall lamp", "Bob", None, false),
+/// What there is to do, who does it, how many days from now, how often, and whether it is done.
+const TASKS: &[(&str, &str, Option<i32>, &str, bool)] = &[
+    ("Sort the recycling", "Emma", Some(-1), "", true),
+    ("Take out the bins", "Leo", Some(0), "7 days", false),
+    ("Bring back the library books", "Bob", Some(-1), "", false),
+    ("Wrap the presents", "Alice", Some(1), "", false),
+    ("Bake ginger biscuits", "Rose", Some(1), "", true),
+    ("Water the plants", "Emma", Some(3), "3 days", false),
+    ("Fix the hall lamp", "Bob", None, "", false),
 ];
+const SHOPPING: &str = "Milk, Eggs, Ground coffee, Oranges, Wrapping paper, Batteries";
 
-/// Fills the screen for chores the way people do, which also puts them into the calendar.
-async fn chores(session: &Session) -> anyhow::Result<()> {
+/// Fills the lists the way people do, which also puts what has a day into the calendar.
+async fn to_do(session: &Session) -> anyhow::Result<()> {
     let screens = session.screens().await?;
-    let screen = screens.into_iter().find(|screen| screen.name == "Chores").map(|screen| screen.id);
-    let screen = screen.ok_or_else(|| anyhow::anyhow!("there is no screen for chores"))?;
-    let run = async |action: &str, values: Value| {
+    let screen = screens.into_iter().find(|screen| screen.name == "To-do").map(|screen| screen.id);
+    let screen = screen.ok_or_else(|| anyhow::anyhow!("there is no page for lists"))?;
+    let run = async |action: &str, state: Value, values: Value| {
         let doing = Doing { action: action.into(), with: Default::default(), values: serde_json::from_value(values)? };
-        anyhow::Ok(session.screen(screen, &Touch { act: Some(doing), ..Touch::default() }).await?)
+        let touch = Touch { act: Some(doing), state: serde_json::from_value(state)?, ..Touch::default() };
+        anyhow::Ok(serde_json::to_value(session.screen(screen, &touch).await?)?)
     };
     let people = session.people().await?;
     let today = ZonedDateTime::now().date();
-    for (name, who, days, done) in CHORES {
-        let look = run("add", json!({ "name": name })).await?;
-        let Some(id) = id_of(&serde_json::to_value(look)?, name) else { continue };
+    let look = serde_json::to_value(session.screen(screen, &Touch::default()).await?)?;
+    let list = |name: &str| find(&look, name, "/press/set/list").ok_or_else(|| anyhow::anyhow!("no list {name}"));
+    let (chores, shopping) = (list("Chores")?, list("Shopping")?);
+    for (name, who, days, every, done) in TASKS {
+        let look = run("add", json!({ "list": chores }), json!({ "list": chores, "name": name })).await?;
+        let Some(id) = find(&look, name, "/check/run/with/id") else { continue };
         let who = people.iter().map(|person| &person.person).find(|person| person.name.starts_with(who));
         let due = days.map(|days| today.saturating_add(days.days()).to_string());
-        let chore = json!({ "id": id, "name": name, "who": who.map(|who| who.id), "due": due });
-        run("change", chore).await?;
+        let task = json!({ "id": id, "name": name, "who": who.map(|who| who.id), "due": due, "every": every });
+        run("change", json!({}), task).await?;
         if *done {
-            run("tick", json!({ "id": id, "done": true })).await?;
+            run("tick", json!({}), json!({ "id": id, "done": true })).await?;
         }
+    }
+    let look = run("add", json!({ "list": shopping }), json!({ "list": shopping, "name": SHOPPING })).await?;
+    if let Some(id) = find(&look, "Oranges", "/check/run/with/id") {
+        run("tick", json!({}), json!({ "id": id, "done": true })).await?;
     }
     Ok(())
 }
 
-/// The id that ticking off the item with this title passes on.
-fn id_of(look: &Value, title: &str) -> Option<Value> {
+/// What is at this place in the item with this title.
+fn find(look: &Value, title: &str, place: &str) -> Option<Value> {
     match look {
-        Value::Object(item) if item.get("title").is_some_and(|known| known == title) => {
-            look.pointer("/check/run/with/id").cloned()
-        }
-        Value::Object(parts) => parts.values().find_map(|part| id_of(part, title)),
-        Value::Array(parts) => parts.iter().find_map(|part| id_of(part, title)),
+        Value::Object(item) if item.get("title").is_some_and(|known| known == title) => look.pointer(place).cloned(),
+        Value::Object(parts) => parts.values().find_map(|part| find(part, title, place)),
+        Value::Array(parts) => parts.iter().find_map(|part| find(part, title, place)),
         _ => None,
     }
 }

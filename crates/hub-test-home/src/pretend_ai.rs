@@ -630,13 +630,13 @@ fn packing(question: &str, turn: usize) -> Say {
     let database = if is_private { "private" } else { "home" };
     let add = format!(
         "with trip as (
-            select l.id from packing_lists l join entities e using (id) left join events on events.id = l.event
-            where ('{trip}' = '' or lower(e.name) = '{trip}') and coalesce(events.ends::date, l.ends, current_date) >= current_date
+            select l.id from to_do_lists l join entities e using (id) left join events on events.id = l.event
+            where l.kind = 'packing' and ('{trip}' = '' or lower(e.name) = '{trip}') and coalesce(events.ends::date, l.ends, current_date) >= current_date
             order by coalesce(events.starts::date, l.starts) nulls last limit 1
         )
-        insert into packing_items (list, name)
+        insert into to_dos (list, name)
         select trip.id, thing from trip, unnest(array['Toothbrushes', 'Phone chargers', 'Rain jackets', 'Water bottles', 'Something to read']) thing
-        where not exists (select from packing_items known where known.list = trip.id and known.name = thing)
+        where not exists (select from to_dos known where known.list = trip.id and known.name = thing)
         returning name"
     );
     match turn {
@@ -646,8 +646,8 @@ fn packing(question: &str, turn: usize) -> Say {
                 "query",
                 json!({
                     "database": database,
-                    "sql": "select e.name as trip, i.name, i.packed_at from packing_items i join entities e on e.id = \
-                            i.list"
+                    "sql": "select e.name as trip, i.name, i.done_at from to_dos i join to_do_lists l on l.id = i.list \
+                            join entities e on e.id = l.id where l.kind = 'packing'"
                 }),
             )],
             ..Say::default()

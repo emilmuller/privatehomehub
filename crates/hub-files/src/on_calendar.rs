@@ -93,6 +93,7 @@ impl Files {
             icon: "📷".into(),
             options: vec![option(ALBUM, "Album", "All photos", albums), option(PERSON, "With", "Everyone", people)],
             offer: Some(Audience::Family),
+            to_add: None,
         })
     }
 
