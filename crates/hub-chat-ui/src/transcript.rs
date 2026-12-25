@@ -83,6 +83,15 @@ struct Written {
     came: SharedString,
 }
 
+const SAYS_COPIED: Duration = Duration::from_secs(2);
+
+#[derive(Debug, Clone, PartialEq)]
+enum Copied {
+    Answer(usize),
+    /// Of the step with this call.
+    Output(SharedString),
+}
+
 pub struct Transcript {
     within: Option<InChat>,
     /// The steps that somebody looked into, by their calls. Only [`InChat`], where answers come without them.
@@ -117,7 +126,8 @@ pub struct Transcript {
     opened: HashSet<Fold>,
     /// The row that is opening or closing, and since when.
     folding: Option<(usize, Instant)>,
-    copied: Option<(usize, Instant)>,
+    /// The answer or the output that was copied last.
+    copied: Option<(Copied, Instant)>,
     /// Something that was found and should come into view once it is loaded.
     wanted: Option<Uuid>,
     /// The row that was found, lit up for a moment.
@@ -833,21 +843,14 @@ impl Transcript {
             .text_size(look::text_size(&style))
             .line_height(look::line_height(&style))
             .text_color(style.colors.text);
-        let copied = self.copied.is_some_and(|(copied, at)| copied == number && at.elapsed().as_secs() < 2);
+        let copied = self.is_copied(&Copied::Answer(number));
         let copy = Button::icon_only(
             ("copy", number),
             if copied { Icon::Check } else { Icon::Copy },
             if copied { "Copied" } else { "Copy" },
         )
         .on_click(cx.listener(move |this, _, _, cx| {
-            cx.write_to_clipboard(ClipboardItem::new_string(text.to_string()));
-            this.copied = Some((number, Instant::now()));
-            cx.notify();
-            cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(std::time::Duration::from_secs(2)).await;
-                this.update(cx, |_, cx| cx.notify())
-            })
-            .detach();
+            this.copy(&text, Copied::Answer(number), cx);
         }));
         let group = SharedString::from(format!("answer-{}-{number}", cx.entity_id()));
         let corners = bubble::corners(Side::Ai, shape.opens, shape.closes);
@@ -1088,6 +1091,21 @@ impl Transcript {
         .detach();
     }
 
+    fn is_copied(&self, what: &Copied) -> bool {
+        self.copied.as_ref().is_some_and(|(copied, at)| copied == what && at.elapsed() < SAYS_COPIED)
+    }
+
+    fn copy(&mut self, text: &str, what: Copied, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
+        self.copied = Some((what, Instant::now()));
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SAYS_COPIED).await;
+            this.update(cx, |_, cx| cx.notify())
+        })
+        .detach();
+    }
+
     fn has_more(&self, step: &Step) -> bool {
         let is_known = !(step.input.is_empty() && step.output.is_empty() && step.changes.is_empty());
         // In a chat, what is behind a step comes when somebody wants to see it.
@@ -1115,11 +1133,24 @@ impl Transcript {
                 .child(div().flex().flex_col().gap(px(8.)).children(inside));
             div().flex().flex_col().gap(px(4.)).child(title).child(inside)
         };
-        let exactly = {
-            let step = step.clone();
-            Button::new(("exactly", place), "Show all")
+        let command = step.given["command"].as_str().filter(|_| step.kind == StepKind::Computer);
+        let is_all_there = command.is_some_and(|command| !terminal::is_cut(command, &step.output));
+        let exactly = if is_all_there {
+            let is_copied = self.is_copied(&Copied::Output(step.call.clone()));
+            let (call, output) = (step.call.clone(), step.output.clone());
+            let copy = Button::new(("copy-output", place), if is_copied { "Copied" } else { "Copy" })
+                .icon(if is_copied { Icon::Check } else { Icon::Copy })
                 .kind(Kind::Subtle)
-                .on_click(move |_, window, cx| exactly::open(&step, window, cx))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.copy(&output, Copied::Output(call.clone()), cx);
+                }));
+            (!step.output.trim().is_empty()).then_some(copy)
+        } else {
+            let step = step.clone();
+            let all = Button::new(("exactly", place), "Show all")
+                .kind(Kind::Subtle)
+                .on_click(move |_, window, cx| exactly::open(&step, window, cx));
+            Some(all)
         };
         let helper = (step.kind == StepKind::Helper && !step.call.is_empty() && self.id.is_some()).then(|| {
             let (call, title) = (step.call.clone(), step.title.clone());
@@ -1128,7 +1159,6 @@ impl Transcript {
             )
         });
         let mut parts: Vec<AnyElement> = Vec::new();
-        let command = step.given["command"].as_str().filter(|_| step.kind == StepKind::Computer);
         match command {
             Some(_) if step.state == StepState::Running => {}
             Some(command) => parts.push(terminal::done(command, &step.output, cx).into_any_element()),
@@ -1161,7 +1191,7 @@ impl Transcript {
             let lines = lines.as_ref().map(|lines| lines.draw(window, cx));
             parts.push(div().flex().flex_col().gap(px(4.)).children(name).children(lines).into_any_element());
         }
-        let links = div().flex().ml(px(-8.)).child(exactly).children(helper);
+        let links = div().flex().ml(px(-8.)).children(exactly).children(helper);
         Some(div().flex().flex_col().gap(px(6.)).children(parts).child(links))
     }
 
