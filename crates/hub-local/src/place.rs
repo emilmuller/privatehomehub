@@ -1,7 +1,7 @@
 //! Where the AI may go in a folder.
 
 use std::{
-    ffi::OsString,
+    ffi::{OsStr, OsString},
     fs, io,
     path::{Component, Path, PathBuf},
 };
@@ -99,17 +99,21 @@ pub fn bring_in(folder: &Path, file: &Path) -> io::Result<String> {
     if file.starts_with(&root) {
         return Ok(name(&root, &file) + if file.is_dir() { "/" } else { "" });
     }
-    let stem = file.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-    let ending = file.extension().map(|ending| format!(".{}", ending.to_string_lossy())).unwrap_or_default();
+    let (called, mut new) = free_name(&root, file.file_name().unwrap_or_default())?;
+    io::copy(&mut fs::File::open(&file)?, &mut new)?;
+    Ok(called)
+}
+
+/// A new file with this name in a folder, or with a similar one, so that nothing that is there already is lost.
+pub fn free_name(folder: &Path, name: &OsStr) -> io::Result<(String, fs::File)> {
+    let name = Path::new(name);
+    let stem = name.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+    let ending = name.extension().map(|ending| format!(".{}", ending.to_string_lossy())).unwrap_or_default();
     let mut number = 1;
     loop {
         let called = if number == 1 { format!("{stem}{ending}") } else { format!("{stem} ({number}){ending}") };
-        // Nothing that is there already may be lost.
-        match fs::File::create_new(root.join(&called)) {
-            Ok(mut new) => {
-                io::copy(&mut fs::File::open(&file)?, &mut new)?;
-                return Ok(called);
-            }
+        match fs::File::create_new(folder.join(&called)) {
+            Ok(new) => return Ok((called, new)),
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => number += 1,
             Err(error) => return Err(error),
         }

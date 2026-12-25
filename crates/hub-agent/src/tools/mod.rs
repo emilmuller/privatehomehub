@@ -50,6 +50,7 @@ mod words;
 pub use ask::AnswerFor;
 pub use browser::BrowserTakeOver;
 pub use calendar::coming_up;
+pub use computer::described as described_computer;
 pub use data::{look, shape};
 pub use element::{known as known_elements, tag_of as element_tag};
 pub use house::{USE_DEVICES, known as known_devices};
@@ -568,6 +569,8 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<computer::WriteFile>(),
         hidden::<computer::EditFile>(),
         hidden::<computer::RunCommand>(),
+        hidden::<computer::RunPython>(),
+        hidden::<computer::UseComputer>(),
         hidden::<computer::LookAtRunning>(),
         hidden::<computer::StopRunning>(),
         hidden::<computer::UsePage>(),
@@ -689,6 +692,7 @@ pub const ASK_PERSON: &str = <ask::AskPerson as Job>::NAME;
 /// The call with which the hub itself asks somebody for another person at home.
 pub const ANSWER_FOR: &str = <ask::AnswerFor as Job>::NAME;
 
+pub const USE_COMPUTER: &str = <computer::UseComputer as Job>::NAME;
 pub const SEARCH_WEB: &str = <web::SearchWeb as Job>::NAME;
 
 pub const SUGGEST: &str = <suggest::Suggest as Job>::NAME;
@@ -707,7 +711,8 @@ pub fn offered(account: &Account, talk: &Talk) -> impl Iterator<Item = &'static 
 
 pub fn is_offered(tool: &dyn Tool, account: &Account, talk: &Talk) -> bool {
     let is_tidying = talk.shown.kind == ConversationKind::Tidying;
-    let is_in_a_folder = talk.shown.computer.is_some();
+    let is_in_a_folder = talk.is_in_a_folder;
+    let is_for_a_person = matches!(account.works_for, WorksFor::Person { .. });
     let is_idea = talk.shown.kind == ConversationKind::Idea;
     // In a chat, a question is simply something to say.
     let is_screen = tool.name().ends_with("_screen") || tool.name() == <element::SaveElement as Job>::NAME;
@@ -741,6 +746,7 @@ pub fn is_offered(tool: &dyn Tool, account: &Account, talk: &Talk) -> bool {
         && (!is_mail || has_mail(account))
         && (!is_tidying || FOR_TIDYING.contains(&tool.name()))
         && (!is_in_a_folder || tool.is_on_the_computer() || IN_A_FOLDER.contains(&tool.name()))
+        && (is_for_a_person || !tool.is_on_the_computer() && tool.name() != USE_COMPUTER)
         && (!matches!(account.works_for, WorksFor::Home | WorksFor::Group(_))
             || !FOR_PEOPLE.contains(&tool.name()) && (is_tidying || !is_deed && !ONLY_OF_SOMEBODY.contains(&tool.name())))
         && (!is_idea || !tool.changes() || FOR_IDEAS.contains(&tool.name()) || may_change())
@@ -790,9 +796,13 @@ pub fn about_permission(key: &str) -> String {
     }
     let folder = key.strip_prefix("computer:").and_then(|rest| rest.split_once(':')).map(|(_, rest)| rest);
     let Some(rest) = folder else { return key.into() };
+    let place = |folder: &str| match folder {
+        computer::OWN_FOLDERS => "chats without a folder".to_owned(),
+        folder => folder.to_owned(),
+    };
     match rest.split_once(":run:") {
-        Some((folder, command)) => format!("Run `{}` in {folder}", first_words(command, 80)),
-        None => format!("Edit files in {}", rest.trim_end_matches(":write")),
+        Some((folder, command)) => format!("Run `{}` in {}", first_words(command, 80), place(folder)),
+        None => format!("Edit files in {}", place(rest.trim_end_matches(":write"))),
     }
 }
 
@@ -1041,6 +1051,7 @@ mod tests {
         "remove_screen",
         "remove_skill",
         "report",
+        "run_python",
         "save_detail",
         "save_mail_rule",
         "run_script",
@@ -1049,6 +1060,7 @@ mod tests {
         "stop_command",
         "suggest",
         "unsubscribe",
+        "use_computer",
         "whereabouts",
         "write_file",
         "write_mail",

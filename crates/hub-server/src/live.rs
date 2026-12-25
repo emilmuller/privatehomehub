@@ -9,13 +9,11 @@ use axum::{
 use futures::Stream;
 use hub_live::Live;
 use hub_protocol::Changed;
-use hub_vault::Vault;
+use hub_vault::{DEVICES, Vault};
 use hub_web::SignedIn;
 
 use crate::app::App;
 
-/// Said by whatever signs a device in or out.
-pub const DEVICES: &str = "devices";
 /// Said when somebody gets, renames, uses or loses a passkey.
 pub const PASSKEYS: &str = "passkeys";
 /// Said when somebody gets an account, and when the hub gets another name.

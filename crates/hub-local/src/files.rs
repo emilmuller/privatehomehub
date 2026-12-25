@@ -6,8 +6,8 @@ use grep_matcher::LineTerminator;
 use grep_regex::{RegexMatcher, RegexMatcherBuilder};
 use grep_searcher::{BinaryDetection, Searcher, SearcherBuilder, Sink, SinkContext, SinkMatch};
 use hub_client::protocol::ai::{
-    ComputerResult,
     computer::{Edit, FileAt, FindIn, FolderAt, NewFile},
+    computers::{ComputerResult, Step},
 };
 use ignore::{
     WalkBuilder, WalkState,
@@ -21,7 +21,7 @@ use crate::{
     diff::{self, Hunk},
     edit::apply,
     folder::rules_in,
-    history::{History, Step},
+    history::History,
     lock, pictures,
     place::{inside, name, to_change, walk},
     said,
@@ -378,7 +378,7 @@ fn replace(here: &Place, place: &Path, old: Option<&[u8]>, new: &str, change: Op
     put(place, &path, new.as_bytes())?;
     here.desk.has_changed(place, here.answer, old.and_then(|old| str::from_utf8(old).ok()), new, change);
     if let Some(history) = here.history {
-        history.keep(&here.step, &path, old, Some(new.as_bytes()));
+        history.keep(&here.step, here.folder, &path, old, Some(new.as_bytes()));
     }
     let changes = vec![diff::change(path, old, Some(new.as_bytes()))];
     Ok(ComputerResult { output, changes, ..Default::default() })

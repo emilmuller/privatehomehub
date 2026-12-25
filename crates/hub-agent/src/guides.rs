@@ -11,6 +11,7 @@ pub enum Guide {
     Audience,
     Building,
     LaterWork,
+    Making,
     Wiki,
     Designing,
 }
@@ -23,6 +24,7 @@ impl Guide {
             Self::Audience => "For whom you write something down",
             Self::Building => "How you build what is missing",
             Self::LaterWork => "Working later and by yourself",
+            Self::Making => "How you make things",
             Self::Wiki => "How you keep what you know",
             Self::Designing => "How you design",
         }
@@ -34,6 +36,7 @@ impl Guide {
             Self::Audience => AUDIENCE,
             Self::Building => BUILDING,
             Self::LaterWork => LATER_WORK,
+            Self::Making => MAKING,
             Self::Wiki => WIKI,
             Self::Designing => hub_screens::DESIGNING,
         };
@@ -92,6 +95,21 @@ there themselves. What people do themselves, such as chores and shopping, goes o
 - notify reaches them when they are not here. Few things are worth that: what they asked to hear about, and what they \
 would be sorry to find out later.
 - How much you do without being asked is up to people. They choose it on the page of the assistant, and you cannot.";
+
+const MAKING: &str = "\
+You have a computer of {person} for this, and a folder there that is only for this conversation. Nobody has to prepare it.
+- run_python draws, calculates and writes files without a question, because it reaches nothing but that folder. Give it \
+data from elsewhere as text in the script.
+- With the other tools you work there like a programmer: run commands, write programs in any language, build websites \
+and look at them.
+- If the work is in a folder that {person} already has or belongs on another computer of theirs, such as an app for the \
+iPhone on a Mac, change to it with use_computer.
+{person} sees the files and pictures that you make in the conversation automatically and opens them there. So say in a \
+sentence what there is now, without paths or steps. Look at a picture before you say that it is done, and make it \
+beautiful: large enough, with real type and colours that fit together.
+Never say that you cannot make or run something before you have tried. The only thing you lack is a camera's eye: you \
+draw with code, so when someone wants something that looks like a photo, say so and offer what you can draw. If a call \
+says that no computer is ready, tell {person} what it says would help.";
 
 const WIKI: &str = "\
 The family has a wiki with what people come back to: who someone is, the house, the car, a school, a trip. So has whoever \

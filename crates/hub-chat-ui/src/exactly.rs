@@ -3,7 +3,7 @@
 
 use std::{
     ops::{Range, RangeInclusive},
-    path::{Path, PathBuf},
+    path::PathBuf,
     rc::Rc,
 };
 
@@ -12,14 +12,19 @@ use gpui_kit::component::input::{Editor, EditorState, LineDecoration, LineDecora
 use gpui_kit::prelude::*;
 use gpui_kit::{App, ClipboardItem, Context, Div, Entity, Pixels, SharedString, Window, div, px};
 use hub_app::{Account, online};
+use hub_client::protocol::ai::computers::{Ask, FileThere};
 use hub_local::{CodeEditor, code_editor};
 use hub_ui::{ActiveStyle, Button, Icon, Segmented, StyledText, open_beside};
+use uuid::Uuid;
 
 use crate::{
+    assistant::Assistant,
+    changes::is_result,
     code::{Code, Given},
-    json,
+    hands, json,
     model_input::Of,
     talk::Step,
+    workplace::Workplace,
 };
 
 /// Longer files are for other programs.
@@ -86,17 +91,31 @@ pub fn open(step: &Step, of: Option<Of>, window: &mut Window, cx: &mut App) {
 }
 
 /// Shows a file, and marks these lines of it. What is not a text is only shown where it is.
-pub fn open_file(file: PathBuf, lines: Option<RangeInclusive<usize>>, window: &mut Window, cx: &mut App) {
+pub fn open_file(
+    workplace: &Workplace,
+    path: &str,
+    lines: Option<RangeInclusive<usize>>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let Some(file) = workplace.here(path) else {
+        return open_from_another(workplace, path, lines, window, cx);
+    };
     let there = file.clone();
-    let read = cx.background_spawn(async move { text_of(&there).map(|text| (text, code_editor())) });
+    let read = cx.background_spawn(async move {
+        let is_short = std::fs::metadata(&there).is_ok_and(|about| about.len() <= LONGEST);
+        let data = is_short.then(|| std::fs::read(&there).ok()).flatten();
+        data.and_then(text_of).map(|text| (text, code_editor()))
+    });
     let window = window.window_handle();
     cx.spawn(async move |cx| {
         let text = read.await;
         let shown = window.update(cx, |_, window, cx| match text {
             Some((text, program)) => {
                 let line = lines.as_ref().map_or(1, |lines| *lines.start());
+                let name = file.file_name().unwrap_or_default().to_string_lossy().into_owned();
                 let view = Exactly { file: Some((file, line)), program, ..Exactly::default() };
-                show_file(view, text, lines, window, cx);
+                show_file(view, name, text, lines, window, cx);
             }
             None => cx.reveal_path(&file),
         });
@@ -105,14 +124,73 @@ pub fn open_file(file: PathBuf, lines: Option<RangeInclusive<usize>>, window: &m
     .detach();
 }
 
-fn text_of(file: &Path) -> Option<String> {
-    let is_short = std::fs::metadata(file).is_ok_and(|about| about.len() <= LONGEST);
-    std::fs::read_to_string(file).ok().filter(|text| is_short && !text.contains('\0'))
+/// Opens what is made to be looked at in the program that this computer has for it.
+pub fn open_result(workplace: &Workplace, path: &str, window: &mut Window, cx: &mut App) {
+    match workplace.here(path) {
+        Some(file) => cx.open_with_system(&file),
+        None => open_from_another(workplace, path, None, window, cx),
+    }
 }
 
-fn show_file(view: Exactly, text: String, lines: Option<RangeInclusive<usize>>, window: &mut Window, cx: &mut App) {
-    let name = view.file.as_ref().and_then(|(file, _)| file.file_name()).unwrap_or_default();
-    let name = SharedString::from(name.to_string_lossy().into_owned());
+/// The same for a file on another computer. What is not a text gets a copy here.
+fn open_from_another(
+    workplace: &Workplace,
+    path: &str,
+    lines: Option<RangeInclusive<usize>>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let ask = Ask::ReadFile { folder: workplace.folder.clone(), path: path.to_owned() };
+    let read = hands::ask::<FileThere>(workplace.computer, ask, cx);
+    let name = hands::name(path).to_string();
+    let opens = is_result(path);
+    let window = window.window_handle();
+    cx.spawn(async move |cx| {
+        let data = match read.await {
+            Ok(FileThere { data, .. }) => data.0,
+            Err(why) => return cx.update(|cx| say(why, cx)),
+        };
+        if !opens && let Some(text) = text_of(data.clone()) {
+            let view = Exactly::default();
+            let _ = window.update(cx, |_, window, cx| show_file(view, name, text, lines, window, cx));
+            return;
+        }
+        let copied = cx.background_spawn(async move { copy(&name, &data) }).await;
+        cx.update(|cx| match copied {
+            Ok(file) if opens => cx.open_with_system(&file),
+            Ok(file) => cx.reveal_path(&file),
+            Err(error) => say(error.to_string().into(), cx),
+        });
+    })
+    .detach();
+}
+
+fn say(why: SharedString, cx: &mut App) {
+    Assistant::listening(cx).update(cx, |assistant, cx| assistant.fails(why, cx));
+}
+
+/// Every copy has a folder of its own, so that it keeps its name.
+fn copy(name: &str, data: &[u8]) -> std::io::Result<PathBuf> {
+    let folder = std::env::temp_dir().join("private-home-hub").join(Uuid::new_v4().to_string());
+    std::fs::create_dir_all(&folder)?;
+    let file = folder.join(name);
+    std::fs::write(&file, data)?;
+    Ok(file)
+}
+
+fn text_of(data: Vec<u8>) -> Option<String> {
+    let is_short = data.len() as u64 <= LONGEST;
+    String::from_utf8(data).ok().filter(|text| is_short && !text.contains('\0'))
+}
+
+fn show_file(
+    view: Exactly,
+    name: String,
+    text: String,
+    lines: Option<RangeInclusive<usize>>,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let title = name.clone();
     let make = move |window: &mut Window, cx: &mut App| {
         let code = Code::file(&name, text);
@@ -124,7 +202,7 @@ fn show_file(view: Exactly, text: String, lines: Option<RangeInclusive<usize>>, 
                 state.create_line_decorations_collection(Rc::new(Marked(lines)), cx);
             });
         }
-        cx.new(|_| Exactly { parts: vec![(name, code, state)], ..view })
+        cx.new(|_| Exactly { parts: vec![(name.into(), code, state)], ..view })
     };
     open_beside(title, px(960.), make, window, cx);
 }

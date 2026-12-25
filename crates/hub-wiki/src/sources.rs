@@ -3,7 +3,7 @@
 //! A source is added and taken away, and never changed. When it goes, everything goes that rests on it, in every version
 //! of every page.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use hub_index::Audience;
 use hub_protocol::wiki::WikiMemo;
@@ -499,6 +499,12 @@ pub(crate) fn by_hand(who: &Person, private: bool) -> Source {
         private,
         ..Source::new("hand")
     }
+}
+
+/// Which of these sources stand for what this person has written here before.
+pub(crate) async fn written_by(tx: &mut PgConnection, who: &Person, ids: &[Uuid]) -> Result<HashSet<Uuid>> {
+    let query = sqlx::query_scalar("select id from sources where id = any($1) and kind = 'hand' and said_by = $2");
+    Ok(query.bind(ids).bind(who.id).fetch_all(tx).await?.into_iter().collect())
 }
 
 impl Source {
