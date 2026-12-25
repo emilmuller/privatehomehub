@@ -365,6 +365,15 @@ impl Session {
         self.send(Method::PUT, &format!("/people/{person}/role"), |request| request.json(&change)).await.map(drop)
     }
 
+    /// Nobody can sign in to the account of this person any more, until somebody restores it. Only for administrators.
+    pub async fn remove_account(&self, person: Uuid) -> Result<(), Error> {
+        self.send(Method::DELETE, &format!("/people/{person}/account"), |request| request).await.map(drop)
+    }
+
+    pub async fn restore_account(&self, person: Uuid) -> Result<(), Error> {
+        self.send(Method::POST, &format!("/people/{person}/account/restore"), |request| request).await.map(drop)
+    }
+
     /// Who has a picture.
     pub async fn pictures(&self) -> Result<Vec<PersonPicture>, Error> {
         self.get("/people/pictures").await

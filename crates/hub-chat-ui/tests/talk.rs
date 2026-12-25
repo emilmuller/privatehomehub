@@ -21,6 +21,7 @@ fn conversation(state: ConversationState) -> Conversation {
         model: None,
         project: None,
         computer: None,
+        task: None,
         archived: false,
         created_at: Timestamp::UNIX_EPOCH,
         updated_at: Timestamp::UNIX_EPOCH,

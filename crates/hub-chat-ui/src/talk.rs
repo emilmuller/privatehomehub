@@ -491,6 +491,7 @@ impl Talk {
             model: None,
             project: None,
             computer: None,
+            task: None,
             archived: false,
             created_at: at,
             updated_at: at,
@@ -745,13 +746,15 @@ impl Talk {
                 Piece::Made(made) => rows.turn.made.push(made.clone()),
                 Piece::Notice(text, Some(report)) => {
                     rows.finish();
-                    rows.step(Step {
-                        // The rest of what happens by itself are commands on somebody's computer.
-                        kind: if text.starts_with("Helper “") { StepKind::Helper } else { StepKind::Computer },
-                        title: text.clone(),
-                        output: report.clone(),
-                        ..Step::default()
-                    });
+                    // The rest of what happens by itself are commands on somebody's computer.
+                    let kind = match () {
+                        () if text.starts_with("Task “") => StepKind::Time,
+                        () if text.starts_with("Helper “") => StepKind::Helper,
+                        () => StepKind::Computer,
+                    };
+                    rows.step(Step { kind, title: text.clone(), output: report.clone(), ..Step::default() });
+                    // Why it does something is not a part of what it does.
+                    rows.has_begun = kind == StepKind::Time;
                 }
                 Piece::Notice(text, None) => {
                     rows.finish();
@@ -850,6 +853,8 @@ struct Rows {
     all: Vec<Row>,
     answers: usize,
     works: usize,
+    /// The next step gets a row of its own.
+    has_begun: bool,
     /// They wait for the end of the answer, which is where people look for what they got.
     built: Vec<Built>,
     /// What the AI did since somebody said something, and how often that happened.
@@ -909,7 +914,9 @@ impl Rows {
         if !step.changes.is_empty() {
             self.did.push(step.clone());
         }
-        if let Some(Row::Work { steps, .. }) = self.all.last_mut() {
+        if !std::mem::take(&mut self.has_begun)
+            && let Some(Row::Work { steps, .. }) = self.all.last_mut()
+        {
             steps.push(step);
             return;
         }
