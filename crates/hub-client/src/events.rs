@@ -35,6 +35,7 @@ impl Session {
     pub fn changes_and_silences(&self) -> impl Stream<Item = Result<Changed, Error>> + Send + use<> {
         let session = self.clone();
         self.events_and_silences("/live").inspect(move |event| {
+            session.heard(event.is_ok());
             // Whatever it says first after connecting is about everything.
             if event.as_ref().is_ok_and(|changed: &Changed| changed.concerns(&[AWAY])) {
                 let session = session.clone();

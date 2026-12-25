@@ -17,6 +17,7 @@ use hub_call::{
     talk::{Event, Picture, Talk},
 };
 use hub_sound::{FRAME, Frame, RATE, SILENCE};
+use hub_video::Coding;
 
 const PICTURES: u32 = 60;
 
@@ -254,7 +255,9 @@ impl Device {
             *count = if whole { 0 } else { *count + 1 };
             let back = if whole { 0 } else { 2 - (*count % 2) as u8 };
             let size = bits / 8 / pace * if whole { self.whole_is } else { 1 };
-            self.talk.picture(now, kind, &Picture { at, back, data: vec![1; size as usize] }).unwrap();
+            self.talk
+                .picture(now, kind, Picture { at, back, coding: Coding::H264, data: vec![1; size as usize] })
+                .unwrap();
         }
     }
 

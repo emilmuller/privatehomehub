@@ -18,6 +18,7 @@ use hub_call::{
     talk::{Event, Picture, Talk},
 };
 use hub_sound::{FRAME, Frame, RATE, SILENCE};
+use hub_video::Coding;
 
 const SECONDS: usize = 30;
 const PICTURES: usize = 60;
@@ -131,8 +132,8 @@ fn call(name: &str, weather: Weather, near: bool, want: u32) -> String {
                 };
                 let size =
                     bits as f64 / 8. / f64::from(pace(bits)) * (0.7 + 0.6 * chance.f64()) * if whole { 4. } else { 1. };
-                let picture = Picture { at: now - start, back, data: vec![0; size as usize] };
-                side.talk.picture(now, Kind::Camera, &picture).unwrap();
+                let picture = Picture { at: now - start, back, coding: Coding::H264, data: vec![0; size as usize] };
+                side.talk.picture(now, Kind::Camera, picture).unwrap();
             }
             shown += 1;
         }

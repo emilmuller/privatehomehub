@@ -89,7 +89,7 @@ fn main() -> anyhow::Result<()> {
 async fn start() -> anyhow::Result<()> {
     anyhow::ensure!(cfg!(debug_assertions), "The test home has a password everyone knows. It is for development only.");
     tracing_subscriber::fmt()
-        .with_env_filter(EnvFilter::try_from_env("HOMEHUB_LOG").unwrap_or_else(|_| EnvFilter::new("info,sqlx=warn")))
+        .with_env_filter(EnvFilter::try_from_env("HOMEHUB_LOG").unwrap_or_else(|_| EnvFilter::new(hub_server::LOG)))
         .with_target(false)
         .with_writer(std::io::stderr)
         .init();
@@ -159,7 +159,7 @@ async fn start() -> anyhow::Result<()> {
         }
         return is_same(differences);
     }
-    chats::stay(hub.address, &data).await?;
+    chats::stay(hub.address, &data).await;
     if hub.setup_link.is_some() || ai.is_wanted() {
         ai.take_over(hub.address).await?;
     }
@@ -214,7 +214,8 @@ async fn fill(family: &Family, hub: SocketAddr, data: &Path, post: &PretendMail)
     calendar::fill(family).await?;
     places::save(&family.alice).await?;
     contacts::save(family).await?;
-    facts::save(family).await?;
+    let parents = facts::save(family).await?;
+    to_do::for_a_surprise(&family.bob, parents).await?;
     let samples = data.join("samples");
     match photos::add(family, &samples).await {
         Ok(()) => family.choose_pictures(&samples).await?,

@@ -17,6 +17,7 @@ use hub_meet::{
     talk::{Card, Gives, Person, Room, Stage, ToGuest, ToHub, Visitor, guest_id, read_packet},
 };
 use hub_protocol::Bytes;
+use hub_video::Coding;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -145,11 +146,24 @@ fn sound_and_pictures_open_on_the_other_side() {
             page.ask(json!(["sealFrame", epoch, secret, part, kind as u8, bytes(frame), label.time, label.back]));
         let (note, sealed) = Note::read(all.as_ref()).unwrap();
         assert_eq!(note, Note { whose: 0, kind: kind as u8, back: label.back, time: label.time });
-        assert_eq!(Opener::new(stream, &key).open(sealed, label).unwrap(), (0, frame.to_vec()));
+        // Behind a picture is how it is compressed.
+        let packed = if kind.is_picture() { [&frame[..], &[Coding::H264 as u8]].concat() } else { frame.to_vec() };
+        assert_eq!(Opener::new(stream, &key).open(sealed, label).unwrap(), (0, packed.clone()));
 
-        let (_, sealed) = Sealer::new(stream, &key).seal(frame, label).unwrap();
+        let (_, sealed) = Sealer::new(stream, &key).seal(&packed, label).unwrap();
         let all = bytes(&Note { whose: 9, ..note }.on(&sealed));
         assert_eq!(page.ask::<Bytes>(json!(["openFrame", epoch, secret, part, all])), bytes(frame));
+    }
+}
+
+#[test]
+fn all_streams_of_a_guest_have_one_time() {
+    let mut page = Page::new();
+    // A browser may even begin just before its numbers start again at zero.
+    for first in [0u32, 7, 2_871_651_059, u32::MAX - 900] {
+        let times: Vec<i64> = page.ask(json!(["times", first, [0, 900, 1800, 2700]]));
+        let off = times.iter().zip([0, 900, 1800, 2700]).map(|(time, at)| time - at);
+        assert!(off.clone().all(|off| (0..900).contains(&off)), "{first}: {times:?}");
     }
 }
 

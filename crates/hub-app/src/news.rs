@@ -7,8 +7,9 @@ use std::{
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, EventEmitter, Global, Task};
 use hub_client::protocol::Changed;
+use jiff::Timestamp;
 
-use crate::{Account, SignedOut, faces, facts::TheFacts, let_go, nudge::hush, online::follow};
+use crate::{Account, SignedOut, copies_of, faces, facts::TheFacts, let_go, nudge::hush, online::follow};
 
 /// What changes on the hub, for every page that wants to stay up to date.
 pub(crate) struct News(Option<Task<()>>);
@@ -36,6 +37,16 @@ pub enum HubIs {
 
 impl Global for HubIs {}
 
+/// From when the newest is that this computer knows, while the hub is away.
+struct LastHeard(Option<Timestamp>);
+
+impl Global for LastHeard {}
+
+/// From when the newest is that pages can show, if the hub is away and this computer knows.
+pub fn last_heard(cx: &App) -> Option<Timestamp> {
+    cx.try_global::<LastHeard>()?.0.filter(|_| *cx.global::<HubIs>() == HubIs::Away)
+}
+
 /// Whether somebody is signed in at the moment.
 struct SomebodyIsIn(bool);
 
@@ -48,15 +59,20 @@ impl Account {
     }
 
     /// Makes this the account that the app works for, and starts to hear what changes on its hub.
-    pub fn enter(self, cx: &mut App) {
+    pub fn enter(mut self, cx: &mut App) {
         let mut changes = follow(cx, self.session.changes_and_silences());
         let_go(cx);
         hush(cx);
         crate::own::make(self.me.user_id);
+        if let Some(copies) = copies_of(self.me.user_id) {
+            self.session = self.session.with_copies(copies);
+        }
+        let is_away = self.session.is_silent();
+        cx.set_global(LastHeard(self.session.copied_at().filter(|_| is_away)));
+        cx.set_global(if is_away { HubIs::Away } else { HubIs::There });
         cx.set_global(self);
         cx.set_global(SomebodyIsIn(true));
         crate::nudge::enter(cx);
-        cx.set_global(HubIs::There);
         let news = cx.global::<TheNews>().0.clone();
         news.update(cx, |news, cx| {
             news.0 = Some(cx.spawn(async move |this, cx| {
@@ -64,6 +80,8 @@ impl Account {
                     let heard = this.update(cx, |_, cx| {
                         let now = if changed.is_ok() { HubIs::There } else { HubIs::Away };
                         if *cx.global::<HubIs>() != now {
+                            // Until this moment, everything on the screen was as it is on the hub.
+                            cx.set_global(LastHeard((now == HubIs::Away).then(Timestamp::now)));
                             cx.set_global(now);
                         }
                         if let Ok(changed) = changed {

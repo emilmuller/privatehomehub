@@ -1,11 +1,12 @@
 //! Lists that a family uses, on the page To-do: chores, shopping, and what to take along on trips of different kinds. One
-//! trip is over, one is soon, one is from the calendar, and one list only Bob sees.
+//! trip is over, one is soon, one is from the calendar, one list only Bob sees, and one only the parents.
 
 use anyhow::Context;
 use hub_client::{
     Session,
     protocol::{
-        PersonSummary,
+        Audience, PersonSummary,
+        homes::THINGS,
         screens::{Doing, Screen, Touch},
     },
 };
@@ -73,6 +74,21 @@ pub async fn fill(session: &Session) -> anyhow::Result<()> {
     page.pack("Weekend with the Larsens", Some((on(8), on(10))), SOON).await?;
     page.pack_for("mountains", IN_THE_CALENDAR).await?;
     page.private()?.pack_for("mountains", ONLY_BOB).await
+}
+
+/// Bob begins a list alone and then shows it to the others who should know.
+pub async fn for_a_surprise(session: &Session, who: Audience) -> anyhow::Result<()> {
+    let page = Page::open(session).await?.private()?;
+    let list = json!({ "name": "Leo's birthday", "kind": "tasks", "starts": null, "ends": null });
+    let list = page.run("create", list).await?["state"]["list"].take();
+    let look =
+        page.add(&list, "Order the cake, Invite the judo club, Hide the bicycle at Rose's, Buy candles", None).await?;
+    if let Some(tick) = find(&look, "Hide the bicycle at Rose's", TICK) {
+        page.run("tick", tick).await?;
+    }
+    let list = list.as_str().context("the list has no id")?;
+    session.show_to(THINGS, list, who).await?;
+    Ok(())
 }
 
 /// What ticking off a thing passes on.

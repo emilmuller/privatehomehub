@@ -11,7 +11,7 @@
 //! - [`own_folder`] is where the app keeps what belongs to whoever is signed in.
 //! - [`can_undo`] lets people take back what they did, and [`gone`] also says so.
 //! - [`Account`] is who is signed in.
-//! - [`HubIs`] says whether the hub answers.
+//! - [`HubIs`] says whether the hub answers. While it does not, pages go on with what this computer kept of its answers.
 //! - [`HomeLocation`] is where the family lives, and [`HomeWeather`] what it is like outside.
 //! - [`HomeThemes`] is the theme that somebody chose, and when another one takes its place.
 //! - [`OtherHomes`] are the homes of friends, and what each of them sees.
@@ -71,13 +71,13 @@ pub use hub_ui::Sign;
 pub use in_use::{StaysOn, begin_to_use, longest_pause, stay_on};
 pub use kept::{keep, keep_in, kept, let_go};
 pub use loaded::Loaded;
-pub use news::{HubIs, every_minute, on_any_change, on_change};
+pub use news::{HubIs, every_minute, last_heard, on_any_change, on_change};
 pub use nudge::{
     About, Line, Nudge, Reveals, Says, Watched, choose_to_reveal, chosen_to_reveal, line, nudge, nudge_all, nudges,
     others_watch, reveals, take_back, tell_about, tells_about,
 };
 pub use online::{Online, follow, online, run_with, runtime};
-pub use own::{forget_account, own_folder};
+pub use own::{copies_of, forget_account, own_folder};
 pub use place_search::{PlacePicked, PlaceSearch};
 pub use reference::{Go, Reference, Ways, icon_of_kind};
 pub use saved_places::{SavedPicked, SavedPlaces};
@@ -92,11 +92,11 @@ pub use undo::{can_undo, did_not_work, gone, is_anything_done, keep_clear, undo}
 pub use visible::{add_group, ask_for_whom, choose_people, edit_group, for_whom, visible_to};
 pub use who::who;
 pub use windows::{
-    Thing, Things, app_id, bring_back, can_bring_back, close_own_windows, close_tab, follow_window, forget_window_set,
-    frame, gather, is_on_top, keep_windows_for_later, new_tab, next_tab, now_showing, on_windows_change, open_tab,
-    open_window, open_window_set, own_section, own_window, plain_frame, remember_window, reopen_windows,
-    save_window_set, save_windows, show, show_and, show_twice, show_window, shown_in, stay_on_top, tab_count,
-    tab_to_window, thing, usual_place, window_count, window_sets,
+    Thing, Things, app_id, bring_back, can_bring_back, close_own_windows, close_tab, connection_line, follow_window,
+    forget_window_set, frame, gather, is_on_top, keep_windows_for_later, new_tab, next_tab, now_showing,
+    on_windows_change, open_tab, open_window, open_window_set, own_section, own_window, plain_frame, remember_window,
+    reopen_windows, save_window_set, save_windows, show, show_and, show_twice, show_window, shown_in, stay_on_top,
+    tab_count, tab_to_window, thing, usual_place, window_count, window_sets,
 };
 
 use gpui_kit::{App, BorrowAppContext, Global, SharedString};

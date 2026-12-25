@@ -123,7 +123,7 @@ impl HomesPage {
         let room = village::room(width);
         let mut names: Vec<AnyElement> = Vec::new();
         if width > 0. {
-            let ours: SharedString = Account::session(cx).hub().info().name.clone().into();
+            let ours: SharedString = cx.global::<Account>().me.hub.name.clone().into();
             let state = if homes.is_empty() { "Your home" } else { "You" };
             names.push(name(0., width, ours, state, cx).into_any_element());
         }

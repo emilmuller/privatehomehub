@@ -380,11 +380,7 @@ impl Session {
             PreviewSize::Large => "large",
             PreviewSize::Screen => "screen",
         };
-        Ok(self
-            .send_large(Method::GET, &format!("/files/{id}/preview/{size}"), |request| request)
-            .await?
-            .bytes()
-            .await?)
+        Ok(self.get_picture(&format!("/files/{id}/preview/{size}")).await?.bytes().await?)
     }
 
     pub async fn albums(&self) -> Result<Vec<Album>, Error> {

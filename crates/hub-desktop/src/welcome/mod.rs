@@ -10,7 +10,7 @@ use gpui_kit::component::input::OtpState;
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Entity, EventEmitter, Focusable, SharedString, Subscription, Task, Window};
 use hub_app::{
-    Account, TestAccount, follow, online, test_account,
+    Account, TestAccount, copies_of, follow, online, test_account,
     words::{capital, explain},
 };
 use hub_client::{
@@ -33,7 +33,7 @@ pub use make::PACKAGES;
 use make::{Making, STARTS_BY_ITSELF};
 use restore::Source;
 pub use start::{Again, Start, try_again};
-use start::{find_out, new_here, sign_in, with_code, with_passkey};
+use start::{come_back, find_out, new_here, sign_in, with_code, with_passkey};
 
 /// Everything before somebody is signed in.
 pub struct Welcome {
@@ -259,7 +259,13 @@ impl Welcome {
             let start = async move {
                 let hub = match (Hub::find(&hub).await, last) {
                     (Ok(hub), _) => hub,
-                    (Err(error), Some(last)) => return Start::Unreachable(Again::Hub(last.into()), error),
+                    (Err(error), Some(last)) => {
+                        let copies = last.person.account.and_then(copies_of);
+                        return match last.saved.clone().filter(SavedSession::is_open) {
+                            Some(saved) => come_back(saved, copies).await,
+                            None => Start::Unreachable(Again::Hub(last.into()), error),
+                        };
+                    }
                     (Err(_), None) => return Start::Find,
                 };
                 match sign_in(&hub, saved, &username, &password).await {
@@ -305,13 +311,14 @@ impl Welcome {
 
     /// Somebody this computer knows wants to come in.
     fn let_in(&mut self, known: Known, window: &mut Window, cx: &mut Context<Self>) {
-        let again = match &known.saved {
-            Some(saved) if saved.is_open() => Again::Session(saved.clone().into()),
-            _ => Again::Hub(known.clone().into()),
-        };
-        self.who = Some(known);
-        self.may_walk_in = matches!(again, Again::Session(_));
-        self.look(try_again(again), window, cx);
+        let open = known.saved.clone().filter(SavedSession::is_open);
+        let copies = known.person.account.and_then(copies_of);
+        self.may_walk_in = open.is_some();
+        self.who = Some(known.clone());
+        match open {
+            Some(saved) => self.look(come_back(saved, copies), window, cx),
+            None => self.look(try_again(Again::Hub(known.into())), window, cx),
+        }
     }
 
     /// Somebody else wants to come in, at the hub that everybody here uses.
