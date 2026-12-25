@@ -12,6 +12,7 @@ mod apps;
 mod attach;
 mod backups;
 mod calendar;
+mod changes;
 mod chat_files;
 mod chats;
 mod circles;

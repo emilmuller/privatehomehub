@@ -55,7 +55,9 @@ const AT_ONCE: usize = 2;
 pub async fn furnish(home: Home) -> Result<()> {
     Store::open(home.clone()).await?;
     // What it proposes is said on the paper as well.
-    Ok(home.leave_out_of_search(&[("papers", &["state", "problem"]), ("paper_proposals", &["*"])]).await?)
+    home.leave_out_of_search(&[("papers", &["state", "problem"]), ("paper_proposals", &["*"])]).await?;
+    // What comes of a letter is a change of its own, such as the event it is about.
+    Ok(home.leave_out_of_changes(&["papers", "paper_proposals"]).await?)
 }
 
 #[derive(Debug, thiserror::Error)]

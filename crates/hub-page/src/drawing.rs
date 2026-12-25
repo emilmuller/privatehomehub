@@ -264,19 +264,22 @@ impl Drawing {
 
     fn text_of(&self, node: NodeId) -> String {
         let element = self.document.get_node(node).and_then(|node| node.element_data());
-        element.and_then(|element| element.inline_layout_data.as_ref()).map(|data| data.text.clone()).unwrap_or_default()
+        element
+            .and_then(|element| element.inline_layout_data.as_ref())
+            .map(|data| data.text.clone())
+            .unwrap_or_default()
     }
 
     pub fn drag(&mut self, x: f32, y: f32) {
         if self.document.extend_text_selection_to_point(x / self.zoom, y / self.zoom) {
             self.drawn.clear();
-            }
+        }
     }
 
     pub fn clear(&mut self) {
         if self.document.has_text_selection() {
             self.drawn.clear();
-            }
+        }
         self.document.clear_text_selection();
     }
 
@@ -331,7 +334,9 @@ mod tests {
 
     #[test]
     fn links_and_words_are_found() {
-        let mut page = open("<body style='margin:0'><p style='margin:0; font-size:20px'><a href='https://a.example/'>Buy it now</a></p>");
+        let mut page = open(
+            "<body style='margin:0'><p style='margin:0; font-size:20px'><a href='https://a.example/'>Buy it now</a></p>",
+        );
         let over = page.at(12., 12.);
         assert_eq!(over.link, Some(Link { address: "https://a.example/".into(), words: "Buy it now".into() }));
         assert!(over.is_text && page.at(500., 150.).link.is_none());
@@ -346,7 +351,8 @@ mod tests {
 
     #[test]
     fn a_wide_page_is_made_smaller_until_it_fits() {
-        let page = open("<body style='margin:0'><table width=1000 height=500 bgcolor=red><tr><td>Wide</td></tr></table>");
+        let page =
+            open("<body style='margin:0'><table width=1000 height=500 bgcolor=red><tr><td>Wide</td></tr></table>");
         assert!((page.zoom - 0.6).abs() < 0.01 && (page.height - 300.).abs() < 2., "{} {}", page.zoom, page.height);
     }
 
@@ -367,7 +373,8 @@ mod tests {
 
     #[test]
     fn a_link_that_looks_like_a_button_has_room_around_its_words() {
-        let html = "<body style='margin:0'><a href='https://a.example/' style='background:#cc0000; padding:12px 20px'>Buy</a>";
+        let html =
+            "<body style='margin:0'><a href='https://a.example/' style='background:#cc0000; padding:12px 20px'>Buy</a>";
         assert_eq!(colour(&mut open(html), &LOOK, 5, 5), [0xcc, 0, 0]);
     }
 

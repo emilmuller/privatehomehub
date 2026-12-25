@@ -100,7 +100,8 @@ pub struct Notices {
 
 /// Puts the tables of this feature into a private database. Whoever opens one does this before the AI can use it.
 pub async fn furnish(home: Home) -> Result<()> {
-    Store::open(home).await.map(drop)
+    Store::open(home.clone()).await?;
+    Ok(home.leave_out_of_changes(&["notices", "notice_kinds"]).await?)
 }
 
 impl Notices {

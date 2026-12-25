@@ -7316,6 +7316,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-changes"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "hub-dates",
+ "hub-home",
+ "hub-protocol",
+ "hub-vault",
+ "hub-web",
+ "jiff 1.1.1",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "thiserror 2.0.21",
+ "uuid",
+]
+
+[[package]]
 name = "hub-chat-ai"
 version = "0.1.0"
 dependencies = [
@@ -8096,6 +8114,7 @@ dependencies = [
  "hub-papers",
  "hub-postgres",
  "hub-protocol",
+ "hub-reader",
  "hub-search",
  "hub-web",
  "jiff 1.1.1",
@@ -8843,6 +8862,7 @@ dependencies = [
  "hub-calendar",
  "hub-call-in",
  "hub-calls",
+ "hub-changes",
  "hub-chat-ai",
  "hub-client",
  "hub-contacts",

@@ -9,7 +9,7 @@ use hub_dates::day_start;
 use hub_protocol::{
     calendar::EventStatus,
     day::{Brief, Piece},
-    notices::Thing,
+    notices::{Thing, ThingKind},
     weather::{Sky, WeatherHour},
 };
 use jiff::{ToSpan, civil::Date};
@@ -165,6 +165,15 @@ impl Facts {
         let mut hasher = DefaultHasher::new();
         self.text().hash(&mut hasher);
         format!("{:016x}", hasher.finish())
+    }
+
+    /// What the words are sure to name. Of many events they only name some.
+    pub fn named(&self) -> Vec<Thing> {
+        let timed: Vec<&Fact> = self.mine.iter().filter(|fact| fact.from.is_some()).collect();
+        let mine = timed.iter().filter(|_| timed.len() <= 2).filter_map(|fact| fact.thing.clone());
+        let theirs = self.theirs.first().and_then(|(_, fact)| fact.thing.clone());
+        let weather = self.wet.as_ref().filter(|_| self.theirs.is_empty());
+        mine.chain(theirs).chain(weather.map(|_| Thing::new(ThingKind::Weather, ""))).collect()
     }
 
     /// The words without an AI.

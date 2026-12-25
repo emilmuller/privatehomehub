@@ -94,7 +94,7 @@ impl Store {
     }
 
     /// `Some(None)` if there is nothing to see.
-    async fn picture(&self, id: &str) -> Result<Option<Option<Vec<u8>>>> {
+    pub async fn picture(&self, id: &str) -> Result<Option<Option<Vec<u8>>>> {
         Ok(sqlx::query_scalar(
             "with used as (update pictures set used_at = now() where id = $1 and used_at < now() - interval '1 day')
              select content from pictures where id = $1",
@@ -102,6 +102,11 @@ impl Store {
         .bind(id)
         .fetch_optional(&self.pool)
         .await?)
+    }
+
+    /// Nothing means that there is nothing to see.
+    pub async fn keep_picture(&self, id: &str, content: Option<&[u8]>) -> Result<()> {
+        keep_picture(&mut *self.pool.acquire().await?, id, content).await
     }
 
     /// The pictures of what came in, which nobody got yet. Nobody asks for them a second time.
@@ -113,8 +118,7 @@ impl Store {
                  jsonb_array_elements(p.pictures) one
              where {LOADS} and one ? 'from' and not exists (select from pictures where id = one ->> 'id')"
         );
-        let found: Vec<Json<Picture>> =
-            sqlx::query_scalar(sqlx::AssertSqlSafe(query)).fetch_all(&self.pool).await?;
+        let found: Vec<Json<Picture>> = sqlx::query_scalar(sqlx::AssertSqlSafe(query)).fetch_all(&self.pool).await?;
         Ok(found.into_iter().map(|picture| picture.0).collect())
     }
 
@@ -210,19 +214,16 @@ impl Mail {
                 (width > TINY || height > TINY) && u64::from(width) * u64::from(height) <= MOST_PIXELS
             })
         });
-        keep_picture(&mut *store.pool.acquire().await?, &picture.id, content.as_deref()).await?;
+        store.keep_picture(&picture.id, content.as_deref()).await?;
         Ok(content)
     }
 
-    /// Gets the pictures of what came in, while nobody waits for them.
+    /// Gets the pictures of what came in and draws its files, while nobody waits for them.
     pub(crate) fn get_new_pictures(&self, user: Uuid) {
         let mail = self.clone();
         let get = async move {
             let store = mail.store(user).await?;
             let new = store.new_pictures().await?;
-            if new.is_empty() {
-                return Ok(());
-            }
             let get = |picture: Picture| {
                 let (mail, store) = (mail.clone(), store.clone());
                 async move { mail.get_picture(&store, &picture).await }
@@ -231,6 +232,7 @@ impl Mail {
             while let Some(got) = got.next().await {
                 got?;
             }
+            mail.get_new_looks(user).await?;
             store.forget_old_pictures().await
         };
         tokio::spawn(async move {
