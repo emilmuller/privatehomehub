@@ -1,12 +1,12 @@
 //! What people send each other. Only the devices in a chat ever see it in this form.
 
-use hub_protocol::{Bytes, ai::ChatAnswer};
+use hub_protocol::{Bytes, HubKey, ai::ChatAnswer};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::{identity::Address, whereabouts::Share};
+use crate::{identity::Address, state::Member, whereabouts::Share};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -161,6 +161,21 @@ impl Attachment {
     }
 }
 
+/// An AI as it was at the time, for when it is not in the chat any more.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiMark {
+    pub address: Address,
+    pub name: String,
+    /// What its home is called.
+    pub home: String,
+}
+
+impl From<&Member> for AiMark {
+    fn from(ai: &Member) -> Self {
+        Self { address: ai.address, name: ai.name.clone(), home: ai.home.clone() }
+    }
+}
+
 /// Something that happened to the chat itself.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -176,8 +191,33 @@ pub enum Event {
         who: Address,
         name: String,
     },
-    AiCame,
-    AiWent,
+    /// The AI of a home came in, after every other home had agreed if `asked` is set.
+    AiCame {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ai: Option<AiMark>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        asked: bool,
+    },
+    AiWent {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ai: Option<AiMark>,
+        /// Nobody sent it away. It went with the last person of its home.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        left: bool,
+    },
+    /// Somebody wants the AI of this home in the chat, and the other homes have to agree.
+    AiAsked {
+        home: HubKey,
+        name: String,
+    },
+    /// Somebody did not agree.
+    AiDeclined {
+        home: HubKey,
+        name: String,
+        /// They had wanted it before, or somebody else of their home had.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        withdrawn: bool,
+    },
     /// People without an account can join calls with a link from now on.
     LinkCreated,
     LinkTurnedOff,
@@ -236,7 +276,7 @@ mod tests {
         assert_eq!(from_value::<What>(known).unwrap(), What::Said("Hi".into()));
         let events = json!({ "happened": [{ "type": "ai_came" }, { "type": "painted", "color": "red" }] });
         let what: What = from_value(events.clone()).unwrap();
-        assert!(matches!(&what, What::Happened(all) if all[0] == Event::AiCame));
+        assert!(matches!(&what, What::Happened(all) if all[0] == Event::AiCame { ai: None, asked: false }));
         assert_eq!(to_value(&what).unwrap(), events);
         let newer = json!({ "drawn": { "by": "Leo" } });
         assert_eq!(from_value::<What>(newer.clone()).unwrap(), What::Unknown(newer));

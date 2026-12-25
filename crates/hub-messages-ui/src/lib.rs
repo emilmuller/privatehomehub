@@ -3,6 +3,7 @@
 //! - `chats` keeps up with the hub, wherever in the app people are.
 //! - [`rows`] turns a chat into the lines people see. It draws nothing, so it can be tested without a window.
 //! - `conversation` draws one chat, `composer` where people write.
+//! - `assistants` is about those of the homes in a chat: who they are, and who wants them there.
 //! - `page` puts everything together, with `details` on the right and `start` for new chats.
 //! - `how_long` asks for how long to share where somebody is, and `whereabouts` is everybody who does. `hub-atlas-ui`
 //!   puts them on the map.
@@ -10,6 +11,7 @@
 //! - `places` is where everybody is, apart from the chats because it changes all the time.
 //! - `old` shows chats from other apps, to look back at. `sent` is what both kinds of chats do with files.
 
+mod assistants;
 mod chats;
 mod composer;
 mod conversation;

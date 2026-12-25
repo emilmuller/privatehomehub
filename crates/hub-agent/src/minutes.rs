@@ -386,7 +386,7 @@ impl Agents {
 
         let gone = shown.kept.iter().filter(|memo| kept.iter().all(|kept| kept.memo != **memo));
         let mut amends = Amends { new: Vec::new(), gone: gone.copied().collect() };
-        let has_guests = room.people.iter().any(|member| member.is_guest);
+        let has_guests = room.has_guests();
         for KeptFrom { memo, whose, messages } in kept {
             // What was said before somebody came in is not for them, unless they live here and all of the family knows it.
             let everybody_may_know = whose.contains(&Some(room.memory)) || whose.contains(&None) && !has_guests;

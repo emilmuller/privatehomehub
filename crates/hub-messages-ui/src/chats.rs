@@ -34,7 +34,7 @@ use crate::{
     faces::others,
     page,
     places::Places,
-    rows::{Writer, first_name, in_short},
+    rows::{Writer, in_short, writer_of},
 };
 
 /// After this it asks the system again where it is, when it did not say.
@@ -253,6 +253,7 @@ impl Chats {
         let writer = |member: &MemberView| Writer {
             person: member.person,
             name: member.name.clone(),
+            home: member.home.clone(),
             is_ai: member.role == MemberRole::Ai,
         };
         members.map(writer).collect()
@@ -355,8 +356,12 @@ fn newest(chat: &ChatView) -> Option<&Message> {
 }
 
 fn in_the_corner(chat: &ChatView, last: &Message) -> Nudge {
-    let who = first_name(&last.name);
-    let title = if others(chat).count() > 1 { format!("{who} · {}", chat.title) } else { last.name.clone() };
+    let who = writer_of(last);
+    let title = match others(chat).count() {
+        2.. => format!("{who} · {}", chat.title),
+        _ if last.is_ai => who,
+        _ => last.name.clone(),
+    };
     let id = chat.id;
     Nudge {
         id: format!("chat-{id}").into(),

@@ -2086,6 +2086,7 @@ async fn an_answer_that_is_cut_off_does_not_pass_for_a_no() {
         name: Some("Family".into()),
         ai_name: "Hubert".into(),
         people: vec![person("Emil"), person("Anna")],
+        others: Vec::new(),
         is_whole_home: true,
     };
     let agents = hub.running.agents();
@@ -2110,7 +2111,8 @@ fn said_by_emil(text: &str) -> hub_agent::Said {
         at: jiff::Timestamp::now(),
         text: text.into(),
         note: String::new(),
-        is_deed: false,
+        kind: hub_agent::Kind::Words,
+        calls_you: hub_agent::calls(text, "Hubert"),
     }
 }
 
@@ -2163,6 +2165,7 @@ async fn it_takes_part_in_a_chat_and_keeps_to_what_the_chat_may_know() {
         name: Some("Family".into()),
         ai_name: "Hubert".into(),
         people: vec![member("Emil", false), member("Anna", false)],
+        others: Vec::new(),
         is_whole_home: true,
     };
     let grow = async |room: &Room, text: &str| {
@@ -5009,6 +5012,7 @@ async fn it_works_with_the_mail_of_one_person_and_sends_only_what_they_saw() {
         name: Some("Family".into()),
         ai_name: "Hubert".into(),
         people: vec![Member { name: "Emil".into(), person: Some(person), account: None, is_guest: false }],
+        others: Vec::new(),
         is_whole_home: true,
     };
     for tool in ["browse_mail", "read_mail", "use_hub", "send_mail"] {

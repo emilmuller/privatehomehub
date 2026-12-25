@@ -6,11 +6,12 @@ use std::time::Duration;
 
 use common::{
     TestHub, family, form,
+    model::model,
     people::{Person, texts},
 };
 use hub_client::{
     Hub as FoundHub, Prepared, SentFile, Session, Source,
-    messenger::{Body, ChatKind, Content, Delivery, Post, Reach, Text, Wish},
+    messenger::{Body, ChatKind, ChatView, Content, Delivery, Event, HomeAi, Post, Reach, Text, Wish},
     protocol::homes::{HomeState, Homes},
 };
 use uuid::Uuid;
@@ -225,4 +226,148 @@ async fn people_of_two_homes_talk() {
     kari.reads(chat, "To you too").await;
     drop((emil, anna, kari));
     tokio::join!(async { hub.running.stop().await.unwrap() }, async { other.running.stop().await.unwrap() });
+}
+
+/// What AIs said in this chat, with the home of each of them if it is not that of whoever looks.
+fn said_by_ais(chat: &ChatView) -> Vec<(Option<String>, String)> {
+    let said = chat.messages.iter().filter(|message| message.is_ai);
+    let said = said.filter_map(|message| match &message.body {
+        Body::Text { text, .. } => Some((message.home.clone(), text.clone())),
+        _ => None,
+    });
+    said.collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_ais_of_two_homes_take_turns() {
+    let folder = tempfile::tempdir().unwrap();
+    let hub = TestHub::start().await;
+    let (emil, _) = family(&hub).await;
+    let emil_person = emil.me().await.unwrap().person.id;
+    let (other, kari, _) = neighbour("kari", "Kari", &emil, vec![emil_person]).await;
+    // Only what is new counts, since the small model also sees what was said before.
+    fn asks(last: &str, new: &str) -> bool {
+        last.contains("Should the AI speak?") && last.rsplit("Kari: ").next().unwrap().contains(new)
+            || last.contains("Should the AI speak?") && last.rsplit("Emil Müller: ").next().unwrap().contains(new)
+    }
+    let seen_here = model(&emil, |last| match () {
+        () if asks(last, "the dentist") => "speak",
+        () if last.contains("Should the AI speak?") => "quiet",
+        () if last.contains("the dentist") => "On Friday at ten.",
+        () => "[quiet]",
+    })
+    .await;
+    let seen_there = model(&kari, |last| match () {
+        () if asks(last, "any wine") => "speak",
+        () if last.contains("Should the AI speak?") => "quiet",
+        () if last.contains("feeds the cat") => "Kari does.",
+        () if last.contains("any wine") => "Two bottles of red.",
+        () => "[quiet]",
+    })
+    .await;
+    let emil = Person::open(&emil, folder.path()).await;
+    let kari = Person::open(&kari, folder.path()).await;
+    finds(&emil, &kari).await;
+    finds(&kari, &emil).await;
+    for person in [&emil, &kari] {
+        person
+            .sees("the AI", |view| view.contacts.iter().find(|it| it.is_ai() && it.identity.is_some()).map(drop))
+            .await;
+    }
+    let (ours, theirs) = (emil.address.home, kari.address.home);
+    let sees_ais = async |chat: Uuid, count: usize| {
+        for person in [&emil, &kari] {
+            person.sees(&format!("{count} AIs"), |view| (view.chat(chat)?.ais().count() == count).then_some(())).await;
+        }
+    };
+    let asks_for = |who: &Person, chat, home, on| who.chats.change(chat, Wish::Ai { home, on }).unwrap();
+    let is_asked = async |who: &Person, chat, about| {
+        who.sees("that somebody asks", |view| view.chat(chat)?.asks_me().find(|home| home.key == about).map(drop))
+            .await;
+    };
+
+    // Kari finds Emil's AI there, and hers only comes once he has agreed.
+    let chat = emil.chats.start(ChatKind::Group, "Dinner", "", &[kari.address], true).unwrap();
+    sees_ais(chat, 1).await;
+    asks_for(&kari, chat, theirs, true);
+    is_asked(&emil, chat, theirs).await;
+    let asked = emil.chats.view().borrow().chat(chat).unwrap().clone();
+    let home = asked.homes.iter().find(|home| home.key == theirs).unwrap();
+    assert_eq!((home.name.as_str(), home.is_mine), ("Kari's place", false));
+    assert_eq!(home.ai, HomeAi::Asked { by: kari.address, missing: vec![ours] });
+    assert_eq!(asked.ais().count(), 1);
+    asks_for(&emil, chat, theirs, true);
+    sees_ais(chat, 2).await;
+
+    // The AI of whoever asks goes first, and the other one hears what it said and has nothing to add.
+    emil.chats.say(chat, "When is the dentist?").unwrap();
+    kari.reads(chat, "On Friday at ten.").await;
+    kari.chats.say(chat, "Do we have any wine?").unwrap();
+    emil.reads(chat, "Two bottles of red.").await;
+    // Both have the same name, and Kari means hers.
+    kari.chats.say(chat, "Assistant, who feeds the cat?").unwrap();
+    emil.reads(chat, "Kari does.").await;
+    let all_have_read = async |chat: Uuid| {
+        emil.sees("that both listened", |view| {
+            let chat = view.chat(chat)?;
+            let last = chat.messages.iter().filter_map(|message| message.number).max()?;
+            chat.ais().all(|ai| ai.read >= last).then_some(())
+        })
+        .await;
+    };
+    all_have_read(chat).await;
+    let view = kari.chats.view().borrow().clone();
+    let said = |home: Option<&str>, text: &str| (home.map(str::to_owned), text.to_owned());
+    let the_müllers = Some("The Müllers");
+    assert_eq!(
+        said_by_ais(view.chat(chat).unwrap()),
+        [said(the_müllers, "On Friday at ten."), said(None, "Two bottles of red."), said(None, "Kari does.")]
+    );
+    let heard_there = seen_there.lock().unwrap().clone();
+    let heard = heard_there.iter().find(|seen| seen.contains("When is the dentist?")).unwrap();
+    assert!(heard.contains("(the AI of The Müllers): On Friday at ten."), "{heard}");
+    let looked_closely = heard_there.iter().find(|seen| seen.contains("You take turns")).unwrap();
+    assert!(looked_closely.contains("any wine"), "it had nothing to do with the dentist: {looked_closely}");
+    assert!(seen_here.lock().unwrap().iter().any(|seen| seen.contains("Two bottles of red.")));
+
+    // Emil sends hers away. What it said stays, and still says whose it was.
+    asks_for(&emil, chat, theirs, false);
+    sees_ais(chat, 1).await;
+    let of_kari = [said(Some("Kari's place"), "Two bottles of red."), said(Some("Kari's place"), "Kari does.")];
+    let view = emil.chats.view().borrow().clone();
+    assert_eq!(said_by_ais(view.chat(chat).unwrap())[1..], of_kari);
+    // And he does not want it back.
+    asks_for(&kari, chat, theirs, true);
+    is_asked(&emil, chat, theirs).await;
+    asks_for(&emil, chat, theirs, false);
+    kari.sees("a no", |view| {
+        let is_no = |event: &Event| matches!(event, Event::AiDeclined { home, .. } if *home == theirs);
+        view.chat(chat)?.messages.iter().find(|it| matches!(&it.body, Body::Event(event) if is_no(event))).map(drop)
+    })
+    .await;
+
+    // Somebody can also ask for the AI of the other home, in a chat that is kept there, too. It leaves with the last
+    // person of its home.
+    let chat = kari.chats.start(ChatKind::Group, "Garden", "", &[emil.address], false).unwrap();
+    emil.sees("the group", |view| view.chat(chat).map(drop)).await;
+    asks_for(&kari, chat, ours, true);
+    is_asked(&emil, chat, ours).await;
+    asks_for(&emil, chat, ours, true);
+    sees_ais(chat, 1).await;
+    asks_for(&emil, chat, theirs, true);
+    is_asked(&kari, chat, theirs).await;
+    asks_for(&kari, chat, theirs, true);
+    sees_ais(chat, 2).await;
+    kari.chats.say(chat, "Emil, when is the dentist?").unwrap();
+    kari.reads(chat, "On Friday at ten.").await;
+    emil.chats.say(chat, Content::Leave).unwrap();
+    kari.sees("that both are gone", |view| {
+        let chat = view.chat(chat)?;
+        (chat.members.len() == 2 && chat.ais().all(|ai| ai.address.home == theirs)).then_some(())
+    })
+    .await;
+
+    drop((emil, kari));
+    hub.running.stop().await.unwrap();
+    other.running.stop().await.unwrap();
 }

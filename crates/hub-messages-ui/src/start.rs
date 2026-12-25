@@ -1,5 +1,7 @@
 //! Starting a chat or a meeting, and adding people to a chat.
 
+use std::collections::HashMap;
+
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -8,16 +10,16 @@ use gpui_kit::{
 };
 use hub_app::HomeAssistant;
 use hub_client::{
-    messenger::Address,
+    messenger::{Address, HomeAi, HomeView, Wish},
     protocol::{HubKey, chats::Contact},
 };
 use hub_ui::{
     ActiveStyle, Asked, AssistantIcon, Avatar, Button, EmojiPicker, Field, Icon, Kind, PickedEmoji, StyledText,
-    close_dialog, dialog_buttons, dialog_content, flyout, open_dialog, pt, switch,
+    close_dialog, dialog_buttons, dialog_content, flyout, on_off, open_dialog, pt, switch,
 };
 use uuid::Uuid;
 
-use crate::{chats::Chats, faces::emblem, rows::first_name};
+use crate::{assistants, chats::Chats, faces::emblem, rows::first_name};
 
 /// What the AI does in a chat, in words everybody understands.
 pub const WITH_AI: &str = "It can read this chat on your hub, replies when it can help, and remembers what's worth keeping \
@@ -32,8 +34,9 @@ pub struct NewChat {
     name: Entity<InputState>,
     emoji: SharedString,
     picker: Entity<EmojiPicker>,
-    /// What was chosen about the AI. Before that it depends on who is in the chat, see [`NewChat::with_ai`].
-    with_ai: Option<bool>,
+    /// What was chosen about the AI of each home. Before that it depends on who is in the chat, see
+    /// [`NewChat::with_ai`].
+    with_ai: HashMap<HubKey, bool>,
     /// The chat is there, and opens in the window that asked.
     started: Option<Started>,
     _changes: [Subscription; 3],
@@ -76,7 +79,7 @@ impl NewChat {
                 name,
                 emoji,
                 picker,
-                with_ai: None,
+                with_ai: HashMap::new(),
                 started: Some(Box::new(started)),
                 _changes: changes,
             }
@@ -86,9 +89,24 @@ impl NewChat {
 
     /// The AI takes part from the beginning if everybody lives here. People of other homes did not choose it, and it runs
     /// on a computer that is not theirs, so somebody has to want it there.
-    fn with_ai(&self, cx: &App) -> bool {
-        let home = self.chats.read(cx).me().map(|me| me.home);
-        self.with_ai.unwrap_or_else(|| self.chosen.iter().all(|who| Some(who.home) == home))
+    fn with_ai(&self, home: HubKey, cx: &App) -> bool {
+        let mine = self.chats.read(cx).me().map(|me| me.home);
+        let is_at_home = || Some(home) == mine && self.chosen.iter().all(|who| Some(who.home) == mine);
+        self.with_ai.get(&home).copied().unwrap_or_else(is_at_home)
+    }
+
+    /// The homes of everybody who will be in the chat, this one first.
+    fn homes(&self, contacts: &[Contact], cx: &App) -> Vec<HomeView> {
+        let Some(me) = self.chats.read(cx).me() else { return Vec::new() };
+        let mut homes: Vec<HomeView> = Vec::new();
+        for who in std::iter::once(&me).chain(&self.chosen) {
+            let contact = contacts.iter().find(|contact| contact.address == *who);
+            if let Some(contact) = contact.filter(|_| homes.iter().all(|home| home.key != who.home)) {
+                let (name, is_mine) = (contact.home.clone(), who.home == me.home);
+                homes.push(HomeView { key: who.home, name, is_mine, ai: HomeAi::Not });
+            }
+        }
+        homes
     }
 
     fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -100,12 +118,54 @@ impl NewChat {
             true => (self.name.read(cx).value().trim().to_owned(), self.emoji.to_string()),
             false => Default::default(),
         };
-        if let Some(chat) = self.chats.read(cx).start(&self.chosen, &title, &emoji, self.with_ai(cx)) {
+        let chats = self.chats.read(cx);
+        let Some(me) = chats.me() else { return };
+        if let Some(chat) = chats.start(&self.chosen, &title, &emoji, self.with_ai(me.home, cx)) {
+            // They are asked. Those whom this home has let in are there from the beginning.
+            for home in self.homes(&chats.view().contacts, cx).into_iter().filter(|home| !home.is_mine) {
+                if self.with_ai(home.key, cx) {
+                    chats.change(chat, Wish::Ai { home: home.key, on: true });
+                }
+            }
             close_dialog(window, cx);
             if let Some(started) = self.started.take() {
                 cx.defer(move |cx| started(chat, cx));
             }
         }
+    }
+}
+
+impl NewChat {
+    fn assistants(&self, contacts: &[Contact], cx: &Context<Self>) -> Option<AnyElement> {
+        let homes = self.homes(contacts, cx);
+        if let [home] = homes.as_slice() {
+            let key = home.key;
+            let choice = ai_switch(self.with_ai(key, cx), cx, move |this: &mut Self, on, cx| {
+                this.with_ai.insert(key, on);
+                cx.notify();
+            });
+            return Some(choice.into_any_element());
+        }
+        let rows = homes.iter().enumerate().map(|(index, home)| {
+            let (key, on) = (home.key, self.with_ai(home.key, cx));
+            let words = match (home.is_mine, on) {
+                (true, true) => "Can read this chat from the start".to_owned(),
+                (false, true) => format!("Joins when {} allows it", home.name),
+                (_, false) => "Not in this chat".to_owned(),
+            };
+            let name = if home.is_mine { HomeAssistant::name(cx) } else { "Assistant".into() };
+            let whose = (!home.is_mine).then_some(home.name.as_str());
+            let include = format!("Include {}", assistants::called(&name, whose));
+            let this = cx.weak_entity();
+            let choice = on_off(("assistant-of", index), include, on, cx, move |on, _, cx| {
+                let _ = this.update(cx, |this, cx| {
+                    this.with_ai.insert(key, on);
+                    cx.notify();
+                });
+            });
+            assistants::row(index, &name, home, on, &words, cx).child(choice)
+        });
+        (!homes.is_empty()).then(|| assistants::card(rows.collect(), assistants::BETWEEN_HOMES, cx))
     }
 }
 
@@ -162,12 +222,7 @@ impl Render for NewChat {
                 )
             })
             .children(group)
-            .when(has_ai && !nobody, |this| {
-                this.child(ai_switch(self.with_ai(cx), cx, |this: &mut Self, on, cx| {
-                    this.with_ai = Some(on);
-                    cx.notify();
-                }))
-            });
+            .when(has_ai && !nobody, |this| this.children(self.assistants(&contacts, cx)));
         div().flex().flex_col().gap(px(18.)).child(dialog_content(content, window, cx)).child(dialog_buttons(
             Button::new("start", label)
                 .primary()
@@ -418,7 +473,7 @@ impl Render for AddPeople {
             Button::new("add", "Add").primary().disabled(self.chosen.is_empty()).on_click(cx.listener(
                 |this, _, window, cx| {
                     let chosen = std::mem::take(&mut this.chosen);
-                    this.chats.read(cx).change(this.chat, hub_client::messenger::Wish::Add(chosen));
+                    this.chats.read(cx).change(this.chat, Wish::Add(chosen));
                     close_dialog(window, cx);
                 },
             )),
