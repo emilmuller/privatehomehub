@@ -4,7 +4,7 @@ use hub_home::Home;
 use hub_protocol::{
     Audience,
     ai::{Area, ConversationKind},
-    screens::Doing,
+    screens::{Doing, Look},
 };
 use hub_screens::{
     Attempt, Brings, Change, GUIDE, Maker, ONLY_ADMINISTRATORS_REPLACE, Ran, Reach, Row, Task, Viewer, outline,
@@ -14,7 +14,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
-use super::{Failure, Job, Output, Place, Request, Work, element, sharing, skill::Edit, skill::edited};
+use super::{Failure, Job, Output, Place, Request, Spot, Work, element, sharing, skill::Edit, skill::edited};
 use crate::{
     account::{Account, WorksFor},
     clock,
@@ -57,6 +57,26 @@ pub async fn program(
         (None, None, ..) => Err(Failure("There is nothing with this name yet, so it needs code".into())),
         _ => Err(Failure("Give only one of code, edits and go_back_to".into())),
     }
+}
+
+/// What a program that nobody has saved yet shows this person.
+pub async fn sample(
+    work: &Work,
+    place: &Place,
+    name: &str,
+    code: Option<String>,
+    edits: &[Edit],
+    go_back_to: Option<Uuid>,
+) -> Result<Option<Look>, Failure> {
+    let account = &work.account;
+    // A group that shares nothing yet has nowhere to try it.
+    let Spot::There(place) = place.find(account).await? else { return Ok(None) };
+    let home = account.space(place).await?.home;
+    let before = find(&home, name).await?;
+    let code = program(&home, before.as_ref(), code, edits, go_back_to).await?;
+    let viewer = viewer(account).await?;
+    let ran = hub_screens::run(reach(account, place, &home), &code, &viewer, Map::new(), Task::Try(Vec::new())).await?;
+    Ok(ran.looks.into_iter().next())
 }
 
 pub async fn viewer(account: &Account) -> Result<Viewer, Failure> {
@@ -220,6 +240,10 @@ impl Job for SaveScreen {
         let details = details.into_iter().flatten().collect::<Vec<_>>().join("\n\n");
         let spot = input.place.find(&work.account).await?;
         sharing(work, &[spot], |who| format!("Add the screen “{}” for {who}?", input.name), details).await
+    }
+
+    async fn look(work: &Work, input: &Self::Input) -> Result<Option<Look>, Failure> {
+        sample(work, &input.place, &input.name, input.code.clone(), &input.edits, input.go_back_to).await
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {

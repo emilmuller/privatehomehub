@@ -146,6 +146,10 @@ impl Job for SaveElement {
         sharing(work, &[spot], |who| format!("Add the element “{name}” for {who}?"), details).await
     }
 
+    async fn look(work: &Work, input: &Self::Input) -> Result<Option<Look>, Failure> {
+        screen::sample(work, &input.place, &input.tag, input.code.clone(), &input.edits, input.go_back_to).await
+    }
+
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
         let account = &work.account;
         if input.place == Place::Private && account.chat().is_some() {

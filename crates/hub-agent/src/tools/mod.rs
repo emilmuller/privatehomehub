@@ -72,6 +72,7 @@ use hub_home::{Doer, Entry};
 use hub_protocol::{
     activity::Sent,
     ai::{Area, Autonomy, ConversationKind, WaitsFor},
+    screens::Look,
 };
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
@@ -263,6 +264,11 @@ trait Job: Send + Sync + 'static {
         async { Ok(None) }
     }
 
+    /// What it would look like, for whoever has to allow it. If it does not work, nobody is asked.
+    fn look(_work: &Work, _input: &Self::Input) -> impl Future<Output = Result<Option<Look>, Failure>> + Send {
+        async { Ok(None) }
+    }
+
     /// Where it may also change something that nobody has asked for. The hub has to be able to undo it then, so it writes
     /// down the way back with [`Work::can_go_back`].
     const UNASKED: Option<Area> = None;
@@ -302,6 +308,7 @@ pub trait Tool: Send + Sync {
     /// Empty when the input makes no sense.
     fn title(&self, input: &Value) -> String;
     fn permission<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Option<Request>, Failure>>;
+    fn look<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Option<Look>, Failure>>;
     fn unasked(&self) -> Option<Area>;
     fn cannot_undo(&self, work: &Work, input: &Value) -> Result<Option<String>, Failure>;
     fn waits_for(&self, work: &Work, input: &Value) -> Result<Option<WaitsFor>, Failure>;
@@ -400,6 +407,10 @@ impl<J: Job> Tool for Hidden<J> {
 
     fn permission<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Option<Request>, Failure>> {
         Box::pin(async move { J::permission(work, &read(input)?).await })
+    }
+
+    fn look<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Option<Look>, Failure>> {
+        Box::pin(async move { J::look(work, &read(input)?).await })
     }
 
     fn unasked(&self) -> Option<Area> {

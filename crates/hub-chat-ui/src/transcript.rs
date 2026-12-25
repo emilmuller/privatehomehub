@@ -129,6 +129,8 @@ pub struct Transcript {
     letters: HashMap<SharedString, Entity<Suggestions>>,
     /// The changes that the AI shows before it makes them, for as long as nobody has answered.
     planned: HashMap<Uuid, Entity<Planned>>,
+    /// What the AI wants to add looks like, by the calls that wait for a yes.
+    samples: HashMap<Uuid, Entity<Live>>,
     /// How the answers came about that somebody looked into.
     hows: HashMap<usize, Entity<How>>,
     /// What the AI did to files, by the number of its row.
@@ -351,6 +353,7 @@ impl Transcript {
             pieces: HashMap::new(),
             letters: HashMap::new(),
             planned: HashMap::new(),
+            samples: HashMap::new(),
             changes: HashMap::new(),
             lines: HashMap::new(),
             written: HashMap::new(),
@@ -630,6 +633,7 @@ impl Transcript {
         self.look_on(cx);
         let waits = |id: &Uuid| self.rows.iter().any(|row| matches!(row, Row::Wait(call) if call.id == *id));
         self.planned.retain(|id, _| waits(id));
+        self.samples.retain(|id, _| waits(id));
         cx.emit(Moved::Rows(start..new));
         cx.notify();
     }
@@ -906,6 +910,28 @@ impl Transcript {
         cx.subscribe(&letter, |_, _, _: &hub_papers_ui::Resizes, cx| cx.emit(Moved::Hold)).detach();
         self.letters.insert(call, letter.clone());
         letter
+    }
+
+    /// How something looks that is not there before somebody allows it. So nothing in it does anything yet.
+    fn sample(&mut self, call: Uuid, look: Look, cx: &mut Context<Self>) -> Entity<Live> {
+        if let Some(sample) = self.samples.get(&call) {
+            return sample.clone();
+        }
+        let same = look.clone();
+        let program = Program {
+            name: "Preview".into(),
+            room: Room::Between,
+            on: None,
+            is_live: false,
+            touch: Rc::new(move |_, _| {
+                let look = same.clone();
+                Box::pin(async move { Ok(look) })
+            }),
+            ask: Rc::new(|_, _| {}),
+        };
+        let sample = cx.new(|cx| Live::from_picture(program, look, cx));
+        self.samples.insert(call, sample.clone());
+        sample
     }
 
     /// A change that waits for somebody to apply or discard it.
@@ -1597,12 +1623,23 @@ impl Transcript {
             div().relative().rounded(radius).child(paper(radius)).w_full().flex().flex_col().gap(px(14.)).p(px(18.));
         match call.waits_for {
             Some(WaitsFor::Preview { .. }) => self.planned(call, cx).into_any_element(),
-            Some(WaitsFor::Approval { question, details, can_always, always, can_repeat }) => {
+            Some(WaitsFor::Approval { question, details, can_always, always, can_repeat, look }) => {
+                let sample = look.map(|look| self.sample(id, *look, cx));
                 let button = |name: &'static str, label: SharedString, answer: Answer| {
                     Button::new((name, id.as_u128() as u64), label)
                         .on_click(cx.listener(move |this, _, _, cx| this.answer(id, answer.clone(), cx)))
                 };
                 card.child(head(Icon::Shield, question))
+                    .children(sample.map(|sample| {
+                        div()
+                            .id("sample")
+                            .max_h(px(420.))
+                            .p(px(16.))
+                            .rounded(style.metrics.card_radius)
+                            .bg(c.subtle_hover)
+                            .child(sample)
+                            .scrolls()
+                    }))
                     .when(!details.trim().is_empty(), |this| {
                         let exactly = match call.name.as_str() {
                             "send_mail" | "answer_invitation" => email(&details, &style).id("details").max_h(px(320.)),

@@ -1083,12 +1083,14 @@ impl Thread {
         let Some(tool) = self.tool(work, call) else { return Ok(None) };
         let Some(request) = tools::missing_permission(tool, work, &call.call.input).await? else { return Ok(None) };
         self.can_be_asked(work)?;
+        let look = tool.look(work, &call.call.input).await?.map(Box::new);
         Ok(Some(WaitsFor::Approval {
             question: request.question,
             details: request.details,
             can_always: request.can_always,
             always: request.always,
             can_repeat: !request.keys.is_empty(),
+            look,
         }))
     }
 

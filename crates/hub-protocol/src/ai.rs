@@ -894,6 +894,9 @@ pub enum WaitsFor {
         /// Whether [`Answer::AllowInConversation`] means more than this one time.
         #[serde(default = "yes")]
         can_repeat: bool,
+        /// How it looks, if it is something to look at, such as a screen.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        look: Option<Box<Look>>,
     },
     /// The AI has a question. Any text is an answer, the choices are only suggestions.
     Question {
