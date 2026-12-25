@@ -200,7 +200,7 @@ flowchart LR
 | `hub-ai` | One way to talk to every AI model: Claude, OpenAI and models at home. Knows nothing about people or data. |
 | `hub-agent` | The AI at work: conversations, tools, schedules, permissions, and what it learns |
 | `hub-icons` | Our own icons, and draws them for an exact number of pixels |
-| `hub-screens` | Screens that the AI builds: runs their programs and says what is to be seen |
+| `hub-screens` | What the AI builds into the app: screens, additions, rules and how the pages are arranged. Runs the programs and says what is to be seen |
 | `hub-plugins` | Programs that connect the hub with something else, such as Home Assistant, and the devices in the house |
 | `hub-search` | Finds things by their words and by what they mean, on shelves that hold what the same people may see. Knows nothing about people or the hub. |
 | `hub-index` | Everything in the hub that can be found, on a shelf for each group of people that may see it. Every part of the hub tells it what it has. |
@@ -430,6 +430,30 @@ What one person changes is on everybody else's screen in the same moment. No fea
 
 The same line of news tells the app whether the hub is there. The hub says something at least every 15 seconds. When it stays quiet for twice as long, `HubIs` becomes `Away`: the lights in the house go out, the title bar says so, and the app looks for the hub until it is back.
 
+## Changing the app without a new version
+
+The hub's AI, and with it everyone at home, can add, change and remove features while the apps stay as they are. The apps draw, and the hub says what. So a change is in every app at once, nobody has to install anything, and it works on an iPhone too, where Apple does not let an app load new code: what the hub sends is data.
+
+| What | How | Where |
+|---|---|---|
+| A new page | a program with `view` | `hub-screens`, table `screens` |
+| Something more on a page of ours, such as a field on every event | `adds` in a program | the same |
+| Another page in the place of ours | `replaces` in a program | the same |
+| Something that always happens | `rules` in a program | the same, `rules.rs` |
+| Which pages there are, their names and icons, and what is pinned to Home | an `Arrangement` | `arrange.rs`, table `customizations` |
+| A device or a service | a plugin | `hub-plugins` |
+
+There is one way to build something, and that is a program (`hub-screens`). Before we write a feature ourselves, the question is whether the AI could make it as a program, and what is missing for that. Then that is what we build.
+
+**What stays as it is.** Encryption, signing in, who may see what, calls, and how things are drawn come only with a new version. A mistake there cannot be undone, or it would show someone what is not theirs.
+
+- **Adding to a page of ours.** `SPOTS` in `hub-protocol/src/customize.rs` lists the places inside of pages, and `PAGES` the pages. An app says only which thing it shows (`Subject`). The hub looks it up in the database that the program may read, so a program for everyone never hears of an event that someone keeps to themselves, not even its id. To open a new place, add a line to `SPOTS` and put `hub_elements_ui::additions` where it belongs. The guide of the AI lists both by itself.
+- **Rules** say how things should be, not what to do about a change. So a rule can run at any time and twice, and a hub that was off catches up by running all of them. Before one is saved, it runs twice, and the second time has to change nothing.
+- **For everyone or for one person.** What is for everyone is in the family's database, and what is for one person in their own, on top of it. Only an owner hides or replaces a page for everyone. Anyone can do it for themselves.
+- **Undo.** Every version of a program and every change of the arrangement is a row, and nothing is ever written over. `/customizations` lists them together, with who did it and why, and one route undoes any of them. That is also what Settings > Customize shows, and what the AI uses. Going back to a version adds a row that names it (`copy_of`), which is no change of its own, so one undo after the other goes back step by step.
+- **In the app** nobody who writes a page has to think of any of this. `all_places` in `hub-desktop/src/sections.rs` is what there is to open, with the names and icons of this home, and the dock, "All apps", the search and Settings > Customize all start from it. `OurPage` in `hub-screens-ui` is around every page of ours: it shows the page that stands in for it, and says what is beside it and what it is called here (`Arranged` in `hub-ui`). `screen` and the toolbar ask their window for that.
+- **Rollback.** The hub tries a program before it saves it, and it refuses a change of the tables that would break one (`Watch`). What still goes wrong later is healed when it is shown (`heal.rs`): the last version that works takes its place, whoever looks sees no error, and whoever made the change gets a notice. If none works, a page of ours that was replaced is back. An error of the database, or a program that is only slow, is never a reason to go back.
+
 ## The desktop app
 
 **Windows.** Any number of main windows can be open, and everything in the strip on the left can have a window of its own: people pull it out, or right-click it. So can one chat, one photo or one screen. `hub-app/src/windows.rs` opens those, remembers where they were and what was open, by person. `hub-desktop/src/desk.rs` knows all of them and decides which one shows what somebody asked for. Pages never do that themselves, they call `go_to`. Dialogs are real windows as well. A page that shows one of many things, such as Messages, says which one with `now_showing`. If its section `comes_back`, it opens there again, for each person, also after its window was closed.
@@ -453,7 +477,7 @@ The same line of news tells the app whether the hub is there. The hub says somet
 
 **The earth** is as it is right now (`hub-earth`): the sun stands where it stands this minute, the ground is the one of this season, lamps burn where it is night, the stars are the real ones, and the home is in the middle. The air, the northern lights and the light on the sea are worked out in `earth.wgsl`. It has a device of its own (`hub-gpu`) on the graphics card that draws the window, because that one is awake anyway, draws beside the app and hands over finished pictures, so a slow computer never holds up a click. The first pictures tell how fast the computer is: a weak graphics card draws fewer pixels while everything moves, and a computer without a real one shows a still picture. The earth moves slowly while somebody is there and stands still for whoever wants no animations. It is gone as soon as a photo hides it. Signing in flies down to the home. The pictures of the ground, the lamps and the clouds are NASA's (Blue Marble Next Generation, Black Marble 2016 and Blue Marble, all in the public domain), and `examples/prepare.rs` makes the files in `pictures` out of the originals. The stars come from d3-celestial (see `LICENSES.md`). `cargo run -p hub-earth --example look -- out.png 59.9 10.7 2026-06-21T03:00:00Z` draws one picture, to try things.
 
-**What there is to open** stands in the dock on Home, and "All apps" beside it lists the rest (`dock.rs` and `apps.rs` in `hub-desktop`). A family starts with the few apps that everybody uses, and each person pins, unpins and drags them as they like. That is one row in their private database (table `dock`), so it is the same on all of their computers and their AI can do it, too. Every section says what it is for with `.about("…")`, which stands under its name in "All apps". A feature is listed there from the first day, even if it only becomes useful later, for example when another home is connected. Nobody should be surprised by something new in the app. What is new in an app that is not in the dock counts on "All apps".
+**What there is to open** stands in the dock on Home, and "All apps" beside it lists the rest (`dock.rs` and `apps.rs` in `hub-desktop`). A family starts with the few apps that everybody uses, and each person pins, unpins and drags them as they like. That is part of the same `Arrangement` as everything else about the pages, so it is the same on all of their computers, their AI can do it, each pin can be undone, and an owner can pin something for everyone. `arrange` in `hub-app` shows a change at once and tells the hub. Every section says what it is for with `.about("…")`, which stands under its name in "All apps". A feature is listed there from the first day, even if it only becomes useful later, for example when another home is connected. Nobody should be surprised by something new in the app. What is new in an app that is not in the dock counts on "All apps".
 
 **Nothing personal is on Home**, because somebody else may look at the screen. A section shows nothing there that somebody wrote (`Section::glance`): no chats, emails, letters or posts, only how many there are. Something in a private calendar is a "Private event" (`Plan::covered` in the app, `brief.rs` on the hub), private notices are only counted, and the private screens of the AI say nothing there. A button in the family schedule shows the details until it is folded again.
 
@@ -465,7 +489,7 @@ The same line of news tells the app whether the hub is there. The hub says somet
 
 **Nothing jumps.** Whatever comes, goes or changes its height inside of a page or a dialog goes into `smooth(id)` (`hub-ui/src/smooth.rs`): what is below glides instead of jumping, while clicks and typing work from the first moment. `in_gap` takes the gap of the parent along. A small question that belongs to a button opens next to it with `flyout`, so that the page stays as it is. Rings for waiting stay away for the first 300 ms, because most things are there by then. To check something, film it (`ffmpeg -f x11grab -framerate 60`) and look at the frames one by one.
 
-**What it costs** counts as well, because the app is open all day. The picture is only drawn again when something in it moves, and only while the window is the one in use. Two things to know about gpui: a view inside `.cached(...)` loses its window buttons on Windows, so only what lies below the title bar may be in one.
+**What it costs** counts as well, because the app is open all day. The picture is only drawn again when something in it moves, and only while the window is the one in use. Three things to know about gpui: a view can be drawn again without the one around it, so what it depends on has to be in an entity or a global, which gpui remembers that it has read. A view inside `.cached(...)` loses its window buttons on Windows, so only what lies below the title bar may be in one.
 
 **Several people on one computer** each have their own place in the app (`hub-desktop/src/remember.rs`), with their own device key and session, kept in the credential store of the system. Everybody chooses what it takes to come back (`WayIn`): a code of four digits, a passkey, their password, or nothing. Without anything, their session stays in the store. Otherwise the hub ends it as soon as they leave, so nobody gets in with what is on the disk.
 
@@ -791,8 +815,9 @@ Its answers there are `ChatAnswer`s (`answer.rs`): words, steps and pieces to us
 - Chores and packing lists are such screens too (`move_in`). Every home has them from the first day, and the family and the AI change them like any other. As long as nobody did, a newer hub brings its newer version. A packing list takes its dates and its place from the trip in the calendar, if it is there.
 - Looking runs in a read-only transaction. What a press does is a single one, so it happens completely or not at all.
 - Everything that changes anywhere makes open screens look again. The AI does nothing for that.
-- Before a screen is saved, the hub runs it, tries its actions and opens every tab, and takes all of that back. The AI reads what people would see. If a screen breaks later, because a table changed, people can hand it to the AI with one press.
-- Every version stays, so each change can be undone.
+- Before a screen is saved, the hub runs it, tries its actions and opens every tab, and takes all of that back. The AI reads what people would see.
+- Every version stays, so each change can be undone, and one that breaks is rolled back automatically. The same programs also change the rest of the app, see [Changing the app without a new version](#changing-the-app-without-a-new-version).
+- When the AI is asked for something that nothing here does, it builds what is missing and then finishes the request (“When you cannot do it yet” in `context.rs`).
 
 **In the app** (`hub-chat-ui`), `talk` turns what the hub sends into rows and draws nothing. Pieces of an answer say where they belong in it, so an app that opens in the middle neither misses nor repeats anything. The AI looks the same everywhere: `hub_ui::Light`, which breathes while it works. `assistant.rs` has everything the app knows about chats and projects, once for all windows, and `page.rs` is what one window shows of it: a chat, a project, or the page where something new begins. The window of the assistant has a list beside it (`list.rs`), and a chat can have a window of its own. Messages is only for people, and the AI is there as a member of their chats. `changes.rs` shows which lines are different, `terminal.rs` what a command prints, `code.rs` which language the input and output of a tool are in (`code_colors` in `hub-ui` has the syntax colors for the whole app), `background.rs` what goes on meanwhile, and `preview.rs` the page that is being made.
 

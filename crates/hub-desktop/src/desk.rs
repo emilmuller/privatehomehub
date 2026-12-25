@@ -6,19 +6,21 @@ use std::time::Duration;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyWindowHandle, App, Global, Task, WeakEntity, Window, WindowOptions, px, size};
 use hub_app::{
-    Account, Destination, Goal, Section, SignedOut, Things, Ways, app_id, begin_to_use, close_own_windows, keep_in,
-    keep_windows_for_later, online, own_section, reopen_windows, show, show_and, show_window, shown_in, usual_place,
+    Account, Destination, Goal, Section, SignedOut, Things, Ways, app_id, begin_to_use, close_own_windows,
+    follow_arrangement, keep_in, keep_windows_for_later, online, own_section, reopen_windows, show, show_and,
+    show_window, shown_in, usual_place,
 };
-use hub_screens_ui::Screens;
+use hub_screens_ui::{Screens, Whereabouts, section_thing};
 use hub_ui::close_dialogs;
 
 use crate::{
     NAME,
     desktop::{self, Desktop},
     menus,
+    pages::CUSTOMIZE,
     remember::{self, Known},
     search, sections,
-    sections::{section, sections, thing},
+    sections::{creates, section, sections, thing},
     settings::Settings,
     single::Ask,
     welcome::{Again, Arrival, Start, try_again},
@@ -176,7 +178,7 @@ pub fn does(ask: Ask, cx: &mut App) {
 /// Makes something new in the section with this id.
 pub fn make_new(id: &str, cx: &mut App) {
     if let Some(section) = section(id).filter(|section| section.is_for_me(cx))
-        && let Some(create) = section.create
+        && let Some(create) = creates(section, cx)
     {
         go(Goal::Section(section.id), Some(Box::new(create.make)), cx);
     }
@@ -201,7 +203,11 @@ fn go(goal: Goal, then: Option<Then>, cx: &mut App) {
     let thing = match goal {
         Goal::Section(id) => match section(id) {
             Some(section) if section.setting => return open_settings(Some(section), cx),
-            Some(part) if let Some(within) = part.within => {
+            // What stands in for a part of a page is not in it.
+            Some(part)
+                if let Some(within) = part.within
+                    && Screens::all(cx).read(cx).instead_of(part.id).is_none() =>
+            {
                 let Some(whole) = section(within.section) else { return };
                 let enter: Then = Box::new(move |window, cx| {
                     (within.enter)(window, cx);
@@ -209,19 +215,32 @@ fn go(goal: Goal, then: Option<Then>, cx: &mut App) {
                         then(window, cx);
                     }
                 });
-                return show_and(whole.thing(), Some(enter), cx);
+                return show_and(section_thing(whole, cx), Some(enter), cx);
             }
-            Some(section) => Some(section.thing()),
+            Some(section) => Some(section_thing(section, cx)),
             None => None,
         },
-        Goal::Screen(id) => Some(hub_screens_ui::thing(id, cx)),
+        Goal::Screen(id) => return go_to_program(Screens::all(cx).read(cx).whereabouts(id), then, cx),
         Goal::ScreenCalled(name) => {
-            let known = Screens::all(cx).read(cx).called(&name).map(|screen| screen.id);
-            known.map(|id| hub_screens_ui::thing(id, cx))
+            let Some(found) = Screens::all(cx).read(cx).called(&name) else { return };
+            return go_to_program(found, then, cx);
         }
     };
     if let Some(thing) = thing {
         show_and(thing, then, cx);
+    }
+}
+
+/// Leads to where a program of this home shows itself.
+fn go_to_program(whereabouts: Whereabouts, then: Option<Then>, cx: &mut App) {
+    match whereabouts {
+        Whereabouts::Own(id) => show_and(hub_screens_ui::thing(id, cx), then, cx),
+        Whereabouts::Page(page) => {
+            if let Some(section) = section(&page) {
+                go(Goal::Section(section.id), then, cx);
+            }
+        }
+        Whereabouts::Background => open_settings(Some(&CUSTOMIZE), cx),
     }
 }
 
@@ -264,6 +283,7 @@ fn start_sections(cx: &mut App) {
             start(cx);
         }
     }
+    follow_arrangement(cx);
     Screens::all(cx);
     menus::fill(cx);
 }
