@@ -4,16 +4,15 @@ use std::time::Duration;
 
 use anthropic::{
     CallError, StreamError,
-    types::{
-        beta::messages::{BetaMessageStreamEvent, MessageCreateParams},
-        models::ModelListParams,
-    },
+    types::{beta::messages::MessageCreateParams, models::ModelListParams},
 };
 use serde_json::{Value, json};
 
 use crate::{
-    Content, Endpoint, Error, Message, Model, OfferedModel, Original, Part, Picture, Piece, Protocol, Reply, Request,
-    Result, Stop, ToolCall, ToolDefinition, Usage, http, types::plain_schema,
+    Cite, Content, Endpoint, Error, Lookup, LookupKind, Message, Model, OfferedModel, Original, Page, Part, Picture,
+    Piece, Protocol, Reply, Request, Result, Stop, ToolCall, ToolDefinition, Usage, http,
+    lookup::{link, text},
+    types::plain_schema,
 };
 
 /// From the first word to the last.
@@ -65,8 +64,9 @@ pub async fn reply(model: &Model, request: &Request<'_>, mut on_piece: impl FnMu
     }
     let client = client(&model.endpoint)?;
     let mut stream = client.beta().messages().create_stream(params).accumulate().await.map_err(call_error)?;
+    let mut ear = Ear::default();
     while let Some(event) = stream.try_next().await.map_err(stream_error)? {
-        if let Some(piece) = piece(&event) {
+        if let Some(piece) = serde_json::to_value(&event).ok().and_then(|event| ear.hear(&event)) {
             on_piece(piece);
         }
     }
@@ -75,23 +75,152 @@ pub async fn reply(model: &Model, request: &Request<'_>, mut on_piece: impl FnMu
     Ok(finished(model, message))
 }
 
-fn piece(event: &BetaMessageStreamEvent) -> Option<Piece> {
-    let event = serde_json::to_value(event).ok()?;
-    let delta = &event["delta"];
-    let text = |key: &str| delta[key].as_str().map(str::to_owned);
-    match event["type"].as_str()? {
-        "content_block_start" if event["content_block"]["type"] == "tool_use" => {
-            Some(Piece::Call(event["content_block"]["name"].as_str()?.into()))
-        }
-        "content_block_start" if event["content_block"]["type"] == "thinking" => Some(Piece::Thinking("\n\n".into())),
-        "content_block_delta" => match delta["type"].as_str()? {
-            "text_delta" => text("text").map(Piece::Text),
-            "input_json_delta" => text("partial_json").map(Piece::Input),
-            "thinking_delta" => text("thinking").map(Piece::Thinking),
+/// Hears what Claude is doing out of the events of a stream.
+#[derive(Default)]
+struct Ear {
+    lookups: Vec<Lookup>,
+    /// The name of the tool of its own that Claude is writing the input for, and the input so far. The tool belongs to
+    /// the last one of `lookups`.
+    writes: Option<(String, String)>,
+}
+
+impl Ear {
+    fn hear(&mut self, event: &Value) -> Option<Piece> {
+        let (block, delta) = (&event["content_block"], &event["delta"]);
+        let text = |key: &str| delta[key].as_str().map(str::to_owned);
+        match event["type"].as_str()? {
+            "content_block_start" => {
+                self.writes = None;
+                match block["type"].as_str()? {
+                    "tool_use" => Some(Piece::Call(block["name"].as_str()?.into())),
+                    "thinking" => Some(Piece::Thinking("\n\n".into())),
+                    "server_tool_use" => {
+                        let name = block["name"].as_str()?;
+                        let lookup = begun(block["id"].as_str()?, name, &block["input"])?;
+                        self.writes = Some((name.into(), String::new()));
+                        self.lookups.push(lookup.clone());
+                        Some(Piece::Web(lookup))
+                    }
+                    _ => {
+                        let lookup = self.lookups.iter_mut().find(|lookup| block["tool_use_id"] == lookup.id)?;
+                        lookup.update(over(block)?);
+                        Some(Piece::Web(lookup.clone()))
+                    }
+                }
+            }
+            "content_block_delta" => match delta["type"].as_str()? {
+                "text_delta" => text("text").map(Piece::Text),
+                "input_json_delta" => match &mut self.writes {
+                    Some((_, input)) => {
+                        input.push_str(delta["partial_json"].as_str()?);
+                        None
+                    }
+                    None => text("partial_json").map(Piece::Input),
+                },
+                "thinking_delta" => text("thinking").map(Piece::Thinking),
+                _ => None,
+            },
+            "content_block_stop" => {
+                let (name, input) = self.writes.take()?;
+                let lookup = self.lookups.last_mut()?;
+                lookup.update(begun(&lookup.id, &name, &serde_json::from_str(&input).ok()?)?);
+                Some(Piece::Web(lookup.clone()))
+            }
             _ => None,
-        },
-        _ => None,
+        }
     }
+}
+
+/// What Claude does with one of its own tools. `None` for those that have nothing to do with the web.
+fn begun(id: &str, name: &str, input: &Value) -> Option<Lookup> {
+    let what = match name {
+        "web_search" => LookupKind::Search(input["query"].as_str().map(str::to_owned).into_iter().collect()),
+        "web_fetch" => LookupKind::Open(text(&input["url"])),
+        "code_execution" => LookupKind::Program(text(&input["code"])),
+        "bash_code_execution" => LookupKind::Program(text(&input["command"])),
+        _ => return None,
+    };
+    Some(Lookup { id: id.into(), what, ..Lookup::default() })
+}
+
+/// What came out of it. `None` for blocks that are no result of a tool of Claude's own.
+fn over(block: &Value) -> Option<Lookup> {
+    let id = block["tool_use_id"].as_str()?;
+    let content = &block["content"];
+    let page = |found: &Value| Page {
+        address: text(&found["url"]),
+        title: text(&found["title"]),
+        age: found["page_age"].as_str().map(str::to_owned),
+    };
+    let pages = match block["type"].as_str()? {
+        "web_search_tool_result" => content.as_array().into_iter().flatten().map(page).collect(),
+        "web_fetch_tool_result" if content["url"].is_string() => {
+            vec![Page { title: text(&content["content"]["title"]), ..page(content) }]
+        }
+        kind if kind.ends_with("_tool_result") => Vec::new(),
+        _ => return None,
+    };
+    let problem = content["error_code"].as_str().map(|code| match code {
+        "too_many_requests" => "Claude's web search is getting too many requests right now".into(),
+        "max_uses_exceeded" => "Claude had no searches left for this request".into(),
+        "query_too_long" => "The query was too long".into(),
+        "unavailable" => "Claude's web search isn't available right now".into(),
+        code => format!("Claude's web search returned an error: {code}"),
+    });
+    Some(Lookup { id: id.into(), done: true, pages, problem, ..Lookup::default() })
+}
+
+fn cites_of(block: &Value) -> impl Iterator<Item = Cite> {
+    block["citations"].as_array().into_iter().flatten().filter_map(|cite| {
+        let page = Page { address: cite["url"].as_str()?.into(), title: text(&cite["title"]), age: None };
+        Some(Cite { page, quote: text(&cite["cited_text"]) })
+    })
+}
+
+pub(crate) fn cites(content: &[Value]) -> Vec<Cite> {
+    content.iter().flat_map(cites_of).collect()
+}
+
+/// The text of an answer, with a link behind everything that is from a page. Claude sends such an answer in many small
+/// blocks and says for each of them which pages it is from.
+pub(crate) fn linked(content: &[Value]) -> String {
+    let own: String = content.iter().filter_map(|block| block["text"].as_str()).collect();
+    let mut texts: Vec<String> = Vec::new();
+    let mut before = "";
+    // The pages that the current paragraph has a link to already.
+    let mut linked: Vec<String> = Vec::new();
+    for block in content {
+        let kind = block["type"].as_str().unwrap_or_default();
+        let is_first = std::mem::replace(&mut before, kind) != "text";
+        if kind != "text" {
+            continue;
+        }
+        let words = block["text"].as_str().unwrap_or_default();
+        if is_first {
+            texts.push(String::new());
+            linked.clear();
+        }
+        let Some(text) = texts.last_mut() else { continue };
+        if words.contains('\n') {
+            linked.clear();
+        }
+        let end = words.trim_end().len();
+        text.push_str(&words[..end]);
+        let mut links = Vec::new();
+        for Cite { page, .. } in cites_of(block) {
+            // Claude has written some addresses itself.
+            if !linked.contains(&page.address) && !own.contains(&page.address) {
+                links.extend(link(&page.address));
+                linked.push(page.address);
+            }
+        }
+        if !links.is_empty() {
+            text.push_str(&format!(" ({})", links.join(", ")));
+        }
+        text.push_str(&words[end..]);
+    }
+    let texts = texts.iter().map(|text| text.trim()).filter(|text| !text.is_empty());
+    texts.collect::<Vec<_>>().join("\n\n")
 }
 
 fn finished(model: &Model, mut message: Value) -> Reply {
@@ -137,11 +266,19 @@ fn finished(model: &Model, mut message: Value) -> Reply {
                 let input = if input[NOT_JSON].is_string() { &input[NOT_JSON] } else { input };
                 parts.push(Part::Call(ToolCall { id: text("id"), name: text("name"), input: input.clone() }));
             }
-            "server_tool_use" if block["name"] == "web_search" => {
-                let query = block["input"]["query"].as_str().unwrap_or("the web");
-                parts.push(Part::Provider { title: format!("Searched for {query}") });
+            "server_tool_use" => parts.extend(begun(&text("id"), &text("name"), &block["input"]).map(Part::Web)),
+            _ => {
+                let Some(found) = over(block) else { continue };
+                let begun = parts.iter_mut().find_map(|part| match part {
+                    Part::Web(lookup) if lookup.id == found.id => Some(lookup),
+                    _ => None,
+                });
+                match begun {
+                    Some(lookup) => lookup.update(found),
+                    // It began in the answer before this one.
+                    None => parts.push(Part::Web(found)),
+                }
             }
-            _ => {}
         }
     }
     let stop = match message["stop_reason"].as_str().unwrap_or_default() {
@@ -631,5 +768,79 @@ mod tests {
             sent["tools"].as_array().unwrap().iter().map(|tool| tool["name"].as_str().unwrap()).collect();
         assert_eq!(names, ["send_mail", "query"]);
         assert_eq!(sent["messages"][2]["content"][0]["content"], "send_mail and one that is gone");
+    }
+
+    fn page(address: &str, title: &str) -> Value {
+        json!({ "type": "web_search_result", "url": address, "title": title, "encrypted_content": "x",
+            "page_age": "April 30, 2026" })
+    }
+
+    #[test]
+    fn hears_what_is_searched_for_and_found() {
+        let mut ear = Ear::default();
+        let mut hear = |event: Value| ear.hear(&event);
+        let search = json!({ "type": "server_tool_use", "id": "s", "name": "web_search", "input": {} });
+        let write = |bit: &str| {
+            json!({ "type": "content_block_delta", "index": 0,
+                "delta": { "type": "input_json_delta", "partial_json": bit } })
+        };
+        let lookup = Lookup { id: "s".into(), ..Lookup::default() };
+        assert_eq!(hear(json!({ "type": "content_block_start", "content_block": search })), Some(Piece::Web(lookup)));
+        // It is no input of a call of ours.
+        assert_eq!(hear(write(r#"{"query": "strol"#)), None);
+        assert_eq!(hear(write(r#"ler price"}"#)), None);
+        let Some(Piece::Web(lookup)) = hear(json!({ "type": "content_block_stop" })) else { panic!() };
+        assert_eq!((lookup.what, lookup.done), (LookupKind::Search(vec!["stroller price".into()]), false));
+        let found = json!({ "type": "web_search_tool_result", "tool_use_id": "s", "content": [page("https://a.example", "A")] });
+        let found = hear(json!({ "type": "content_block_start", "content_block": found }));
+        let Some(Piece::Web(lookup)) = found else { panic!() };
+        assert_eq!((lookup.what, lookup.done), (LookupKind::Search(vec!["stroller price".into()]), true));
+        assert_eq!(
+            (&*lookup.pages[0].address, lookup.pages[0].age.as_deref()),
+            ("https://a.example", Some("April 30, 2026"))
+        );
+
+        let call = json!({ "type": "tool_use", "id": "c", "name": "query", "input": {} });
+        assert_eq!(
+            hear(json!({ "type": "content_block_start", "content_block": call })),
+            Some(Piece::Call("query".into()))
+        );
+        assert_eq!(hear(write("{}")), Some(Piece::Input("{}".into())));
+    }
+
+    #[test]
+    fn links_what_is_from_a_page_and_keeps_what_was_found() {
+        let cite = |address: &str| {
+            json!([{ "type": "web_search_result_location", "url": address, "title": "A", "encrypted_index": "x",
+                "cited_text": "It costs 479 €" }])
+        };
+        let content = json!([
+            { "type": "server_tool_use", "id": "s", "name": "web_search", "input": { "query": "price" } },
+            { "type": "web_search_tool_result", "tool_use_id": "s", "content": [page("https://www.a.example/x_(y)", "A")] },
+            { "type": "server_tool_use", "id": "t", "name": "web_search", "input": { "query": "more" } },
+            { "type": "web_search_tool_result", "tool_use_id": "t",
+                "content": { "type": "web_search_tool_result_error", "error_code": "max_uses_exceeded" } },
+            { "type": "text", "text": "The first costs " },
+            { "type": "text", "text": "479 €", "citations": cite("https://www.a.example/x_(y)") },
+            { "type": "text", "text": ", which is less.", "citations": cite("https://www.a.example/x_(y)") },
+            { "type": "text", "text": "\n\nThe second: 520 € " , "citations": cite("https://b.example/") },
+            { "type": "text", "text": "(https://b.example/)." },
+        ]);
+        let reply = finished(&model(), json!({ "content": content, "stop_reason": "end_turn" }));
+        assert_eq!(
+            reply.linked_text(),
+            "The first costs 479 € ([a.example](https://www.a.example/x_%28y%29)), which is less.\n\n\
+             The second: 520 € (https://b.example/)."
+        );
+        assert_eq!(reply.text(), "The first costs 479 €, which is less.\n\nThe second: 520 € (https://b.example/).");
+        assert_eq!((reply.cites().len(), &*reply.cites()[0].quote), (3, "It costs 479 €"));
+        let lookups: Vec<_> = reply
+            .parts
+            .iter()
+            .filter_map(|part| if let Part::Web(lookup) = part { Some(lookup) } else { None })
+            .collect();
+        assert_eq!(lookups.len(), 2);
+        assert_eq!((lookups[0].done, lookups[0].pages.len(), &lookups[0].problem), (true, 1, &None));
+        assert!(lookups[1].problem.as_ref().is_some_and(|problem| problem.contains("no searches left")));
     }
 }

@@ -20,7 +20,7 @@ use gpui_kit::{
     Anchor, AnyElement, App, ClipboardItem, Context, Entity, EventEmitter, Role, ScrollHandle, SharedString,
     StyleRefinement, Subscription, Task, Window, div, px, relative,
 };
-use hub_app::{Account, HomePeople, Loaded, failure, on_change, online, open, words::ago};
+use hub_app::{Account, Loaded, failure, on_change, online, open, words::ago};
 use hub_chat_ui::{
     days::short_time,
     links::{is_meant, safe_links},
@@ -29,9 +29,10 @@ use hub_chat_ui::{
 use hub_client::{
     Error, Session,
     protocol::{
+        contacts::{CONTACTS, KNOWN},
         mail::{
             AnswerInvitation, Begins, Change, Draft, DraftState, Invitation, InvitationState, Mail, MailAccess,
-            NewDraft, Party, ReplyIdea, Thread, ThreadLine, ToDo, Unsubscribe,
+            NewDraft, ReplyIdea, Thread, ThreadLine, ToDo, Unsubscribe,
         },
         notices::{Thing, ThingKind},
         papers::Paper,
@@ -39,8 +40,8 @@ use hub_client::{
 };
 use hub_papers_ui::Suggestions;
 use hub_ui::{
-    ActiveStyle, AssistantIcon, Avatar, Button, Icon, Kind, Notice, Picked, Scrolls, StyledText, Sure, Tick, Tone,
-    high, menu, motion::Rise, progress_ring, pt, smooth,
+    ActiveStyle, AssistantIcon, Avatar, Button, Icon, Kind, Notice, Peek, Picked, Scrolls, StyledText, Sure, Tick,
+    Tone, high, menu, motion::Rise, progress_ring, pt, smooth,
 };
 use jiff::ZonedDateTime;
 use uuid::Uuid;
@@ -55,7 +56,9 @@ use crate::{
     looks::Looks,
     post::Post,
     viewer::Viewer,
-    when, words,
+    when,
+    who::{self, Act, Subject},
+    words,
 };
 
 /// Lines of text are easier to follow when they are not longer than this.
@@ -118,11 +121,8 @@ pub enum Wants {
     SendNow(Uuid),
     /// Somebody deleted what they were writing.
     Dropped(Uuid),
-    /// To what a search finds.
-    Find(SharedString),
-    /// Makes a rule for them.
-    Rule(Party),
-    Block(Party),
+    /// Something that has to do with one of the people in it.
+    About(Act),
     /// To the rules that there are.
     Rules,
 }
@@ -137,7 +137,7 @@ fn last_of(thread: &Thread) -> Option<Uuid> {
 
 impl Reading {
     pub fn new(id: Uuid, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        on_change(cx, &[hub_client::protocol::mail::MAIL], |this, cx| this.load(cx));
+        on_change(cx, &[hub_client::protocol::mail::MAIL, CONTACTS, KNOWN], |this, cx| this.load(cx));
         on_change(cx, &["papers"], |this, cx| this.find_letter(cx));
         let post = Post::of(cx);
         // Somebody began an answer before.
@@ -214,6 +214,13 @@ impl Reading {
     fn take_in(&mut self, thread: Thread, cx: &mut Context<Self>) {
         if let Some(answer) = &self.answer {
             answer.update(cx, |answer, cx| answer.suggest(thread.replies.clone(), cx));
+        }
+        // The pages of the mails come with their words, so this asks for them right away.
+        let count = thread.mails.len();
+        for (at, mail) in thread.mails.iter().enumerate() {
+            if self.shows_design(mail) && !self.is_folded(at + 1 == count, mail) {
+                self.design(mail, cx);
+            }
         }
         self.thread = Loaded::Ready(thread);
     }
@@ -552,8 +559,27 @@ impl Reading {
         designed
     }
 
-    fn avatar(name: &str, size: f32, cx: &App) -> Avatar {
-        Avatar::new(name.to_owned()).of(HomePeople::called(name, cx)).size(px(size))
+    fn avatar(mail: &Mail, size: f32, cx: &App) -> Avatar {
+        match mail.is_mine {
+            true => who::my_avatar(px(size), cx),
+            false => who::avatar(&mail.from, px(size)),
+        }
+    }
+
+    /// Something in a mail that says more about its sender.
+    fn sender(
+        &self,
+        id: &'static str,
+        turn: usize,
+        mail: &Mail,
+        trigger: impl IntoElement,
+        cx: &Context<Self>,
+    ) -> Peek {
+        let subject = Subject { party: mail.from.clone(), doubts: mail.doubts.clone() };
+        let this = cx.weak_entity();
+        who::peek((id, turn), subject, trigger, move |act, _, cx| {
+            let _ = this.update(cx, |_, cx| cx.emit(Wants::About(act)));
+        })
     }
 
     /// The light of the assistant with what it says, and what it can do about it.
@@ -785,7 +811,7 @@ impl Reading {
                 this.folded.insert(id, false);
                 cx.notify();
             }))
-            .child(Self::avatar(mail.from.called(), 28., cx))
+            .child(Self::avatar(mail, 28., cx))
             .child(div().flex_none().text_strong(&style).child(name.to_owned()))
             .child(div().flex_1().min_w_0().truncate().text_body(&style).text_color(c.text_secondary).child(beginning))
             .child(div().flex_none().text_caption(&style).child(short_time(mail.at, &ZonedDateTime::now())))
@@ -858,10 +884,10 @@ impl Reading {
             let (from, Some(deed)) = (from.clone(), deeds.get(index).copied()) else { return };
             let _ = this.update(cx, |this, cx| match deed {
                 Deed::Begin(begins) => this.begin(begins, window, cx),
-                Deed::Find => cx.emit(Wants::Find(format!("from:{}", from.address).into())),
+                Deed::Find => cx.emit(Wants::About(Act::Find(format!("from:{}", from.address).into()))),
                 Deed::Copy => cx.write_to_clipboard(ClipboardItem::new_string(from.address)),
-                Deed::Rule => cx.emit(Wants::Rule(from)),
-                Deed::Block => cx.emit(Wants::Block(from)),
+                Deed::Rule => cx.emit(Wants::About(Act::Rule(from))),
+                Deed::Block => cx.emit(Wants::About(Act::Block(from))),
                 Deed::Design(shows) => {
                     match shows {
                         true => this.plain.remove(&id),
@@ -910,6 +936,8 @@ impl Reading {
         // Whoever pretends to be somebody else has another address.
         let shows_address = !mail.is_mine && !mail.from.name.is_empty();
         let more = self.more(mail, &name, turn, cx);
+        let to = div().truncate().text_caption(&style).child(to);
+        let details = who::details(("details", turn), mail, to);
         let design = self.shows_design(mail).then(|| self.design(mail, cx));
         let trackers = design.as_ref().and_then(|design| trackers_said(design.read(cx).trackers())).map(|words| {
             div()
@@ -918,6 +946,16 @@ impl Reading {
                 .child(Icon::Shield.size(px(15.)).text_color(c.text_tertiary))
                 .tooltip(move |window, cx| Tooltip::new(words.clone()).build(window, cx))
         });
+        let face = Self::avatar(mail, 38., cx);
+        let title = div().truncate().text_strong(&style).child(name);
+        // There is nothing to say about oneself.
+        let (face, title) = match mail.is_mine {
+            true => (face.into_any_element(), title.into_any_element()),
+            false => (
+                self.sender("sender-face", turn, mail, face, cx).into_any_element(),
+                self.sender("sender-name", turn, mail, title, cx).into_any_element(),
+            ),
+        };
         let head = div()
             .id(("mail-head", turn))
             .flex()
@@ -929,7 +967,7 @@ impl Reading {
                     cx.notify();
                 }))
             })
-            .child(Self::avatar(mail.from.called(), 38., cx))
+            .child(face)
             .child(
                 div()
                     .flex_1()
@@ -939,7 +977,7 @@ impl Reading {
                             .flex()
                             .items_baseline()
                             .gap(px(8.))
-                            .child(div().flex_none().max_w_full().truncate().text_strong(&style).child(name))
+                            .child(div().flex_none().max_w_full().child(title))
                             .when(shows_address, |this| {
                                 let address = mail.from.address.clone();
                                 this.child(
@@ -952,7 +990,7 @@ impl Reading {
                                 )
                             }),
                     )
-                    .child(div().truncate().text_caption(&style).child(to)),
+                    .child(div().flex().child(details)),
             )
             .child(div().flex_none().text_caption(&style).child(hub_app::words::capital(&ago(mail.at))))
             .children(trackers)
@@ -1018,15 +1056,18 @@ impl Reading {
             .into_any_element()
     }
 
+    /// Whether there is only a line for it, because somebody read it before.
+    fn is_folded(&self, is_last: bool, mail: &Mail) -> bool {
+        let is_known = !is_last && !self.were_new.contains(&mail.id);
+        self.folded.get(&mail.id).copied().unwrap_or(is_known)
+    }
+
     fn mails(&mut self, thread: &Thread, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let count = thread.mails.len();
         let mut lines = Vec::new();
-        let is_folded = |this: &Self, at: usize, mail: &Mail| {
-            let is_known = at + 1 < count && !this.were_new.contains(&mail.id);
-            this.folded.get(&mail.id).copied().unwrap_or(is_known)
-        };
         // Only those at the beginning are out of the way, and one of them always says what it was about.
-        let known = thread.mails.iter().enumerate().take_while(|(at, mail)| is_folded(self, *at, mail)).count();
+        let known =
+            thread.mails.iter().enumerate().take_while(|(at, mail)| self.is_folded(*at + 1 == count, mail)).count();
         let hidden = if self.shows_earlier || known <= EARLIER { 0..0 } else { 1..known - 1 };
         for (at, mail) in thread.mails.iter().enumerate() {
             if hidden.contains(&at) {
@@ -1042,7 +1083,7 @@ impl Reading {
                 }
                 continue;
             }
-            let line = match is_folded(self, at, mail) {
+            let line = match self.is_folded(at + 1 == count, mail) {
                 true => self.small(mail, cx),
                 false => self.mail(mail, at + 1 < count, count - 1 - at, cx),
             };

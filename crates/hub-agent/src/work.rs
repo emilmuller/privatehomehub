@@ -12,8 +12,9 @@ use std::{
 use hub_ai::{Error, Model, Part, Piece, Reply, Request, Stop, Usage};
 use hub_home::{Applied, Entry as Happened};
 use hub_protocol::ai::{
-    Absence, AiEvent, Answer, ConversationKind, ConversationState, Instead, Made, WaitsFor,
+    Absence, AiEvent, AiUse, Answer, ConversationKind, ConversationState, Instead, Made, WaitsFor,
     computers::{ComputerCall, ComputerEvent, ComputerResult},
+    record::Record,
 };
 use jiff::{SignedDuration, Timestamp};
 use tokio::sync::watch;
@@ -31,8 +32,9 @@ use crate::{
     finds::CONVERSATIONS,
     hidden, ideas, initiative, journal,
     previews::consequences,
+    recorder::Recorder,
     secrecy::Secrecy,
-    show, simple, spending,
+    show, spending,
     standins::{self, Candidate, Turn},
     tasks, tidy,
     tools::{self, AnswerFor, Failure, Work, consent::SAID_NO},
@@ -107,8 +109,6 @@ struct Shift {
     standin: Option<(String, Instead)>,
     /// Those who cannot do something with this conversation, such as a model that knows no pictures.
     failed: HashSet<String>,
-    /// Whether the small model has had a look at the message.
-    was_tried: bool,
 }
 
 impl Thread {
@@ -339,14 +339,6 @@ impl Thread {
         if run.origin() != Origin::Person && books.tokens_today().await? >= hub.settings.daily_tokens() {
             return self.wait_for_room(talk, run, &DAY).await;
         }
-        if run.steps == 0 && !std::mem::replace(&mut self.shift.was_tried, true) {
-            // In a box, because it happens only once.
-            let answer = Box::pin(simple::answer(&account, talk, self.path())).await?;
-            if let Some((reply, made)) = answer {
-                self.take_answer(talk, run, reply, made).await?;
-                return Ok(Next::Again);
-            }
-        }
         let now = (talk.secrecy.clone(), context::in_use(self.path()));
         if !talk.is_in_a_folder && self.told.as_ref() != Some(&now) {
             let scene = Scene::of(&account, talk).await?;
@@ -373,6 +365,7 @@ impl Thread {
         let who = (Model { web_search: false, ..model.clone() }, choice.clone());
         let job = match talk.shown.kind {
             _ if account.chat().is_some() => "chat",
+            _ if account.work_of(&talk.shown) == AiUse::Coding => "coding",
             ConversationKind::Chat => "answer",
             ConversationKind::Task => "task",
             ConversationKind::Helper => "helper",
@@ -390,7 +383,7 @@ impl Thread {
         let on_piece = |piece| {
             let long = match &piece {
                 Piece::Thinking(text) | Piece::Text(text) | Piece::Input(text) => context::tokens(text) as u64,
-                Piece::Call(_) => 0,
+                Piece::Call(_) | Piece::Web(_) => 0,
             };
             *crate::account::lock(&output).get_or_insert_default() += long;
             match piece {
@@ -410,6 +403,7 @@ impl Thread {
                         account.write(id, text);
                     }
                 }
+                Piece::Web(_) => {}
             }
         };
         let began = Instant::now();
@@ -826,10 +820,12 @@ impl Thread {
             let waiting: Vec<_> = calls.iter().filter(is_waiting).collect();
             if !waiting.is_empty() {
                 if let Err(why) = self.account.give_folder(talk, None).await {
+                    let (why, extras) = (why.to_string(), Extras::default());
                     for call in waiting {
-                        self.account.books.call_done(call.id, &why.to_string(), true, &Extras::default()).await?;
-                        self.account
-                            .emit(AiEvent::CallDone { conversation: talk.shown.id, call: call.call.id.clone() });
+                        self.account.books.call_done(call.id, &why, true, &extras).await?;
+                        let result = Some(show::result(&call.call.id, &why, true, &extras));
+                        let (conversation, call) = (talk.shown.id, call.call.id.clone());
+                        self.account.emit(AiEvent::CallDone { conversation, call, result });
                     }
                 }
                 return Ok(Next::Again);
@@ -973,6 +969,7 @@ impl Thread {
     async fn handle_call(&self, work: &Work, call: &StoredCall, speaks_up: bool) -> Result<()> {
         let books = &self.account.books;
         let (mut pictures, mut changes, mut deed, mut allowed) = (vec![], vec![], None, None);
+        let mut record = Record::default();
         let result = match (call.state, &call.waits_for, &call.answer) {
             (CallState::Waiting, Some(waits_for), answer) => {
                 let answer = answer.clone().and_then(|answer| serde_json::from_value::<Answer>(answer).ok());
@@ -989,6 +986,8 @@ impl Thread {
                                 work.mark(Secrecy::Own).await?;
                             }
                             (pictures, changes) = (result.pictures, result.changes);
+                            let took = call.began_at.map(|began| Timestamp::now().duration_since(began).as_millis());
+                            record.milliseconds = took.and_then(|took| took.try_into().ok());
                             if result.failed { Err(Failure(result.output)) } else { Ok(result.output) }
                         }
                     }
@@ -998,7 +997,7 @@ impl Thread {
                     ) => {
                         self.remember_permission(work, call, &answer).await?;
                         allowed = Some(tools::cut(&format!("{question}\n{details}"), LONGEST_ALLOWED));
-                        match self.perform(work, call, true).await? {
+                        match self.perform(work, call, true, &mut record).await? {
                             Some(result) => result,
                             None => return Ok(()),
                         }
@@ -1061,14 +1060,15 @@ impl Thread {
                 let text = "The hub was switched off while this was running. Check whether it took effect.";
                 Err(Failure(text.into()))
             }
-            _ => match self.perform(work, call, false).await? {
+            _ => match self.perform(work, call, false, &mut record).await? {
                 Some(result) => result,
                 None => return Ok(()),
             },
         };
         let extras = work.extras_of(&call.call.id);
         let changed_on = work.talk.shown.computer.clone().filter(|_| !changes.is_empty());
-        let extras = Extras { pictures, changes, changed_on, deed: extras.deed.or(deed), allowed, ..extras };
+        let mut extras =
+            Extras { pictures, changes, changed_on, deed: extras.deed.or(deed), allowed, record, ..extras };
         let (output, failed) = match result {
             Ok(output) => (output, false),
             Err(failure) => (failure.0, true),
@@ -1077,9 +1077,17 @@ impl Thread {
         let line = self.account.line(&work.talk.shown).await?;
         let room = line.iter().map(|(model, _)| context::room(model) * 3 / 4).min();
         let longest = room.map_or(LONGEST_RESULT, |room| LONGEST_RESULT.min(room));
-        books.call_done(call.id, &tools::cut(&output, longest), failed, &extras).await?;
+        let cut = tools::cut(&output, longest);
+        if cut != output {
+            // People can still read all of it.
+            let whole = hidden::text(&output);
+            extras.record.whole =
+                Some(books.keep(call.conversation, "text/plain; charset=utf-8", whole.as_bytes()).await?);
+        }
+        books.call_done(call.id, &cut, failed, &extras).await?;
+        let result = Some(show::result(&call.call.id, &cut, failed, &extras));
         let (conversation, call) = (work.talk.shown.id, call.call.id.clone());
-        self.account.emit(AiEvent::CallDone { conversation, call });
+        self.account.emit(AiEvent::CallDone { conversation, call, result });
         Ok(())
     }
 
@@ -1152,7 +1160,7 @@ impl Thread {
             return Ok(Err(Failure(why.into())));
         }
         self.account.books.call_shows(call.id, &shown.card, &shown.planned).await?;
-        self.account.emit(AiEvent::Call { call: show::call(call, Some(shown.card)) });
+        self.account.emit(AiEvent::Call { call: show::call(call, Some(shown.card), Record::default()) });
         Ok(Ok(true))
     }
 
@@ -1163,7 +1171,7 @@ impl Thread {
             return Ok(Err(Failure("There is no preview any more. Nothing was changed.".into())));
         };
         books.call_started(call.id).await?;
-        self.account.emit(AiEvent::Call { call: show::call(call, None) });
+        self.account.emit(AiEvent::Call { call: show::call(call, None, Record::default()) });
         let part = self.account.part(&work.talk.shown, tools::title(&call.call.name, &call.call.input));
         self.account.note(Happened { deeds: vec![work.doer.deed], ..part }).await;
         let recorded = match work.doer.does(planned.apply(&self.account)).await {
@@ -1188,6 +1196,7 @@ impl Thread {
         work: &Work,
         call: &StoredCall,
         is_allowed: bool,
+        record: &mut Record,
     ) -> Result<Option<std::result::Result<String, Failure>>> {
         let input = &call.call.input;
         // Comes first, because it also counts for what can never work.
@@ -1238,16 +1247,20 @@ impl Thread {
             Err(failure) => return Ok(Some(Err(failure))),
         }
         self.account.books.call_started(call.id).await?;
-        self.account.emit(AiEvent::Call { call: show::call(call, None) });
+        let shown = show::call(call, None, Record::default());
+        self.account.emit(AiEvent::Call { call: shown.clone() });
         const LONGEST: Duration = Duration::from_secs(15 * 60);
-        let result =
-            tokio::time::timeout(LONGEST, tools::CALL.scope(call.call.id.clone(), tools::run(tool, work, input))).await;
+        let recorder = Recorder::new(self.account.clone(), shown);
+        // Some tools are large, and this is deep inside of the turn already.
+        let run = Box::pin(tools::CALL.scope(call.call.id.clone(), tools::run(tool, work, input)));
+        let result = tokio::time::timeout(LONGEST, recorder.during(run)).await;
+        *record = recorder.finish();
         Ok(Some(result.unwrap_or_else(|_| Err(Failure("This took too long and was stopped".into())))))
     }
 
     async fn wait_for(&self, work: &Work, call: &StoredCall, waits_for: WaitsFor) -> Result<()> {
         self.account.books.call_waits(call.id, &waits_for).await?;
-        self.account.emit(AiEvent::Call { call: show::call(call, Some(waits_for.clone())) });
+        self.account.emit(AiEvent::Call { call: show::call(call, Some(waits_for.clone()), Record::default()) });
         if let (WaitsFor::Computer { device_id }, Some(computer)) = (waits_for, &work.talk.shown.computer) {
             let call = computer_call(call, work.talk.head, &computer.folder);
             self.account.tell_computer(device_id, &ComputerEvent::Call { call });

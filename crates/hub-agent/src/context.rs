@@ -273,7 +273,7 @@ pub async fn setup(account: &Account, talk: &Talk, scene: &Scene) -> anyhow::Res
     if !is_in_a_folder {
         system.push_str(&format!("\n\n{}", HUB.replace("{writing}", writing::RULES).replace("{person}", &person)));
     }
-    system.push_str(&format!("\n\n{HOW_YOU_ARE}{}", character.unwrap_or(DEFAULT_CHARACTER)));
+    system.push_str(&format!("\n\n# How you are\n{}", character.unwrap_or(DEFAULT_CHARACTER)));
     for skill in always().filter(|skill| skill.name != CHARACTER) {
         system.push_str(&format!("\n\n# Your skill “{}”\n{}", skill.name, skill.text));
     }
@@ -289,23 +289,10 @@ pub async fn setup(account: &Account, talk: &Talk, scene: &Scene) -> anyhow::Res
         system.push_str(&format!("\n\n{}", initiative::instructions(account, &person)));
     }
     if talk.shown.task.is_some() {
-        system.push_str(&format!("\n\n{}", tasks::instructions(account, talk, &person)));
+        system.push_str(&format!("\n\n{}", tasks::instructions(talk, &person)));
     }
     Ok(Body::Setup { system, tools })
 }
-
-/// What a conversation says about how the AI is.
-pub fn character(path: &[Entry]) -> String {
-    let system = path.iter().rev().find_map(|entry| match &entry.body {
-        Body::Setup { system, .. } => Some(system.as_str()),
-        _ => None,
-    });
-    let part = system.and_then(|system| system.split_once(HOW_YOU_ARE)).map(|(_, rest)| rest);
-    let part = part.map_or(DEFAULT_CHARACTER, |rest| rest.split("\n\n# ").next().unwrap_or_default());
-    format!("{HOW_YOU_ARE}{part}")
-}
-
-const HOW_YOU_ARE: &str = "# How you are\n";
 
 /// Whether the conversation needs new instructions.
 pub fn differs(path: &[Entry], new: &Body) -> bool {

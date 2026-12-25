@@ -20,7 +20,7 @@ use crate::{
     books::{Body, Entry},
     chat::QUIET,
     context::Seen,
-    hidden, journal, simple, tools,
+    hidden, journal, tools,
 };
 
 /// In characters.
@@ -129,7 +129,13 @@ impl Composer {
                         answer.entry = Some(entry.id);
                     }
                 }
-                Body::Result { call, name, failed, .. } => {
+                Body::Result { call, name, failed, extras, .. } => {
+                    // What models did inside of a step is a part of what the answer took, but it is not theirs.
+                    let by = answer.made.as_ref().map(|made| made.by.clone());
+                    extras.record.requests().for_each(|made| add(&mut answer.made, made));
+                    if let Some((made, by)) = answer.made.as_mut().zip(by) {
+                        made.by = by;
+                    }
                     let is_there =
                         |part: &AnswerPart| matches!(part, AnswerPart::Step { call: other, .. } if other == call);
                     if !answer.parts.iter().any(is_there) {
@@ -168,7 +174,7 @@ impl Composer {
                 title: hidden::text(&tools::title(&call.name, &call.input)),
                 state: StepState::Working,
             }),
-            Part::Thinking { .. } | Part::Provider { .. } => None,
+            Part::Thinking { .. } | Part::Web(_) => None,
         }
     }
 
@@ -221,6 +227,7 @@ fn add(sum: &mut Option<Made>, made: &Made) {
     };
     sum.by = made.by.clone();
     sum.dollars += made.dollars;
+    sum.costs.extend(made.costs.iter().cloned());
     sum.read += made.read;
     sum.remembered += made.remembered;
     sum.written += made.written;
@@ -237,6 +244,14 @@ pub async fn step(account: &Account, talk: Uuid, id: &str) -> anyhow::Result<Opt
         }
         _ => None,
     });
+    let record = match &result {
+        Some((.., extras)) => hidden::record(&extras.record),
+        None => {
+            let calls = account.books.calls(talk).await?;
+            let running = calls.iter().find(|call| call.call.id == id);
+            running.map(|call| account.running.record(call.id)).unwrap_or_default()
+        }
+    };
     Ok(Some(ChatStep {
         name: call.name.clone(),
         title: hidden::text(&tools::title(&call.name, &call.input)),
@@ -245,6 +260,7 @@ pub async fn step(account: &Account, talk: Uuid, id: &str) -> anyhow::Result<Opt
         sent: result.as_ref().map(|(.., extras)| extras.sent.clone()).unwrap_or_default(),
         deed: result.as_ref().and_then(|(.., extras)| extras.deed),
         output: result.map(|(output, ..)| output),
+        record,
     }))
 }
 
@@ -253,10 +269,7 @@ pub async fn request(account: &Account, talk: Uuid, answer: Uuid) -> anyhow::Res
     let path = entries(account, talk).await?;
     let Some(at) = path.iter().position(|entry| entry.id == answer) else { return Ok(None) };
     let Body::Ai { reply, made: Some(made) } = &path[at].body else { return Ok(None) };
-    let input = match made.is_simple {
-        true => simple::looked_at(account, &path[..at]).await?,
-        false => journal::input(&Seen::of(&path[..at]).request("look", "", false)),
-    };
+    let input = journal::input(&Seen::of(&path[..at]).request("look", "", false));
     Ok(Some(ModelRequest { at: path[at].created_at, made: made.clone(), input, output: journal::output(reply) }))
 }
 

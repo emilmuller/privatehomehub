@@ -64,6 +64,7 @@ const FIRST_QUESTIONS: &[(&str, &[&str])] = &[
             "/photos/home?today=2026-12-24",
             "/photos/order",
             "/photos/people",
+            "/photos/contacts",
             "/albums",
         ],
     ),

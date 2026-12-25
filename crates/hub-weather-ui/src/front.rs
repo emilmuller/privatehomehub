@@ -1,14 +1,16 @@
 //! What the weather is like at the moment that is shown, in white on the sky.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Div, Hsla, SharedString, Transformation, div, percentage, px, svg};
-use hub_client::protocol::weather::{SunDay, WeatherHour};
-use hub_dates::sun_on;
-use hub_ui::{ActiveStyle, StyledText, pt, region};
+use gpui_kit::{AnyElement, App, Div, Hsla, Pixels, SharedString, Transformation, div, percentage, px, svg};
+use hub_client::protocol::weather::{More, Sea, SunDay, WeatherHour};
+use hub_dates::{is_dark, sun_on};
+use hub_ui::{ActiveStyle, StyledText, region};
 use jiff::{Timestamp, civil::Date, tz::TimeZone};
 
 use crate::words;
 
+/// In percent. Below that, it is hardly ever right.
+const THUNDER: f64 = 10.;
 /// As far as people look for the day on which the sun comes back.
 const HALF_A_YEAR: usize = 190;
 
@@ -31,6 +33,9 @@ pub fn weather(when: String, hour: &WeatherHour, about: String, size: f32, cx: &
         .child(div().pt(px(2.)).min_h(px(22.)).max_w(px(440.)).text_body(&style).child(about))
 }
 
+/// Between two lines of facts.
+pub const BETWEEN: Pixels = px(8.);
+
 struct Fact {
     name: &'static str,
     value: SharedString,
@@ -43,8 +48,21 @@ impl Fact {
     }
 }
 
-/// Everything else that is known, side by side.
-pub fn facts(hour: Option<&WeatherHour>, day: Date, zone: &TimeZone, place: (f64, f64), cx: &App) -> Div {
+/// How high a name with its value below is.
+pub fn line_of_facts(cx: &App) -> Pixels {
+    let metrics = &cx.style().metrics;
+    metrics.caption.line + metrics.body.line
+}
+
+/// Everything else that is known at a moment, side by side, in so many lines at most.
+pub fn facts(
+    hour: Option<&WeatherHour>,
+    (more, at): (&More, Timestamp),
+    day: Date,
+    (zone, place): (&TimeZone, (f64, f64)),
+    lines: f32,
+    cx: &App,
+) -> Div {
     let style = cx.style();
     let mut facts = Vec::new();
     if let Some(hour) = hour {
@@ -65,18 +83,53 @@ pub fn facts(hour: Option<&WeatherHour>, day: Date, zone: &TimeZone, place: (f64
         };
         facts.push(Fact::new("Precipitation", falls));
         facts.extend(hour.humidity.map(|humidity| Fact::new("Humidity", format!("{humidity:.0} %"))));
+        facts.extend(
+            hour.thunder
+                .filter(|chance| *chance >= THUNDER)
+                .map(|chance| Fact::new("Thunder", format!("{chance:.0} %"))),
+        );
         // Below 1 nobody has to think about it.
         facts.extend(hour.uv.filter(|uv| *uv >= 1.).map(|uv| Fact::new("UV index", format!("{uv:.0}"))));
     }
-    facts.extend(sun(day, zone, place));
-    let facts =
-        facts.into_iter().map(|Fact { name, value, icon }| {
-            div().flex().flex_col().flex_none().child(div().text_caption(&style).child(name)).child(
-                div().flex().items_center().gap(px(5.)).children(icon).child(div().text_strong(&style).child(value)),
-            )
-        });
+    // Good air is nothing to know about.
+    facts.extend(more.air_at(at).filter(|air| air.index >= 2.).map(|air| Fact::new("Air quality", air.words())));
+    facts.extend(lights(hour, more, at, place));
+    facts.extend(more.sea_at(at).and_then(sea));
+    let show = |Fact { name, value, icon }: Fact| {
+        let value =
+            div().flex().items_center().gap(px(5.)).children(icon).child(div().text_strong(&style).child(value));
+        div().flex().flex_col().flex_none().child(div().text_caption(&style).child(name)).child(value)
+    };
+    let mut facts: Vec<Div> = facts.into_iter().map(&show).collect();
+    let sun = sun(day, zone, place).into_iter().map(show);
+    if lines > 1. {
+        // What belongs together moves to the next line together.
+        facts.push(div().flex().flex_none().gap_x(px(24.)).children(sun));
+    } else {
+        facts.extend(sun);
+    }
     // What does not fit goes to a second line, which is out of sight.
-    div().flex().flex_wrap().h(pt(16.) + pt(20.)).overflow_hidden().gap_x(px(24.)).children(facts)
+    let most = line_of_facts(cx) * lines + BETWEEN * (lines - 1.);
+    div().flex().flex_wrap().max_h(most).overflow_hidden().gap_x(px(24.)).gap_y(BETWEEN).children(facts)
+}
+
+fn lights(hour: Option<&WeatherHour>, more: &More, at: Timestamp, (latitude, longitude): (f64, f64)) -> Option<Fact> {
+    let lights = more.lights_at(at).filter(|lights| lights.strength >= 0.1 && is_dark(at, latitude, longitude))?;
+    let words = match lights.strength {
+        _ if hour.is_some_and(|hour| hour.clouds > 0.8 || hour.sky.is_wet()) => "Behind clouds",
+        ..0.3 => "Unlikely",
+        0.3..0.6 => "Possible",
+        _ => "Likely",
+    };
+    Some(Fact::new(lights.words(), format!("{words} (Kp {:.0})", lights.kp)))
+}
+
+fn sea(sea: Sea) -> Option<Fact> {
+    let temperature = sea.temperature.map(|celsius| region().temperature(celsius));
+    // Lower ones nobody notices.
+    let waves = sea.waves.filter(|waves| *waves >= 0.5).map(|waves| format!("waves {waves:.1} m"));
+    let known: Vec<_> = temperature.into_iter().chain(waves).collect();
+    (!known.is_empty()).then(|| Fact::new("Sea", known.join(", ")))
 }
 
 fn sun(day: Date, zone: &TimeZone, (latitude, longitude): (f64, f64)) -> Vec<Fact> {

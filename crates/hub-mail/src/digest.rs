@@ -275,7 +275,7 @@ impl Mail {
         if !store.with_invitations(&[thread]).await?.is_empty() {
             facts += INVITED;
         }
-        facts += &self.retell(store, thread, MOST_TO_READ, &zone).await?;
+        facts += &self.retell(user, store, thread, MOST_TO_READ, &zone).await?;
         let reason = match is_wanted {
             true => "Someone asked for the points",
             false => "It's long, or someone is waiting for a reply",
@@ -309,8 +309,9 @@ impl Mail {
             return Ok(Overview::default());
         }
         let store = self.open(reader).await?;
-        let (to_do, news, newsletters) =
+        let (mut to_do, mut news, mut newsletters) =
             (store.to_do().await?, store.unread_lately(false).await?, store.unread_lately(true).await?);
+        self.who(reader).await.in_lines(to_do.iter_mut().chain(&mut news).chain(&mut newsletters));
         let ids: Vec<Uuid> = to_do.iter().map(|line| line.id).collect();
         let mut replies = self.ideas(reader, &store, &ids).await?;
         let mut invitations = self.waiting_invitations(reader, &store, &ids).await?;
