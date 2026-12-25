@@ -205,6 +205,11 @@ impl Assistant {
         self.conversations().iter().find(|one| one.id == id)
     }
 
+    /// Whether this person has this chat. As long as nobody knows, it may be there.
+    pub(crate) fn has(&self, id: Uuid) -> bool {
+        self.conversations.ready().is_none_or(|all| all.iter().any(|one| one.id == id))
+    }
+
     /// What people can find again, newest first: the chats, and the tasks that had something to say.
     pub(crate) fn chats(&self) -> impl Iterator<Item = &Conversation> + Clone {
         self.conversations().iter().filter(|one| !one.archived && self.is_chat(one))
