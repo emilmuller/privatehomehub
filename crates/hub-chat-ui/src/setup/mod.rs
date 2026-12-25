@@ -25,7 +25,7 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, AssistantIcon, Card, Icon, Notice, StyledText, Tile, Tone, motion::Rise, page, progress_ring, row,
+    ActiveStyle, AssistantIcon, Card, Icon, Notice, StyledText, Tile, Tone, motion::Rise, page, progress_ring, pt, row,
     smooth,
 };
 
@@ -371,7 +371,7 @@ impl Setup {
                             .child(
                                 div()
                                     .text_body(&style)
-                                    .text_size(px(15.))
+                                    .text_size(pt(15.))
                                     .text_center()
                                     .text_color(c.text_secondary)
                                     .child(words),

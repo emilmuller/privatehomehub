@@ -17,7 +17,7 @@ use hub_chat_ui::{
 };
 use hub_client::{OldChat, OldMessage, protocol::chats::OLD_CHATS};
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Icon, Notice, StyledText, Sure, Tone, Toolbar, colors_of, progress_ring, screen,
+    ActiveStyle, Avatar, Button, Icon, Notice, StyledText, Sure, Tone, Toolbar, colors_of, progress_ring, pt, screen,
 };
 use jiff::{ZonedDateTime, civil::Date, tz::TimeZone};
 use uuid::Uuid;
@@ -248,7 +248,7 @@ impl OldTalk {
             .pt(px(36.))
             .pb(px(12.))
             .child(old_face(chat, px(84.)))
-            .child(div().mt(px(16.)).text_subtitle(&style).text_as_large_as(px(27.)).child(chat.title.clone()))
+            .child(div().mt(px(16.)).text_subtitle(&style).text_as_large_as(pt(27.)).child(chat.title.clone()))
             .child(div().mt(px(6.)).text_body(&style).text_color(c.text_secondary).child(format!(
                 "{} from {}",
                 words::many(chat.count(), "message", "messages"),
@@ -292,7 +292,7 @@ impl OldTalk {
         let frame = div().max_w(px(WIDEST)).min_w_0();
         let bubble = if message.files.is_empty() && !message.is_left_out && is_only_emoji(&message.text) {
             let emoji = message.text.trim().to_owned();
-            frame.text_emoji().text_size(px(46.)).line_height(px(58.)).px(px(4.)).child(emoji)
+            frame.text_emoji().text_size(pt(46.)).line_height(pt(58.)).px(px(4.)).child(emoji)
         } else {
             let room = self.room;
             let files = self.files.update(cx, |files, cx| files.of(&message.files, id, side, room, window, cx));
@@ -318,7 +318,7 @@ impl OldTalk {
         };
         let time = closes.then(|| {
             let time = message.at.to_zoned_datetime(TimeZone::system()).strftime("%H:%M").to_string();
-            let time = div().px(px(8.)).pt(px(5.)).text_caption(&style).text_size(px(11.5)).child(time);
+            let time = div().px(px(8.)).pt(px(5.)).text_caption(&style).text_size(pt(11.5)).child(time);
             time.text_color(c.text_tertiary)
         });
         let named = (opens && is_group && !is_mine).then(|| {

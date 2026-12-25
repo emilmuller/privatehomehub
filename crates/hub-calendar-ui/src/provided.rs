@@ -35,7 +35,9 @@ impl Choices {
             match &option.kind {
                 OptionKind::Place { any } => {
                     let now = now.and_then(|now| serde_json::from_value::<Location>(now).ok());
-                    let field = cx.new(|cx| PlaceSearch::new(option.name.clone(), any.clone(), now, window, cx));
+                    let field = cx.new(|cx| {
+                        PlaceSearch::new(option.name.clone(), any.clone(), now, window, cx).with_saved(window, cx)
+                    });
                     let changed = id.clone();
                     cx.subscribe(&field, move |this, _, PlacePicked(place), cx| {
                         this.set(&changed, place.as_ref().and_then(|place| serde_json::to_value(place).ok()), cx);

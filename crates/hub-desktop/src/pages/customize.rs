@@ -19,7 +19,7 @@ use hub_client::{
 use hub_elements_ui::{Half, Screens, ask_for_change, ask_to_remove};
 use hub_ui::{
     ActiveStyle, Button, Card, Field, Icon, NameForm, Notice, ON_OFF, Picked, Segmented, StyledText, Tone, ask_name,
-    close_dialog, menu, on_off, page, row,
+    close_dialog, high, menu, on_off, page, row,
 };
 use uuid::Uuid;
 
@@ -594,7 +594,7 @@ impl Render for Dragged {
             .flex()
             .items_center()
             .gap(px(10.))
-            .h(px(38.))
+            .h(high(38.))
             .px(px(12.))
             .rounded(style.metrics.control_radius)
             .bg(c.flyout)

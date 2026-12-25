@@ -131,7 +131,7 @@ pub(crate) fn who_wants_to_join(waiting: &[Waiting]) -> String {
 /// The small window about whoever wants to join.
 struct AtDoor {
     calls: WeakEntity<Calls>,
-    _follows: [Subscription; 5],
+    _follows: [Subscription; 6],
 }
 
 impl AtDoor {

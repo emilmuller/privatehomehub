@@ -2,7 +2,7 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Entity, Role, SharedString, Subscription, Window, div, px};
 use hub_client::protocol::ai::ConversationState;
-use hub_ui::{ActiveStyle, AssistantIcon, StyledText};
+use hub_ui::{ActiveStyle, AssistantIcon, StyledText, high};
 
 use crate::{assistant::Assistant, page};
 
@@ -41,7 +41,7 @@ impl Render for AtHand {
                 .flex()
                 .items_center()
                 .gap(px(8.))
-                .h(px(30.))
+                .h(high(30.))
                 .px(px(9.))
                 .rounded(style.metrics.control_radius)
                 .hover(|this| this.bg(c.subtle_hover))

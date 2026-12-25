@@ -13,7 +13,7 @@ use hub_client::{
     Error, Session,
     protocol::{Crop, Edit, Edited, File, MOST_TILT, PreviewSize},
 };
-use hub_ui::{ActiveStyle, Button, Icon, Kind, Segmented, StyledText, TitleBar, on_photo, page_bounds};
+use hub_ui::{ActiveStyle, Button, Icon, Kind, Segmented, StyledText, TitleBar, high, on_photo, page_bounds, pt};
 use image::DynamicImage;
 use uuid::Uuid;
 
@@ -373,7 +373,7 @@ impl Editor {
             .aria_label("Straighten (arrow keys)")
             .relative()
             .w(px(RULER))
-            .h(px(44.))
+            .h(high(44.))
             .cursor(CursorStyle::ResizeLeftRight)
             .on_mouse_down(
                 MouseButton::Left,
@@ -405,8 +405,8 @@ impl Editor {
                     .right_0()
                     .flex()
                     .justify_center()
-                    .text_size(px(12.))
-                    .line_height(px(14.))
+                    .text_size(pt(12.))
+                    .line_height(pt(14.))
                     .text_color(white().opacity(0.86))
                     .child(if tilt == 0. { "0°".to_owned() } else { format!("{tilt:+.1}°") }),
             )

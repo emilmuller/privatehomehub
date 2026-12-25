@@ -24,7 +24,7 @@ use hub_client::{
 };
 use hub_talk_ui::Conversation;
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Icon, Kind, Picked, Platform, Style, StyledText, TitleBar, details_row, menu_at,
+    ActiveStyle, Avatar, Button, Icon, Kind, Picked, Platform, Style, StyledText, TitleBar, details_row, high, menu_at,
     on_photo, open_menu, page_bounds, progress_ring_on, smooth, window_menu_button,
 };
 use jiff::tz::TimeZone;
@@ -658,7 +658,7 @@ impl Viewer {
             .flex()
             .items_center()
             .gap(px(8.))
-            .h(px(44.))
+            .h(high(44.))
             .pl(px(16.))
             .pr(px(6.))
             .rounded(px(12.))
@@ -1197,7 +1197,7 @@ impl Viewer {
             .items_center()
             .justify_center()
             .gap(px(7.))
-            .h(px(32.))
+            .h(high(32.))
             .min_w(px(32.))
             .px(px(8.))
             .rounded(px(7.))
@@ -1609,7 +1609,7 @@ impl Viewer {
             .flex()
             .items_center()
             .gap(px(8.))
-            .h(px(36.))
+            .h(high(36.))
             .pl(px(4.))
             .pr(px(6.))
             .rounded_full()

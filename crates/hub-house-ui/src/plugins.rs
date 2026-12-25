@@ -11,7 +11,7 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, AssistantIcon, Button, Card, Field, Icon, Kind, Notice, Picked, StyledText, Sure, Tone, close_dialog,
-    dialog_buttons, menu, open_dialog, page, progress_ring, row, smooth,
+    dialog_buttons, menu, open_dialog, page, progress_ring, pt, row, smooth,
 };
 use uuid::Uuid;
 
@@ -232,8 +232,8 @@ impl Render for Inside {
                 .rounded(style.metrics.control_radius)
                 .bg(c.subtle_hover)
                 .font_family(style.mono_font.clone())
-                .text_size(px(12.))
-                .line_height(px(18.))
+                .text_size(pt(12.))
+                .line_height(pt(18.))
                 .text_color(c.text)
                 .children(words.lines().map(|line| {
                     div().whitespace_nowrap().child(if line.is_empty() { "\u{a0}".to_owned() } else { line.to_owned() })

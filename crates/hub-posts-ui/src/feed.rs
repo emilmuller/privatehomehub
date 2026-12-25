@@ -16,7 +16,8 @@ use gpui_kit::{
 use hub_app::{DraggedFiles, Loaded, every_minute, go_to_and, keep_in};
 use hub_client::{Source, protocol::Post};
 use hub_ui::{
-    ActiveStyle, Card, Icon, Notice, StyledText, Tone, Toolbar, motion::Rise, page_width, progress_ring, screen, smooth,
+    ActiveStyle, Card, Icon, Notice, StyledText, Tone, Toolbar, high, motion::Rise, page_width, progress_ring, screen,
+    smooth,
 };
 use uuid::Uuid;
 
@@ -311,7 +312,7 @@ impl Feed {
             return ring(cx);
         }
         if self.rows.len() > 2 {
-            return div().h(px(48.)).into_any_element();
+            return div().h(high(48.)).into_any_element();
         }
         let style = cx.style();
         let words = "Everyone at home can see your posts. You can also share a post with connected homes.";
@@ -352,7 +353,7 @@ impl Feed {
             .flex()
             .items_center()
             .gap(px(8.))
-            .h(px(36.))
+            .h(high(36.))
             .pl(px(12.))
             .pr(px(16.))
             .rounded_full()

@@ -7,7 +7,7 @@ use hub_client::protocol::{
     calendar::{Calendar, EventDetails, When},
     papers::{Proposal, ProposalState, Suggested},
 };
-use hub_ui::{ActiveStyle, Avatar, Button, Card, Icon, Kind, Style, StyledText};
+use hub_ui::{ActiveStyle, Avatar, Button, Card, Icon, Kind, Style, StyledText, pt};
 use jiff::{ZonedDateTime, civil::Date};
 use uuid::Uuid;
 
@@ -174,7 +174,7 @@ impl Suggestions {
                         .flex()
                         .gap(px(6.))
                         .child(div().flex_1().min_w_0().text_subtitle(&style).child(what.title().to_owned()))
-                        .children(icon.map(|icon| div().flex_none().text_size(px(17.)).text_emoji().child(icon))),
+                        .children(icon.map(|icon| div().flex_none().text_size(pt(17.)).text_emoji().child(icon))),
                 )
                 .children(
                     words.into_iter().map(|words| {
@@ -260,7 +260,7 @@ fn leaf(date: Option<Date>, color: gpui_kit::Hsla, style: &Style) -> Div {
         .border_color(c.card_border)
         .bg(c.control);
     let small =
-        |words: String| div().text_size(px(10.)).line_height(px(14.)).font_weight(FontWeight::SEMIBOLD).child(words);
+        |words: String| div().text_size(pt(10.)).line_height(pt(14.)).font_weight(FontWeight::SEMIBOLD).child(words);
     let Some(date) = date else {
         return leaf.justify_center().child(Icon::Check.size(px(22.)).text_color(c.text_secondary));
     };
@@ -277,8 +277,8 @@ fn leaf(date: Option<Date>, color: gpui_kit::Hsla, style: &Style) -> Div {
     .child(
         div()
             .pt(px(1.))
-            .text_size(px(21.))
-            .line_height(px(25.))
+            .text_size(pt(21.))
+            .line_height(pt(25.))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(c.text)
             .child(date.day().to_string()),

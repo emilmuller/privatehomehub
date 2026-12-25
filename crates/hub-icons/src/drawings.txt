@@ -1951,6 +1951,11 @@ edit: pencil pen pencil-line write
 compose: square-pen new-message
   ink line 11,4 4,4~2.5 4,20~2.5 20,20~2.5 20,13
   *accent shape 18.5,2.5~1.5 21.5,5.5~1.5 13,14 9.5,14.5~0.5 10,11
+text-size: a-large-small font-size
+  ink line 2.5,18.5 7.75,5 13,18.5
+  ink line 4.45,13.6 11.05,13.6
+  *accent line 14.5,18.5 18,9.5 21.5,18.5
+  *accent line 15.7,15.5 20.3,15.5
 rename: text-cursor-input text-cursor
   *ink line 13,7 3,7~2 3,17~2 13,17
   ink line 20,7 21,7~1.5 21,17~1.5 20,17

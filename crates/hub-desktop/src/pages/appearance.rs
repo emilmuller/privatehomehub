@@ -3,8 +3,8 @@ use gpui_kit::{AnyElement, App, Context, Entity, Role, SharedString, Window, div
 use hub_app::{HomeLocation, HomeThemes, Part, Section};
 use hub_themes::{Choice, Season, Theme, When, themes};
 use hub_ui::{
-    ActiveStyle, Appearance, Button, Card, Icon, Notice, PAGE_WIDTH, Place, Segmented, StyledText, ThemePreview, Tick,
-    Tone, home_place, page, page_width, row, smooth, switch, worn,
+    ActiveStyle, Appearance, Button, Card, Icon, Notice, PAGE_WIDTH, Place, Segmented, StyledText, TextSize,
+    ThemePreview, Tick, Tone, home_place, page, page_width, row, smooth, switch, worn,
 };
 use jiff::ZonedDateTime;
 
@@ -16,11 +16,12 @@ pub const APPEARANCE: Section = Section::new("appearance", "Appearance", Icon::N
 .setting()
 .parts(&[
     Part::of("Dark mode", Icon::Named("art")),
+    Part::of("Text size", Icon::Named("text-size")),
     Part::of("Seasonal themes", Icon::Named("art")),
     Part::of("Holiday themes", Icon::Named("art")),
 ]);
 
-/// How the app looks: a theme, and light or dark.
+/// How the app looks: a theme, light or dark, and how large text is.
 struct AppearancePage {
     previews: Vec<(&'static Theme, Entity<ThemePreview>)>,
     trouble: Option<SharedString>,
@@ -152,7 +153,29 @@ impl AppearancePage {
                 true,
                 cx,
             ))
+            .child(self.text(cx))
             .children(self.takes_over(cx))
+    }
+
+    fn text(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        /// In percent, after the one of the system.
+        const SIZES: [u16; 4] = [100, 115, 130, 150];
+        let current = *cx.global::<TextSize>();
+        let selected = SIZES.iter().position(|size| TextSize::percent(*size) == current).map_or(0, |place| place + 1);
+        let words = if selected == 0 { "Follows your system setting." } else { "Only for you, on this computer." };
+        let pick =
+            Segmented::new("text-size", &["System", "100%", "115%", "130%", "150%"], selected, |index, _, cx| {
+                let size = index.checked_sub(1).map_or(TextSize::SYSTEM, |place| TextSize::percent(SIZES[place]));
+                look::set_text_size(size, cx);
+            });
+        row(
+            Icon::Named("text-size").size(px(24.)).text_color(cx.style().colors.text_secondary),
+            "Text size",
+            words,
+            vec![pick.into_any_element()],
+            false,
+            cx,
+        )
     }
 
     /// Whoever chooses a theme wants to know why they see another one.

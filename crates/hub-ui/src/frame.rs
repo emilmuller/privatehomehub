@@ -19,8 +19,9 @@ use crate::{
     arranged::{self, WithBeside, called_here, width_beside},
     button::{Button, OnClick},
     drawer::{self, WhereButton, list_folds},
-    logo,
+    high, logo,
     pull::pull_edge,
+    wide,
     window::window_buttons,
 };
 
@@ -407,7 +408,7 @@ pub fn side_item(
     cx: &App,
 ) -> Stateful<Div> {
     let c = &cx.style().colors;
-    let icon = icon.size(px(16.)).flex_none().text_color(if is_here { c.accent_text } else { c.text_secondary });
+    let icon = icon.size(wide(16.)).flex_none().text_color(if is_here { c.accent_text } else { c.text_secondary });
     side_item_with(id, icon, name, count, is_here, cx)
 }
 
@@ -433,7 +434,7 @@ pub fn side_item_with(
         .flex_none()
         .items_center()
         .gap(px(9.))
-        .h(px(30.))
+        .h(high(30.))
         .px(px(10.))
         .text_body(&style)
         .map(|this| match is_here {
@@ -480,7 +481,7 @@ pub fn side_title(title: impl Into<SharedString>, tools: impl IntoElement, windo
     if list_folds(window, cx) {
         let title = div().flex_1().min_w_0().truncate().text_caption(&style).child(title);
         let title = title.text_color(style.colors.text_tertiary);
-        return div().flex().flex_none().items_center().h(px(40.)).pl(px(18.)).pr(px(8.)).child(title).child(tools);
+        return div().flex().flex_none().items_center().h(high(40.)).pl(px(18.)).pr(px(8.)).child(title).child(tools);
     }
     let menu = window_menu_button(window, cx).filter(|_| is_at_top(window, cx));
     div()
@@ -539,7 +540,7 @@ pub fn status_bar(cx: &App) -> Div {
         .items_center()
         .gap(px(14.))
         .w_full()
-        .h(px(26.))
+        .h(high(26.))
         .px(px(14.))
         .border_t_1()
         .border_color(style.colors.divider)
@@ -573,9 +574,10 @@ pub struct KnownSides(pub HashMap<String, f32>);
 
 impl Global for KnownSides {}
 
+/// How wide this list is: as somebody made it, or as wide as the text size needs it.
 pub fn side_width(name: &'static str, usual: f32, cx: &App) -> f32 {
     let now = cx.try_global::<Sides>().and_then(|sides| sides.0.get(name).copied());
-    now.or_else(|| cx.try_global::<KnownSides>()?.0.get(name).copied()).unwrap_or(usual)
+    now.or_else(|| cx.try_global::<KnownSides>()?.0.get(name).copied()).unwrap_or_else(|| wide(usual).into())
 }
 
 /// A list beside a page. People can pull its edge, see [`Side::lay`].
@@ -596,6 +598,7 @@ impl Side {
     pub fn lay(self, page: impl IntoElement, cx: &App) -> Div {
         let Self { name, edge, usual, .. } = self;
         let width = side_width(name, usual, cx);
+        let usual = f32::from(wide(usual));
         let on_pull = move |wanted: Option<f32>, _: &mut Window, cx: &mut App| {
             let wanted = wanted.map_or(usual, |wanted| wanted.clamp(usual * 0.7, usual * 1.9));
             cx.default_global::<Sides>().0.insert(name, wanted);

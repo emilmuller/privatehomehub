@@ -3,18 +3,23 @@
 use std::{fs, io, path::PathBuf};
 
 use gpui_kit::{App, BorrowAppContext, Global};
-use hub_app::HomeThemes;
+use hub_app::{Account, HomeThemes, own_folder};
 use hub_themes::{Scene, Year};
-use hub_ui::{Appearance, Place, home_place, set_place};
+use hub_ui::{Appearance, Place, TextSize, home_place, set_place};
 use jiff::ZonedDateTime;
 use serde::{Deserialize, Serialize};
 
 use hub_app::folder;
 
+/// In the folder of each person.
+const TEXT: &str = "text-size.json";
+
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 struct Look {
     appearance: Appearance,
+    /// For whoever used the app last. Everybody has their own once they are in.
+    text: TextSize,
     /// Where the sun shone last, so that it does not jump when somebody comes in. Rounded, because anybody can read it.
     sky: Option<Place>,
     /// Whether somebody was told that the app goes on by the clock when all its windows are closed.
@@ -31,10 +36,17 @@ impl Global for SaidItStays {}
 pub fn init(cx: &mut App) {
     let look = load();
     cx.set_global(look.appearance);
+    cx.set_global(look.text);
     set_place(look.sky, cx);
     cx.set_global(SaidItStays(look.said_it_stays));
     HomeThemes::init(look.themes, cx);
     cx.observe_global::<HomeThemes>(|cx| save(cx)).detach();
+    cx.observe_global::<Account>(|cx| {
+        if Account::is_in(cx) {
+            show_text(own_text(cx), cx);
+        }
+    })
+    .detach();
 }
 
 /// The scene that the first window will show, before the app runs.
@@ -47,6 +59,31 @@ pub fn first_scene() -> Scene {
 pub fn set_appearance(appearance: Appearance, cx: &mut App) {
     cx.update_global::<Appearance, _>(|current, _| *current = appearance);
     save(cx);
+}
+
+/// How large somebody wants text to be on this computer.
+fn own_text(cx: &App) -> TextSize {
+    let read = || serde_json::from_slice(&fs::read(own_folder(cx)?.join(TEXT)).ok()?).ok();
+    read().unwrap_or_default()
+}
+
+fn show_text(size: TextSize, cx: &mut App) {
+    if *cx.global::<TextSize>() != size {
+        cx.set_global(size);
+        save(cx);
+    }
+}
+
+pub fn set_text_size(size: TextSize, cx: &mut App) {
+    show_text(size, cx);
+    let Some(folder) = own_folder(cx) else { return };
+    let write = || {
+        fs::create_dir_all(&folder)?;
+        fs::write(folder.join(TEXT), serde_json::to_vec(&size)?)
+    };
+    if let Err(error) = write() {
+        tracing::warn!(%error, "the size of text could not be saved");
+    }
 }
 
 /// Whether it is time to say that the app goes on without a window. That is so only once.
@@ -65,7 +102,8 @@ pub fn save(cx: &App) {
     let sky = home_place(cx).map(|place| Place { latitude: round(place.latitude), longitude: round(place.longitude) });
     let said_it_stays = cx.global::<SaidItStays>().0;
     let themes = HomeThemes::get(cx).clone();
-    let look = Look { appearance: *cx.global::<Appearance>(), sky, said_it_stays, themes };
+    let (appearance, text) = (*cx.global::<Appearance>(), *cx.global::<TextSize>());
+    let look = Look { appearance, text, sky, said_it_stays, themes };
     let write = || {
         let file = file().ok_or_else(|| io::Error::other("this user has no folder for app data"))?;
         fs::create_dir_all(file.parent().unwrap_or(&file))?;

@@ -11,7 +11,7 @@ use gpui_kit::{
 };
 use hub_app::{Account, HomePeople, online};
 use hub_client::protocol::mail::Party;
-use hub_ui::{ActiveStyle, Avatar, Icon, StyledText, motion::Rise};
+use hub_ui::{ActiveStyle, Avatar, Icon, StyledText, high, motion::Rise, pt};
 
 use crate::words;
 
@@ -156,7 +156,7 @@ impl Receivers {
             .max_w(px(280.))
             .items_center()
             .gap(px(6.))
-            .h(px(26.))
+            .h(high(26.))
             .pl(px(3.))
             .pr(px(4.))
             .rounded_full()
@@ -242,7 +242,7 @@ impl Render for Receivers {
             .px(px(0.))
             .py(px(0.))
             .text_size(style.metrics.body)
-            .line_height(px(20.));
+            .line_height(pt(20.));
         div()
             .id(self.label)
             .relative()
@@ -268,7 +268,9 @@ impl Render for Receivers {
                     cx.notify();
                 }
             }))
-            .child(div().flex_none().w(px(40.)).h(px(26.)).flex().items_center().text_caption(&style).child(self.label))
+            .child(
+                div().flex_none().w(px(40.)).h(high(26.)).flex().items_center().text_caption(&style).child(self.label),
+            )
             .child(
                 div()
                     .flex()
@@ -278,7 +280,7 @@ impl Render for Receivers {
                     .items_center()
                     .gap(px(5.))
                     .children(chips)
-                    .child(div().flex_1().min_w(px(140.)).h(px(26.)).flex().items_center().child(input)),
+                    .child(div().flex_1().min_w(px(140.)).h(high(26.)).flex().items_center().child(input)),
             )
             .children(self.list(cx))
     }

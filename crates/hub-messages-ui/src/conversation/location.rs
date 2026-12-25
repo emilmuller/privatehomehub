@@ -9,7 +9,7 @@ use hub_chat_ui::bubble::Side;
 use hub_client::messenger::{Address, Body, ChatView, MemberRole, Message, Sharing};
 use hub_map_ui::{LABEL, MapEvent, MapView};
 use hub_position::Problem;
-use hub_ui::{ActiveStyle, AssistantIcon, Button, Icon, Link, Picked, flyout, menu, on_photo};
+use hub_ui::{ActiveStyle, AssistantIcon, Button, Icon, Link, Picked, flyout, high, menu, on_photo, pt};
 use jiff::{Timestamp, ZonedDateTime};
 
 use super::{Conversation, number};
@@ -85,8 +85,8 @@ impl Conversation {
             div()
                 .flex_1()
                 .min_w_0()
-                .child(div().text_size(px(14.5)).line_height(px(20.)).font_weight(FontWeight::SEMIBOLD).child(title))
-                .child(div().text_size(px(12.5)).line_height(px(17.)).text_color(quiet).child(more))
+                .child(div().text_size(pt(14.5)).line_height(pt(20.)).font_weight(FontWeight::SEMIBOLD).child(title))
+                .child(div().text_size(pt(12.5)).line_height(pt(17.)).text_color(quiet).child(more))
         };
         let short = |icon: Icon, more: SharedString| {
             let sign = div().flex().flex_none().items_center().justify_center().size(px(36.)).rounded_full();
@@ -139,12 +139,12 @@ impl Conversation {
             .flex()
             .items_center()
             .gap(px(6.))
-            .h(px(24.))
+            .h(high(24.))
             .px(px(10.))
             .rounded_full()
             .bg(c.waiting)
             .shadow_sm()
-            .text_size(px(12.))
+            .text_size(pt(12.))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(c.on_waiting)
             .child(div().size(px(6.)).rounded_full().bg(c.on_waiting))
@@ -154,8 +154,8 @@ impl Conversation {
                 .flex()
                 .items_center()
                 .gap(px(6.))
-                .text_size(px(12.))
-                .line_height(px(17.))
+                .text_size(pt(12.))
+                .line_height(pt(17.))
                 .text_color(quiet)
                 .child(AssistantIcon::new(("location-light", number(sharing.id)), px(11.)))
                 .child(format!("Also shared with {}", HomeAssistant::called(cx)))
@@ -167,7 +167,7 @@ impl Conversation {
                 Problem::Unknown => ("Windows can't find your location right now.", true),
                 Problem::NotHere => ("Location sharing isn't supported on this system yet.", false),
             };
-            div().text_size(px(12.5)).line_height(px(18.)).text_color(ink).child(words).when(can_allow, |this| {
+            div().text_size(pt(12.5)).line_height(pt(18.)).text_color(ink).child(words).when(can_allow, |this| {
                 this.child(Link::new(("allow", number(sharing.id)), "Open Windows settings", |_, _, cx| {
                     cx.open_url(hub_position::SETTINGS);
                 }))

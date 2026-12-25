@@ -8,7 +8,7 @@ use hub_client::{
     Error,
     protocol::ai::{AiEvent, Answer, Idea, IdeaOutcome, Ideas, NOT_NOW, Report},
 };
-use hub_ui::{ActiveStyle, Button, Card, Icon, StyledText, row};
+use hub_ui::{ActiveStyle, Button, Card, Icon, StyledText, pt, row};
 use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
 
@@ -246,7 +246,7 @@ impl Noticed {
             .pb(px(16.))
             .children(
                 (!text.is_empty())
-                    .then(|| div().text_body(&style).text_color(c.text_secondary).line_height(px(21.)).child(text)),
+                    .then(|| div().text_body(&style).text_color(c.text_secondary).line_height(pt(21.)).child(text)),
             )
             .children(idea.report.as_ref().and_then(|report| self.steps(report, cx)))
             .children((!buttons.is_empty()).then(|| div().flex().flex_wrap().gap(px(8.)).children(buttons)));

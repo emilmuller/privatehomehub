@@ -12,8 +12,8 @@ use gpui_kit::{
 use hub_app::{Reveals, reveals};
 use hub_calls::{CallView, Stage};
 use hub_ui::{
-    ActiveStyle, Avatar, FLOATING_SHADOW, Icon, Style, StyledText, floating_sheet, keep_on_top, remove_system_shadow,
-    see_through,
+    ActiveStyle, Avatar, FLOATING_SHADOW, Icon, Style, StyledText, floating_sheet, keep_on_top, pt,
+    remove_system_shadow, see_through,
 };
 
 use crate::{Calls, Other, window::waves};
@@ -101,8 +101,8 @@ pub fn in_corner(face: impl IntoElement, name: String, words: impl IntoElement, 
     let name = div()
         .truncate()
         .text_body(&style)
-        .text_size(px(16.))
-        .line_height(px(24.))
+        .text_size(pt(16.))
+        .line_height(pt(24.))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(c.text)
         .child(name);
@@ -131,7 +131,7 @@ struct Ringing {
     calls: WeakEntity<Calls>,
     call: CallView,
     other: Other,
-    _follows: [Subscription; 5],
+    _follows: [Subscription; 6],
 }
 
 impl Render for Ringing {

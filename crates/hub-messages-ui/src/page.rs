@@ -19,8 +19,8 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, Button, Edge, Field, Icon, Kind, Notice, Portrait, RightClickMenu, StyledText, Tone, Toolbar, badge,
-    menu, motion::Rise, name_and_time, page_width, progress_ring, quiet_badge, screen, side, side_title, side_width,
-    to_go_to,
+    high, menu, motion::Rise, name_and_time, page_width, progress_ring, pt, quiet_badge, screen, side, side_title,
+    side_width, to_go_to,
 };
 use jiff::{Timestamp, ZonedDateTime};
 use uuid::Uuid;
@@ -352,7 +352,7 @@ impl Messages {
             .flex_none()
             .items_center()
             .gap(px(8.))
-            .h(px(34.))
+            .h(high(34.))
             .mt(px(8.))
             .px(px(9.))
             .rounded(style.metrics.control_radius)
@@ -375,7 +375,7 @@ impl Messages {
             let is_selected = selected == Some(id);
             let time = chat
                 .last()
-                .map(|last| div().text_size(px(11.)).text_color(c.text_tertiary).child(short_time(last, now)));
+                .map(|last| div().text_size(pt(11.)).text_color(c.text_tertiary).child(short_time(last, now)));
             let line = div()
                 .id(ElementId::Uuid(id))
                 .role(Role::Tab)
@@ -385,7 +385,7 @@ impl Messages {
                 .flex_none()
                 .items_center()
                 .gap(px(10.))
-                .h(px(46.))
+                .h(high(46.))
                 .px(px(9.))
                 .map(|this| to_go_to(this, is_selected, cx))
                 .on_click(cx.listener(move |this, _, _, cx| this.show_old(id, cx)))
@@ -467,7 +467,7 @@ impl Messages {
                 .flex()
                 .items_center()
                 .gap(px(7.))
-                .h(px(26.))
+                .h(high(26.))
                 .pl(px(9.))
                 .pr(px(if has_words { 11. } else { 9. }))
                 .rounded_full()
@@ -534,7 +534,7 @@ impl Messages {
                     .flex()
                     .items_center()
                     .gap(px(7.))
-                    .h(px(26.))
+                    .h(high(26.))
                     .pl(px(9.))
                     .pr(px(11.))
                     .rounded_full()
@@ -640,7 +640,7 @@ impl Messages {
                     .px(px(24.))
                     .text_center()
                     .text_body(&style)
-                    .text_size(px(15.))
+                    .text_size(pt(15.))
                     .text_color(style.colors.text_secondary)
                     .child("Messages are end-to-end encrypted. Only the people in a chat can read them."),
             )
@@ -692,7 +692,7 @@ impl Entry {
         let calls = is_new && !self.is_muted;
         let time = self.at.map(|at| {
             div()
-                .text_size(px(11.))
+                .text_size(pt(11.))
                 .text_color(if calls { c.waiting_text } else { c.text_tertiary })
                 .child(short_time(at, now))
         });
@@ -732,7 +732,7 @@ impl Entry {
             .flex_none()
             .items_center()
             .gap(px(10.))
-            .h(px(54.))
+            .h(high(54.))
             .px(px(9.))
             .map(|this| to_go_to(this, self.is_selected, cx))
             .child(face)
@@ -742,7 +742,7 @@ impl Entry {
                         .flex()
                         .items_center()
                         .gap(px(6.))
-                        .h(px(18.))
+                        .h(high(18.))
                         .child(words)
                         .children(signs.into_iter().flatten())
                         .children(number),

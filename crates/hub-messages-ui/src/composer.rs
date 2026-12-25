@@ -24,7 +24,7 @@ use hub_client::{
     messenger::{Attachment, Content, Text},
 };
 use hub_ui::{
-    ActiveStyle, Button, EmojiPicker, Icon, PickedEmoji, StyledText, flyout, go_on_with, progress_ring_on, well,
+    ActiveStyle, Button, EmojiPicker, Icon, PickedEmoji, StyledText, flyout, go_on_with, high, progress_ring_on, well,
 };
 use speaking::{Speaking, Voice};
 use uuid::Uuid;
@@ -371,7 +371,9 @@ impl Composer {
             .relative()
             .flex_none()
             .size(px(38.))
-            .m(px(1.))
+            .mx(px(1.))
+            // In the middle of a single line, however large the text is.
+            .my((high(40.) - px(38.)) / 2.)
             .rounded_full()
             .bg(c.subtle_hover)
             .when(is_ready, |this| {
@@ -614,7 +616,7 @@ impl Render for Composer {
             .child(speaking.unwrap_or_else(|| {
                 let attach = Button::icon_only("attach", Icon::Add, "Attach photos or files")
                     .on_click(cx.listener(|this, _, window, cx| this.choose_files(window, cx)));
-                let tools = div().flex().items_center().h(px(40.)).text_color(c.text_secondary);
+                let tools = div().flex().items_center().h(high(40.)).text_color(c.text_secondary);
                 div()
                     .flex()
                     .items_end()
@@ -624,7 +626,7 @@ impl Render for Composer {
                         div()
                             .flex()
                             .items_center()
-                            .h(px(40.))
+                            .h(high(40.))
                             .pr(px(4.))
                             .text_color(c.text_secondary)
                             .child(place)

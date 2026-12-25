@@ -28,7 +28,7 @@ use hub_homes_ui::{HomesPage, OTHER_HOMES, Wish};
 use hub_messages_ui::{Friend, InShort, Steady, can_write_to, friends, where_people_are, write_to};
 use hub_ui::{
     ActiveStyle, AfterClick, Avatar, Button, Card, Edge, Field, Icon, Link, Notice, Picked, Side, StyledText, Tile,
-    Tone, Toolbar, flyout, home_sign, list_room, motion::Rise, open_menu, options, page_width, screen, side,
+    Tone, Toolbar, flyout, high, home_sign, list_room, motion::Rise, open_menu, options, page_width, screen, side,
     side_heading, side_item, side_item_with, side_title, smooth, switch, with_list,
 };
 use jiff::{ZonedDateTime, civil::Date};
@@ -320,7 +320,7 @@ impl People {
                     // As high without a word, because the words may come later.
                     .child(
                         div()
-                            .h(px(18.))
+                            .h(high(18.))
                             .flex()
                             .items_center()
                             .gap(px(4.))

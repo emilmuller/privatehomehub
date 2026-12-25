@@ -21,9 +21,9 @@ use hub_client::protocol::search::{Find, Found};
 use hub_files_ui::Shelf;
 use hub_screens_ui::Screens;
 use hub_ui::{
-    ActiveStyle, FLOATING_SHADOW, Icon, Style, StyledText, floating_sheet,
+    ActiveStyle, FLOATING_SHADOW, Icon, Style, StyledText, floating_sheet, high,
     motion::{PAGE, settle},
-    remove_system_shadow, see_through, shortcut,
+    pt, remove_system_shadow, see_through, shortcut,
 };
 
 use jiff::{Timestamp, ZonedDateTime, civil::Time, tz::TimeZone};
@@ -41,9 +41,9 @@ actions!(finder, [Up, Down, Take, Leave, NextFilter, LastFilter]);
 const CONTEXT: &str = "Finder";
 const WIDTH: Pixels = px(640.);
 const HEIGHT: Pixels = px(500.);
-const LINE: Pixels = px(38.);
+const LINE: f32 = 38.;
 /// With the words around what was found.
-const HIGH_LINE: Pixels = px(54.);
+const HIGH_LINE: f32 = 54.;
 /// Between the last letter and the question to the hub.
 const PAUSE: Duration = Duration::from_millis(100);
 /// After this somebody has probably typed what they mean. Then the hub also looks for the meaning, which takes longer.
@@ -180,7 +180,7 @@ struct Finder {
     shelf: Shelf,
     scroll: ScrollHandle,
     was_active: bool,
-    _follows: [Subscription; 5],
+    _follows: [Subscription; 6],
 }
 
 impl Finder {
@@ -427,7 +427,7 @@ impl Finder {
             .flex_none()
             .items_center()
             .gap(px(12.))
-            .h(if hit.text.is_empty() { LINE } else { HIGH_LINE })
+            .h(high(if hit.text.is_empty() { LINE } else { HIGH_LINE }))
             .px(px(12.))
             .rounded(style.metrics.control_radius)
             .when(is_chosen, |this| this.bg(c.selected))
@@ -474,7 +474,7 @@ impl Finder {
             .flex()
             .flex_none()
             .items_center()
-            .h(px(32.))
+            .h(high(32.))
             .pl(px(52.))
             .rounded(style.metrics.control_radius)
             .cursor_pointer()
@@ -700,7 +700,7 @@ impl Render for Finder {
                     .flex()
                     .flex_none()
                     .items_center()
-                    .h(px(54.))
+                    .h(high(54.))
                     .px(px(12.))
                     .border_b_1()
                     .border_color(c.divider)
@@ -713,8 +713,8 @@ impl Render for Finder {
                             .focus_bordered(false)
                             .aria_label("Search")
                             .px(px(0.))
-                            .text_size(px(17.))
-                            .line_height(px(26.)),
+                            .text_size(pt(17.))
+                            .line_height(pt(26.)),
                     ),
             )
             .children(filters)

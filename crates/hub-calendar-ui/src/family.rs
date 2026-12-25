@@ -6,7 +6,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Pixels, Point, SharedString, Window, div, px};
 use hub_app::Account;
 use hub_client::protocol::{Person, calendar::Occurrence};
-use hub_ui::{ActiveStyle, Picture, StyledText};
+use hub_ui::{ActiveStyle, Picture, StyledText, high};
 use jiff::ZonedDateTime;
 
 use crate::{
@@ -108,7 +108,7 @@ fn about_the_day(
             .flex_none()
             .items_center()
             .gap(px(6.))
-            .h(px(24.))
+            .h(high(24.))
             .px(px(9.))
             .rounded_full()
             .bg(Tint::of(&plan.color, &style).soft)

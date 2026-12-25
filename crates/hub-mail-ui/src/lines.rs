@@ -8,7 +8,7 @@ use gpui_kit::{
 use hub_app::{HomePeople, drag_label};
 use hub_chat_ui::days::short_time;
 use hub_client::protocol::mail::{Label, ThreadLine};
-use hub_ui::{ActiveStyle, Avatar, Icon, StyledText, to_go_to};
+use hub_ui::{ActiveStyle, Avatar, Icon, StyledText, high, pt, to_go_to};
 use jiff::ZonedDateTime;
 use uuid::Uuid;
 
@@ -90,8 +90,8 @@ pub fn draw(
             .px(px(7.))
             .rounded_full()
             .bg(c.waiting_background)
-            .text_size(px(11.))
-            .line_height(px(17.))
+            .text_size(pt(11.))
+            .line_height(pt(17.))
             .text_color(c.waiting_text)
             .child(words)
     };
@@ -136,7 +136,7 @@ pub fn draw(
         .items_start()
         .gap(px(12.))
         .w_full()
-        .h(px(HEIGHT - 2.))
+        .h(high(HEIGHT) - px(2.))
         .pl(px(14.))
         .pr(px(12.))
         .pt(px(10.));

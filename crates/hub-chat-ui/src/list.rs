@@ -19,8 +19,8 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, AssistantIcon, Button, Edge, Field, Icon, Picked, Side, StyledText, Sure, name_and_time, open_menu,
-    side, side_heading, side_item, side_title, to_go_to,
+    ActiveStyle, AssistantIcon, Button, Edge, Field, Icon, Picked, Side, StyledText, Sure, high, name_and_time,
+    open_menu, pt, side, side_heading, side_item, side_title, to_go_to,
 };
 use jiff::ZonedDateTime;
 use uuid::Uuid;
@@ -88,7 +88,7 @@ impl Render for DraggedChat {
             .flex()
             .items_center()
             .gap(px(8.))
-            .h(px(32.))
+            .h(high(32.))
             .max_w(px(240.))
             .px(px(12.))
             .rounded(style.metrics.control_radius)
@@ -245,7 +245,7 @@ impl Page {
             .id(id)
             .flex()
             .items_center()
-            .h(px(28.))
+            .h(high(28.))
             .px(px(10.))
             .rounded(style.metrics.control_radius)
             .text_caption(&style)
@@ -322,7 +322,7 @@ impl Page {
             .flex()
             .items_center()
             .gap(px(7.))
-            .h(px(32.))
+            .h(high(32.))
             .pl(px(4.))
             .pr(px(10.))
             .map(|this| to_go_to(this, is_here, cx))
@@ -402,7 +402,7 @@ impl Page {
         };
         let time = mark.is_none().then(|| {
             let at = short_time(chat.updated_at, &ZonedDateTime::now());
-            div().text_size(px(11.)).text_color(c.text_tertiary).child(at).into_any_element()
+            div().text_size(pt(11.)).text_color(c.text_tertiary).child(at).into_any_element()
         });
         let group = SharedString::from(format!("line-{id}"));
         let more = Button::icon_only(("more", number), Icon::More, "More").small().on_click(cx.listener(
@@ -425,7 +425,7 @@ impl Page {
             .flex()
             .items_center()
             .gap(px(8.))
-            .h(px(30.))
+            .h(high(30.))
             .px(px(10.))
             .map(|this| to_go_to(this, is_here, cx))
             .on_drag(DraggedChat { id, title }, |chat, _, _, cx| cx.new(|_| chat.clone()))
