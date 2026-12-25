@@ -61,7 +61,7 @@ impl Offer {
     }
 
     /// The same for everything that a choice also fits.
-    pub(crate) fn key(&self) -> String {
+    pub fn key(&self) -> String {
         match &self.sort {
             Some(sort) => sort.clone(),
             None => key(&self.thing),

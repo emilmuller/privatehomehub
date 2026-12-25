@@ -13,7 +13,7 @@ use futures::future::BoxFuture;
 use hub_client::{
     Error, Session,
     protocol::{
-        Destination, ProblemCode, Space,
+        Audience, Destination, ProblemCode,
         accounts::NewAccount,
         mail::*,
         notices::{Does, Notice, PressNotice, TakeBack, ThingKind},
@@ -292,7 +292,7 @@ async fn answers_go_out_after_a_moment_and_can_be_stopped() {
     assert_eq!(emil.mail_people("kar").await.unwrap()[0].address, "kari@friends.example");
     // Its files come from the service again.
     assert_eq!(emil.mail_file(whole.mails[1].id, whole.mails[1].files[0].index).await.unwrap(), b"left, then right");
-    let to = Destination { space: Space::Private, parent: None };
+    let to = Destination { space: Audience::Private, parent: None };
     assert_eq!(emil.keep_mail_file(whole.mails[1].id, 0, &to).await.unwrap().name, "way.txt");
 
     // What the service refuses waits for the person.

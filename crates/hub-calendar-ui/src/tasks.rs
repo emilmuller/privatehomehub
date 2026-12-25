@@ -44,7 +44,7 @@ pub fn shows_what_ai_made(calendars: &[Calendar]) -> bool {
 /// Ticks it off, or takes the tick away again.
 pub fn tick(session: &Session, task: &Occurrence) -> impl Future<Output = Result<(), hub_client::Error>> + use<> {
     let (session, calendar, with) = (session.clone(), task.calendar, task.check.clone().unwrap_or_default());
-    let touch = TouchProvided { with, when: None, time_zone: hub_client::time_zone() };
+    let touch = TouchProvided { with, title: None, when: None, time_zone: hub_client::time_zone() };
     async move { session.touch_provided(calendar, &touch).await }
 }
 
@@ -109,8 +109,12 @@ impl CalendarPage {
         let (calendar, before) = (task.calendar, task.when.clone());
         let zone = self.zone.clone();
         self.change_shown(task, |shown| place(shown, &when, &zone));
-        let touch =
-            move |when| TouchProvided { with: with.clone(), when: Some(when), time_zone: hub_client::time_zone() };
+        let touch = move |when| TouchProvided {
+            with: with.clone(),
+            title: None,
+            when: Some(when),
+            time_zone: hub_client::time_zone(),
+        };
         let session = Account::session(cx);
         let there = touch(when);
         let call = async move { session.touch_provided(calendar, &there).await };

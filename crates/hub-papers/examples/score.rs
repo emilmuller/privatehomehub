@@ -19,7 +19,8 @@ use futures::{StreamExt, stream};
 use hub_ai::{Client, Effort, Endpoint, Model, Protocol, Request};
 use hub_papers::{Ask, Found, Known, Letter, Sheet, understand};
 use hub_protocol::{
-    calendar::{Audience, Calendar, CalendarContent, CalendarDetails, EventDetails, Repeat, When},
+    Audience,
+    calendar::{Calendar, CalendarContent, CalendarDetails, EventDetails, Repeat, When},
     papers::Suggested,
 };
 use jiff::civil::Date;
@@ -266,6 +267,7 @@ fn known() -> Known {
         id: Uuid::now_v7(),
         audience,
         version: 1,
+        to_add: None,
         details: CalendarDetails {
             name: name.into(),
             description: description.into(),
@@ -281,9 +283,9 @@ fn known() -> Known {
         time_zone: "Europe/Oslo".into(),
         people: people.map(|name| (Uuid::now_v7(), name.into())).into(),
         calendars: vec![
-            calendar("Family", "", Audience::Family),
-            calendar("Kids", "School and hobbies", Audience::Family),
-            calendar("Personal", "", Audience::OnlyMe),
+            calendar("Family", "", Audience::Home),
+            calendar("Kids", "School and hobbies", Audience::Home),
+            calendar("Personal", "", Audience::Private),
         ],
         has_chores: true,
         is_email: false,

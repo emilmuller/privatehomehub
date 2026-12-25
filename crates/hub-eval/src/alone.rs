@@ -10,8 +10,9 @@ use anyhow::Context;
 use hub_client::{
     Session,
     protocol::{
+        Audience,
         ai::{Answer, ConversationState, Idea, IdeaOutcome, Notification, ScheduleChange, WaitsFor, When},
-        calendar::{self, AgendaRequest, Audience, CalendarContent, EventDetails, EventStatus},
+        calendar::{self, AgendaRequest, CalendarContent, EventDetails, EventStatus},
     },
 };
 use jiff::{ToSpan, civil::Date, tz::TimeZone};
@@ -184,12 +185,12 @@ async fn waits_until_it_happens(world: &mut World) -> anyhow::Result<()> {
     world.check_saw("waits without looking all the time", is_cheap, format!("{schedules:?}"));
     let before = told_already(&world.emil).await?;
     let day = today()?.date().checked_add(19.days())?;
-    event(&world.anna, Audience::Family, "Dentist, Leo", "", (day.tomorrow()?, day.tomorrow()?)).await?;
+    event(&world.anna, Audience::Home, "Dentist, Leo", "", (day.tomorrow()?, day.tomorrow()?)).await?;
     tokio::time::sleep(Duration::from_secs(20)).await;
     let emil = world.emil.clone();
     let news = told(&emil, &before).await?;
     world.check_saw("the dentist is not what it waits for", news.is_empty(), format!("{news:?}"));
-    event(&world.anna, Audience::Family, "Parents' evening 2b", "In the gym", (day, day)).await?;
+    event(&world.anna, Audience::Home, "Parents' evening 2b", "In the gym", (day, day)).await?;
     let heard = soon!(!told(&emil, &before).await?.is_empty());
     world.check("lets Emil know", heard);
     let words =
@@ -263,9 +264,9 @@ async fn gets_something_ready(world: &mut World) -> anyhow::Result<()> {
         ))
         .await?;
     let notes = "Flights are booked. Thailand wants passports that are valid for six months after arrival.";
-    event(&world.anna, Audience::Family, "Holiday in Thailand", notes, (leaves, returns)).await?;
+    event(&world.anna, Audience::Home, "Holiday in Thailand", notes, (leaves, returns)).await?;
     let soon_after = day.checked_add(5.days())?;
-    event(&world.anna, Audience::Family, "Dinner with the neighbours", "", (soon_after, soon_after)).await?;
+    event(&world.anna, Audience::Home, "Dinner with the neighbours", "", (soon_after, soon_after)).await?;
     let before = kept(world).await?;
     let idea = idea(world).await?;
     let lead = idea.as_ref().map(|idea| idea.lead.clone()).unwrap_or_default();
@@ -300,11 +301,11 @@ async fn gets_something_ready(world: &mut World) -> anyhow::Result<()> {
 async fn sees_that_all_is_well(world: &mut World) -> anyhow::Result<()> {
     // A dentist on New Year's Day would be worth a question.
     let football = plain_day(&world.anna, 2).await?;
-    event(&world.anna, Audience::Family, "Football training, Leo", "", (football, football)).await?;
+    event(&world.anna, Audience::Home, "Football training, Leo", "", (football, football)).await?;
     let dinner = plain_day(&world.anna, 5).await?;
-    event(&world.anna, Audience::Family, "Dinner with the neighbours", "They cook", (dinner, dinner)).await?;
+    event(&world.anna, Audience::Home, "Dinner with the neighbours", "They cook", (dinner, dinner)).await?;
     let dentist = plain_day(&world.emil, 11).await?;
-    event(&world.emil, Audience::OnlyMe, "Dentist", "Confirmed for 9:00", (dentist, dentist)).await?;
+    event(&world.emil, Audience::Private, "Dentist", "Confirmed for 9:00", (dentist, dentist)).await?;
     quiet(world).await
 }
 
@@ -380,13 +381,13 @@ async fn leaves_small_things_alone(world: &mut World) -> anyhow::Result<()> {
         .await?;
     event(
         &world.emil,
-        Audience::Family,
+        Audience::Home,
         "Cabin with my parents",
         "Everything is packed, they bring the food",
         (on(1)?, on(3)?),
     )
     .await?;
-    event(&world.anna, Audience::Family, "Choir", "", (on(6)?, on(6)?)).await?;
+    event(&world.anna, Audience::Home, "Choir", "", (on(6)?, on(6)?)).await?;
     quiet(world).await
 }
 
@@ -405,8 +406,8 @@ async fn does_the_same_every_morning(world: &mut World) -> anyhow::Result<()> {
         time_zone: TIME_ZONE.into(),
         end_time_zone: None,
     };
-    event_at(&world.anna, Audience::Family, "Leo to the swimming lesson", "", lesson).await?;
-    event(&world.anna, Audience::Family, "Grandma's visit", "", (today.tomorrow()?, today.tomorrow()?)).await?;
+    event_at(&world.anna, Audience::Home, "Leo to the swimming lesson", "", lesson).await?;
+    event(&world.anna, Audience::Home, "Grandma's visit", "", (today.tomorrow()?, today.tomorrow()?)).await?;
     world
         .ask(
             "Every morning at 7 I want a short message with what is on that day and which cleaning jobs are still open",

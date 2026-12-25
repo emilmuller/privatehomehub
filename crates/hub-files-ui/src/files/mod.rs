@@ -32,7 +32,7 @@ use hub_app::{
 };
 use hub_client::{
     Error, Session,
-    protocol::{File, FileKind, Space, WallPhoto, Within},
+    protocol::{Audience, File, FileKind, WallPhoto, Within},
 };
 use hub_ui::{
     ActiveStyle, AfterClick, Icon, Lasso, Notice, Platform, Tone, is_text, list_room, page_width, side_width, smooth,
@@ -88,7 +88,7 @@ fn thing_at(place: Where, cx: &mut App) -> Thing {
 /// The household is where the section begins, and nobody comes back to a search.
 fn key_of(place: &Where) -> SharedString {
     match place {
-        Where::Top(Space::Household) | Where::Found(_) => FILES.id.into(),
+        Where::Top(Audience::Home) | Where::Found(_) => FILES.id.into(),
         place => format!("{}:{}", FILES.id, place.key()).into(),
     }
 }
@@ -175,7 +175,7 @@ fn spans(cx: &App) -> bool {
 
 impl Explorer {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        Self::at(Where::Top(Space::Household), window, cx)
+        Self::at(Where::Top(Audience::Home), window, cx)
     }
 
     fn at(here: Where, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -206,7 +206,7 @@ impl Explorer {
             waiting: Rise::now(1200),
             folders,
             habits,
-            unfolded: HashSet::from([Where::Top(Space::Household), Where::Top(Space::Private)]),
+            unfolded: HashSet::from([Where::Top(Audience::Home), Where::Top(Audience::Private)]),
             columns: 1,
             with_columns: None,
             chosen: Chosen::default(),
@@ -612,7 +612,7 @@ pub fn open_document(within: &Within, cx: &mut App) {
 }
 
 /// Shows where the document lies that something is in.
-pub fn show_document(space: Space, within: &Within, cx: &mut App) {
+pub fn show_document(space: Audience, within: &Within, cx: &mut App) {
     choose_in(Where::of(space, within.folder), within.file, cx);
 }
 
@@ -652,7 +652,7 @@ fn things(count: usize) -> String {
 }
 
 /// `space` is whose folder it is, if that is known.
-async fn fetch(session: Session, place: Where, space: Option<Space>) -> Result<Vec<File>, Error> {
+async fn fetch(session: Session, place: Where, space: Option<Audience>) -> Result<Vec<File>, Error> {
     let (space, parent) = match (place, space) {
         (Where::Trash, _) => return session.trash().await,
         (Where::Recent, _) => return session.recent().await,

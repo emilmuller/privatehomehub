@@ -8,6 +8,7 @@ use common::{TestHub, family, owner};
 use hub_client::{
     Error, Session,
     protocol::{
+        Audience,
         accounts::{NewAccount, SignIn},
         apps::{Access, Allowed},
         calendar::*,
@@ -98,7 +99,7 @@ async fn service() -> (TestHub, Session, Uuid, NewAccount) {
         people: vec![],
         content: CalendarContent::Events,
     };
-    let work = there.add_calendar(&NewCalendar { audience: Audience::OnlyMe, details: work }).await.unwrap().id;
+    let work = there.add_calendar(&NewCalendar { audience: Audience::Private, details: work }).await.unwrap().id;
     let allowed = Allowed { areas: [("calendar".to_owned(), Access::Write)].into(), private: true };
     let key = there.connect_app("The other hub", allowed).await.unwrap();
     let account = NewAccount {
@@ -128,9 +129,9 @@ async fn both_sides_stay_in_line() {
     assert_eq!(outside.color, "#2F9E8F");
     let birthdays = found.calendars.iter().find(|calendar| calendar.name == "Birthdays").unwrap();
     assert!(!birthdays.can_write);
-    let wanted = ConnectCalendars { audience: Audience::OnlyMe, addresses: vec![outside.address.clone()] };
+    let wanted = ConnectCalendars { audience: Audience::Private, addresses: vec![outside.address.clone()] };
     let [here] = &emil.connect_calendars(found.account.id, &wanted).await.unwrap()[..] else { panic!() };
-    assert_eq!(here.audience, Audience::OnlyMe);
+    assert_eq!(here.audience, Audience::Private);
     let here = here.id;
     says(&emil, here, &["Planning 05-04T16", "Lunch 05-06T16", "Planning 05-11T16", "Planning 05-18T16"]).await;
     assert!(emil.connect_calendars(found.account.id, &wanted).await.unwrap().is_empty(), "it is here already");
@@ -161,10 +162,10 @@ async fn both_sides_stay_in_line() {
 
     // Private until it is shared, and only the one whose account it is can share it.
     assert!(anna.calendars().await.unwrap().iter().all(|calendar| calendar.id != here));
-    let shared = emil.share_calendar(here, Audience::Family).await.unwrap();
-    assert_eq!((shared.id, shared.audience), (here, Audience::Family));
+    let shared = emil.share_calendar(here, Audience::Home).await.unwrap();
+    assert_eq!((shared.id, shared.audience), (here, Audience::Home));
     says(&anna, here, &["Lunch at the harbour 05-06T16"]).await;
-    assert!(anna.share_calendar(here, Audience::OnlyMe).await.is_err());
+    assert!(anna.share_calendar(here, Audience::Private).await.is_err());
     anna.add_event(&event(here, "Anna was here", date(2027, 5, 21), None)).await.unwrap();
     says(&there, work, &["Lunch at the harbour 05-06T16", "Anna was here 05-21T16"]).await;
     assert!(anna.calendar_accounts().await.unwrap().is_empty());
@@ -190,7 +191,7 @@ async fn both_change_the_same_event_and_a_restart_in_between() {
     there.add_event(&event(work, "Dinner", date(2027, 5, 4), None)).await.unwrap();
     let found = emil.add_calendar_account(&account).await.unwrap();
     let address = found.calendars.iter().find(|calendar| calendar.name == "Work").unwrap().address.clone();
-    let wanted = ConnectCalendars { audience: Audience::Family, addresses: vec![address] };
+    let wanted = ConnectCalendars { audience: Audience::Home, addresses: vec![address] };
     let here = emil.connect_calendars(found.account.id, &wanted).await.unwrap()[0].id;
     says(&emil, here, &["Dinner 05-04T16"]).await;
 
@@ -240,7 +241,7 @@ async fn says_how_to_get_in() {
         people: vec![],
         content,
     };
-    assert!(emil.add_calendar(&NewCalendar { audience: Audience::Family, details }).await.is_err());
+    assert!(emil.add_calendar(&NewCalendar { audience: Audience::Home, details }).await.is_err());
 }
 
 /// With a calendar server that other people made, such as Radicale:
@@ -283,7 +284,7 @@ async fn a_server_that_others_made() {
     };
     let found = emil.add_calendar_account(&account).await.unwrap();
     let there = found.calendars.iter().find(|calendar| calendar.address == collection).unwrap();
-    let wanted = ConnectCalendars { audience: Audience::OnlyMe, addresses: vec![there.address.clone()] };
+    let wanted = ConnectCalendars { audience: Audience::Private, addresses: vec![there.address.clone()] };
     let here = emil.connect_calendars(found.account.id, &wanted).await.unwrap()[0].id;
     says(&emil, here, &["Rehearsal 05-04T16", "Concert 05-06T16", "Rehearsal 05-11T16", "Rehearsal 05-18T16"]).await;
 

@@ -19,7 +19,7 @@ use hub_chat_ui::{days::short_time, links::safe_links, look};
 use hub_client::{
     Error, Session,
     protocol::{
-        Destination, Space,
+        Audience, Destination,
         mail::{Begins, Change, Draft, DraftState, Mail, MailFile, NewDraft, Party, Thread, Unsubscribe},
         notices::{Thing, ThingKind},
         papers::Paper,
@@ -419,7 +419,7 @@ impl Reading {
 
     fn keep_file(&mut self, mail: Uuid, file: &MailFile, window: &mut Window, cx: &mut Context<Self>) {
         let index = file.index;
-        let to = Destination { space: Space::Private, parent: None };
+        let to = Destination { space: Audience::Private, parent: None };
         let done = |this: &mut Self, file: hub_client::protocol::File, _: &mut Window, _: &mut Context<Self>| {
             this.said = Some((Tone::Success, format!("Saved “{}” to your files.", file.name).into()));
         };

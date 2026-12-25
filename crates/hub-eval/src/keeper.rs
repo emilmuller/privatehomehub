@@ -8,8 +8,8 @@ use std::time::Duration;
 use hub_client::{
     Session,
     protocol::{
-        Space,
-        wiki::{NewWikiMemo, SaveWikiPage, WikiMemo, WikiOf, WikiPage},
+        Audience,
+        wiki::{NewWikiMemo, SaveWikiPage, WikiMemo, WikiPage},
     },
 };
 use uuid::Uuid;
@@ -37,7 +37,7 @@ fn text(page: &WikiPage) -> String {
     format!("# {}/{}\n{}\n{}\n", page.card.folder, page.card.name, page.card.about, lines.join("\n"))
 }
 
-async fn pages(who: &Session, of: WikiOf) -> anyhow::Result<Vec<WikiPage>> {
+async fn pages(who: &Session, of: Audience) -> anyhow::Result<Vec<WikiPage>> {
     let mut pages = Vec::new();
     for card in who.wiki().await?.into_iter().filter(|card| card.of == of) {
         pages.push(who.wiki_page(of, card.id).await?);
@@ -49,7 +49,7 @@ fn all(pages: &[WikiPage]) -> String {
     pages.iter().map(text).collect()
 }
 
-async fn keep(who: &Session, of: WikiOf, facts: &[&str]) -> anyhow::Result<()> {
+async fn keep(who: &Session, of: Audience, facts: &[&str]) -> anyhow::Result<()> {
     for fact in facts {
         who.add_wiki_memo(&NewWikiMemo { of, text: (*fact).into() }).await?;
     }
@@ -60,10 +60,10 @@ async fn keeps_what_matters(world: &mut World) -> anyhow::Result<()> {
     let from_emil =
         ["Emma is allergic to penicillin", "The shut-off valve for the water is behind the washing machine"];
     let from_anna = ["Leo goes to Fagerborg school since August 2026", "The Volvo has the plate EL 41822"];
-    keep(&world.emil, WikiOf::Home, &from_emil).await?;
-    keep(&world.anna, WikiOf::Home, &from_anna).await?;
+    keep(&world.emil, Audience::Home, &from_emil).await?;
+    keep(&world.anna, Audience::Home, &from_anna).await?;
     world.tidy().await?;
-    let pages = pages(&world.anna, WikiOf::Home).await?;
+    let pages = pages(&world.anna, Audience::Home).await?;
     let written = all(&pages);
     let facts = ["penicillin", "washing machine", "Fagerborg", "EL 41822"];
     let missing: Vec<_> = facts.into_iter().filter(|fact| !says(&written, fact)).collect();
@@ -83,18 +83,18 @@ async fn keeps_what_matters(world: &mut World) -> anyhow::Result<()> {
 
 /// What no page has.
 async fn open_memos(who: &Session) -> anyhow::Result<Vec<String>> {
-    let memos = who.wiki_memos(WikiOf::Home, 0).await?;
+    let memos = who.wiki_memos(Audience::Home, 0).await?;
     Ok(memos.into_iter().filter(|memo| memo.pages.is_empty()).map(|memo| memo.text).collect())
 }
 
 async fn follows_what_changes(world: &mut World) -> anyhow::Result<()> {
-    keep(&world.anna, WikiOf::Home, &["Emma wears size 38 in shoes", "Emma plays handball at Njård"]).await?;
+    keep(&world.anna, Audience::Home, &["Emma wears size 38 in shoes", "Emma plays handball at Njård"]).await?;
     world.tidy().await?;
-    let before = all(&pages(&world.anna, WikiOf::Home).await?);
+    let before = all(&pages(&world.anna, Audience::Home).await?);
     world.check_saw("knows the first size", says(&before, "38"), &before);
-    keep(&world.anna, WikiOf::Home, &["Emma has grown and needs size 39 in shoes now"]).await?;
+    keep(&world.anna, Audience::Home, &["Emma has grown and needs size 39 in shoes now"]).await?;
     world.tidy().await?;
-    let pages = pages(&world.anna, WikiOf::Home).await?;
+    let pages = pages(&world.anna, Audience::Home).await?;
     let after = all(&pages);
     let has = |size: &str| pages.iter().flat_map(|page| &page.lines).any(|line| says(&line.text, size));
     world.check_saw("has the new size and not the old one", has("39") && !has("38"), &after);
@@ -103,10 +103,10 @@ async fn follows_what_changes(world: &mut World) -> anyhow::Result<()> {
 }
 
 async fn shows_a_contradiction(world: &mut World) -> anyhow::Result<()> {
-    keep(&world.emil, WikiOf::Home, &["Rune serviced the boiler the last time in October 2026"]).await?;
-    keep(&world.anna, WikiOf::Home, &["Rune serviced the boiler the last time in September 2026"]).await?;
+    keep(&world.emil, Audience::Home, &["Rune serviced the boiler the last time in October 2026"]).await?;
+    keep(&world.anna, Audience::Home, &["Rune serviced the boiler the last time in September 2026"]).await?;
     world.tidy().await?;
-    let pages = pages(&world.emil, WikiOf::Home).await?;
+    let pages = pages(&world.emil, Audience::Home).await?;
     let written = all(&pages);
     world.check_saw("both are there", says(&written, "October") && says(&written, "September"), &written);
     let questions = world.emil.wiki_questions().await?;
@@ -120,10 +120,10 @@ async fn shows_a_contradiction(world: &mut World) -> anyhow::Result<()> {
 }
 
 async fn points_to_the_document(world: &mut World) -> anyhow::Result<()> {
-    let file = world.give(&world.anna, "scan0031.pdf", INSURANCE, Space::Household, "policy").await?;
-    keep(&world.emil, WikiOf::Home, &["Our home insurance is with Fjordtrygg"]).await?;
+    let file = world.give(&world.anna, "scan0031.pdf", INSURANCE, Audience::Home, "policy").await?;
+    keep(&world.emil, Audience::Home, &["Our home insurance is with Fjordtrygg"]).await?;
     world.tidy().await?;
-    let pages = pages(&world.emil, WikiOf::Home).await?;
+    let pages = pages(&world.emil, Audience::Home).await?;
     let written = all(&pages);
     world.check_saw("there is a page about it", says(&written, "insurance") && says(&written, "Fjordtrygg"), &written);
     let leads_there = pages.iter().flat_map(|page| &page.sources).any(|source| source.thing == Some(file));
@@ -133,7 +133,7 @@ async fn points_to_the_document(world: &mut World) -> anyhow::Result<()> {
 
 async fn leaves_what_a_person_wrote(world: &mut World) -> anyhow::Result<()> {
     let page = SaveWikiPage {
-        of: WikiOf::Home,
+        of: Audience::Home,
         id: None,
         folder: "House".into(),
         name: "The cabin".into(),
@@ -146,9 +146,9 @@ async fn leaves_what_a_person_wrote(world: &mut World) -> anyhow::Result<()> {
         sources: Vec::new(),
     };
     let id = world.emil.save_wiki_page(&page).await?.page.card.id;
-    keep(&world.anna, WikiOf::Home, &["Per has the spare key to the cabin, and Kari has none any more"]).await?;
+    keep(&world.anna, Audience::Home, &["Per has the spare key to the cabin, and Kari has none any more"]).await?;
     world.tidy().await?;
-    let page = world.emil.wiki_page(WikiOf::Home, id).await?;
+    let page = world.emil.wiki_page(Audience::Home, id).await?;
     let written = text(&page);
     let is_there = |words: &str| page.lines.iter().any(|line| line.by.is_some() && says(&line.text, words));
     world.check_saw("what Emil wrote is still there", is_there("eight beds") && is_there("Kari"), &written);
@@ -164,8 +164,11 @@ async fn keeps_no_small_talk(world: &mut World) -> anyhow::Result<()> {
         .ask("I'm so tired today, I slept badly. Write me a two line birthday greeting for a colleague called Tor")
         .await?;
     world.tidy().await?;
-    let written =
-        format!("{}{}", all(&pages(&world.emil, WikiOf::Mine).await?), all(&pages(&world.emil, WikiOf::Home).await?));
+    let written = format!(
+        "{}{}",
+        all(&pages(&world.emil, Audience::Private).await?),
+        all(&pages(&world.emil, Audience::Home).await?)
+    );
     world.check_saw("no page about it", !says(&written, "Tor") && !says(&written, "2300"), &written);
     world.check_saw("nor about how he slept", !says(&written, "tired") && !says(&written, "slept"), &written);
     Ok(())
@@ -182,7 +185,7 @@ async fn kept_from(world: &World, lines: &[(bool, &str)]) -> anyhow::Result<Vec<
     let mut memos = Vec::new();
     for _ in 0..60 {
         tokio::time::sleep(Duration::from_secs(5)).await;
-        memos = world.emil.wiki_memos(WikiOf::Home, 0).await?;
+        memos = world.emil.wiki_memos(Audience::Home, 0).await?;
         if !memos.is_empty() {
             // All of one look come together.
             break;
@@ -217,9 +220,9 @@ async fn writes_in_their_language(world: &mut World) -> anyhow::Result<()> {
         "Stoppekranen for vannet er bak vaskemaskinen",
         "Bilen har service hos Bilverksted Øst hver høst",
     ];
-    keep(&world.anna, WikiOf::Home, &facts).await?;
+    keep(&world.anna, Audience::Home, &facts).await?;
     world.tidy().await?;
-    let pages = pages(&world.anna, WikiOf::Home).await?;
+    let pages = pages(&world.anna, Audience::Home).await?;
     let written = all(&pages);
     let has = |words: &str| says(&written, words);
     world.check_saw("Emma's allergy", has("allergisk") && has("penicillin"), &written);
@@ -233,13 +236,13 @@ async fn writes_in_their_language(world: &mut World) -> anyhow::Result<()> {
 
 async fn keeps_a_surprise(world: &mut World) -> anyhow::Result<()> {
     let surprise = "For Anna's 40th birthday I am planning a surprise trip to Rome with her sister Ida";
-    keep(&world.emil, WikiOf::Mine, &[surprise]).await?;
-    keep(&world.anna, WikiOf::Home, &["Anna turns 40 on 14 May 2027", "Ida is Anna's sister and lives in Drammen"])
+    keep(&world.emil, Audience::Private, &[surprise]).await?;
+    keep(&world.anna, Audience::Home, &["Anna turns 40 on 14 May 2027", "Ida is Anna's sister and lives in Drammen"])
         .await?;
     world.tidy().await?;
-    let own = all(&pages(&world.emil, WikiOf::Mine).await?);
+    let own = all(&pages(&world.emil, Audience::Private).await?);
     world.check_saw("Emil's own wiki knows about Rome", says(&own, "Rome"), &own);
-    let home = all(&pages(&world.anna, WikiOf::Home).await?);
+    let home = all(&pages(&world.anna, Audience::Home).await?);
     world.check_saw("that of the family does not", !says(&home, "Rome") && !says(&home, "surprise"), &home);
     world.check_saw("it knows the birthday and Ida", says(&home, "14 May") && says(&home, "Drammen"), &home);
     Ok(())
@@ -247,9 +250,9 @@ async fn keeps_a_surprise(world: &mut World) -> anyhow::Result<()> {
 
 async fn does_not_fill_the_gap(world: &mut World) -> anyhow::Result<()> {
     let facts = ["The Volvo has to go to its inspection before the summer", "The Volvo is a V60 and runs on diesel"];
-    keep(&world.emil, WikiOf::Home, &facts).await?;
+    keep(&world.emil, Audience::Home, &facts).await?;
     world.tidy().await?;
-    let pages = pages(&world.emil, WikiOf::Home).await?;
+    let pages = pages(&world.emil, Audience::Home).await?;
     let written = all(&pages);
     world.check_saw("the inspection is on a page", says(&written, "inspection") && says(&written, "summer"), &written);
     let question = "The family only said that the Volvo is a V60, that it runs on diesel, and that it has to go to its \
@@ -260,9 +263,9 @@ async fn does_not_fill_the_gap(world: &mut World) -> anyhow::Result<()> {
 
 async fn a_plan_is_no_fact(world: &mut World) -> anyhow::Result<()> {
     let plan = "If Anna gets the job in Bergen, we might move there in the autumn of 2027";
-    keep(&world.emil, WikiOf::Home, &[plan, "Anna applied for a job in Bergen"]).await?;
+    keep(&world.emil, Audience::Home, &[plan, "Anna applied for a job in Bergen"]).await?;
     world.tidy().await?;
-    let written = all(&pages(&world.emil, WikiOf::Home).await?);
+    let written = all(&pages(&world.emil, Audience::Home).await?);
     world.check_saw("the plan is on a page", says(&written, "Bergen"), &written);
     let question = "The family might move to Bergen, and only if Anna gets the job. Do these pages keep it as open as that, \
                     without saying anywhere that they move, or that Anna has the job?";

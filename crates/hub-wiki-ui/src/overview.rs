@@ -7,7 +7,10 @@ use hub_app::{
     Account, Loaded, every_minute, failure, online,
     words::{ago, capital, many},
 };
-use hub_client::protocol::wiki::{NewWikiMemo, WikiCard, WikiEdit, WikiOf, WikiQuestion};
+use hub_client::protocol::{
+    Audience,
+    wiki::{NewWikiMemo, WikiCard, WikiEdit, WikiQuestion},
+};
 use hub_ui::{
     ActiveStyle, Button, Card, Field, Icon, Kind, Notice, PAGE_WIDTH, StyledText, Tone, Toolbar, badge, motion::Rise,
     row, screen, smooth,
@@ -93,7 +96,7 @@ impl Overview {
         self.settle(question.of, question.id, Some(memo), cx);
     }
 
-    fn settle(&mut self, of: WikiOf, id: Uuid, memo: Option<NewWikiMemo>, cx: &mut Context<Self>) {
+    fn settle(&mut self, of: Audience, id: Uuid, memo: Option<NewWikiMemo>, cx: &mut Context<Self>) {
         self.trouble = None;
         let session = Account::session(cx);
         let answer = online(cx, async move {

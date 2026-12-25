@@ -10,8 +10,8 @@ use common::{
 use hub_client::{
     Error, Session,
     protocol::{
-        ChangeFile, Destination, File, FileKind, NewAlbum, NewFolder, NewUpload, PreviewSize, ProblemCode, Replaces,
-        Space, UploadState,
+        Audience, ChangeFile, Destination, File, FileKind, NewAlbum, NewFolder, NewUpload, PreviewSize, ProblemCode,
+        Replaces, UploadState,
         calendar::*,
         homes::{ALBUMS, Access, FILES, OtherHome, Received, SCREENS},
         screens::{Act, Doing, Item, Look, Part, Touch},
@@ -115,7 +115,7 @@ async fn change(session: &Session, id: Uuid, change: impl FnOnce(&mut EventDetai
 async fn a_calendar_of_one_home_is_live_in_another() {
     let friends = friends().await;
     let Friends { emil, anna, kari, kari_home, .. } = &friends;
-    let football = add_calendar(emil, "Football", Audience::Family).await;
+    let football = add_calendar(emil, "Football", Audience::Home).await;
     let item = football.id.to_string();
     emil.add_event(&event(football.id, "Training", date(2027, 5, 4))).await.unwrap();
 
@@ -128,7 +128,7 @@ async fn a_calendar_of_one_home_is_live_in_another() {
     let got = gets(kari, "Football").await;
     assert_eq!((got.area.as_str(), got.access), ("calendars", Access::Read));
     let theirs = sees_calendar(kari, "Football").await;
-    assert_eq!((theirs.id, theirs.audience), (got.id, Audience::Family));
+    assert_eq!((theirs.id, theirs.audience), (got.id, Audience::Home));
     assert!(!theirs.details.content.can_change());
     let seen = has(kari, theirs.id, &["Training"]).await;
     let training = kari.event(seen[0].event.unwrap()).await.unwrap().details;
@@ -206,7 +206,7 @@ async fn a_calendar_of_one_home_is_live_in_another() {
 async fn only_what_somebody_sees_can_be_shared() {
     let friends = friends().await;
     let Friends { emil, anna, kari, kari_home, our_home, .. } = &friends;
-    let secret = add_calendar(anna, "Surprises", Audience::OnlyMe).await;
+    let secret = add_calendar(anna, "Surprises", Audience::Private).await;
     let item = secret.id.to_string();
     anna.add_event(&event(secret.id, "Balloons", date(2027, 5, 7))).await.unwrap();
     assert!(emil.sharing("calendars", &item).await.is_err());
@@ -224,11 +224,11 @@ async fn only_what_somebody_sees_can_be_shared() {
 
     // Emil shared something of the family that Anna then keeps to herself. He cannot see it any more, so neither can
     // Kari.
-    let plans = add_calendar(anna, "Plans", Audience::Family).await;
+    let plans = add_calendar(anna, "Plans", Audience::Home).await;
     anna.add_event(&event(plans.id, "Paris", date(2027, 5, 8))).await.unwrap();
     emil.share_with_home("calendars", &plans.id.to_string(), *kari_home, Access::Read).await.unwrap();
     has(kari, sees_calendar(kari, "Plans").await.id, &["Paris"]).await;
-    anna.share_calendar(plans.id, Audience::OnlyMe).await.unwrap();
+    anna.share_calendar(plans.id, Audience::Private).await.unwrap();
     until("the end of the plans", || async {
         let calendars = kari.calendars().await.unwrap();
         calendars.iter().all(|calendar| calendar.details.name != "Plans").then_some(())
@@ -249,11 +249,11 @@ async fn calendars_that_fill_themselves_can_be_shared_too() {
     let friends = friends().await;
     let Friends { emil, kari, kari_home, .. } = &friends;
     let content = CalendarContent::Holidays { country: Some("DK".into()), region: None, kind: None };
-    let holidays = fill_calendar(emil, "Danish holidays", Audience::Family, content).await;
-    let football = add_calendar(emil, "Football", Audience::Family).await;
+    let holidays = fill_calendar(emil, "Danish holidays", Audience::Home, content).await;
+    let football = add_calendar(emil, "Football", Audience::Home).await;
     emil.add_event(&event(football.id, "Training", date(2027, 5, 4))).await.unwrap();
     let content = CalendarContent::Combined { calendars: vec![football.id, holidays.id] };
-    let both = fill_calendar(emil, "Both", Audience::Family, content).await;
+    let both = fill_calendar(emil, "Both", Audience::Home, content).await;
 
     let ways = async |id: Uuid| emil.sharing("calendars", &id.to_string()).await.unwrap().ways;
     assert_eq!(ways(holidays.id).await, [Access::Read]);
@@ -269,7 +269,7 @@ async fn calendars_that_fill_themselves_can_be_shared_too() {
 }
 
 async fn folder(session: &Session, parent: Option<Uuid>, name: &str) -> File {
-    let folder = NewFolder { space: Space::Household, parent, name: name.into(), keep_out_of_photos: false };
+    let folder = NewFolder { space: Audience::Home, parent, name: name.into(), keep_out_of_photos: false };
     session.create_folder(&folder).await.unwrap()
 }
 
@@ -277,14 +277,14 @@ async fn put(session: &Session, parent: Uuid, name: &str, content: &[u8]) -> Fil
     let device = tempfile::tempdir().unwrap();
     let path = device.path().join(name);
     std::fs::write(&path, content).unwrap();
-    session.upload(&path, Space::Household, Some(parent), |_| {}).await.unwrap()
+    session.upload(&path, Audience::Home, Some(parent), |_| {}).await.unwrap()
 }
 
 async fn inside(session: &Session, folder: Option<Uuid>) -> Vec<File> {
     // Page by page until there is no more, as the app does.
     let mut files = Vec::new();
     loop {
-        let page = session.files(Space::Household, folder, files.len()).await.unwrap();
+        let page = session.files(Audience::Home, folder, files.len()).await.unwrap();
         if page.is_empty() {
             return files;
         }
@@ -315,7 +315,7 @@ fn rename(name: &str) -> ChangeFile {
 }
 
 fn move_into(folder: Option<Uuid>) -> ChangeFile {
-    ChangeFile { move_to: Some(Destination { space: Space::Household, parent: folder }), ..Default::default() }
+    ChangeFile { move_to: Some(Destination { space: Audience::Home, parent: folder }), ..Default::default() }
 }
 
 #[tokio::test]
@@ -327,7 +327,7 @@ async fn a_folder_of_one_home_is_open_to_another() {
     let keys = put(emil, cabin.id, "keys.txt", b"Under the red stone").await;
     let photo = put(emil, cabin.id, "placed.jpg", PHOTO).await;
     let map = put(emil, plans.id, "map.txt", b"Left at the lake").await;
-    let other = upload(emil, Space::Household, "budget.txt", b"Nothing for Kari").await;
+    let other = upload(emil, Audience::Home, "budget.txt", b"Nothing for Kari").await;
     assert!(emil.file(photo.id).await.unwrap().place.is_some());
 
     let item = cabin.id.to_string();
@@ -351,8 +351,8 @@ async fn a_folder_of_one_home_is_open_to_another() {
     let no = |refused: Result<File, _>| refusal(refused.unwrap_err());
     assert_eq!(no(kari.change_file(deeper[0].id, &rename("way.txt")).await), ProblemCode::NotAllowed);
     assert_eq!(refusal(kari.move_to_trash(deeper[0].id).await.unwrap_err()), ProblemCode::NotAllowed);
-    let mine = upload(kari, Space::Private, "mine.txt", b"Something of Kari").await;
-    let into = Destination { space: Space::Household, parent: Some(theirs.id) };
+    let mine = upload(kari, Audience::Private, "mine.txt", b"Something of Kari").await;
+    let into = Destination { space: Audience::Home, parent: Some(theirs.id) };
     assert_eq!(no(kari.copy_file(mine.id, into).await), ProblemCode::NotAllowed);
 
     // Now she can change things, and everybody sees it.
@@ -381,7 +381,7 @@ async fn a_folder_of_one_home_is_open_to_another() {
     let write = async |session: &Session, file: &File, content: &[u8]| {
         let was = blake3::hash(b"Under the red stone").as_bytes().to_vec();
         let new = NewUpload {
-            space: Space::Household,
+            space: Audience::Home,
             parent: file.parent,
             name: "keys.txt".into(),
             mime: String::new(),
@@ -420,7 +420,7 @@ async fn a_folder_of_one_home_is_open_to_another() {
     assert!(kari.content(called(&way, "way.txt").id, 0..10).await.is_err());
 
     // Kari keeps a copy of all of it, which stays.
-    let kept = kari.copy_file(theirs.id, Destination { space: Space::Household, parent: None }).await.unwrap();
+    let kept = kari.copy_file(theirs.id, Destination { space: Audience::Home, parent: None }).await.unwrap();
     assert!(kept.home.is_none());
     let files = holds(kari, Some(kept.id), &["Plans", "placed.jpg", "mine.txt"]).await;
     holds(kari, Some(called(&files, "Plans").id), &["beach.jpg", "Wood"]).await;
@@ -450,8 +450,8 @@ async fn a_folder_of_one_home_is_open_to_another() {
 async fn two_homes_fill_an_album() {
     let friends = friends().await;
     let Friends { emil, anna, kari, kari_home, .. } = &friends;
-    let album = emil.create_album(&NewAlbum { space: Space::Household, name: "Summer".into() }).await.unwrap();
-    let ours = upload(emil, Space::Household, "ours.jpg", PHOTO).await;
+    let album = emil.create_album(&NewAlbum { space: Audience::Home, name: "Summer".into() }).await.unwrap();
+    let ours = upload(emil, Audience::Home, "ours.jpg", PHOTO).await;
     emil.add_to_album(album.id, ours.id).await.unwrap();
     emil.share_with_home(ALBUMS, &album.id.to_string(), *kari_home, Access::Edit).await.unwrap();
     let theirs = until("the album", || async {
@@ -462,7 +462,7 @@ async fn two_homes_fill_an_album() {
 
     // It can be a private photo of Kari. Where it was taken stays with her.
     let png = include_bytes!("../../hub-media/tests/samples/placed.mov");
-    let mine = upload(kari, Space::Private, "waves.mov", png).await;
+    let mine = upload(kari, Audience::Private, "waves.mov", png).await;
     kari.add_to_album(theirs.id, mine.id).await.unwrap();
     let both = until("both", || async {
         let photos = anna.album(album.id, 0).await.unwrap();
@@ -470,7 +470,7 @@ async fn two_homes_fill_an_album() {
     })
     .await;
     let added = called(&both, "waves.mov");
-    assert_eq!((added.place, added.space), (None, Space::Household));
+    assert_eq!((added.place, added.space), (None, Audience::Home));
     let from = holds(emil, added.parent, &["waves.mov"]).await;
     assert_eq!(emil.file(from[0].parent.unwrap()).await.unwrap().name, "From Kari's place");
     let seen = until("both there", || async {
@@ -496,10 +496,10 @@ async fn two_homes_fill_an_album() {
 /// Saves a page the way the assistant does. It is about what is on the packing lists, because those are there.
 async fn build(hub: &TestHub, screen: Uuid, view: &str) {
     let code = format!(
-        "const things = () => sql`select id, name, packed_at is not null as done from packing_items order by id`;
+        "const things = () => sql`select id, name, done_at is not null as done from to_dos order by id`;
         const actions = {{
-            add: ({{ name }}) => {{ if (!name) throw new Error('What is it?'); sql`insert into packing_items (name) values (${{name}})`; return me.name + ' added ' + name; }},
-            tick: ({{ id }}) => {{ sql`update packing_items set packed_at = now() where id = ${{id}}`; }},
+            add: ({{ name }}) => {{ if (!name) throw new Error('What is it?'); sql`insert into to_dos (name) values (${{name}})`; return me.name + ' added ' + name; }},
+            tick: ({{ id }}) => {{ sql`update to_dos set done_at = now() where id = ${{id}}`; }},
         }};
         const view = () => [{view}];"
     );

@@ -3,7 +3,7 @@
 use hub_front::{Offer, Offers, Worth};
 use hub_notice::{Answer, Asked};
 use hub_protocol::{
-    Space,
+    Audience,
     front::{HomeKind, HomeSize},
 };
 use jiff::ToSpan;
@@ -41,7 +41,7 @@ impl Files {
              select exists (select from there),
                     exists (select from there where to_char(taken_at, 'MMDD') = any($3) and extract(year from taken_at) < $4)",
         )
-        .bind(viewer.audience(Space::Household))
+        .bind(viewer.audience(Audience::Home))
         .bind(viewer.user)
         .bind(days)
         .bind(i32::from(today.year()))

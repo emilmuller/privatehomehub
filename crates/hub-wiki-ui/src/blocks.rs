@@ -4,7 +4,10 @@
 
 use std::collections::BTreeSet;
 
-use hub_client::protocol::wiki::{WikiLine, WikiOf, WikiPage};
+use hub_client::protocol::{
+    Audience,
+    wiki::{WikiLine, WikiPage},
+};
 use uuid::Uuid;
 
 /// Where a click in the text leads. The text has only the place of it in a list, see [`target`].
@@ -16,7 +19,7 @@ pub enum Target {
         quote: String,
         changed: bool,
     },
-    Page(WikiOf, Uuid),
+    Page(Audience, Uuid),
     /// There is no page with this name yet.
     NewPage(String),
 }
@@ -296,7 +299,7 @@ mod tests {
         }
         WikiPage {
             card: WikiCard {
-                of: WikiOf::Home,
+                of: Audience::Home,
                 id: Uuid::nil(),
                 folder: String::new(),
                 name: "Emma".into(),
@@ -311,7 +314,7 @@ mod tests {
             lines: all,
             sources: vec![],
             text: String::new(),
-            links: vec![WikiLink { name: "Football".into(), of: WikiOf::Mine, page: Uuid::max() }],
+            links: vec![WikiLink { name: "Football".into(), of: Audience::Private, page: Uuid::max() }],
             linked_from: vec![],
         }
     }
@@ -354,7 +357,7 @@ mod tests {
                 "```\n[[not a link]]\n```\n\n<sup>\u{a0}[2](wiki:6)</sup>\n",
             ]
         );
-        assert_eq!(target("wiki:2", &targets), Some(&Target::Page(WikiOf::Mine, Uuid::max())));
+        assert_eq!(target("wiki:2", &targets), Some(&Target::Page(Audience::Private, Uuid::max())));
         assert_eq!(target("wiki:3", &targets), Some(&Target::NewPage("Maths".into())));
         assert_eq!(target("https://example.com", &targets), None);
         let Piece::Block(table) = &pieces[4] else { panic!() };

@@ -6,7 +6,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Role, SharedString, Window, div, px};
 use hub_app::{Account, OtherHomes, access_words, online, words};
 use hub_client::protocol::{
-    File, FileKind, PreviewSize, Space,
+    Audience, File, FileKind, PreviewSize,
     homes::{Access, FILES},
 };
 use hub_ui::{ActiveStyle, Button, Edge, FileIcon, Kind, Side, StyledText, side, side_width};
@@ -271,7 +271,7 @@ impl Explorer {
                 facts.push(("Access", access_words(if home.can_edit { Access::Edit } else { Access::Read }).into()));
             }
             None => {
-                let home = if file.space == Space::Private { "Private" } else { "Everyone at home" };
+                let home = if file.space == Audience::Private { "Private" } else { "Everyone at home" };
                 let mut seen = vec![SharedString::from(home)];
                 seen.extend(OtherHomes::who_see(FILES, file.id, cx));
                 facts.push(("Visible to", seen.join(", ").into()));

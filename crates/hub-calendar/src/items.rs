@@ -5,7 +5,8 @@ use std::collections::{HashMap, HashSet};
 
 use hub_dates::{Happening, expand};
 use hub_protocol::{
-    calendar::{AgendaRequest, Audience, Calendar, CalendarContent, EditCalendar, EventDetails, Look, Occurrence},
+    Audience,
+    calendar::{AgendaRequest, Calendar, CalendarContent, EditCalendar, EventDetails, Look, Occurrence},
     homes::Access,
 };
 use jiff::{Timestamp, ToSpan, tz::TimeZone};
@@ -90,7 +91,7 @@ impl Shelf<'_> {
     pub async fn lend(&mut self, calendar: Uuid, access: Access) -> Result<()> {
         self.lent = Some((calendar, access));
         // What everybody at home can see must not show anything that only one of them can.
-        self.private = self.stores.calendar(calendar).await.is_ok_and(|found| found.audience == Audience::OnlyMe);
+        self.private = self.stores.calendar(calendar).await.is_ok_and(|found| found.audience == Audience::Private);
         Ok(())
     }
 
@@ -106,7 +107,7 @@ impl Shelf<'_> {
             return Ok(all);
         }
         all.retain(|calendar| {
-            (self.private || calendar.audience == Audience::Family)
+            (self.private || calendar.audience == Audience::Home)
                 && !matches!(calendar.details.content, CalendarContent::Combined { .. })
         });
         Ok(all)
@@ -123,7 +124,7 @@ impl Shelf<'_> {
         for part in agenda::real_calendars(&all, vec![calendar.id]) {
             // What yet another home shares with this one is not ours to show.
             let is_theirs = matches!(part.details.content, CalendarContent::Shared { .. });
-            if !is_theirs && (self.private || part.audience == Audience::Family) {
+            if !is_theirs && (self.private || part.audience == Audience::Home) {
                 items.extend(self.all_items(part).await?.into_iter().flat_map(|item| homes::shown(item, access)));
             }
         }

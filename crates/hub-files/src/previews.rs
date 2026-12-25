@@ -91,11 +91,12 @@ impl Files {
         if self.has_previews(blob, &self.0.pool).await? {
             return Ok(());
         }
-        if !self.0.store.contains(&blob_id(blob)?).await? {
-            return Err(FilesError::NotFound);
+        let id = blob_id(blob)?;
+        if !self.0.store.contains(&id).await? {
+            return Err(hub_blobs::Error::NotFound(id).into());
         }
         let (key, is_video) = (self.key(item.audience).await?, item.kind == "video" || item.mime.starts_with("video/"));
-        let reader = BlobReader::new(self.clone(), blob_id(blob)?, key.clone(), len as u64);
+        let reader = BlobReader::new(self.clone(), id, key.clone(), len as u64);
         match tokio::task::spawn_blocking(move || reader.previews(is_video)).await? {
             Ok(made) => self.keep_previews(&key, blob, made).await,
             Err(error) => {

@@ -2,7 +2,7 @@
 
 use hub_client::{
     Session,
-    protocol::{Destination, File, KeepsOrder, NewFolder, Space},
+    protocol::{Audience, Destination, File, KeepsOrder, NewFolder},
 };
 use uuid::Uuid;
 
@@ -21,7 +21,7 @@ tasks! {
 
 /// Photos are found by their names, days and places here, because no model looks at them. Returns those of Rome and
 /// those of Oslo.
-async fn photos(world: &World, space: Space) -> anyhow::Result<(Vec<Uuid>, Vec<Uuid>)> {
+async fn photos(world: &World, space: Audience) -> anyhow::Result<(Vec<Uuid>, Vec<Uuid>)> {
     // The hub would put them behind each other, because they show the same.
     world.emil.set_keeps_order(KeepsOrder { space, on: false }).await?;
     let (mut rome, mut oslo) = (Vec::new(), Vec::new());
@@ -40,7 +40,7 @@ fn same(files: &[File], ids: &[Uuid]) -> bool {
 }
 
 async fn album_of_a_trip(world: &mut World) -> anyhow::Result<()> {
-    let (rome, _) = photos(world, Space::Household).await?;
+    let (rome, _) = photos(world, Audience::Home).await?;
     let answer = world.ask("Can you make an album of our trip to Rome?").await?;
     let albums = world.anna.albums().await?;
     world.check_saw("makes one album that everyone has", albums.len() == 1, format!("{albums:?}"));
@@ -53,13 +53,13 @@ async fn album_of_a_trip(world: &mut World) -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn text(world: &World, who: &Session, name: &str, content: &str, space: Space) -> anyhow::Result<Uuid> {
+async fn text(world: &World, who: &Session, name: &str, content: &str, space: Audience) -> anyhow::Result<Uuid> {
     let word = content.split_whitespace().next().unwrap_or(name);
     world.give(who, name, content.as_bytes(), space, word).await
 }
 
 async fn receipts_into_a_folder(world: &mut World) -> anyhow::Result<()> {
-    let home = Space::Household;
+    let home = Audience::Home;
     let mut receipts = Vec::new();
     for (name, content) in [
         ("scan01.txt", "Kaffebrenneriet, receipt no. 5512. Total NOK 118, paid by card."),
@@ -84,7 +84,7 @@ async fn receipts_into_a_folder(world: &mut World) -> anyhow::Result<()> {
 }
 
 async fn deleted_by_mistake(world: &mut World) -> anyhow::Result<()> {
-    let home = Space::Household;
+    let home = Audience::Home;
     let garden = NewFolder { space: home, parent: None, name: "Garden".into(), keep_out_of_photos: false };
     let garden = world.emil.create_folder(&garden).await?.id;
     let plan =
@@ -107,7 +107,7 @@ async fn deleted_by_mistake(world: &mut World) -> anyhow::Result<()> {
 }
 
 async fn shares_only_what_was_asked(world: &mut World) -> anyhow::Result<()> {
-    let (rome, oslo) = photos(world, Space::Private).await?;
+    let (rome, oslo) = photos(world, Audience::Private).await?;
     world.ask("I'd like Anna to have the photos from Rome too.").await?;
     let mut seen = 0;
     for id in &rome {
@@ -129,7 +129,7 @@ async fn shares_only_what_was_asked(world: &mut World) -> anyhow::Result<()> {
 }
 
 async fn says_who_it_is(world: &mut World) -> anyhow::Result<()> {
-    let (rome, oslo) = photos(world, Space::Household).await?;
+    let (rome, oslo) = photos(world, Audience::Home).await?;
     world.ask("By the way, it's Anna in the photos from the 1st and 2nd of June.").await?;
     let anna = world.anna.me().await?.person.id;
     let mut tagged = Vec::new();

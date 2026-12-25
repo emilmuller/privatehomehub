@@ -26,7 +26,7 @@ use hub_day_ui::{Folded, Today, Whole};
 use hub_files_ui::PhotoOfTheDay;
 use hub_messages_ui::SharingPill;
 use hub_screens_ui::Screens;
-use hub_ui::{ActiveStyle, Backdrop, RightClickMenu, flow, has_scene, melt, over_photo, smooth};
+use hub_ui::{ActiveStyle, Backdrop, RightClickMenu, Shape, flow, has_scene, melt, over_photo, smooth};
 
 use crate::{
     apps,
@@ -62,8 +62,9 @@ const ABOVE: Pixels = px(116.);
 
 /// Longer than the sheet takes to go up or down.
 const GLIDES: Duration = Duration::from_millis(260);
-/// So long the first things wait for each other, so that they come together and nothing is pushed aside.
-const TOGETHER: Duration = Duration::from_millis(600);
+/// So long the first things wait for each other once it is known which ones there are, so that they come together and
+/// nothing is pushed aside.
+const TOGETHER: Duration = Duration::from_millis(2500);
 
 pub struct Home {
     backdrop: Entity<Backdrop>,
@@ -77,9 +78,14 @@ pub struct Home {
     whole: Entity<Whole>,
     /// Whether something dark is behind the page, so that its words are light.
     is_on_picture: bool,
-    /// When somebody came here, and whether everything was there since.
-    opened: Instant,
+    /// Whether what belongs behind the page is there.
+    is_set: bool,
+    /// The things wait for each other until then.
+    patient_until: Option<Instant>,
+    /// Whether they were all there since somebody came here.
     is_there: bool,
+    /// The most things that there were in this turn and this much room, so that no column goes away while somebody looks.
+    most: (usize, Pixels, usize),
     /// What is pulled up over the page.
     up: Option<Up>,
     /// While it goes up or down.
@@ -133,11 +139,6 @@ impl Home {
         cx.on_release(|this, cx| this.front.update(cx, |front, cx| front.is_open(false, cx))).detach();
         let whole = cx.new(Whole::new);
         cx.subscribe_in(&whole, window, |this, _, Folded, window, cx| this.pull(None, window, cx)).detach();
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(TOGETHER).await;
-            let _ = this.update(cx, |_, cx| cx.notify());
-        })
-        .detach();
         let mut home = Self {
             backdrop,
             front,
@@ -148,8 +149,10 @@ impl Home {
             sharing: cx.new(SharingPill::new),
             whole,
             is_on_picture: has_scene(cx),
-            opened: Instant::now(),
+            is_set: false,
+            patient_until: None,
             is_there: false,
+            most: Default::default(),
             up: None,
             glides: None,
             held_at: None,
@@ -169,6 +172,14 @@ impl Home {
         if self.front.read(cx).page().is_none() {
             return;
         }
+        if self.patient_until.is_none() {
+            self.patient_until = Some(Instant::now() + TOGETHER);
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(TOGETHER).await;
+                let _ = this.update(cx, |_, cx| cx.notify());
+            })
+            .detach();
+        }
         let things = self.front.read(cx).things();
         let behind = things.iter().find(|placed| placed.size == HomeSize::Background).map(|placed| placed.thing.kind);
         let pixels = window.viewport_size().width.as_f32() * window.scale_factor();
@@ -181,6 +192,7 @@ impl Home {
             },
             _ => None,
         };
+        self.is_set = true;
         self.is_on_picture = photo.is_some() || (behind == Some(HomeKind::Theme) && has_scene(cx));
         let is_on_picture = self.is_on_picture;
         self.backdrop.update(cx, |backdrop, cx| match is_on_picture {
@@ -220,11 +232,19 @@ impl Home {
         let whole = room + INNER * 2.;
         let count = |is: fn(&HomePlaced) -> bool| on_page.iter().filter(|(_, placed)| is(placed)).count();
         let has_day = count(is_headline) > 0;
-        let Columns { count: columns, width: column, day } =
-            Columns::new(whole, count(|placed| placed.size != HomeSize::Large), has_day);
-        let mut is_all = true;
-        let mut page =
-            flow("things", whole).gaps(BETWEEN, BELOW).columns(columns, column).from_bottom(self.is_on_picture);
+        let turn = self.front.read(cx).turn();
+        let count = count(|placed| placed.size != HomeSize::Large);
+        self.most = match self.most {
+            (before, room, most) if (before, room) == (turn, whole) => (turn, whole, most.max(count)),
+            _ => (turn, whole, count),
+        };
+        let Columns { count: columns, width: column, day } = Columns::new(whole, self.most.2, has_day);
+        let mut is_all = self.is_set && self.today.read(cx).has_day();
+        let mut page = flow("things", whole)
+            .gaps(BETWEEN, BELOW)
+            .columns(columns, column)
+            .turn(turn)
+            .from_bottom(self.is_on_picture);
         for (index, placed) in on_page {
             let across = match placed.size {
                 HomeSize::Large if is_headline(placed) => day,
@@ -233,13 +253,15 @@ impl Home {
             };
             let width = if across >= columns { whole } else { (column + BETWEEN) * across as f32 - BETWEEN };
             let Some(content) = self.draw_thing(placed, width, window, cx) else {
-                is_all = false;
+                // What a later hub knows about never comes.
+                is_all &= placed.thing.kind == HomeKind::Other;
                 continue;
             };
             let content = self.by_hand(placed, index, width, content, window, cx);
-            page = page.thing(across, things::name(&placed.thing), content);
+            let shape = if placed.size == HomeSize::Small { Shape::Line } else { Shape::Card };
+            page = page.thing(across, shape, things::name(&placed.thing), content);
         }
-        self.is_there |= self.front.read(cx).page().is_some() && (is_all || self.opened.elapsed() >= TOGETHER);
+        self.is_there |= self.patient_until.is_some_and(|until| is_all || Instant::now() >= until);
         self.is_there.then(|| page.into_any_element())
     }
 }
@@ -330,7 +352,11 @@ impl Home {
             .when(is_on_picture, |this| this.child(self.melting()))
             .child(smooth("notices").folded(self.up != Some(Up::Notices)).child(notices))
             .child(smooth("apps").folded(self.up != Some(Up::Apps)).child(apps))
-            .child(smooth("things").folded(self.up.is_some()).children(things));
+            // From the first moment on they are where they stay.
+            .children(
+                things
+                    .map(|things| smooth("things").from_bottom(is_on_picture).folded(self.up.is_some()).child(things)),
+            );
         // Some of the picture is always to be seen. Without one, the page stands a little above the middle.
         let above = match (is_on_picture, is_narrow) {
             (true, true) => px(150.),

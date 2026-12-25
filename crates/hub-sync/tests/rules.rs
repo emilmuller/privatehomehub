@@ -6,7 +6,7 @@ use std::{
     time::Duration,
 };
 
-use hub_client::protocol::{Destination, Space};
+use hub_client::protocol::{Audience, Destination};
 use hub_sync::{
     books::Books,
     disk::Disk,
@@ -135,7 +135,7 @@ async fn what_somebody_moves_and_then_deletes_does_not_come_back() {
 #[tokio::test]
 async fn a_name_loses_its_number_when_the_other_one_is_gone() {
     let mut computer = Computer::new();
-    let to = Destination { space: Space::Household, parent: None };
+    let to = Destination { space: Audience::Home, parent: None };
     for content in ["1", "2", "3"] {
         computer.hub.upload(to, "a.txt", content.as_bytes(), Timestamp::UNIX_EPOCH).unwrap();
     }
@@ -198,7 +198,7 @@ async fn deleting_a_lot_waits_for_a_word() {
 #[tokio::test]
 async fn a_hub_from_a_backup_gets_back_what_it_lost() {
     let mut computer = Computer::new();
-    let to = Destination { space: Space::Household, parent: None };
+    let to = Destination { space: Audience::Home, parent: None };
     let old = computer.hub.upload(to, "old.txt", b"old", Timestamp::UNIX_EPOCH).unwrap();
     computer.sync().await;
     computer.disk.make_dir("For everyone/New").unwrap();

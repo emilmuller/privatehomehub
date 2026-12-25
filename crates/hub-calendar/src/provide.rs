@@ -32,7 +32,7 @@ pub trait Provider: Send + Sync + 'static {
     /// Everything between two days. It is asked again whenever somebody looks, so it should have the answer ready.
     fn days<'a>(&'a self, asked: &'a Asked) -> Answer<'a, Vec<Provided>>;
 
-    /// Somebody ticked something off or moved it.
+    /// Somebody ticked something off, moved it or added something.
     fn touch<'a>(&'a self, _: &'a Touched) -> Answer<'a, ()> {
         Box::pin(async { Err("This can't be changed here".into()) })
     }
@@ -42,9 +42,12 @@ pub struct Touched {
     pub viewer: Viewer,
     /// Which one of those that this part offers, such as `screen:` and something after it.
     pub by: String,
-    /// [`Provided::check`] or [`Provided::to_move`]. It has been on a computer of theirs, so anything can be in it.
+    /// [`Provided::check`], [`Provided::to_move`] or [`ProviderAbout::to_add`]. It has been on a computer of theirs, so
+    /// anything can be in it.
     pub with: Value,
-    /// Where it was moved to.
+    /// What something new is called.
+    pub title: Option<String>,
+    /// Where it was moved to, or where something new goes.
     pub when: Option<When>,
     pub zone: TimeZone,
 }

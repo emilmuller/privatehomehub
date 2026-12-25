@@ -341,6 +341,9 @@ fn go(goal: Goal, then: Option<Then>, cx: &mut App) {
 /// there.
 pub const BRING: &str = "bring";
 
+/// The [`Section::id`] of the page where people decide what the assistant may do, see [`offer_access`].
+pub const ASSISTANT_MAY: &str = "assistant-mind";
+
 /// Opens another section, from anywhere in the app.
 pub fn go_to(section: &'static str, cx: &mut App) {
     go(Goal::Section(section), None, cx);

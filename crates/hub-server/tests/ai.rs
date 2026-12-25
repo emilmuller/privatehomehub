@@ -22,7 +22,7 @@ use hub_client::{
     Ai, Chats, Error, Hub as FoundHub, Session,
     messenger::{ChatKind, Position},
     protocol::{
-        KeepsOrder, Location, ProblemCode, Space,
+        Audience, KeepsOrder, Location, ProblemCode,
         accounts::NewAccount,
         ai::{
             Absence, AiEvent, AiModel, AiPart, AiProtocol, AiProvider, AiSettings, Answer, AnswerPart, Area, Autonomy,
@@ -32,7 +32,7 @@ use hub_client::{
             When, computer::CommandState,
         },
         apps::{Access, Allowed},
-        calendar::{Audience, Calendar, CalendarContent, CalendarDetails, EventDetails, NewCalendar},
+        calendar::{Calendar, CalendarContent, CalendarDetails, EventDetails, NewCalendar},
         customize::{CustomizationState, Customize},
         homes::{self, CALENDARS, SCREENS},
         mail::{
@@ -43,7 +43,7 @@ use hub_client::{
         projects::{NewProject, ProjectChange},
         screens::{Act, Look, Part, Screen, Subject, Touch},
         search::{Find, Found},
-        wiki::{NewWikiMemo, WikiOf},
+        wiki::NewWikiMemo,
     },
 };
 use hub_pretend_mail::{PretendMail, Skills};
@@ -856,7 +856,7 @@ async fn it_waits_until_something_happens_and_goes_on_by_itself() {
     // Nobody waits for anything or wants the AI to act by itself, so what the family does is not kept.
     ai.choose_autonomy(&at(Autonomy::OnlyWhenAsked)).await.unwrap();
     sqlx::raw_sql("delete from happenings").execute(&mut books).await.unwrap();
-    day(&emil, Audience::Family, "Dentist").await;
+    day(&emil, Audience::Home, "Dentist").await;
     tokio::time::sleep(Duration::from_secs(2)).await;
     let is_there = noted(&mut books).await.iter().any(|noted| noted.contains("Dentist"));
     assert!(!is_there);
@@ -865,8 +865,8 @@ async fn it_waits_until_something_happens_and_goes_on_by_itself() {
     until_idle(&ai, id).await;
 
     // What only Anna may know does not reach it, and something else does not wake it up.
-    day(&anna, Audience::OnlyMe, "Class trip as a surprise").await;
-    day(&emil, Audience::Family, "Swimming").await;
+    day(&anna, Audience::Private, "Class trip as a surprise").await;
+    day(&emil, Audience::Home, "Swimming").await;
     let asked = |model: &FakeModel, words: &str| {
         model.seen.lock().unwrap().iter().filter(|seen| seen.to_string().contains(words)).count()
     };
@@ -878,11 +878,13 @@ async fn it_waits_until_something_happens_and_goes_on_by_itself() {
     .await
     .expect("nobody compared");
     tokio::time::sleep(Duration::from_secs(1)).await;
-    let kept = noted(&mut books).await;
+    let mut kept = noted(&mut books).await;
+    // The first lists of the page To-do may only just have been found.
+    kept.retain(|text| !text.starts_with("New (list "));
     assert!(kept.len() == 1 && kept[0].starts_with("New (event ") && kept[0].contains("): Swimming"), "{kept:?}");
     assert_eq!(answers(&until_idle(&ai, id).await), ["I will tell you."]);
 
-    day(&anna, Audience::Family, "Class trip").await;
+    day(&anna, Audience::Home, "Class trip").await;
     let said = |words: &'static str| {
         move |details: &ConversationDetails| answers(details).last().is_some_and(|last| last == words)
     };
@@ -933,12 +935,12 @@ async fn it_suggests_something_that_nobody_asked_for() {
     let day = async |session: &Session, audience: Audience, title: &str| {
         session.add_event(&whole_day(session, audience, title).await).await.unwrap();
     };
-    day(&anna, Audience::OnlyMe, "Surprise for Emil").await;
-    day(&emil, Audience::Family, "Garage closes").await;
+    day(&anna, Audience::Private, "Surprise for Emil").await;
+    day(&emil, Audience::Home, "Garage closes").await;
     let mut books = common::books(&hub, emil.me().await.unwrap().user_id).await;
     until_noted(&mut books, "Garage closes").await;
     // Some things need months to get ready, wherever their day is written down.
-    let calendar = whole_day(&emil, Audience::Family, "").await.calendar;
+    let calendar = whole_day(&emil, Audience::Home, "").await.calendar;
     let event = |title: &str, notes: &str, repeat: &str| {
         format!(
             "with e as (insert into entities (kind, name) values ('event', '{title}') returning id)
@@ -1017,7 +1019,7 @@ async fn it_suggests_something_that_nobody_asked_for() {
 
     // Whoever does not want one is not asked anything more.
     sqlx::raw_sql("delete from ideas").execute(&mut books).await.unwrap();
-    day(&emil, Audience::Family, "Garage closes for good").await;
+    day(&emil, Audience::Home, "Garage closes for good").await;
     until_noted(&mut books, "for good").await;
     assert!(ai.look_around().await.unwrap().found);
     let idea = open().await;
@@ -1029,7 +1031,7 @@ async fn it_suggests_something_that_nobody_asked_for() {
 
     // With nobody who wants anything, nothing is written down.
     ai.choose_autonomy(&at(Autonomy::OnlyWhenAsked)).await.unwrap();
-    day(&emil, Audience::Family, "Garage opens").await;
+    day(&emil, Audience::Home, "Garage opens").await;
     tokio::time::sleep(Duration::from_secs(2)).await;
     assert!(!noted(&mut books).await.iter().any(|noted| noted.contains("Garage opens")));
     assert!(ai.conversation(before).await.unwrap().entries.is_empty());
@@ -1087,8 +1089,8 @@ async fn it_does_by_itself_only_what_can_be_undone() {
     let day = async |session: &Session, audience: Audience, title: &str| {
         session.add_event(&whole_day(session, audience, title).await).await.unwrap();
     };
-    day(&anna, Audience::OnlyMe, "Secret of Anna").await;
-    day(&emil, Audience::Family, "Collection of plastic").await;
+    day(&anna, Audience::Private, "Secret of Anna").await;
+    day(&emil, Audience::Home, "Collection of plastic").await;
 
     // It begins carefully, and only administrators decide for everyone.
     let ideas = annas.ideas().await.unwrap();
@@ -1194,11 +1196,11 @@ async fn by_itself_it_adds_screens_and_leaves_those_that_people_use() {
                 }
             }
             _ if seen.all().contains("needs a list of presents") => match results {
-                0 => save("Packing", "const view = () => [text('Better')]"),
+                0 => save("To-do", "const view = () => [text('Better')]"),
                 1 => save("Mail", "const replaces = 'mail'; const view = () => [text('Better')]"),
                 2 => save("Presents", "const view = () => [text('First')]"),
                 3 => save("Presents", "const view = () => [text('Second')]"),
-                4 => call("remove_screen", json!({ "name": "Packing", "place": "private", "why": "Old" })),
+                4 => call("remove_screen", json!({ "name": "To-do", "place": "private", "why": "Old" })),
                 _ => call("report", json!({ "title": "My own list", "text": "It is for the presents." })),
             },
             _ => say("Done."),
@@ -1207,7 +1209,7 @@ async fn by_itself_it_adds_screens_and_leaves_those_that_people_use() {
     .await;
     let ai = emil.ai();
     new_chat(&ai).await;
-    emil.add_event(&whole_day(&emil, Audience::OnlyMe, "Dinner of Emil").await).await.unwrap();
+    emil.add_event(&whole_day(&emil, Audience::Private, "Dinner of Emil").await).await.unwrap();
     let household = HouseholdAutonomy { shared: at(Autonomy::OnlyWhenAsked), most: Autonomy::WorksFreely };
     ai.choose_household_autonomy(&household).await.unwrap();
     ai.choose_autonomy(&at(Autonomy::HelpsOut)).await.unwrap();
@@ -1221,9 +1223,9 @@ async fn by_itself_it_adds_screens_and_leaves_those_that_people_use() {
     assert_eq!(steps.iter().map(is_refused).collect::<Vec<_>>(), [true, true, false, false, true], "{steps:#?}");
     assert_eq!(done.report.unwrap().did, ["Building the screen “Presents”", "Building the screen “Presents”"]);
     let screens = emil.screens().await.unwrap();
-    // Packing is there for everyone as well, so the apps show the two as one.
+    // To-do is there for everyone as well, so the apps show the two as one.
     let there = |name: &str| screens.iter().any(|one| one.name == name && (one.private || one.mine.is_some()));
-    assert!(there("Presents") && there("Packing") && !there("Mail"));
+    assert!(there("Presents") && there("To-do") && !there("Mail"));
 
     assert_eq!(ai.undo_idea(done.id).await.unwrap().stayed, 0);
     assert!(emil.screens().await.unwrap().iter().all(|screen| screen.name != "Presents"));
@@ -1366,7 +1368,7 @@ async fn it_keeps_doing_what_somebody_wrote_down() {
     assert_eq!(set_up.entries[0].body, EntryBody::Person { content: vec![Content::Text { text: words.into() }] });
 
     let day = async |session: &Session, title: &str| {
-        session.add_event(&whole_day(session, Audience::Family, title).await).await.unwrap();
+        session.add_event(&whole_day(session, Audience::Home, title).await).await.unwrap();
     };
     let mut home = hub.home().await;
     let hobby = sqlx::raw_sql("insert into entities (kind, name) values ('hobby', 'Rowing')");
@@ -1683,7 +1685,7 @@ async fn what_it_knows_rests_on_what_was_said_and_on_what_is_there() {
     let failed: Vec<bool> = results.iter().map(|(_, failed)| *failed).collect();
     assert_eq!(failed, [false, false, false, true, true], "{results:?}");
     assert!(results[3].0.contains("Nobody has said that"), "{results:?}");
-    let memos = emil.wiki_memos(WikiOf::Mine, 0).await.unwrap();
+    let memos = emil.wiki_memos(Audience::Private, 0).await.unwrap();
     assert_eq!((memos.len(), memos[0].quote.as_str(), memos[0].talk), (1, "I like tea", Some(id)));
 
     // The next conversation knows it, and Anna only has what everybody may know.
@@ -1731,7 +1733,7 @@ async fn what_it_knows_rests_on_what_was_said_and_on_what_is_there() {
     let boiler = json!({ "database": "home", "summary": "Note the boiler", "statements": [boiler] });
     let results = tell(new_chat(&ai).await, "Note the boiler", vec![("change_data", boiler)]).await;
     assert!(!results[0].1, "{results:?}");
-    let pages = async |session: &Session| -> Vec<(WikiOf, String)> {
+    let pages = async |session: &Session| -> Vec<(Audience, String)> {
         session.wiki().await.unwrap().into_iter().map(|card| (card.of, card.name)).collect()
     };
     for _ in 0..100 {
@@ -1741,9 +1743,9 @@ async fn what_it_knows_rests_on_what_was_said_and_on_what_is_there() {
         }
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
-    let own = |name: &str| (WikiOf::Mine, name.to_owned());
-    assert_eq!(pages(&emil).await, [(WikiOf::Home, "Our home".to_owned()), own("Anna"), own("Emil")]);
-    assert_eq!(pages(&anna).await, [(WikiOf::Home, "Our home".to_owned())]);
+    let own = |name: &str| (Audience::Private, name.to_owned());
+    assert_eq!(pages(&emil).await, [(Audience::Home, "Our home".to_owned()), own("Anna"), own("Emil")]);
+    assert_eq!(pages(&anna).await, [(Audience::Home, "Our home".to_owned())]);
     let goes = ai.conversations().await.unwrap();
     let goes: Vec<Uuid> =
         goes.iter().filter(|talk| talk.kind == ConversationKind::Tidying).map(|talk| talk.id).collect();
@@ -1758,7 +1760,7 @@ async fn what_it_knows_rests_on_what_was_said_and_on_what_is_there() {
     let open = open.expect("the part that is not private");
     assert_eq!(open.iter().map(|(_, failed)| *failed).collect::<Vec<_>>(), [false, true, false], "{open:?}");
     assert!(!open[2].0.contains("Anna likes"), "{open:?}");
-    let memos = emil.wiki_memos(WikiOf::Mine, 0).await.unwrap();
+    let memos = emil.wiki_memos(Audience::Private, 0).await.unwrap();
     let on: Vec<&[String]> = memos.iter().map(|memo| &memo.pages[..]).collect();
     assert_eq!(on, [["Anna"], ["Emil"]]);
 
@@ -1775,7 +1777,49 @@ async fn what_it_knows_rests_on_what_was_said_and_on_what_is_there() {
     assert!(!forgot[0].1, "{forgot:?}");
     tell(talk, "And now?", vec![]).await;
     assert!(last_seen().all().contains("not always in mind any more, or gone"));
-    assert!(emil.wiki_memos(WikiOf::Mine, 0).await.unwrap().iter().all(|memo| memo.id != tea));
+    assert!(emil.wiki_memos(Audience::Private, 0).await.unwrap().iter().all(|memo| memo.id != tea));
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn the_keeper_has_to_do_what_it_says() {
+    let hub = TestHub::start().await;
+    let emil = owner(&hub).await;
+    let model = model(&emil, 100_000, |seen| match seen.last() {
+        letter if letter.contains("No line of the wiki rests on these memos") => {
+            let source = json!({ "id": id_in(&letter, "plate"), "quote": "the plate EL 41822" });
+            let step = json!({ "do": "add", "under": "Papers", "text": "Plate EL 41822", "sources": [source] });
+            let page = json!({ "name": "The car", "folder": "House", "about": { "text": "The Volvo" }, "steps": [step],
+                               "why": "It was new" });
+            Say { calls: vec![("write_page", page)], ..Say::default() }
+        }
+        _ if seen.last_is_result() => say("The plate is on the page now. The weather is not worth a page."),
+        _ => say("I made the page The car and wrote down the plate."),
+    })
+    .await;
+    for text in ["The Volvo has the plate EL 41822", "It rains today"] {
+        emil.add_wiki_memo(&NewWikiMemo { of: Audience::Home, text: text.into() }).await.unwrap();
+    }
+    emil.ai().tidy().await.unwrap();
+    for _ in 0..100 {
+        if !emil.wiki().await.unwrap().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let cards = emil.wiki().await.unwrap();
+    assert_eq!(cards.iter().map(|card| (&*card.name, &*card.about)).collect::<Vec<_>>(), [("The car", "The Volvo")]);
+    let page = emil.wiki_page(Audience::Home, cards[0].id).await.unwrap();
+    assert_eq!(page.lines.iter().map(|line| &*line.text).collect::<Vec<_>>(), ["## Papers", "Plate EL 41822"]);
+
+    // What it leaves out after that, it has decided.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    emil.ai().tidy().await.unwrap();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let seen = model.seen.lock().unwrap();
+    let of_the_keeper = seen.iter().filter(|seen| seen.to_string().contains("you maintain the wiki of a family"));
+    assert_eq!(of_the_keeper.count(), 3);
+    drop(seen);
     hub.running.stop().await.unwrap();
 }
 
@@ -1871,7 +1915,7 @@ async fn it_takes_part_in_a_chat_and_keeps_to_what_the_chat_may_know() {
     assert!(answer.contains("Done, 1 rows"), "{answer}");
 
     // It finds what everybody at home may know, and nothing that somebody told their own AI.
-    let presents = NewWikiMemo { of: WikiOf::Mine, text: "The presents are in the attic".into() };
+    let presents = NewWikiMemo { of: Audience::Private, text: "The presents are in the attic".into() };
     emil.add_wiki_memo(&presents).await.unwrap();
     let find = Find { text: "presents".into(), most: 5, ..Find::default() };
     assert_eq!(emil.find(&find).await.unwrap().finds[0].text, "The presents are in the attic");
@@ -2160,19 +2204,10 @@ async fn it_builds_a_screen_that_everybody_has_at_once() {
         }
     };
     tokio::time::timeout(Duration::from_secs(5), heard).await.unwrap();
-    // The first ones are there from the beginning.
+    // The first one is there from the beginning.
     let mut screens = anna.screens().await.unwrap();
-    let chores = screens.remove(0);
-    assert_eq!(screens.remove(0).name, "Packing");
+    assert_eq!(screens.remove(0).name, "To-do");
     assert_eq!((screens.len(), screens[0].name.as_str(), screens[0].private), (1, "Shopping", false));
-    assert_eq!(chores.name, "Chores");
-    let look = anna.screen(chores.id, &doing("add", json!({ "name": "Take out the bins" }))).await.unwrap();
-    assert_eq!(titles(&look), [("Take out the bins".to_owned(), Some(false))]);
-    let Part::List { items, .. } = &look.parts[1] else { panic!("{look:?}") };
-    let Some(Act::Run { with, .. }) = &items[0].check else { panic!("{look:?}") };
-    anna.screen(chores.id, &doing("move", json!({ "id": with["id"], "day": "2026-12-24" }))).await.unwrap();
-    let look = anna.screen(chores.id, &doing("tick", with.clone().into())).await.unwrap();
-    assert_eq!(titles(&look), [("Take out the bins".to_owned(), Some(true))]);
     let id = screens[0].id;
     let look = anna.screen(id, &doing("add", json!({ "name": "'); drop table shopping; --" }))).await.unwrap();
     assert_eq!(titles(&look), [("'); drop table shopping; --".to_owned(), Some(false))]);
@@ -2192,13 +2227,13 @@ async fn it_builds_a_screen_that_everybody_has_at_once() {
     emil.ai().say(chat, "One only for me").await.unwrap();
     until_idle(&emil.ai(), chat).await;
     let diary = emil.screens().await.unwrap().pop().unwrap();
-    assert!(diary.private && anna.screens().await.unwrap().len() == 3);
+    assert!(diary.private && anna.screens().await.unwrap().len() == 2);
     let look = emil.screen(diary.id, &Touch::default()).await.unwrap();
     assert!(matches!(&look.parts[0], Part::Text { text, .. } if text == "1 to buy"), "{look:?}");
     assert_eq!(refusal(anna.screen(diary.id, &Touch::default()).await.unwrap_err()), ProblemCode::NotFound);
 
     anna.remove_screen(id).await.unwrap();
-    assert_eq!(emil.screens().await.unwrap().len(), 3);
+    assert_eq!(emil.screens().await.unwrap().len(), 2);
 }
 
 /// What a program adds to an event, for whoever opens it.
@@ -2272,8 +2307,8 @@ async fn it_changes_the_app_and_whatever_breaks_is_rolled_back() {
         }
     })
     .await;
-    let swimming = emil.add_event(&whole_day(&emil, Audience::Family, "Swimming").await).await.unwrap().id;
-    let dentist = emil.add_event(&whole_day(&emil, Audience::OnlyMe, "Dentist").await).await.unwrap().id;
+    let swimming = emil.add_event(&whole_day(&emil, Audience::Home, "Swimming").await).await.unwrap().id;
+    let dentist = emil.add_event(&whole_day(&emil, Audience::Private, "Dentist").await).await.unwrap().id;
 
     let chat = new_chat(&emil.ai()).await;
     emil.ai().say(chat, "Who drives should be on every event").await.unwrap();
@@ -2766,7 +2801,7 @@ async fn it_sees_the_calendar_with_everything_that_repeats() {
     let change = |database: &str, statement: String| {
         call("change_data", json!({ "database": database, "summary": "Swimming", "statements": [statement] }))
     };
-    let (family, own) = (of(Audience::Family), of(Audience::OnlyMe));
+    let (family, own) = (of(Audience::Home), of(Audience::Private));
     let agenda = |database: &str| {
         call(
             "agenda",
@@ -2961,7 +2996,7 @@ async fn it_does_what_people_do_in_the_app_and_no_more() {
     let leo = emil.people().await.unwrap().into_iter().find(|one| one.person.name == "Leo").unwrap().person.id;
     let (said, failed) = does(&anna, "people.birthday", json!({ "id": leo, "body": "2019-05-17" })).await;
     assert_eq!((said.as_str(), failed), ("Done.", false));
-    let football = json!({ "audience": "family", "name": "Football", "color": "#3F7AE0", "icon": "⚽" });
+    let football = json!({ "audience": "home", "name": "Football", "color": "#3F7AE0", "icon": "⚽" });
     assert!(!does(&emil, "calendars.add", football).await.1);
     let calendars = anna.calendars().await.unwrap();
     let football = calendars.iter().find(|calendar| calendar.details.name == "Football").unwrap().id;
@@ -3100,7 +3135,7 @@ async fn conversations_of_a_project_know_what_it_is_about() {
 
     let folder = tempfile::tempdir().unwrap();
     let mut things = vec![];
-    for (name, space) in [("map.txt", Space::Household), ("present.txt", Space::Private)] {
+    for (name, space) in [("map.txt", Audience::Home), ("present.txt", Audience::Private)] {
         let path = folder.path().join(name);
         std::fs::write(&path, name).unwrap();
         things.push(emil.upload(&path, space, None, |_| {}).await.unwrap().id);
@@ -3278,9 +3313,9 @@ async fn it_finds_what_is_written_in_files() {
     let manual = format!("{filler}Kjøleskapet har fem års garanti fra 2024.\n{filler}");
     let mut ids = Vec::new();
     for (path, space) in [
-        (write("scan-0917.pdf", invoice), Space::Household),
-        (write("Papirer.txt", manual.as_bytes()), Space::Household),
-        (write("dagbok.txt", "Garantien for kjøleskapet er en hemmelighet".as_bytes()), Space::Private),
+        (write("scan-0917.pdf", invoice), Audience::Home),
+        (write("Papirer.txt", manual.as_bytes()), Audience::Home),
+        (write("dagbok.txt", "Garantien for kjøleskapet er en hemmelighet".as_bytes()), Audience::Private),
     ] {
         ids.push(anna.upload(&path, space, None, |_| {}).await.unwrap().id);
     }
@@ -3352,7 +3387,7 @@ async fn it_finds_what_is_written_in_files() {
     let heating =
         format!("<h1>Upkeep</h1><p>Every autumn.</p><img src='data:image/jpeg;base64,{picture}'><p>{caption}</p>");
     let heating = write("Heating.html", heating.as_bytes());
-    let heating = emil.upload(&heating, Space::Household, None, |_| {}).await.unwrap().id;
+    let heating = emil.upload(&heating, Audience::Home, None, |_| {}).await.unwrap().id;
     let mut inside = Vec::new();
     for _ in 0..100 {
         inside = emil.details(heating).await.unwrap().inside;
@@ -3372,7 +3407,7 @@ async fn it_finds_what_is_written_in_files() {
     let filter = async || {
         let all = anna.wiki().await.unwrap();
         let card = all.into_iter().find(|card| card.name == "Filter")?;
-        Some(anna.wiki_page(WikiOf::Home, card.id).await.unwrap())
+        Some(anna.wiki_page(Audience::Home, card.id).await.unwrap())
     };
     let page = filter().await.unwrap();
     assert!(page.sources.iter().any(|source| source.thing == Some(figure)));
@@ -3385,17 +3420,17 @@ async fn it_puts_photos_and_files_in_order() {
     let hub = TestHub::start().await;
     let (emil, anna) = family(&hub).await;
     // Copies would stand behind each other.
-    emil.set_keeps_order(KeepsOrder { space: Space::Household, on: false }).await.unwrap();
+    emil.set_keeps_order(KeepsOrder { space: Audience::Home, on: false }).await.unwrap();
     let folder = tempfile::tempdir().unwrap();
     let rome = include_bytes!("../../hub-eval/photos/rome.jpg");
     let oslo = include_bytes!("../../hub-eval/photos/oslo.jpg");
     let mut ids = Vec::new();
     // Rome twice, Oslo, and one of Rome that only Emil can see.
     for (name, photo, space) in [
-        ("IMG_20260601_120000.jpg", &rome[..], Space::Household),
-        ("IMG_20260602_120000.jpg", &rome[..], Space::Household),
-        ("IMG_20260701_120000.jpg", &oslo[..], Space::Household),
-        ("IMG_20260603_120000.jpg", &rome[..], Space::Private),
+        ("IMG_20260601_120000.jpg", &rome[..], Audience::Home),
+        ("IMG_20260602_120000.jpg", &rome[..], Audience::Home),
+        ("IMG_20260701_120000.jpg", &oslo[..], Audience::Home),
+        ("IMG_20260603_120000.jpg", &rome[..], Audience::Private),
     ] {
         let path = folder.path().join(name);
         // Two files with the same content would be one photo, with one date.
@@ -3494,7 +3529,7 @@ async fn it_puts_photos_and_files_in_order() {
     assert!(anna.file(ids[3]).await.is_err());
     ai.answer(call.id, &Answer::AllowOnce).await.unwrap();
     until_idle(&ai, emils).await;
-    assert_eq!(anna.file(ids[3]).await.unwrap().space, Space::Household);
+    assert_eq!(anna.file(ids[3]).await.unwrap().space, Audience::Home);
 }
 
 /// The tool that a text wants used: `USE {"tool": "…", "with": {…}}`.
@@ -3829,7 +3864,7 @@ async fn a_word_from_an_email_reaches_nobody_else() {
         ),
         ("change_schedule", json!({ "id": Uuid::nil(), "only_when_changed": { "page": page } })),
         ("use_hub", deed("people.add", json!({ "name": WORD }))),
-        ("use_hub", deed("calendars.add", json!({ "audience": "family", "name": WORD, "color": "#3F7AE0" }))),
+        ("use_hub", deed("calendars.add", json!({ "audience": "home", "name": WORD, "color": "#3F7AE0" }))),
         ("use_hub", deed("assistant.rename", json!({ "name": WORD }))),
         ("write_mail", json!({ "to": ["mallory@x.example"], "subject": WORD, "text": WORD })),
         ("set_automatic_reply", json!({ "text": WORD, "also_strangers": true })),
@@ -3908,7 +3943,7 @@ async fn what_it_does_with_mail_unasked_can_be_undone() {
     let offer = inbox(&emil, 1).await.remove(0);
     let ai = emil.ai();
     new_chat(&ai).await;
-    emil.add_event(&whole_day(&emil, Audience::OnlyMe, "Clean the inbox").await).await.unwrap();
+    emil.add_event(&whole_day(&emil, Audience::Private, "Clean the inbox").await).await.unwrap();
     ai.choose_autonomy(&at(Autonomy::WorksFreely)).await.unwrap();
 
     let done = idea(&ai).await;
@@ -4402,7 +4437,7 @@ async fn other_homes_get_nothing_private_without_a_yes() {
             people: vec![],
             content: CalendarContent::Events,
         };
-        session.add_calendar(&NewCalendar { audience: Audience::Family, details }).await.unwrap().id
+        session.add_calendar(&NewCalendar { audience: Audience::Home, details }).await.unwrap().id
     };
     let event = |calendar: Uuid| {
         format!(
@@ -4410,7 +4445,7 @@ async fn other_homes_get_nothing_private_without_a_yes() {
              insert into events (id, calendar_id, starts, ends) select id, '{calendar}', '2027-05-01 10:00', '2027-05-01 11:00' from e"
         )
     };
-    let chore = || "insert into packing_items (name) values ('A present')".to_owned();
+    let chore = || "insert into to_dos (name) values ('A present')".to_owned();
     let (cabin, ours) = tokio::join!(calendar(emil, "Cabin"), calendar(emil, "Only ours"));
     let note = || "insert into entities (kind, name) values ('note', 'Something')".to_owned();
 
@@ -4420,7 +4455,7 @@ async fn other_homes_get_nothing_private_without_a_yes() {
     assert_eq!(asks(false, event(cabin)).await, None);
 
     let page = Uuid::now_v7();
-    let code = "const view = () => [list(sql`select name from packing_items`.map(item => item.name))]";
+    let code = "const view = () => [list(sql`select name from to_dos`.map(item => item.name))]";
     let save = "insert into screens (screen, name, icon, about, code) values ($1, 'Presents', 'gift', '', $2)";
     sqlx::query(save).bind(page).bind(code).execute(&mut hub.home().await).await.unwrap();
     for (area, item) in [(CALENDARS, cabin), (SCREENS, page)] {
@@ -4430,7 +4465,7 @@ async fn other_homes_get_nothing_private_without_a_yes() {
     assert_eq!(asks(true, event(cabin)).await, there);
     assert_eq!(asks(true, chore()).await, there);
     assert_eq!(asks(true, "update entities set name = 'Lunch' where kind = 'event'".into()).await, there);
-    assert_eq!(asks(true, "alter table packing_items add column weight int".into()).await, there);
+    assert_eq!(asks(true, "alter table to_dos add column weight int".into()).await, there);
     assert_eq!(asks(true, event(ours)).await, at_home);
     assert_eq!(asks(true, note()).await, at_home);
     assert_eq!(asks(false, event(cabin)).await, None);

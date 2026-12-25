@@ -15,9 +15,9 @@ use axum::{
 use hub_blobs::ByteStream;
 use hub_homes::{FromHome, Homes};
 use hub_protocol::{
-    Album, Bytes, ChangeFile, Deed, Destination, Edit, Face, File, FileDetails, FolderPlace, Found, HomePhotos,
-    InPhotos, KeepPhoto, KeepsOrder, Location, MapArea, NewAlbum, NewFolder, NewTag, NewUpload, PhotoFacts, PhotoSort,
-    Photos, PhotosThere, PreviewSize, Rename, Seen, Space, Tag, Tree, UploadState, WallPhoto, homes::ALBUMS,
+    Album, Audience, Bytes, ChangeFile, Deed, Destination, Edit, Face, File, FileDetails, FolderPlace, Found,
+    HomePhotos, InPhotos, KeepPhoto, KeepsOrder, Location, MapArea, NewAlbum, NewFolder, NewTag, NewUpload, PhotoFacts,
+    PhotoSort, Photos, PhotosThere, PreviewSize, Rename, Seen, Tag, Tree, UploadState, WallPhoto, homes::ALBUMS,
 };
 use hub_web::{ApiError, Gate, SignedIn};
 use jiff::{Timestamp, civil::Date};
@@ -111,7 +111,7 @@ where
 
 #[derive(Deserialize)]
 struct ListQuery {
-    space: Space,
+    space: Audience,
     parent: Option<Uuid>,
     #[serde(default)]
     after: i64,
@@ -198,7 +198,7 @@ async fn create_folder(As(files, me): As, body: Sent<NewFolder>) -> Reply<File> 
 
 #[derive(Deserialize)]
 struct PhotosQuery {
-    space: Option<Space>,
+    space: Option<Audience>,
     before: Option<Timestamp>,
     before_id: Option<Uuid>,
 }
@@ -262,7 +262,7 @@ async fn photos_of(As(files, me): As, Path(person): Path<Uuid>, Query(q): Query<
 
 #[derive(Deserialize)]
 struct SearchQuery {
-    space: Option<Space>,
+    space: Option<Audience>,
     text: String,
     photos: Option<bool>,
 }

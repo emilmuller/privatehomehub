@@ -92,8 +92,8 @@ pub(crate) async fn agenda(stores: &Stores, viewer: Option<Viewer>, request: &Ag
             | CalendarContent::Followed { .. }
             | CalendarContent::Connected { .. }
             | CalendarContent::Shared { .. } => match calendar.audience {
-                hub_protocol::calendar::Audience::Family => family.push(id),
-                hub_protocol::calendar::Audience::OnlyMe => private.push(id),
+                hub_protocol::Audience::Home => family.push(id),
+                hub_protocol::Audience::Private => private.push(id),
             },
             CalendarContent::SpecialDays { days } => agenda.occurrences.extend(special_days(id, days, &window)),
             CalendarContent::Holidays { country, region, kind } => {

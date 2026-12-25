@@ -156,8 +156,16 @@ impl BackupsPage {
             return (Icon::Download, true, "Restoring your files", text);
         }
         if overview.lost > 0 {
-            let text = "The originals are damaged or missing. If a backup has them, you can restore them.";
-            return (Icon::Warning, false, "Some files are damaged", format!("{}. {text}", files(overview.lost)));
+            let text = match overview.backups.iter().any(|it| it.frozen) {
+                true => "A backup may have them.",
+                false => "No connected backup has them. If you have another disk with a backup, connect it.",
+            };
+            return (
+                Icon::Warning,
+                false,
+                "Some files are damaged or missing",
+                format!("{}. {text}", files(overview.lost)),
+            );
         }
         if troubled {
             let text = "Your files are fine, but a backup isn't up to date. See below.";

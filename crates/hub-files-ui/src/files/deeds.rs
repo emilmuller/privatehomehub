@@ -11,7 +11,7 @@ use gpui_kit::{
 use hub_app::{Account, DraggedFiles, ToShare, ask_folder, can_undo, failure, gone, hide_shared, online, open, share};
 use hub_client::{
     Error, Session,
-    protocol::{ChangeFile, Destination, File, FileKind, NewFolder, Space, homes::FILES},
+    protocol::{Audience, ChangeFile, Destination, File, FileKind, NewFolder, homes::FILES},
 };
 use hub_ui::{ActiveStyle, Button, Icon, Kind, Picked, StyledText, close_dialog, dialog_buttons, is_text, open_dialog};
 use uuid::Uuid;
@@ -221,7 +221,7 @@ impl Explorer {
         }
         // Only who added something can take it away from the others.
         let me = cx.global::<Account>().me.user_id;
-        let share = match files.iter().any(|file| file.space == Space::Household) {
+        let share = match files.iter().any(|file| file.space == Audience::Home) {
             false => Some(Deed::Share),
             true => files.iter().all(|file| file.uploaded_by == me).then_some(Deed::Hide),
         };
@@ -350,8 +350,8 @@ impl Explorer {
             (Deed::About, _) => self.habits.update(cx, |habits, cx| habits.set_aside(true, cx)),
             (Deed::Save, _) => self.save(files.to_vec(), window, cx),
             (Deed::Cut | Deed::Copy, _) => self.hold(files, deed == Deed::Cut, cx),
-            (Deed::Share, _) => self.put(files, Target { space: Space::Household, folder: None }, false, cx),
-            (Deed::Hide, _) => self.put(files, Target { space: Space::Private, folder: None }, false, cx),
+            (Deed::Share, _) => self.put(files, Target { space: Audience::Home, folder: None }, false, cx),
+            (Deed::Hide, _) => self.put(files, Target { space: Audience::Private, folder: None }, false, cx),
             (Deed::Lend, [file, ..]) => share(ToShare::new(FILES, file.id, file.name.clone()), window, cx),
             (Deed::Dismiss, _) => {
                 self.choose_next(files, cx);
@@ -688,6 +688,7 @@ impl Explorer {
             let folder = std::env::temp_dir().join(format!("homehub-paste-{}", Uuid::new_v4()));
             let path = folder.join(format!("Image {now}.{ending}"));
             let kept = async {
+                #[cfg_attr(not(unix), expect(unused_mut))]
                 let mut private = tokio::fs::DirBuilder::new();
                 #[cfg(unix)]
                 private.mode(0o700);

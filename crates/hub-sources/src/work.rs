@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use futures::{StreamExt, TryStreamExt, stream};
 use hub_files::{FilesError, Viewer};
-use hub_protocol::{History, NewUpload, Space};
+use hub_protocol::{Audience, History, NewUpload};
 use serde_json::Value;
 use tokio::sync::mpsc;
 use uuid::Uuid;
@@ -164,7 +164,7 @@ impl Sources {
     ) -> Result<Option<Uuid>, Trouble> {
         let content = service.content(file).await?;
         let new = NewUpload {
-            space: Space::Private,
+            space: Audience::Private,
             parent: None,
             name: name.into(),
             mime: content.mime,

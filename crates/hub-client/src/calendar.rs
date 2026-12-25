@@ -1,5 +1,5 @@
 use hub_protocol::{
-    Location,
+    Audience, Location,
     accounts::{FinishSignIn, NewAccount, Registration, Service},
     calendar::*,
 };

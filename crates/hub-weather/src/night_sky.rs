@@ -8,7 +8,8 @@ use std::{
 use hub_astronomy::{Kind, Place, SkyEvent};
 use hub_calendar::{Answer, Asked, Provided, Provider};
 use hub_protocol::{
-    calendar::{Audience, Look, OptionKind, ProviderAbout, ProviderOption, When},
+    Audience,
+    calendar::{Look, OptionKind, ProviderAbout, ProviderOption, When},
     weather::Forecast,
 };
 use jiff::{SignedDuration, Timestamp, ToSpan, civil::Date};
@@ -85,7 +86,8 @@ impl Provider for NightSky {
             about: "Eclipses, meteor showers and planets visible from your home".into(),
             icon: "🔭".into(),
             options,
-            offer: Some(Audience::Family),
+            offer: Some(Audience::Home),
+            to_add: None,
         };
         Box::pin(async move { Ok(vec![about]) })
     }

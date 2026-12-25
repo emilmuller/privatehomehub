@@ -5,7 +5,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, Context, Hsla, Role, SharedString, Window, div, px};
 use hub_app::HomeLocation;
 use hub_calendar_ui::{open_event, when};
-use hub_client::protocol::{MapPlace, calendar::Audience};
+use hub_client::protocol::{Audience, MapPlace};
 use hub_map::Spot;
 use hub_ui::{
     ActiveStyle, Button, Edge, Field, Icon, Kind, Notice, Picked, Side, StyledText, Tone, menu, progress_ring, region,
@@ -241,7 +241,7 @@ impl MapPage {
             Picked::from("Only me").icon(Icon::Lock).note("Private"),
         ];
         menu("save-menu", button, Anchor::TopLeft, who, move |index, _, cx| {
-            let audience = if index == 0 { Audience::Family } else { Audience::OnlyMe };
+            let audience = if index == 0 { Audience::Home } else { Audience::Private };
             let _ = this.update(cx, |this, cx| this.save(audience, cx));
         })
         .into_any_element()
@@ -257,7 +257,7 @@ impl MapPage {
         let saved = self.saved.ready().map(Vec::as_slice).unwrap_or_default();
         let items = saved.iter().enumerate().map(|(number, saved)| {
             let place = saved.clone();
-            let is_mine = saved.audience == Audience::OnlyMe;
+            let is_mine = saved.audience == Audience::Private;
             let icon = if is_mine { Icon::Lock } else { Icon::Named("bookmark") };
             side_item(("saved", number), icon, saved.place.name.clone(), None, false, cx)
                 .on_click(cx.listener(move |this, _, window, cx| this.choose_saved(&place, window, cx)))

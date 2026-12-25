@@ -5,21 +5,20 @@ use std::{fs, path::Path};
 
 use hub_client::{
     OldChatWriter, OldMessage, Session,
-    protocol::{
-        Space,
-        wiki::{SaveWikiPage, WikiOf},
-    },
+    protocol::{Audience, wiki::SaveWikiPage},
 };
 use jiff::{SignedDuration, Timestamp};
 
 use crate::family::Family;
 
 pub async fn keep(family: &Family, scratch: &Path) -> anyhow::Result<()> {
-    let boiler = "- Serviced every May by Lars from Varme & Vann\n- The valve is behind the white panel in the cellar";
-    know(&family.bob, WikiOf::Home, "Boiler", "How to look after the boiler", boiler).await?;
-    let mia = "- Emma's best friend since first grade\n- Can't have strawberries, she gets a rash";
-    know(&family.alice, WikiOf::Home, "Mia", "Emma's best friend", mia).await?;
-    know(&family.bob, WikiOf::Mine, "Presents", "Ideas for presents", "- Alice looks at the red kayak a lot").await?;
+    // The keeper of the wiki makes pages of its own later, so these are about something else.
+    let garden = "- Lars from Trær & Hage prunes the apple tree every March\n- The tap for the hose is behind the shed";
+    know(&family.bob, Audience::Home, "Garden", "How to look after the garden", garden).await?;
+    let nora = "- Emma's piano teacher since first grade\n- Comes on Wednesdays, and is afraid of dogs";
+    know(&family.alice, Audience::Home, "Nora", "Emma's piano teacher", nora).await?;
+    know(&family.bob, Audience::Private, "Presents", "Ideas for presents", "- Alice looks at the red kayak a lot")
+        .await?;
 
     fs::create_dir_all(scratch)?;
     for (session, name, text) in [
@@ -30,7 +29,7 @@ pub async fn keep(family: &Family, scratch: &Path) -> anyhow::Result<()> {
     ] {
         let path = scratch.join(name);
         fs::write(&path, text)?;
-        session.upload(&path, Space::Private, None, |_| {}).await?;
+        session.upload(&path, Audience::Private, None, |_| {}).await?;
         fs::remove_file(&path)?;
     }
 
@@ -56,7 +55,7 @@ pub async fn keep(family: &Family, scratch: &Path) -> anyhow::Result<()> {
     Ok(family.rose.save_old_chat(&mut chat, true).await?)
 }
 
-async fn know(session: &Session, of: WikiOf, name: &str, about: &str, text: &str) -> anyhow::Result<()> {
+async fn know(session: &Session, of: Audience, name: &str, about: &str, text: &str) -> anyhow::Result<()> {
     let page = SaveWikiPage {
         of,
         id: None,

@@ -6,7 +6,8 @@ use std::time::Duration;
 use hub_client::{
     Session,
     protocol::{
-        calendar::{Audience, When},
+        Audience,
+        calendar::When,
         customize::Arrangement,
         screens::{Look, Screen, Subject, Touch},
     },
@@ -36,7 +37,7 @@ async fn event(who: &Session, title: &str, day: Date, from: i8, to: i8) -> anyho
         time_zone: TIME_ZONE.into(),
         end_time_zone: None,
     };
-    event_at(who, Audience::Family, title, "", when).await
+    event_at(who, Audience::Home, title, "", when).await
 }
 
 /// The first event with this title.
@@ -135,7 +136,7 @@ async fn follows_a_rule(world: &mut World) -> anyhow::Result<()> {
     // Nobody waits longer than this for something automatic.
     for _ in 0..30 {
         tokio::time::sleep(Duration::from_secs(3)).await;
-        let chores = world.home_tables().await?.remove("public.chores").unwrap_or_default();
+        let chores = world.home_tables().await?.remove("public.to_dos").unwrap_or_default();
         found = chores.into_iter().filter(|chore| says(&chore.to_string(), "football kit")).collect();
         if !found.is_empty() {
             break;

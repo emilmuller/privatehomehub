@@ -23,5 +23,9 @@ tokio.workspace = true
 tracing.workspace = true
 uuid.workspace = true
 
+[dev-dependencies]
+anyhow.workspace = true
+hub-ai.workspace = true
+
 [lints]
 workspace = true

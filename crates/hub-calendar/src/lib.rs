@@ -31,10 +31,11 @@ use hub_homes::{Homes, HomesError};
 use hub_internet::Internet;
 use hub_live::Live;
 use hub_protocol::{
+    Audience,
     calendar::{
-        Agenda, AgendaRequest, Audience, Calendar, CalendarContent, CalendarDetails, DeleteEvent, EditCalendar,
-        EditEvent, Event, EventDetails, EventDraft, NewCalendar, PreviewRepeat, ProviderAbout, ReadText, RepeatPreview,
-        SpecialDay, TouchProvided,
+        Agenda, AgendaRequest, Calendar, CalendarContent, CalendarDetails, DeleteEvent, EditCalendar, EditEvent, Event,
+        EventDetails, EventDraft, NewCalendar, PreviewRepeat, ProviderAbout, ReadText, RepeatPreview, SpecialDay,
+        TouchProvided,
     },
     colors,
 };
@@ -104,8 +105,8 @@ struct Stores {
 impl Stores {
     fn of(&self, audience: Audience) -> &Store {
         match audience {
-            Audience::Family => &self.family,
-            Audience::OnlyMe => &self.private,
+            Audience::Home => &self.family,
+            Audience::Private => &self.private,
         }
     }
 
@@ -175,12 +176,12 @@ pub struct Own {
 /// Looks through all calendars of the family, and the private ones too if they are to be shown.
 pub async fn overview(family: Home, own: Own, providers: Providers, mut request: AgendaRequest) -> Result<Overview> {
     let stores = Stores {
-        family: Store::open(family, Audience::Family).await?,
-        private: Store::open(own.home, Audience::OnlyMe).await?,
+        family: Store::open(family, Audience::Home).await?,
+        private: Store::open(own.home, Audience::Private).await?,
         providers,
     };
     let mut calendars = stores.calendars().await?;
-    calendars.retain(|calendar| own.is_shown || calendar.audience == Audience::Family);
+    calendars.retain(|calendar| own.is_shown || calendar.audience == Audience::Home);
     let is_there = |id: &Uuid| calendars.iter().any(|calendar| calendar.id == *id);
     if let Some(unknown) = request.calendars.iter().find(|id| !is_there(id)) {
         return invalid(format!("There is no calendar {unknown}"));
@@ -233,8 +234,8 @@ impl Calendars {
     async fn stores(&self, viewer: Viewer) -> Result<Stores> {
         let private = self.private.open(viewer.user).await?.home;
         Ok(Stores {
-            family: Store::open(self.family.clone(), Audience::Family).await?,
-            private: Store::open(private, Audience::OnlyMe).await?,
+            family: Store::open(self.family.clone(), Audience::Home).await?,
+            private: Store::open(private, Audience::Private).await?,
             providers: self.providers.clone(),
         })
     }
@@ -244,7 +245,7 @@ impl Calendars {
         let (offers, silent) = self.providers.about(viewer.user).await;
         for (offer, audience) in offers.iter().filter_map(|about| Some((about, about.offer?))) {
             let store = stores.of(audience);
-            if store.is_first_offer(&offer.id).await? {
+            if store.is_first_offer(&offer.id, &offer.name).await? {
                 let there = stores.calendars().await?;
                 let details = CalendarDetails {
                     name: offer.name.clone(),
@@ -265,17 +266,24 @@ impl Calendars {
             }
             _ => true,
         });
+        for calendar in &mut calendars {
+            if let CalendarContent::Provided { by, .. } = &calendar.details.content {
+                calendar.to_add = offers.iter().find(|about| about.id == *by).and_then(|about| about.to_add.clone());
+            }
+        }
         Ok(calendars)
     }
 
-    /// Ticks off or moves something that another part of the hub put into this calendar.
+    /// Ticks off, moves or adds something in a calendar that another part of the hub fills.
     pub async fn touch(&self, viewer: Viewer, calendar: Uuid, touch: TouchProvided) -> Result<()> {
         let calendar = self.stores(viewer).await?.calendar(calendar).await?;
         let CalendarContent::Provided { by, .. } = calendar.details.content else {
             return invalid("In this calendar, only events can be changed");
         };
         let zone = hub_dates::time_zone(&touch.time_zone)?;
-        self.providers.touch(&Touched { viewer, by, with: touch.with, when: touch.when, zone }).await
+        self.providers
+            .touch(&Touched { viewer, by, with: touch.with, title: touch.title, when: touch.when, zone })
+            .await
     }
 
     pub async fn add_calendar(&self, viewer: Viewer, new: NewCalendar) -> Result<Calendar> {
@@ -290,7 +298,7 @@ impl Calendars {
         let (details, found) = self.read_first(None, new.details).await?;
         self.check_provider(&details.content)?;
         let mut details = check_calendar(details)?;
-        if new.audience == Audience::Family && details.people.is_empty() && details.content.has_events() {
+        if new.audience == Audience::Home && details.people.is_empty() && details.content.has_events() {
             details.people = named_in(&details.name, &store.known_people().await?);
         }
         let calendar = store.add_calendar(details).await?;

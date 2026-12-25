@@ -9,7 +9,7 @@ use std::{
 
 use futures::TryStreamExt;
 use hub_index::Only;
-use hub_protocol::{File, Found, Space};
+use hub_protocol::{Audience, File, Found};
 use hub_search::Folded;
 use hub_vision::{Faces, Kind, Vector, Vision};
 use jiff_sqlx::ToSqlx;
@@ -174,7 +174,7 @@ impl Files {
     pub async fn search(
         &self,
         viewer: &Viewer,
-        space: Option<Space>,
+        space: Option<Audience>,
         text: &str,
         photos: Option<bool>,
     ) -> Result<Found> {

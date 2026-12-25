@@ -44,14 +44,14 @@ use std::{
 use hub_index::{Audience, Index, Reader};
 use hub_live::{Live, To};
 use hub_postgres::{AccountDatabase, AccountDatabases, PerAccount};
-use hub_protocol::wiki::WikiOf;
+use hub_protocol as protocol;
 use sqlx::PgPool;
 use tokio::sync::broadcast;
 use uuid::Uuid;
 
 pub use check::says;
 pub use finds::{MEMOS, PAGES, add_to};
-pub use keeper::{Cite, Due, Evidence, Step, Write, Written};
+pub use keeper::{Cite, Due, Evidence, Place, Step, Write, Written};
 pub use mind::{InMind, Open};
 pub use page::Sight;
 pub use person::Person;
@@ -161,10 +161,10 @@ impl Wikis {
         Ok(self.wiki_of(own))
     }
 
-    pub async fn of(&self, of: WikiOf, user: Uuid) -> Result<Wiki> {
+    pub async fn of(&self, of: protocol::Audience, user: Uuid) -> Result<Wiki> {
         match of {
-            WikiOf::Home => Ok(self.home()),
-            WikiOf::Mine => self.mine(user).await,
+            protocol::Audience::Home => Ok(self.home()),
+            protocol::Audience::Private => self.mine(user).await,
         }
     }
 
@@ -240,8 +240,8 @@ impl Wikis {
 
 impl Wiki {
     /// How whoever reads it calls it.
-    fn of(&self) -> WikiOf {
-        if self.audience == Audience::Home { WikiOf::Home } else { WikiOf::Mine }
+    fn of(&self) -> protocol::Audience {
+        if self.audience == Audience::Home { protocol::Audience::Home } else { protocol::Audience::Private }
     }
 
     fn index(&self) -> &Index {

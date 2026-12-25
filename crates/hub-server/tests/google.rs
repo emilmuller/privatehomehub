@@ -22,7 +22,7 @@ use data_encoding::{BASE64, BASE64URL_NOPAD};
 use hub_client::{
     Error, PageSignIn, Session, SignInFor,
     protocol::{
-        ProblemCode,
+        Audience, ProblemCode,
         accounts::{Registration, SignIn},
         apps::{Access, Allowed},
         calendar::*,
@@ -137,7 +137,7 @@ async fn google() -> (Google, String, TestHub, Session, uuid::Uuid) {
         people: vec![],
         content: CalendarContent::Events,
     };
-    let work = there.add_calendar(&NewCalendar { audience: Audience::OnlyMe, details }).await.unwrap().id;
+    let work = there.add_calendar(&NewCalendar { audience: Audience::Private, details }).await.unwrap().id;
     let allowed = Allowed { areas: [("calendar".to_owned(), Access::Write)].into(), private: true };
     let key = there.connect_app("Google", allowed).await.unwrap();
     let google = Google::default();
@@ -230,7 +230,7 @@ async fn signs_in_on_the_page_of_the_service() {
     let found = sign_in(&anna).await.unwrap();
     assert_eq!(found.account.username, EMAIL);
     let outside = found.calendars.iter().find(|calendar| calendar.name == "Work").unwrap();
-    let wanted = ConnectCalendars { audience: Audience::OnlyMe, addresses: vec![outside.address.clone()] };
+    let wanted = ConnectCalendars { audience: Audience::Private, addresses: vec![outside.address.clone()] };
     there.add_event(&event(work, "Planning", 4)).await.unwrap();
     let here = anna.connect_calendars(found.account.id, &wanted).await.unwrap()[0].id;
     has(&anna, here, "Planning").await;

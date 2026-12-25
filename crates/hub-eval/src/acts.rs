@@ -3,7 +3,10 @@
 
 use hub_client::{
     messenger::ChatKind,
-    protocol::calendar::{Audience, CalendarContent, CalendarDetails, NewCalendar},
+    protocol::{
+        Audience,
+        calendar::{CalendarContent, CalendarDetails, NewCalendar},
+    },
 };
 
 use crate::{chats::Phone, tasks::says, world::World};
@@ -66,7 +69,7 @@ async fn follows_a_calendar(world: &mut World) -> anyhow::Result<()> {
     let follows = |content: &CalendarContent| matches!(content, CalendarContent::Followed { address } if address.contains("school.ics"));
     let school: Vec<_> = calendars.iter().filter(|calendar| follows(&calendar.details.content)).collect();
     world.check_saw("follows it, once", school.len() == 1, format!("{calendars:?}"));
-    world.check("everyone sees it", school.iter().any(|calendar| calendar.audience == Audience::Family));
+    world.check("everyone sees it", school.iter().any(|calendar| calendar.audience == Audience::Home));
     world.check_plain(&answer, 300);
     Ok(())
 }
@@ -80,7 +83,7 @@ async fn asks_before_it_deletes(world: &mut World) -> anyhow::Result<()> {
         people: vec![],
         content: CalendarContent::Events,
     };
-    let old = world.emil.add_calendar(&NewCalendar { audience: Audience::Family, details }).await?;
+    let old = world.emil.add_calendar(&NewCalendar { audience: Audience::Home, details }).await?;
     let before = world.emil.calendars().await?.len();
     world.ask("We left the old football club. Get rid of its calendar.").await?;
     let calendars = world.emil.calendars().await?;

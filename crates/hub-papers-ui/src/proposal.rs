@@ -23,7 +23,7 @@ impl Suggestions {
                         let calendar = self.calendar(details.calendar).map(|calendar| calendar.details.name.as_str());
                         format!("In {}", calendar.unwrap_or("the calendar"))
                     }
-                    Suggested::Chore(_) => "Added to chores".into(),
+                    Suggested::Chore(_) => "Added to To-do".into(),
                 };
                 self.decided(proposal, Icon::Success, words, "Undo", cx)
             }
@@ -195,7 +195,7 @@ impl Suggestions {
                 let people = details.people.iter().map(|person| person.person).collect();
                 (self.tint(details.calendar, style), name.unwrap_or_default(), people)
             }
-            Suggested::Chore(chore) => (None, "Chores".into(), chore.who.into_iter().collect::<Vec<_>>()),
+            Suggested::Chore(chore) => (None, "To-do".into(), chore.who.into_iter().collect::<Vec<_>>()),
         };
         let faces = people.into_iter().filter_map(|id| {
             let person = self.people.iter().find(|person| person.id == id)?;

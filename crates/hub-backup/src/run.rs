@@ -152,7 +152,7 @@ impl Backups {
         // Something that was deleted while this ran is not lost.
         let still: HashSet<BlobId> = self.inventory().await?.blobs.into_iter().map(|blob| blob.id).collect();
         home.broken.retain(|id| still.contains(id));
-        if !home.broken.is_empty() {
+        if is_done && !home.broken.is_empty() {
             tracing::error!("{} files are damaged or missing", home.broken.len());
         }
         {

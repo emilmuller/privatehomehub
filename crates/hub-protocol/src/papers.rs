@@ -4,7 +4,7 @@ use jiff::{Timestamp, civil::Date};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{Bytes, Space, calendar::EventDetails, notices::Thing};
+use crate::{Audience, Bytes, calendar::EventDetails, notices::Thing};
 
 /// Something that somebody handed to the hub to sort. It belongs to that person alone.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -44,7 +44,7 @@ impl Paper {
 
     /// Whether everybody at home can open the originals.
     pub fn is_shared(&self) -> bool {
-        !self.originals.is_empty() && self.originals.iter().all(|original| original.space == Space::Household)
+        !self.originals.is_empty() && self.originals.iter().all(|original| original.space == Audience::Home)
     }
 }
 
@@ -66,7 +66,7 @@ pub struct Original {
     pub file: Uuid,
     pub name: String,
     pub mime: String,
-    pub space: Space,
+    pub space: Audience,
 }
 
 /// What the hub looks at when it reads a paper, whatever kind of file it is.

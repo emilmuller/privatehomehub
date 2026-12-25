@@ -2,7 +2,7 @@ use std::{collections::HashSet, ops::Range};
 
 use futures::StreamExt;
 use hub_blobs::{BlobId, ByteStream};
-use hub_protocol::{ChangeFile, Destination, File, FileKind, FolderPlace, NewFolder, PreviewSize, Seen, Space};
+use hub_protocol::{Audience, ChangeFile, Destination, File, FileKind, FolderPlace, NewFolder, PreviewSize, Seen};
 use jiff::Timestamp;
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use sqlx::{PgConnection, types::Json};
@@ -172,13 +172,13 @@ impl Files {
     /// What is in a folder, folders first. Photos and videos that are in no folder are left out at the top: there can be
     /// a whole life of them, and [`wall`](Self::wall) is their place.
     /// What other homes share is at the top too, after everything of this home.
-    pub async fn list(&self, viewer: &Viewer, space: Space, parent: Option<Uuid>, after: i64) -> Result<Vec<File>> {
+    pub async fn list(&self, viewer: &Viewer, space: Audience, parent: Option<Uuid>, after: i64) -> Result<Vec<File>> {
         let items = self.items_in(viewer, space, parent, after).await?;
         let is_last = items.len() < PAGE as usize;
         let until = after.max(0) + items.len() as i64;
         let mut files: Vec<File> = items.into_iter().map(|item| item.show(viewer)).collect();
         match parent {
-            None if is_last && space == Space::Household => {
+            None if is_last && space == Audience::Home => {
                 let ours: i64 = sqlx::query_scalar(
                     "select count(*) from items where audience = $1 and parent is null and trashed_at is null
                      and kind not in ('photo', 'video')",
@@ -201,7 +201,7 @@ impl Files {
     pub(crate) async fn items_in(
         &self,
         viewer: &Viewer,
-        space: Space,
+        space: Audience,
         parent: Option<Uuid>,
         after: i64,
     ) -> Result<Vec<Item>> {
@@ -252,7 +252,7 @@ impl Files {
     pub async fn photos(
         &self,
         viewer: &Viewer,
-        space: Option<Space>,
+        space: Option<Audience>,
         before: Option<(Timestamp, Uuid)>,
     ) -> Result<Vec<File>> {
         let audiences = match space {
@@ -381,7 +381,7 @@ impl Files {
                 .await?;
             return Ok(());
         }
-        if to.space == Space::Private && inside.iter().any(|i| i.uploaded_by != viewer.user) {
+        if to.space == Audience::Private && inside.iter().any(|i| i.uploaded_by != viewer.user) {
             return Err(FilesError::NotAllowed("Only the person who added this can make it private"));
         }
 

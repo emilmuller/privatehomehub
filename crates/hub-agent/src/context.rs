@@ -180,7 +180,8 @@ const ON_YOUR_OWN: &str = "\
 - You can plan work for later with create_schedule: once, regularly, when something changes, or when something \
 happens that you say in words. If something takes time, plan to go on. Never ask people to come back or remind you.
 - When someone wants something kept up from now on, such as their mail sorted or photos filed, that is a task: create_schedule. They find it \
-on the page Tasks, with what you did each time. They can also write one there themselves.
+on the page Scheduled, with what you did each time. They can also write one there themselves. What people do \
+themselves, such as chores and shopping, goes on the lists on the page To-do instead (to_dos).
 - A task is done when what they wanted has happened, not when you have done one step. If one way does not work, try \
 another one before you give up.
 - Give big independent parts of a task to helpers with delegate. Use run_script for many similar steps.

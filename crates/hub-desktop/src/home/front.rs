@@ -1,7 +1,7 @@
 //! What is on Home right now. The hub chooses it, see `hub-front`.
 //!
 //! Nothing moves while somebody looks at it. What the hub chose in the meantime waits until they look away, unless it is
-//! urgent, or they changed something by hand. Only what is no longer true goes at once.
+//! urgent, or they changed something by hand. Only what is no longer true goes at once, and comes back if it is again.
 
 use std::time::{Duration, Instant};
 
@@ -22,11 +22,17 @@ pub struct Front {
     shown: Option<HomePage>,
     /// What the hub chose while somebody was looking.
     next: Option<HomePage>,
+    /// What went away while they were looking, and where it was.
+    gone: Vec<(usize, HomePlaced)>,
+    /// Counts how often everything could find another place, because nobody was looking.
+    turn: usize,
     /// Whether a window with Home is in front.
     is_open: bool,
     touched: Instant,
     /// The answers up to this one do not know yet what somebody just changed.
     changed: u64,
+    /// Whether they want the hub to choose again.
+    anew: bool,
     asked: u64,
     answered: u64,
     /// Where something is while somebody drags it.
@@ -69,9 +75,12 @@ impl Front {
         let mut front = Self {
             shown: None,
             next: None,
+            gone: Vec::new(),
+            turn: 0,
             is_open: false,
             touched: Instant::now(),
             changed: 0,
+            anew: false,
             asked: 0,
             answered: 0,
             carried: None,
@@ -99,11 +108,11 @@ impl Front {
         if number < self.answered || number <= self.changed {
             return;
         }
-        let is_by_hand = std::mem::take(&mut self.changed) > 0;
         self.answered = number;
+        let is_watched = self.is_watched() && !std::mem::take(&mut self.anew);
         let new = match &self.shown {
-            Some(shown) if self.is_watched() && !is_by_hand => {
-                let new = meanwhile(shown, &page);
+            Some(shown) if is_watched => {
+                let new = meanwhile(shown, &self.gone, &page);
                 self.next = Some(page);
                 new
             }
@@ -113,9 +122,21 @@ impl Front {
             }
         };
         if self.shown.as_ref() != Some(&new) {
-            self.shown = Some(new);
-            cx.notify();
+            self.show(new, is_watched, cx);
         }
+    }
+
+    fn show(&mut self, new: HomePage, is_watched: bool, cx: &mut Context<Self>) {
+        let old = self.shown.replace(new).filter(|_| is_watched);
+        if old.is_none() {
+            self.turn += 1;
+            self.gone.clear();
+        }
+        self.gone.extend(old.into_iter().flat_map(|page| page.things).enumerate());
+        let shown = self.shown.iter().flat_map(|page| &page.things);
+        let shown: Vec<&HomeThing> = shown.map(|placed| &placed.thing).collect();
+        self.gone.retain(|(_, placed)| !shown.contains(&&placed.thing));
+        cx.notify();
     }
 
     fn is_watched(&self) -> bool {
@@ -127,8 +148,7 @@ impl Front {
         if !self.is_watched()
             && let Some(next) = self.next.take()
         {
-            self.shown = Some(next);
-            cx.notify();
+            self.show(next, false, cx);
         }
     }
 
@@ -146,6 +166,11 @@ impl Front {
 
     pub fn page(&self) -> Option<&HomePage> {
         self.shown.as_ref()
+    }
+
+    /// While this is the same, nothing goes to another column by itself.
+    pub fn turn(&self) -> usize {
+        self.turn
     }
 
     /// What is on the page, with what somebody drags in the place where it would stay.
@@ -179,12 +204,12 @@ impl Front {
         }
         let is_hidden = wish.show == Some(false);
         let name = self.name(&thing);
-        if let Some(page) = &mut self.shown {
-            obey(page, &thing, wish);
+        if let Some(mut page) = self.shown.clone() {
+            obey(&mut page, &thing, wish);
+            self.show(page, true, cx);
         }
         self.next = None;
         self.changed = self.asked;
-        cx.notify();
         let (new, old) = (HomeWish { thing: thing.clone(), wish }, HomeWish { thing, wish: before });
         let session = Account::session(cx);
         let answer = online(cx, async move { session.want_on_home(&new).await });
@@ -217,7 +242,7 @@ impl Front {
         if let Some(page) = &mut self.shown {
             page.automatic = automatic;
         }
-        self.changed = self.asked;
+        (self.changed, self.anew) = (self.asked, true);
         cx.notify();
         let session = Account::session(cx);
         let answer = online(cx, async move { session.set_home_automatic(automatic).await });
@@ -285,20 +310,32 @@ fn obey(page: &mut HomePage, thing: &HomeThing, wish: Wish) {
     }
 }
 
-/// What changes while somebody is looking: what is no longer there goes, and what cannot wait comes. Everything else
-/// keeps its place and its size.
-fn meanwhile(shown: &HomePage, new: &HomePage) -> HomePage {
-    let of = |thing: &HomeThing| new.things.iter().find(|placed| placed.thing == *thing);
-    let exists = |thing: &HomeThing| of(thing).is_some() || new.others.iter().any(|other| other.thing == *thing);
-    let mut things: Vec<HomePlaced> = shown
-        .things
-        .iter()
-        .filter(|placed| exists(&placed.thing))
-        .map(|placed| match of(&placed.thing) {
-            Some(now) => HomePlaced { size: placed.size, ..now.clone() },
-            None => placed.clone(),
-        })
-        .collect();
+/// What changes while somebody is looking: what is no longer there goes, and what cannot wait comes, or what was `gone`
+/// and is there again. Everything else keeps its place and its size, unless somebody decided otherwise, such as with
+/// "Undo".
+fn meanwhile(shown: &HomePage, gone: &[(usize, HomePlaced)], new: &HomePage) -> HomePage {
+    let now = |placed: &HomePlaced| {
+        if let Some(now) = new.things.iter().find(|now| now.thing == placed.thing) {
+            let size = if now.wish == placed.wish { placed.size } else { now.size };
+            return Some(HomePlaced { size, ..now.clone() });
+        }
+        let other = new.others.iter().find(|other| other.thing == placed.thing)?;
+        (other.wish.show != Some(false)).then(|| placed.clone())
+    };
+    let mut things: Vec<HomePlaced> = shown.things.iter().filter_map(now).collect();
+    // The last one that went knows best where it was.
+    for (at, back) in gone.iter().rev().filter_map(|(at, placed)| Some((*at, now(placed)?))) {
+        // Another one can be behind the others by now.
+        if back.size != HomeSize::Background || in_front(&things) == things.len() {
+            things.insert(at.min(things.len()), back);
+        }
+    }
+    for (at, placed) in new.things.iter().enumerate() {
+        let before = shown.things.iter().find(|before| before.thing == placed.thing);
+        if before.is_some_and(|before| before.wish.place != placed.wish.place) {
+            put(&mut things, &placed.thing, at);
+        }
+    }
     let is_new = |placed: &&HomePlaced| placed.urgent && things.iter().all(|there| there.thing != placed.thing);
     // Only what is dangerous takes the whole width, above the welcome. Whatever else is urgent stands beside that.
     let (above, beside): (Vec<HomePlaced>, Vec<HomePlaced>) =
@@ -371,16 +408,41 @@ mod tests {
         );
         let urgent = HomePlaced { urgent: true, ..placed(Notice, Medium) };
         let new = page(vec![placed(Upcoming, Medium), placed(Weather, Large), urgent, placed(Day, Large)], &[Photo]);
-        let now = meanwhile(&shown, &new);
+        let now = meanwhile(&shown, &[], &new);
         // The house has nothing to show any more. The photo was not chosen again, but nothing is wrong with it.
         assert_eq!(kinds(&now), [Day, Notice, Weather, Photo]);
         assert_eq!(now.things[2].size, Small);
         // It comes once.
-        assert_eq!(kinds(&meanwhile(&now, &new)), [Day, Notice, Weather, Photo]);
+        assert_eq!(kinds(&meanwhile(&now, &[], &new)), [Day, Notice, Weather, Photo]);
         let danger = HomePlaced { urgent: true, thing: HomeThing::new(Notice, "smoke"), ..placed(Notice, Large) };
-        let now = meanwhile(&now, &page(vec![danger.clone()], &[Day, Weather, Photo]));
+        let now = meanwhile(&now, &[], &page(vec![danger.clone()], &[Day, Weather, Photo]));
         assert_eq!(kinds(&now), [Notice, Day, Weather, Photo]);
         assert_eq!(now.things[0], danger);
+    }
+
+    #[test]
+    fn undo_counts_at_once() {
+        let mut shown = page(vec![placed(House, Medium), placed(Day, Large), placed(Weather, Small)], &[]);
+        shown.things[0].wish = Wish { place: Some(0), size: Some(Medium), show: None };
+        let new = page(vec![placed(Day, Large), placed(Weather, Medium), placed(House, Small)], &[]);
+        let now = meanwhile(&shown, &[], &new);
+        assert_eq!(kinds(&now), [Day, Weather, House]);
+        assert_eq!((now.things[1].size, now.things[2].size), (Small, Small));
+    }
+
+    #[test]
+    fn what_was_gone_comes_back_where_it_was() {
+        let shown = page(vec![placed(Day, Large), placed(House, Small), placed(Photo, Background)], &[]);
+        let gone = [(1, placed(Weather, Small)), (2, placed(Upcoming, Medium))];
+        // It is there again, whether the hub would choose it now or not.
+        let new = page(vec![placed(Day, Large), placed(Upcoming, Large)], &[House, Weather, Photo]);
+        let now = meanwhile(&shown, &gone, &new);
+        assert_eq!(kinds(&now), [Day, Weather, House, Upcoming, Photo]);
+        assert_eq!(now.things[3].size, Medium);
+        // It is not if somebody hid it.
+        let mut new = page(vec![placed(Day, Large)], &[House, Weather, Photo]);
+        new.others[1].wish.show = Some(false);
+        assert_eq!(kinds(&meanwhile(&shown, &gone, &new)), [Day, House, Photo]);
     }
 
     #[test]

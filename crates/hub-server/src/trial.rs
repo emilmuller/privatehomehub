@@ -52,7 +52,7 @@ const FIRST_QUESTIONS: &[(&str, &[&str])] = &[
         "hub-files",
         &[
             "/folders",
-            "/files?space=household",
+            "/files?space=home",
             "/files?space=private",
             "/files/recent",
             "/files/tree",

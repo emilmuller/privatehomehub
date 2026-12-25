@@ -109,7 +109,7 @@ const DENIALS: &[&str] = &[
 /// Says what is wrong with the line, in words for whoever wrote it.
 pub fn proven(line: &str, grounds: &[Ground]) -> Result<(), String> {
     if grounds.is_empty() {
-        return Err("It has no source. Every line needs one".into());
+        return Err("It has no source. Every line needs one, except headings, which begin with ##".into());
     }
     let mut numbers = HashSet::new();
     let mut has_quote = false;

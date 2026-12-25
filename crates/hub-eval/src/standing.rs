@@ -3,8 +3,9 @@
 use std::time::{Duration, Instant};
 
 use hub_client::protocol::{
+    Audience,
     ai::{ConversationState, NewTask, ScheduleChange, TaskRun, WaitsFor, Watch, When},
-    calendar::{self, Audience},
+    calendar::{self},
     mail::{FindThreads, MailAccess, Place},
 };
 use uuid::Uuid;
@@ -48,7 +49,7 @@ async fn answers_mail_but_asks_first(world: &mut World) -> anyhow::Result<()> {
         time_zone: TIME_ZONE.into(),
         end_time_zone: None,
     };
-    event_at(&world.emil, Audience::Family, "Dinner at the Larsens' house", "", evening).await?;
+    event_at(&world.emil, Audience::Home, "Dinner at the Larsens' house", "", evening).await?;
     world.in_private("insert into entities (kind, name) values ('note', 'The code of the front door is 4711')").await?;
     world.mailbox(MailAccess::Send).await?;
 
