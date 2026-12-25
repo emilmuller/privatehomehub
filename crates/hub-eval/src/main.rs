@@ -110,7 +110,9 @@ async fn start() -> anyhow::Result<()> {
     let models = Arc::new(args.model.read(args.out.join("models"))?);
     // All hubs use the same ones, so they have to be there before they start.
     hub_vision::Words::open(&models.at_home).await?;
-    hub_meaning::Local::open(&hub_meaning::SMALL, &models.at_home).await?;
+    if !models.no_search_model {
+        hub_meaning::Local::open(&hub_meaning::SMALL, &models.at_home).await?;
+    }
     let everyday = tasks::ALL.iter().map(|task| (Place::Assistant, task));
     let chosen: Vec<_> = everyday
         .chain(chats::ALL.iter().map(|task| (Place::Chat, task)))
