@@ -24,6 +24,7 @@ use uuid::Uuid;
 
 use crate::{
     account::{Account, WorksFor, lock},
+    parcels::Parcels,
     work,
 };
 
@@ -41,6 +42,7 @@ pub struct Computers {
     asked: Mutex<HashMap<Uuid, (Uuid, oneshot::Sender<Told>)>>,
     /// Held while a conversation gets a folder.
     pub giving: tokio::sync::Mutex<()>,
+    pub parcels: Parcels,
 }
 
 struct Line {
@@ -206,7 +208,12 @@ impl Account {
         if !self.is_connected(computer) {
             return Err(NotDone::IsOff(name));
         }
-        match self.answer_of(computer, ask, LONGEST).await {
+        // What is large takes its time.
+        let longest = match &ask {
+            Ask::Fetch { parcel, .. } | Ask::Send { parcel, .. } => LONGEST + self.computers.parcels.takes(*parcel),
+            _ => LONGEST,
+        };
+        match self.answer_of(computer, ask, longest).await {
             Some(Told::Well { answer }) => Ok(answer),
             Some(Told::Wrong { why }) => Err(NotDone::Wrong(why)),
             None => Err(NotDone::IsSilent(name)),
@@ -257,7 +264,7 @@ impl Account {
     }
 }
 
-fn understood<T: DeserializeOwned>(answer: Value) -> anyhow::Result<T> {
+pub fn understood<T: DeserializeOwned>(answer: Value) -> anyhow::Result<T> {
     Ok(serde_json::from_value(answer)?)
 }
 

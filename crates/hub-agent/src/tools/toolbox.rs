@@ -14,7 +14,7 @@ use hub_ai::ToolDefinition;
 use hub_protocol::ai::ConversationKind;
 
 use super::{
-    Failure, Job, Output, Tool, Work, ask, browser, computer, data, delegate, element, event, find, house, is_offered,
+    Failure, Job, Output, Tool, Work, ask, browser, carry, computer, data, delegate, element, event, find, house, is_offered,
     letter, library, map, memory, message, offered, page, past, piece, plugin, project, schedule, screen, script,
     skill, whereabouts,
 };
@@ -81,6 +81,8 @@ const GROUPS: &[Group] = &[
             <computer::StopRunning as Job>::NAME,
             <computer::UsePage as Job>::NAME,
             <computer::UseComputer as Job>::NAME,
+            <carry::BringFiles as Job>::NAME,
+            <carry::SaveToHub as Job>::NAME,
         ],
         guides: &[Guide::Making],
         kinds: &[],

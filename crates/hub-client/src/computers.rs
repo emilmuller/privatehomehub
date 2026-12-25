@@ -1,7 +1,7 @@
 //! The computers that the AI can work on, from both sides: what such a computer needs from the hub, and what an app asks
 //! the other computers of the same person for.
 
-use std::time::Duration;
+use std::{path::Path, time::Duration};
 
 use futures::Stream;
 use hub_crypto::{
@@ -10,15 +10,16 @@ use hub_crypto::{
     device::{DeviceKey, DevicePublicKey},
 };
 use hub_protocol::{
-    Bytes, HubInfo, HubKey, Place,
+    Bytes, File, HubInfo, HubKey, Place,
     ai::{
         computer::{ComputerNews, RunningCommand},
-        computers::{Ask, ComputerCall, ComputerEvent, ComputerReady, ComputerResult, KnownComputer, Told},
+        computers::{Ask, ComputerCall, ComputerEvent, ComputerReady, ComputerResult, KeepFile, KnownComputer, Told},
     },
     arrival::{Arrival, Arrive, Arrived, ArrivingComputer, ChooseComputer, ChosenComputer, ShowNumber, WaitToArrive},
 };
-use reqwest::Method;
+use reqwest::{Method, RequestBuilder};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use tokio::io::{AsyncWrite, AsyncWriteExt};
 use uuid::Uuid;
 
 use crate::{Ai, Error, Hub, Session, hub::this_device, line::Line, road::Whereabouts};
@@ -64,6 +65,29 @@ impl Worker {
     /// Something happened here that a conversation should know.
     pub async fn news(&self, conversation: Uuid, news: &ComputerNews) -> Result<(), Error> {
         self.post(&format!("/news/{conversation}"), news).await
+    }
+
+    /// Writes down a file that the hub has for this computer.
+    pub async fn fetch(&self, parcel: Uuid, into: &mut (impl AsyncWrite + Unpin)) -> Result<(), Error> {
+        let path = format!("/ai/computer/parcels/{parcel}");
+        let mut response = self.0.send(true, Method::GET, &path, |request| request).await?;
+        while let Some(bytes) = response.chunk().await? {
+            into.write_all(&bytes).await?;
+        }
+        Ok(into.flush().await?)
+    }
+
+    /// Sends the file that the hub has asked for.
+    pub async fn send(&self, parcel: Uuid, file: &Path) -> Result<(), Error> {
+        let path = format!("/ai/computer/parcels/{parcel}");
+        // It may have to be sent a second time, from the beginning.
+        let open = || std::fs::File::open(file).map(tokio::fs::File::from_std);
+        open()?;
+        let build = |request: RequestBuilder| match open() {
+            Ok(file) => request.body(file),
+            Err(_) => request,
+        };
+        self.0.send(true, Method::PUT, &path, build).await.map(drop)
     }
 
     async fn post<T: DeserializeOwned>(&self, path: &str, body: &impl Serialize) -> Result<T, Error> {
@@ -241,5 +265,10 @@ impl Ai {
     /// words for people why it could not be done.
     pub async fn ask_computer<T: DeserializeOwned>(&self, computer: Uuid, ask: &Ask) -> Result<T, Error> {
         self.post(&format!("/computers/{computer}/ask"), ask).await
+    }
+
+    /// Puts a file that the AI has made on a computer of this person among their own files on the hub.
+    pub async fn keep_file(&self, computer: Uuid, file: &KeepFile) -> Result<File, Error> {
+        self.post(&format!("/computers/{computer}/keep"), file).await
     }
 }

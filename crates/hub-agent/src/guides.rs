@@ -99,7 +99,7 @@ would be sorry to find out later.
 const MAKING: &str = "\
 You have a computer of {person} for this, and a folder there that is only for this conversation. Nobody has to prepare it.
 - run_python draws, calculates and writes files without a question, because it reaches nothing but that folder. Give it \
-data from elsewhere as text in the script.
+data from elsewhere as text in the script, and copy photos and files of the hub there with bring_files.
 - With the other tools you work there like a programmer: run commands, write programs in any language, build websites \
 and look at them.
 - If the work is in a folder that {person} already has or belongs on another computer of theirs, such as an app for the \

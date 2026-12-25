@@ -161,6 +161,12 @@ pub enum Ask {
     ReadFile { folder: String, path: String },
     /// Puts a file into a folder. Answered with what it is called there.
     AddFile { folder: String, name: String, data: Bytes },
+    /// Gets a file from the hub, however large, and puts it into a folder. Answered with what it is called there.
+    Fetch { folder: String, name: String, parcel: Uuid },
+    /// Says what the hub has to know about a file before it takes it. Answered with a [`FileKnown`].
+    Measure { folder: String, path: String },
+    /// Sends a file to the hub, however large. Answered with nothing.
+    Send { folder: String, path: String, parcel: Uuid },
     /// Copies a file from the same computer into a folder, unless it is in there already. Answered with what it is called
     /// there.
     BringIn { folder: String, file: String },
@@ -209,6 +215,22 @@ pub struct FolderThere {
     pub path: String,
     /// Whether somebody already makes something in it.
     pub is_project: bool,
+}
+
+/// A file on one of the person's computers that is about to go to the hub.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileKnown {
+    pub name: String,
+    pub size: u64,
+    /// The BLAKE3 of what is in it.
+    pub content: Bytes,
+}
+
+/// A file from the folder of a conversation that the person wants to have among their own files.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeepFile {
+    pub folder: String,
+    pub path: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

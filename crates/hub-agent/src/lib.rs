@@ -28,6 +28,7 @@ mod knowledge;
 mod mcp;
 mod minutes;
 mod own;
+mod parcels;
 mod people;
 mod post;
 mod previews;
