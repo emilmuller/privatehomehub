@@ -4,7 +4,9 @@
 use hub_protocol::customize::is_spot;
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+use crate::elements::Element;
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Brings {
     /// `view`: a page of its own.
@@ -23,6 +25,9 @@ pub struct Brings {
     pub replaces: Option<String>,
     /// `rules`: what it puts right in the background.
     pub rules: Option<Rules>,
+    /// `draw`: it is an element for other programs, and has none of the above.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub element: Option<Element>,
 }
 
 /// When the hub runs the function that puts things right. It also does so when it starts and when the program is new.
@@ -49,7 +54,7 @@ impl Brings {
     pub(crate) fn guess(code: &str) -> Self {
         let has = |name| crate::defines(code, name);
         Self {
-            page: !has("adds") && !has("rules") || has("view"),
+            page: !has("adds") && !has("rules") && !crate::elements::is_element(code) || has("view"),
             glance: has("glance"),
             calendar: has("calendar"),
             notices: has("notices"),

@@ -14,7 +14,7 @@ use hub_ai::ToolDefinition;
 use hub_protocol::ai::ConversationKind;
 
 use super::{
-    Failure, Job, Output, Tool, Work, ask, browser, carry, computer, data, delegate, event, find, house, is_offered,
+    Failure, Job, Output, Tool, Work, ask, browser, carry, computer, data, delegate, element, event, find, house, is_offered,
     letter, library, map, memory, message, offered, page, past, piece, plugin, project, schedule, screen, script,
     skill, whereabouts,
 };
@@ -49,6 +49,7 @@ impl Group {
 
 /// The groups that decide what the AI is told about the home.
 pub const DATA: &str = "data";
+pub const DESIGN: &str = "design";
 pub const SCREENS: &str = "screens";
 pub const HOUSE: &str = "house";
 pub const PLUGINS: &str = "plugins";
@@ -143,10 +144,19 @@ const GROUPS: &[Group] = &[
         kinds: &[],
     },
     Group {
-        name: "show",
-        about: "a chart, table, list to tick off, event, form, choices or drawing in your answer",
+        // Called like the tool in it.
+        name: piece::SHOW,
+        about: "a chart, table, list to tick off, event, form or choices in your answer",
         tools: &[<piece::Show as Job>::NAME],
         guides: &[],
+        kinds: &[],
+    },
+    Group {
+        name: DESIGN,
+        about: "with show: draw something the way people picture it, such as a boarding pass, a timer, a score or a \
+            seating plan, and save it to use it again",
+        tools: &[<element::PreviewDesign as Job>::NAME, <element::SaveElement as Job>::NAME],
+        guides: &[Guide::Designing],
         kinds: &[],
     },
     Group {

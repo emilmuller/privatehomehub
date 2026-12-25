@@ -488,6 +488,7 @@ async fn put_in(mine: &Mine, id: Uuid, message: NewMessage) -> Result<Queued, Ap
         replaces: message.replaces,
         schedule: None,
         private: false,
+        pressed: message.pressed,
     };
     let letter_id = Books::post(&mut *books.pool.acquire().await?, id, &letter).await?;
     mine.account.show_queue(id).await?;

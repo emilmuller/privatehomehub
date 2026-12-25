@@ -26,6 +26,8 @@ const USUALLY: u32 = 8;
 const MOST: u32 = 200;
 /// With more of them, a line about each has to do.
 const LONG: u32 = 20;
+/// So many are enough to see where to look instead.
+const ELSEWHERE: u32 = 4;
 /// What the index calls a mail.
 const MAIL: &str = "mail";
 
@@ -95,10 +97,20 @@ impl Job for Search {
             is_newest_first: input.newest_first,
             source_for: None,
         };
-        let finds = account.hub.index.search(&reader(work).await?, &find).await?;
+        let reader = reader(work).await?;
+        let mut finds = account.hub.index.search(&reader, &find).await?;
+        let mut text = String::new();
+        // Where something is kept is easy to guess wrong, and then it would seem not to be there at all.
+        let is_elsewhere = finds.finds.is_empty() && input.after == 0 && !find.kinds.is_empty();
+        if is_elsewhere {
+            let others = Find { kinds: Vec::new(), most: most.min(ELSEWHERE), is_long: false, ..find };
+            finds = account.hub.index.search(&reader, &others).await?;
+            if !finds.finds.is_empty() {
+                text += "No results of these kinds. This is what others have:\n";
+            }
+        }
 
         let names = account.groups.names().await?;
-        let mut text = String::new();
         for (n, found) in finds.finds.iter().enumerate() {
             text += &format!("{}. {}\n", input.after as usize + n + 1, line(found, &names, &zone));
             // It has no line breaks, so nothing that somebody wrote can pass for the next hit.
@@ -109,6 +121,8 @@ impl Job for Search {
         let seen = input.after + finds.finds.len() as u32;
         if finds.finds.is_empty() {
             text += if input.after == 0 { "No results." } else { "No more results." };
+        } else if is_elsewhere && finds.total > seen {
+            text += &format!("\n[{} more. Search without kinds to see them.]", finds.total - seen);
         } else if finds.total > seen {
             text += &format!("\n[{} more. Use after: {seen} to see them.]", finds.total - seen);
         }

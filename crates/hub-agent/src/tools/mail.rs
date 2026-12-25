@@ -913,7 +913,7 @@ async fn says_too_much(work: &Work, letter: &Letter) -> Result<Option<String>, F
     let head = account.books.talk(work.talk.shown.id).await?.and_then(|talk| talk.head);
     let path = account.books.path(head).await?;
     let told = path.iter().filter_map(|entry| match &entry.body {
-        Body::Person { content, .. } => Some(text_of(content)),
+        Body::Person { content, pressed: None, .. } => Some(text_of(content)),
         _ => None,
     });
     let question = format!(

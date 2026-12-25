@@ -176,7 +176,8 @@ pub struct Shown {
 impl Shown {
     fn of(tool: &str, call: &str, input: &Value) -> Option<Self> {
         let code = input["code"].as_str().filter(|_| tool == "show")?;
-        let is_live = code.contains("sql");
+        // An element that it uses can change as well.
+        let is_live = code.contains("sql") || code.split('<').skip(1).any(is_own_element);
         Some(Self {
             call: call.to_owned().into(),
             title: input["title"].as_str()?.to_owned().into(),
@@ -184,6 +185,12 @@ impl Shown {
             look: None,
         })
     }
+}
+
+/// Whether a tag that begins like this is one of a saved element, such as `boarding-pass`.
+fn is_own_element(tag: &str) -> bool {
+    let name = tag.split(|c: char| !c.is_ascii_alphanumeric() && c != '-').next().unwrap_or_default();
+    name.starts_with(|c: char| c.is_ascii_lowercase()) && name.contains('-')
 }
 
 impl Built {
@@ -1184,7 +1191,7 @@ impl StepKind {
             "read_page" | "write_page" | "leave_out" | "save_detail" | "save_skill" | "remove_skill" | "remember"
             | "forget" | "read_conversation" | "use_people" | "use_history" => Self::Knowledge,
             "create_schedule" | "list_schedules" | "change_schedule" | "notify" => Self::Time,
-            "open_screen" | "save_screen" | "remove_screen" => Self::Screen,
+            "open_screen" | "save_screen" | "remove_screen" | "save_element" | "preview_design" => Self::Screen,
             "show" => Self::Showing,
             "delegate" | "ask_home" | "ask_person" => Self::Helper,
             "read_chat" | "send_message" => Self::Chats,
