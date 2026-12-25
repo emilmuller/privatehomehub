@@ -14,6 +14,7 @@ pub mod device_recovery;
 pub(crate) mod draw_state;
 pub(crate) mod dynamic_textures;
 pub(crate) mod frame;
+pub(crate) mod glass;
 pub(crate) mod globals;
 pub(crate) mod layers;
 pub(crate) mod occlusion;

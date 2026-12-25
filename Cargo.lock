@@ -5387,6 +5387,7 @@ dependencies = [
  "find-msvc-tools",
  "gpui-fast",
  "gpui_util",
+ "hub-glass",
  "itertools 0.14.0",
  "log",
  "parking_lot",
@@ -7841,6 +7842,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bytemuck",
+ "find-msvc-tools",
  "image",
  "naga",
  "pollster 1.0.3",

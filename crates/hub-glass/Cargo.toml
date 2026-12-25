@@ -18,6 +18,9 @@ windows = { workspace = true, features = [
     "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi_Common",
 ] }
 
+[target.'cfg(windows)'.build-dependencies]
+find-msvc-tools = "0.1.11"
+
 [dev-dependencies]
 # Turns the shader into the language of Direct3D. The same version as in wgpu.
 naga = { version = "31.0.1", features = ["hlsl-out", "wgsl-in"] }
