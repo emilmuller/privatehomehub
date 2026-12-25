@@ -22,7 +22,10 @@ use hub_client::{
         Address, Body, ChatKind, ChatView, Content, Error as ChatError, MemberRole, MemberView, Message, Position,
         Sharing, View, Wish,
     },
-    protocol::chats::{ChatOptions, Writing},
+    protocol::{
+        HubKey,
+        chats::{ChatOptions, Writing},
+    },
 };
 use hub_position::{Found, Problem};
 use jiff::Timestamp;
@@ -30,7 +33,7 @@ use tokio::sync::mpsc::UnboundedReceiver;
 use uuid::Uuid;
 
 use crate::{
-    MESSAGES,
+    MESSAGES, assistants,
     faces::others,
     group_photos::GroupPhotos,
     page,
@@ -61,6 +64,8 @@ pub struct Chats {
     knows: bool,
     /// Chats with something in them that came in while this computer was off or had no connection.
     missed: HashSet<Uuid>,
+    /// The assistants that this home is asked for, each by its chat and its home.
+    asked: HashSet<(Uuid, HubKey)>,
     trouble: Option<SharedString>,
     pub(crate) photos: GroupPhotos,
 }
@@ -131,6 +136,7 @@ impl Chats {
             told: HashMap::new(),
             knows: false,
             missed: HashSet::new(),
+            asked: HashSet::new(),
             trouble: None,
             photos: GroupPhotos::default(),
         }
@@ -146,6 +152,7 @@ impl Chats {
                     false => self.online_since = None,
                 }
                 view.chats.iter().for_each(|chat| self.tell_about(chat, cx));
+                self.tell_asked(&view, cx);
                 self.view = view;
                 self.knows = true;
                 self.show_group_photos(cx);
@@ -215,6 +222,34 @@ impl Chats {
             .detach();
         }
         self.missed.insert(chat.id);
+    }
+
+    /// Others wait for the answer to this, and it is no message that would come up by itself.
+    fn tell_asked(&mut self, view: &View, cx: &mut Context<Self>) {
+        let is_news = self.online_since.is_some_and(|since| since.elapsed() > CATCH_UP);
+        let mut asked = HashSet::new();
+        for chat in view.chats.iter().filter(|chat| !chat.gone) {
+            for (home, words) in assistants::asked(chat) {
+                asked.insert((chat.id, home));
+                let is_new = is_news && !self.asked.contains(&(chat.id, home));
+                if is_new && !chat.options.is_muted(Timestamp::now()) && !sees(chat.id, cx) {
+                    let open = chat.id;
+                    let news = Nudge {
+                        id: id_of_request(chat.id, home),
+                        about: About::Messages,
+                        says: Says::from(chat.title.clone(), words, "New request"),
+                        open: Rc::new(move |cx| page::show_chat(open, cx)),
+                        or: None,
+                    };
+                    cx.defer(move |cx| nudge(news, cx));
+                }
+            }
+        }
+        for (chat, home) in self.asked.difference(&asked) {
+            let id = id_of_request(*chat, *home);
+            cx.defer(move |cx| take_back(&id, cx));
+        }
+        self.asked = asked;
     }
 
     /// Somebody who has no window of the app open does not see the numbers either, so they are told once, about all of it
@@ -388,6 +423,10 @@ fn sees(chat: Uuid, cx: &App) -> bool {
 fn newest(chat: &ChatView) -> Option<&Message> {
     let is_said = |message: &&Message| !message.is_mine && !matches!(message.body, Body::Event(_) | Body::TakenBack);
     chat.messages.iter().rfind(is_said)
+}
+
+fn id_of_request(chat: Uuid, home: HubKey) -> SharedString {
+    format!("assistant-{chat}-{home}").into()
 }
 
 fn in_the_corner(chat: &ChatView, last: &Message) -> Nudge {

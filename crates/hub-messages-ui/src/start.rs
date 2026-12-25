@@ -168,7 +168,7 @@ impl NewChat {
             });
             assistants::row(index, &name, home, on, &words, cx).child(choice)
         });
-        (!homes.is_empty()).then(|| assistants::card(rows.collect(), assistants::BETWEEN_HOMES, cx))
+        (!homes.is_empty()).then(|| assistants::card(rows.collect(), None, cx))
     }
 }
 

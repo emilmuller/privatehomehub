@@ -354,6 +354,19 @@ async fn the_ais_of_two_homes_take_turns() {
     })
     .await;
 
+    // Later it may come back. It says nothing about what it heard when it was there before.
+    asks_for(&kari, chat, theirs, true);
+    is_asked(&emil, chat, theirs).await;
+    let before = seen_there.lock().unwrap().len();
+    asks_for(&emil, chat, theirs, true);
+    sees_ais(chat, 2).await;
+    kari.chats.say(chat, "Good night!").unwrap();
+    all_have_read(chat).await;
+    let heard = seen_there.lock().unwrap()[before..].to_vec();
+    assert!(heard.iter().any(|seen| seen.contains("Good night!")));
+    assert!(!heard.iter().any(|seen| seen.contains("any wine")), "{heard:?}");
+    assert_eq!(said_by_ais(emil.chats.view().borrow().chat(chat).unwrap()).len(), 3);
+
     // Somebody can also ask for the AI of the other home, in a chat that is kept there, too. It leaves with the last
     // person of its home.
     let chat = kari.chats.start(ChatKind::Group, "Garden", "", &[emil.address], false).unwrap();

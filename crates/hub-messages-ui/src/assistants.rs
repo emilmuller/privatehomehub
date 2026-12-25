@@ -16,9 +16,11 @@ use crate::{chats::Chats, rows::first_name};
 const ASSISTANT: &str = "Assistant";
 
 /// What all of them have in common in a chat with people from several homes.
-pub const BETWEEN_HOMES: &str = "An assistant reads new messages on its home's hub, using the AI service that home has \
+const BETWEEN_HOMES: &str = "An assistant reads new messages on its home's hub, using the AI service that home has \
      chosen, and replies when it can help. With several homes in a chat, it only knows what's said here, not what's in \
-     anyone's calendar, mail or files. Every home has to allow it, and anyone can remove it.";
+     anyone's calendar, mail or files. Anyone can remove it.";
+/// Whoever starts a chat can have the one of this home there from the beginning.
+const LATER: &str = "To add one, every home has to allow it.";
 
 /// Whose assistant it is, for whoever looks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -167,8 +169,7 @@ pub fn list(chat: &ChatView, cx: &App) -> AnyElement {
                 (format!("Can read this chat{model}"), false)
             }
             HomeAi::Asked { by, missing } if me.is_some_and(|me| missing.contains(&me)) => {
-                let who = chat.member(*by).map_or("Someone", |who| first_name(&who.name));
-                (format!("{who} wants to add it"), true)
+                (format!("{} wants to add it", who_asked(chat, *by)), true)
             }
             HomeAi::Asked { missing, .. } => {
                 (format!("Waiting for {} to allow it", homes_called(chat, missing)), false)
@@ -185,7 +186,7 @@ pub fn list(chat: &ChatView, cx: &App) -> AnyElement {
         };
         row(index, &name, home, home.ai != HomeAi::Not, &words, cx).child(control)
     });
-    card(rows.collect(), BETWEEN_HOMES, cx)
+    card(rows.collect(), Some(LATER), cx)
 }
 
 /// The assistant of a home, for a list of them.
@@ -212,7 +213,8 @@ pub fn row(index: usize, name: &str, home: &HomeView, is_lit: bool, words: &str,
         )
 }
 
-pub fn card(rows: Vec<Div>, words: &'static str, cx: &App) -> AnyElement {
+/// `more` comes after what is the same everywhere.
+pub fn card(rows: Vec<Div>, more: Option<&str>, cx: &App) -> AnyElement {
     let style = cx.style();
     let c = &style.colors;
     div()
@@ -226,8 +228,23 @@ pub fn card(rows: Vec<Div>, words: &'static str, cx: &App) -> AnyElement {
         .border_color(c.divider)
         .child(div().text_strong(&style).child("Assistants"))
         .children(rows)
-        .child(div().text_note(&style).child(words))
+        .child(div().text_note(&style).child([BETWEEN_HOMES].into_iter().chain(more).collect::<Vec<_>>().join(" ")))
         .into_any_element()
+}
+
+fn who_asked(chat: &ChatView, by: Address) -> &str {
+    chat.member(by).map_or("Someone", |who| first_name(&who.name))
+}
+
+/// What this home is asked for, in one line for those who are not looking at the chat: “Kari wants to add your
+/// assistant”, with the home of that assistant.
+pub fn asked(chat: &ChatView) -> impl Iterator<Item = (HubKey, String)> {
+    chat.asks_me().filter_map(|home| match &home.ai {
+        HomeAi::Asked { by, .. } => {
+            Some((home.key, format!("{} wants to add {}", who_asked(chat, *by), called("", whose(home)))))
+        }
+        _ => None,
+    })
 }
 
 /// The assistants that wait for a yes from this home, each with what a yes means.
@@ -239,7 +256,7 @@ pub fn requests(chat: &ChatView, cx: &App) -> Vec<AnyElement> {
     let speaks_for_more = people.count() > 1;
     let card = |(index, home): (usize, &HomeView)| {
         let HomeAi::Asked { by, missing } = &home.ai else { return div().into_any_element() };
-        let who = chat.member(*by).map_or("Someone", |who| first_name(&who.name));
+        let who = who_asked(chat, *by);
         let name = name_of(chat, home, cx);
         let (title, words) = match elsewhere(home) {
             None => (

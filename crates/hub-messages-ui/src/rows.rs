@@ -177,7 +177,6 @@ fn words(event: &Event, message: &Message, chat: &ChatView) -> Option<String> {
         true => called("", Whose::Mine),
         false => called("", Whose::Of(name)),
     };
-    let wants = if message.is_mine { "want" } else { "wants" };
     Some(match event {
         Event::Renamed { title } if title.is_empty() => format!("{who} removed the chat name"),
         Event::Renamed { title } => format!("{who} named this chat “{title}”"),
@@ -198,11 +197,11 @@ fn words(event: &Event, message: &Message, chat: &ChatView) -> Option<String> {
             capital(&format!("{} left with the last member of its home", assistant(ai.as_ref())))
         }
         Event::AiWent { ai, .. } => format!("{who} removed {}", assistant(ai.as_ref())),
-        Event::AiAsked { home, name } => format!("{who} {wants} to add {}", assistant_of(home, name)),
+        Event::AiAsked { home, name } => format!("{who} asked to add {}", assistant_of(home, name)),
         Event::AiDeclined { home, name, withdrawn: true } => {
-            format!("{who} no longer {wants} to add {}", assistant_of(home, name))
+            format!("{who} withdrew the request to add {}", assistant_of(home, name))
         }
-        Event::AiDeclined { home, name, .. } => format!("{who} declined to add {}", assistant_of(home, name)),
+        Event::AiDeclined { home, name, .. } => format!("{who} didn't allow {}", assistant_of(home, name)),
         Event::LinkCreated => format!("{who} created a meeting link"),
         Event::LinkTurnedOff => format!("{who} turned off the meeting link"),
         Event::NewKeys { who: changed, name } => {

@@ -27,7 +27,7 @@ use uuid::Uuid;
 
 use crate::{
     MESSAGES,
-    assistants::{ai_face, all_called, label},
+    assistants::{self, ai_face, all_called, label},
     chats::Chats,
     conversation::Conversation,
     deeds::deeds,
@@ -414,7 +414,9 @@ impl Messages {
     ) -> AnyElement {
         let id = chat.id;
         let writers = self.chats.read(cx).writers(chat);
-        let words = match (writers.as_slice(), found) {
+        let asked = assistants::asked(chat).next().filter(|_| !chat.gone).map(|(_, words)| words);
+        let is_lively = !writers.is_empty() || asked.is_some();
+        let words = match (writers.as_slice(), found.or(asked)) {
             (_, Some(found)) => found,
             ([writer], _) => format!("{} is typing…", first_name(&writer.name)),
             ([_, ..], _) => "Several people are typing…".into(),
@@ -427,7 +429,7 @@ impl Messages {
             unread: chat.unread,
             is_pinned: chat.options.pinned,
             is_muted: chat.options.is_muted(Timestamp::now()),
-            is_lively: !writers.is_empty(),
+            is_lively,
             is_selected: selected == Some(id),
         };
         entry
@@ -645,9 +647,13 @@ impl Messages {
             .justify_center()
             .child(div().relative().text_title(&style).child("Select a chat"))
             .child(
-                div().relative().mt(px(8.)).px(px(24.)).text_center().text_note(&style).child(
-                    "Messages are end-to-end encrypted. Only the people and assistants in a chat can read them.",
-                ),
+                div()
+                    .relative()
+                    .mt(px(8.))
+                    .px(px(24.))
+                    .text_center()
+                    .text_note(&style)
+                    .child("Messages are end-to-end encrypted. Only the members of a chat can read them."),
             )
             .child(div().relative().mt(px(26.)).flex().flex_wrap().justify_center().gap(px(10.)).children(people))
             .child(
