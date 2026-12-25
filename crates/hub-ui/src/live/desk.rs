@@ -4,7 +4,21 @@
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
+use gpui_kit::Window;
 use hub_gpu::{Gpu, Paper, Picture, Scene};
+
+/// The name of the graphics card that draws the windows, so that the same one draws the scene.
+#[cfg(windows)]
+pub(super) fn card(_: &Window) -> Option<String> {
+    gpui_renderer_d3d11::fast::shared_textures::card_name()
+        .inspect_err(|error| tracing::warn!("The graphics card has no name: {error:#}"))
+        .ok()
+}
+
+#[cfg(not(windows))]
+pub(super) fn card(window: &Window) -> Option<String> {
+    window.gpu_specs().map(|card| card.device_name)
+}
 
 /// What is needed for one picture.
 pub(super) struct Order<Shot> {

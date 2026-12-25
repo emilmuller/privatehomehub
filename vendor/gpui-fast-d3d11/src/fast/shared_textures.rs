@@ -32,7 +32,7 @@ use windows::{
             },
             Dxgi::{
                 Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC},
-                IDXGIResource1,
+                IDXGIDevice, IDXGIResource1,
             },
         },
         System::Threading::{CreateEventW, WaitForSingleObject},
@@ -41,6 +41,15 @@ use windows::{
 };
 
 use super::dynamic_textures;
+
+/// What the graphics card that draws the windows is called. `DirectXRenderer::gpu_specs` also asks for the version of the
+/// driver, which Windows may have to load for it, while the window waits.
+pub fn card_name() -> Result<String> {
+    let (device, _) = dynamic_textures::device()?;
+    let about = unsafe { device.cast::<IDXGIDevice>()?.GetAdapter()?.GetDesc()? };
+    let length = about.Description.iter().position(|letter| *letter == 0).unwrap_or(about.Description.len());
+    Ok(String::from_utf16_lossy(&about.Description[..length]))
+}
 
 /// One picture for the window, and the sheets on which the other device draws it. Belongs to the thread of the window.
 pub struct SharedTexture {
