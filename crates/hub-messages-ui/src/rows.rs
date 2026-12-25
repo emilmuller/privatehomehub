@@ -2,6 +2,7 @@
 //! nothing, so it can be tested without a window.
 
 use gpui_kit::SharedString;
+use hub_app::words::length;
 use hub_chat_ui::{days::day_name, written::in_words};
 use hub_client::messenger::{Address, Body, CallEnd, ChatKind, ChatView, Delivery, Event, Message};
 use jiff::{SignedDuration, ZonedDateTime, tz::TimeZone};
@@ -209,6 +210,10 @@ pub fn in_short(message: &Message) -> String {
         Body::Text { text, files, .. } if text.trim().is_empty() => match files.as_slice() {
             [file] if file.is_picture() => "📷 Photo".into(),
             [file] if file.is_video() => "🎬 Video".into(),
+            [file] if file.is_voice() => match file.seconds {
+                Some(seconds) => format!("🎤 Voice message ({})", length(seconds as f32)),
+                None => "🎤 Voice message".into(),
+            },
             [file] => format!("📎 {}", file.name),
             files if files.iter().all(|file| file.is_picture()) => format!("📷 {} photos", files.len()),
             files if files.iter().all(|file| file.is_picture() || file.is_video()) => {

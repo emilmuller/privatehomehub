@@ -29,6 +29,7 @@ use crate::{
     answer::{self, Composer},
     books::{Body, Books, CallState, NewLetter, Origin, StoredCall, Talk},
     clock, context,
+    secrecy::Secrecy,
     standins::Candidate,
     tools,
 };
@@ -366,13 +367,13 @@ async fn talk(account: &Account, chat: &Chat) -> anyhow::Result<Talk> {
     let is_private = !chat.is_whole_home();
     Ok(match known {
         Some(talk) => {
-            if is_private && !talk.private {
+            if is_private && talk.secrecy.is_open() {
                 // Somebody at home is not in the chat any more.
-                books.mark_private(talk.shown.id).await?;
+                books.mark(talk.shown.id, &Secrecy::Own).await?;
             }
             talk
         }
-        None => books.new_talk(ConversationKind::Chat, None, "The chat", None, None, is_private).await?,
+        None => books.new_talk(ConversationKind::Chat, None, "The chat", None, None, &is_private.into()).await?,
     })
 }
 

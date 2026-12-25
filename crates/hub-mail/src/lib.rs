@@ -16,6 +16,7 @@
 mod asked;
 mod care;
 mod content;
+mod doubts;
 mod finding;
 mod looks;
 mod noticing;
@@ -576,6 +577,9 @@ impl Mail {
     }
 
     pub async fn change(&self, reader: Reader, change: &ChangeThreads) -> Result<()> {
+        if reader.is_assistant && matches!(change.change, Change::Vouch(_)) {
+            return invalid("Only the user can say that an email is safe");
+        }
         let store = self.open(reader).await?;
         let threads = store.threads_of(&change.threads).await?;
         // Asked before, because an empty conversation has no mailbox.

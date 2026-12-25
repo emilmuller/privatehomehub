@@ -32,7 +32,7 @@ pub struct ShowInput {
     answer: Option<String>,
     /// What it shows, in a few words for people, such as "What is left to pack".
     title: String,
-    /// The database that sql works with. home also for what needs none. A private one can also read home with
+    /// The database that sql works with. home also for what needs none. Every other one can also read home with
     /// family_sql.
     place: Place,
     code: String,
@@ -69,28 +69,28 @@ impl Job for Show {
 
     async fn permission(work: &Work, input: &Self::Input) -> Result<Option<Request>, Failure> {
         // Looking changes nothing. A press could carry something private into the home, whatever the button says.
-        if input.place == Place::Private || !input.code.contains("actions") {
+        if !input.code.contains("actions") {
             return Ok(None);
         }
-        let question = format!("Let “{}” change shared data?", input.title);
-        Ok(sharing(work, &question, input.code.clone()))
+        let place = input.place.there(&work.account).await?;
+        let question = |who: &str| format!("Let “{}” change data that {who} can see?", input.title);
+        sharing(work, &[place.into()], question, input.code.clone()).await
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
         let account = &work.account;
         let viewer = screen::viewer(account).await?;
-        let (reach, task) = (screen::reach(account, input.place), Task::Try(vec![]));
-        let private = input.place == Place::Private;
-        if private {
-            // Also what goes wrong can tell something.
-            work.mark_private().await?;
-        }
+        let place = input.place.there(account).await?;
+        // Also what goes wrong can tell something.
+        work.mark(place.into()).await?;
+        let home = account.space(place).await?.home;
+        let (reach, task) = (screen::reach(account, place, &home), Task::Try(vec![]));
         let ran = hub_screens::run(reach, &input.code, &viewer, Map::new(), task).await?;
         if !ran.brings.page {
             return Err(Failure("It needs a view. Additions and rules belong into save_screen".into()));
         }
         if ran.doubts.is_empty() && input.last {
-            return Ok(Output { text: COMPLETE.into(), private });
+            return Ok(Output::new(COMPLETE, place));
         }
         let look = ran.looks.first().map(outline).unwrap_or_default();
         let mut text = format!("It is in the conversation now:\n{look}");
@@ -101,7 +101,7 @@ impl Job for Show {
             );
             return Err(Failure(text));
         }
-        Ok(Output { text, private })
+        Ok(Output::new(text, place))
     }
 }
 
@@ -113,9 +113,11 @@ pub async fn touch(
     by: Option<Uuid>,
 ) -> Result<Option<Look>, hub_screens::ScreenError> {
     let Ok(input) = ShowInput::deserialize(input) else { return Ok(None) };
-    let reach: Reach<'_> = screen::reach(account, input.place);
-    let mut viewer: Viewer =
-        screen::viewer(account).await.map_err(|failure| hub_screens::ScreenError::Broken(failure.0))?;
+    let broken = |failure: Failure| hub_screens::ScreenError::Broken(failure.0);
+    let place = input.place.there(account).await.map_err(broken)?;
+    let home = account.space(place).await?.home;
+    let reach: Reach<'_> = screen::reach(account, place, &home);
+    let mut viewer: Viewer = screen::viewer(account).await.map_err(broken)?;
     if let Some(by) = by
         && let Some(person) = account.home.home.person(by).await?
     {

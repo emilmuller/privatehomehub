@@ -1,7 +1,10 @@
 //! One search for everything the hub knows, as far as whoever the AI works for may see it.
 
 use hub_index::{Key, Reader};
-use hub_protocol::search::{Find, Found};
+use hub_protocol::{
+    Audience,
+    search::{Find, Found},
+};
 use hub_wiki::MEMOS;
 use jiff::{ToSpan, civil::Date, tz::TimeZone};
 use schemars::JsonSchema;
@@ -13,6 +16,8 @@ use crate::{
     account::WorksFor,
     clock,
     finds::{CONVERSATIONS, SKILLS, skill_id},
+    groups::Names,
+    secrecy::Secrecy,
     skills,
 };
 
@@ -60,7 +65,7 @@ pub struct Search;
 impl Job for Search {
     type Input = SearchInput;
     const NAME: &'static str = "search";
-    const ABOUT: &'static str = "Finds anything you may know, by its words and by what it means: data in both databases, \
+    const ABOUT: &'static str = "Finds anything you may know, by its words and by what it means: data in all databases, \
         the pages of the wiki, what was kept from talks, what was said in earlier conversations, your skills, mail, posts, \
         everything that is written in files, scans and photos, who is in photos and what they show, and pictures in \
         documents. The best comes first, each with the passage that fits and its id. If nothing fits, nothing comes \
@@ -95,9 +100,10 @@ impl Job for Search {
         };
         let finds = account.hub.index.search(&reader(work).await?, &find).await?;
 
+        let names = account.groups.names().await?;
         let mut text = String::new();
         for (n, found) in finds.finds.iter().enumerate() {
-            text += &format!("{}. {}\n", input.after as usize + n + 1, line(found, &zone));
+            text += &format!("{}. {}\n", input.after as usize + n + 1, line(found, &names, &zone));
             // It has no line breaks, so nothing that somebody wrote can pass for the next hit.
             if !found.text.is_empty() {
                 text += &format!("   {}\n", found.text);
@@ -128,7 +134,8 @@ impl Job for Search {
                 text += &format!("\n[{closed}]");
             }
         }
-        Ok(Output { text, private: finds.finds.iter().any(|found| found.private) })
+        let private = finds.finds.iter().filter(|found| found.private);
+        Ok(Output::new(text, private.map(|found| found.audience).collect::<Secrecy>()))
     }
 }
 
@@ -144,7 +151,7 @@ pub(super) async fn reader(work: &Work) -> Result<Reader, Failure> {
     }
     // Of several skills with the same name, the AI has one.
     let skills = skills::list(account).await?;
-    let seen = skills::seen(&skills, work.is_private(), true);
+    let seen = skills::seen(&skills, work.is_own(), true);
     let hidden = skills.iter().filter(|skill| !seen.iter().any(|seen| seen.id == skill.id));
     let mut known: Vec<Key> = hidden.map(|skill| Key::new(SKILLS, skill_id(&skill.name, skill.private))).collect();
     // What it still has in front of it does not have to be found.
@@ -159,7 +166,7 @@ pub(super) async fn reader(work: &Work) -> Result<Reader, Failure> {
     Ok(if is_of_a_person && work.is_tidying() && !work.is_private() { reader.only_open() } else { reader })
 }
 
-fn line(found: &Found, zone: &TimeZone) -> String {
+fn line(found: &Found, names: &Names, zone: &TimeZone) -> String {
     let title = first_words(&found.title, 120);
     let mut about = vec![found.kind.clone()];
     if !found.within.is_empty() {
@@ -175,7 +182,10 @@ fn line(found: &Found, zone: &TimeZone) -> String {
         about.push(format!("page {page}"));
     }
     if found.private {
-        about.push("private".into());
+        about.push(match found.audience {
+            Audience::Circle(_) => format!("only in {}", names.of(found.audience)),
+            _ => "private".into(),
+        });
     }
     // Skills are read by their name.
     if found.source != SKILLS {

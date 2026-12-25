@@ -1,10 +1,11 @@
 //! The files of a chat: how they look in it, and what happens when somebody clicks one. New and old chats share it.
 
-use std::{collections::HashSet, time::Duration};
+use std::{cell::Cell, collections::HashSet, rc::Rc, time::Duration};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Context, Entity, FontWeight, Pixels, Point, Role, SharedString, Window, anchored, deferred, div, px,
+    AnyElement, Bounds, ClickEvent, Context, Entity, FontWeight, Hsla, Pixels, Point, Role, SharedString, Window,
+    anchored, canvas, deferred, div, fill, point, px, size,
 };
 use hub_app::{Account, failure, online, open, words::length};
 use hub_chat_ui::bubble::Side;
@@ -12,11 +13,12 @@ use hub_client::messenger::Attachment;
 use hub_ui::{ActiveStyle, Button, Icon, StyledText, motion::Rise, progress_ring, progress_ring_on};
 use uuid::Uuid;
 
-use crate::{photo, pictures::Pictures};
+use crate::{photo, pictures::Pictures, voices::Voices};
 
 pub struct Files {
     chat: Uuid,
     pictures: Entity<Pictures>,
+    voices: Entity<Voices>,
     viewing: Option<Attachment>,
     saving: HashSet<Uuid>,
     trouble: Option<SharedString>,
@@ -31,7 +33,9 @@ impl Files {
     pub fn new(chat: Uuid, cx: &mut Context<Self>) -> Self {
         let pictures = Pictures::of(cx);
         cx.observe(&pictures, |_, _, cx| cx.notify()).detach();
-        Self { chat, pictures, viewing: None, saving: HashSet::new(), trouble: None }
+        let voices = Voices::of(cx);
+        cx.observe(&voices, |_, _, cx| cx.notify()).detach();
+        Self { chat, pictures, voices, viewing: None, saving: HashSet::new(), trouble: None }
     }
 
     /// Saves a file among the downloads and shows it there.
@@ -97,7 +101,128 @@ impl Files {
     ) -> Vec<AnyElement> {
         let (pictures, others): (Vec<_>, Vec<_>) = files.iter().partition(|file| file.is_picture() || file.is_video());
         let photos = (!pictures.is_empty()).then(|| self.photos(&pictures, id, room, window, cx));
-        photos.into_iter().chain(others.into_iter().map(|file| self.file(file, side, cx))).collect()
+        let others = others.into_iter().map(|file| match file.is_voice() {
+            true => self.voice(file, side, cx),
+            false => self.file(file, side, cx),
+        });
+        photos.into_iter().chain(others).collect()
+    }
+
+    /// A voice message: a button to play it, how loud it is over time, and where it is.
+    fn voice(&self, file: &Attachment, side: Side, cx: &mut Context<Self>) -> AnyElement {
+        let style = cx.style();
+        let c = &style.colors;
+        let voicing = self.voices.read(cx).voicing(file);
+        let (ink, button, on_button) = match side {
+            Side::Mine => (c.on_said, c.on_said.opacity(0.18), c.on_said),
+            _ => (c.text, c.accent, c.on_accent),
+        };
+        let (chat, id) = (self.chat, number(file.id));
+        let icon = if voicing.is_loading {
+            progress_ring_on(("voice-comes", id), px(18.), on_button).into_any_element()
+        } else if voicing.is_playing {
+            Icon::Named("pause").size(px(18.)).text_color(on_button).into_any_element()
+        } else {
+            // A triangle looks centred when it is a little to the right.
+            div().pl(px(2.)).child(Icon::Play.size(px(17.)).plain().text_color(on_button)).into_any_element()
+        };
+        let played = file.clone();
+        let play = div()
+            .id(("play-voice", id))
+            .role(Role::Button)
+            .aria_label(if voicing.is_playing { "Pause voice message" } else { "Play voice message" })
+            .flex_none()
+            .size(px(40.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .bg(button)
+            .hover(|this| this.opacity(0.9))
+            .active(|this| this.opacity(0.75))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.voices.update(cx, |voices, cx| voices.play_or_pause(chat, &played, cx));
+            }))
+            .child(icon);
+
+        let place: Rc<Cell<Bounds<Pixels>>> = Rc::default();
+        let (known, sought) = (place.clone(), file.clone());
+        let waves = voicing.waves.unwrap_or_else(|| [30; 48].into());
+        let share = voicing.share.unwrap_or_default();
+        let waves = div()
+            .id(("voice-waves", id))
+            .role(Role::Slider)
+            .aria_label("Position")
+            .h(px(28.))
+            .w_full()
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                cx.stop_propagation();
+                let bounds = place.get();
+                let share = (event.position().x - bounds.left()) / bounds.size.width.max(px(1.));
+                this.voices.update(cx, |voices, cx| voices.play_from(chat, &sought, share, cx));
+            }))
+            .child(
+                canvas(
+                    move |bounds, _, _| known.set(bounds),
+                    move |bounds, (), window, _| {
+                        for (bar, color) in bars(&waves, share, bounds, ink) {
+                            window.paint_quad(fill(bar, color).corner_radii(bar.size.width / 2.));
+                        }
+                    },
+                )
+                .size_full(),
+            );
+
+        let time = match (voicing.trouble, voicing.seconds) {
+            (Some(words), _) => words,
+            (None, Some(seconds)) if voicing.share.is_some() => clock(share * seconds).into(),
+            (None, Some(seconds)) => length(seconds).into(),
+            (None, None) => SharedString::default(),
+        };
+        let speed = (voicing.is_playing || voicing.share.is_some()).then(|| {
+            div()
+                .id(("voice-speed", id))
+                .role(Role::Button)
+                .aria_label("Playback speed")
+                .px(px(8.))
+                .rounded_full()
+                .bg(ink.opacity(0.1))
+                .hover(|this| this.bg(ink.opacity(0.18)))
+                .font_weight(FontWeight::SEMIBOLD)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.voices.update(cx, Voices::faster);
+                }))
+                .child(format!("{}×", voicing.speed))
+        });
+        div()
+            .id(("voice", id))
+            .m(px(5.))
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .w(px(282.))
+            .pl(px(6.))
+            .pr(px(10.))
+            .py(px(4.))
+            .child(play)
+            .child(
+                div().flex_1().min_w_0().flex().flex_col().gap(px(2.)).child(waves).child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .h(px(17.))
+                        .text_size(px(12.))
+                        .line_height(px(17.))
+                        .text_color(ink.opacity(0.7))
+                        .child(time)
+                        .children(speed),
+                ),
+            )
+            .into_any_element()
     }
 
     fn photos(
@@ -345,6 +470,24 @@ impl Files {
         let content = content.rise_for(Duration::from_millis(160), 0., ("viewer", number(file.id)), 0);
         Some(deferred(anchored().position(Point::default()).child(content)).with_priority(3).into_any_element())
     }
+}
+
+/// Where a voice message is at the moment.
+fn clock(seconds: f32) -> String {
+    format!("{}:{:02}", seconds as u32 / 60, seconds as u32 % 60)
+}
+
+/// The bars of a voice message, in the middle of the line. What was heard already is stronger.
+pub fn bars(waves: &[u8], share: f32, room: Bounds<Pixels>, ink: Hsla) -> impl Iterator<Item = (Bounds<Pixels>, Hsla)> {
+    let count = waves.len().max(1) as f32;
+    let each = room.size.width / count;
+    let width = (each * 0.6).max(px(1.));
+    waves.iter().enumerate().map(move |(index, wave)| {
+        let height = (room.size.height * (f32::from(*wave) / 255.)).max(width);
+        let corner = point(room.left() + each * index as f32, room.top() + (room.size.height - height) / 2.);
+        let heard = (share * count - index as f32).clamp(0., 1.);
+        (Bounds::new(corner, size(width, height)), ink.opacity(0.32 + 0.63 * heard))
+    })
 }
 
 /// A name that is not taken yet in this folder.

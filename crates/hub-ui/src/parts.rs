@@ -205,6 +205,11 @@ pub fn plate(picture: impl IntoElement, color: Hsla) -> gpui_kit::Div {
     front(picture).rounded(FRONT * 0.26).bg(color)
 }
 
+/// The picture of a line on Home. All of them are on the same plate, so that they line up whatever they show.
+pub fn sign(picture: impl IntoElement, cx: &App) -> gpui_kit::Div {
+    plate(picture, cx.style().colors.text.opacity(0.13))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tone {
     Info,
@@ -509,7 +514,15 @@ impl RenderOnce for Launcher {
 
 /// A small lamp with the number of new things in it.
 pub fn badge(count: usize, style: &Style) -> impl IntoElement + use<> {
-    let c = &style.colors;
+    number(count, style.colors.waiting, style.colors.on_waiting)
+}
+
+/// The same for what nobody wants to be reminded of, such as a muted chat.
+pub fn quiet_badge(count: usize, style: &Style) -> impl IntoElement + use<> {
+    number(count, style.colors.selected, style.colors.text_secondary)
+}
+
+fn number(count: usize, behind: Hsla, ink: Hsla) -> impl IntoElement + use<> {
     let count = if count > 99 { "99+".into() } else { count.to_string() };
     div()
         .flex()
@@ -520,11 +533,11 @@ pub fn badge(count: usize, style: &Style) -> impl IntoElement + use<> {
         .h(px(16.))
         .px(px(4.))
         .rounded_full()
-        .bg(c.waiting)
+        .bg(behind)
         .text_size(px(10.))
         .line_height(px(16.))
         .font_weight(FontWeight::SEMIBOLD)
-        .text_color(c.on_waiting)
+        .text_color(ink)
         .child(count)
 }
 

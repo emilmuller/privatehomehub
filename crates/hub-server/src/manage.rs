@@ -97,6 +97,11 @@ async fn people(
     State(vault): State<Vault>,
     _: SignedIn,
 ) -> Result<Json<Vec<PersonSummary>>, ApiError> {
+    Ok(Json(everybody(&home, &vault).await?))
+}
+
+/// Whom the home knows, and who of them has an account.
+pub async fn everybody(home: &Home, vault: &Vault) -> anyhow::Result<Vec<PersonSummary>> {
     let mut accounts: HashMap<_, _> = vault.accounts().await?.into_iter().collect();
     let mut carers = vault.carers().await?;
     let mut removed: HashMap<_, _> = vault.removed_accounts().await?.into_iter().collect();
@@ -108,7 +113,7 @@ async fn people(
         removed: removed.remove(&person.id),
         person,
     };
-    Ok(Json(home.people().await?.into_iter().map(summary).collect()))
+    Ok(home.people().await?.into_iter().map(summary).collect())
 }
 
 /// Whoever adds somebody looks after them, until somebody says otherwise or they have an account. If a child does, it is
@@ -167,8 +172,15 @@ async fn remove_person(State(app): State<App>, me: SignedIn, Path(person): Path<
     }
     app.vault.has_no_removed_account(person).await?;
     app.files.forget_person(person).await?;
-    for (user, _) in app.vault.owners().await? {
-        app.private_homes.open(user).await?.home.remove_person(person).await?;
+    let circles = app.private_homes.circles();
+    let owners = app.vault.owners().await?.into_iter().map(|(user, _)| user);
+    for owner in owners.chain(circles.all().into_iter().map(|circle| circle.id)) {
+        app.private_homes.open(owner).await?.home.remove_person(person).await?;
+    }
+    // Nobody could ever get to what is in these again.
+    for circle in circles.forget(person).await? {
+        circles.remove(circle).await?;
+        app.private_homes.remove(circle).await?;
     }
     app.home.remove_person(person).await?;
     app.vault.forget_person(person).await?;

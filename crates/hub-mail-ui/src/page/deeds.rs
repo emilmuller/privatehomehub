@@ -133,6 +133,7 @@ impl MailPage {
                 vec![(threads.iter().filter(changed).copied().collect(), Change::Label { label, on: !on })]
             }
             Change::Mute(false) => vec![(others(|line| line.muted, false), Change::Mute(true))],
+            Change::Vouch(on) => vec![(threads.to_vec(), Change::Vouch(!on))],
             Change::Move(_) | Change::MoveTo(_) | Change::Mute(true) => return None,
         })
     }
@@ -171,6 +172,7 @@ impl MailPage {
                 }
             }
             Change::Mute(on) => line.muted = on,
+            Change::Vouch(on) => line.is_doubtful = !on,
             Change::Move(_) | Change::MoveTo(_) => {}
         };
         if let Loaded::Ready(lines) = &mut self.list {

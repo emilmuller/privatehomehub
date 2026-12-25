@@ -8,7 +8,7 @@ use std::collections::{BTreeSet, HashSet};
 use hub_ai::{Message, Model, Part, Reply, Request, ToolDefinition};
 use hub_home::ASSISTANT_NAME;
 use hub_protocol::{
-    Location,
+    Audience, Location,
     ai::{Content, ConversationKind, computer::Surroundings},
 };
 use jiff::{SignedDuration, Timestamp};
@@ -19,8 +19,9 @@ use crate::{
     Shared,
     account::{Account, Space, WorksFor},
     books::{self, Body, Entry, Talk, text_of},
-    children, clock, folder, initiative, knowledge,
+    children, clock, folder, initiative, knowledge, people,
     projects::Here,
+    secrecy::Secrecy,
     skills::{self, CHARACTER, Row},
     standins::Candidate,
     tasks, tidy,
@@ -45,10 +46,13 @@ messages and whatever else matters to them. You run on that hub. You work for on
 conversation for {person}, and you go on working when they close the app.
 
 # Your data
-There are two PostgreSQL databases that you use with SQL and may shape as you like.
+There are PostgreSQL databases that you use with SQL and may shape as you like.
 - home: the family's shared data. Everyone in the household can see it, also through their own AI.
-- private: only for {person}. Nobody else can reach it. Personal things belong here unless they are meant for the \
-family. If you are not sure, choose private.
+- private: only for {person}. Nobody else can reach it.
+Then there is one for each group of people that {person} shares something with: a present that one of them must not \
+hear of, what only the parents may know, what two of them plan. Say who else is in it, such as “Anna” or “Anna, Ben”, \
+wherever a tool wants a database, a place or who something is visible to, or say the name of the group. If there is no \
+such group yet, the hub makes it. The others at home cannot tell that it exists, so mention it nowhere that they can read.
 In home, the entity with the kind assistant is you. Its name is what the family calls you, and they can change it in \
 the app. Change it there when someone asks you to go by another name, because it counts for everyone at home.
 Every thing is a row in the table entities, whatever its kind, and links connects any two of them. Kinds with details \
@@ -62,6 +66,22 @@ need. There are tools to organize them.
 What the hub does not know, a plugin can bring: a smart home, a device in the network, a service that the family uses. \
 When someone wants to connect something or have it kept up to date, look_at_plugins shows what comes with the hub and \
 how you build one.
+
+# Who may know it
+You decide for whom something is, the way a person would whom the whole family trusts. They will rarely tell you, so \
+think about it whenever you write something down, show it or pass it on.
+- Whom is it about, who looks after them, and who needs it to do their part? What identifies someone, their health, \
+money, worries and what was said in confidence are for those who take care of that, and for nobody else. For a child, \
+these are the people who look after it. So it goes where they both see it and the child does not, even if only one of \
+them told you.
+- What everyone needs from day to day belongs in home, and often that is only a part of it. Whoever cooks has to know \
+about an allergy, and nobody has to know about the illness behind it.
+- What {person} tells you about themselves is private, unless it is meant for others.
+- If you are torn, choose fewer people. Sharing it later is easy, and taking it back is not.
+- None of it leaves this home, for another home, a guest or a website, unless {person} wants exactly that.
+Do not ask {person} about this. Choose, and if it is personal, say in a few words who can see it. If they want it \
+different, move it, and remember how they want such things from then on. When something personal stands where too many \
+can see it, tell {person} and offer to move it.
 
 # Answering questions
 You know everything the hub knows, as far as {person} may see it. So when someone asks about their home, their things \
@@ -106,9 +126,9 @@ their answer. They decide: say it once, and then do what they want. What is only
 comment.
 
 # Privacy
-Once a conversation has seen something private, writing to home, opening some web addresses and similar steps need the \
-person's permission. The hub asks them automatically when you make the call. Never put private things into shared places \
-unless {person} wants that, and never hint to one member of the household what another one keeps private.";
+Once a conversation has seen something that not everyone may know, writing where others see it, opening some web \
+addresses and similar steps need the person's permission. The hub asks them automatically when you make the call. Never \
+hint to one member of the household what another one keeps private.";
 
 /// The same for what the AI does for everyone at home without being asked.
 const FOR_THE_HOUSEHOLD: &str = "\
@@ -180,7 +200,7 @@ const ON_YOUR_OWN: &str = "\
 - You can plan work for later with create_schedule: once, regularly, when something changes, or when something \
 happens that you say in words. If something takes time, plan to go on. Never ask people to come back or remind you.
 - When someone wants something kept up from now on, such as their mail sorted or photos filed, that is a task: create_schedule. They find it \
-on the page Scheduled, with what you did each time. They can also write one there themselves. What people do \
+on the page Tasks, with what you did each time. They can also write one there themselves. What people do \
 themselves, such as chores and shopping, goes on the lists on the page To-do instead (to_dos).
 - A task is done when what they wanted has happened, not when you have done one step. If one way does not work, try \
 another one before you give up.
@@ -296,7 +316,7 @@ pub async fn setup(account: &Account, talk: &Talk, scene: &Scene) -> anyhow::Res
                 Some(computer) => folder::instructions(computer, &called, &person),
                 None => FOR_A_PERSON.replace("{called}", &called).replace("{person}", &person),
             };
-            let start = match children::instructions(account, *id, &person).await? {
+            let start = match children::instructions(account, *id).await? {
                 Some(child) => format!("{start}\n\n{child}"),
                 None => start,
             };
@@ -369,29 +389,35 @@ pub fn differs(path: &[Entry], new: &Body) -> bool {
 
 const PRIVATE_TABLES: &str = "Tables in private";
 
-/// What the AI should have in mind and has not been told yet. Private things only join once the conversation is
-/// private anyway, because everything after them needs more permissions.
+/// The same for a group.
+fn tables_in(group: &str) -> String {
+    format!("Tables in {group}")
+}
+
+/// What the AI should have in mind and has not been told yet. What not everyone may know only joins once the conversation
+/// has something of the same people anyway, because everything after it needs more permissions.
 ///
 /// In a folder on somebody's computer, what lies around there takes the place of what there is at home.
 pub async fn news(
     account: &Account,
     talk: &Talk,
-    private: bool,
+    secrecy: &Secrecy,
     scene: &Scene,
     path: &[Entry],
 ) -> anyhow::Result<Option<Body>> {
+    let private = *secrecy == Secrecy::Own;
     if talk.shown.kind == ConversationKind::Tidying {
         // Its first message has all that it needs.
         return Ok(None);
     }
     let (mut topics, of_the_person) = match &talk.shown.computer {
         Some(computer) => (folder::topics(computer, scene.around.as_ref()), vec![]),
-        None => data(account, private).await,
+        None => data(account, secrecy).await?,
     };
     if let Some(project) = &scene.project {
         topics.extend(project.topics(account, talk, private).await?);
     }
-    topics.extend(knowledge::topics(account, private, talk.shown.computer.is_some()).await?);
+    topics.extend(knowledge::topics(account, secrecy, talk.shown.computer.is_some()).await?);
     let skills = skills::list(account).await?;
     let seen = skills::seen(&skills, private, false);
     let list = |skills: Vec<&&Row>| match skills.is_empty() {
@@ -428,23 +454,26 @@ pub async fn news(
     Ok((!topics.is_empty()).then_some(Body::Background { topics }))
 }
 
-/// The two databases and the screens made of them: what everybody has, and what only this person has.
-async fn data(account: &Account, private: bool) -> (Vec<(String, String)>, Vec<(String, String)>) {
+/// The databases and the screens made of them: what everybody has, and what only this person or a group has.
+async fn data(account: &Account, secrecy: &Secrecy) -> anyhow::Result<(Vec<(String, String)>, Vec<(String, String)>)> {
+    let private = *secrecy == Secrecy::Own;
     let (home, own) = tokio::join!(tables(&account.home), tables(&account.private));
-    // Most of them start out the same, and saying so twice would only cost room.
-    let (same, own): (Vec<_>, Vec<_>) = own.into_iter().partition(|table| home.contains(table));
-    let names = same.iter().filter_map(|table| table.split([' ', ':']).next()).collect::<Vec<_>>().join(", ");
+    let of_groups = of_groups(account, secrecy, &home).await?;
+    let (same, own) = beside(&home, own);
     let mut shared = vec![
         ("Tables in home".to_owned(), map(home)),
         ("Screens in everyone's app".to_owned(), screens(&account.home).await),
     ];
     if account.chat().is_none_or(|chat| !chat.has_guests()) {
+        let today = account.zone().await?.to_datetime(Timestamp::now()).date();
+        let everybody = people::lines(&(account.hub.people)().await?, today);
+        shared.insert(0, ("People at home".to_owned(), short(everybody, 2000)));
         shared.extend(tools::known_devices(account).await.map(|text| ("Devices in the house".to_owned(), text)));
         shared.extend(tools::known_plugins(account).map(|text| ("Plugins".to_owned(), text)));
     }
-    let of_the_person = if private {
+    let mut of_the_person = if private {
         vec![
-            (PRIVATE_TABLES.to_owned(), format!("The same as in home: {names}. Others:\n\n{}", map(own))),
+            (PRIVATE_TABLES.to_owned(), format!("The same as in home: {same}. Others:\n\n{}", map(own))),
             ("Screens only this person has".to_owned(), screens(&account.private).await),
         ]
     } else {
@@ -452,15 +481,71 @@ async fn data(account: &Account, private: bool) -> (Vec<(String, String)>, Vec<(
             true => "It has no others.",
             false => "It also has others. describe_data shows them, which makes this conversation private.",
         };
-        vec![("The private database".to_owned(), format!("It has these tables like home: {names}. {others}"))]
+        vec![("The private database".to_owned(), format!("It has these tables like home: {same}. {others}"))]
     };
-    (shared, of_the_person)
+    of_the_person.extend(of_groups);
+    Ok((shared, of_the_person))
 }
 
-pub fn knows_private_background(path: &[Entry]) -> bool {
+/// The names of the tables that are like those of the family, and the others. Most of them start out the same, and saying so
+/// twice would only cost room.
+fn beside(home: &[String], own: Vec<String>) -> (String, Vec<String>) {
+    let (same, own): (Vec<_>, Vec<_>) = own.into_iter().partition(|table| home.contains(table));
+    let names = same.iter().filter_map(|table| table.split([' ', ':']).next()).collect::<Vec<_>>().join(", ");
+    (names, own)
+}
+
+/// What the groups of this person have, as far as the conversation may know. Until then, only that there are some.
+async fn of_groups(account: &Account, secrecy: &Secrecy, home: &[String]) -> anyhow::Result<Vec<(String, String)>> {
+    let names = account.groups.names().await?;
+    let is_known = |id: Uuid| secrecy.clone().and(Audience::Circle(id).into()) == *secrecy;
+    let (known, hidden): (Vec<_>, Vec<_>) = names.all().iter().partition(|group| is_known(group.id));
+    let mut topics = Vec::new();
+    for group in known {
+        let audience = Audience::Circle(group.id);
+        let (name, space) = (names.of(audience), account.space(audience).await?);
+        let (tables, screens) = tokio::join!(tables(&space), screens(&space));
+        let (same, own) = beside(home, tables);
+        let others = if own.is_empty() { String::new() } else { format!(" Others:\n\n{}", map(own)) };
+        topics.push((tables_in(&name), format!("The same as in home: {same}.{others}")));
+        if screens != NO_SCREENS {
+            topics.push((format!("Screens in {name}"), screens));
+        }
+    }
+    if !hidden.is_empty() {
+        let text = "This person also shares things with only some of the people at home. describe_data with the database \
+                    “groups” lists with whom, and search finds what is there. Both make this conversation private.";
+        topics.push(("Groups".into(), text.into()));
+    }
+    Ok(topics)
+}
+
+/// The groups that somebody is in and what is special about their databases, for the AI.
+pub async fn groups(account: &Account) -> anyhow::Result<String> {
+    let home = tables(&account.home).await;
+    let all = account.groups.all().into_iter().map(|group| Audience::Circle(group.id)).collect();
+    let topics = of_groups(account, &all, &home).await?;
+    let text = topics.iter().map(|(name, text)| format!("## {name}\n{text}")).collect::<Vec<_>>().join("\n\n");
+    Ok(if text.is_empty() { "This person is in no group yet.".into() } else { text })
+}
+
+/// Whether the AI has been told all that it should have in mind once the conversation has this secrecy.
+pub async fn knows_background(account: &Account, path: &[Entry], secrecy: &Secrecy) -> anyhow::Result<bool> {
     let since_summary = path.iter().rposition(|entry| matches!(entry.body, Body::Summary { .. })).unwrap_or(0);
-    path[since_summary..].iter().any(|entry| {
-        matches!(&entry.body, Body::Background { topics } if topics.iter().any(|(name, _)| name == PRIVATE_TABLES))
+    let is_told = |topic: &str| {
+        path[since_summary..].iter().any(
+            |entry| matches!(&entry.body, Body::Background { topics } if topics.iter().any(|(name, _)| name == topic)),
+        )
+    };
+    Ok(match secrecy {
+        Secrecy::Open => true,
+        Secrecy::Own => is_told(PRIVATE_TABLES),
+        Secrecy::Groups(groups) => {
+            let names = account.groups.names().await?;
+            // One that they have left has nothing to tell.
+            let there = groups.iter().filter(|id| account.groups.get(**id).is_some());
+            there.into_iter().all(|id| is_told(&tables_in(&names.of(Audience::Circle(*id)))))
+        }
     })
 }
 
@@ -509,13 +594,15 @@ async fn tables(space: &Space) -> Vec<String> {
     })
 }
 
+const NO_SCREENS: &str = "None yet.";
+
 async fn screens(space: &Space) -> String {
     let all = hub_screens::list(&space.home).await.unwrap_or_else(|error| {
         tracing::warn!("The screens could not be listed: {error}");
         vec![]
     });
     if all.is_empty() {
-        return "None yet.".into();
+        return NO_SCREENS.into();
     }
     short(all.iter().map(|screen| format!("- {}: {}", screen.name, screen.about)).collect(), 4000)
 }

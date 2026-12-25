@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 
 use hub_calendar::{Overview, Own, Viewer, overview, special_days};
+use hub_home::Home;
 use hub_protocol::{
     Audience,
     calendar::{AgendaRequest, EventStatus, Occurrence, When},
@@ -17,13 +18,15 @@ use super::{Failure, Job, Output, Place, Work, first_words};
 use crate::{
     account::{Account, WorksFor},
     clock,
+    secrecy::Secrecy,
 };
 
 const MOST: usize = 250;
 
 #[derive(Deserialize, JsonSchema)]
 pub struct AgendaInput {
-    /// home for the calendars of the family, private for the person's own ones together with those of the family.
+    /// home for the calendars of the family, private for everything the person sees: those of the family, of their
+    /// groups and their own. The name of a group for its own ones together with those of the family.
     database: Place,
     /// Such as 2026-12-24.
     #[schemars(with = "String")]
@@ -69,7 +72,7 @@ impl Job for LookAtAgenda {
 /// What is on for somebody, with their own calendars: everything until `soon`, and then only what does not happen again and
 /// again until `later`. With what somebody has noted about it, because that often says what has to be done.
 pub async fn coming_up(account: &Account, from: Date, soon: Date, later: Date) -> Result<[String; 2], Failure> {
-    let (found, zone) = look_into(account, Place::Private, (from, later), vec![]).await?;
+    let (found, zone) = look_into(account, Audience::Private, (from, later), vec![]).await?;
     let day = |occurrence: &Occurrence| zone.to_datetime(occurrence.starts_at).date();
     let is_single = |one: &Occurrence| one.event.is_some() && one.original.is_none();
     let (near, far): (Vec<_>, Vec<_>) = found.agenda.occurrences.iter().partition(|one| day(one) <= soon);
@@ -77,7 +80,8 @@ pub async fn coming_up(account: &Account, from: Date, soon: Date, later: Date) -
 
     let ids: Vec<Uuid> = near.iter().chain(&far).filter_map(|one| one.event).collect();
     let mut notes = HashMap::new();
-    for home in [&account.home.home, &account.private.home] {
+    let own = in_reach(account, Audience::Private).await?.into_iter().map(|(_, home)| home);
+    for home in own.chain([account.home.home.clone()]) {
         let some: Vec<(Uuid, String)> =
             sqlx::query_as("select id, notes from events where id = any($1) and notes <> ''")
                 .bind(&ids)
@@ -92,9 +96,24 @@ pub async fn coming_up(account: &Account, from: Date, soon: Date, later: Date) -
     Ok([near, far].map(|some| days(&some, from, &zone, line)))
 }
 
+/// What has the calendars that show up besides those of the family.
+async fn in_reach(account: &Account, database: Audience) -> Result<Vec<(Audience, Home)>, Failure> {
+    Ok(match database {
+        Audience::Home => vec![],
+        Audience::Circle(_) => vec![(database, account.space(database).await?.home)],
+        Audience::Private => {
+            let mut all = vec![(Audience::Private, account.private.home.clone())];
+            for group in account.groups.all() {
+                all.push((Audience::Circle(group.id), account.groups.open(group.id).await?.home));
+            }
+            all
+        }
+    })
+}
+
 async fn look_into(
     account: &Account,
-    database: Place,
+    database: Audience,
     (from, until): (Date, Date),
     calendars: Vec<Uuid>,
 ) -> Result<(Overview, TimeZone), Failure> {
@@ -111,10 +130,7 @@ async fn look_into(
         WorksFor::Chat(_) | WorksFor::Home => None,
     };
     let providers = account.hub.calendar_providers.clone();
-    let homes = match database {
-        Place::Home => vec![],
-        Place::Private => vec![(Audience::Private, account.private.home.clone())],
-    };
+    let homes = in_reach(account, database).await?;
     let own = Own { viewer: viewer.filter(|_| !homes.is_empty()), homes };
     Ok((overview(account.home.home.clone(), own, providers, request).await?, zone))
 }
@@ -142,16 +158,19 @@ fn days(all: &[&Occurrence], from: Date, zone: &TimeZone, line: impl Fn(&Occurre
 
 async fn agenda(account: &Account, input: AgendaInput) -> Result<Output, Failure> {
     let until = input.until.unwrap_or(input.from);
-    let (found, zone) = look_into(account, input.database, (input.from, until), input.calendars).await?;
+    let database = input.database.there(account).await?;
+    let (found, zone) = look_into(account, database, (input.from, until), input.calendars).await?;
     let wanted = input.text.as_ref().map(|text| text.to_lowercase());
     let shown = |occurrence: &&Occurrence| {
         let has = |text: &str, wanted: &str| text.to_lowercase().contains(wanted);
         wanted.as_ref().is_none_or(|text| has(&occurrence.title, text) || has(&occurrence.location, text))
     };
     let all: Vec<&Occurrence> = found.agenda.occurrences.iter().filter(shown).collect();
-    let is_own =
-        |id: Uuid| found.calendars.iter().any(|calendar| calendar.id == id && calendar.audience == Audience::Private);
-    let private = all.iter().any(|occurrence| is_own(occurrence.calendar));
+    let audience = |id: Uuid| {
+        let calendar = found.calendars.iter().find(|calendar| calendar.id == id);
+        calendar.map_or(Audience::Home, |calendar| calendar.audience)
+    };
+    let secrecy: Secrecy = all.iter().map(|occurrence| audience(occurrence.calendar)).collect();
 
     let mut text = days(&all, input.from, &zone, |occurrence| {
         let id = occurrence.event.map(|id| {
@@ -164,9 +183,11 @@ async fn agenda(account: &Account, input: AgendaInput) -> Result<Output, Failure
         text.push_str(&format!("[Calendar {} is incomplete: {}]\n", problem.calendar, problem.reason));
     }
     text.push_str("\nCalendars:\n");
-    // The names of the person's own ones are only told together with what is in them.
-    for calendar in found.calendars.iter().filter(|calendar| private || calendar.audience == Audience::Home) {
-        let whose = if calendar.audience == Audience::Home { "home" } else { "private" };
+    let names = account.groups.names().await?;
+    // The names of what not everyone sees are only told together with what is in there.
+    let is_told = |audience: Audience| secrecy.clone().and(audience.into()) == secrecy;
+    for calendar in found.calendars.iter().filter(|calendar| is_told(calendar.audience)) {
+        let whose = names.of(calendar.audience);
         let kind = if calendar.details.content.can_change() { "takes events" } else { "fills itself" };
         text.push_str(&format!("- {} “{}” in {whose}, {kind}\n", calendar.id, calendar.details.name));
     }
@@ -177,7 +198,7 @@ async fn agenda(account: &Account, input: AgendaInput) -> Result<Output, Failure
             text.push_str(&format!("- {} {} ({}) {next}\n", special.id, special.name, special.tradition));
         }
     }
-    Ok(Output { text, private })
+    Ok(Output::new(text, secrecy))
 }
 
 fn day(day: Date) -> String {

@@ -24,12 +24,14 @@ use crate::{
     answer::Composer,
     begun,
     books::{
-        Body, Books, CallState, Entry, Extras, Letter, NewLetter, Origin, Run, RunState, StoredCall, Talk, text_of,
+        self, Body, Books, CallState, Entry, Extras, Letter, NewLetter, Origin, Run, RunState, StoredCall, Talk,
+        text_of,
     },
     context::{self, Scene, Seen},
     finds::CONVERSATIONS,
     ideas, initiative,
     previews::consequences,
+    secrecy::Secrecy,
     show,
     standins::{self, Candidate, Turn},
     tasks, tidy,
@@ -227,13 +229,14 @@ impl Thread {
         let last = ids.last().copied();
         let scene = Scene::of(&account, talk).await?;
         let setup = context::setup(&account, talk, &scene).await?;
-        let private = talk.private || scene.is_private() || letters.iter().any(|letter| letter.private);
+        let is_own = scene.is_private() || letters.iter().any(|letter| letter.private);
+        let secrecy = talk.secrecy.clone().and(is_own.into());
 
         let mut bodies = Vec::new();
         if context::differs(self.path(), &setup) {
             bodies.push(setup);
         }
-        bodies.extend(context::news(&account, talk, private, &scene, self.path()).await?);
+        bodies.extend(context::news(&account, talk, &secrecy, &scene, self.path()).await?);
         let note = context::note(Timestamp::now(), &account.time_zone().await?);
         bodies.extend(letters.iter().map(|letter| match letter.notice {
             true => Body::Notice { text: text_of(&letter.content), note: note.clone() },
@@ -259,12 +262,12 @@ impl Thread {
             .bind(for_person)
             .execute(&mut *tx)
             .await?;
+            books::mark(tx, id, &secrecy).await?;
             sqlx::query(
-                "update conversations set private = private or $2, problem = null,
-                     title = case when title = '' then coalesce($3, '') else title end where id = $1",
+                "update conversations set problem = null,
+                     title = case when title = '' then coalesce($2, '') else title end where id = $1",
             )
             .bind(id)
-            .bind(private)
             .bind(title)
             .execute(&mut *tx)
             .await?;
@@ -306,9 +309,9 @@ impl Thread {
         if run.origin() != Origin::Person && books.tokens_today().await? >= hub.settings.daily_tokens() {
             return self.wait_for_room(talk, run, &DAY).await;
         }
-        if talk.private && talk.shown.computer.is_none() && !context::knows_private_background(self.path()) {
+        if talk.shown.computer.is_none() && !context::knows_background(&account, self.path(), &talk.secrecy).await? {
             let scene = Scene::of(&account, talk).await?;
-            if let Some(news) = context::news(&account, talk, true, &scene, self.path()).await? {
+            if let Some(news) = context::news(&account, talk, &talk.secrecy, &scene, self.path()).await? {
                 self.append(talk, vec![news], async |_| Ok(())).await?;
             }
         }
@@ -561,7 +564,7 @@ impl Thread {
         let mut bodies = vec![body];
         // The older part contained the background, and with it everything the AI should have in mind.
         let scene = Scene::of(&self.account, talk).await?;
-        bodies.extend(context::news(&self.account, talk, talk.private, &scene, &[]).await?);
+        bodies.extend(context::news(&self.account, talk, &talk.secrecy, &scene, &[]).await?);
         let id = run.id;
         self.append(talk, bodies, async |tx| {
             sqlx::query("update runs set tokens = tokens + $2 where id = $1")
@@ -659,8 +662,9 @@ impl Thread {
             return Ok(());
         };
         let text = show::report(&talk.shown.title, &tools::cut(answer, LONGEST_RESULT));
-        let private = self.account.books.talk(talk.shown.id).await?.is_none_or(|talk| talk.private);
-        let letter = NewLetter::notice(run.origin(), text, private);
+        let secrecy = self.account.books.talk(talk.shown.id).await?.map_or(Secrecy::Own, |talk| talk.secrecy);
+        self.account.books.mark(parent, &secrecy).await?;
+        let letter = NewLetter::notice(run.origin(), text, secrecy == Secrecy::Own);
         Books::post(&mut *self.account.books.pool.acquire().await?, parent, &letter).await?;
         self.account.nudge(parent);
         Ok(())
@@ -719,7 +723,7 @@ impl Thread {
             // Everything it has read by then would have to be read again, and what matters of it stands in the plan.
             bodies.push(Body::Summary { text: plan, keeps_from: None });
             let scene = Scene::of(&self.account, talk).await?;
-            bodies.extend(context::news(&self.account, talk, talk.private, &scene, &[]).await?);
+            bodies.extend(context::news(&self.account, talk, &talk.secrecy, &scene, &[]).await?);
         }
         self.append(talk, bodies, async |tx| {
             sqlx::query("delete from calls where conversation_id = $1").bind(id).execute(tx).await?;
@@ -887,7 +891,7 @@ impl Thread {
                             let result = call.answer.clone().unwrap_or_default();
                             let result: ComputerResult = serde_json::from_value(result)?;
                             // Files on somebody's own computer are as private as it gets.
-                            work.mark_private().await?;
+                            work.mark(Secrecy::Own).await?;
                             extras = Extras { pictures: result.pictures, changes: result.changes, paper: None };
                             if result.failed { Err(Failure(result.output)) } else { Ok(result.output) }
                         }
@@ -926,7 +930,7 @@ impl Thread {
                             }
                         };
                         if preview.is_private() {
-                            work.mark_private().await?;
+                            work.mark(Secrecy::Own).await?;
                         }
                         // They may talk about what they have seen there.
                         said.map(|said| format!("{said}\n{}", consequences(preview, true)).trim_end().to_owned())

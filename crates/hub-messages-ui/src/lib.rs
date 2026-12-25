@@ -27,6 +27,7 @@ pub mod rows;
 mod sent;
 mod share_where;
 mod start;
+mod voices;
 mod whereabouts;
 
 pub use page::{Friend, begin_message, can_write_to, friends, write_to};

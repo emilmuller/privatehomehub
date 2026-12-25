@@ -1,6 +1,8 @@
 //! Screens that appear in the apps of the family. See `hub-screens`.
 
+use hub_home::Home;
 use hub_protocol::{
+    Audience,
     ai::{Area, ConversationKind},
     screens::Doing,
 };
@@ -20,16 +22,14 @@ use crate::{
     unasked::Back,
 };
 
-pub fn reach(account: &Account, place: Place) -> Reach<'_> {
+/// What a screen gets to that is kept in `own`, the database of this audience.
+pub fn reach<'a>(account: &'a Account, audience: Audience, own: &'a Home) -> Reach<'a> {
     let house = account.chat().is_none_or(|chat| !chat.has_guests()).then_some(&account.hub.plugins);
-    match place {
-        Place::Home => Reach { own: &account.home.home, family: None, house },
-        Place::Private => Reach { own: &account.private.home, family: Some(&account.home.home), house },
-    }
+    Reach { own, family: (audience != Audience::Home).then_some(&account.home.home), house }
 }
 
-async fn find(account: &Account, place: Place, name: &str) -> Result<Option<Row>, Failure> {
-    let all = hub_screens::list(reach(account, place).own).await?;
+async fn find(home: &Home, name: &str) -> Result<Option<Row>, Failure> {
+    let all = hub_screens::list(home).await?;
     Ok(all.into_iter().find(|row| row.name.to_lowercase() == name.trim().to_lowercase()))
 }
 
@@ -50,7 +50,7 @@ pub struct OpenInput {
     /// The name of one that exists, to see its code. Leave it out to only learn how to build one.
     #[serde(default)]
     name: Option<String>,
-    /// Where it belongs: home for a shared one, private for one that only the person has.
+    /// Whose it is. home when left out.
     #[serde(default)]
     place: Option<Place>,
 }
@@ -74,10 +74,11 @@ impl Job for OpenScreen {
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
         let account = &work.account;
         let Some(name) = input.name.filter(|name| !name.trim().is_empty()) else { return Ok(GUIDE.clone().into()) };
-        let place = input.place.unwrap_or(Place::Home);
-        let row = find(account, place, &name).await?;
+        let place = input.place.unwrap_or(Place::Home).there(account).await?;
+        let home = account.space(place).await?.home;
+        let row = find(&home, &name).await?;
         let row = row.ok_or_else(|| Failure(format!("There is no screen called “{name}” there")))?;
-        let reach = reach(account, place);
+        let reach = reach(account, place, &home);
         let look = hub_screens::run(reach, &row.code, &viewer(account).await?, Map::new(), Task::Try(vec![])).await;
         let mut look = match look {
             Ok(ran) => shown(&ran, 0),
@@ -107,7 +108,7 @@ impl Job for OpenScreen {
             row.code,
             versions.collect::<Vec<_>>().join("\n")
         );
-        Ok(Output { text, private: place == Place::Private })
+        Ok(Output::new(text, place))
     }
 }
 
@@ -116,7 +117,7 @@ pub struct SaveInput {
     /// What people see in the list of the app: one or two words, such as "Shopping". A screen with this name is
     /// changed.
     name: String,
-    /// home if the whole household should have it, private if only the person should.
+    /// Who should have it.
     place: Place,
     #[serde(default)]
     rename_to: Option<String>,
@@ -171,7 +172,7 @@ impl Job for SaveScreen {
     const UNASKED: Option<Area> = Some(Area::Plans);
 
     fn cannot_undo(_: &Work, input: &Self::Input) -> Option<String> {
-        (input.place == Place::Home).then(|| OF_EVERYONE.into())
+        (input.place != Place::Private).then(|| OF_OTHERS.into())
     }
 
     fn title(input: &Self::Input) -> String {
@@ -179,12 +180,10 @@ impl Job for SaveScreen {
     }
 
     async fn permission(work: &Work, input: &Self::Input) -> Result<Option<Request>, Failure> {
-        if input.place == Place::Private {
-            return Ok(None);
-        }
-        let question = format!("Add the screen “{}” for everyone at home?", input.name);
         let details = [input.about.as_deref(), Some(&input.why), input.code.as_deref()];
-        Ok(sharing(work, &question, details.into_iter().flatten().collect::<Vec<_>>().join("\n\n")))
+        let details = details.into_iter().flatten().collect::<Vec<_>>().join("\n\n");
+        let spot = input.place.find(&work.account).await?;
+        sharing(work, &[spot], |who| format!("Add the screen “{}” for {who}?", input.name), details).await
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
@@ -192,8 +191,10 @@ impl Job for SaveScreen {
         if input.place == Place::Private && account.chat().is_some() {
             return Err(Failure("From a chat you can only make screens for the whole household".into()));
         }
-        let reach = reach(account, input.place);
-        let before = find(account, input.place, &input.name).await?;
+        let place = input.place.find(account).await?.made(account).await?;
+        let home = account.space(place).await?.home;
+        let reach = reach(account, place, &home);
+        let before = find(&home, &input.name).await?;
         let code = match (&before, input.code, input.go_back_to, input.edits.is_empty()) {
             (_, Some(code), None, true) => code,
             (Some(row), None, Some(version), true) => hub_screens::code_of(reach.own, row.screen, version)
@@ -208,7 +209,7 @@ impl Job for SaveScreen {
         if name.is_empty() {
             return Err(Failure("It needs a name".into()));
         }
-        let taken = find(account, input.place, name).await?;
+        let taken = find(&home, name).await?;
         if taken.is_some_and(|taken| before.as_ref().is_none_or(|row| row.screen != taken.screen)) {
             return Err(Failure(format!("There is another screen called “{name}”")));
         }
@@ -227,7 +228,7 @@ impl Job for SaveScreen {
         });
         let task = Task::Try(doings.collect());
         let ran = hub_screens::run(reach, &code, &viewer(account).await?, Map::new(), task).await?;
-        if input.place == Place::Home && ran.brings.replaces.is_some() && !is_administrator(account).await? {
+        if place == Audience::Home && ran.brings.replaces.is_some() && !is_administrator(account).await? {
             return Err(Failure(format!(
                 "{ONLY_ADMINISTRATORS_REPLACE} Say so, and offer both: private for only this person, or asking an administrator."
             )));
@@ -257,7 +258,7 @@ impl Job for SaveScreen {
             by: maker(account),
         };
         let version = hub_screens::save(reach.own, &change).await?;
-        work.can_go_back(Back::Screen { place: input.place, version }).await?;
+        work.can_go_back(Back::Screen { place, version }).await?;
 
         let mut text = format!("Saved. {}\n\nWhat it shows:\n", whereabouts(&ran.brings));
         for number in 0..ran.looks.len() {
@@ -272,7 +273,7 @@ impl Job for SaveScreen {
         if !ran.doubts.is_empty() {
             text.push_str(&format!("\nPlease correct:\n- {}", ran.doubts.join("\n- ")));
         }
-        Ok(Output { text, private: input.place == Place::Private })
+        Ok(Output::new(text, place))
     }
 }
 
@@ -295,7 +296,7 @@ impl Job for RemoveScreen {
 
     fn cannot_undo(work: &Work, input: &Self::Input) -> Option<String> {
         match input.place {
-            Place::Home => Some(OF_EVERYONE.into()),
+            Place::Home | Place::Group(_) => Some(OF_OTHERS.into()),
             Place::Private => (!work.may_replace()).then(|| "This is a page that someone uses".into()),
         }
     }
@@ -306,11 +307,12 @@ impl Job for RemoveScreen {
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
         let account = &work.account;
-        let row = find(account, input.place, &input.name).await?;
+        let place = input.place.there(account).await?;
+        let home = account.space(place).await?.home;
+        let row = find(&home, &input.name).await?;
         let row = row.ok_or_else(|| Failure(format!("There is no screen called “{}” there", input.name)))?;
-        let own = reach(account, input.place).own;
-        let version = hub_screens::remove(own, row.screen, &input.why, maker(account)).await?;
-        work.can_go_back(Back::Screen { place: input.place, version }).await?;
+        let version = hub_screens::remove(&home, row.screen, &input.why, maker(account)).await?;
+        work.can_go_back(Back::Screen { place, version }).await?;
         Ok("Removed.".into())
     }
 }
@@ -330,7 +332,7 @@ async fn seen_elsewhere(account: &Account, screen: Uuid) -> Result<Option<String
 }
 
 /// Why it waits for a yes, also although it could be undone.
-const OF_EVERYONE: &str = "This changes the app of everyone";
+const OF_OTHERS: &str = "This changes the app of others";
 
 pub fn maker(account: &Account) -> Maker {
     let person = match &account.works_for {

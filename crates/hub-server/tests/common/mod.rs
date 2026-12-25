@@ -197,6 +197,16 @@ pub async fn family(hub: &TestHub) -> (Session, Session) {
     (emil, anna)
 }
 
+/// Emil and Anna, and Leo, who is not supposed to find out.
+pub async fn family_with_leo(hub: &TestHub) -> (Session, Session, Session) {
+    let (emil, anna) = family(hub).await;
+    let leo = emil.add_person("Leo").await.unwrap();
+    let link: HubLink = emil.invite(leo.id, false).await.unwrap().link.parse().unwrap();
+    let found = FoundHub::from_link(&link).await.unwrap();
+    let leo = found.sign_up(&link, form("leo", "Leo", "paper clips")).await.unwrap();
+    (emil, anna, leo)
+}
+
 /// The connection the AI will use, put together from the hub's files.
 pub fn ai_role(data: &Path) -> PgConnectOptions {
     role(data, "home", "hub_ai")

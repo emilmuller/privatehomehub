@@ -121,6 +121,7 @@ async fn people_take_their_things_along() {
         glimpse: None,
         preview: None,
         seconds: None,
+        waves: None,
     };
     anna.chats.say(chat, Content::Text(Text { text: "Look".into(), files: vec![cat], ..Text::default() })).unwrap();
     emil.reads(chat, "Look").await;

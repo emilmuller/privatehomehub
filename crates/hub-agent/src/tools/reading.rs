@@ -1,7 +1,7 @@
 //! What is written in the family's documents, scans and photos, and in anything else that can be found.
 
 use hub_files::{FilesError, TextPage, Viewer, passages};
-use hub_index::{OUTSIDE, is_private};
+use hub_index::{Audience as Kept, OUTSIDE, is_private};
 use hub_protocol::{Audience, File, FileKind};
 use jiff::tz::TimeZone;
 use schemars::JsonSchema;
@@ -9,7 +9,7 @@ use serde::Deserialize;
 use uuid::Uuid;
 
 use super::{Failure, Job, Output, Work, find, first_words, past::ReadConversation};
-use crate::{account::WorksFor, clock, finds::CONVERSATIONS};
+use crate::{account::WorksFor, clock, finds::CONVERSATIONS, groups::Names, secrecy::Secrecy};
 
 /// Characters of a document at once.
 const AT_ONCE: usize = 24_000;
@@ -29,7 +29,7 @@ pub(super) async fn viewer(work: &Work) -> Result<Viewer, Failure> {
 }
 
 /// What the AI needs to know to talk about a file and to use it.
-pub(super) fn about(file: &File, zone: &TimeZone) -> String {
+pub(super) fn about(file: &File, names: &Names, zone: &TimeZone) -> String {
     let kind = match file.kind {
         FileKind::Photo => "photo",
         FileKind::Video => "video",
@@ -38,8 +38,7 @@ pub(super) fn about(file: &File, zone: &TimeZone) -> String {
     };
     let whose = match &file.home {
         Some(home) => format!("what the home “{}” shares", home.name),
-        None if file.space == Audience::Private => "private".into(),
-        None => "home".into(),
+        None => names.of(file.space),
     };
     if let Some(within) = &file.within {
         let kind = if file.is_picture() { "picture" } else { kind };
@@ -106,7 +105,8 @@ impl Job for ReadDocument {
         let zone = clock::zone(&work.account.time_zone().await?);
         let Some(read) = read else { return thing(work, &input, &zone).await };
         let pages = &read.pages;
-        let mut text = format!("# {}, {}\n", about(&read.file, &zone), size(pages));
+        let names = work.account.groups.names().await?;
+        let mut text = format!("# {}, {}\n", about(&read.file, &names, &zone), size(pages));
         text += &shown(pages, &input);
         if read.unseen {
             text += "\n[Some of it is a picture, which cannot be read at the moment.]";
@@ -114,7 +114,7 @@ impl Job for ReadDocument {
         if read.is_cut {
             text += "\n[It is too long. The end was not read.]";
         }
-        Ok(Output { text, private: read.file.space == Audience::Private })
+        Ok(Output::new(text, read.file.space))
     }
 }
 
@@ -130,7 +130,7 @@ async fn thing(work: &Work, input: &ReadDocumentInput, zone: &TimeZone) -> Resul
         Some(key) => index.things(&reader, &[key]).await?.pop(),
         None => None,
     };
-    let Some((_, thing)) = found else {
+    let Some((audience, thing)) = found else {
         return Err(Failure("There is nothing with this id. Take one that search shows".into()));
     };
     let mut about = vec![thing.kind.to_string()];
@@ -160,7 +160,14 @@ async fn thing(work: &Work, input: &ReadDocumentInput, zone: &TimeZone) -> Resul
         size(&pages),
         shown(&pages, input)
     );
-    Ok(Output { text, private: is_private(&thing) })
+    let secrecy = match audience {
+        Kept::Own(id) if is_private(&thing) => match work.account.groups.get(id) {
+            Some(group) => Audience::Circle(group.id).into(),
+            None => Secrecy::Own,
+        },
+        Kept::Own(_) | Kept::Home => Secrecy::Open,
+    };
+    Ok(Output::new(text, secrecy))
 }
 
 fn characters(pages: &[TextPage]) -> usize {

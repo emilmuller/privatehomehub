@@ -1,0 +1,146 @@
+//! Groups at home, as far as whoever the AI works for is in them.
+//!
+//! A group is a [`Circle`]: some of the people at home, who share things that the others do not know of. The AI of a
+//! person gets to what is in theirs and hears of no other. A chat has none, because anyone may come into it, and neither
+//! has the household, because everyone sees what the AI does for it.
+
+use hub_home::{Home, HomeError, PrivateHomes};
+use hub_protocol::{Audience, Circle};
+use uuid::Uuid;
+
+use crate::account::{Space, WorksFor};
+
+/// The only way of the harness to what belongs to a group.
+pub struct Groups {
+    person: Option<Uuid>,
+    home: Home,
+    private_homes: PrivateHomes,
+}
+
+impl Groups {
+    pub fn new(works_for: &WorksFor, home: Home, private_homes: PrivateHomes) -> Self {
+        let person = match works_for {
+            WorksFor::Person { person, .. } => Some(*person),
+            WorksFor::Chat(_) | WorksFor::Home => None,
+        };
+        Self { person, home, private_homes }
+    }
+
+    /// Those that they are in at this moment.
+    pub fn all(&self) -> Vec<Circle> {
+        self.person.map(|person| self.private_homes.circles().of(person)).unwrap_or_default()
+    }
+
+    /// `None` as well if they are not in it, or not any more.
+    pub fn get(&self, id: Uuid) -> Option<Circle> {
+        self.private_homes.circles().for_person(id, self.person?)
+    }
+
+    /// The group without a name that has exactly these people and themselves in it.
+    pub fn of_exactly(&self, others: &[Uuid]) -> Option<Circle> {
+        let is_it = |circle: &Circle| {
+            let is_in = |id: &Uuid| others.contains(id) || Some(*id) == self.person;
+            circle.name.is_none()
+                && circle.people.iter().all(is_in)
+                && others.iter().all(|id| circle.people.contains(id))
+        };
+        self.all().into_iter().find(is_it)
+    }
+
+    /// The same, and makes it if it is not there yet.
+    pub async fn with(&self, others: &[Uuid]) -> Result<Circle, HomeError> {
+        let person = self.person.ok_or(HomeError::NoSuchCircle)?;
+        self.private_homes.circles().with(person, others.iter().copied()).await
+    }
+
+    pub async fn open(&self, id: Uuid) -> Result<Space, HomeError> {
+        self.get(id).ok_or(HomeError::NoSuchCircle)?;
+        Ok(self.private_homes.open(id).await?.into())
+    }
+
+    /// What each of them is called.
+    pub async fn names(&self) -> Result<Names, HomeError> {
+        let groups = self.all();
+        let home = if groups.is_empty() { Vec::new() } else { self.home.people().await? };
+        let named = groups.into_iter().map(|circle| {
+            let others = circle.people.iter().filter(|id| Some(**id) != self.person);
+            let mut others: Vec<String> = others
+                .filter_map(|id| home.iter().find(|person| person.id == *id))
+                .map(|person| person.name.clone())
+                .collect();
+            others.sort_by_key(|name| name.to_lowercase());
+            Named { id: circle.id, name: circle.name, others }
+        });
+        Ok(Names(named.collect()))
+    }
+}
+
+/// Groups by name, for the AI and for people.
+pub struct Names(Vec<Named>);
+
+pub struct Named {
+    pub id: Uuid,
+    name: Option<String>,
+    /// Everyone in it besides the person whom the AI works for.
+    others: Vec<String>,
+}
+
+impl Names {
+    pub fn all(&self) -> &[Named] {
+        &self.0
+    }
+
+    /// Where something is, for the AI. It says the same when it wants to put something there.
+    pub fn of(&self, audience: Audience) -> String {
+        match audience {
+            Audience::Home => "home".into(),
+            Audience::Private => "private".into(),
+            // They can have left it just now.
+            Audience::Circle(id) => self.get(id).map_or_else(|| "a group".into(), Named::for_the_ai),
+        }
+    }
+
+    /// Who sees something, for people: "everyone at home", "Alice and Emma" or "Parents (Alice)".
+    pub fn who(&self, audience: Audience) -> String {
+        match audience {
+            Audience::Home => EVERYONE.into(),
+            Audience::Private => "only you".into(),
+            Audience::Circle(id) => self.get(id).map_or_else(|| "a group".into(), Named::for_people),
+        }
+    }
+
+    fn get(&self, id: Uuid) -> Option<&Named> {
+        self.0.iter().find(|named| named.id == id)
+    }
+}
+
+/// For people.
+pub const EVERYONE: &str = "everyone at home";
+
+impl Named {
+    fn for_the_ai(&self) -> String {
+        let others = self.others.join(", ");
+        match &self.name {
+            Some(name) => format!("“{name}” ({others})"),
+            None => format!("“{others}”"),
+        }
+    }
+
+    fn for_people(&self) -> String {
+        let others = listed(&self.others);
+        match &self.name {
+            Some(name) if others.is_empty() => name.clone(),
+            Some(name) => format!("{name} ({others})"),
+            None => others,
+        }
+    }
+}
+
+/// Such as "Alice, Emma and Rose".
+pub fn listed(names: &[String]) -> String {
+    match names {
+        [] => String::new(),
+        [only] => only.clone(),
+        [first @ .., last] => format!("{} and {last}", first.join(", ")),
+    }
+}

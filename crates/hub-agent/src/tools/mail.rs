@@ -8,8 +8,8 @@ use hub_protocol::{
     Audience, Destination, File,
     ai::Area,
     mail::{
-        Begins, Change, ChangeThreads, Draft, DraftContent, DraftState, FindThreads, FolderRole, Kind, Label, Last,
-        Mail, MailAccess, Mailbox, NewDraft, Party, Place, SENDS_TO, SendDraft, Thread, ThreadLine, Threads,
+        Begins, Change, ChangeThreads, Doubt, Draft, DraftContent, DraftState, FindThreads, FolderRole, Kind, Label,
+        Last, Mail, MailAccess, Mailbox, NewDraft, Party, Place, SENDS_TO, SendDraft, Thread, ThreadLine, Threads,
     },
 };
 use jiff::{Timestamp, tz::TimeZone};
@@ -24,6 +24,7 @@ use crate::{
     books::{Body, Talk, text_of},
     chat, clock,
     deeds::{HubRequest, in_an_address},
+    secrecy::Secrecy,
     unasked::Back,
 };
 
@@ -135,6 +136,9 @@ fn line(thread: &ThreadLine, mailboxes: &[Mailbox], zone: &TimeZone) -> String {
     if thread.muted {
         about.push("muted".into());
     }
+    if thread.is_doubtful {
+        about.push("maybe not from whom it says".into());
+    }
     if thread.has_files {
         about.push("with files".into());
     }
@@ -227,7 +231,7 @@ impl Job for BrowseMail {
             let names: Vec<_> = open.map(|one| one.address.as_str()).collect();
             let text = format!("{which}. Connected mailboxes: {}.", names.join(", "));
             let text = [text].into_iter().chain(closed).collect::<Vec<_>>().join("\n");
-            return Ok(Output { text, private: true });
+            return Ok(Output::new(text, Secrecy::Own));
         }
         let zone = zone(work).await?;
         let mut lines: Vec<_> = found.threads.iter().map(|thread| line(thread, &mailboxes, &zone)).collect();
@@ -235,7 +239,7 @@ impl Job for BrowseMail {
             lines.push(format!("There are more. To go on, use after: \"{}/{}\"", last.at, last.id));
         }
         lines.extend(closed);
-        Ok(Output { text: lines.join("\n"), private: true })
+        Ok(Output::new(lines.join("\n"), Secrecy::Own))
     }
 }
 
@@ -256,6 +260,10 @@ fn show(mail: &Mail, zone: &TimeZone, longest: usize, with_quoted: bool) -> Stri
     text += &format!("To: {}\n", first_words(&names(&mail.to), 1000));
     if !mail.cc.is_empty() {
         text += &format!("Copy to: {}\n", first_words(&names(&mail.cc), 1000));
+    }
+    if !mail.doubts.is_empty() {
+        let doubts: Vec<_> = mail.doubts.iter().map(Doubt::in_words).collect();
+        text += &format!("Warning from the hub: {} Tell the person before they act on it.\n", doubts.join(" "));
     }
     for file in &mail.files {
         text += &format!("File {}: {} ({} kB)\n", file.index, first_words(&file.name, 200), file.size.div_ceil(1000));
@@ -289,7 +297,7 @@ impl Job for ReadMail {
         if let Some(whole) = input.whole {
             let mail = thread.mails.iter().find(|mail| mail.id == whole);
             let mail = mail.ok_or_else(|| Failure("There is no such mail in this conversation".into()))?;
-            return Ok(Output { text: show(mail, &zone, OF_A_CONVERSATION, true), private: true });
+            return Ok(Output::new(show(mail, &zone, OF_A_CONVERSATION, true), Secrecy::Own));
         }
         // The newest ones matter most.
         let (mut shown, mut left) = (vec![], OF_A_CONVERSATION);
@@ -309,7 +317,7 @@ impl Job for ReadMail {
         }
         shown.reverse();
         let text = format!("“{}”\n\n{}", first_words(&thread.line.subject, 300), shown.join("\n"));
-        Ok(Output { text, private: true })
+        Ok(Output::new(text, Secrecy::Own))
     }
 }
 
@@ -337,7 +345,7 @@ impl Job for KeepMailFile {
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
         let to = Destination { space: Audience::Private, parent: None };
         let kept: File = post(work, &format!("/mail/mails/{}/files/{}/keep", input.mail, input.file), &to).await?;
-        Ok(Output { text: format!("“{}” is in their files, with the id {}.", kept.name, kept.id), private: true })
+        Ok(Output::new(format!("“{}” is in their files, with the id {}.", kept.name, kept.id), Secrecy::Own))
     }
 }
 
@@ -418,6 +426,7 @@ fn opposites(change: Change, threads: &[Thread], mailboxes: &[Mailbox]) -> Vec<C
                 (line.labels.contains(&label) != on).then_some(Change::Label { label, on: !on })
             }
             Change::Mute(on) => (line.muted != on).then_some(Change::Mute(!on)),
+            Change::Vouch(_) => None,
         };
         if change == Change::Mute(true)
             && let Some(place) = is_in(thread)
@@ -741,7 +750,7 @@ impl Job for WriteMail {
             draft = post(work, &format!("{path}/files/hub/{file}"), &()).await?;
         }
         let head = format!("Draft {}, version {}. It is not sent.", draft.id, draft.changed_at);
-        Ok(Output { text: format!("{head}\n\n{}", Letter::of(work, draft).await?.whole()), private: true })
+        Ok(Output::new(format!("{head}\n\n{}", Letter::of(work, draft).await?.whole()), Secrecy::Own))
     }
 }
 
@@ -788,6 +797,17 @@ async fn as_it_was(work: &Work, input: &SendMailInput) -> Result<Letter, Failure
     }
     if !matches!(draft.state, DraftState::Writing | DraftState::Failed { .. }) {
         return Err(Failure("This email is already being sent".into()));
+    }
+    // The hub refuses it as well.
+    if let Some(id) = draft.thread {
+        let thread: Thread = get(work, format!("/mail/threads/{id}")).await?;
+        if let Some(doubt) = thread.mails.iter().flat_map(|mail| &mail.doubts).find(|doubt| doubt.is_grave()) {
+            return Err(Failure(format!(
+                "Only the person can answer this conversation. {} The draft is there for them, unless they should rather \
+                 not answer at all",
+                doubt.in_words()
+            )));
+        }
     }
     Ok(letter)
 }

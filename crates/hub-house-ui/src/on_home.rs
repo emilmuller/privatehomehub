@@ -4,7 +4,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ClickEvent, Div, Stateful, Window, div, px};
 use hub_app::go_to;
 use hub_client::protocol::{front::HomeSize, house::Device};
-use hub_ui::{ActiveStyle, Button, FRONT, Icon, StyledText, Tile, front, tile_words};
+use hub_ui::{ActiveStyle, Button, FRONT, Icon, StyledText, Tile, sign, tile_words};
 
 use crate::{
     HOUSE,
@@ -22,7 +22,7 @@ pub fn on_home(size: HomeSize, cx: &mut App) -> Option<AnyElement> {
     let known = notes(&all);
     if size == HomeSize::Small || known.is_empty() {
         let AtHome { icon, big, small } = in_two_lines(&all);
-        let words = tile_words(front(icon.size(px(32.)).painted()), big.clone(), small.clone(), cx);
+        let words = tile_words(sign(icon.size(px(24.)).painted(), cx), big.clone(), small.clone(), cx);
         return Some(Tile::new("house", format!("Smart home. {big}. {small}"), go).child(words).into_any_element());
     }
     let warm = warm_inside(&all).map(|words| row("warmth", Icon::Named("temperature"), words, false, cx));

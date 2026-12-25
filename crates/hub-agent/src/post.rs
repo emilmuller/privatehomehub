@@ -19,7 +19,9 @@ use crate::{
     account::{Account, WorksFor},
     books::{Body, Books},
     finds::CONVERSATIONS,
-    happenings, show, tools,
+    happenings,
+    secrecy::Secrecy,
+    show, tools,
 };
 
 /// A chat that both the AI and the person it works for are in.
@@ -226,7 +228,7 @@ impl Post {
         };
         let me = screen_name(account).await?;
         // What people say to each other is private to them.
-        let still_waits = happenings::tell(&asker, schedule, &format!("{me}: {text}"), true).await?;
+        let still_waits = happenings::tell(&asker, schedule, &format!("{me}: {text}"), &Secrecy::Own).await?;
         Ok((name, still_waits))
     }
 }

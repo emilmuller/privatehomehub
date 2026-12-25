@@ -2,8 +2,12 @@
 
 use gpui_kit::{App, Window};
 use hub_app::HomeAssistant;
-use hub_client::messenger::{ChatKind, ChatView, Content, Wish};
+use hub_client::{
+    messenger::{ChatKind, ChatView, Content, Wish},
+    protocol::chats::{ChatOptions, Mute},
+};
 use hub_ui::{Icon, Picked, Sure};
+use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 use uuid::Uuid;
 
 use crate::{
@@ -21,6 +25,7 @@ enum Deed {
     Describe,
     Add,
     WithAi(bool),
+    Options(ChatOptions),
     Apart,
     Leave,
 }
@@ -45,6 +50,9 @@ pub fn deeds(
     if !is_apart {
         all.push((Picked::from("Open in new window").icon(Icon::Apart).divided(), Deed::Apart));
     }
+    if !chat.gone {
+        all.extend(options_of(chat, is_apart));
+    }
     if is_group && !chat.gone {
         all.push((Picked::from("Leave chat").icon(Icon::SignOut).divided(), Deed::Leave));
     }
@@ -55,11 +63,43 @@ pub fn deeds(
         Some(Deed::Describe) => describe(id, window, cx),
         Some(Deed::Add) => AddPeople::ask(id, window, cx),
         Some(Deed::WithAi(on)) => Chats::of(cx).read(cx).change(id, Wish::Ai(*on)),
+        Some(Deed::Options(options)) => Chats::of(cx).read(cx).set_options(id, *options),
         Some(Deed::Apart) => open_apart(id, cx),
         Some(Deed::Leave) => leave(id, window, cx),
         None => {}
     };
     (options, run)
+}
+
+/// Pinning and muting it.
+fn options_of(chat: &ChatView, divided: bool) -> Vec<(Picked, Deed)> {
+    let (now, options) = (Timestamp::now(), chat.options);
+    let pin = Picked::from(if options.pinned { "Unpin" } else { "Pin to top" }).icon(Icon::Named("pin"));
+    let pin = if divided { pin.divided() } else { pin };
+    let mut all = vec![(pin, Deed::Options(ChatOptions { pinned: !options.pinned, ..options }))];
+    let mute = |mute: Option<Mute>| Deed::Options(ChatOptions { mute, ..options });
+    if options.is_muted(now) {
+        let unmute = Picked::from("Unmute notifications").icon(Icon::Bell);
+        let unmute = match options.mute {
+            Some(Mute::Until(end)) => unmute.note(format!("Muted until {}", until(end, &ZonedDateTime::now()))),
+            _ => unmute,
+        };
+        all.push((unmute, mute(None)));
+        return all;
+    }
+    let off = || Icon::Named("bell-off");
+    let hours = |hours: i64| mute(Some(Mute::Until(now + SignedDuration::from_hours(hours))));
+    all.push((Picked::from("For 8 hours").icon(off()).heading("Mute notifications"), hours(8)));
+    all.push((Picked::from("For 1 week").icon(off()), hours(7 * 24)));
+    all.push((Picked::from("Always").icon(off()), mute(Some(Mute::Always))));
+    all
+}
+
+/// Such as `18:30`, or `Friday at 18:30` on another day.
+fn until(end: Timestamp, now: &ZonedDateTime) -> String {
+    let end = now.time_zone().to_datetime(end);
+    let format = if end.date() == now.date() { "%H:%M" } else { "%A at %H:%M" };
+    end.strftime(format).to_string()
 }
 
 /// What there is to see in the [`Details`].

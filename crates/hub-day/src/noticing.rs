@@ -10,7 +10,10 @@ use hub_protocol::{
     notices::{Does, Notice, Press, Thing, ThingKind, Weight},
     weather::{Sky, Strength, WeatherHour},
 };
-use jiff::{SignedDuration, Timestamp, civil::DateTime};
+use jiff::{
+    SignedDuration, Timestamp,
+    civil::{Date, DateTime},
+};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -107,8 +110,10 @@ fn who_takes_the_child(known: &Known, found: &mut Vec<Notice>) {
                 let (way, moment) =
                     if are_busy(there) { ("take", plan.span().start) } else { ("pick up", plan.span().end) };
                 let then = if way == "take" { there } else { back };
-                let title = format!("Nobody can {way} {} at {}", child.first_name(), known.asked.clock(moment));
-                let text = format!("{what} {when}. {}.", reasons(known, &takers, |who| known.keeps(who, then, plan)));
+                let to = if way == "take" { "to" } else { "from" };
+                let title = format!("Nobody can {way} {} {to} {}", child.first_name(), as_a_goal(&what));
+                let because = reasons(known, &takers, |who| known.keeps(who, then, plan));
+                let text = format!("{}. {because}.", known.asked.at(moment));
                 let mut made = notice("nobody-free", plan.name(), icon, title, text);
                 made.weight = weight(known, plan.it.starts_at);
                 made.presses = helpers(known, child, &takers, plan, &what);
@@ -173,7 +178,7 @@ fn ask(known: &Known, person: &Somebody, child: &Somebody, plan: &Plan, what: &s
     let text = format!(
         "Could you take {} to {} {}, from {} to {}? {because}",
         child.first_name(),
-        in_a_sentence(what),
+        as_a_goal(what),
         known.asked.on(plan.day()),
         known.asked.clock(plan.span().start),
         known.asked.clock(plan.span().end),
@@ -279,9 +284,10 @@ fn nobody_home(known: &Known, found: &mut Vec<Notice>) {
         {
             continue;
         }
-        let title = format!("Nobody is home at {}", known.asked.clock(plan.it.starts_at));
+        let when = known.asked.on(plan.day());
+        let title = format!("Nobody is home {when} at {}", known.asked.clock(plan.it.starts_at));
         let because = reasons(known, &here, |who| known.keeps(who, then, plan));
-        let text = format!("{} {}. {because}.", plan.it.title, known.asked.on(plan.day()));
+        let text = format!("{}. {because}.", plan.it.title);
         let mut made = notice("nobody-home", plan.name(), plan.it.icon.as_deref().unwrap_or("🚪"), title, text);
         made.weight = weight(known, plan.it.starts_at);
         made.at = Some(plan.it.starts_at);
@@ -409,6 +415,14 @@ fn birthdays(known: &Known, found: &mut Vec<Notice>) {
     }
 }
 
+/// Whether a notice says that it will rain or snow a lot on this day. Then nobody has to say that it rains, too.
+pub fn is_heavy(known: &Known, date: Date) -> bool {
+    let mut found = Vec::new();
+    weather_to_mind(known, &mut found);
+    let is_wet = |notice: &Notice| ["heavy-rain", "heavy-snow"].contains(&notice.kind.as_str());
+    found.iter().any(|notice| is_wet(notice) && notice.at.is_some_and(|at| known.asked.day_of(at) == date))
+}
+
 /// A storm, or the first ice. What the weather does every day is not worth a word here.
 fn weather_to_mind(known: &Known, found: &mut Vec<Notice>) {
     let Some(weather) = &known.weather else { return };
@@ -488,12 +502,26 @@ fn sentence(words: &str) -> String {
 fn in_a_sentence(title: &str) -> String {
     let first = title.split_whitespace().next().unwrap_or_default();
     const PLAIN: &str = "Dentist Doctor Football Swimming Piano Dinner Lunch Breakfast Movie Pizza Playdate Party Birthday \
-        Concert Practice Training Lesson Meeting Picnic Hike Ice Class School Sleepover Family Appointment The A";
+        Concert Practice Training Lesson Meeting Picnic Hike Ice Class School Sleepover Family Appointment The A \
+        Judo Karate Ballet Dance Dancing Gymnastics Handball Tennis Basketball Volleyball Hockey Riding Skating Skiing \
+        Climbing Choir Guitar Violin Drums Chess Scouts Kindergarten Daycare";
     if !PLAIN.split(' ').any(|known| known == first) {
         return title.into();
     }
     let mut letters = title.chars();
     letters.next().into_iter().flat_map(char::to_lowercase).chain(letters).collect()
+}
+
+/// Where somebody goes, such as `the dentist`, `a party` or `football`.
+fn as_a_goal(title: &str) -> String {
+    let words = in_a_sentence(title);
+    match words.as_str() {
+        "dentist" | "doctor" => format!("the {words}"),
+        "party" | "birthday party" | "playdate" | "concert" | "picnic" | "sleepover" | "class" | "lesson"
+        | "meeting" | "hike" => format!("a {words}"),
+        "appointment" => format!("an {words}"),
+        _ => words,
+    }
 }
 
 /// Such as `a, b and c`.

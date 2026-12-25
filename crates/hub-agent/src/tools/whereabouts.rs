@@ -8,6 +8,7 @@ use serde::Deserialize;
 use super::{Failure, Job, Output, Work};
 use crate::{
     clock,
+    secrecy::Secrecy,
     whereabouts::{Located, distance},
 };
 
@@ -94,6 +95,6 @@ impl Job for WhereAreThey {
             format!("{name}: {}", parts.join(", "))
         }))
         .await;
-        Ok(Output { text: lines.join("\n"), private: true })
+        Ok(Output::new(lines.join("\n"), Secrecy::Own))
     }
 }

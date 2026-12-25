@@ -163,6 +163,8 @@ flowchart LR
     server --> apps[hub-apps]
     apps --> web
     apps --> internet[hub-internet]
+    internet --> sites[hub-sites]
+    mail --> sites
     agent --> internet
     agent --> ai[hub-ai]
     agent --> web
@@ -253,6 +255,7 @@ flowchart LR
 | `hub-local` | The AI's hands on the computer the app runs on: files in chosen folders, commands, and the way back |
 | `hub-browser` | A browser without a window, for the AI on the hub and on people's computers: reads pages as text with numbers, clicks and types, and films them for people |
 | `hub-internet` | Opens addresses on the public internet and never a device at home |
+| `hub-sites` | Which site an address on the internet belongs to, whether two look alike, and whether one hides where it leads |
 | `hub-release` | What a version is, who signed it, and getting it from GitHub, a website or a folder |
 | `hub-keeper` | Keeps the hub running, puts new versions in place and goes back when one does not work. Knows nothing about homes. |
 | `hub-updates` | When the hub looks for a new version and installs it, and handing the app its own |
@@ -795,6 +798,18 @@ People let the hub into the mailboxes they have elsewhere, and `hub-mail` keeps 
 
 **What its files look like** (`looks`, `hub-reader`'s `Look`). Photos and the pages of PDFs are drawn on the hub, small for the mail and large for the viewer, so that a phone need not fetch a whole file and no app needs a reader for PDFs. New mail from people has the small ones ready before somebody opens it. They are kept with the pictures of pages, and can be made again.
 
+**Who only pretends** (`doubts`, `hub-sites`). Mail comes with the name that its sender chose, so the hub looks closely at each new one before anybody hears of it:
+
+- `Forged`: the person's own mail service could not confirm the address (DMARC, from its `Authentication-Results`). A mailing list changes what passes through it, so its mail doesn't count.
+- `LooksLike`: the address belongs to a site that looks like one the person knows, such as `paypa1.com`. `hub-sites` knows which site an address belongs to and which ones look alike.
+- `OtherName`: the name is an address, and another one than the real one.
+- `NewAddress`: somebody the person knows writes from an address they never used. It is only a reminder, because people do get new ones. Whom the person knows is in `acquaintances`: whoever they wrote to, and whoever wrote at least three times. Somebody who only came with such a doubt does not become known by writing again or by getting an answer.
+- `Scam`: the small model says so when it sorts the mail. It is told what the hub found.
+
+The hub looks at the mail of the last days again whenever something came in, because it knows whom the person knows only once all of a new mailbox is here.
+
+Nothing is hidden because of a doubt. The app shows it above the mail and in the list, and "Mark as safe" (`Change::Vouch`) counts for everything from that address. Only the person can do that: neither the assistant nor a rule. The assistant hears of the doubts together with the mail, and `Mail::send` never lets it answer such a mail, whatever the mailbox allows. The app asks before it opens a link if the words of the link show another address than where it leads, if the address hides it, and for every link in a mail with a serious doubt.
+
 **Sorting** (`sort`). A small model puts new mail into one of three parts of the inbox, says in a line what it is about, and whether somebody waits for an answer or it has a date in it. It needs the level "Organize". A person's own choice for a sender always wins. A mail comes from a stranger and may try to give orders, so the models that look at mail by themselves can only fill in a form.
 
 **What it can do with mail** (`care`, `rules`) is the same for a person and for the assistant: labels, snoozing, muting, rules, unsubscribing, automatic replies, templates. So whatever somebody asks for in their own words is made of things that they can see and change in the app.
@@ -835,6 +850,8 @@ People let the hub into the mailboxes they have elsewhere, and `hub-mail` keeps 
 **Learning.** What the AI knows about people and things is in [the wiki](#the-wiki). How it does something is a skill (`skills.rs`), which it writes and improves by itself, for one person or for everybody at home. The skill `character` replaces its basic behaviour. Every change is a new row with a reason, so everything can be undone. Skills cannot open anything, see above.
 
 **Its own work.** Schedules and watches put a notice into the inbox in the same transaction that plans the next time. A watch compares a query or web page without waking a model. Work that no person asked for has a daily limit of tokens. What is watched in a database is looked at as soon as the database says that something changed (`hub_live`), unless the schedule chose a fixed time of day. The AI may change what it watches, so changes wake it at most every five minutes in this way.
+
+**Who may know what.** The AI decides for whom something is: everyone at home, one person, or a group of people at home, such as the parents (`groups.rs`). There is no list of secret things. Its instructions say how a trusted person decides, it knows who lives here and who looks after whom (`people.rs`), and it remembers how people want it. The hub makes sure that this holds afterwards. A conversation remembers whose things it has seen (`secrecy.rs`), and as soon as someone else would see them, the hub asks first. The tasks of the set `audience` in `hub-eval` measure how well it decides.
 
 **Tasks.** Anyone can write down what the AI should keep doing for them, in their own words (`tasks.rs`). A task is a schedule with a conversation of its own, in which the AI works out when it has to do what, and goes through what is there already. It never changes the words. Every time that the task does its work is another conversation, a run, which begins with the words, the AI's notes, what has happened, and what came of the last few runs. So a question that waits holds up nothing else, nothing from one mail gets into the answer to another, and a task that has run for a year costs no more than a new one. The small model does the regular part and gives single things to the better one, each in a run of its own (`hand_over`). Whatever a run changes is recorded and can be undone, like what the AI does without being asked. A task does not hear of what it changed itself (`touched`), and is paused when it runs unusually often. It is not a permission: sending mail, for instance, still depends on the mailbox and asks first. With “Ask before sending” (`asks_first`), the hub shows the person every mail and message of the task, even to people it may always write to, and only the person can turn that off. `Tasks` in `hub-chat-ui` shows the field and the list, in the assistant and in any section that wants the tasks about its kind of thing.
 
@@ -929,7 +946,7 @@ A plugin connects the hub with something else (`hub-plugins`). It is one program
 
 ## Chats
 
-`hub-messenger` on every device seals and opens, `hub-messages` on the hub passes on. The hub sees who is in a chat, when somebody writes and how far everybody has read, and nothing else.
+`hub-messenger` on every device seals and opens, `hub-messages` on the hub passes on. The hub sees who is in a chat, when somebody writes, how far everybody has read, and which chats somebody pinned or muted, and nothing else.
 
 **Encryption** is MLS (RFC 9420) through OpenMLS. Every device is a member of the group. The ciphersuite is `MLS_128_MLKEM768X25519_CHACHA20POLY1305_SHA384_MLDSA44`, from the draft for post-quantum MLS: keys are exchanged with X25519 and ML-KEM-768 together, signatures are ML-DSA. Its number may still change, and then chats need a new group.
 
@@ -941,11 +958,13 @@ A plugin connects the hub with something else (`hub-plugins`). It is one program
 
 **One order.** The hub numbers the letters of a chat and only takes those sealed for the current epoch. Whoever was slower catches up and seals again. Sending a letter twice is harmless, because it has an id. So keys can be deleted as soon as they are used.
 
-**The archive** lets a new device show old messages. Each device puts what it could open there, sealed with a key from the account key. Somebody who has no device in the chat at the moment gets a signed copy into their archive. The price is that whoever has the hub's data *and* somebody's account key can read their old messages. Signal has the same trade-off with its backups. After recovering an account with a link, the archive stays closed.
+**The archive** lets a new device show old messages. Each device puts what it could open there, sealed with a key from the account key. The hub tells the other devices of the person when something arrives there, because it can be older than what they have read: after a restore from a backup, one device brings back what the hub has lost, and a new device knows it only from there. Somebody who has no device in the chat at the moment gets a signed copy into their archive. The price is that whoever has the hub's data *and* somebody's account key can read their old messages. Signal has the same trade-off with its backups. After recovering an account with a link, the archive stays closed.
 
 **What a device remembers** is one file, sealed as well. Letters and the keys that opened them are written together, because a key moves on with every letter. Everything a person does is written down first and sent by one loop (`Messenger::run`), so it works offline too.
 
 **Files** of a chat are sealed by the app in pieces of 1 MiB, with a key that travels inside the message. Each piece knows its number and whether it is the last, so none can be swapped or left out. The hub keeps them in the same store as everybody's own files, so they get the same backups and move along when the store does, but sealed with a key of their own (`chat-files`), and only gives them to members. A message brings the shape of a picture and a tiny blur of it along, so that nothing jumps when the picture arrives.
+
+**Voice messages** are files of a chat like any other: Opus in an Ogg file, about 250 KB a minute, so other apps can play them too, and `.opus` files from WhatsApp play here. The message says how long one is and how loud it is over time, so its waves are there before the file is. `hub-calls` records and plays them (`voice_message.rs`, `voice_file.rs`) with the microphone and speakers chosen for calls, the same cleaning of sound, and up to twice as fast at the same pitch. The microphone turns off when the person looks at another chat, and what they said waits there to be sent. With `HOMEHUB_PRETEND_CALLS` the sound is made up.
 
 **The AI in a chat** (`hub-chat-ai`) is a member with an account key and a device of its own, which run on the hub. Everybody sees it among the members and can send it away. Chats without it stay closed to the hub.
 
