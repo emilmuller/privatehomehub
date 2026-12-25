@@ -13,8 +13,8 @@ use gpui_kit::{
     SharedString, Subscription, Task, Window, actions, div, px,
 };
 use hub_app::{
-    Account, InTab, Loaded, ToShare, audiences, can_undo, failure, keep_in, now_showing, online, seen_by, seen_by_icon,
-    share, words::many,
+    Account, InTab, Loaded, ToShare, audiences, can_undo, failure, keep_in, online, seen_by, seen_by_icon, share,
+    words::many,
 };
 use hub_client::protocol::{
     Audience, homes,
