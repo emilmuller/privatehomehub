@@ -2,12 +2,15 @@
 
 use std::collections::{HashMap, HashSet};
 
-use hub_protocol::{FileDetails, FileKind, Person};
+use hub_protocol::{
+    FileDetails, FileKind, Person,
+    homes::{ALBUMS, FILES},
+};
 use hub_talk::{Books, Me, Subject, TalkError, Thing, talk};
 use uuid::Uuid;
 
 use crate::{
-    Files, FilesError, Result, Viewer, elsewhere,
+    Files, FilesError, Result, Viewer,
     items::{Item, items},
 };
 
@@ -47,10 +50,18 @@ impl Subject for Files {
              union all
              select si.item, si.set_id, s.area from set_items si join sets s on s.id = si.set_id
                  join items i on i.id = si.item
-             where si.item = any($1) and i.trashed_at is null",
+             where si.item = any($1) and i.trashed_at is null
+             union all
+             select up.item, up.place, $3 from (
+                 with recursive up as (
+                     select id as item, id as place, parent from items where id = any($1) and trashed_at is null
+                     union select up.item, o.id, o.parent from items o join up on o.id = up.parent
+                 ) select item, place from up
+             ) up",
         )
         .bind(things)
-        .bind(elsewhere::AREA)
+        .bind(ALBUMS)
+        .bind(FILES)
         .fetch_all(&self.0.pool)
         .await?;
         let areas: HashSet<&str> = places.iter().map(|(.., area)| area.as_str()).collect();

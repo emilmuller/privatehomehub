@@ -21,7 +21,7 @@ use hub_homes::{FromHome, HomeNews, Homes, Shareable, Sharer, Thing};
 use hub_protocol::{
     calendar::{Audience, Calendar, CalendarContent, CalendarDetails, EventStatus},
     colors,
-    homes::Access,
+    homes::{Access, CALENDARS},
 };
 use hub_web::ApiError;
 use tokio::sync::broadcast::error::RecvError;
@@ -32,9 +32,6 @@ use crate::{
     items::{Item, Shelf},
     store::{Row, Store},
 };
-
-/// What the list of shares calls calendars.
-pub(crate) const AREA: &str = "calendars";
 
 /// What an event is called for those who may only see that there is something.
 const BUSY: &str = "Busy";
@@ -60,7 +57,7 @@ fn ways(content: &CalendarContent) -> Vec<Access> {
 
 impl Shareable for Calendars {
     fn area(&self) -> &'static str {
-        AREA
+        CALENDARS
     }
 
     fn thing<'a>(&'a self, sharer: Sharer, item: &'a str) -> BoxFuture<'a, anyhow::Result<Option<Thing>>> {
@@ -150,7 +147,7 @@ async fn lent(
     body: Bytes,
 ) -> std::result::Result<Response, ApiError> {
     let (id, place) = dav::one_calendar(uri.path()).ok_or_else(ApiError::not_found)?;
-    let given = calendars.homes.given(home.id, AREA, &id.to_string()).await?.ok_or_else(ApiError::not_found)?;
+    let given = calendars.homes.given(home.id, CALENDARS, &id.to_string()).await?.ok_or_else(ApiError::not_found)?;
     let shelf = calendars.lent(given.by.into(), id, given.access).await?;
     dav::lent(shelf, given.access == Access::Edit, place, &method, &headers, &body).await
 }
@@ -169,7 +166,7 @@ impl Calendars {
                     is_other = true;
                     continue;
                 }
-                Ok(HomeNews::Changed(home, topic)) if topic == AREA => Some(home),
+                Ok(HomeNews::Changed(home, topic)) if topic == CALENDARS => Some(home),
                 Ok(HomeNews::Came(home)) => Some(home),
                 Ok(HomeNews::Changed(..) | HomeNews::Went(_)) => {
                     is_other = false;
@@ -180,7 +177,7 @@ impl Calendars {
             };
             // Without a home, some news got lost.
             is_other = home.is_none();
-            match self.homes.got(AREA).await {
+            match self.homes.got(CALENDARS).await {
                 Ok(got) => self
                     .worker
                     .start_over(got.iter().filter(|got| home.is_none_or(|home| home == got.home)).map(|got| got.id)),
@@ -192,7 +189,7 @@ impl Calendars {
     /// Makes the calendars here the ones that other homes share.
     async fn learn_shared(&self) -> Result<()> {
         let store = Store::open(self.family.clone(), Audience::Family).await?;
-        let mut got = self.homes.got(AREA).await?;
+        let mut got = self.homes.got(CALENDARS).await?;
         got.retain(|got| !got.hidden);
         let there = store.calendars().await?;
         let mut taken: Vec<String> = there.iter().map(|calendar| calendar.details.color.clone()).collect();

@@ -49,6 +49,13 @@ impl From<HomesError> for ApiError {
                 tracing::debug!(%error, "another home could not be asked");
                 Self::refused("The other home isn't responding right now")
             }
+            // What they say about it is for them. What it means here, this hub says itself.
+            HomesError::Answered(problem) => match problem.code {
+                ProblemCode::NotFound => Self::not_found(),
+                ProblemCode::NotAllowed => Self::new(ProblemCode::NotAllowed, "The other home doesn't allow this"),
+                ProblemCode::Conflict => Self::new(ProblemCode::Conflict, "Someone else changed it in the meantime"),
+                _ => Self::refused("The other home couldn't do this"),
+            },
             other => Self::internal(other),
         }
     }

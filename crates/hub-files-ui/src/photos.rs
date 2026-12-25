@@ -13,14 +13,14 @@ use gpui_kit::{
     px, size, white,
 };
 use hub_app::{
-    Account, BRING, DraggedFiles, Loaded, Section, can_undo, failure, go_to, go_to_and, gone, keep, keep_in, on_change,
-    online, show, words,
+    Account, BRING, DraggedFiles, Loaded, OtherHomes, Section, ToShare, can_undo, failure, go_to, go_to_and, gone,
+    hide_shared, keep, keep_in, on_change, online, share, show, words,
 };
 use hub_client::{
     Error, Session, Topics,
     protocol::{
         Album, ChangeFile, Destination, File, Guess, HomeShows, InPhotos, NewAlbum, NewTag, Person, PersonSummary,
-        PhotoSort, Space, WallPhoto,
+        PhotoSort, Space, WallPhoto, homes::ALBUMS,
     },
 };
 use hub_talk_ui::Listener;
@@ -36,7 +36,6 @@ use crate::{
     chosen::{Chosen, bar, each},
     cover::{follow, photo, portrait as portrait_of, shade},
     files::as_photo,
-    lend,
     library::Library,
     motion::{Rise, mix},
     on_home::show_on_home,
@@ -634,6 +633,18 @@ impl Photos {
             };
             keep("Save a copy for everyone at home", Icon::People, Space::Household);
             keep("Save a private copy", Icon::Lock, Space::Private);
+            if let Some(album) = self.album_to_fill() {
+                let leave = Picked::from("Remove from album").icon(Icon::Album).divided();
+                all.push((
+                    leave,
+                    Box::new(move |this, _, cx| {
+                        if !this.chosen.contains(&photo) {
+                            this.chosen.only(photo);
+                        }
+                        this.leave_album(album, cx);
+                    }),
+                ));
+            }
             return self.offer(all, at, window, cx);
         }
         // A video would not hold still behind words, and there is only one place for a photo.
@@ -782,7 +793,7 @@ impl Photos {
             let count = Some(words::count(album.count).into());
             let item = side_item(album.id, icon, album.name.clone(), count, is_exactly(&to), cx).pl(px(24.));
             let item = match album.home {
-                Some(_) => item,
+                Some(_) => item.on_mouse_down(MouseButton::Right, menu_of_theirs(album.id, album.name.clone())),
                 None => item.on_mouse_down(MouseButton::Right, album_menu(album.id, album.name.clone().into())),
             };
             items.push(at(is_exactly(&to), to, item, cx));
@@ -829,7 +840,7 @@ impl Photos {
     }
 
     fn toolbar(&self, room: Pixels, window: &Window, cx: &mut Context<Self>) -> Toolbar {
-        let (title, detail) = self.heading();
+        let (title, detail) = self.heading(cx);
         // In a narrow window the search is a button, and takes the place of the title while somebody uses it.
         let is_narrow = room < px(640.);
         let is_searching = is_searching(&self.search, window, cx);
@@ -852,9 +863,10 @@ impl Photos {
             && let Some(album) = self.album(id).filter(|album| album.home.is_none())
         {
             let name = SharedString::from(album.name.clone());
-            let share = Button::new("share-album", "Share").icon(Icon::Named("homes")).kind(Kind::Subtle);
-            let share = share.on_click(move |_, window, cx| lend::ask(id, name.clone(), window, cx));
-            toolbar = toolbar.right(share);
+            let button = Button::new("share-album", "Share").icon(Icon::Named("homes")).kind(Kind::Subtle);
+            let button =
+                button.on_click(move |_, window, cx| share(ToShare::new(ALBUMS, id, name.clone()), window, cx));
+            toolbar = toolbar.right(button);
         }
         // Everywhere else, what is shown has a name that needs the room more. Its photos still change size with the wheel.
         let has_room = if self.showing == Showing::Timeline { !is_narrow } else { room > px(1080.) };
@@ -910,8 +922,14 @@ impl Photos {
         self.albums.ready()?.iter().find(|album| album.id == id)
     }
 
+    /// The album of another home that is shown, if people here can add to it.
+    fn album_to_fill(&self) -> Option<Uuid> {
+        let Showing::Album(id) = self.showing else { return None };
+        self.album(id).filter(|album| album.home.as_ref().is_some_and(|home| home.can_edit)).map(|album| album.id)
+    }
+
     /// The name of the place, and what is there.
-    fn heading(&self) -> (SharedString, SharedString) {
+    fn heading(&self, cx: &App) -> (SharedString, SharedString) {
         let count = self.shown.as_ref().map_or_else(SharedString::default, |shown| photos(shown.len() as u64));
         match &self.showing {
             Showing::Timeline => ("All photos".into(), count),
@@ -926,7 +944,10 @@ impl Photos {
                 let about = self.span().unwrap_or(count);
                 let about = match album.and_then(|album| album.home.as_ref()) {
                     Some(home) => format!("From {}. {about}", home.name).into(),
-                    None => about,
+                    None => match OtherHomes::who_see(ALBUMS, *id, cx) {
+                        seen if seen.is_empty() => about,
+                        seen => format!("{about}. Shared with {}", seen.join(", ")).into(),
+                    },
                 };
                 (name.into(), about)
             }
@@ -1223,11 +1244,18 @@ impl Photos {
                 ("keep-home", "Save a shared copy", Icon::People, Space::Household),
                 ("keep-mine", "Save a private copy", Icon::Lock, Space::Private),
             ];
-            let keep = keep.map(|(id, words, icon, space)| {
+            let mut keep = Vec::from(keep.map(|(id, words, icon, space)| {
                 let button = Button::new(id, words).icon(icon).kind(Kind::Subtle);
                 button.on_click(cx.listener(move |this, _, _, cx| this.keep(space, cx))).into_any_element()
-            });
-            return bar(count, |_: &mut Window, _: &mut App| keep.into(), none, window, cx);
+            }));
+            keep.extend(self.album_to_fill().map(|album| {
+                Button::new("leave-album", "Remove from album")
+                    .icon(Icon::Album)
+                    .kind(Kind::Subtle)
+                    .on_click(cx.listener(move |this, _, _, cx| this.leave_album(album, cx)))
+                    .into_any_element()
+            }));
+            return bar(count, |_: &mut Window, _: &mut App| keep, none, window, cx);
         }
         let all_mine = self.shown.iter().flat_map(|shown| shown.iter()).filter(|p| self.chosen.contains(&p.id));
         let (private, shared): (Vec<_>, Vec<_>) = all_mine.partition(|photo| photo.space == Space::Private);
@@ -1295,7 +1323,9 @@ impl Photos {
         let style = cx.style();
         let (icon, title, text) = match self.showing {
             Showing::Found(_) => (Icon::Search, "No results", "Try different words or a person's name."),
-            Showing::Album(id) if self.album(id).is_some_and(|album| album.home.is_some()) => {
+            Showing::Album(id)
+                if self.album_to_fill().is_none() && self.album(id).is_some_and(|album| album.home.is_some()) =>
+            {
                 (Icon::Album, "This album is empty", "Photos show up here when the other home adds them.")
             }
             Showing::Album(_) => (Icon::Album, "This album is empty", "Select photos and add them to this album."),
@@ -1738,20 +1768,30 @@ impl Render for Photos {
     }
 }
 
+/// What can be done with an album of another home.
+fn menu_of_theirs(album: Uuid, name: String) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) {
+    move |event, window, cx| {
+        cx.stop_propagation();
+        let name = name.clone();
+        let hide = move |_: usize, _: &mut Window, cx: &mut App| hide_shared(vec![album], format!("“{name}”"), cx);
+        open_menu(event.position, vec![Picked::from("Hide album").icon(Icon::Named("eye-off"))], hide, window, cx);
+    }
+}
+
 /// What can be done with an album.
 fn album_menu(album: Uuid, name: SharedString) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) {
     move |event, window, cx| {
         cx.stop_propagation();
         let options = vec![
             Picked::from("Use on Home").icon(Icon::Home),
-            Picked::from("Share with another home").icon(Icon::Named("homes")),
+            Picked::from("Share with other homes").icon(Icon::Named("homes")),
             Picked::from("Rename").icon(Icon::Edit),
             Picked::from("Delete album").icon(Icon::Delete).divided(),
         ];
         let name = name.clone();
         let pick = move |picked: usize, window: &mut Window, cx: &mut App| match picked {
             0 => show_on_home(HomeShows::Album(album), cx),
-            1 => lend::ask(album, name.clone(), window, cx),
+            1 => share(ToShare::new(ALBUMS, album, name.clone()), window, cx),
             2 => rename_album(album, name.clone(), window, cx),
             _ => delete_album(album, cx),
         };

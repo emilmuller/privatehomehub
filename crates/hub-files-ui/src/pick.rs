@@ -70,11 +70,18 @@ pub fn album(
     space: Space,
     on_pick: impl Fn(Uuid, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
-    let albums: Vec<Album> = albums.into_iter().filter(|album| album.space == space && album.home.is_none()).collect();
+    // Into one of another home goes a copy, whoever can see the photo here.
+    let (mut albums, theirs): (Vec<Album>, Vec<Album>) = albums.into_iter().partition(|album| album.home.is_none());
+    albums.retain(|album| album.space == space);
+    let own = albums.len();
+    albums.extend(theirs.into_iter().filter(|album| album.home.as_ref().is_some_and(|home| home.can_edit)));
     let mut options = vec![Picked::from("New album…").icon(Icon::Add)];
     options.extend(albums.iter().enumerate().map(|(index, album)| {
-        let option = Picked::from(album.name.clone()).icon(Icon::Album);
-        if index == 0 { option.divided() } else { option }
+        let option = match &album.home {
+            Some(home) => Picked::from(format!("{} ({})", album.name, home.name)).icon(Icon::Named("homes")),
+            None => Picked::from(album.name.clone()).icon(Icon::Album),
+        };
+        if index == 0 || index == own { option.divided() } else { option }
     }));
     let on_pick = Rc::new(on_pick);
     menu(id, trigger, Anchor::BottomCenter, options, move |index, window, cx| {

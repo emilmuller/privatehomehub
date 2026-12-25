@@ -584,6 +584,27 @@ pub async fn run(tool: &dyn Tool, work: &Work, input: &Value) -> Result<String, 
     Ok(output.text)
 }
 
+/// What belongs to another home, or is seen by one, needs a yes that names the home. If it is theirs, always, and if it
+/// is ours, once something private is involved. That everybody at home knows it anyway is no reason here.
+fn reaching_homes(is_private: bool, owners: &[String], seen_by: &[String], details: String) -> Option<Request> {
+    let question = match (owners, seen_by) {
+        ([], []) => return None,
+        ([], _) if !is_private => return None,
+        ([], homes) => format!("Change something that {} can see?", names(homes)),
+        (homes, _) => format!("Send this to {}?", names(homes)),
+    };
+    Some(Request { keys: vec![], question, details, can_always: false, always: None })
+}
+
+/// Such as "Kari's place and The Hansens".
+fn names(all: &[String]) -> String {
+    match all {
+        [] => String::new(),
+        [only] => only.clone(),
+        [first @ .., last] => format!("{} and {last}", first.join(", ")),
+    }
+}
+
 /// Writing where everybody in the household can read needs permission once the conversation knows something private.
 fn sharing(work: &Work, question: &str, details: String) -> Option<Request> {
     // What a chat knows is no secret at home when everybody who lives there is in it.

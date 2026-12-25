@@ -2,18 +2,24 @@
 
 mod common;
 
-use common::friends::{Friends, friends, until};
+use common::{
+    friends::{Friends, friends, until, upload},
+    refusal,
+};
 use hub_client::{
     Session,
     protocol::{
+        ChangeFile, Destination, File, FileKind, NewAlbum, NewFolder, NewUpload, PreviewSize, ProblemCode, Replaces,
+        Space, UploadState,
         calendar::*,
-        homes::{Access, OtherHome, Received},
+        homes::{ALBUMS, Access, FILES, OtherHome, Received},
     },
 };
 use jiff::civil::{Date, date};
 use uuid::Uuid;
 
 const HOME: &str = "Europe/Copenhagen";
+const PHOTO: &[u8] = include_bytes!("../../hub-media/tests/samples/placed.jpg");
 
 async fn add_calendar(session: &Session, name: &str, audience: Audience) -> Calendar {
     fill_calendar(session, name, audience, CalendarContent::Events).await
@@ -257,4 +263,220 @@ async fn calendars_that_fill_themselves_can_be_shared_too() {
     })
     .await;
     assert!(titles(&seen).contains(&"Training"), "{:?}", titles(&seen));
+}
+
+async fn folder(session: &Session, parent: Option<Uuid>, name: &str) -> File {
+    let folder = NewFolder { space: Space::Household, parent, name: name.into(), keep_out_of_photos: false };
+    session.create_folder(&folder).await.unwrap()
+}
+
+async fn put(session: &Session, parent: Uuid, name: &str, content: &[u8]) -> File {
+    let device = tempfile::tempdir().unwrap();
+    let path = device.path().join(name);
+    std::fs::write(&path, content).unwrap();
+    session.upload(&path, Space::Household, Some(parent), |_| {}).await.unwrap()
+}
+
+async fn inside(session: &Session, folder: Option<Uuid>) -> Vec<File> {
+    session.files(Space::Household, folder, 0).await.unwrap()
+}
+
+/// Waits until a folder holds exactly these, in any order.
+async fn holds(session: &Session, folder: Option<Uuid>, names: &[&str]) -> Vec<File> {
+    let mut names = names.to_vec();
+    names.sort_unstable();
+    until(&format!("{names:?}"), || async {
+        let files = inside(session, folder).await;
+        let mut there: Vec<&str> = files.iter().map(|file| file.name.as_str()).collect();
+        there.sort_unstable();
+        (there == names).then_some(files)
+    })
+    .await
+}
+
+fn called<'a>(files: &'a [File], name: &str) -> &'a File {
+    files.iter().find(|file| file.name == name).unwrap()
+}
+
+fn rename(name: &str) -> ChangeFile {
+    ChangeFile { name: Some(name.into()), ..Default::default() }
+}
+
+fn move_into(folder: Option<Uuid>) -> ChangeFile {
+    ChangeFile { move_to: Some(Destination { space: Space::Household, parent: folder }), ..Default::default() }
+}
+
+#[tokio::test]
+async fn a_folder_of_one_home_is_open_to_another() {
+    let friends = friends().await;
+    let Friends { emil, anna, kari, kari_home, our_home, .. } = &friends;
+    let cabin = folder(emil, None, "Cabin").await;
+    let plans = folder(emil, Some(cabin.id), "Plans").await;
+    let keys = put(emil, cabin.id, "keys.txt", b"Under the red stone").await;
+    let photo = put(emil, cabin.id, "placed.jpg", PHOTO).await;
+    let map = put(emil, plans.id, "map.txt", b"Left at the lake").await;
+    let other = upload(emil, Space::Household, "budget.txt", b"Nothing for Kari").await;
+    assert!(emil.file(photo.id).await.unwrap().place.is_some());
+
+    let item = cabin.id.to_string();
+    emil.share_with_home(FILES, &item, *kari_home, Access::Read).await.unwrap();
+    let got = gets(kari, "Cabin").await;
+    assert_eq!((got.area.as_str(), got.icon.as_deref()), (FILES, Some("folder")));
+    let top = holds(kari, None, &["Cabin"]).await;
+    let theirs = &top[0];
+    let home = theirs.home.as_ref().unwrap();
+    assert_eq!((theirs.id, theirs.kind, theirs.inside), (got.id, FileKind::Folder, Some(3)));
+    assert_eq!((home.id, home.can_edit), (*our_home, false));
+    let files = holds(kari, Some(theirs.id), &["Plans", "keys.txt", "placed.jpg"]).await;
+    let (their_plans, their_photo) = (called(&files, "Plans"), called(&files, "placed.jpg"));
+    assert_eq!((their_photo.place, their_photo.parent), (None, Some(theirs.id)));
+    assert_eq!(&kari.content(called(&files, "keys.txt").id, 0..100).await.unwrap()[..], b"Under the red stone");
+    assert!(!kari.preview(their_photo.id, PreviewSize::Small).await.unwrap().is_empty());
+    let deeper = holds(kari, Some(their_plans.id), &["map.txt"]).await;
+    assert_eq!(&kari.content(deeper[0].id, 0..100).await.unwrap()[..], b"Left at the lake");
+
+    // To look is all that Kari can do.
+    let no = |refused: Result<File, _>| refusal(refused.unwrap_err());
+    assert_eq!(no(kari.change_file(deeper[0].id, &rename("way.txt")).await), ProblemCode::NotAllowed);
+    assert_eq!(refusal(kari.move_to_trash(deeper[0].id).await.unwrap_err()), ProblemCode::NotAllowed);
+    let mine = upload(kari, Space::Private, "mine.txt", b"Something of Kari").await;
+    let into = Destination { space: Space::Household, parent: Some(theirs.id) };
+    assert_eq!(no(kari.copy_file(mine.id, into).await), ProblemCode::NotAllowed);
+
+    // Now she can change things, and everybody sees it.
+    anna.share_with_home(FILES, &item, *kari_home, Access::Edit).await.unwrap();
+    until("the right to edit", || async {
+        inside(kari, None).await[0].home.as_ref().is_some_and(|home| home.can_edit).then_some(())
+    })
+    .await;
+    let renamed = kari.change_file(deeper[0].id, &rename("way.txt")).await.unwrap();
+    assert_eq!((renamed.id, renamed.name.as_str()), (deeper[0].id, "way.txt"));
+    assert_eq!(emil.file(map.id).await.unwrap().name, "way.txt");
+    kari.change_file(deeper[0].id, &move_into(Some(theirs.id))).await.unwrap();
+    holds(anna, Some(cabin.id), &["Plans", "keys.txt", "placed.jpg", "way.txt"]).await;
+    holds(kari, Some(their_plans.id), &[]).await;
+    let added = put(kari, their_plans.id, "beach.jpg", PHOTO).await;
+    assert_eq!((added.name.as_str(), added.home.as_ref().map(|home| home.id)), ("beach.jpg", Some(*our_home)));
+    let ours = holds(emil, Some(plans.id), &["beach.jpg"]).await;
+    assert_eq!((ours[0].place, ours[0].size), (None, PHOTO.len() as u64), "where Kari was stays with Kari");
+    kari.copy_file(mine.id, into).await.unwrap();
+    let wood = folder(kari, Some(their_plans.id), "Wood").await;
+    put(kari, wood.id, "list.txt", b"Birch").await;
+    let ours = holds(emil, Some(plans.id), &["beach.jpg", "Wood"]).await;
+    holds(emil, Some(called(&ours, "Wood").id), &["list.txt"]).await;
+
+    // New content, unless somebody was quicker.
+    let write = async |session: &Session, file: &File, content: &[u8]| {
+        let was = blake3::hash(b"Under the red stone").as_bytes().to_vec();
+        let new = NewUpload {
+            space: Space::Household,
+            parent: file.parent,
+            name: "keys.txt".into(),
+            mime: String::new(),
+            size: content.len() as u64,
+            content: blake3::hash(content).as_bytes().to_vec().into(),
+            modified_at: None,
+            replaces: Some(Replaces { file: file.id, content: was.into() }),
+            history: None,
+        };
+        let mut file = tempfile::tempfile().unwrap();
+        std::io::Write::write_all(&mut file, content).unwrap();
+        match session.begin_upload(&new).await? {
+            UploadState::Send { upload, offset } => {
+                let mut file = tokio::fs::File::from_std(file);
+                session.continue_upload(&mut file, upload, offset, |_| {}).await
+            }
+            other => panic!("{other:?}"),
+        }
+    };
+    let their_keys = called(&files, "keys.txt");
+    write(kari, their_keys, b"With the neighbour").await.unwrap();
+    assert_eq!(&emil.content(keys.id, 0..100).await.unwrap()[..], b"With the neighbour");
+    assert_eq!(refusal(write(kari, their_keys, b"In the shed").await.unwrap_err()), ProblemCode::Conflict);
+
+    // Only within what is shared.
+    let refused = kari.change_file(their_keys.id, &move_into(None)).await;
+    assert!(refused.is_err());
+    assert!(kari.change_file(theirs.id, &rename("Mine")).await.is_err());
+    kari.move_to_trash(their_keys.id).await.unwrap();
+    holds(emil, Some(cabin.id), &["Plans", "placed.jpg", "way.txt", "mine.txt"]).await;
+    assert!(emil.trash().await.unwrap().iter().any(|file| file.id == keys.id));
+
+    // What leaves the folder is out of reach at once.
+    let way = holds(kari, Some(theirs.id), &["Plans", "placed.jpg", "way.txt", "mine.txt"]).await;
+    emil.change_file(map.id, &move_into(None)).await.unwrap();
+    assert!(kari.content(called(&way, "way.txt").id, 0..10).await.is_err());
+
+    // Kari keeps a copy of all of it, which stays.
+    let kept = kari.copy_file(theirs.id, Destination { space: Space::Household, parent: None }).await.unwrap();
+    assert!(kept.home.is_none());
+    let files = holds(kari, Some(kept.id), &["Plans", "placed.jpg", "mine.txt"]).await;
+    holds(kari, Some(called(&files, "Plans").id), &["beach.jpg", "Wood"]).await;
+
+    // She does not want to see it, and later does.
+    kari.move_to_trash(theirs.id).await.unwrap();
+    until("only the copy", || async { inside(kari, None).await.iter().all(|file| file.home.is_none()).then_some(()) })
+        .await;
+    assert!(emil.file(cabin.id).await.is_ok(), "nothing happens to it at home");
+    kari.hide_received(got.id, false).await.unwrap();
+    until("both", || async { inside(kari, None).await.iter().any(|file| file.home.is_some()).then_some(()) }).await;
+
+    // A single file, and the end of the folder.
+    emil.share_with_home(FILES, &other.id.to_string(), *kari_home, Access::Read).await.unwrap();
+    emil.move_to_trash(cabin.id).await.unwrap();
+    let only = until("only the budget", || async {
+        let files = inside(kari, None).await;
+        let theirs: Vec<File> = files.into_iter().filter(|file| file.home.is_some()).collect();
+        matches!(&theirs[..], [file] if file.name == "budget.txt").then_some(theirs)
+    })
+    .await;
+    assert_eq!(&kari.content(only[0].id, 0..100).await.unwrap()[..], b"Nothing for Kari");
+    assert!(kari.content(their_photo.id, 0..10).await.is_err());
+}
+
+#[tokio::test]
+async fn two_homes_fill_an_album() {
+    let friends = friends().await;
+    let Friends { emil, anna, kari, kari_home, .. } = &friends;
+    let album = emil.create_album(&NewAlbum { space: Space::Household, name: "Summer".into() }).await.unwrap();
+    let ours = upload(emil, Space::Household, "ours.jpg", PHOTO).await;
+    emil.add_to_album(album.id, ours.id).await.unwrap();
+    emil.share_with_home(ALBUMS, &album.id.to_string(), *kari_home, Access::Edit).await.unwrap();
+    let theirs = until("the album", || async {
+        kari.albums().await.unwrap().into_iter().find(|album| album.name == "Summer" && album.count == 1)
+    })
+    .await;
+    assert!(theirs.home.as_ref().unwrap().can_edit);
+
+    // It can be a private photo of Kari. Where it was taken stays with her.
+    let png = include_bytes!("../../hub-media/tests/samples/placed.mov");
+    let mine = upload(kari, Space::Private, "waves.mov", png).await;
+    kari.add_to_album(theirs.id, mine.id).await.unwrap();
+    let both = until("both", || async {
+        let photos = anna.album(album.id, 0).await.unwrap();
+        (photos.len() == 2).then_some(photos)
+    })
+    .await;
+    let added = called(&both, "waves.mov");
+    assert_eq!((added.place, added.space), (None, Space::Household));
+    let from = holds(emil, added.parent, &["waves.mov"]).await;
+    assert_eq!(emil.file(from[0].parent.unwrap()).await.unwrap().name, "From Kari's place");
+    let seen = until("both there", || async {
+        let photos = kari.album(theirs.id, 0).await.unwrap();
+        (photos.len() == 2).then_some(photos)
+    })
+    .await;
+
+    // Twice is once.
+    kari.add_to_album(theirs.id, mine.id).await.unwrap();
+    assert_eq!(anna.album(album.id, 0).await.unwrap().len(), 2);
+    // Taken out of the album, it is still there.
+    kari.remove_from_album(theirs.id, called(&seen, "ours.jpg").id).await.unwrap();
+    until("one", || async { (anna.album(album.id, 0).await.unwrap().len() == 1).then_some(()) }).await;
+    assert!(emil.file(ours.id).await.unwrap().trashed_at.is_none());
+    // The album is Emil's.
+    assert!(kari.rename_album(theirs.id, "Mine").await.is_err());
+    kari.delete_album(theirs.id).await.unwrap();
+    until("nothing", || async { kari.albums().await.unwrap().is_empty().then_some(()) }).await;
+    assert_eq!(emil.albums().await.unwrap().len(), 1);
 }

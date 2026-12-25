@@ -15,6 +15,12 @@ pub const HOMES: &str = "homes";
 /// The area of what homes share that says who can be found, see [`HomeShare::area`].
 pub const PEOPLE: &str = "people";
 
+/// What the list of shares calls calendars, albums, and folders and files. Homes tell each other of changes by the same
+/// words.
+pub const CALENDARS: &str = "calendars";
+pub const ALBUMS: &str = "photos";
+pub const FILES: &str = "files";
+
 /// How long an invitation can be used.
 pub const INVITATION_DAYS: i64 = 7;
 

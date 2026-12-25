@@ -1,14 +1,19 @@
-use std::rc::Rc;
+use std::{collections::BTreeMap, rc::Rc};
 
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, FontWeight, SharedString, Window, div, px, transparent_black};
-use hub_client::protocol::calendar::{Audience, Calendar, CalendarContent};
+use hub_app::{OtherHomes, ToShare, hide_shared, share};
+use hub_client::protocol::{
+    calendar::{Audience, Calendar, CalendarContent},
+    homes::CALENDARS,
+};
 use hub_ui::{
     ActiveStyle, Button, Edge, Icon, Picked, Picture, RightClickMenu, StyledText, open_menu, region, side, side_item,
     side_title,
 };
 use jiff::{ToSpan, civil::Date};
+use uuid::Uuid;
 
 use crate::{
     layout,
@@ -25,15 +30,28 @@ pub const WIDTH: f32 = 236.;
 /// The panel on the left: a small month to get around quickly, and the calendars.
 pub fn draw(page: &CalendarPage, window: &Window, cx: &mut Context<CalendarPage>) -> AnyElement {
     let style = cx.style();
+    let is_theirs = |calendar: &Calendar| matches!(calendar.details.content, CalendarContent::Shared { .. });
     let of = |wanted: fn(&Calendar) -> bool| page.calendars.iter().filter(move |calendar| wanted(calendar));
     let is_combined = |calendar: &Calendar| matches!(calendar.details.content, CalendarContent::Combined { .. });
-    let family: Vec<_> = of(|calendar| calendar.audience == Audience::Family).filter(|c| !is_combined(c)).collect();
+    let family: Vec<_> =
+        of(|calendar| calendar.audience == Audience::Family).filter(|c| !is_combined(c) && !is_theirs(c)).collect();
     let mine: Vec<_> = of(|calendar| calendar.audience == Audience::OnlyMe).filter(|c| !is_combined(c)).collect();
     let combined: Vec<_> = of(|_| true).filter(|c| is_combined(c)).collect();
     let mut groups: Vec<AnyElement> = Vec::new();
-    for (name, icon, list) in
-        [("Family", Icon::People, family), ("Private", Icon::Lock, mine), ("Combined", Icon::Eye, combined)]
-    {
+    let mut kinds: Vec<(SharedString, Icon, Vec<&Calendar>)> = vec![
+        ("Everyone at home".into(), Icon::People, family),
+        ("Private".into(), Icon::Lock, mine),
+        ("Combined".into(), Icon::Eye, combined),
+    ];
+    // After our own, those of each home that shares some.
+    let mut theirs: BTreeMap<(&str, Uuid), Vec<&Calendar>> = BTreeMap::new();
+    for calendar in page.calendars.iter() {
+        if let CalendarContent::Shared { home, name, .. } = &calendar.details.content {
+            theirs.entry((name, *home)).or_default().push(calendar);
+        }
+    }
+    kinds.extend(theirs.into_iter().map(|((name, _), list)| (name.to_owned().into(), Icon::Named("homes"), list)));
+    for (name, icon, list) in kinds {
         if list.is_empty() {
             continue;
         }
@@ -52,7 +70,7 @@ pub fn draw(page: &CalendarPage, window: &Window, cx: &mut Context<CalendarPage>
                         .pb(px(4.))
                         .text_caption(&style)
                         .child(icon.size(px(12.)))
-                        .child(name),
+                        .child(div().min_w_0().truncate().child(name)),
                 )
                 .children(rows)
                 .into_any_element(),
@@ -181,6 +199,7 @@ fn row(page: &CalendarPage, calendar: &Calendar, cx: &mut Context<CalendarPage>)
     let id = calendar.id;
     let tint = Tint::of(&calendar.details.color, &style);
     let combined = matches!(calendar.details.content, CalendarContent::Combined { .. });
+    let is_theirs = matches!(calendar.details.content, CalendarContent::Shared { .. });
     let on = if combined { page.only == Some(id) } else { page.shown().contains(&id) };
     let group = SharedString::from(format!("calendar-{id}"));
     let mark = div()
@@ -202,14 +221,32 @@ fn row(page: &CalendarPage, calendar: &Calendar, cx: &mut Context<CalendarPage>)
                 this.keep(cx);
                 cx.notify();
             }
-            _ => CalendarEditor::open(Some(edited.clone()), this.known(), window, cx),
+            1 => CalendarEditor::open(Some(edited.clone()), this.known(), window, cx),
+            _ if is_theirs => hide_shared(vec![id], format!("“{}”", edited.details.name), cx),
+            _ => share(ToShare::new(CALENDARS, id, edited.details.name.clone()), window, cx),
         });
     });
     let is_only = page.only == Some(id);
     let options = move || {
         let only = if is_only { "Show all calendars" } else { "Show only this calendar" };
-        vec![Picked::from(only).icon(Icon::Eye), Picked::from("Edit calendar").icon(Icon::Edit)]
+        vec![
+            Picked::from(only).icon(Icon::Eye),
+            Picked::from("Edit calendar").icon(Icon::Edit),
+            match is_theirs {
+                true => Picked::from("Hide calendar").icon(Icon::Named("eye-off")).divided(),
+                false => Picked::from("Share with other homes").icon(Icon::Named("homes")),
+            },
+        ]
     };
+    let seen = OtherHomes::who_see(CALENDARS, id, cx);
+    let seen = (!seen.is_empty()).then(|| {
+        let words = SharedString::from(format!("Shared with {}", seen.join(", ")));
+        div()
+            .id("seen")
+            .flex_none()
+            .tooltip(move |window, cx| Tooltip::new(words.clone()).build(window, cx))
+            .child(Icon::Named("homes").size(px(14.)).text_color(c.text_tertiary))
+    });
     let from_button = deeds.clone();
     div()
         .id(SharedString::from(format!("row-{id}")))
@@ -245,6 +282,7 @@ fn row(page: &CalendarPage, calendar: &Calendar, cx: &mut Context<CalendarPage>)
                 .when(!on, |this| this.text_color(c.text_secondary))
                 .child(calendar.details.name.clone()),
         )
+        .children(seen)
         .children(page.problems.get(&id).filter(|_| on).cloned().map(|reason| {
             div()
                 .id("problem")

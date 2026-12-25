@@ -6,7 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use hub_protocol::calendar::Audience;
+use hub_protocol::{calendar::Audience, homes::CALENDARS};
 use tokio::{
     sync::{Notify, OwnedMutexGuard},
     task::JoinSet,
@@ -14,7 +14,7 @@ use tokio::{
 use uuid::Uuid;
 
 use super::{PART, Uses, caldav::Trouble, sync::Failed};
-use crate::{CalendarError, Calendars, Result, homes::AREA, store::Store};
+use crate::{CalendarError, Calendars, Result, store::Store};
 
 /// How often to look while nobody else does.
 const ROUND: Duration = Duration::from_secs(2 * 60);
@@ -200,7 +200,9 @@ impl Calendars {
     }
 
     async fn begin_at_homes(&self, working: &mut JoinSet<()>) -> Result<()> {
-        for got in self.homes.got(AREA).await?.into_iter().filter(|got| !got.hidden && self.homes.is_here(got.home)) {
+        for got in
+            self.homes.got(CALENDARS).await?.into_iter().filter(|got| !got.hidden && self.homes.is_here(got.home))
+        {
             let store = Store::open(self.family.clone(), Audience::Family).await?;
             let state = store.state_of(got.id).await?;
             let Some(look) = self.worker.is_due(got.id, state, true) else { continue };

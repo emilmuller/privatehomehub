@@ -36,6 +36,7 @@ use std::{
         Arc, Mutex, PoisonError, RwLock,
         atomic::{AtomicUsize, Ordering},
     },
+    task::Poll,
     time::Duration,
 };
 
@@ -47,7 +48,7 @@ use axum::{
     http::{Method, Uri, header::CONTENT_TYPE},
     response::Response,
 };
-use futures::{FutureExt, future::BoxFuture};
+use futures::{FutureExt, StreamExt, future::BoxFuture, stream};
 use hub_bridge::{Bridge, BridgeError, Doorkeeper, LAST_WORDS, Place, Reach, Welcome};
 use hub_crypto::secret::new_secret;
 use hub_home::Home;
@@ -64,7 +65,7 @@ use hub_vault::Vault;
 use jiff::{SignedDuration, Timestamp};
 use serde::{Serialize, de::DeserializeOwned};
 use sqlx::PgPool;
-use tokio::sync::{Notify, broadcast};
+use tokio::sync::{Notify, broadcast, oneshot};
 use uuid::Uuid;
 
 pub use door::{FromHome, between_homes};
@@ -78,6 +79,8 @@ use store::Store;
 
 /// How long another hub gets to begin an answer.
 const PATIENCE: Duration = Duration::from_secs(20);
+/// The same once it has a large file, which it has to put away first.
+const PATIENCE_WITH_FILES: Duration = Duration::from_secs(10 * 60);
 
 /// The largest answer that is read in one piece. What may be larger goes through [`Homes::ask`].
 const LARGEST_ANSWER: usize = 8 * 1024 * 1024;
@@ -315,20 +318,38 @@ impl Homes {
     /// Sends a request to a route that the other hub opens for homes, such as `/people`. Both bodies can be streams of
     /// any length. It fails at once if the home is away, and does not look at what the answer says.
     pub async fn ask(&self, home: Uuid, request: Request) -> Result<Response> {
-        self.ask_hub(self.key(home)?, request).await
+        self.ask_hub(self.key(home)?, request, tokio::time::sleep(PATIENCE)).await
     }
 
-    async fn ask_hub(&self, hub: HubKey, mut request: Request) -> Result<Response> {
+    /// Like [`Self::ask`], for a body that takes a while to get there. The other hub has time until all of it has
+    /// arrived, and to do something with it.
+    pub async fn hand_over(&self, home: Uuid, request: Request) -> Result<Response> {
+        let (last, all_sent) = oneshot::channel::<()>();
+        let mut last = Some(last);
+        let end = stream::poll_fn(move |_| {
+            last.take();
+            Poll::Ready(None)
+        });
+        let request = request.map(|body| Body::from_stream(body.into_data_stream().chain(end)));
+        let too_long = async {
+            _ = all_sent.await;
+            tokio::time::sleep(PATIENCE_WITH_FILES).await;
+        };
+        self.ask_hub(self.key(home)?, request, too_long).await
+    }
+
+    async fn ask_hub(&self, hub: HubKey, mut request: Request, too_long: impl Future) -> Result<Response> {
         let path = request.uri().path_and_query().map_or("/", |path| path.as_str());
         *request.uri_mut() = Uri::try_from(format!("/v1{path}")).map_err(|_| HomesError::NotFound)?;
         let bridge = self.bridge()?;
-        let Ok(answer) = bridge.request(hub, request).await_within(PATIENCE).await else {
-            return Err(BridgeError::Away.into());
-        };
-        Ok(answer?)
+        tokio::select! {
+            answer = bridge.request(hub, request) => Ok(answer?),
+            _ = too_long => Err(BridgeError::Away.into()),
+        }
     }
 
-    async fn read<T: DeserializeOwned>(answer: Response) -> Result<T> {
+    /// What another hub answered, or what it says went wrong.
+    pub async fn read<T: DeserializeOwned>(answer: Response) -> Result<T> {
         let status = answer.status();
         let body = to_bytes(answer.into_body(), LARGEST_ANSWER).await.map_err(|_| HomesError::Nonsense)?;
         if status.is_success() {
@@ -344,7 +365,19 @@ impl Homes {
     }
 
     pub async fn post<T: DeserializeOwned>(&self, home: Uuid, path: &str, body: &impl Serialize) -> Result<T> {
-        Self::read(self.ask(home, json(path, serde_json::to_vec(body).expect("plain data"))?).await?).await
+        self.send(home, Method::POST, path, body).await
+    }
+
+    pub async fn send<T: DeserializeOwned>(
+        &self,
+        home: Uuid,
+        method: Method,
+        path: &str,
+        body: &impl Serialize,
+    ) -> Result<T> {
+        let mut request = json(path, serde_json::to_vec(body).expect("plain data"))?;
+        *request.method_mut() = method;
+        Self::read(self.ask(home, request).await?).await
     }
 
     /// Like [`Self::post`], but it waits here until the other hub has taken it, also through restarts. What is sent this
@@ -658,7 +691,7 @@ impl Homes {
         }
         let card = self.card(bridge.settled_place().await).await?;
         let meet = json("/meet", serde_json::to_vec(&Meet { secret, card }).expect("plain data"))?;
-        let theirs: Card = match Self::read(self.ask_hub(hub, meet).await?).await {
+        let theirs: Card = match Self::read(self.ask_hub(hub, meet, tokio::time::sleep(PATIENCE)).await?).await {
             Err(HomesError::Answered(problem)) if problem.code == ProblemCode::LinkNotValid => {
                 return Err(HomesError::LinkNotValid);
             }
@@ -718,8 +751,8 @@ impl Homes {
         self.changed();
         if let Ok(bridge) = self.bridge() {
             if was_connected && bridge.is_here(hub) {
-                let goodbye = self.ask_hub(hub, json("/goodbye", Vec::new())?);
-                _ = goodbye.await_within(Duration::from_secs(3)).await;
+                let too_long = tokio::time::sleep(Duration::from_secs(3));
+                _ = self.ask_hub(hub, json("/goodbye", Vec::new())?, too_long).await;
             }
             bridge.forget(hub);
         }
@@ -752,11 +785,3 @@ fn json(path: &str, body: Vec<u8>) -> Result<Request> {
     let request = Request::builder().method(Method::POST).uri(path).header(CONTENT_TYPE, "application/json");
     request.body(body.into()).map_err(|_| HomesError::NotFound)
 }
-
-trait Within: Future + Sized {
-    async fn await_within(self, time: Duration) -> Result<Self::Output, tokio::time::error::Elapsed> {
-        tokio::time::timeout(time, self).await
-    }
-}
-
-impl<F: Future> Within for F {}

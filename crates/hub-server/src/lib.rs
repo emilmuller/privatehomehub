@@ -39,7 +39,7 @@ use hub_blobs::PlaceConfig;
 use hub_calendar::{Calendars, Viewer};
 use hub_chat_ai::ChatAi;
 use hub_day::Days;
-use hub_files::Files;
+use hub_files::{Files, SharedAlbums, SharedFiles};
 use hub_home::{PrivateHomes, RestorePoints};
 use hub_homes::Homes;
 use hub_index::Index;
@@ -461,7 +461,11 @@ impl Hub {
             None => programs::write_shape(&data)?,
         }
         homes.opens(between_homes);
-        homes.offers(vec![Arc::new(calendars.clone())]);
+        homes.offers(vec![
+            Arc::new(calendars.clone()),
+            Arc::new(SharedAlbums(files.clone())),
+            Arc::new(SharedFiles(files.clone())),
+        ]);
         agents.give_hands(inside.clone());
         away.start(router.clone()).await?;
         let service = router.into_make_service_with_connect_info::<SocketAddr>();

@@ -18,6 +18,7 @@ mod history;
 mod home_photos;
 mod homes;
 mod items;
+mod lending;
 mod meanings;
 mod news;
 mod on_calendar;
@@ -43,6 +44,7 @@ use hub_home::{Home, PrivateHomes, RestorePoints};
 use hub_homes::Homes;
 use hub_index::Index;
 use hub_live::Live;
+use hub_protocol::homes::ALBUMS;
 use hub_talk::Books;
 use hub_vault::Vault;
 use sqlx::PgPool;
@@ -53,6 +55,7 @@ pub use access::Viewer;
 pub use drive::{AREA, outside_router};
 pub use elsewhere::LentPhoto;
 pub use error::{FilesError, Result};
+pub use lending::{Reach, SharedAlbums, SharedFiles};
 pub use order::{Diary, DiaryDay};
 pub use routes::{between_homes, router};
 pub use texts::{FileText, TextPage};
@@ -86,8 +89,6 @@ struct Inner {
     new_order: Notify,
     order: order::Order,
     home_changed: Notify,
-    /// Something changed that other homes may see.
-    lent_changed: Notify,
     drive: drive::Shared,
     /// Uploads that are receiving or finishing right now, because two requests must not write to one file.
     busy: std::sync::Mutex<HashSet<Uuid>>,
@@ -118,7 +119,7 @@ impl Files {
         live: Live,
     ) -> anyhow::Result<Self> {
         sqlx::migrate!().run(&pool).await?;
-        let said = Books::open(pool.clone(), homes.clone(), live.clone(), elsewhere::AREA).await?;
+        let said = Books::open(pool.clone(), homes.clone(), live.clone(), ALBUMS).await?;
         Ok(Self(Arc::new(Inner {
             pool,
             live,
@@ -140,7 +141,6 @@ impl Files {
             new_order: Notify::new(),
             order: Default::default(),
             home_changed: Notify::new(),
-            lent_changed: Notify::new(),
             drive: Default::default(),
             busy: Default::default(),
         })))
@@ -154,12 +154,11 @@ impl Files {
             async {
                 let (changed, changes) = tokio::sync::mpsc::unbounded_channel();
                 tokio::join!(
-                    news::pass_on(&self.0.pool, &self.0.live, &changed, &self.0.lent_changed),
+                    news::pass_on(&self.0.pool, &self.0.live, &changed),
                     on_calendar::pass_on(changes, &self.0.live),
                 );
             },
             self.keep_findable(),
-            self.tell_homes(),
             self.hear_from_homes(),
             hub_talk::work(self.clone()),
             repeat("Creating previews", 10 * MINUTE, &self.0.new_pictures, || async {

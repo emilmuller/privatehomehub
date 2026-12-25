@@ -10,7 +10,10 @@ use std::{
 use anyhow::Context;
 use hub_client::{
     Hub as Known, Session, SignUp,
-    protocol::{FRIENDS_HOME_PORT, HubLink, NewAlbum, Space, TEST_HOME_PORT},
+    protocol::{
+        FRIENDS_HOME_PORT, HubLink, NewAlbum, Space, TEST_HOME_PORT,
+        homes::{ALBUMS, Access},
+    },
 };
 use hub_server::{Config, Hub};
 use uuid::Uuid;
@@ -68,11 +71,11 @@ async fn share_photos(kari: &Session, bob: &Session, bobs_home: Uuid, samples: &
         let photo = kari.upload(name, Space::Household, None, |_| {}).await?;
         kari.add_to_album(cabin.id, photo.id).await?;
     }
-    kari.share_album(cabin.id, bobs_home, true).await?;
+    kari.share_with_home(ALBUMS, &cabin.id.to_string(), bobs_home, Access::Edit).await?;
     let trip = bob.albums().await?.into_iter().find(|album| album.name == "Road trip to the mountains");
     let karis_home = bob.homes().await?.homes.first().map(|home| home.id);
     if let (Some(trip), Some(home)) = (trip, karis_home) {
-        bob.share_album(trip.id, home, true).await?;
+        bob.share_with_home(ALBUMS, &trip.id.to_string(), home, Access::Read).await?;
     }
     Ok(())
 }

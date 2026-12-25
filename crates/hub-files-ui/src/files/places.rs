@@ -145,7 +145,7 @@ impl Folders {
     pub fn learn(&mut self, file: &File) {
         if file.kind == FileKind::Folder && file.trashed_at.is_none() && !self.all.contains_key(&file.id) {
             let (id, space, parent, name) = (file.id, file.space, file.parent, file.name.clone());
-            self.all.insert(id, FolderPlace { id, space, parent, name });
+            self.all.insert(id, FolderPlace { id, space, parent, name, home: file.home.clone() });
             self.sort();
         }
     }
@@ -187,9 +187,18 @@ impl Folders {
     pub fn target(&self, place: &Where) -> Option<Target> {
         match place {
             Where::Top(space) => Some(Target { space: *space, folder: None }),
-            Where::Folder(id) => self.get(*id).map(|folder| Target { space: folder.space, folder: Some(*id) }),
+            Where::Folder(id) => {
+                let folder = self.get(*id).filter(|folder| folder.home.as_ref().is_none_or(|home| home.can_edit))?;
+                Some(Target { space: folder.space, folder: Some(*id) })
+            }
             _ => None,
         }
+    }
+
+    /// The folder of another home that one is in or is itself. Things can only be moved within that.
+    pub fn share_of(&self, folder: Option<Uuid>) -> Option<Uuid> {
+        let folder = self.get(folder?).filter(|folder| folder.home.is_some())?;
+        folder.parent.map_or(Some(folder.id), |parent| self.share_of(Some(parent)))
     }
 
     /// A place as text, the way people type it. No name has a slash in it.
@@ -269,6 +278,7 @@ mod tests {
             space,
             parent: (parent > 0).then(|| Uuid::from_u128(parent)),
             name: name.into(),
+            home: None,
         };
         let mut folders = Folders::default();
         folders.set(vec![

@@ -1,24 +1,26 @@
-//! Albums and other sets of photos that homes share with each other.
+//! Albums, folders and files that other homes share with this one, and other sets of photos such as those in posts.
 //!
-//! Photos stay where they are. The other home gets the list, asks for each photo when somebody looks at it, and never
-//! learns where it was taken.
+//! They stay where they are. This home only knows what there is and asks for each file when somebody looks at it. If the
+//! other home allows it, changes go there too. What they see of this home is in [`lending`](super::lending).
 
-use std::{collections::HashMap, ops::Range, time::Duration};
+use std::collections::HashSet;
 
 use axum::{
     body::Body,
     extract::Request,
-    http::{HeaderMap, HeaderValue, StatusCode, header},
+    http::{HeaderMap, HeaderValue, Method, StatusCode, header},
     response::Response,
 };
-use futures::TryStreamExt;
-use hub_blobs::ByteStream;
-use hub_homes::{HomeNews, HomesError, Share};
-use hub_media::{Blot, Ink};
+use futures::{FutureExt, TryStreamExt, future::BoxFuture};
+use hub_homes::{Got, HomeNews, HomesError};
+use hub_live::To;
 use hub_protocol::{
-    Album, Destination, File, FileKind, HomeOf, NewUpload, PreviewSize, Space, WallPhoto, clean_name, homes::Access,
+    Album, ChangeFile, Destination, File, FileKind, FolderPlace, HomeOf, NewFolder, NewUpload, PreviewSize, Space,
+    WallPhoto, clean_name,
+    homes::{ALBUMS, Access, FILES},
 };
 use jiff::Timestamp;
+use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::{Deserialize, Serialize};
 use sqlx::types::Json;
 use tokio::sync::broadcast::error::RecvError;
@@ -26,16 +28,15 @@ use uuid::Uuid;
 
 use crate::{
     Files, FilesError, Result, Viewer,
-    items::{Item, PAGE, blob_id, clean_file_name, items},
-    previews::BlobReader,
+    items::{Item, PAGE, clean_file_name},
+    lending::{LentChange, LentFolder, LentUpload, MAY_SAY_WHERE},
 };
 
-/// What this is called in the list of what a home may see.
-pub(crate) const AREA: &str = "photos";
-
 /// What one home can make another one remember.
-const MOST_ALBUMS: usize = 2000;
 const MOST_PHOTOS: usize = 100_000;
+
+/// How far folders are followed into each other. Nobody has that many, but another hub could say so.
+const DEEPEST: u32 = 100;
 
 /// An album, as other homes hear of it.
 #[derive(Debug, PartialEq, Serialize, Deserialize, sqlx::FromRow)]
@@ -46,11 +47,11 @@ pub(crate) struct Lent {
     pub version: String,
 }
 
-/// A photo or video, as other homes hear of it.
+/// A photo, video, folder or any other file, as other homes hear of it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LentPhoto {
     pub(crate) id: Uuid,
-    pub(crate) is_video: bool,
+    kind: FileKind,
     name: String,
     mime: String,
     size: u64,
@@ -62,6 +63,9 @@ pub struct LentPhoto {
     glimpse: Option<hub_protocol::Bytes>,
     has_preview: bool,
     moves: bool,
+    /// How many things are in a folder.
+    #[serde(default)]
+    inside: Option<u64>,
     /// Another one whenever the picture is another one.
     picture: String,
 }
@@ -72,7 +76,7 @@ impl LentPhoto {
         let file = item.show(viewer);
         Self {
             id: file.id,
-            is_video: file.kind == FileKind::Video,
+            kind: file.kind,
             name: file.name,
             mime: file.mime,
             size: file.size,
@@ -84,6 +88,7 @@ impl LentPhoto {
             glimpse: file.glimpse,
             has_preview: file.has_preview,
             moves: file.moves,
+            inside: file.inside,
             picture,
         }
     }
@@ -92,9 +97,13 @@ impl LentPhoto {
     pub(crate) fn checked(mut self) -> Self {
         const LONGEST_SIDE: u32 = 1 << 17;
         const LONGEST_GLIMPSE: usize = 64;
-        self.name = clean_file_name(&self.name).unwrap_or_else(|_| "Photo".into());
-        let kind = if self.is_video { FileKind::Video } else { FileKind::Photo };
-        if hub_media::kind(&self.mime, "").0 != kind {
+        self.name = clean_file_name(&self.name).unwrap_or_else(|_| "Untitled".into());
+        if !matches!(self.kind, FileKind::Folder | FileKind::Photo | FileKind::Video) {
+            self.kind = FileKind::File;
+        }
+        if self.kind == FileKind::Folder {
+            (self.mime, self.size) = (String::new(), 0);
+        } else if hub_media::kind(&self.mime, "").0 != self.kind || HeaderValue::from_str(&self.mime).is_err() {
             self.mime = "application/octet-stream".into();
         }
         self.size = self.size.min(i64::MAX as u64);
@@ -107,13 +116,13 @@ impl LentPhoto {
         self
     }
 
-    pub(crate) fn show(self, id: Uuid, home: HomeOf) -> File {
+    pub(crate) fn show(self, id: Uuid, parent: Option<Uuid>, home: HomeOf) -> File {
         File {
             id,
             home: Some(home),
             space: Space::Household,
-            parent: None,
-            kind: if self.is_video { FileKind::Video } else { FileKind::Photo },
+            parent,
+            kind: self.kind,
             name: self.name,
             mime: self.mime,
             size: self.size,
@@ -125,7 +134,7 @@ impl LentPhoto {
             location: String::new(),
             has_preview: self.has_preview,
             glimpse: self.glimpse,
-            inside: None,
+            inside: self.inside,
             keep_out_of_photos: false,
             moves: self.moves,
             motion: None,
@@ -148,246 +157,76 @@ pub(crate) enum Want {
 /// Where something is that belongs to another home.
 #[derive(sqlx::FromRow)]
 struct Away {
+    id: Uuid,
+    parent: Option<Uuid>,
+    /// What this hub calls the album, set or folder that they share.
+    share: Uuid,
     home: Uuid,
-    /// The album or set.
+    /// What they call that.
     album: Uuid,
     theirs: Uuid,
     about: Json<LentPhoto>,
+    can_edit: bool,
 }
 
-// What this home gives
-
-impl Files {
-    /// Lets another home see an album. Only people who see it themselves can do that.
-    pub async fn share_album(&self, viewer: &Viewer, album: Uuid, home: Uuid) -> Result<()> {
-        let audience = self.album_audience(viewer, album).await?;
-        let name: String =
-            sqlx::query_scalar("select name from albums where id = $1").bind(album).fetch_one(&self.0.pool).await?;
-        let is_open = viewer.space(audience) == Space::Household;
-        let share = Share {
-            area: AREA,
-            item: &album.to_string(),
-            label: &name,
-            by: viewer.user,
-            is_open,
-            access: Access::Read,
-        };
-        Ok(self.0.homes.share(home, share).await?)
-    }
-
-    pub async fn stop_sharing_album(&self, viewer: &Viewer, album: Uuid, home: Uuid) -> Result<()> {
-        self.album_audience(viewer, album).await?;
-        Ok(self.0.homes.stop_sharing(home, AREA, &album.to_string()).await?)
-    }
-
-    /// The albums a home may see.
-    pub(crate) async fn lent(&self, home: Uuid) -> Result<Vec<Lent>> {
-        let shared = self.0.homes.shared(home, AREA).await?;
-        let shared: Vec<Uuid> = shared.iter().filter_map(|id| id.parse().ok()).collect();
-        if shared.is_empty() {
-            return Ok(Vec::new());
-        }
-        Ok(sqlx::query_as(
-            "select a.id, a.name, md5(coalesce(string_agg(
-                        concat_ws(' ', i.id, i.blob, i.name, i.kind, i.taken_at, i.motion, p.source is not null),
-                        ',' order by i.id) filter (where i.id is not null), '')) as version
-             from albums a left join album_items ai on ai.album = a.id
-             left join items i on i.id = ai.item and i.trashed_at is null and (i.stack is null or i.stack = i.id
-                 or not exists (select from album_items best where best.album = a.id and best.item = i.stack))
-             left join previews p on p.source = i.blob and p.size = 'small'
-             where a.id = any($1) group by a.id order by a.id",
+/// `select` for [`Away`], to be continued with a condition on `i` or `a`.
+macro_rules! away {
+    ($rest:literal) => {
+        concat!(
+            "select i.id, i.parent, a.id as share, a.home, a.theirs as album, i.theirs, i.about, a.can_edit
+             from items_elsewhere i join albums_elsewhere a on a.id = i.album ",
+            $rest
         )
-        .bind(shared)
-        .fetch_all(&self.0.pool)
-        .await?)
-    }
-
-    /// Somebody who sees what is in the audience of an album or set that this home may see, and nothing else.
-    async fn guest(&self, home: Uuid, album: Uuid) -> Result<Viewer> {
-        let found: Option<(Uuid, String)> = sqlx::query_as(
-            "select audience, $2 from albums where id = $1
-             union all select a.id, s.area from sets s, audiences a where s.id = $1 and a.owner is null",
-        )
-        .bind(album)
-        .bind(AREA)
-        .fetch_optional(&self.0.pool)
-        .await?;
-        let (audience, area) = found.ok_or(FilesError::NotFound)?;
-        if !self.0.homes.may(home, &area, &album.to_string()).await? {
-            return Err(FilesError::NotFound);
-        }
-        Ok(Viewer::guest(audience))
-    }
-
-    pub(crate) async fn lent_photos(&self, home: Uuid, album: Uuid, after: i64) -> Result<Vec<LentPhoto>> {
-        let guest = self.guest(home, album).await?;
-        let items = self.items_of_album(&guest, album, after).await?;
-        Ok(items.into_iter().map(|item| LentPhoto::new(item, &guest)).collect())
-    }
-
-    /// A photo in an album or set that a home may see, and who may look at it.
-    pub(crate) async fn lent_photo(&self, home: Uuid, album: Uuid, photo: Uuid) -> Result<(Viewer, File)> {
-        let guest = self.guest(home, album).await?;
-        let item: Option<Item> = sqlx::query_as(items!(
-            "where i.id = $2 and i.audience = $3 and i.trashed_at is null
-               and (exists (select from album_items where album = $1 and item = i.id)
-                    or exists (select from set_items where set_id = $1 and item = i.id))"
-        ))
-        .bind(album)
-        .bind(photo)
-        .bind(guest.audience(Space::Household))
-        .fetch_optional(&self.0.pool)
-        .await?;
-        Ok((guest, item.ok_or(FilesError::NotFound)?.show(&guest)))
-    }
-
-    /// Part of the content of a file, without where it was taken.
-    pub(crate) async fn unplaced(&self, viewer: &Viewer, id: Uuid, range: Range<u64>) -> Result<ByteStream> {
-        let blob = self.item(viewer, id).await?.blob.ok_or(FilesError::NotFound)?;
-        let Some(blots) = self.blots(viewer, &blob).await? else {
-            return Err(FilesError::NotAllowed(
-                "Other homes only get a small version, because this format may include the location",
-            ));
-        };
-        let mut at = range.start;
-        let content = self.content(viewer, id, range, None).await?;
-        Ok(Box::pin(content.map_ok(move |bytes| {
-            let from = at;
-            at += bytes.len() as u64;
-            if !blots.iter().any(|blot| blot.from < at && blot.from + blot.len > from) {
-                return bytes;
-            }
-            let mut piece = bytes.to_vec();
-            hub_media::blot(&mut piece, from, &blots);
-            piece.into()
-        })))
-    }
-
-    async fn blots(&self, viewer: &Viewer, blob: &[u8]) -> Result<Option<Vec<Blot>>> {
-        let known: Option<Option<Vec<i64>>> = sqlx::query_scalar("select blots from blots where blob = $1")
-            .bind(blob)
-            .fetch_optional(&self.0.pool)
-            .await?;
-        if let Some(known) = known {
-            return Ok(known.map(|numbers| numbers.as_chunks::<3>().0.iter().map(read_blot).collect()));
-        }
-        let (audience, len): (Uuid, i64) =
-            sqlx::query_as("select audience, len from blobs where id = $1").bind(blob).fetch_one(&self.0.pool).await?;
-        debug_assert_eq!(audience, viewer.audience(Space::Household));
-        let reader = BlobReader::new(self.clone(), blob_id(blob)?, self.key(audience).await?, len as u64);
-        let found = match tokio::task::spawn_blocking(move || hub_media::blots(reader)).await {
-            Ok(Ok(found)) => found,
-            // It may work the next time.
-            Ok(Err(hub_media::MediaError::Io(error))) => return Err(hub_blobs::Error::Io(error).into()),
-            Ok(Err(_)) | Err(_) => None,
-        };
-        let numbers: Option<Vec<i64>> = found.as_ref().map(|blots| blots.iter().flat_map(write_blot).collect());
-        sqlx::query("insert into blots (blob, blots) values ($1, $2) on conflict do nothing")
-            .bind(blob)
-            .bind(numbers)
-            .execute(&self.0.pool)
-            .await?;
-        Ok(found)
-    }
-
-    /// Tells other homes when an album they may see is another one, for as long as the hub runs.
-    pub(crate) async fn tell_homes(&self) {
-        /// While photos arrive there is news all the time.
-        const PAUSE: Duration = Duration::from_secs(1);
-        let mut told: HashMap<Uuid, Vec<Lent>> = HashMap::new();
-        loop {
-            for home in self.0.homes.connected() {
-                let now = match self.lent(home.id).await {
-                    Ok(now) => now,
-                    Err(error) => {
-                        tracing::debug!(%error, "cannot tell what another home may see");
-                        continue;
-                    }
-                };
-                self.forget_shares(home.id, &now).await;
-                if told.get(&home.id).map_or(&[][..], Vec::as_slice) != now {
-                    self.0.homes.tell(home.id, AREA);
-                    told.insert(home.id, now);
-                }
-            }
-            self.0.lent_changed.notified().await;
-            tokio::time::sleep(PAUSE).await;
-        }
-    }
-
-    /// People take back what they shared by its name, and an album that is gone is not shared any more.
-    async fn forget_shares(&self, home: Uuid, there: &[Lent]) {
-        let update = async {
-            for album in self.0.homes.shared(home, AREA).await? {
-                match there.iter().find(|lent| lent.id.to_string() == album) {
-                    Some(lent) => self.0.homes.rename_share(AREA, &album, &lent.name).await?,
-                    None => {
-                        // Only if it is really gone. It could have been shared just now.
-                        let id = album.parse().unwrap_or_default();
-                        let exists: bool = sqlx::query_scalar("select exists (select from albums where id = $1)")
-                            .bind::<Uuid>(id)
-                            .fetch_one(&self.0.pool)
-                            .await?;
-                        if !exists {
-                            self.0.homes.stop_sharing_everywhere(AREA, &album).await?;
-                        }
-                    }
-                }
-            }
-            Ok::<_, FilesError>(())
-        };
-        if let Err(error) = update.await {
-            tracing::warn!(%error, "the list of what other homes may see is behind");
-        }
-    }
-}
-
-fn write_blot(blot: &Blot) -> [i64; 3] {
-    let ink = match blot.with {
-        Ink::Nothing => 0,
-        Ink::Spaces => 1,
-        Ink::Free => 2,
     };
-    [blot.from as i64, blot.len as i64, ink]
 }
 
-fn read_blot(&[from, len, ink]: &[i64; 3]) -> Blot {
-    let with = match ink {
-        1 => Ink::Spaces,
-        2 => Ink::Free,
-        _ => Ink::Nothing,
-    };
-    Blot { from: from as u64, len: len as u64, with }
-}
-
-// What other homes give to this one
+const ONLY_LOOK: FilesError =
+    FilesError::NotAllowed("You can only view this. The home it belongs to can let you edit it");
+const ONLY_THEY: FilesError = FilesError::NotAllowed("Only the home it belongs to can do this");
 
 impl Files {
     /// Keeps the lists of what other homes share up to date, for as long as the hub runs.
     pub(crate) async fn hear_from_homes(&self) {
+        const AREAS: [&str; 2] = [ALBUMS, FILES];
         let mut news = self.0.homes.news();
         if let Err(error) = self.forget_homes().await {
-            tracing::warn!(%error, "albums of homes that are gone are still here");
+            tracing::warn!(%error, "files of homes that are gone are still here");
         }
-        let mut homes: Vec<Uuid> = self.0.homes.connected().iter().map(|home| home.id).collect();
+        let everywhere = || {
+            let homes = self.0.homes.connected().into_iter();
+            homes.flat_map(|home| AREAS.map(|area| (home.id, area))).collect::<Vec<_>>()
+        };
+        let mut behind = everywhere();
         loop {
-            for home in homes.drain(..).filter(|home| self.0.homes.is_here(*home)) {
+            for (home, area) in behind.drain(..).filter(|(home, _)| self.0.homes.is_here(*home)) {
                 let files = self.clone();
-                self.0.homes.learn(home, AREA, move || {
+                self.0.homes.learn(home, area, move || {
                     let files = files.clone();
-                    async move { files.learn_albums(home).await }
+                    async move {
+                        if area == ALBUMS { files.learn_albums(home).await } else { files.learn_folders(home).await }
+                    }
                 });
             }
             match news.recv().await {
-                Ok(HomeNews::Came(home)) => homes.push(home),
-                Ok(HomeNews::Changed(home, topic)) if topic == AREA => homes.push(home),
-                Ok(HomeNews::Changed(..) | HomeNews::Shared(_) | HomeNews::Went(_)) => {}
-                Ok(HomeNews::Ended(_)) => {
-                    if let Err(error) = self.forget_homes().await {
-                        tracing::warn!(%error, "albums of a home that is gone are still here");
+                Ok(HomeNews::Came(home) | HomeNews::Shared(home)) => {
+                    // What is not shared any more goes away, whether they are here or not.
+                    for area in AREAS {
+                        if let Err(error) = self.got(home, area).await {
+                            tracing::warn!(%error, "files that are not shared any more are still here");
+                        }
+                        behind.push((home, area));
                     }
                 }
-                Err(RecvError::Lagged(_)) => homes = self.0.homes.connected().iter().map(|home| home.id).collect(),
+                Ok(HomeNews::Changed(home, topic)) => {
+                    behind.extend(AREAS.iter().filter(|area| **area == topic).map(|area| (home, *area)));
+                }
+                Ok(HomeNews::Went(_)) => {}
+                Ok(HomeNews::Ended(_)) => {
+                    if let Err(error) = self.forget_homes().await {
+                        tracing::warn!(%error, "files of a home that is gone are still here");
+                    }
+                }
+                Err(RecvError::Lagged(_)) => behind = everywhere(),
                 Err(RecvError::Closed) => return,
             }
         }
@@ -399,32 +238,43 @@ impl Files {
         Ok(())
     }
 
-    async fn learn_albums(&self, home: Uuid) -> Result<()> {
-        let mut lent: Vec<Lent> = self.0.homes.get(home, "/albums").await?;
-        lent.truncate(MOST_ALBUMS);
-        let theirs: Vec<Uuid> = lent.iter().map(|album| album.id).collect();
-        sqlx::query("delete from albums_elsewhere where home = $1 and area = $3 and theirs <> all($2)")
+    /// What a home shares of one area. Whatever else of it was here is forgotten.
+    async fn got(&self, home: Uuid, area: &str) -> Result<Vec<Got>> {
+        let mut got = self.0.homes.got(area).await?;
+        got.retain(|got| got.home == home && !got.hidden);
+        let gone = sqlx::query("delete from albums_elsewhere where home = $1 and area = $2 and id <> all($3)")
             .bind(home)
-            .bind(theirs)
-            .bind(AREA)
+            .bind(area)
+            .bind(got.iter().map(|got| got.id).collect::<Vec<_>>())
             .execute(&self.0.pool)
             .await?;
-        for album in lent {
+        if area == FILES && gone.rows_affected() > 0 {
+            self.0.live.tell(To::Everyone, "files");
+        }
+        Ok(got)
+    }
+
+    async fn learn_albums(&self, home: Uuid) -> Result<()> {
+        let got = self.got(home, ALBUMS).await?;
+        if got.is_empty() {
+            return Ok(());
+        }
+        let lent: Vec<Lent> = self.0.homes.get(home, "/albums").await?;
+        for got in got {
+            let Some(album) = lent.iter().find(|album| album.id.to_string() == got.item) else { continue };
             let name = clean_name(&album.name).unwrap_or_else(|_| "Album".into());
-            let known: Option<(String, String)> = sqlx::query_as(
-                "select name, version from albums_elsewhere where home = $1 and theirs = $2 and area = $3",
-            )
-            .bind(home)
-            .bind(album.id)
-            .bind(AREA)
-            .fetch_optional(&self.0.pool)
-            .await?;
-            if known.is_some_and(|known| known == (name.clone(), album.version.clone())) {
+            let can_edit = got.access() == Access::Edit;
+            let known: Option<(String, String, bool)> =
+                sqlx::query_as("select name, version, can_edit from albums_elsewhere where id = $1")
+                    .bind(got.id)
+                    .fetch_optional(&self.0.pool)
+                    .await?;
+            if known.is_some_and(|known| known == (name.clone(), album.version.clone(), can_edit)) {
                 continue;
             }
             let mut photos: Vec<LentPhoto> = Vec::new();
             while photos.len() < MOST_PHOTOS {
-                let path = format!("/albums/{}?after={}", album.id, photos.len());
+                let path = format!("/lent/{}?after={}", album.id, photos.len());
                 let page: Vec<LentPhoto> = self.0.homes.get(home, &path).await?;
                 let is_last = page.len() < PAGE as usize;
                 photos.extend(page.into_iter().map(LentPhoto::checked));
@@ -433,33 +283,50 @@ impl Files {
                 }
             }
             // The list can move while it is read.
-            let mut seen = std::collections::HashSet::new();
+            let mut seen = HashSet::new();
             photos.retain(|photo| seen.insert(photo.id));
-            self.keep_album(home, AREA, &album, &name, photos).await?;
+            let theirs = Theirs { id: got.id, home, area: ALBUMS, theirs: album.id, name: &name, can_edit };
+            self.keep_album(theirs, &album.version, photos).await?;
         }
         Ok(())
     }
 
-    pub(crate) async fn keep_album(
-        &self,
-        home: Uuid,
-        area: &str,
-        album: &Lent,
-        name: &str,
-        photos: Vec<LentPhoto>,
-    ) -> Result<()> {
+    /// Shared folders and files themselves. What is in a folder is asked when somebody opens it.
+    async fn learn_folders(&self, home: Uuid) -> Result<()> {
+        for got in self.got(home, FILES).await? {
+            let Ok(theirs) = got.item.parse::<Uuid>() else { continue };
+            let about: LentPhoto = match self.0.homes.get(home, &format!("/lent/{theirs}/files/{theirs}")).await {
+                Ok(about) => LentPhoto::checked(about),
+                // It was shared a moment ago, and there is news of that on its way.
+                Err(HomesError::Answered(problem)) => {
+                    tracing::debug!(title = problem.title, "a file of another home is not there");
+                    continue;
+                }
+                Err(error) => return Err(error.into()),
+            };
+            let mut tx = self.0.pool.begin().await?;
+            let can_edit = got.access() == Access::Edit;
+            let share = Theirs { id: got.id, home, area: FILES, theirs, name: &about.name, can_edit };
+            keep_share(&mut tx, share, "").await?;
+            sqlx::query(
+                "insert into items_elsewhere (id, album, theirs, place, about) values ($1, $1, $2, 0, $3)
+                 on conflict (id) do update set about = excluded.about",
+            )
+            .bind(got.id)
+            .bind(theirs)
+            .bind(Json(about))
+            .execute(&mut *tx)
+            .await?;
+            tx.commit().await?;
+        }
+        // Whoever has one of these folders open asks again what is in it.
+        self.0.live.tell(To::Everyone, "files");
+        Ok(())
+    }
+
+    pub(crate) async fn keep_album(&self, share: Theirs<'_>, version: &str, photos: Vec<LentPhoto>) -> Result<()> {
         let mut tx = self.0.pool.begin().await?;
-        let id: Uuid = sqlx::query_scalar(
-            "insert into albums_elsewhere (home, theirs, name, version, area) values ($1, $2, $3, $4, $5)
-             on conflict (home, area, theirs) do update set name = excluded.name, version = excluded.version returning id",
-        )
-        .bind(home)
-        .bind(album.id)
-        .bind(name)
-        .bind(&album.version)
-        .bind(area)
-        .fetch_one(&mut *tx)
-        .await?;
+        let id = keep_share(&mut tx, share, version).await?;
         let theirs: Vec<Uuid> = photos.iter().map(|photo| photo.id).collect();
         // Apps keep what a photo looks like by its id, so another picture gets another id.
         sqlx::query(
@@ -489,55 +356,395 @@ impl Files {
 
     pub(crate) fn home_of(&self, home: Uuid) -> Option<HomeOf> {
         let homes = self.0.homes.connected();
-        homes.into_iter().find(|known| known.id == home).map(|known| HomeOf { id: known.id, name: known.name })
+        let known = homes.into_iter().find(|known| known.id == home)?;
+        Some(HomeOf { id: known.id, name: known.name, can_edit: false })
     }
 
     /// Albums of other homes. Everybody at home sees them.
     pub async fn albums_elsewhere(&self) -> Result<Vec<Album>> {
-        type Row = (Uuid, Uuid, String, i64, Option<Uuid>, Option<Json<LentPhoto>>);
+        type Row = (Uuid, Uuid, bool, String, i64, Option<Uuid>, Option<Json<LentPhoto>>);
         let rows: Vec<Row> = sqlx::query_as(
-            "select a.id, a.home, a.name, (select count(*) from items_elsewhere where album = a.id), i.id, i.about
+            "select a.id, a.home, a.can_edit, a.name, (select count(*) from items_elsewhere where album = a.id), i.id, i.about
              from albums_elsewhere a left join lateral (
                  select id, about from items_elsewhere where album = a.id order by place desc limit 1
              ) i on true where a.area = $1 order by i.about ->> 'taken_at' desc nulls first, a.id",
         )
-        .bind(AREA)
+        .bind(ALBUMS)
         .fetch_all(&self.0.pool)
         .await?;
-        let show = |(id, home, name, count, cover, about): Row| {
-            let home = self.home_of(home)?;
-            let front = cover.zip(about).and_then(|(cover, about)| WallPhoto::of(&about.0.show(cover, home.clone())));
+        let show = |(id, home, can_edit, name, count, cover, about): Row| {
+            let home = HomeOf { can_edit, ..self.home_of(home)? };
+            let photo = cover.zip(about).map(|(cover, about)| about.0.show(cover, None, home.clone()));
+            let front = photo.and_then(|photo| WallPhoto::of(&photo));
             Some(Album { id, home: Some(home), space: Space::Household, name, count: count as u64, cover, front })
         };
         Ok(rows.into_iter().filter_map(show).collect())
     }
 
     pub(crate) async fn album_elsewhere(&self, album: Uuid, after: i64) -> Result<Vec<File>> {
-        let home: Option<Uuid> = sqlx::query_scalar("select home from albums_elsewhere where id = $1")
+        let is_there: bool = sqlx::query_scalar("select exists (select from albums_elsewhere where id = $1)")
             .bind(album)
-            .fetch_optional(&self.0.pool)
+            .fetch_one(&self.0.pool)
             .await?;
-        let home = home.and_then(|home| self.home_of(home)).ok_or(FilesError::NotFound)?;
-        let rows: Vec<(Uuid, Json<LentPhoto>)> =
-            sqlx::query_as("select id, about from items_elsewhere where album = $1 order by place limit $2 offset $3")
-                .bind(album)
-                .bind(PAGE)
-                .bind(after.max(0))
+        if !is_there {
+            return Err(FilesError::NotFound);
+        }
+        let photos: Vec<Away> = sqlx::query_as(away!("where a.id = $1 order by i.place limit $2 offset $3"))
+            .bind(album)
+            .bind(PAGE)
+            .bind(after.max(0))
+            .fetch_all(&self.0.pool)
+            .await?;
+        Ok(photos.into_iter().filter_map(|photo| self.show_away(photo)).collect())
+    }
+
+    /// The folders and files that other homes share, as they are at the top of the files here.
+    pub(crate) async fn shared_with_us(&self) -> Result<Vec<File>> {
+        let all: Vec<Away> =
+            sqlx::query_as(away!("where i.id = a.id order by i.about ->> 'kind' <> 'folder', lower(a.name), i.id"))
                 .fetch_all(&self.0.pool)
                 .await?;
-        Ok(rows.into_iter().map(|(id, Json(photo))| photo.show(id, home.clone())).collect())
+        Ok(all.into_iter().filter_map(|away| self.show_away(away)).collect())
+    }
+
+    /// Those of the shared folders, and of the folders in them, that somebody here has seen.
+    pub(crate) async fn folders_elsewhere(&self) -> Result<Vec<FolderPlace>> {
+        let all: Vec<Away> =
+            sqlx::query_as(away!("where i.about ->> 'kind' = 'folder' order by i.id")).fetch_all(&self.0.pool).await?;
+        let places = all.into_iter().filter_map(|away| self.show_away(away)).map(|folder| FolderPlace {
+            id: folder.id,
+            space: folder.space,
+            parent: folder.parent,
+            name: folder.name,
+            home: folder.home,
+        });
+        Ok(places.collect())
+    }
+
+    /// What is in a folder of another home right now, or was the last time if they are away.
+    pub(crate) async fn list_elsewhere(&self, folder: Uuid, after: i64) -> Result<Vec<File>> {
+        let after = after.max(0);
+        let away = self.away(folder).await?;
+        if away.about.kind != FileKind::Folder {
+            return Err(FilesError::NotFound);
+        }
+        if self.0.homes.is_here(away.home) {
+            let path = format!("/lent/{}/files/{}/inside?after={after}", away.album, away.theirs);
+            match self.0.homes.get::<Vec<LentPhoto>>(away.home, &path).await {
+                Ok(page) => self.keep_inside(&away, after, page).await?,
+                Err(HomesError::Answered(_)) => return Err(FilesError::NotFound),
+                Err(error) => tracing::debug!(%error, "a folder of another home is shown as it was the last time"),
+            }
+        }
+        let inside: Vec<Away> = sqlx::query_as(away!("where i.parent = $1 order by i.place, i.id limit $2 offset $3"))
+            .bind(folder)
+            .bind(PAGE)
+            .bind(after)
+            .fetch_all(&self.0.pool)
+            .await?;
+        Ok(inside.into_iter().filter_map(|away| self.show_away(away)).collect())
+    }
+
+    /// Writes down one page of what is in a folder.
+    async fn keep_inside(&self, folder: &Away, after: i64, page: Vec<LentPhoto>) -> Result<()> {
+        let mut page: Vec<LentPhoto> = page.into_iter().take(PAGE as usize).map(LentPhoto::checked).collect();
+        let is_last = page.len() < PAGE as usize;
+        let mut seen = HashSet::from([folder.theirs, folder.album]);
+        page.retain(|file| seen.insert(file.id));
+        let mut tx = self.0.pool.begin().await?;
+        // Apps keep what a photo looks like by its id, so another picture gets another id.
+        sqlx::query(
+            "delete from items_elsewhere e
+             where (parent = $1 and place >= $2 and ($3 or place < $2 + $4) and theirs <> all($5))
+                or (album = $6 and about ->> 'kind' in ('photo', 'video') and exists (
+                        select from unnest($5::uuid[], $7::text[]) now (theirs, picture)
+                        where now.theirs = e.theirs and now.picture <> e.about ->> 'picture'))",
+        )
+        .bind(folder.id)
+        .bind(after as i32)
+        .bind(is_last)
+        .bind(PAGE as i32)
+        .bind(page.iter().map(|file| file.id).collect::<Vec<_>>())
+        .bind(folder.share)
+        .bind(page.iter().map(|file| file.picture.as_str()).collect::<Vec<_>>())
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "insert into items_elsewhere (album, parent, theirs, place, about)
+             select $1, $2, theirs, $3 + place - 1, about
+             from unnest($4::uuid[], $5::jsonb[]) with ordinality as now (theirs, about, place)
+             on conflict (album, theirs) do update
+                 set parent = excluded.parent, place = excluded.place, about = excluded.about",
+        )
+        .bind(folder.share)
+        .bind(folder.id)
+        .bind(after as i32)
+        .bind(page.iter().map(|file| file.id).collect::<Vec<_>>())
+        .bind(page.into_iter().map(Json).collect::<Vec<_>>())
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    fn show_away(&self, away: Away) -> Option<File> {
+        let home = HomeOf { can_edit: away.can_edit, ..self.home_of(away.home)? };
+        Some(away.about.0.show(away.id, away.parent, home))
     }
 
     async fn away(&self, id: Uuid) -> Result<Away> {
-        sqlx::query_as(
-            "select a.home, a.theirs as album, i.theirs, i.about
-             from items_elsewhere i join albums_elsewhere a on a.id = i.album where i.id = $1",
-        )
-        .bind(id)
-        .fetch_optional(&self.0.pool)
-        .await?
-        .ok_or(FilesError::NotFound)
+        let away = sqlx::query_as(away!("where i.id = $1")).bind(id).fetch_optional(&self.0.pool).await?;
+        away.ok_or(FilesError::NotFound)
     }
+
+    // What changes there
+
+    /// Something that people here may change.
+    async fn away_to_edit(&self, id: Uuid) -> Result<Away> {
+        let away = self.away(id).await?;
+        if away.can_edit { Ok(away) } else { Err(ONLY_LOOK) }
+    }
+
+    /// Writes down what the other home says about something now.
+    async fn keep_changed(&self, share: Uuid, parent: Option<Uuid>, about: LentPhoto) -> Result<File> {
+        let about = about.checked();
+        let id: Uuid = sqlx::query_scalar(
+            "insert into items_elsewhere (album, parent, theirs, place, about) values ($1, $2, $3, 0, $4)
+             on conflict (album, theirs) do update set parent = excluded.parent, about = excluded.about returning id",
+        )
+        .bind(share)
+        .bind(parent)
+        .bind(about.id)
+        .bind(Json(about))
+        .fetch_one(&self.0.pool)
+        .await?;
+        self.0.live.tell(To::Everyone, "files");
+        self.file_elsewhere(id).await
+    }
+
+    pub(crate) async fn change_elsewhere(&self, id: Uuid, change: ChangeFile) -> Result<File> {
+        let away = self.away_to_edit(id).await?;
+        if away.id == away.share {
+            return Err(ONLY_THEY);
+        }
+        let mut parent = away.parent;
+        let mut theirs = None;
+        if let Some(to) = change.move_to {
+            let not_there = || FilesError::BadRequest("Files can't be moved between homes. Copy them instead".into());
+            let folder = self.away(to.parent.ok_or_else(not_there)?).await.map_err(|_| not_there())?;
+            if folder.share != away.share {
+                return Err(not_there());
+            }
+            (parent, theirs) = (Some(folder.id), Some(folder.theirs));
+        }
+        let change = LentChange { name: change.name, parent: theirs };
+        let path = format!("/lent/{}/files/{}", away.album, away.theirs);
+        let about = self.0.homes.send(away.home, Method::PATCH, &path, &change).await?;
+        self.keep_changed(away.share, parent, about).await
+    }
+
+    /// Something in a shared folder goes to the trash there. The folder itself only disappears here.
+    pub(crate) async fn remove_elsewhere(&self, id: Uuid) -> Result<()> {
+        let away = self.away(id).await?;
+        if away.id == away.share {
+            return Ok(self.0.homes.hide(away.share, true).await?);
+        }
+        if !away.can_edit {
+            return Err(ONLY_LOOK);
+        }
+        let path = format!("/lent/{}/files/{}", away.album, away.theirs);
+        self.0.homes.send::<()>(away.home, Method::DELETE, &path, &()).await?;
+        sqlx::query("delete from items_elsewhere where id = $1").bind(id).execute(&self.0.pool).await?;
+        self.0.live.tell(To::Everyone, "files");
+        Ok(())
+    }
+
+    pub(crate) async fn create_folder_elsewhere(&self, parent: Uuid, folder: NewFolder) -> Result<File> {
+        let away = self.away_to_edit(parent).await?;
+        let new = LentFolder { parent: away.theirs, name: clean_file_name(&folder.name)? };
+        let about = self.0.homes.post(away.home, &format!("/lent/{}/folders", away.album), &new).await?;
+        self.keep_changed(away.share, Some(parent), about).await
+    }
+
+    /// Whether an upload is for another home, and if so, whether people here may do that.
+    pub(crate) async fn goes_elsewhere(&self, new: &NewUpload) -> Result<bool> {
+        let at = new.replaces.as_ref().map(|replaces| replaces.file).or(new.parent);
+        match at {
+            Some(at) => match self.away_to_edit(at).await {
+                Err(FilesError::NotFound) => Ok(false),
+                away => away.map(|_| true),
+            },
+            None => Ok(false),
+        }
+    }
+
+    /// Hands a file that has arrived here on to the home it is for.
+    pub(crate) async fn pass_upload_on(&self, new: NewUpload, file: std::path::PathBuf) -> Result<File> {
+        let at = new.replaces.as_ref().map(|replaces| replaces.file).or(new.parent).ok_or(FilesError::NotFound)?;
+        let away = self.away_to_edit(at).await?;
+        let (kind, _) = hub_media::kind(&new.mime, &new.name);
+        let (expected, path) = (new.content.0.clone(), file.clone());
+        let checked = tokio::task::spawn_blocking(move || {
+            let mut hasher = blake3::Hasher::new();
+            hasher.update_reader(std::fs::File::open(&path)?)?;
+            if !expected.is_empty() && hasher.finalize().as_bytes()[..] != expected[..] {
+                return Ok(Err(FilesError::BadRequest("The checksum doesn't match".into())));
+            }
+            if !matches!(kind, FileKind::Photo | FileKind::Video) {
+                return Ok(Ok(Vec::new()));
+            }
+            let blots = hub_media::blots(std::io::BufReader::new(std::fs::File::open(&path)?));
+            Ok(blots.ok().flatten().ok_or(FilesError::NotAllowed(MAY_SAY_WHERE)))
+        });
+        let blots = checked.await?.map_err(|error: std::io::Error| hub_blobs::Error::Io(error))??;
+        let content = tokio::fs::File::open(&file).await.map_err(hub_blobs::Error::Io)?;
+        let mut from = 0;
+        let content = tokio_util::io::ReaderStream::new(content).map_ok(move |bytes| {
+            let mut piece = bytes.to_vec();
+            hub_media::blot(&mut piece, from, &blots);
+            from += piece.len() as u64;
+            bytes::Bytes::from(piece)
+        });
+        let lent = LentUpload {
+            parent: new.replaces.is_none().then_some(away.theirs),
+            name: new.name,
+            mime: new.mime,
+            size: new.size,
+            modified_at: new.modified_at,
+            replaces: new.replaces.is_some().then_some(away.theirs),
+            was: new.replaces.map(|replaces| replaces.content),
+        };
+        let about = self.hand_over(away.home, away.album, lent, Body::from_stream(content)).await?;
+        let parent = if away.about.kind == FileKind::Folder { Some(away.id) } else { away.parent };
+        self.keep_changed(away.share, parent, about).await
+    }
+
+    async fn hand_over(&self, home: Uuid, thing: Uuid, about: LentUpload, content: Body) -> Result<LentPhoto> {
+        // In the address, because the body is the file.
+        let about = serde_json::to_string(&about).expect("plain data");
+        let request =
+            Request::post(format!("/lent/{thing}/files?about={}", utf8_percent_encode(&about, NON_ALPHANUMERIC)))
+                .body(content)
+                .map_err(|_| FilesError::NotFound)?;
+        Ok(hub_homes::Homes::read(self.0.homes.hand_over(home, request).await?).await?)
+    }
+
+    /// Copies something from here, with everything in it, into a folder of another home.
+    pub(crate) fn copy_to_elsewhere<'a>(
+        &'a self,
+        viewer: &'a Viewer,
+        item: Item,
+        folder: Uuid,
+    ) -> BoxFuture<'a, Result<File>> {
+        async move {
+            let away = self.away_to_edit(folder).await?;
+            if item.kind == "folder" {
+                let new = NewFolder {
+                    space: Space::Household,
+                    parent: Some(folder),
+                    name: item.name,
+                    keep_out_of_photos: false,
+                };
+                let made = self.create_folder_elsewhere(folder, new).await?;
+                let mut after = 0;
+                loop {
+                    let page = self.items_in(viewer, viewer.space(item.audience), Some(item.id), after).await?;
+                    let count = page.len() as i64;
+                    for item in page {
+                        self.copy_to_elsewhere(viewer, item, made.id).await?;
+                    }
+                    if count < PAGE {
+                        return self.file_elsewhere(made.id).await;
+                    }
+                    after += count;
+                }
+            }
+            let about = self.give(viewer, away.home, away.album, Some(away.theirs), &item).await?;
+            self.keep_changed(away.share, Some(folder), about).await
+        }
+        .boxed()
+    }
+
+    /// Sends a file from here, without where it was taken.
+    async fn give(
+        &self,
+        viewer: &Viewer,
+        home: Uuid,
+        thing: Uuid,
+        parent: Option<Uuid>,
+        item: &Item,
+    ) -> Result<LentPhoto> {
+        let size = item.len.unwrap_or_default() as u64;
+        let content = match item.kind.as_str() {
+            "photo" | "video" => self.unplaced(viewer, item.id, 0..size).await?,
+            _ => self.content(viewer, item.id, 0..size, None).await?,
+        };
+        let about = LentUpload {
+            parent,
+            name: item.name.clone(),
+            mime: item.mime.clone(),
+            size,
+            modified_at: Some(item.taken_at.to_jiff()),
+            replaces: None,
+            was: None,
+        };
+        self.hand_over(home, thing, about, Body::from_stream(content)).await
+    }
+
+    /// An album of another home, and whether people here may add to it.
+    async fn album_away(&self, album: Uuid) -> Result<(Uuid, Uuid)> {
+        let found: Option<(Uuid, Uuid, bool)> =
+            sqlx::query_as("select home, theirs, can_edit from albums_elsewhere where id = $1 and area = $2")
+                .bind(album)
+                .bind(ALBUMS)
+                .fetch_optional(&self.0.pool)
+                .await?;
+        match found.ok_or(FilesError::NotFound)? {
+            (home, theirs, true) => Ok((home, theirs)),
+            _ => Err(ONLY_LOOK),
+        }
+    }
+
+    /// Adds a photo from here to an album of another home, which keeps a copy of its own.
+    pub(crate) async fn add_to_album_elsewhere(&self, viewer: &Viewer, album: Uuid, item: &Item) -> Result<()> {
+        let (home, theirs) = self.album_away(album).await?;
+        self.give(viewer, home, theirs, None, item).await?;
+        // They say so too, but whoever did this should see it at once.
+        self.0.homes.learn(home, ALBUMS, {
+            let files = self.clone();
+            move || {
+                let files = files.clone();
+                async move { files.learn_albums(home).await }
+            }
+        });
+        Ok(())
+    }
+
+    pub(crate) async fn remove_from_album_elsewhere(&self, album: Uuid, photo: Uuid) -> Result<()> {
+        let (home, theirs) = self.album_away(album).await?;
+        let away = self.away(photo).await?;
+        if away.share != album {
+            return Err(FilesError::NotFound);
+        }
+        let path = format!("/lent/{theirs}/files/{}", away.theirs);
+        self.0.homes.send::<()>(home, Method::DELETE, &path, &()).await?;
+        sqlx::query("delete from items_elsewhere where id = $1").bind(photo).execute(&self.0.pool).await?;
+        self.0.live.tell(To::Everyone, "albums");
+        Ok(())
+    }
+
+    /// Takes an album of another home off the pages here.
+    pub(crate) async fn hide_album(&self, album: Uuid) -> Result<()> {
+        let is_there: bool =
+            sqlx::query_scalar("select exists (select from albums_elsewhere where id = $1 and area = $2)")
+                .bind(album)
+                .bind(ALBUMS)
+                .fetch_one(&self.0.pool)
+                .await?;
+        if is_there { Ok(self.0.homes.hide(album, true).await?) } else { Err(FilesError::NotFound) }
+    }
+
+    // Looking at it
 
     /// The home that something belongs to, and what it is called there.
     pub(crate) async fn where_away(&self, id: Uuid) -> Result<(Uuid, Uuid)> {
@@ -546,13 +753,12 @@ impl Files {
 
     pub(crate) async fn file_elsewhere(&self, id: Uuid) -> Result<File> {
         let away = self.away(id).await?;
-        let home = self.home_of(away.home).ok_or(FilesError::NotFound)?;
-        Ok(away.about.0.show(id, home))
+        self.show_away(away).ok_or(FilesError::NotFound)
     }
 
     /// Asks the other home for a photo and passes on what it sends.
     pub(crate) async fn fetch(&self, id: Uuid, want: Want, headers: &HeaderMap) -> Result<Response> {
-        let Away { home, album, theirs, about } = self.away(id).await?;
+        let Away { home, album, theirs, about, .. } = self.away(id).await?;
         let what = match want {
             Want::Content => "content",
             Want::Motion => "motion",
@@ -560,7 +766,7 @@ impl Files {
             Want::Preview(PreviewSize::Large) => "preview/large",
             Want::Preview(PreviewSize::Screen) => "preview/screen",
         };
-        let mut request = Request::get(format!("/albums/{album}/files/{theirs}/{what}"));
+        let mut request = Request::get(format!("/lent/{album}/files/{theirs}/{what}"));
         if let Some(range) = headers.get(header::RANGE) {
             request = request.header(header::RANGE, range);
         }
@@ -597,32 +803,84 @@ impl Files {
         Ok(response)
     }
 
-    /// Puts a photo of another home among those of this one, where it stays even if they stop sharing it.
+    /// Puts a file of another home among those of this one, where it stays even if they stop sharing it. Of a folder,
+    /// everything in it.
     pub(crate) async fn copy_from_elsewhere(&self, viewer: &Viewer, id: Uuid, to: Destination) -> Result<File> {
-        let viewer = &viewer.handing_on();
-        let about = self.away(id).await?.about.0;
-        let answer = self.fetch(id, Want::Content, &HeaderMap::new()).await?;
-        let upload = NewUpload {
-            space: to.space,
-            parent: to.parent,
-            name: about.name,
-            mime: about.mime,
-            size: about.size,
-            content: Vec::new().into(),
-            modified_at: Some(about.taken_at),
-            replaces: None,
-            history: None,
-        };
-        let (upload, _) = self.open_upload(viewer, upload).await?;
-        let arrived = self.receive(viewer, upload, 0, answer.into_body().into_data_stream()).await;
-        let kept = match arrived {
-            Ok(size) if size == about.size => self.finish_upload(viewer, upload).await,
-            Ok(_) => Err(HomesError::Nonsense.into()),
-            Err(error) => Err(error),
-        };
-        if kept.is_err() {
-            let _ = self.cancel_upload(viewer, upload).await;
-        }
-        kept
+        self.copy_away(viewer, id, to, DEEPEST).await
     }
+
+    fn copy_away<'a>(
+        &'a self,
+        viewer: &'a Viewer,
+        id: Uuid,
+        to: Destination,
+        depth: u32,
+    ) -> BoxFuture<'a, Result<File>> {
+        async move {
+            let viewer = &viewer.handing_on();
+            let about = self.away(id).await?.about.0;
+            if about.kind == FileKind::Folder {
+                let new = NewFolder { space: to.space, parent: to.parent, name: about.name, keep_out_of_photos: false };
+                let folder = self.create_folder(viewer, new).await?;
+                let mut after = 0;
+                loop {
+                    let page = self.list_elsewhere(id, after).await?;
+                    let count = page.len() as i64;
+                    for file in page {
+                        let into = Destination { space: to.space, parent: Some(folder.id) };
+                        let deeper = depth.checked_sub(1).ok_or(HomesError::Nonsense)?;
+                        self.copy_away(viewer, file.id, into, deeper).await?;
+                    }
+                    if count < PAGE {
+                        return self.file(viewer, folder.id).await;
+                    }
+                    after += count;
+                }
+            }
+            let answer = self.fetch(id, Want::Content, &HeaderMap::new()).await?;
+            let upload = NewUpload {
+                space: to.space,
+                parent: to.parent,
+                name: about.name,
+                mime: about.mime,
+                size: about.size,
+                content: Vec::new().into(),
+                modified_at: Some(about.taken_at),
+                replaces: None,
+                history: None,
+            };
+            let kept = self.take_in(viewer, upload, answer.into_body().into_data_stream()).await?;
+            self.file(viewer, kept).await
+        }
+        .boxed()
+    }
+}
+
+/// Something that another home shares: what it is called here and there, and what can be done with it.
+pub(crate) struct Theirs<'a> {
+    pub id: Uuid,
+    pub home: Uuid,
+    pub area: &'a str,
+    pub theirs: Uuid,
+    pub name: &'a str,
+    pub can_edit: bool,
+}
+
+/// Returns what it is called here, which stays the same for as long as it is shared.
+async fn keep_share(tx: &mut sqlx::PgConnection, share: Theirs<'_>, version: &str) -> Result<Uuid> {
+    Ok(sqlx::query_scalar(
+        "insert into albums_elsewhere (id, home, area, theirs, name, version, can_edit) values ($1, $2, $3, $4, $5, $6, $7)
+         on conflict (home, area, theirs) do update
+             set name = excluded.name, version = excluded.version, can_edit = excluded.can_edit
+         returning id",
+    )
+    .bind(share.id)
+    .bind(share.home)
+    .bind(share.area)
+    .bind(share.theirs)
+    .bind(share.name)
+    .bind(version)
+    .bind(share.can_edit)
+    .fetch_one(tx)
+    .await?)
 }
