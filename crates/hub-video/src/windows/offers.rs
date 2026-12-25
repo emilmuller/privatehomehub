@@ -25,7 +25,10 @@ use windows::{
             CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
         },
         UI::{
-            HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI},
+            HiDpi::{
+                DPI_AWARENESS_CONTEXT, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForMonitor, GetDpiForWindow,
+                MDT_EFFECTIVE_DPI, SetThreadDpiAwarenessContext,
+            },
             WindowsAndMessaging::{
                 EnumWindows, FindWindowExW, GW_OWNER, GWL_EXSTYLE, GetShellWindow, GetWindow, GetWindowLongPtrW,
                 GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsHungAppWindow, IsIconic, IsWindow,
@@ -103,6 +106,7 @@ pub fn offers(not: Option<isize>) -> Vec<Offer> {
 /// What can be seen there at the moment, no larger than this. It stays on this computer, so Windows draws no border
 /// around it, as it does around what others can see. `None` if it shows nothing, such as a window that is minimized.
 pub fn glimpse(id: &str, width: u32, height: u32) -> Option<Image> {
+    let _real = RealPixels::begin();
     match Source::find(id)? {
         Source::Monitor(monitor) => {
             let (_, place) = about(monitor)?;
@@ -146,6 +150,24 @@ pub fn glimpse(id: &str, width: u32, height: u32) -> Option<Image> {
             unsafe { PrintWindow(window, canvas.context, EVERYTHING) }.as_bool().then_some(())?;
             shrunk(canvas.context, inside, width, height)
         }
+    }
+}
+
+/// Windows tells old programs smaller sizes than the real ones, but not everywhere. For as long as this exists, all
+/// sizes on this thread are real, whatever program this is part of.
+struct RealPixels(DPI_AWARENESS_CONTEXT);
+
+impl RealPixels {
+    fn begin() -> Self {
+        // SAFETY: only changes how this thread counts, until `drop` changes it back.
+        Self(unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) })
+    }
+}
+
+impl Drop for RealPixels {
+    fn drop(&mut self) {
+        // SAFETY: gives back what Windows returned in `begin`.
+        unsafe { SetThreadDpiAwarenessContext(self.0) };
     }
 }
 
@@ -226,7 +248,7 @@ fn process(window: HWND) -> u32 {
 /// folder that would be every program that somebody started from the desktop, this one included, and then people in a
 /// call would hear themselves.
 struct Sounds {
-    /// This program, whatever started it, and the desktop.
+    /// This program, whatever started it, and the desktop. Each window of a folder can be a process of its own.
     not: Vec<u32>,
 }
 
@@ -234,7 +256,12 @@ impl Sounds {
     fn now() -> Self {
         // SAFETY: a plain question.
         let desktop = process(unsafe { GetShellWindow() });
-        Self { not: lineage(std::process::id(), &parents()).into_iter().chain([desktop]).collect() }
+        let running = running();
+        let mut not = lineage(std::process::id(), &running);
+        if let Some(desktop) = running.get(&desktop) {
+            not.extend(running.iter().filter(|(_, it)| it.program == desktop.program).map(|(process, _)| *process));
+        }
+        Self { not }
     }
 
     fn of(&self, window: HWND) -> Option<u32> {
@@ -247,27 +274,40 @@ impl Sounds {
     }
 }
 
-/// Which process started which.
-fn parents() -> HashMap<u32, u32> {
-    let mut parents = HashMap::new();
+struct Running {
+    /// The name of its file.
+    program: [u16; 260],
+    /// The process that started it.
+    parent: u32,
+}
+
+/// All processes, by number.
+fn running() -> HashMap<u32, Running> {
+    let mut running = HashMap::new();
     // SAFETY: the entry says how large it is, and the list is given back at the end.
     unsafe {
-        let Ok(all) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return parents };
+        let Ok(all) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return running };
         let mut entry = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
         let mut next = Process32FirstW(all, &raw mut entry);
         while next.is_ok() {
-            parents.insert(entry.th32ProcessID, entry.th32ParentProcessID);
+            // Windows leaves something of the last name behind the end of a shorter one.
+            let mut program = entry.szExeFile;
+            let end = program.iter().position(|it| *it == 0).unwrap_or(program.len());
+            program[end..].fill(0);
+            running.insert(entry.th32ProcessID, Running { program, parent: entry.th32ParentProcessID });
             next = Process32NextW(all, &raw mut entry);
         }
         _ = CloseHandle(all);
     }
-    parents
+    running
 }
 
 /// A process, the one that started it, and so on. Windows gives numbers out again, so this may go around in a circle.
-fn lineage(process: u32, parents: &HashMap<u32, u32>) -> Vec<u32> {
+fn lineage(process: u32, running: &HashMap<u32, Running>) -> Vec<u32> {
     let mut all = vec![process];
-    while let Some(parent) = all.last().and_then(|last| parents.get(last)).filter(|parent| !all.contains(parent)) {
+    while let Some(Running { parent, .. }) = all.last().and_then(|last| running.get(last))
+        && !all.contains(parent)
+    {
         all.push(*parent);
     }
     all
@@ -371,8 +411,9 @@ mod tests {
 
     #[test]
     fn knows_whatever_started_a_program() {
-        let parents = HashMap::from([(4, 3), (3, 2), (2, 1), (7, 3), (8, 9), (9, 8)]);
-        assert_eq!(lineage(4, &parents), [4, 3, 2, 1]);
-        assert_eq!(lineage(8, &parents), [8, 9]);
+        let running = [(4, 3), (3, 2), (2, 1), (7, 3), (8, 9), (9, 8)];
+        let running = running.map(|(process, parent)| (process, Running { program: [0; 260], parent })).into();
+        assert_eq!(lineage(4, &running), [4, 3, 2, 1]);
+        assert_eq!(lineage(8, &running), [8, 9]);
     }
 }

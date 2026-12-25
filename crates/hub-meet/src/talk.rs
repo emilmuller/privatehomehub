@@ -26,9 +26,12 @@ pub struct ToHub {
     /// Wants to connect, once they were let in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub join: Option<Join>,
-    /// They closed the page or hung up.
+    /// They hung up, or do not want to join any more.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub leaves: bool,
+    /// Their page was closed. It may only be loaded again, so what was decided about them still holds for a moment.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub closes: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
