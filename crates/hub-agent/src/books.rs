@@ -21,7 +21,7 @@ use serde_json::Value;
 use sqlx::{AssertSqlSafe, FromRow, PgConnection, PgExecutor, PgPool, types::Json};
 use uuid::Uuid;
 
-use crate::{previews::Planned, secrecy::Secrecy, settings::Wishes, tools};
+use crate::{previews::Planned, secrecy::Secrecy, tools};
 
 type Result<T> = sqlx::Result<T>;
 
@@ -98,6 +98,9 @@ pub struct Extras {
     /// Only people see these. The AI knows what it did.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub changes: Vec<FileChange>,
+    /// Where those files are.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changed_on: Option<Computer>,
     /// The letter it is about, which people see with what the hub would add because of it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub paper: Option<Uuid>,
@@ -169,6 +172,11 @@ pub struct Talk {
     pub asks_first: bool,
     /// The kinds of things that its task is about.
     pub about: Vec<String>,
+    /// Its project is a folder on a computer, and this conversation is about what lies there. Others can also have a
+    /// [`Computer`], for what they make on the way.
+    pub is_in_a_folder: bool,
+    /// The device that somebody last wrote on.
+    pub written_on: Option<Uuid>,
     /// The tools that its task needed the last times.
     pub used: Vec<String>,
 }
@@ -192,8 +200,12 @@ struct TalkRow {
     project_id: Option<Uuid>,
     /// Of the project.
     computer: Option<Json<Computer>>,
+    /// Its own.
+    workspace: Option<Json<Computer>>,
+    written_on: Option<Uuid>,
     state: String,
     problem: Option<String>,
+    asks: Option<String>,
     head_id: Option<Uuid>,
     private: bool,
     groups: Vec<Uuid>,
@@ -207,6 +219,7 @@ struct TalkRow {
 
 impl From<TalkRow> for Talk {
     fn from(row: TalkRow) -> Self {
+        let is_in_a_folder = row.computer.is_some();
         Self {
             shown: Conversation {
                 id: row.id,
@@ -217,9 +230,10 @@ impl From<TalkRow> for Talk {
                 call: row.call,
                 state: from_word(&row.state).unwrap_or(ConversationState::Idle),
                 problem: row.problem,
+                asks: row.asks,
                 model: row.model,
                 project: row.project_id,
-                computer: row.computer.map(|computer| computer.0),
+                computer: row.computer.or(row.workspace).map(|computer| computer.0),
                 archived: row.archived,
                 created_at: row.created_at.to_jiff(),
                 updated_at: row.updated_at.to_jiff(),
@@ -228,6 +242,8 @@ impl From<TalkRow> for Talk {
             secrecy: Secrecy::read(row.private, row.groups),
             asks_first: row.asks_first,
             about: row.about,
+            is_in_a_folder,
+            written_on: row.written_on,
             used: row.used,
         }
     }
@@ -449,7 +465,13 @@ pub async fn mark(connection: &mut PgConnection, id: Uuid, secrecy: &Secrecy) ->
 /// Conversations as [`TalkRow`]s, with the folder of their project. What is done by itself has the whole hub instead of
 /// a folder.
 const TALKS: &str = "select c.*, p.computer, s.id as task, coalesce(s.asks_first, false) as asks_first,
-        coalesce(s.about, '{}') as about
+        coalesce(s.about, '{}') as about,
+        case when c.state = 'waiting' then (
+            select coalesce(a.waits_for->>'question', a.waits_for->>'summary', a.waits_for->>'what')
+            from calls a where a.conversation_id = c.id and a.state = 'waiting' and a.answer is null
+                and a.waits_for->>'device_id' is null
+            order by a.position, a.id limit 1
+        ) end as asks
     from conversations c left join projects p on p.id = c.project_id and c.kind in ('chat', 'helper')
         left join lateral (
             select * from schedules s
@@ -547,6 +569,30 @@ impl Books {
         .fetch_one(&self.pool)
         .await?;
         self.talk(id).await?.ok_or(sqlx::Error::RowNotFound)
+    }
+
+    /// Where a conversation works from now on, unless its project decides that.
+    pub async fn set_workspace(&self, id: Uuid, computer: Option<&Computer>) -> Result<Talk> {
+        sqlx::query("update conversations set workspace = $2 where id = $1")
+            .bind(id)
+            .bind(computer.map(Json))
+            .execute(&self.pool)
+            .await?;
+        self.talk(id).await?.ok_or(sqlx::Error::RowNotFound)
+    }
+
+    /// Somebody writes in a conversation on this device.
+    pub async fn write_on(&self, id: Uuid, device: Uuid) -> Result<()> {
+        let query = "update conversations set written_on = $2 where id = $1";
+        sqlx::query(query).bind(id).bind(device).execute(&self.pool).await?;
+        Ok(())
+    }
+
+    /// Every conversation that works somewhere on its own.
+    pub async fn workspaces(&self) -> Result<Vec<(Uuid, Computer)>> {
+        let query = "select id, workspace from conversations where workspace is not null";
+        let rows: Vec<(Uuid, Json<Computer>)> = sqlx::query_as(query).fetch_all(&self.pool).await?;
+        Ok(rows.into_iter().map(|(id, computer)| (id, computer.0)).collect())
     }
 
     /// Remembers which call started this helper.
@@ -953,10 +999,10 @@ impl Books {
     }
 
     /// The models this person has chosen.
-    pub async fn wishes(&self) -> Result<Wishes> {
+    pub async fn wishes(&self) -> Result<(Option<String>, BTreeMap<AiUse, String>)> {
         let (model, Json(uses)): (_, Json<BTreeMap<AiUse, String>>) =
             sqlx::query_as("select model, uses from settings").fetch_one(&self.pool).await?;
-        Ok(Wishes { model, uses })
+        Ok((model, uses))
     }
 
     /// Chooses a model for one kind of work, or leaves it to the home again.

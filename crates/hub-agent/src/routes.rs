@@ -6,11 +6,11 @@ use axum::{
     http::{header::CONTENT_TYPE, request::Parts},
     response::{
         IntoResponse,
-        sse::{Event as Sse, KeepAlive, Sse as Stream},
+        sse::{Event as Sse, KeepAlive, KeepAliveStream, Sse as Stream},
     },
     routing::{any, delete, get, patch, post, put},
 };
-use futures::StreamExt;
+use futures::{StreamExt, stream::BoxStream};
 use hub_browser::{Held, Press, Size, View};
 use hub_notice::Here;
 use hub_protocol::{
@@ -18,37 +18,39 @@ use hub_protocol::{
     activity::ModelRequest,
     ai::{
         AiEvent, AiOffer, AiPrice, AiProtocol, AiProvider, AiSettings, AiSpending, AiStatus, AiTrouble, AiUse,
-        AiUseNow, AiUses, Answer, AutonomySettings, BeginSignIn, Begun, ChooseForUse, ChooseModel, Computer,
-        ComputerCall, ComputerReady, ComputerResult, Content, Conversation, ConversationChange, ConversationDetails,
-        ConversationKind, FirstWords, HouseholdAutonomy, Ideas, LookedAround, NewConversation, NewMessage, NewTask,
-        Notification, Permission, Preview, Queued, Schedule, ScheduleChange, Skill, SkillGoBack, SkillName,
-        SkillVersion, Undone, WaitsFor, Website,
+        AiUseNow, AiUses, Answer, AutonomySettings, BeginSignIn, Begun, ChooseForUse, ChooseModel, Computer, Content,
+        Conversation, ConversationChange, ConversationDetails, ConversationKind, FirstWords, HouseholdAutonomy, Ideas,
+        LookedAround, MyAiSpending, NewConversation, NewMessage, NewTask, Notification, Permission, Preview, Queued,
+        Schedule, ScheduleChange, Skill, SkillGoBack, SkillName, SkillVersion, Undone, WaitsFor, Website,
         browser::Hand,
         computer::{ComputerNews, RunningCommand},
+        computers::{Ask, ComputerCall, ComputerEvent, ComputerReady, ComputerResult, KnownComputer, Told},
     },
     projects::{AddThings, NewProject, Project, ProjectChange, ProjectThing},
     screens,
 };
 use hub_web::{Administrator, ApiError, Gate, SignedIn};
 use jiff_sqlx::Timestamp as SqlTimestamp;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use sqlx::types::Json as Stored;
+use tokio_stream::wrappers::UnboundedReceiverStream;
 use uuid::Uuid;
 
 use crate::{
-    Agents,
+    Agents, Shared,
     account::{self, Account},
     answer,
     books::{Body, Books, CallState, NewLetter, Origin, StoredCall, Talk, text_of},
+    computers::NotDone,
     context,
     finds::CONVERSATIONS,
     hidden, ideas, mcp,
+    own::Own,
     projects::ProjectError,
     secrecy::Secrecy,
     settings::{self, Wishes},
     show, skills, tasks, tidy, timer, tools, watching,
     websites::{self as pages, WebsiteError},
-    work,
 };
 
 type Reply<T> = Result<Json<T>, ApiError>;
@@ -73,6 +75,10 @@ pub fn router(gate: Gate, agents: Agents) -> Router {
         .route("/models", post(models))
         .route("/troubles", get(troubles).delete(forget_troubles))
         .route("/at-home", get(at_home))
+        .route("/own/settings", get(own_settings).put(change_own_settings))
+        .route("/own/models", post(own_models))
+        .route("/own/troubles", get(own_troubles))
+        .route("/own/spending", get(my_spending))
         .route("/events", get(events))
         .route("/conversations", get(conversations).post(start))
         .route("/conversations/{id}", get(conversation).patch(change).delete(remove))
@@ -91,9 +97,11 @@ pub fn router(gate: Gate, agents: Agents) -> Router {
         .route("/queued/{id}", delete(take_back))
         .route("/calls/{id}/answer", post(answer))
         .route("/calls/{id}/preview", get(preview))
+        .route("/computers", get(computers))
+        .route("/computer/events", get(computer_events))
         .route("/computer/ready", post(computer_ready))
         .route("/computer/commands", post(computer_command))
-        .route("/conversations/{id}/news", post(computer_news))
+        .route("/computer/news/{conversation}", post(computer_news))
         .route("/schedules", get(schedules).post(add_task))
         .route("/schedules/{id}", patch(change_schedule).delete(remove_schedule))
         .route("/conversations/{id}/undo", post(undo_run))
@@ -122,8 +130,10 @@ pub fn router(gate: Gate, agents: Agents) -> Router {
     let messages = Router::new()
         .route("/conversations/{id}/messages", post(send))
         .route("/messages", post(begin_with))
-        // Files on the computer can be pictures as well.
-        .route("/calls/{id}/result", post(computer_result))
+        // Files on the computers can be pictures as well.
+        .route("/computers/{id}/ask", post(ask_computer))
+        .route("/computer/calls/{id}", post(computer_result))
+        .route("/computer/asked/{id}", post(computer_told))
         .layer(DefaultBodyLimit::max(LARGEST_MESSAGE));
     Router::new().nest("/ai", routes.merge(messages)).with_state(RouterState { gate, agents })
 }
@@ -136,7 +146,7 @@ pub fn outside_router(gate: Gate, agents: Agents) -> Router {
 /// The books of the person asking. Every handler for something personal takes this, so none can reach anybody else's.
 struct Mine {
     account: Arc<Account>,
-    device: Uuid,
+    who: SignedIn,
     agents: Agents,
 }
 
@@ -148,10 +158,10 @@ where
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiError> {
-        let device = SignedIn::from_request_parts(parts, state).await?;
+        let who = SignedIn::from_request_parts(parts, state).await?;
         let agents = Agents::from_ref(state);
-        let account = agents.account(device.user_id, device.person_id).await?;
-        Ok(Self { account, device: device.device_id, agents })
+        let account = agents.account(who.user_id, who.person_id).await?;
+        Ok(Self { account, who, agents })
     }
 }
 
@@ -165,11 +175,11 @@ impl Mine {
 
 async fn status(State(agents): State<Agents>, mine: Mine) -> Reply<AiStatus> {
     let settings = &agents.0.shared.settings;
-    let models = settings.choices();
+    let models: Vec<_> = mine.account.models().into_iter().map(|one| one.choice).collect();
     let line = mine.account.line_for(AiUse::Assistant).await?;
     Ok(Json(AiStatus {
         ready: !models.is_empty(),
-        model: line.into_iter().next().map(|(_, choice)| choice.name),
+        model: line.into_iter().next().map(|one| one.choice.name),
         models,
         standins: settings.get().standins.clone(),
     }))
@@ -189,12 +199,12 @@ async fn uses(mine: Mine) -> Reply<AiUses> {
     let now = |wishes: &Wishes| {
         let now = AiUse::ALL.map(|what| {
             let (line, chosen_by) = settings.line_and_why(what, wishes);
-            AiUseNow { what, model: line.into_iter().next().map(|(_, choice)| choice), chosen_by }
+            AiUseNow { what, model: line.into_iter().next().map(|one| one.choice), chosen_by }
         });
         now.into()
     };
-    let (own, home) = (now(&mine.account.books.wishes().await?), now(&Wishes::default()));
-    Ok(Json(AiUses { own, home, hundred: settings.cost_of_a_hundred() }))
+    let (own, home) = (now(&mine.account.wishes().await?), now(&Wishes::default()));
+    Ok(Json(AiUses { own, home, hundred: settings::cost_of_a_hundred(&mine.account.models()) }))
 }
 
 async fn choose_for_use(mine: Mine, choice: Sent<ChooseForUse>) -> Reply<AiUses> {
@@ -209,7 +219,7 @@ async fn choose_for_use(mine: Mine, choice: Sent<ChooseForUse>) -> Reply<AiUses>
 
 fn is_known(account: &Account, model: Option<&str>) -> Result<(), ApiError> {
     match model {
-        Some(name) if !account.hub.settings.choices().iter().any(|choice| choice.name == name) => {
+        Some(name) if !account.models().iter().any(|one| one.choice.name == name) => {
             Err(ApiError::bad_request("There is no such model"))
         }
         _ => Ok(()),
@@ -226,7 +236,51 @@ async fn spending(State(agents): State<Agents>, _: Administrator) -> Json<AiSpen
 
 /// What is wrong with the models right now.
 async fn troubles(State(agents): State<Agents>, _: Administrator) -> Json<Vec<AiTrouble>> {
-    Json(agents.0.shared.standins.troubles())
+    Json(agents.0.shared.standins.troubles(None))
+}
+
+// The models that somebody brings for themselves
+
+impl Mine {
+    fn own(&self) -> Result<&Own, ApiError> {
+        self.account.own.as_deref().ok_or_else(ApiError::not_found)
+    }
+}
+
+async fn own_settings(mine: Mine) -> Reply<AiSettings> {
+    Ok(Json(mine.own()?.settings.shown()))
+}
+
+async fn change_own_settings(mine: Mine, new: Sent<AiSettings>) -> Reply<AiSettings> {
+    let own = mine.own()?;
+    let shared = &mine.account.hub;
+    let of_the_home = shared.settings.get().models.iter().map(|model| model.name.clone()).collect();
+    own.change(new?.0, &of_the_home).map_err(ApiError::bad_request)?;
+    shared.standins.forget(Some(own.person()));
+    mine.account.go_on().await?;
+    mine.account.emit(AiEvent::Reload);
+    Ok(Json(own.settings.shown()))
+}
+
+async fn own_models(mine: Mine, provider: Sent<AiProvider>) -> Reply<Vec<AiOffer>> {
+    let own = mine.own()?;
+    let provider = own.settings.with_known_key(provider?.0);
+    own.check(&provider).map_err(ApiError::bad_request)?;
+    offers(&mine.account.hub, &provider).await
+}
+
+async fn own_troubles(mine: Mine) -> Reply<Vec<AiTrouble>> {
+    Ok(Json(mine.account.hub.standins.troubles(Some(mine.own()?.person()))))
+}
+
+/// What this person has cost the home and themselves.
+async fn my_spending(mine: Mine) -> Reply<MyAiSpending> {
+    let (own, shared) = (mine.own()?, &mine.account.hub);
+    Ok(Json(MyAiSpending {
+        home: shared.spending.of(own.person()),
+        limit: shared.settings.limits(Some(own.person())).person,
+        own: own.spending.this_month(),
+    }))
 }
 
 /// The owner has done something about them, so everybody is asked again.
@@ -249,8 +303,11 @@ async fn change_settings(State(agents): State<Agents>, _: Administrator, new: Se
 /// Asks a provider what it offers. This also shows whether the address and the key are right.
 async fn models(State(agents): State<Agents>, _: Administrator, provider: Sent<AiProvider>) -> Reply<Vec<AiOffer>> {
     let shared = &agents.0.shared;
-    let provider = shared.settings.with_known_key(provider?.0);
-    let models = shared.spending.client().models(&settings::endpoint(&provider)).await;
+    offers(shared, &shared.settings.with_known_key(provider?.0)).await
+}
+
+async fn offers(shared: &Shared, provider: &AiProvider) -> Reply<Vec<AiOffer>> {
+    let models = shared.spending.client().models(&settings::endpoint(provider)).await;
     let models = models.map_err(|error| ApiError::bad_request(error.to_string()))?;
     Ok(Json(
         models
@@ -296,28 +353,28 @@ async fn at_home(State(agents): State<Agents>, _: Administrator) -> Json<Vec<AiP
 
 // Events
 
-async fn events(mine: Mine) -> Stream<impl futures::Stream<Item = Result<Sse, Infallible>>> {
+type Events = Stream<KeepAliveStream<BoxStream<'static, Result<Sse, Infallible>>>>;
+
+async fn events(State(gate): State<Gate>, mine: Mine) -> Events {
     let news = tokio_stream::wrappers::BroadcastStream::new(mine.account.listen());
+    // One that was too slow has missed something.
+    let news = news.map(|event| event.unwrap_or(AiEvent::Reload));
+    tell_all(&gate, &mine, futures::stream::iter([AiEvent::Reload]).chain(news))
+}
+
+/// Until the hub stops, or the one who listens is signed out.
+fn tell_all<T: Serialize>(gate: &Gate, mine: &Mine, events: impl futures::Stream<Item = T> + Send + 'static) -> Events {
     let mut closing = mine.agents.0.closing.subscribe();
-    let device = mine.device;
-    let connected = mine.account.computer_connected(device);
-    let news = news.filter_map(move |event| {
-        std::future::ready(match event {
-            Ok(event) if event.device.is_none_or(|only| only == device) => Some(event.event),
-            Ok(_) => None,
-            // This app was too slow and missed something.
-            Err(_) => Some(AiEvent::Reload),
-        })
-    });
-    let all = futures::stream::iter([AiEvent::Reload])
-        .chain(news)
-        .map(move |event| {
-            // Lasts as long as the stream.
-            let _connected = &connected;
-            Ok(Sse::default().json_data(event).unwrap_or_default())
-        })
-        .take_until(async move { closing.recv().await });
-    Stream::new(all).keep_alive(KeepAlive::new().interval(Duration::from_secs(20)))
+    let signed_out = gate.signed_out(&mine.who);
+    let over = async move {
+        tokio::select! {
+            _ = closing.recv() => {}
+            () = signed_out => {}
+        }
+    };
+    let events = events.map(|event| Ok(Sse::default().json_data(event).unwrap_or_default()));
+    Stream::new(events.take_until(Box::pin(over)).boxed())
+        .keep_alive(KeepAlive::new().interval(Duration::from_secs(20)))
 }
 
 // Conversations
@@ -392,6 +449,10 @@ async fn change(mine: Mine, Path(id): Path<Uuid>, change: Sent<ConversationChang
     if let Some(project) = change.project {
         mine.account.put_into_project(id, Some(project).filter(|project| !project.is_nil())).await?;
     }
+    if let Some(computer) = change.computer {
+        let computer = usable(&mine, computer).await?;
+        mine.account.work_there(id, Some(&computer).filter(|computer| !computer.folder.is_empty())).await?;
+    }
     sqlx::query(
         "update conversations set title = coalesce($2, title), title_by_person = title_by_person or $2 is not null,
              model = case when $3 is null then model else nullif($3, '') end, archived = coalesce($4, archived)
@@ -423,6 +484,7 @@ async fn remove(mine: Mine, Path(id): Path<Uuid>) -> Reply<()> {
     account.forget_commands(id);
     account.changed(CONVERSATIONS, id);
     account.emit(AiEvent::ConversationDeleted { conversation: id });
+    account.tell_computers(&ComputerEvent::ConversationDeleted { conversation: id });
     account.schedules_changed();
     Ok(Json(()))
 }
@@ -454,6 +516,7 @@ async fn put_in(mine: &Mine, id: Uuid, message: NewMessage) -> Result<Queued, Ap
         ideas::taken_over(&mine.account, id).await?;
     }
     let books = &mine.account.books;
+    books.write_on(id, mine.who.device_id).await?;
     if let Some(zone) = message.time_zone.filter(|zone| jiff::tz::TimeZone::get(zone).is_ok()) {
         mine.account.set_time_zone(&zone).await?;
     }
@@ -552,6 +615,14 @@ async fn answer(mine: Mine, Path(id): Path<Uuid>, answer: Sent<Answer>) -> Reply
         (Some(WaitsFor::Approval { .. }), _) => {}
         (Some(WaitsFor::Question { .. }), Answer::Text { .. } | Answer::Deny { .. }) => {}
         (Some(WaitsFor::Question { .. }), _) => return Err(ApiError::bad_request("Enter an answer")),
+        (Some(WaitsFor::Folder { .. }), Answer::Folder { computer }) => {
+            let computer = usable(&mine, computer.clone()).await?;
+            mine.account.work_there(call.conversation, Some(&computer)).await?;
+            let answer = Answer::Folder { computer };
+            return save_answer(&mine, id, &serde_json::to_value(answer).map_err(ApiError::internal)?).await;
+        }
+        (Some(WaitsFor::Folder { .. }), Answer::Text { .. } | Answer::Deny { .. }) => {}
+        (Some(WaitsFor::Folder { .. }), _) => return Err(ApiError::bad_request("Choose a folder")),
         (Some(WaitsFor::Preview { .. }), Answer::AllowOnce | Answer::Text { .. } | Answer::Deny { .. }) => {}
         (Some(WaitsFor::Preview { .. }), _) => return Err(ApiError::bad_request("Apply or discard this change")),
         (Some(WaitsFor::TakeOver { .. }), Answer::AllowOnce | Answer::Text { .. } | Answer::Deny { .. }) => {}
@@ -666,9 +737,9 @@ fn is_for(call: &StoredCall, device: Uuid) -> bool {
 }
 
 async fn computer_result(mine: Mine, Path(id): Path<Uuid>, result: Sent<ComputerResult>) -> Reply<()> {
-    let Some(result) = mine.account.answered(id, result?.0) else { return Ok(Json(())) };
+    let result = result?.0;
     let call = mine.account.books.call(id).await?;
-    if !call.is_some_and(|call| is_for(&call, mine.device)) {
+    if !call.is_some_and(|call| is_for(&call, mine.who.device_id)) {
         return Err(ApiError::not_found());
     }
     save_answer(&mine, id, &serde_json::to_value(result).map_err(ApiError::internal)?).await
@@ -677,7 +748,7 @@ async fn computer_result(mine: Mine, Path(id): Path<Uuid>, result: Sent<Computer
 /// Only the computer whose folder a conversation is about can say something about it.
 async fn here(mine: &Mine, conversation: Uuid) -> Result<Talk, ApiError> {
     let talk = mine.talk(conversation).await?;
-    let is_here = talk.shown.computer.as_ref().is_some_and(|computer| computer.device_id == mine.device);
+    let is_here = talk.shown.computer.as_ref().is_some_and(|computer| computer.device_id == mine.who.device_id);
     if is_here { Ok(talk) } else { Err(ApiError::not_found()) }
 }
 
@@ -687,7 +758,7 @@ async fn computer_command(mine: Mine, command: Sent<RunningCommand>) -> Reply<()
     here(&mine, command.conversation).await?;
     command.printed = hidden::text(&command.printed);
     command.command = hidden::text(&command.command);
-    mine.account.command(mine.device, command);
+    mine.account.command(mine.who.device_id, command);
     Ok(Json(()))
 }
 
@@ -704,20 +775,47 @@ async fn computer_news(mine: Mine, Path(id): Path<Uuid>, news: Sent<ComputerNews
 
 /// Gives a computer the work that waits for it.
 async fn computer_ready(mine: Mine, ready: Sent<ComputerReady>) -> Reply<Vec<ComputerCall>> {
-    let ready = ready?.0;
-    let waiting: Vec<Uuid> = sqlx::query_scalar(
-        "select id from calls where state = 'waiting' and answer is null and waits_for->>'device_id' = $1 order by id",
-    )
-    .bind(mine.device.to_string())
-    .fetch_all(&mine.account.books.pool)
-    .await?;
-    let mut calls = Vec::new();
-    for id in waiting.into_iter().filter(|id| !ready.running.contains(id)) {
-        let Some(call) = mine.account.books.call(id).await? else { continue };
-        let Some(talk) = mine.account.books.talk(call.conversation).await? else { continue };
-        calls.extend(talk.shown.computer.map(|computer| work::computer_call(&call, talk.head, &computer.folder)));
+    let calls = mine.account.computer_ready(mine.who.device_id, ready?.0).await;
+    calls.map(Json).map_err(ApiError::internal)
+}
+
+async fn computer_events(State(gate): State<Gate>, mine: Mine) -> Events {
+    let (events, connected) = mine.account.connect_computer(mine.who.device_id);
+    let events = UnboundedReceiverStream::new(events).inspect(move |_| {
+        // Lasts as long as the stream.
+        let _connected = &connected;
+    });
+    tell_all(&gate, &mine, events)
+}
+
+async fn computer_told(mine: Mine, Path(id): Path<Uuid>, told: Sent<Told>) -> Reply<()> {
+    if mine.account.computer_told(mine.who.device_id, id, told?.0) { Ok(Json(())) } else { Err(ApiError::not_found()) }
+}
+
+// The person's computers, for their apps
+
+impl From<NotDone> for ApiError {
+    fn from(error: NotDone) -> Self {
+        match error {
+            NotDone::NoSuchComputer => Self::not_found(),
+            NotDone::Hub(error) => Self::internal(error),
+            other => Self::refused(other.to_string()),
+        }
     }
-    Ok(Json(calls))
+}
+
+async fn computers(mine: Mine) -> Reply<Vec<KnownComputer>> {
+    mine.account.known_computers().await.map(Json).map_err(ApiError::internal)
+}
+
+async fn ask_computer(mine: Mine, Path(id): Path<Uuid>, ask: Sent<Ask>) -> Reply<serde_json::Value> {
+    in_person(&mine)?;
+    Ok(Json(mine.account.ask_computer(id, ask?.0).await?))
+}
+
+/// What the AI may do on a computer is up to people.
+fn in_person(mine: &Mine) -> Result<(), ApiError> {
+    if mine.who.is_assistant { Err(ApiError::refused("Only people can choose this")) } else { Ok(()) }
 }
 
 // Projects
@@ -739,26 +837,27 @@ async fn all_projects(mine: Mine) -> Reply<Vec<Project>> {
 }
 
 async fn make_project(mine: Mine, new: Sent<NewProject>) -> Reply<Project> {
-    let new = new?.0;
-    if let Some(computer) = &new.computer {
-        require_own(&mine, computer)?;
+    let mut new = new?.0;
+    if let Some(computer) = new.computer {
+        new.computer = Some(usable(&mine, computer).await?);
     }
     Ok(Json(mine.account.make_project(new, true).await?))
 }
 
-/// An app can only offer the computer it runs on. An empty folder stops the work there, which any app can do.
-fn require_own(mine: &Mine, computer: &Computer) -> Result<(), ApiError> {
-    if computer.device_id == mine.device || computer.folder.is_empty() {
-        Ok(())
-    } else {
-        Err(ApiError::bad_request("To use a folder, select it in the app on that computer"))
+/// The computer of an app that offers it has already asked whoever sits there. Another one says itself whether it can be
+/// used. An empty folder stops the work there, which any app can do.
+async fn usable(mine: &Mine, computer: Computer) -> Result<Computer, ApiError> {
+    in_person(mine)?;
+    if computer.device_id == mine.who.device_id || computer.folder.is_empty() {
+        return Ok(computer);
     }
+    Ok(mine.account.use_computer(computer).await?)
 }
 
 async fn change_project(mine: Mine, Path(id): Path<Uuid>, change: Sent<ProjectChange>) -> Reply<Project> {
-    let change = change?.0;
-    if let Some(computer) = &change.computer {
-        require_own(&mine, computer)?;
+    let mut change = change?.0;
+    if let Some(computer) = change.computer {
+        change.computer = Some(usable(&mine, computer).await?);
     }
     Ok(Json(mine.account.change_project(id, change, true).await?))
 }
@@ -788,7 +887,7 @@ async fn schedules(mine: Mine) -> Reply<Vec<Schedule>> {
 
 /// Somebody has written down what they want. The AI works out the rest.
 async fn add_task(mine: Mine, task: Sent<NewTask>) -> Reply<Schedule> {
-    if !mine.account.hub.settings.has_models() {
+    if mine.account.models().is_empty() {
         return Err(ApiError::bad_request("Set up an AI model first"));
     }
     let added = tasks::add(&mine.account, task?.0).await;

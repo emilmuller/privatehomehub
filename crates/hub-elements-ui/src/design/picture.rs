@@ -7,6 +7,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Context, Corners, DevicePixels, Pixels, RenderImage, Size, SvgSize, Task, canvas};
 use hub_client::protocol::design::Fill;
 use hub_design::Rgba;
+use hub_ui::brought;
 
 use super::look::color;
 use crate::Live;
@@ -52,7 +53,7 @@ impl Pictures {
             let renderer = cx.svg_renderer();
             let painted = cx.background_spawn(async move {
                 let tree = renderer.parse_svg(svg.as_bytes())?;
-                renderer.render_parsed(&tree, SvgSize::ExactSize(pixels))
+                renderer.render_parsed(&tree, SvgSize::ExactSize(pixels)).map(brought)
             });
             let (design, path) = (design.to_owned(), path.to_owned());
             picture.painting = Some(cx.spawn(async move |live, cx| {

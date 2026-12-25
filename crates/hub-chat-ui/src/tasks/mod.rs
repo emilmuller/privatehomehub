@@ -494,7 +494,7 @@ impl Tasks {
                         .primary()
                         .disabled(is_empty)
                         .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
-                    Button::new(("cancel", number), "Cancel").on_click(cx.listener(|this, _, _, cx| {
+                    Button::cancel(("cancel", number)).on_click(cx.listener(|this, _, _, cx| {
                         this.editing = None;
                         cx.notify();
                     })),

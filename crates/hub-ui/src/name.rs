@@ -149,7 +149,7 @@ impl Render for NameForm {
                     .busy(self.saving.is_some())
                     .disabled(empty)
                     .on_click(cx.listener(|this, _, window, cx| this.done(window, cx))),
-                Button::new("name-cancel", "Cancel").on_click(|_, window, cx| close_dialog(window, cx)),
+                Button::cancel("name-cancel").on_click(|_, window, cx| close_dialog(window, cx)),
                 None,
                 cx,
             ))

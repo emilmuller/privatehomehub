@@ -1,9 +1,13 @@
-use std::{collections::BTreeMap, rc::Rc, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    rc::Rc,
+    time::Duration,
+};
 
 use gpui_kit::{App, ClipboardItem, Context, Entity};
 use hub_app::{
     About, Account, Deed, Front, Live, LiveAbout, Loaded, Nudge, Says, did_not_work, end_live, gone, keep, line, nudge,
-    on_change, online, set_badge, show_live, shows_live, words::many,
+    on_change, online, set_badge, show_live, shows_live, went_wrong, words::many,
 };
 use hub_client::Session;
 use hub_client::protocol::{
@@ -14,7 +18,7 @@ use hub_ui::Icon;
 use jiff::{Timestamp, ToSpan};
 use uuid::Uuid;
 
-use crate::{MAIL, show_thread, words};
+use crate::{MAIL, open_draft, show_thread, words};
 
 /// What the app knows about the mail of whoever is signed in, whatever window is open. It says when something comes.
 pub struct Post {
@@ -27,6 +31,11 @@ pub struct Post {
     pub drafts: Vec<Draft>,
     /// Those that somebody deleted, and whether the hub knows. An answer from before that still has them.
     deleted: BTreeMap<Uuid, bool>,
+    /// Which of the lists somebody asked for the drafts are from, so that an answer that took longer is not the newest.
+    asked: u64,
+    answered: u64,
+    /// Those that the hub tries to send again and again. People hear of it once.
+    late: BTreeSet<Uuid>,
     /// The newest mail that was there the last time, so that only what comes after it is news.
     newest: Option<Uuid>,
     /// Somebody asks what is new at this moment, or has to ask again right after that.
@@ -58,6 +67,9 @@ impl Post {
             templates: Vec::new(),
             drafts: Vec::new(),
             deleted: BTreeMap::new(),
+            asked: 0,
+            answered: 0,
+            late: BTreeSet::new(),
             newest: None,
             asks: false,
             asks_again: false,
@@ -133,7 +145,9 @@ impl Post {
         self.labels.iter().find(|label| label.id == id)
     }
 
-    pub fn load_drafts(&self, cx: &mut Context<Self>) {
+    pub fn load_drafts(&mut self, cx: &mut Context<Self>) {
+        self.asked += 1;
+        let asked = self.asked;
         let session = Account::session(cx);
         let answer = online(cx, async move { session.mail_drafts().await });
         // One that is there although the hub had deleted it by now is there because somebody took that back.
@@ -141,13 +155,47 @@ impl Post {
         cx.spawn(async move |this, cx| {
             let Ok(drafts) = answer.await else { return };
             let _ = this.update(cx, |this, cx| {
+                if asked < this.answered {
+                    return;
+                }
+                this.answered = asked;
                 this.deleted.retain(|id, _| !known.contains(id));
+                this.say_what_is_not_sent(&drafts, cx);
                 this.drafts = drafts;
                 this.drafts.retain(|draft| !this.deleted.contains_key(&draft.id));
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    /// Whoever sent something counts on it being out, and may be somewhere else in the app by now.
+    fn say_what_is_not_sent(&mut self, now: &[Draft], cx: &mut App) {
+        let is_leaving = |state: &DraftState| matches!(state, DraftState::Waiting { .. } | DraftState::Sending);
+        let was_leaving =
+            |draft: &&Draft| self.drafts.iter().any(|before| before.id == draft.id && is_leaving(&before.state));
+        let mut late = BTreeSet::new();
+        for draft in now {
+            let is_known = self.late.contains(&draft.id);
+            let (is_new, what, reason, then) = match &draft.state {
+                DraftState::Failed { reason } => (true, "wasn't sent", reason, ""),
+                DraftState::Waiting { problem: Some(reason), .. } => {
+                    late.insert(draft.id);
+                    (!is_known, "hasn't been sent yet", reason, " The hub retries automatically.")
+                }
+                DraftState::Sending if is_known => {
+                    late.insert(draft.id);
+                    continue;
+                }
+                _ => continue,
+            };
+            if is_new && was_leaving(&draft) {
+                let id = draft.id;
+                let words = format!("{} {what}. {}.{then}", words::named(draft), reason.trim_end_matches('.'));
+                went_wrong(words, move |cx| open_draft(id, cx), cx);
+            }
+        }
+        self.late = late;
     }
 
     /// Deletes drafts, also those that wait for their time. Somebody can take that back.
@@ -233,12 +281,14 @@ impl Post {
         self.mailboxes.ready()?.iter().find(|mailbox| mailbox.id == id)
     }
 
-    /// Those that go out at a time that somebody chose, the next one first.
+    /// Those that go out at a time that somebody chose, or once the hub gets through to the service, the next one first.
     pub fn scheduled(&self) -> Vec<(Timestamp, &Draft)> {
         // The others are only given a moment to change one's mind.
         let soon = Timestamp::now() + 30.seconds();
         let all = self.drafts.iter().filter_map(|draft| match draft.state {
-            DraftState::Waiting { until } if until > soon => Some((until, draft)),
+            DraftState::Waiting { until, ref problem } if until > soon || problem.is_some() => Some((until, draft)),
+            // It does not leave the list for the moment in which the hub tries it.
+            DraftState::Sending if self.late.contains(&draft.id) => Some((soon, draft)),
             _ => None,
         });
         let mut all: Vec<_> = all.collect();

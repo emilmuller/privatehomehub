@@ -26,6 +26,7 @@ use crate::{
     autonomy::HowMuch,
     jobs::{edges, nothing},
     naming::Naming,
+    setup::{self, OWN_MODELS, Setup},
     skill,
     uses::OwnUses,
     websites::Websites,
@@ -41,6 +42,7 @@ pub const MIND: Section =
             Part::of("Memories", Icon::Notes).entered(|window, cx| Mind::enter(MEMORY, window, cx)),
             Part::of("Skills", Icon::Idea).entered(|window, cx| Mind::enter(MEMORY, window, cx)),
             Part::of("Models by task", Icon::Chip).entered(|window, cx| Mind::enter(USES, window, cx)),
+            Part::of(OWN_MODELS, Icon::Key).entered(|window, cx| Mind::enter(USES, window, cx)),
         ]);
 
 pub struct Mind {
@@ -49,6 +51,7 @@ pub struct Mind {
     memos: Loaded<Vec<WikiMemo>>,
     how_much: Entity<HowMuch>,
     uses: Entity<OwnUses>,
+    own_models: Entity<Setup>,
     permissions: Loaded<Vec<Permission>>,
     websites: Entity<Websites>,
     new_memo: Entity<InputState>,
@@ -90,6 +93,7 @@ impl Mind {
             memos: Loaded::Loading,
             how_much: cx.new(|cx| HowMuch::new(true, cx)),
             uses: cx.new(OwnUses::new),
+            own_models: cx.new(|cx| Setup::new(setup::Place::Own, cx)),
             permissions: Loaded::Loading,
             websites: cx.new(|cx| Websites::new(window, cx)),
             new_memo,
@@ -312,6 +316,7 @@ impl Mind {
             .gap(px(12.))
             .child(heading("Models by task", words, cx))
             .child(self.uses.clone())
+            .child(self.own_models.clone())
             .into_any_element()
     }
 

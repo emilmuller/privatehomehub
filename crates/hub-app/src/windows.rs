@@ -22,7 +22,7 @@ use gpui_kit::{
 };
 use hub_ui::{
     ActiveStyle, Arranged, Arrival, Button, Faces, Follows, Icon, Picked, Sign, Style, StyledText, app_window_options,
-    drag_area, face_icon, forget_window, glides, has_material, high, keep_on_top, mark_windows, menu_layer, open_menu,
+    drag_area, forget_window, glides, has_material, high, keep_on_top, mark_windows, menu_layer, open_menu,
     progress_ring, set_arranged, set_corner, set_rail, set_strip, set_title, set_window_face, set_window_icon,
     show_window_menu, smooth, turns, window_buttons, window_menu_arrow,
 };
@@ -1150,7 +1150,7 @@ impl HubWindow {
             (Sign::Icon(_), Some(Sign::Icon(whole))) => set_window_icon(whole, window, cx),
             (Sign::Icon(icon), _) => set_window_icon(*icon, window, cx),
             (Sign::Face { name, person }, _) => {
-                set_window_face(name, |pixels, cx| face_icon((*person)?, pixels, cx), window, cx);
+                set_window_face(name, *person, window, cx);
             }
         }
         if self.signed.as_ref().is_none_or(|before| before.1 != now.1) {

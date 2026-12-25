@@ -7,6 +7,7 @@ pub mod accounts;
 pub mod activity;
 pub mod ai;
 pub mod apps;
+pub mod arrival;
 mod audience;
 mod away;
 mod bytes;

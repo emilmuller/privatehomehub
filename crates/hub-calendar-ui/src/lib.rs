@@ -52,7 +52,7 @@ pub use person::{
 pub use quick::{Quick, QuickEvent};
 pub use tasks::{done, tick};
 pub use tint::Tint;
-pub use words::{day, when};
+pub use words::{day, here, when};
 
 /// The tables on the hub that decide what a calendar shows. A change in one of them is on the screen right away.
 const TOPICS: &[&str] = &[

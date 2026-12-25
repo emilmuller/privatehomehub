@@ -1,14 +1,16 @@
-//! Choosing the AI of the home. Only the person who runs the hub can do that.
+//! Choosing the AI of the home, which only administrators can do, and the models that people bring for themselves.
 //!
 //! - `source` is where an AI can come from, and `adding` connects it.
 //! - `models` is which ones there are, what each is for, and who steps in when one does not answer.
 //! - `services` is where they run, with their keys, and `limits` what they may cost and do.
+//! - `own` is what somebody brought for themselves. It uses the same parts.
 //! - `web` is who searches the web when the models can't.
 //! - `search` is about the models that the search uses, and has nothing to do with the others.
 
 mod adding;
 mod limits;
 mod models;
+mod own;
 mod search;
 mod services;
 mod source;
@@ -22,8 +24,8 @@ use hub_app::{Account, Loaded, Part, Section, could_not_load, failure, keep_in, 
 use hub_client::{
     Error, Session,
     protocol::{
-        ProblemCode,
-        ai::{AiProvider, AiSettings, AiSpending, AiTrouble, AiUses, ChosenBy},
+        PersonSummary, ProblemCode,
+        ai::{AiProvider, AiSettings, AiSpending, AiTrouble, AiUses, ChosenBy, MyAiSpending},
     },
 };
 use hub_ui::{
@@ -33,6 +35,7 @@ use hub_ui::{
 
 use adding::Adding;
 use models::Details;
+pub use own::OWN_MODELS;
 use search::Search;
 use source::Source;
 use web::Choosing;
@@ -51,11 +54,25 @@ pub const MODELS: Section =
         Part::of("Reranker", Icon::Search).entered(Setup::enter_advanced),
     ]);
 
+/// Where it stands, and for whom.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Place {
+    /// A page of the settings, for the home.
+    Page,
+    /// Where the first AI of the home is still missing.
+    Welcome,
+    /// In the settings, for whoever looks at it.
+    Own,
+}
+
 pub struct Setup {
-    /// Whether it is a page of the settings. Otherwise it stands where the first AI is still missing.
-    is_page: bool,
+    place: Place,
     settings: Loaded<AiSettings>,
     spending: Loaded<AiSpending>,
+    /// What this person has cost. Only where it is about them.
+    mine: Loaded<MyAiSpending>,
+    /// Everyone at home, for the limits.
+    people: Loaded<Vec<PersonSummary>>,
     uses: Loaded<AiUses>,
     troubles: Vec<AiTrouble>,
     /// Programs on the hub that run a model.
@@ -98,12 +115,19 @@ impl Setup {
     /// As the hub has it now, whenever somebody comes to the page.
     fn open(window: &mut Window, cx: &mut App) -> AnyView {
         let page = Self::of(window, cx);
-        page.update(cx, |_, cx| Self::load(cx));
+        page.update(cx, |this, cx| this.load(cx));
         page.into()
     }
 
-    fn load(cx: &mut Context<Self>) {
+    fn load(&self, cx: &mut Context<Self>) {
         let ai = Account::session(cx).ai();
+        if self.place == Place::Own {
+            let costs = ai.clone();
+            Loaded::fetch(cx, |this: &mut Self| &mut this.mine, async move { costs.my_spending().await });
+            return Loaded::fetch(cx, |this: &mut Self| &mut this.settings, async move { ai.own_settings().await });
+        }
+        let session = Account::session(cx);
+        Loaded::fetch(cx, |this: &mut Self| &mut this.people, async move { session.people().await });
         let (costs, uses) = (ai.clone(), ai.clone());
         Loaded::fetch(cx, |this: &mut Self| &mut this.uses, async move { uses.uses().await });
         Loaded::fetch(cx, |this: &mut Self| &mut this.spending, async move { costs.spending().await });
@@ -112,7 +136,7 @@ impl Setup {
 
     /// The page of the settings.
     fn of(window: &mut Window, cx: &mut App) -> Entity<Self> {
-        keep_in(window, cx, |window, cx| Self::new(true, window, cx))
+        keep_in(window, cx, |_, cx| Self::new(Place::Page, cx))
     }
 
     fn enter_advanced(window: &mut Window, cx: &mut App) {
@@ -154,9 +178,18 @@ impl Setup {
         )
     }
 
-    pub fn new(is_page: bool, _: &mut Window, cx: &mut Context<Self>) -> Self {
-        if cx.global::<Account>().me.role.is_in_charge() {
-            Self::load(cx);
+    pub fn new(place: Place, cx: &mut Context<Self>) -> Self {
+        let is_page = place == Place::Page;
+        let is_in_charge = cx.global::<Account>().me.role.is_in_charge();
+        if is_page || place == Place::Own {
+            cx.spawn(async move |this, cx| {
+                while this.update(cx, Self::look_after).is_ok() {
+                    cx.background_executor().timer(Duration::from_secs(15)).await;
+                }
+            })
+            .detach();
+        }
+        if is_in_charge && place != Place::Own {
             let ai = Account::session(cx).ai();
             let spending = |session: Session| async move { session.ai().spending().await };
             Loaded::follow(cx, &[], |this: &mut Self| &mut this.spending, spending);
@@ -172,24 +205,18 @@ impl Setup {
                 }
             })
             .detach();
-            if is_page {
-                cx.spawn(async move |this, cx| {
-                    while this.update(cx, Self::look_after).is_ok() {
-                        cx.background_executor().timer(Duration::from_secs(15)).await;
-                    }
-                })
-                .detach();
-            }
         }
-        let search = (is_page && cx.global::<Account>().me.role.is_in_charge()).then(|| {
+        let search = (is_page && is_in_charge).then(|| {
             let search = cx.new(Search::new);
             cx.observe(&search, |_, _, cx| cx.notify()).detach();
             search
         });
-        Self {
-            is_page,
+        let this = Self {
+            place,
             settings: Loaded::Loading,
             spending: Loaded::Loading,
+            mine: Loaded::Loading,
+            people: Loaded::Loading,
             uses: Loaded::Loading,
             troubles: Vec::new(),
             at_home: Vec::new(),
@@ -200,13 +227,18 @@ impl Setup {
             is_advanced: false,
             is_saving: false,
             problem: None,
+        };
+        if is_in_charge || place == Place::Own {
+            this.load(cx);
         }
+        this
     }
 
     /// Asks the hub whether a model does not answer.
     fn look_after(&mut self, cx: &mut Context<Self>) {
         let ai = Account::session(cx).ai();
-        let answer = online(cx, async move { ai.troubles().await });
+        let is_own = self.place == Place::Own;
+        let answer = online(cx, async move { if is_own { ai.own_troubles().await } else { ai.troubles().await } });
         cx.spawn(async move |this, cx| {
             if let Ok(troubles) = answer.await {
                 let _ = this.update(cx, |this, cx| {
@@ -221,10 +253,29 @@ impl Setup {
     }
 
     fn save(&mut self, settings: AiSettings, cx: &mut Context<Self>) {
+        self.save_and_use(settings, None, cx);
+    }
+
+    /// `first` is a model that this person wants to use from now on, by the provider and its name there.
+    fn save_and_use(&mut self, settings: AiSettings, first: Option<(String, String)>, cx: &mut Context<Self>) {
         self.is_saving = true;
         self.problem = None;
         let ai = Account::session(cx).ai();
-        let answer = online(cx, async move { ai.change_settings(&settings).await });
+        let is_own = self.place == Place::Own;
+        let answer = online(cx, async move {
+            if !is_own {
+                return ai.change_settings(&settings).await;
+            }
+            let settings = ai.change_own_settings(&settings).await?;
+            let is_first = |provider: &String, model: &String| {
+                first.as_ref().is_some_and(|(at, name)| at == provider && name == model)
+            };
+            // The hub may have given it another name.
+            if let Some(model) = settings.models.iter().find(|model| is_first(&model.provider, &model.model)) {
+                ai.choose_model(Some(model.name.clone())).await?;
+            }
+            Ok(settings)
+        });
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| {
@@ -233,8 +284,10 @@ impl Setup {
                     Ok(settings) => {
                         this.settings = Loaded::Ready(settings);
                         this.adding = None;
-                        let ai = Account::session(cx).ai();
-                        Loaded::fetch(cx, |this: &mut Self| &mut this.uses, async move { ai.uses().await });
+                        if this.place != Place::Own {
+                            let ai = Account::session(cx).ai();
+                            Loaded::fetch(cx, |this: &mut Self| &mut this.uses, async move { ai.uses().await });
+                        }
                         this.choosing = None;
                         // Everybody gets a new chance.
                         this.troubles.clear();
@@ -271,7 +324,7 @@ impl Setup {
             uses,
             now: &uses.home,
             by: ChosenBy::Home,
-            models: settings.models.iter().map(|model| model.name.clone()).collect(),
+            models: settings.models.iter().map(|model| (model.name.clone(), false)).collect(),
             spent: self.spending.ready().map(|spending| &spending.uses),
             on_pick: Rc::new(on_pick),
         };
@@ -370,6 +423,7 @@ impl Setup {
                 .child(self.sources(0, cx))
                 .child(heading("Usage and limits", "Costs this month, and limits for everyone at home.", cx))
                 .children(self.limit(settings, cx))
+                .children(self.people_limits(settings, cx))
                 .child(self.allowance(settings, cx))
                 .child(self.advanced(cx)),
         };
@@ -436,6 +490,10 @@ impl Setup {
 
 impl Render for Setup {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.is_page { self.as_a_page(cx) } else { self.as_a_welcome(cx) }
+        match self.place {
+            Place::Page => self.as_a_page(cx),
+            Place::Welcome => self.as_a_welcome(cx),
+            Place::Own => self.as_own(cx),
+        }
     }
 }

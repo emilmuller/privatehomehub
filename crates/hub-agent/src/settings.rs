@@ -10,8 +10,12 @@ use hub_protocol::ai::{
     WebSearch,
 };
 use hub_safe::{Safe, write_file};
+use uuid::Uuid;
 
-use crate::standins::Candidate;
+use crate::{
+    own::Own,
+    standins::{Candidate, Payer},
+};
 
 /// Room for everything the AI starts out with, its tools and some work, in tokens.
 const MUCH: u32 = 60_000;
@@ -23,23 +27,38 @@ const DAILY_TOKENS: u64 = 2_000_000;
 const SMALLEST_WINDOW: u32 = 12_000;
 
 /// What somebody has chosen. The owner decides about the rest, and then the hub.
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub struct Wishes {
     /// For everything without a choice of its own. When it runs at home, their small jobs stay there as well.
     pub model: Option<String>,
     pub uses: BTreeMap<AiUse, String>,
+    /// Who they are, so that the home knows what it pays for them. Not for what is done for several people.
+    pub person: Option<Uuid>,
+    /// The models that they pay for themselves.
+    pub own: Option<Arc<Own>>,
 }
 
-/// Which AI the hub uses. It lives in a file of its own and not in a database that an AI can change. The keys of the
-/// providers are not in it but in the safe.
+/// What may be spent in a month, in dollars.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Limits {
+    pub all: Option<u32>,
+    /// For the person that the work is for.
+    pub person: Option<u32>,
+}
+
+/// Which AI the hub uses, or somebody brought for themselves. It lives in a file of its own and not in a database that an
+/// AI can change. The keys of the providers are not in it but in the safe.
 pub struct Settings {
     file: PathBuf,
     safe: Safe,
+    /// What the names of its keys begin with there.
+    in_safe: String,
     current: RwLock<Arc<AiSettings>>,
 }
 
 impl Settings {
-    pub fn open(file: PathBuf, safe: Safe) -> anyhow::Result<Self> {
+    pub fn open(file: PathBuf, safe: Safe, in_safe: impl Into<String>) -> anyhow::Result<Self> {
+        let in_safe = in_safe.into();
         let mut current: AiSettings = match std::fs::read(&file) {
             Ok(json) => serde_json::from_slice(&json)
                 .map_err(|error| anyhow::anyhow!("{} is damaged: {error}", file.display()))?,
@@ -48,20 +67,20 @@ impl Settings {
         };
         let has_open_keys = current.providers.iter().any(|provider| provider.key.is_some());
         for provider in current.providers.iter_mut().filter(|provider| provider.key.is_none()) {
-            match safe.get(&in_safe(provider)) {
+            match safe.get(&key_of(&in_safe, provider)) {
                 Ok(key) => provider.key = key.map(|key| key.to_string()),
                 Err(error) => tracing::error!("There is no key for {} right now: {error}", provider.name),
             }
             provider.has_key = provider.key.is_some();
         }
         if current.web_search.has_key {
-            match safe.get(&of_search(&current.web_search)) {
+            match safe.get(&key_of_search(&in_safe, &current.web_search)) {
                 Ok(key) => current.web_search.key = key.map(|key| key.to_string()),
                 Err(error) => tracing::error!("There is no key for the web search right now: {error}"),
             }
             current.web_search.has_key = current.web_search.key.is_some();
         }
-        let settings = Self { file, safe, current: RwLock::default() };
+        let settings = Self { file, safe, in_safe, current: RwLock::default() };
         if has_open_keys {
             // Written before there was a safe.
             settings.write(&current)?;
@@ -145,7 +164,7 @@ impl Settings {
         let mut keys = HashSet::new();
         for provider in &mut settings.providers {
             if let Some(key) = provider.key.take() {
-                let name = in_safe(provider);
+                let name = key_of(&self.in_safe, provider);
                 if self.safe.get(&name).ok().flatten().is_none_or(|known| *known != key) {
                     self.safe.put(&name, &key)?;
                 }
@@ -153,14 +172,14 @@ impl Settings {
             }
         }
         if let Some(key) = settings.web_search.key.take() {
-            let name = of_search(&settings.web_search);
+            let name = key_of_search(&self.in_safe, &settings.web_search);
             if self.safe.get(&name).ok().flatten().is_none_or(|known| *known != key) {
                 self.safe.put(&name, &key)?;
             }
             keys.insert(name);
         }
         write_file(&self.file, &serde_json::to_vec_pretty(&settings).map_err(std::io::Error::from)?)?;
-        for old in self.safe.names(IN_SAFE).into_iter().filter(|name| !keys.contains(name)) {
+        for old in self.safe.names(&self.in_safe).into_iter().filter(|name| !keys.contains(name)) {
             if let Err(error) = self.safe.remove(&old) {
                 tracing::warn!("A key that nobody needs any more is still in the safe: {error}");
             }
@@ -168,26 +187,20 @@ impl Settings {
         Ok(())
     }
 
-    /// Whether the owner has chosen an AI.
+    /// Whether somebody has chosen an AI here.
     pub fn has_models(&self) -> bool {
-        !self.choices().is_empty()
+        !self.models(&Payer::Home(None)).is_empty()
     }
 
-    /// Whether somebody who chose this model wants what they say to stay at home.
-    pub fn is_at_home(&self, name: &str) -> bool {
-        self.choices().iter().any(|choice| choice.name == name && choice.at_home)
+    /// The models that are set up here.
+    pub fn models(&self, payer: &Payer) -> Vec<Candidate> {
+        candidates(&self.get(), payer)
     }
 
-    pub fn choices(&self) -> Vec<AiChoice> {
-        candidates(&self.get()).into_iter().map(|(_, choice)| choice).collect()
-    }
-
-    /// About how many dollars a hundred messages cost, by the name of the model. Free ones are not in it.
-    pub fn cost_of_a_hundred(&self) -> BTreeMap<String, f64> {
-        // A new chat begins with a few thousand tokens, and most answers are a paragraph or two.
-        let one = Usage { input: 4_000, output: 300, ..Usage::default() };
-        let cost = |(model, choice): Candidate| (choice.name, 100. * hub_ai::cost(&model, one));
-        candidates(&self.get()).into_iter().map(cost).filter(|(_, dollars)| *dollars > 0.).collect()
+    /// Everything that somebody can choose from. Theirs come after those of the home.
+    pub fn all_for(&self, wishes: &Wishes) -> Vec<Candidate> {
+        let own = wishes.own.iter().flat_map(|own| own.models());
+        self.models(&Payer::Home(wishes.person)).into_iter().chain(own).collect()
     }
 
     /// Who can do this kind of work: the model that was chosen for it, and after it those that step in. What was meant for a
@@ -198,7 +211,7 @@ impl Settings {
 
     pub fn line_and_why(&self, what: AiUse, wishes: &Wishes) -> (Vec<Candidate>, ChosenBy) {
         let settings = self.get();
-        let all = candidates(&settings);
+        let all = self.all_for(wishes);
         let find = |name: Option<&String>| named(&all, name.map(String::as_str));
         let usual = find(wishes.model.as_ref());
         let Some(chosen) = usual.or(all.first()) else { return (Vec::new(), ChosenBy::Hub) };
@@ -213,13 +226,13 @@ impl Settings {
             false => [own, (usual, ChosenBy::Default), home],
         };
         // Whoever wants something done at home does not want it anywhere else when that model is busy.
-        let is_at_home = |one: Option<&Candidate>| one.is_some_and(|(_, choice)| choice.at_home);
+        let is_at_home = |one: Option<&Candidate>| one.is_some_and(|one| one.choice.at_home);
         let stays = match own.0 {
-            Some(own) => own.1.at_home,
-            None if what.is_small() || usual.is_none() => chosen.1.at_home || is_at_home(home.0),
-            None => chosen.1.at_home,
+            Some(own) => own.choice.at_home,
+            None if what.is_small() || usual.is_none() => chosen.choice.at_home || is_at_home(home.0),
+            None => chosen.choice.at_home,
         };
-        let fits = |one: &&Candidate| one.1.at_home || !stays;
+        let fits = |one: &&Candidate| one.choice.at_home || !stays;
         let picked = picks.into_iter().find_map(|(pick, by)| Some((pick.filter(fits)?, by)));
         let picked = picked.or((!what.is_small()).then_some((chosen, ChosenBy::Hub)));
         let by = picked.map_or(ChosenBy::Hub, |(_, by)| by);
@@ -230,8 +243,8 @@ impl Settings {
         let line = match what {
             // It reads a lot, and nobody waits for it.
             AiUse::Suggestions | AiUse::Wiki => {
-                let has_room = line.iter().any(|(model, _)| model.context_window >= MUCH);
-                let line = line.into_iter().filter(|(model, _)| !has_room || model.context_window >= MUCH);
+                let has_room = line.iter().any(|one| one.model.context_window >= MUCH);
+                let line = line.into_iter().filter(|one| !has_room || one.model.context_window >= MUCH);
                 with_effort(Effort::Medium, line.collect())
             }
             what if what.is_small() => with_effort(Effort::Low, line),
@@ -240,23 +253,28 @@ impl Settings {
         (line, by)
     }
 
-    /// Who searches the web for the model with this name: one of the same provider if any of those can, and then the others.
-    /// Of each provider it is the small one if possible, because there is a lot to read.
-    pub fn searching_line(&self, model: Option<&str>) -> Vec<Candidate> {
+    /// Who searches the web for this model: one of the same provider if any of those can, and then the others. Of each
+    /// provider it is the small one if possible, because there is a lot to read.
+    pub fn searching_line(&self, wishes: &Wishes, model: Option<&Candidate>) -> Vec<Candidate> {
         let settings = self.get();
-        let all = candidates(&settings);
-        let provider = named(&all, model).or(all.first()).map(|(_, choice)| choice.provider.as_str());
+        let all = self.all_for(wishes);
+        let from = |one: &Candidate| (one.choice.own, one.choice.provider.clone());
+        let provider = model.or(all.first()).map(from);
         let small = named(&all, settings.small_model.as_deref());
         let standins = settings.standins.iter().filter_map(|name| named(&all, Some(name)));
         let mut line = line_up(false, small.into_iter().chain(all.first()).chain(standins).chain(&all));
-        line.retain(|(model, _)| model.web_search);
-        line.sort_by_key(|(_, choice)| Some(choice.provider.as_str()) != provider);
+        // Nobody pays for a search themselves as long as the home answers.
+        let is_own = model.is_some_and(|one| one.choice.own);
+        line.retain(|one| one.model.web_search && (is_own || !one.choice.own));
+        line.sort_by_key(|one| Some(from(one)) != provider);
         with_effort(Effort::Medium, line)
     }
 
-    /// In dollars.
-    pub fn monthly_limit(&self) -> Option<u32> {
-        self.get().monthly_dollars
+    /// What may be spent in a month in dollars, by everyone together and by this person.
+    pub fn limits(&self, person: Option<Uuid>) -> Limits {
+        let settings = self.get();
+        let person = person.and_then(|person| settings.people_dollars.get(&person).copied());
+        Limits { all: settings.monthly_dollars, person }
     }
 
     pub fn daily_tokens(&self) -> u64 {
@@ -264,20 +282,20 @@ impl Settings {
     }
 }
 
-/// What the secrets of this crate begin with in the safe.
-const IN_SAFE: &str = "ai/";
+/// What the names of the home's keys begin with in the safe.
+pub const OF_THE_HOME: &str = "ai/";
 
 /// Contains the address, because a key only ever goes to the one it was entered for.
-fn in_safe(provider: &AiProvider) -> String {
-    format!("{IN_SAFE}{} at {}", provider.name, provider.address.as_deref().unwrap_or("its usual address"))
+fn key_of(in_safe: &str, provider: &AiProvider) -> String {
+    format!("{in_safe}{} at {}", provider.name, provider.address.as_deref().unwrap_or("its usual address"))
 }
 
 /// Where the key of the web search is in the safe.
-fn of_search(search: &WebSearch) -> String {
-    format!("{IN_SAFE}web search with {:?}", search.engine)
+fn key_of_search(in_safe: &str, search: &WebSearch) -> String {
+    format!("{in_safe}web search with {:?}", search.engine)
 }
 
-fn candidates(settings: &AiSettings) -> Vec<Candidate> {
+fn candidates(settings: &AiSettings, payer: &Payer) -> Vec<Candidate> {
     let candidate = |model: &AiModel| {
         let provider = settings.providers.iter().find(|provider| provider.name == model.provider)?;
         let choice = AiChoice {
@@ -285,21 +303,30 @@ fn candidates(settings: &AiSettings) -> Vec<Candidate> {
             model: model.model.clone(),
             provider: model.provider.clone(),
             at_home: endpoint(provider).is_at_home(),
+            own: matches!(payer, Payer::Person(_)),
         };
-        Some((resolve(provider, model), choice))
+        Some(Candidate { model: resolve(provider, model), choice, payer: payer.clone() })
     };
     settings.models.iter().filter_map(candidate).collect()
 }
 
+/// About how many dollars a hundred messages cost, by the name of the model. Free ones are not in it.
+pub fn cost_of_a_hundred(all: &[Candidate]) -> BTreeMap<String, f64> {
+    // A new chat begins with a few thousand tokens, and most answers are a paragraph or two.
+    let one = Usage { input: 4_000, output: 300, ..Usage::default() };
+    let cost = |of: &Candidate| (of.choice.name.clone(), 100. * hub_ai::cost(&of.model, one));
+    all.iter().map(cost).filter(|(_, dollars)| *dollars > 0.).collect()
+}
+
 fn named<'a>(all: &'a [Candidate], name: Option<&str>) -> Option<&'a Candidate> {
-    all.iter().find(|(_, choice)| Some(choice.name.as_str()) == name)
+    all.iter().find(|one| Some(one.choice.name.as_str()) == name)
 }
 
 /// Everybody once.
 fn line_up<'a>(only_at_home: bool, order: impl Iterator<Item = &'a Candidate>) -> Vec<Candidate> {
     let mut line: Vec<Candidate> = Vec::new();
-    for candidate in order.filter(|(_, choice)| choice.at_home || !only_at_home) {
-        if named(&line, Some(&candidate.1.name)).is_none() {
+    for candidate in order.filter(|one| one.choice.at_home || !only_at_home) {
+        if named(&line, Some(&candidate.choice.name)).is_none() {
             line.push(candidate.clone());
         }
     }
@@ -307,7 +334,7 @@ fn line_up<'a>(only_at_home: bool, order: impl Iterator<Item = &'a Candidate>) -
 }
 
 fn with_effort(effort: Effort, line: Vec<Candidate>) -> Vec<Candidate> {
-    line.into_iter().map(|(model, choice)| (Model { effort, ..model }, choice)).collect()
+    line.into_iter().map(|one| Candidate { model: Model { effort, ..one.model }, ..one }).collect()
 }
 
 fn resolve(provider: &AiProvider, model: &AiModel) -> Model {
@@ -408,7 +435,7 @@ mod tests {
         let recovery = hub_blobs::Key::generate().unwrap();
         let open = || {
             let safe = Safe::open(place.path().join("safe"), &recovery).unwrap();
-            Settings::open(file.clone(), safe).unwrap()
+            Settings::open(file.clone(), safe, OF_THE_HOME).unwrap()
         };
         let key = |settings: &Settings| settings.get().providers[0].key.clone();
         let provider = AiProvider {
@@ -446,7 +473,7 @@ mod tests {
         assert!(settings.change(without.clone()).is_err(), "Brave needs a key");
         without.web_search = WebSearch::default();
         settings.change(without).unwrap();
-        assert!(open().safe.names(IN_SAFE).is_empty());
+        assert!(open().safe.names(OF_THE_HOME).is_empty());
     }
 }
 
@@ -488,16 +515,17 @@ mod lines {
         check(&current).unwrap();
         let place = tempfile::tempdir().unwrap();
         let safe = Safe::open(place.path().join("safe"), &hub_blobs::Key::generate().unwrap()).unwrap();
-        Settings { file: place.path().join("ai.json"), safe, current: RwLock::new(Arc::new(current)) }
+        let file = place.path().join("ai.json");
+        Settings { file, safe, in_safe: OF_THE_HOME.into(), current: RwLock::new(Arc::new(current)) }
     }
 
     fn names(line: Vec<Candidate>) -> Vec<String> {
-        line.into_iter().map(|(_, choice)| choice.name).collect()
+        line.into_iter().map(|one| one.choice.name).collect()
     }
 
     fn wants(model: Option<&str>, uses: &[(AiUse, &str)]) -> Wishes {
         let uses = uses.iter().map(|(what, name)| (*what, name.to_string())).collect();
-        Wishes { model: model.map(Into::into), uses }
+        Wishes { model: model.map(Into::into), uses, ..Wishes::default() }
     }
 
     #[test]

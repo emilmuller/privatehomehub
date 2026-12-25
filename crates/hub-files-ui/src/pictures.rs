@@ -16,8 +16,8 @@ use hub_client::{
     Error,
     protocol::{File, PreviewSize},
 };
-use hub_ui::is_text;
-use image::{Frame, RgbaImage, imageops::FilterType};
+use hub_ui::{for_screen, is_text};
+use image::{RgbaImage, imageops::FilterType};
 use uuid::Uuid;
 
 use crate::{moving::Movement, text::show_text};
@@ -250,14 +250,6 @@ impl Pictures {
             }
         }
     }
-}
-
-/// The graphics card wants blue first.
-pub fn for_screen(mut pixels: RgbaImage) -> Arc<RenderImage> {
-    for pixel in pixels.pixels_mut() {
-        pixel.0.swap(0, 2);
-    }
-    Arc::new(RenderImage::new(vec![Frame::new(pixels)]))
 }
 
 /// Opens a file from the hub: a text here, and everything else in the program this person likes to use for it.

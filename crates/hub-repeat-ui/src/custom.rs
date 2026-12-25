@@ -321,7 +321,7 @@ impl Render for Custom {
         let done = cx.listener(|this, _, window, cx| this.done(window, cx));
         div().flex().flex_col().gap(px(14.)).child(dialog_content(content, window, cx)).child(dialog_buttons(
             Button::new("done", "Done").primary().disabled(!can_be).on_click(done),
-            Button::new("cancel", "Cancel").on_click(|_, window, cx| close_dialog(window, cx)),
+            Button::cancel("cancel").on_click(|_, window, cx| close_dialog(window, cx)),
             None,
             cx,
         ))

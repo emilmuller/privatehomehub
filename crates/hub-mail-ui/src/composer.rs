@@ -170,7 +170,7 @@ impl Composer {
         }));
         changes.push(cx.observe_in(&post, window, |this, _, window, cx| this.hear(window, cx)));
         let trouble = match &draft.state {
-            DraftState::Failed { reason } => Some(reason.clone().into()),
+            DraftState::Failed { reason } => Some(format!("This email wasn't sent. {reason}").into()),
             _ => None,
         };
         let mut this = Self {

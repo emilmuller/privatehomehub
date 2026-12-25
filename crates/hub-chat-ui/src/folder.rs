@@ -1,5 +1,5 @@
-//! Work in a folder on this computer: the page that the AI makes there, which stands beside the chat, and things to ask
-//! for in a new project.
+//! Work in a folder: the page that the AI makes there, which stands beside the chat, and things to ask for in a new
+//! project.
 
 use std::path::{Path, PathBuf};
 
@@ -14,6 +14,7 @@ use crate::{
     hands::{self, Hands},
     page::{LEAST, Page},
     preview::{Closed, Preview},
+    workplace::Workplace,
 };
 
 /// How wide the page beside a chat can be.
@@ -139,7 +140,7 @@ impl Page {
     pub(crate) fn things_to_make(&self, computer: &Computer, cx: &mut Context<Self>) -> AnyElement {
         const NEW: [(Icon, &str, &str); 4] = [
             (Icon::Globe, "Web page", "Make a beautiful web page. Ask me first what it's about and who it's for."),
-            (Icon::Play, "Game", "Make a small game that we can play on this computer. Suggest three ideas first."),
+            (Icon::Play, "Game", "Make a small game that we can play here. Suggest three ideas first."),
             (Icon::Settings, "Tool", "Make a small program that saves me time. Ask me which tasks I repeat often."),
             (
                 Icon::Named("gift"),
@@ -149,7 +150,7 @@ impl Page {
         ];
         const THERE: [(Icon, &str, &str); 4] = [
             (Icon::Book, "Explain this project", "Explain what this project does, how it's built and how to run it."),
-            (Icon::Play, "Run it", "Run this project on this computer, and tell me how to open it."),
+            (Icon::Play, "Run it", "Run this project, and tell me how to open it."),
             (
                 Icon::Search,
                 "Find bugs",
@@ -161,30 +162,13 @@ impl Page {
                 "What would improve this project most? Suggest a few things, the best one first.",
             ),
         ];
-        // Nothing was said about it, so whether there are files decides. Another computer cannot be asked for that.
-        let is_new = hands::is_here(computer, cx) && is_empty(Path::new(&computer.folder));
-        let ideas = if is_new { NEW } else { THERE };
-        let ideas = ideas.into_iter().map(|(icon, name, words)| self.idea(icon, name, words, cx)).collect::<Vec<_>>();
+        // Nothing was said about it, so whether there are files decides.
+        let ideas = match Workplace::of(computer, cx).is_empty() {
+            Some(true) => &NEW[..],
+            Some(false) => &THERE[..],
+            None => &[],
+        };
+        let ideas = ideas.iter().map(|(icon, name, words)| self.idea(*icon, name, words, cx)).collect::<Vec<_>>();
         div().flex().flex_wrap().gap(px(8.)).children(ideas).into_any_element()
     }
-}
-
-fn is_empty(folder: &Path) -> bool {
-    std::fs::read_dir(folder).is_ok_and(|mut files| files.next().is_none())
-}
-
-/// A folder of its own among the documents. If there is one with that name already it is meant.
-pub(crate) fn new_folder(name: &str) -> std::io::Result<PathBuf> {
-    // Windows does not take these, and neither a point at the end.
-    let is_bad = |letter: char| letter.is_control() || r#"<>:"/\|?*"#.contains(letter);
-    let name: String = name.chars().map(|letter| if is_bad(letter) { ' ' } else { letter }).collect();
-    let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
-    let name = match name.trim_matches(['.', ' ']) {
-        "" => "New project",
-        name => name,
-    };
-    let documents = dirs::document_dir().or_else(dirs::home_dir).unwrap_or_else(std::env::temp_dir);
-    let folder = documents.join("Projects").join(name);
-    std::fs::create_dir_all(&folder)?;
-    Ok(folder)
 }

@@ -28,7 +28,7 @@ use crate::{
     standins::Candidate,
     tasks, tidy,
     tools::{self, BROWSER, DATA, DESIGN, HOUSE, OPEN_TOOLS, Open, PLUGINS, SCREENS, SHOW},
-    writing,
+    workspace, writing,
 };
 
 /// How long providers remember the beginning of a conversation. Until then, leaving something out of it costs more than
@@ -60,6 +60,8 @@ until it is known. Do what you can in the meantime, say in one short sentence wh
 Ask {person} only what nobody else can know or decide.
 - When an answer has a shape, such as several things of a kind, numbers to compare, dates, steps or a choice, open show \
 and put it there.
+- When someone wants something made or worked out, such as a picture, a chart, a document, a game or a program, open \
+computer and make it with Python and commands. Never draw with letters, and run code yourself instead of handing it over.
 - When someone wants something kept up from now on, such as their mail sorted, that is a task: open tasks.
 - A request is done when what they wanted has happened. If one way does not work, try another one. If what they ask for \
 will not get them what they are after or puts something at risk, say so in a sentence, with what you would do \
@@ -214,9 +216,10 @@ impl Scene {
     }
 
     /// Whether the AI hears something private here before anybody says anything. Files on somebody's own computer are as
-    /// private as it gets.
+    /// private as it gets, unless the AI has made all of them here.
     pub fn is_private(&self) -> bool {
-        self.around.is_some() || self.project.as_ref().is_some_and(|project| project.is_private)
+        self.around.as_ref().is_some_and(|around| !around.is_all_own)
+            || self.project.as_ref().is_some_and(|project| project.is_private)
     }
 }
 
@@ -234,7 +237,7 @@ pub async fn setup(account: &Account, talk: &Talk, scene: &Scene) -> anyhow::Res
             };
             let name = account.home.home.assistant().await?.name;
             let called = if name == ASSISTANT_NAME { String::new() } else { format!("{name}, ") };
-            let start = match &talk.shown.computer {
+            let start = match talk.shown.computer.as_ref().filter(|_| talk.is_in_a_folder) {
                 Some(computer) => folder::instructions(computer, &called, &person),
                 None => FOR_A_PERSON.replace("{called}", &called).replace("{person}", &person),
             };
@@ -265,7 +268,7 @@ pub async fn setup(account: &Account, talk: &Talk, scene: &Scene) -> anyhow::Res
     let always = || open.iter().filter(|skill| skill.always);
     let character = always().find(|skill| skill.name == CHARACTER).map(|skill| skill.text.as_str());
 
-    let is_in_a_folder = talk.shown.computer.is_some();
+    let is_in_a_folder = talk.is_in_a_folder;
     let mut system = start;
     if let Some(project) = &scene.project {
         system.push_str(&format!("\n\n{}", project.instructions(&person)));
@@ -332,8 +335,8 @@ pub async fn news(
         return Ok(None);
     }
     let (mut topics, of_the_person) = match &talk.shown.computer {
-        Some(computer) => (folder::topics(computer, scene.around.as_ref()), vec![]),
-        None => {
+        Some(computer) if talk.is_in_a_folder => (folder::topics(computer, scene.around.as_ref()), vec![]),
+        _ => {
             let open = Open::now(account, talk, in_use);
             let (mut shared, mut of_the_person) = data(account, secrecy, &open).await?;
             shared.extend(guides(account, &open).await?);
@@ -346,7 +349,7 @@ pub async fn news(
     if let Some(project) = &scene.project {
         topics.extend(project.topics(account, talk, private).await?);
     }
-    topics.extend(knowledge::topics(account, secrecy, talk.shown.computer.is_some()).await?);
+    topics.extend(knowledge::topics(account, secrecy, talk.is_in_a_folder).await?);
     let skills = skills::list(account).await?;
     let seen = skills::seen(&skills, private, false);
     let list = |skills: Vec<&&Row>| match skills.is_empty() {
@@ -371,6 +374,13 @@ pub async fn news(
             _ => None,
         })
     };
+    if let Some(computer) = talk.shown.computer.as_ref().filter(|_| !talk.is_in_a_folder) {
+        let mut place = workspace::topics(computer, scene.around.as_ref(), &account.known_computers().await?);
+        let is_new = place.iter().any(|(name, text)| name == workspace::PLACE && known(name) != Some(text));
+        // The files there change with every step, and it has seen those.
+        place.retain(|(name, _)| is_new || name != folder::FILES);
+        topics.extend(place);
+    }
     // What it was told to have in mind stays there until it hears that it is no longer so.
     let told = path[since_summary..].iter().flat_map(|entry| match &entry.body {
         Body::Background { topics } => topics.as_slice(),
@@ -906,7 +916,7 @@ pub fn most(model: &Model, after_a_pause: bool) -> usize {
 
 /// Replaces the older part of a conversation by notes. None when there is nothing to leave out.
 pub async fn summarise(hub: &Shared, who: &Candidate, path: &[Entry]) -> hub_ai::Result<Option<(Body, Reply)>> {
-    let (model, _) = who;
+    let model = &who.model;
     const KEEP: usize = 20_000;
     let keep = KEEP.min(room(model) / 4);
     let start = path.iter().rposition(|entry| matches!(entry.body, Body::Summary { .. }));

@@ -62,8 +62,8 @@ pub struct Shown<'a> {
     pub now: &'a [AiUseNow],
     /// Whose own choice counts as one here.
     pub by: ChosenBy,
-    /// The names of all models.
-    pub models: Vec<String>,
+    /// The names of all models, and whether this person pays for it themselves.
+    pub models: Vec<(String, bool)>,
     /// This month, in dollars. Only for those who may know.
     pub spent: Option<&'a BTreeMap<AiUse, f64>>,
     /// None is for the usual choice.
@@ -89,17 +89,17 @@ pub fn list(shown: Shown, cx: &App) -> Card {
             true => "Model for small tasks",
             false => "Default model",
         });
-        let options = models.iter().map(|name| {
-            let cost = uses.hundred.get(name);
-            Picked::from(name.clone()).note(cost.map_or("Free".into(), |dollars| cost_in_words(*dollars)))
+        let options = models.iter().map(|(name, is_own)| {
+            let cost = uses.hundred.get(name).map_or("Free".into(), |dollars| cost_in_words(*dollars));
+            Picked::from(name.clone()).note(if *is_own { format!("Your account. {cost}") } else { cost })
         });
         let options = std::iter::once(default).chain(options).collect();
         let place = model.as_ref().filter(|_| is_chosen);
-        let place = place.and_then(|model| models.iter().position(|name| *name == model.name));
+        let place = place.and_then(|model| models.iter().position(|(name, _)| *name == model.name));
         let (on_pick, models) = (on_pick.clone(), models.clone());
         let choice = Choice::new(("model-for", index), options, Some(place.map_or(0, |place| place + 1)))
             .width(px(CHOICE))
-            .on_pick(move |picked, _, cx| on_pick(what, picked.checked_sub(1).map(|at| models[at].clone()), cx));
+            .on_pick(move |picked, _, cx| on_pick(what, picked.checked_sub(1).map(|at| models[at].0.clone()), cx));
         let spent = spent.and_then(|spent| spent.get(&what)).filter(|dollars| **dollars >= 0.005);
         let words = match spent {
             Some(dollars) => format!("{}. ${dollars:.2} this month", about(what)),
@@ -160,7 +160,7 @@ impl OwnUses {
 
     fn shown(&self, uses: &AiUses, cx: &Context<Self>) -> AnyElement {
         let models = self.assistant.read(cx).status().map(|status| &status.models);
-        let models = models.into_iter().flatten().map(|model| model.name.clone()).collect();
+        let models = models.into_iter().flatten().map(|model| (model.name.clone(), model.own)).collect();
         let this = cx.weak_entity();
         let on_pick = move |what, model, cx: &mut App| {
             let _ = this.update(cx, |this, cx| this.choose(what, model, cx));

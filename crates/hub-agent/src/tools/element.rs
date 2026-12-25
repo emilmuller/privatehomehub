@@ -79,7 +79,7 @@ pub async fn attach(work: &Work, look: &Look) -> bool {
         tracing::warn!("A design could not be drawn");
         return false;
     };
-    let picture = Picture { media_type: "image/png".into(), data: BASE64_STANDARD.encode(png) };
+    let picture = Picture { media_type: "image/png".into(), data: BASE64_STANDARD.encode(png), file: None };
     work.show(|extras| extras.pictures.push(picture));
     true
 }

@@ -9,7 +9,7 @@ use hub_app::{Circles, DraggedFiles, ToShare, edit_group, faces, go_to, share};
 use hub_client::protocol::{Audience, Circle, homes::FILES};
 use hub_ui::{
     ActiveStyle, AskName, Branch, Edge, FileIcon, Icon, ListKey, Picked, Scrolls, Side, branches, fold_arrow,
-    home_sign, open_menu, shortcut, side, side_heading, side_item, side_title,
+    home_sign, in_order, open_menu, shortcut, side, side_heading, side_item, side_title,
 };
 use uuid::Uuid;
 
@@ -66,16 +66,16 @@ impl Explorer {
 
         let rows = rows.into_iter().map(|(place, depth, open, _)| {
             let id = SharedString::from(format!("in-{}", place.key()));
-            Branch { line: self.branch(place, depth, open, cx), depth, opens: open.map(|open| (id.into(), open)) }
+            Branch { key: id.into(), line: self.branch(place, depth, open, cx), depth, opens: open }
         });
-        let rows = branches(rows, px(1.));
-        let pins: Vec<AnyElement> = pinned
+        let rows = branches("folders", px(1.), rows);
+        let pins: Vec<_> = pinned
             .into_iter()
             .map(|pinned| {
                 let name = self.folders.read(cx).name(&Where::Folder(pinned));
                 let (id, is_here) = (format!("pinned-{pinned}"), selected == Row::Pinned(pinned));
                 let item = self.tree_keys.item_with(id, FileIcon::folder(), name, None, is_here, cx);
-                self.place(item, Row::Pinned(pinned), cx).into_any_element()
+                (pinned, self.place(item, Row::Pinned(pinned), cx))
             })
             .collect();
         let is_at = |place: Where| selected == Row::To(place);
@@ -114,9 +114,11 @@ impl Explorer {
             .pb(px(8.))
             .child(recent)
             .child(photos)
-            .when(!pins.is_empty(), |this| this.child(side_heading("Pinned", cx)).children(pins))
+            .when(!pins.is_empty(), |this| {
+                this.child(side_heading("Pinned", cx)).child(in_order("pinned", px(1.), pins))
+            })
             .child(side_heading("Folders", cx))
-            .children(rows)
+            .child(rows)
             .child(div().flex_none().h(px(10.)))
             .child(trash);
         // The path is above it then, and the corner of the window says that these are the files.

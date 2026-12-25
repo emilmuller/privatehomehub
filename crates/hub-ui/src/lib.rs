@@ -20,6 +20,7 @@ mod arranged;
 mod assistant_icon;
 mod busy;
 mod button;
+mod cancel;
 mod choose;
 mod chosen;
 mod code_colors;
@@ -55,6 +56,7 @@ mod moving;
 mod name;
 mod nearby;
 mod on_photo;
+mod order;
 mod outside;
 mod page;
 mod painting;
@@ -62,6 +64,7 @@ mod parts;
 mod passing;
 mod peek;
 mod people;
+mod picture;
 mod pull;
 mod region;
 mod scene;
@@ -86,6 +89,7 @@ pub use arranged::{Arranged, set_arranged};
 pub use assistant_icon::AssistantIcon;
 pub use busy::{Busy, share_ring};
 pub use button::{Button, Kind, Link};
+pub use cancel::cancel;
 pub use choose::{
     Choice, DateField, Menu, ON_OFF, Picked, Pictured, RightClickMenu, Segmented, date_state, floats, flyout, menu,
     menu_at, menu_layer, on_off, open_menu, options, switch,
@@ -102,7 +106,7 @@ pub use dialog::{
 };
 pub use drawer::{AfterClick, Beside, close_list, list_folds, list_room, open_list, with_list};
 pub use emoji::{EmojiPicker, PickedEmoji, PickedNone, Picture, languages};
-pub use faces::{Face, Faces, face_icon};
+pub use faces::{Face, Faces};
 pub use field::{Field, LongField, go_on_with, is_searching};
 pub use file_icon::FileIcon;
 pub use file_kind::{is_markdown, is_text};
@@ -127,6 +131,7 @@ pub use moving::MovingPicture;
 pub use name::AskName;
 pub use nearby::Nearby;
 pub use on_photo::{OnPhoto, by_night, on_photo, over_photo};
+pub use order::{Branch, Order, branches, in_order};
 pub use outside::{Backdrop, Place, Scene, Sky, Weather};
 pub use page::{PAGE_WIDTH, heading, note_width, page, row};
 pub use painting::Painting;
@@ -137,6 +142,7 @@ pub use parts::{
 pub use passing::passing;
 pub use peek::{Close, Peek};
 pub use people::{Avatar, Changeable, GROUP, Portrait, Profile, colors_of, home_sign, together};
+pub use picture::{blue_first, brought, for_screen};
 pub use pull::{pull_edge, pulled};
 pub use region::{Region, region};
 pub use scene::expect_scene;
@@ -145,7 +151,7 @@ pub use search::search_key;
 pub use shortcuts::{Shortcuts, key_caps, shortcut, show_shortcuts};
 pub use sign::Sign;
 pub use slider::Slider;
-pub use smooth::{Branch, JustClosed, Smooth, branches, smooth};
+pub use smooth::{JustClosed, Smooth, smooth};
 pub use spring::{Spring, Springs};
 pub use style::{
     ActiveStyle, Appearance, Follows, Letters, Metrics, Outlook, Platform, READING_FONTS, ReadingFont, Style,
