@@ -59,7 +59,6 @@ fn theme(mode: &str, inks: &Inks) -> Value {
         "name": "Private Home Hub",
         "appearance": mode,
         "style": {
-            "editor.gutter.background": "#00000000",
             "editor.line_number": inks.quiet,
             "editor.active_line_number": inks.sign,
             "syntax": {

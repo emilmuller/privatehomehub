@@ -500,7 +500,7 @@ pub fn is_offered(tool: &dyn Tool, account: &Account, talk: &Talk) -> bool {
     ]
     .contains(&tool.name());
     let is_house = [<house::UseDevices as Job>::NAME, <plugin::UsePlugin as Job>::NAME].contains(&tool.name());
-    // Only the owner can change plugins, and a chat has none.
+    // Only administrators can change plugins, and a chat has none.
     let is_plugin = [<plugin::LookAtPlugins as Job>::NAME, <plugin::SavePlugin as Job>::NAME].contains(&tool.name());
     let is_question = tool.name() == <ask::AskPerson as Job>::NAME;
     let is_project =
@@ -603,6 +603,27 @@ pub async fn run(tool: &dyn Tool, work: &Work, input: &Value) -> Result<String, 
         work.did(&tool.title(input)).await?;
     }
     Ok(output.text)
+}
+
+/// What belongs to another home, or is seen by one, needs a yes that names the home. If it is theirs, always, and if it
+/// is ours, once something private is involved. That everybody at home knows it anyway is no reason here.
+fn reaching_homes(is_private: bool, owners: &[String], seen_by: &[String], details: String) -> Option<Request> {
+    let question = match (owners, seen_by) {
+        ([], []) => return None,
+        ([], _) if !is_private => return None,
+        ([], homes) => format!("Change something that {} can see?", names(homes)),
+        (homes, _) => format!("Send this to {}?", names(homes)),
+    };
+    Some(Request { keys: vec![], question, details, can_always: false, always: None })
+}
+
+/// Such as "Kari's place and The Hansens".
+fn names(all: &[String]) -> String {
+    match all {
+        [] => String::new(),
+        [only] => only.clone(),
+        [first @ .., last] => format!("{} and {last}", first.join(", ")),
+    }
 }
 
 /// Writing where everybody in the household can read needs permission once the conversation knows something private.

@@ -29,7 +29,7 @@ pub struct AiStatus {
     pub standins: Vec<String>,
 }
 
-/// A model that somebody can use, without what only the owner should know.
+/// A model that somebody can use, without what only administrators should know.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AiChoice {
     /// What people see, from [`AiModel::name`].

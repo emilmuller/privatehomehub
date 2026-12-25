@@ -278,7 +278,7 @@ impl ChatAi {
         }
         self.pass_to_people(&chat, &said).await;
         let room = self.room(&chat, &known).await?;
-        let is_called = said.iter().any(|said| calls(&said.in_full(), &room.ai_name));
+        let is_called = said.iter().any(|said| !said.is_deed && calls(&said.in_full(), &room.ai_name));
 
         // The message that comes of it. Everybody sees it grow under the same id.
         let letter = Uuid::now_v7();
@@ -551,7 +551,8 @@ fn said(message: &Message, home: HubKey) -> Option<Said> {
                 format!("(replies to {}: “{}”)", quote.name, start.replace('\n', " "))
             });
             let files = files.iter().map(|file| format!("(sent a file: {})", file.name));
-            (text.clone(), answers.chain(files).collect::<Vec<_>>().join("\n"), false)
+            // It was answered long ago. Only the hub does not know that any more.
+            (text.clone(), answers.chain(files).collect::<Vec<_>>().join("\n"), message.again)
         }
         Body::Location { .. } => (String::new(), "(started sharing their live location in this chat)".into(), true),
         _ => return None,

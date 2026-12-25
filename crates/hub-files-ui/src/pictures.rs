@@ -26,6 +26,8 @@ use crate::{moving::Movement, text::show_text};
 const LOADING: usize = 8;
 /// In bytes, for everything not in view. A small preview takes about a megabyte, a large one eight.
 const ROOM: usize = 400 << 20;
+/// Before asking again for a preview the hub could not give, such as while it gets its files back from a backup.
+const PAUSE: Duration = Duration::from_secs(4);
 
 type Key = (Uuid, PreviewSize);
 
@@ -151,8 +153,19 @@ impl Pictures {
                             tracing::debug!(%error, "there is no sharper preview");
                             this.failed.insert(key);
                         }
-                        // Asked for again when it is drawn the next time.
-                        Err(error) => tracing::debug!(%error, "a preview did not arrive"),
+                        Err(error) => {
+                            tracing::debug!(%error, "a preview did not arrive");
+                            this.failed.insert(key);
+                            cx.spawn(async move |this, cx| {
+                                cx.background_executor().timer(PAUSE).await;
+                                this.update(cx, |this, cx| {
+                                    this.failed.remove(&key);
+                                    // Whoever still shows it asks for it again.
+                                    cx.notify();
+                                })
+                            })
+                            .detach();
+                        }
                     }
                     this.load_more(cx);
                     cx.notify();

@@ -11,7 +11,7 @@ use hub_protocol::{
     accounts::{BeginSignIn, FinishSignIn, NewAccount, Registration, Service, SignInPage},
     calendar::*,
 };
-use hub_web::{ApiError, Area, Body, Gate, Owner, SignedIn};
+use hub_web::{Administrator, ApiError, Area, Body, Gate, SignedIn};
 use jiff::{Timestamp, civil::Date, tz::TimeZone};
 use serde::Deserialize;
 use uuid::Uuid;
@@ -101,6 +101,7 @@ impl From<CalendarError> for ApiError {
             }
             CalendarError::Account(error) => Self::internal(error),
             CalendarError::Home(error) => error.into(),
+            CalendarError::Homes(error) => error.into(),
             CalendarError::Database(error) => error.into(),
         }
     }
@@ -188,7 +189,7 @@ async fn services(State(calendars): State<Calendars>, _: SignedIn) -> Json<Vec<S
 
 async fn register(
     State(calendars): State<Calendars>,
-    _: Owner,
+    _: Administrator,
     Path(service): Path<String>,
     Body(registration): Body<Registration>,
 ) -> Result<StatusCode> {
@@ -196,7 +197,11 @@ async fn register(
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn unregister(State(calendars): State<Calendars>, _: Owner, Path(service): Path<String>) -> Result<StatusCode> {
+async fn unregister(
+    State(calendars): State<Calendars>,
+    _: Administrator,
+    Path(service): Path<String>,
+) -> Result<StatusCode> {
     calendars.register(&service, None)?;
     Ok(StatusCode::NO_CONTENT)
 }

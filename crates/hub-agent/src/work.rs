@@ -280,7 +280,9 @@ impl Thread {
         let (hub, books, id) = (&account.hub, &account.books, talk.shown.id);
         let line = account.line(&talk.shown).await?;
         let Some(chosen) = line.first() else {
-            return self.fail(talk, run, "The hub's owner hasn't set up an AI model yet").await;
+            return self
+                .fail(talk, run, "No AI model is set up yet. An administrator can add one in the AI settings")
+                .await;
         };
         if run.steps >= MOST_STEPS {
             return self.fail(talk, run, "This took too many steps, so I stopped").await;
@@ -1162,16 +1164,16 @@ struct Limit {
 const DAY: Limit = Limit {
     problem: "Paused until tomorrow: the daily limit for tasks is used up",
     title: "The daily limit for tasks is used up",
-    text: "Tasks continue tomorrow. The hub's owner can raise the limit in the AI settings. You can still chat.",
+    text: "Tasks continue tomorrow. An administrator can raise the limit in the AI settings. You can still chat.",
 };
 
 const MONTH: Limit = Limit {
     problem: "Paused: this month's AI budget is used up",
     title: "This month's AI budget is used up",
-    text: "The assistant is paused until next month, or until the hub's owner raises the budget in the AI settings.",
+    text: "The assistant is paused until next month, or until an administrator raises the budget in the AI settings.",
 };
 
-const MONTH_IS_USED_UP: &str = "This month's AI budget is used up. The hub's owner can raise it in the AI settings";
+const MONTH_IS_USED_UP: &str = "This month's AI budget is used up. An administrator can raise it in the AI settings";
 
 /// What a day's limit counts. Providers charge about a tenth for what they remembered.
 fn spent(usage: Usage) -> i64 {

@@ -217,9 +217,12 @@ const EMPTY: Letter = Letter {
     folder: "",
 };
 
+/// What the service remembers.
+pub const FILE: &str = "pretend-mail.json";
+
 /// The service, with everything that was there when the test home ran the last time.
 pub async fn open(data: &Path) -> anyhow::Result<PretendMail> {
-    Ok(PretendMail::start_with(Skills::ALL, &data.join("pretend-mail.json")).await?)
+    Ok(PretendMail::start_with(Skills::ALL, &data.join(FILE)).await?)
 }
 
 pub async fn fill(family: &Family, post: &PretendMail) -> anyhow::Result<()> {

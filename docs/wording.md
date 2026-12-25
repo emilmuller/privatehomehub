@@ -67,6 +67,7 @@ One thing has one name, everywhere.
 | Organize | Put in order |
 | Details, Info | More about, What to do with |
 | Owner | Whoever runs the hub |
+| Administrator | The hub's owner, for what every administrator can do |
 | Managed by | Looked after by |
 | Visible to; Private; Everyone at home | Who sees it; Only you can see this; Everybody |
 | Members, Contact info | Who is in it, About this person |

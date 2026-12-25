@@ -104,22 +104,17 @@ fn to_run(work: &Work, input: &Program) -> Asked {
     if freedom(work) == Freedom::Look {
         return Err(Failure(format!("{ONLY_LOOKING}. Commands that only read work, such as `git log`")));
     }
-    let purpose = input.purpose.trim();
-    let question = match judged.reach {
-        Reach::Far => format!("Run this on {}? It affects more than this folder. {purpose}", place(work)),
-        _ => format!("Run this on {}? {purpose}", place(work)),
+    let purpose = match input.purpose.trim().trim_end_matches('.') {
+        "" => String::new(),
+        purpose => format!("{purpose}. "),
     };
+    let more = if judged.reach == Reach::Far { " It affects more than this folder." } else { "" };
+    let question = format!("{purpose}Allow this command on {}?{more}", place(work));
     let can_always = judged.reach != Reach::Far;
     let kinds = judged.kinds.unwrap_or_else(|| vec![input.command.clone()]);
     let always = can_always.then(|| kinds.iter().map(|kind| format!("“{kind}”")).collect::<Vec<_>>().join(", "));
     let what: Vec<_> = kinds.iter().map(|kind| format!("run:{kind}")).collect();
-    Ok(Some(Request {
-        keys: keys(work, &what),
-        question: question.trim_end().into(),
-        details: input.command.clone(),
-        can_always,
-        always,
-    }))
+    Ok(Some(Request { keys: keys(work, &what), question, details: input.command.clone(), can_always, always }))
 }
 
 macro_rules! on_the_computer {

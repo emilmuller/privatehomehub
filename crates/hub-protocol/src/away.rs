@@ -33,7 +33,7 @@ pub struct WayHome {
     pub place: Option<Place>,
 }
 
-/// Whether devices find the hub from everywhere. Only the owner decides that.
+/// Whether devices find the hub from everywhere. Only administrators decide that.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FromAnywhere {
     pub on: bool,

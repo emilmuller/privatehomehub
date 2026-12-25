@@ -140,6 +140,7 @@ impl Account {
 
     /// Goes on with what was not finished when the hub was switched off.
     pub async fn resume(self: &Arc<Self>) -> sqlx::Result<()> {
+        self.books.note_restore(&self.hub.era).await?;
         let open: Vec<Uuid> = sqlx::query_scalar(
             "select conversation_id from runs where state = 'working'
              union select conversation_id from inbox where not quiet

@@ -171,8 +171,41 @@ impl Files {
 
     /// What is in a folder, folders first. Photos and videos that are in no folder are left out at the top: there can be
     /// a whole life of them, and [`wall`](Self::wall) is their place.
+    /// What other homes share is at the top too, after everything of this home.
     pub async fn list(&self, viewer: &Viewer, space: Space, parent: Option<Uuid>, after: i64) -> Result<Vec<File>> {
-        let items: Vec<Item> = sqlx::query_as(items!(
+        let items = self.items_in(viewer, space, parent, after).await?;
+        let is_last = items.len() < PAGE as usize;
+        let until = after.max(0) + items.len() as i64;
+        let mut files: Vec<File> = items.into_iter().map(|item| item.show(viewer)).collect();
+        match parent {
+            None if is_last && space == Space::Household => {
+                let ours: i64 = sqlx::query_scalar(
+                    "select count(*) from items where audience = $1 and parent is null and trashed_at is null
+                     and kind not in ('photo', 'video')",
+                )
+                .bind(viewer.audience(space))
+                .fetch_one(&self.0.pool)
+                .await?;
+                let known = until.saturating_sub(ours).max(0) as usize;
+                files.extend(self.shared_with_us().await?.into_iter().skip(known));
+            }
+            Some(folder) if files.is_empty() => match self.list_elsewhere(folder, after).await {
+                Err(FilesError::NotFound) => {}
+                elsewhere => return elsewhere,
+            },
+            _ => {}
+        }
+        Ok(files)
+    }
+
+    pub(crate) async fn items_in(
+        &self,
+        viewer: &Viewer,
+        space: Space,
+        parent: Option<Uuid>,
+        after: i64,
+    ) -> Result<Vec<Item>> {
+        Ok(sqlx::query_as(items!(
             "where i.audience = $1 and i.parent is not distinct from $2 and i.trashed_at is null
                and (i.parent is not null or i.kind not in ('photo', 'video'))
              order by i.kind <> 'folder', lower(i.name), i.id limit $3 offset $4"
@@ -182,8 +215,7 @@ impl Files {
         .bind(PAGE)
         .bind(after.max(0))
         .fetch_all(&self.0.pool)
-        .await?;
-        Ok(items.into_iter().map(|item| item.show(viewer)).collect())
+        .await?)
     }
 
     /// Every folder there is, without what is in them.
@@ -195,8 +227,11 @@ impl Files {
         .bind(viewer.audiences())
         .fetch_all(&self.0.pool)
         .await?;
-        let place = |(id, audience, parent, name)| FolderPlace { id, space: viewer.space(audience), parent, name };
-        Ok(rows.into_iter().map(place).collect())
+        let place =
+            |(id, audience, parent, name)| FolderPlace { id, space: viewer.space(audience), parent, name, home: None };
+        let mut all: Vec<FolderPlace> = rows.into_iter().map(place).collect();
+        all.extend(self.folders_elsewhere().await?);
+        Ok(all)
     }
 
     /// The files that came last. Photos have a wall of their own.
@@ -257,7 +292,10 @@ impl Files {
     pub async fn create_folder(&self, viewer: &Viewer, folder: NewFolder) -> Result<File> {
         let name = clean_file_name(&folder.name)?;
         let audience = viewer.audience(folder.space);
-        self.check_folder(audience, folder.parent).await?;
+        match (self.check_folder(audience, folder.parent).await, folder.parent) {
+            (Err(FilesError::NotFound), Some(parent)) => return self.create_folder_elsewhere(parent, folder).await,
+            (there, _) => there?,
+        }
         let id: Uuid = sqlx::query_scalar(
             "insert into items (audience, parent, kind, name, uploaded_by, out_of_photos)
              values ($1, $2, 'folder', $3, $4, $5) returning id",
@@ -288,7 +326,10 @@ impl Files {
     }
 
     pub async fn change(&self, viewer: &Viewer, id: Uuid, change: ChangeFile) -> Result<File> {
-        let item = self.own_item(viewer, id).await?;
+        let item = match self.own_item(viewer, id).await {
+            Err(FilesError::NotFound) => return self.change_elsewhere(id, change).await,
+            item => item?,
+        };
         if let Some(name) = change.name {
             sqlx::query("update items set name = $2 where id = $1")
                 .bind(id)
@@ -445,6 +486,11 @@ impl Files {
         if item.trashed_at.is_some() {
             return Err(FilesError::NotFound);
         }
+        if let Some(folder) = to.parent
+            && let Err(FilesError::NotFound) = self.check_folder(viewer.audience(to.space), to.parent).await
+        {
+            return self.copy_to_elsewhere(viewer, item, folder).await;
+        }
         let taken: Vec<String> = sqlx::query_scalar(
             "select lower(name) from items where audience = $1 and parent is not distinct from $2 and trashed_at is \
              null",
@@ -519,7 +565,10 @@ impl Files {
     ///
     /// With `whole`, a photo that moves takes its video along.
     pub async fn move_to_trash(&self, viewer: &Viewer, id: Uuid, seen: Option<Seen>, whole: bool) -> Result<()> {
-        let item = self.own_item(viewer, id).await?;
+        let item = match self.own_item(viewer, id).await {
+            Err(FilesError::NotFound) => return self.remove_elsewhere(id).await,
+            item => item?,
+        };
         let video = if whole { self.video_of(viewer, &item).await? } else { None };
         let all: Vec<Uuid> = [id].into_iter().chain(video.map(|video| video.id)).collect();
         // Everything gets the same time, so that bringing it back does not bring back what was trashed earlier.
@@ -628,8 +677,18 @@ impl Files {
         {
             return Ok(futures::stream::iter([Ok(jpeg.into())]).boxed());
         }
+        match self.stored_preview(&item, size).await {
+            Err(FilesError::Storage(hub_blobs::Error::NotFound(_))) => {
+                self.remake_previews(&item).await?;
+                self.stored_preview(&item, size).await
+            }
+            read => read,
+        }
+    }
+
+    async fn stored_preview(&self, item: &Item, size: PreviewSize) -> Result<ByteStream> {
         let blob: Vec<u8> = sqlx::query_scalar("select blob from previews where source = $1 and size = $2")
-            .bind(item.blob)
+            .bind(&item.blob)
             .bind(preview_name(size))
             .fetch_optional(&self.0.pool)
             .await?

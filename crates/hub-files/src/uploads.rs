@@ -31,6 +31,10 @@ impl Files {
 
     pub async fn begin_upload(&self, viewer: &Viewer, mut new: NewUpload) -> Result<UploadState> {
         new.name = clean_file_name(&new.name)?;
+        if new.history.is_none() && self.goes_elsewhere(&new).await? {
+            let (id, _) = self.open_upload(viewer, new).await?;
+            return Ok(UploadState::Send { upload: id, offset: 0 });
+        }
         if new.history.is_some() && new.replaces.is_some() {
             return Err(FilesError::BadRequest("Imported files can't replace existing ones".into()));
         }
@@ -241,6 +245,16 @@ impl Files {
     }
 
     pub async fn finish_upload(&self, viewer: &Viewer, id: Uuid) -> Result<File> {
+        let (name, request) = self.upload(viewer, id).await?;
+        if request.history.is_none() && self.goes_elsewhere(&request).await? {
+            let file = {
+                let _busy = self.reserve(id)?;
+                self.pass_upload_on(request, self.0.store.upload_file(&name).await?).await?
+            };
+            // It is over there now, and nothing of it stays here.
+            self.cancel_upload(viewer, id).await?;
+            return Ok(file);
+        }
         let item = self.keep_upload(viewer, id, None).await?;
         self.file(viewer, item).await
     }

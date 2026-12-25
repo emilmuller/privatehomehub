@@ -11,7 +11,7 @@ use hub_protocol::{
     updates::{AutomaticUpdates, Updates as Overview},
 };
 use hub_release::{Error, Sealed};
-use hub_web::{ApiError, Gate, Owner};
+use hub_web::{Administrator, ApiError, Gate};
 use tokio_util::io::ReaderStream;
 
 use crate::Updates;
@@ -40,26 +40,26 @@ where
     Router::new().route("/app/release", get(release)).route("/app/package/{target}", get(package))
 }
 
-async fn overview(State(updates): State<Updates>, _: Owner) -> Json<Overview> {
+async fn overview(State(updates): State<Updates>, _: Administrator) -> Json<Overview> {
     Json(updates.overview())
 }
 
 async fn set_automatic(
     State(updates): State<Updates>,
-    _: Owner,
+    _: Administrator,
     Json(AutomaticUpdates { on }): Json<AutomaticUpdates>,
 ) -> Result<StatusCode, ApiError> {
     updates.set_automatic(on).map_err(ApiError::internal)?;
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn look(State(updates): State<Updates>, _: Owner) -> Result<Json<Overview>, ApiError> {
+async fn look(State(updates): State<Updates>, _: Administrator) -> Result<Json<Overview>, ApiError> {
     updates.look().await.map_err(|error| ApiError::refused(format!("{error:#}")))?;
     Ok(Json(updates.overview()))
 }
 
 /// Answers at once. How it goes on is in the overview, and in the end the hub is gone for a moment.
-async fn install(State(updates): State<Updates>, _: Owner) -> StatusCode {
+async fn install(State(updates): State<Updates>, _: Administrator) -> StatusCode {
     tokio::spawn(async move {
         if let Err(error) = updates.install().await {
             tracing::warn!("The update did not begin: {error:#}");

@@ -99,7 +99,7 @@ impl Edit {
                 let options = own.iter().map(|calendar| {
                     let name = match calendar.audience {
                         Audience::Family => calendar.details.name.clone(),
-                        Audience::OnlyMe => format!("{} (only you)", calendar.details.name),
+                        Audience::OnlyMe => format!("{} (private)", calendar.details.name),
                     };
                     Picked::from(name).color(Tint::of(&calendar.details.color, &style).solid)
                 });

@@ -4,6 +4,7 @@ use gpui_kit::{App, Window};
 use hub_app::{Account, go_to, go_to_screen, online, show, thing as thing_with};
 use hub_calendar_ui::{open_event_of, show_day};
 use hub_client::protocol::notices::{Thing, ThingKind};
+use hub_files_ui::BACKUPS;
 use hub_mail_ui::show_thread;
 use hub_weather_ui::WEATHER;
 use jiff::{ZonedDateTime, civil::Date};
@@ -34,6 +35,8 @@ fn open_window(thing: &Thing, cx: &mut App) {
             }
         }
         (ThingKind::Weather, _) => go_to(WEATHER.id, cx),
+        (ThingKind::House, _) => go_to("house", cx),
+        (ThingKind::Backups, _) => go_to(BACKUPS.id, cx),
         (ThingKind::File, _) => show_key(&format!("photos:{id}"), cx),
         (ThingKind::Person, _) => show_key(&format!("people:{id}"), cx),
         (ThingKind::Chat, _) => show_key(&format!("{}:{id}", hub_chat_ui::ASSISTANT.id), cx),

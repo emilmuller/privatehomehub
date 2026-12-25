@@ -15,7 +15,7 @@ use hub_client::{
     Error, Hub as FoundHub, Session,
     protocol::{
         ProblemCode,
-        homes::{HOMES, HomeState, Homes, OtherHome, PEOPLE},
+        homes::{Access, HOMES, HomeState, Homes, OtherHome, PEOPLE},
     },
 };
 use hub_homes::{HomeNews, Share};
@@ -63,7 +63,7 @@ async fn homes_connect_and_see_what_people_share() {
     let me = emil.me().await.unwrap().person.id;
     let anna_person = anna.me().await.unwrap().person.id;
 
-    // Only the owner connects homes.
+    // Only administrators connect homes.
     assert_eq!(refuses(anna.invite_home(vec![]).await), ProblemCode::NotAllowed);
     // Emil can let himself be found, but does not decide for Anna.
     let invitation = emil.invite_home(vec![me, anna_person]).await.unwrap();
@@ -107,6 +107,7 @@ async fn homes_connect_and_see_what_people_share() {
         label: "Surprise party",
         by: anna.me().await.unwrap().user_id,
         is_open: false,
+        access: Access::Read,
     };
     homes.share(here, secret).await.unwrap();
     assert!(homes.may(here, "calendar", "42").await.unwrap());
