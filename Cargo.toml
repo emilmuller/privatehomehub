@@ -405,6 +405,44 @@ opt-level = 3
 opt-level = 3
 
 [profile.release]
+# Smaller programs than with 3, and hardly slower.
+opt-level = 2
 lto = "thin"
 codegen-units = 1
 strip = "symbols"
+
+# Draws diagrams, in a moment and seldom, and is the largest single part of the app.
+[profile.release.package.merman]
+opt-level = "s"
+[profile.release.package.merman-core]
+opt-level = "s"
+[profile.release.package.merman-core-flow]
+opt-level = "s"
+[profile.release.package.merman-core-graph]
+opt-level = "s"
+[profile.release.package.merman-core-preprocess]
+opt-level = "s"
+[profile.release.package.merman-core-sequence]
+opt-level = "s"
+[profile.release.package.merman-core-structured]
+opt-level = "s"
+[profile.release.package.merman-layout-shoal]
+opt-level = "s"
+[profile.release.package.merman-markup]
+opt-level = "s"
+[profile.release.package.merman-model]
+opt-level = "s"
+[profile.release.package.merman-render]
+opt-level = "s"
+[profile.release.package.merman-render-charts]
+opt-level = "s"
+[profile.release.package.merman-render-core]
+opt-level = "s"
+[profile.release.package.merman-render-flow]
+opt-level = "s"
+[profile.release.package.merman-render-graph]
+opt-level = "s"
+[profile.release.package.merman-render-sequence]
+opt-level = "s"
+[profile.release.package.merman-render-structured]
+opt-level = "s"
