@@ -232,6 +232,11 @@ impl Accounts {
         let _one = self.changing.lock().unwrap_or_else(PoisonError::into_inner);
         Ok(self.safe.remove(&name(user, id))?)
     }
+
+    /// Forgets all the accounts that somebody has elsewhere, with their passwords.
+    pub fn forget(&self, user: Uuid) -> Result<()> {
+        self.of(user)?.iter().try_for_each(|account| self.remove(user, account.id))
+    }
 }
 
 fn name(user: Uuid, id: Uuid) -> String {

@@ -10,6 +10,8 @@ mod routes;
 
 use hub_home::{Asking, Home, HomeError, PrivateHomes, Tables};
 use hub_protocol::{Audience, about::Fact};
+use jiff::Timestamp;
+use jiff_sqlx::Timestamp as SqlTimestamp;
 use sqlx::Connection;
 use uuid::Uuid;
 
@@ -52,6 +54,35 @@ pub async fn furnish(home: &Home) -> Result<()> {
 }
 
 type Row = (Uuid, String, String, String);
+
+/// Something that was said or written about a person, for [`Facts::learn`].
+#[derive(Debug, Clone)]
+pub struct Learned {
+    pub about: Uuid,
+    pub name: String,
+    pub value: String,
+    pub category: String,
+    /// When it was so. Nobody knows that of every document.
+    pub at: Option<Timestamp>,
+}
+
+/// What came of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Learnt {
+    Added(Uuid),
+    /// It said something else before.
+    Changed {
+        id: Uuid,
+        before: String,
+    },
+    /// Those who may know this can see it already.
+    Known,
+    /// What is there is from later, or nobody knows which of them is.
+    Outdated {
+        value: String,
+        since: Timestamp,
+    },
+}
 
 impl Facts {
     pub fn new(family: Home, private: PrivateHomes) -> Self {
@@ -116,32 +147,7 @@ impl Facts {
             // It has to know who this is about.
             home.ensure_person(person.id, &person.name).await?;
         }
-        let mut connection = home.connection().await?;
-        let mut tx = connection.begin().await?;
-        let is_one = sqlx::query(
-            "insert into entities (id, kind, name) values ($1, $2, $3)
-             on conflict (id) do update set name = excluded.name, updated_at = now() where entities.kind = $2",
-        )
-        .bind(fact.id)
-        .bind(KIND)
-        .bind(&fact.name)
-        .execute(&mut *tx)
-        .await?;
-        if is_one.rows_affected() == 0 {
-            return Err(FactsError::NotFound);
-        }
-        sqlx::query(
-            "insert into facts (id, about, value, category) values ($1, $2, $3, $4)
-             on conflict (id) do update set about = excluded.about, value = excluded.value, category = excluded.category",
-        )
-        .bind(fact.id)
-        .bind(fact.about)
-        .bind(&fact.value)
-        .bind(&fact.category)
-        .execute(&mut *tx)
-        .await?;
-        tx.commit().await?;
-        drop(connection);
+        write(home, &fact).await?;
         // In this order, so that it is there twice instead of nowhere if something goes wrong in between.
         for (_, other) in homes.iter().filter(|(audience, _)| *audience != fact.audience) {
             remove(other, fact.id).await?;
@@ -157,6 +163,82 @@ impl Facts {
         }
         Err(FactsError::NotFound)
     }
+}
+
+/// Adds what the AI has learned from people and documents to one of the databases. What was true later stays, whoever
+/// wrote it.
+pub async fn learn(family: &Home, home: &Home, learned: Learned) -> Result<Learnt> {
+    let new = clean(Fact {
+        id: Uuid::now_v7(),
+        audience: Audience::Home,
+        about: learned.about,
+        name: learned.name,
+        value: learned.value,
+        category: learned.category,
+    })?;
+    let person = family.person(new.about).await?.ok_or(FactsError::NotFound)?;
+    furnish(family).await?;
+    furnish(home).await?;
+    if called(family, &new).await?.is_some_and(|(there, _)| there.value == new.value) {
+        return Ok(Learnt::Known);
+    }
+    let Some((there, since)) = called(home, &new).await? else {
+        home.ensure_person(person.id, &person.name).await?;
+        write(home, &new).await?;
+        return Ok(Learnt::Added(new.id));
+    };
+    if there.value == new.value {
+        return Ok(Learnt::Known);
+    }
+    if learned.at.is_none_or(|at| at <= since) {
+        return Ok(Learnt::Outdated { value: there.value, since });
+    }
+    let category = if there.category.is_empty() { new.category } else { there.category };
+    write(home, &Fact { id: there.id, name: there.name, category, ..new }).await?;
+    Ok(Learnt::Changed { id: there.id, before: there.value })
+}
+
+/// The latest one with this name about the same person, and since when it is like that.
+async fn called(home: &Home, fact: &Fact) -> Result<Option<(Fact, Timestamp)>> {
+    let row: Option<(Uuid, String, String, String, SqlTimestamp)> = sqlx::query_as(
+        "select f.id, e.name, f.value, f.category, e.updated_at from facts f join entities e on e.id = f.id
+         where f.about = $1 and lower(e.name) = lower($2) order by e.updated_at desc limit 1",
+    )
+    .bind(fact.about)
+    .bind(&fact.name)
+    .fetch_optional(&mut *home.connection().await?)
+    .await?;
+    Ok(row.map(|(id, name, value, category, since)| {
+        (Fact { id, audience: fact.audience, about: fact.about, name, value, category }, since.to_jiff())
+    }))
+}
+
+async fn write(home: &Home, fact: &Fact) -> Result<()> {
+    let mut connection = home.connection().await?;
+    let mut tx = connection.begin().await?;
+    let is_one = sqlx::query(
+        "insert into entities (id, kind, name) values ($1, $2, $3)
+         on conflict (id) do update set name = excluded.name, updated_at = now() where entities.kind = $2",
+    )
+    .bind(fact.id)
+    .bind(KIND)
+    .bind(&fact.name)
+    .execute(&mut *tx)
+    .await?;
+    if is_one.rows_affected() == 0 {
+        return Err(FactsError::NotFound);
+    }
+    sqlx::query(
+        "insert into facts (id, about, value, category) values ($1, $2, $3, $4)
+         on conflict (id) do update set about = excluded.about, value = excluded.value, category = excluded.category",
+    )
+    .bind(fact.id)
+    .bind(fact.about)
+    .bind(&fact.value)
+    .bind(&fact.category)
+    .execute(&mut *tx)
+    .await?;
+    Ok(tx.commit().await?)
 }
 
 /// Whether there was one.

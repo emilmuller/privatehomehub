@@ -44,6 +44,8 @@ pub enum VaultError {
     OnlyOwner,
     #[error("the account was removed")]
     Removed,
+    #[error("the account was removed a short time ago")]
+    RemovedJustNow,
     #[error("somebody has to look after a child")]
     NeedsCarer,
     #[error("the account of a child has no other role")]
