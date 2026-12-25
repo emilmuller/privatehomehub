@@ -149,4 +149,10 @@ The hub stores all its data in one folder: `%LOCALAPPDATA%\PrivateHomeHub\server
 cargo test -p hub-crypto
 ```
 
+GitHub builds and tests everything on Linux and Windows after each push to `main`. To see the result, and which changes came before a failure:
+
+```
+python scripts/main.py
+```
+
 The tests of `hub-server` run complete hubs. They download PostgreSQL for each one, unless `HOMEHUB_POSTGRES_PROGRAMS` points to a folder that already has it, such as `postgres/programs/19.0.0` in a hub's data folder.

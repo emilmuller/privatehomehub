@@ -33,7 +33,7 @@ pub use make::PACKAGES;
 use make::{Making, STARTS_BY_ITSELF};
 use restore::Source;
 pub use start::{Again, Start, try_again};
-use start::{come_back, find_out, new_here, sign_in, with_code, with_passkey};
+use start::{come_back, find_out, may_be_here, new_here, sign_in, with_code, with_passkey};
 
 /// Everything before somebody is signed in.
 pub struct Welcome {
@@ -71,6 +71,8 @@ pub struct Welcome {
     failure_here: Option<SharedString>,
     /// There is one on this computer, and it is not running.
     hub_sleeps: bool,
+    /// A new hub on this very computer, when somebody who knows a hub already has to decide which one they want.
+    new_hub_here: Option<Start>,
     /// Since when somebody wants it to start.
     wakes: Option<Instant>,
     looks_here: Option<Task<()>>,
@@ -228,6 +230,7 @@ impl Welcome {
             looks_around: None,
             failure_here: None,
             hub_sleeps: false,
+            new_hub_here: None,
             wakes: None,
             looks_here: None,
             looks_for_computer: None,
@@ -382,6 +385,7 @@ impl Welcome {
         if let Some(step) = self.before.pop() {
             self.step = step;
             self.show_step(window, cx);
+            self.try_again_later(window, cx);
         }
     }
 
@@ -399,10 +403,15 @@ impl Welcome {
         self.tidying = false;
         self.found_computer = false;
         self.wakes = None;
+        self.new_hub_here = None;
         self.who = match &self.step {
             Step::SignIn { who, .. } => who.clone(),
             Step::Code { who, .. } | Step::Passkey { who, .. } => Some(who.clone()),
-            Step::Unreachable(_) => self.who.take(),
+            Step::Unreachable(Again::Hub(known)) => Some(Known::clone(known)),
+            Step::Unreachable(Again::Session(saved)) => {
+                let is_theirs = |known: &&Known| known.saved.as_ref().is_some_and(|its| its.is_same(saved));
+                self.people.iter().find(is_theirs).cloned()
+            }
             _ => None,
         };
         self.way_in = match &self.who {
@@ -490,9 +499,18 @@ impl Welcome {
     /// Watches the hub on this very computer while the app has none to go to. It may only just be starting for the first
     /// time, and when it cannot start, nobody else says so.
     fn look_here(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Task<()> {
+        // What happens to another hub on this computer is no answer to why theirs does not respond.
+        let wanted = match &self.step {
+            Step::Unreachable(again) => Some(again.hub()),
+            _ => None,
+        };
         cx.spawn_in(window, async move |this, cx| {
             loop {
-                let look = async { (new_here().await, hub_client::local_trouble(), hub_setup::sleeps()) };
+                let look = async move {
+                    let is_theirs = wanted.is_none_or(may_be_here);
+                    let failure = hub_client::local_trouble().filter(|_| is_theirs);
+                    (new_here().await, failure, is_theirs && hub_setup::sleeps())
+                };
                 let Ok(call) = this.update(cx, |_, cx| online(cx, look)) else { return };
                 let (new, failure, sleeps) = call.await;
                 let failure = failure.map(SharedString::from);
@@ -507,6 +525,13 @@ impl Welcome {
                         this.hub_sleeps = sleeps;
                         this.wakes = this.wakes.filter(|_| !gave_up);
                         cx.notify();
+                    }
+                    if !this.people.is_empty() {
+                        if this.new_hub_here.is_some() != new.is_some() {
+                            cx.notify();
+                        }
+                        this.new_hub_here = new;
+                        return;
                     }
                     let Some(new) = new else { return };
                     // Going on replaces this very task, so that must not happen from inside it.
@@ -962,6 +987,15 @@ impl Welcome {
                 });
             });
         }));
+    }
+
+    /// Sets up the new hub on this computer. They can still go back.
+    fn open_new_hub(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(new) = self.new_hub_here.take() else { return };
+        if let Step::Unreachable(_) = self.step {
+            self.before.push(std::mem::replace(&mut self.step, Step::Looking));
+        }
+        self.begin(new, window, cx);
     }
 
     fn use_another_hub(&mut self, window: &mut Window, cx: &mut Context<Self>) {
