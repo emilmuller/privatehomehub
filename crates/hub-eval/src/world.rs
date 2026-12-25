@@ -471,7 +471,7 @@ impl World {
             _ => database,
         };
         let data = self.folder.path();
-        let config = std::fs::read_to_string(data.join("postgres/data-19/hub.conf"))?;
+        let config = std::fs::read_to_string(data.join("postgres/data-19/postgresql.conf"))?;
         let port = config.lines().find_map(|line| line.strip_prefix("port = ")).context("no port")?.trim().parse()?;
         let password = std::fs::read_to_string(data.join("secrets").join(format!("database-{database}")))?;
         let options = PgConnectOptions::new_without_pgpass()

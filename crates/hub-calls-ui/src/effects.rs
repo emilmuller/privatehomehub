@@ -22,8 +22,6 @@ const WIDTH: Pixels = px(480.);
 const SLIGHT_BLUR: &str = "Slight blur";
 const BLUR: &str = "Blur";
 const LOW_LIGHT: &str = "Low-light mode";
-const TOUCH_UP: &str = "Touch-up";
-const AUTO_FRAMING: &str = "Auto framing";
 const IN_A_ROW: u16 = 4;
 const TILE_HEIGHT: Pixels = px(64.);
 
@@ -42,9 +40,7 @@ pub fn in_words(look: &Look) -> String {
         Behind::Scene(scene) => Some(scene.name()),
         Behind::Picture(_) => Some("Your own image"),
     };
-    let effects = [(look.light, LOW_LIGHT), (look.soft, TOUCH_UP), (look.middle, AUTO_FRAMING)];
-    let on = effects.into_iter().filter_map(|(is_on, name)| is_on.then_some(name));
-    let all: Vec<_> = behind.into_iter().chain(on).collect();
+    let all: Vec<_> = behind.into_iter().chain(look.light.then_some(LOW_LIGHT)).collect();
     if all.is_empty() { "None".into() } else { all.join(", ") }
 }
 
@@ -305,29 +301,16 @@ impl Render for Effects {
         let c = style.colors.clone();
         let look = self.calls.read_with(cx, |calls, _| calls.look.clone()).unwrap_or_default();
         let heading = |words: &'static str| div().text_strong(&style).child(words);
-        let effect =
-            |id: &'static str, name: &'static str, words: &'static str, on: bool, change: fn(&mut Look, bool)| {
-                let this = cx.weak_entity();
-                let turn = move |on: bool, _: &mut Window, cx: &mut App| {
-                    let _ = this.update(cx, |this, cx| this.change(|look| change(look, on), cx));
-                };
-                let words = div()
-                    .flex_1()
-                    .flex()
-                    .flex_col()
-                    .child(name)
-                    .child(div().text_caption(&style).text_color(c.text_secondary).child(words));
-                div().flex().items_center().child(words).child(on_off(id, name, on, cx, turn))
+        let light = {
+            let this = cx.weak_entity();
+            let turn = move |on: bool, _: &mut Window, cx: &mut App| {
+                let _ = this.update(cx, |this, cx| this.change(|look| look.light = on, cx));
             };
-        let effects = [
-            effect("light", LOW_LIGHT, "Brightens your face in a dark room", look.light, |look, on| {
-                look.light = on;
-            }),
-            effect("skin", TOUCH_UP, "Smooths your skin", look.soft, |look, on| look.soft = on),
-            effect("framing", AUTO_FRAMING, "Keeps you centered when you move", look.middle, |look, on| {
-                look.middle = on;
-            }),
-        ];
+            let words = div().flex_1().flex().flex_col().child(LOW_LIGHT).child(
+                div().text_caption(&style).text_color(c.text_secondary).child("Brightens your face in a dark room"),
+            );
+            div().flex().items_center().child(words).child(on_off("light", LOW_LIGHT, look.light, cx, turn))
+        };
         let tiles = self.tiles(&look, cx);
         let add = Button::new("add-image", "Add image")
             .icon(Icon::Add)
@@ -351,6 +334,6 @@ impl Render for Effects {
                     .child(div().grid().grid_cols(IN_A_ROW).gap_x(px(8.)).gap_y(px(10.)).children(tiles))
                     .child(smooth("failed").children(failed)),
             )
-            .child(div().flex().flex_col().gap(px(10.)).child(heading("Effects")).children(effects))
+            .child(div().flex().flex_col().gap(px(10.)).child(heading("Effects")).child(light))
     }
 }

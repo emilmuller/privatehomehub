@@ -4,7 +4,7 @@ use uuid::Uuid;
 
 use crate::{Error, Session};
 
-/// Only the owner of the hub may do any of this.
+/// Only administrators may do any of this.
 impl Session {
     pub async fn backups(&self) -> Result<BackupOverview, Error> {
         self.get("/backups").await

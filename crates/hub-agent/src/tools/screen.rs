@@ -4,7 +4,9 @@ use hub_protocol::{
     ai::{Area, ConversationKind},
     screens::Doing,
 };
-use hub_screens::{Attempt, Brings, Change, GUIDE, Maker, ONLY_OWNERS_REPLACE, Ran, Reach, Row, Task, Viewer, outline};
+use hub_screens::{
+    Attempt, Brings, Change, GUIDE, Maker, ONLY_ADMINISTRATORS_REPLACE, Ran, Reach, Row, Task, Viewer, outline,
+};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -220,9 +222,9 @@ impl Job for SaveScreen {
         });
         let task = Task::Try(doings.collect());
         let ran = hub_screens::run(reach, &code, &viewer(account).await?, Map::new(), task).await?;
-        if input.place == Place::Home && ran.brings.replaces.is_some() && !is_owner(account).await? {
+        if input.place == Place::Home && ran.brings.replaces.is_some() && !is_administrator(account).await? {
             return Err(Failure(format!(
-                "{ONLY_OWNERS_REPLACE} Say so, and offer both: private for only this person, or asking the owner."
+                "{ONLY_ADMINISTRATORS_REPLACE} Say so, and offer both: private for only this person, or asking an administrator."
             )));
         }
         if !work.may_replace() {
@@ -317,11 +319,11 @@ pub fn maker(account: &Account) -> Maker {
 }
 
 /// Whether the person may decide about the app of everyone. In a chat nobody does, because several people talk there.
-async fn is_owner(account: &Account) -> Result<bool, Failure> {
+async fn is_administrator(account: &Account) -> Result<bool, Failure> {
     let WorksFor::Person { user, .. } = &account.works_for else { return Ok(false) };
     let hands = account.hub.hands().ok_or_else(|| Failure("The hub is still starting".into()))?;
     let (_, me) = hands.ask(*user, HubRequest { method: "GET", path: "/me".into(), body: None }).await?;
-    Ok(me["role"] == "owner")
+    Ok(me["role"] == "owner" || me["role"] == "administrator")
 }
 
 /// Where people find it now.

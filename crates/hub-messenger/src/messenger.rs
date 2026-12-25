@@ -652,8 +652,11 @@ impl<P: Post> Messenger<P> {
             return Ok(false);
         }
         if hub.last < row.cursor {
-            // The hub went back to a backup.
-            lock(&self.0.core).forget(chat)?;
+            let mut core = lock(&self.0.core);
+            if core.is_behind(chat) {
+                return Ok(true);
+            }
+            core.lose_track(chat)?;
             return Ok(false);
         }
 
@@ -670,7 +673,7 @@ impl<P: Post> Messenger<P> {
                 }
                 Err(error) => {
                     if matches!(error, PostError::Refused(_)) {
-                        lock(&self.0.core).discard_change(chat)?;
+                        lock(&self.0.core).give_up_change(chat)?;
                     }
                     return Err(error.into());
                 }
@@ -679,19 +682,14 @@ impl<P: Post> Messenger<P> {
         let mut cursor = row.cursor;
         while cursor < last {
             let letters = post.letters(chat, cursor).await?;
-            let Some(first) = letters.first() else { break };
-            if first.number != cursor + 1 {
-                // Away for so long that the letters in between are gone. What they said is in the archive.
-                lock(&self.0.core).forget(chat)?;
-                return Ok(false);
-            }
-            cursor = letters.last().map_or(cursor, |letter| letter.number);
+            let Some(newest) = letters.last() else { break };
+            cursor = newest.number;
             let mut core = lock(&self.0.core);
             let taken = core.take(chat, letters);
             self.show(&mut core);
             match taken {
                 Err(Error::StartOver) => {
-                    core.forget(chat)?;
+                    core.lose_track(chat)?;
                     return Ok(false);
                 }
                 Ok(senders) => self.stopped_writing(chat, &senders),
@@ -700,6 +698,11 @@ impl<P: Post> Messenger<P> {
         }
         if row.changing.is_some() {
             self.fetch_chats().await?;
+        }
+        let mut core = lock(&self.0.core);
+        if !core.is_in_step(chat) {
+            core.lose_track(chat)?;
+            return Ok(false);
         }
         Ok(true)
     }
@@ -910,12 +913,12 @@ impl<P: Post> Messenger<P> {
         loop {
             let after = lock(&self.0.core).archive_after;
             let page = self.0.post.archive(after).await?;
-            if page.items.is_empty() {
-                return Ok(());
-            }
             let more = page.more;
             let mut core = lock(&self.0.core);
-            internal(core.read_archive(page))?;
+            if internal(core.read_archive(page))? {
+                lock(&self.0.news).chats = true;
+                self.0.wake.notify_one();
+            }
             self.show(&mut core);
             if !more {
                 return Ok(());

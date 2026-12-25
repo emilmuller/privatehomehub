@@ -60,6 +60,9 @@ pub struct Device {
     /// The keys to signals from before the last changes of each group, which may still be on their way, and when each
     /// change was.
     before: HashMap<Uuid, Vec<(Instant, u64, Secret)>>,
+    /// Which epoch each group is in, as the hub calls it: the number of the letter that began it. The group itself only
+    /// counts its changes, and a hub that was restored from a backup may come to the same count with other changes.
+    epochs: HashMap<Uuid, u64>,
 }
 
 /// Something only the devices of one epoch know.
@@ -130,6 +133,7 @@ impl Device {
             public_key,
             groups: HashMap::new(),
             before: HashMap::new(),
+            epochs: HashMap::new(),
         })
     }
 
@@ -152,21 +156,22 @@ impl Device {
     }
 
     /// A key that every device in the chat works out for itself, for as long as the group stays as it is.
-    fn secret(&mut self, chat: Uuid, purpose: &str, context: &[u8]) -> Result<(u64, Secret), Error> {
+    fn secret(&mut self, chat: Uuid, purpose: &str, context: &[u8]) -> Result<Secret, Error> {
         self.group(chat)?;
         let group = self.groups.get(&chat).ok_or(Error::NotInChat)?;
         let secret = group.export_secret(self.provider.crypto(), purpose, context, 32).map_err(broken)?;
         let secret = secret.as_slice().try_into().map_err(|_| Error::Keys)?;
-        Ok((group.epoch().as_u64(), Zeroizing::new(secret)))
+        Ok(Zeroizing::new(secret))
     }
 
-    /// The key to a call in this chat, and the epoch it belongs to.
+    /// The key to a call in this chat, and after how many changes of the group.
     pub fn call_key(&mut self, chat: Uuid, call: Uuid) -> Result<(u64, Secret), Error> {
-        self.secret(chat, CALLS, call.as_bytes())
+        Ok((self.changes(chat)?, self.secret(chat, CALLS, call.as_bytes())?))
     }
 
+    /// The key to signals, and the epoch it belongs to.
     pub fn signal_key(&mut self, chat: Uuid) -> Result<(u64, Secret), Error> {
-        self.secret(chat, SIGNALS, chat.as_bytes())
+        Ok((self.epoch(chat)?, self.secret(chat, SIGNALS, chat.as_bytes())?))
     }
 
     /// The same for an epoch that may have ended a moment ago.
@@ -208,8 +213,20 @@ impl Device {
         self.group(chat).is_ok_and(|group| group.is_active())
     }
 
-    pub fn epoch(&mut self, chat: Uuid) -> Result<u64, Error> {
+    /// How often the group has changed.
+    pub fn changes(&mut self, chat: Uuid) -> Result<u64, Error> {
         Ok(self.group(chat)?.epoch().as_u64())
+    }
+
+    /// The epoch the group is in. No hub takes something for epoch zero, unless it is the first one.
+    pub fn epoch(&mut self, chat: Uuid) -> Result<u64, Error> {
+        self.group(chat)?;
+        Ok(self.epochs.get(&chat).copied().unwrap_or(0))
+    }
+
+    /// Notes the number of the letter after which the group is as it is now.
+    pub fn set_epoch(&mut self, chat: Uuid, epoch: u64) {
+        self.epochs.insert(chat, epoch);
     }
 
     pub fn state(&mut self, chat: Uuid) -> Result<ChatState, Error> {
@@ -404,6 +421,7 @@ impl Device {
     }
 
     pub fn forget(&mut self, chat: Uuid) -> Result<(), Error> {
+        self.epochs.remove(&chat);
         if self.group(chat).is_ok() {
             let Self { provider, groups, .. } = self;
             if let Some(mut group) = groups.remove(&chat) {
@@ -546,6 +564,7 @@ mod tests {
     use super::*;
     use crate::state::{ChatKind, Member, MemberRole};
     use hub_protocol::{Bytes, HubKey, chats::Sealed};
+    use jiff::Timestamp;
 
     struct Person {
         key: AccountKey,
@@ -598,6 +617,7 @@ mod tests {
             emoji: String::new(),
             members: vec![alice.member(MemberRole::Admin), bob.member(MemberRole::Member)],
             link: None,
+            changed: Timestamp::now(),
         };
         let mut alice_pc = alice.device();
         let door = alice_pc.create(chat, &state).unwrap().door;
@@ -654,8 +674,14 @@ mod tests {
         let bob = Person::new();
         let chat = Uuid::new_v4();
         let members = vec![alice.member(MemberRole::Member), bob.member(MemberRole::Member)];
-        let state =
-            ChatState { kind: ChatKind::Direct, title: String::new(), emoji: String::new(), members, link: None };
+        let state = ChatState {
+            kind: ChatKind::Direct,
+            title: String::new(),
+            emoji: String::new(),
+            members,
+            link: None,
+            changed: Timestamp::now(),
+        };
         let mut alice_pc = alice.device();
         let door = alice_pc.create(chat, &state).unwrap().door;
         let id = Uuid::new_v4();

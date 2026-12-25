@@ -53,7 +53,7 @@ impl Session {
         self.post("/calendar/accounts", account).await
     }
 
-    /// Tells the hub under which name a service knows it. Only for the owner.
+    /// Tells the hub under which name a service knows it. Only for administrators.
     pub async fn register_service(&self, service: &str, registration: &Registration) -> Result<(), Error> {
         let path = format!("/calendar/services/{service}");
         self.send(Method::PUT, &path, |request| request.json(registration)).await.map(drop)

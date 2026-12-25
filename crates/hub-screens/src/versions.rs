@@ -342,7 +342,7 @@ async fn copy(
     let query = "select not removed and brings->>'replaces' is not null from screens where id = $1";
     let replaces: Option<bool> = sqlx::query_scalar(query).bind(from).fetch_one(&mut *connection).await?;
     if replaces == Some(true) && !is_gone && !is_free {
-        return Err(ScreenError::Forbidden(ONLY_OWNERS_REPLACE.into()));
+        return Err(ScreenError::Forbidden(ONLY_ADMINISTRATORS_REPLACE.into()));
     }
     let query = "insert into screens
             (screen, name, icon, about, code, why, brings, broken, made_by, by_assistant, removed, copy_of)
@@ -354,8 +354,8 @@ async fn copy(
 }
 
 /// The page of the apps that somebody wants to replace for everyone is one that the others count on.
-pub const ONLY_OWNERS_REPLACE: &str =
-    "Only the owner can replace a page for everyone. You can replace it for yourself.";
+pub const ONLY_ADMINISTRATORS_REPLACE: &str =
+    "Only administrators can replace a page for everyone. You can replace it for yourself.";
 
 #[cfg(test)]
 mod tests {

@@ -3,9 +3,10 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use futures::Stream;
 use hub_crypto::{account::AccountKey, away::AwayKey, device::DeviceKey, locker::Locker, password::Registration};
 use hub_protocol::{
-    AllowWeather, Bytes, Carers, CodeFinish, CodeStart, CodeStarted, Device, FromAnywhere, HubKey, InviteCreated,
-    Location, MapPlace, Me, NewHubName, NewPerson, NewRestorePoint, NewWay, Outside, Person, PersonPicture,
-    PersonSummary, Place, ProblemCode, RestorePoint, SignedIn, StartByItself, WayHome, weather::Forecast,
+    AllowWeather, Bytes, Carers, ChangeRole, CodeFinish, CodeStart, CodeStarted, Device, FromAnywhere, HubKey,
+    InviteCreated, Location, MapPlace, Me, NewHubName, NewPerson, NewRestorePoint, NewWay, Outside, Person,
+    PersonPicture, PersonSummary, Place, ProblemCode, RestorePoint, Role, SignedIn, StartByItself, WayHome,
+    weather::Forecast,
 };
 use reqwest::{Method, RequestBuilder, Response, header::AUTHORIZATION};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -236,7 +237,7 @@ impl Session {
         })
     }
 
-    /// Whether devices find the hub when they are not at home. Only for the owner.
+    /// Whether devices find the hub when they are not at home. Only for administrators.
     pub async fn is_open_from_anywhere(&self) -> Result<bool, Error> {
         self.get("/hub/away").await.map(|FromAnywhere { on }| on)
     }
@@ -358,6 +359,12 @@ impl Session {
         self.send(Method::PUT, &format!("/people/{person}/carers"), |request| request.json(&new)).await.map(drop)
     }
 
+    /// Makes somebody an administrator, or a member again. Only the owner can.
+    pub async fn change_role(&self, person: Uuid, role: Role) -> Result<(), Error> {
+        let change = ChangeRole { role };
+        self.send(Method::PUT, &format!("/people/{person}/role"), |request| request.json(&change)).await.map(drop)
+    }
+
     /// Who has a picture.
     pub async fn pictures(&self) -> Result<Vec<PersonPicture>, Error> {
         self.get("/people/pictures").await
@@ -417,7 +424,7 @@ impl Session {
         read(self.send(Method::GET, "/locations", |request| request.query(&query)).await?).await
     }
 
-    /// Whether the hub starts with its computer. Only the owner may know, and `None` means that it cannot.
+    /// Whether the hub starts with its computer. Only administrators may know, and `None` means that it cannot.
     pub async fn starts_by_itself(&self) -> Result<Option<StartByItself>, Error> {
         self.get("/hub/start-by-itself").await
     }

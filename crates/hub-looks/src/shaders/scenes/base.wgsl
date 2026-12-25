@@ -1,4 +1,4 @@
-// What all animated backgrounds share. They are painted small, because a background that is a little out of focus looks
+// What all painted backgrounds share. They are painted small, because a background that is a little out of focus looks
 // more real than a sharp one, and costs next to nothing.
 
 struct Scene {

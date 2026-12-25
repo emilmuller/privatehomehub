@@ -66,6 +66,6 @@ And for the models:
 > OUT OF OR IN CONNECTION WITH THE WEIGHTS OR THE USE OR OTHER DEALINGS IN THE
 > WEIGHTS.
 
-## The animated backgrounds
+## The painted backgrounds
 
 They are painted by `src/shaders/scenes`, which is our own. The pictures in `thumbnails` are made with `examples/look.rs`.

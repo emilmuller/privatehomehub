@@ -8,15 +8,19 @@ use crate::{
     glance::Glance,
     gpu::{FINE, Gpu, Painter},
     people::{MEDIUM, People, SMALL},
-    seen::{Area, Framing, Light},
+    seen::Light,
 };
 
 /// How tall the pictures are that only hold colours without edges. What is blurred anyway does not get better by
 /// blurring more of it.
 const BLURRED: u32 = 270;
 const COLOURS: u32 = 135;
-/// The size of an animated background.
+/// The size of a painted background.
 const SCENE: (u32, u32) = (768, 432);
+/// Those could move, but what is behind somebody should not draw the eye. So they show this moment, in seconds.
+const MOMENT: f32 = 3.6;
+/// With less than this, nobody can tell whether the noise is gone.
+const LITTLE: f32 = 0.004;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -38,16 +42,14 @@ struct Blurring {
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct Dressing {
-    part: [f32; 4],
     behind: [f32; 4],
     kind: u32,
-    soft: f32,
     light: f32,
     light_behind: f32,
-    lamp: [f32; 4],
     grain: f32,
+    lamp: [f32; 4],
     moment: f32,
-    unused: [f32; 2],
+    unused: [f32; 3],
 }
 
 /// Gives every picture of a camera the look that somebody chose, before anybody else gets to see it.
@@ -71,11 +73,10 @@ pub struct Studio {
     last: Option<Duration>,
     /// The picture that somebody chose for behind them.
     own: Option<(PathBuf, wgpu::Texture)>,
-    /// The animated background that is on.
-    scene: Option<(Scene, Painter, wgpu::TextureView)>,
+    /// The painted background that is on.
+    scene: Option<(Scene, wgpu::TextureView)>,
     /// The best light for what was seen last, and the light right now.
     light: [Light; 2],
-    framing: Framing,
 }
 
 struct Canvases {
@@ -131,7 +132,6 @@ impl Studio {
             own: None,
             scene: None,
             light: [Light::NONE; 2],
-            framing: Framing::default(),
             gpu,
         })
     }
@@ -154,7 +154,7 @@ impl Studio {
         let view = |texture: &wgpu::Texture| texture.create_view(&Default::default());
         let (picture, onto) = (view(picture), view(onto));
 
-        let part = self.follow(look, passed.unwrap_or_default());
+        self.follow(look, passed.unwrap_or_default());
         let mut encoder = self.gpu.device.create_command_encoder(&Default::default());
         self.find(&mut encoder, &picture, passed);
         let canvases = self.canvases.as_ref().context("no canvases")?;
@@ -171,9 +171,7 @@ impl Studio {
                 (1, &canvases.blurred[1], [0.0, 0.0, 1.0, 1.0])
             }
             (Behind::Scene(_), _) => {
-                let (_, painter, scene) = self.scene.as_ref().context("no animated background")?;
-                let now = self.gpu.uniform(&[SCENE.0 as f32, SCENE.1 as f32, at.as_secs_f32(), 0.0]);
-                painter.paint(&self.gpu, &mut encoder, &[scene], &[now.as_entire_binding()]);
+                let (_, scene) = self.scene.as_ref().context("the background is not painted")?;
                 (2, scene, middle(SCENE, size))
             }
             (Behind::Picture(_), Some((view, own))) => (2, view, middle(*own, size)),
@@ -181,17 +179,15 @@ impl Studio {
         };
         let [_, light] = self.light;
         let dressing = self.gpu.uniform(&Dressing {
-            part: [part.left, part.top, part.right - part.left, part.bottom - part.top],
             behind: behind_part,
             kind,
-            soft: if look.soft { 0.75 } else { 0.0 },
             light: light.people,
             // Another place has its own light already.
             light_behind: if kind == 2 { 1.0 } else { light.room },
+            grain: if light.grain > LITTLE { light.grain } else { 0.0 },
             lamp: light.lamp,
-            grain: light.grain,
             moment: at.as_secs_f32().fract() * 61.0,
-            unused: [0.0; 2],
+            unused: [0.0; 3],
         });
         let things = [
             dressing.as_entire_binding(),
@@ -204,7 +200,7 @@ impl Studio {
             wgpu::BindingResource::TextureView(behind),
         ];
         self.dress.paint(&self.gpu, &mut encoder, &[&onto], &things);
-        if look.light || look.middle {
+        if look.light {
             self.glance.look(&self.gpu, &mut encoder, &canvases.found);
         }
         if cfg!(windows) {
@@ -217,18 +213,13 @@ impl Studio {
         Ok(())
     }
 
-    /// Lets the light and the part of the picture that is shown follow what was seen last.
-    fn follow(&mut self, look: &Look, passed: Duration) -> Area {
+    /// Lets the light follow what was seen last.
+    fn follow(&mut self, look: &Look, passed: Duration) {
         if let Some(seen) = self.glance.last(&self.gpu) {
             self.light[0] = seen.best_light();
-            self.framing.follow(seen.best_part());
         }
         let [best, now] = self.light;
         self.light[1] = now.towards(if look.light { best } else { Light::NONE }, passed);
-        if !look.middle {
-            self.framing.follow(Area::ALL);
-        }
-        self.framing.after(passed)
     }
 
     /// Gets what somebody chose for behind them, once.
@@ -239,10 +230,15 @@ impl Studio {
                 let texture = self.gpu.take(&picture.to_rgba8(), wgpu::TextureFormat::Rgba8UnormSrgb);
                 self.own = Some((path.clone(), texture));
             }
-            Behind::Scene(wanted) if self.scene.as_ref().is_none_or(|(scene, ..)| scene != wanted) => {
+            Behind::Scene(wanted) if self.scene.as_ref().is_none_or(|(scene, _)| scene != wanted) => {
                 let shader = format!("{}\n{}", include_str!("shaders/scenes/base.wgsl"), wanted.shader());
                 let view = self.gpu.canvas(SCENE, FINE).create_view(&Default::default());
-                self.scene = Some((*wanted, self.gpu.painter(&shader, &[FINE]), view));
+                let mut encoder = self.gpu.device.create_command_encoder(&Default::default());
+                let how = self.gpu.uniform(&[SCENE.0 as f32, SCENE.1 as f32, MOMENT, 0.0]);
+                let painter = self.gpu.painter(&shader, &[FINE]);
+                painter.paint(&self.gpu, &mut encoder, &[&view], &[how.as_entire_binding()]);
+                self.gpu.queue.submit([encoder.finish()]);
+                self.scene = Some((*wanted, view));
             }
             _ => {}
         }
@@ -296,8 +292,9 @@ impl Studio {
             let things = [spreading.as_entire_binding(), texture(from[0]), texture(from[1]), between()];
             self.spread.paint(gpu, encoder, &to, &things);
         }
-        let things = [texture(picture), texture(&found), between()];
-        self.calm.paint(gpu, encoder, &[&canvases.calm], &things);
+        if self.light[1].grain > LITTLE {
+            self.calm.paint(gpu, encoder, &[&canvases.calm], &[texture(picture), between()]);
+        }
     }
 
     fn blur(&self, encoder: &mut wgpu::CommandEncoder, picture: &wgpu::TextureView, radius: f32) {

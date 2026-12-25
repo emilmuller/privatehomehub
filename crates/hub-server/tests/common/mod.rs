@@ -13,7 +13,7 @@ use std::{
 use futures::{Stream, StreamExt};
 use hub_client::{
     Error, Hub as FoundHub, Session, SignUp,
-    protocol::{Changed, HubLink, ProblemCode},
+    protocol::{BackupOverview, Changed, HubLink, NewBackup, PlaceConfig, ProblemCode},
 };
 use hub_postgres::Engine;
 use hub_server::{Config, Hub};
@@ -96,6 +96,21 @@ impl TestHub {
         Self { running, config: self.config, folder: self.folder }
     }
 
+    /// The computer is gone, with everything on it. Another one gets the hub back from `backup`, on the same address.
+    pub async fn restore_from(self, backup: &Path, key: &str) -> Self {
+        let Self { mut config, running, folder } = self;
+        config.listen = running.address;
+        running.stop().await.unwrap();
+        drop(folder);
+        let folder = tempfile::tempdir().unwrap();
+        config.data = Some(folder.path().into());
+        let place = PlaceConfig::Folder(hub_client::protocol::Folder { path: backup.into() });
+        hub_server::restore_here(&config, place, key).await.unwrap();
+        let folder = Folder { folder, postgres_programs: config.postgres_programs.clone() };
+        let running = Hub::start(&config).await.unwrap();
+        Self { config, running, folder }
+    }
+
     /// The home database, as the AI sees it.
     pub async fn home(&self) -> PgConnection {
         connect(&ai_role(self.folder.path()).database("home")).await
@@ -141,6 +156,30 @@ pub async fn owner(hub: &TestHub) -> Session {
     FoundHub::from_link(&link).await.unwrap().sign_up(&link, form).await.unwrap()
 }
 
+/// Copies the hub to `disk`, once more if it is there already. Returns the recovery key.
+pub async fn back_up(owner: &Session, disk: &Path) -> String {
+    if owner.backups().await.unwrap().backups.is_empty() {
+        let place = PlaceConfig::Folder(hub_client::protocol::Folder { path: disk.into() });
+        owner.add_backup(&NewBackup { name: "Second disk".into(), place }).await.unwrap();
+    } else {
+        owner.run_backups().await.unwrap();
+    }
+    let overview = finished(owner).await;
+    assert_eq!(overview.backups[0].state.problem, None);
+    owner.recovery_key().await.unwrap().key.expose().to_owned()
+}
+
+pub async fn finished(owner: &Session) -> BackupOverview {
+    for _ in 0..300 {
+        let overview = owner.backups().await.unwrap();
+        if !overview.running {
+            return overview;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("the backup does not finish");
+}
+
 pub fn refusal(error: Error) -> ProblemCode {
     match error {
         Error::Refused(problem) => problem.code,
@@ -160,10 +199,16 @@ pub async fn family(hub: &TestHub) -> (Session, Session) {
 
 /// The connection the AI will use, put together from the hub's files.
 pub fn ai_role(data: &Path) -> PgConnectOptions {
-    let config = std::fs::read_to_string(data.join("postgres/data-19/hub.conf")).unwrap();
+    role(data, "home", "hub_ai")
+}
+
+/// The same for another part of the hub and its own database.
+pub fn role(data: &Path, database: &str, role: &str) -> PgConnectOptions {
+    let config = std::fs::read_to_string(data.join("postgres/data-19/postgresql.conf")).unwrap();
     let port = config.lines().find_map(|line| line.strip_prefix("port = ")).unwrap().parse().unwrap();
-    let password = std::fs::read_to_string(data.join("secrets/database-home")).unwrap();
-    PgConnectOptions::new_without_pgpass().host("127.0.0.1").port(port).username("hub_ai").password(&password)
+    let password = std::fs::read_to_string(data.join(format!("secrets/database-{database}"))).unwrap();
+    let options = PgConnectOptions::new_without_pgpass().host("127.0.0.1").port(port);
+    options.username(role).password(&password).database(database)
 }
 
 /// The hub makes its first restore point right after starting, and nobody can connect for that moment.

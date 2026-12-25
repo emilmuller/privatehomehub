@@ -24,6 +24,7 @@ async fn site() -> String {
     let shop = SHOP.replace("FRAME", &format!("http://localhost:{port}/frame"));
     let app = Router::new()
         .route("/", get(async move || Html(shop)))
+        .route("/dance", get(async || Html("<h1 id=it>Dance</h1><button onclick=\"it.animate([{ marginLeft: 0 }, { marginLeft: '99px' }], 1000)\">Go</button>")))
         .route("/about", get(async || Html("<title>About</title><p>Since 1920")))
         .route("/frame", get(async || Html("<button onclick=\"this.textContent='Thanks'\">Accept cookies</button>")))
         .route("/order", get(async |RawQuery(query): RawQuery| Html(format!("<p>Got {}", query.unwrap()))));
@@ -309,4 +310,38 @@ async fn whoever_looks_on_sees_a_page_from_the_beginning() {
     };
     futures::future::join_all((0..8).map(|_| look())).await;
     browsers.stop().await;
+}
+
+#[tokio::test]
+async fn a_page_at_rest_is_sharp() {
+    if !Browsers::is_there() {
+        return;
+    }
+    let folder = tempfile::tempdir().unwrap();
+    let browsers = Browsers::new(folder.path().join("browser"), HERE);
+    let tab = browsers.tab(Uuid::now_v7()).await.unwrap();
+    let mut tab = tab.lock().await;
+    let (view, mut sights) = (tab.view(), tab.view().sights());
+    let _film = tokio::spawn(async move { view.film().await });
+    let mut frames = async |millis: u64| {
+        let mut frames = Vec::new();
+        let more = async {
+            while let Ok(sight) = sights.recv().await {
+                if let Sight::Frame(picture) = sight {
+                    frames.push(picture.starts_with(b"\x89PNG"));
+                }
+            }
+        };
+        let _ = tokio::time::timeout(std::time::Duration::from_millis(millis), more).await;
+        frames
+    };
+    tab.go_to(&(site().await + "dance")).await.unwrap();
+    let go = number(&tab.look().await.unwrap().text, "Go");
+    assert_eq!(frames(1500).await.last(), Some(&true));
+    // Nothing has changed since then, so nothing comes any more.
+    assert_eq!(frames(1500).await.len(), 0);
+    tab.act(&[Step::Click(go)]).await.unwrap();
+    let moving = frames(2000).await;
+    assert!(moving.iter().filter(|is_sharp| !**is_sharp).count() > 5, "{moving:?}");
+    assert_eq!(moving.last(), Some(&true));
 }
