@@ -7,15 +7,15 @@
 mod routes;
 mod words;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
-use hub_home::{Home, HomeError, PrivateHomes, changes::Deed};
+use hub_home::{Draft, Home, HomeError, Preview, PrivateHomes, changes::Deed};
 use hub_protocol::{
     Audience, Person, Role,
-    changes::{Change, Changes, Reverted, UndoneBy},
+    changes::{Change, ChangedThing, Changes, Reverted, UndoneBy},
 };
 use hub_vault::SignedInDevice;
-use jiff::{Timestamp, tz::TimeZone};
+use jiff::{Timestamp, civil::Date, tz::TimeZone};
 use uuid::Uuid;
 
 pub use routes::router;
@@ -140,7 +140,7 @@ impl History {
         let people: HashMap<Uuid, Person> =
             self.family.people().await?.into_iter().map(|person| (person.id, person)).collect();
         let rows: Vec<Vec<Row>> = parts.iter().map(|part| part.deed.rows.iter().map(Row::read).collect()).collect();
-        let names = self.names(homes, &rows).await?;
+        let names = names(homes, &rows).await?;
         let mut changes: Vec<Change> = Vec::new();
         for (Part { audience, deed }, rows) in parts.into_iter().zip(&rows) {
             let mut things = words::things(rows, &names, zone);
@@ -176,42 +176,6 @@ impl History {
         }
         changes.sort_by_key(|change| std::cmp::Reverse((change.at, change.id)));
         Ok(changes)
-    }
-
-    /// What everything is called that these rows mention. What is gone has the name it had in the end.
-    async fn names(&self, homes: &[(Audience, Home)], rows: &[Vec<Row>]) -> Result<Names> {
-        let mut missing: HashSet<Uuid> = rows.iter().flatten().flat_map(Row::mentions).collect();
-        let mut names = Names::default();
-        for (_, home) in homes {
-            let ids: Vec<Uuid> = missing.iter().copied().collect();
-            let mut connection = home.connection().await?;
-            let there: Vec<(Uuid, String, String)> =
-                sqlx::query_as("select id, kind, name from entities where id = any($1)")
-                    .bind(&ids)
-                    .fetch_all(&mut *connection)
-                    .await?;
-            drop(connection);
-            for (id, kind, name) in there {
-                missing.remove(&id);
-                names.of.insert(id, (kind, name));
-            }
-        }
-        if rows.iter().flatten().any(|row| row.table == "screens") {
-            for (_, home) in homes {
-                let first = "select distinct on (screen) id from screens order by screen, id";
-                names
-                    .first_versions
-                    .extend(sqlx::query_scalar::<_, Uuid>(first).fetch_all(&mut *home.connection().await?).await?);
-            }
-        }
-        for (_, home) in homes {
-            let ids: Vec<Uuid> = missing.iter().copied().collect();
-            for (id, kind, name) in home.names_of_deleted(&ids).await? {
-                missing.remove(&id);
-                names.of.insert(id, (kind, name));
-            }
-        }
-        Ok(names)
     }
 
     pub async fn undo(&self, viewer: Viewer, id: Uuid) -> Result<Reverted> {
@@ -257,4 +221,79 @@ impl History {
             true => Ok(Reverted { stayed }),
         }
     }
+}
+
+/// What a change is about that nobody has made yet.
+#[derive(Debug, Clone, Default)]
+pub struct Told {
+    /// What matters most comes first.
+    pub things: Vec<ChangedThing>,
+    /// How many there are besides those.
+    pub more: usize,
+    /// The days that it has to do with: those on which something is now, and those on which it would be.
+    pub days: Vec<Date>,
+}
+
+/// Says what a preview would change in one database. `homes` are all that the one who looks can see, because things have
+/// their names there.
+pub async fn told(homes: &[(Audience, Home)], draft: &Draft, preview: &Preview, zone: &TimeZone) -> Result<Told> {
+    let rows = [draft.changes().iter().map(Row::read).collect::<Vec<_>>()];
+    let (mut known, new) = futures::try_join!(names(homes, &rows), preview.shows(names(homes, &rows)))?;
+    known.of.extend(new.of);
+    known.first_versions.extend(new.first_versions);
+    let mut things = words::things(&rows[0], &known, zone);
+    let more = things.len().saturating_sub(THINGS);
+    things.truncate(THINGS);
+
+    let mut days: BTreeSet<Date> = rows[0].iter().flat_map(|row| row.days(zone)).collect();
+    // Whoever comes along to an event changes a row that does not say when it is.
+    let mentioned: Vec<Uuid> = rows[0].iter().flat_map(Row::mentions).collect();
+    for (_, home) in homes {
+        days.extend(preview.shows(days_of_events(home, &mentioned)).await?);
+    }
+    Ok(Told { things, more, days: days.into_iter().collect() })
+}
+
+async fn days_of_events(home: &Home, ids: &[Uuid]) -> Result<Vec<Date>> {
+    let days = "select to_jsonb(array[starts, ends]::date[]) from events where id = any($1)";
+    let mut connection = home.connection().await?;
+    let days: Vec<sqlx::types::Json<Vec<Date>>> =
+        sqlx::query_scalar(days).bind(ids).fetch_all(&mut *connection).await?;
+    Ok(days.into_iter().flat_map(|days| days.0).collect())
+}
+
+/// What everything is called that these rows mention. What is gone has the name it had in the end.
+async fn names(homes: &[(Audience, Home)], rows: &[Vec<Row>]) -> Result<Names> {
+    let mut missing: HashSet<Uuid> = rows.iter().flatten().flat_map(Row::mentions).collect();
+    let mut names = Names::default();
+    for (_, home) in homes {
+        let ids: Vec<Uuid> = missing.iter().copied().collect();
+        let mut connection = home.connection().await?;
+        let there: Vec<(Uuid, String, String)> =
+            sqlx::query_as("select id, kind, name from entities where id = any($1)")
+                .bind(&ids)
+                .fetch_all(&mut *connection)
+                .await?;
+        drop(connection);
+        for (id, kind, name) in there {
+            missing.remove(&id);
+            names.of.insert(id, (kind, name));
+        }
+    }
+    if rows.iter().flatten().any(|row| row.table == "screens") {
+        for (_, home) in homes {
+            let first = "select distinct on (screen) id from screens order by screen, id";
+            names
+                .first_versions
+                .extend(sqlx::query_scalar::<_, Uuid>(first).fetch_all(&mut *home.connection().await?).await?);
+        }
+    }
+    for (_, home) in homes {
+        let ids: Vec<Uuid> = missing.iter().copied().collect();
+        for (id, kind, name) in home.names_of_deleted(&ids).await? {
+            missing.remove(&id);
+            names.of.insert(id, (kind, name));
+        }
+    }
+    Ok(names)
 }

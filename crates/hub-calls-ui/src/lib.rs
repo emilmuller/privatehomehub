@@ -15,6 +15,7 @@ mod picture;
 mod quiet;
 mod ringing;
 mod settings;
+mod share;
 pub mod voice;
 mod window;
 

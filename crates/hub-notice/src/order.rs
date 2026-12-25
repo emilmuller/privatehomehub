@@ -33,11 +33,18 @@ impl Habit {
     }
 }
 
+impl Known {
+    /// Whether they have not said that they do not want to hear of it.
+    pub fn wants(&self, notice: &Notice) -> bool {
+        // Somebody who never wants to hear of batteries still has to hear of smoke, whatever its kind is called.
+        let is_wanted = notice.weight == Weight::Danger || !self.unwanted.contains(&notice.kind);
+        is_wanted && !self.waved_off.contains(&notice.id)
+    }
+}
+
 /// Leaves out what is not wanted and what was noticed twice, and puts the rest in order.
 pub fn arrange(mut notices: Vec<Notice>, known: &Known, now: Timestamp) -> Vec<Notice> {
-    // Somebody who never wants to hear of batteries still has to hear of smoke, whatever its kind is called.
-    let is_wanted = |notice: &Notice| notice.weight == Weight::Danger || !known.unwanted.contains(&notice.kind);
-    notices.retain(|notice| !known.waved_off.contains(&notice.id) && is_wanted(notice));
+    notices.retain(|notice| known.wants(notice));
     let is_tired_of = |notice: &Notice| known.habits.get(&notice.kind).is_some_and(|habit| habit.is_tired_of_it());
     for notice in &mut notices {
         if notice.weight == Weight::Matters && is_tired_of(notice) {

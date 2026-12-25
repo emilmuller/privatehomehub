@@ -17,7 +17,7 @@ use serde_json::Value;
 use sqlx::{AssertSqlSafe, FromRow, PgConnection, PgExecutor, PgPool, types::Json};
 use uuid::Uuid;
 
-use crate::{secrecy::Secrecy, tools};
+use crate::{previews::Planned, secrecy::Secrecy, tools};
 
 type Result<T> = sqlx::Result<T>;
 
@@ -733,6 +733,24 @@ impl Books {
             .execute(&self.pool)
             .await?;
         Ok(())
+    }
+
+    /// Shows somebody what this call would do, and keeps the changes until they have decided.
+    pub async fn call_shows(&self, id: Uuid, preview: &WaitsFor, planned: &Planned) -> Result<()> {
+        sqlx::query("update calls set state = 'waiting', waits_for = $2, planned = $3, answer = null where id = $1")
+            .bind(id)
+            .bind(Json(preview))
+            .bind(Json(planned))
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    /// The changes that somebody sees in a preview, or saw a moment ago.
+    pub async fn planned(&self, id: Uuid) -> Result<Option<Planned>> {
+        let planned: Option<Option<Json<Planned>>> =
+            sqlx::query_scalar("select planned from calls where id = $1").bind(id).fetch_optional(&self.pool).await?;
+        Ok(planned.flatten().map(|planned| planned.0))
     }
 
     pub async fn call_done(&self, id: Uuid, output: &str, failed: bool, extras: &Extras) -> Result<()> {

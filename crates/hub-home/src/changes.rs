@@ -277,7 +277,7 @@ pub(crate) async fn leave_out(connection: &mut PgConnection, tables: &[&str]) ->
 
 /// When a row was changed, and how often, says nothing about what somebody wanted. Without this, nobody could undo the new
 /// name of something after its color has changed.
-fn without_stamps(change: Change) -> Change {
+pub(crate) fn without_stamps(change: Change) -> Change {
     let row = |text: &Option<String>| serde_json::from_str::<Map<String, Value>>(text.as_deref()?).ok();
     let (Some(mut was), Some(mut became)) = (row(&change.was), row(&change.became)) else { return change };
     let count = |row: &Map<String, Value>| row.get("version").and_then(Value::as_i64);
