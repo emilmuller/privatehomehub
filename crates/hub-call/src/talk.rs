@@ -11,6 +11,7 @@ use std::{
 };
 
 use hub_sound::{FRAME, Frame, SILENCE, Stereo, Wanted};
+use hub_video::Coding;
 
 use crate::{
     Result,
@@ -30,7 +31,22 @@ pub struct Picture {
     pub at: Duration,
     /// How many pictures back the one is that it builds on, or zero if it needs no other.
     pub back: u8,
+    pub coding: Coding,
     pub data: Vec<u8>,
+}
+
+impl Picture {
+    /// What is sealed: the picture, and behind it how it is compressed. Another way can begin with any picture.
+    fn pack(self) -> Vec<u8> {
+        let mut data = self.data;
+        data.push(self.coding as u8);
+        data
+    }
+
+    fn unpack(at: Duration, back: u8, mut data: Vec<u8>) -> Option<Self> {
+        let coding = Coding::from_number(data.pop()?);
+        Some(Self { at, back, coding, data })
+    }
 }
 
 /// What a call wants done, or tells.
@@ -444,7 +460,7 @@ impl Talk {
     }
 
     /// Sends a picture of the camera or the screen.
-    pub fn picture(&mut self, now: Instant, kind: Kind, picture: &Picture) -> Result<()> {
+    pub fn picture(&mut self, now: Instant, kind: Kind, picture: Picture) -> Result<()> {
         if !self.connected {
             return Ok(());
         }
@@ -452,8 +468,9 @@ impl Talk {
         let stream = Stream { part: self.me, kind };
         let new = || Showed { sealer: Sealer::new(stream, &self.key), sent: Sent::default() };
         let showed = self.showing.entry(kind).or_insert_with(new);
-        let (number, sealed) = showed.sealer.seal(&picture.data, Label { time, back: picture.back })?;
-        let pieces: Vec<_> = pieces::cut(number, picture.back, &sealed).collect();
+        let back = picture.back;
+        let (number, sealed) = showed.sealer.seal(&picture.pack(), Label { time, back })?;
+        let pieces: Vec<_> = pieces::cut(number, back, &sealed).collect();
         for (index, piece) in pieces.iter().enumerate() {
             self.line.send(now, lane(kind), time, index + 1 == pieces.len(), piece.clone());
         }
@@ -635,13 +652,15 @@ impl Talk {
             let lane = Lane { whose, ..lane(kind) };
             while let Some(sealed) = watching.gathering.next(now, patience) {
                 let label = Label { time: sealed.time, back: sealed.back };
-                match watching.opener.open(&sealed.data, label) {
-                    Ok((number, data)) if number as u16 == sealed.number => {
-                        let at = Duration::from_micros(u64::from(sealed.time) * 1_000_000 / PICTURES);
+                let at = Duration::from_micros(u64::from(sealed.time) * 1_000_000 / PICTURES);
+                let opened = watching.opener.open(&sealed.data, label).ok();
+                let opened = opened.filter(|(number, _)| *number as u16 == sealed.number);
+                match opened.and_then(|(_, data)| Picture::unpack(at, sealed.back, data)) {
+                    Some(picture) => {
                         let shown = watching.moments.next(now, at, waits);
-                        return Some(Event::Picture(whose, kind, Picture { at, back: sealed.back, data }, shown));
+                        return Some(Event::Picture(whose, kind, picture, shown));
                     }
-                    _ => watching.gathering.broken(),
+                    None => watching.gathering.broken(),
                 }
             }
             let tail = self.line.tail(now, lane);

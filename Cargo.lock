@@ -7823,6 +7823,7 @@ dependencies = [
  "hub-relay",
  "hub-sockets",
  "hub-sound",
+ "hub-video",
  "iroh",
  "iroh-relay",
  "jiff 1.1.1",
