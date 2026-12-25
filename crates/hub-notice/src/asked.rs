@@ -1,5 +1,5 @@
 use hub_web::{ApiError, SignedIn};
-use jiff::{Timestamp, ToSpan, civil::Date, fmt::strtime, tz::TimeZone};
+use jiff::{SignedDuration, Timestamp, ToSpan, civil::Date, fmt::strtime, tz::TimeZone};
 use serde::Deserialize;
 use uuid::Uuid;
 
@@ -28,6 +28,9 @@ pub struct Here {
 fn yes() -> bool {
     true
 }
+
+/// What goes on past midnight still belongs to the evening before, for this long.
+pub const NIGHT: SignedDuration = SignedDuration::from_hours(6);
 
 impl Here {
     pub fn asked(&self, me: &SignedIn) -> Result<Asked, ApiError> {
@@ -75,6 +78,17 @@ impl Asked {
         format!("{} at {}", first.chain(letters).collect::<String>(), self.clock(moment))
     }
 
+    /// When something ends that is on during this day, for after `until`: `17:45`, or `Friday at 16:00` if it goes on
+    /// longer than the night after.
+    pub fn end(&self, moment: Timestamp, day: Date) -> String {
+        let midnight = hub_dates::day_start(day.saturating_add(1.day()), &self.zone);
+        if moment <= midnight.saturating_add(NIGHT).unwrap_or(moment) {
+            return self.clock(moment);
+        }
+        let day = self.on(self.day_of(moment));
+        format!("{} at {}", day.strip_prefix("on ").unwrap_or(&day), self.clock(moment))
+    }
+
     /// The moment so many hours from now.
     pub fn hours_ahead(&self, hours: i64) -> Timestamp {
         self.now.saturating_add(hours.hours()).unwrap_or(Timestamp::MAX)
@@ -93,6 +107,11 @@ mod tests {
         assert_eq!(asked.at("2026-12-24T15:30:00Z".parse().unwrap()), "Today at 16:30");
         assert_eq!(asked.at("2026-12-28T08:00:00Z".parse().unwrap()), "Monday at 09:00");
         assert_eq!(asked.on("2027-01-04".parse().unwrap()), "on 4 January");
+        let ends = |moment: &str| asked.end(moment.parse().unwrap(), asked.today());
+        assert_eq!(ends("2026-12-24T16:45:00Z"), "17:45");
+        assert_eq!(ends("2026-12-25T01:00:00Z"), "02:00", "a party goes on past midnight");
+        assert_eq!(ends("2026-12-25T15:00:00Z"), "tomorrow at 16:00");
+        assert_eq!(ends("2026-12-28T15:00:00Z"), "Monday at 16:00");
         let asked = Asked { clock_24: false, ..asked };
         assert_eq!(asked.at("2026-12-25T08:00:00Z".parse().unwrap()), "Tomorrow at 9 am");
     }
