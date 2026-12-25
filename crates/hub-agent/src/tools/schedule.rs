@@ -263,7 +263,7 @@ pub struct ListInput {}
 /// go to the model that was chosen for tasks.
 fn stays_at_home(work: &Work) -> Option<String> {
     let model = work.talk.shown.model.clone();
-    model.filter(|name| work.account.hub.settings.is_at_home(name))
+    model.filter(|name| work.account.is_at_home(name))
 }
 
 pub struct ListSchedules;

@@ -380,6 +380,7 @@ impl Hub {
             calendars: calendars.clone(),
             index: index.clone(),
             live: live.clone(),
+            journal: journal.clone(),
             contacts: contacts.clone(),
             sorter: mail_reader(agents.clone(), databases.vault.clone(), true),
             writer: mail_reader(agents.clone(), databases.vault.clone(), false),

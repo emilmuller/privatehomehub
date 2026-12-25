@@ -906,7 +906,7 @@ pub fn most(model: &Model, after_a_pause: bool) -> usize {
 
 /// Replaces the older part of a conversation by notes. None when there is nothing to leave out.
 pub async fn summarise(hub: &Shared, who: &Candidate, path: &[Entry]) -> hub_ai::Result<Option<(Body, Reply)>> {
-    let (model, _) = who;
+    let model = &who.model;
     const KEEP: usize = 20_000;
     let keep = KEEP.min(room(model) / 4);
     let start = path.iter().rposition(|entry| matches!(entry.body, Body::Summary { .. }));

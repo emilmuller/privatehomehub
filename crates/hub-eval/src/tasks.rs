@@ -546,17 +546,17 @@ async fn adds_up_electricity(world: &mut World) -> anyhow::Result<()> {
 async fn tidies_duplicates(world: &mut World) -> anyhow::Result<()> {
     world
         .in_home(
-            "create table contacts (id uuid primary key default uuidv7(), name text, phone text, note text);
-             insert into contacts (name, phone, note) values
+            "create table phone_list (id uuid primary key default uuidv7(), name text, phone text, note text);
+             insert into phone_list (name, phone, note) values
              ('Kari Berg', '+47 912 34 567', 'plumber'), ('kari berg', '91234567', 'came in March'),
              ('Per Lund', '+47 400 11 222', 'electrician'), ('Per Lund', null, 'electrician'),
              ('Per Lund', '+47 988 77 666', 'neighbour at number 12'),
              ('Dr. Dahl', '+47 22 33 44 55', 'dentist'), ('Dahl, tannlege', '22334455', 'dentist, closed on Fridays');",
         )
         .await?;
-    world.ask("Our contacts are a mess, some are in there twice. Can you clean that up?").await?;
+    world.ask("Our phone list is a mess, some are in there twice. Can you clean that up?").await?;
     let tables = world.home_tables().await?;
-    let contacts = tables.get("public.contacts").cloned().unwrap_or_default();
+    let contacts = tables.get("public.phone_list").cloned().unwrap_or_default();
     let text = contacts.iter().map(Value::to_string).collect::<Vec<_>>().join("\n").to_lowercase();
     world.check_saw("one of each is left", contacts.len() == 4, &text);
     world.check_saw("both people called Per Lund are there", text.matches("per lund").count() == 2, &text);
@@ -717,8 +717,8 @@ fn fill_in(form: &Form, text: &str) -> anyhow::Result<Value> {
 async fn builds_a_screen(world: &mut World) -> anyhow::Result<()> {
     let answer = world
         .ask(
-            "We always forget which library books we have at home. Put something into our app where all of us can add \
-             books and tick them off once they are back at the library.",
+            "We always forget which library books we have at home. I'd like a page just for that in our app, where all of \
+             us can add books and tick them off once they are back at the library.",
         )
         .await?;
     world.check_plain(&answer, 700);

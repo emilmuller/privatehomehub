@@ -77,6 +77,20 @@ impl MailPage {
         cx.notify();
     }
 
+    /// To one of them from somewhere else in the app. The list may not have it yet.
+    pub fn go_to_draft(&mut self, draft: Draft, window: &mut Window, cx: &mut Context<Self>) {
+        let is_leaving = matches!(draft.state, DraftState::Waiting { .. } | DraftState::Sending);
+        self.go_to(if is_leaving { Here::Scheduled } else { Here::Drafts }, self.mailbox, window, cx);
+        if !is_leaving {
+            return self.write(draft, false, window, cx);
+        }
+        if let Some(thread) = draft.thread {
+            self.show(thread, window, cx);
+        }
+        (self.waiting, self.anchor) = (Some(draft.id), Some(draft.id));
+        cx.notify();
+    }
+
     /// Into the text of what is open.
     pub(super) fn begin_typing(&self, window: &mut Window, cx: &mut Context<Self>) {
         let answer = || self.open.as_ref().and_then(|open| open.read(cx).answer.clone());

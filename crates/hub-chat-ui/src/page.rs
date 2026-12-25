@@ -37,7 +37,7 @@ use crate::{
     motion::{quick, smooth},
     preview::Preview,
     project::{self, Folder},
-    setup::Setup,
+    setup::{self, Setup},
     tasks::ShowChat,
     timeline::Timeline,
     transcript::{Transcript, message},
@@ -608,8 +608,8 @@ impl Page {
         composer
     }
 
-    fn set_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let setup = cx.new(|cx| Setup::new(false, window, cx));
+    fn set_up(&mut self, cx: &mut Context<Self>) {
+        let setup = cx.new(|cx| Setup::new(setup::Place::Welcome, cx));
         cx.subscribe(&setup, |this, _, _, cx| {
             this.setup = None;
             this.assistant.update(cx, |assistant, cx| assistant.load(cx));
@@ -702,7 +702,7 @@ impl Render for Page {
         let pane = div().relative().size_full().flex().flex_col().bg(style.colors.pane);
         let status = self.assistant.read(cx).status_now().clone();
         match &status {
-            Loaded::Ready(status) if !status.ready && self.setup.is_none() => self.set_up(window, cx),
+            Loaded::Ready(status) if !status.ready && self.setup.is_none() => self.set_up(cx),
             Loaded::Ready(_) => {}
             other => {
                 let waiting = other.show(cx, |_| div().into_any_element());
