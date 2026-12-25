@@ -2,7 +2,7 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, div, px};
-use hub_client::protocol::ai::{AiProvider, AiSettings};
+use hub_client::protocol::ai::{AiProvider, AiSettings, AiSpending, AiUse};
 use hub_ui::{ActiveStyle, Card, Choice, StyledText};
 
 use super::Setup;
@@ -12,6 +12,23 @@ const ALLOWANCES: [(u64, &str); 4] = [(0, "None"), (500_000, "Low"), (2_000_000,
 
 /// How many dollars the AI may cost in a month.
 const LIMITS: [Option<u32>; 7] = [Some(5), Some(10), Some(20), Some(50), Some(100), Some(200), None];
+
+/// What most of it went to, such as `Messages $1.20 · Wiki $0.40`. Nothing before there is anything to tell apart.
+fn what_for(spending: &AiSpending) -> Option<String> {
+    let name = |what: &AiUse| match what {
+        AiUse::Assistant => "Assistant",
+        AiUse::Messages => "Messages",
+        AiUse::Tasks => "Scheduled tasks",
+        AiUse::Suggestions => "Suggestions",
+        AiUse::Wiki => "Wiki",
+        AiUse::Reading => "Email and documents",
+        AiUse::Other => "Other",
+    };
+    let mut uses: Vec<_> = spending.uses.iter().filter(|(_, dollars)| **dollars >= 0.01).collect();
+    uses.sort_by(|one, other| other.1.total_cmp(one.1));
+    let words: Vec<_> = uses.iter().map(|(what, dollars)| format!("{} ${dollars:.2}", name(what))).collect();
+    (words.len() > 1).then(|| words.join(" · "))
+}
 
 impl Setup {
     /// What it has cost, and how much it may. Nothing to see when all models run at home.
@@ -71,7 +88,13 @@ impl Setup {
                         .gap(px(6.))
                         .child(div().text_strong(&style).child(format!("About ${spent:.2} this month")))
                         .children(bar)
-                        .child(div().text_caption(&style).child(words)),
+                        .child(div().text_caption(&style).child(words))
+                        .children(
+                            self.spending
+                                .ready()
+                                .and_then(what_for)
+                                .map(|words| div().text_caption(&style).text_color(c.text_secondary).child(words)),
+                        ),
                 )
                 .child(choice),
         );
