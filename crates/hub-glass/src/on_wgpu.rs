@@ -33,7 +33,12 @@ pub struct Painter {
     tools: Option<Tools>,
     pictures: Option<Pictures>,
     panes: Vec<Pane>,
+    /// So many frames ago somebody last looked at the pictures.
+    unused: u32,
 }
+
+/// The pictures of a large window take some memory, so they go when nothing looked at them for so many frames.
+const KEEPS: u32 = 300;
 
 impl Painter {
     /// Looks at what is behind these panes. The result is for [`Self::paint`], or `None` if there is nothing to paint.
@@ -45,15 +50,16 @@ impl Painter {
         target: Target,
         panes: &[Pane],
     ) -> Option<Range<u32>> {
-        if !window.usage().contains(wgpu::TextureUsages::COPY_SRC) {
+        let first = self.panes.len();
+        let room = Room::new((window.width(), window.height()));
+        let can_look = window.usage().contains(wgpu::TextureUsages::COPY_SRC);
+        let more = panes.iter().take(PANES as usize - first);
+        self.panes.extend(more.map(|pane| room.place(if can_look { *pane } else { pane.solid() })));
+        let panes = first as u32..self.panes.len() as u32;
+        if panes.start == panes.end {
             return None;
         }
-        let first = self.panes.len();
-        let panes = &panes[..panes.len().min(PANES as usize - first)];
-        let size = (window.width(), window.height());
-        let room = Room::new(size);
-        let parts = room.parts(panes);
-        let (of_window, halves) = parts.split_first()?;
+        let parts = room.parts(&self.panes[first..]);
 
         let tools = match &mut self.tools {
             Some(tools) if tools.is_for(device, target) => tools,
@@ -62,6 +68,8 @@ impl Painter {
                 tools.insert(Tools::new(device, target))
             }
         };
+        let Some((of_window, halves)) = parts.split_first() else { return Some(panes) };
+        self.unused = 0;
         let pictures = match &mut self.pictures {
             Some(pictures) if pictures.room == room => pictures,
             pictures => pictures.insert(Pictures::new(device, tools, room)),
@@ -80,16 +88,16 @@ impl Painter {
         for (at, parts) in halves.iter().enumerate() {
             pictures.halve(at, parts, tools, encoder);
         }
-        self.panes.extend(panes.iter().map(|pane| room.place(*pane)));
-        Some(first as u32..self.panes.len() as u32)
+        Some(panes)
     }
 
     /// Paints panes that [`Self::look`] has looked behind. Changes the pipeline and the bind group 0 of the pass.
     pub fn paint(&self, pass: &mut wgpu::RenderPass<'_>, panes: Range<u32>) {
-        let (Some(tools), Some(pictures)) = (&self.tools, &self.pictures) else { return };
+        let Some(tools) = &self.tools else { return };
+        let looks = self.pictures.as_ref().map_or(&tools.nothing, |pictures| &pictures.glass);
         pass.set_pipeline(&tools.glass);
         for pane in panes {
-            pass.set_bind_group(0, &pictures.glass, &[pane * tools.stride]);
+            pass.set_bind_group(0, looks, &[pane * tools.stride]);
             pass.draw(0..4, 0..1);
         }
     }
@@ -105,6 +113,10 @@ impl Painter {
             queue.write_buffer(&tools.panes, 0, &bytes);
         }
         self.panes.clear();
+        self.unused = self.unused.saturating_add(1);
+        if self.unused > KEEPS {
+            self.pictures = None;
+        }
     }
 }
 
@@ -119,6 +131,8 @@ struct Tools {
     glass: wgpu::RenderPipeline,
     smoothly: wgpu::Sampler,
     panes: wgpu::Buffer,
+    /// For panes that nobody sees through.
+    nothing: wgpu::BindGroup,
     /// How far it is from one pane to the next in `panes`.
     stride: u32,
 }
@@ -204,6 +218,20 @@ impl Tools {
             bias: Default::default(),
         });
         let stride = (size_of::<Pane>() as u32).next_multiple_of(device.limits().min_uniform_buffer_offset_alignment);
+        let smoothly = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("glass"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        let panes = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("panes of glass"),
+            size: u64::from(stride) * PANES,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let blank = picture(device, (1, 1), 1, LIGHT, wgpu::TextureUsages::empty()).create_view(&Default::default());
+        let nothing = looks_at(device, &looking, &panes, [&blank, &blank], &smoothly);
         Self {
             first_half: half("first_half"),
             next_half: half("next_half"),
@@ -216,18 +244,9 @@ impl Tools {
                 depth,
                 wgpu::PrimitiveTopology::TriangleStrip,
             ),
-            smoothly: device.create_sampler(&wgpu::SamplerDescriptor {
-                label: Some("glass"),
-                mag_filter: wgpu::FilterMode::Linear,
-                min_filter: wgpu::FilterMode::Linear,
-                ..Default::default()
-            }),
-            panes: device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("panes of glass"),
-                size: u64::from(stride) * PANES,
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            }),
+            smoothly,
+            panes,
+            nothing,
             device: device.clone(),
             target,
             halving,
@@ -235,6 +254,52 @@ impl Tools {
             stride,
         }
     }
+}
+
+fn picture(
+    device: &wgpu::Device,
+    (width, height): (u32, u32),
+    mip_level_count: u32,
+    format: wgpu::TextureFormat,
+    usage: wgpu::TextureUsages,
+) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("behind glass"),
+        size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+        mip_level_count,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: usage | wgpu::TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    })
+}
+
+fn entry(binding: u32, resource: wgpu::BindingResource<'_>) -> wgpu::BindGroupEntry<'_> {
+    wgpu::BindGroupEntry { binding, resource }
+}
+
+/// What a pane needs: the panes, the pictures of what is behind them, sharp and soft, and how to look at those.
+fn looks_at(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    panes: &wgpu::Buffer,
+    [sharp, soft]: [&wgpu::TextureView; 2],
+    smoothly: &wgpu::Sampler,
+) -> wgpu::BindGroup {
+    let size = wgpu::BufferSize::new(size_of::<Pane>() as u64);
+    let pane = wgpu::BufferBinding { buffer: panes, offset: 0, size };
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("behind glass"),
+        layout,
+        entries: &[
+            entry(0, wgpu::BindingResource::Buffer(pane)),
+            entry(1, wgpu::BindingResource::TextureView(sharp)),
+            entry(2, wgpu::BindingResource::TextureView(soft)),
+            entry(3, wgpu::BindingResource::Sampler(smoothly)),
+        ],
+    })
 }
 
 /// What is behind the glass, for a window of one size.
@@ -248,22 +313,9 @@ struct Pictures {
 
 impl Pictures {
     fn new(device: &wgpu::Device, tools: &Tools, room: Room) -> Self {
-        let texture = |(width, height), mip_level_count, format, usage| {
-            device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("behind glass"),
-                size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
-                mip_level_count,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format,
-                usage: usage | wgpu::TextureUsages::TEXTURE_BINDING,
-                view_formats: &[],
-                texture_binding_view_dimension: None,
-            })
-        };
         let half = (room.whole.0 / 2, room.whole.1 / 2);
-        let sharp = texture(room.window, 1, tools.target.format, wgpu::TextureUsages::COPY_DST);
-        let soft = texture(half, HALVES as u32, LIGHT, wgpu::TextureUsages::RENDER_ATTACHMENT);
+        let sharp = picture(device, room.window, 1, tools.target.format, wgpu::TextureUsages::COPY_DST);
+        let soft = picture(device, half, HALVES as u32, LIGHT, wgpu::TextureUsages::RENDER_ATTACHMENT);
         let (sharp_view, soft_view) = (sharp.create_view(&Default::default()), soft.create_view(&Default::default()));
         let views: Vec<_> = (0..HALVES as u32)
             .map(|level| {
@@ -274,30 +326,7 @@ impl Pictures {
                 })
             })
             .collect();
-        let group = |layout, entries: &[wgpu::BindGroupEntry<'_>]| {
-            device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("behind glass"), layout, entries })
-        };
-        fn entry(binding: u32, resource: wgpu::BindingResource<'_>) -> wgpu::BindGroupEntry<'_> {
-            wgpu::BindGroupEntry { binding, resource }
-        }
-        let view = |view| wgpu::BindingResource::TextureView(view);
-        let sampler = wgpu::BindingResource::Sampler(&tools.smoothly);
-        let glass = group(
-            &tools.looking,
-            &[
-                entry(
-                    0,
-                    wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                        buffer: &tools.panes,
-                        offset: 0,
-                        size: wgpu::BufferSize::new(size_of::<Pane>() as u64),
-                    }),
-                ),
-                entry(1, view(&sharp_view)),
-                entry(2, view(&soft_view)),
-                entry(3, sampler.clone()),
-            ],
-        );
+        let glass = looks_at(device, &tools.looking, &tools.panes, [&sharp_view, &soft_view], &tools.smoothly);
         let groups: Vec<_> = (0..HALVES)
             .map(|at| {
                 let step: Step = room.step(at + 1);
@@ -307,10 +336,15 @@ impl Pictures {
                     usage: wgpu::BufferUsages::UNIFORM,
                 });
                 let before = if at == 0 { &sharp_view } else { &views[at - 1] };
-                group(
-                    &tools.halving,
-                    &[entry(0, step.as_entire_binding()), entry(1, view(before)), entry(2, sampler.clone())],
-                )
+                device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("half as large"),
+                    layout: &tools.halving,
+                    entries: &[
+                        entry(0, step.as_entire_binding()),
+                        entry(1, wgpu::BindingResource::TextureView(before)),
+                        entry(2, wgpu::BindingResource::Sampler(&tools.smoothly)),
+                    ],
+                })
             })
             .collect();
         Self { room, sharp, halves: views.into_iter().zip(groups).collect(), glass }

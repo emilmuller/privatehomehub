@@ -4,7 +4,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyView, Context, Window, div, px};
 use hub_app::{InTab, Section};
 use hub_ui::{
-    ActiveStyle, Icon, Platform, Scrolls, StyledText, page_bounds, side_heading, side_item, turns, wide,
+    ActiveStyle, Icon, Platform, Scrolls, StyledText, page_bounds, side_heading, side_item, side_panel, turns, wide,
     window_menu_button,
 };
 
@@ -42,7 +42,6 @@ impl Settings {
 impl Render for Settings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
-        let c = &style.colors;
         let groups = SETTINGS_FOR.iter().filter_map(|(name, all)| {
             let known: Vec<_> = all.iter().filter(|section| section.is_for_me(cx)).collect();
             let lines: Vec<_> = known.into_iter().map(|section| self.line(section, cx)).collect();
@@ -56,41 +55,39 @@ impl Render for Settings {
             .flex()
             .size_full()
             .child(
-                div()
-                    .relative()
-                    .flex()
-                    .flex_col()
-                    .flex_none()
-                    .w(wide(LIST))
-                    .h_full()
-                    .bg(c.side)
-                    .border_r_1()
-                    .border_color(c.divider)
-                    .child(
-                        div()
-                            .relative()
-                            .flex()
-                            .flex_none()
-                            .items_center()
-                            .h(style.metrics.title_bar_height)
-                            .gap(px(6.))
-                            .px(px(9.))
-                            .child(hub_ui::drag_area())
-                            .children(menu)
-                            .when(!mac, |this| this.child(div().relative().text_subtitle(&style).child("Settings"))),
-                    )
-                    .child(
-                        div()
-                            .id("settings-list")
-                            .flex()
-                            .flex_col()
-                            .flex_1()
-                            .min_h_0()
-                            .scrolls()
-                            .px(px(8.))
-                            .pb(px(12.))
-                            .children(groups),
-                    ),
+                div().flex_none().w(wide(LIST)).h_full().py(px(8.)).pl(px(8.)).child(side_panel(
+                    div()
+                        .size_full()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .relative()
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .h(style.metrics.title_bar_height)
+                                .gap(px(6.))
+                                .px(px(9.))
+                                .child(hub_ui::drag_area())
+                                .children(menu)
+                                .when(!mac, |this| {
+                                    this.child(div().relative().text_subtitle(&style).child("Settings"))
+                                }),
+                        )
+                        .child(
+                            div()
+                                .id("settings-list")
+                                .flex()
+                                .flex_col()
+                                .flex_1()
+                                .min_h_0()
+                                .scrolls()
+                                .px(px(8.))
+                                .pb(px(12.))
+                                .children(groups),
+                        ),
+                )),
             )
             .child(div().flex_1().min_w_0().h_full().child(turns("setting", self.page.clone(), window, cx)))
     }

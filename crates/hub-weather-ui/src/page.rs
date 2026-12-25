@@ -602,11 +602,6 @@ impl Render for WeatherPage {
         // The sky goes on behind the list, unless that opens like a menu.
         let list = self.list(&all, sky.is_some() && !list_folds(window, cx), window, cx);
         let whole = with_list(list, page, AfterClick::Goes, window, cx);
-        div()
-            .relative()
-            .size_full()
-            .bg(cx.style().colors.pane)
-            .children(sky.map(|sky| div().absolute().inset_0().child(sky)))
-            .child(whole)
+        div().relative().size_full().children(sky.map(|sky| div().absolute().inset_0().child(sky))).child(whole)
     }
 }

@@ -463,7 +463,7 @@ impl Render for Person {
             true => toolbar.inner().places(HomePeople::name(self.id, cx).unwrap_or(PEOPLE.name).to_owned()),
             false => toolbar,
         };
-        div().size_full().flex().flex_col().bg(style.colors.pane).child(toolbar).child(
+        div().size_full().flex().flex_col().child(toolbar).child(
             div()
                 .id("person")
                 .flex_1()

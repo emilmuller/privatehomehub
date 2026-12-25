@@ -56,7 +56,8 @@ mod tests {
     #[test]
     fn the_app_is_unpacked_and_installs_itself() {
         let folder = tempfile::tempdir().unwrap();
-        let (app, package, heard) = (folder.path().join(APP), folder.path().join("package"), folder.path().join("heard"));
+        let (app, package, heard) =
+            (folder.path().join(APP), folder.path().join("package"), folder.path().join("heard"));
         fs::write(&app, format!("#!/bin/sh\necho \"$@\" > '{}'\n", heard.display())).unwrap();
         fs::set_permissions(&app, fs::Permissions::from_mode(0o755)).unwrap();
         hub_release::pack(&[&app], &package).unwrap();

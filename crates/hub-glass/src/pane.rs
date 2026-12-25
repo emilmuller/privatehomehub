@@ -10,6 +10,9 @@ use crate::blur::halved;
 /// blue and alpha from 0 to 1, not multiplied with each other.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Glass {
+    /// Whether one can see through it. If not, there is only its tint, with the light on its edge and its shadow, and
+    /// nobody has to look at what is behind it. That costs next to nothing, however large the pane is.
+    pub sees_through: bool,
     /// Pixels for each unit of length, for lines that are as thin on every screen.
     pub unit: f32,
     /// The radius of each corner: upper left, upper right, lower right, lower left.
@@ -117,9 +120,24 @@ impl Pane {
             shadow: [down, blur.max(0.001), dark, glass.outline],
             light: [at[0], at[1], reach, bright],
             glow: [color[0], color[1], color[2], opacity],
-            unit: [glass.unit, 0., 0., 0.],
+            unit: [glass.unit, if glass.sees_through { 0. } else { 1. }, 0., 0.],
             room: [0.; 4],
         }
+    }
+
+    pub(crate) fn sees_through(&self) -> bool {
+        self.unit[1] == 0.
+    }
+
+    /// The same where nobody can look at what is behind it.
+    pub(crate) fn solid(mut self) -> Self {
+        if self.sees_through() {
+            let share = self.tint[3];
+            self.tint = std::array::from_fn(|i| self.ground[i] + (self.tint[i] - self.ground[i]) * share);
+            self.tint[3] = 1.;
+            self.unit[1] = 1.;
+        }
+        self
     }
 
     /// How many times what is behind has to be halved for this pane.
@@ -132,12 +150,7 @@ impl Pane {
         let ([left, top, right, bottom], clip) = (self.place, self.clip);
         // Taking colours apart looks a little further than the glass is large.
         let over = self.edge[1] * self.edge[2] + 1.;
-        [
-            left.max(clip[0]) - over,
-            top.max(clip[1]) - over,
-            right.min(clip[2]) + over,
-            bottom.min(clip[3]) + over,
-        ]
+        [left.max(clip[0]) - over, top.max(clip[1]) - over, right.min(clip[2]) + over, bottom.min(clip[3]) + over]
     }
 }
 

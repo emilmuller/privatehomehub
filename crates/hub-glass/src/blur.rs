@@ -112,10 +112,10 @@ impl Room {
     }
 
     /// Which parts of the window and of each of its halves are needed for these panes. The first ones are of the window,
-    /// which has to be copied, and the others are to be halved in this order. It is empty if the panes are outside.
+    /// which has to be copied, and the others are to be halved in this order. It is empty if there is nothing to look at.
     pub fn parts(&self, panes: &[Pane]) -> Vec<Vec<Part>> {
         let halves = panes.iter().map(Pane::halves).max().unwrap_or(0).min(HALVES);
-        let seen = panes.iter().filter_map(|pane| {
+        let seen = panes.iter().filter(|pane| pane.sees_through()).filter_map(|pane| {
             let [left, top, right, bottom] = pane.sees();
             let (wide, high) = (self.window.0 as f32, self.window.1 as f32);
             let (left, top) = (left.floor().clamp(0., wide) as u32, top.floor().clamp(0., high) as u32);
@@ -177,6 +177,7 @@ mod tests {
 
     fn pane(place: [f32; 4], blur: f32) -> Pane {
         let glass = Glass {
+            sees_through: true,
             unit: 1.,
             corners: [8.; 4],
             blur,

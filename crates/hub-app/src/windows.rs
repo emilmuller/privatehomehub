@@ -21,10 +21,10 @@ use gpui_kit::{
     size,
 };
 use hub_ui::{
-    ActiveStyle, Arranged, Arrival, Button, Faces, Follows, Icon, Picked, Sign, Style, StyledText, app_window_options,
-    drag_area, face_icon, forget_window, glides, has_material, high, keep_on_top, mark_windows, menu_layer, open_menu,
-    progress_ring, set_arranged, set_corner, set_rail, set_strip, set_title, set_window_face, set_window_icon,
-    show_window_menu, smooth, turns, window_buttons, window_menu_arrow,
+    ActiveStyle, Arranged, Arrival, Button, Faces, Follows, Icon, OnGlass, Picked, Sign, Style, StyledText,
+    app_window_options, drag_area, face_icon, forget_window, glass, glides, ground, high, keep_on_top, mark_windows,
+    menu_layer, open_menu, panel, progress_ring, set_arranged, set_corner, set_rail, set_strip, set_title,
+    set_window_face, set_window_icon, show_window_menu, smooth, turns, window_buttons, window_menu_arrow,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -51,7 +51,8 @@ fn mark() -> Option<SharedString> {
 }
 
 /// How high the row of tabs is.
-const STRIP: Pixels = px(40.);
+const STRIP: Pixels = px(42.);
+const TAB_RADIUS: Pixels = px(9.);
 /// How many closed tabs and windows can come back.
 const CLOSED: usize = 20;
 
@@ -1331,10 +1332,11 @@ impl HubWindow {
             .gap(px(8.))
             .pl(px(10.))
             .pr(px(4.))
-            .rounded_t(px(8.))
+            .rounded(TAB_RADIUS)
             .text_body(&style)
             .map(|this| match is_active {
-                true => this.bg(c.pane),
+                // It floats like the lists below it, and is brighter than they are.
+                true => this.child(panel(TAB_RADIUS).tinted(c.in_front)),
                 false => this.text_color(c.text_secondary).hover(|this| this.bg(c.subtle_hover)),
             })
             .on_mouse_down(
@@ -1372,14 +1374,15 @@ impl HubWindow {
                 let at = this.tabs.iter().position(|tab| tab.id == id).unwrap_or_default();
                 this.dropped(at, window, cx);
             }))
-            .child(div().flex_none().child(tab.sign.small()))
-            .child(div().flex_1().min_w_0().truncate().children(has_name.then(|| tab.title.clone())))
+            .child(div().relative().flex_none().child(tab.sign.small()))
+            .child(div().relative().flex_1().min_w_0().truncate().children(has_name.then(|| tab.title.clone())))
             .when(!has_button || !has_name, |this| {
                 let title = tab.title.clone();
                 this.tooltip(move |window, cx| Tooltip::new(title.clone()).build(window, cx))
             })
             .children(has_button.then(|| {
                 div()
+                    .relative()
                     .flex_none()
                     .when(!is_active, |this| this.invisible().group_hover(group, |this| this.visible()))
                     .child(
@@ -1424,13 +1427,9 @@ impl HubWindow {
                     .flex()
                     .items_center()
                     .px(px(16.))
-                    .rounded_full()
-                    .bg(style.colors.flyout)
-                    .border_1()
-                    .border_color(style.colors.control_border)
-                    .shadow_md()
+                    .on_glass(glass(px(17.)))
                     .text_body(&style)
-                    .child("Drop to open in this window"),
+                    .child(div().relative().child("Drop to open in this window")),
             )
     }
 
@@ -1449,8 +1448,6 @@ impl HubWindow {
             .flex_none()
             .w_full()
             .h(STRIP)
-            // At night the page is hardly brighter than the window, and the tab in front would not stand out.
-            .when(style.dark, |this| this.bg(gpui_kit::black().opacity(0.3)))
             .child(drag_area())
             .child(
                 div()
@@ -1458,7 +1455,7 @@ impl HubWindow {
                     .flex()
                     .flex_1()
                     .min_w_0()
-                    .items_end()
+                    .items_center()
                     .pl(px(if mac { 78. } else { 8. }))
                     .gap(px(2.))
                     // They get narrower to make room for more of them, and after that they can be scrolled.
@@ -1468,8 +1465,8 @@ impl HubWindow {
                             .flex()
                             .flex_shrink(1.)
                             .min_w_0()
-                            .items_end()
-                            .gap(px(2.))
+                            .items_center()
+                            .gap(px(4.))
                             .overflow_x_scroll()
                             .track_scroll(&self.scroll)
                             .children(tabs),
@@ -1480,7 +1477,6 @@ impl HubWindow {
                             .flex_none()
                             .occlude()
                             .pl(px(2.))
-                            .pb(px(2.))
                             .child(
                                 Button::icon_only("new-tab", Icon::Add, "New tab")
                                     .on_click(|_, window, cx| new_tab(window, cx)),
@@ -1648,11 +1644,10 @@ pub fn plain_frame(content: impl IntoElement, window: &Window, cx: &App) -> gpui
         .flex()
         .flex_col()
         .size_full()
-        // The material of the system is behind it, where there is one.
-        .when(!has_material(cx), |this| this.bg(style.ground()))
         .font_family(style.text_font.clone())
         .text_body(&style)
-        .child(div().flex_1().min_h_0().w_full().child(content))
+        .child(ground())
+        .child(div().relative().flex_1().min_h_0().w_full().child(content))
         .children(undo::line(window, cx))
         .children(menu_layer(window, cx))
         .child(drags_go_on())

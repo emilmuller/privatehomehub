@@ -23,13 +23,11 @@ use futures::{
     future::{Either, select},
 };
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    AnyElement, AnyView, App, AsyncApp, Context, Div, ElementId, Global, Hsla, Task, WeakEntity, Window, div,
-};
+use gpui_kit::{AnyElement, AnyView, App, AsyncApp, Context, Div, ElementId, Global, Task, WeakEntity, Window, div};
 
 use crate::{
+    ground::ground,
     motion::{TURN, settle},
-    style::ActiveStyle,
 };
 
 /// After this long, a page that isn't there yet says itself what it's waiting for. Whoever clicks wants an answer.
@@ -149,8 +147,6 @@ impl Arrival {
 pub struct Turn<W> {
     shown: Visit<W>,
     before: Option<(Visit<W>, f32)>,
-    /// What both of them lie on. It's opaque, so that the new page covers the old one as it comes.
-    ground: Hsla,
 }
 
 #[derive(Clone)]
@@ -205,24 +201,27 @@ impl<W: Clone + PartialEq + 'static> Turn<W> {
     /// Draws the page, and the one before it for as long as that can be seen.
     pub fn draw(self, mut page: impl FnMut(&W) -> AnyElement) -> Div {
         let mut one = |visit: &Visit<W>| div().id(("page", visit.number)).absolute().inset_0().child(page(&visit.what));
-        let (part, ground) = (self.before.as_ref().map_or(1., |(_, part)| *part), self.ground);
+        let part = self.before.as_ref().map_or(1., |(_, part)| *part);
         // Nobody can press what is about to be gone.
         let before = self.before.map(|(before, _)| one(&before).child(div().absolute().inset_0().occlude()));
-        let shown = one(&self.shown).when(part < 1., |this| this.bg(ground).opacity(part));
+        let shown = one(&self.shown);
+        // On the ground of the window, so that it covers the one before bit by bit.
+        let shown = match part < 1. {
+            true => div().absolute().inset_0().child(ground()).child(shown).opacity(part),
+            false => div().size_full().child(shown),
+        };
         div().relative().size_full().children(before).child(shown)
     }
 }
 
 impl<W: Clone + PartialEq + 'static> Place<W> {
     fn turn(&mut self, what: W, cx: &mut Context<Self>) -> Turn<W> {
-        let (is_other, ground) = (what != self.shown.what, cx.style().colors.pane);
-        if !is_other {
+        if what == self.shown.what {
             self.next = None;
         } else if let Some(has_all) = self.is_time(&what, cx) {
             let shown = Visit { what, number: self.shown.number + 1 };
             let before = std::mem::replace(&mut self.shown, shown);
-            // Where the wallpaper shows through a page, two of them on each other would be darker for a moment.
-            self.before = (ground.a >= 1. && !cx.reduce_motion()).then_some(before);
+            self.before = (!cx.reduce_motion()).then_some(before);
             let now = Instant::now();
             (self.next, self.began) = (None, now);
             CAME.set(has_all.then_some((now, now + AT_ONCE)));
@@ -232,7 +231,7 @@ impl<W: Clone + PartialEq + 'static> Place<W> {
             self.before = None;
         }
         let part = settle((gone.as_secs_f32() / TURN.as_secs_f32()).min(1.));
-        Turn { shown: self.shown.clone(), before: self.before.clone().map(|before| (before, part)), ground }
+        Turn { shown: self.shown.clone(), before: self.before.clone().map(|before| (before, part)) }
     }
 
     /// Whether to turn to a page now, and if so, whether it has everything or only kept somebody waiting for too long.

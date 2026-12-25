@@ -24,7 +24,7 @@ struct Pane {
     light: vec4f,
     // The colour of that light, and how much there is of all of this.
     glow: vec4f,
-    // Pixels for each unit of length.
+    // Pixels for each unit of length, and 1 if nobody can see through it.
     unit: vec4f,
     // How large the window is, and the picture that the halves are made from.
     room: vec4f,
@@ -237,31 +237,35 @@ fn glass(in: Corner) -> @location(0) vec4f {
         return vec4f(0.0, 0.0, 0.0, dark * pane.glow.a);
     }
 
-    // The edge is round like that of a lens, and bends light towards the middle. It has rounder corners than the glass, so
-    // that nothing breaks along the diagonal.
     let bevel = min(max(pane.edge.x, 0.001), min(middle.x, middle.y));
-    let lens = edge_of(at, middle, max(pane.corners, vec4f(bevel)));
-    let out = 1.0 - clamp(-lens.x / bevel, 0.0, 1.0);
-    let slope = out * out * (0.35 + 0.65 * out);
-    let bent = -lens.yz * slope * pane.edge.y;
-    // The edge is thinner, so what is behind it is less blurred.
-    let halved = max(pane.tone.w - 2.5 * slope, 0.0);
-    let looks = in.place + bent;
-    var seen = behind(looks, halved);
-    if (pane.edge.z > 0.0 && slope > 0.02) {
-        let apart = bent * pane.edge.z;
-        seen.r = behind(looks + apart, halved).r;
-        seen.b = behind(looks - apart, halved).b;
-    }
+    var color = pane.tint.rgb;
+    var covered = pane.tint.a;
+    if (pane.unit.y < 0.5) {
+        // The edge is round like that of a lens, and bends light towards the middle. It has rounder corners than the
+        // glass, so that nothing breaks along the diagonal.
+        let lens = edge_of(at, middle, max(pane.corners, vec4f(bevel)));
+        let out = 1.0 - clamp(-lens.x / bevel, 0.0, 1.0);
+        let slope = out * out * (0.35 + 0.65 * out);
+        let bent = -lens.yz * slope * pane.edge.y;
+        // The edge is thinner, so what is behind it is less blurred.
+        let halved = pane.tone.w * (1.0 - 0.6 * slope);
+        let looks = in.place + bent;
+        var seen = behind(looks, halved);
+        if (pane.edge.z > 0.0 && slope > 0.02) {
+            let apart = bent * pane.edge.z;
+            seen.r = behind(looks + apart, halved).r;
+            seen.b = behind(looks - apart, halved).b;
+        }
 
-    // Where the window has nothing, the ground is behind the glass.
-    let ground = pane.ground.a * (1.0 - seen.a);
-    let there = seen.a + ground;
-    var color = (seen.rgb + to_light(pane.ground.rgb) * ground) / max(there, 0.0001);
-    color = max(mix(vec3f(dot(color, LUMINANCE)), color, pane.tone.z), vec3f(0.0));
-    color = to_light(mix(to_screen(color), pane.tint.rgb, pane.tint.a));
-    color = to_screen(calm(color, pane.tone.x, pane.tone.y));
-    let covered = there + pane.tint.a * (1.0 - there);
+        // Where the window has nothing, the ground is behind the glass.
+        let ground = pane.ground.a * (1.0 - seen.a);
+        let there = seen.a + ground;
+        color = (seen.rgb + to_light(pane.ground.rgb) * ground) / max(there, 0.0001);
+        color = max(mix(vec3f(dot(color, LUMINANCE)), color, pane.tone.z), vec3f(0.0));
+        color = to_light(mix(to_screen(color), pane.tint.rgb, pane.tint.a));
+        color = to_screen(calm(color, pane.tone.x, pane.tone.y));
+        covered = there + pane.tint.a * (1.0 - there);
+    }
 
     // Light comes from the upper left. It shines on the edge there, and a little where it leaves on the other side.
     let facing = dot(shape.yz, vec2f(-0.4472, -0.8944));
@@ -274,12 +278,13 @@ fn glass(in: Corner) -> @location(0) vec4f {
     // The light under the pointer. It is brightest on the edge, which it makes shine.
     let far = length(in.place - pane.place.xy - pane.light.xy) / max(pane.light.z, 0.001);
     let spot = exp(-far * far * 2.0) * pane.light.w;
-    color = mix(color, pane.glow.rgb, clamp(spot * (0.20 + 0.55 * rim), 0.0, 1.0));
+    let glow = clamp(spot * (0.20 + 0.55 * rim), 0.0, 1.0);
     bright = clamp(bright, 0.0, 1.0);
-    color += (1.0 - color) * bright;
-    color += grain(in.place);
 
-    // Colours are multiplied with their alpha.
-    let body = max(covered, bright) * inside;
-    return vec4f(clamp(color, vec3f(0.0), vec3f(1.0)) * body, body + dark * (1.0 - body)) * pane.glow.a;
+    // Each lies on the one before, and colours are multiplied with their alpha.
+    var over = vec4f((color + grain(in.place)) * covered, covered);
+    over = over * (1.0 - glow) + vec4f(pane.glow.rgb, 1.0) * glow;
+    over = over * (1.0 - bright) + vec4f(bright);
+    let body = over.a * inside;
+    return vec4f(clamp(over.rgb, vec3f(0.0), vec3f(over.a)) * inside, body + dark * (1.0 - body)) * pane.glow.a;
 }

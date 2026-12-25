@@ -692,8 +692,7 @@ impl Page {
 
 impl Render for Page {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let style = cx.style();
-        let pane = div().relative().size_full().flex().flex_col().bg(style.colors.pane);
+        let pane = div().relative().size_full().flex().flex_col();
         let status = self.assistant.read(cx).status_now().clone();
         match &status {
             Loaded::Ready(status) if !status.ready && self.setup.is_none() => self.set_up(window, cx),

@@ -408,7 +408,7 @@ impl WikiPages {
                     .items_end()
                     .pr(px(8.))
                     .child(side_heading(seen_by(of, cx), cx).flex_1().min_w_0().truncate())
-                    .children(faces(of, 14., c.side, cx)),
+                    .children(faces(of, 14., c.on_pane(c.side), cx)),
             )
             .into_any_element()
     }

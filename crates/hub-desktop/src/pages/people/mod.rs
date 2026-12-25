@@ -585,7 +585,6 @@ impl People {
     fn everybody(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         /// Narrower than this, a card has no room for what is on.
         const CARD: f32 = 330.;
-        let style = cx.style();
         let room = f32::from(page_width(window, cx)) - list_room(LIST, LIST_WIDTH, window, cx);
         let columns = ((room - 48.) / CARD).floor().clamp(1., 4.) as u16;
         let body = match &self.people {
@@ -625,7 +624,6 @@ impl People {
             div().id("people").size_full().scrolls().px(px(24.)).pt(px(20.)).pb(px(28.)).child(body),
             cx,
         )
-        .bg(style.colors.pane)
         .into_any_element()
     }
 }

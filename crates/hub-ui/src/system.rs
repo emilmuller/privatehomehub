@@ -1,11 +1,11 @@
 //! What the app takes over from the system it runs on, so that it looks at home there: the accent colour that somebody
-//! chose, the material behind windows, and whether things move.
+//! chose, whether one may see through things, and whether they move.
 
 use gpui_kit::{App, BorrowAppContext, Global, Hsla, Window};
 
 use crate::{
     colors::{legible, rgb},
-    style::{Platform, worn},
+    style::Platform,
 };
 
 /// The two shades of an accent that an app needs.
@@ -37,8 +37,6 @@ impl Accent {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct System {
     pub accent: Accent,
-    /// Whether windows get the material of the system behind them.
-    pub material: bool,
     /// Whether things may be seen through. People can turn that off.
     pub transparency: bool,
     /// How many times as large as usual text should be.
@@ -54,7 +52,7 @@ impl System {
             Platform::MacOs => 0x007aff,
             Platform::Gnome => 0x3584e4,
         };
-        Self { accent: Accent::from_one(rgb(accent)), material: false, transparency: true, text: 1. }
+        Self { accent: Accent::from_one(rgb(accent)), transparency: true, text: 1. }
     }
 }
 
@@ -76,31 +74,16 @@ fn learn(system: System, cx: &mut App) {
     }
 }
 
-/// Whether the system shows its material wherever a window draws nothing. A theme with colours of its own does without,
-/// because the material has those of the desktop.
-pub fn has_material(cx: &App) -> bool {
-    cx.global::<System>().material && worn(cx).tones.is_none()
-}
-
 /// Whether things may be seen through. People can turn that off for their whole system.
 pub(crate) fn lets_through(cx: &App) -> bool {
     cx.global::<System>().transparency
 }
 
-/// Puts the material of the system behind a window, and tells the system whether the window is dark. Its shadow, its
-/// edge and its material depend on that.
+/// Tells the system whether a window is dark. Its shadow and its edge depend on that.
 pub(crate) fn dress(dark: bool, window: &mut Window, cx: &mut App) {
     #[cfg(target_os = "windows")]
-    {
-        use gpui_kit::WindowBackgroundAppearance::{MicaAltBackdrop, Opaque};
-
-        // Something that floats on the screen without a frame stays as it is.
-        if crate::window::floats(window, cx) {
-            return;
-        }
-        let material = has_material(cx);
-        window.set_background_appearance(if material { MicaAltBackdrop } else { Opaque });
-        crate::window::paint_root(!material, window, cx);
+    // Something that floats on the screen without a frame stays as it is.
+    if !crate::window::floats(window, cx) {
         windows_11::darken(dark, window);
     }
     #[cfg(not(target_os = "windows"))]
@@ -124,9 +107,8 @@ mod windows_11 {
     use futures::{StreamExt, channel::mpsc};
     use gpui_kit::{App, Global, Hsla, Rgba, Window};
     use windows::{
-        Foundation::{Metadata::ApiInformation, TypedEventHandler},
+        Foundation::TypedEventHandler,
         UI::ViewManagement::{UIColorType, UISettings},
-        core::HSTRING,
     };
 
     use super::{Accent, Shades, System, learn};
@@ -183,12 +165,9 @@ mod windows_11 {
         };
         let light = Shades { fill: color(UIColorType::AccentDark1)?, text: color(UIColorType::AccentDark2)? };
         let dark = Shades { fill: color(UIColorType::AccentLight2)?, text: color(UIColorType::AccentLight3)? };
-        // The material came with version 22H2 of Windows 11, and people can turn it off.
-        let is_new =
-            ApiInformation::IsApiContractPresentByMajor(&HSTRING::from("Windows.Foundation.UniversalApiContract"), 15)?;
         let transparency = settings.AdvancedEffectsEnabled()?;
         let text = settings.TextScaleFactor()? as f32;
-        Ok(System { accent: Accent { light, dark }, material: is_new && transparency, transparency, text })
+        Ok(System { accent: Accent { light, dark }, transparency, text })
     }
 
     pub fn wants_motion() -> bool {

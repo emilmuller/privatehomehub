@@ -35,6 +35,7 @@ mod looks {
 
     fn dark(unit: f32, radius: f32) -> Glass {
         Glass {
+            sees_through: true,
             unit,
             corners: [radius * unit; 4],
             blur: 7. * unit,
@@ -84,7 +85,8 @@ mod looks {
             pane(lens, [560., 80., 120., 120.]),
             pane(button, [560., 230., 180., 36.]),
         ];
-        let over = vec![pane(light(unit, 14.), [600., 290., 170., 110.]), pane(dark(unit, 14.), [196., 432., 60., 38.])];
+        let over =
+            vec![pane(light(unit, 14.), [600., 290., 170., 110.]), pane(dark(unit, 14.), [196., 432., 60., 38.])];
         vec![first, over]
     }
 
@@ -119,7 +121,8 @@ mod looks {
                 view_formats: &[],
                 texture_binding_view_dimension: None,
             });
-            let row = |bytes| wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(bytes), rows_per_image: None };
+            let row =
+                |bytes| wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(bytes), rows_per_image: None };
             self.queue.write_texture(window.as_image_copy(), picture.as_raw(), row(width * 4), size);
             let view = window.create_view(&Default::default());
             let mut painter = Painter::default();

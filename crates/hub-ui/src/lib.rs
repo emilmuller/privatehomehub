@@ -41,6 +41,7 @@ mod focus;
 mod frame;
 mod glass;
 mod glide;
+mod ground;
 mod icon;
 mod icon_choice;
 mod in_view;
@@ -105,11 +106,15 @@ pub use flow::{Flow, Shape, flow};
 pub use focus::{Reachable, ring_inside};
 pub use frame::{
     Edge, KnownSides, Side, Toolbar, WindowMenu, drag_area, forget_window, page_bounds, page_width, screen, set_corner,
-    set_rail, set_strip, show_window_menu, side, side_heading, side_item, side_item_with, side_title, side_width,
-    side_widths, status_bar, to_go_to, up_and_down, window_menu_arrow, window_menu_button,
+    set_rail, set_strip, show_window_menu, side, side_heading, side_item, side_item_with, side_panel, side_title,
+    side_width, side_widths, status_bar, to_go_to, up_and_down, window_menu_arrow, window_menu_button,
 };
-pub use glass::{FLOATING_SHADOW, Glass, OnGlass, Touch, floating_sheet, glass, is_glass, melt, pane, paper, raised, sheet, well};
+pub use glass::{
+    FLOATING_SHADOW, Glass, OnGlass, Touch, floating_sheet, glass, is_glass, melt, pane, panel, paper, raised, sheet,
+    well,
+};
 pub use glide::{glides, takes_steps};
+pub use ground::ground;
 pub use icon::{Assets, Icon, logo};
 pub use icon_choice::{IconChoice, IconChosen, fitting_icon};
 pub use in_view::InView;
@@ -141,7 +146,6 @@ pub use style::{
     ActiveStyle, Appearance, Follows, Letters, Metrics, Outlook, Platform, ReadingFont, Style, StyledText, TextSize,
     font_for_pictures, has_scene, high, home_place, outlook, pt, set_night, set_place, set_weather, wear, wide, worn,
 };
-pub use system::has_material;
 pub use taskbar::{
     Going, TaskbarGroup, TaskbarMarks, TaskbarTask, clock_icon, icon_file_changed, set_taskbar_group,
     set_taskbar_marks, set_taskbar_tasks,

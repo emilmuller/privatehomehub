@@ -15,6 +15,7 @@ use crate::{
     ActiveStyle, Icon, Side, StyledText,
     choose::{floats, is_menu_open},
     focus::KeyboardFocus,
+    ground::ground,
     motion::{Leaving, Opens, PAGE},
     page_width, side_width,
 };
@@ -261,12 +262,12 @@ impl Beside {
     }
 
     /// Puts both where they belong. `more` paints the ground that it has beside the page itself.
-    pub fn lay(self, page: impl IntoElement, more: Option<impl IntoElement>, cx: &App) -> Div {
+    pub fn lay(self, page: impl IntoElement, more: Option<impl IntoElement>) -> Div {
         let whole = div().relative().size_full().flex().overflow_hidden();
         let page = div().flex_1().min_w_0().h_full().child(page);
         let Some(more) = more else { return whole.child(page) };
         if self.is_alone {
-            let more = div().absolute().inset_0().occlude().bg(cx.style().colors.window).child(more);
+            let more = div().absolute().inset_0().occlude().child(ground()).child(more);
             return whole.child(page).child(more.opacity(self.strength));
         }
         let more = div().w(px(self.usual)).h_full().child(more);

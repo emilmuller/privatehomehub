@@ -10,7 +10,7 @@ use gpui_kit::{
 use hub_app::{Hit, HomeLocation, words};
 use hub_client::messenger::{Address, Message, Position, Sharing};
 use hub_map_ui::{Looks, Marker, Pieces, SURE, Spot, Wish};
-use hub_ui::{ActiveStyle, Avatar, Button, Icon, ListKeys, StyledText, high, smooth};
+use hub_ui::{ActiveStyle, Avatar, Button, Icon, ListKeys, OnGlass, StyledText, glass, high, smooth};
 use jiff::{Timestamp, ZonedDateTime};
 use uuid::Uuid;
 
@@ -388,10 +388,8 @@ impl Render for SharingPill {
                 .pl(px(10.))
                 .pr(px(3.))
                 .rounded_full()
-                // Of its own, because it may lie on a photo of any color.
-                .bg(c.glass)
-                .border_1()
-                .border_color(c.glass_edge)
+                // It may lie on a photo of any color.
+                .on_glass(glass(px(99.)).high(0.4))
                 .text_caption(&style)
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(c.text)

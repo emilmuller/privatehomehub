@@ -742,10 +742,7 @@ impl Render for MailPage {
                 side("mail-list", Edge::Left, LIST, list, cx).lay(self.pane(false, cx), cx).into_any_element()
             }
             false if shows_one => self.pane(true, cx),
-            false => {
-                let pane = cx.style().colors.pane;
-                div().size_full().bg(pane).child(self.list(&mailboxes, true, cx)).into_any_element()
-            }
+            false => div().size_full().child(self.list(&mailboxes, true, cx)).into_any_element(),
         };
         div().size_full().child(with_list(places, page, AfterClick::Goes, window, cx))
     }

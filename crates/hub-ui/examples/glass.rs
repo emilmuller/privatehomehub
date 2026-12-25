@@ -26,7 +26,8 @@ impl Gallery {
     fn behind(&self, cx: &App) -> AnyElement {
         let style = cx.style();
         let Some(photo) = self.photo.clone() else {
-            let words = "The boat leaves at nine. Somebody has to bring the rope, the small anchor and the sandwiches. ";
+            let words =
+                "The boat leaves at nine. Somebody has to bring the rope, the small anchor and the sandwiches. ";
             let line = |at: usize| {
                 let color = Hsla { h: at as f32 / 26., s: 0.7, l: 0.55, a: 1. };
                 let dot = div().flex_none().size(px(14.)).rounded_full().bg(color);
@@ -159,10 +160,8 @@ fn main() {
         hub_ui::init(cx);
         cx.activate(true);
         let place = Bounds { origin: point(px(20.), px(20.)), size: size(px(1100.), px(700.)) };
-        let options = gpui_kit::WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(place)),
-            ..window_options()
-        };
+        let options =
+            gpui_kit::WindowOptions { window_bounds: Some(WindowBounds::Windowed(place)), ..window_options() };
         gpui_kit::open_window(options, cx, |window, cx| {
             window.set_window_title("Test copy: glass");
             cx.new(|cx| {

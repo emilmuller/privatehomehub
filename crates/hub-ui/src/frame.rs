@@ -19,6 +19,7 @@ use crate::{
     arranged::{self, WithBeside, called_here, width_beside},
     button::{Button, OnClick},
     drawer::{self, WhereButton, list_folds},
+    glass::{OnGlass, panel},
     high, logo,
     pull::pull_edge,
     wide,
@@ -558,13 +559,11 @@ pub fn drag_area() -> impl IntoElement {
 }
 
 /// A page: its tools at the top, and under them what it is about, from edge to edge.
-pub fn screen(toolbar: Toolbar, body: impl IntoElement, cx: &App) -> Div {
-    let style = cx.style();
+pub fn screen(toolbar: Toolbar, body: impl IntoElement, _: &App) -> Div {
     div()
         .size_full()
         .flex()
         .flex_col()
-        .bg(style.colors.pane)
         .child(toolbar)
         .child(div().flex().flex_1().min_h_0().w_full().child(WithBeside(body.into_any_element())))
 }
@@ -580,9 +579,6 @@ pub fn status_bar(cx: &App) -> Div {
         .w_full()
         .h(high(26.))
         .px(px(14.))
-        .border_t_1()
-        .border_color(style.colors.divider)
-        .bg(style.colors.side)
         .text_caption(&style)
         .text_color(style.colors.text_tertiary)
 }
@@ -616,6 +612,15 @@ impl Global for KnownSides {}
 pub fn side_width(name: &'static str, usual: f32, cx: &App) -> f32 {
     let now = cx.try_global::<Sides>().and_then(|sides| sides.0.get(name).copied());
     now.or_else(|| cx.try_global::<KnownSides>()?.0.get(name).copied()).unwrap_or_else(|| wide(usual).into())
+}
+
+/// How far a list is from the edges of its window. It floats on the same ground as the page beside it.
+const FLOATS: Pixels = px(8.);
+const PANEL_RADIUS: Pixels = px(12.);
+
+/// What a list beside a page lies on, as large as there is room.
+pub fn side_panel(content: impl IntoElement) -> Div {
+    div().size_full().on_glass(panel(PANEL_RADIUS)).child(div().relative().size_full().overflow_hidden().child(content))
 }
 
 /// A list beside a page. People can pull its edge, see [`Side::lay`].
@@ -662,19 +667,17 @@ impl Side {
 impl RenderOnce for Side {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let Self { name, edge, usual, content, is_clear } = self;
-        let style = cx.style();
-        let c = &style.colors;
         let width = side_width(name, usual, cx);
         // It hangs under its name then, as high as what is in it, see `with_list`.
         if edge == Edge::Left && list_folds(window, cx) {
             let width = px(width.max(LEAST_UNDER_NAME));
             return div().flex().flex_col().min_h_0().w(width).max_w_full().child(content);
         }
-        let list = div().flex_none().w(px(width)).h_full().child(content);
+        let list = div().flex_none().w(px(width)).h_full();
         if is_clear {
-            return list;
+            return list.child(content);
         }
-        let list = list.bg(c.side).border_color(c.divider);
-        if edge == Edge::Left { list.border_r_1() } else { list.border_l_1() }
+        let list = list.py(FLOATS).child(side_panel(content));
+        if edge == Edge::Left { list.pl(FLOATS) } else { list.pr(FLOATS) }
     }
 }

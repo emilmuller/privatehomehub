@@ -3,7 +3,10 @@
 //! All of it runs on the thread that draws the window, with a device that belongs to it.
 #![allow(unsafe_code)]
 
-use std::slice::from_ref;
+use std::{
+    slice::from_ref,
+    time::{Duration, Instant},
+};
 
 use anyhow::{Context as _, Result};
 use windows::Win32::{
@@ -42,7 +45,12 @@ macro_rules! shader {
 pub struct Painter {
     tools: Option<Tools>,
     pictures: Option<Pictures>,
+    /// When somebody last looked at the pictures.
+    looked: Option<Instant>,
 }
+
+/// The pictures of a large window take some memory, so they go when nothing looked at them for so long.
+const KEEPS: Duration = Duration::from_secs(5);
 
 impl Painter {
     /// Paints these panes over what the window has drawn so far, onto the render target that is set now. They all look at
@@ -65,7 +73,6 @@ impl Painter {
 
             let room = Room::new((looks.Width, looks.Height));
             let parts = room.parts(panes);
-            let Some((of_window, halves)) = parts.split_first() else { return Ok(()) };
             let device = context.GetDevice()?;
             let tools = match &mut self.tools {
                 Some(tools) if tools.device == device => tools,
@@ -74,6 +81,13 @@ impl Painter {
                     tools.insert(Tools::new(device)?)
                 }
             };
+            let Some((of_window, halves)) = parts.split_first() else {
+                if self.looked.is_some_and(|looked| looked.elapsed() > KEEPS) {
+                    self.pictures = None;
+                }
+                return tools.paint(context, None, &room, panes);
+            };
+            self.looked = Some(Instant::now());
             let pictures = match &mut self.pictures {
                 Some(pictures) if pictures.room == room && pictures.format == looks.Format => pictures,
                 pictures => pictures.insert(Pictures::new(tools, room, looks.Format)?),
@@ -104,7 +118,7 @@ impl Painter {
 
             context.OMSetRenderTargets(Some(&[Some(onto)]), depth.as_ref());
             before.restore(context);
-            tools.paint(context, pictures, &room, panes)
+            tools.paint(context, Some(pictures), &room, panes)
         }
     }
 }
@@ -253,12 +267,8 @@ impl Tools {
                 context.PSSetShaderResources(BEFORE, Some(&[Some(from.clone())]));
                 context.PSSetConstantBuffers(STEP, Some(&[Some(step.clone())]));
                 context.PSSetShader(if at == 0 { &self.first_half } else { &self.next_half }, None);
-                let viewport = D3D11_VIEWPORT {
-                    Width: size.0 as f32,
-                    Height: size.1 as f32,
-                    MaxDepth: 1.,
-                    ..Default::default()
-                };
+                let viewport =
+                    D3D11_VIEWPORT { Width: size.0 as f32, Height: size.1 as f32, MaxDepth: 1., ..Default::default() };
                 context.RSSetViewports(Some(from_ref(&viewport)));
                 for part in parts {
                     let part = RECT {
@@ -278,7 +288,7 @@ impl Tools {
     unsafe fn paint(
         &self,
         context: &ID3D11DeviceContext,
-        pictures: &Pictures,
+        pictures: Option<&Pictures>,
         room: &Room,
         panes: &[Pane],
     ) -> Result<()> {
@@ -294,7 +304,7 @@ impl Tools {
             context.PSSetConstantBuffers(PANE, Some(&pane));
             context.PSSetSamplers(SMOOTHLY, Some(&[Some(self.smoothly.clone())]));
             const { assert!(SOFT == SHARP + 1) };
-            let looks = [Some(pictures.sharp_view.clone()), Some(pictures.soft_view.clone())];
+            let looks = [pictures.map(|it| it.sharp_view.clone()), pictures.map(|it| it.soft_view.clone())];
             context.PSSetShaderResources(SHARP, Some(&looks));
             for pane in panes {
                 let mut written = D3D11_MAPPED_SUBRESOURCE::default();

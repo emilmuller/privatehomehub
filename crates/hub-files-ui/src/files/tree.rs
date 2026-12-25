@@ -123,7 +123,7 @@ impl Explorer {
                 side_item_with(id, FileIcon::folder(), name, None, is_here, cx).children(sign)
             }
             Where::Top(space) => {
-                let faces = faces(space, 16., cx.style().colors.side, cx);
+                let faces = faces(space, 16., c.on_pane(c.side), cx);
                 side_item(id, place.icon(), name, None, is_here, cx).children(faces)
             }
             _ => side_item(id, place.icon(), name, None, is_here, cx),

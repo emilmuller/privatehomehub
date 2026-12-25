@@ -7,13 +7,13 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
-anyhow.workspace = true
 bytemuck = { workspace = true, features = ["derive"] }
 
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
 wgpu.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+anyhow.workspace = true
 windows = { workspace = true, features = [
     "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi_Common",
 ] }
@@ -26,6 +26,7 @@ find-msvc-tools = "0.1.11"
 naga = { version = "31.0.1", features = ["hlsl-out", "wgsl-in"] }
 
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dev-dependencies]
+anyhow.workspace = true
 pollster.workspace = true
 image.workspace = true
 

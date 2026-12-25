@@ -9,7 +9,11 @@ use std::collections::HashMap;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, AnyView, App, Context, Entity, Global, Pixels, SharedString, Window, WindowId, div, px};
 
-use crate::{ActiveStyle, Edge, Scrolls, frame::whole_page_width, side, side_width};
+use crate::{
+    Edge, Scrolls,
+    frame::{side_panel, whole_page_width},
+    side, side_width,
+};
 
 /// With less room than this for both, what is beside a page is under it.
 const BOTH: Pixels = px(860.);
@@ -99,11 +103,10 @@ impl RenderOnce for WithBeside {
             let beside = side(BESIDE, Edge::Right, WIDTH, content.size_full(), cx);
             return both.child(body).child(beside).into_any_element();
         }
-        let c = &cx.style().colors;
         let most = window.viewport_size().height * 0.4;
         both.flex_col()
             .child(body.w_full())
-            .child(content.flex_none().w_full().max_h(most).bg(c.side).border_t_1().border_color(c.divider))
+            .child(div().flex_none().w_full().h(most).p(px(8.)).pt_0().child(side_panel(content.size_full())))
             .into_any_element()
     }
 }

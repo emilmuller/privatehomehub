@@ -449,7 +449,6 @@ impl ContactsPage {
 
 impl Render for ContactsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let style = cx.style();
         let body = match self.all.ready().cloned() {
             Some(all) => self.list(&all, cx),
             None => self.all.show(cx, |_| div().into_any_element()),
@@ -488,6 +487,6 @@ impl Render for ContactsPage {
             .child(smooth("said").in_gap(px(12.)).children(trouble.or(imported)))
             .child(body);
         let list = div().id("contacts").size_full().scrolls().px(px(24.)).pt(px(16.)).pb(px(28.)).child(page);
-        screen(toolbar, div().relative().size_full().child(list).children(choices), cx).bg(style.colors.pane)
+        screen(toolbar, div().relative().size_full().child(list).children(choices), cx)
     }
 }

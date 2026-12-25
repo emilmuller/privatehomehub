@@ -40,6 +40,7 @@ pub struct Glass {
     height: f32,
     tint: Option<Hsla>,
     is_clear: bool,
+    is_panel: bool,
     touch: Option<Touch>,
 }
 
@@ -58,8 +59,16 @@ pub fn glass(radius: impl Into<Pixels>) -> Glass {
         height: 1.,
         tint: None,
         is_clear: false,
+        is_panel: false,
         touch: None,
     }
+}
+
+/// What a list beside a page lies on: a pane that is a little lighter than the [`ground`](crate::ground) around it, with
+/// the same light on its edge as glass. It doesn't look at what is behind it, because the ground is calm already, so it
+/// may be as large as it likes.
+pub fn panel(radius: impl Into<Pixels>) -> Glass {
+    Glass { is_panel: true, height: 0.35, ..glass(radius) }
 }
 
 impl Glass {
@@ -110,12 +119,13 @@ impl Glass {
         let ground = Hsla { a: 1., ..c.flyout };
         let share = if self.is_clear { 0.06 } else { between(0.3, 0.7) };
         let tint = match self.tint {
+            tint if self.is_panel => tint.unwrap_or(c.side),
             // As much color as was asked for, whatever is behind.
             Some(tint) => blend(ground, Hsla { a: 1., ..tint }, tint.a).opacity(share + (1. - share) * tint.a * 0.7),
             None if self.is_clear => white().opacity(share),
             None => ground.opacity(share),
         };
-        let range = match (self.is_clear, self.tint.is_some(), style.dark) {
+        let range = match (self.is_clear || self.is_panel, self.tint.is_some(), style.dark) {
             (true, ..) => Range::Whole,
             // Its words have a color of their own, that goes with the tint.
             (_, true, true) => Range::AtMost(between(0.12, 0.1)),
@@ -136,6 +146,7 @@ impl Glass {
             None => Light::default(),
         };
         hub_glass::Glass {
+            sees_through: !self.is_panel,
             unit,
             corners: [corners.top_left, corners.top_right, corners.bottom_right, corners.bottom_left],
             blur: if self.is_clear { 0. } else { between(5., 24.) * unit },
@@ -146,7 +157,11 @@ impl Glass {
             bevel: bevel * unit,
             bend: bevel * 2. * unit,
             apart: 0.05,
-            shine: if style.dark { 0.6 } else { 0.95 },
+            shine: match (self.is_panel, style.dark) {
+                (true, true) => 0.3,
+                (false, true) => 0.6,
+                (_, false) => 0.95,
+            },
             outline: if style.dark { 0.3 } else { 0.1 },
             shadow: self.shadow(unit, style.dark),
             light,
@@ -193,7 +208,11 @@ impl Glass {
         let shadow = BoxShadow::new(px(0.), px(down), black().opacity(dark)).blur_radius(px(blur));
         window.paint_drop_shadows(bounds, self.corners, &[shadow]);
         let ground = Hsla { a: 1., ..c.flyout };
-        let color = self.tint.map_or(ground, |tint| blend(ground, Hsla { a: 1., ..tint }, tint.a));
+        let color = match self.tint {
+            tint if self.is_panel => tint.unwrap_or(c.side),
+            Some(tint) => blend(ground, Hsla { a: 1., ..tint }, tint.a),
+            None => ground,
+        };
         window.paint_quad(quad(bounds, self.corners, color, px(1.), c.flyout_border, BorderStyle::Solid));
         if let Some(Touch { much, .. }) = self.touch {
             window.paint_quad(fill(bounds, white().opacity(0.12 * much)).corner_radii(self.corners));
@@ -203,9 +222,11 @@ impl Glass {
 
 impl RenderOnce for Glass {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let is_there = |_, window: &mut Window, _: &mut App| {
+        let is_there = move |_, window: &mut Window, _: &mut App| {
             // A list that scrolls is drawn once and then only moved. Glass has to look at what is behind it every time.
-            window.note_native_view_placement();
+            if !self.is_panel {
+                window.note_native_view_placement();
+            }
         };
         canvas(is_there, move |bounds, (), window, cx| self.paint(bounds, window, cx)).absolute().inset_0()
     }
@@ -371,12 +392,7 @@ fn paint_card(bounds: Bounds<Pixels>, radius: Pixels, window: &mut Window, cx: &
 
 /// What holds things together on a page, where there is nothing to see through glass. Put it in like [`glass`].
 pub fn paper(radius: Pixels) -> impl IntoElement {
-    canvas(
-        |_, _, _| {},
-        move |bounds, (), window, cx| paint_card(bounds, radius, window, cx),
-    )
-    .absolute()
-    .inset_0()
+    canvas(|_, _, _| {}, move |bounds, (), window, cx| paint_card(bounds, radius, window, cx)).absolute().inset_0()
 }
 
 /// Where people write something longer than a [`Field`](crate::Field) holds. Put it in like [`glass`]. `lit` is 1 while

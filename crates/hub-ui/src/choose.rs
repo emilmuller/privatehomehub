@@ -6,8 +6,8 @@ use std::{
 
 use crate::{
     ActiveStyle, Avatar, Button, Icon, OnGlass, Scrolls, Style, StyledText,
-    glass::glass,
     focus::KeyboardFocus,
+    glass::glass,
     motion::{GLIDE, Leaving, Opens, blend},
     on_photo::off_photo,
     region,
