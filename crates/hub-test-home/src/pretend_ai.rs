@@ -533,6 +533,7 @@ fn another_time(question: &str, turn: usize, last: &str) -> Say {
             ..Say::default()
         },
         1 => Say { calls: change("preview"), ..Say::default() },
+        _ if last.contains("updated preview") => Say { calls: change("preview"), ..Say::default() },
         _ if last.contains("chose Apply") => Say { text: "Physio has a new time.", ..Say::default() },
         _ => Say { text: "OK. Physio stays where it is.", ..Say::default() },
     }

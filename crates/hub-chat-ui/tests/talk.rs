@@ -1,7 +1,7 @@
 use hub_chat_ui::talk::{Effect, Row, StepState, Talk};
 use hub_client::protocol::ai::{
     AiEvent, AiPart, Call, Content, Conversation, ConversationDetails, ConversationKind, ConversationState, Draft,
-    Entry, EntryBody, Queued, WaitsFor,
+    Entry, EntryBody, Preview, Queued, WaitsFor,
 };
 use jiff::Timestamp;
 use serde_json::json;

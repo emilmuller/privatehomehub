@@ -20,7 +20,7 @@ const SOON: Duration = Duration::from_millis(400);
 const INDENT: f32 = 28.;
 
 /// What the AI hears when somebody wants to see it again, because it can no longer be applied like this.
-const SHOW_AGAIN: &str = "Someone else has changed this in the meantime. Show me an updated preview.";
+const SHOW_AGAIN: &str = "This has changed in the meantime. Show me an updated preview.";
 
 pub struct Planned {
     call: Call,
@@ -194,7 +194,7 @@ impl Render for Planned {
         let caution = match is_outdated {
             true => Some(
                 Notice::new(Tone::Caution, "This preview is out of date")
-                    .text("Someone else has changed the same thing, so this can't be applied."),
+                    .text("The same thing has changed in the meantime, so this can't be applied."),
             ),
             false => reaches.map(|reaches| Notice::new(Tone::Caution, reaches)),
         };
