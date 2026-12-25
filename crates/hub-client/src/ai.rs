@@ -100,7 +100,8 @@ impl Ai {
     /// found as long as there is none.
     pub async fn browser(&self, conversation: Uuid) -> Result<impl Stream<Item = Glimpse> + Send + use<>, Error> {
         let path = format!("/ai/conversations/{conversation}/browser");
-        let bytes = self.0.send(Method::GET, &path, |request| request).await?.bytes_stream();
+        // A copy for later would wait for the end.
+        let bytes = self.0.send_large(Method::GET, &path, |request| request).await?.bytes_stream();
         let begin = (Box::pin(bytes), Unpack::default());
         Ok(futures::stream::unfold(begin, |(mut bytes, mut unpack)| async move {
             loop {

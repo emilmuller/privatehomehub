@@ -323,7 +323,7 @@ impl Transcript {
     }
 
     fn empty(id: Option<Uuid>, talk: Loaded<Talk>, cx: &mut Context<Self>) -> Self {
-        let stills = cx.new(|_| Stills::default());
+        let stills = cx.new(Stills::new);
         cx.observe(&stills, |_, _, cx| {
             cx.emit(Moved::Ticked);
             cx.notify();
@@ -1076,7 +1076,7 @@ impl Transcript {
             window,
             cx,
         );
-        let words: Vec<SharedString> = time.into_iter().chain(in_short(&turn.made)).collect();
+        let words: Vec<SharedString> = time.into_iter().chain(in_short(&turn.made, turn.took)).collect();
         let words = (!words.is_empty()).then(|| {
             div()
                 .id(("how", number))
@@ -1376,7 +1376,7 @@ impl Transcript {
                 shows_all: &|act| self.opened.contains(&Fold::Pages(at, act)),
                 show_all: Rc::new(show_all),
             };
-            let all = acts::draw(&step.record, &place, cx);
+            let all = acts::draw(&step.record, &place, window, cx);
             parts.push(div().flex().flex_col().gap(px(10.)).pt(px(2.)).pb(px(6.)).children(all).into_any_element());
         }
         match command {

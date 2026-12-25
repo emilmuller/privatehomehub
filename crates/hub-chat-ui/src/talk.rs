@@ -77,6 +77,8 @@ pub struct Turn {
     pub steps: Vec<Step>,
     /// Each time a model was asked.
     pub made: Vec<Made>,
+    /// How many milliseconds the models and the steps took together, without the time that somebody was waited for.
+    pub took: u64,
     /// The last thing that a model wrote, by which the hub knows what it got to read for it.
     pub last: Option<Uuid>,
     /// What left the home, besides what the models read.
@@ -791,6 +793,7 @@ impl Talk {
                     };
                     // What models did inside of a step is a part of what the answer took.
                     rows.turn.made.extend(record.requests().cloned());
+                    rows.turn.took += record.milliseconds.unwrap_or_default();
                     rows.look_up(&record);
                     rows.turn.sent.extend(came.sent.iter().cloned());
                     rows.turn.deeds.extend(came.deed.filter(|deed| !rows.turn.deeds.contains(deed)));
@@ -835,6 +838,7 @@ impl Talk {
                 }
                 Piece::Made(made, wrote) => {
                     rows.turn.made.push(made.clone());
+                    rows.turn.took += made.milliseconds;
                     rows.turn.last = *wrote;
                 }
                 Piece::Notice(text, Some(report)) => {
@@ -859,10 +863,12 @@ impl Talk {
         }
         rows.date();
         let last = rows.at;
+        // It thinks since the last step came back, and that is no row of its own.
+        let since = self.places.last().map(|(_, at, _)| *at);
         if !self.draft.thinking.trim().is_empty() {
             let state = if self.draft.text.is_empty() { StepState::Running } else { StepState::Done };
             let thinks = thought(self.draft.thinking.trim().to_owned().into(), state);
-            rows.step(Step { began: Some(last).filter(|_| state == StepState::Running), ..thinks });
+            rows.step(Step { began: since.filter(|_| state == StepState::Running), ..thinks });
         }
         if !self.draft.text.trim().is_empty() {
             rows.date();
@@ -898,7 +904,7 @@ impl Talk {
         if (self.is_working() || begins) && self.draft.text.trim().is_empty() && !rows.shows_work() {
             match rows.all.last() {
                 Some(Row::Work { .. }) => {
-                    rows.step(Step { began: Some(last), ..thought(SharedString::default(), StepState::Running) });
+                    rows.step(Step { began: since, ..thought(SharedString::default(), StepState::Running) });
                 }
                 // It is probably done, and the hub says so in a moment.
                 Some(Row::Answer { .. } | Row::Piece(_) | Row::Letter { .. }) if self.draft == Draft::default() => {}

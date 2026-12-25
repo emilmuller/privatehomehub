@@ -43,6 +43,8 @@ pub struct Watch {
     presses: usize,
     /// Where it is in the window, since it was drawn the last time.
     place: Rc<Cell<Bounds<Pixels>>>,
+    /// How many pixels of the screen it is wide.
+    wide: Rc<Cell<Pixels>>,
     _follows: Task<()>,
 }
 
@@ -68,12 +70,15 @@ impl Watch {
                 }
             }
         });
+        let wide: Rc<Cell<Pixels>> = Rc::default();
+        let shown = wide.clone();
         let follows = cx.spawn(async move |this, cx| {
             let _follows = follows;
             while let Some(glimpse) = heard.recv().await {
                 let told = match glimpse {
                     Glimpse::Picture(picture) => {
-                        let image = cx.background_executor().spawn(async move { for_screen(&picture) }).await;
+                        let wide = Some(shown.get());
+                        let image = cx.background_executor().spawn(async move { for_screen(&picture, wide) }).await;
                         this.update(cx, |this, cx| this.show(image, cx))
                     }
                     Glimpse::News(news) => this.update(cx, |this, cx| this.hear(news, cx)),
@@ -98,6 +103,7 @@ impl Watch {
             pointer: None,
             presses: 0,
             place: Rc::default(),
+            wide,
             _follows: follows,
         }
     }
@@ -165,8 +171,12 @@ impl Watch {
 
 impl Render for Watch {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let place = self.place.clone();
-        let measure = canvas(move |bounds, _, _| place.set(bounds), |_, (), _, _| {}).absolute().inset_0();
+        let (place, wide) = (self.place.clone(), self.wide.clone());
+        let measure = move |bounds: Bounds<Pixels>, window: &mut Window, _: &mut App| {
+            place.set(bounds);
+            wide.set(bounds.size.width * window.scale_factor());
+        };
+        let measure = canvas(measure, |_, (), _, _| {}).absolute().inset_0();
         let pointer = self.pointer.map(|(x, y)| {
             let (scale, corner) = self.fit();
             let x = transition("watch-x", f32::from(corner.x) + x * scale, smooth(), window, cx);

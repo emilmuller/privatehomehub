@@ -163,7 +163,7 @@ impl Preview {
                 }
                 let told = match sight {
                     Sight::Frame(picture) => {
-                        let image = cx.background_executor().spawn(async move { for_screen(&picture) }).await;
+                        let image = cx.background_executor().spawn(async move { for_screen(&picture, None) }).await;
                         let Some(image) = image else { continue };
                         this.update(cx, |this, cx| this.show(image, cx))
                     }
@@ -470,9 +470,15 @@ impl Preview {
     }
 }
 
-/// In the order of the bytes that the screen wants.
-pub fn for_screen(picture: &[u8]) -> Option<Arc<RenderImage>> {
+/// In the order of the bytes that the screen wants, and not much wider than it is shown, because the screen leaves out
+/// rows of pixels when it makes something a lot smaller, and nobody can read what is left.
+pub fn for_screen(picture: &[u8], wide: Option<Pixels>) -> Option<Arc<RenderImage>> {
     let mut pixels = image::load_from_memory(picture).ok()?.into_rgba8();
+    let wide = wide.map(f32::from).filter(|wide| *wide >= 1. && *wide * 1.3 < pixels.width() as f32);
+    if let Some(wide) = wide {
+        let high = wide * pixels.height() as f32 / pixels.width() as f32;
+        pixels = image::imageops::thumbnail(&pixels, wide.round() as u32, high.round().max(1.) as u32);
+    }
     pixels.chunks_exact_mut(4).for_each(|pixel| pixel.swap(0, 2));
     Some(Arc::new(RenderImage::new(vec![Frame::new(pixels)])))
 }
