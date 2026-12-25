@@ -5,6 +5,7 @@ use crate::{
     ActiveStyle, Scrolls, Style, StyledText,
     choose::dots_for_right_click,
     frame::{Toolbar, screen},
+    scroll::place,
 };
 
 /// A page to read and set things in: its title in the title bar, what it is for, and `body` as wide as is good to read.
@@ -32,12 +33,14 @@ pub fn note_width(style: &Style) -> Pixels {
 
 /// The heading of a part of a page, with quiet words under it that explain it.
 pub fn heading(title: impl Into<SharedString>, words: impl Into<SharedString>, cx: &App) -> Div {
-    let style = cx.style();
+    let (style, title) = (cx.style(), title.into());
     div()
+        .relative()
         .flex()
         .flex_col()
         .gap(px(2.))
-        .child(div().text_strong(&style).child(title.into()))
+        .child(place(title.clone()))
+        .child(div().text_strong(&style).child(title))
         .child(div().text_note(&style).max_w(note_width(&style)).child(words.into()))
 }
 

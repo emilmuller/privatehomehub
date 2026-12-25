@@ -22,9 +22,9 @@ use hub_client::protocol::{
     wiki::{SaveWikiPage, WikiCard, WikiPage},
 };
 use hub_ui::{
-    ActiveStyle, AfterClick, Button, Edge, Field, Icon, ListKey, ListKeys, Notice, OnGlass, Picked, RightClickMenu,
-    Scrolls, Side, StyledText, Sure, Tone, badge, glass, high, search_key, side, side_heading, side_title, smooth,
-    turns, with_list,
+    ActiveStyle, AfterClick, Branch, Button, Edge, Field, Icon, JustClosed, ListKey, ListKeys, Notice, OnGlass, Picked,
+    RightClickMenu, Scrolls, Side, StyledText, Sure, Tone, badge, branches, fold_arrow, glass, high, search_key, side,
+    side_heading, side_title, smooth, turns, wide, with_list,
 };
 use uuid::Uuid;
 
@@ -107,6 +107,7 @@ pub struct WikiPages {
     searching: Option<Task<()>>,
     /// Folders whose pages are not shown.
     folded: HashMap<Audience, HashSet<String>>,
+    just_folded: JustClosed<(Audience, String)>,
     keys: ListKeys,
     /// A folder that somebody went to with the arrow keys. Otherwise the selected row is what is shown.
     folder: Option<(Audience, String)>,
@@ -177,6 +178,7 @@ impl WikiPages {
             found: None,
             searching: None,
             folded: HashMap::new(),
+            just_folded: JustClosed::default(),
             keys: ListKeys::new(cx),
             folder: None,
             trouble: None,
@@ -454,10 +456,11 @@ impl WikiPages {
         let hides = hides.unwrap_or(!self.is_folded(of, path));
         let folded = self.folded.entry(of).or_default();
         if hides {
-            folded.insert(path.to_owned())
+            folded.insert(path.to_owned());
+            self.just_folded.add((of, path.to_owned()));
         } else {
-            folded.remove(path)
-        };
+            folded.remove(path);
+        }
         cx.notify();
     }
 
@@ -484,19 +487,29 @@ impl WikiPages {
             }
             all.push(self.heading(of, cx));
             let none = HashSet::new();
-            let rows = rows(own, self.folded.get(&of).unwrap_or(&none));
-            for row in rows {
-                all.push(match row {
-                    Row::Folder { path, name, depth, is_open } => {
-                        lines.push((Line::Folder(of, path.clone()), name.clone().into()));
-                        self.folder(of, path, name, depth, is_open, cx)
-                    }
-                    Row::Page { card, depth } => {
-                        lines.push((Line::To(Here::Page(card.of, card.id)), card.name.clone().into()));
-                        self.line(card, depth, None, cx)
-                    }
-                });
-            }
+            let just_folded = |path: &str| self.just_folded.has(&(of, path.to_owned()));
+            let rows = rows(own, self.folded.get(&of).unwrap_or(&none), &just_folded);
+            // The keys don't go to what is about to disappear.
+            let mut closed = None;
+            let mut named = |depth: usize, line: Line, name: &str| {
+                if closed.is_none_or(|above| depth <= above) {
+                    closed = matches!(&line, Line::Folder(of, path) if self.is_folded(*of, path)).then_some(depth);
+                    lines.push((line, name.to_owned().into()));
+                }
+            };
+            let rows = rows.into_iter().map(|row| match row {
+                Row::Folder { path, name, depth, is_open } => {
+                    named(depth, Line::Folder(of, path.clone()), &name);
+                    let id = SharedString::from(format!("in-{of}-{path}"));
+                    let line = self.folder(of, path, name, depth, is_open, cx);
+                    Branch { line, depth, opens: Some((id.into(), is_open)) }
+                }
+                Row::Page { card, depth } => {
+                    named(depth, Line::To(Here::Page(card.of, card.id)), &card.name);
+                    Branch { line: self.line(card, depth, None, cx), depth, opens: None }
+                }
+            });
+            all.extend(branches(rows, px(1.)));
         }
         all
     }
@@ -538,12 +551,12 @@ impl WikiPages {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let c = cx.style().colors.clone();
-        let arrow = if is_open { Icon::ChevronDown } else { Icon::ChevronRight };
         let (folding, shared) = (path.clone(), path.clone());
         let is_here = self.folder.as_ref().is_some_and(|(whose, at)| *whose == of && *at == path);
         let page = cx.weak_entity();
+        let arrow = fold_arrow(is_open, wide(16.), cx);
         self.keys
-            .item(format!("{of}-{path}"), arrow, name, is_here, cx)
+            .item_with(format!("{of}-{path}"), arrow, name, None, is_here, cx)
             .pl(px(DEEPER * depth as f32 + 10.))
             .drag_over::<DraggedPage>(move |this, dragged, _, _| match dragged.0.of == of {
                 true => this.bg(c.selected).text_color(c.accent_text),

@@ -41,9 +41,9 @@ use hub_client::{
         customize::{CustomizationState, Customize},
         homes::{self, CALENDARS, SCREENS},
         mail::{
-            Answer as Comes, Begins, Change, Doubt, Draft, DraftContent, DraftState, FindThreads, FolderRole, Kind,
-            MailAccess, Mailbox, MailboxDetails, NewDraft, NewMailbox, Overview, OverviewLine, Party, Place, SendDraft,
-            ThreadLine, Told, Wish,
+            Answer as Comes, Author, Begins, Change, Did as MailDid, Doubt, Draft, DraftContent, DraftState,
+            FindThreads, FolderRole, Kind, MailAccess, Mailbox, MailboxDetails, NewDraft, NewMailbox, Overview,
+            OverviewLine, Party, Place, SendDraft, ThreadLine, Told, Wish,
         },
         notices::{Does, Notice, PressNotice},
         projects::{NewProject, ProjectChange},
@@ -1566,6 +1566,14 @@ async fn it_keeps_doing_what_somebody_wrote_down() {
         task.runs[0].question.is_some() && task.runs[1..].iter().all(|run| run.state == ConversationState::Idle)
     };
     let task = until_task(&ai, "the question", |task| task.runs.len() == 4 && asks(task)).await;
+    // What it needed last time is there from the start this time.
+    let could_change = |event: &str| {
+        let seen: Vec<Seen> = model.seen.lock().unwrap().iter().cloned().map(Seen).collect();
+        let first = seen.iter().find(|seen| seen.last().contains("is due") && seen.last().contains(event)).unwrap();
+        let mut tools = first.0["tools"].as_array().unwrap().iter();
+        tools.any(|tool| tool["function"]["name"] == "change_data")
+    };
+    assert_eq!(["): Swimming", "): Dentist"].map(could_change), [false, true]);
     let dentist = &task.runs[0];
     assert_eq!((dentist.question.as_deref(), task.questions()), (Some("Need a card?"), 1));
     assert_eq!(task.runs[1].summary, "Someone else looks after the dentist.");
@@ -2261,6 +2269,7 @@ async fn an_answer_that_is_cut_off_does_not_pass_for_a_no() {
         name: Some("Family".into()),
         ai_name: "Hubert".into(),
         people: vec![person("Emil"), person("Anna")],
+        others: Vec::new(),
         is_whole_home: true,
     };
     let agents = hub.running.agents();
@@ -2285,7 +2294,8 @@ fn said_by_emil(text: &str) -> hub_agent::Said {
         at: jiff::Timestamp::now(),
         text: text.into(),
         note: String::new(),
-        is_deed: false,
+        kind: hub_agent::Kind::Words,
+        calls_you: hub_agent::calls(text, "Hubert"),
     }
 }
 
@@ -2338,6 +2348,7 @@ async fn it_takes_part_in_a_chat_and_keeps_to_what_the_chat_may_know() {
         name: Some("Family".into()),
         ai_name: "Hubert".into(),
         people: vec![member("Emil", false), member("Anna", false)],
+        others: Vec::new(),
         is_whole_home: true,
     };
     let grow = async |room: &Room, text: &str| {
@@ -3359,7 +3370,7 @@ async fn it_stops_at_the_limit_of_the_owner() {
     ai.say(id, "Hi again").await.unwrap();
     let failed = until(&ai, id, "failed", |now| now.conversation.state == ConversationState::Failed).await;
     let problem = failed.conversation.problem.unwrap();
-    assert!(problem.contains("budget"), "{problem}");
+    assert!(problem.contains("limit"), "{problem}");
     assert_eq!(ai.spending().await.unwrap().dollars, spent.dollars);
 
     // What runs at home costs nothing and goes on.
@@ -4948,7 +4959,7 @@ async fn an_email_that_offers_times_takes_one_click_to_answer() {
             let asks = last.contains("Which time");
             let entry = json!({
                 "number": 1, "kind": "for_you", "gist": "", "to_answer": asks, "to_remember": asks, "to_do": true,
-                "scam": last.contains("gift cards"), "rules": [],
+                "scam": last.contains("gift cards"), "why": "Offers you two times", "rules": [],
             });
             call("sort_mail", json!({ "mails": [entry] }))
         }
@@ -5016,6 +5027,20 @@ async fn an_email_that_offers_times_takes_one_click_to_answer() {
     };
     assert!(found.to_do.is_empty() && is_read("17:40 or 18:20") && !is_read("gift cards"));
 
+    // Emil can see who did all that, why, and exactly what the model got to read. Anna can see none of it.
+    let history = emil.mail_history(line.id).await.unwrap();
+    let [read, sorted] = &history[..] else { panic!("{history:?}") };
+    assert!(read.by == Author::Sorter && sorted.by == Author::Sorter, "{history:?}");
+    assert_eq!(sorted.did, [MailDid::Sorted(Kind::ForYou), MailDid::NeedsReply(true)]);
+    assert_eq!(read.did, [MailDid::ToDo("Pick a time for the parents' evening".into()), MailDid::Suggested(2)]);
+    assert_eq!(sorted.why.as_deref(), Some("Offers you two times"));
+    assert_eq!(read.why.as_deref(), Some("Someone is waiting for a reply"));
+    assert_eq!(thread.read_by.as_ref(), Some(read));
+    let request = emil.model_request(sorted.request.unwrap()).await.unwrap();
+    assert!(request.input.iter().any(|part| part.text.contains("17:40 or 18:20")), "{request:?}");
+    assert_eq!(Some(&request.made.by), sorted.model.as_ref());
+    assert!(anna.model_request(sorted.request.unwrap()).await.is_err() && anna.mail_history(line.id).await.is_err());
+
     // The event comes with the reply, and nothing is in the calendar before it is out.
     let begins = Some(Begins::Answer(thread.mails[0].id));
     let draft = emil.begin_mail(&NewDraft { mailbox: None, begins }).await.unwrap();
@@ -5038,6 +5063,16 @@ async fn an_email_that_offers_times_takes_one_click_to_answer() {
     let kept = evenings(&emil).await;
     assert_eq!(kept.iter().map(|event| &event.details).collect::<Vec<_>>(), [&agreed]);
     assert_eq!(evenings(&anna).await, []);
+
+    // Emil sent it, and the AI has only written it: first at the press of a button, and then the assistant.
+    let history = emil.mail_history(line.id).await.unwrap();
+    let wrote = history.into_iter().filter(|deed| deed.did == [MailDid::Drafted]);
+    let wrote: Vec<_> = wrote.map(|deed| (deed.by, deed.why)).collect();
+    assert_eq!(wrote, [(Author::Assistant, None), (Author::Sorter, Some("You asked for it".into()))]);
+
+    let (said, _) = uses(&emil, "read_mail", json!({ "id": line.id, "history": true })).await;
+    let why = "Sorted into Personal, Marked as needs reply by the AI that sorts new mail. Reason: Offers you two times";
+    assert!(said.contains(why), "{said}");
 
     // Other things to do are done when somebody says so.
     service.deliver("emil@post.example", &letter("Plumber <hi@pipes.example>", "Bill", "300 kr, please."));
@@ -5473,6 +5508,7 @@ async fn it_works_with_the_mail_of_one_person_and_sends_only_what_they_saw() {
         name: Some("Family".into()),
         ai_name: "Hubert".into(),
         people: vec![Member { name: "Emil".into(), person: Some(person), account: None, is_guest: false }],
+        others: Vec::new(),
         is_whole_home: true,
     };
     for tool in ["browse_mail", "read_mail", "use_hub", "send_mail"] {

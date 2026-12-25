@@ -233,8 +233,7 @@ impl HousePage {
             room.more.iter().partition(|device| !device.can.is_empty());
         let more = (!room.more.is_empty()).then(|| {
             let words = if is_open { "Show less".to_owned() } else { format!("{} more", room.more.len()) };
-            let icon = if is_open { Icon::ChevronUp } else { Icon::ChevronDown };
-            Button::new(SharedString::from(format!("{key} more")), words).icon(icon).kind(Kind::Subtle).on_click(
+            Button::new(SharedString::from(format!("{key} more")), words).unfolds(is_open).kind(Kind::Subtle).on_click(
                 cx.listener(move |this, _, _, cx| {
                     if !this.unfolded.remove(&owned) {
                         this.unfolded.insert(owned.clone());

@@ -222,7 +222,8 @@ pub async fn who_said(account: &Account, talk: Uuid, is_private: bool, quote: &s
         WorksFor::Chat(chat) => {
             type Heard = (String, String, SqlTimestamp, Option<Uuid>, Option<Uuid>);
             let heard: Vec<Heard> = sqlx::query_as(
-                "select who, text, said_at, message, account from heard where who is not null order by id desc",
+                "select who, text, said_at, message, account from heard
+                 where who is not null and not by_ai order by id desc",
             )
             .fetch_all(&account.books.pool)
             .await?;

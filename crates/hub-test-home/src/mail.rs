@@ -607,14 +607,24 @@ pub fn sorted(question: &str) -> Value {
         let is_about_house =
             part.contains(" check=") && ["electricity", "the roof"].iter().any(|word| part.contains(word));
         let rules: &[usize] = if is_about_house { &[1] } else { &[] };
+        let why = |subject: &str, kind: &str, to_answer: bool| match kind {
+            _ if SCAMS.contains(&subject) => "Asks for money or card details, and the sender isn't who they say",
+            _ if to_answer => "Asks you something and waits for your answer",
+            _ if TO_DO.contains(&subject) => "There's something you have to do",
+            "updates" => "About something you ordered or signed up for",
+            "news" => "Sent to a mailing list",
+            _ => "Written to you by a person",
+        };
         match known {
             Some((subject, kind, gist, to_answer, to_remember)) => json!({
                 "number": number, "kind": kind, "gist": gist, "to_answer": to_answer, "to_remember": to_remember,
                 "to_do": TO_DO.contains(subject), "scam": SCAMS.contains(subject), "rules": rules,
+                "why": why(subject, kind, *to_answer),
             }),
             None => json!({
                 "number": number, "kind": "for_you", "gist": "Something the pretend AI does not know",
                 "to_answer": part.contains('?'), "to_remember": false, "to_do": false, "scam": false, "rules": rules,
+                "why": "The pretend AI doesn't know this email",
             }),
         }
     });

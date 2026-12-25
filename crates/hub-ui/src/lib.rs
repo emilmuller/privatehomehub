@@ -46,6 +46,8 @@ mod icon;
 mod icon_choice;
 mod in_front;
 mod in_view;
+#[cfg(target_os = "windows")]
+mod known_folder;
 mod lasso;
 mod list_keys;
 pub mod live;
@@ -93,7 +95,7 @@ pub use code_colors::code_colors;
 pub use code_field::CodeField;
 pub use colors::{Colors, contrast, legible};
 pub use copyable::Copyable;
-pub use details::DetailRows;
+pub use details::{DetailRows, Details};
 pub use dialog::{
     Asked, Sure, close_dialog, close_dialogs, dialog_buttons, dialog_content, dialog_room, open_beside, open_dialog,
     open_one_beside,
@@ -122,6 +124,8 @@ pub use icon::{Assets, Icon, logo};
 pub use icon_choice::{IconChoice, IconChosen, fitting_icon};
 pub use in_front::in_front;
 pub use in_view::InView;
+#[cfg(target_os = "windows")]
+pub use known_folder::screenshots_folder;
 pub use lasso::{Lasso, Lassoed, begin as begin_lasso, give_up as give_up_lasso, lasso, on_scrolled};
 pub use list_keys::{ListKey, ListKeys, Rows};
 pub use moving::MovingPicture;
@@ -132,7 +136,7 @@ pub use outside::{Backdrop, Place, Scene, Sky, Weather};
 pub use page::{PAGE_WIDTH, heading, note_width, page, row};
 pub use painting::Painting;
 pub use parts::{
-    Card, Door, FRONT, Launcher, Notice, Tile, Tone, badge, details_row, front, head, name_and_time, plate,
+    Card, Door, FRONT, Launcher, Notice, Tile, Tone, badge, details_row, fold_arrow, front, head, name_and_time, plate,
     progress_ring, progress_ring_on, quiet_badge, sign, tile_words, two_lines, words_below,
 };
 pub use passing::passing;
@@ -141,12 +145,12 @@ pub use people::{Avatar, Changeable, GROUP, Portrait, Profile, colors_of, home_s
 pub use pull::{pull_edge, pulled};
 pub use region::{Region, region};
 pub use scene::expect_scene;
-pub use scroll::{Scrolls, with_bar};
+pub use scroll::{Scrolls, place, scroll_to_place, with_bar};
 pub use search::search_key;
 pub use shortcuts::{Shortcuts, key_caps, shortcut, show_shortcuts};
 pub use sign::Sign;
 pub use slider::Slider;
-pub use smooth::{Smooth, smooth};
+pub use smooth::{Branch, JustClosed, Smooth, branches, smooth};
 pub use style::{
     ActiveStyle, Appearance, Follows, Letters, Metrics, Outlook, Platform, READING_FONTS, ReadingFont, Style,
     StyledText, TextSize, font_for_pictures, has_scene, high, home_place, outlook, pt, set_night, set_place,
@@ -161,8 +165,9 @@ pub use tick::Tick;
 pub use turn::{Arrival, Coming, PATIENCE, Turn, turns};
 pub use watch::mark;
 pub use window::{
-    CAN_STAY_ON_TOP, TitleBar, app_window_options, keep_on_top, let_others_come_to_front, mark_windows, number_of,
-    remove_system_shadow, screen_in_use, see_through, set_title, window_buttons, window_options,
+    CAN_STAY_ON_TOP, TitleBar, app_window_options, hide_from_captures, is_screen_taken, keep_on_top,
+    let_others_come_to_front, mark_windows, never_take_keys, number_of, remove_system_shadow, screen_in_use,
+    see_through, set_title, take_clicks_in, window_buttons, window_options,
 };
 pub use window_icon::{icon_png, keep_icon_file, set_window_face, set_window_icon};
 

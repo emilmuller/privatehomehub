@@ -20,7 +20,8 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, AssistantIcon, Button, Edge, Field, Icon, ListKey, ListKeys, OnGlass, Picked, Scrolls, Side,
-    StyledText, Sure, glass, high, name_and_time, open_menu, side, side_heading, side_item, side_title,
+    StyledText, Sure, fold_arrow, glass, high, name_and_time, open_menu, side, side_heading, side_item, side_title,
+    smooth,
 };
 use jiff::ZonedDateTime;
 use uuid::Uuid;
@@ -309,7 +310,7 @@ impl Page {
                     .children(more),
             )
             .children(archive.map(|line| line.mt(px(10.))))
-            .children(archived)
+            .child(smooth("archived").children(archived))
             .into_any_element()
     }
 
@@ -360,7 +361,6 @@ impl Page {
             _ => is_new.then(|| div().size(px(8.)).rounded_full().bg(c.accent).into_any_element()),
         };
         let group = SharedString::from(format!("project-{id}"));
-        let turn = if is_unfolded { Icon::ChevronDown } else { Icon::ChevronRight };
         let fold = div()
             .id(("fold", number))
             .flex()
@@ -376,7 +376,7 @@ impl Page {
                 cx.stop_propagation();
                 this.fold(id, cx);
             }))
-            .child(turn.size(px(12.)));
+            .child(fold_arrow(is_unfolded, px(12.), cx));
         let begin = Button::icon_only(("begin-in", number), Icon::Compose, "New chat").small().on_click(cx.listener(
             move |this, _, window, cx| {
                 cx.stop_propagation();
@@ -443,7 +443,7 @@ impl Page {
         });
         let lines =
             div().id(("rest-of", number)).flex().flex_col().gap(px(1.)).pl(px(22.)).children(lines).children(rest);
-        let lines = hub_ui::smooth(("lines", number)).child(lines);
+        let lines = smooth(("lines", number)).child(lines);
         div().flex().flex_col().child(head).child(lines).into_any_element()
     }
 

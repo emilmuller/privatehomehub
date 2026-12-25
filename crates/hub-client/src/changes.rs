@@ -39,6 +39,11 @@ impl Session {
         self.get(&format!("/activity/{id}/requests")).await
     }
 
+    /// The same for a single request, unless the hub has forgotten it by now.
+    pub async fn model_request(&self, id: Uuid) -> Result<ModelRequest, Error> {
+        self.get(&format!("/activity/requests/{id}")).await
+    }
+
     pub async fn undo_change(&self, id: Uuid) -> Result<Reverted, Error> {
         self.post(&format!("/changes/{id}/undo"), &()).await
     }
