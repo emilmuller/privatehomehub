@@ -222,9 +222,10 @@ flowchart LR
 | `hub-live` | Tells every open app what has changed, the moment it does |
 | `hub-web` | What every web route shares: who is asking, how errors look |
 | `hub-wiki` | What the family and each person know, in pages whose every line says where it is known from |
+| `hub-projects` | Projects with the assistant: their name, their instructions, and what of the hub belongs to them |
 | `hub-apps` | Apps that somebody else made: letting them in, what each may do, OAuth |
 | `hub-local` | The AI's hands on the computer the app runs on: files in chosen folders, commands, and the way back |
-| `hub-browser` | A browser without a window, for the AI on the hub and in the Workshop: reads pages as text with numbers, clicks and types, and films them for people |
+| `hub-browser` | A browser without a window, for the AI on the hub and on people's computers: reads pages as text with numbers, clicks and types, and films them for people |
 | `hub-internet` | Opens addresses on the public internet and never a device at home |
 | `hub-release` | What a version is, who signed it, and getting it from GitHub, a website or a folder |
 | `hub-keeper` | Keeps the hub running, puts new versions in place and goes back when one does not work. Knows nothing about homes. |
@@ -256,7 +257,7 @@ flowchart LR
 | `hub-accounts-ui` | The form with which people let the hub into an account at another service, whatever it is for |
 | `hub-talk-ui` | Hearts and comments, wherever they are shown |
 | `hub-posts-ui` | The page with posts, and the place to write one |
-| `hub-chat-ui` | The screens for talking to the AI, for making things with it in the Workshop, and for choosing it |
+| `hub-chat-ui` | The screens for talking to the AI, for projects, and for choosing the AI |
 | `hub-messages-ui` | The screens for chats between people, and the map with those who share where they are. `rows` works out what stands where and draws nothing. |
 | `hub-elements-ui` | Draws what the AI makes, in a conversation or as a screen, and keeps it up to date. Events, photos, files and devices come from the crates they belong to. Also puts diagrams and formulas into any text. |
 | `hub-figures` | Draws diagrams from Mermaid and formulas from LaTeX as SVG, without a browser and in the colours it is given. Knows nothing of the desktop, so that phones can use it. |
@@ -693,6 +694,8 @@ People let the hub into the mailboxes they have elsewhere, and `hub-mail` keeps 
 
 **What the model sees.** Instructions and tools stay the same during a conversation, and news is only added at the end, because providers charge far less for a beginning they know. The map of the tables, the pages that are always in mind and the lists of others and of skills are therefore messages of their own, sent when they changed. Private ones join once the conversation is private.
 
+**Projects.** A project (`hub-projects`) has a name, instructions, and things of the hub that belong to it, such as files, photos and events. It is an entity in `home`, or in the private database of one person, so everybody at home can have the same project while the conversations in it stay everybody's own. The folder that the AI works in for somebody, and whether they have put the project away, are in their books, because both differ from person to person. A conversation in a project begins with its instructions (`projects.rs` in `hub-agent`), and what belongs to the project is background that is sent again when it changes. Instructions that came out of a private conversation make every conversation that reads them private. The AI can create and change projects itself (`tools/project.rs`), and asks before it shares one.
+
 **Learning.** What the AI knows about people and things is in [the wiki](#the-wiki). How it does something is a skill (`skills.rs`), which it writes and improves by itself, for one person or for everybody at home. The skill `character` replaces its basic behaviour. Every change is a new row with a reason, so everything can be undone. Skills cannot open anything, see above.
 
 **Its own work.** Schedules and watches put a notice into the inbox in the same transaction that plans the next time. A watch compares a query or web page without waking a model. Work that no person asked for has a daily limit of tokens. What is watched in a database is looked at as soon as the database says that something changed (`hub_live`), unless the schedule chose a fixed time of day. The AI may change what it watches, so changes wake it at most every five minutes in this way.
@@ -711,7 +714,7 @@ People let the hub into the mailboxes they have elsewhere, and `hub-mail` keeps 
 
 **Web.** Only addresses on the public internet can be opened, checked after the name was looked up and at every redirect. Otherwise a web page could send the AI to the router.
 
-**The person's own computer.** In the Workshop, a conversation belongs to a folder on somebody's computer. The AI still thinks on the hub, and asks the app to do what has to happen there (`hub-local`): find, read, search, write and change files, and run commands. The work goes on while the person is elsewhere in the app, and waits while the app is closed. Much of how this works was learned from the coding agents [pi](https://github.com/earendil-works/pi) and [oh-my-pi](https://github.com/can1357/oh-my-pi), and from studies of what models get wrong.
+**The person's own computer.** A project can have a folder on somebody's computer. In its conversations the AI still thinks on the hub, and asks the app to do what has to happen there (`hub-local`): find, read, search, write and change files, and run commands. The work goes on while the person is elsewhere in the app, and waits while the app is closed. Much of how this works was learned from the coding agents [pi](https://github.com/earendil-works/pi) and [oh-my-pi](https://github.com/can1357/oh-my-pi), and from studies of what models get wrong.
 
 - **What it knows.** Before it thinks for the first time, the hub asks the app to look around (`Surroundings`): the system, the programs that are installed, what lies in the folder, the branch, and the rules (`AGENTS.md`, `CLAUDE.md`) and skills of the project. `folder.rs` in `hub-agent` makes instructions and background out of that, in the place of what the AI knows about the home. It has a short list of tools there and can ask the AI of the home for the rest (`ask_home`).
 - **Changing files.** The AI sees files with line numbers. To change some lines it names the first and the last one and says what stands there (`edit.rs`). If that is not true any more, the lines are looked for nearby, and a change that fits nowhere is refused with what is there now. So nothing is ever changed in the wrong place, and the AI does not have to repeat what it replaces. `desk.rs` remembers what it has read, and refuses to write over something it does not know.
@@ -728,7 +731,7 @@ People let the hub into the mailboxes they have elsewhere, and `hub-mail` keeps 
 
 **Browser.** Many pages have to be used and not only read. `hub-browser` starts a browser that is installed on the hub's computer, such as Chrome or Edge, and speaks its DevTools protocol. The AI gets a page as text in which everything that can be used has a number, which takes far fewer tokens than pictures and works with every model. Clicks and keys are real ones, so pages behave as they do for people.
 
-- The browser reaches the world only through a proxy of our own (`gate.rs`), which looks up names itself. How far it leads is decided for each conversation (`Reach`), and never to other devices at home. On the hub that is the public internet, and in the Workshop the computer itself.
+- The browser reaches the world only through a proxy of our own (`gate.rs`), which looks up names itself. How far it leads is decided for each conversation (`Reach`), and never to other devices at home. On the hub that is the public internet, and in a folder on somebody's computer that computer itself.
 - Every conversation has a clean browser that is signed in nowhere and forgets everything after ten quiet minutes.
 - Passwords, codes and card numbers cannot be typed, whatever the AI wants. In a private conversation, using a page needs the person's permission for that website, because even the choice of a button tells it something.
 - `View` films a page for people while the AI uses it, and passes on what they do there with their own pointer and keys. Pictures only come when something on the page changes.
@@ -759,7 +762,7 @@ Its answers there are `ChatAnswer`s (`answer.rs`): words, steps and pieces to us
 - Before a screen is saved, the hub runs it, tries its actions and opens every tab, and takes all of that back. The AI reads what people would see. If a screen breaks later, because a table changed, people can hand it to the AI with one press.
 - Every version stays, so each change can be undone.
 
-**In the app** (`hub-chat-ui`), `talk` turns what the hub sends into rows and draws nothing. Pieces of an answer say where they belong in it, so an app that opens in the middle neither misses nor repeats anything. The AI looks the same everywhere: `hub_ui::Light`, which breathes while it works. The Workshop is the same page in another place (`Place::Workshop`): its conversations are listed by folder instead of being one long chat. `changes.rs` shows which lines are different, `terminal.rs` what a command prints, `code.rs` which language the input and output of a tool are in (`code_colors` in `hub-ui` has the syntax colors for the whole app), `background.rs` what goes on meanwhile, and `preview.rs` the page that is being made.
+**In the app** (`hub-chat-ui`), `talk` turns what the hub sends into rows and draws nothing. Pieces of an answer say where they belong in it, so an app that opens in the middle neither misses nor repeats anything. The AI looks the same everywhere: `hub_ui::Light`, which breathes while it works. `assistant.rs` has everything the app knows about chats and projects, once for all windows, and `page.rs` is what one window shows of it: a chat, a project, or the page where something new begins. The window of the assistant has a list beside it (`list.rs`), and a chat can have a window of its own. Messages is only for people, and the AI is there as a member of their chats. `changes.rs` shows which lines are different, `terminal.rs` what a command prints, `code.rs` which language the input and output of a tool are in (`code_colors` in `hub-ui` has the syntax colors for the whole app), `background.rs` what goes on meanwhile, and `preview.rs` the page that is being made.
 
 ## Plugins
 

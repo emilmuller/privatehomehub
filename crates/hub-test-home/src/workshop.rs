@@ -1,4 +1,4 @@
-//! What the pretend AI makes in the Workshop: a page for a birthday out of nothing, and a program with a mistake in it
+//! What the pretend AI makes in a folder on somebody's computer: a page for a birthday out of nothing, and a program with a mistake in it
 //! that it first has to write itself.
 
 use serde_json::{Value, json};
@@ -196,17 +196,14 @@ fn birthday(turn: usize) -> Say {
         }
         2 => {
             let change = json!({
+                "path": "style.css",
                 "from": 14,
                 "to": 14,
                 "first": "  font-size: 2rem;",
                 "text": "  font-size: clamp(3rem, 11vw, 6rem);\n  line-height: 1.1;\n  background: \
                          linear-gradient(90deg, #ffd166, #ff8fab);\n  background-clip: text;\n  color: transparent;"
             });
-            Say {
-                thinking: "The title is too small.",
-                calls: vec![("edit_file", json!({ "path": "style.css", "changes": [change] }))],
-                ..Say::default()
-            }
+            Say { thinking: "The title is too small.", calls: vec![("edit_file", change)], ..Say::default() }
         }
         3 => {
             let steps = json!([{ "click": 1 }, { "click": 1 }, { "click": 1 }]);
@@ -241,11 +238,11 @@ fn pocket_money(turn: usize) -> Say {
         },
         1 => Say { calls: vec![run("sleep 2; python3 test_money.py -v", "Runs the tests.")], ..Say::default() },
         2 => {
-            let change = json!({ "from": 7, "to": 7, "first": "        if age > from_age:", "text": "        if age >= from_age:" });
+            let change = json!({ "path": "money.py", "from": 7, "to": 7, "first": "        if age > from_age:", "text": "        if age >= from_age:" });
             Say {
                 thinking: "At 10, a child still gets the amount for 8. It has to change on the birthday.",
                 text: "One test fails: the higher amount starts a year too late at 10. I'll fix it.",
-                calls: vec![("edit_file", json!({ "path": "money.py", "changes": [change] }))],
+                calls: vec![("edit_file", change)],
                 ..Say::default()
             }
         }

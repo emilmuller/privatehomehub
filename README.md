@@ -69,9 +69,13 @@ To add sample data for a feature, add a module to `crates/hub-test-home`.
 
 ## Features
 
-### Workshop
+### Projects
 
-In the **Workshop**, the assistant works in a folder on your computer. Describe what you want, such as a birthday page, a game for the kids or a program that sorts your invoices. The assistant writes the files, tests them and shows a preview next to the chat. It also works with existing projects: it follows the rules in `AGENTS.md` and runs the tests.
+Open **Assistant** to ask about anything. For something that takes longer, such as a holiday or a new bathroom, create a **project**. It has its own chats, instructions that the assistant follows in all of them, and files and photos. A project is private, or shared with everyone at home. Your chats in a shared project stay private.
+
+### Projects with a folder
+
+Connect a project to a folder on your computer, and the assistant works there. Describe what you want, such as a birthday page, a game for the kids or a program that sorts your invoices. The assistant writes the files, tests them and shows a preview next to the chat. It also works with existing code: it follows the rules in `AGENTS.md` and runs the tests.
 
 For each folder you choose the assistant's permissions, from read only to full access. You can view and undo every change. The assistant runs on the hub, so it continues when you leave the page, and your data is only sent to the AI provider you chose.
 

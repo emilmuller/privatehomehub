@@ -20,10 +20,10 @@ use hub_ui::{ActiveStyle, Button, Card, Field, Icon, Kind, Notice, Segmented, St
 use uuid::Uuid;
 
 use crate::{
+    assistant::Assistant,
     jobs::{edges, nothing},
     look,
     naming::Naming,
-    page::Assistant,
 };
 
 pub const MIND: Section =
@@ -221,7 +221,6 @@ impl Mind {
                 let whose = if name.shared { Icon::People } else { Icon::Lock };
                 div()
                     .id(("skill", index))
-                    .cursor_pointer()
                     .map(|this| edges(this, index == 0, index + 1 == all.len(), &style))
                     .hover(|this| this.bg(c.subtle_hover))
                     .on_click(cx.listener(move |this, _, _, cx| this.read(name.clone(), cx)))

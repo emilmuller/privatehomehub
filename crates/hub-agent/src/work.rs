@@ -25,7 +25,7 @@ use crate::{
     books::{
         Body, Books, CallState, Entry, Extras, Letter, NewLetter, Origin, Run, RunState, StoredCall, Talk, text_of,
     },
-    context::{self, Seen},
+    context::{self, Scene, Seen},
     finds::CONVERSATIONS,
     ideas, initiative, show,
     standins::{self, Candidate, Turn},
@@ -221,16 +221,15 @@ impl Thread {
         let letters = &letters[replacing.unwrap_or(0)..];
         let ids: Vec<_> = letters.iter().map(|letter| letter.id).collect();
         let last = ids.last().copied();
-        let (around, setup) = tokio::join!(account.look_around(&talk.shown), context::setup(&account, talk));
-        let setup = setup?;
-        // Files on somebody's own computer are as private as it gets.
-        let private = talk.private || around.is_some() || letters.iter().any(|letter| letter.private);
+        let scene = Scene::of(&account, talk).await?;
+        let setup = context::setup(&account, talk, &scene).await?;
+        let private = talk.private || scene.is_private() || letters.iter().any(|letter| letter.private);
 
         let mut bodies = Vec::new();
         if context::differs(self.path(), &setup) {
             bodies.push(setup);
         }
-        bodies.extend(context::news(&account, talk, private, around.as_ref(), self.path()).await?);
+        bodies.extend(context::news(&account, talk, private, &scene, self.path()).await?);
         let note = context::note(Timestamp::now(), &account.time_zone().await?);
         bodies.extend(letters.iter().map(|letter| match letter.notice {
             true => Body::Notice { text: text_of(&letter.content), note: note.clone() },
@@ -301,12 +300,11 @@ impl Thread {
         if run.origin() != Origin::Person && books.tokens_today().await? >= hub.settings.daily_tokens() {
             return self.wait_for_room(talk, run, &DAY).await;
         }
-        if talk.private
-            && talk.shown.computer.is_none()
-            && !context::knows_private_background(self.path())
-            && let Some(news) = context::news(&account, talk, true, None, self.path()).await?
-        {
-            self.append(talk, vec![news], async |_| Ok(())).await?;
+        if talk.private && talk.shown.computer.is_none() && !context::knows_private_background(self.path()) {
+            let scene = Scene::of(&account, talk).await?;
+            if let Some(news) = context::news(&account, talk, true, &scene, self.path()).await? {
+                self.append(talk, vec![news], async |_| Ok(())).await?;
+            }
         }
 
         let pause = context::pause(self.path(), Timestamp::now());
@@ -556,8 +554,8 @@ impl Thread {
         };
         let mut bodies = vec![body];
         // The older part contained the background, and with it everything the AI should have in mind.
-        let around = self.account.look_around(&talk.shown).await;
-        bodies.extend(context::news(&self.account, talk, talk.private, around.as_ref(), &[]).await?);
+        let scene = Scene::of(&self.account, talk).await?;
+        bodies.extend(context::news(&self.account, talk, talk.private, &scene, &[]).await?);
         let id = run.id;
         self.append(talk, bodies, async |tx| {
             sqlx::query("update runs set tokens = tokens + $2 where id = $1")
@@ -708,7 +706,8 @@ impl Thread {
         if let Some(plan) = plan {
             // Everything it has read by then would have to be read again, and what matters of it stands in the plan.
             bodies.push(Body::Summary { text: plan, keeps_from: None });
-            bodies.extend(context::news(&self.account, talk, talk.private, None, &[]).await?);
+            let scene = Scene::of(&self.account, talk).await?;
+            bodies.extend(context::news(&self.account, talk, talk.private, &scene, &[]).await?);
         }
         self.append(talk, bodies, async |tx| {
             sqlx::query("delete from calls where conversation_id = $1").bind(id).execute(tx).await?;
@@ -1038,7 +1037,7 @@ impl Thread {
         self.account.books.call_waits(call.id, &waits_for).await?;
         self.account.emit(AiEvent::Call { call: show::call(call, Some(waits_for.clone())) });
         if let (WaitsFor::Computer { device_id }, Some(computer)) = (waits_for, &work.talk.shown.computer) {
-            let call = computer_call(call, &computer.folder);
+            let call = computer_call(call, work.talk.head, &computer.folder);
             self.account.emit_to(device_id, AiEvent::ComputerCall { call });
         }
         Ok(())
@@ -1135,11 +1134,13 @@ fn held(calls: &[StoredCall]) -> Vec<bool> {
     calls.iter().enumerate().map(is_held).collect()
 }
 
-pub fn computer_call(call: &StoredCall, folder: &str) -> ComputerCall {
+/// `head` is the end of the conversation, which is the answer with the calls until all of them are done.
+pub fn computer_call(call: &StoredCall, head: Option<Uuid>, folder: &str) -> ComputerCall {
     ComputerCall {
         id: call.id,
         conversation: call.conversation,
         call: call.call.id.clone(),
+        answer: head.unwrap_or_default(),
         folder: folder.into(),
         name: call.call.name.clone(),
         input: call.call.input.clone(),

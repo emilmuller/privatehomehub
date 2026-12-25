@@ -196,7 +196,8 @@ impl Job for CreateSchedule {
             None => None,
         };
         let private = work.is_private() || matches!(watches, Some(Watch::Private(_) | Watch::Person(_)));
-        let new = NewSchedule { title: input.title, instructions: input.instructions, when, watches, private };
+        let project = work.talk.shown.project;
+        let new = NewSchedule { title: input.title, instructions: input.instructions, when, watches, private, project };
         // What nobody has asked for ends here, and what is planned goes on.
         let conversation = (input.here && !work.is_unasked()).then_some(work.talk.shown.id);
         let mut model = work.talk.shown.model.clone();

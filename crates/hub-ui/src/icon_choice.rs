@@ -60,6 +60,15 @@ impl IconChoice {
         self.chosen.map(|emoji| emoji.as_str().to_owned())
     }
 
+    /// It has this one now, because somebody chose it elsewhere. An empty one is none.
+    pub fn set_icon(&mut self, emoji: &str, cx: &mut Context<Self>) {
+        let now = hub_emoji::find(emoji);
+        if self.chosen != now {
+            self.chosen = now;
+            cx.notify();
+        }
+    }
+
     /// Call when the name changes. `people` are names in it that say nothing about what it is.
     pub fn set_name(&mut self, name: &str, people: &[&str], cx: &mut Context<Self>) {
         if self.name == name {

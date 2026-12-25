@@ -30,9 +30,12 @@ use std::{
 use futures::{StreamExt, future::Either, poll};
 use hub_client::{
     Ai, Error,
-    protocol::ai::{
-        AiEvent, Computer, ComputerCall, ComputerResult, ConversationChange, Freedom,
-        computer::{self, ComputerNews, FileChange},
+    protocol::{
+        ai::{
+            AiEvent, Computer, ComputerCall, ComputerResult, Freedom,
+            computer::{self, ComputerNews, FileChange},
+        },
+        projects::ProjectChange,
     },
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -184,21 +187,21 @@ impl Hands {
         }
     }
 
-    /// Whoever signs in again is somebody new to the hub, on a computer that it knows. The conversations about the folders
-    /// here come along.
+    /// Whoever signs in again is somebody new to the hub, on a computer that it knows. The projects with a folder here come
+    /// along.
     async fn come_back(&self) -> Result<(), Error> {
         let mine: Vec<_> =
             self.tools.folders.mine().iter().map(|chosen| this_computer(self.device_id, chosen)).collect();
         if mine.is_empty() {
             return Ok(());
         }
-        for conversation in self.ai.conversations().await? {
-            let Some(was) = &conversation.computer else { continue };
+        for project in self.ai.projects().await? {
+            let Some(was) = &project.computer else { continue };
             let is_here = mine.iter().any(|here| here.name == was.name && here.folder == was.folder);
             if is_here && was.device_id != self.device_id {
                 let now = Computer { device_id: self.device_id, ..was.clone() };
-                let change = ConversationChange { computer: Some(now), ..Default::default() };
-                self.ai.change(conversation.id, &change).await?;
+                let change = ProjectChange { computer: Some(now), ..Default::default() };
+                self.ai.change_project(project.id, &change).await?;
             }
         }
         Ok(())
@@ -214,7 +217,7 @@ impl Hands {
                     if !is_back {
                         match self.come_back().await {
                             Ok(()) => is_back = true,
-                            Err(error) => tracing::warn!("Conversations about this computer stay behind: {error}"),
+                            Err(error) => tracing::warn!("Projects on this computer stay behind: {error}"),
                         }
                     }
                     let known = lock(&self.running).keys().copied().collect();
@@ -352,7 +355,7 @@ impl Tools {
             return Err("The person hasn't selected this folder on this computer. They can do that in the app".into());
         };
         let desk = self.desk(call.conversation);
-        let step = Step { conversation: call.conversation, call: call.call };
+        let (step, answer) = (Step { conversation: call.conversation, call: call.call }, call.answer);
         let input = call.input;
         let work: fn(&Place, serde_json::Value) -> Outcome = match call.name.as_str() {
             "list_files" => |here, input| files::list(here, &read(input)?),
@@ -392,7 +395,8 @@ impl Tools {
         };
         // Files can take a while, so they are not for the threads that everything else runs on.
         let (history, conversation, here) = (self.history.clone(), step.conversation, folder.clone());
-        let work = move || work(&Place { folder: &here, desk: &desk, history: history.as_deref(), step }, input);
+        let work =
+            move || work(&Place { folder: &here, desk: &desk, history: history.as_deref(), step, answer }, input);
         let result = tokio::task::spawn_blocking(work).await.map_err(|error| error.to_string())??;
         if !result.changes.is_empty() {
             self.pages.changed(conversation, &folder).await;

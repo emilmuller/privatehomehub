@@ -7,17 +7,18 @@ use grep_regex::{RegexMatcher, RegexMatcherBuilder};
 use grep_searcher::{BinaryDetection, Searcher, SearcherBuilder, Sink, SinkContext, SinkMatch};
 use hub_client::protocol::ai::{
     ComputerResult,
-    computer::{Edits, FileAt, FindIn, FolderAt, NewFile},
+    computer::{Edit, FileAt, FindIn, FolderAt, NewFile},
 };
 use ignore::{
     WalkBuilder, WalkState,
     overrides::{Override, OverrideBuilder},
 };
+use uuid::Uuid;
 
 use crate::{
     LONGEST_OUTPUT, Outcome,
     desk::Desk,
-    diff,
+    diff::{self, Hunk},
     edit::apply,
     folder::rules_in,
     history::{History, Step},
@@ -41,6 +42,8 @@ pub struct Place<'a> {
     pub desk: &'a Desk,
     pub history: Option<&'a History>,
     pub step: Step,
+    /// The answer that the call belongs to.
+    pub answer: Uuid,
 }
 
 fn only(place: &Path, files: &str) -> Result<Override, String> {
@@ -160,7 +163,7 @@ pub fn read(here: &Place, input: &FileAt) -> Outcome {
     }
     // Files that are not UTF-8 are readable at least, but writing them back would break them, see `edit`.
     let text = String::from_utf8_lossy(&bytes);
-    here.desk.has_read(&place, &text);
+    here.desk.has_read(&place, here.answer, &text);
     let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
 
     let from = input.from_line.unwrap_or(1).max(1);
@@ -370,10 +373,10 @@ pub fn put(place: &Path, path: &str, content: &[u8]) -> Result<(), String> {
 }
 
 /// Writes it, and remembers how it was before.
-fn replace(here: &Place, place: &Path, old: Option<&[u8]>, new: &str, output: String) -> Outcome {
+fn replace(here: &Place, place: &Path, old: Option<&[u8]>, new: &str, change: Option<Hunk>, output: String) -> Outcome {
     let path = name(&inside(here.folder, "")?, place);
     put(place, &path, new.as_bytes())?;
-    here.desk.has_changed(place, new);
+    here.desk.has_changed(place, here.answer, old.and_then(|old| str::from_utf8(old).ok()), new, change);
     if let Some(history) = here.history {
         history.keep(&here.step, &path, old, Some(new.as_bytes()));
     }
@@ -387,8 +390,8 @@ fn written(input: &NewFile, done: &str) -> String {
     match last.filter(|_| input.unfinished) {
         Some((at, line)) => format!(
             "{done}, but only up to line {0}, because your answer became too long there. This is the last line:\n\
-             {0}\t{line}\nWrite the rest with edit_file, in several calls: replace this line with itself and what comes \
-             after it.",
+             {0}\t{line}\nWrite the rest with edit_file, not all of it in one answer: replace this line with itself and \
+             what comes after it.",
             at + 1
         ),
         None => done.into(),
@@ -399,12 +402,12 @@ pub fn write(here: &Place, input: &NewFile) -> Outcome {
     let place = to_change(here.folder, &input.path)?;
     let old = place.exists().then(|| bytes(&place, &input.path)).transpose()?;
     let Some(old) = old.as_ref().filter(|old| !old.is_empty()) else {
-        return replace(here, &place, old.as_deref(), &input.text, written(input, "File created"));
+        return replace(here, &place, old.as_deref(), &input.text, None, written(input, "File created"));
     };
     let now = String::from_utf8_lossy(old);
     let now = now.strip_prefix('\u{feff}').unwrap_or(&now);
-    match here.desk.versions(&place).first() {
-        Some(seen) if **seen == *now => {}
+    match here.desk.newest(&place) {
+        Some(seen) if *seen == *now => {}
         Some(_) => return Err(format!("{} has changed since you read it. Read it again first", input.path)),
         None => {
             let what = if is_text(old) { format!("{} lines", now.lines().count()) } else { size(old.len() as u64) };
@@ -415,18 +418,18 @@ pub fn write(here: &Place, input: &NewFile) -> Outcome {
     // The AI does not see how lines end on Windows.
     let windows = now.contains("\r\n") && !input.text.contains("\r\n");
     let new = if windows { input.text.replace('\n', "\r\n") } else { input.text.clone() };
-    replace(here, &place, Some(old), &new, written(input, "File replaced"))
+    replace(here, &place, Some(old), &new, None, written(input, "File replaced"))
 }
 
-pub fn edit(here: &Place, input: &Edits) -> Outcome {
+pub fn edit(here: &Place, input: &Edit) -> Outcome {
     let place = to_change(here.folder, &input.path)?;
     let old = bytes(&place, &input.path)?;
     let text = str::from_utf8(&old).map_err(|_| format!("{} isn't a UTF-8 text file", input.path))?;
-    match apply(text, &here.desk.versions(&place), &input.changes) {
-        Ok(edited) => replace(here, &place, Some(&old), &edited.text, edited.summary),
+    match apply(text, &here.desk.seen(&place, here.answer, text), input) {
+        Ok(edited) => replace(here, &place, Some(&old), &edited.text, Some(edited.change), edited.summary),
         Err(problem) => {
             // It has just seen how it is now.
-            here.desk.has_read(&place, text);
+            here.desk.has_read(&place, here.answer, text);
             Err(problem)
         }
     }
