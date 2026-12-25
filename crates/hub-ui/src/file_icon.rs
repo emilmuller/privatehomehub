@@ -1,11 +1,16 @@
-use std::{collections::HashMap, fs, sync::Arc};
+use std::{
+    collections::HashMap,
+    fs,
+    hash::{BuildHasher, BuildHasherDefault, DefaultHasher},
+    sync::{Arc, Mutex},
+};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Global, Pixels, RenderImage, SharedString, Window, div, img, px};
 use image::{Frame, RgbaImage};
 use uuid::Uuid;
 
-use crate::{ActiveStyle, Icon};
+use crate::{ActiveStyle, Icon, file_kind};
 
 /// The icon that this computer shows for a kind of file, or for folders, so that people see at once what it is.
 ///
@@ -51,7 +56,7 @@ impl FileIcon {
 fn ending(name: &str) -> String {
     // The system would look into these for the icon of something else.
     const LEADS_ELSEWHERE: [&str; 4] = ["lnk", "url", "scf", "pif"];
-    let ending = name.rsplit_once('.').map_or("", |(_, ending)| ending).to_ascii_lowercase();
+    let ending = file_kind::ending(name);
     let is_one = (1..=12).contains(&ending.len()) && ending.bytes().all(|letter| letter.is_ascii_alphanumeric());
     if is_one && !LEADS_ELSEWHERE.contains(&ending.as_str()) { ending } else { String::new() }
 }
@@ -88,8 +93,35 @@ impl RenderOnce for FileIcon {
     }
 }
 
-/// Asks the system, which can take a moment. It wants something real to look at, so there is an empty file for that.
+/// Asks the system, which can take a moment. For files that no program here is for, it only has an empty page, which says
+/// less than the icon of files much like them.
 fn ask(kind: &Kind, pixels: u16) -> Option<Arc<RenderImage>> {
+    let mut picture = of_system(kind, pixels)?;
+    if let Kind::File(ending) = kind
+        && let Some(like) = file_kind::well_known(ending)
+        && is_empty_page(&picture, pixels)
+    {
+        picture = of_system(&Kind::File(like.into()), pixels).unwrap_or(picture);
+    }
+    for_screen(&mut picture);
+    Some(Arc::new(RenderImage::new(vec![Frame::new(picture)])))
+}
+
+/// Whether the system shows the same for files that surely nobody has a program for.
+fn is_empty_page(picture: &RgbaImage, pixels: u16) -> bool {
+    /// By how many pixels they are wide.
+    static PAGES: Mutex<Option<HashMap<u16, u64>>> = Mutex::new(None);
+    let mark = |picture: &RgbaImage| BuildHasherDefault::<DefaultHasher>::default().hash_one(picture.as_raw());
+    let mut pages = PAGES.lock().unwrap();
+    let page = *pages.get_or_insert_default().entry(pixels).or_insert_with(|| {
+        // Something else than what every picture has, if there is none.
+        of_system(&Kind::File("nobodyhas1".into()), pixels).as_ref().map_or(0, mark)
+    });
+    mark(picture) == page
+}
+
+/// The system wants something real to look at, so there is an empty file for that.
+fn of_system(kind: &Kind, pixels: u16) -> Option<RgbaImage> {
     let around = std::env::temp_dir().join(format!("homehub-icon-{}", Uuid::new_v4()));
     let path = match kind {
         Kind::Folder => around.join("folder"),
@@ -109,9 +141,7 @@ fn ask(kind: &Kind, pixels: u16) -> Option<Arc<RenderImage>> {
     });
     let _ = fs::remove_dir_all(&around);
     let icon = icon?;
-    let mut picture = RgbaImage::from_raw(icon.width, icon.height, icon.pixels)?;
-    for_screen(&mut picture);
-    Some(Arc::new(RenderImage::new(vec![Frame::new(picture)])))
+    RgbaImage::from_raw(icon.width, icon.height, icon.pixels)
 }
 
 /// Windows and macOS give colours that are darkened by how clear they are, and the graphics card wants blue first.

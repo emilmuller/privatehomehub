@@ -6696,6 +6696,7 @@ dependencies = [
  "axum",
  "eventsource-stream",
  "futures",
+ "hub-internet",
  "reqwest",
  "serde",
  "serde_json",
@@ -6842,6 +6843,7 @@ dependencies = [
  "futures",
  "hub-blobs",
  "hub-files",
+ "hub-internet",
  "hub-live",
  "hub-postgres",
  "hub-protocol",
@@ -6869,6 +6871,7 @@ dependencies = [
  "bytes",
  "futures",
  "http",
+ "hub-pretend-storage",
  "hub-protocol",
  "opendal",
  "percent-encoding",
@@ -7407,6 +7410,8 @@ dependencies = [
 name = "hub-files-ui"
 version = "0.1.0"
 dependencies = [
+ "blake3",
+ "encoding_rs",
  "gpui-kit",
  "hub-app",
  "hub-client",
@@ -7417,6 +7422,7 @@ dependencies = [
  "hub-talk-ui",
  "hub-ui",
  "image",
+ "imara-diff",
  "jiff 1.1.1",
  "serde",
  "serde_json",
@@ -8197,6 +8203,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-pretend-storage"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "bytes",
+ "hub-protocol",
+ "percent-encoding",
+ "tokio",
+ "url",
+]
+
+[[package]]
 name = "hub-projects"
 version = "0.1.0"
 dependencies = [
@@ -8482,6 +8500,7 @@ dependencies = [
  "hub-postgres",
  "hub-posts",
  "hub-pretend-mail",
+ "hub-pretend-storage",
  "hub-projects",
  "hub-protocol",
  "hub-release",
@@ -8749,6 +8768,7 @@ dependencies = [
  "hub-themes",
  "image",
  "jiff 1.1.1",
+ "mime_guess",
  "raw-window-handle",
  "serde",
  "serde_json",

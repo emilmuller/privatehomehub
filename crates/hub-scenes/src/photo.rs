@@ -79,7 +79,7 @@ impl Hung {
     }
 
     fn shown(&self, shot: &Shot) -> Shown {
-        let Photo { air, moves, lamps, snows, .. } = self.photo;
+        let Photo { air, moves, lamps, snow, .. } = self.photo;
         let is = |kind| f32::from(u8::from(air == Some(kind)));
         let (water, from, leaves) = match moves {
             Some(Moves::Water { from, waves }) => (waves, from, 0.),
@@ -88,7 +88,7 @@ impl Hung {
         };
         Shown([
             part(self.photo.focus, self.wide, shot),
-            [is(Air::NorthernLights), is(Air::Clouds), is(Air::Mist), f32::from(u8::from(snows))],
+            [is(Air::NorthernLights), is(Air::Clouds), is(Air::Mist), snow],
             [water, leaves, lamps, shot.life],
             [from, self.wide, 0., 0.],
         ])

@@ -153,8 +153,8 @@ impl Archive {
             .map(|(name, _)| {
                 let (quick, key) = (&archive.quick, &archive.key);
                 async move {
-                    let sealed = quick.read_all(&format!("index/{name}")).await?;
-                    let plain = open_small(key, &sealed).map_err(|_| Error::WrongKey)?;
+                    let path = format!("index/{name}");
+                    let plain = open_small(key, &path, &quick.read_all(&path).await?).map_err(|_| Error::WrongKey)?;
                     Ok::<_, Error>((name, serde_json::from_slice(&plain)?))
                 }
             })
@@ -270,7 +270,8 @@ impl Archive {
 
     async fn upload_pack(&self, source: &Store, index: &Index) -> Result<String> {
         let name = random_name()?;
-        let sealed_index = seal_small(&self.key, &serde_json::to_vec(index)?)?;
+        let index_path = format!("index/{name}");
+        let sealed_index = seal_small(&self.key, &index_path, &serde_json::to_vec(index)?)?;
         let mut trailer = sealed_index.clone();
         trailer.extend_from_slice(&(sealed_index.len() as u64).to_le_bytes());
 
@@ -287,7 +288,7 @@ impl Archive {
         }
         .boxed();
         self.cold.write(&format!("packs/{name}"), len, content).await?;
-        self.quick.write(&format!("index/{name}"), sealed_index.len() as u64, once(sealed_index)).await?;
+        self.quick.write(&index_path, sealed_index.len() as u64, once(sealed_index)).await?;
         Ok(name)
     }
 

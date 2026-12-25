@@ -296,7 +296,7 @@ impl Reading {
     }
 
     fn open_file(&mut self, mail: Uuid, file: &MailFile, window: &Window, cx: &mut Context<Self>) {
-        if open::is_program(&file.name) {
+        if !open::can_open(&file.name) {
             return self.save_file(mail, file, window, cx);
         }
         let (session, index) = (Account::session(cx), file.index);

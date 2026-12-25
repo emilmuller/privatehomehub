@@ -544,6 +544,34 @@ async fn changes_to_files_are_heard() {
 }
 
 #[tokio::test]
+async fn texts_that_people_write_in() {
+    let hub = TestHub::start().await;
+    let (emil, alice) = family(&hub).await;
+    let mark = |text: &str| blake3::hash(text.as_bytes()).as_bytes().to_vec().into();
+    let read = async |session: &Session, id| session.content(id, 0..64).await.unwrap();
+
+    let note = emil.add_content(Space::Household, None, "New note.md".into(), Vec::new()).await.unwrap();
+    assert_eq!((note.size, &*note.mime), (0, "text/markdown"));
+    let first = emil.replace_content(&note, mark(""), b"- [ ] Tent".to_vec()).await.unwrap();
+    assert_eq!((first.id, first.size), (note.id, 10));
+    assert!(first.taken_at > note.taken_at, "this is how others see that it has changed");
+    assert_eq!(&read(&alice, note.id).await[..], b"- [ ] Tent");
+
+    // Whoever knows only what was there before has to look first.
+    alice.replace_content(&first, mark("- [ ] Tent"), b"- [x] Tent".to_vec()).await.unwrap();
+    let late = emil.replace_content(&first, mark("- [ ] Tent"), b"- [ ] Tent, Map".to_vec()).await.unwrap_err();
+    assert!(late.is_conflict());
+    assert_eq!(&read(&emil, note.id).await[..], b"- [x] Tent");
+    // Back to what the hub has had already.
+    emil.replace_content(&first, mark("- [x] Tent"), b"- [ ] Tent".to_vec()).await.unwrap();
+    assert_eq!(&read(&alice, note.id).await[..], b"- [ ] Tent");
+
+    let secret = emil.add_content(Space::Private, None, "Secret.md".into(), b"Hush".to_vec()).await.unwrap();
+    assert!(alice.replace_content(&secret, mark("Hush"), b"Ha".to_vec()).await.is_err());
+    assert_eq!(&read(&emil, secret.id).await[..], b"Hush");
+}
+
+#[tokio::test]
 async fn videos_and_photos_of_phones_have_previews() {
     let hub = TestHub::start().await;
     let emil = owner(&hub).await;
