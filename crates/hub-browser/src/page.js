@@ -221,6 +221,12 @@
             look();
         }),
 
+        // What it says at this moment, for people who want to know what is done to it.
+        called(n) {
+            const element = find(n);
+            return { name: short(label(element), 80), secret: kind_of_field(element) === 'secret' };
+        },
+
         async target(n) {
             const element = find(n);
             const has_room = e => { const { width, height } = e.getBoundingClientRect(); return width > 1 && height > 1; };

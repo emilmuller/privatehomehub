@@ -7,7 +7,7 @@ use std::{
 };
 
 use base64::{Engine, engine::general_purpose::STANDARD};
-use hub_protocol::ai::page::Step;
+use hub_protocol::ai::page::{Step, Way};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::{
@@ -270,16 +270,65 @@ impl Tab {
 
     /// Everything a person would see right now, as a JPEG.
     pub async fn picture(&self) -> Result<Vec<u8>> {
+        self.picture_with(85).await
+    }
+
+    /// The same in a small file, for looking up later what a page looked like.
+    pub async fn still(&self) -> Result<Vec<u8>> {
+        self.picture_with(60).await
+    }
+
+    async fn picture_with(&self, quality: u8) -> Result<Vec<u8>> {
         let session = self.front()?.session.clone();
-        let how = json!({ "format": "jpeg", "quality": 85, "optimizeForSpeed": true });
+        let how = json!({ "format": "jpeg", "quality": quality, "optimizeForSpeed": true });
         let _fitted = self.shown.fitted.lock().await;
         let taken = self.connection.call(Some(&session), "Page.captureScreenshot", how).await?;
         let picture = STANDARD.decode(taken["data"].as_str().unwrap_or_default());
         picture.map_err(|error| BrowserError::Protocol(error.to_string()))
     }
 
+    /// What a step does, for people, such as `Clicking “Search”`. It has to be asked for before the step is done, because
+    /// the page can be another one afterwards.
+    pub async fn describe(&self, step: &Step) -> String {
+        let called = match number_in(step) {
+            Some(number) => self.called(number).await,
+            None => None,
+        };
+        let name = called.as_ref().map(|(name, _)| name).filter(|name| !name.is_empty());
+        let inside = name.map(|name| format!(" in “{name}”")).unwrap_or_default();
+        match step {
+            Step::Click(_) => match name {
+                Some(name) => format!("Clicking “{name}”"),
+                None => "Clicking on the page".into(),
+            },
+            // Nobody gets to read a password, also when it can't be known whether it is one.
+            Step::Type { .. } if called.is_none_or(|(_, is_secret)| is_secret) => format!("Typing{inside}"),
+            Step::Type { text, .. } if text.is_empty() => format!("Clearing the text{inside}"),
+            Step::Type { text, .. } => format!("Typing “{text}”{inside}"),
+            Step::Choose { option, .. } => format!("Choosing “{option}”{inside}"),
+            Step::Press(key) => format!("Pressing {key}"),
+            Step::Scroll(Way::Down) => "Scrolling down".into(),
+            Step::Scroll(Way::Up) => "Scrolling up".into(),
+            Step::Scroll(Way::End) => "Scrolling to the end".into(),
+            Step::Back => "Going back".into(),
+            Step::Wait(seconds) => format!("Waiting {seconds} s"),
+        }
+    }
+
+    /// The name of what has this number right now, and whether only the person may type there.
+    async fn called(&self, number: u32) -> Option<(String, bool)> {
+        let (page, number) = self.owner(number).ok()?;
+        let called = self.ask(&page, &format!("__hub.called({number})")).await.ok()?;
+        Some((called["name"].as_str()?.to_owned(), called["secret"].as_bool()?))
+    }
+
     /// Does the steps one after another and stops at the first that does not work.
     pub async fn act(&mut self, steps: &[Step]) -> Result<()> {
+        self.act_and_tell(steps, &mut Nobody).await
+    }
+
+    /// The same, for somebody who wants to know about each step.
+    pub async fn act_and_tell(&mut self, steps: &[Step], who: &mut impl Onlooker) -> Result<()> {
         if self.is_anew && !steps.is_empty() {
             let before = std::mem::take(&mut self.text);
             self.rest().await?;
@@ -291,6 +340,7 @@ impl Tab {
             }
         }
         for (number, step) in steps.iter().enumerate() {
+            who.begins(self, step).await;
             if let Err(error) = self.step(step).await {
                 let BrowserError::Page(problem) = error else { return Err(error) };
                 let done = match number {
@@ -302,6 +352,7 @@ impl Tab {
             }
             self.rest().await?;
             self.follow_new_pages().await?;
+            who.done(self).await;
         }
         Ok(())
     }
@@ -567,6 +618,21 @@ fn number_in(step: &Step) -> Option<u32> {
         Step::Click(number) | Step::Type { into: number, .. } | Step::Choose { from: number, .. } => Some(*number),
         Step::Press(_) | Step::Scroll(_) | Step::Back | Step::Wait(_) => None,
     }
+}
+
+/// Somebody who hears of every step while it is done, see [`Tab::act_and_tell`].
+pub trait Onlooker: Send {
+    fn begins(&mut self, tab: &Tab, step: &Step) -> impl Future<Output = ()> + Send;
+    /// The step that began last has worked. Not called for the one that didn't.
+    fn done(&mut self, tab: &Tab) -> impl Future<Output = ()> + Send;
+}
+
+struct Nobody;
+
+impl Onlooker for Nobody {
+    async fn begins(&mut self, _: &Tab, _: &Step) {}
+
+    async fn done(&mut self, _: &Tab) {}
 }
 
 /// What has this number in the text of a page, without what is written in it.

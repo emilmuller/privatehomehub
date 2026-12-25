@@ -330,7 +330,15 @@ async fn find_something(account: &Arc<Account>) -> anyhow::Result<bool> {
     let now = Timestamp::now();
     let facts = facts(account, now).await?;
     let line = account.hub.settings.tidying_line(account.books.model().await?.as_deref());
-    let answer = chat::ask(account, &line, "whether there is something to do", &question(account), facts).await?;
+    let occasion =
+        account.occasion("initiative", "Looked for something to help with").because(match account.autonomy() {
+            Autonomy::OnlyWhenAsked => "Autonomy is set to “Only when asked”",
+            Autonomy::Suggests => "Autonomy is set to “Suggests”",
+            Autonomy::HelpsOut => "Autonomy is set to “Helps out”",
+            Autonomy::WorksFreely => "Autonomy is set to “Works freely”",
+        });
+    let job = "whether there is something to do";
+    let answer = chat::ask(account, &line, job, &occasion, &question(account), facts).await?;
     sqlx::query("update settings set looked_at = $1").bind(now.to_sqlx()).execute(&account.books.pool).await?;
     let Some(lead) = lead(&answer) else { return Ok(false) };
     tracing::info!("The AI looks into something by itself");

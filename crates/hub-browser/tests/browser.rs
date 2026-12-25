@@ -1,7 +1,7 @@
 //! Uses real pages in a real browser. Skipped where there is none.
 
 use axum::{Router, extract::RawQuery, response::Html, routing::get};
-use hub_browser::{BrowserError, Browsers, Internet, Reach, Sight, Size, Step};
+use hub_browser::{BrowserError, Browsers, Internet, Onlooker, Reach, Sight, Size, Step, Tab};
 use uuid::Uuid;
 
 const SHOP: &str = r#"<!doctype html><title>Shop</title><h1>Tea   shop</h1><p>All <b>good</b> teas and <a href="/about">about us</a>.</p>
@@ -37,6 +37,21 @@ fn number(text: &str, name: &str) -> u32 {
     let at = text.find(name).unwrap_or_else(|| panic!("no {name} in {text}"));
     let from = text[..at].rfind('[').unwrap() + 1;
     text[from..].split(|c: char| !c.is_ascii_digit()).next().unwrap().parse().unwrap()
+}
+
+/// What the steps are called, and how many of them have worked.
+#[derive(Default)]
+struct Told(Vec<String>, usize);
+
+impl Onlooker for Told {
+    async fn begins(&mut self, tab: &Tab, step: &Step) {
+        self.0.push(tab.describe(step).await);
+    }
+
+    async fn done(&mut self, tab: &Tab) {
+        self.1 += 1;
+        assert!(tab.still().await.unwrap().starts_with(&[0xff, 0xd8]));
+    }
 }
 
 #[tokio::test]
@@ -76,17 +91,19 @@ async fn it_reads_and_uses_pages() {
     assert!(about.text == "Since 1920" && about.notes.len() == 1, "{about:?}");
     tab.act(&[Step::Back]).await.unwrap();
 
-    // A whole form.
-    tab.act(&[
+    // A whole form, with somebody who looks on.
+    let form = [
         Step::Type { into: number(text, "Your name"), text: "Åsa & Bo".into(), enter: false },
         // Whoever makes a page has to try all of it.
         Step::Type { into: number(text, "Password"), text: "x".into(), enter: false },
         Step::Choose { from: number(text, "Kind"), option: "green".into() },
         Step::Click(number(text, "Wrap it")),
         Step::Click(number(text, "Order]")),
-    ])
-    .await
-    .unwrap();
+    ];
+    let mut told = Told::default();
+    tab.act_and_tell(&form, &mut told).await.unwrap();
+    let words = ["Typing “Åsa & Bo” in “Your name”", "Typing in “Password”", "Choosing “green” in “Kind”"];
+    assert_eq!((&told.0[..3], told.0.len(), told.1), (&words.map(str::to_owned)[..], 5, 5));
     let done = tab.look().await.unwrap();
     assert_eq!(done.text, "Got who=%C3%85sa+%26+Bo&kind=Green&gift=on&secret=x");
     assert!(matches!(tab.act(&[Step::Click(999)]).await, Err(BrowserError::Page(_))));

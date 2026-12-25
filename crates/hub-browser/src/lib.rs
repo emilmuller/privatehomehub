@@ -31,7 +31,7 @@ pub use gate::{Internet, Reach, is_this_computer};
 pub use hub_protocol::ai::page::{Step, Way};
 pub use keys::Held;
 use program::Program;
-pub use tab::{Seen, Tab};
+pub use tab::{Onlooker, Seen, Tab};
 pub use view::{Press, Sight, Size, View};
 
 /// Nobody comes back to a page after this, and a browser takes up a lot of memory.

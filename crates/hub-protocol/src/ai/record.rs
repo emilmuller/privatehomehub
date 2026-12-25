@@ -43,6 +43,10 @@ pub enum Did {
         /// What it took, once the model has answered.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         made: Option<Made>,
+        /// Everything that the model got to read and what it wrote, as a
+        /// [`ModelRequest`](crate::activity::ModelRequest) in JSON.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request: Option<Kept>,
     },
     /// What that model thought, as far as its provider shows it.
     Thought { text: String },

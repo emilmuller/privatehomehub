@@ -7,8 +7,8 @@ use hub_protocol::ai::{
 use jiff::Timestamp;
 
 use crate::{
-    books::{Body, Entry, StoredCall},
-    hidden, tools,
+    books::{Body, Entry, Extras, StoredCall},
+    hidden, tasks, tools,
 };
 
 const HELPER: &str = "Helper “";
@@ -66,6 +66,25 @@ fn notice(text: &str) -> EntryBody {
     EntryBody::Notice { text: text.to_owned(), report: None }
 }
 
+/// Why the AI works on something that nobody asked for right now, in one line for people: what it heard from the hub.
+pub fn reason(text: &str) -> Option<String> {
+    if let Some((title, about)) = text.strip_prefix(TASK).and_then(|text| text.split_once(IS_DUE)) {
+        // The first line of what is new this time, if there is more to say than that it is time.
+        let news = about.split_once(tasks::THIS_TIME).map(|(_, news)| news.trim()).unwrap_or_default();
+        let news =
+            news.lines().next().filter(|line| !line.starts_with("It is time.")).map(|line| line.trim_end_matches(':'));
+        return Some(match news.filter(|news| !news.is_empty()) {
+            Some(news) => format!("Task “{title}”: {}", tools::first_words(&hidden::text(news), 200)),
+            None => format!("Task “{title}”, at the time it is set to"),
+        });
+    }
+    match notice(text) {
+        EntryBody::Notice { text, .. } => Some(tools::first_words(&text, 200)),
+        // Their own words, for a task that they have just written.
+        _ => Some("You asked".into()),
+    }
+}
+
 /// How the AI hears from a helper that is done.
 pub fn report(title: &str, answer: &str) -> String {
     format!("{HELPER}{title}{IS_DONE}{answer}")
@@ -82,22 +101,26 @@ pub fn entry(entry: &Entry) -> Option<Shown> {
             interrupted: reply.stop == Stop::Interrupted,
             made: made.clone(),
         },
-        Body::Result { call, output, failed, extras, .. } => EntryBody::Result {
-            call: call.clone(),
-            output: hidden::text(output),
-            failed: *failed,
-            pictures: extras.pictures.clone(),
-            changes: extras
-                .changes
-                .iter()
-                .map(|change| FileChange { diff: hidden::text(&change.diff), ..change.clone() })
-                .collect(),
-            paper: extras.paper,
-            record: hidden::record(&extras.record),
-        },
+        Body::Result { call, output, failed, extras, .. } => result(call, output, *failed, extras),
         Body::Summary { text, .. } => EntryBody::Summary { text: text.clone() },
     };
     Some(Shown { id: entry.id, created_at: entry.created_at, body })
+}
+
+/// What came out of a call.
+pub fn result(call: &str, output: &str, failed: bool, extras: &Extras) -> EntryBody {
+    let changes = extras.changes.iter();
+    EntryBody::Result {
+        call: call.into(),
+        output: hidden::text(output),
+        failed,
+        pictures: extras.pictures.clone(),
+        changes: changes.map(|change| FileChange { diff: hidden::text(&change.diff), ..change.clone() }).collect(),
+        paper: extras.paper,
+        record: hidden::record(&extras.record),
+        sent: extras.sent.clone(),
+        deed: extras.deed,
+    }
 }
 
 fn looked_up(lookup: &Lookup) -> String {

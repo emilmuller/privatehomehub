@@ -26,6 +26,7 @@ mod code_field;
 mod colors;
 mod copyable;
 pub mod daylight;
+mod details;
 mod dialog;
 mod drawer;
 mod emoji;
@@ -84,6 +85,7 @@ pub use code_colors::code_colors;
 pub use code_field::CodeField;
 pub use colors::{Colors, contrast, legible};
 pub use copyable::Copyable;
+pub use details::DetailRows;
 pub use dialog::{
     Asked, Sure, close_dialog, close_dialogs, dialog_buttons, dialog_content, open_beside, open_dialog, open_one_beside,
 };

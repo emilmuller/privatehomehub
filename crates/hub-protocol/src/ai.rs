@@ -17,7 +17,7 @@ use self::{
     computer::{FileChange, Picture, RunningCommand},
     record::Record,
 };
-use crate::{changes::ChangedThing, notices::Notice, screens::Look};
+use crate::{activity::Sent, changes::ChangedThing, notices::Notice, screens::Look};
 
 /// Whether the AI can be used, and what this person may choose from.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -534,6 +534,10 @@ pub struct ConversationDetails {
     pub entries: Vec<Entry>,
     /// Tool calls that are not finished yet.
     pub calls: Vec<Call>,
+    /// What came out of those that are done, while others that the AI made together with them are not. Each is an
+    /// [`EntryBody::Result`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub results: Vec<EntryBody>,
     /// Messages the AI has not seen yet.
     pub queued: Vec<Queued>,
     /// What the AI is writing right now.
@@ -650,6 +654,12 @@ pub enum EntryBody {
         /// What it did on the way.
         #[serde(default, skip_serializing_if = "Record::is_empty")]
         record: Record,
+        /// What left the home with it.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        sent: Vec<Sent>,
+        /// The [`Change`](crate::changes::Change) that it may have made, together with other steps.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        deed: Option<Uuid>,
     },
     /// The AI summarised everything before this to have room for more. Earlier entries are still there for people.
     Summary {
@@ -683,6 +693,9 @@ pub struct ChatAnswer {
     pub parts: Vec<AnswerPart>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub made: Option<Made>,
+    /// By which members who live where the AI does can ask what the model got to read for the last of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entry: Option<Uuid>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -725,7 +738,7 @@ impl ChatAnswer {
 
 impl From<String> for ChatAnswer {
     fn from(text: String) -> Self {
-        Self { parts: vec![AnswerPart::Text { text }], made: None }
+        Self { parts: vec![AnswerPart::Text { text }], ..Self::default() }
     }
 }
 
@@ -740,6 +753,12 @@ pub struct ChatStep {
     pub failed: bool,
     #[serde(default, skip_serializing_if = "Record::is_empty")]
     pub record: Record,
+    /// What left the home with it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sent: Vec<Sent>,
+    /// The [`Change`](crate::changes::Change) that it may have made.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deed: Option<Uuid>,
 }
 
 /// A tool call that is not finished.
@@ -1153,6 +1172,9 @@ pub enum AiEvent {
     CallDone {
         conversation: Uuid,
         call: String,
+        /// The [`EntryBody::Result`]. The entry itself only comes when all calls that the AI made together are done.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        result: Option<EntryBody>,
     },
     /// Somebody wrote something while a command runs. It goes on in the background, so that the AI can read it.
     ComputerHurry {

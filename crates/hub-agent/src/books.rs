@@ -5,6 +5,7 @@ use hub_ai::{Reply, ToolCall, ToolDefinition};
 use hub_postgres::AccountDatabase;
 use hub_protocol::{
     Era,
+    activity::Sent,
     ai::{
         Computer, Content, Conversation, ConversationKind, ConversationState, Made, Notification, WaitsFor,
         computer::{FileChange, Picture},
@@ -98,6 +99,15 @@ pub struct Extras {
     /// What the call did on the way. The AI only gets the result.
     #[serde(default, skip_serializing_if = "Record::is_empty")]
     pub record: Record,
+    /// What left the home with it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sent: Vec<Sent>,
+    /// What it changed, see [`hub_home::changes`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deed: Option<Uuid>,
+    /// What the person said yes to before it ran.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allowed: Option<String>,
 }
 
 impl Body {

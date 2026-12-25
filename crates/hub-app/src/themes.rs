@@ -44,12 +44,10 @@ impl HomeThemes {
         }
     }
 
-    /// Changes at once how the app looks, and tells the hub, which tells the other devices of this person.
+    /// Changes at once how the app looks, and tells the hub, which tells the other devices of this person. The hub also
+    /// hears about the theme that they have already, because whoever chooses that again wants to see it on Home.
     pub fn choose(choice: Choice, trouble: impl FnOnce(String, &mut App) + 'static, cx: &mut App) {
         let before = Self::get(cx).choice.clone();
-        if choice == before {
-            return;
-        }
         Self::learn(Year { choice: choice.clone(), ..Self::get(cx).clone() }, cx);
         let session = Account::session(cx);
         let sent = choice.clone();

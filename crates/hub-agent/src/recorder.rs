@@ -10,15 +10,20 @@ use std::{
 };
 
 use hub_ai::{Lookup, LookupKind, Piece, Reply};
-use hub_protocol::ai::{
-    AiChoice, AiEvent, Call, Made,
-    record::{Act, Did, Kept, Record, WebPage},
+use hub_protocol::{
+    activity::ModelRequest,
+    ai::{
+        AiChoice, AiEvent, Call, Made,
+        record::{Act, Did, Kept, Record, WebPage},
+    },
 };
+use jiff::Timestamp;
+use serde::Serialize;
 use uuid::Uuid;
 
 use crate::{
     account::{Account, lock},
-    hidden,
+    hidden, journal,
 };
 
 /// How often apps hear of what is new. Models write faster than people can read.
@@ -141,9 +146,15 @@ impl Recorder {
         }
     }
 
-    /// Puts something aside that is too large for the conversation, for whoever wants to see it.
-    pub async fn keep(&self, media_type: &str, content: &[u8]) -> sqlx::Result<Kept> {
-        self.account.books.keep(self.call.conversation, media_type, content).await
+    /// Puts something aside that is too large for the conversation, for whoever wants to see it. The work goes on without
+    /// it if that fails.
+    pub async fn keep(&self, media_type: &str, content: &[u8]) -> Option<Kept> {
+        let kept = self.account.books.keep(self.call.conversation, media_type, content).await;
+        kept.inspect_err(|error| tracing::warn!("Something that a step did could not be kept: {error}")).ok()
+    }
+
+    async fn keep_json(&self, content: &impl Serialize) -> Option<Kept> {
+        self.keep("application/json", &serde_json::to_vec(content).ok()?).await
     }
 
     /// Adds the words that an answer is based on to the pages that they are from.
@@ -182,7 +193,7 @@ impl Request {
     /// None outside of calls, because the answers of the assistant itself are shown anyway.
     pub fn begin(by: &AiChoice) -> Option<Self> {
         let recorder = current()?;
-        let asked = recorder.begin(Did::Asked { by: by.clone(), made: None });
+        let asked = recorder.begin(Did::Asked { by: by.clone(), made: None, request: None });
         Some(Self { recorder, by: by.clone(), asked, thought: None, lookups: Vec::new() })
     }
 
@@ -190,8 +201,7 @@ impl Request {
         match piece {
             Piece::Thinking(bit) => {
                 let recorder = &self.recorder;
-                let thought =
-                    *self.thought.get_or_insert_with(|| recorder.begin(Did::Thought { text: String::new() }));
+                let thought = *self.thought.get_or_insert_with(|| recorder.begin(Did::Thought { text: String::new() }));
                 recorder.change(thought, |did| {
                     if let Did::Thought { text } = did {
                         text.push_str(if text.is_empty() { bit.trim_start() } else { bit });
@@ -233,11 +243,15 @@ impl Request {
         }
     }
 
-    pub fn end(mut self, answer: Result<(&Reply, Made), String>) {
+    pub async fn end(mut self, asked: &hub_ai::Request<'_>, answer: Result<(&Reply, Made), String>) {
         self.has_thought();
         match answer {
             Ok((reply, made)) => {
-                self.recorder.change(self.asked, |did| *did = Did::Asked { by: made.by.clone(), made: Some(made) });
+                let (input, output) = (journal::input(asked), journal::output(reply));
+                let whole = ModelRequest { at: Timestamp::now(), made: made.clone(), input, output };
+                let request = self.recorder.keep_json(&whole).await;
+                let by = made.by.clone();
+                self.recorder.change(self.asked, |did| *did = Did::Asked { by, made: Some(made), request });
                 self.recorder.cite(reply.cites());
                 self.recorder.end(self.asked, None);
             }

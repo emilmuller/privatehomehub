@@ -17,7 +17,7 @@ pub fn lines(people: &[PersonSummary], today: Date) -> Vec<String> {
 
 fn line(one: &PersonSummary, people: &[PersonSummary], today: Date) -> String {
     let years = one.birthday.and_then(|born| age(born, today));
-    let is_child = is_child(one) || years.is_some_and(|years| years < GROWN_UP);
+    let is_child = is_young(one, today);
     let mut about = Vec::new();
     match one.account.as_ref().map(|account| account.role) {
         None => about.push("no account".to_owned()),
@@ -40,6 +40,11 @@ fn line(one: &PersonSummary, people: &[PersonSummary], today: Date) -> String {
 /// Whether the account is a child's, which others look after.
 pub fn is_child(one: &PersonSummary) -> bool {
     one.account.as_ref().is_some_and(|account| account.role == Role::Child)
+}
+
+/// Whether others look after them, also without an account.
+pub fn is_young(one: &PersonSummary, today: Date) -> bool {
+    is_child(one) || one.birthday.and_then(|born| age(born, today)).is_some_and(|years| years < GROWN_UP)
 }
 
 /// Such as "Alice and Bob". Nothing if none of them is there.

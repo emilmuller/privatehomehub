@@ -15,7 +15,7 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use super::{
-    Failure, Job, Output, Request, Work, first_words, is_helper,
+    Failure, Job, Output, Request, Sent, Work, first_words, is_helper,
     mail::{ask, get, mailbox_called, may_send, post, zone},
 };
 use crate::{books::Talk, clock, secrecy::Secrecy, unasked::Back};
@@ -532,6 +532,12 @@ impl Job for UnsubscribeFrom {
             all => format!("Unsubscribe from these {} newsletters?", all.len()),
         };
         Ok(Some(Request { keys: vec![], question, details, can_always: false, always: None }))
+    }
+
+    async fn sent(work: &Work, input: &Self::Input) -> Result<Vec<Sent>, Failure> {
+        let (found, _) = chosen(work, input).await?;
+        let sent = found.into_iter().map(|one| Sent { to: one.from.address, what: "Request to unsubscribe".into() });
+        Ok(sent.collect())
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {

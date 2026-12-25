@@ -23,7 +23,7 @@ use sqlx::{AssertSqlSafe, Connection, PgConnection};
 use super::{
     Failure, Job, NOTHING_YET, Output, Place, Request, Shown, Spot, Work,
     elsewhere::{Elsewhere, Reached},
-    first_words, reaching_homes, screen, sharing, still_asks,
+    first_words, news, reaching_homes, screen, sharing,
 };
 use crate::{
     account::Space,
@@ -423,8 +423,7 @@ async fn foresee(work: &Work, place: Audience, statements: &[String]) -> Option<
     preview.await.inspect_err(|failure| tracing::debug!("Nobody knows what a change leads to: {}", failure.0)).ok()
 }
 
-/// What somebody has to know before they apply a change: who hears something new of it, by the same rules as for a change
-/// that is made at once.
+/// What somebody has to know before they apply a change: who else sees it.
 async fn whom_it_reaches(work: &Work, place: Audience, reached: Reached) -> Result<Option<String>, Failure> {
     let (owners, seen_by) = (Vec::from_iter(reached.owners), Vec::from_iter(reached.seen_by));
     if reaching_homes(work.is_private(), &owners, &seen_by, String::new()).is_some() {
@@ -433,9 +432,14 @@ async fn whom_it_reaches(work: &Work, place: Audience, reached: Reached) -> Resu
             false => format!("This will be sent to {}", listed(&owners)),
         }));
     }
-    let words = |who: &str| format!("Visible to {who}. This chat contains private information");
-    let Some(request) = sharing(work, &[place.into()], words, String::new()).await? else { return Ok(None) };
-    Ok(still_asks(work, request).await?.map(|request| request.question))
+    let spots = [place.into()];
+    let (knows_more, others) = news(work, &spots);
+    let Some(others) = others.first() else { return Ok(None) };
+    let who = others.who(&work.account).await?;
+    Ok(Some(match knows_more {
+        true => format!("Visible to {who}. This chat contains private information"),
+        false => format!("Visible to {who}"),
+    }))
 }
 
 /// Runs all of them and says what happened. Whoever calls this decides whether it counts.

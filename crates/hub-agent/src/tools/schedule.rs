@@ -252,6 +252,7 @@ impl Job for CreateSchedule {
             asks_first: input.ask_first,
             model: who_does_it(work, input.routine).await?,
             project: work.talk.shown.project,
+            asked_in: Some(work.talk.shown.id).filter(|id| !id.is_nil()),
         };
         let schedule = timer::create(account, new, conversation).await?;
         work.can_go_back(Back::Schedule { id: schedule.id }).await?;
