@@ -5,10 +5,10 @@ use std::ops::Range;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, Font, FontFeatureTag, FontFeatures, FontStyle, FontWeight, InteractiveText, Pixels, SharedString,
-    StrikethroughStyle, StyledText, TextRun, UnderlineStyle, Window, div, px,
+    StrikethroughStyle, StyledText, TextRun, UnderlineStyle, Window, WindowTextSystem, div, px,
 };
-use hub_client::protocol::design::{Align, Ink, Paint, Role, Span, Tone, Type};
-use hub_design::{Rgba, Use};
+use hub_client::protocol::design::{Align, Ink, Node, Paint, Role, Span, Tone, Type};
+use hub_design::{Measure, Rgba, Use, has_even_digits};
 use hub_ui::{Letters, Style, StyledText as _, pt};
 use serde_json::Map;
 
@@ -80,6 +80,17 @@ impl Words {
         }
     }
 
+    /// How one of the spans among them looks.
+    fn of(&self, span: &Span) -> Self {
+        Self {
+            weight: span.weight.or(self.weight),
+            italic: span.italic || self.italic,
+            mono: span.mono || self.mono,
+            even: has_even_digits(span, self.even, self.size),
+            ..self.clone()
+        }
+    }
+
     fn letters(&self) -> Letters {
         let size = pt(self.size);
         let line = self.line.unwrap_or(self.size * 1.5) / self.size;
@@ -110,6 +121,32 @@ impl Words {
     }
 }
 
+/// Measures words in the fonts of the app.
+pub struct Ruler<'a> {
+    pub style: &'a Style,
+    pub system: &'a WindowTextSystem,
+    /// How large a point is.
+    pub points: f32,
+}
+
+impl Measure for Ruler<'_> {
+    type Words = Words;
+
+    fn inside(&self, around: &Words, node: &Node) -> Words {
+        around.inside(&node.text, &node.paint)
+    }
+
+    fn width(&self, text: &str, span: &Span, words: &Words) -> f32 {
+        if text.is_empty() {
+            return 0.;
+        }
+        let run = TextRun { len: text.len(), font: words.of(span).font(self.style), ..TextRun::default() };
+        let line = self.system.shape_line(text.to_owned().into(), words.letters().size, &[run], None);
+        // Anything narrower than the words breaks them, so there is no rounding down.
+        line.width.as_f32().ceil() / self.points
+    }
+}
+
 impl Artist<'_, '_, '_, '_> {
     /// `inks` are the colors of these spans.
     pub(super) fn words(
@@ -134,15 +171,7 @@ impl Artist<'_, '_, '_, '_> {
                 }
                 None => text.push_str(&span.text),
             }
-            let said = Words {
-                weight: span.weight.or(words.weight),
-                italic: span.italic || words.italic,
-                mono: span.mono || words.mono,
-                // Numbers that change stay where they are.
-                even: words.even || span.live.is_some(),
-                ..words.clone()
-            };
-            let font = said.font(&style);
+            let font = words.of(span).font(&style);
             let run = TextRun {
                 len: 0,
                 font: font.clone(),

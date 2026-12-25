@@ -115,9 +115,21 @@ pub enum TimePart {
     Hours,
     Minutes,
     Seconds,
+    /// All of it in words and without the seconds, such as `4 min`, for a bus or a visit.
+    Rough,
 }
 
 impl LiveText {
+    /// Whether it changes with every second, so that everything after it would tremble if its digits were not all as wide
+    /// as each other.
+    pub fn ticks(&self) -> bool {
+        match self {
+            Self::Until { part, .. } => *part != Some(TimePart::Rough),
+            Self::Since(_) => false,
+            Self::Clock { seconds, .. } => *seconds,
+        }
+    }
+
     /// The words right now, and in how many milliseconds they can be different.
     pub fn now(&self, now: Timestamp) -> (String, u64) {
         let millis = now.as_millisecond();
@@ -134,9 +146,15 @@ impl LiveText {
                     Some(TimePart::Hours) => format!("{hours:02}"),
                     Some(TimePart::Minutes) => format!("{minutes:02}"),
                     Some(TimePart::Seconds) => format!("{:02}", seconds % 60),
-                    None if days > 1 => format!("{days} days"),
-                    None if days == 1 && hours > 0 => format!("1 day {hours} h"),
-                    None if days == 1 => "1 day".into(),
+                    _ if days > 1 => format!("{days} days"),
+                    _ if days == 1 && hours > 0 => format!("1 day {hours} h"),
+                    _ if days == 1 => "1 day".into(),
+                    Some(TimePart::Rough) => match (hours, minutes) {
+                        (0, 0) => "now".into(),
+                        (0, _) => format!("{minutes} min"),
+                        (_, 0) => format!("{hours} h"),
+                        _ => format!("{hours} h {minutes} min"),
+                    },
                     None if hours > 0 => format!("{hours}:{minutes:02}:{:02}", seconds % 60),
                     None => format!("{minutes:02}:{:02}", seconds % 60),
                 };
@@ -777,6 +795,8 @@ mod tests {
         assert_eq!(until(2 * 3600 + 65, None), "2:01:05");
         assert_eq!((until(65, None), until(-5, None)), ("01:05".into(), "00:00".into()));
         assert_eq!(until(86400 + 65, Some(TimePart::Minutes)), "01");
+        let rough = |seconds: i64| until(seconds, Some(TimePart::Rough));
+        assert_eq!([rough(20), rough(298), rough(7500), rough(7200)], ["now", "4 min", "2 h 5 min", "2 h"]);
         assert_eq!(LiveText::Since(at(0)).now(at(3 * 3600 + 60)), ("3 hours ago".into(), 59 * 60 * 1000));
         let clock = LiveText::Clock { zone: "Asia/Tokyo".into(), seconds: false };
         assert_eq!(clock.now(at(0)), ("09:00".into(), 60_000));

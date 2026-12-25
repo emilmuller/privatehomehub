@@ -8,6 +8,7 @@
 //! One picture shows both ends of what a design has to stand: on a computer by day, and next to it on a phone by night.
 
 mod page;
+mod ready_made;
 
 use std::sync::{Arc, LazyLock};
 
@@ -20,6 +21,7 @@ use resvg::{
     tiny_skia::{Pixmap, Transform},
     usvg::{Options, Tree, fontdb},
 };
+use ttf_parser::Face;
 
 /// How wide an answer is on a computer, and what is there on a phone, in points.
 const COMPUTER: f32 = 640.;
@@ -42,7 +44,7 @@ const LETTERS: [&[u8]; 3] = [
 pub fn picture(parts: &[Part], outline: &dyn Fn(&Part) -> String) -> Option<Vec<u8>> {
     let now = Timestamp::now();
     let sides = [(COMPUTER, false), (PHONE, true)].map(|(width, dark)| {
-        let page = page::write(parts, &Scheme::usual(dark), EDGE, now, outline);
+        let page = page::write(parts, &Scheme::usual(dark), (width, EDGE), now, outline);
         let look = Look {
             width: width + 2. * EDGE,
             scale: SCALE,
@@ -75,6 +77,10 @@ pub fn picture(parts: &[Part], outline: &dyn Fn(&Part) -> String) -> Option<Vec<
     PngEncoder::new(&mut png).write_image(&pixels, width, height, ExtendedColorType::Rgb8).ok()?;
     Some(png)
 }
+
+/// The same ones, to measure words.
+static FACES: LazyLock<[Face<'static>; 3]> =
+    LazyLock::new(|| LETTERS.map(|font| Face::parse(font, 0).expect("the fonts are part of the program")));
 
 static FONTS: LazyLock<Arc<fontdb::Database>> = LazyLock::new(|| {
     let mut fonts = fontdb::Database::new();

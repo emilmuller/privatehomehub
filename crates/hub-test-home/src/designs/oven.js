@@ -12,7 +12,7 @@ function view(state) {
                     pathLength="100" stroke-dasharray="100" stroke-dashoffset=${during(start, end, 0, 100)} />
             </svg>
             <div class="absolute inset-0 flex flex-col items-center justify-center">
-                <div class="text-3xl font-semibold tabular-nums">${countdown(end)}</div>
+                <div class="text-3xl font-semibold">${countdown(end)}</div>
                 <div class="text-xs text-quiet">left</div>
             </div>
         </div>

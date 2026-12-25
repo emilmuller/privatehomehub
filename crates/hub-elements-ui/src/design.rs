@@ -39,7 +39,7 @@ use serde_json::Map;
 use self::{
     look::{Back, Change, GENTLE, Look, Measure, QUICK, hsla, rgba},
     picture::Pictures,
-    words::Words,
+    words::{Ruler, Words},
 };
 use crate::{draw::Draw, icon, live::Room, own};
 
@@ -213,7 +213,7 @@ impl Artist<'_, '_, '_, '_> {
                 let ink = look.inks.first().copied().unwrap_or(self.scheme.text);
                 let icon = icon(name).size(px((size.unwrap_or(16.) * self.points).round()));
                 let icon = icon.text_color(hsla(ink)).turned(look.turned);
-                let icon = if inner.on.own { icon.plain() } else { icon };
+                let icon = if hub_design::is_plain_icon(&inner.on, words.ink(None)) { icon.plain() } else { icon };
                 let icon = if node.moves == Some(Moves::Spin) { icon.spins() } else { icon };
                 this.flex().items_center().justify_center().child(icon)
             }
@@ -415,8 +415,13 @@ impl Artist<'_, '_, '_, '_> {
             |[width, height]: [Option<Length>; 2]| [width, height].map(|side| side.map(|side| self.plain(side)));
         let (least, most) = (sizes(place.least), sizes(place.most));
         let margin = place.margin.map(|side| side.map(|side| self.plain(side)));
-        // Words get narrower than they would like to be, and so does everything with words in it.
-        let gives_way = around.in_row && !place.floats && place.shrink != Some(0.) && hub_design::gives_way(node);
+        // Words get narrower than they would like to be, and so does everything with words in it, but never so narrow that
+        // they run into what is next to them.
+        let gives_way = around.in_row && !place.floats && place.shrink != Some(0.) && place.least[0].is_none();
+        let narrowest = gives_way.then(|| {
+            let ruler = Ruler { style: &self.draw.style, system: self.draw.window.text_system(), points };
+            hub_design::least(node, &around.words, &ruler)
+        });
         let is_fixed = |measure: Option<Measure>| matches!(measure, Some(Measure::Points(_)));
         let keeps = around.in_row && is_fixed(look.measures[0]) && is_fixed(look.measures[1]);
         let style = this.style();
@@ -431,8 +436,8 @@ impl Artist<'_, '_, '_, '_> {
         (style.size.width, style.size.height) = (width, height);
         [style.min_size.width, style.min_size.height] = least;
         [style.max_size.width, style.max_size.height] = most;
-        if gives_way && style.min_size.width.is_none() {
-            style.min_size.width = Some(px(0.).into());
+        if let Some(narrowest) = narrowest.flatten() {
+            style.min_size.width = Some(px(narrowest * points).into());
         }
         style.aspect_ratio = place.ratio.filter(|ratio| ratio.is_finite() && *ratio > 0.);
         style.flex_grow = place.grow.map(|_| look.grow);

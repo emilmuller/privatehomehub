@@ -875,7 +875,8 @@ fn complete(code: &str) -> Cow<'_, str> {
     }
     let is_statement = ["const ", "let ", "var ", "return ", "if ", "function "];
     if is_statement.iter().any(|word| code.trim_start().starts_with(word)) {
-        format!("function view(state) {{ {code}\n}}").into()
+        // Many end with what there is to see and forget to return it, so the hub gets the program itself, too.
+        format!("function view(state) {{ {code}\n}}\nview.whole = {};", json!(code)).into()
     } else {
         format!("const view = state => [{}\n]", code.trim_end().trim_end_matches([';', ','])).into()
     }
@@ -1060,6 +1061,28 @@ mod tests {
         }
     }
 
+    /// Draws every program of a folder, to look at designs without a home and without an AI:
+    /// `PROGRAMS=folder cargo test -p hub-screens pictures_of -- --ignored --nocapture`
+    #[test]
+    #[ignore = "it is a tool"]
+    fn pictures_of_programs() {
+        let folder = std::path::PathBuf::from(std::env::var("PROGRAMS").expect("PROGRAMS is a folder with programs"));
+        for file in std::fs::read_dir(folder).unwrap().map(|file| file.unwrap().path()) {
+            if file.extension().is_none_or(|kind| kind != "js") {
+                continue;
+            }
+            match designed(&std::fs::read_to_string(&file).unwrap()) {
+                Ok((part, doubts)) => {
+                    println!("{}: {doubts:#?}", file.display());
+                    let part = serde_json::from_value(part).unwrap();
+                    let png = hub_snapshot::picture(&[part], &|_| "a ready-made part".into()).unwrap();
+                    std::fs::write(file.with_extension("png"), png).unwrap();
+                }
+                Err(problem) => println!("{}: {problem}", file.display()),
+            }
+        }
+    }
+
     #[test]
     fn data_never_becomes_a_design() {
         // What looks like a design, but came from an email or a page.
@@ -1197,6 +1220,9 @@ mod tests {
         assert_eq!(title("[heading('one'), text(\"what the view\")]"), ["one", "what the view"]);
         assert_eq!(title("const n = 2;\nreturn [`${n} // of them`]"), ["2 // of them"]);
         assert_eq!(title("let view = () => 'one'"), ["one"]);
+        // Nobody said what it returns.
+        assert_eq!(title("const n = 2;\nconst many = () => { return n };\n[`${many()} of them`]"), ["2 of them"]);
+        assert_eq!(title("const n = 2;\nif (n > 3) return ['many'];"), Vec::<String>::new());
     }
 
     #[test]
