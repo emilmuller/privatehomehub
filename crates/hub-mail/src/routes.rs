@@ -10,7 +10,7 @@ use hub_protocol::{
     Destination, File, ProblemCode,
     accounts::{BeginSignIn, FinishSignIn, Service, SignInPage},
     mail::{
-        Away, ChangeThreads, Counts, Draft, DraftContent, FindNews, FindThreads, FoundService, LARGEST_MAIL, Label,
+        Away, ChangeThreads, Counts, Draft, DraftContent, FileLook, FindNews, FindThreads, FoundService, LARGEST_MAIL, Label,
         MailNews, MailPage, Mailbox, MailboxDetails, NewDraft, NewLabel, NewMailbox, NewRule, Party, Rule, RuleDetails,
         SendDraft, StopSubscription, Subscription, Template, TemplateContent, Thread, Threads, TriedRule, Wish,
     },
@@ -50,6 +50,8 @@ where
         .route("/mail/mails/{id}/pictures/{number}", get(picture))
         .route("/mail/mails/{id}/files/{index}", get(file))
         .route("/mail/mails/{id}/files/{index}/keep", post(keep_file))
+        .route("/mail/mails/{id}/files/{index}/look", get(look))
+        .route("/mail/mails/{id}/files/{index}/look/{page}/{size}", get(look_at))
         .route("/mail/labels", get(labels).post(add_label))
         .route("/mail/labels/{id}", put(change_label).delete(remove_label))
         .route("/mail/rules", get(rules).post(add_rule))
@@ -206,6 +208,22 @@ async fn file(
     Path((id, index)): Path<(Uuid, u32)>,
 ) -> Result<Response, ApiError> {
     Ok(as_bytes(mail.file(reader(&me), id, index).await?.1))
+}
+
+async fn look(
+    State(mail): State<Mail>,
+    me: SignedIn,
+    Path((id, index)): Path<(Uuid, u32)>,
+) -> Reply<FileLook> {
+    Ok(Json(mail.look(reader(&me), id, index).await?))
+}
+
+async fn look_at(
+    State(mail): State<Mail>,
+    me: SignedIn,
+    Path((id, index, page, size)): Path<(Uuid, u32, u32, String)>,
+) -> Result<Response, ApiError> {
+    Ok(as_bytes(mail.look_at(reader(&me), id, index, page, size == "large").await?))
 }
 
 async fn keep_file(

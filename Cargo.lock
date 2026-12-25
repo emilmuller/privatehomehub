@@ -8096,6 +8096,7 @@ dependencies = [
  "hub-papers",
  "hub-postgres",
  "hub-protocol",
+ "hub-reader",
  "hub-search",
  "hub-web",
  "jiff 1.1.1",
