@@ -13,16 +13,18 @@ use hub_client::{
     Error, Session,
     protocol::{ChangeFile, Destination, File, FileKind, HomeShows, NewFolder, Space},
 };
-use hub_ui::{ActiveStyle, Button, Icon, Kind, Picked, StyledText, close_dialog, dialog_buttons, open_dialog};
+use hub_ui::{ActiveStyle, Button, Icon, Kind, Picked, StyledText, close_dialog, dialog_buttons, is_text, open_dialog};
 use uuid::Uuid;
 
 use super::{Explorer, Renaming, keys::keys, open_document, places::Where, things};
-use crate::{on_home::show_on_home, uploads::Target};
+use crate::{on_home::show_on_home, pictures::open_elsewhere, uploads::Target};
 
 /// What can be done with something that is chosen.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Deed {
     Open,
+    /// What the app shows itself, in the program somebody likes to use for it.
+    Elsewhere,
     /// Opens the document that something is in.
     Document,
     /// Goes to the folder something is in.
@@ -53,6 +55,7 @@ impl Deed {
     pub fn looks(self) -> (Icon, &'static str, &'static str) {
         match self {
             Self::Open => (Icon::Eye, "Open", "Enter"),
+            Self::Elsewhere => (Icon::Apart, "Open in another app", ""),
             Self::Document => (Icon::File, "Open document", ""),
             Self::Find => (Icon::Folder, "Show in folder", ""),
             Self::Tab => (Icon::Named("tab-add"), "Open in new tab", "Ctrl+Enter"),
@@ -143,6 +146,13 @@ struct Done {
     unnamed: Option<Uuid>,
 }
 
+impl Done {
+    /// Something new, which gets its name now.
+    fn made(new: Uuid) -> Self {
+        Self { undo: Some(Undo::Remove(vec![new])), made: vec![new], unnamed: Some(new), ..Self::default() }
+    }
+}
+
 /// What was cut or copied. The clipboard has the names too, for other programs, and tells whether this still counts.
 struct Held {
     files: Arc<[File]>,
@@ -210,9 +220,11 @@ impl Explorer {
             return many.into_iter().flatten().collect();
         };
         let mut deeds = match file.kind {
-            _ if open::is_program(&file.name) && file.kind == FileKind::File => vec![],
-            FileKind::Photo => vec![Deed::Open, Deed::Apart],
+            _ if !open::can_open(&file.name) && file.kind == FileKind::File => vec![],
+            FileKind::Photo => vec![Deed::Open, Deed::Apart, Deed::Elsewhere],
+            FileKind::Video => vec![Deed::Open, Deed::Elsewhere],
             FileKind::Folder => vec![Deed::Open, Deed::Tab, Deed::Apart],
+            _ if is_text(&file.name) && !open::is_program(&file.name) => vec![Deed::Open, Deed::Elsewhere],
             _ => vec![Deed::Open],
         };
         if self.here.is_mixed() {
@@ -255,6 +267,10 @@ impl Explorer {
                 }
             }
             (Deed::Open, [file, ..]) => self.click(file, window, cx),
+            (Deed::Elsewhere, [file, ..]) => {
+                let opened = open_elsewhere(file, cx);
+                self.wait_for(file.id, opened, cx);
+            }
             (Deed::Find, [file, ..]) => {
                 let id = file.within.as_ref().map_or(file.id, |within| within.file);
                 self.go(Where::around(file), window, cx);
@@ -626,22 +642,35 @@ impl Explorer {
     /// Makes a folder and asks for its name where it stands.
     pub fn make_folder(&mut self, cx: &mut Context<Self>) {
         let Some(target) = self.folders.read(cx).target(&self.here) else { return };
-        let is_taken = |name: &String| self.files().iter().any(|file| file.name.eq_ignore_ascii_case(name));
-        let names = std::iter::once("New folder".to_owned()).chain((2..).map(|n| format!("New folder ({n})")));
-        let name = names.into_iter().find(|name| !is_taken(name)).expect("there is always another number");
+        let name = self.free_name("New folder", "");
         let session = Account::session(cx);
         self.run(cx, async move {
             let folder = NewFolder { space: target.space, parent: target.folder, name, keep_out_of_photos: false };
             match session.create_folder(&folder).await {
-                Ok(new) => Done {
-                    undo: Some(Undo::Remove(vec![new.id])),
-                    made: vec![new.id],
-                    unnamed: Some(new.id),
-                    ..Default::default()
-                },
+                Ok(new) => Done::made(new.id),
                 Err(error) => Done { error: Some(error), ..Default::default() },
             }
         });
+    }
+
+    /// An empty text to write in. It is Markdown, which any program can open.
+    pub fn make_note(&mut self, cx: &mut Context<Self>) {
+        let Some(target) = self.folders.read(cx).target(&self.here) else { return };
+        let name = self.free_name("New note", ".md");
+        let session = Account::session(cx);
+        self.run(cx, async move {
+            match session.add_content(target.space, target.folder, name, Vec::new()).await {
+                Ok(new) => Done::made(new.id),
+                Err(error) => Done { error: Some(error), ..Default::default() },
+            }
+        });
+    }
+
+    /// A name that nothing here has yet.
+    fn free_name(&self, name: &str, ending: &str) -> String {
+        let is_taken = |name: &String| self.files().iter().any(|file| file.name.eq_ignore_ascii_case(name));
+        let names = (1..).map(|n| if n == 1 { format!("{name}{ending}") } else { format!("{name} ({n}){ending}") });
+        names.into_iter().find(|name| !is_taken(name)).expect("there is always another number")
     }
 
     /// Something new was made and is here now, so it gets its name.

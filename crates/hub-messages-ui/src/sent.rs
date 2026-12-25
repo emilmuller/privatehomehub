@@ -64,7 +64,7 @@ impl Files {
     /// Shows a file in the program this person likes to use for it. Programs are only saved, so that nothing somebody
     /// sent starts with a single click.
     fn open(&mut self, file: &Attachment, cx: &mut Context<Self>) {
-        if open::is_program(&file.name) {
+        if !open::can_open(&file.name) {
             return self.save(file, cx);
         }
         if !self.saving.insert(file.id) {

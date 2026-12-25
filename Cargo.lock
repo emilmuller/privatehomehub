@@ -7407,6 +7407,8 @@ dependencies = [
 name = "hub-files-ui"
 version = "0.1.0"
 dependencies = [
+ "blake3",
+ "encoding_rs",
  "gpui-kit",
  "hub-app",
  "hub-client",
@@ -7417,6 +7419,7 @@ dependencies = [
  "hub-talk-ui",
  "hub-ui",
  "image",
+ "imara-diff",
  "jiff 1.1.1",
  "serde",
  "serde_json",
@@ -8749,6 +8752,7 @@ dependencies = [
  "hub-themes",
  "image",
  "jiff 1.1.1",
+ "mime_guess",
  "raw-window-handle",
  "serde",
  "serde_json",

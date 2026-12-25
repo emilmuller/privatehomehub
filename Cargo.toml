@@ -150,6 +150,7 @@ dirs = "7.0.0"
 flate2 = "1.1.11"
 embed-resource = "3"
 emojis = "0.9.1"
+encoding_rs = "0.8.44"
 file_icon_provider = "1.0.3"
 futures = "0.3.34"
 http-body-util = "0.1.5"
@@ -183,6 +184,7 @@ nucleo-matcher = "0.3.1"
 noq-proto = { version = "1.7.0", default-features = false, features = ["rustls"] }
 ignore = "0.4.35"
 image = { version = "0.25.10", default-features = false, features = ["bmp", "gif", "jpeg", "png", "tiff", "webp"] }
+imara-diff = "0.2.0"
 interprocess = { version = "2.4.11", features = ["tokio"] }
 tray-icon = "0.29.0"
 jiff = { version = "1.1.1", features = ["serde"] }
@@ -198,6 +200,7 @@ mail-parser = "1.0.6"
 mail-send = { version = "0.7.0", default-features = false, features = ["aws_lc_rs", "tls12"] }
 mdns-sd = "0.23.1"
 liblzma = { version = "0.4.9", features = ["static"] }
+mime_guess = "2.0.5"
 nom-exif = "3.8.0"
 occur = "0.2.1"
 occur-icu = "0.2.1"
