@@ -145,6 +145,13 @@ fn overlap(one: &PlaceConfig, other: &PlaceConfig) -> bool {
 }
 
 impl Backups {
+    /// The folders on disks of this computer that the hub cannot do without: its own, and the one with the files if
+    /// that is another one.
+    pub fn folders(&self) -> Vec<PathBuf> {
+        let places = lock(&self.0.main.places);
+        std::iter::once(self.0.data.clone()).chain(places.now.folder().map(Path::to_owned)).collect()
+    }
+
     pub(crate) fn files_home(&self) -> FilesHome {
         let main = &self.0.main;
         let places = lock(&main.places);

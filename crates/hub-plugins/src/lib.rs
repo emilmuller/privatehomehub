@@ -16,6 +16,7 @@
 
 mod house;
 mod manifest;
+mod noticing;
 mod outside;
 mod program;
 mod routes;

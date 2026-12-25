@@ -9,11 +9,17 @@ pub const NOTIFICATIONS: Section =
 /// What this computer tells about. How that looks and sounds, and quiet hours, are up to the system.
 struct Notifications;
 
-const KINDS: [(About, Icon, &str, &str); 6] = [
+const KINDS: [(About, Icon, &str, &str); 7] = [
     (About::Messages, Icon::Named("messages"), "Messages", "New messages in chats that aren't open."),
     (About::Mail, Icon::Named("mail"), "Mail", "Mail from people. Newsletters and receipts don't notify you."),
     (About::Reminders, Icon::Calendar, "Reminders", "Reminders for calendar events."),
     (About::Assistant, Icon::Sparkle, "Your assistant", "When it has something to tell you or needs an answer."),
+    (
+        About::Attention,
+        Icon::Warning,
+        "Needs attention",
+        "Urgent items on Home. Smoke, gas, water and alarm warnings are always on.",
+    ),
     (About::Posts, Icon::Named("posts"), "Posts and comments", "New posts, and comments on yours."),
     (About::Homes, Icon::Named("homes"), "Other homes", "When a home connects or disconnects."),
 ];

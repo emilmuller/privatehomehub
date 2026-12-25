@@ -8082,6 +8082,7 @@ dependencies = [
  "hub-icons",
  "hub-internet",
  "hub-live",
+ "hub-notice",
  "hub-postgres",
  "hub-protocol",
  "hub-safe",

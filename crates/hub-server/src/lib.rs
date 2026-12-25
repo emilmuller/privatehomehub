@@ -20,6 +20,7 @@ mod program;
 mod programs;
 mod run;
 mod secrets;
+mod space;
 mod start_by_itself;
 mod throttle;
 mod trial;
@@ -379,6 +380,8 @@ impl Hub {
         notices.add(screens.clone());
         notices.add(papers.clone());
         notices.add(mail.clone());
+        notices.add(plugins.clone());
+        notices.add(space::DiskSpace::new(databases.vault.clone(), backups.clone()));
         let sources = Sources::open(databases.sources.clone(), safe, files.clone(), live.clone()).await?;
         // Last, because it leaves out what the others tell about.
         index.add(Arc::new(mail.clone()));

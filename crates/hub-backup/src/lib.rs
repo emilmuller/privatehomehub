@@ -32,7 +32,7 @@ use hub_protocol::{Backup, BackupOverview, NewBackup, Offer, PlaceConfig, clean_
 use tokio::sync::Notify;
 use uuid::Uuid;
 
-pub use disks::free;
+pub use disks::{Space, free, space};
 use main_place::MainPlace;
 pub use main_place::open_store;
 pub use recover::recover;
