@@ -36,6 +36,7 @@ hub-projects.workspace = true
 hub-protocol.workspace = true
 hub-safe.workspace = true
 hub-screens.workspace = true
+hub-snapshot.workspace = true
 hub-web.workspace = true
 hub-wiki.workspace = true
 jiff.workspace = true

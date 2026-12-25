@@ -12,8 +12,8 @@ use hub_protocol::ai::ConversationKind;
 use serde_json::json;
 
 use super::{
-    Failure, Job, Output, Tool, Work, browser, find, hub, is_offered, library, map, memory, offered, page, piece,
-    plugin, project, schedule, screen, skill, whereabouts,
+    Failure, Job, Output, Tool, Work, browser, element, find, hub, is_offered, library, map, memory, offered, page,
+    piece, plugin, project, schedule, screen, skill, whereabouts,
 };
 use crate::{account::Account, books::Talk};
 
@@ -102,7 +102,7 @@ const GROUPS: &[Group] = &[
     Group {
         name: "pieces",
         about: "show something to look at or to press in this conversation, such as a chart, a list or choices",
-        tools: &[<piece::Show as Job>::NAME],
+        tools: &[<piece::Show as Job>::NAME, <element::PreviewDesign as Job>::NAME],
         kinds: &[],
         only_in_runs: true,
     },
@@ -115,11 +115,13 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: "screens",
-        about: "build and change screens in the app: lists to tick off, trackers, plans, boards, overviews",
+        about: "build and change screens in the app: lists to tick off, trackers, plans, boards, overviews. Save a \
+                design of yours as an element, to use it again",
         tools: &[
             <screen::OpenScreen as Job>::NAME,
             <screen::SaveScreen as Job>::NAME,
             <screen::RemoveScreen as Job>::NAME,
+            <element::SaveElement as Job>::NAME,
         ],
         kinds: &[],
         only_in_runs: false,

@@ -1,0 +1,130 @@
+//! Draws a picture of what the AI has designed, so that it can look at its own work and correct it before anybody else sees
+//! it.
+//!
+//! The apps draw a design with their own means. This writes it as a page instead, with the same rules for colors and for
+//! what is as wide as what, and has the page drawn by `hub-page`. It is close enough to see whether words fit, whether
+//! something is out of line and whether it looks good.
+//!
+//! One picture shows both ends of what a design has to stand: on a computer by day, and next to it on a phone by night.
+
+mod page;
+
+use std::sync::{Arc, LazyLock};
+
+use hub_design::Scheme;
+use hub_page::Look;
+use hub_protocol::screens::Part;
+use image::{ExtendedColorType, ImageEncoder, codecs::png::PngEncoder};
+use jiff::Timestamp;
+use resvg::{
+    tiny_skia::{Pixmap, Transform},
+    usvg::{Options, Tree, fontdb},
+};
+
+/// How wide an answer is on a computer, and what is there on a phone, in points.
+const COMPUTER: f32 = 640.;
+const PHONE: f32 = 340.;
+/// Around the parts, in points.
+const EDGE: f32 = 20.;
+/// Nobody has to see more of it to know how it looks.
+const HIGHEST: f32 = 1400.;
+/// Large enough to read everything, and still small enough that no model makes it smaller.
+const SCALE: f32 = 1.4;
+
+const LETTERS: [&[u8]; 3] = [
+    include_bytes!("../../hub-ui/fonts/Onest-Regular.ttf"),
+    include_bytes!("../../hub-ui/fonts/Onest-Medium.ttf"),
+    include_bytes!("../../hub-ui/fonts/Onest-SemiBold.ttf"),
+];
+
+/// Draws what somebody would see now, as a PNG. `outline` says in words what a ready-made part shows, because only the apps
+/// know how those look. It takes some tenths of a second.
+pub fn picture(parts: &[Part], outline: &dyn Fn(&Part) -> String) -> Option<Vec<u8>> {
+    let now = Timestamp::now();
+    let sides = [(COMPUTER, false), (PHONE, true)].map(|(width, dark)| {
+        let page = page::write(parts, &Scheme::usual(dark), EDGE, now, outline);
+        let look = Look { width: width + 2. * EDGE, scale: SCALE, dark: None };
+        std::thread::spawn(move || hub_page::whole(page.html, look, page.pictures, LETTERS.to_vec(), HIGHEST))
+    });
+    let [day, night] = sides.map(|side| side.join().ok().flatten());
+    let (day, night) = (day?, night?);
+    let (width, height) = (day.0 + night.0, day.1.max(night.1));
+    let mut pixels = vec![0; width as usize * height as usize * 3];
+    let mut left = 0;
+    for (wide, high, side) in [&day, &night] {
+        let line = *wide as usize * 4;
+        // The shorter one goes on in the color of its paper.
+        let paper = &side[side.len() - 4..];
+        for row in 0..height as usize {
+            let from = side.chunks_exact(line).nth(row).filter(|_| row < *high as usize);
+            let to = &mut pixels[(row * width as usize + left) * 3..][..*wide as usize * 3];
+            for (x, pixel) in to.chunks_exact_mut(3).enumerate() {
+                pixel.copy_from_slice(&from.map_or(paper, |from| &from[x * 4..])[..3]);
+            }
+        }
+        left += *wide as usize;
+    }
+    let mut png = Vec::new();
+    PngEncoder::new(&mut png).write_image(&pixels, width, height, ExtendedColorType::Rgb8).ok()?;
+    Some(png)
+}
+
+static FONTS: LazyLock<Arc<fontdb::Database>> = LazyLock::new(|| {
+    let mut fonts = fontdb::Database::new();
+    LETTERS.iter().for_each(|font| fonts.load_font_data(font.to_vec()));
+    fonts.set_sans_serif_family("Onest");
+    fonts.set_serif_family("Onest");
+    fonts.set_monospace_family("Onest");
+    Arc::new(fonts)
+});
+
+/// Draws an SVG that is this many pixels along its longer side, as a PNG.
+fn drawn(svg: &str, longest: f32) -> Option<Vec<u8>> {
+    let options = Options { fontdb: FONTS.clone(), font_family: "Onest".into(), ..Options::default() };
+    let tree = Tree::from_str(svg, &options).ok()?;
+    let size = tree.size();
+    let scale = longest / size.width().max(size.height()).max(0.01);
+    let mut map =
+        Pixmap::new((size.width() * scale).round().max(1.) as u32, (size.height() * scale).round().max(1.) as u32)?;
+    resvg::render(&tree, Transform::from_scale(scale, scale), &mut map.as_mut());
+    map.encode_png().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use hub_design::{Reader, settle};
+    use jiff::tz::TimeZone;
+    use serde_json::json;
+
+    use super::*;
+
+    /// `KEEP=folder` keeps the picture, to look at it.
+    #[test]
+    fn a_design_becomes_a_picture() {
+        let icon = json!({ "tag": "icon", "attrs": { "name": "plane", "class": "size-5 text-white" }, "inside": [] });
+        let words = |class: &str, text: &str| json!({ "tag": "div", "attrs": { "class": class }, "inside": [text] });
+        let card = json!({
+            "tag": "div",
+            "attrs": { "class": "rounded-2xl bg-gradient-to-br from-sky-600 to-indigo-700 p-5 text-white" },
+            "inside": [
+                { "tag": "div", "attrs": { "class": "flex items-center justify-between" }, "inside": [
+                    words("text-3xl font-semibold", "CPH"), icon, words("text-3xl font-semibold", "LHR"),
+                ] },
+                words("mt-2 text-sm text-white/70", "Boards in 25 minutes 🎉"),
+                { "tag": "svg", "attrs": { "viewBox": "0 0 100 10", "class": "mt-3 w-full" }, "inside": [
+                    { "tag": "circle", "attrs": { "cx": "5", "cy": "5", "r": "4", "class": "fill-amber-300" }, "inside": [] },
+                ] },
+            ],
+        });
+        let mut parts = json!([{ "part": "html", "inside": [card] }, { "part": "text", "text": "Below it" }]);
+        settle(&mut parts, &mut Reader::new(&TimeZone::UTC)).unwrap();
+        let parts: Vec<Part> = serde_json::from_value(parts).unwrap();
+        let png = picture(&parts, &|_| "text".into()).unwrap();
+        if let Ok(folder) = std::env::var("KEEP") {
+            std::fs::write(format!("{folder}/design.png"), &png).unwrap();
+        }
+        let seen = image::load_from_memory(&png).unwrap().to_rgb8();
+        let colors: std::collections::HashSet<_> = seen.pixels().map(|pixel| pixel.0.map(|part| part / 32)).collect();
+        assert!(seen.width() < 1568 && colors.len() > 30, "{} wide, {} colors", seen.width(), colors.len());
+    }
+}

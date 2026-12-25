@@ -14,7 +14,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
-use super::{Failure, Job, Output, Place, Request, Work, sharing, skill::Edit, skill::edited};
+use super::{Failure, Job, Output, Place, Request, Work, element, sharing, skill::Edit, skill::edited};
 use crate::{
     account::{Account, WorksFor},
     clock,
@@ -28,9 +28,35 @@ pub fn reach<'a>(account: &'a Account, audience: Audience, own: &'a Home) -> Rea
     Reach { audience, own, family: (audience != Audience::Home).then_some(&account.home.home), house }
 }
 
+/// A screen by its name, or an element by its tag or its name.
 async fn find(home: &Home, name: &str) -> Result<Option<Row>, Failure> {
     let all = hub_screens::list(home).await?;
-    Ok(all.into_iter().find(|row| row.name.to_lowercase() == name.trim().to_lowercase()))
+    let name = name.trim().trim_matches(['<', '>', '/', ' ']).to_lowercase();
+    let is_called = |row: &&Row| row.name.to_lowercase() == name;
+    let found = all.iter().find(|row| is_called(row) && element::tag_of(row).is_none());
+    let found = found.or_else(|| all.iter().find(|row| element::tag_of(row).is_some_and(|tag| tag == name)));
+    Ok(found.or_else(|| all.iter().find(is_called)).cloned())
+}
+
+/// The program that a call to save something means: a new one, the one there is with changes, or an earlier one.
+pub async fn program(
+    home: &Home,
+    before: Option<&Row>,
+    code: Option<String>,
+    edits: &[Edit],
+    go_back_to: Option<Uuid>,
+) -> Result<String, Failure> {
+    match (before, code, go_back_to, edits.is_empty()) {
+        (_, Some(code), None, true) => Ok(code),
+        (Some(row), None, Some(version), true) => {
+            let code = hub_screens::code_of(home, row.screen, version).await?;
+            code.ok_or_else(|| Failure("There is no such version".into()))
+        }
+        (Some(row), None, None, false) => edited(&row.code, edits),
+        (Some(row), None, None, true) => Ok(row.code.clone()),
+        (None, None, ..) => Err(Failure("There is nothing with this name yet, so it needs code".into())),
+        _ => Err(Failure("Give only one of code, edits and go_back_to".into())),
+    }
 }
 
 pub async fn viewer(account: &Account) -> Result<Viewer, Failure> {
@@ -47,7 +73,8 @@ pub async fn viewer(account: &Account) -> Result<Viewer, Failure> {
 
 #[derive(Deserialize, JsonSchema)]
 pub struct OpenInput {
-    /// The name of one that exists, to see its code. Leave it out to only learn how to build one.
+    /// The name of a screen that exists or the tag of an element, to see its code. Leave it out to only learn how to build
+    /// screens.
     #[serde(default)]
     name: Option<String>,
     /// Whose it is. home when left out.
@@ -62,7 +89,7 @@ impl Job for OpenScreen {
     const NAME: &'static str = "open_screen";
     const ABOUT: &'static str = "Explains how to change the app: build screens, add something to the pages that are there, \
         such as a field on events, replace a page, and make rules that run automatically. Shows the code, the current look \
-        and earlier versions of a screen that exists. Read it before save_screen, once per conversation.";
+        and earlier versions of a screen or element that exists. Read it before save_screen, once per conversation.";
 
     fn title(input: &Self::Input) -> String {
         match &input.name {
@@ -77,11 +104,17 @@ impl Job for OpenScreen {
         let place = input.place.unwrap_or(Place::Home).there(account).await?;
         let home = account.space(place).await?.home;
         let row = find(&home, &name).await?;
-        let row = row.ok_or_else(|| Failure(format!("There is no screen called “{name}” there")))?;
+        let row = row.ok_or_else(|| Failure(format!("There is no screen or element called “{name}” there")))?;
+        let tag = element::tag_of(&row);
         let reach = reach(account, place, &home);
         let look = hub_screens::run(reach, &row.code, &viewer(account).await?, Map::new(), Task::Try(vec![])).await;
         let mut look = match look {
-            Ok(ran) => shown(&ran, 0),
+            Ok(ran) => {
+                if let Some(look) = ran.looks.first() {
+                    element::attach(work, look).await;
+                }
+                shown(&ran, 0)
+            }
             Err(problem) => format!("Error: {problem}"),
         };
         if let Some(problem) = &row.broken {
@@ -97,11 +130,14 @@ impl Job for OpenScreen {
             Some(homes) => format!("shared with other homes: {homes}\n"),
             None => String::new(),
         };
+        let (guide, what) = match tag {
+            // How to design is a part of what show says.
+            Some(tag) => (String::new(), format!("The element <{tag}>, “{}”", row.name)),
+            None => (format!("{}\n", *GUIDE), format!("The screen “{}”", row.name)),
+        };
         let text = format!(
-            "{}\n# The screen “{}”\nid: {}\nicon: {}\nabout: {}\n{seen_by}\n```js\n{}\n```\n\n## What it shows now\n{look}\n\
+            "{guide}# {what}\nid: {}\nicon: {}\nabout: {}\n{seen_by}\n```js\n{}\n```\n\n## What it shows now\n{look}\n\
              ## Versions\n{}",
-            *GUIDE,
-            row.name,
             row.screen,
             row.icon,
             row.about,
@@ -195,16 +231,13 @@ impl Job for SaveScreen {
         let home = account.space(place).await?.home;
         let reach = reach(account, place, &home);
         let before = find(&home, &input.name).await?;
-        let code = match (&before, input.code, input.go_back_to, input.edits.is_empty()) {
-            (_, Some(code), None, true) => code,
-            (Some(row), None, Some(version), true) => hub_screens::code_of(reach.own, row.screen, version)
-                .await?
-                .ok_or_else(|| Failure("There is no such version".into()))?,
-            (Some(row), None, None, false) => edited(&row.code, &input.edits)?,
-            (Some(row), None, None, true) => row.code.clone(),
-            (None, None, ..) => return Err(Failure("There is no screen with this name yet, so it needs code".into())),
-            _ => return Err(Failure("Give only one of code, edits and go_back_to".into())),
-        };
+        if before.as_ref().is_some_and(|row| element::tag_of(row).is_some()) {
+            return Err(Failure(format!("“{}” is an element. Change it with save_element", input.name)));
+        }
+        let code = program(&home, before.as_ref(), input.code, &input.edits, input.go_back_to).await?;
+        if hub_screens::is_element(&code) {
+            return Err(Failure("This is an element, which people do not open. Save it with save_element".into()));
+        }
         let name = input.rename_to.as_deref().unwrap_or(&input.name).trim();
         if name.is_empty() {
             return Err(Failure("It needs a name".into()));
@@ -261,6 +294,9 @@ impl Job for SaveScreen {
         work.can_go_back(Back::Screen { place, version }).await?;
 
         let mut text = format!("Saved. {}\n\nWhat it shows:\n", whereabouts(&ran.brings));
+        if let Some(look) = ran.looks.first() {
+            element::attach(work, look).await;
+        }
         for number in 0..ran.looks.len() {
             if let Some(trial) = number.checked_sub(1).and_then(|number| input.trials.get(number)) {
                 text.push_str(&format!("\nAfter trying {} (undone now):\n", trial.action));
@@ -279,6 +315,7 @@ impl Job for SaveScreen {
 
 #[derive(Deserialize, JsonSchema)]
 pub struct RemoveInput {
+    /// The name of a screen, or the tag of an element.
     name: String,
     place: Place,
     /// The reason, in one sentence.
@@ -290,7 +327,8 @@ pub struct RemoveScreen;
 impl Job for RemoveScreen {
     type Input = RemoveInput;
     const NAME: &'static str = "remove_screen";
-    const ABOUT: &'static str = "Takes a screen out of the apps. What it showed stays in the database.";
+    const ABOUT: &'static str = "Takes a screen out of the apps, or deletes an element. What it showed stays in the \
+        database.";
     const CHANGES: bool = true;
     const UNASKED: Option<Area> = Some(Area::Plans);
 
@@ -302,7 +340,7 @@ impl Job for RemoveScreen {
     }
 
     fn title(input: &Self::Input) -> String {
-        format!("Removing the screen “{}”", input.name)
+        format!("Removing “{}”", input.name)
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
@@ -310,10 +348,17 @@ impl Job for RemoveScreen {
         let place = input.place.there(account).await?;
         let home = account.space(place).await?.home;
         let row = find(&home, &input.name).await?;
-        let row = row.ok_or_else(|| Failure(format!("There is no screen called “{}” there", input.name)))?;
+        let row = row.ok_or_else(|| Failure(format!("There is no screen or element called “{}” there", input.name)))?;
         let version = hub_screens::remove(&home, row.screen, &input.why, maker(account)).await?;
         work.can_go_back(Back::Screen { place, version }).await?;
-        Ok("Removed.".into())
+        let mut text = String::from("Removed.");
+        if let Some(tag) = element::tag_of(&row) {
+            let all = hub_screens::list(&home).await?;
+            for row in all.iter().filter(|row| hub_screens::uses(&row.code, &tag)) {
+                text.push_str(&format!(" “{}” still uses it and only shows its words now.", row.name));
+            }
+        }
+        Ok(text.into())
     }
 }
 
@@ -332,7 +377,7 @@ async fn seen_elsewhere(account: &Account, screen: Uuid) -> Result<Option<String
 }
 
 /// Why it waits for a yes, also although it could be undone.
-const OF_OTHERS: &str = "This changes the app of others";
+pub const OF_OTHERS: &str = "This changes the app of others";
 
 pub fn maker(account: &Account) -> Maker {
     let person = match &account.works_for {
@@ -355,7 +400,9 @@ fn whereabouts(brings: &Brings) -> String {
     let mut words = Vec::new();
     match &brings.replaces {
         Some(page) => words.push(format!("It is what people see on the page {page} now.")),
-        None if brings.page => words.push("It is in the app now: on Home under More, until someone pins it to Home.".into()),
+        None if brings.page => {
+            words.push("It is in the app now: on Home under More, until someone pins it to Home.".into())
+        }
         None => {}
     }
     if !brings.adds.is_empty() {

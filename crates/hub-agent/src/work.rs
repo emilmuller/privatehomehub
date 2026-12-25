@@ -962,6 +962,7 @@ impl Thread {
             },
         };
         extras.paper = work.paper_of(&call.call.id);
+        extras.pictures.extend(work.pictures_of(&call.call.id));
         let (output, failed) = match result {
             Ok(output) => (output, false),
             Err(failure) => (failure.0, true),

@@ -6,13 +6,14 @@ use std::{
 
 use anyrender::ImageRenderer;
 use anyrender_vello_cpu::VelloCpuImageRenderer;
-use blitz_dom::{DocumentConfig, NodeId, UserAgentStylesheet};
+use blitz_dom::{DocumentConfig, FontContext, NodeId, UserAgentStylesheet};
 use blitz_html::HtmlDocument;
 use blitz_traits::{
     net::{NetHandler, NetProvider, Request},
     shell::{ColorScheme, Viewport},
 };
 use bytes::Bytes;
+use peniko::Blob;
 
 use crate::{Link, Look, Over, PIECE, Piece, Said, dark::Dark};
 
@@ -109,12 +110,20 @@ pub struct Drawing {
 }
 
 impl Drawing {
-    pub fn new(html: &str) -> Option<Self> {
+    /// `letters` are fonts for a page whose words have to look the same on every device.
+    pub fn new(html: &str, letters: &[&'static [u8]]) -> Option<Self> {
         let pictures = Arc::new(Pictures::default());
         let config = DocumentConfig {
             viewport: Some(Viewport::new(640, WINDOW as u32, 1., ColorScheme::Light)),
             ua_stylesheets: vec![UserAgentStylesheet::default_sheet(), UserAgentStylesheet::parse(PLAIN)],
             net_provider: Some(pictures.clone()),
+            font_ctx: (!letters.is_empty()).then(|| {
+                let mut fonts = FontContext::default();
+                for font in letters {
+                    fonts.collection.register_fonts(Blob::new(Arc::new(*font)), None);
+                }
+                fonts
+            }),
             ..Default::default()
         };
         let document = HtmlDocument::from_html(html, config);
@@ -196,7 +205,9 @@ impl Drawing {
         for number in wanted {
             if self.drawn.insert(number) {
                 let high = PIECE.min(height - number * PIECE);
-                let pixels = self.pixels(&look, number * PIECE, width, high);
+                let mut pixels = self.pixels(&look, number * PIECE, width, high);
+                // The way a graphics card wants them.
+                pixels.chunks_exact_mut(4).for_each(|pixel| pixel.swap(0, 2));
                 say(Said::Piece(Piece { number, width, height: high, pixels }));
             }
         }
@@ -225,8 +236,16 @@ impl Drawing {
             &mut pixels,
         );
         self.document.set_viewport_scroll(blitz_dom::Point { x: 0., y: 0. });
-        pixels.chunks_exact_mut(4).for_each(|pixel| pixel.swap(0, 2));
         pixels
+    }
+
+    /// All of it that is not further down than this, in points.
+    pub fn whole(&mut self, highest: f32) -> Option<(u32, u32, Vec<u8>)> {
+        let look = self.look?;
+        self.lay_out()?;
+        let size = |points: f32| (points * look.scale).ceil() as u32;
+        let (width, height) = (size(look.width), size(self.height.min(highest)));
+        Some((width, height, self.pixels(&look, 0, width, height)))
     }
 
     // Pointing at it
@@ -319,7 +338,7 @@ mod tests {
     const LOOK: Look = Look { width: 600., scale: 1., dark: None };
 
     fn open(html: &str) -> Drawing {
-        let mut drawing = Drawing::new(html).unwrap();
+        let mut drawing = Drawing::new(html, &[]).unwrap();
         drawing.look(LOOK);
         drawing.lay_out().unwrap().unwrap();
         drawing
@@ -394,8 +413,8 @@ mod tests {
 
     #[test]
     fn what_nobody_would_send_is_not_drawn() {
-        assert!(Drawing::new(&"<div>".repeat(5000)).is_none());
-        assert!(Drawing::new(&"<b>x</b>".repeat(MOST_NODES)).is_none());
+        assert!(Drawing::new(&"<div>".repeat(5000), &[]).is_none());
+        assert!(Drawing::new(&"<b>x</b>".repeat(MOST_NODES), &[]).is_none());
     }
 
     #[test]

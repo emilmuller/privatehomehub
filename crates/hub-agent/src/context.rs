@@ -469,6 +469,7 @@ async fn data(account: &Account, secrecy: &Secrecy) -> anyhow::Result<(Vec<(Stri
         ("Tables in home".to_owned(), map(home)),
         ("Screens in everyone's app".to_owned(), screens(&account.home).await),
     ];
+    shared.extend(elements(&account.home, "Saved elements for html, for everyone".into()).await);
     if account.chat().is_none_or(|chat| !chat.has_guests()) {
         let today = account.zone().await?.to_datetime(Timestamp::now()).date();
         let everybody = people::lines(&(account.hub.people)().await?, today);
@@ -477,10 +478,12 @@ async fn data(account: &Account, secrecy: &Secrecy) -> anyhow::Result<(Vec<(Stri
         shared.extend(tools::known_plugins(account).map(|text| ("Plugins".to_owned(), text)));
     }
     let mut of_the_person = if private {
-        vec![
+        let mut own = vec![
             (PRIVATE_TABLES.to_owned(), format!("The same as in home: {same}. Others:\n\n{}", map(own))),
             ("Screens only this person has".to_owned(), screens(&account.private).await),
-        ]
+        ];
+        own.extend(elements(&account.private, "Saved elements for html, only for this person".into()).await);
+        own
     } else {
         let others = match own.is_empty() {
             true => "It has no others.",
@@ -516,6 +519,7 @@ async fn of_groups(account: &Account, secrecy: &Secrecy, home: &[String]) -> any
         if screens != NO_SCREENS {
             topics.push((format!("Screens in {name}"), screens));
         }
+        topics.extend(elements(&space, format!("Saved elements for html in {name}")).await);
     }
     if !hidden.is_empty() {
         let text = "This person also shares things with only some of the people at home. describe_data with the database \
@@ -628,10 +632,15 @@ async fn screens(space: &Space) -> String {
         tracing::warn!("The screens could not be listed: {error}");
         vec![]
     });
-    if all.is_empty() {
-        return NO_SCREENS.into();
-    }
-    short(all.iter().map(|screen| format!("- {}: {}", screen.name, screen.about)).collect(), 4000)
+    let all = all.iter().filter(|screen| tools::element_tag(screen).is_none());
+    let lines: Vec<_> = all.map(|screen| format!("- {}: {}", screen.name, screen.about)).collect();
+    if lines.is_empty() { NO_SCREENS.into() } else { short(lines, 4000) }
+}
+
+/// The elements that the AI has saved there. Nothing if there are none.
+async fn elements(space: &Space, title: String) -> Option<(String, String)> {
+    let all = tools::known_elements(&space.home).await;
+    (!all.is_empty()).then(|| (title, short(all, 3000)))
 }
 
 fn short(lines: Vec<String>, most: usize) -> String {

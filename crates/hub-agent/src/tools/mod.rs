@@ -12,6 +12,7 @@ mod computer;
 mod data;
 mod delegate;
 mod detail;
+mod element;
 mod elsewhere;
 mod find;
 mod house;
@@ -44,6 +45,7 @@ mod words;
 pub use ask::AnswerFor;
 pub use calendar::coming_up;
 pub use data::{look, shape};
+pub use element::{known as known_elements, tag_of as element_tag};
 pub use house::{USE_DEVICES, known as known_devices};
 pub use message::is_person;
 pub use page::known_things;
@@ -62,7 +64,7 @@ use std::{
 };
 
 use futures::future::BoxFuture;
-use hub_ai::ToolDefinition;
+use hub_ai::{Picture, ToolDefinition};
 use hub_home::Doer;
 use hub_protocol::ai::{Area, Autonomy, ConversationKind, WaitsFor};
 use schemars::JsonSchema;
@@ -96,6 +98,8 @@ pub struct Work {
     secrecy: Mutex<Secrecy>,
     /// The letters that people see with the result of a call, by the call.
     papers: Mutex<HashMap<String, Uuid>>,
+    /// The pictures that the AI sees with the result of a call.
+    pictures: Mutex<HashMap<String, Vec<Picture>>>,
     /// Done for an app that somebody else made and that may not see anything private.
     pub is_outside: bool,
 }
@@ -113,6 +117,7 @@ impl Work {
             doer: Doer::new(person, true),
             secrecy: Mutex::new(talk.secrecy.clone()),
             papers: Mutex::default(),
+            pictures: Mutex::default(),
             is_outside: false,
             talk,
         }
@@ -139,6 +144,15 @@ impl Work {
 
     pub fn paper_of(&self, call: &str) -> Option<Uuid> {
         lock(&self.papers).remove(call)
+    }
+
+    /// Has the AI see a picture with the result of the call that is running.
+    fn show_picture(&self, picture: Picture) {
+        let _ = CALL.try_with(|call| lock(&self.pictures).entry(call.clone()).or_default().push(picture));
+    }
+
+    pub fn pictures_of(&self, call: &str) -> Vec<Picture> {
+        lock(&self.pictures).remove(call).unwrap_or_default()
     }
 
     /// The task that is set up here, or that does its work here.
@@ -394,6 +408,8 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<skill::SaveSkill>(),
         hidden::<skill::RemoveSkill>(),
         hidden::<piece::Show>(),
+        hidden::<element::PreviewDesign>(),
+        hidden::<element::SaveElement>(),
         hidden::<screen::OpenScreen>(),
         hidden::<screen::SaveScreen>(),
         hidden::<screen::RemoveScreen>(),
@@ -482,6 +498,8 @@ const ONLY_OF_SOMEBODY: &[&str] = &[
     <plugin::LookAtPlugins as Job>::NAME,
     <plugin::SavePlugin as Job>::NAME,
     <piece::Show as Job>::NAME,
+    <element::PreviewDesign as Job>::NAME,
+    <element::SaveElement as Job>::NAME,
     <screen::OpenScreen as Job>::NAME,
     <screen::SaveScreen as Job>::NAME,
     <screen::RemoveScreen as Job>::NAME,
@@ -577,12 +595,12 @@ pub fn is_offered(tool: &dyn Tool, account: &Account, talk: &Talk) -> bool {
     let is_in_a_folder = talk.shown.computer.is_some();
     let is_idea = talk.shown.kind == ConversationKind::Idea;
     // In a chat, a question is simply something to say.
-    let is_screen = tool.name().ends_with("_screen");
+    let is_screen = tool.name().ends_with("_screen") || tool.name() == <element::SaveElement as Job>::NAME;
     let is_calendar = tool.name() == <calendar::LookAtAgenda as Job>::NAME;
     let is_reading = OF_THE_FILES.contains(&tool.name());
     let is_notice = tool.name() == <ask::Notify as Job>::NAME;
     let is_search = tool.name() == <web::SearchWeb as Job>::NAME;
-    let is_piece = tool.name() == <piece::Show as Job>::NAME;
+    let is_piece = [<piece::Show as Job>::NAME, <element::PreviewDesign as Job>::NAME].contains(&tool.name());
     let is_detail = tool.name() == <detail::SaveDetail as Job>::NAME;
     let is_for_one = [
         <hub::UseHub as Job>::NAME,
@@ -797,6 +815,7 @@ mod tests {
         "write_page",
         "save_skill",
         "show",
+        "save_element",
         "save_screen",
         "use_devices",
         "save_plugin",
@@ -845,6 +864,7 @@ mod tests {
         "notify",
         "open_screen",
         "open_tools",
+        "preview_design",
         "query",
         "read_chat",
         "read_conversation",

@@ -139,9 +139,31 @@ impl Page {
     }
 }
 
+/// All of a page at once, for whoever does not look at it in a window. `pictures` are the ones it knows by their numbers, and
+/// `letters` fonts that it can use. Nothing below `highest` is drawn. Returns the width, the height, and red, green, blue and
+/// how opaque for each pixel, or nothing if nobody can draw it.
+pub fn whole(
+    html: String,
+    look: Look,
+    pictures: Vec<Vec<u8>>,
+    letters: Vec<&'static [u8]>,
+    highest: f32,
+) -> Option<(u32, u32, Vec<u8>)> {
+    let draw = move || {
+        let mut drawing = Drawing::new(&html, &letters)?;
+        for (number, content) in pictures.into_iter().enumerate() {
+            drawing.picture(number as u32, Some(content.into()));
+        }
+        drawing.look(look);
+        drawing.whole(highest)
+    };
+    let thread = std::thread::Builder::new().name("page".into()).stack_size(STACK).spawn(draw).ok()?;
+    thread.join().ok().flatten()
+}
+
 /// None if nobody can draw it.
 fn run(html: &str, asked: &Receiver<Ask>, say: &dyn Fn(Said)) -> Option<()> {
-    let mut drawing = Drawing::new(html)?;
+    let mut drawing = Drawing::new(html, &[])?;
     let mut shown = 0. ..0.;
     let (mut over, mut selected) = (Over::default(), String::new());
     while let Ok(ask) = asked.recv() {
