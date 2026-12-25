@@ -58,7 +58,7 @@ use std::{
 };
 
 use futures::future::BoxFuture;
-use hub_ai::{Effort, Message, Model, Piece, Reply, Request, ToolDefinition};
+use hub_ai::{Effort, Message, Model, Piece, Reply, Request, Stop, ToolDefinition};
 use hub_atlas::Atlas;
 use hub_browser::{Browsers, Reach};
 use hub_files::Files;
@@ -208,6 +208,30 @@ impl Shared {
         }
     }
 
+    /// One short answer. A model that thinks for so long that nothing comes of it has not answered, and that must never pass
+    /// for “no” or for “nothing”.
+    async fn few_words(
+        &self,
+        line: &[Candidate],
+        job: &'static str,
+        system: &str,
+        question: String,
+    ) -> Result<String, AskError> {
+        // Small models at home think for thousands of words before they say a single one. Others stop long before that.
+        const MOST: u32 = 8000;
+        let messages = [Message::user(question)];
+        let request =
+            Request { system, tools: &[], messages: &messages, job, max_output: Some(MOST), ..Request::default() };
+        let ((model, _), reply) = self.reply_in_turn(line, &request).await?;
+        match reply.stop {
+            Stop::Length => {
+                tracing::warn!(model = model.name, job, "The answer was cut off, because the model wrote too much");
+                Err(AskError::CutOff)
+            }
+            _ => Ok(reply.text().trim().to_owned()),
+        }
+    }
+
     /// None until the hub has started.
     fn hands(&self) -> Option<Arc<dyn Hands>> {
         self.hands.read().unwrap_or_else(|e| e.into_inner()).clone()
@@ -225,6 +249,8 @@ pub enum AskError {
     NoModel,
     #[error(transparent)]
     Ai(#[from] hub_ai::Error),
+    #[error("the model wrote too much, so its answer was cut off")]
+    CutOff,
 }
 
 /// The AI of the hub, for everybody. Cheap to clone.
@@ -411,18 +437,8 @@ impl Agents {
         // Searching the web would tell others what is in the request.
         let alone = |(model, choice)| (Model { web_search: false, ..model }, choice);
         let line: Vec<_> = line.into_iter().map(alone).collect();
-        let messages = [Message::user(facts)];
-        let request = Request {
-            system,
-            tools: &[],
-            messages: &messages,
-            job: "few words",
-            // Some models think before they say those few words.
-            max_output: Some(2000),
-            ..Request::default()
-        };
-        let (_, reply) = self.0.shared.reply_in_turn(&line, &request).await.ok()?;
-        Some(reply.text().trim().to_owned()).filter(|text| !text.is_empty())
+        let answer = self.0.shared.few_words(&line, "few words", system, facts).await;
+        answer.ok().filter(|text| !text.is_empty())
     }
 
     async fn account(&self, user: Uuid, person: Uuid) -> anyhow::Result<Arc<Account>> {

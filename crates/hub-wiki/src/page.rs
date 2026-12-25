@@ -42,8 +42,27 @@ impl PageRow {
     /// Whether a link to this name leads here.
     pub fn is_called(&self, name: &str) -> bool {
         let name = known_as(name);
-        self.known_as == name || self.former.contains(&name)
+        self.known_as == name || self.former.contains(&name) || self.is_at(&name)
     }
+
+    /// Whether this is its name behind that of its folder, as in `House/Kitchen/Oven`. Lists of pages show them so.
+    fn is_at(&self, path: &str) -> bool {
+        let folder = path.strip_suffix(&self.known_as).and_then(|before| before.trim_end().strip_suffix('/'));
+        folder.is_some_and(|folder| is_the_end_of(&self.folder, folder))
+    }
+}
+
+/// Whether these are the last steps on the way to a folder, or all of them.
+pub(crate) fn is_the_end_of(folder: &str, steps: &str) -> bool {
+    let known = |folder: &str| folder.split('/').map(known_as).filter(|step| !step.is_empty()).collect::<Vec<_>>();
+    let steps = known(steps);
+    !steps.is_empty() && known(folder).ends_with(&steps)
+}
+
+/// The page that somebody means. What is called so now comes before what was called so once.
+pub(crate) fn named<'a>(rows: &'a [PageRow], name: &str) -> Option<&'a PageRow> {
+    let known_as = known_as(name);
+    rows.iter().find(|row| row.known_as == known_as).or_else(|| rows.iter().find(|row| row.is_called(name)))
 }
 
 #[derive(Debug, Clone, FromRow)]
@@ -270,15 +289,9 @@ impl Wiki {
         row.ok_or(WikiError::NotFound)
     }
 
-    /// The page with this name, whatever letters are large.
+    /// The page with this name, whatever letters are large and whether or not its folder stands before it.
     pub async fn page_called(&self, name: &str, sight: Sight) -> Result<WikiPage> {
-        let id: Option<Uuid> = sqlx::query_scalar(
-            "select id from pages where gone_at is null and (known_as = $1 or $1 = any(former))
-             order by known_as <> $1 limit 1",
-        )
-        .bind(known_as(name))
-        .fetch_optional(&self.pool)
-        .await?;
+        let id = named(&self.rows().await?, name).map(|row| row.id);
         self.page(id.ok_or(WikiError::NotFound)?, None, sight).await
     }
 
@@ -374,12 +387,8 @@ impl Wiki {
         }
         let mut rows = self.rows().await?;
         rows.retain(|row| cards.iter().any(|card| card.id == row.id));
-        let link = |name: &String| {
-            // What is called so now comes before what was called so once.
-            let now = rows.iter().find(|row| row.known_as == known_as(name));
-            let row = now.or_else(|| rows.iter().find(|row| row.is_called(name)))?;
-            Some(WikiLink { name: name.clone(), of: self.of(), page: row.id })
-        };
+        let link =
+            |name: &String| named(&rows, name).map(|row| WikiLink { name: name.clone(), of: self.of(), page: row.id });
         let found: Vec<WikiLink> = names.iter().filter_map(link).collect();
         for link in &found {
             names.remove(&link.name);

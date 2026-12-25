@@ -9,7 +9,6 @@
 use std::sync::{Arc, RwLock};
 
 use anyhow::Context;
-use hub_ai::{Message, Request};
 use hub_index::Audience;
 use hub_protocol::{
     ai::{AiEvent, Answer, ChatAnswer, ChatStep, Content, ConversationKind, WaitsFor},
@@ -529,18 +528,7 @@ pub(crate) async fn ask(
     instructions: &str,
     question: String,
 ) -> anyhow::Result<String> {
-    let messages = [Message::user(question)];
-    let request = Request {
-        system: instructions,
-        tools: &[],
-        messages: &messages,
-        job,
-        // Some models think before they say that one word.
-        max_output: Some(2000),
-        ..Request::default()
-    };
-    let (_, reply) = account.hub.reply_in_turn(line, &request).await?;
-    Ok(reply.text().trim().to_owned())
+    Ok(account.hub.few_words(line, job, instructions, question).await?)
 }
 
 /// The call that waits for a permission from the chat.

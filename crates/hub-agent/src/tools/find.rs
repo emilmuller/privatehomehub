@@ -137,7 +137,7 @@ const FORGOTTEN: &str = "\n[If you said in a conversation that you would remembe
     more, it was removed since. That may have been the person, so do not remember it again by yourself.]";
 
 /// What is within reach of this piece of work.
-async fn reader(work: &Work) -> Result<Reader, Failure> {
+pub(super) async fn reader(work: &Work) -> Result<Reader, Failure> {
     let account = &work.account;
     if work.is_outside {
         return Ok(Reader::home());
