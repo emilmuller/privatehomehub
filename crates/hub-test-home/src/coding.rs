@@ -109,7 +109,8 @@ const candles = Array.from({ length: 8 }, () => {
   return candle;
 });
 
-const days = Math.ceil((party - new Date()) / 86_400_000);
+const midnight = (day) => new Date(day).setHours(0, 0, 0, 0);
+const days = Math.round((midnight(party) - midnight(new Date())) / 86_400_000);
 wait.textContent = days > 0 ? `${days} days to go` : "Today is the day!";
 
 blow.addEventListener("click", () => {
@@ -236,7 +237,7 @@ fn pocket_money(turn: usize) -> Say {
             calls: vec![write("money.py", MONEY), write("test_money.py", MONEY_TEST)],
             ..Say::default()
         },
-        1 => Say { calls: vec![run("sleep 2; python3 test_money.py -v", "Runs the tests.")], ..Say::default() },
+        1 => Say { calls: vec![run("sleep 2; python3 test_money.py -v", "Running the tests")], ..Say::default() },
         2 => {
             let change = json!({ "path": "money.py", "from": 7, "to": 7, "first": "        if age > from_age:", "text": "        if age >= from_age:" });
             Say {
@@ -246,7 +247,7 @@ fn pocket_money(turn: usize) -> Say {
                 ..Say::default()
             }
         }
-        3 => Say { calls: vec![run("python3 test_money.py -v", "Runs the tests again.")], ..Say::default() },
+        3 => Say { calls: vec![run("python3 test_money.py -v", "Running the tests again")], ..Say::default() },
         _ => Say {
             text: "All three tests pass now. The bug was in `money.py:7`: `>` has to be `>=`, so that the new \
                    amount starts on the birthday.",

@@ -1,7 +1,7 @@
 //! Who decides for whom.
 //!
 //! Everybody decides for themselves. Those who have no account, such as small children, are looked after by others until
-//! they have one: the owner always can, and so can everybody who was named for it.
+//! they have one: administrators always can, and so can everybody who was named for it.
 
 use std::collections::{HashMap, HashSet};
 
@@ -19,7 +19,7 @@ impl Vault {
         let people = sqlx::query_scalar(
             "select person from unnest($2::uuid[]) person left join users on users.person_id = person
              where users.id = $1 or users.id is null and (
-                 exists (select from users where id = $1 and role = 'owner')
+                 exists (select from users where id = $1 and role in ('owner', 'administrator'))
                  or exists (select from carers where carers.person_id = person and carers.user_id = $1))",
         )
         .bind(user)

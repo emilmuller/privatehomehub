@@ -29,6 +29,7 @@ pub fn open(thing: &Thing, window: &mut Window, cx: &mut App) {
             }
         }
         (ThingKind::Weather, _) => go_to(WEATHER.id, cx),
+        (ThingKind::House, _) => go_to("house", cx),
         (ThingKind::Backups, _) => go_to(BACKUPS.id, cx),
         (ThingKind::File, _) => show_key(&format!("photos:{id}"), cx),
         (ThingKind::Person, _) => show_key(&format!("people:{id}"), cx),

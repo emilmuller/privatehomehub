@@ -204,7 +204,7 @@ impl Shared {
 /// Why [`Agents::ask`] has no answer.
 #[derive(Debug, thiserror::Error)]
 pub enum AskError {
-    #[error("the owner of the hub has not chosen an AI yet")]
+    #[error("no administrator has chosen an AI yet")]
     NoModel,
     #[error(transparent)]
     Ai(#[from] hub_ai::Error),

@@ -26,7 +26,8 @@ const LONGEST_NAME: usize = 40;
 /// The one page that a home cannot change, because it is where people find their way back.
 const SETTINGS_NAME: &str = "Settings";
 
-const ONLY_OWNERS: &str = "Only the owner can change the app for everyone. You can change it for yourself.";
+const ONLY_ADMINISTRATORS: &str =
+    "Only administrators can change the app for everyone. You can change it for yourself.";
 
 type Kept = (Json<Arrangement>,);
 
@@ -111,12 +112,12 @@ impl Screens {
         &self,
         asking: Asking,
         by: Maker,
-        is_owner: bool,
+        is_administrator: bool,
         wanted: Customize,
     ) -> Result<Customization, ScreenError> {
         let Customize { for_everyone, mut changes, why } = wanted;
-        if for_everyone && !is_owner {
-            return Err(ScreenError::Forbidden(ONLY_OWNERS.into()));
+        if for_everyone && !is_administrator {
+            return Err(ScreenError::Forbidden(ONLY_ADMINISTRATORS.into()));
         }
         let names: HashMap<String, String> = self
             .list(asking)
@@ -204,15 +205,15 @@ impl Screens {
         &self,
         asking: Asking,
         by: Maker,
-        is_owner: bool,
+        is_administrator: bool,
         id: Uuid,
         undo: bool,
     ) -> Result<(), ScreenError> {
         let own = self.private.open(asking.user).await?.home;
         for (home, for_everyone) in [(&own, false), (&self.family, true)] {
             if is_arranged(home, id).await? {
-                if for_everyone && !is_owner {
-                    return Err(ScreenError::Forbidden(ONLY_OWNERS.into()));
+                if for_everyone && !is_administrator {
+                    return Err(ScreenError::Forbidden(ONLY_ADMINISTRATORS.into()));
                 }
                 let query = "update customizations set undone_at = case when $2 then now() end
                     where id = $1 and (undone_at is null) = $2";
@@ -220,9 +221,9 @@ impl Screens {
                 return Ok(());
             }
             let done = if undo {
-                versions::undo(home, id, by, is_owner || !for_everyone).await?
+                versions::undo(home, id, by, is_administrator || !for_everyone).await?
             } else {
-                versions::restore(home, id, by, is_owner || !for_everyone).await?
+                versions::restore(home, id, by, is_administrator || !for_everyone).await?
             };
             if done {
                 return Ok(());

@@ -145,7 +145,34 @@ where
     }
 }
 
-/// Like [`SignedIn`], but only lets owners of the hub through.
+/// Like [`SignedIn`], but only lets through who takes care of the hub.
+pub struct Administrator(pub SignedInDevice);
+
+impl Deref for Administrator {
+    type Target = SignedInDevice;
+
+    fn deref(&self) -> &SignedInDevice {
+        &self.0
+    }
+}
+
+impl<S: Send + Sync> FromRequestParts<S> for Administrator
+where
+    Gate: FromRef<S>,
+{
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiError> {
+        let SignedIn { device, .. } = SignedIn::from_request_parts(parts, state).await?;
+        if device.role.is_in_charge() {
+            Ok(Self(device))
+        } else {
+            Err(ApiError::new(ProblemCode::NotAllowed, "Only administrators can do this"))
+        }
+    }
+}
+
+/// Only lets the owner of the hub through, for the few things that not even administrators should do.
 pub struct Owner(pub SignedInDevice);
 
 impl Deref for Owner {

@@ -5,7 +5,7 @@ use axum::{
     routing::{delete, get, post, put},
 };
 use hub_homes::{FromHome, Homes};
-use hub_protocol::{Comment, NewComment, Role, SaidSince, Talk};
+use hub_protocol::{Comment, NewComment, SaidSince, Talk};
 use hub_web::{ApiError, Body, Gate, SignedIn};
 use jiff::Timestamp;
 use serde::Deserialize;
@@ -21,7 +21,7 @@ type Reply<T> = Result<Json<T>, ApiError>;
 
 impl From<&SignedIn> for Me {
     fn from(device: &SignedIn) -> Self {
-        Self { user: device.user_id, person: device.person_id, is_owner: device.role == Role::Owner }
+        Self { user: device.user_id, person: device.person_id, is_owner: device.role.is_in_charge() }
     }
 }
 

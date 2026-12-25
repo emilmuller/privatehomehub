@@ -88,7 +88,7 @@ pub struct Edit {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct Program {
     pub command: String,
-    /// What it does, in a few words for somebody who does not know commands.
+    /// What it does, in a few words for somebody who does not know commands, such as “Running the tests”.
     #[serde(default)]
     pub purpose: String,
     /// How long to wait for it. 120 when left out, 1800 at most. What takes longer goes on in the background.

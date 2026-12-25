@@ -5,7 +5,6 @@ use axum::{
     routing::{get, post},
 };
 use hub_protocol::{
-    Role,
     customize::{ArrangedPage, Arrangement, Customization, Customize},
     screens::{Glances, Look, Screen, Touch},
 };
@@ -96,8 +95,8 @@ fn maker(who: &SignedIn) -> Maker {
     Maker { person: Some(who.person_id), assistant: who.is_assistant }
 }
 
-fn is_owner(who: &SignedIn) -> bool {
-    who.role == Role::Owner
+fn is_administrator(who: &SignedIn) -> bool {
+    who.role.is_in_charge()
 }
 
 async fn customizations(State(screens): State<Screens>, who: SignedIn) -> Result<Json<Vec<Customization>>, ApiError> {
@@ -109,15 +108,15 @@ async fn customize(
     who: SignedIn,
     Body(wanted): Body<Customize>,
 ) -> Result<Json<Customization>, ApiError> {
-    Ok(Json(screens.customize((&who).into(), maker(&who), is_owner(&who), wanted).await?))
+    Ok(Json(screens.customize((&who).into(), maker(&who), is_administrator(&who), wanted).await?))
 }
 
 async fn undo(State(screens): State<Screens>, who: SignedIn, Path(id): Path<Uuid>) -> Result<StatusCode, ApiError> {
-    screens.settle((&who).into(), maker(&who), is_owner(&who), id, true).await?;
+    screens.settle((&who).into(), maker(&who), is_administrator(&who), id, true).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 async fn restore(State(screens): State<Screens>, who: SignedIn, Path(id): Path<Uuid>) -> Result<StatusCode, ApiError> {
-    screens.settle((&who).into(), maker(&who), is_owner(&who), id, false).await?;
+    screens.settle((&who).into(), maker(&who), is_administrator(&who), id, false).await?;
     Ok(StatusCode::NO_CONTENT)
 }

@@ -40,11 +40,29 @@ pub fn on_the_same_disk(one: &Path, other: &Path) -> anyhow::Result<bool> {
     Ok(disk_of(&all, one) == disk_of(&all, other))
 }
 
-/// How much still fits next to `folder`.
-pub fn free(folder: &Path) -> anyhow::Result<Option<u64>> {
+/// How much there is on a disk, in bytes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Space {
+    pub place: PathBuf,
+    pub free: u64,
+    pub whole: u64,
+}
+
+/// The disk that `folder` is on.
+pub fn space(folder: &Path) -> anyhow::Result<Option<Space>> {
     let all = Disks::new_with_refreshed_list()?;
     let place = disk_of(&all, folder);
-    Ok(all.iter().find(|disk| Some(disk.mount_point()) == place).map(|disk| disk.available_space()))
+    let disk = all.iter().find(|disk| Some(disk.mount_point()) == place);
+    Ok(disk.map(|disk| Space {
+        place: disk.mount_point().to_owned(),
+        free: disk.available_space(),
+        whole: disk.total_space(),
+    }))
+}
+
+/// How much still fits next to `folder`.
+pub fn free(folder: &Path) -> anyhow::Result<Option<u64>> {
+    Ok(space(folder)?.map(|space| space.free))
 }
 
 /// Where a backup can go, the best place first. `data` is where the hub is.

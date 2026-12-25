@@ -59,7 +59,7 @@ Copy both programs from `target/aarch64-unknown-linux-gnu/release` to a folder o
 cargo test-home
 ```
 
-This runs a hub with a sample family. Sign in as `bob`, `alice`, `emma` or `rose` with the password `123`. Bob is the owner. The test home is only available on this computer. It has its own data and port (7444), so it can run next to a real hub.
+This runs a hub with a sample family. Sign in as `bob`, `alice`, `emma` or `rose` with the password `123`. Bob is the owner, and Alice is an administrator. The test home is only available on this computer. It has its own data and port (7444), so it can run next to a real hub.
 
 - `--fresh` starts again with new data.
 - `--friends` adds a second home that is connected to the first. Sign in there as `kari` or `nils`, for example with `HOMEHUB_SIGN_IN=kari:123@127.0.0.1:7446`.
@@ -86,7 +86,7 @@ To use a program such as Thunderbird, open **Settings**, then **Connected apps**
 
 To see your files in Windows Explorer, turn on **Settings**, then **Files in Explorer**. Files are downloaded when you open them, and changes sync to everyone with access.
 
-Files and photos are also available as a network drive (WebDAV) for Windows Explorer, Finder, file managers and apps that upload photos from a phone. Explorer and Finder only accept addresses that start with `https://`.
+On a Mac, on Linux and on a phone, files and photos are available as a network drive (WebDAV) for Finder, file managers and apps that upload photos. Finder only accepts addresses that start with `https://`.
 
 AI apps that support MCP need the address that ends in `/mcp`. The app opens a page with a code. Enter the code under **Connected apps**.
 
@@ -102,7 +102,7 @@ Open **Mail** and add a mailbox from Gmail, Outlook, iCloud or another IMAP prov
 
 ### Plugins
 
-To connect Home Assistant, open **Settings**, then **Plugins**, and enter its address, username and password. Its lamps, heating, locks and sensors appear under **House** for everyone at home, and the assistant can control them. Opening a lock or a garage door always needs a person's approval.
+To connect Home Assistant, open **Settings**, then **Plugins**, and enter its address, username and password. Its lamps, heating, locks and sensors appear under **Smart home** for everyone at home, and the assistant can control them. Opening a lock or a garage door always needs a person's approval.
 
 To connect anything else, describe it on the same page. The AI writes the plugin, and you see what it can access before you add it.
 
@@ -118,7 +118,7 @@ To use the app away from home, open **Settings**, then **Your home**, and turn o
 
 ### Connected homes
 
-Open **Homes** and invite another home. You get an invitation to send to your friends, and they paste it under **Homes** in their app. Connected homes only see the people who chose to be found, and what someone shares with them. The owner can disconnect a home at any time.
+Open **People**, then **Other homes**, and invite another home. You get an invitation to send to your friends, and they paste it in the same place in their app. Connected homes only see the people who chose to be found, and what someone shares with them. The owner can disconnect a home at any time.
 
 Connected homes can message and call each other, share albums, and see the posts you share with them.
 

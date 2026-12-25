@@ -1,4 +1,4 @@
-//! Where copies of everything are kept, for the owner of the hub.
+//! Where copies of everything are kept, for whoever takes care of the hub.
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
@@ -10,7 +10,7 @@ use gpui_kit::{App, Focusable};
 use hub_app::{Account, Loaded, Part, Section, failure, on_change, online, words};
 use hub_client::{
     Error, Session,
-    protocol::{Backup, BackupOverview, Disk, Folder, MoveFiles, NewBackup, Offer, PlaceConfig},
+    protocol::{Backup, BackupOverview, Disk, Folder, MoveFiles, NewBackup, Offer, PlaceConfig, Role},
 };
 use hub_ui::{
     ActiveStyle, Button, Card, Field, Icon, Kind, Notice, Segmented, StyledText, Tone, close_dialog, dialog_buttons,
@@ -32,7 +32,7 @@ pub const BACKUPS: Section = Section::new("backups", "Storage and backup", Icon:
     Part::of("Backups", Icon::Server),
 ])
 .setting()
-.for_owners();
+.for_administrators();
 
 /// With less room than this the places are below each other.
 const THREE_BESIDE_EACH_OTHER: Pixels = px(620.);
@@ -452,26 +452,37 @@ impl BackupsPage {
     fn recovery_key(&self, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
-        let mut words = "You need this key to restore a backup if the hub is lost. Write it down and keep it \
-                         somewhere safe. Without it, nobody can open your backups."
-            .to_owned();
+        let is_owner = cx.global::<Account>().me.role == Role::Owner;
+        let mut words = if is_owner {
+            "You need this key to restore a backup if the hub is lost. Write it down and keep it somewhere safe. \
+             Without it, nobody can open your backups."
+        } else {
+            "This key is needed to restore a backup if the hub is lost. It opens everyone's private data too, so only \
+             the hub's owner can see it."
+        }
+        .to_owned();
         let elsewhere = self.overview.ready().and_then(|all| all.backups.iter().find(|backup| !backup.on_a_disk));
-        if let Some(backup) = elsewhere {
+        if let Some(backup) = elsewhere.filter(|_| is_owner) {
             words += &format!(" Write down your sign-in details for {}, too.", backup.name);
         }
         let button = match &self.key {
-            None => Button::new("show-key", "Show key").icon(Icon::Eye).on_click(cx.listener(|this, _, _, cx| {
-                this.call(
-                    cx,
-                    async move |session: Session| session.recovery_key().await,
-                    |this, key| this.key = Some(key.key.expose().to_owned().into()),
-                );
-            })),
-            Some(_) => Button::new("hide-key", "Hide key").icon(Icon::Lock).on_click(cx.listener(|this, _, _, cx| {
-                this.key = None;
-                this.copied = false;
-                cx.notify();
-            })),
+            None if !is_owner => None,
+            None => {
+                Some(Button::new("show-key", "Show key").icon(Icon::Eye).on_click(cx.listener(|this, _, _, cx| {
+                    this.call(
+                        cx,
+                        async move |session: Session| session.recovery_key().await,
+                        |this, key| this.key = Some(key.key.expose().to_owned().into()),
+                    );
+                })))
+            }
+            Some(_) => {
+                Some(Button::new("hide-key", "Hide key").icon(Icon::Lock).on_click(cx.listener(|this, _, _, cx| {
+                    this.key = None;
+                    this.copied = false;
+                    cx.notify();
+                })))
+            }
         };
         let head = div()
             .flex()
@@ -485,7 +496,7 @@ impl BackupsPage {
                     .child(div().text_subtitle(&style).child("Recovery key"))
                     .child(div().pt(px(4.)).text_body(&style).text_color(c.text_secondary).child(words)),
             )
-            .child(button);
+            .children(button);
         let key = self.key.clone().map(|key| {
             let groups: Vec<SharedString> = key.split('-').map(|group| group.to_owned().into()).collect();
             let group = |group: SharedString| {

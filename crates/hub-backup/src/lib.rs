@@ -38,7 +38,7 @@ use hub_protocol::{Backup, BackupOverview, Era, FoundBackup, NewBackup, Offer, P
 use tokio::sync::Notify;
 use uuid::Uuid;
 
-pub use disks::free;
+pub use disks::{Space, free, space};
 pub use era::era;
 use main_place::MainPlace;
 pub use main_place::open_store;

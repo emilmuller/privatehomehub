@@ -11,10 +11,10 @@ use axum::{
     routing::{delete, get, post, put},
 };
 use hub_protocol::{
-    ProblemCode, Role,
+    ProblemCode,
     homes::{ConnectHome, HomeInvitation, InviteHome, LetFind, OtherHome},
 };
-use hub_web::{ApiError, Body, Gate, Owner, SignedIn};
+use hub_web::{Administrator, ApiError, Body, Gate, SignedIn};
 use uuid::Uuid;
 
 use crate::{Homes, HomesError, Viewer};
@@ -54,27 +54,35 @@ impl From<HomesError> for ApiError {
 type Reply<T> = Result<T, ApiError>;
 
 fn viewer(me: &SignedIn) -> Viewer {
-    Viewer { account: me.user_id, is_owner: me.role == Role::Owner }
+    Viewer { account: me.user_id, is_owner: me.role.is_in_charge() }
 }
 
 async fn list(State(homes): State<Homes>, me: SignedIn) -> Reply<Json<hub_protocol::homes::Homes>> {
     Ok(Json(homes.overview(viewer(&me)).await?))
 }
 
-async fn invite(State(homes): State<Homes>, me: Owner, Body(invite): Body<InviteHome>) -> Reply<Json<HomeInvitation>> {
+async fn invite(
+    State(homes): State<Homes>,
+    me: Administrator,
+    Body(invite): Body<InviteHome>,
+) -> Reply<Json<HomeInvitation>> {
     Ok(Json(homes.invite(me.user_id, &invite.find).await?))
 }
 
-async fn take_back(State(homes): State<Homes>, _: Owner, Path(id): Path<Uuid>) -> Reply<StatusCode> {
+async fn take_back(State(homes): State<Homes>, _: Administrator, Path(id): Path<Uuid>) -> Reply<StatusCode> {
     homes.take_back(id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn connect(State(homes): State<Homes>, me: Owner, Body(new): Body<ConnectHome>) -> Reply<Json<OtherHome>> {
+async fn connect(
+    State(homes): State<Homes>,
+    me: Administrator,
+    Body(new): Body<ConnectHome>,
+) -> Reply<Json<OtherHome>> {
     Ok(Json(homes.connect(me.user_id, new).await?))
 }
 
-async fn end(State(homes): State<Homes>, _: Owner, Path(id): Path<Uuid>) -> Reply<StatusCode> {
+async fn end(State(homes): State<Homes>, _: Administrator, Path(id): Path<Uuid>) -> Reply<StatusCode> {
     homes.end(id).await?;
     Ok(StatusCode::NO_CONTENT)
 }

@@ -321,7 +321,7 @@ impl Accounts {
         tracing::info!("A service gave no key ({status}): {error}");
         Err(match error {
             "invalid_client" | "unauthorized_client" => Error::SignIn(
-                "The provider doesn't recognize this hub. The hub's owner needs to register it again".into(),
+                "The provider doesn't recognize this hub. An administrator needs to register it again".into(),
             ),
             "invalid_grant" | "interaction_required" | "consent_required" | "login_required" => again(),
             _ => Error::Later(format!("The provider has a problem right now ({status})")),
