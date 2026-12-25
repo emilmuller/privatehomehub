@@ -409,7 +409,7 @@ impl Screens {
     /// What a screen gets to that is kept there. Whoever sees a private one also sees what belongs to the family.
     fn reach_of<'a>(&'a self, audience: Audience, own: &'a Home) -> Reach<'a> {
         let family = (audience != Audience::Home).then_some(&self.family);
-        Reach { own, family, house: Some(&self.plugins) }
+        Reach { audience, own, family, house: Some(&self.plugins) }
     }
 
     async fn viewer(&self, asking: Asking, zone: Option<&str>) -> Result<Viewer, ScreenError> {

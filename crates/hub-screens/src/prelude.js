@@ -136,7 +136,7 @@
     globalThis.__hub = {
         begin(about) {
             remembered = about.state ?? {};
-            Object.assign(globalThis, { me: about.me, today: about.today, now: about.now, shared: about.shared });
+            Object.assign(globalThis, { me: about.me, today: about.today, now: about.now, shared: about.shared, audience: about.audience });
         },
         act({ action, with: given, values }, actions) {
             if (typeof actions?.[action] !== 'function') throw new Error(`No action named ${action}`);

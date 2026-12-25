@@ -81,10 +81,17 @@ pub async fn for_a_surprise(session: &Session, who: Audience) -> anyhow::Result<
     let page = Page::open(session).await?.private()?;
     let list = json!({ "name": "Leo's birthday", "kind": "tasks", "starts": null, "ends": null });
     let list = page.run("create", list).await?["state"]["list"].take();
-    let look =
-        page.add(&list, "Order the cake, Invite the judo club, Hide the bicycle at Rose's, Buy candles", None).await?;
-    if let Some(tick) = find(&look, "Hide the bicycle at Rose's", TICK) {
-        page.run("tick", tick).await?;
+    let things = [
+        ("Order the cake", false),
+        ("Invite the judo club", false),
+        ("Hide the bicycle", true),
+        ("Buy candles", false),
+    ];
+    for (name, done) in things {
+        let look = page.add(&list, name, None).await?;
+        if let Some(tick) = find(&look, name, TICK).filter(|_| done) {
+            page.run("tick", tick).await?;
+        }
     }
     let list = list.as_str().context("the list has no id")?;
     session.show_to(THINGS, list, who).await?;

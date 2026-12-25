@@ -970,7 +970,7 @@ impl RenderOnce for DateField {
             .flex_1()
             .min_w_0()
             .gap(px(5.))
-            .child(div().text_label(&style).child(self.label.clone()))
+            .when(!self.label.is_empty(), |this| this.child(div().text_label(&style).child(self.label.clone())))
             .child(
                 div()
                     .flex()
