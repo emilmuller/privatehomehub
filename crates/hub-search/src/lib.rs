@@ -15,6 +15,7 @@
 //! It knows nothing about people, the hub or where things come from, so an app can use it for what only its device can
 //! read.
 
+mod center;
 mod common;
 mod fold;
 mod meanings;
@@ -30,6 +31,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+pub use center::{Center, Centered, PAIRS, Pair};
 pub use fold::{Folded, grams};
 pub use meanings::Model;
 pub use rank::{Weights, search, search_with};
@@ -107,6 +109,10 @@ pub struct Part {
     /// For whoever opens it at this part, such as the id of a comment.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<Uuid>,
+    /// It says nothing about what the thing is about, such as who got a mail, or who is in a photo that has no name. Its
+    /// words are found, and no model reads it, because to a model every text means something, however little it says.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub only_words: bool,
     pub text: String,
 }
 

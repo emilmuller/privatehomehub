@@ -39,7 +39,7 @@ pub use whereabouts::{FindOnMap, Sharers, SharingPill, find_everywhere as find_p
 use std::sync::Arc;
 
 use gpui_kit::App;
-use hub_app::Section;
+use hub_app::{Create, Section};
 use hub_client::messenger::ChatView;
 use hub_ui::Icon;
 
@@ -62,4 +62,10 @@ pub const MESSAGES: Section =
         .creates("New chat", |window, cx| {
             page::Messages::of(window, cx).update(cx, |page, cx| page.start(Vec::new(), window, cx));
         })
+        .also_creates(&[
+            Create::of("New meeting", |window, cx| start::NewMeeting::ask(window, cx)),
+            Create::of("New group", |window, cx| {
+                page::Messages::of(window, cx).update(cx, |page, cx| page.start(Vec::new(), window, cx));
+            }),
+        ])
         .starts(|cx| drop(chats::Chats::of(cx)));

@@ -2,7 +2,7 @@
 
 use std::{fs, path::Path};
 
-use hub_search::{Hit, Key, Model, Question, Result, Shelf, Thing, search};
+use hub_search::{Hit, Key, Model, Part, Question, Result, Shelf, Thing, search};
 use jiff::Timestamp;
 use uuid::Uuid;
 
@@ -152,7 +152,8 @@ impl Model for Pretend {
         let notions = [["dentist", "tannlege"], ["warranty", "garanti"], ["water", "boiler"]];
         let read = |text: &&str| {
             let text = text.to_lowercase();
-            let mut all: Vec<f32> = (0..64).map(|n| if n % 2 == 0 { 0.1 } else { -0.1 }).collect();
+            // Everything else goes one way that no question goes.
+            let mut all: Vec<f32> = (0..64).map(|n| if n < 60 { 0.0 } else { 0.1 }).collect();
             for (n, words) in notions.iter().enumerate() {
                 if words.iter().any(|word| text.contains(word)) {
                     all[n * 20..n * 20 + 20]
@@ -164,10 +165,6 @@ impl Model for Pretend {
             all
         };
         Ok(texts.iter().map(read).collect())
-    }
-
-    fn range(&self) -> (f32, f32) {
-        (0.5, 1.0)
     }
 }
 
@@ -207,6 +204,27 @@ fn meanings_find_what_words_do_not() {
     shelf.change(&[], &[Key::new("notes", Uuid::from_u128(1))]).unwrap();
     shelf.tidy().unwrap();
     assert!(search(&[&shelf], &question("warranty"), &[&model]).unwrap().hits.is_empty());
+}
+
+#[test]
+fn what_says_nothing_is_only_found_by_its_words() {
+    let folder = tempfile::tempdir().unwrap();
+    let shelf = Shelf::open(folder.path()).unwrap();
+    let photo = |id, text: &str, only_words| Thing {
+        parts: vec![Part { only_words, text: text.into(), ..Part::default() }],
+        ..thing(id, "Photo", "")
+    };
+    shelf.change(&[photo(1, "Boiler room", false), photo(2, "Boiler street", true), photo(3, "", true)], &[]).unwrap();
+    assert_eq!(shelf.waiting().unwrap(), 1);
+    let model = Pretend("first");
+    assert_eq!(shelf.read_some(&model).unwrap(), 0);
+    let texts = |text| -> Vec<String> {
+        let question = Question { text, most: 10, ..Question::default() };
+        search(&[&shelf], &question, &[&model]).unwrap().hits.into_iter().map(|hit| hit.part.text).collect()
+    };
+    assert_eq!(texts("water"), ["Boiler room"]);
+    assert_eq!(texts("street"), ["Boiler street"]);
+    assert_eq!(shelf.count().unwrap(), 3);
 }
 
 #[test]
