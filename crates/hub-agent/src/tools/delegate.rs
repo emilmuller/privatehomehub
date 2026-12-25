@@ -40,8 +40,8 @@ pub struct HandOverInput {
 pub struct Matter {
     /// What it is, in a few words, such as "Kim asks about Friday".
     title: String,
-    /// Everything that is known about this one thing, with its ids, and nothing about the others. The task itself is known
-    /// there.
+    /// What it is and what is known about it, with its ids, and nothing about the others. Their words and the instructions of
+    /// the task are known there, and whoever does it decides how, so add no steps and no questions.
     what: String,
 }
 
