@@ -477,6 +477,23 @@ impl Talk {
         talk
     }
 
+    /// Loaded again, with what came since somebody asked for it, first to last. `before` is what was shown until now.
+    pub fn again(details: ConversationDetails, since: Vec<AiEvent>, before: Option<Self>) -> Self {
+        let mut talk = Self::new(details);
+        // The hub does not know of it yet.
+        talk.sending = before.map(|before| before.sending).unwrap_or_default();
+        // Whatever came before an entry that is here already is a part of it.
+        let is_here = |event: &AiEvent| match event {
+            AiEvent::Entry { entry, .. } => talk.last.is_some_and(|last| entry.id <= last),
+            _ => false,
+        };
+        let known = since.iter().rposition(is_here).map_or(0, |at| at + 1);
+        for event in since.into_iter().skip(known) {
+            talk.apply(event);
+        }
+        talk
+    }
+
     /// An answer in a chat between people, as a conversation of its own.
     pub fn of_answer(answer: &ChatAnswer, at: Timestamp, is_writing: bool) -> Self {
         let state = if is_writing { ConversationState::Working } else { ConversationState::Idle };

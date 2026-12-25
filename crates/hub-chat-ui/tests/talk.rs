@@ -163,6 +163,70 @@ fn a_question_takes_the_place_of_its_step_until_it_is_answered() {
 }
 
 #[test]
+fn what_happens_while_a_conversation_is_loaded_is_a_part_of_it() {
+    let details = |entries: Vec<Entry>, queued: Vec<Queued>, draft: Option<Draft>| ConversationDetails {
+        conversation: conversation(ConversationState::Working),
+        entries,
+        calls: vec![],
+        queued,
+        draft,
+        commands: vec![],
+    };
+    let queued = Queued { id: Uuid::now_v7(), content: words("Is there milk?") };
+    let question = entry(EntryBody::Person { content: words("Is there milk?") });
+    let answer = entry(EntryBody::Ai {
+        parts: vec![AiPart::Text { text: "Two litres.".into() }],
+        interrupted: false,
+        made: None,
+    });
+    let since = vec![
+        question.clone(),
+        AiEvent::Queued { conversation: ID, queued: vec![] },
+        writes(0, "Two"),
+        writes(3, " litres."),
+        answer.clone(),
+        writes(0, "Any"),
+    ];
+    let of = |event: &AiEvent| match event {
+        AiEvent::Entry { entry, .. } => entry.clone(),
+        _ => unreachable!(),
+    };
+    let draft = Draft { text: "Any".into(), ..Draft::default() };
+    // The hub can have looked at any moment.
+    let looks = [
+        details(vec![], vec![queued], None),
+        details(vec![of(&question)], vec![], Some(Draft { text: "Two".into(), ..Draft::default() })),
+        details(vec![of(&question), of(&answer)], vec![], None),
+        details(vec![of(&question), of(&answer)], vec![], Some(draft)),
+    ];
+    for details in looks {
+        let mut talk = Talk::again(details, since.clone(), None);
+        talk.apply(writes(3, "thing else?"));
+        let rows = talk.rows();
+        assert!(matches!(&rows[0], Row::Person(said) if said.queued.is_none()), "{rows:?}");
+        let [.., last] = &answers(&talk)[..] else { panic!("{rows:?}") };
+        assert!(last.1.ends_with("Anything else?"), "{rows:?}");
+        assert_eq!(rows.iter().filter(|row| matches!(row, Row::Person(_))).count(), 1, "{rows:?}");
+    }
+}
+
+#[test]
+fn what_is_being_sent_stays_when_the_conversation_is_loaded_again() {
+    let mut before = talk(None);
+    before.sending(&words("Is there milk?"));
+    let details = ConversationDetails {
+        conversation: conversation(ConversationState::Idle),
+        entries: vec![],
+        calls: vec![],
+        queued: vec![],
+        draft: None,
+        commands: vec![],
+    };
+    let talk = Talk::again(details, vec![], Some(before));
+    assert!(matches!(&talk.rows()[..], [Row::Person(said), Row::Beginning] if said.is_sending));
+}
+
+#[test]
 fn a_preview_waits_for_somebody_like_a_question_does() {
     let mut talk = talk(None);
     let id = Uuid::now_v7();

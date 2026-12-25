@@ -105,8 +105,9 @@ pub struct Transcript {
     talk: Loaded<Talk>,
     /// What was said before it had an id.
     later: Vec<Vec<Content>>,
-    /// What came while the conversation was being loaded.
-    missed: Vec<AiEvent>,
+    /// How often it is being loaded right now, and what came since the first of them began.
+    loads: usize,
+    since: Vec<AiEvent>,
     rows: Vec<Row>,
     /// When each of them came.
     dates: Vec<Timestamp>,
@@ -307,7 +308,8 @@ impl Transcript {
             id,
             talk,
             later: Vec::new(),
-            missed: Vec::new(),
+            loads: 0,
+            since: Vec::new(),
             rows: Vec::new(),
             dates: Vec::new(),
             born: HashMap::new(),
@@ -370,17 +372,21 @@ impl Transcript {
         let Some(id) = self.id else { return };
         let ai = Account::session(cx).ai();
         let answer = online(cx, async move { ai.conversation(id).await });
+        self.loads += 1;
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
             this.update(cx, |this, cx| {
+                this.loads -= 1;
+                // The answers can overtake each other, so each of them needs all of it.
+                let since = if this.loads == 0 { std::mem::take(&mut this.since) } else { this.since.clone() };
                 match answer {
                     Ok(details) => {
-                        let is_first = this.talk.ready().is_none();
-                        let mut talk = Talk::new(details);
-                        for event in std::mem::take(&mut this.missed) {
-                            talk.apply(event);
-                        }
-                        this.talk = Loaded::Ready(talk);
+                        let before = match std::mem::replace(&mut this.talk, Loaded::Loading) {
+                            Loaded::Ready(talk) => Some(talk),
+                            _ => None,
+                        };
+                        let is_first = before.is_none();
+                        this.talk = Loaded::Ready(Talk::again(details, since, before));
                         this.arrange(!is_first, cx);
                         this.bring_into_view(cx);
                     }
@@ -399,14 +405,14 @@ impl Transcript {
     }
 
     pub fn apply(&mut self, event: AiEvent, cx: &mut Context<Self>) {
-        let Loaded::Ready(talk) = &mut self.talk else {
-            self.missed.push(event);
-            return;
-        };
+        if self.loads > 0 {
+            self.since.push(event.clone());
+        }
+        let Loaded::Ready(talk) = &mut self.talk else { return };
         match talk.apply(event) {
-            Effect::Nothing => {}
             Effect::Changed => self.arrange(true, cx),
-            Effect::Stale => self.load(cx),
+            Effect::Stale if self.loads == 0 => self.load(cx),
+            Effect::Nothing | Effect::Stale => {}
         }
     }
 
