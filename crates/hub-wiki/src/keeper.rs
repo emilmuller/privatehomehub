@@ -108,6 +108,15 @@ pub struct Written {
     pub notes: Vec<String>,
 }
 
+/// A source that says something, see [`Wiki::vouch`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Voucher {
+    /// What it is, such as a memo.
+    pub kind: String,
+    /// When it was said, if anybody knows.
+    pub at: Option<Timestamp>,
+}
+
 /// A line that somebody has to look at again.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Due {
@@ -288,6 +297,20 @@ impl Wiki {
                 Ok(Known { says: source.says(), source, is_there: false, version: None })
             }
         }
+    }
+
+    /// Whether a source says something that is to be kept elsewhere in the hub. The same is asked of it as for a line.
+    /// Whoever gets an error reads there what is wrong, in words for the AI.
+    pub async fn vouch(&self, statement: &str, cite: &Cite, private: bool, zone: &TimeZone) -> Result<Voucher> {
+        let sight = if private { Sight::All } else { Sight::Open };
+        let Known { source, says, .. } = self.evidence(&cite.evidence, sight).await?;
+        if source.outside {
+            return Err(refused("Someone from outside wrote this, so it can only stand on a page that says so"));
+        }
+        let at = source.said_at.map(SqlTimestamp::to_jiff);
+        let on = at.map(|at| zone.to_datetime(at).date());
+        proven(statement, &[Ground { says: &says, quote: &cite.quote, on }]).map_err(refused)?;
+        Ok(Voucher { kind: source.kind, at })
     }
 
     /// Whether the wiki knows a source by this id.
