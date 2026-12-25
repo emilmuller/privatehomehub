@@ -16,8 +16,8 @@ use hub_blobs::ByteStream;
 use hub_homes::{FromHome, Homes};
 use hub_protocol::{
     Album, Bytes, ChangeFile, Deed, Destination, Edit, Face, File, FileDetails, FolderPlace, Found, HomePhotos,
-    InPhotos, KeepPhoto, KeepsOrder, Location, NewAlbum, NewFolder, NewTag, NewUpload, PhotoFacts, PhotoSort, Photos,
-    PreviewSize, Rename, Seen, Space, Tag, Tree, UploadState, WallPhoto, homes::ALBUMS,
+    InPhotos, KeepPhoto, KeepsOrder, Location, MapArea, NewAlbum, NewFolder, NewTag, NewUpload, PhotoFacts, PhotoSort,
+    Photos, PhotosThere, PreviewSize, Rename, Seen, Space, Tag, Tree, UploadState, WallPhoto, homes::ALBUMS,
 };
 use hub_web::{ApiError, Gate, SignedIn};
 use jiff::{Timestamp, civil::Date};
@@ -63,6 +63,8 @@ where
         .route("/folders", get(folders).post(create_folder))
         .route("/photos", get(photos))
         .route("/photos/wall", get(wall))
+        .route("/photos/map", get(photos_on_map))
+        .route("/photos/map/all", get(photos_from))
         .route("/photos/facts", put(set_facts))
         .route("/photos/towns", get(find_towns))
         .route("/photos/apart/{sort}", get(set_apart))
@@ -213,6 +215,14 @@ struct WallQuery {
 
 async fn wall(As(files, me): As, Query(q): Query<WallQuery>) -> Reply<Photos> {
     Ok(Json(files.wall(&me, q.since.as_deref(), q.newest).await?))
+}
+
+async fn photos_from(As(files, me): As, Query(area): Query<MapArea>) -> Reply<Vec<WallPhoto>> {
+    Ok(Json(files.photos_from(&me, area).await?))
+}
+
+async fn photos_on_map(As(files, me): As, Query(area): Query<MapArea>) -> Reply<Vec<PhotosThere>> {
+    Ok(Json(files.photos_on_map(&me, area).await?))
 }
 
 #[derive(Deserialize)]

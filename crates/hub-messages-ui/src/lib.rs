@@ -4,7 +4,8 @@
 //! - [`rows`] turns a chat into the lines people see. It draws nothing, so it can be tested without a window.
 //! - `conversation` draws one chat, `composer` where people write.
 //! - `page` puts everything together, with `details` on the right and `start` for new chats.
-//! - `how_long` asks for how long to share where somebody is, and `whereabouts` is the map with everybody who does.
+//! - `how_long` asks for how long to share where somebody is, and `whereabouts` is everybody who does. `hub-atlas-ui`
+//!   puts them on the map.
 //! - `person` is what the window of a person shows of it.
 //! - `places` is where everybody is, apart from the chats because it changes all the time.
 //! - `old` shows chats from other apps, to look back at. `sent` is what both kinds of chats do with files.
@@ -31,7 +32,8 @@ mod whereabouts;
 pub use page::{Friend, begin_message, can_write_to, friends, write_to};
 pub use person::{ShareWith, WhereIs};
 pub use places::{InShort, Steady, where_people_are};
-pub use whereabouts::SharingPill;
+pub use share_where::ShareWhere;
+pub use whereabouts::{FindOnMap, Sharers, SharingPill, find_everywhere as find_people_on_map};
 
 use std::sync::Arc;
 
@@ -59,10 +61,3 @@ pub const MESSAGES: Section =
             page::Messages::of(window, cx).update(cx, |page, cx| page.start(Vec::new(), window, cx));
         })
         .starts(|cx| drop(chats::Chats::of(cx)));
-
-/// Everybody who shares where they are.
-pub const MAP: Section =
-    Section::new("map", "Map", Icon::Named("map"), |window, cx| whereabouts::Whereabouts::of(window, cx).into())
-        .about("Locations people share with you")
-        .size(1080., 760.)
-        .finds(whereabouts::find_everywhere);

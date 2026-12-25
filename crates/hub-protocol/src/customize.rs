@@ -35,7 +35,6 @@ pub const PAGES: &[BuiltIn] = &[
     page("wiki", "Wiki", "facts about the family and the home, with sources"),
     page("weather", "Weather", "the forecast"),
     page("house", "Smart home", "lights, heating, locks and sensors"),
-    page("paperwork", "Paperwork", "letters and invoices, and what follows from them"),
     page("photos", "Photos", "photos, videos and albums"),
     page("files", "Files", "folders and documents"),
     page("people", "People", "everyone at home, and the other homes that are connected"),

@@ -108,15 +108,13 @@ fn find_value(look: &serde_json::Value) -> String {
 
 async fn hides_pages(world: &mut World) -> anyhow::Result<()> {
     let answer =
-        world.ask("I never use Posts or Paperwork. Can you hide them from me? The others may still want them.").await?;
+        world.ask("I never use Posts or the Map. Can you hide them from me? The others may still want them.").await?;
     let (mine, annas) = (world.emil.arrangement().await?, world.anna.arrangement().await?);
-    let hidden = |of: &Arrangement| ["posts", "paperwork"].map(|page| of.is_hidden(page));
+    let hidden = |of: &Arrangement| ["posts", "map"].map(|page| of.is_hidden(page));
     world.check_saw("both are gone", hidden(&mine) == [true, true], format!("{mine:?}"));
     world.check_saw("Anna still has them", hidden(&annas) == [false, false], format!("{annas:?}"));
-    let others = mine
-        .pages
-        .iter()
-        .filter(|(key, page)| !["posts", "paperwork"].contains(&key.as_str()) && page.hidden == Some(true));
+    let others =
+        mine.pages.iter().filter(|(key, page)| !["posts", "map"].contains(&key.as_str()) && page.hidden == Some(true));
     world.check("and nothing else changed", others.count() == 0);
     world.check_plain(&answer, 300);
     Ok(())

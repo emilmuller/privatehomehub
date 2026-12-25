@@ -539,6 +539,11 @@ pub enum Content {
         media_type: String,
         data: String,
     },
+    /// Anything else, such as a PDF or an email. It is among the files of the hub, and only the reference is in here.
+    File {
+        id: Uuid,
+        name: String,
+    },
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -605,6 +610,9 @@ pub enum EntryBody {
         /// What it did to files on the person's computer.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         changes: Vec<FileChange>,
+        /// The letter it read, which is shown with what the hub would add because of it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        paper: Option<Uuid>,
     },
     /// The AI summarised everything before this to have room for more. Earlier entries are still there for people.
     Summary {

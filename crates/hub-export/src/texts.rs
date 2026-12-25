@@ -102,6 +102,8 @@ impl Export<'_> {
                     for content in content {
                         match content {
                             Content::Text { text } => said.push(text),
+                            // The file itself comes with the files of the person.
+                            Content::File { name, .. } => said.push(format!("Attached file: {name}")),
                             Content::Image { media_type, data } => {
                                 let Ok(picture) = BASE64.decode(data.as_bytes()) else { continue };
                                 let ending = media_type.rsplit('/').next().unwrap_or("png");

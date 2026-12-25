@@ -16,7 +16,7 @@ use gpui_kit::base::motion::{MotionReveal, transition};
 use gpui_kit::component::text::{TextView, TextViewState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClipboardItem, Context, Div, Entity, EventEmitter, Image, ImageFormat, SharedString,
+    AnyElement, App, ClipboardItem, Context, Div, Entity, EventEmitter, Image, ImageFormat, ObjectFit, SharedString,
     Transformation, Window, div, img, percentage, px, svg,
 };
 use hub_app::{Account, Loaded, failure, go_to_screen_called, online};
@@ -33,6 +33,7 @@ use hub_client::{
     },
 };
 use hub_elements_ui::{Live, Program, Room, ready, with_figures};
+use hub_papers_ui::Suggestions;
 use hub_ui::{
     ActiveStyle, AssistantIcon, Button, Icon, Kind, Notice, Style, StyledText, Tone, dialog_content, open_beside,
     paper, smooth,
@@ -48,7 +49,7 @@ use crate::{
     exactly, hands, look,
     motion::{FOLDING, appear, quick},
     places::{self, with_places},
-    talk::{Built, Changed, Effect, Row, Said, Shown, Step, StepKind, StepState, Talk, Turn},
+    talk::{Built, Changed, Effect, Row, Said, Shot, Shown, Step, StepKind, StepState, Talk, Turn},
     terminal,
     written::Writings,
 };
@@ -116,6 +117,8 @@ pub struct Transcript {
     writings: Writings,
     /// The pieces of answers that were in view, by the calls that made them.
     pieces: HashMap<SharedString, Entity<Live>>,
+    /// The letters that were in view, by the calls that read them.
+    letters: HashMap<SharedString, Entity<Suggestions>>,
     /// What the AI did to files, by the number of its row.
     changes: HashMap<usize, (Arc<Changed>, Entity<Card>)>,
     /// The same for the steps that somebody looked into, and what the AI looked at there.
@@ -309,6 +312,7 @@ impl Transcript {
             folder: None,
             writings: Writings::default(),
             pieces: HashMap::new(),
+            letters: HashMap::new(),
             changes: HashMap::new(),
             lines: HashMap::new(),
             written: HashMap::new(),
@@ -673,6 +677,10 @@ impl Transcript {
                 }
                 None => div().into_any_element(),
             },
+            Row::Letter { call, paper } => {
+                let letter = self.letter(call, paper, cx);
+                div().w_full().max_w(px(WIDTH)).py(px(6.)).child(letter).into_any_element()
+            }
             Row::Foot { number, turn } => self.foot(index, number, &turn, time, window, cx),
             Row::Built(built) => screen_card(index, built, cx).into_any_element(),
             Row::Wait(call) => div().max_w(px(WIDTH)).child(self.wait(call, cx)).into_any_element(),
@@ -753,6 +761,26 @@ impl Transcript {
         .detach();
         self.pieces.insert(shown.call.clone(), piece.clone());
         Some(piece)
+    }
+
+    /// What the hub would add because of a letter. It is loaded when it comes into view for the first time, and is always
+    /// as it is now.
+    fn letter(&mut self, call: SharedString, paper: Uuid, cx: &mut Context<Self>) -> Entity<Suggestions> {
+        if let Some(letter) = self.letters.get(&call) {
+            return letter.clone();
+        }
+        let letter = Suggestions::new(paper, cx);
+        let of = call.clone();
+        cx.observe(&letter, move |this, _, cx| {
+            let is_it = |row: &Row| matches!(row, Row::Letter { call, .. } if *call == of);
+            if let Some(row) = this.rows.iter().position(is_it) {
+                cx.emit(Moved::Rows(row..row + 1));
+            }
+        })
+        .detach();
+        cx.subscribe(&letter, |_, _, _: &hub_papers_ui::Resizes, cx| cx.emit(Moved::Hold)).detach();
+        self.letters.insert(call, letter.clone());
+        letter
     }
 
     /// What the AI did to files, with the way back.
@@ -1504,34 +1532,66 @@ pub fn said_bubble(
     let words = (!said.text.is_empty()).then(|| writings.draw(id, &said.text, cx.style().colors.on_said, true, cx));
     let style = cx.style();
     let ink = style.colors.on_said;
-    let pictures = match said.images {
-        0 => None,
-        1 => Some("1 picture".to_owned()),
-        count => Some(format!("{count} pictures")),
-    };
+    let has_more = !said.text.is_empty() || !said.files.is_empty();
+    let pictures = (!said.pictures.is_empty()).then(|| {
+        // One is large enough to see what it is, and several stand next to each other.
+        let (widest, highest) = if said.pictures.len() == 1 { (280., 320.) } else { (150., 150.) };
+        let shots = said.pictures.iter().map(move |Shot { picture, shape }| {
+            let width = f32::min(widest, highest * shape);
+            div()
+                .flex_none()
+                .w(px(width))
+                .h(px(width / shape))
+                .rounded(px(9.))
+                .overflow_hidden()
+                .child(img(picture.clone()).size_full().object_fit(ObjectFit::Cover).rounded(px(9.)))
+        });
+        // As close to the edge of the bubble as it gets, which is where words have more room.
+        div()
+            .flex()
+            .flex_wrap()
+            .gap(px(4.))
+            .mx(px(-9.))
+            .mt(px(-3.))
+            .mb(px(if has_more { 7. } else { -3. }))
+            .children(shots)
+    });
+    let files = said.files.iter().enumerate().map(|(index, (file, name))| {
+        let key = format!("photos:{file}");
+        div()
+            .id(SharedString::from(format!("file-{id}-{index}")))
+            .role(gpui_kit::Role::Button)
+            .aria_label(name.clone())
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .px(px(10.))
+            .py(px(6.))
+            .rounded(px(10.))
+            .bg(ink.opacity(0.12))
+            .hover(|this| this.bg(ink.opacity(0.2)))
+            .cursor_pointer()
+            .text_body(&style)
+            .text_color(ink)
+            .child(Icon::File.size(px(16.)).flex_none())
+            .child(div().min_w_0().truncate().child(name.clone()))
+            .on_click(move |_, _, cx| {
+                if let Some(thing) = hub_app::thing(&key, cx) {
+                    hub_app::show(thing, cx);
+                }
+            })
+    });
+    let files = (!said.files.is_empty()).then(|| {
+        let below = !said.text.is_empty();
+        div().flex().flex_col().items_start().gap(px(4.)).when(below, |this| this.pb(px(7.))).children(files)
+    });
     div()
         .relative()
         .min_w_0()
         .max_w(px(bubble::WIDEST))
         .when(is_faint, |this| this.opacity(0.7))
         .child(bubble::background(Side::Mine, bubble::corners(Side::Mine, shape.opens, shape.closes), 0., cx))
-        .child(
-            div()
-                .relative()
-                .px(px(15.))
-                .py(px(9.))
-                .children(pictures.map(|words| {
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(6.))
-                        .text_caption(&style)
-                        .text_color(ink.opacity(0.75))
-                        .child(Icon::Attach.size(px(14.)))
-                        .child(words)
-                }))
-                .children(words),
-        )
+        .child(div().relative().px(px(15.)).py(px(9.)).children(pictures).children(files).children(words))
 }
 
 /// The small words under a message.

@@ -7,10 +7,12 @@ use crate::read::EXTENT;
 pub(crate) type Point = (f32, f32);
 pub(crate) type Line = Vec<Point>;
 
+#[cfg(feature = "draw")]
 pub(crate) fn distance(a: Point, b: Point) -> f32 {
     (a.0 - b.0).hypot(a.1 - b.1)
 }
 
+#[cfg(feature = "draw")]
 pub(crate) fn length(line: &[Point]) -> f32 {
     line.windows(2).map(|pair| distance(pair[0], pair[1])).sum()
 }
@@ -54,6 +56,7 @@ fn cut(from: Point, to: Point) -> Option<(Point, Point)> {
     (start < end).then_some((first, last))
 }
 
+#[cfg(feature = "draw")]
 /// Joins lines where one ends and another one begins, in whichever direction they were drawn. Where several meet, it goes
 /// on as straight as it can.
 pub(crate) fn join(mut lines: Vec<Line>, near: f32) -> Vec<Line> {
@@ -76,6 +79,7 @@ pub(crate) fn join(mut lines: Vec<Line>, near: f32) -> Vec<Line> {
     whole
 }
 
+#[cfg(feature = "draw")]
 /// The line that goes on at the end of this one, and whether it has to be turned around for that.
 fn follower(line: &[Point], others: &[Line], near: f32) -> Option<(usize, bool)> {
     let end = *line.last()?;
