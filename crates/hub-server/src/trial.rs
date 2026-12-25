@@ -64,6 +64,7 @@ const FIRST_QUESTIONS: &[(&str, &[&str])] = &[
             "/albums",
         ],
     ),
+    ("hub-front", &["/home/page?time_zone=UTC&is_check=true"]),
     ("hub-home", &["/people", "/home/location", "/restore-points"]),
     ("hub-homes", &["/homes"]),
     ("hub-mail", &["/mail/mailboxes", "/mail/counts", "/mail/drafts"]),
@@ -77,7 +78,7 @@ const FIRST_QUESTIONS: &[(&str, &[&str])] = &[
     ("hub-screens", &["/screens", "/arrangement", "/customizations"]),
     ("hub-sources", &["/sources"]),
     ("hub-vault", &["/me", "/devices", "/people/pictures"]),
-    ("hub-wiki", &["/wiki", "/wiki/history", "/wiki/memos?of=home", "/wiki/memos?of=mine", "/wiki/questions"]),
+    ("hub-wiki", &["/wiki", "/wiki/history", "/wiki/memos?of=home", "/wiki/memos?of=private", "/wiki/questions"]),
 ];
 
 /// Paths that show something of every part of the home, to whoever asks.
