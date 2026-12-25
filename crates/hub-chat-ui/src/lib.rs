@@ -56,7 +56,7 @@ mod transcript;
 use std::rc::Rc;
 
 use gpui_kit::App;
-use hub_app::{Section, kept};
+use hub_app::{Create, Section, kept};
 use hub_ui::Icon;
 
 pub use assistant::Assistant;
@@ -81,6 +81,9 @@ pub const ASSISTANT: Section =
                 page.write(window, cx);
             });
         })
+        .also_creates(&[Create::of("New project", |window, cx| {
+            Page::of(window, cx).update(cx, |page, cx| page.new_project(window, cx));
+        })])
         .starts(|cx| {
             hands::start(cx);
             // It hears of news for as long as somebody is signed in, whatever windows are open.

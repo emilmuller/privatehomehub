@@ -23,6 +23,12 @@ pub struct Create {
     pub make: fn(&mut Window, &mut App),
 }
 
+impl Create {
+    pub const fn of(name: &'static str, make: fn(&mut Window, &mut App)) -> Self {
+        Self { name, make }
+    }
+}
+
 /// Something that the search for everything found.
 #[derive(Clone)]
 pub struct Hit {
@@ -90,6 +96,8 @@ pub struct Section {
     pub comes_back: bool,
     pub find: Option<Find>,
     pub create: Option<Create>,
+    /// See [`Self::also_creates`].
+    pub more: &'static [Create],
     pub within: Option<Within>,
     pub parts: &'static [Part],
 }
@@ -145,6 +153,7 @@ impl Section {
             comes_back: false,
             find: None,
             create: None,
+            more: &[],
             within: None,
             parts: &[],
         }
@@ -241,6 +250,12 @@ impl Section {
     /// Makes something new in it, such as an event. `name` says what, and Ctrl+N does it.
     pub const fn creates(mut self, name: &'static str, make: fn(&mut Window, &mut App)) -> Self {
         self.create = Some(Create { name, make });
+        self
+    }
+
+    /// What else can be made in it, such as an album next to a photo. The search offers it.
+    pub const fn also_creates(mut self, more: &'static [Create]) -> Self {
+        self.more = more;
         self
     }
 

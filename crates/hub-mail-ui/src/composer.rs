@@ -11,7 +11,7 @@ use gpui_kit::{
     Anchor, AnyElement, App, ClipboardEntry, ClipboardItem, Context, Entity, EventEmitter, ExternalPaths, Focusable,
     Role, SharedString, Subscription, Task, Window, div, px,
 };
-use hub_app::{Account, DraggedFiles, HomeAssistant, ask_files, failure, gone, online, words::size};
+use hub_app::{Account, DraggedFiles, HomeAssistant, ask_files, did_not_work, failure, gone, online, words::size};
 use hub_chat_ui::look;
 use hub_client::{
     Error, Session,
@@ -234,6 +234,7 @@ impl Composer {
             subject: self.subject.read(cx).value().to_string(),
             text: self.text.read(cx).value().to_string(),
             event: self.draft.content.event.clone(),
+            answer: self.draft.content.answer,
         }
     }
 
@@ -395,7 +396,13 @@ impl Composer {
     fn discard(&mut self, cx: &mut Context<Self>) {
         self.saves = None;
         let (session, id) = (Account::session(cx), self.draft.id);
-        online(cx, async move { session.remove_mail_draft(id).await }).detach();
+        let answer = online(cx, async move { session.remove_mail_draft(id).await });
+        cx.spawn(async move |_, cx| {
+            if let Err(error) = answer.await {
+                cx.update(|cx| did_not_work("Couldn't discard the draft.", &error, cx));
+            }
+        })
+        .detach();
         self.is_untouched = false;
         cx.emit(Done::Dropped);
     }
@@ -753,7 +760,10 @@ impl Render for Composer {
                 .items_center()
                 .gap(px(8.))
                 .child(Icon::Assistant.size(px(14.)))
-                .child(div().flex_1().text_caption(&style).child("Check the text before you send it."))
+                .child(div().flex_1().text_caption(&style).child(match self.draft.thread {
+                    Some(_) => "The AI read this conversation and when you're busy. Check the text before you send it.",
+                    None => "The AI read your request and when you're busy. Check the text before you send it.",
+                }))
                 .child(
                     Button::new("as-before", "Undo")
                         .kind(Kind::Subtle)
@@ -815,6 +825,7 @@ impl Render for Composer {
             .children(self.helper(cx))
             .child(self.with_format_keys(text, cx))
             .child(smooth("by-ai").in_gap(px(12.)).children(by_ai))
+            .children(self.answers(cx))
             .child(smooth("event").in_gap(px(12.)).children(self.event(cx)))
             .child(smooth("files").in_gap(px(12.)).children(self.files(cx)))
             .child(smooth("reminder").in_gap(px(12.)).children(self.reminder(cx)))

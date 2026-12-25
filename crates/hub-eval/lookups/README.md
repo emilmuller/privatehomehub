@@ -1,11 +1,14 @@
 # Does the search find the right thing?
 
-Three made-up homes with what lies around in them, and questions whose answers are known. No AI is needed, so a run
+Four made-up homes with what lies around in them, and questions whose answers are known. No AI is needed, so a run
 costs nothing.
 
 - `practice.json` is the one to improve on.
 - `names.json` is another one to improve on. It has the same kinds of facts about several people, and most questions name
   one of them.
+- `lived_in.json` is the test home, with everything that stands on the shelves of Bob and the family there, as the hub
+  itself writes it: 95 photos, 91 mails, devices, tasks. Improve on this one too. It shows what a real home is full of,
+  and that is mostly short.
 - `held_out.json` shows whether an improvement holds for another home. Whoever works on the search runs it and looks at
   the numbers only. Once somebody has tuned the search to it, it says nothing any more.
 
@@ -57,19 +60,26 @@ Letters find the compounds and the typos. What is left is nearly all `language`,
 about the texts taken from `vectors/`. Without `with …` only the words count, `show` says what went wrong, and `tune`
 looks for better weights.
 
-| | practice: first | first five | names: first | first five | held out: first | first five |
-|---|---|---|---|---|---|---|
-| words only | 41 % | 46 % | 33 % | 63 % | 38 % | 42 % |
-| bekko-embedding-v1-a25m, on any device | 80 % | 98 % | 78 % | 89 % | 68 % | 88 % |
-| bge-m3, on a stronger one | 84 % | 98 % | 70 % | 89 % | 82 % | 94 % |
+How often the first hit is right, and one of the first five:
+
+| | practice | names | lived in | held out |
+|---|---|---|---|---|
+| words only | 41 %, 46 % | 33 %, 63 % | 56 %, 77 % | 38 %, 42 % |
+| bekko-embedding-v1-a25m, on any device | 80 %, 98 % | 78 %, 89 % | 80 %, 95 % | 72 %, 88 % |
+| bge-m3, on a stronger one | 89 %, 100 % | 74 %, 89 % | 80 %, 93 % | 78 %, 94 % |
 
 What was tried for questions with a name, and helped neither model: counting the name more than other words, counting a
-text less that does not mention it, and taking the part of the meaning away that all texts about that person share. What
-helped is that two texts that both fit well are not equal: of all the notes about somebody, the one that answers the
-question is a little closer.
+text less that does not mention it or that names somebody else, and taking the part of the meaning away that all texts
+about that person share. What helped is that two texts that both fit well are not equal: of all the notes about somebody,
+the one that answers the question is a little closer.
 
-A question without an answer gets two to six weak hits. Leaving out more would also leave out one in ten right ones, and
-the AI can tell a weak hit from a good one.
+What helped every model is to take away what all questions have in common, and what all texts have in common
+(`hub-search/src/center.rs`). By meaning alone, the first hit of bge-m3 is right for 82 % of the questions in `lived_in`
+instead of 72 %. And the same numbers now say the same for every model, so nobody has to find them out for a new one.
+
+Without an answer, there were five to eight weak hits, and now there are two to seven. Leaving out more would also leave
+out one in ten right ones, and the AI can tell a weak hit from a good one. What is left are mostly names with nothing
+around them, such as a folder “House” for the question “mortgage”.
 
 ## Which model
 

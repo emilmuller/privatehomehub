@@ -64,7 +64,8 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: "mail",
-        about: "their email: browse the inbox, read, organize, label, snooze, reply, write and send it, save attachments",
+        about: "their email: browse the inbox, read, organize, label, snooze, reply, write and send it, answer \
+                invitations, save attachments",
         tools: super::OF_THE_MAIL,
         kinds: &["mail"],
         only_in_runs: false,

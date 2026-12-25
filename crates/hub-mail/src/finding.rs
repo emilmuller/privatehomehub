@@ -15,7 +15,7 @@ use crate::{
 /// Never changes, because the index remembers it.
 pub(crate) const SOURCE: &str = "mail";
 /// Another number has all mails read again, after a change to [`thing`].
-const VERSION: u64 = 1;
+const VERSION: u64 = 2;
 
 /// A mail stays what it was when it came. Only that the person wrote it can turn out later, and they can hide it from the
 /// assistant.
@@ -31,7 +31,10 @@ fn thing(mail: MailRow, is_hidden: bool) -> Thing {
     let to: Vec<Party> = mail.receivers.0.into_iter().chain(mail.copied.0).collect();
     let files: Vec<&str> = mail.files.0.iter().map(|file| file.name.as_str()).collect();
     let named = |name: &str, text: String| Part { name: Some(name.into()), text, ..Part::default() };
-    let parts = [text::only_words(&mail.body).into(), named("To", names(&to)), named("Files", files.join(", "))];
+    let body = Part::from(text::only_words(&mail.body));
+    // A mail without a text means what its subject says, and that is read with who got it.
+    let to = Part { only_words: !body.text.is_empty(), ..named("To", names(&to)) };
+    let parts = [body, to, named("Files", files.join(", "))];
     // That somebody at home wrote it is only what the mail says, unless it is the person who has it.
     let labels = [(!mail.is_mine, OUTSIDE), (is_hidden, HIDDEN)];
     Thing {

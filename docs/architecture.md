@@ -456,7 +456,7 @@ The hub makes one a day if something changed and keeps the last 14. It also make
 
 **How fast it is** says the example `many` in `hub-search`. With 300,000 mails of one person, a search for four words takes 80 ms on 4 threads of a server, typing a word 15 ms, and taking in a new mail 12 ms. The index has 1.8 GB on the disk then, and 160 MB in memory.
 
-**The models** (`hub-search-models`). The embedding model runs on the hub (`hub-meaning`), and the owner can choose a larger one in the settings. The files `crates/hub-eval/lookups` and the example `lookups` in `hub-search` measure what a model finds. A model can also run on another computer, in Ollama, LM Studio, llama.cpp or vLLM, but only at home, because the search reads private mail and messages. The hub tries such a model before it uses it, and finds out what its numbers mean (`trial.rs`). A reranker puts the best 20 results in a better order. It is off by default: a good one needs a graphics card, and the small ones made the order worse. If a model does not answer, words are still found.
+**The models** (`hub-search-models`). The embedding model runs on the hub (`hub-meaning`), and the owner can choose a larger one in the settings. The files `crates/hub-eval/lookups` and the example `lookups` in `hub-search` measure what a model finds. A model can also run on another computer, in Ollama, LM Studio, llama.cpp or vLLM, but only at home, because the search reads private mail and messages. The hub tries such a model before it uses it (`trial.rs`). Every model gets corrected by what it finds similar about all texts (`center.rs` in `hub-search`), so the same numbers mean the same for each of them. A reranker puts the best 20 results in a better order. It is off by default: a good one needs a graphics card, and the small ones made the order worse. If a model does not answer, words are still found.
 
 The index can be made again at any time. It is in no backup and no restore point, and nobody writes down what people search for.
 
@@ -844,6 +844,14 @@ Nothing is hidden because of a doubt. The app shows it above the mail and in the
 - With the mail goes the event (`DraftContent::event`), and the hub adds it to their own calendar once the mail is out. The assistant can't set or change it, because what stands in a private mail could end up in a calendar of the family that way.
 - Mail with a doubt gets none of this, so nobody has a reply ready for a scam.
 - What there is to do ends when somebody ticks it, or when they answer and a reply was all there was to do.
+
+**Invitations** (`invitations`, and `ics/invited.rs` in `hub-calendar`) are mails with a file that every calendar program understands (iTIP and iMIP, RFC 5546 and 6047). The hub reads it when the mail comes in, and the app shows what it is about, who else comes, and what the person has that day.
+
+- An answer goes to whoever invites as a mail of its own, in the same format, so their calendar knows it at once. It waits ten seconds like every mail, and the event is only in the calendar of the person once it is out.
+- A change or a cancellation counts only if it comes from the address that sent the invitation, and only if it is newer. It changes the event that is already there.
+- The card says before every click who hears what, and what ends up in which calendar. If somebody answered in another program, the card says that too, as soon as an invitation mentions it.
+- The assistant can answer too (`answer_invitation`), and asks its person each time, whatever the mailbox allows.
+- When the AI writes a reply, it hears when the person is busy in the next three weeks, and never with what. So it can suggest times that work.
 
 **What it can do with mail** (`care`, `rules`) is the same for a person and for the assistant: labels, snoozing, muting, rules, unsubscribing, automatic replies, templates. So whatever somebody asks for in their own words is made of things that they can see and change in the app.
 

@@ -5,6 +5,7 @@ use std::{
 
 use hub_protocol::search::{EmbeddingModel, ModelServer, SearchModels};
 use hub_safe::{Safe, write_file};
+use hub_search::Center;
 use serde::{Deserialize, Serialize};
 
 /// What the secrets of this crate begin with in the safe.
@@ -23,8 +24,8 @@ pub struct Chosen {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Embedding {
     pub model: EmbeddingModel,
-    /// What `hub_search::Model::range` says, for a model that the hub does not know.
-    pub range: (f32, f32),
+    /// The hub finds it out once, before it uses a model.
+    pub center: Option<Center>,
 }
 
 impl Chosen {

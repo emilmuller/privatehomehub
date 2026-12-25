@@ -12,7 +12,11 @@ use jiff::{
     Span, ToSpan, ZonedDateTime,
     civil::{Date, Weekday, date, time},
 };
-use mail_builder::{MessageBuilder, headers::message_id::MessageId, headers::raw::Raw};
+use mail_builder::{
+    MessageBuilder,
+    headers::{message_id::MessageId, raw::Raw},
+    mime::MimePart,
+};
 use serde_json::{Value, json};
 
 use crate::{
@@ -45,6 +49,19 @@ struct Letter {
     is_flagged: bool,
     /// The inbox, if it is empty.
     folder: &'static str,
+    invite: Option<Invite>,
+}
+
+/// What somebody is asked to come to, as the calendar of whoever asks sends it.
+struct Invite {
+    title: &'static str,
+    /// Days from now, and the hours.
+    at: (i64, i8, i8),
+    place: &'static str,
+    /// Where the video call is.
+    link: &'static str,
+    /// Everybody else, with what they said.
+    guests: &'static [((&'static str, &'static str), &'static str)],
 }
 
 /// What a mail is, by its subject: the kind, the gist, whether it needs an answer, and whether it has a day in it.
@@ -71,6 +88,14 @@ const THOUGHTS: &[(&str, &str, &str, bool, bool)] = &[
         false,
         false,
     ),
+    (
+        "Invitation: Twelfth Night dinner",
+        "for_you",
+        "Dinner at Kari and Nils's place, and Kari asks what the kids don't eat",
+        false,
+        false,
+    ),
+    ("Invitation: Snow and parking", "for_you", "A video call about the plan for the snow in week 3", false, false),
     ("Your parcel is on its way", "updates", "Arrives tomorrow between 16 and 20", false, false),
     ("Receipt for your order 48213", "updates", "Two pairs of ski gloves, 698 kr", false, false),
     ("New sign-in to your account", "updates", "Someone signed in on Windows from Oslo", false, false),
@@ -106,6 +131,7 @@ const PICTURES: &[(&str, &str, &[u8])] = &[
 ];
 
 const KARI: (&str, &str) = ("Kari Holm", "kari@holm.example");
+const TOVE: (&str, &str) = ("Tove Nygård", "tove@skogveien.example");
 const ERIK: (&str, &str) = ("Erik Lund", "erik.lund@havna.example");
 const SCHOOL: (&str, &str) = ("Nordvang School", "office@nordvang-school.example");
 
@@ -165,10 +191,32 @@ const LETTERS: &[Letter] = &[
         text: "Yes! See you there.\n\nBob", ..EMPTY
     },
     Letter {
-        talk: "street", from: ("Tove Nygård", "tove@skogveien.example"), to: &[BOB], subject: "Minutes from the street meeting",
+        talk: "street", from: TOVE, to: &[BOB], subject: "Minutes from the street meeting",
         at: (4, 20, 10),
         text: "Hi neighbours,\n\nThanks for coming. In short:\n\n1. We clear the snow in turns. The list hangs at the \
                mailboxes, and the Bergs have week 3.\n2. The birch at number 9 stays.\n3. The next meeting is in April.\n\nTove",
+        ..EMPTY
+    },
+    Letter {
+        talk: "dinner", from: KARI, to: &[BOB], subject: "Invitation: Twelfth Night dinner", at: (0, 8, 40), is_new: true,
+        text: "Hi Bob,\n\nWe say goodbye to Christmas with ribs and far too many candles. Is there anything the kids don't eat?\n\n\
+               Kari",
+        invite: Some(Invite {
+            title: "Twelfth Night dinner", at: (9, 18, 22), place: "Fjordveien 12", link: "",
+            guests: &[
+                (ALICE, "ACCEPTED"), (("Nils Holm", "nils@holm.example"), "ACCEPTED"), (ERIK, "TENTATIVE"),
+                (("Ingrid Moe", "ingrid@moe.example"), "DECLINED"), (("Jonas Vik", "jonas@vik.example"), "NEEDS-ACTION"),
+            ],
+        }),
+        ..EMPTY
+    },
+    Letter {
+        talk: "snow", from: TOVE, to: &[BOB], subject: "Invitation: Snow and parking", at: (0, 7, 15), is_new: true,
+        text: "Half an hour, I promise. I will show the new plan for week 3.\n\nTove",
+        invite: Some(Invite {
+            title: "Snow and parking", at: (1, 17, 18), place: "", link: "https://meet.example/skogveien",
+            guests: &[(("Ole Lie", "ole@skogveien.example"), "ACCEPTED"), (("Mina Dahl", "mina@skogveien.example"), "NEEDS-ACTION")],
+        }),
         ..EMPTY
     },
     Letter {
@@ -287,6 +335,7 @@ const EMPTY: Letter = Letter {
     is_new: false,
     is_flagged: false,
     folder: "",
+    invite: None,
 };
 
 /// What the service remembers.
@@ -419,7 +468,7 @@ async fn arrange(bob: &Session, now: &ZonedDateTime) -> anyhow::Result<()> {
     for (to, subject, text, at) in drafts {
         let draft = bob.begin_mail(&NewDraft { mailbox: Some(mailbox), begins: None }).await?;
         let (to, subject, text) = (vec![person(to)], subject.into(), text.into());
-        let content = DraftContent { mailbox, to, cc: vec![], bcc: vec![], subject, text, event: None };
+        let content = DraftContent { mailbox, to, cc: vec![], bcc: vec![], subject, text, event: None, answer: None };
         bob.change_mail_draft(draft.id, &content).await?;
         if at.is_some() {
             bob.send_mail(draft.id, &SendDraft { at, ..SendDraft::default() }).await?;
@@ -485,7 +534,12 @@ impl Letter {
             };
             mail = mail.header("List-Unsubscribe", Raw::new(how));
         }
-        if !self.text.is_empty() {
+        if let Some(invite) = &self.invite {
+            let file = invite.file(self, came)?.replace('\n', "\r\n");
+            let both =
+                vec![MimePart::new("text/plain", self.text), MimePart::new("text/calendar; method=REQUEST", file)];
+            mail = mail.body(MimePart::new("multipart/alternative", both));
+        } else if !self.text.is_empty() {
             mail = mail.text_body(self.text);
         }
         if let Some(html) = self.html {
@@ -501,6 +555,35 @@ impl Letter {
             mail = mail.attachment("image/jpeg", name, fs::read(photo)?);
         }
         Ok(mail.write_to_string()?)
+    }
+}
+
+impl Invite {
+    fn file(&self, letter: &Letter, came: &ZonedDateTime) -> anyhow::Result<String> {
+        let (days, from, until) = self.at;
+        let day = ZonedDateTime::now().date().saturating_add(Span::new().days(days));
+        let at = |hour| {
+            let at = day.at(hour, 0, 0, 0).to_zoned_datetime(came.time_zone().clone())?;
+            anyhow::Ok(at.timestamp().strftime("%Y%m%dT%H%M%SZ").to_string())
+        };
+        let guest = |((name, address), said): ((&str, &str), &str)| {
+            format!("ATTENDEE;CN={name};PARTSTAT={said};RSVP=TRUE:mailto:{address}\n")
+        };
+        let guests: String =
+            [(BOB, "NEEDS-ACTION")].into_iter().chain(self.guests.iter().copied()).map(guest).collect();
+        let (name, address) = letter.from;
+        let link = if self.link.is_empty() { String::new() } else { format!("X-GOOGLE-CONFERENCE:{}\n", self.link) };
+        Ok(format!(
+            "BEGIN:VCALENDAR\nVERSION:2.0\nPRODID:-//Bergs//EN\nMETHOD:REQUEST\nBEGIN:VEVENT\nUID:{}@bergs.example\n\
+             DTSTAMP:{}\nDTSTART:{}\nDTEND:{}\nSEQUENCE:0\nSUMMARY:{}\nLOCATION:{}\n{link}\
+             ORGANIZER;CN={name}:mailto:{address}\n{guests}END:VEVENT\nEND:VCALENDAR\n",
+            letter.talk,
+            came.timestamp().strftime("%Y%m%dT%H%M%SZ"),
+            at(from)?,
+            at(until)?,
+            self.title,
+            self.place,
+        ))
     }
 }
 
@@ -645,6 +728,9 @@ pub fn written(question: &str) -> Value {
     let wish = question.split("what the person wants: ").nth(1).unwrap_or_default();
     let is = |word: &str| wish.contains(word);
     let body = match () {
+        () if is("suggest one or two other times") => {
+            "Sadly I'm not free at that time. Would the same day at 19:00 suit you, or Sunday at 11:00?"
+        }
         () if is("no, sorry") => "Thank you for asking. Sadly it does not work out this time, but please ask me again.",
         () if is("come back to this") => {
             "Thank you for your mail. I have to look into it first and will come back to you in a few days."
