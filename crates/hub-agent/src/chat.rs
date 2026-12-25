@@ -435,14 +435,17 @@ async fn talk(account: &Account, chat: &Chat) -> anyhow::Result<Talk> {
 }
 
 async fn write_down(account: &Account, said: &Said) -> sqlx::Result<()> {
-    sqlx::query("insert into heard (who, text, said_at, message, account, note) values ($1, $2, $3, $4, $5, $6)")
+    let by_ai = said.kind == Kind::OtherAi;
+    let query = "insert into heard (who, text, said_at, message, account, note, by_ai) values ($1, $2, $3, $4, $5, $6, $7)";
+    sqlx::query(query)
         .bind(&said.name)
         .bind(said.text.replace('\0', ""))
         .bind(said.at.to_sqlx())
         // Nothing that an AI says is ever worth a memo.
-        .bind((said.kind != Kind::OtherAi).then_some(said.message))
-        .bind(said.account)
+        .bind((!by_ai).then_some(said.message))
+        .bind(said.account.filter(|_| !by_ai))
         .bind(said.note.replace('\0', ""))
+        .bind(by_ai)
         .execute(&account.books.pool)
         .await?;
     Ok(())

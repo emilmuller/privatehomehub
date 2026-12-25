@@ -146,7 +146,8 @@ pub async fn run(account: Arc<Account>) {
 /// How long it is until somebody should look at what is new. Forever if there is nothing.
 async fn due_in(account: &Account) -> anyhow::Result<Option<Duration>> {
     let new: (Option<SqlTimestamp>, Option<SqlTimestamp>) =
-        sqlx::query_as("select min(said_at), max(said_at) from heard where not looked_over and who is not null")
+        sqlx::query_as("select min(said_at), max(said_at) from heard
+                          where not looked_over and who is not null and not by_ai")
             .fetch_one(&account.books.pool)
             .await?;
     let (Some(first), Some(last)) = new else { return Ok(None) };

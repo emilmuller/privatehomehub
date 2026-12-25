@@ -4,7 +4,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Div, FontWeight, Pixels, SharedString, div, linear_color_stop, linear_gradient, px};
 use hub_app::HomeAssistant;
 use hub_client::{
-    messenger::{ChatView, HomeAi, HomeView, MemberRole, Wish},
+    messenger::{Address, Body, ChatView, HomeAi, HomeView, MemberRole, Wish},
     protocol::HubKey,
 };
 use hub_ui::{ActiveStyle, AssistantIcon, Button, Kind, StyledText, colors_of, glass, motion::Rise, on_off};
@@ -20,10 +20,37 @@ pub const BETWEEN_HOMES: &str = "An assistant reads new messages on its home's h
      chosen, and replies when it can help. With several homes in a chat, it only knows what's said here, not what's in \
      anyone's calendar, mail or files. Every home has to allow it, and anyone can remove it.";
 
-/// For the middle of a sentence: “the assistant”, “the assistant from The Hansens”, or its name. `home` is another home.
-pub fn called(name: &str, home: Option<&str>) -> String {
-    let name = if name == ASSISTANT || name.is_empty() { "the assistant" } else { name };
-    home.map_or_else(|| name.to_owned(), |home| format!("{name} from {home}"))
+/// Whose assistant it is, for whoever looks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Whose<'a> {
+    /// Everybody in the chat lives here, so there is no other.
+    Ours,
+    /// Of this home, in a chat with others.
+    Mine,
+    /// Of the home with this name.
+    Of(&'a str),
+}
+
+impl<'a> Whose<'a> {
+    /// `home` is another home.
+    pub fn new(home: Option<&'a str>, chat: &ChatView) -> Self {
+        match home {
+            Some(home) => Self::Of(home),
+            None if chat.homes.len() < 2 => Self::Ours,
+            None => Self::Mine,
+        }
+    }
+}
+
+/// For the middle of a sentence: “the assistant”, “your assistant”, “the assistant from The Hansens”, or its name.
+pub fn called(name: &str, whose: Whose) -> String {
+    let name = Some(name).filter(|name| *name != ASSISTANT && !name.is_empty());
+    match (name, whose) {
+        (None, Whose::Ours) => "the assistant".into(),
+        (None, Whose::Mine) => "your assistant".into(),
+        (Some(name), Whose::Ours | Whose::Mine) => name.into(),
+        (name, Whose::Of(home)) => format!("{} from {home}", name.unwrap_or("the assistant")),
+    }
 }
 
 /// Over what it says: “Assistant”, or “Assistant · The Hansens” for that of another home.
@@ -54,9 +81,18 @@ pub fn ai_face(id: u64, home: Option<&str>, size: Pixels, is_working: bool, cx: 
         .into_any_element()
 }
 
-/// Everybody who can read a chat besides the people in it, such as “the assistant and Hubert from The Hansens”.
+fn each_called(chat: &ChatView) -> impl Iterator<Item = String> {
+    chat.ais().map(|ai| called(&ai.name, Whose::new(ai.home.as_deref(), chat)))
+}
+
+/// Everybody who can read a chat besides the people in it, such as “your assistant and Hubert from The Hansens”.
 pub fn all_called(chat: &ChatView) -> String {
-    listed(chat.ais().map(|ai| called(&ai.name, ai.home.as_deref())).collect())
+    listed(each_called(chat).collect())
+}
+
+/// Everybody who can read a chat.
+pub fn readers(chat: &ChatView) -> String {
+    listed(std::iter::once("the people in this chat".to_owned()).chain(each_called(chat)).collect())
 }
 
 /// Such as “Alice, Bob and Emma”.
@@ -68,9 +104,14 @@ fn listed(mut all: Vec<String>) -> String {
     }
 }
 
-/// What the home of an assistant is called for whoever looks.
-fn whose(home: &HomeView) -> Option<&str> {
+/// What the home of an assistant is called, if it is another one.
+fn elsewhere(home: &HomeView) -> Option<&str> {
     (!home.is_mine).then_some(home.name.as_str())
+}
+
+/// In a chat with several homes.
+pub fn whose(home: &HomeView) -> Whose<'_> {
+    elsewhere(home).map_or(Whose::Mine, Whose::Of)
 }
 
 /// The name of an assistant that may not be in the chat yet.
@@ -80,6 +121,16 @@ fn name_of(chat: &ChatView, home: &HomeView, cx: &App) -> SharedString {
         _ if home.is_mine => HomeAssistant::name(cx),
         _ => ASSISTANT.into(),
     }
+}
+
+/// The model behind the newest answer of an AI, and where that runs. Only its own home knows what it will use next.
+fn last_model(chat: &ChatView, ai: Address) -> Option<String> {
+    let by =
+        chat.messages.iter().rev().filter(|message| message.from == ai).find_map(|message| match &message.body {
+            Body::Text { answer: Some(answer), .. } => answer.made.as_ref().map(|made| &made.by),
+            _ => None,
+        })?;
+    Some(format!("{} ({})", by.name, if by.at_home { "local" } else { &by.provider }))
 }
 
 fn homes_called(chat: &ChatView, homes: &[HubKey]) -> String {
@@ -111,7 +162,10 @@ pub fn list(chat: &ChatView, cx: &App) -> AnyElement {
         let key = home.key;
         let (words, asks_me) = match &home.ai {
             HomeAi::Not => ("Not in this chat".to_owned(), false),
-            HomeAi::Here(_) => ("Can read this chat".to_owned(), false),
+            HomeAi::Here(ai) => {
+                let model = last_model(chat, *ai).map(|model| format!(" · {model}")).unwrap_or_default();
+                (format!("Can read this chat{model}"), false)
+            }
             HomeAi::Asked { by, missing } if me.is_some_and(|me| missing.contains(&me)) => {
                 let who = chat.member(*by).map_or("Someone", |who| first_name(&who.name));
                 (format!("{who} wants to add it"), true)
@@ -137,7 +191,7 @@ pub fn list(chat: &ChatView, cx: &App) -> AnyElement {
 /// The assistant of a home, for a list of them.
 pub fn row(index: usize, name: &str, home: &HomeView, is_lit: bool, words: &str, cx: &App) -> Div {
     let style = cx.style();
-    let face = ai_face(index as u64, whose(home), px(36.), false, cx);
+    let face = ai_face(index as u64, elsewhere(home), px(36.), false, cx);
     div()
         .flex()
         .items_center()
@@ -188,7 +242,7 @@ pub fn requests(chat: &ChatView, cx: &App) -> Vec<AnyElement> {
         let HomeAi::Asked { by, missing } = &home.ai else { return div().into_any_element() };
         let who = chat.member(*by).map_or("Someone", |who| first_name(&who.name));
         let name = name_of(chat, home, cx);
-        let (title, words) = match whose(home) {
+        let (title, words) = match elsewhere(home) {
             None => (
                 format!("{who} wants to add your assistant to this chat"),
                 "It would read new messages here on your hub, using the AI service you've chosen, and count toward your \
@@ -196,7 +250,7 @@ pub fn requests(chat: &ChatView, cx: &App) -> Vec<AnyElement> {
                     .to_owned(),
             ),
             Some(whose) => (
-                format!("{who} wants to add {} to this chat", called(&name, Some(whose))),
+                format!("{who} wants to add {} to this chat", called(&name, Whose::Of(whose))),
                 format!(
                     "It would read new messages here on the hub of {whose}, using the AI service they've chosen. It \
                      can't read earlier messages or anything from your home."
@@ -231,7 +285,7 @@ pub fn requests(chat: &ChatView, cx: &App) -> Vec<AnyElement> {
                     .items_start()
                     .gap(px(14.))
                     .p(px(16.))
-                    .child(ai_face(1_000 + index as u64, whose(home), px(40.), false, cx))
+                    .child(ai_face(1_000 + index as u64, elsewhere(home), px(40.), false, cx))
                     .child(
                         div()
                             .flex_1()
@@ -257,9 +311,11 @@ mod tests {
 
     #[test]
     fn everybody_knows_which_assistant_is_meant() {
-        assert_eq!(called("Assistant", None), "the assistant");
-        assert_eq!(called("Assistant", Some("The Hansens")), "the assistant from The Hansens");
-        assert_eq!(called("Hubert", Some("The Hansens")), "Hubert from The Hansens");
+        assert_eq!(called("Assistant", Whose::Ours), "the assistant");
+        assert_eq!(called("Assistant", Whose::Mine), "your assistant");
+        assert_eq!(called("Assistant", Whose::Of("The Hansens")), "the assistant from The Hansens");
+        assert_eq!(called("Hubert", Whose::Mine), "Hubert");
+        assert_eq!(called("Hubert", Whose::Of("The Hansens")), "Hubert from The Hansens");
         assert_eq!(label("Hubert", None), "Hubert");
         assert_eq!(label("", Some("The Hansens")), "Assistant · The Hansens");
         let all = ["a", "b", "c"].map(str::to_owned);

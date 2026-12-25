@@ -653,7 +653,9 @@ impl Messages {
                     .text_body(&style)
                     .text_size(pt(15.))
                     .text_color(style.colors.text_secondary)
-                    .child("Messages are end-to-end encrypted. Only the people in a chat can read them."),
+                    .child(
+                        "Messages are end-to-end encrypted. Only the people and assistants in a chat can read them.",
+                    ),
             )
             .child(div().relative().mt(px(26.)).flex().flex_wrap().justify_center().gap(px(10.)).children(people))
             .child(

@@ -39,7 +39,7 @@ use jiff::ZonedDateTime;
 use uuid::Uuid;
 
 use crate::{
-    assistants::{ai_face, all_called, requests},
+    assistants::{ai_face, readers, requests},
     chats::Chats,
     composer::{About, Composer, Sent},
     faces::{cut_off, face, others, silence},
@@ -429,8 +429,7 @@ impl Conversation {
             (_, [names @ .., last]) if !names.is_empty() => format!("With {} and {last}.", names.join(", ")),
             (_, [name, ..]) => format!("With {name}."),
         };
-        let ais = if chat.has_ai() { format!(" and {}", all_called(chat)) } else { String::new() };
-        let secret = format!("Messages are end-to-end encrypted. Only the people in this chat{ais} can read them.");
+        let secret = format!("Messages are end-to-end encrypted. Only {} can read them.", readers(chat));
         div()
             .w_full()
             .flex()

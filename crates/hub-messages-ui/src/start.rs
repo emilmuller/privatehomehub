@@ -158,8 +158,7 @@ impl NewChat {
                 (_, false) => "Not in this chat".to_owned(),
             };
             let name = if home.is_mine { HomeAssistant::name(cx) } else { "Assistant".into() };
-            let whose = (!home.is_mine).then_some(home.name.as_str());
-            let include = format!("Include {}", assistants::called(&name, whose));
+            let include = format!("Include {}", assistants::called(&name, assistants::whose(home)));
             let this = cx.weak_entity();
             let choice = on_off(("assistant-of", index), include, on, cx, move |on, _, cx| {
                 let _ = this.update(cx, |this, cx| {

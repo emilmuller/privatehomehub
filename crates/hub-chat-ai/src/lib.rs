@@ -531,7 +531,13 @@ impl ChatAi {
                 if let Some(before) = &before {
                     self.0.agents.forget_all_of(before.memory).await?;
                 }
-                let came = chat.messages.iter().rfind(|m| matches!(m.body, Body::Event(Event::Added { .. })));
+                // The AI too: when it was here before, its device can still open what was said without it.
+                let me = self.0.messenger.me();
+                let came = chat.messages.iter().rfind(|message| match &message.body {
+                    Body::Event(Event::Added { .. }) => true,
+                    Body::Event(Event::AiCame { ai, .. }) => ai.as_ref().is_some_and(|ai| ai.address == me),
+                    _ => false,
+                });
                 let heard = before.map_or(0, |before| before.heard);
                 let after = came.and_then(|message| message.number).unwrap_or(0).max(heard);
                 (AiRoom { chat: chat.id, memory: Uuid::now_v7(), people, heard }, after)

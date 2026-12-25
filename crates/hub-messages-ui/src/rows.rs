@@ -13,7 +13,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use uuid::Uuid;
 
 use crate::{
-    assistants::{called, label},
+    assistants::{Whose, called, label},
     faces::others,
 };
 
@@ -171,12 +171,13 @@ fn words(event: &Event, message: &Message, chat: &ChatView) -> Option<String> {
     let my_home = me.map(|me| me.home);
     let assistant = |ai: Option<&AiMark>| {
         let home = ai.filter(|ai| Some(ai.address.home) != my_home).map(|ai| ai.home.as_str());
-        called(ai.map_or("", |ai| &ai.name), home)
+        called(ai.map_or("", |ai| &ai.name), Whose::new(home, chat))
     };
     let assistant_of = |home: &HubKey, name: &str| match Some(*home) == my_home {
-        true => "your assistant".to_owned(),
-        false => called("", Some(name)),
+        true => called("", Whose::Mine),
+        false => called("", Whose::Of(name)),
     };
+    let wants = if message.is_mine { "want" } else { "wants" };
     Some(match event {
         Event::Renamed { title } if title.is_empty() => format!("{who} removed the chat name"),
         Event::Renamed { title } => format!("{who} named this chat “{title}”"),
@@ -197,9 +198,9 @@ fn words(event: &Event, message: &Message, chat: &ChatView) -> Option<String> {
             capital(&format!("{} left with the last member of its home", assistant(ai.as_ref())))
         }
         Event::AiWent { ai, .. } => format!("{who} removed {}", assistant(ai.as_ref())),
-        Event::AiAsked { home, name } => format!("{who} wants to add {}", assistant_of(home, name)),
+        Event::AiAsked { home, name } => format!("{who} {wants} to add {}", assistant_of(home, name)),
         Event::AiDeclined { home, name, withdrawn: true } => {
-            format!("{who} no longer wants to add {}", assistant_of(home, name))
+            format!("{who} no longer {wants} to add {}", assistant_of(home, name))
         }
         Event::AiDeclined { home, name, .. } => format!("{who} declined to add {}", assistant_of(home, name)),
         Event::LinkCreated => format!("{who} created a meeting link"),
