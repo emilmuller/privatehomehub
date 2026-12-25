@@ -19,8 +19,8 @@ use hub_client::protocol::{
     wiki::{NewWikiMemo, WikiMemo},
 };
 use hub_ui::{
-    ActiveStyle, Button, Card, Choice, Field, Icon, Kind, Notice, PAGE_WIDTH, Picked, StyledText, Tone, Toolbar,
-    screen, smooth,
+    ActiveStyle, Button, Card, Choice, Coming, Field, Icon, Kind, Notice, PAGE_WIDTH, Picked, Scrolls, StyledText,
+    Tone, Toolbar, screen, smooth,
 };
 use uuid::Uuid;
 
@@ -92,6 +92,7 @@ impl Memories {
     /// Fetches the newest ones, or those that are older than `before`.
     fn load(&mut self, before: Option<Uuid>, cx: &mut Context<Self>) {
         self.is_loading = true;
+        let coming = self.memos.ready().is_none().then(|| Coming::new(cx));
         let (session, which) = (Account::session(cx), self.which);
         let answer = online(cx, async move {
             match which {
@@ -102,7 +103,7 @@ impl Memories {
         });
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
-            this.update(cx, |this, cx| {
+            let _ = this.update(cx, |this, cx| {
                 if this.which != which {
                     return;
                 }
@@ -131,7 +132,8 @@ impl Memories {
                     this.load(memos.last().map(|last| last.id), cx);
                 }
                 cx.notify();
-            })
+            });
+            drop(coming);
         })
         .detach();
     }
@@ -349,7 +351,7 @@ impl Render for Memories {
         let content = div()
             .id("wiki-memories")
             .size_full()
-            .overflow_y_scroll()
+            .scrolls()
             .track_scroll(&self.scroll)
             .px(px(28.))
             .pt(px(18.))

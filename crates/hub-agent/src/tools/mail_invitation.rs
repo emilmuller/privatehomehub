@@ -9,7 +9,7 @@ use serde::Deserialize;
 use uuid::Uuid;
 
 use super::{
-    Failure, Job, Output, Request, Work, first_words, is_helper,
+    Failure, Job, Output, Request, Sent, Work, first_words, is_helper,
     mail::{get, may_send, post},
 };
 use crate::{books::Talk, secrecy::Secrecy, unasked::Back};
@@ -62,15 +62,23 @@ pub(super) fn show(one: &Invitation) -> String {
             None => "waits for an answer, which answer_invitation gives".to_owned(),
             Some(answer) => format!("the person said {}", answer.name().to_lowercase()),
         },
-        InvitationState::Offers if one.event.is_some() => "it is in their calendar, and nobody asks for an answer".into(),
-        InvitationState::Offers => "nobody asks for an answer. answer_invitation with yes adds it to their calendar".into(),
+        InvitationState::Offers if one.event.is_some() => {
+            "it is in their calendar, and nobody asks for an answer".into()
+        }
+        InvitationState::Offers => {
+            "nobody asks for an answer. answer_invitation with yes adds it to their calendar".into()
+        }
         InvitationState::Cancelled => "it was cancelled".into(),
         InvitationState::Outdated => "a later mail says something else about it".into(),
         InvitationState::Over => "it is over".into(),
     };
     let mut lines = vec![
         format!("Event: “{}”, {state}", first_words(&one.details.title, 200)),
-        format!("When: {}{}", told(&one.when), one.was.iter().map(|was| format!(", moved from {}", told(was))).collect::<String>()),
+        format!(
+            "When: {}{}",
+            told(&one.when),
+            one.was.iter().map(|was| format!(", moved from {}", told(was))).collect::<String>()
+        ),
     ];
     lines.extend(one.repeats.iter().map(|repeats| format!("Repeats: {repeats}")));
     if !one.details.location.trim().is_empty() {
@@ -172,6 +180,13 @@ impl Job for SayWhetherTheyCome {
         let lines: Vec<_> = lines.iter().map(|line| line.split_whitespace().collect::<Vec<_>>().join(" ")).collect();
         let details = format!("{}\n\n{}", lines.join("\n"), input.note.trim());
         Ok(Some(Request { question, details, keys: vec![], can_always: false, always: None }))
+    }
+
+    async fn sent(work: &Work, input: &Self::Input) -> Result<Vec<Sent>, Failure> {
+        let (one, _) = find(work, input.mail).await?;
+        let to = one.from.filter(|_| one.state == InvitationState::Asks);
+        let what = format!("{} to “{}”", Answer::from(input.answer).name(), first_words(&one.details.title, 100));
+        Ok(to.into_iter().map(|to| Sent { to: to.address, what: what.clone() }).collect())
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {

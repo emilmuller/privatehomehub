@@ -29,7 +29,7 @@ pub use routes::{AREA, outside_router, router};
 use futures::future::try_join_all;
 use hub_accounts::Accounts;
 use hub_dates::{DateError, catalogue, holidays, read::KnownPerson};
-use hub_home::{Home, HomeError, Preview, PrivateHomes};
+use hub_home::{Doer, Home, HomeError, Preview, PrivateHomes};
 use hub_homes::{Homes, HomesError};
 use hub_internet::Internet;
 use hub_live::Live;
@@ -245,8 +245,8 @@ impl Calendars {
     pub async fn calendars(&self, viewer: Viewer) -> Result<Vec<Calendar>> {
         let stores = self.stores(viewer).await?;
         let (offers, silent) = self.providers.about(viewer).await;
-        // They are there from then on, whatever is shown to whoever asks first.
-        Preview::none(take_offers(&stores, &offers)).await?;
+        // They are there from then on, whatever is shown to whoever asks first, who has nothing to do with it either.
+        Doer::nobody(Preview::none(Box::pin(take_offers(&stores, &offers)))).await?;
         let mut calendars = stores.calendars().await?;
         // What filled it is gone, such as a screen that somebody deleted. It comes back together with that.
         calendars.retain(|calendar| match &calendar.details.content {

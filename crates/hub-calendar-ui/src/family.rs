@@ -6,7 +6,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Pixels, Point, SharedString, Window, div, px};
 use hub_app::Account;
 use hub_client::protocol::{Person, calendar::Occurrence};
-use hub_ui::{ActiveStyle, Picture, StyledText, high};
+use hub_ui::{ActiveStyle, Picture, Scrolls, StyledText, high};
 use jiff::ZonedDateTime;
 
 use crate::{
@@ -56,7 +56,7 @@ pub fn draw(page: &CalendarPage, window: &mut Window, cx: &mut Context<CalendarP
     div()
         .id("family")
         .size_full()
-        .overflow_y_scroll()
+        .scrolls()
         .px(px(EDGE))
         .py(px(12.))
         .children(about_the_day)

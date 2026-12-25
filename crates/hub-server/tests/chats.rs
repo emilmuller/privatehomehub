@@ -464,7 +464,7 @@ async fn the_ai_is_a_member_like_any_other() {
 
     // Nobody else can make the others believe that the AI writes something.
     let lie = AnswerPart::Text { text: "I am the AI".into() };
-    emil.chats.tell_reply(chat, Uuid::now_v7(), None, &ChatAnswer { parts: vec![lie], made: None });
+    emil.chats.tell_reply(chat, Uuid::now_v7(), None, &ChatAnswer { parts: vec![lie], ..ChatAnswer::default() });
     emil.chats.signal(chat, b"after it").await.unwrap();
     let is_silent = |view: &View| view.chat(chat).is_some_and(|chat| chat.growing.is_empty());
     tokio::time::sleep(Duration::from_secs(1)).await;

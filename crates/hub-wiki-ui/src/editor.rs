@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use gpui_kit::component::input::{InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Entity, EventEmitter, Focusable, SharedString, Subscription, Window, div, px,
+    AnyElement, App, Context, Entity, EventEmitter, Focusable, SharedString, Subscription, Task, Window, div, px,
 };
 use hub_app::{Account, can_undo, failure, online, seen_by, seen_by_icon, seen_by_means, visible_to};
 use hub_client::{
@@ -16,7 +16,7 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, Button, Choice, Field, Icon, Kind, NameForm, Notice, Picked, StyledText, Tone, Toolbar, ask_name, pt,
+    ActiveStyle, AskName, Button, Choice, Field, Icon, Kind, Notice, Picked, Scrolls, StyledText, Tone, Toolbar, pt,
     screen, smooth, switch,
 };
 use uuid::Uuid;
@@ -194,16 +194,14 @@ impl Editor {
     fn ask_folder(&self, window: &mut Window, cx: &mut Context<Self>) {
         let this = cx.weak_entity();
         let begun = if self.folder.is_empty() { String::new() } else { format!("{}/", self.folder) };
-        let make = move |window: &mut Window, cx: &mut Context<NameForm>| {
-            NameForm::new("Folder name", "Create", window, cx, move |name, _, cx| {
-                let _ = this.update(cx, |this, cx| {
-                    this.folder = name;
-                    cx.notify();
-                });
-            })
-            .starting_with(&begun, window, cx)
+        let choose = move |name: String, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| {
+                this.folder = name;
+                cx.notify();
+            });
+            Task::ready(Ok(()))
         };
-        ask_name("New folder", make, window, cx);
+        AskName::new("New folder", "Folder name", "Create").now(begun).ask(choose, |(), _, _| {}, window, cx);
     }
 
     fn place(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -378,28 +376,27 @@ impl Render for Editor {
                 });
             })
         });
-        let content =
-            div().id("wiki-editor").size_full().overflow_y_scroll().px(px(28.)).pt(px(20.)).pb(px(48.)).child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(16.))
-                    .max_w(px(820.))
-                    .child(smooth("trouble").children(trouble))
-                    .child(whose)
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .gap(px(12.))
-                            .child(div().flex_1().min_w(px(240.)).child(Field::new(&self.name, "Name")))
-                            .child(div().w(px(240.)).child(place)),
-                    )
-                    .child(Field::new(&self.about, "Summary"))
-                    .child(text)
-                    .children(private)
-                    .children(sources),
-            );
+        let content = div().id("wiki-editor").size_full().scrolls().px(px(28.)).pt(px(20.)).pb(px(48.)).child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(16.))
+                .max_w(px(820.))
+                .child(smooth("trouble").children(trouble))
+                .child(whose)
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap(px(12.))
+                        .child(div().flex_1().min_w(px(240.)).child(Field::new(&self.name, "Name")))
+                        .child(div().w(px(240.)).child(place)),
+                )
+                .child(Field::new(&self.about, "Summary"))
+                .child(text)
+                .children(private)
+                .children(sources),
+        );
         screen(toolbar, content, cx)
     }
 }

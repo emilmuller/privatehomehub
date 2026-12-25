@@ -17,7 +17,7 @@ use hub_app::{DraggedFiles, Loaded, every_minute, go_to_and, keep_in};
 use hub_client::{Source, protocol::Post};
 use hub_ui::{
     ActiveStyle, Card, Icon, Notice, StyledText, Tone, Toolbar, high, motion::Rise, page_width, progress_ring, screen,
-    smooth,
+    smooth, with_bar,
 };
 use uuid::Uuid;
 
@@ -395,7 +395,7 @@ impl Render for Feed {
                 this.composer.update(cx, |composer, cx| composer.add(sources, window, cx));
                 this.go_up(cx);
             }))
-            .child(list(self.list.clone(), rows).size_full())
+            .child(with_bar(list(self.list.clone(), rows).size_full(), &self.list))
             .children(self.news(cx));
         screen(Toolbar::new("Posts"), body, cx)
     }

@@ -184,6 +184,12 @@ pub async fn taken_over(account: &Account, talk: Uuid) -> sqlx::Result<()> {
     go_on(account, talk).await
 }
 
+/// What it noticed at the beginning.
+pub async fn lead(account: &Account, talk: Uuid) -> sqlx::Result<Option<String>> {
+    let lead = "select lead from ideas where conversation_id = $1";
+    sqlx::query_scalar(lead).bind(talk).fetch_optional(&account.books.pool).await
+}
+
 /// Whether this is what came back when somebody pressed the button.
 pub fn is_wanted(output: &str) -> bool {
     output == THEY_WANT_IT

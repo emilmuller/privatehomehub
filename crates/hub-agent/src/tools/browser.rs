@@ -8,7 +8,10 @@ use hub_protocol::ai::ConversationKind;
 use schemars::JsonSchema;
 use serde::Deserialize;
 
-use super::{Failure, Job, Output, Request, Work, web::permission_to_open};
+use super::{
+    Failure, Job, Output, Request, Sent, Work,
+    web::{address, permission_to_open},
+};
 use crate::books::Talk;
 
 const PART: usize = 20_000;
@@ -62,6 +65,10 @@ impl Job for BrowserOpen {
         permission_to_open(work, &input.url).await
     }
 
+    async fn sent(_: &Work, input: &Self::Input) -> Result<Vec<Sent>, Failure> {
+        Ok(vec![address(&input.url)])
+    }
+
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
         let tab = work.account.hub.browsers.tab(work.talk.shown.id).await?;
         let mut tab = tab.lock().await;
@@ -107,12 +114,7 @@ impl Job for BrowserUse {
         let Some(tab) = work.account.hub.browsers.current(work.talk.shown.id).await else { return Ok(None) };
         let address = tab.lock().await.address().await?;
         let host = address.host_str().unwrap_or_default();
-        let typed = input.steps.iter().filter_map(|step| match step {
-            Step::Type { text, .. } => Some(format!("Types: {text}")),
-            Step::Choose { option, .. } => Some(format!("Selects: {option}")),
-            _ => None,
-        });
-        let typed = typed.collect::<Vec<_>>().join("\n");
+        let typed = typed(&input.steps).join("\n");
         Ok(Some(Request {
             keys: vec![format!("web:{host}")],
             question: format!("Use the page on {host}?"),
@@ -126,6 +128,15 @@ impl Job for BrowserUse {
         }))
     }
 
+    async fn sent(work: &Work, input: &Self::Input) -> Result<Vec<Sent>, Failure> {
+        let typed = typed(&input.steps);
+        if typed.is_empty() {
+            return Ok(vec![]);
+        }
+        let address = open(work).await?.lock().await.address().await?;
+        Ok(vec![Sent { to: address.host_str().unwrap_or_default().into(), what: typed.join(", ") }])
+    }
+
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
         let tab = open(work).await?;
         let mut tab = tab.lock().await;
@@ -137,6 +148,16 @@ impl Job for BrowserUse {
             None => Ok(seen),
         }
     }
+}
+
+/// What the website gets to know from these steps, for people.
+fn typed(steps: &[Step]) -> Vec<String> {
+    let typed = steps.iter().filter_map(|step| match step {
+        Step::Type { text, .. } => Some(format!("Types: {text}")),
+        Step::Choose { option, .. } => Some(format!("Selects: {option}")),
+        _ => None,
+    });
+    typed.collect()
 }
 
 #[derive(Deserialize, JsonSchema)]

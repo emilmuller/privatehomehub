@@ -8,8 +8,8 @@ use hub_notice::{Answer, Asked, Lookout};
 use hub_protocol::{
     calendar::When,
     mail::{
-        self, AnswerInvitation, Change, ChangeThreads, FindThreads, Invitation, InvitationState, MailAccess, Party, Place,
-        ThreadLine,
+        self, AnswerInvitation, Change, ChangeThreads, FindThreads, Invitation, InvitationState, MailAccess, Party,
+        Place, ThreadLine,
     },
     notices::{Does, NOTICES, Notice, Press, Pressed, Thing, ThingKind, Weight},
 };
@@ -420,7 +420,10 @@ mod tests {
 
         let moved = Invitation { was: Some(times(28, 18)), when: times(25, 9), ..boat.clone() };
         let said = changed(thread, mail, &moved, &asked());
-        assert_eq!((said.title.as_str(), said.text.as_str()), ("The boat was moved", "Tomorrow at 09:00 instead of Monday at 18:00"));
+        assert_eq!(
+            (said.title.as_str(), said.text.as_str()),
+            ("The boat was moved", "Tomorrow at 09:00 instead of Monday at 18:00")
+        );
         let gone = Invitation { state: InvitationState::Cancelled, ..boat };
         assert_eq!(changed(thread, mail, &gone, &asked()).title, "The boat was cancelled");
     }

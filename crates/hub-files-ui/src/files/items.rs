@@ -8,11 +8,11 @@ use gpui_kit::{
     AnyElement, App, Bounds, ClickEvent, Context, ElementId, Empty, ExternalPaths, MouseButton, MouseDownEvent, Pixels,
     Point, Role, SharedString, Stateful, Window, div, px, uniform_list,
 };
-use hub_app::{DraggedFiles, Loaded, OtherHomes, is_anything_done, undo, words};
+use hub_app::{DraggedFiles, Loaded, OtherHomes, could_not_load, is_anything_done, undo, words};
 use hub_client::protocol::{Audience, File, FileKind, homes::FILES};
 use hub_ui::{
-    ActiveStyle, Edge, Field, FileIcon, Icon, Lasso, Lassoed, Notice, Picked, StyledText, Tone, begin_lasso, home_sign,
-    lasso, open_menu, progress_ring, pull_edge, pulled,
+    ActiveStyle, Edge, Field, FileIcon, Icon, Lasso, Lassoed, Picked, StyledText, begin_lasso, home_sign, lasso,
+    open_menu, progress_ring, pull_edge, pulled, with_bar,
 };
 use uuid::Uuid;
 
@@ -98,7 +98,7 @@ impl Explorer {
         let files = match &self.shown {
             Loaded::Ready(files) => files.clone(),
             Loaded::Failed(words) => {
-                let notice = Notice::new(Tone::Critical, "Couldn't load your files").text(words.clone());
+                let notice = could_not_load("Couldn't load your files", words.clone());
                 return div().p(px(16.)).child(notice).into_any_element();
             }
             Loaded::Loading => {
@@ -133,7 +133,7 @@ impl Explorer {
             .min_h_0()
             .mt(px(if details { 4. } else { 12. }))
             .overflow_hidden()
-            .child(list)
+            .child(with_bar(list, &self.scroll))
             .children(lasso(self.lasso.as_ref(), cx));
         div().size_full().flex().flex_col().children(head).child(area).into_any_element()
     }

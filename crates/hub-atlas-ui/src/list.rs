@@ -7,8 +7,8 @@ use hub_calendar_ui::{open_event, when};
 use hub_client::protocol::{Audience, MapPlace};
 use hub_map::Spot;
 use hub_ui::{
-    ActiveStyle, Button, Choice, Edge, Field, Icon, Kind, Notice, Picked, Side, StyledText, Tone, menu, progress_ring,
-    region, side, side_heading, side_item, side_title, switch,
+    ActiveStyle, Button, Choice, Edge, Field, Icon, Kind, Notice, Picked, Scrolls, Side, StyledText, Tone, menu,
+    progress_ring, region, side, side_heading, side_item, side_title, switch,
 };
 use jiff::ZonedDateTime;
 
@@ -37,7 +37,7 @@ impl MapPage {
                 .flex_col()
                 .flex_1()
                 .min_h_0()
-                .overflow_y_scroll()
+                .scrolls()
                 .gap(px(10.))
                 .px(AROUND)
                 .pb(px(14.))
