@@ -3,6 +3,7 @@
 use std::fmt::Write as _;
 
 use hub_protocol::{
+    Audience,
     ai::SkillName,
     wiki::{WikiPage, WikiSource},
 };
@@ -17,6 +18,7 @@ use crate::{
     account::Account,
     clock,
     knowledge::{self, Shelf},
+    secrecy::Secrecy,
     skills,
 };
 
@@ -30,7 +32,7 @@ const MOST_EDITS: u32 = 30;
 pub struct ReadInput {
     /// The name of a page of the wiki, or of a skill.
     name: String,
-    /// Also shows what comes from private conversations, which makes this conversation private.
+    /// Also shows what comes from private conversations and from groups, which makes this conversation private.
     #[serde(default)]
     private: bool,
     /// True to see what was changed when and why, instead of the page.
@@ -57,9 +59,10 @@ impl Job for ReadPage {
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
         let account = &work.account;
         let zone = account.zone().await?;
-        let is_private = is_private(work, &input);
+        let sees = sees(work, &input);
+        let mut secrecy = Secrecy::Open;
         let mut texts = Vec::new();
-        for shelf in account.shelves(is_private).await? {
+        for shelf in account.shelves(&sees).await? {
             let page = match shelf.wiki.page_called(&input.name, shelf.sight).await {
                 Ok(page) => page,
                 Err(WikiError::NotFound) => continue,
@@ -70,17 +73,23 @@ impl Job for ReadPage {
                 false => shown(account, &shelf, &page, &zone).await,
             };
             texts.push(text);
+            secrecy = secrecy.and(match shelf.audience {
+                // Of the person's own, there is what everyone may hear of.
+                Audience::Private => (shelf.sight == Sight::All).into(),
+                audience => audience.into(),
+            });
         }
-        if let Some((text, private)) = skill(work, &input, &zone).await? {
-            if private {
-                work.mark_private().await?;
-            }
+        if let Some(text) = skill(work, &input, &sees, &zone).await? {
             texts.push(text);
+            secrecy = secrecy.and((sees == Secrecy::Own).into());
         }
         if texts.is_empty() {
-            let hidden = account.own_shelf(true).await?.wiki.page_called(&input.name, Sight::All).await.is_ok();
+            let mut hidden = false;
+            for shelf in account.shelves(&Secrecy::Own).await? {
+                hidden |= shelf.wiki.page_called(&input.name, shelf.sight).await.is_ok();
+            }
             return Err(Failure(match hidden {
-                true => "This page comes from private conversations. Set private to read it".into(),
+                true => "This page isn't for everyone at home. Set private to read it".into(),
                 false => format!("There is no page called “{}”. search finds all of them", input.name),
             }));
         }
@@ -89,13 +98,13 @@ impl Job for ReadPage {
         let parts = parts(&text);
         let part = parts.get(number - 1).ok_or_else(|| Failure(format!("There are only {} parts", parts.len())))?;
         let note = if parts.len() > 1 { format!("[Part {number} of {}]\n", parts.len()) } else { String::new() };
-        Ok(Output { text: format!("{note}{part}"), private: is_private })
+        Ok(Output::new(format!("{note}{part}"), secrecy))
     }
 }
 
-/// What was said openly is put in order apart from the rest.
-fn is_private(work: &Work, input: &ReadInput) -> bool {
-    work.is_private() || input.private && !work.is_tidying()
+/// What it may look at. What was said openly is put in order apart from the rest.
+fn sees(work: &Work, input: &ReadInput) -> Secrecy {
+    if input.private && !work.is_tidying() { Secrecy::Own } else { work.secrecy() }
 }
 
 /// Cut between two lines.
@@ -195,18 +204,16 @@ async fn history(shelf: &Shelf, page: &WikiPage, zone: &TimeZone) -> hub_wiki::R
     Ok(format!("“{}” ({})\n{}", page.card.name, shelf.whose(), lines.join("\n")))
 }
 
-/// One of the skills, and whether it is private.
-async fn skill(work: &Work, input: &ReadInput, zone: &TimeZone) -> Result<Option<(String, bool)>, Failure> {
+/// One of the skills.
+async fn skill(work: &Work, input: &ReadInput, sees: &Secrecy, zone: &TimeZone) -> Result<Option<String>, Failure> {
     let account = &work.account;
-    let is_private = is_private(work, input);
+    let is_private = *sees == Secrecy::Own;
     let known = skills::list(account).await?;
     let is_meant = |name: &str| name.to_lowercase() == input.name.trim().to_lowercase();
     let seen = skills::seen(&known, is_private, is_private);
     let skill = seen.into_iter().find(|skill| is_meant(&skill.name));
     if !input.history {
-        return Ok(
-            skill.map(|skill| (format!("Your skill “{}”: {}\n\n{}", skill.name, skill.about, skill.text), false))
-        );
+        return Ok(skill.map(|skill| format!("Your skill “{}”: {}\n\n{}", skill.name, skill.about, skill.text)));
     }
     let mut text = String::new();
     for (shared, private) in [(false, false), (false, true), (true, false)] {
@@ -219,7 +226,7 @@ async fn skill(work: &Work, input: &ReadInput, zone: &TimeZone) -> Result<Option
             let _ = write!(text, "{id} ({owner}{removed}, {at}): {}\n{}\n\n", version.why, skill.text);
         }
     }
-    Ok((!text.is_empty()).then_some((text, false)))
+    Ok((!text.is_empty()).then_some(text))
 }
 
 /// The entities of the home that have one of these names. A page is as good without them.
@@ -236,9 +243,9 @@ pub async fn known_things(account: &Account, names: &[String]) -> Vec<(Uuid, Str
 pub struct WriteInput {
     /// Short and lasting, such as "Emma", "The car" or "Summer 2027". Makes the page if there is none.
     name: String,
-    /// True for the page that everybody at home reads. Otherwise it is only for whoever you work for.
+    /// Whose page it is: home for the one that everyone at home reads. Only for whoever you work for when left out.
     #[serde(default)]
-    for_everybody: bool,
+    visible_to: Option<super::Place>,
     /// Where it belongs, such as "People" or "House/Kitchen". Every new page needs one, and another one moves a page.
     #[serde(default)]
     folder: Option<String>,
@@ -334,25 +341,31 @@ impl Job for WritePage {
     }
 
     async fn permission(work: &Work, input: &Self::Input) -> Result<Option<Request>, Failure> {
-        if !input.for_everybody || work.account.is_the_whole_home() {
-            return Ok(None);
-        }
+        let spot = match &input.visible_to {
+            Some(place) if !work.account.is_the_whole_home() => place.find(&work.account).await?,
+            _ => return Ok(None),
+        };
         let mut details: Vec<&str> = input.about.iter().map(|about| about.text.as_str()).collect();
         details.extend(input.steps.iter().map(|step| step.text.as_str()));
         details.push(&input.why);
-        let question = format!("Edit the page “{}”, which everyone at home can read?", input.name);
-        Ok(sharing(work, &question, details.join("\n")))
+        let question = |who: &str| format!("Edit the page “{}”, which {who} can read?", input.name);
+        sharing(work, &[spot], question, details.join("\n")).await
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
         let account = &work.account;
         let own = account.own_shelf(work.is_private()).await?;
-        if input.for_everybody && !own.is_of_the_home && work.is_tidying() {
+        let place = match input.visible_to {
+            Some(place) if own.audience != Audience::Home => place.find(account).await?,
+            _ => own.audience.into(),
+        };
+        if place != own.audience.into() && work.is_tidying() {
             return Err(Failure("While tidying up you only change pages of this wiki".into()));
         }
-        let shelf = match input.for_everybody && !own.is_of_the_home {
-            true => account.shelf_of_the_home().ok_or_else(|| Failure("Someone here does not live here".into()))?,
-            false => own,
+        let shelf = match place.made(account).await? {
+            audience if audience == own.audience => own,
+            Audience::Circle(group) => account.shelf_of_a_group(group).await?,
+            _ => account.shelf_of_the_home().ok_or_else(|| Failure("Someone here does not live here".into()))?,
         };
         let known = match shelf.wiki.page_called(&input.name, shelf.sight).await {
             Ok(page) => Some(page.card.id),
@@ -414,7 +427,8 @@ impl Job for WritePage {
         for note in written.notes {
             let _ = write!(text, "\nLook at this once more: {note}.");
         }
-        Ok(text.into())
+        // In a page that has private lines as well, the numbers and doubts can say something about them.
+        Ok(Output::new(text, shelf.is_private))
     }
 }
 

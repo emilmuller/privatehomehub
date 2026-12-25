@@ -5,10 +5,7 @@ use std::collections::{HashMap, HashSet};
 use hub_search::{Key, Thing};
 use uuid::Uuid;
 
-use crate::{
-    Audience, HIDDEN, Index, Reader, Source,
-    source::{is_private, mark},
-};
+use crate::{Audience, HIDDEN, Index, Reader, Source, source::is_private};
 
 impl Index {
     /// The whole of these things as they are now, for whoever may see them. The others are missing.
@@ -20,7 +17,7 @@ impl Index {
             for audience in &audiences {
                 let read = source.read(*audience, &ids).await?;
                 things.extend(read.into_iter().map(|mut thing| {
-                    mark(*audience, &mut thing);
+                    self.label(*audience, &mut thing);
                     (*audience, thing)
                 }));
             }

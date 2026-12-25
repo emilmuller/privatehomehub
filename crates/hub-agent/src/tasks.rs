@@ -24,7 +24,9 @@ use crate::{
     Agents,
     account::Account,
     books::{Books, NewLetter, Origin, Talk, from_word, word},
-    clock, show, timer, tools, unasked,
+    clock,
+    secrecy::Secrecy,
+    show, timer, tools, unasked,
 };
 
 /// So much can be seen of what it did.
@@ -102,7 +104,7 @@ pub async fn add(account: &Arc<Account>, new: NewTask) -> anyhow::Result<Schedul
         account.set_time_zone(&zone).await?;
     }
     let title = tools::first_words(&words, 60);
-    let talk = account.books.new_talk(ConversationKind::Task, None, &title, None, None, false).await?;
+    let talk = account.books.new_talk(ConversationKind::Task, None, &title, None, None, &Secrecy::Open).await?;
     let id: Uuid = sqlx::query_scalar(
         "insert into schedules (conversation_id, title, instructions, words, about, rule, time_zone, enabled, is_ready, own)
          values ($1, $2, '', $3, $4, $5, $6, false, false, true) returning id",
@@ -177,7 +179,7 @@ pub struct Brief<'a> {
     pub words: &'a str,
     pub instructions: &'a str,
     pub model: Option<&'a str>,
-    pub private: bool,
+    pub secrecy: Secrecy,
 }
 
 /// The task does its work, in a conversation of its own that is called `title`. `call` is what started it, if another one of
@@ -189,16 +191,19 @@ pub async fn begin(
     news: &str,
     call: Option<&str>,
 ) -> sqlx::Result<Uuid> {
+    let (earlier, theirs) = earlier(&mut *tx, brief.task).await?;
+    let secrecy = brief.secrecy.clone().and(theirs);
     let talk: Uuid = sqlx::query_scalar(
-        "insert into conversations (kind, parent_id, schedule_id, title, model, project_id, private, call)
-         select 'task', id, $2, $3, $4, project_id, $5, $6 from conversations where id = $1 returning id",
+        "insert into conversations (kind, parent_id, schedule_id, title, model, project_id, private, call, groups)
+         select 'task', id, $2, $3, $4, project_id, $5, $6, $7 from conversations where id = $1 returning id",
     )
     .bind(brief.talk)
     .bind(brief.task)
     .bind(title)
     .bind(brief.model)
-    .bind(brief.private)
+    .bind(!secrecy.is_open())
     .bind(call)
+    .bind(secrecy.groups())
     .fetch_one(&mut *tx)
     .await?;
     let mut text = format!("Its id is {}.", brief.task);
@@ -209,12 +214,12 @@ pub async fn begin(
         text += &format!("\n\nYour instructions:\n{}", brief.instructions.trim());
     }
     text += &format!("\n\nThis time:\n{}", news.trim());
-    let earlier = earlier(&mut *tx, brief.task, talk).await?;
     if !earlier.is_empty() {
         text += &format!("\n\nEarlier times, the latest first:\n{}", earlier.join("\n"));
     }
     let text = show::due(brief.title, &text);
-    let letter = NewLetter { schedule: Some(brief.task), ..NewLetter::notice(Origin::Schedule, text, brief.private) };
+    let notice = NewLetter::notice(Origin::Schedule, text, secrecy == Secrecy::Own);
+    let letter = NewLetter { schedule: Some(brief.task), ..notice };
     Books::post(&mut *tx, talk, &letter).await?;
     Ok(talk)
 }
@@ -227,21 +232,36 @@ pub async fn begun(account: &Arc<Account>, talk: Uuid) -> sqlx::Result<()> {
     Ok(())
 }
 
-async fn earlier(tx: &mut PgConnection, task: Uuid, except: Uuid) -> sqlx::Result<Vec<String>> {
-    let earlier: Vec<(SqlTimestamp, String, bool, String)> = sqlx::query_as(
-        "select c.created_at, c.summary, c.undone, s.time_zone from conversations c join schedules s on s.id = c.schedule_id
-         where c.schedule_id = $1 and c.id <> $2 and c.summary <> '' order by c.created_at desc limit $3",
+/// What it did the last times, and who may know that.
+async fn earlier(tx: &mut PgConnection, task: Uuid) -> sqlx::Result<(Vec<String>, Secrecy)> {
+    let earlier: Vec<EarlierRow> = sqlx::query_as(
+        "select c.created_at, c.summary, c.undone, s.time_zone, c.private, c.groups
+         from conversations c join schedules s on s.id = c.schedule_id
+         where c.schedule_id = $1 and c.summary <> '' order by c.created_at desc limit $2",
     )
     .bind(task)
-    .bind(except)
     .bind(REMEMBERED)
     .fetch_all(tx)
     .await?;
-    let line = |(at, summary, undone, zone): (SqlTimestamp, String, bool, String)| {
-        let undone = if undone { " (they have undone it, so do not do such a thing again)" } else { "" };
-        format!("- {}: {summary}{undone}", clock::written(at.to_jiff(), &clock::zone(&zone)))
-    };
-    Ok(earlier.into_iter().map(line).collect())
+    let mut secrecy = Secrecy::Open;
+    let lines = earlier.into_iter().map(|row| {
+        let undone = if row.undone { " (they have undone it, so do not do such a thing again)" } else { "" };
+        secrecy = std::mem::take(&mut secrecy).and(Secrecy::read(row.private, row.groups));
+        let at = clock::written(row.created_at.to_jiff(), &clock::zone(&row.time_zone));
+        format!("- {at}: {}{undone}", row.summary)
+    });
+    let lines = lines.collect();
+    Ok((lines, secrecy))
+}
+
+#[derive(FromRow)]
+struct EarlierRow {
+    created_at: SqlTimestamp,
+    summary: String,
+    undone: bool,
+    time_zone: String,
+    private: bool,
+    groups: Vec<Uuid>,
 }
 
 /// Whether it has worked much too often since somebody turned it on. Then something is wrong, and it is paused.

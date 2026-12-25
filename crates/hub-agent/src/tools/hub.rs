@@ -1,13 +1,14 @@
 //! Does what people do in the app, see [`deeds`].
 
-use hub_protocol::ai::Area;
+use hub_protocol::{Audience, ai::Area};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Map, Value};
+use uuid::Uuid;
 
 use super::{Failure, Job, Output, Request, Work, cut};
 use crate::{
-    account::WorksFor,
+    account::{Account, WorksFor},
     deeds::{self, Deed, Effect},
 };
 
@@ -63,10 +64,15 @@ impl Job for UseHub {
             Effect::Shared => work.is_private(),
             Effect::Final => true,
         };
-        Ok(asks.then(|| Request {
-            keys: vec![format!("hub:{}", deed.name)],
+        if !asks {
+            return Ok(None);
+        }
+        // Whoever says yes to showing something to one person has not said yes to showing it to everyone.
+        let to = ["audience", "space"].iter().find_map(|name| input.input.get(*name)?.as_str());
+        Ok(Some(Request {
+            keys: vec![[Some("hub"), Some(deed.name), to].into_iter().flatten().collect::<Vec<_>>().join(":")],
             question: format!("{}?", input.what.trim_end_matches(['.', '?', '!'])),
-            details: details(deed, &input.input),
+            details: details(&work.account, deed, &input.input).await?,
             can_always: false,
             always: None,
         }))
@@ -85,16 +91,27 @@ impl Job for UseHub {
         }
         let answer = deed.shorten.map_or_else(|| answer.clone(), |shorten| shorten(answer.clone()));
         let text = if answer.is_null() && deed.effect != Effect::Looks { "Done.".into() } else { answer.to_string() };
-        Ok(Output { text: cut(&text, LONGEST_ANSWER), private: deed.private })
+        Ok(Output::new(cut(&text, LONGEST_ANSWER), deed.private))
     }
 }
 
 /// What exactly would happen, for whoever has to say yes. The AI wrote the question, and the hub writes this.
-fn details(deed: &Deed, input: &Map<String, Value>) -> String {
+async fn details(account: &Account, deed: &Deed, input: &Map<String, Value>) -> Result<String, Failure> {
+    let (people, groups) = (account.home.home.people().await?, account.groups.names().await?);
+    // An id says nothing to them.
+    let named = |text: &str| {
+        let id: Uuid = text.parse().ok()?;
+        let person = people.iter().find(|person| person.id == id).map(|person| person.name.clone());
+        person.or_else(|| groups.all().iter().any(|group| group.id == id).then(|| groups.who(Audience::Circle(id))))
+    };
     let mut lines = vec![format!("{} ({})", deed.about, deed.name)];
-    lines.extend(input.iter().map(|(name, value)| match value.as_str() {
-        Some(text) => format!("{name}: {text}"),
-        None => format!("{name}: {value}"),
+    lines.extend(input.iter().map(|(name, value)| {
+        let texts: Option<Vec<String>> = match value {
+            Value::String(text) => Some(vec![named(text).unwrap_or_else(|| text.clone())]),
+            Value::Array(all) => all.iter().map(|one| named(one.as_str()?)).collect(),
+            _ => None,
+        };
+        format!("{name}: {}", texts.map_or_else(|| value.to_string(), |texts| texts.join(", ")))
     }));
-    lines.join("\n")
+    Ok(lines.join("\n"))
 }

@@ -17,7 +17,7 @@ use serde_json::Value;
 use sqlx::{AssertSqlSafe, FromRow, PgConnection, PgExecutor, PgPool, types::Json};
 use uuid::Uuid;
 
-use crate::tools;
+use crate::{secrecy::Secrecy, tools};
 
 type Result<T> = sqlx::Result<T>;
 
@@ -144,7 +144,8 @@ pub struct Entry {
 pub struct Talk {
     pub shown: Conversation,
     pub head: Option<Uuid>,
-    pub private: bool,
+    /// Who may know everything that is in it.
+    pub secrecy: Secrecy,
     /// Whether everything that its task sends to someone waits for a yes, also where that is allowed for good.
     pub asks_first: bool,
     /// The kinds of things that its task is about.
@@ -174,6 +175,7 @@ struct TalkRow {
     problem: Option<String>,
     head_id: Option<Uuid>,
     private: bool,
+    groups: Vec<Uuid>,
     archived: bool,
     created_at: SqlTimestamp,
     updated_at: SqlTimestamp,
@@ -201,7 +203,7 @@ impl From<TalkRow> for Talk {
                 updated_at: row.updated_at.to_jiff(),
             },
             head: row.head_id,
-            private: row.private,
+            secrecy: Secrecy::read(row.private, row.groups),
             asks_first: row.asks_first,
             about: row.about,
         }
@@ -314,6 +316,7 @@ pub struct Letter {
     /// The AI hears it when it goes on, but does not begin to work because of it.
     pub quiet: bool,
     pub replaces: Option<Uuid>,
+    /// It says something that only the person may know.
     pub private: bool,
 }
 
@@ -337,6 +340,7 @@ pub struct NewLetter {
     pub quiet: bool,
     pub replaces: Option<Uuid>,
     pub schedule: Option<Uuid>,
+    /// It says something that only the person may know.
     pub private: bool,
 }
 
@@ -380,6 +384,26 @@ pub struct Look {
     pub path: Vec<Entry>,
     pub calls: Vec<StoredCall>,
     pub letters: Vec<Letter>,
+}
+
+/// See [`Books::mark`]. It adds to what is there, because helpers and letters do the same at any time.
+pub async fn mark(connection: &mut PgConnection, id: Uuid, secrecy: &Secrecy) -> Result<()> {
+    let groups = match secrecy {
+        Secrecy::Open => return Ok(()),
+        Secrecy::Groups(_) => Some(secrecy.groups()),
+        Secrecy::Own => None,
+    };
+    sqlx::query(
+        "update conversations set private = true, groups = case
+             when $2::uuid[] is null or private and groups = '{}' then '{}'
+             else array(select distinct one from unnest(groups || $2) one) end
+         where id = $1",
+    )
+    .bind(id)
+    .bind(groups)
+    .execute(connection)
+    .await?;
+    Ok(())
 }
 
 /// Conversations as [`TalkRow`]s, with the folder of their project. What is done by itself has the whole hub instead of
@@ -467,18 +491,19 @@ impl Books {
         title: &str,
         model: Option<&str>,
         project: Option<Uuid>,
-        private: bool,
+        secrecy: &Secrecy,
     ) -> Result<Talk> {
         let id = sqlx::query_scalar(
-            "insert into conversations (kind, parent_id, title, model, project_id, private)
-             values ($1, $2, $3, $4, $5, $6) returning id",
+            "insert into conversations (kind, parent_id, title, model, project_id, private, groups)
+             values ($1, $2, $3, $4, $5, $6, $7) returning id",
         )
         .bind(word(kind))
         .bind(parent.map(|parent| parent.shown.id))
         .bind(title)
         .bind(model)
         .bind(project)
-        .bind(private)
+        .bind(!secrecy.is_open())
+        .bind(secrecy.groups())
         .fetch_one(&self.pool)
         .await?;
         self.talk(id).await?.ok_or(sqlx::Error::RowNotFound)
@@ -500,10 +525,9 @@ impl Books {
         self.talk(id).await?.ok_or(sqlx::Error::RowNotFound)
     }
 
-    /// From now on the conversation contains something private.
-    pub async fn mark_private(&self, id: Uuid) -> Result<()> {
-        sqlx::query("update conversations set private = true where id = $1").bind(id).execute(&self.pool).await?;
-        Ok(())
+    /// From now on the conversation contains something with this secrecy, too.
+    pub async fn mark(&self, id: Uuid, secrecy: &Secrecy) -> Result<()> {
+        mark(&mut *self.pool.acquire().await?, id, secrecy).await
     }
 
     // Entries

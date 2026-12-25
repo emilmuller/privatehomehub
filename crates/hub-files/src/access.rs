@@ -54,7 +54,8 @@ impl Viewer {
         self.sees.iter().map(|one| one.id).collect()
     }
 
-    pub(crate) fn spaces(&self) -> impl Iterator<Item = (Audience, Uuid)> {
+    /// Every audience whose files they see, with its id: the family, themselves, and each group that they are in.
+    pub fn spaces(&self) -> impl Iterator<Item = (Audience, Uuid)> {
         self.sees.iter().map(|one| (one.space, one.id))
     }
 

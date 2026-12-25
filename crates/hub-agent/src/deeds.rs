@@ -118,6 +118,32 @@ pub static DEEDS: &[Deed] = &[
     )
     .open(),
     deed("people.remove", "DELETE", "/people/{id}", Final, "{ id }", "Only for someone without an account.").open(),
+    deed(
+        "groups.list",
+        "GET",
+        "/circles",
+        Looks,
+        "",
+        "The groups that this person shares something with, with their ids. What is in one is seen by all of them, and the \
+         others at home cannot tell that it exists.",
+    ),
+    deed(
+        "groups.add",
+        "POST",
+        "/circles",
+        Mine,
+        "{ name?: string, people: ids of the others, from people.list }",
+        "The group for exactly these people, or a new one with a name, whose people can change later. Nobody sees anything \
+         because of it until something is put into it.",
+    ),
+    deed(
+        "groups.change",
+        "PUT",
+        "/circles/{id}",
+        Final,
+        "{ id, name: string, people: ids of everyone in it from then on }",
+        "Renames a group, or changes who is in it. Whoever comes in sees everything that is there already.",
+    ),
     deed("assistant.rename", "PUT", "/assistant/name", Shared, "{ name: string }", "What the whole family calls you.")
         .open(),
     // The app itself
@@ -202,7 +228,7 @@ pub static DEEDS: &[Deed] = &[
         "POST",
         "/calendars",
         Shared,
-        "{ audience: \"home\" | \"private\", name: string, description?: string, color: \"#3F7AE0\", icon?: one emoji, content?: \
+        "{ audience: \"home\" | \"private\" | id of a group from groups.list, name: string, description?: string, color: \"#3F7AE0\", icon?: one emoji, content?: \
          { type: \"events\" } | { type: \"followed\", address: string } | { type: \"combined\", calendars: id[] } | \
          { type: \"special_days\", days: id[] } | { type: \"holidays\", country?: \"NO\", region?: string } }",
         "Undo it with calendars.delete.",
@@ -220,8 +246,8 @@ pub static DEEDS: &[Deed] = &[
         "POST",
         "/calendars/{id}/share",
         Shared,
-        "{ id, audience: \"home\" | \"private\" }",
-        "Shows a calendar with all its events to the family, or keeps it to the person again.",
+        "{ id, audience: \"home\" | \"private\" | id of a group from groups.list }",
+        "Shows a calendar with all its events to the family or to a group, or keeps it to the person again.",
     ),
     deed("calendars.delete", "DELETE", "/calendars/{id}", Final, "{ id }", "With all events in it."),
     // What the hub noticed
@@ -346,7 +372,7 @@ pub static DEEDS: &[Deed] = &[
         "PUT",
         "/photos/order/spaces",
         Shared,
-        "{ space: \"household\" | \"private\", on: boolean }",
+        "{ space: \"home\" | \"private\" | id of a group from groups.list, on: boolean }",
         "Turns on or off that the hub makes albums, finds the best of nearly equal photos, and sets screenshots and \
          papers apart. What it did stays.",
     ),

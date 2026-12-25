@@ -394,12 +394,15 @@ async fn facts(account: &Account, now: Timestamp) -> anyhow::Result<String> {
     let agenda = tools::coming_up(account, today, soon, later).await;
     let [agenda, after] = agenda.unwrap_or_else(|problem| [problem.0, String::new()]);
     let mut dates = Vec::new();
-    let homes = match account.works_for {
+    let mut homes = match account.works_for {
         // There is only one for whoever works for everyone.
-        WorksFor::Home => vec![&account.home.home],
-        _ => vec![&account.home.home, &account.private.home],
+        WorksFor::Home => vec![account.home.home.clone()],
+        _ => vec![account.home.home.clone(), account.private.home.clone()],
     };
-    for home in homes {
+    for group in account.groups.all() {
+        homes.push(account.groups.open(group.id).await?.home);
+    }
+    for home in &homes {
         // What is in the calendar is known already.
         dates.extend(hub_index::ahead(home, (today, later), &zone, &["events"]).await?);
     }

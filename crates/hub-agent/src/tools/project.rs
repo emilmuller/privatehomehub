@@ -5,8 +5,8 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use uuid::Uuid;
 
-use super::{Failure, Job, Output, Request, Work, is_helper, sharing, skill::Edit};
-use crate::{books::Talk, projects};
+use super::{Failure, Job, Output, Request, Spot, Work, is_helper, sharing, skill::Edit};
+use crate::{books::Talk, projects, secrecy::Secrecy};
 
 #[derive(Deserialize, JsonSchema)]
 pub struct LookInput {
@@ -31,14 +31,14 @@ impl Job for LookAtProjects {
         let account = &work.account;
         if let Some(id) = input.project {
             // It names other conversations.
-            return Ok(Output { text: projects::in_full(account, id).await?, private: true });
+            return Ok(Output::new(projects::in_full(account, id).await?, Secrecy::Own));
         }
         let all = account.projects().await?;
         if all.is_empty() {
             return Ok("There are no projects yet.".into());
         }
         let text = all.iter().map(|project| format!("- {}", projects::in_short(project))).collect::<Vec<_>>();
-        Ok(Output { text: text.join("\n"), private: all.iter().any(|project| project.private) })
+        Ok(Output::new(text.join("\n"), all.iter().any(|project| project.private)))
     }
 }
 
@@ -150,7 +150,8 @@ impl Job for SaveProject {
             return Ok(Some(request("Share this project with everyone at home?".into(), details.trim().into())));
         }
         if input.shared.unwrap_or(is_shared) && input.writes() {
-            return Ok(sharing(work, "Update a project that everyone at home can see?", input.details()));
+            let question = |who: &str| format!("Update a project that {who} can see?");
+            return sharing(work, &[Spot::HOME], question, input.details()).await;
         }
         Ok(None)
     }

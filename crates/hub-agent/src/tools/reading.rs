@@ -1,13 +1,13 @@
 //! What is written in the family's documents, scans and photos.
 
 use hub_files::{TextPage, Viewer, passages};
-use hub_protocol::{Audience, File, FileKind};
+use hub_protocol::{File, FileKind};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use uuid::Uuid;
 
 use super::{Failure, Job, Output, Work, first_words};
-use crate::{account::WorksFor, clock};
+use crate::{account::WorksFor, clock, groups::Names};
 
 /// Characters of a document at once.
 const AT_ONCE: usize = 24_000;
@@ -27,7 +27,7 @@ pub(super) async fn viewer(work: &Work) -> Result<Viewer, Failure> {
 }
 
 /// What the AI needs to know to talk about a file and to use it.
-pub(super) fn about(file: &File, zone: &jiff::tz::TimeZone) -> String {
+pub(super) fn about(file: &File, names: &Names, zone: &jiff::tz::TimeZone) -> String {
     let kind = match file.kind {
         FileKind::Photo => "photo",
         FileKind::Video => "video",
@@ -36,8 +36,7 @@ pub(super) fn about(file: &File, zone: &jiff::tz::TimeZone) -> String {
     };
     let whose = match &file.home {
         Some(home) => format!("what the home “{}” shares", home.name),
-        None if file.space == Audience::Private => "private".into(),
-        None => "home".into(),
+        None => names.of(file.space),
     };
     if let Some(within) = &file.within {
         let kind = if file.is_picture() { "picture" } else { kind };
@@ -97,7 +96,8 @@ impl Job for ReadDocument {
         let pages = &read.pages;
         let count = pages.last().map_or(0, |page| page.page);
         let characters: usize = pages.iter().map(|page| page.text.chars().count()).sum();
-        let mut text = format!("# {}, {count} pages, {characters} characters\n", about(&read.file, &zone));
+        let names = work.account.groups.names().await?;
+        let mut text = format!("# {}, {count} pages, {characters} characters\n", about(&read.file, &names, &zone));
         let asks_for_a_part = input.page.is_some() || input.line.is_some() || input.pages.is_some();
         if characters == 0 {
             text += "\nIt contains no readable text.\n";
@@ -119,7 +119,7 @@ impl Job for ReadDocument {
         if read.is_cut {
             text += "\n[It is too long. The end was not read.]";
         }
-        Ok(Output { text, private: read.file.space == Audience::Private })
+        Ok(Output::new(text, read.file.space))
     }
 }
 

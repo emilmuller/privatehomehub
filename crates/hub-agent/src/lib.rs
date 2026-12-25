@@ -15,6 +15,7 @@ mod context;
 mod deeds;
 mod finds;
 mod folder;
+mod groups;
 mod happenings;
 mod hidden;
 mod ideas;
@@ -25,6 +26,7 @@ mod minutes;
 mod post;
 mod projects;
 mod routes;
+mod secrecy;
 mod settings;
 mod show;
 mod skills;
@@ -81,6 +83,7 @@ use uuid::Uuid;
 
 use account::{Account, Space, WorksFor, lock};
 use books::Books;
+use groups::Groups;
 use post::Post;
 use settings::Settings;
 use spending::Spending;
@@ -450,7 +453,8 @@ impl Agents {
             WorksFor::Chat(_) | WorksFor::Home => None,
         };
         let news = self.0.live.listen(id, person);
-        let account = Account::new(works_for, self.0.shared.clone(), books, private, news);
+        let groups = Groups::new(&works_for, self.0.shared.home.home.clone(), self.0.private_homes.clone());
+        let account = Account::new(works_for, self.0.shared.clone(), books, private, groups, news);
         account.load_autonomy().await?;
         account.resume().await?;
         Ok(account)
