@@ -1,7 +1,6 @@
 //! The conversations in one place, and what somebody writes. The search and its filters are above them.
 
 use super::*;
-use crate::when;
 
 impl MailPage {
     /// What the hub needs somebody for, above everything.
@@ -34,6 +33,28 @@ impl MailPage {
         needs.chain(trouble).collect()
     }
 
+    /// Says how long things stay in the trash or among the spam, and offers to delete them all.
+    fn emptying(&self, mailboxes: &[Mailbox], cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (role, name) = match self.place(cx) {
+            Place::Trash => (FolderRole::Trash, "Empty trash"),
+            Place::Spam => (FolderRole::Spam, "Delete all spam"),
+            _ => return None,
+        };
+        self.list.ready().filter(|lines| !lines.is_empty())?;
+        let style = cx.style();
+        let meant = mailboxes.iter().filter(|one| self.mailbox.is_none_or(|id| id == one.id));
+        let empty = Button::new("empty", name)
+            .icon(ERASE)
+            .on_click(cx.listener(move |this, _, window, cx| this.ask_to_empty(role, window, cx)));
+        let line = div()
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .child(div().flex_1().min_w_0().text_caption(&style).child(words::stays(role, meant)))
+            .child(div().flex_none().child(empty));
+        Some(line.into_any_element())
+    }
+
     pub(super) fn list(&self, mailboxes: &[Mailbox], is_alone: bool, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let words = self.words(cx);
@@ -55,7 +76,7 @@ impl MailPage {
             Here::In(place) => words::place(place).0.into(),
             Here::Assistant | Here::Settings(_) => return div().into_any_element(),
         };
-        let is_of_writing = matches!(self.here, Here::Drafts | Here::Scheduled) && words.is_empty();
+        let is_of_writing = self.lists_drafts(cx);
         let filter = (!is_of_writing).then(|| {
             let options = Filter::ALL.map(|filter| {
                 let picked = Picked::from(filter.name()).icon(filter.icon()).chosen(self.filters.contains(&filter));
@@ -95,8 +116,9 @@ impl MailPage {
             _ => None,
         };
         let needs = self.needs(mailboxes, cx);
+        let emptying = self.emptying(mailboxes, cx);
         let content = if is_of_writing {
-            if self.here == Here::Drafts { self.drafts(cx) } else { self.scheduled(cx) }
+            self.drafts(cx)
         } else {
             match self.list.ready().map(Vec::len) {
                 Some(0) if self.filters.contains(&Filter::Unread) && self.filters.len() == 1 && words.is_empty() => {
@@ -124,13 +146,13 @@ impl MailPage {
                     .child(Field::new(&self.search, "Search mail").bare().icon(Icon::Search))
                     .child(smooth("filter-chips").in_gap(px(10.)).children(chips))
                     .children(kinds)
+                    .children(emptying)
                     .child(smooth("mail-needs").in_gap(px(10.)).children(needs)),
             )
             .child(div().flex_1().min_h_0().child(content).rise(("list", self.turn), 0));
         let on_key = cx.listener(|this, key: &ListKey, window, cx| this.on_key(*key, window, cx));
-        let (count, at) = self.rows(cx);
         self.keys
-            .around(div(), Rows::new(count, at), move |key, window, cx| on_key(&key, window, cx))
+            .around(div(), self.rows(cx), move |key, window, cx| on_key(&key, window, cx))
             .size_full()
             .key_context(KEYS)
             .on_action(cx.listener(|this, _: &Next, window, cx| this.step(1, window, cx)))
@@ -138,8 +160,15 @@ impl MailPage {
             .on_action(cx.listener(|this, _: &Archive, window, cx| {
                 this.change(this.meant(cx), Change::Move(FolderRole::Archive), window, cx);
             }))
-            .on_action(cx.listener(|this, _: &Trash, window, cx| {
-                this.change(this.meant(cx), Change::Move(FolderRole::Trash), window, cx);
+            .on_action(cx.listener(|this, _: &Trash, window, cx| this.delete(window, cx)))
+            .on_action(cx.listener(|this, _: &Erase, window, cx| match this.lists_drafts(cx) {
+                true => this.delete_drafts(this.meant_drafts(cx), window, cx),
+                false => this.ask_to_erase(this.meant(cx), window, cx),
+            }))
+            .on_action(cx.listener(|this, _: &Begin, window, cx| {
+                if let [id] = this.meant_drafts(cx)[..] {
+                    this.edit_draft(id, window, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &Spam, window, cx| {
                 this.change(this.meant(cx), Change::Move(FolderRole::Spam), window, cx);
@@ -282,14 +311,8 @@ impl MailPage {
                 },
             ))
         };
-        let is_there = |role| {
-            let here = (self.here, role);
-            matches!(
-                here,
-                (Here::In(Place::Archive), FolderRole::Archive) | (Here::In(Place::Trash), FolderRole::Trash)
-            )
-        };
-        let snooze = (!is_there(FolderRole::Trash)).then(|| {
+        let is_gone = matches!(self.here, Here::In(Place::Trash | Place::Spam));
+        let snooze = (!is_gone).then(|| {
             Button::icon_only(("snooze", id.as_u64_pair().1), Icon::Clock, "Snooze").on_click(cx.listener(
                 move |this, _, window, cx| {
                     cx.stop_propagation();
@@ -297,17 +320,27 @@ impl MailPage {
                 },
             ))
         });
-        let archive = match is_there(FolderRole::Archive) || is_there(FolderRole::Trash) {
-            true => tool("inbox", ENVELOPE, "Move to inbox", Change::Move(FolderRole::Inbox), cx),
-            false => tool("archive", Icon::Archive, "Archive", Change::Move(FolderRole::Archive), cx),
+        let archive = match self.here {
+            Here::In(Place::Spam) => tool("inbox", INBOX, "Not spam", Change::Move(FolderRole::Inbox), cx),
+            Here::In(Place::Archive | Place::Trash) => {
+                tool("inbox", INBOX, "Move to inbox", Change::Move(FolderRole::Inbox), cx)
+            }
+            _ => tool("archive", Icon::Archive, "Archive", Change::Move(FolderRole::Archive), cx),
         };
-        let trash = (!is_there(FolderRole::Trash))
-            .then(|| tool("trash", Icon::Delete, "Move to trash", Change::Move(FolderRole::Trash), cx));
+        let trash = match is_gone {
+            true => Button::icon_only(("erase", id.as_u64_pair().1), ERASE, "Delete permanently").on_click(
+                cx.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    this.ask_to_erase(vec![id], window, cx);
+                }),
+            ),
+            false => tool("trash", Icon::Delete, "Move to trash", Change::Move(FolderRole::Trash), cx),
+        };
         let read = match line.unread {
             true => tool("read", ENVELOPE_OPEN, "Mark as read", Change::Read(true), cx),
             false => tool("unread", ENVELOPE, "Mark as unread", Change::Read(false), cx),
         };
-        let tools = div().flex().child(read).children(snooze).child(archive).children(trash);
+        let tools = div().flex().child(read).children(snooze).child(archive).child(trash);
         // A click on the picture picks it, the way other mail programs do.
         let choose = cx.listener(move |this, _: &ClickEvent, _, cx| {
             cx.stop_propagation();
@@ -339,209 +372,6 @@ impl MailPage {
                 }),
             )
             .into_any_element()
-    }
-
-    fn drafts(&self, cx: &mut Context<Self>) -> AnyElement {
-        let style = cx.style();
-        let c = &style.colors;
-        let drafts: Vec<Draft> = self.post.read(cx).open_drafts().cloned().collect();
-        if drafts.is_empty() {
-            return nothing(("No drafts", "Unsent emails are saved here."), cx);
-        }
-        let now = ZonedDateTime::now();
-        let open = self.writing.as_ref().map(|writing| writing.read(cx).draft.id);
-        let rows = drafts.into_iter().enumerate().map(|(turn, draft)| {
-            let to = match draft.content.to.is_empty() {
-                true => "No recipient".to_owned(),
-                false => format!("To {}", words::people(&draft.content.to, &[])),
-            };
-            let failed = matches!(draft.state, DraftState::Failed { .. });
-            let beginning: String = draft.content.text.split_whitespace().take(24).collect::<Vec<_>>().join(" ");
-            let subject = words::subject(&draft.content.subject);
-            let row = div()
-                .id(draft.id)
-                .flex()
-                .flex_col()
-                .flex_none()
-                .px(px(14.))
-                .py(px(10.))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .child(div().flex_1().min_w_0().truncate().text_body(&style).child(to))
-                        .when(draft.by_ai, |this| this.child(Icon::Assistant.size(px(14.))))
-                        .child(
-                            div()
-                                .flex_none()
-                                .text_caption(&style)
-                                .child(hub_chat_ui::days::short_time(draft.changed_at, &now)),
-                        ),
-                )
-                .child(div().truncate().text_body(&style).child(subject))
-                .child(match failed {
-                    true => div().truncate().text_body(&style).text_color(c.critical).child("Not sent"),
-                    false => div().truncate().text_body(&style).text_color(c.text_secondary).child(beginning),
-                });
-            let is_open = open == Some(draft.id);
-            self.keys
-                .row(row, is_open, cx)
-                .on_click(cx.listener(move |this, _, window, cx| this.write(draft.clone(), false, window, cx)))
-                .rise(("draft", turn), turn)
-                .into_any_element()
-        });
-        let rows: Vec<_> = rows.collect();
-        div()
-            .id("drafts")
-            .track_scroll(self.keys.scroll())
-            .size_full()
-            .scrolls()
-            .px(px(6.))
-            .flex()
-            .flex_col()
-            .gap(px(2.))
-            .children(rows)
-            .into_any_element()
-    }
-
-    /// What goes out at a time that somebody chose, the next one first.
-    fn scheduled(&self, cx: &mut Context<Self>) -> AnyElement {
-        let style = cx.style();
-        let c = &style.colors;
-        let drafts: Vec<(Timestamp, Draft)> =
-            self.post.read(cx).scheduled().into_iter().map(|(at, draft)| (at, draft.clone())).collect();
-        if drafts.is_empty() {
-            return nothing(("No scheduled emails", "Emails you schedule show up here."), cx);
-        }
-        let rows = drafts.into_iter().enumerate().map(|(turn, (at, draft))| {
-            let id = draft.id;
-            let subject = words::subject(&draft.content.subject);
-            let to = format!("To {}", words::people(&draft.content.to, &[]));
-            let this = cx.weak_entity();
-            let options = vec![
-                Picked::from("Edit").icon(Icon::Edit),
-                Picked::from("Change time").icon(Icon::Clock),
-                Picked::from("Send now").icon(Icon::Send),
-                Picked::from("Cancel and keep as a draft").icon(Icon::Close).divided(),
-            ];
-            let more = Button::icon_only(("scheduled-more", turn), Icon::More, "More");
-            let more = menu(("scheduled-menu", turn), more, Anchor::TopRight, options, move |index, window, cx| {
-                let _ = this.update(cx, |this, cx| match index {
-                    0 => this.stop_and_open(id, window, cx),
-                    1 => this.reschedule(id, window, cx),
-                    2 => this.send_scheduled(id, None, cx),
-                    _ => this.stop(id, cx),
-                });
-            });
-            let row = div()
-                .id(id)
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(px(8.))
-                .pl(px(14.))
-                .pr(px(6.))
-                .py(px(10.))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(div().truncate().text_body(&style).child(to))
-                        .child(div().truncate().text_body(&style).child(subject))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(6.))
-                                .text_caption(&style)
-                                .text_color(c.accent_text)
-                                .child(Icon::Clock.size(px(12.)))
-                                .child(when::said_of(at)),
-                        ),
-                )
-                .child(more);
-            to_go_to(row, false, cx)
-                .on_click(cx.listener(move |this, _, window, cx| this.stop_and_open(id, window, cx)))
-                .rise(("scheduled", turn), turn)
-                .into_any_element()
-        });
-        let rows: Vec<_> = rows.collect();
-        div()
-            .id("scheduled")
-            .size_full()
-            .scrolls()
-            .px(px(6.))
-            .flex()
-            .flex_col()
-            .gap(px(2.))
-            .children(rows)
-            .into_any_element()
-    }
-
-    fn reschedule(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
-        let now = when::now();
-        let moments = when::to_send(now);
-        let options = when::options("Send later", &moments, now);
-        let this = cx.weak_entity();
-        let pick = move |index: usize, window: &mut Window, cx: &mut App| {
-            let this = this.clone();
-            let then = move |at, _: &mut Window, cx: &mut App| {
-                let _ = this.update(cx, |this, cx| this.send_scheduled(id, Some(at), cx));
-            };
-            when::picked(&moments, index, "Send later", "Schedule", then, window, cx);
-        };
-        open_menu(window.mouse_position(), options, pick, window, cx);
-    }
-
-    /// Lets it go out at another time, or in a moment.
-    pub(super) fn send_scheduled(&mut self, id: Uuid, at: Option<Timestamp>, cx: &mut Context<Self>) {
-        let remind_at = self.post.read(cx).drafts.iter().find(|draft| draft.id == id).and_then(|draft| draft.remind_at);
-        let how = SendDraft { version: None, at, remind_at };
-        self.about_draft(async move |session| session.send_mail(id, &how).await.map(drop), cx);
-        if at.is_none() {
-            gone("Sending…", async move |session: Session| session.stop_mail(id).await.map(drop), cx);
-        }
-    }
-
-    fn stop(&mut self, id: Uuid, cx: &mut Context<Self>) {
-        self.about_draft(async move |session| session.stop_mail(id).await.map(drop), cx);
-    }
-
-    /// Nothing goes out while somebody still changes it.
-    pub(super) fn stop_and_open(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
-        let session = Account::session(cx);
-        let answer = online(cx, async move { session.stop_mail(id).await });
-        cx.spawn_in(window, async move |this, cx| {
-            let answer = answer.await;
-            this.update_in(cx, |this, window, cx| match answer {
-                Ok(draft) => {
-                    this.here = Here::Drafts;
-                    this.write(draft, false, window, cx);
-                }
-                Err(error) => {
-                    this.trouble = Some(failure(&error, cx));
-                    cx.notify();
-                }
-            })
-        })
-        .detach();
-    }
-
-    fn about_draft<F>(&mut self, call: impl FnOnce(Session) -> F, cx: &mut Context<Self>)
-    where
-        F: Future<Output = Result<(), Error>> + Send + 'static,
-    {
-        let answer = online(cx, call(Account::session(cx)));
-        cx.spawn(async move |this, cx| {
-            if let Err(error) = answer.await {
-                let _ = this.update(cx, |this, cx| {
-                    this.trouble = Some(failure(&error, cx));
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
     }
 }
 

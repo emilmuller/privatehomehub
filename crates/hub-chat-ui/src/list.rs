@@ -358,7 +358,7 @@ impl Page {
         let mark = match (first(ConversationState::Waiting), first(ConversationState::Working)) {
             (Some(_), _) => Some(div().size(px(8.)).rounded_full().bg(c.waiting).into_any_element()),
             (_, Some(_)) => {
-                Some(AssistantIcon::new(("project-light", number), px(12.)).working(true).into_any_element())
+                Some(AssistantIcon::new(("project-light", number), px(14.)).working(true).into_any_element())
             }
             _ => is_new.then(|| div().size(px(8.)).rounded_full().bg(c.accent).into_any_element()),
         };
@@ -471,7 +471,7 @@ impl Page {
         let dot = |color| Some(div().flex_none().size(px(8.)).rounded_full().bg(color).into_any_element());
         let mark = match chat.state {
             ConversationState::Working => {
-                Some(AssistantIcon::new(("light", number), px(12.)).working(true).into_any_element())
+                Some(AssistantIcon::new(("light", number), px(14.)).working(true).into_any_element())
             }
             ConversationState::Waiting => dot(c.waiting),
             ConversationState::Failed => {

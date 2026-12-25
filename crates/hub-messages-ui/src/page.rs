@@ -18,7 +18,7 @@ use hub_client::{
     protocol::HubKey,
 };
 use hub_ui::{
-    ActiveStyle, Button, Edge, Field, Icon, Kind, ListKey, ListKeys, Notice, Portrait, RightClickMenu, Scrolls,
+    ActiveStyle, Button, Edge, Faces, Field, Icon, Kind, ListKey, ListKeys, Notice, Portrait, RightClickMenu, Scrolls,
     StyledText, Tone, Toolbar, Turn, badge, high, menu, motion::Rise, name_and_time, page_width, progress_ring, pt,
     quiet_badge, screen, side, side_title, side_width,
 };
@@ -878,10 +878,11 @@ pub fn write_to(person: Uuid, cx: &mut App) {
 /// Begins a message to somebody, who is at home here or a friend. Whoever writes reads it over and sends it.
 pub fn begin_message(to: Uuid, text: String, cx: &mut App) {
     let Some(address) = address_of(to, cx) else { return };
-    let chats = Chats::of(cx);
-    let chats = chats.read(cx);
-    let lives_here = chats.me().is_some_and(|me| me.home == address.home);
-    let Some(chat) = direct(chats, address).or_else(|| chats.start(&[address], "", "", lives_here)) else { return };
+    let chat = Chats::of(cx).update(cx, |chats, cx| {
+        let lives_here = chats.me().is_some_and(|me| me.home == address.home);
+        direct(chats, address).or_else(|| chats.start(&[address], "", "", lives_here, cx))
+    });
+    let Some(chat) = chat else { return };
     let begin = move |window: &mut Window, cx: &mut App| {
         Messages::of(window, cx).update(cx, |page, cx| {
             page.show(chat, window, cx);
@@ -935,9 +936,13 @@ fn title_of(chat: Uuid, cx: &mut App) -> SharedString {
 fn sign_of(chat: Uuid, cx: &mut App) -> Sign {
     let chats = Chats::of(cx);
     let Some(chat) = chats.read(cx).view().chat(chat) else { return MESSAGES.icon.into() };
+    let name = chat.title.clone().into();
+    if Faces::knows(chat.id, cx) {
+        return Sign::Face { name, person: Some(chat.id) };
+    }
     let mut others = others(chat);
     let person = others.next().filter(|_| others.next().is_none()).and_then(|other| other.person);
-    Sign::Face { name: chat.title.clone().into(), person }
+    Sign::Face { name, person }
 }
 
 /// Shows a chat from anywhere in the app: in its own window if it has one.

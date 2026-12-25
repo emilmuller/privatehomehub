@@ -16,6 +16,7 @@ use crate::{
 use gpui_kit::component::date_picker::{DatePicker, DatePickerState};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::time_field::{HourCycle, TimePrecision};
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Selectable, Sizable};
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -418,6 +419,9 @@ enum Place {
 /// Longer lists scroll.
 const LONGEST: Pixels = px(420.);
 
+/// The small words under an option go on in the next line from here, so that a menu never gets wide.
+const WIDEST: Pixels = px(320.);
+
 #[derive(Clone, Copy)]
 enum Stage {
     /// It counts the menus of the window, so that each one comes out of what opened it, also right after another one.
@@ -465,6 +469,7 @@ fn list_at(
         Place::By { target, wide: true, .. } => target.size.width.max(px(200.)),
         _ => px(210.),
     };
+    let has_notes = options.iter().any(|option| option.note.is_some());
     let up = matches!(place, Place::By { anchor, .. } if goes_up(*anchor));
     let turn = if let Stage::Open(turn) = stage { turn } else { 0 };
     let list = floats(cx).id(("menu-at", turn)).role(Role::Menu).child(
@@ -473,6 +478,7 @@ fn list_at(
             .flex()
             .flex_col()
             .min_w(width)
+            .when(has_notes, |this| this.max_w(WIDEST.max(width)))
             .max_h(LONGEST)
             .scrolls()
             .p(px(5.))
@@ -687,6 +693,7 @@ fn menu_row(
                 .flex()
                 .flex_col()
                 .flex_1()
+                .min_w_0()
                 .child(option.text.clone())
                 .children(option.note.clone().map(|note| div().text_caption(style).child(note))),
         )
@@ -756,6 +763,7 @@ impl RenderOnce for Shown {
 pub struct Segmented {
     id: ElementId,
     options: Vec<SharedString>,
+    notes: Vec<SharedString>,
     selected: usize,
     on_pick: OnPick,
 }
@@ -777,7 +785,13 @@ impl Segmented {
         selected: usize,
         on_pick: impl Fn(usize, &mut Window, &mut App) + 'static,
     ) -> Self {
-        Self { id: id.into(), options, selected, on_pick: Rc::new(on_pick) }
+        Self { id: id.into(), options, notes: Vec::new(), selected, on_pick: Rc::new(on_pick) }
+    }
+
+    /// What each option leads to, in the same order. It shows while the mouse rests on one, before anybody picks it.
+    pub fn notes(mut self, notes: impl IntoIterator<Item = impl Into<SharedString>>) -> Self {
+        self.notes = notes.into_iter().map(Into::into).collect();
+        self
     }
 }
 
@@ -826,7 +840,10 @@ impl RenderOnce for Segmented {
                 .track_focus(&focus.handle)
                 .on_click(move |_: &ClickEvent, window, cx| on_pick(index, window, cx))
                 .child(name.clone())
-                .children(focus.ring(inner, &style));
+                .children(focus.ring(inner, &style))
+                .when_some(self.notes.get(index).cloned(), |this, note| {
+                    this.tooltip(move |window, cx| Tooltip::new(note.clone()).build(window, cx))
+                });
             buttons.push(button.into_any_element());
         }
 

@@ -2,7 +2,10 @@
 
 use uuid::Uuid;
 
-use crate::{CONTACTS, Messages, Result, chats::touch};
+use crate::{
+    CONTACTS, Messages, Result,
+    chats::{hold, touch},
+};
 use hub_live::To;
 
 impl Messages {
@@ -27,6 +30,7 @@ impl Messages {
         .bind(account)
         .fetch_all(&mut *tx)
         .await?;
+        hold(&mut tx, &chats).await?;
         for theirs in [
             "delete from members where home = $1 and account = $2",
             "delete from copy_keys where home = $1 and account = $2",

@@ -1,8 +1,9 @@
 //! One task for each mailbox stays connected to its service, for as long as the hub runs.
 
-use std::{sync::Arc, time::Duration};
+use std::{panic::AssertUnwindSafe, sync::Arc, time::Duration};
 
 use async_imap::extensions::idle::IdleResponse;
+use futures::FutureExt;
 use hub_accounts::Account;
 use hub_protocol::mail::{DRAFTS, DraftState, FolderRole, MAIL, MailboxState};
 use jiff::Timestamp;
@@ -160,6 +161,7 @@ impl Mail {
     /// Mails that waited when the hub was stopped go out now. Of those that were on their way, nobody knows.
     async fn go_on_sending(&self, user: Uuid) -> Result<()> {
         let store = self.store(user).await?;
+        store.let_drafts_go().await?;
         for draft in store.drafts().await? {
             match draft.state {
                 DraftState::Waiting { until } if self.0.setup.era.has_lost(until) => {
@@ -220,7 +222,11 @@ impl Mail {
     async fn keep_up(self, user: Uuid, mailbox: Uuid, signals: Arc<Signals>) {
         let mut failures = 0;
         loop {
-            let Err(stopped) = self.stay(user, mailbox, &signals, &mut failures).await else { return };
+            let stays = AssertUnwindSafe(self.stay(user, mailbox, &signals, &mut failures)).catch_unwind().await;
+            let Err(stopped) = stays.unwrap_or_else(|_| Err(Stopped::Here(MailError::Invalid("it crashed".into()))))
+            else {
+                return;
+            };
             let wait = match stopped {
                 Stopped::Here(MailError::NotFound | MailError::Accounts(hub_accounts::Error::NotFound)) => return,
                 Stopped::There(trouble @ (Trouble::Wrong | Trouble::SignIn(_))) => {

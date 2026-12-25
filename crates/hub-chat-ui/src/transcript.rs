@@ -35,7 +35,7 @@ use hub_client::{
 use hub_elements_ui::{Live, Program, Room, ready, with_figures};
 use hub_papers_ui::Suggestions;
 use hub_ui::{
-    ActiveStyle, AssistantIcon, Button, Coming, DetailRows, Icon, Kind, Notice, Scrolls, Style, StyledText, Tone,
+    ActiveStyle, AssistantIcon, Button, DetailRows, Icon, Kind, Notice, Scrolls, Style, StyledText, Tone,
     dialog_content, high, open_beside, paper, pt, smooth,
 };
 use jiff::Timestamp;
@@ -380,7 +380,6 @@ impl Transcript {
         let ai = Account::session(cx).ai();
         let answer = online(cx, async move { ai.conversation(id).await });
         self.loads += 1;
-        let coming = self.talk.ready().is_none().then(|| Coming::new(cx));
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| {
@@ -408,7 +407,6 @@ impl Transcript {
                 cx.emit(Moved::Loaded);
                 cx.notify();
             });
-            drop(coming);
         })
         .detach();
     }

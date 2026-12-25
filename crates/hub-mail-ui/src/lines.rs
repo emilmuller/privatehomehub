@@ -2,12 +2,12 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, ClickEvent, Context, Div, ElementId, FontWeight, Pixels, Point, Role, SharedString, Stateful, Toggled, Window,
-    div, px,
+    AnyElement, App, ClickEvent, Context, Div, ElementId, FontWeight, Hsla, Pixels, Point, Role, SharedString,
+    Stateful, Toggled, Window, div, px,
 };
 use hub_app::{HomePeople, drag_label};
 use hub_chat_ui::days::short_time;
-use hub_client::protocol::mail::{Label, ThreadLine};
+use hub_client::protocol::mail::{Draft, DraftState, Label, ThreadLine};
 use hub_ui::{ActiveStyle, Avatar, Icon, StyledText, high, pt};
 use jiff::ZonedDateTime;
 use uuid::Uuid;
@@ -18,6 +18,8 @@ use crate::{ENVELOPE, labels, when, words};
 pub const HEIGHT: f32 = 84.;
 /// How much of the words the tools take.
 const TOOLS: f32 = 134.;
+/// A draft has only one.
+const DRAFT_TOOLS: f32 = 38.;
 
 /// Conversations that somebody drags to another place.
 #[derive(Clone)]
@@ -46,7 +48,48 @@ pub struct Look<'a> {
     pub says_to_answer: bool,
 }
 
-/// `choose` picks it as one of several, with a click on its picture.
+/// What a line of the list says, whether it is a conversation or something that somebody writes.
+struct Line {
+    id: Uuid,
+    who: SharedString,
+    /// Whose picture stands in front.
+    face: String,
+    subject: SharedString,
+    about: SharedString,
+    /// Where it says that something went wrong.
+    is_trouble: bool,
+    /// Small signs in front of the time.
+    signs: Vec<AnyElement>,
+    time: Div,
+    /// Labels and states behind the subject.
+    chips: Vec<AnyElement>,
+    is_new: bool,
+    is_chosen: bool,
+    /// What a screen reader says after everything else.
+    ends: &'static str,
+}
+
+/// In this colour, if it has none of its own.
+fn sign(icon: Icon, color: Option<Hsla>) -> AnyElement {
+    let sign = icon.size(px(14.)).flex_none();
+    color.into_iter().fold(sign, |sign, color| sign.text_color(color)).into_any_element()
+}
+
+fn state(words: &'static str, cx: &App) -> AnyElement {
+    let c = &cx.style().colors;
+    div()
+        .flex_none()
+        .px(px(7.))
+        .rounded_full()
+        .bg(c.waiting_background)
+        .text_size(pt(11.))
+        .line_height(pt(17.))
+        .text_color(c.waiting_text)
+        .child(words)
+        .into_any_element()
+}
+
+/// A conversation. `choose` picks it as one of several, with a click on its picture.
 pub fn draw(
     line: &ThreadLine,
     look: &Look,
@@ -57,15 +100,105 @@ pub fn draw(
 ) -> Stateful<Div> {
     let style = cx.style();
     let c = &style.colors;
-    let who = words::people(&line.people, look.mine);
     let face = line.people.iter().rfind(|party| !words::is_mine(party, look.mine)).or(line.people.last());
-    let face = face.map_or_else(String::new, |party| party.called().to_owned());
-    let subject = words::subject(&line.subject);
-    let weight = if line.unread { FontWeight::SEMIBOLD } else { FontWeight::NORMAL };
-    let group = SharedString::from(line.id.to_string());
-    let sign = |icon: Icon| icon.size(px(14.)).flex_none();
-    let about = line.gist.clone().unwrap_or_else(|| line.beginning.clone());
-    let avatar = match look.is_chosen {
+    // When it comes back says more than when it came.
+    let caption = || div().flex_none().text_caption(&style);
+    let time = match line.snoozed_until {
+        Some(until) => caption().text_color(c.accent_text).child(when::said_of(until)),
+        None => caption().child(short_time(line.at, now)),
+    };
+    let state = match line {
+        _ if line.is_back && line.is_answered => Some(state("No reply yet", cx)),
+        _ if line.is_back => Some(state("Snoozed", cx)),
+        _ if line.to_answer && look.says_to_answer => Some(state("Needs reply", cx)),
+        _ => None,
+    };
+    let chips = look.labels.iter().take(2).map(|label| labels::chip(label, cx).into_any_element());
+    let signs = [
+        line.is_doubtful.then(|| sign(Icon::Warning, Some(c.critical))),
+        line.has_files.then(|| sign(Icon::Attach, Some(c.text_tertiary))),
+        line.to_remember.then(|| sign(Icon::Calendar, None)),
+        line.muted.then(|| sign(Icon::Named("mute"), Some(c.text_tertiary))),
+        line.flagged.then(|| sign(Icon::Named("flag"), None)),
+    ];
+    let count = (line.mails > 1).then(|| caption().text_color(c.text_tertiary).child(line.mails.to_string()));
+    let shown = Line {
+        id: line.id,
+        who: words::people(&line.people, look.mine).into(),
+        face: face.map_or_else(String::new, |party| party.called().to_owned()),
+        subject: words::subject(&line.subject),
+        about: line.gist.clone().unwrap_or_else(|| line.beginning.clone()).into(),
+        is_trouble: false,
+        signs: signs.into_iter().flatten().collect(),
+        time,
+        chips: chips.chain(state).collect(),
+        is_new: line.unread,
+        is_chosen: look.is_chosen,
+        ends: if line.is_doubtful { ". Suspicious" } else { "" },
+    };
+    lay(shown, count, tools, TOOLS, choose, cx)
+}
+
+/// Something that somebody writes, or that waits for the time they chose for it.
+pub fn draft(
+    draft: &Draft,
+    is_chosen: bool,
+    now: &ZonedDateTime,
+    tools: impl IntoElement,
+    choose: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> Stateful<Div> {
+    let style = cx.style();
+    let c = &style.colors;
+    let content = &draft.content;
+    let caption = || div().flex_none().text_caption(&style);
+    let time = match draft.state {
+        DraftState::Waiting { until } => caption().text_color(c.accent_text).child(when::said_of(until)),
+        _ => caption().child(short_time(draft.changed_at, now)),
+    };
+    let is_trouble = matches!(draft.state, DraftState::Failed { .. });
+    let about = match &draft.state {
+        DraftState::Failed { reason } => format!("Not sent. {reason}"),
+        _ => hub_format::to_plain(&content.text).split_whitespace().take(24).collect::<Vec<_>>().join(" "),
+    };
+    let signs = [
+        draft.by_ai.then(|| sign(Icon::Assistant, None)),
+        (!draft.files.is_empty()).then(|| sign(Icon::Attach, Some(c.text_tertiary))),
+    ];
+    let shown = Line {
+        id: draft.id,
+        who: match content.to.is_empty() {
+            true => "No recipient".into(),
+            false => format!("To {}", words::people(&content.to, &[])).into(),
+        },
+        face: content.to.first().map_or_else(String::new, |party| party.called().to_owned()),
+        subject: words::subject(&content.subject),
+        about: about.into(),
+        is_trouble,
+        signs: signs.into_iter().flatten().collect(),
+        time,
+        chips: Vec::new(),
+        is_new: false,
+        is_chosen,
+        ends: "",
+    };
+    lay(shown, None, tools, DRAFT_TOOLS, choose, cx)
+}
+
+fn lay(
+    line: Line,
+    count: Option<Div>,
+    tools: impl IntoElement,
+    tools_width: f32,
+    choose: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> Stateful<Div> {
+    let style = cx.style();
+    let c = &style.colors;
+    let Line { id, who, face, subject, about, is_trouble, signs, time, chips, is_new, is_chosen, ends } = line;
+    let weight = if is_new { FontWeight::SEMIBOLD } else { FontWeight::NORMAL };
+    let group = SharedString::from(id.to_string());
+    let avatar = match is_chosen {
         true => div()
             .flex()
             .items_center()
@@ -77,39 +210,17 @@ pub fn draw(
             .into_any_element(),
         false => Avatar::new(face.clone()).of(HomePeople::called(&face, cx)).size(px(36.)).into_any_element(),
     };
-    // When it comes back says more than when it came.
-    let caption = || div().flex_none().text_caption(&style);
-    let time = match line.snoozed_until {
-        Some(until) => caption().text_color(c.accent_text).child(when::said_of(until)),
-        None => caption().child(short_time(line.at, now)),
-    };
-    let state = |words: &'static str| {
-        div()
-            .flex_none()
-            .px(px(7.))
-            .rounded_full()
-            .bg(c.waiting_background)
-            .text_size(pt(11.))
-            .line_height(pt(17.))
-            .text_color(c.waiting_text)
-            .child(words)
-    };
-    let state = match line {
-        _ if line.is_back && line.is_answered => Some(state("No reply yet")),
-        _ if line.is_back => Some(state("Snoozed")),
-        _ if line.to_answer && look.says_to_answer => Some(state("Needs reply")),
-        _ => None,
-    };
-    let chips: Vec<_> = look.labels.iter().take(2).map(|label| labels::chip(label, cx)).collect();
+    let ink = if is_trouble { c.critical } else { c.text_secondary };
     let subject_line =
         || div().flex_1().min_w_0().truncate().text_body(&style).font_weight(weight).child(subject.clone());
-    let about_line = || div().truncate().text_body(&style).text_color(c.text_secondary).child(about.clone());
+    let about_line = || div().truncate().text_body(&style).text_color(ink).child(about.clone());
+    let row = div().id(ElementId::Uuid(id)).group(group.clone()).aria_label(format!("{who}. {subject}. {about}{ends}"));
     let below = div()
         .relative()
         .child(
             div()
                 .group_hover(group.clone(), |this| this.invisible())
-                .child(div().flex().items_center().gap(px(6.)).child(subject_line()).children(chips).children(state))
+                .child(div().flex().items_center().gap(px(6.)).child(subject_line()).children(chips))
                 .child(about_line()),
         )
         // While the pointer is over it, the tools stand there, and the words end before them.
@@ -117,17 +228,13 @@ pub fn draw(
             div()
                 .absolute()
                 .inset_0()
-                .pr(px(TOOLS))
+                .pr(px(tools_width))
                 .invisible()
                 .group_hover(group.clone(), |this| this.visible())
                 .child(div().flex().child(subject_line()))
                 .child(about_line()),
         );
-    let warns = if line.is_doubtful { ". Suspicious" } else { "" };
-    let row = div()
-        .id(ElementId::Uuid(line.id))
-        .group(group.clone())
-        .aria_label(format!("{who}. {subject}. {about}{warns}"))
+    let row = row
         .relative()
         .flex()
         .items_start()
@@ -139,7 +246,7 @@ pub fn draw(
         .pt(px(10.));
     row
         // What is new has the one orange thing in the row.
-        .when(line.unread, |this| {
+        .when(is_new, |this| {
             this.child(div().absolute().left(px(4.)).top(px(24.)).size(px(7.)).rounded_full().bg(c.waiting))
         })
         .child(
@@ -147,13 +254,13 @@ pub fn draw(
                 .id("choose")
                 .role(Role::CheckBox)
                 .aria_label("Select")
-                .aria_toggled(if look.is_chosen { Toggled::True } else { Toggled::False })
+                .aria_toggled(if is_chosen { Toggled::True } else { Toggled::False })
                 .flex_none()
                 .pt(px(1.))
                 .relative()
                 .on_click(choose)
                 .child(avatar)
-                .when(!look.is_chosen, |this| {
+                .when(!is_chosen, |this| {
                     this.child(
                         div()
                             .absolute()
@@ -179,20 +286,8 @@ pub fn draw(
                         .items_center()
                         .gap(px(6.))
                         .child(div().flex_1().min_w_0().truncate().text_body(&style).font_weight(weight).child(who))
-                        .when(line.mails > 1, |this| {
-                            this.child(
-                                div()
-                                    .flex_none()
-                                    .text_caption(&style)
-                                    .text_color(c.text_tertiary)
-                                    .child(line.mails.to_string()),
-                            )
-                        })
-                        .when(line.is_doubtful, |this| this.child(sign(Icon::Warning).text_color(c.critical)))
-                        .when(line.has_files, |this| this.child(sign(Icon::Attach).text_color(c.text_tertiary)))
-                        .when(line.to_remember, |this| this.child(sign(Icon::Calendar)))
-                        .when(line.muted, |this| this.child(sign(Icon::Named("mute")).text_color(c.text_tertiary)))
-                        .when(line.flagged, |this| this.child(sign(Icon::Named("flag"))))
+                        .children(count)
+                        .children(signs)
                         .child(time),
                 )
                 .child(below),

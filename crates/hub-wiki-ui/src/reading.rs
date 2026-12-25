@@ -27,7 +27,7 @@ use hub_elements_ui::{
     look, ready, with_figures,
 };
 use hub_ui::{
-    ActiveStyle, Beside, Button, Coming, Icon, InView, Kind, Notice, Scrolls, StyledText, Tone, Toolbar, high, menu,
+    ActiveStyle, Beside, Button, Icon, InView, Kind, Notice, Scrolls, StyledText, Tone, Toolbar, high, menu,
     motion::{Fades, Rise},
     progress_ring, screen, smooth,
 };
@@ -155,7 +155,6 @@ impl Reading {
 
     fn load(&mut self, cx: &mut Context<Self>) {
         let (session, of, id, then) = (Account::session(cx), self.of, self.id, self.then);
-        let coming = self.laid.ready().is_none().then(|| Coming::new(cx));
         let answer = online(cx, async move {
             let answer = match then {
                 Some(version) => session.wiki_page_then(of, id, version).await,
@@ -178,7 +177,6 @@ impl Reading {
                 None if this.then == then => this.arrived(answer, cx),
                 None => {}
             });
-            drop(coming);
         })
         .detach();
         if self.history.is_some() {
