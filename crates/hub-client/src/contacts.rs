@@ -1,6 +1,6 @@
 use hub_protocol::{
     Audience,
-    contacts::{Contact, Contacts, ImportContacts, ImportedContacts, Introduce, Known, Ways},
+    contacts::{Contact, Contacts, ContactsFile, ImportContacts, ImportedContacts, Introduce, Known, Ways},
 };
 use reqwest::Method;
 use uuid::Uuid;
@@ -35,6 +35,11 @@ impl Session {
     /// The contacts of the family or the private ones, as a file that phones and other services can read.
     pub async fn export_contacts(&self, audience: Audience) -> Result<String, Error> {
         Ok(self.send(Method::GET, &format!("/contacts/export/{audience}"), |request| request).await?.text().await?)
+    }
+
+    /// Who is in a file from a phone or another service, before anybody adds them.
+    pub async fn look_into_contacts(&self, file: &ImportContacts) -> Result<ContactsFile, Error> {
+        self.post("/contacts/look", file).await
     }
 
     /// Reads a file from a phone or another service.

@@ -596,6 +596,11 @@ impl CalendarPage {
         CalendarEditor::open(None, self.known(), window, cx);
     }
 
+    /// Opens the form for a calendar that somebody has the link of.
+    pub fn follow(&self, link: String, window: &mut Window, cx: &mut Context<Self>) {
+        CalendarEditor::open_with_link(link, self.known(), window, cx);
+    }
+
     /// Opens an empty event as soon as that is possible.
     pub fn new_event_soon(&mut self, cx: &mut Context<Self>) {
         self.wanted = Some(Wanted::New);

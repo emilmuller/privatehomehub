@@ -7,7 +7,7 @@ use axum::{
 };
 use hub_protocol::{
     Audience,
-    contacts::{self, Contact, EditContact, ImportContacts, ImportedContacts, Introduce, Known},
+    contacts::{self, Contact, ContactsFile, EditContact, ImportContacts, ImportedContacts, Introduce, Known},
 };
 use hub_web::{ApiError, Body, Gate, SignedIn};
 use serde::Deserialize;
@@ -32,6 +32,7 @@ pub fn router(gate: Gate, contacts: Contacts) -> Router {
         .route("/contacts/{id}", get(one).put(save).delete(remove))
         .route("/contacts/known", put(introduce))
         .route("/contacts/export/{audience}", get(export))
+        .route("/contacts/look", post(look_into).layer(DefaultBodyLimit::max(LARGEST_FILE)))
         .route("/contacts/import", post(import).layer(DefaultBodyLimit::max(LARGEST_FILE)))
         .with_state(RouterState { gate, contacts })
 }
@@ -99,6 +100,10 @@ async fn introduce(
 async fn export(State(contacts): State<Contacts>, me: SignedIn, Path(audience): Path<Audience>) -> Reply<Response> {
     let file = contacts.export((&me).into(), audience).await?;
     Ok(([(header::CONTENT_TYPE, "text/vcard; charset=utf-8")], file).into_response())
+}
+
+async fn look_into(_: SignedIn, Body(file): Body<ImportContacts>) -> Reply<Json<ContactsFile>> {
+    Ok(Json(Contacts::look_into(&file)?))
 }
 
 async fn import(

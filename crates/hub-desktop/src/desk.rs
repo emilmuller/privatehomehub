@@ -16,7 +16,7 @@ use hub_ui::{close_dialogs, scroll_to_place};
 use crate::{
     NAME,
     desktop::{self, Desktop},
-    floating,
+    floating, handing,
     home::front::opened,
     menus,
     pages::CUSTOMIZE,
@@ -194,6 +194,7 @@ pub fn does(ask: Ask, cx: &mut App) {
         Ask::Search => search::open(cx),
         Ask::QuickAdd => quick_add::open(cx),
         Ask::SendTo(files) => send_to::ask(files, cx),
+        Ask::Open(handed) => handing::open(handed, cx),
     };
     when_in(act, cx);
 }
