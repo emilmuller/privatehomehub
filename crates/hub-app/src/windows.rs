@@ -1364,6 +1364,8 @@ impl HubWindow {
             .flex_none()
             .w_full()
             .h(STRIP)
+            // At night the page is hardly brighter than the window, and the tab in front would not stand out.
+            .when(style.dark, |this| this.bg(gpui_kit::black().opacity(0.3)))
             .child(drag_area())
             .child(
                 div()
