@@ -6962,6 +6962,7 @@ dependencies = [
 name = "hub-calendar"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "axum",
  "blake3",
  "calcard",
@@ -6971,6 +6972,7 @@ dependencies = [
  "hub-dav",
  "hub-emoji",
  "hub-home",
+ "hub-homes",
  "hub-internet",
  "hub-live",
  "hub-postgres",
@@ -7366,6 +7368,7 @@ dependencies = [
  "hub-client",
  "hub-local",
  "hub-meaning",
+ "hub-pretend-mail",
  "hub-screens",
  "hub-server",
  "hub-vision",
@@ -7420,11 +7423,13 @@ dependencies = [
  "image",
  "jiff 1.1.1",
  "jiff-sqlx",
+ "percent-encoding",
  "serde",
  "serde_json",
  "sqlx",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-util",
  "tracing",
  "unicode-normalization",
  "uuid",

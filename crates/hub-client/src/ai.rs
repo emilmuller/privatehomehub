@@ -4,7 +4,7 @@ use hub_protocol::{
     ai::{
         AiEvent, AiOffer, AiProvider, AiSettings, AiSpending, AiStatus, AiTrouble, Answer, AutonomySettings, Begun,
         ChatStep, ChooseModel, ComputerCall, ComputerReady, ComputerResult, Content, Conversation, ConversationChange,
-        ConversationDetails, FirstWords, HouseholdAutonomy, Ideas, LookedAround, NewConversation, NewMessage,
+        ConversationDetails, FirstWords, HouseholdAutonomy, Ideas, LookedAround, NewConversation, NewMessage, NewTask,
         Notification, Permission, Queued, Schedule, ScheduleChange, Skill, SkillGoBack, SkillName, SkillVersion,
         Undone,
         computer::{ComputerNews, RunningCommand},
@@ -208,6 +208,16 @@ impl Ai {
 
     pub async fn schedules(&self) -> Result<Vec<Schedule>, Error> {
         self.get("/schedules").await
+    }
+
+    /// Tells the AI what to keep doing. It sets up the task by itself.
+    pub async fn add_task(&self, task: &NewTask) -> Result<Schedule, Error> {
+        self.post("/schedules", task).await
+    }
+
+    /// Undoes what a task did in this conversation.
+    pub async fn undo_run(&self, conversation: Uuid) -> Result<Undone, Error> {
+        self.post(&format!("/conversations/{conversation}/undo"), &()).await
     }
 
     pub async fn change_schedule(&self, id: Uuid, change: &ScheduleChange) -> Result<Schedule, Error> {

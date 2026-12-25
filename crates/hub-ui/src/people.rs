@@ -4,7 +4,7 @@ use gpui_kit::component::Selectable;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, ClickEvent, ElementId, Hsla, ObjectFit, Pixels, Role, SharedString, Window, div, img,
-    linear_color_stop, linear_gradient, px, rgb, transparent_black,
+    linear_color_stop, linear_gradient, px, rgb, transparent_black, white,
 };
 use uuid::Uuid;
 
@@ -159,6 +159,21 @@ const PORTRAITS: [(u32, u32); 12] = [
     (0x98609a, 0x89528b),
     (0x65738c, 0x58667e),
 ];
+
+/// A home as a small sign with a house on it, in a colour of its own.
+pub fn home_sign(name: &str, size: Pixels) -> impl IntoElement + use<> {
+    let (light, deep) = colors_of(name);
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(size)
+        .rounded(size * 0.3)
+        .bg(linear_gradient(150., linear_color_stop(light, 0.), linear_color_stop(deep, 1.)))
+        .text_color(white())
+        .child(Icon::Home.size(size * 0.5).plain())
+}
 
 /// The two colours that stand for a name, light and deep. The same name always gets the same ones.
 pub fn colors_of(name: &str) -> (Hsla, Hsla) {

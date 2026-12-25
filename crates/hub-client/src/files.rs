@@ -399,11 +399,6 @@ impl Session {
         self.get(&format!("/albums/{id}?after={after}")).await
     }
 
-    /// Lets a connected home see the album, or not any more.
-    pub async fn share_album(&self, id: Uuid, home: Uuid, on: bool) -> Result<(), Error> {
-        self.simple(if on { Method::PUT } else { Method::DELETE }, format!("/albums/{id}/homes/{home}")).await
-    }
-
     pub async fn rename_album(&self, id: Uuid, name: &str) -> Result<(), Error> {
         let name = Rename { name: name.to_owned() };
         self.send(Method::PATCH, &format!("/albums/{id}"), |request| request.json(&name)).await.map(drop)

@@ -7,11 +7,12 @@ use std::{collections::HashMap, time::Duration};
 
 use futures::future::BoxFuture;
 use hub_index::{Audience, Key, OUTSIDE, Only, Part, Source, Thing};
+use hub_protocol::homes::ALBUMS;
 use jiff_sqlx::Timestamp;
 use sqlx::{postgres::PgListener, types::Json};
 use uuid::Uuid;
 
-use crate::{Files, Result, elsewhere};
+use crate::{Files, Result};
 
 const NAME: &str = "files";
 /// Where the triggers speak.
@@ -318,7 +319,7 @@ impl Source for Files {
             )
             .bind(ids)
             .bind(audience)
-            .bind(elsewhere::AREA);
+            .bind(ALBUMS);
             Ok(there.fetch_all(&self.0.pool).await?)
         })
     }

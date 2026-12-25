@@ -42,7 +42,8 @@ pub enum Effect {
 pub struct Deed {
     pub name: &'static str,
     pub method: &'static str,
-    /// Names in braces, and those after a question mark, are taken from what the AI gives. `time_zone` is known.
+    /// Names in braces, and those after a question mark, are taken from what the AI gives. The ones in braces are ids, or
+    /// a plain word if they say so, as in `{area:word}`. `time_zone` is known.
     pub path: &'static str,
     /// What it does and how to take it back, for the AI.
     pub about: &'static str,
@@ -587,20 +588,20 @@ pub static DEEDS: &[Deed] = &[
         "Lets someone of this home be found from another one, with name and picture, or not any more.",
     ),
     deed(
-        "photos.share_album",
-        "PUT",
-        "/albums/{album}/homes/{home}",
-        Final,
-        "{ album: string, home: string }",
-        "Lets another home see an album, with everything that is added later, but not where photos were taken. homes.list knows the homes.",
+        "homes.shared_with",
+        "GET",
+        "/shares/{area:word}/{item}",
+        Looks,
+        "{ area: \"calendars\" | \"photos\" | \"files\", item: string /* the id of a calendar, an album, or a folder or file */ }",
+        "Which homes see something, and what they can be allowed to do with it (`ways`).",
     ),
     deed(
-        "photos.stop_sharing_album",
-        "DELETE",
-        "/albums/{album}/homes/{home}",
-        Shared,
-        "{ album: string, home: string }",
-        "Stops sharing an album with another home.",
+        "homes.share",
+        "PUT",
+        "/shares/{area:word}/{item}/homes/{home}",
+        Final,
+        "{ area: \"calendars\" | \"photos\" | \"files\", item: string /* the id of a calendar, an album, or a folder or file */, home: string, access: \"busy\" | \"read\" | \"edit\" }",
+        "Lets another home see something, with everything that is added later, or changes what it may do. \"busy\" is for calendars and says only when there is something. \"edit\" lets everyone there change it too. Where photos were taken is never shared. homes.list knows the homes.",
     ),
     deed(
         "homes.stop_sharing",
@@ -641,6 +642,14 @@ impl Deed {
         for part in path.split('/').skip(1) {
             whole.push('/');
             match part.strip_prefix('{').and_then(|part| part.strip_suffix('}')) {
+                Some(part) if part.ends_with(":word") => {
+                    let name = part.trim_end_matches(":word");
+                    let is_word = |word: &str| !word.is_empty() && word.bytes().all(|byte| byte.is_ascii_lowercase());
+                    match input.remove(name) {
+                        Some(Value::String(word)) if is_word(&word) => whole.push_str(&word),
+                        _ => return Err(format!("{} needs {name}, which is a word", self.name)),
+                    }
+                }
                 Some(name) => {
                     let given = input.remove(name).and_then(|given| given.as_str()?.trim().parse::<Uuid>().ok());
                     whole.push_str(
@@ -742,7 +751,13 @@ mod tests {
         assert_eq!((made.path.as_str(), made.body), ("/locations?search=%C3%85sgata%201", None));
         let made = find("calendars.find").unwrap().request(given(json!({ "text": "x" })), "Europe/Oslo").unwrap();
         assert_eq!(made.path, "/calendar/find?time_zone=Europe%2FOslo");
-        // Nothing but an id gets into the path.
+        let share = json!({ "area": "files", "item": id, "home": id, "access": "read" });
+        let made = find("homes.share").unwrap().request(given(share), "UTC").unwrap();
+        assert_eq!(made.path, format!("/shares/files/{id}/homes/{id}"));
+        assert_eq!(made.body, Some(json!({ "access": "read" })));
+        // Nothing but an id or a word gets into the path.
+        let wrong = find("homes.shared_with").unwrap().request(given(json!({ "area": "../x", "item": id })), "UTC");
+        assert!(wrong.unwrap_err().contains("needs area"));
         let wrong = find("people.remove").unwrap().request(given(json!({ "id": "../devices" })), "UTC");
         assert!(wrong.unwrap_err().contains("needs id"));
     }

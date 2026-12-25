@@ -13,12 +13,13 @@ use gpui_kit::{
     KeyDownEvent, MouseButton, Pixels, Point, Role, ScrollEvent, SharedString, Task, Window, anchored, black, canvas,
     deferred, div, hsla, linear_color_stop, linear_gradient, point, px, size, transparent_black, white,
 };
-use hub_app::{Account, Loaded, Thing, close_tab, failure, now_showing, on_change, online, show, words};
+use hub_app::{Account, Loaded, OtherHomes, Thing, close_tab, failure, now_showing, on_change, online, show, words};
 use hub_client::{
     Error, Session, Topic,
     protocol::{
         Album, Destination, Face, File, FileDetails, HomeShows, Location, NewTag, Person, PreviewSize, Space, Tag,
         WallPhoto, Within,
+        homes::{ALBUMS, FILES},
     },
 };
 use hub_talk_ui::Conversation;
@@ -1485,12 +1486,18 @@ impl Viewer {
                 },
             );
             let albums = self.albums.ready().into_iter().flatten().filter(|album| details.albums.contains(&album.id));
+            let mut visible_to = vec![SharedString::from(if private { "Only you" } else { "Everyone at home" })];
+            let albums_of_it = details.albums.iter().map(|album| (ALBUMS, *album));
+            for (area, id) in albums_of_it.chain([(FILES, file.id)]).chain(file.parent.map(|folder| (FILES, folder))) {
+                let homes = OtherHomes::who_see(area, id, cx);
+                visible_to.extend(homes.into_iter().filter(|home| !visible_to.contains(home)).collect::<Vec<_>>());
+            }
             let facts = [
                 ("Name", file.name.clone()),
                 ("Size", size_of(file)),
                 ("Duration", file.seconds.map(words::length).unwrap_or_default()),
                 ("Location", file.location.clone()),
-                ("Visible to", if private { "Only you".into() } else { "Everyone at home".to_owned() }),
+                ("Visible to", visible_to.join(", ")),
             ];
             div()
                 .flex()

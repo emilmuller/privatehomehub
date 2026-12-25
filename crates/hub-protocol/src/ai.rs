@@ -407,8 +407,11 @@ pub struct Conversation {
     pub id: Uuid,
     pub title: String,
     pub kind: ConversationKind,
-    /// The conversation a helper works for.
+    /// The conversation a helper works for, or the one of the task that this is one time of.
     pub parent: Option<Uuid>,
+    /// The [task](Schedule) that is set up here, or that does its work here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<Uuid>,
     /// The call there that started the helper. Refers to [`AiPart::Call::id`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub call: Option<String>,
@@ -810,9 +813,54 @@ pub struct Schedule {
     /// What it has cost in the last 30 days. None when that is part of a conversation about other things.
     #[serde(default)]
     pub dollars: Option<f64>,
+    /// What the person wrote, exactly as they wrote it. Empty if they asked for it in a chat.
+    #[serde(default)]
+    pub words: String,
+    /// The kinds of things that it is about, such as `mail`.
+    #[serde(default)]
+    pub about: Vec<String>,
+    /// False while the AI works out when it has to do what.
+    #[serde(default = "yes")]
+    pub is_ready: bool,
+    /// The latest times that it did something, or wants to know something, the newest first.
+    #[serde(default)]
+    pub runs: Vec<TaskRun>,
+}
+
+/// One time that a task did its work.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskRun {
+    pub conversation: Uuid,
+    pub at: Timestamp,
+    pub state: ConversationState,
+    /// What came of it, in a sentence. Empty while it works.
+    pub summary: String,
+    /// Every change it made, in words.
+    pub did: Vec<String>,
+    pub can_undo: bool,
+    pub undone: bool,
+    /// What it asks, while it waits for an answer.
+    pub question: Option<String>,
+}
+
+/// A task in somebody's own words.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewTask {
+    pub words: String,
+    /// What it is about, if it was written where only that is.
+    #[serde(default)]
+    pub about: Vec<String>,
+    /// Where the person is, such as `Europe/Oslo`.
+    #[serde(default)]
+    pub time_zone: Option<String>,
 }
 
 impl Schedule {
+    /// How many times it waits for an answer.
+    pub fn questions(&self) -> usize {
+        self.runs.iter().filter(|run| run.question.is_some()).count()
+    }
+
     /// Whether it was only for once and that has been.
     pub fn is_over(&self) -> bool {
         !self.enabled && self.last_at.is_some() && matches!(self.when, When::Once(_))
@@ -840,6 +888,8 @@ pub enum Watch {
     Person(PersonWatch),
     /// Anything that the hub hears of, in words, such as "the school writes about the trip".
     Happens(String),
+    /// Everything new of these kinds, such as `mail`.
+    New(Vec<String>),
     /// Somebody was asked something.
     Answer(AnswerWatch),
 }
@@ -881,6 +931,9 @@ pub struct ScheduleChange {
     pub title: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub instructions: Option<String>,
+    /// What the person wants from now on, in their own words. The AI works out the rest again.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub words: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub when: Option<When>,
     #[serde(skip_serializing_if = "Option::is_none")]
