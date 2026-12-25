@@ -9,7 +9,7 @@ use hub_client::protocol::house::{Device, DeviceKind};
 use hub_ui::{
     ActiveStyle, AfterClick, Button, Edge, Icon, Kind, ListKey, ListKeys, Scrolls, Side, StyledText, Toolbar, Turn,
     high, list_room, motion::Rise, page_width, paper, progress_ring, screen, side, side_heading, side_icon, side_item,
-    side_title, smooth, with_list,
+    side_title, smooth, wide, with_list,
 };
 
 use crate::{
@@ -458,7 +458,7 @@ impl HousePage {
         // Rooms with little in them share a line, or most of the page would be empty.
         let is_small = |room: &Room<'_>| room.tiles.len() <= 2;
         let room = page_width(window, cx).as_f32() - list_room(LIST, WIDE, window, cx);
-        let room_for_two = room > 740.;
+        let room_for_two = room > wide(740.).as_f32();
         let edge = if page_width(window, cx) < px(560.) { 16. } else { 28. };
         let width = (room - 2. * edge).min(WIDEST);
         let mut sections: Vec<AnyElement> = Vec::new();
