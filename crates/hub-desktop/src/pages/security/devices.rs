@@ -1,17 +1,14 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Div, SharedString, Window, div, px};
-use hub_app::{Account, Loaded, Section, failure, online, words::ago};
+use hub_app::{Account, Loaded, failure, online, words::ago};
 use hub_client::protocol::Device;
-use hub_ui::{ActiveStyle, Button, Card, Icon, Kind, Notice, Tone, page, row, smooth};
+use hub_ui::{ActiveStyle, Button, Card, Icon, Kind, Notice, Tone, heading, row, smooth};
 use uuid::Uuid;
 
 use crate::hub_details::hub_details;
 
-pub const DEVICES: Section =
-    Section::new("devices", "Your devices", Icon::Devices, |_, cx| cx.new(Devices::new).into()).setting();
-
 /// Every place where the user is signed in, and a way to end it.
-pub struct Devices {
+pub(super) struct Devices {
     devices: Loaded<Vec<Device>>,
     leaving: Option<Uuid>,
     trouble: Option<SharedString>,
@@ -19,7 +16,7 @@ pub struct Devices {
 }
 
 impl Devices {
-    pub fn new(cx: &mut Context<Self>) -> Self {
+    pub(super) fn new(cx: &mut Context<Self>) -> Self {
         Loaded::follow(
             cx,
             &["devices"],
@@ -120,22 +117,18 @@ impl Render for Devices {
             }
             waiting => waiting.show(cx, |_| div().into_any_element()),
         };
-        page(
-            "devices",
-            "Your devices",
-            "Devices you're signed in on. Sign out any you don't recognize or no longer use.",
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(16.))
-                .child(
-                    smooth("trouble")
-                        .in_gap(px(16.))
-                        .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words))),
-                )
-                .child(list)
-                .child(self.hub(cx)),
-            cx,
-        )
+        let words = "Sign out devices you don't recognize or no longer use.";
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .child(heading("Your devices", words, cx))
+            .child(
+                smooth("trouble")
+                    .in_gap(px(10.))
+                    .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words))),
+            )
+            .child(list)
+            .child(self.hub(cx))
     }
 }

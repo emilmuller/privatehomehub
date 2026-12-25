@@ -22,17 +22,6 @@ pub fn area(id: &str) -> (Icon, &'static str) {
     }
 }
 
-/// A heading with quiet words under it that explain it.
-pub fn heading(title: &'static str, words: impl Into<SharedString>, cx: &App) -> Div {
-    let style = cx.style();
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(2.))
-        .child(div().text_strong(&style).child(title))
-        .child(div().text_caption(&style).text_color(style.colors.text_secondary).child(words.into()))
-}
-
 type Choose = Rc<dyn Fn(Uuid, bool, &mut Window, &mut App)>;
 
 /// Who can be found from another home: a line for everybody. What `decides_for` leaves out can only be looked at,
