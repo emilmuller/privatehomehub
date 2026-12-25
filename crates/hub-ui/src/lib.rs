@@ -71,8 +71,8 @@ pub use assistant_icon::AssistantIcon;
 pub use busy::{Busy, share_ring};
 pub use button::{Button, Kind, Link};
 pub use choose::{
-    Choice, DateField, ON_OFF, Picked, Pictured, RightClickMenu, Segmented, date_state, floats, flyout, menu, menu_at,
-    menu_layer, on_off, open_menu, options, switch,
+    Choice, DateField, Menu, ON_OFF, Picked, Pictured, RightClickMenu, Segmented, date_state, floats, flyout, menu,
+    menu_at, menu_layer, on_off, open_menu, options, switch,
 };
 pub use code_colors::code_colors;
 pub use code_field::CodeField;

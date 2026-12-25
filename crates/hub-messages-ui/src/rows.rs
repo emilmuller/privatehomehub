@@ -334,6 +334,7 @@ mod tests {
             growing: vec![],
             unread: 0,
             read: 0,
+            options: Default::default(),
             gone: false,
             keeper: address(0).home,
             waits_for: None,

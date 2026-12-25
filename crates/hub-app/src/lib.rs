@@ -61,7 +61,7 @@ pub mod words;
 
 pub use arranged::{arrange, arrangement, follow_arrangement, hide_page, is_arranged, on_arrangement, when_arranged};
 pub use ask_files::{Offer, PICTURES, ask_file, ask_files, ask_folder, ask_folders};
-pub use audience::{Circles, audiences, seen_by, seen_by_icon};
+pub use audience::{Circles, audiences, seen_by, seen_by_icon, seen_by_means};
 pub use doing::{Doing, all_doing, done_doing, now_doing, on_doing};
 pub use dragged::{DraggedFiles, drag_label, for_a_moment};
 pub use faces::forget_face;
@@ -89,7 +89,7 @@ pub use share::{ToShare, access_words, hide_shared, share};
 pub use taskbar::{OPEN, Quick, fill_taskbar_menus};
 pub use themes::HomeThemes;
 pub use undo::{can_undo, did_not_work, gone, is_anything_done, keep_clear, undo};
-pub use visible::{choose_people, visible_to};
+pub use visible::{add_group, ask_for_whom, choose_people, edit_group, for_whom, visible_to};
 pub use who::who;
 pub use windows::{
     Thing, Things, app_id, bring_back, can_bring_back, close_own_windows, close_tab, follow_window, forget_window_set,

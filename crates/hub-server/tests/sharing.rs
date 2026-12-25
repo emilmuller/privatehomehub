@@ -12,6 +12,7 @@ use hub_client::{
     protocol::{
         Audience, ChangeFile, Destination, File, FileKind, NewAlbum, NewFolder, NewUpload, PreviewSize, ProblemCode,
         Replaces, UploadState,
+        about::Fact,
         calendar::*,
         homes::{ALBUMS, Access, FILES, OtherHome, Received, SCREENS},
         screens::{Act, Doing, Item, Look, Part, Touch},
@@ -625,4 +626,64 @@ async fn a_page_that_shows_more_waits_for_a_new_yes() {
     assert!(kari.screen(id, &Touch::default()).await.is_err());
     build(hub, wish, plain).await;
     assert_eq!(wishes(&look().await), ["A kite"]);
+}
+
+/// Whoever wants another home to know a personal number has to tell them. No page and no calendar does it for them.
+#[tokio::test(flavor = "multi_thread")]
+async fn details_about_people_never_leave_the_home() {
+    let friends = friends().await;
+    let Friends { hub, emil, kari, kari_home, .. } = &friends;
+    let me = emil.me().await.unwrap().person.id;
+    let shoes = Fact {
+        id: Uuid::now_v7(),
+        audience: Audience::Home,
+        about: me,
+        name: "Shoe size".into(),
+        value: "44".into(),
+        category: String::new(),
+    };
+    emil.save_fact(&shoes).await.unwrap();
+    let wish = Uuid::now_v7();
+    let item = wish.to_string();
+    let plain = "list(things().map(t => t.name))";
+    let share = async || emil.share_with_home(SCREENS, &item, *kari_home, Access::Read).await;
+    let refused = |answer: Result<(), Error>| match answer {
+        Err(Error::Refused(problem)) => assert!(problem.title.starts_with("Details about people"), "{problem:?}"),
+        other => panic!("{other:?}"),
+    };
+
+    // A page that shows them is for this home only, also if it is shared already.
+    let telling = format!("{plain}, list(sql`select value from facts`.map(f => f.value))");
+    build(hub, wish, &telling).await;
+    refused(share().await);
+    let sharing = emil.sharing(SCREENS, &item).await.unwrap();
+    assert!(sharing.ways.is_empty() && sharing.why_not.is_some(), "{sharing:?}");
+    build(hub, wish, plain).await;
+    share().await.unwrap();
+    let id = gets(kari, "Wishes").await.id;
+    let look = async || kari.screen(id, &Touch::default()).await;
+    assert_eq!(look().await.unwrap().parts.len(), 1);
+    build(hub, wish, &format!("{plain}, list(sql(['select value from fac' + 'ts']).map(f => f.value))")).await;
+    for _ in 0..2 {
+        assert!(matches!(&look().await.unwrap().parts[..], [Part::Empty { button: None, .. }]));
+        // Agreeing to it changes nothing.
+        share().await.unwrap();
+    }
+    build(hub, wish, &telling).await;
+    assert!(!format!("{:?}", look().await).contains("44"));
+    emil.screen(wish, &add("A kite")).await.unwrap();
+    until("the end of it", || async { emil.sharing(SCREENS, &item).await.unwrap().with.is_empty().then_some(()) })
+        .await;
+
+    // A calendar can be made of anything, too.
+    let view = "create view calendar_facts as
+        select f.id, e.name || ' ' || f.value as title, current_date as day from facts f join entities e using (id)";
+    sqlx::raw_sql(view).execute(&mut hub.home().await).await.unwrap();
+    let content = CalendarContent::Live { view: "calendar_facts".into() };
+    let live = fill_calendar(emil, "Details", Audience::Home, content).await;
+    let content = CalendarContent::Combined { calendars: vec![live.id] };
+    let both = fill_calendar(emil, "Everything", Audience::Home, content).await;
+    for calendar in [live, both] {
+        refused(emil.share_with_home("calendars", &calendar.id.to_string(), *kari_home, Access::Busy).await);
+    }
 }

@@ -7429,7 +7429,6 @@ dependencies = [
  "serde_json",
  "sqlx",
  "thiserror 2.0.21",
- "tokio",
  "uuid",
 ]
 
@@ -7672,6 +7671,20 @@ dependencies = [
  "hub-ui",
  "jiff 1.1.1",
  "tokio",
+]
+
+[[package]]
+name = "hub-facts"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "hub-home",
+ "hub-protocol",
+ "hub-web",
+ "serde",
+ "sqlx",
+ "thiserror 2.0.21",
+ "uuid",
 ]
 
 [[package]]
@@ -8872,6 +8885,7 @@ dependencies = [
  "hub-crypto",
  "hub-day",
  "hub-export",
+ "hub-facts",
  "hub-files",
  "hub-front",
  "hub-home",

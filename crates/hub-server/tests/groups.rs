@@ -17,6 +17,7 @@ use hub_client::{
         calendar::*,
         changes::Change,
         contacts::{Contact, Ways},
+        homes::{ALBUMS, CALENDARS, FILES},
         search::Find,
         wiki::{NewWikiMemo, SaveWikiPage},
     },
@@ -271,4 +272,77 @@ async fn whoever_leaves_a_group_sees_nothing_of_it_at_once() {
     let _hub = hub.restart().await;
     assert!(sees_calendar(&leo, matches.id).await && !sees_calendar(&emil, matches.id).await);
     assert_eq!(anna.circles().await.unwrap()[0].people.len(), 2);
+}
+
+fn picture(color: [u8; 3]) -> Vec<u8> {
+    let mut png = std::io::Cursor::new(vec![]);
+    image::RgbImage::from_pixel(64, 48, image::Rgb(color)).write_to(&mut png, image::ImageFormat::Png).unwrap();
+    png.into_inner()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn whatever_is_shared_can_change_who_sees_it() {
+    let hub = TestHub::start().await;
+    let (emil, anna, leo) = family_with_leo(&hub).await;
+    let circle = emil.choose_people(None, vec![person(&anna).await]).await.unwrap().id;
+    let of = Audience::Circle(circle);
+
+    let surprises = emil.add_calendar(&calendar("Surprises", Audience::Home)).await.unwrap().id.to_string();
+    let sharing = leo.sharing(CALENDARS, &surprises).await.unwrap();
+    assert_eq!((sharing.name.as_str(), sharing.audience, sharing.can_move), ("Surprises", Audience::Home, true));
+    emil.show_to(CALENDARS, &surprises, of).await.unwrap();
+    assert_eq!(anna.sharing(CALENDARS, &surprises).await.unwrap().audience, of);
+    assert_eq!(refusal(leo.sharing(CALENDARS, &surprises).await.unwrap_err()), ProblemCode::NotFound);
+    let back = leo.show_to(CALENDARS, &surprises, Audience::Home).await;
+    assert_eq!(refusal(back.unwrap_err()), ProblemCode::NotFound, "nobody gets in by asking");
+
+    // A folder takes everything in it along, and goes back to where it was.
+    let folder = |space, parent, name: &str| NewFolder { space, parent, name: name.into(), keep_out_of_photos: false };
+    let plans = emil.create_folder(&folder(Audience::Home, None, "Plans")).await.unwrap();
+    let party = emil.create_folder(&folder(Audience::Home, Some(plans.id), "Party")).await.unwrap();
+    let cake = upload(&emil, Audience::Home, "cake.txt", b"Three eggs").await;
+    let into = Destination { space: Audience::Home, parent: Some(party.id) };
+    emil.change_file(cake.id, &ChangeFile { move_to: Some(into), ..ChangeFile::default() }).await.unwrap();
+    let item = party.id.to_string();
+    emil.show_to(FILES, &item, of).await.unwrap();
+    assert_eq!(anna.file(party.id).await.unwrap().parent, None);
+    let inside = anna.file(cake.id).await.unwrap();
+    assert_eq!((inside.space, inside.parent), (of, Some(party.id)));
+    assert_eq!(&anna.content(cake.id, 0..5).await.unwrap()[..], b"Three");
+    assert_eq!(refusal(leo.file(cake.id).await.unwrap_err()), ProblemCode::NotFound);
+    anna.show_to(FILES, &item, Audience::Home).await.unwrap();
+    assert_eq!(leo.file(party.id).await.unwrap().parent, Some(plans.id));
+    assert_eq!(leo.file(cake.id).await.unwrap().parent, Some(party.id));
+    // Anna can show it to more people, but not take it away from anyone.
+    let hidden = anna.show_to(FILES, &item, of).await;
+    assert_eq!(refusal(hidden.unwrap_err()), ProblemCode::Refused);
+    assert_eq!(leo.file(cake.id).await.unwrap().space, Audience::Home);
+
+    // An album takes its photos along, and they stay in it.
+    let album = NewAlbum { space: Audience::Home, name: "Party".into() };
+    let album = emil.create_album(&album).await.unwrap().id;
+    let mut photos = vec![];
+    for (name, color) in [("a.png", [200, 40, 40]), ("b.png", [40, 200, 40])] {
+        let photo = upload(&emil, Audience::Home, name, &picture(color)).await;
+        emil.add_to_album(album, photo.id).await.unwrap();
+        photos.push(photo.id);
+    }
+    let of_everyone = NewAlbum { space: Audience::Home, name: "Spring".into() };
+    let of_everyone = emil.create_album(&of_everyone).await.unwrap().id;
+    emil.add_to_album(of_everyone, photos[0]).await.unwrap();
+    emil.show_to(ALBUMS, &album.to_string(), of).await.unwrap();
+    let seen = anna.album(album, 0).await.unwrap();
+    assert_eq!((seen.len(), seen.iter().all(|photo| photo.space == of)), (2, true));
+    assert_eq!(refusal(leo.album(album, 0).await.unwrap_err()), ProblemCode::NotFound);
+    assert_eq!(refusal(leo.file(photos[1]).await.unwrap_err()), ProblemCode::NotFound);
+    assert_eq!(leo.album(of_everyone, 0).await.unwrap().len(), 0, "nor is it in an album that they see");
+    anna.show_to(ALBUMS, &album.to_string(), Audience::Home).await.unwrap();
+    assert_eq!(leo.album(album, 0).await.unwrap().len(), 2);
+    assert_eq!(leo.album(of_everyone, 0).await.unwrap()[0].id, photos[0], "it goes back to where it was");
+    // With a photo of someone else in it, not even whoever made the album can hide it.
+    let photo = upload(&leo, Audience::Home, "c.png", &picture([40, 40, 200])).await;
+    leo.add_to_album(album, photo.id).await.unwrap();
+    let hidden = emil.show_to(ALBUMS, &album.to_string(), Audience::Private).await;
+    assert_eq!(refusal(hidden.unwrap_err()), ProblemCode::Refused);
+    assert_eq!(leo.album(album, 0).await.unwrap().len(), 3);
 }

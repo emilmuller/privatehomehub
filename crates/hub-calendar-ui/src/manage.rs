@@ -750,7 +750,7 @@ impl Render for CalendarEditor {
                         .children(self.existing.as_ref().map(|calendar| {
                             let thing = ToShare::new(CALENDARS, calendar.id, calendar.details.name.clone());
                             Button::new("share", "Share with other homes")
-                                .icon(Icon::Named("homes"))
+                                .icon(Icon::Named("share"))
                                 .on_click(move |_, window, cx| share(thing.clone(), window, cx))
                         }))
                         .when(files, |this| {

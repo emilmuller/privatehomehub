@@ -23,6 +23,7 @@ use hub_client::{
     messenger::{ChatKind, Position},
     protocol::{
         Audience, KeepsOrder, Location, ProblemCode,
+        about::Fact,
         accounts::NewAccount,
         ai::{
             Absence, AiEvent, AiModel, AiPart, AiProtocol, AiProvider, AiSettings, Answer, AnswerPart, Area, Autonomy,
@@ -3985,6 +3986,89 @@ async fn stands_in(hub: &TestHub, word: &str) -> Vec<String> {
 
 /// What Emil and Anna share, their assistants know, and nobody else's does. They may write there what they found there, and
 /// ask before anybody else sees it.
+/// What comes of a tool in this conversation, or the question that somebody has to answer first. They say no.
+async fn next(session: &Session, id: Uuid, tool: &str, with: Value) -> Result<(String, bool), String> {
+    let ai = session.ai();
+    let before = results(&ai.conversation(id).await.unwrap()).len();
+    ai.say(id, &format!("USE {}", json!({ "tool": tool, "with": with }))).await.unwrap();
+    let details = until(&ai, id, "an end", |details| {
+        let is_working = details.conversation.state == ConversationState::Working || !details.queued.is_empty();
+        let is_asked = details.calls.iter().any(|call| call.waits_for.is_some());
+        is_asked || !is_working && results(details).len() > before
+    })
+    .await;
+    match details.calls.iter().find_map(|call| Some((call.id, call.waits_for.clone()?))) {
+        Some((call, WaitsFor::Approval { question, .. })) => {
+            ai.answer(call, &Answer::Deny { text: String::new() }).await.unwrap();
+            until_idle(&ai, id).await;
+            Err(question)
+        }
+        Some(other) => panic!("{other:?}"),
+        None => Ok(results(&details).pop().unwrap()),
+    }
+}
+
+/// The assistant writes down what the parents should know about a child, where the child and everyone else cannot see it.
+#[tokio::test(flavor = "multi_thread")]
+async fn details_about_a_child_stay_with_its_parents() {
+    const NUMBER: &str = "010120-zanzibarista";
+    let hub = TestHub::start().await;
+    let (emil, anna, leo) = family_with_leo(&hub).await;
+    model(&emil, 100_000, |seen| match seen.last() {
+        _ if seen.last_is_result() || seen.is_title() => say("Done."),
+        last => wanted(&last).unwrap_or_else(|| say("All right.")),
+    })
+    .await;
+    let child = leo.me().await.unwrap().person.id;
+    let deed = |action: &str, input: Value| json!({ "what": action, "action": action, "input": input });
+    let fact = |audience: &str, name: &str, value: &str| json!({ "audience": audience, "about": child, "name": name, "value": value, "category": "Health" });
+
+    let chat = new_chat(&emil.ai()).await;
+    let number = deed("facts.add", fact("Anna", "Personal number", NUMBER));
+    let (text, failed) = next(&emil, chat, "use_hub", number).await.unwrap();
+    assert!(!failed, "{text}");
+    let known = anna.facts(child).await.unwrap();
+    let group = anna.circles().await.unwrap().remove(0);
+    assert_eq!((known.len(), known[0].value.as_str(), known[0].audience), (1, NUMBER, Audience::Circle(group.id)));
+    assert_eq!(emil.facts(child).await.unwrap(), known);
+
+    // Both parents can go on with it, and everybody else only hears of it after a yes.
+    let allergy = deed("facts.add", fact("Anna", "Allergy", "Nuts"));
+    let (text, failed) = next(&emil, chat, "use_hub", allergy).await.unwrap();
+    assert!(!failed, "{text}");
+    for audience in ["home", "Leo"] {
+        next(&emil, chat, "use_hub", deed("facts.add", fact(audience, "Allergy", "Nuts"))).await.unwrap_err();
+    }
+    let annas = new_chat(&anna.ai()).await;
+    let (text, _) = next(&anna, annas, "use_hub", deed("facts.list", json!({ "person": child }))).await.unwrap();
+    assert!(text.contains(NUMBER) && text.contains("Nuts"), "{text}");
+    let mut changed = fact("Emil", "Personal number", NUMBER);
+    changed["id"] = json!(known[0].id);
+    next(&anna, annas, "use_hub", deed("facts.change", changed.clone())).await.unwrap();
+    changed["audience"] = json!("home");
+    next(&anna, annas, "use_hub", deed("facts.change", changed)).await.unwrap_err();
+    // Keeping it to oneself takes no permission.
+    let own = deed("facts.add", fact("private", "Shoe size", "34"));
+    next(&anna, annas, "use_hub", own).await.unwrap();
+    assert_eq!((anna.facts(child).await.unwrap().len(), emil.facts(child).await.unwrap().len()), (3, 2));
+
+    // Leo cannot tell that there is something, although it is about them.
+    assert_eq!(leo.facts(child).await.unwrap(), []);
+    assert_eq!(refusal(leo.fact(known[0].id).await.unwrap_err()), ProblemCode::NotFound);
+    assert_eq!(refusal(leo.remove_fact(known[0].id).await.unwrap_err()), ProblemCode::NotFound);
+    let taken = Fact { audience: Audience::Home, ..known[0].clone() };
+    leo.save_fact(&Fact { value: "Mine".into(), ..taken }).await.unwrap();
+    assert!(anna.facts(child).await.unwrap().contains(&known[0]), "what others write with its id changes nothing");
+    let (text, _) = uses(&leo, "use_hub", deed("facts.list", json!({ "person": child }))).await;
+    assert!(!text.contains(NUMBER) && !text.contains("Nuts"), "{text}");
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let find = Find { text: "zanzibarista".into(), most: 10, ..Find::default() };
+    assert_eq!(leo.find(&find).await.unwrap().finds, []);
+    let found = anna.find(&find).await.unwrap().finds;
+    assert!(found.iter().any(|found| found.title.contains("Personal number")), "{found:?}");
+    hub.running.stop().await.unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_surprise_stays_with_those_who_share_it() {
     const WORD: &str = "zanzibarista";
@@ -4006,28 +4090,6 @@ async fn a_surprise_stays_with_those_who_share_it() {
         json!({ "database": place, "summary": "A cake", "statements": [sql] })
     };
     let look = |place: &str| json!({ "database": place, "sql": "select name from entities where kind = 'note'" });
-    // What comes of it in this conversation, or the question that somebody has to answer first.
-    let next = async |session: &Session, id: Uuid, tool: &str, with: Value| {
-        let ai = session.ai();
-        let before = results(&ai.conversation(id).await.unwrap()).len();
-        ai.say(id, &format!("USE {}", json!({ "tool": tool, "with": with }))).await.unwrap();
-        let details = until(&ai, id, "an end", |details| {
-            let is_working = details.conversation.state == ConversationState::Working || !details.queued.is_empty();
-            let is_asked = details.calls.iter().any(|call| call.waits_for.is_some());
-            is_asked || !is_working && results(details).len() > before
-        })
-        .await;
-        match details.calls.iter().find_map(|call| Some((call.id, call.waits_for.clone()?))) {
-            Some((call, WaitsFor::Approval { question, .. })) => {
-                ai.answer(call, &Answer::Deny { text: String::new() }).await.unwrap();
-                until_idle(&ai, id).await;
-                Err(question)
-            }
-            Some(other) => panic!("{other:?}"),
-            None => Ok(results(&details).pop().unwrap()),
-        }
-    };
-
     // Nothing is shared with only Anna yet. Looking makes no group, and writing does.
     let (text, failed) = uses(&emil, "query", look("Anna")).await;
     assert!(failed && text.contains("Nothing is shared"), "{text}");

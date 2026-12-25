@@ -25,7 +25,7 @@ mod versions;
 pub use brings::{Brings, Every, Rules};
 pub use check::{is_icon, no_icon};
 pub use heal::Watch;
-pub use homes::{SeenPage, between_homes, tables_named_in};
+pub use homes::{SeenPage, between_homes};
 pub use outline::outline;
 pub use routes::router;
 use run::On;

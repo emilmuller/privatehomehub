@@ -44,7 +44,7 @@ pub struct Contacts {
 
 /// Puts the table into a database. Whoever opens one does this before the AI can use it.
 pub async fn furnish(home: Home) -> Result<()> {
-    Store::prepare(&home).await
+    store::furnish(&home).await
 }
 
 impl Contacts {

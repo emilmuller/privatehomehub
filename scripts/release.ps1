@@ -3,11 +3,12 @@
 Signs a version that GitHub has built, and publishes it if you say so.
 
 .DESCRIPTION
-1. Write what is new into NEWS.md, commit it, and push a tag such as v0.2.0. GitHub builds the programs for all systems
-   into a draft, which nobody else sees.
-2. Run this. It gets the draft, checks that all tests have passed and that GitHub has built every file from this
-   repository, and signs all of them with your release key. The key never leaves this computer.
-3. Run it again with -Publish. From then on, every hub gets the version automatically.
+1. Write what is new into NEWS.md, commit it, and start the workflow Release on GitHub with the version. It builds the
+   programs for all systems into a draft, which nobody else sees.
+2. Run this. It gets the draft, checks that all tests have passed and that GitHub has built every file from that very
+   commit, and signs all of them with your release key. The key never leaves this computer.
+3. Run it again with -Publish. GitHub adds the tag to the commit, and from then on, every hub gets the version
+   automatically.
 
 Needs the command line program of GitHub, https://cli.github.com, signed in as somebody who may write to the repository.
 On a computer without it, `homehub-release sign` needs only the small unsigned.json that `homehub-release describe` has
@@ -43,8 +44,11 @@ try {
         return
     }
     if (-not $Key) { throw 'Specify your release key with -Key.' }
-    $result = gh run list --repo $repository --workflow release.yml --branch $tag --limit 1 --json conclusion --jq '.[].conclusion'
-    if ($result -ne 'success') { throw "The build of $tag on GitHub isn't finished or has failed." }
+    $commit = gh release view $tag --repo $repository --json targetCommitish --jq '.targetCommitish'
+    if ($commit -notmatch '^[0-9a-f]{40}$') { throw "There is no draft of version $Version on GitHub." }
+    $runs = gh run list --repo $repository --workflow release.yml --commit $commit --json conclusion,displayTitle |
+        ConvertFrom-Json | Where-Object displayTitle -eq "Version $Version"
+    if (@($runs)[0].conclusion -ne 'success') { throw "The build of version $Version on GitHub isn't finished or has failed." }
 
     $folder = Join-Path 'target' "release-$Version"
     if (Test-Path $folder) { Remove-Item $folder -Recurse }
@@ -53,8 +57,8 @@ try {
     # Such as one that was signed before.
     Remove-Item (Join-Path $folder 'release.json'), (Join-Path $folder 'install.sh') -ErrorAction SilentlyContinue
     foreach ($file in Get-ChildItem $folder) {
-        Invoke-Program 'gh' @('attestation', 'verify', $file.FullName, '--repo', $repository, '--source-ref',
-            "refs/tags/$tag", '--signer-workflow', "$repository/.github/workflows/release.yml")
+        Invoke-Program 'gh' @('attestation', 'verify', $file.FullName, '--repo', $repository, '--source-digest',
+            $commit, '--signer-workflow', "$repository/.github/workflows/release.yml")
     }
     $tool = @('run', '--release', '--bin', 'homehub-release', '--')
     Invoke-Program 'cargo' ($tool + @('describe', $folder, '--version', $Version))

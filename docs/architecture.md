@@ -144,6 +144,7 @@ flowchart LR
     index --> search
     index --> web
     server --> contacts[hub-contacts]
+    server --> facts[hub-facts]
     server --> changes[hub-changes]
     server --> wiki[hub-wiki]
     agent --> wiki
@@ -191,7 +192,7 @@ flowchart LR
 | `hub-homes` | Homes that are connected with this one: invitations, who can be found, and what each may see |
 | `hub-postgres` | Installs, starts and stops PostgreSQL, creates databases |
 | `hub-vault` | Accounts, devices, passkeys, links to set up, join or recover, and the pictures people chose for themselves |
-| `hub-home` | People, entities, links between them, restore points, and who changed which row |
+| `hub-home` | People, entities, links between them, groups of people at home, restore points, and who changed which row |
 | `hub-blobs` | Where files are kept: main storage, second copies, archives, and what they cost |
 | `hub-files` | Folders, photos, albums, tags, uploads and previews, and who may see them |
 | `hub-sources` | Keeps the hub connected to other systems with photos, such as Immich |
@@ -248,6 +249,7 @@ flowchart LR
 | `hub-live` | Tells every open app what has changed, the moment it does |
 | `hub-web` | What every web route shares: who is asking, how errors look |
 | `hub-contacts` | How to reach people and businesses: phone numbers, email and addresses, the reader for contact files (vCard), and the birthdays that the calendar gets from it. Those of the family are in the database `home`, private ones in that of the person. |
+| `hub-facts` | What is good to know about each person, such as a personal number or a shoe size, for those who should know it |
 | `hub-changes` | Recent changes: makes sentences that people understand of the rows that changed, and says who may undo what. |
 | `hub-wiki` | What the family and each person know, in pages whose every line says where it is known from |
 | `hub-projects` | Projects with the assistant: their name, their instructions, and what of the hub belongs to them |
@@ -300,7 +302,7 @@ flowchart LR
 
 ### Adding a feature
 
-Give it a server crate and, if it has screens, a user interface crate. The server crate exports a function that takes its state and returns an axum `Router`. It uses the `SignedIn` and `Administrator` extractors and `ApiError` of `hub-web`, and never depends on `hub-server`. If it keeps books of its own, it gets its own database through `hub_postgres::Database`, like the vault does. What people see and link to goes into `home` as entities. Add a question that shows that its tables work to `FIRST_QUESTIONS` in `trial.rs` of `hub-server`: a new version of the hub asks all of them before it lets anybody in, see [Updates](#updates).
+Give it a server crate and, if it has screens, a user interface crate. The server crate exports a function that takes its state and returns an axum `Router`. It uses the `SignedIn` and `Administrator` extractors and `ApiError` of `hub-web`, and never depends on `hub-server`. If it keeps books of its own, it gets its own database through `hub_postgres::Database`, like the vault does. What people see and link to goes into `home` as entities. `hub_home::Tables` brings the tables of the feature into `home`, the private databases and those of the groups, whenever one of them needs it. Add a question that shows that its tables work to `FIRST_QUESTIONS` in `trial.rs` of `hub-server`: a new version of the hub asks all of them before it lets anybody in, see [Updates](#updates).
 
 ### Making something findable
 
@@ -387,8 +389,19 @@ Rules:
 - Get connections to `home` from `Home::connection()`. It waits while a restore point is being made.
 - Migrations of `home` meet tables that may have changed on their own, so they check before they change.
 - Something private to one person never goes into `home`, because everyone's AI can read `home`. It belongs into that person's own database, which `hub_home::PrivateHomes::open` creates on first use and which looks and behaves like `home`. The AI then gets the connection of the person it works for and no other, so PostgreSQL enforces the privacy and not a prompt.
+- What only some people at home see goes into the database of their group, see [Who sees what](#who-sees-what).
 - `PrivateHomes` can open everyone's database. Pass on the `PrivateHome` of one account, never the whole thing. The administrator's rights stay inside `hub_postgres::AccountDatabases`.
 - A part of the hub that keeps a database for every account asks for them once, with `AccountDatabases::each`. It gets a `PerAccount`, which opens each database once and never while it is being deleted.
+
+### Who sees what
+
+Everything has one `Audience`: `Home`, `Private`, or a `Circle`, which is what people read as "group". It says in which database a thing is, and nobody gets a connection to one that isn't theirs. So there is no list of permissions that a feature could forget to check, and the AI of someone who isn't in a group cannot be talked into anything about it.
+
+- **Groups** (`circles.rs` in `hub-home`) have a name, such as "Parents", or are simply the same few people. Their people are persons and not accounts. Someone who isn't in a group never learns that there is one, because groups are for surprises too. Whoever is taken out sees nothing of it from that moment on.
+- **One dialog.** `share.rs` in `hub-app` asks who can see something, at home and in other homes, whatever it is. `visible.rs` is the same choice for something new. A kind of thing takes part by implementing `hub_homes::Shareable`, with `show_to` for the people at home. Moving something takes along what is in it, and `left_albums` in `files` remembers what it was part of, so that it can be undone.
+- **Administrators** look after accounts, devices and backups. They see nothing of a group or of someone else that they aren't part of.
+- **Details about people** (`hub-facts`) are what is looked up again: a personal number, an allergy, a shoe size. Each one is in the database of those who may know it, so two people can see different ones on the page of the same person. Longer stories are in [the wiki](#the-wiki). They never leave the home: `stays_here` in `hub-homes` refuses to share whatever reads them, such as a page or a calendar, and stops if a shared one begins to. Which tables that are comes from the program (`hub_home::reads`) and, when it runs, from PostgreSQL.
+- **The AI** decides for whom something is, see [The AI](#the-ai). It names people and groups as people do ("home", "private", "Anna", "Parents"), also in the actions of `use_hub`, and the hub asks before anybody sees more than they already may.
 
 ### Recent changes
 
@@ -608,7 +621,7 @@ The keeper is the one that watches, so it is never the one that is new. Its file
 
 **The app** gets new versions from its hub, not from the internet, so it never needs anything the hub does not have yet. It checks the signature itself all the same. It gets them quietly and uses them the next time it starts, or right away when it has no window open. The version before starts the new one, waits until it has shown something, and otherwise puts itself back.
 
-**Publishing one.** Write what is new into `NEWS.md` and push a tag such as `v0.2.0`. GitHub builds the programs for all systems into a draft. At the same time it runs all tests (`tests.yml`, which can also be started alone), and installs and starts a hub on every system. Started by hand on GitHub, the same workflow only builds and tests. `scripts/release.ps1` checks that GitHub has built every file from that very tag, signs them with the release key on the computer of whoever has it, and makes the version public when told to with `-Publish`. Only a small description of the version is signed (`homehub-release describe`, then `sign`), so the key and the packages never have to be on the same computer. Versions start at 0.2.0: whatever somebody builds from source is 0.1.0, accepts no releases, and is replaced by the installer of any of them. `cargo run --bin homehub-release -- new-key <file>` makes a key. Whoever loses it cannot publish anything that the hubs out there accept, and whoever finds it can put programs on all of them.
+**Publishing one.** Write what is new into `NEWS.md` and start the workflow Release on GitHub with the version, such as `0.2.0`. It builds the programs for all systems into a draft. At the same time it runs all tests (`tests.yml`, which can also be started alone), and installs and starts a hub on every system. Without a version, the same workflow only builds and tests. `scripts/release.ps1` checks that GitHub has built every file from that very commit, signs them with the release key on the computer of whoever has it, and makes the version public when told to with `-Publish`. Only then does GitHub add the tag, such as `v0.2.0`. Only a small description of the version is signed (`homehub-release describe`, then `sign`), so the key and the packages never have to be on the same computer. Versions start at 0.2.0: whatever somebody builds from source is 0.1.0, accepts no releases, and is replaced by the installer of any of them. `cargo run --bin homehub-release -- new-key <file>` makes a key. Whoever loses it cannot publish anything that the hubs out there accept, and whoever finds it can put programs on all of them.
 
 To make packages of your own, set `HOMEHUB_VERSION`, `HOMEHUB_RELEASE_KEY` (the fingerprint of your key) and, if they come from somewhere else, `HOMEHUB_RELEASES` for the build.
 
@@ -616,7 +629,7 @@ To make packages of your own, set `HOMEHUB_VERSION`, `HOMEHUB_RELEASE_KEY` (the 
 
 `hub-blobs` stores bytes and knows nothing about names, folders or people.
 
-- Every file is sealed before it is stored, at home as well. There is one key per audience: one for the household and one for each person's private files.
+- Every file is sealed before it is stored, at home as well. There is one key per audience: one for everyone at home, one for each group, and one for each person's private files.
 - A `BlobId` is the fingerprint of the *sealed* bytes. Copying, checking, repairing and archiving therefore work without a key, also for private files.
 - Duplicates are found by the fingerprint of the original content, within one audience only. Anything else would reveal what somebody else keeps.
 - The store can move to another disk or service while everybody goes on using it. New files go to the new place at once, the others follow, and reading looks in both. Nothing is removed from the old place before all of it is seen to be in the new one. A move can be interrupted, goes on after a restart, and can turn around.
@@ -628,14 +641,14 @@ To make packages of your own, set `HOMEHUB_VERSION`, `HOMEHUB_RELEASE_KEY` (the 
 
 What is written in documents, scans and photos is read once in the background (`texts.rs`), a file at a time and with breaks, because a hub can be a small device. The page of the files finds them by the groups of three letters in them, so a word within a longer word counts, and the [search for everything](#finding-things) by meaning too. The AI reads long documents in parts with `read_document`: it gets the beginning and an outline of what is where, then asks for pages, or for the places where a word is written (`passages.rs`). A `Viewer` says what somebody may read.
 
-- Everything belongs to one audience: the household or a single user. Every query is limited to the two audiences of the person asking. Somebody else's private file answers like one that does not exist, also to the owner of the hub.
-- Every file and album has a row in `entities` with the same id, so everything can link to it: household ones in `home`, private ones in the owner's private database, never the other way round, because everyone's AI reads `home`. Triggers in `files` note what those rows should be, and the hub brings the home databases up to date. That also works after going back to a restore point.
-- Moving something to another audience seals it again with the other key. Only the person who added it can make it private.
+- Everything belongs to one audience: everyone at home, a group, or a single user. Every query is limited to the audiences of the person asking. Somebody else's private file answers like one that does not exist, also to the owner of the hub.
+- Every file and album has a row in `entities` with the same id, so everything can link to it: those of everyone in `home`, those of a group in its database, private ones in the owner's private database, never the other way round, because everyone's AI reads `home`. Triggers in `files` note what those rows should be, and the hub brings the home databases up to date. That also works after going back to a restore point.
+- Moving something to another audience seals it again with the other key. Whoever sees something can show it to more people. Only those who added it can take it away from someone.
 - The trash is emptied after 30 days. Household files stay longer while a restore point from before then exists, because going back would otherwise show photos that are gone. If a person deletes something for good, it goes right away.
 - The keys of all audiences are sealed with `secrets/files`. Whoever has full access to the hub's computer can therefore open private files. While an upload is on its way, it lies in the hub's data folder unsealed.
 - **Other programs** open files as a network drive (`drive.rs`, WebDAV at `/files/`). At the top are the files and photos of everyone and, if the app may see what is private, those of the person. Photos in no folder are sorted by month. Two files with one name get a mark on the drive, made from their id. A replaced version goes to the trash, once an hour at most, and a program that saves by moving a new file over the old one keeps the old one's comments and tags. What computers leave in every folder (`.DS_Store`, `Thumbs.db`) is only remembered in memory. `dav-server` speaks the protocol, and `cargo test -p hub-server --test drive -- --ignored` runs `litmus` and `rclone` against it.
 - Triggers in the database `files` tell `news.rs` about every change, which passes it on to the apps that may know.
-- Search first shows what has all words in its name, folder, albums or people, then pictures that show what the text describes. The names of people in the text must be tagged in the picture. Only the two audiences of the person asking are ever compared, and vectors are as private as the picture they describe.
+- Search first shows what has all words in its name, folder, albums or people, then pictures that show what the text describes. The names of people in the text must be tagged in the picture. Only the audiences of the person asking are ever compared, and vectors are as private as the picture they describe.
 - Pictures are understood by SigLIP 2, which runs on the hub's processor. It is downloaded once there is a picture (checked against a known SHA-256). Computers with 24 GB of memory and 8 cores get the large size (4.5 GB), others the base size (1.5 GB). Among 800 photos, the right one is one of the first five for 92% of Norwegian descriptions with the large one and 80% with the base one; for English there is no difference. It uses half of the processor's cores, and leaves memory when idle. Vectors carry the name of their model, so a better one can take over by looking at everything again. They are compared one by one, which is fast enough for a home and needs no extension in PostgreSQL.
 - **Faces** (`faces.rs` in `hub-vision` and `hub-files`) are found by YuNet and compared by SFace, on the hub. Nobody is recognised until they say so: everybody with an account decides for themselves, the owner for people without one. The hub keeps what a face looks like only for those who said yes, and learns it only from photos in which somebody named them. A face that matches nobody is forgotten at once. What it learns from private photos is used for the same person's private photos and nowhere else. A match is a guess (`confirmed` is false on the tag) until somebody agrees, and a wrong one is not made again. Changing one's mind deletes what was learned and all guesses.
 - **Texts** open in a window of the app (`hub-files-ui/src/text`), because many computers have no program for Markdown: Markdown laid out for reading, with boxes that can be ticked, everything else as it is. It is saved while somebody writes. The hub refuses a change to something it no longer has (`Replaces`), and the app then brings both changes together word by word (`merge.rs`), so nobody is asked and nothing is lost. The names of such files are in `hub-ui/src/file_kind.rs`. A text from a mail or a chat opens the same way, through `open.rs` in `hub-app`, only to read. Scripts are shown too, but the system never gets one to run.
@@ -903,7 +916,7 @@ Its answers there are `ChatAnswer`s (`answer.rs`): words, steps and pieces to us
 
 - The same goes for answers (`show`): instead of a Markdown table, the AI puts a small program into the conversation. It runs again whenever somebody looks, so what it takes from the database stays true, and ticking something changes the real thing.
 - A screen is a row in the database whose data it shows. One in `home` belongs to everybody and reaches nothing private. One in a private database can read `home` and change nothing there.
-- A shared and a private screen with the same name are one place in the app, with a switch between “Everyone” and “Only me”. They are two programs in two databases, so nothing private can get into the shared one by mistake.
+- A shared and a private screen with the same name are one place in the app, with a switch between “Everyone” and “Only me”, and the same goes for one of a group. They are separate programs in separate databases, so nothing private can get into the shared one by mistake.
 - **To-do** is such a screen too (`to_do.js`, `move_in`). Every home has it from the first day, once for everybody and once for each person, and the family and the AI change it like any other. As long as nobody did, a newer hub brings its newer version. All lists of things to do, buy or pack are rows of the same two tables (`to_do_lists` and `to_dos`), so a new list needs no new screen. Whatever has a day is in the calendar too, and something that repeats moves on to its next day when it is ticked off. A packing list takes its dates and its place from the trip in the calendar, if it is there. What the assistant does by itself is called "Scheduled" and has nothing to do with these lists.
 - Looking runs in a read-only transaction. What a press does is a single one, so it happens completely or not at all.
 - Everything that changes anywhere makes open screens look again. The AI does nothing for that.

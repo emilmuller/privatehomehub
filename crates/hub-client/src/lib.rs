@@ -19,6 +19,7 @@ mod circles;
 mod contacts;
 mod error;
 mod events;
+mod facts;
 mod files;
 mod find;
 mod front;

@@ -6,11 +6,17 @@ use std::path::PathBuf;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, Context, Entity, MouseButton, MouseDownEvent, SharedString, Window, div, px};
-use hub_app::{Account, Loaded, Offer, ask_files, did_not_work, failure, gone, keep_in, online, seen_by_icon};
-use hub_client::protocol::{
-    Audience,
-    contacts::{Contact, Contacts, ImportContacts, ImportedContacts, Ways},
-    wiki::WikiCard,
+use hub_app::{
+    Account, Loaded, Offer, ask_files, ask_for_whom, can_undo, did_not_work, failure, gone, keep_in, online, seen_by,
+    seen_by_icon,
+};
+use hub_client::{
+    Session,
+    protocol::{
+        Audience,
+        contacts::{Contact, Contacts, ImportContacts, ImportedContacts, Ways},
+        wiki::WikiCard,
+    },
 };
 use hub_ui::{
     ActiveStyle, Avatar, Button, Card, Field, Icon, Notice, Picked, StyledText, Tone, Toolbar, menu, open_menu, screen,
@@ -306,28 +312,31 @@ fn delete(contact: Contact, cx: &mut App) {
 fn contact_menu(contact: Contact) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static {
     move |event, window, cx| {
         cx.stop_propagation();
-        let (audience, words, icon) = match contact.audience {
-            Audience::Home => (Audience::Private, "Make private", Icon::Lock),
-            _ => (Audience::Home, "Share with everyone at home", Icon::Home),
-        };
         let options = vec![
             Picked::from("Edit").icon(Icon::Edit),
-            Picked::from(words).icon(icon),
+            Picked::from("Visible to…").icon(seen_by_icon(contact.audience)).note(seen_by(contact.audience, cx)),
             Picked::from("Delete").icon(Icon::Delete).divided(),
         ];
         let contact = contact.clone();
+        let at = event.position;
         let pick = move |index: usize, window: &mut Window, cx: &mut App| match index {
             0 => ways::edit(Whose::Contact(contact.clone()), window, cx),
             1 => {
-                let moved = Contact { audience, ..contact.clone() };
-                let session = Account::session(cx);
-                let answer = online(cx, async move { session.save_contact(&moved).await });
-                cx.spawn(async move |cx| {
-                    if let Err(error) = answer.await {
-                        cx.update(|cx| did_not_work("The contact wasn't changed.", &error, cx));
-                    }
-                })
-                .detach();
+                let (now, contact) = (contact.audience, contact.clone());
+                let show_to = move |audience, _: &mut Window, cx: &mut App| {
+                    let (moved, before) = (Contact { audience, ..contact.clone() }, contact.clone());
+                    let session = Account::session(cx);
+                    let answer = online(cx, async move { session.save_contact(&moved).await });
+                    cx.spawn(async move |cx| {
+                        let answer = answer.await;
+                        cx.update(|cx| match answer {
+                            Ok(()) => can_undo(async move |session: Session| session.save_contact(&before).await, cx),
+                            Err(error) => did_not_work("The contact wasn't changed.", &error, cx),
+                        });
+                    })
+                    .detach();
+                };
+                ask_for_whom(at, Some(now), show_to, window, cx);
             }
             _ => delete(contact.clone(), cx),
         };

@@ -1,4 +1,4 @@
-use hub_protocol::homes::*;
+use hub_protocol::{Audience, homes::*};
 use reqwest::Method;
 use uuid::Uuid;
 
@@ -43,6 +43,12 @@ impl Session {
     /// Which homes see something of this one, and what they could be allowed to do with it.
     pub async fn sharing(&self, area: &str, item: &str) -> Result<Sharing, Error> {
         self.get(&format!("/shares/{area}/{item}")).await
+    }
+
+    /// Lets these people at home see something from now on, and nobody else. Whatever is in it comes along.
+    pub async fn show_to(&self, area: &str, item: &str, audience: Audience) -> Result<(), Error> {
+        let path = format!("/shares/{area}/{item}/audience");
+        self.send(Method::PUT, &path, |request| request.json(&ShowTo { audience })).await.map(drop)
     }
 
     /// Lets another home see something, or changes what it can do with it.
