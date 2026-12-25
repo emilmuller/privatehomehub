@@ -227,7 +227,7 @@ impl Device {
             match self.talk.step(now).unwrap() {
                 Event::Wait(until) => break self.until = until,
                 Event::Transmit { from, to, data } => self.up.send(now, Packet { from, to, data }),
-                Event::Picture(whose, kind, picture) => {
+                Event::Picture(whose, kind, picture, _) => {
                     self.seen.push((whose, kind, now - start, (now - start).saturating_sub(picture.at)));
                     self.wish(height, shares);
                 }

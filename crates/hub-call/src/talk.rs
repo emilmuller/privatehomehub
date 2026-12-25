@@ -17,6 +17,7 @@ use crate::{
     budget::{Budget, Most, Showing, Split},
     keys::{CallKey, Kind, Label, Opener, Part, Sealer, Stream},
     line::{FIRST_GUESS, Lane, Line, Step, Terms},
+    moment::Moments,
     pieces::{self, Gathering, Missing, Sent},
     relay::{MOST, Notice, Wish},
     voice::{Hearing, Listener, Packet, Speaker},
@@ -44,8 +45,8 @@ pub enum Event {
     },
     Connected,
     Interrupted,
-    /// From whom, by their seat.
-    Picture(u16, Kind, Picture),
+    /// From whom, by their seat, and when to show it.
+    Picture(u16, Kind, Picture, Instant),
     /// Somebody came into the group or left it.
     Seats,
     /// How much pictures may use from now on.
@@ -80,6 +81,7 @@ struct Along {
 struct Watching {
     opener: Opener,
     gathering: Gathering,
+    moments: Moments,
 }
 
 /// Somebody else in the call.
@@ -104,7 +106,9 @@ impl Other {
             keys[1..].iter().for_each(|key| opener.renew(key));
             opener
         };
-        let watch = |kind| (kind, Watching { opener: opener(kind), gathering: Gathering::default() });
+        let watch = |kind| {
+            (kind, Watching { opener: opener(kind), gathering: Gathering::default(), moments: Moments::default() })
+        };
         Self {
             part,
             voice: opener(Kind::Voice),
@@ -252,6 +256,7 @@ impl Talk {
     /// Connects to one other device.
     pub fn agree(&mut self, theirs: &Terms, part: Part) -> Result<()> {
         self.line.agree(theirs)?;
+        self.line.ends_there();
         self.line.look_for(FIRST_LOOK);
         self.others.insert(0, Other::new(part, &[&self.key]));
         Ok(())
@@ -508,12 +513,6 @@ impl Talk {
         self.others.get(&seat).map(|other| other.listener.hearing()).unwrap_or_default()
     }
 
-    /// How well it hears what their screen plays, or the person while that is silent.
-    pub fn hearing_along(&self, seat: u16) -> Hearing {
-        let playing = self.others.get(&seat).and_then(|other| other.playing.as_ref());
-        playing.map_or_else(|| self.hearing(seat), |playing| playing.listener.hearing())
-    }
-
     /// What to do next. Has to be asked again until it says [`Event::Wait`].
     pub fn step(&mut self, now: Instant) -> Result<Event> {
         loop {
@@ -624,15 +623,23 @@ impl Talk {
     fn pictures(&mut self, now: Instant) -> Option<Event> {
         let patience = self.patience();
         let again = (self.budget.round_trip() * 2).max(Duration::from_millis(200));
-        let watching = self.others.iter_mut().flat_map(|(seat, other)| other.watching.iter_mut().map(|it| (*seat, it)));
-        for (whose, (&kind, watching)) in watching {
+        let others = self.others.iter_mut().flat_map(|(seat, other)| {
+            let Other { listener, playing, watching, .. } = other;
+            // What a screen shows belongs to what it plays, or to the person while that is silent.
+            let voice = listener.hearing().waits;
+            let along = playing.as_ref().map_or(voice, |playing| playing.listener.hearing().waits);
+            let waits = move |kind| Duration::from_millis(if kind == Kind::Screen { along } else { voice }.into());
+            watching.iter_mut().map(move |(kind, watching)| (*seat, *kind, watching, waits(*kind)))
+        });
+        for (whose, kind, watching, waits) in others {
             let lane = Lane { whose, ..lane(kind) };
             while let Some(sealed) = watching.gathering.next(now, patience) {
                 let label = Label { time: sealed.time, back: sealed.back };
                 match watching.opener.open(&sealed.data, label) {
                     Ok((number, data)) if number as u16 == sealed.number => {
                         let at = Duration::from_micros(u64::from(sealed.time) * 1_000_000 / PICTURES);
-                        return Some(Event::Picture(whose, kind, Picture { at, back: sealed.back, data }));
+                        let shown = watching.moments.next(now, at, waits);
+                        return Some(Event::Picture(whose, kind, Picture { at, back: sealed.back, data }, shown));
                     }
                     _ => watching.gathering.broken(),
                 }
