@@ -236,7 +236,7 @@ impl Job for SendMessage {
             keys: vec![format!("message:{id}:{name}")],
             question: format!("Send this to {name}?"),
             details: input.text.clone(),
-            can_always: true,
+            can_always: !work.is_private(),
             always: None,
         }))
     }
