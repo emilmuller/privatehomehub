@@ -828,6 +828,14 @@ Nothing is hidden because of a doubt. The app shows it above the mail and in the
 - Mail with a doubt gets none of this, so nobody has a reply ready for a scam.
 - What there is to do ends when somebody ticks it, or when they answer and a reply was all there was to do.
 
+**Invitations** (`invitations`, and `ics/invited.rs` in `hub-calendar`) are mails with a file that every calendar program understands (iTIP and iMIP, RFC 5546 and 6047). The hub reads it when the mail comes in, and the app shows what it is about, who else comes, and what the person has that day.
+
+- An answer goes to whoever invites as a mail of its own, in the same format, so their calendar knows it at once. It waits ten seconds like every mail, and the event is only in the calendar of the person once it is out.
+- A change or a cancellation counts only if it comes from the address that sent the invitation, and only if it is newer. It changes the event that is already there.
+- The card says before every click who hears what, and what ends up in which calendar. If somebody answered in another program, the card says that too, as soon as an invitation mentions it.
+- The assistant can answer too (`answer_invitation`), and asks its person each time, whatever the mailbox allows.
+- When the AI writes a reply, it hears when the person is busy in the next three weeks, and never with what. So it can suggest times that work.
+
 **What it can do with mail** (`care`, `rules`) is the same for a person and for the assistant: labels, snoozing, muting, rules, unsubscribing, automatic replies, templates. So whatever somebody asks for in their own words is made of things that they can see and change in the app.
 
 - Labels belong to the hub, and one label counts for all mailboxes. Folders that a service treats as labels become labels.

@@ -514,6 +514,15 @@ impl Store {
         Ok(readable(row.into_iter().collect()).into_iter().next())
     }
 
+    /// Those with these names in calendar files.
+    pub async fn named(&self, names: &[String]) -> Result<Vec<Row>> {
+        let rows = sqlx::query_as(AssertSqlSafe(format!("{EVENT} where e.uid = any($1) and e.series_id is null")))
+            .bind(names)
+            .fetch_all(&mut *self.connection().await?)
+            .await?;
+        Ok(readable(rows))
+    }
+
     /// The occurrences of a repeating event that were changed on their own.
     pub async fn exceptions(&self, series: Uuid) -> Result<Vec<Row>> {
         let rows = sqlx::query_as(AssertSqlSafe(format!("{EVENT} where e.series_id = $1 order by e.original")))

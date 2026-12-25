@@ -1373,7 +1373,7 @@ impl Transcript {
                 card.child(head(Icon::Shield, question))
                     .when(!details.trim().is_empty(), |this| {
                         let exactly = match call.name.as_str() {
-                            "send_mail" => email(&details, &style).id("details").max_h(px(320.)),
+                            "send_mail" | "answer_invitation" => email(&details, &style).id("details").max_h(px(320.)),
                             _ => look::exact(&style)
                                 .id("details")
                                 .max_h(px(180.))

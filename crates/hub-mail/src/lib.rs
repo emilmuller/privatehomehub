@@ -19,6 +19,7 @@ mod content;
 mod digest;
 mod doubts;
 mod finding;
+mod invitations;
 mod looks;
 mod noticing;
 mod page;
@@ -45,7 +46,7 @@ use bytes::Bytes;
 use futures::{StreamExt, TryStreamExt};
 use hub_accounts::{Account, Accounts, OTHER, Part, typed_name, typed_passwords};
 use hub_ai::{Message, Reply, ToolDefinition};
-use hub_calendar::Calendars;
+use hub_calendar::{CalendarError, Calendars};
 use hub_contacts::{Contacts, ContactsError};
 use hub_files::{Files, FilesError};
 use hub_home::{Asking, Home, HomeError};
@@ -118,6 +119,8 @@ pub enum MailError {
     #[error(transparent)]
     Contacts(#[from] ContactsError),
     #[error(transparent)]
+    Calendar(#[from] CalendarError),
+    #[error(transparent)]
     Home(#[from] HomeError),
     #[error(transparent)]
     Database(#[from] sqlx::Error),
@@ -141,6 +144,9 @@ impl From<Stopped> for MailError {
 /// Asks about a task of somebody, by their id and that of the task.
 pub type AskTask =
     dyn Fn(Uuid, Uuid) -> futures::future::BoxFuture<'static, anyhow::Result<Option<Schedule>>> + Send + Sync;
+
+/// Asks who has an account.
+pub type AskPerson = dyn Fn(Uuid) -> futures::future::BoxFuture<'static, anyhow::Result<Uuid>> + Send + Sync;
 
 pub type Result<T, E = MailError> = std::result::Result<T, E>;
 
@@ -176,6 +182,8 @@ pub struct Setup {
     pub writer: Box<Ask>,
     /// None if the task is gone.
     pub tasks: Box<AskTask>,
+    /// Who has an account, for their calendar.
+    pub person: Box<AskPerson>,
     /// Only to try things out: `host:port/host:port` of servers on this computer that have the mail of made-up addresses,
     /// such as `me@post.example`.
     pub pretend: Option<String>,
@@ -554,6 +562,11 @@ impl Mail {
         let mut thread = store.thread(id).await?;
         thread.replies =
             self.ideas(reader, &store, &[thread.line.id]).await?.remove(&thread.line.id).unwrap_or_default();
+        let mails: Vec<Uuid> = thread.mails.iter().map(|mail| mail.id).collect();
+        let mut invitations = self.invitations(reader, &store, &mails).await?;
+        for mail in &mut thread.mails {
+            mail.invitation = invitations.remove(&mail.id).map(Box::new);
+        }
         let old = store.outdated_in(thread.line.id, READ_AGAIN).await?;
         if !old.is_empty() {
             let mail = self.clone();

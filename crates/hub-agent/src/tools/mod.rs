@@ -20,6 +20,7 @@ mod letter;
 mod library;
 mod mail;
 mod mail_care;
+mod mail_invitation;
 mod map;
 mod memory;
 mod message;
@@ -400,6 +401,7 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<mail::ChangeMail>(),
         hidden::<mail::WriteMail>(),
         hidden::<mail::SendMail>(),
+        hidden::<mail_invitation::SayWhetherTheyCome>(),
         hidden::<mail_care::LookAtMailSettings>(),
         hidden::<mail_care::SaveMailRule>(),
         hidden::<mail_care::UnsubscribeFrom>(),
@@ -520,6 +522,7 @@ const OF_THE_MAIL: &[&str] = &[
     <mail::ChangeMail as Job>::NAME,
     <mail::WriteMail as Job>::NAME,
     <mail::SendMail as Job>::NAME,
+    <mail_invitation::SayWhetherTheyCome as Job>::NAME,
 ];
 
 /// How it is set up.
@@ -636,7 +639,11 @@ pub fn about_permission(key: &str) -> String {
 }
 
 /// What somebody else gets to read.
-const TO_PEOPLE: &[&str] = &[<mail::SendMail as Job>::NAME, <message::SendMessage as Job>::NAME];
+const TO_PEOPLE: &[&str] = &[
+    <mail::SendMail as Job>::NAME,
+    <mail_invitation::SayWhetherTheyCome as Job>::NAME,
+    <message::SendMessage as Job>::NAME,
+];
 
 /// The permission still needed for this call, if any.
 pub async fn missing_permission(tool: &dyn Tool, work: &Work, input: &Value) -> Result<Option<Request>, Failure> {
@@ -655,7 +662,12 @@ pub async fn missing_permission(tool: &dyn Tool, work: &Work, input: &Value) -> 
 
 /// What a small model leaves to the better one in a task: what others read in the name of the person, and what interrupts
 /// the person.
-const FOR_THE_BETTER_ONE: &[&str] = &[<mail::WriteMail as Job>::NAME, <mail::SendMail as Job>::NAME, ASK_PERSON];
+const FOR_THE_BETTER_ONE: &[&str] = &[
+    <mail::WriteMail as Job>::NAME,
+    <mail::SendMail as Job>::NAME,
+    <mail_invitation::SayWhetherTheyCome as Job>::NAME,
+    ASK_PERSON,
+];
 
 /// Why a call has to wait until somebody asks for it, or says yes to a suggestion.
 pub fn refused(tool: &dyn Tool, work: &Work, input: &Value) -> Result<(), Failure> {
@@ -775,6 +787,7 @@ mod tests {
         "change_schedule",
         "use_hub",
         "send_mail",
+        "answer_invitation",
         "set_automatic_reply",
         "send_message",
         "run_command",

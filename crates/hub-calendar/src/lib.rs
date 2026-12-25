@@ -10,6 +10,7 @@ mod follow;
 mod homes;
 mod ics;
 mod import;
+pub mod invited;
 mod items;
 mod meetings;
 mod outside;

@@ -1,7 +1,7 @@
 use gpui_kit::{Hsla, SharedString};
 use hub_app::words::many;
 use hub_calendar_ui::day;
-use hub_client::protocol::mail::{Change, Doubt, Fits, FolderRole, Kind, Mail, Party, Place};
+use hub_client::protocol::mail::{Answer, Change, Doubt, Fits, FolderRole, Guest, Kind, Mail, Party, Place};
 use hub_ui::{Colors, Icon};
 use jiff::civil::Date;
 
@@ -45,6 +45,19 @@ pub fn people(people: &[Party], mine: &[String]) -> String {
             list(&names)
         }
     }
+}
+
+/// Who else is invited, and what they said, such as `3 guests: 2 yes and 1 maybe`.
+pub fn guests(guests: &[Guest]) -> String {
+    let all = many(guests.len(), "guest", "guests");
+    let said = Answer::ALL.map(|answer| (guests.iter().filter(|guest| guest.answer == Some(answer)).count(), answer));
+    let said: Vec<String> = said
+        .iter()
+        .filter(|(count, _)| *count > 0)
+        .map(|(count, answer)| format!("{count} {}", answer.name().to_lowercase()))
+        .collect();
+    let said: Vec<&str> = said.iter().map(String::as_str).collect();
+    if said.is_empty() { all } else { format!("{all}: {}", list(&said)) }
 }
 
 /// Who a mail went to, such as `to you, Mia and 2 others`.
@@ -339,6 +352,14 @@ mod tests {
         );
         let many: Vec<_> = (0..6).map(|at| party("", &format!("p{at}@example.com"))).collect();
         assert_eq!(receivers(&many, &[], &mine), "to p0@example.com, p1@example.com, p2@example.com and 3 others");
+    }
+
+    #[test]
+    fn guests_are_counted_by_what_they_said() {
+        let guest = |answer| Guest { party: party("Mia", "mia@example.com"), answer };
+        let (yes, no) = (Some(Answer::Yes), Some(Answer::No));
+        assert_eq!(guests(&[guest(None)]), "1 guest");
+        assert_eq!(guests(&[guest(yes), guest(no), guest(None), guest(yes)]), "4 guests: 2 yes and 1 no");
     }
 
     #[test]

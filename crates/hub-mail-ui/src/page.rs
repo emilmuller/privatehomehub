@@ -53,6 +53,8 @@ const LIST: f32 = 372.;
 const THREE: f32 = 1020.;
 /// Whoever only passes by did not read it.
 const SEEN_AFTER: Duration = Duration::from_millis(700);
+/// How long to wait before asking for more once that did not work.
+const ASKS_AGAIN: Duration = Duration::from_secs(5);
 
 /// What is beside the places.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -234,6 +236,10 @@ impl MailPage {
         let answer = online(cx, async move { session.mail_threads(&find).await });
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
+            if answer.is_err() {
+                // The list asks again as soon as it may, also while the hub can't be reached.
+                cx.background_executor().timer(ASKS_AGAIN).await;
+            }
             let _ = this.update(cx, |this, cx| {
                 if this.asked != asked {
                     return;

@@ -14,6 +14,7 @@ mod connect;
 mod designed;
 mod filter;
 mod ideas;
+mod invitation;
 mod keys;
 mod labels;
 mod lines;
