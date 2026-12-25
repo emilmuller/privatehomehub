@@ -37,6 +37,7 @@ hub-keeper.workspace = true
 hub-release.workspace = true
 hub-updates.workspace = true
 hub-index.workspace = true
+hub-search-models.workspace = true
 hub-internet.workspace = true
 hub-live.workspace = true
 hub-look.workspace = true
@@ -106,6 +107,7 @@ hub-line.workspace = true
 hub-local.workspace = true
 hub-passkey = { workspace = true, features = ["pretend"] }
 hub-pretend-mail.workspace = true
+hub-pretend-storage.workspace = true
 hub-sync = { workspace = true, features = ["pretend"] }
 hub-themes.workspace = true
 image.workspace = true

@@ -1,5 +1,6 @@
 use futures::future::BoxFuture;
 use hub_search::Thing;
+use jiff::Timestamp;
 use uuid::Uuid;
 
 /// The people who may see something. Everything that can be found belongs to exactly one of these, and each has a shelf of
@@ -35,6 +36,24 @@ pub fn is_private(thing: &Thing) -> bool {
 pub(crate) fn mark(audience: Audience, thing: &mut Thing) {
     if audience != Audience::Home && !thing.labels.iter().any(|label| label == OPEN) {
         thing.labels.push(PRIVATE.into());
+    }
+}
+
+/// What everything has to be like that somebody looks for.
+#[derive(Debug, Clone, Default)]
+pub struct Only {
+    /// One of these kinds, or any if there are none.
+    pub kinds: Vec<String>,
+    /// It has to do with one of the ids in each of these.
+    pub with: Vec<Vec<Uuid>>,
+    pub from: Option<Timestamp>,
+    pub until: Option<Timestamp>,
+}
+
+impl Only {
+    /// Whether something of one of these kinds can be meant.
+    pub fn is_for(&self, kinds: &[&str]) -> bool {
+        self.kinds.is_empty() || self.kinds.iter().any(|kind| kinds.contains(&kind.as_str()))
     }
 }
 
@@ -84,9 +103,25 @@ pub trait Source: Send + Sync {
         Box::pin(async { Ok(Vec::new()) })
     }
 
+    /// What this is connected with, for whoever looks for what has to do with it. Only what the things themselves do not say
+    /// in [`Thing::with`], such as the conversations of a project.
+    fn connected(&self, _audience: Audience, _id: Uuid) -> BoxFuture<'_, anyhow::Result<Vec<Uuid>>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    /// What is inside of these, however deep: the folders in a folder, for instance.
+    fn inside<'a>(&'a self, _audience: Audience, _ids: &'a [Uuid]) -> BoxFuture<'a, anyhow::Result<Vec<Uuid>>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
     /// Things that fit in a way that has nothing to do with words, such as photos that show it, and how well from 0 to 1.
     /// The number has to mean the same for every question, because what is not good enough is left out.
-    fn look_for<'a>(&'a self, _audience: Audience, _text: &'a str) -> BoxFuture<'a, anyhow::Result<Vec<(Uuid, f32)>>> {
+    fn look_for<'a>(
+        &'a self,
+        _audience: Audience,
+        _text: &'a str,
+        _only: &'a Only,
+    ) -> BoxFuture<'a, anyhow::Result<Vec<(Uuid, f32)>>> {
         Box::pin(async { Ok(Vec::new()) })
     }
 
@@ -104,8 +139,9 @@ pub fn version_of(thing: &Thing) -> u64 {
         let id = part.id.map(|id| id.to_string()).unwrap_or_default();
         [part.name.clone().unwrap_or_default(), page, id, part.text.clone()]
     });
+    let with = thing.with.iter().map(|id| id.to_string());
     let about = [thing.kind.to_string(), thing.title.clone(), thing.within.clone(), at];
-    version_from(about.into_iter().chain(labels).chain(parts))
+    version_from(about.into_iter().chain(labels).chain(with).chain(parts))
 }
 
 /// The same from the texts that make it another one.

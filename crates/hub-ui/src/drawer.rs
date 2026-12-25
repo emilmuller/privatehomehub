@@ -12,7 +12,7 @@ use gpui_kit::{
 };
 
 use crate::{
-    ActiveStyle, Icon, StyledText,
+    ActiveStyle, Icon, Side, StyledText,
     choose::{floats, is_menu_open},
     focus::KeyboardFocus,
     motion::{Opens, PAGE},
@@ -140,21 +140,15 @@ impl RenderOnce for WhereButton {
     }
 }
 
-/// Puts `list`, which is a [`side`](crate::side), beside `page`. Where there is no room for that, it opens under the
+/// Puts `list` beside `page`. Where there is no room for that, it opens under the
 /// name in the toolbar of the page.
-pub fn with_list(
-    list: impl IntoElement,
-    page: impl IntoElement,
-    after: AfterClick,
-    window: &mut Window,
-    cx: &mut App,
-) -> Div {
-    let whole = div().relative().size_full().flex();
-    let page = div().flex_1().min_w_0().h_full().child(page);
+pub fn with_list(list: Side, page: impl IntoElement, after: AfterClick, window: &mut Window, cx: &mut App) -> Div {
     if !list_folds(window, cx) {
         close_list(window, cx);
-        return whole.child(list).child(page);
+        return list.lay(page, cx);
     }
+    let whole = div().relative().size_full().flex();
+    let page = div().flex_1().min_w_0().h_full().child(page);
     let Some(under) = open_under(window, cx) else { return whole.child(page) };
     let away = |_: &ClickEvent, window: &mut Window, cx: &mut App| close_list(window, cx);
     let (all, rail) = (window.viewport_size(), window.viewport_size().width - page_width(window, cx));

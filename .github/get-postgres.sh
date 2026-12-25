@@ -19,7 +19,7 @@ for site in https://maven-central.storage-download.googleapis.com/maven2 https:/
   curl -fsSL --retry 3 "$site/io/zonky/test/postgres/$name/$version/$name-$version.jar" -o postgres.jar && break
 done
 echo "$fingerprint  postgres.jar" | sha256sum -c
-unzip -p postgres.jar '*.txz' | xz -d | tar -x -C "$folder"
+7z e -so postgres.jar '*.txz' | xz -d | tar -x -C "$folder"
 rm postgres.jar
 ls "$folder/bin"
 echo "HOMEHUB_POSTGRES_PROGRAMS=$(cygpath -w "$folder" 2> /dev/null || echo "$folder")" >> "$GITHUB_ENV"

@@ -2,8 +2,8 @@ use std::{rc::Rc, time::Duration};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt, AnyElement, App, ClickEvent, ElementId, FontWeight, Hsla, MouseButton, Pixels, Point,
-    Role, SharedString, Transformation, Window, div, percentage, px, svg,
+    AnyElement, App, ClickEvent, ElementId, FontWeight, Hsla, MouseButton, Pixels, Point, Role, SharedString,
+    TimedTransformation, Transformation, Window, div, px, svg,
 };
 
 use crate::{
@@ -11,7 +11,7 @@ use crate::{
     button::OnClick,
     focus::KeyboardFocus,
     glass::paper,
-    motion::{Late, Warm, blend, hovered},
+    motion::{Late, Warm, blend, hovered, moves_in_lists},
 };
 
 /// A surface that holds things that belong together.
@@ -154,6 +154,24 @@ pub fn words_below(
         .child(div().truncate().text_color(style.colors.text_secondary).child(small.into()))
 }
 
+/// A line in a list: a name, and when something was at the end of it. The name matters more, so the time goes away where
+/// there is no room for both, however narrow somebody makes the list.
+pub fn name_and_time(name: gpui_kit::Div, time: Option<gpui_kit::Div>) -> gpui_kit::Div {
+    // As high as the words of a body. What does not fit wraps to a second line, which nobody sees.
+    let line = px(20.);
+    div()
+        .min_w_0()
+        .h(line)
+        .overflow_hidden()
+        .flex()
+        .flex_wrap()
+        .content_start()
+        .justify_between()
+        .gap_x(px(8.))
+        .child(name.flex_none().h(line).max_w_full().truncate())
+        .children(time.map(|time| time.flex_none().h(line).line_height(line)))
+}
+
 /// The name of what is pulled up over Home, with quiet words on the same line and `tools` at the end of it.
 pub fn head(
     name: impl Into<SharedString>,
@@ -267,12 +285,14 @@ pub fn progress_ring(id: impl Into<ElementId>, size: Pixels, cx: &App) -> impl I
 
 pub fn progress_ring_on(id: impl Into<ElementId>, size: Pixels, color: Hsla) -> impl IntoElement {
     let id = id.into();
-    let ring = svg().path("icons/wait.svg").flex_none().size(size).text_color(color).with_animation(
-        id.clone(),
-        Animation::new(Duration::from_millis(900)).repeat(),
-        |ring, turn| ring.with_transformation(Transformation::rotate(percentage(turn))),
-    );
-    div().flex_none().size(size).child(ring).late(ElementId::from((id, "late")), |this, t| this.opacity(t))
+    let turns = TimedTransformation::rotation(Duration::from_millis(900), Transformation::default());
+    let ring = svg().path("icons/wait.svg").flex_none().size(size).text_color(color).with_timed_transformation(turns);
+    div()
+        .flex_none()
+        .size(size)
+        .child(ring)
+        .child(moves_in_lists())
+        .late(ElementId::from((id, "late")), |this, t| this.opacity(t))
 }
 
 /// A home to go into. Without `on_click` it is only there to be seen.

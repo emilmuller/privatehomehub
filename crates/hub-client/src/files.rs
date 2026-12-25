@@ -5,7 +5,7 @@ use futures::{Stream, TryStreamExt};
 use hub_protocol::{
     Album, ChangeFile, Deed, Destination, Edit, Face, File, FileDetails, FolderPlace, Found, HomeChoice, HomePhotos,
     InPhotos, KeepsOrder, Location, NewAlbum, NewFolder, NewTag, NewUpload, PhotoFacts, PhotoSort, Photos, PreviewSize,
-    Rename, Seen, Space, Tag, Tree, UploadState, WallPhoto,
+    Rename, Replaces, Seen, Space, Tag, Tree, UploadState, WallPhoto,
 };
 use jiff::{Timestamp, ZonedDateTime};
 use reqwest::{Method, header::RANGE};
@@ -200,6 +200,66 @@ impl Session {
             UploadState::Done(file) => Ok(*file),
             UploadState::Send { upload, offset } => self.continue_upload(file, upload, offset, progress).await,
             UploadState::Deleted => Err(Error::Protocol),
+        }
+    }
+
+    /// Adds a file that is not on this device, such as a note somebody begins to write.
+    pub async fn add_content(
+        &self,
+        space: Space,
+        parent: Option<Uuid>,
+        name: String,
+        content: Vec<u8>,
+    ) -> Result<File, Error> {
+        self.send_content(space, parent, name, None, content).await
+    }
+
+    /// Gives a file new content. `before` is the BLAKE3 of what it held when the person began to change it. If it holds
+    /// something else by now, the hub refuses, see [`Error::is_conflict`].
+    pub async fn replace_content(
+        &self,
+        file: &File,
+        before: hub_protocol::Bytes,
+        content: Vec<u8>,
+    ) -> Result<File, Error> {
+        let replaces = Replaces { file: file.id, content: before };
+        self.send_content(file.space, file.parent, file.name.clone(), Some(replaces), content).await
+    }
+
+    async fn send_content(
+        &self,
+        space: Space,
+        parent: Option<Uuid>,
+        name: String,
+        replaces: Option<Replaces>,
+        content: Vec<u8>,
+    ) -> Result<File, Error> {
+        let new = NewUpload {
+            space,
+            parent,
+            name,
+            mime: String::new(), // The hub works it out.
+            size: content.len() as u64,
+            content: blake3::hash(&content).as_bytes().to_vec().into(),
+            modified_at: None,
+            replaces,
+            history: None,
+        };
+        let content = Bytes::from(content);
+        let mut state = self.begin_upload(&new).await?;
+        loop {
+            state = match state {
+                UploadState::Done(file) => return Ok(*file),
+                UploadState::Deleted => return Err(Error::Protocol),
+                UploadState::Send { upload, offset } if offset >= new.size => {
+                    return self.post(&format!("/uploads/{upload}/finish"), &()).await;
+                }
+                UploadState::Send { upload, offset } => {
+                    let piece = content.slice(offset as usize..(offset + PIECE).min(new.size) as usize);
+                    let path = format!("/uploads/{upload}?offset={offset}");
+                    read(self.send_large(Method::PATCH, &path, |request| request.body(piece.clone())).await?).await?
+                }
+            }
         }
     }
 

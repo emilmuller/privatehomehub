@@ -15,7 +15,8 @@ use hub_client::{
     protocol::mail::{Draft, DraftContent, DraftState, LARGEST_MAIL, MailAccess, Mailbox, Wish},
 };
 use hub_ui::{
-    ActiveStyle, Button, Choice, FileIcon, Icon, Kind, Light, Notice, StyledText, Sure, Tone, progress_ring, smooth,
+    ActiveStyle, AssistantIcon, Button, Choice, FileIcon, Icon, Kind, Notice, StyledText, Sure, Tone, progress_ring,
+    smooth,
 };
 use uuid::Uuid;
 
@@ -564,7 +565,12 @@ impl Composer {
 
     /// Where the assistant gets told what to say. It doesn't help with a mailbox that it has no access to.
     fn helper(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.post.read(cx).mailbox(self.draft.content.mailbox).is_some_and(|one| one.details.access == MailAccess::Off) {
+        if self
+            .post
+            .read(cx)
+            .mailbox(self.draft.content.mailbox)
+            .is_some_and(|one| one.details.access == MailAccess::Off)
+        {
             return None;
         }
         let style = cx.style();
@@ -616,7 +622,7 @@ impl Composer {
                     .items_center()
                     .gap(px(10.))
                     .h(px(46.))
-                    .child(Light::new("helper", px(22.)).working(self.is_writing))
+                    .child(AssistantIcon::new("helper", px(22.)).working(self.is_writing))
                     .child(line)
                     .when(!self.is_writing, |this| this.child(write)),
             )
@@ -690,7 +696,7 @@ impl Render for Composer {
                 .flex()
                 .items_center()
                 .gap(px(8.))
-                .child(Icon::Sparkle.size(px(14.)))
+                .child(Icon::Assistant.size(px(14.)))
                 .child(div().flex_1().text_caption(&style).child("Check the text before you send it."))
                 .child(
                     Button::new("as-before", "Undo")

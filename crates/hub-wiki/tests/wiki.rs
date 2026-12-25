@@ -12,7 +12,7 @@ use hub_live::Live;
 use hub_postgres::{AccountDatabases, Database, Engine};
 use hub_protocol::{
     search::{Find, Found},
-    wiki::{SaveWikiPage, WikiOf, WikiPage},
+    wiki::{SaveWikiPage, WikiLink, WikiOf, WikiPage},
 };
 use hub_wiki::{Cite, Evidence, For, NewMemo, Origin, Person, Sight, Step, Wiki, WikiError, Wikis, Write};
 use jiff::{Timestamp, civil::date, tz::TimeZone};
@@ -41,6 +41,7 @@ impl Drawer {
             parts: vec![text.to_owned().into()],
             at: Some("2026-03-03T10:00:00Z".parse().unwrap()),
             labels: labels.iter().map(|label| (*label).into()).collect(),
+            with: Vec::new(),
         };
         thing.version = version_of(&thing);
         self.0.lock().unwrap().insert((audience, key.id), thing);
@@ -274,7 +275,7 @@ async fn every_line_says_where_it_is_known_from() {
 
     let found = kit.find(Reader::home(), "shoes size").await;
     assert_eq!((found[0].kind.as_str(), found[0].title.as_str()), ("wiki", "Emma"));
-    assert_eq!((found[0].part_id, found[0].private), (Some(emma.card.id), false));
+    assert_eq!((found[0].part_id, found[0].own, found[0].private), (Some(emma.card.id), false, false));
 
     // A page is no source, whoever it is about.
     let itself = Evidence::Thing(Key::new(hub_wiki::PAGES, emma.card.id));
@@ -389,12 +390,20 @@ async fn people_have_the_last_word() {
     let renamed = wiki.save(&emil(), &renamed).await.unwrap().page;
     assert_eq!(page(&wiki, "The House").await.card.name, "Home sweet home");
     assert_eq!(renamed.linked_from[0].name, "Repairs");
+    let link = WikiLink { name: "the house".into(), of: WikiOf::Home, page: id };
+    assert_eq!(page(&wiki, "Repairs").await.links, [link.clone()]);
+
+    // The pages of a person lead to those of the family too.
+    let own = kit.wikis.mine(emil().id).await.unwrap();
+    let mine = SaveWikiPage { of: WikiOf::Mine, ..by_hand("My plans", "Paint [[the house]], not [[the boat]]") };
+    assert_eq!(own.save(&emil(), &mine).await.unwrap().page.links, [link]);
 
     // Back to the first version, also after somebody has removed the page.
     wiki.remove_page(&anna(), id).await.unwrap();
     assert!(matches!(wiki.page_called("Home sweet home", Sight::All).await, Err(WikiError::NotFound)));
     let edits = wiki.history(None, 100, Sight::All).await.unwrap();
     assert_eq!((edits[0].why.as_str(), edits[0].by.as_deref(), edits[0].page), ("Deleted", Some("Anna"), id));
+    assert!(edits[0].is_gone);
     let back = wiki.go_back(&emil(), id, 1).await.unwrap();
     assert_eq!((back.card.name.as_str(), texts(&back).join("\n")), ("The house", text.replace("\n\n", "\n")));
     assert_eq!(wiki.page(id, Some(renamed.version), Sight::All).await.unwrap().lines.len(), renamed.lines.len());
@@ -527,6 +536,9 @@ async fn what_is_private_stays_there() {
     let all = titles(kit.find(Reader::who_lives_here(EMIL), "ring").await);
     assert!(all.len() == 2 && all.iter().all(|(_, private)| *private), "{all:?}");
     assert!(kit.find(Reader::who_lives_here(EMIL).only_open(), "ring").await.is_empty());
+    // What the assistant may tell others is still on a page of their own.
+    let sailing = kit.find(Reader::who_lives_here(EMIL), "sailing").await;
+    assert!(!sailing.is_empty() && sailing.iter().all(|found| found.own && !found.private), "{sailing:?}");
     assert!(kit.find(Reader::who_lives_here(ANNA), "ring").await.is_empty());
     assert!(matches!(hers.page(id, None, Sight::All).await, Err(WikiError::NotFound)));
 
@@ -651,5 +663,37 @@ async fn a_storm_of_changes() {
     let mut versions: Vec<u32> = edits.iter().map(|edit| edit.version).collect();
     versions.reverse();
     assert_eq!(versions, (1..=page.version).collect::<Vec<_>>());
+    kit.end().await;
+}
+
+/// The keeper writes several pages at once, and they often rest on the same document.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn several_pages_at_once_from_one_document() {
+    let kit = Kit::new().await;
+    let wiki = kit.wikis.home();
+    let manual = kit.drawer.put(Audience::Home, "Boiler manual", "Service once a year. 1.5 bar.", &[]);
+    let insurance = kit.drawer.put(Audience::Home, "Insurance", "Service once a year or no cover.", &[]);
+    let memo = kit.remember(&[Audience::Home], "Rune did the service", "Rune did the service", false).await;
+    let pages = (0..12).map(|n| {
+        let wiki = wiki.clone();
+        let (first, second) = if n % 2 == 0 { (&manual, &insurance) } else { (&insurance, &manual) };
+        let (first, second) = (Evidence::Thing(first.clone()), Evidence::Thing(second.clone()));
+        let page = Write {
+            about: Some(("Service once a year".into(), from(first.clone(), "Service once a year"))),
+            ..new_page(
+                &format!("Page {}", ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"][n]),
+                vec![
+                    add("Once a year", from(first, "Service once a year")),
+                    add("Rune did it", from(Evidence::Source(memo), "Rune did the service")),
+                    add("Every year", from(second, "Service once a year")),
+                ],
+            )
+        };
+        tokio::spawn(async move { wiki.write(page).await })
+    });
+    for page in futures::future::join_all(pages).await {
+        page.unwrap().unwrap();
+    }
+    assert_eq!(wiki.cards(Sight::All).await.unwrap().len(), 12);
     kit.end().await;
 }

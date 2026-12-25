@@ -2,7 +2,8 @@
 //!
 //! Code decides this and not the model. A tool that changes something only runs without being asked if it says in which
 //! [`Area`] and if the hub can undo the call. The way back is written down before the change counts. Everything else is
-//! something to suggest, see [`crate::ideas`].
+//! something to suggest, see [`crate::ideas`]. Below the highest level it also leaves what people entered as it is, so it
+//! only adds things and fills in what is empty.
 //!
 //! The rules about private things stay the same. The AI of a person knows what only they may know, so without being asked
 //! it changes nothing that others see. What everyone shares is up to the AI of the household, which knows nothing private.
@@ -24,7 +25,7 @@ use crate::{
     account::{Account, WorksFor},
     books::{from_word, word},
     deeds, timer,
-    tools::{Place, Work},
+    tools::{self, Place, Work},
 };
 
 /// How long something can be undone.
@@ -35,6 +36,7 @@ const DAYS_KEPT: i32 = 30;
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Back {
     Rows { place: Place, recorded: Recorded },
+    Screen { place: Place, version: Uuid },
     Draft { id: Uuid },
     Mail { changes: Vec<ChangeThreads> },
     Schedule { id: Uuid },
@@ -99,6 +101,40 @@ impl Work {
         self.talk.shown.kind == ConversationKind::Idea
     }
 
+    /// Whether this may change what people entered themselves. Otherwise it only adds things and fills in what is empty.
+    pub fn may_replace(&self) -> bool {
+        !self.is_unasked() || self.account.autonomy() >= Autonomy::WorksFreely
+    }
+
+    /// Whether it made this version of a screen in this conversation.
+    pub async fn has_made(&self, version: Uuid) -> sqlx::Result<bool> {
+        sqlx::query_scalar(
+            "select exists (
+                 select from backs
+                 where conversation_id = $1 and back->>'type' = 'screen' and (back->>'version')::uuid = $2
+             )",
+        )
+        .bind(self.talk.shown.id)
+        .bind(version)
+        .fetch_one(&self.account.books.pool)
+        .await
+    }
+
+    /// The rows that it has changed in this conversation so far.
+    pub async fn recorded(&self) -> sqlx::Result<Vec<Recorded>> {
+        let backs: Vec<Json<Back>> = sqlx::query_scalar(
+            "select back from backs where conversation_id = $1 and back->>'type' = 'rows' order by id",
+        )
+        .bind(self.talk.shown.id)
+        .fetch_all(&self.account.books.pool)
+        .await?;
+        let rows = |Json(back)| match back {
+            Back::Rows { recorded, .. } => Some(recorded),
+            _ => None,
+        };
+        Ok(backs.into_iter().filter_map(rows).collect())
+    }
+
     /// Writes down how to undo something. Call it before the change counts, or right after if there is no other way.
     pub async fn can_go_back(&self, back: Back) -> sqlx::Result<()> {
         if self.is_unasked() {
@@ -155,6 +191,12 @@ async fn go_back(account: &Arc<Account>, back: Back) -> anyhow::Result<usize> {
             let mut tx = connection.begin().await?;
             stayed = undo::undo(&mut tx, &recorded).await?;
             tx.commit().await?;
+        }
+        Back::Screen { place, version } => {
+            let by = tools::screen::maker(account);
+            // It was allowed once, and going back to how it was needs no permission.
+            let undone = hub_screens::undo(&place.space(account).home, version, by, true).await;
+            stayed = usize::from(!undone.unwrap_or_default());
         }
         Back::Draft { id } => {
             let path = format!("/mail/drafts/{id}");

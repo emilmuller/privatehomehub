@@ -13,8 +13,9 @@ use hub_client::protocol::{
     house::{Device, DeviceKind},
 };
 use hub_ui::{
-    ActiveStyle, AfterClick, Button, Edge, Icon, Kind, Notice, StyledText, Tone, Toolbar, list_room, motion::Rise,
-    page_width, paper, progress_ring, screen, side, side_heading, side_item, side_title, smooth, with_list,
+    ActiveStyle, AfterClick, Button, Edge, Icon, Kind, Notice, Side, StyledText, Tone, Toolbar, list_room,
+    motion::Rise, page_width, paper, progress_ring, screen, side, side_heading, side_item, side_title, smooth,
+    with_list,
 };
 
 use crate::{
@@ -108,7 +109,7 @@ impl HousePage {
         cx.notify();
     }
 
-    fn list(&self, rooms: &[Room<'_>], hidden: usize, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn list(&self, rooms: &[Room<'_>], hidden: usize, window: &Window, cx: &mut Context<Self>) -> Side {
         let all = side_item("everything", Icon::Named("smart-home"), "All devices", None, self.room.is_none(), cx)
             .on_click(cx.listener(|this, _, _, cx| this.go(None, cx)));
         let items =
@@ -148,7 +149,7 @@ impl HousePage {
                 .child(div().flex_1())
                 .children(show),
         );
-        side(LIST, Edge::Left, WIDE, content, cx).into_any_element()
+        side(LIST, Edge::Left, WIDE, content, cx)
     }
 
     fn room(&self, room: &Room<'_>, turn: usize, is_alone: bool, width: f32, cx: &mut Context<Self>) -> AnyElement {
@@ -180,7 +181,7 @@ impl HousePage {
                     "Some of our smart home devices aren't assigned to a room. Assign them based on their names.";
                 hub_chat_ui::ask(words.into(), cx);
             };
-            Button::new("sort", "Assign rooms with AI").icon(Icon::Sparkle).kind(Kind::Subtle).on_click(ask)
+            Button::new("sort", "Assign rooms with AI").icon(Icon::Assistant).kind(Kind::Subtle).on_click(ask)
         });
         // In the room itself, the page has its name.
         let name = (!is_alone).then(|| {
@@ -499,13 +500,9 @@ pub fn find_everywhere(words: &str, cx: &mut App) -> Task<Vec<Hit>> {
         let how = words::how(&device);
         let note: Vec<String> =
             device.room.clone().into_iter().chain(Some(how).filter(|how| !how.is_empty())).collect();
-        Hit {
-            icon: words::icon(&device),
-            color: None,
-            title: device.name.clone().into(),
-            note: note.join(" · ").into(),
-            open: Rc::new(move |window, cx| controls::open(&device, window, cx)),
-        }
+        Hit::new(words::icon(&device), device.name.clone(), note.join(" · "), move |window, cx| {
+            controls::open(&device, window, cx);
+        })
     });
     Task::ready(hits.collect())
 }

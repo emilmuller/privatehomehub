@@ -78,7 +78,7 @@ impl Passkeys {
     fn remove(&mut self, passkey: Passkey, window: &mut Window, cx: &mut Context<Self>) {
         let this = cx.weak_entity();
         let keeper = passkeys::keeper(window);
-        let title = format!("Remove {}?", passkey.name);
+        let title = format!("Remove the passkey “{}”?", passkey.name);
         let words = "You won't be able to sign in with it. If it's on a phone or a security key, delete it there too.";
         let act = move |cx: &mut App| {
             let (passkey, keeper) = (passkey.clone(), keeper.clone());

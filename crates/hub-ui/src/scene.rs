@@ -16,7 +16,7 @@ use jiff::Timestamp;
 
 use crate::{
     home_place,
-    live::{DRIFTING, FALLING, Good, KEEP, Live},
+    live::{DRIFTING, FALLING, Good, KEEP, Live, TURNING},
     outside::Place,
 };
 
@@ -54,7 +54,11 @@ impl Down {
 
 /// Shows a scene. Look at [`Down`] for when it comes closer.
 pub(crate) fn show(scene: Scene, down: Down, window: &mut Window, cx: &mut App) -> Entity<Live<Stage>> {
-    let pace = Good::Moving(if scene.is_lively() { FALLING } else { DRIFTING });
+    let pace = Good::Moving(match &scene {
+        Scene::Photo(photo) if photo.snow > 0. => FALLING,
+        Scene::Photo(_) => DRIFTING,
+        _ => TURNING,
+    });
     let set_up = move |card| set_up(scene.clone(), card);
     let direct = move |beat: crate::live::Beat, _: &mut Window, cx: &mut App| {
         let part = |since: f32, takes: f32| if beat.moves { (since / takes).min(1.) } else { 1. };

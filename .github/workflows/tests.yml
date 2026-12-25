@@ -43,8 +43,9 @@ jobs:
       - name: Get PostgreSQL
         run: .github/get-postgres.sh
 
+      # Shows everything that does not build, not only the first.
       - name: Build the tests
-        run: cargo test --locked --no-run ${{ matrix.tests }}
+        run: cargo build --locked --tests --keep-going ${{ matrix.tests }}
 
       - name: Test
         run: cargo test --locked --no-fail-fast ${{ matrix.tests }}

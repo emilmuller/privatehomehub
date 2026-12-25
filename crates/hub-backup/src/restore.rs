@@ -38,6 +38,7 @@ pub async fn prepare(data: &Path, mut place: PlaceConfig, key: Key) -> anyhow::R
         folder.path = disks::own_folder(&folder.path);
         ensure!(mark(&folder.path).is_some(), "There's no backup in {}", folder.path.display());
     }
+    settings::ensure_secure(&place)?;
     let work = data.join(WORK);
     remove(&work)?;
     fs::create_dir_all(&work).with_context(|| format!("{} can't be created", work.display()))?;

@@ -8,6 +8,24 @@ use crate::Live;
 /// Draws parts of one kind, and fetches what they are about with the account of whoever looks. None for all others.
 pub type Draws = fn(&Part, &mut Window, &mut Context<Live>) -> Option<AnyView>;
 
+/// Says something to the AI, in a conversation that opens for it.
+type Asks = fn(String, &mut App);
+
+struct Asked(Asks);
+
+impl Global for Asked {}
+
+/// Lets a crate pass on what somebody asks the AI from a program. Called once, when the app starts.
+pub fn asks(ask: Asks, cx: &mut App) {
+    cx.set_global(Asked(ask));
+}
+
+pub fn ask(words: String, cx: &mut App) {
+    if let Some(Asked(ask)) = cx.try_global::<Asked>() {
+        ask(words, cx);
+    }
+}
+
 #[derive(Default)]
 struct Known(Vec<Draws>);
 

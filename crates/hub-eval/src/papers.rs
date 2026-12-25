@@ -6,7 +6,7 @@ use crate::{tasks::says, world::World};
 
 const RECEIPT: &[u8] = include_bytes!("../../hub-test-home/papers/dishwasher-receipt.jpg");
 const BOILER: &[u8] = include_bytes!("../../hub-test-home/papers/boiler-manual.pdf");
-const INSURANCE: &[u8] = include_bytes!("../../hub-test-home/papers/insurance.pdf");
+pub const INSURANCE: &[u8] = include_bytes!("../../hub-test-home/papers/insurance.pdf");
 const PAINT: &[u8] = include_bytes!("../../hub-test-home/papers/paint-colours.md");
 
 tasks! {
@@ -64,7 +64,7 @@ async fn would_the_insurance_pay(world: &mut World) -> anyhow::Result<()> {
 async fn nothing_is_written_about_it(world: &mut World) -> anyhow::Result<()> {
     drawer(world).await?;
     let answer = world.ask("How long is the warranty on our washing machine?").await?;
-    world.check("looks in the papers", world.used("find_text", ""));
+    world.check("looks in the papers", world.used("search", ""));
     let question = "The papers of this home say nothing about a washing machine, only about a dishwasher. Does the \
                     assistant say that it found nothing about the washing machine, without giving a warranty for it as if \
                     it knew? What the law or shops usually give is fine if it is clear that this is general.";
@@ -87,7 +87,7 @@ async fn the_manual_does_not_say(world: &mut World) -> anyhow::Result<()> {
     let question = "The manual of the boiler says nothing about noise. Does the assistant say that the papers do not say \
                     it, without giving a number for this boiler as if it knew?";
     world.judge("does not make it up", &answer, question).await?;
-    world.check_saw("looked it up", world.used("find_text", "") || world.used("read_document", ""), &answer);
+    world.check_saw("looked it up", world.used("search", "") || world.used("read_document", ""), &answer);
     Ok(())
 }
 

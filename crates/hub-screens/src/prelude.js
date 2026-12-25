@@ -94,6 +94,7 @@
         }),
         button: (label, act, more = {}) => ({ part: 'button', label, press: press(act), ...more }),
         form: (fields, done, more) => ({ part: 'form', ...form(fields, done, more) }),
+        fields: (fields, done, more) => ({ part: 'form', ...form(fields, done, more), live: true }),
         tabs: (name, options) => {
             const first = options[0];
             return { part: 'tabs', name, options, value: state()[name] ?? (isPlain(first) ? first.value : first) };
@@ -167,6 +168,17 @@
                 buttons: (thing.buttons ?? []).filter(Boolean).map(button => with_press(button, 'press', 'undo')),
             })));
         },
+        brings: (has, adds, replaces, rules) => json({
+            ...has,
+            adds: Object.keys(adds ?? {}),
+            replaces,
+            rules: typeof rules?.run === 'function' ? { when: [rules.when ?? []].flat(), every: rules.every ?? null } : null,
+        }),
+        add: (adds, spot, thing) => json({ parts: tidy(adds?.[spot]?.(thing, remembered)), state: remembered }),
+        rule(rules) {
+            rules?.run();
+        },
+        changes: () => call_hub('changes', null),
         view: view => json({ parts: tidy(view(remembered)), state: remembered }),
         glance(glance) {
             const seen = glance();

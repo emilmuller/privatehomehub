@@ -27,15 +27,16 @@ use gpui_kit::{
     Pixels, Point, SharedString, Subscription, Task, UniformListScrollHandle, Window, div, px,
 };
 use hub_app::{
-    Account, DraggedFiles, Hit, Loaded, Section, Thing, failure, keep_in, now_showing, on_change, online, open,
-    open_tab, open_window, show, show_and, words,
+    Account, DraggedFiles, Loaded, Section, Thing, failure, keep_in, now_showing, on_change, online, open, open_tab,
+    open_window, show, show_and, words,
 };
 use hub_client::{
     Error, Session,
     protocol::{File, FileKind, Space, WallPhoto, Within},
 };
 use hub_ui::{
-    ActiveStyle, AfterClick, Icon, Lasso, Notice, Platform, Tone, list_room, page_width, side_width, smooth, with_list,
+    ActiveStyle, AfterClick, Icon, Lasso, Notice, Platform, Tone, is_text, list_room, page_width, side_width, smooth,
+    with_list,
 };
 use uuid::Uuid;
 
@@ -61,7 +62,10 @@ pub const FILES: Section = Section::new("files", "Files", Icon::Folder, |window,
 .tabbed()
 .things(thing)
 .creates("New folder", |window, cx| keep_in(window, cx, Explorer::new).update(cx, |page, cx| page.make_folder(cx)))
-.finds(find_everywhere);
+.opens(|thing, _| {
+    let file = Some(thing.id).filter(|_| thing.source == "files" && thing.kind != "album")?;
+    Some(Rc::new(move |_, cx| open_by_id(file, cx)))
+});
 
 const SIZE: (f32, f32) = (1100., 740.);
 
@@ -123,6 +127,8 @@ pub struct Explorer {
     unfolded: HashSet<Where>,
     /// How many are next to each other, for the arrow keys.
     columns: usize,
+    /// What the list says about each file, after its name.
+    with_columns: Option<Vec<order::Column>>,
     chosen: Chosen,
     /// Things to choose as soon as they are here.
     expected: Vec<Uuid>,
@@ -138,8 +144,8 @@ pub struct Explorer {
     typing: Option<Typing>,
     /// On its way to be opened by another program.
     opening: Option<Uuid>,
-    /// The first lines of the file that is shown at the side.
-    lines: Option<(Uuid, Option<SharedString>)>,
+    /// The first lines of the file that is shown at the side, with its size and when it was changed.
+    lines: Option<((Uuid, u64, jiff::Timestamp), Option<SharedString>)>,
     /// What is in the document that is shown at the side, and whether all of it is shown.
     enclosed: Option<(Uuid, Arc<Vec<File>>)>,
     all_enclosed: bool,
@@ -202,6 +208,7 @@ impl Explorer {
             habits,
             unfolded: HashSet::from([Where::Top(Space::Household), Where::Top(Space::Private)]),
             columns: 1,
+            with_columns: None,
             chosen: Chosen::default(),
             expected: Vec::new(),
             unnamed: None,
@@ -439,7 +446,8 @@ impl Explorer {
         }));
     }
 
-    /// Opens something: a folder here, a photo large, and everything else in the program somebody likes to use for it.
+    /// Opens something: a folder here, a photo large, a text in a window of its own, and everything else in the program
+    /// somebody likes to use for it.
     fn click(&mut self, file: &File, window: &mut Window, cx: &mut Context<Self>) {
         match file.kind {
             // Nothing in the trash opens. The menu says what can be done.
@@ -449,7 +457,7 @@ impl Explorer {
                 self.go(Where::Folder(file.id), window, cx);
             }
             _ if file.is_picture() && file.has_preview => self.look_at(self.files().to_vec(), file.id, window, cx),
-            _ if open::is_program(&file.name) => self.save(vec![file.clone()], window, cx),
+            _ if !open::can_open(&file.name) => self.save(vec![file.clone()], window, cx),
             _ => self.open(file, cx),
         }
     }
@@ -485,8 +493,12 @@ impl Explorer {
         if self.opening.is_some() {
             return;
         }
-        self.opening = Some(file.id);
         let opened = open_file(file, cx);
+        self.wait_for(file.id, opened, cx);
+    }
+
+    fn wait_for(&mut self, file: Uuid, opened: Task<Result<(), Error>>, cx: &mut Context<Self>) {
+        self.opening = Some(file);
         cx.spawn(async move |this, cx| {
             let opened = opened.await;
             this.update(cx, |this, cx| {
@@ -539,30 +551,28 @@ impl Explorer {
     }
 }
 
+/// What people look for by date: when it was last changed, or for photos when they came.
+pub(crate) fn date_of(file: &File) -> jiff::Timestamp {
+    match file.kind {
+        FileKind::File | FileKind::Part | FileKind::Enclosed => file.taken_at,
+        FileKind::Folder | FileKind::Photo | FileKind::Video => file.added_at,
+    }
+}
+
 pub fn as_photo(file: &File) -> Option<WallPhoto> {
     WallPhoto::of(file)
 }
 
-/// For the search for everything: files, and photos by what is on them.
-fn find_everywhere(words: &str, cx: &mut App) -> Task<Vec<Hit>> {
-    let (session, words) = (Account::session(cx), words.to_owned());
-    let answer = online(cx, async move { session.search(None, &words, None).await });
-    cx.spawn(async move |_| {
-        let Ok(found) = answer.await else { return Vec::new() };
-        let hits = found.files.into_iter().take(8).map(|file| Hit {
-            icon: icon_of(&file),
-            color: None,
-            title: file.title().to_owned().into(),
-            note: match file.kind {
-                _ if let Some(within) = &file.within => within.written().into(),
-                FileKind::Folder => "Folder".into(),
-                FileKind::File => words::size(file.size as i64).into(),
-                _ => words::ago(file.taken_at).into(),
-            },
-            open: Rc::new(move |_, cx| open_from_anywhere(&file, cx)),
-        });
-        hits.collect()
+/// Opens a file of which only the id is known.
+fn open_by_id(file: Uuid, cx: &mut App) {
+    let session = Account::session(cx);
+    let answer = online(cx, async move { session.file(file).await });
+    cx.spawn(async move |cx| {
+        if let Ok(file) = answer.await {
+            cx.update(|cx| open_from_anywhere(&file, cx));
+        }
     })
+    .detach();
 }
 
 /// Opens a file from anywhere in the app.
@@ -572,6 +582,9 @@ pub fn open_from_anywhere(file: &File, cx: &mut App) {
     }
     if file.kind == FileKind::Folder {
         return show(thing_at(Where::Folder(file.id), cx), cx);
+    }
+    if is_text(&file.name) {
+        return open_file(file, cx).detach();
     }
     let file = file.clone();
     // It is also chosen where it lies, so that somebody sees where that is.
@@ -586,7 +599,7 @@ pub fn open_from_anywhere(file: &File, cx: &mut App) {
     show_and(around, Some(Box::new(open)), cx);
 }
 
-/// Opens the document that something is in, in the program somebody likes to use for it.
+/// Opens the document that something is in.
 pub fn open_document(within: &Within, cx: &mut App) {
     let (session, document) = (Account::session(cx), within.document);
     let answer = online(cx, async move { session.file(document).await });
@@ -600,8 +613,16 @@ pub fn open_document(within: &Within, cx: &mut App) {
 
 /// Shows where the document lies that something is in.
 pub fn show_document(space: Space, within: &Within, cx: &mut App) {
-    let file = within.file;
-    let around = thing_at(Where::of(space, within.folder), cx);
+    choose_in(Where::of(space, within.folder), within.file, cx);
+}
+
+/// Shows where a file lies.
+pub fn show_in_folder(file: &File, cx: &mut App) {
+    choose_in(Where::around(file), file.within.as_ref().map_or(file.id, |within| within.file), cx);
+}
+
+fn choose_in(place: Where, file: Uuid, cx: &mut App) {
+    let around = thing_at(place, cx);
     let choose = move |window: &mut Window, cx: &mut App| {
         keep_in(window, cx, Explorer::new).update(cx, |page, cx| {
             page.expected = vec![file];
@@ -666,9 +687,7 @@ impl Render for Explorer {
         let files = div()
             .id("files")
             .relative()
-            .flex_1()
-            .min_w_0()
-            .h_full()
+            .size_full()
             .on_mouse_down(MouseButton::Left, cx.listener(Self::press_on_nothing))
             .on_mouse_down(
                 MouseButton::Right,
@@ -689,7 +708,10 @@ impl Render for Explorer {
                     }))
             })
             .child(div().size_full().opacity(arrived).child(content));
-        let aside = self.has_aside(window, cx).then(|| self.aside(window, cx));
+        let files = match self.has_aside(window, cx) {
+            true => self.aside(window, cx).lay(files, cx),
+            false => div().size_full().child(files),
+        };
         let page = div()
             .id("files-page")
             .relative()
@@ -704,10 +726,10 @@ impl Render for Explorer {
                 let notice = Notice::new(Tone::Critical, "Something went wrong").text(words);
                 div().id("trouble").px(px(16.)).pt(px(12.)).cursor_pointer().on_click(close).child(notice)
             })))
-            .child(div().flex().flex_1().min_h_0().child(files).children(aside));
+            .child(div().flex_1().min_h_0().child(files));
         let top = div().flex().flex_col().flex_none().child(self.toolbar(window, cx)).child(self.commands(window, cx));
         let (status, uploads) = (self.status(cx), self.uploads.clone());
-        let tree = self.tree(window, cx).into_any_element();
+        let tree = self.tree(window, cx);
         // One below the other, on the ground of a page.
         let stack = || div().relative().size_full().flex().flex_col().bg(c.pane);
         let rest = |of: gpui_kit::Div| div().flex_1().min_h_0().w_full().child(of);

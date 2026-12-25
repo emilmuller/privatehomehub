@@ -40,6 +40,11 @@ impl Endpoint {
     pub fn is_original(&self) -> bool {
         self.base_url.is_none()
     }
+
+    /// Whether it runs on a computer at home, so that nothing it reads leaves the house.
+    pub fn is_at_home(&self) -> bool {
+        self.base_url.as_deref().is_some_and(hub_internet::is_at_home)
+    }
 }
 
 /// How much the model should think before it answers.

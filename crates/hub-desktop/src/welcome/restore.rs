@@ -8,7 +8,7 @@ use gpui_kit::{App, Context, Div, Entity, Task, Window, div, px, relative};
 use hub_app::{online, words};
 use hub_client::protocol::{Folder, FoundBackup, PlaceConfig, Secret};
 use hub_files_ui::{Question, SERVICES, Service};
-use hub_ui::{ActiveStyle, Door, Field, Icon, Light, Notice, StyledText, Tone, motion::Rise};
+use hub_ui::{ActiveStyle, AssistantIcon, Door, Field, Icon, Notice, StyledText, Tone, motion::Rise};
 
 use super::{
     Ask, Step, Welcome,
@@ -121,7 +121,7 @@ impl Welcome {
                 .gap(px(11.))
                 .h(px(20.))
                 .text_caption(&style)
-                .child(Light::new("searching", px(12.)).working(true))
+                .child(AssistantIcon::new("searching", px(12.)).working(true))
                 .child("Looking for a backup on the hub's disks…")
         });
         let elsewhere = [

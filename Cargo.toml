@@ -43,6 +43,7 @@ hub-look = { path = "crates/hub-look" }
 hub-mail = { path = "crates/hub-mail" }
 hub-mail-ui = { path = "crates/hub-mail-ui" }
 hub-pretend-mail = { path = "crates/hub-pretend-mail" }
+hub-pretend-storage = { path = "crates/hub-pretend-storage" }
 hub-weather = { path = "crates/hub-weather" }
 hub-weather-ui = { path = "crates/hub-weather-ui" }
 hub-vault = { path = "crates/hub-vault" }
@@ -94,9 +95,11 @@ hub-internet = { path = "crates/hub-internet" }
 hub-safe = { path = "crates/hub-safe" }
 hub-screens = { path = "crates/hub-screens" }
 hub-screens-ui = { path = "crates/hub-screens-ui" }
+hub-meaning = { path = "crates/hub-meaning" }
 hub-scenes = { path = "crates/hub-scenes" }
 hub-sky = { path = "crates/hub-sky" }
 hub-search = { path = "crates/hub-search" }
+hub-search-models = { path = "crates/hub-search-models" }
 hub-astronomy = { path = "crates/hub-astronomy" }
 hub-astronomy-ui = { path = "crates/hub-astronomy-ui" }
 hub-sync = { path = "crates/hub-sync" }
@@ -108,6 +111,7 @@ hub-player = { path = "crates/hub-player" }
 hub-soundtrack = { path = "crates/hub-soundtrack" }
 hub-ui = { path = "crates/hub-ui" }
 hub-papers-ui = { path = "crates/hub-papers-ui" }
+hub-wiki-ui = { path = "crates/hub-wiki-ui" }
 hub-papers = { path = "crates/hub-papers" }
 hub-passkey = { path = "crates/hub-passkey" }
 hub-reader = { path = "crates/hub-reader" }
@@ -147,6 +151,7 @@ dirs = "7.0.0"
 flate2 = "1.1.11"
 embed-resource = "3"
 emojis = "0.9.1"
+encoding_rs = "0.8.44"
 file_icon_provider = "1.0.3"
 futures = "0.3.34"
 http-body-util = "0.1.5"
@@ -180,6 +185,7 @@ nucleo-matcher = "0.3.1"
 noq-proto = { version = "1.7.0", default-features = false, features = ["rustls"] }
 ignore = "0.4.35"
 image = { version = "0.25.10", default-features = false, features = ["bmp", "gif", "jpeg", "png", "tiff", "webp"] }
+imara-diff = "0.2.0"
 interprocess = { version = "2.4.11", features = ["tokio"] }
 tray-icon = "0.29.0"
 jiff = { version = "1.1.1", features = ["serde"] }
@@ -195,6 +201,7 @@ mail-parser = "1.0.6"
 mail-send = { version = "0.7.0", default-features = false, features = ["aws_lc_rs", "tls12"] }
 mdns-sd = "0.23.1"
 liblzma = { version = "0.4.9", features = ["static"] }
+mime_guess = "2.0.5"
 nom-exif = "3.8.0"
 occur = "0.2.1"
 occur-icu = "0.2.1"

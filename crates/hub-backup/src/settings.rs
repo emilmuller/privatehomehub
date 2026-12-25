@@ -115,6 +115,21 @@ impl Target {
     }
 }
 
+/// What is stored is sealed before it is sent, but over plain HTTP anybody on the way could read the login.
+pub fn ensure_secure(place: &PlaceConfig) -> anyhow::Result<()> {
+    let address = match place {
+        PlaceConfig::Folder(_) => return Ok(()),
+        PlaceConfig::S3(s3) => s3.endpoint.as_deref().unwrap_or("https://amazonaws.com"),
+        PlaceConfig::WebDav(dav) => &dav.url,
+    };
+    let is_secure = address.trim_start().to_ascii_lowercase().starts_with("https://");
+    ensure!(
+        is_secure || hub_internet::is_at_home(address),
+        "This address isn't secure. Use one that starts with https://"
+    );
+    Ok(())
+}
+
 /// Which backup a folder belongs to.
 pub fn mark(folder: &Path) -> Option<Uuid> {
     fs::read_to_string(folder.join(MARK)).ok()?.trim().parse().ok()

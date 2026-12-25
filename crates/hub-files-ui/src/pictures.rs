@@ -16,10 +16,11 @@ use hub_client::{
     Error,
     protocol::{File, PreviewSize},
 };
+use hub_ui::is_text;
 use image::{Frame, RgbaImage, imageops::FilterType};
 use uuid::Uuid;
 
-use crate::moving::Movement;
+use crate::{moving::Movement, text::show_text};
 
 /// At the same time. More would only make the ones in view wait for each other.
 const LOADING: usize = 8;
@@ -236,8 +237,18 @@ pub fn for_screen(mut pixels: RgbaImage) -> Arc<RenderImage> {
     Arc::new(RenderImage::new(vec![Frame::new(pixels)]))
 }
 
-/// Opens a file from the hub in the program this person likes to use for it.
+/// Opens a file from the hub: a text here, and everything else in the program this person likes to use for it.
 pub fn open_file(file: &File, cx: &mut App) -> Task<Result<(), Error>> {
+    // The system would run a script, however long it is.
+    if is_text(&file.name) && (file.size <= open::LONGEST_TEXT || open::is_program(&file.name)) {
+        show_text(file, cx);
+        return Task::ready(Ok(()));
+    }
+    open_elsewhere(file, cx)
+}
+
+/// The same, always in that program.
+pub fn open_elsewhere(file: &File, cx: &mut App) -> Task<Result<(), Error>> {
     let (session, id) = (Account::session(cx), file.id);
-    open::open(id, &file.name, async move |path: std::path::PathBuf| session.download(id, &path).await, cx)
+    open::open_elsewhere(id, &file.name, async move |path: std::path::PathBuf| session.download(id, &path).await, cx)
 }

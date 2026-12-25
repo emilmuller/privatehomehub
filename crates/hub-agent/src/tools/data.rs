@@ -10,11 +10,12 @@ use hub_home::{
     undo::{self, Recorded},
 };
 use hub_protocol::ai::Area;
+use hub_screens::{Reach, ScreenError, Viewer, Watch};
 use schemars::JsonSchema;
-use serde::Deserialize;
-use sqlx::{AssertSqlSafe, Connection};
+use serde::{Deserialize, Deserializer};
+use sqlx::{AssertSqlSafe, Connection, PgConnection};
 
-use super::{Failure, Job, Output, Place, Request, Work, first_words, sharing};
+use super::{Failure, Job, Output, Place, Request, Work, first_words, screen, sharing};
 use crate::{account::Space, unasked::Back};
 
 /// A program that needs longer than this is better off as several small ones.
@@ -79,7 +80,7 @@ pub async fn shape(space: &Space, only: Option<&[String]>, count: bool) -> Resul
         from pg_class c join pg_attribute a on a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped
             left join pg_attrdef d on d.adrelid = c.oid and d.adnum = a.attnum
         where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'v', 'm', 'p')
-            and c.relname not in ('pages', 'screens') and c.relname !~ '_migrations$'
+            and c.relname not in ('pages', 'screens', 'customizations') and c.relname !~ '_migrations$'
             and ($1::text[] is null or c.relname = any($1))
         group by c.oid order by c.relname";
     let mut connection = sql::connect(&space.home, LONGEST_STATEMENT).await?;
@@ -145,8 +146,25 @@ pub struct ChangeInput {
     database: Place,
     /// What this does, in a few words the person understands, such as "Add a book to the reading list".
     summary: String,
-    /// PostgreSQL statements, one per item, without BEGIN or COMMIT. Either all of them take effect or none.
+    /// PostgreSQL statements with a semicolon after each, without BEGIN or COMMIT. Either all of them take effect or none.
+    #[serde(deserialize_with = "statements")]
+    #[schemars(with = "String")]
     statements: Vec<String>,
+}
+
+/// One text, because models make more mistakes with quotation marks in a list of texts. A list works as well.
+fn statements<'de, D: Deserializer<'de>>(input: D) -> Result<Vec<String>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Written {
+        Script(String),
+        List(Vec<String>),
+    }
+    let written = match Written::deserialize(input)? {
+        Written::Script(script) => vec![script],
+        Written::List(list) => list,
+    };
+    Ok(written.iter().flat_map(|part| sql::split(part)).map(Into::into).collect())
 }
 
 pub struct ChangeData;
@@ -206,6 +224,7 @@ async fn change(work: &Work, place: Place, statements: &[String]) -> Result<Vec<
     let space = place.space(&work.account);
     let mut connection = sql::connect(&space.home, LONGEST_STATEMENT).await?;
     let mut tx = connection.begin().await?;
+    let screens = Screens::begin(work, place, statements, &mut tx).await?;
     let recording = if work.is_unasked() { Some(undo::record(&mut tx).await?) } else { None };
     let mut results = Vec::new();
     for (number, statement) in statements.iter().enumerate() {
@@ -227,10 +246,21 @@ async fn change(work: &Work, place: Place, statements: &[String]) -> Result<Vec<
         )));
     }
     space.home.announce_new_tables(&mut tx).await?;
+    if let Some(screens) = screens {
+        screens.check(&mut tx).await?;
+    }
     if let Some(recording) = recording {
         let too_much =
             || Trouble::Other("Nothing was changed. This is too much at once to do without being asked".into());
         let recorded = recording.end(&mut tx).await?.ok_or_else(too_much)?;
+        if !work.may_replace()
+            && let Some(what) = recorded.replaces(&work.recorded().await?)
+        {
+            return Err(Trouble::Other(format!(
+                "Nothing was changed. People have entered {what} themselves, and nobody has asked for this. You can add \
+                 things and fill in what is empty. Do without, or make it a part of what you suggest."
+            )));
+        }
         if recorded != Recorded::default() {
             work.can_go_back(Back::Rows { place, recorded }).await?;
         }
@@ -244,6 +274,55 @@ async fn change(work: &Work, place: Place, statements: &[String]) -> Result<Vec<
             .push("Please describe new tables with COMMENT ON, so that you and others understand them later.".into());
     }
     Ok(results)
+}
+
+/// Keeps an eye on the screens while the shape of the database changes. They are somebody's shopping list, and the AI
+/// forgets easily that one of them needs the column it is about to drop.
+struct Screens<'a> {
+    reach: Reach<'a>,
+    viewer: Viewer,
+    watch: Watch,
+}
+
+impl<'a> Screens<'a> {
+    /// Nothing if the statements leave the shape as it is.
+    async fn begin(
+        work: &'a Work,
+        place: Place,
+        statements: &[String],
+        connection: &mut PgConnection,
+    ) -> Result<Option<Self>, Trouble> {
+        let words = |statement: &String| {
+            let lower = statement.to_lowercase();
+            lower.split(|c: char| !c.is_alphanumeric()).any(|word| matches!(word, "alter" | "drop"))
+        };
+        if !statements.iter().any(words) {
+            return Ok(None);
+        }
+        let reach = screen::reach(&work.account, place);
+        let viewer = screen::viewer(&work.account).await.map_err(|failure| Trouble::Other(failure.0))?;
+        let watch = Watch::begin(connection, reach, &viewer).await.map_err(unclear)?;
+        Ok(Some(Self { reach, viewer, watch }))
+    }
+
+    async fn check(self, connection: &mut PgConnection) -> Result<(), Trouble> {
+        let broken = self.watch.broken(connection, self.reach, &self.viewer).await.map_err(unclear)?;
+        broken.map_or(Ok(()), |(name, problem)| {
+            Err(Trouble::Other(format!(
+                "Nothing was changed, because the screen “{name}” would stop working: {problem}\nAdd what is new \
+                 first, change the screen with save_screen, and then take away what is old. If nobody needs the screen \
+                 any more, take it out with remove_screen first."
+            )))
+        })
+    }
+}
+
+fn unclear(error: ScreenError) -> Trouble {
+    match error {
+        ScreenError::Database(error) => Trouble::Database(error),
+        ScreenError::Home(error) => Trouble::Home(error),
+        other => Trouble::Other(other.to_string()),
+    }
 }
 
 /// The rows of a result as text, with what happened in front.

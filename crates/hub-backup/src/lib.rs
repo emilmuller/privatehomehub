@@ -162,6 +162,7 @@ impl Backups {
 
     /// Adds a place after making sure that it works and does not hold the backup of another hub.
     pub async fn add(&self, new: NewBackup) -> anyhow::Result<Backup> {
+        settings::ensure_secure(&new.place)?;
         let mut target = Target::new(clean_name(&new.name)?, new.place);
         ensure!(!self.is_main(&target.place), "Your files are stored there. Choose a different place for the backup");
         if let PlaceConfig::Folder(folder) = &mut target.place {

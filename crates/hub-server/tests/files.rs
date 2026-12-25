@@ -544,6 +544,34 @@ async fn changes_to_files_are_heard() {
 }
 
 #[tokio::test]
+async fn texts_that_people_write_in() {
+    let hub = TestHub::start().await;
+    let (emil, alice) = family(&hub).await;
+    let mark = |text: &str| blake3::hash(text.as_bytes()).as_bytes().to_vec().into();
+    let read = async |session: &Session, id| session.content(id, 0..64).await.unwrap();
+
+    let note = emil.add_content(Space::Household, None, "New note.md".into(), Vec::new()).await.unwrap();
+    assert_eq!((note.size, &*note.mime), (0, "text/markdown"));
+    let first = emil.replace_content(&note, mark(""), b"- [ ] Tent".to_vec()).await.unwrap();
+    assert_eq!((first.id, first.size), (note.id, 10));
+    assert!(first.taken_at > note.taken_at, "this is how others see that it has changed");
+    assert_eq!(&read(&alice, note.id).await[..], b"- [ ] Tent");
+
+    // Whoever knows only what was there before has to look first.
+    alice.replace_content(&first, mark("- [ ] Tent"), b"- [x] Tent".to_vec()).await.unwrap();
+    let late = emil.replace_content(&first, mark("- [ ] Tent"), b"- [ ] Tent, Map".to_vec()).await.unwrap_err();
+    assert!(late.is_conflict());
+    assert_eq!(&read(&emil, note.id).await[..], b"- [x] Tent");
+    // Back to what the hub has had already.
+    emil.replace_content(&first, mark("- [x] Tent"), b"- [ ] Tent".to_vec()).await.unwrap();
+    assert_eq!(&read(&alice, note.id).await[..], b"- [ ] Tent");
+
+    let secret = emil.add_content(Space::Private, None, "Secret.md".into(), b"Hush".to_vec()).await.unwrap();
+    assert!(alice.replace_content(&secret, mark("Hush"), b"Ha".to_vec()).await.is_err());
+    assert_eq!(&read(&emil, secret.id).await[..], b"Hush");
+}
+
+#[tokio::test]
 async fn videos_and_photos_of_phones_have_previews() {
     let hub = TestHub::start().await;
     let emil = owner(&hub).await;
@@ -859,12 +887,14 @@ async fn albums_that_make_themselves() {
     assert!(emil.wall().await.unwrap().iter().any(|photo| photo.id == late));
 }
 
-/// A wide landscape with a calm sky, or with a lot going on where the words of Home are.
+/// A wide landscape with a calm sky, or with a lot going on where the words of Home are. So much that the luck of the day
+/// cannot make up for it.
 fn landscape(seed: u8, calm: bool) -> Vec<u8> {
     let picture = image::RgbImage::from_fn(1500, 900, |x, y| {
         let busy = if calm { y > 500 } else { y <= 500 };
         let stripes = (x / 15 + y / 15) % 2 == 0;
-        image::Rgb(if busy && stripes { [200, seed.wrapping_mul(25), 40] } else { [60, 90, 120] })
+        let stripe = if calm { [200, seed.wrapping_mul(25), 40] } else { [255; 3] };
+        image::Rgb(if busy && stripes { stripe } else { [60, 90, 120] })
     });
     let mut png = Cursor::new(Vec::new());
     picture.write_to(&mut png, image::ImageFormat::Png).unwrap();
@@ -1003,6 +1033,17 @@ async fn photos_in_the_calendar() {
     let his = shown(&emil, calendar.id, march, april).await;
     assert_eq!(his.iter().map(|(day, _, count)| (*day, *count)).collect::<Vec<_>>(), [(10, 3), (12, 1), (21, 1)]);
     assert_eq!((his[0].1.last(), &his[1].1), (Some(&screenshot), &vec![private]));
+
+    // Where a photo is cut, the faces in it stay in view.
+    let me = emil.me().await.unwrap().person.id;
+    let face = Some(Face { x: 0.6, y: 0.1, width: 0.2, height: 0.2 });
+    emil.add_tag(one, &NewTag { person: me, home: None, name: String::new(), face }).await.unwrap();
+    let request =
+        AgendaRequest { from: march, to: april, time_zone: "Europe/Copenhagen".into(), calendars: vec![calendar.id] };
+    let agenda = anna.agenda(&request).await.unwrap();
+    let Look::Photos { photos: march_10, .. } = &agenda.occurrences[0].look else { panic!() };
+    let (x, y) = march_10.iter().find(|photo| photo.id == one).unwrap().focus.unwrap();
+    assert!((x - 0.7).abs() < 0.001 && (y - 0.2).abs() < 0.001, "{x} {y}");
 
     // An album that only one of them has is empty for the others, also in a calendar for everybody.
     let album = emil.create_album(&NewAlbum { space: Space::Private, name: "Mine".into() }).await.unwrap();

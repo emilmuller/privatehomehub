@@ -25,7 +25,7 @@ mod plugin;
 mod project;
 mod reading;
 mod schedule;
-mod screen;
+pub mod screen;
 mod script;
 mod skill;
 mod suggest;
@@ -151,6 +151,8 @@ pub struct Request {
     pub keys: Vec<String>,
     pub question: String,
     pub details: String,
+    /// Never for what could tell others something private. Whoever says yes sees what goes out this time, and nobody can
+    /// know what a later conversation has read by then.
     pub can_always: bool,
     /// What that would allow, when it is not obvious.
     pub always: Option<String>,
@@ -186,7 +188,8 @@ trait Job: Send + Sync + 'static {
     /// down the way back with [`Work::can_go_back`].
     const UNASKED: Option<Area> = None;
 
-    /// Why the hub could not undo this call, for the AI. Only asked if there is an area.
+    /// Why the hub could not undo this call, or why it is not a call to make without being asked, for the AI. Only asked if
+    /// there is an area.
     fn cannot_undo(_work: &Work, _input: &Self::Input) -> Option<String> {
         None
     }
@@ -295,9 +298,7 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<data::ChangeData>(),
         hidden::<calendar::LookAtAgenda>(),
         hidden::<whereabouts::WhereAreThey>(),
-        hidden::<reading::FindText>(),
         hidden::<reading::ReadDocument>(),
-        hidden::<library::FindFiles>(),
         hidden::<library::BrowseFiles>(),
         hidden::<library::ChangeFiles>(),
         hidden::<library::ArrangePhotos>(),
@@ -327,7 +328,7 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<schedule::ListSchedules>(),
         hidden::<schedule::ChangeSchedule>(),
         hidden::<hub::UseHub>(),
-        hidden::<mail::FindMail>(),
+        hidden::<mail::BrowseMail>(),
         hidden::<mail::ReadMail>(),
         hidden::<mail::KeepMailFile>(),
         hidden::<mail::ChangeMail>(),
@@ -420,9 +421,7 @@ const FOR_IDEAS: &[&str] = &[SUGGEST, REPORT, <memory::Remember as Job>::NAME, <
 
 /// What works with the photos and files of the home, which guests in a chat must not see.
 const OF_THE_FILES: &[&str] = &[
-    <reading::FindText as Job>::NAME,
     <reading::ReadDocument as Job>::NAME,
-    <library::FindFiles as Job>::NAME,
     <library::BrowseFiles as Job>::NAME,
     <library::ChangeFiles as Job>::NAME,
     <library::ArrangePhotos as Job>::NAME,
@@ -430,7 +429,7 @@ const OF_THE_FILES: &[&str] = &[
 
 /// What works with the mail of one person, and is there only for them.
 const OF_THE_MAIL: &[&str] = &[
-    <mail::FindMail as Job>::NAME,
+    <mail::BrowseMail as Job>::NAME,
     <mail::ReadMail as Job>::NAME,
     <mail::KeepMailFile as Job>::NAME,
     <mail::ChangeMail as Job>::NAME,
@@ -522,15 +521,6 @@ fn is_helper(talk: &Talk) -> bool {
 
 /// What somebody allowed for good, in their words. The keys are made where the permission is asked for.
 pub fn about_permission(key: &str) -> String {
-    if key == WRITE_HOME {
-        return "Change shared data after reading private information".into();
-    }
-    if let Some(deed) = key.strip_prefix("hub:").and_then(crate::deeds::find) {
-        return format!("{} ({}) after reading private information", deed.about.trim_end_matches('.'), deed.name);
-    }
-    if key == "files:share" {
-        return "Share private files with the whole family".into();
-    }
     if let Some((_, action)) = key.strip_prefix("plugin:").and_then(|rest| rest.split_once(':')) {
         return format!("Let a plugin do “{action}” after reading private information");
     }
@@ -555,7 +545,7 @@ pub fn about_permission(key: &str) -> String {
 pub async fn missing_permission(tool: &dyn Tool, work: &Work, input: &Value) -> Result<Option<Request>, Failure> {
     let Some(request) = tool.permission(work, input).await? else { return Ok(None) };
     for key in &request.keys {
-        if !work.account.books.is_allowed(work.talk.shown.id, key).await? {
+        if !work.account.books.is_allowed(work.talk.shown.id, key, request.can_always).await? {
             return Ok(Some(request));
         }
     }
@@ -595,7 +585,7 @@ fn sharing(work: &Work, question: &str, details: String) -> Option<Request> {
         keys: vec![WRITE_HOME.into()],
         question: question.into(),
         details,
-        can_always: true,
+        can_always: false,
         always: None,
     })
 }
@@ -640,7 +630,89 @@ pub fn first_words(text: &str, longest: usize) -> String {
 mod tests {
     use serde_json::Value;
 
-    use super::read;
+    use super::{TOOLS, read};
+
+    /// What a conversation knows can leave it with these, so each of them asks before it does once that is private.
+    const REACH_OTHERS: &[&str] = &[
+        "change_data",
+        "change_files",
+        "arrange_photos",
+        "remember",
+        "write_page",
+        "save_skill",
+        "show",
+        "save_screen",
+        "use_devices",
+        "save_plugin",
+        "use_plugin",
+        "save_project",
+        "search_web",
+        "web_fetch",
+        "browser_open",
+        "browser_use",
+        "create_schedule",
+        "use_hub",
+        "send_mail",
+        "send_message",
+        "run_command",
+        "use_page",
+    ];
+
+    /// These only look, stay with the person, or start work that is as private as the conversation.
+    const REACH_NOBODY: &[&str] = &[
+        "agenda",
+        "answer_for",
+        "ask_home",
+        "ask_person",
+        "browse_files",
+        "browser_look",
+        "change_mail",
+        "change_schedule",
+        "delegate",
+        "describe_data",
+        "edit_file",
+        "browse_mail",
+        "find_photos_and_files",
+        "find_text",
+        "forget",
+        "hand_over",
+        "keep_mail_file",
+        "list_files",
+        "list_schedules",
+        "look_at_command",
+        "look_at_plugins",
+        "look_at_projects",
+        "notify",
+        "open_screen",
+        "open_tools",
+        "query",
+        "read_chat",
+        "read_conversation",
+        "read_document",
+        "read_file",
+        "read_mail",
+        "read_page",
+        "remove_screen",
+        "remove_skill",
+        "report",
+        "run_script",
+        "search",
+        "search_files",
+        "stop_command",
+        "suggest",
+        "whereabouts",
+        "write_file",
+        "write_mail",
+    ];
+
+    /// Whoever adds a tool has to choose. A test in the hub hides a word in a mail and has the AI try each of the first.
+    #[test]
+    fn it_is_known_which_tools_reach_others() {
+        for tool in TOOLS.iter() {
+            let is_in = |list: &[&str]| list.contains(&tool.name());
+            assert!(is_in(REACH_OTHERS) != is_in(REACH_NOBODY), "Can {} reach others?", tool.name());
+        }
+    }
 
     #[test]
     fn broken_inputs_say_where() {

@@ -2,20 +2,12 @@
 
 use std::rc::Rc;
 
-use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, App, Context, Entity, Window, div, px};
-use hub_app::{Account, failure, online};
+use gpui_kit::{Anchor, App, Context, Entity, SharedString, Window, div, px};
 use hub_client::protocol::screens::Screen;
-use hub_elements_ui::{Live, Program, Room, icon, make_sure};
-use hub_ui::{
-    ActiveStyle, Asked, Button, Icon, Picked, Segmented, Tone, Toolbar, close_dialog, dialog_buttons, menu,
-    open_dialog, screen,
-};
-
+use hub_elements_ui::{Half, Live, Program, Room, Screens, ask_for_change, ask_to_remove, icon};
+use hub_ui::{ActiveStyle, Button, Icon, Picked, Segmented, Tone, Toolbar, menu, screen};
 use uuid::Uuid;
-
-use crate::Screens;
 
 pub struct ScreenPage {
     pub screen: Screen,
@@ -26,40 +18,12 @@ pub struct ScreenPage {
     is_mine: bool,
 }
 
-/// One of the two programs that a place can have.
-#[derive(Clone)]
-struct Half {
-    id: Uuid,
-    name: String,
-    private: bool,
-    /// Whether there is another one with the same name.
-    has_other: bool,
-}
-
-impl Half {
-    fn of(screen: &Screen, mine: bool) -> Self {
-        let (id, private) = match screen.mine {
-            Some(id) if mine => (id, true),
-            _ => (screen.id, screen.private),
-        };
-        Self { id, name: screen.name.clone(), private, has_other: screen.mine.is_some() }
-    }
-
-    /// What the AI calls it, also inside of a sentence.
-    fn for_the_ai(&self) -> String {
-        match (self.has_other, self.private) {
-            (true, true) => format!("screen “{}”, which only I can see", self.name),
-            (true, false) => format!("screen “{}”, which everyone at home can see", self.name),
-            (false, _) => format!("screen “{}”", self.name),
-        }
-    }
-}
-
 fn live(half: &Half, cx: &mut Context<ScreenPage>) -> Entity<Live> {
     let id = half.id;
     let program = Program {
         name: format!("The {}", half.for_the_ai()).into(),
         room: Room::Page,
+        on: None,
         is_live: true,
         touch: Rc::new(move |session, touch| Box::pin(async move { session.screen(id, &touch).await })),
         ask: Rc::new(hub_chat_ui::ask),
@@ -93,8 +57,14 @@ impl ScreenPage {
             }
         })
         .detach();
-        let half = Half::of(&screen, false);
-        Self { screen, live: live(&half, cx), mine: None, is_mine: false }
+        let live = live(&Half::of(&screen, false), cx);
+        // Whoever has this in the place of another page looks at whether it works.
+        cx.observe(&live, |_, _, cx| cx.notify()).detach();
+        Self { screen, live, mine: None, is_mine: false }
+    }
+
+    pub fn is_broken(&self, cx: &App) -> bool {
+        self.live.read(cx).is_broken()
     }
 
     fn half(&self, mine: bool) -> Half {
@@ -121,14 +91,26 @@ impl ScreenPage {
     fn toolbar(&self, cx: &mut Context<Self>) -> Toolbar {
         let style = cx.style();
         let options = vec![
-            Picked::from("Edit with AI").icon(Icon::Sparkle).note("Describe what to change"),
-            Picked::from("Delete screen").icon(Icon::Delete).note("The data isn't deleted").divided(),
+            Picked::from("Edit with AI").icon(Icon::Assistant).note("Describe what to change"),
+            match self.screen.replaces {
+                Some(_) => Picked::from("Restore original page").icon(Icon::Undo),
+                None => Picked::from("Delete screen").icon(Icon::Delete).note("The data isn't deleted"),
+            }
+            .divided(),
         ];
         let page = cx.weak_entity();
         let pick = move |index: usize, window: &mut Window, cx: &mut App| {
             let _ = page.update(cx, |page, cx| match index {
                 0 => ask_for_change(page.half(page.is_mine), window, cx),
-                _ => ask_to_remove(page.half(page.is_mine), window, cx),
+                _ => {
+                    let this = cx.weak_entity();
+                    let failed = move |words: SharedString, cx: &mut App| {
+                        let _ = this.update(cx, |page, cx| {
+                            page.shown().clone().update(cx, |live, cx| live.say(words, Tone::Critical, cx));
+                        });
+                    };
+                    ask_to_remove(page.half(page.is_mine), failed, window, cx);
+                }
             });
         };
         let more = Button::icon_only("more", Icon::More, "Screen options");
@@ -153,81 +135,4 @@ impl Render for ScreenPage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         screen(self.toolbar(cx), self.shown().clone(), cx)
     }
-}
-
-fn ask_to_remove(half: Half, window: &mut Window, cx: &mut Context<ScreenPage>) {
-    let id = half.id;
-    let who = if half.private { "you" } else { "everyone" };
-    let question =
-        format!("This removes the screen for {who}. The data isn't deleted, and the assistant can restore the screen.");
-    let page = cx.weak_entity();
-    let then = move |_: &mut Window, cx: &mut App| {
-        let session = Account::session(cx);
-        let answer = online(cx, async move { session.remove_screen(id).await });
-        let page = page.clone();
-        cx.spawn(async move |cx| {
-            if let Err(error) = answer.await {
-                let _ = page.update(cx, |page, cx| {
-                    let words = failure(&error, cx);
-                    page.shown().clone().update(cx, |live, cx| live.say(words, Tone::Critical, cx));
-                });
-            }
-        })
-        .detach();
-    };
-    make_sure(format!("Delete {}?", half.name), question, "Delete", then, window, cx);
-}
-
-/// Where people say what should be different. The AI does it in a conversation.
-struct Wish {
-    half: Half,
-    text: Entity<InputState>,
-}
-
-impl Wish {
-    fn send(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let wish = self.text.read(cx).value().trim().to_owned();
-        if wish.is_empty() {
-            return;
-        }
-        close_dialog(window, cx);
-        hub_chat_ui::ask(format!("Change the {}: {wish}", self.half.for_the_ai()), cx);
-    }
-}
-
-impl Render for Wish {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let send = cx.listener(|this, _, window, cx| this.send(window, cx));
-        div().flex().flex_col().gap(px(16.)).child(hub_ui::Field::new(&self.text, "What do you want to change?")).child(
-            dialog_buttons(
-                Button::new("ask", "Ask the AI").icon(Icon::Sparkle).primary().on_click(send),
-                Button::new("no", "Cancel").on_click(|_, window, cx| close_dialog(window, cx)),
-                None,
-                cx,
-            ),
-        )
-    }
-}
-
-fn ask_for_change(half: Half, window: &mut Window, cx: &mut Context<ScreenPage>) {
-    use gpui_kit::Focusable;
-
-    let title = format!("Change {}", half.name);
-    let make = move |window: &mut Window, cx: &mut Context<Wish>| {
-        let hint = "For example: sort it by shop, or add a column for who buys it";
-        let text = cx.new(|cx| InputState::new(window, cx).placeholder(hint));
-        cx.subscribe_in(&text, window, |this: &mut Wish, _, event, window, cx| {
-            if let InputEvent::PressEnter { .. } = event {
-                this.send(window, cx);
-            }
-        })
-        .detach();
-        Wish { half: half.clone(), text }
-    };
-    let make = move |window: &mut Window, cx: &mut App| {
-        let view = cx.new(|cx| make(window, cx));
-        let focus = view.read(cx).text.focus_handle(cx);
-        Asked::focused(view, focus)
-    };
-    open_dialog(title, px(460.), make, window, cx);
 }

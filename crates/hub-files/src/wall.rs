@@ -59,6 +59,7 @@ impl Row {
             alike: self.alike.max(0) as u32,
             away: false,
             within: None,
+            focus: None,
         }
     }
 }

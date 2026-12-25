@@ -45,6 +45,8 @@ pub struct Composer {
     hint: SharedString,
     /// A file of the folder that somebody is about to mention.
     mention: Option<Mention>,
+    /// The draft and the folder in which the mentioned files were looked up.
+    looked_up: Option<(SharedString, PathBuf)>,
     /// The @ that they do not want to have help with.
     left_alone: Option<usize>,
     _looks: Option<Task<()>>,
@@ -118,6 +120,7 @@ impl Composer {
             invites: "Ask anything".into(),
             hint: SharedString::default(),
             mention: None,
+            looked_up: None,
             left_alone: None,
             _looks: None,
             _typing: typing,
@@ -173,6 +176,24 @@ impl Composer {
     fn folder(&self, cx: &Context<Self>) -> Option<PathBuf> {
         let computer = self.computer.as_ref().filter(|computer| hands::is_here(computer, cx))?;
         Some(PathBuf::from(&computer.folder))
+    }
+
+    /// A draft is kept as plain text, so whoever comes back to it has its files looked up again.
+    fn look_up_mentions(&mut self, cx: &mut Context<Self>) {
+        let place = self.folder(cx).map(|folder| (self.place.name.clone(), folder));
+        if self.looked_up == place {
+            return;
+        }
+        self.looked_up = place.clone();
+        let text = self.text.read(cx).value();
+        let Some((_, folder)) = place.filter(|_| text.contains('@')) else { return };
+        cx.spawn(async move |this, cx| {
+            let is_there = move |path: &str| !path.contains("..") && folder.join(path).exists();
+            let content = cx.background_executor().spawn(async move { mention::written(&text, is_there) }).await;
+            // Somebody may have gone on writing, and then it does not fit any more.
+            let _ = this.update(cx, |this, cx| this.text.update(cx, |text, cx| text.set_tokens(content, cx)));
+        })
+        .detach();
     }
 
     fn look_for_mention(&mut self, cx: &mut Context<Self>) {
@@ -506,7 +527,7 @@ const LEVELS: [(Freedom, Icon, &str, &str); 4] = [
     (Freedom::Files, Icon::Edit, "Edit files", "Edits files without asking, asks before running commands"),
     (
         Freedom::Everything,
-        Icon::Sparkle,
+        Icon::Laptop,
         "Full access",
         "Edits files and runs commands, asks before leaving this folder",
     ),
@@ -530,6 +551,7 @@ impl Focusable for Composer {
 
 impl Render for Composer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.look_up_mentions(cx);
         let style = cx.style();
         let c = &style.colors;
         let is_empty = self.is_empty(cx);

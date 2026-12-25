@@ -65,9 +65,7 @@ impl From<MailError> for ApiError {
             MailError::Accounts(hub_accounts::Error::SignIn(why) | hub_accounts::Error::Later(why)) => {
                 Self::bad_request(why)
             }
-            MailError::NotAllowed { address, access } => {
-                Self::new(ProblemCode::NotAllowed, access.refusal(&address))
-            }
+            MailError::NotAllowed { address, access } => Self::new(ProblemCode::NotAllowed, access.refusal(&address)),
             MailError::Accounts(error) => Self::internal(error),
             MailError::Files(error) => error.into(),
             MailError::Papers(error) => error.into(),

@@ -505,10 +505,11 @@ impl Mail {
 
     pub async fn change(&self, reader: Reader, change: &ChangeThreads) -> Result<()> {
         let store = self.open(reader).await?;
+        let threads = store.threads_of(&change.threads).await?;
         // Asked before, because an empty conversation has no mailbox.
-        let mailboxes = store.mailboxes_of(&change.threads).await?;
+        let mailboxes = store.mailboxes_of(&threads).await?;
         self.allow(reader, &store, &mailboxes, MailAccess::Organize).await?;
-        store.change(&change.threads, change.change).await?;
+        store.change(&threads, change.change).await?;
         self.wake(&mailboxes);
         self.tell(reader.user, MAIL);
         self.notices_changed(reader.user);

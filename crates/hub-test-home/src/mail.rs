@@ -344,7 +344,7 @@ pub fn tell_erik(last: Option<String>, turn: usize) -> Say {
     match turn {
         0 => Say {
             thinking: "I should read what Erik wrote about the boat first.",
-            calls: vec![("find_mail", json!({ "words": "boat" }))],
+            calls: vec![("search", json!({ "query": "boat", "kinds": ["mail"] }))],
             ..Say::default()
         },
         1 => {

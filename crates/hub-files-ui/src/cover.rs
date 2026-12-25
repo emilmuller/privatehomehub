@@ -23,7 +23,11 @@ pub fn photo(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    layers(photo, large, pictures, window, cx, |image| filling(image, radius, zoom))
+    let focus = photo.focus;
+    layers(photo, large, pictures, window, cx, |image| match focus {
+        Some(focus) => framed(image, radius, move |frame, size| grown(around(focus, frame, size), zoom)),
+        None => filling(image, radius, zoom),
+    })
 }
 
 /// The same, but all of it can be seen, which matters for a chart or a drawing.
@@ -124,6 +128,15 @@ pub fn framed(
         )
         .size_full(),
     )
+}
+
+/// Where an image goes so that it covers the frame and a point of it is as close to the middle as can be.
+fn around((x, y): (f32, f32), frame: Bounds<Pixels>, image: Size<DevicePixels>) -> Bounds<Pixels> {
+    let all = ObjectFit::Cover.get_bounds(frame, image).size;
+    let start = |share: f32, all: Pixels, frame: Pixels| (frame / 2. - all * share).clamp(frame - all, px(0.));
+    let left = start(x, all.width, frame.size.width);
+    let top = start(y, all.height, frame.size.height);
+    Bounds::new(frame.origin + point(left, top), all)
 }
 
 /// Where an image goes so that a face in it is in the middle of the frame, with some room around it.

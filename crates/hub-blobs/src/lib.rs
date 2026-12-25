@@ -24,6 +24,7 @@
 mod archive;
 mod catalogue;
 pub mod cost;
+mod dav;
 mod error;
 mod id;
 mod key;
