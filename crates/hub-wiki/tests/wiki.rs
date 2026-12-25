@@ -4,6 +4,7 @@ use std::{
     collections::HashMap,
     path::PathBuf,
     sync::{Arc, Mutex},
+    time::Duration,
 };
 
 use futures::future::BoxFuture;
@@ -125,6 +126,8 @@ impl Kit {
     }
 
     async fn find(&self, reader: Reader, text: &str) -> Vec<Found> {
+        // A search does not wait long for what is new, and some computers are slow.
+        self.index.catch_up(reader.audiences(), Duration::from_secs(30)).await;
         self.index.search(&reader, &Find { text: text.into(), most: 10, ..Find::default() }).await.unwrap().finds
     }
 
