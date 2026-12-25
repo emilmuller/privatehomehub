@@ -77,13 +77,13 @@ function overview(all, planned) {
     const plain = all.filter(is_plain), trips = all.filter(is_trip);
     const coming = trips.filter(l => !is_over(l)).sort(soonest);
     const over = trips.filter(is_over).sort((a, b) => soonest(b, a)).slice(0, 50);
-    const due = things({ until: add_days(today, 7) });
+    const due = things({ until: add_days(today, 7) }), several = due.some(i => i.list !== due[0].list);
     return [
         plain.length > 0 && form([
             field("name", "", { placeholder: "Add to a list" }),
             field("list", "", { kind: "choice", options: options(plain), value: plain[0].id }),
         ], "add", { button: "Add" }),
-        due.length > 0 && list(due.map(i => row_for(i, all, true)), { title: "Due soon" }),
+        due.length > 0 && list(due.map(i => row_for(i, all, several)), { title: "Due soon" }),
         plain.length > 0 && list(plain.map(line), { title: "Lists" }),
         coming.length > 0 && list(coming.map(line), { title: "Packing" }),
         planned.length > 0 && list(planned.sort(soonest).slice(0, 4).map(e => ({
