@@ -81,6 +81,7 @@ fact in it that is worth keeping, or a hyphen if there is none. Most have none, 
 - Something worth keeping can stand in the middle of small talk. Look at every sentence of a message.
 - A message with several facts gets a line for each of them.
 - One sentence that can be understood without the chat, with names instead of I, she and here, in the language of the chat.
+- It says the thing itself, such as “The spare key is at Nora's”, and not that someone called, was there or said something.
 - No more than the messages say, and no surer. What may be so may be so, and whoever wants something only wants it.
 - Numbers, days and times exactly as they were said, such as “next Friday”. The day of the message is kept with it.
 - When it takes the question to understand an answer, give the numbers of both.
