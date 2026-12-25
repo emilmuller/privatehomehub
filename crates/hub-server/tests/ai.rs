@@ -40,9 +40,9 @@ use hub_client::{
         customize::{CustomizationState, Customize},
         homes::{self, CALENDARS, SCREENS},
         mail::{
-            Answer as Comes, Begins, Change, Doubt, Draft, DraftContent, DraftState, FindThreads, Kind, MailAccess,
-            Mailbox, MailboxDetails, NewDraft, NewMailbox, Overview, OverviewLine, Party, Place, SendDraft, ThreadLine,
-            Told, Wish,
+            Answer as Comes, Begins, Change, Doubt, Draft, DraftContent, DraftState, FindThreads, FolderRole, Kind,
+            MailAccess, Mailbox, MailboxDetails, NewDraft, NewMailbox, Overview, OverviewLine, Party, Place, SendDraft,
+            ThreadLine, Told, Wish,
         },
         notices::{Does, Notice, PressNotice},
         projects::{NewProject, ProjectChange},
@@ -5029,6 +5029,47 @@ async fn it_answers_an_invitation_once_somebody_has_seen_what_it_says() {
     let written = seen.iter().map(Value::to_string).find(|seen| seen.contains("What the person wants: ")).unwrap();
     assert!(written.contains("When the person is busy") && written.contains("12:30 to 14:00"), "{written}");
     assert!(!written.contains("Clinic"), "{written}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn it_empties_the_trash_once_somebody_has_seen_what_goes() {
+    let (service, hub) = post_office().await;
+    let emil = owner(&hub).await;
+    model(&emil, 100_000, |seen| match seen.last() {
+        _ if seen.last_is_result() => say("Done."),
+        last => wanted(&last).unwrap_or_else(|| say("All right.")),
+    })
+    .await;
+    let own = add_mailbox(&service, &emil, "emil@post.example").await;
+    for subject in ["Skis on sale", "- Tax return"] {
+        service.deliver("emil@post.example", &letter(KARI, subject, "Hello"));
+    }
+    let ids: Vec<_> = inbox(&emil, 2).await.into_iter().map(|line| line.id).collect();
+    allow(&emil, &own, MailAccess::Organize).await;
+
+    // What is not in the trash yet does not go in one step.
+    let (said, failed) = uses(&emil, "delete_mail_permanently", json!({ "ids": [ids[0]] })).await;
+    assert!(failed && said.contains("is not in the trash"), "{said}");
+    let empty = json!({ "all_in": "trash" });
+    let (said, failed) = uses(&emil, "delete_mail_permanently", empty.clone()).await;
+    assert!(!failed && said.contains("There is nothing in the trash"), "{said}");
+
+    emil.change_mail(ids, Change::Move(FolderRole::Trash)).await.unwrap();
+    let (ai, id) = want(&emil, "delete_mail_permanently", empty).await;
+    let waits =
+        until(&ai, id, "that it asks", |details| details.conversation.state == ConversationState::Waiting).await;
+    let Some(WaitsFor::Approval { question, details, can_always, can_repeat, .. }) = &waits.calls[0].waits_for else {
+        panic!("{waits:?}")
+    };
+    assert_eq!(question, "Permanently delete 2 conversations in the trash?");
+    assert!(details.contains("- Kari Berg: Skis on sale\n") && details.contains("You can't undo this."), "{details}");
+    assert!(!can_always && !can_repeat);
+    let trash = FindThreads { place: Place::Trash, ..Default::default() };
+    assert_eq!(emil.mail_threads(&trash).await.unwrap().threads.len(), 2);
+    ai.answer(waits.calls[0].id, &Answer::AllowOnce).await.unwrap();
+    let (said, failed) = results(&until_idle(&ai, id).await).remove(0);
+    assert!(!failed && said.contains("2 emails are permanently deleted"), "{said}");
+    assert!(emil.mail_threads(&trash).await.unwrap().threads.is_empty());
 }
 
 /// It reads mail that wants to trick somebody, so it must not be the one who falls for it.

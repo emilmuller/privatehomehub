@@ -7,7 +7,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Entity, HighlightStyle, Hsla, Role, StyleRefinement, UnderlineStyle, base::SelectableText, div, px,
 };
-use hub_ui::{ActiveStyle, Icon, high, pt};
+use hub_ui::{ActiveStyle, Icon, Style, StyledText, high};
 pub use hub_written::in_words;
 use hub_written::{links, markdown};
 
@@ -56,13 +56,10 @@ impl Writings {
             });
             self.laid.insert(id, Laid { text: text.to_owned(), shown });
         }
-        let (size, height) = match self.is_small {
-            true => (style.metrics.body, pt(20.)),
-            false => (look::text_size(&style), pt(22.)),
-        };
+        let letters = if self.is_small { style.metrics.body } else { style.metrics.reading };
         let links = links(text);
         let pages: Vec<AnyElement> =
-            links.iter().take(3).enumerate().map(|(at, link)| page(at, &text[link.clone()], ink)).collect();
+            links.iter().take(3).enumerate().map(|(at, link)| page(at, &text[link.clone()], ink, &style)).collect();
         let words = match self.laid.get(&id).and_then(|laid| laid.shown.as_ref()) {
             Some(Shown { state, is_sheet, is_wide }) => {
                 let is_sheet = *is_sheet && is_colored;
@@ -70,8 +67,7 @@ impl Writings {
                 let words = with_figures(TextView::new(state))
                     .selectable(true)
                     .style(look::markdown(&style, cx))
-                    .text_size(size)
-                    .line_height(height)
+                    .letters(letters)
                     .text_color(ink)
                     .list_style(StyleRefinement::default().text_color(ink.opacity(0.75)));
                 let sheet = div()
@@ -93,8 +89,8 @@ impl Writings {
             }
         };
         div()
-            .text_size(size)
-            .line_height(height)
+            .font_family(style.reading_font.clone())
+            .letters(letters)
             .text_color(ink)
             .child(words)
             .when(!pages.is_empty(), |this| {
@@ -104,7 +100,7 @@ impl Writings {
     }
 }
 
-fn page(index: usize, url: &str, ink: Hsla) -> AnyElement {
+fn page(index: usize, url: &str, ink: Hsla, style: &Style) -> AnyElement {
     let url = url.to_owned();
     let name = url.split("://").nth(1).unwrap_or(&url).split('/').next().unwrap_or_default().to_owned();
     div()
@@ -120,7 +116,7 @@ fn page(index: usize, url: &str, ink: Hsla) -> AnyElement {
         .bg(ink.opacity(0.09))
         .hover(|this| this.bg(ink.opacity(0.16)))
         .cursor_pointer()
-        .text_size(pt(13.))
+        .letters(style.metrics.caption)
         .on_click(move |_, _, cx| {
             cx.stop_propagation();
             cx.open_url(&url);

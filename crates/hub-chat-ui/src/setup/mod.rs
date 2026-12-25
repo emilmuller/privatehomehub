@@ -26,7 +26,7 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, AssistantIcon, Card, Icon, Notice, Scrolls, StyledText, Tile, Tone, motion::Rise, page, progress_ring,
-    pt, row, smooth,
+    row, smooth,
 };
 
 use adding::Adding;
@@ -326,7 +326,6 @@ impl Setup {
     /// Where the first one is still missing.
     fn as_a_welcome(&self, cx: &Context<Self>) -> AnyElement {
         let style = cx.style();
-        let c = &style.colors;
         let is_in_charge = cx.global::<Account>().me.role.is_in_charge();
         let (title, words) = match is_in_charge {
             true => ("Choose your AI", "It runs on your hub and works for everyone at home."),
@@ -372,14 +371,7 @@ impl Setup {
                             .gap(px(6.))
                             .child(div().pb(px(16.)).child(AssistantIcon::new("setup", px(60.)).working(is_asking)))
                             .child(div().text_title(&style).child(title))
-                            .child(
-                                div()
-                                    .text_body(&style)
-                                    .text_size(pt(15.))
-                                    .text_center()
-                                    .text_color(c.text_secondary)
-                                    .child(words),
-                            )
+                            .child(div().text_note(&style).text_center().child(words))
                             .rise("title", 0),
                     )
                     .children(below),

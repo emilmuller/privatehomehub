@@ -10,7 +10,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Entity, FontWeight, StyleRefinement, Subscription, Window, div, px};
 use hub_client::protocol::ai::Notification;
 use hub_elements_ui::{ready, with_figures};
-use hub_ui::{ActiveStyle, Notice, Tone};
+use hub_ui::{ActiveStyle, Notice, StyledText, Tone};
 use jiff::{Timestamp, ZonedDateTime, civil::Date, tz::TimeZone};
 use uuid::Uuid;
 
@@ -203,19 +203,14 @@ impl Timeline {
     /// Something the AI said without being asked.
     fn note(&mut self, id: Uuid, shape: Shape, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
-        let c = style.colors.clone();
         let Some(note) = self.notes.iter_mut().find(|note| note.news.id == id) else { return div().into_any_element() };
         let news = &note.news;
         let text =
             note.text.get_or_insert_with(|| cx.new(|cx| TextViewState::markdown(&ready(&news.text), cx))).clone();
         let title = news.title.clone();
         let time = transcript::clock(news.created_at);
-        let words = with_figures(TextView::new(&text))
-            .selectable(true)
-            .style(look::markdown(&style, cx))
-            .text_size(look::text_size(&style))
-            .line_height(look::line_height(&style))
-            .text_color(c.text);
+        let words =
+            with_figures(TextView::new(&text)).selectable(true).style(look::markdown(&style, cx)).text_reading(&style);
         div()
             .w_full()
             .flex()
@@ -225,20 +220,14 @@ impl Timeline {
                 div()
                     .relative()
                     .min_w_0()
-                    .max_w(px(transcript::WIDTH))
+                    .max_w(bubble::widest(&style))
                     .child(bubble::background(Side::Ai, bubble::corners(Side::Ai, shape.opens, shape.closes), 0., cx))
                     .child(
                         div()
                             .relative()
-                            .px(px(16.))
+                            .px(bubble::BESIDE)
                             .py(px(11.))
-                            .child(
-                                div()
-                                    .pb(px(3.))
-                                    .text_size(look::text_size(&style))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(title),
-                            )
+                            .child(div().pb(px(3.)).text_reading(&style).font_weight(FontWeight::SEMIBOLD).child(title))
                             .child(words),
                     ),
             )

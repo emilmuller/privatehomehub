@@ -8,9 +8,9 @@ use gpui_kit::{
     anchored, canvas, deferred, div, fill, point, px, size,
 };
 use hub_app::{Account, failure, online, open, words::length};
-use hub_chat_ui::bubble::Side;
+use hub_chat_ui::bubble::{self, Side};
 use hub_client::messenger::Attachment;
-use hub_ui::{ActiveStyle, Button, Icon, StyledText, high, motion::Rise, progress_ring, progress_ring_on, pt};
+use hub_ui::{ActiveStyle, Button, Icon, Style, StyledText, high, motion::Rise, progress_ring, progress_ring_on};
 use uuid::Uuid;
 
 use crate::{photo, pictures::Pictures, voices::Voices};
@@ -214,10 +214,8 @@ impl Files {
                         .flex()
                         .items_center()
                         .justify_between()
-                        .h(px(17.))
-                        .text_size(pt(12.))
-                        .line_height(pt(17.))
-                        .text_color(ink.opacity(0.7))
+                        .text_fine(&style)
+                        .text_color(ink.opacity(bubble::QUIET))
                         .child(time)
                         .children(speed),
                 ),
@@ -241,7 +239,7 @@ impl Files {
         let round = px(16.);
         let one = |index: usize, file: &Attachment, width: f32, height: f32, cx: &mut Context<Self>| {
             let picture = photo::photo(chat, file, false, round, &self.pictures, window, cx);
-            let play = file.is_video().then(|| self.play_mark(file, height));
+            let play = file.is_video().then(|| self.play_mark(file, height, &cx.style()));
             let file = file.clone();
             div()
                 .id(("photo", id.wrapping_add(index as u64)))
@@ -291,7 +289,7 @@ impl Files {
     }
 
     /// Says that a tile is a video, how long it is, and that it is on its way to the player.
-    fn play_mark(&self, file: &Attachment, height: f32) -> AnyElement {
+    fn play_mark(&self, file: &Attachment, height: f32, style: &Style) -> AnyElement {
         let size = if height > 200. { 64. } else { 48. };
         let ink = gpui_kit::hsla(0.07, 0.2, 0.12, 1.);
         let face = if self.saving.contains(&file.id) {
@@ -309,8 +307,7 @@ impl Files {
                 .py(px(2.))
                 .rounded_full()
                 .bg(gpui_kit::black().opacity(0.55))
-                .text_size(pt(11.5))
-                .line_height(pt(17.))
+                .text_fine(style)
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(gpui_kit::white())
                 .child(length(seconds as f32))
@@ -374,12 +371,11 @@ impl Files {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .child(div().text_size(pt(14.)).line_height(pt(19.)).truncate().child(file.name.clone()))
+                    .child(div().letters(style.metrics.body).truncate().child(file.name.clone()))
                     .child(
                         div()
-                            .text_size(pt(12.))
-                            .line_height(pt(16.))
-                            .text_color(ink.opacity(0.65))
+                            .letters(style.metrics.caption)
+                            .text_color(ink.opacity(bubble::QUIET))
                             .child(hub_app::words::size(file.size as i64)),
                     ),
             )

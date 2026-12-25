@@ -4,7 +4,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ClickEvent, Div, Stateful, Window, div, px};
 use hub_app::go_to;
 use hub_client::protocol::{front::HomeSize, house::Device};
-use hub_ui::{ActiveStyle, Button, FRONT, Icon, StyledText, Tile, sign, tile_words};
+use hub_ui::{ActiveStyle, Button, FRONT, Icon, StyledText, Tile, high, sign, tile_words};
 
 use crate::{
     HOUSE,
@@ -60,7 +60,7 @@ fn row(id: impl Into<gpui_kit::ElementId>, icon: Icon, words: String, is_danger:
         .flex()
         .items_center()
         .gap(px(12.))
-        .h(px(40.))
+        .h(high(40.))
         .px(px(12.))
         .rounded(style.metrics.control_radius)
         .hover(|this| this.bg(c.subtle_hover))

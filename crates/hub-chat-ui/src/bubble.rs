@@ -2,16 +2,23 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, BorderStyle, BoxShadow, Corners, Hsla, Pixels, canvas, div, px, quad, transparent_black};
-use hub_ui::{ActiveStyle, high};
+use hub_ui::{ActiveStyle, Style, high};
 
 /// As wide as a chat gets, however wide the window is.
 pub const WIDTH: f32 = 880.;
-/// As wide as one message gets.
-pub const WIDEST: f32 = WIDTH * 0.7;
+/// How much of its color text keeps that matters less, on whatever a message is written on.
+pub const QUIET: f32 = 0.85;
+/// The room beside the words of a message.
+pub const BESIDE: Pixels = px(16.);
 
 const ROUND: Pixels = px(14.);
 /// Where a bubble touches the next one of the same person.
 const NEAR: Pixels = px(4.);
+
+/// As wide as one message gets: a line that is good to read, and the room around it.
+pub fn widest(style: &Style) -> Pixels {
+    style.metrics.measure + BESIDE * 2.
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Side {

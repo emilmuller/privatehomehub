@@ -11,7 +11,7 @@ use gpui_kit::{
 };
 use hub_app::{Account, HomePeople, online};
 use hub_client::protocol::mail::Party;
-use hub_ui::{ActiveStyle, Avatar, Icon, StyledText, high, motion::Rise, pt};
+use hub_ui::{ActiveStyle, Avatar, Icon, StyledText, high, motion::Rise};
 
 use crate::words;
 
@@ -241,8 +241,7 @@ impl Render for Receivers {
             .aria_label(self.label)
             .px(px(0.))
             .py(px(0.))
-            .text_size(style.metrics.body)
-            .line_height(pt(20.));
+            .letters(style.metrics.body);
         div()
             .id(self.label)
             .relative()

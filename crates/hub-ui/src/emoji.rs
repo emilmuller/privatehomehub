@@ -59,7 +59,7 @@ impl RenderOnce for Picture {
             match painted(emoji.as_str(), pixels, Lead::default(), || hub_emoji::svg(emoji, pixels), cx) {
                 Some(image) => img(image).size(px(pixels as f32 / scale)).into_any_element(),
                 // Newer than our pictures, so the system draws it.
-                None => div().text_emoji().text_size(size * 0.84).line_height(size).child(emoji.as_str()).into_any(),
+                None => div().text_emoji(size).text_as_sign(0.84, size).child(emoji.as_str()).into_any(),
             }
         });
         let mut place = div().flex_none();

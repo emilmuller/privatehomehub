@@ -66,7 +66,8 @@ pub struct InvitationRow {
 macro_rules! waits {
     () => {
         "i.waits and not i.is_set_aside and (i.ends_at is null or i.ends_at > now()) and not exists (
-             select from drafts d where d.answers = i.mail and d.answer is not null and d.state in ('waiting', 'sending'))"
+             select from drafts d where d.answers = i.mail and d.answer is not null and d.gone_at is null
+                 and d.state in ('waiting', 'sending'))"
     };
 }
 pub(crate) use waits;
@@ -251,7 +252,8 @@ impl Store {
     async fn answers_on_their_way(&self, mails: &[Uuid]) -> Result<HashMap<Uuid, (Uuid, Answer)>> {
         let rows: Vec<(Uuid, Uuid, String)> = sqlx::query_as(
             "select answers, id, answer from drafts
-             where answers = any($1) and answer is not null and state in ('waiting', 'sending') order by changed_at",
+             where answers = any($1) and answer is not null and gone_at is null and state in ('waiting', 'sending')
+             order by changed_at",
         )
         .bind(mails)
         .fetch_all(&self.pool)

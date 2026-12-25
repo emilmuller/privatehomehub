@@ -195,7 +195,19 @@ impl Mail {
         self.allow(reader, &store, &[store.draft_row(id).await?.mailbox], MailAccess::Organize).await?;
         store.remove_draft(id).await?;
         self.tell(reader.user, DRAFTS);
-        Ok(())
+        store.let_drafts_go().await
+    }
+
+    /// Brings back a draft that somebody deleted a moment ago. One that was to leave later still does.
+    pub async fn restore_draft(&self, reader: Reader, id: Uuid) -> Result<Draft> {
+        let store = self.open(reader).await?;
+        store.restore_draft(id).await?;
+        let draft = store.draft(id).await?;
+        if let DraftState::Waiting { until } = draft.state {
+            self.send_later(reader.user, id, until);
+        }
+        self.tell(reader.user, DRAFTS);
+        Ok(draft)
     }
 
     pub async fn attach(&self, reader: Reader, id: Uuid, name: &str, mime: &str, content: &[u8]) -> Result<Draft> {
