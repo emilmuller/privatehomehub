@@ -473,6 +473,7 @@ impl Mail {
                         continue;
                     }
                     store.apply(rule, &[mail.thread], &By::rule(rule)).await?;
+                    self.has_applied(user, rule);
                     let goes = |change: &Change| matches!(change, Change::Move(FolderRole::Spam | FolderRole::Trash));
                     is_gone |= rule.details.changes.iter().any(goes);
                     touched.push(mailbox.id);
@@ -527,7 +528,12 @@ impl Mail {
             .html_body(format!("<!doctype html><html><body>{}</body></html>", hub_format::to_page(&away.text)))
             .write_to_vec();
         let raw = raw.map_err(|_| MailError::Invalid("This can't be sent".into()))?;
-        self.give(user, mailbox, &[to.address.clone()], &raw).await?;
+        let account = self.accounts().get(user, mailbox.id)?;
+        if let Err(error) = self.give(user, mailbox, &[to.address.clone()], &raw).await {
+            self.has_replied_away(&account, &to.address, Some(&error.to_string()));
+            return Err(error.into());
+        }
+        self.has_replied_away(&account, &to.address, None);
         store.note(&[mail.thread], &By::new(Author::Hub).did(vec![Did::RepliedAway(to.address.clone())])).await
     }
 

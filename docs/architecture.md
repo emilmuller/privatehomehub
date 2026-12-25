@@ -949,6 +949,11 @@ Nothing is hidden because of a doubt. The app shows it above the mail and in the
 
 **Sending** (`write`). A mail waits for ten seconds before it leaves, so that it can be taken back. The AI writes drafts. It can only send one after its person has seen exactly that version and said yes, or if they always allow mail to these people, see above. A mail can also leave at a later time, and come back if nobody has answered it by then. People write with a few signs of Markdown that the app shows as what they mean (`hub-format`), and the mail has a page and a plain text.
 
+- If the service cannot be reached, or says that it is only like this now, the hub tries again: after 20 seconds at first, then less and less often, for a day (`Trouble::Later`, `next_try`). Until then the mail waits among those that are scheduled and says why. What the service refuses for good is up to the person at once. If the line broke while the mail was handed over, only the service knows whether it has it, so the hub never sends it a second time by itself (`Trouble::Unclear`).
+- Whoever pressed "Send" counts on it being out. So the app says it wherever they are when it is not, and it becomes a `Notice` with a button to send it again.
+
+**What the hub does without anybody looking** (`journal`) is on the page Activity: that it is up to date with a mailbox or why not, what it sent later than somebody pressed "Send", automatic replies, rules, and from which sites it got pictures. Only the person whose mail it is sees it. What happened to one conversation is in its history, in Mail.
+
 **Deleting.** What somebody deletes goes to the trash, here and at the mail service, and "Undo" brings it back. Only from the trash and from spam can mail go permanently (`Mail::erase`, `Errand::Erase`), and the app asks first, because the hub has no other copy and nobody can bring it back.
 
 - The service is asked for exactly these mails, by their ids (`UID EXPUNGE`). Where it can't do that, whatever else somebody marked as deleted there loses that mark for a moment, so that it stays.
@@ -961,7 +966,7 @@ Nothing is hidden because of a doubt. The app shows it above the mail and in the
 
 **Signing in.** `hub-accounts` knows which services take a password made for one program, and which want people to sign in on their own page. Google takes both: a password for one program works at once, and its page once the owner has made the hub known to Google. Microsoft only takes its page, and needs to know the hub as well. For everything else, the hub finds the servers by itself (what the domain or Thunderbird's list says about it, and the usual names) and asks only if it cannot.
 
-`hub-pretend-mail` speaks IMAP and SMTP for made-up mailboxes. The tests and the test home use it, so no real mailbox is ever needed to work on this.
+`hub-pretend-mail` speaks IMAP and SMTP for made-up mailboxes. The tests and the test home use it, so no real mailbox is ever needed to work on this. Mail to `later@…` is refused for now, and mail to `nobody@…` for good.
 
 ## The AI
 

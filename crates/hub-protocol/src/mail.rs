@@ -857,6 +857,9 @@ pub enum DraftState {
     /// It goes out at this moment, and can be stopped until then.
     Waiting {
         until: Timestamp,
+        /// Why it is not out yet, if the hub has tried before.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        problem: Option<String>,
     },
     /// It is on its way, and nothing can stop it any more.
     Sending,
