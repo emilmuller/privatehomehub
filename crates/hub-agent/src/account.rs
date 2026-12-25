@@ -336,8 +336,9 @@ impl Account {
         let name = self.chosen(talk).await?;
         let settings = &self.hub.settings;
         Ok(match talk.kind {
-            // Nobody waits for it, and it reads a lot for a few sentences.
-            ConversationKind::Tidying => settings.tidying_line(name.as_deref()),
+            // Nobody waits for it, and it reads a lot for a few sentences. Once somebody wants what was suggested, it is a
+            // task, and the best one does it.
+            ConversationKind::Tidying | ConversationKind::Idea => settings.tidying_line(name.as_deref()),
             _ => settings.line(name.as_deref()),
         })
     }
