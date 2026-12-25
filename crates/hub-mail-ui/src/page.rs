@@ -27,7 +27,7 @@ use hub_ui::{
     ActiveStyle, AfterClick, Button, Edge, Field, Icon, Kind as Look, ListKey, ListKeys, Notice, Picked,
     RightClickMenu, Rows, Scrolls, Segmented, Side, StyledText, Tone, Toolbar, drag_area, high, menu, motion::Rise,
     open_menu, page_bounds, page_width, progress_ring, screen, share_ring, side, side_heading, side_icon, side_item,
-    side_item_with, side_title, smooth, with_bar, with_list,
+    side_item_with, side_title, smooth, wide, with_bar, with_list,
 };
 use jiff::{Timestamp, ZonedDateTime};
 use uuid::Uuid;
@@ -754,7 +754,7 @@ impl Render for MailPage {
         if mailboxes.is_empty() {
             return screen(Toolbar::new(MAIL.name).bare(), self.welcome(cx), cx);
         }
-        let is_wide = page_width(window, cx) >= px(THREE);
+        let is_wide = page_width(window, cx) >= wide(THREE);
         let is_searching = !self.words(cx).is_empty();
         let whole = match self.here {
             Here::Settings(topic) if !is_searching => Some(self.settings(topic, window, cx)),

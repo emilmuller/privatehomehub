@@ -36,7 +36,7 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, AfterClick, Chosen, Icon, Lasso, ListKeys, Notice, Platform, Tone, is_text, list_room, motion::Ramp,
-    page_width, side_width, smooth, with_list,
+    page_width, side_width, smooth, wide, with_list,
 };
 use uuid::Uuid;
 
@@ -574,7 +574,7 @@ impl Explorer {
 
     /// In a narrow window the files need all there is.
     fn can_have_aside(&self, window: &Window, cx: &App) -> bool {
-        page_width(window, cx) > px(760.)
+        page_width(window, cx) > wide(760.)
     }
 }
 

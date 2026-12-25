@@ -20,7 +20,7 @@ use hub_client::protocol::{
 };
 use hub_ui::{
     ActiveStyle, AfterClick, Button, Icon, Kind, Notice, Tone, Toolbar, Turn, list_room, page_bounds, page_width,
-    smooth as smooth_box, with_list,
+    smooth as smooth_box, wide, with_list,
 };
 use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
@@ -634,7 +634,7 @@ impl Page {
                 _ => "New chat".into(),
             },
         };
-        let is_narrow = room < px(NARROW);
+        let is_narrow = room < wide(NARROW);
         let is_start = matches!(self.shown, Shown::Start(_));
         let has_model = !matches!(self.shown, Shown::Tasks) && (is_start || !is_narrow);
         // Where something new begins there is nothing to say yet, and the project has its name in the middle.
