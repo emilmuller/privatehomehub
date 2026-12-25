@@ -6883,6 +6883,7 @@ dependencies = [
  "base64 0.23.1",
  "blake3",
  "croner",
+ "data-encoding",
  "futures",
  "htmd",
  "hub-ai",
@@ -6891,6 +6892,7 @@ dependencies = [
  "hub-browser",
  "hub-calendar",
  "hub-changes",
+ "hub-crypto",
  "hub-dates",
  "hub-emoji",
  "hub-facts",
@@ -6908,6 +6910,7 @@ dependencies = [
  "hub-protocol",
  "hub-safe",
  "hub-screens",
+ "hub-sites",
  "hub-web",
  "hub-wiki",
  "jiff 1.1.1",
@@ -6926,6 +6929,7 @@ dependencies = [
  "tokio-stream",
  "tracing",
  "uuid",
+ "zeroize",
 ]
 
 [[package]]

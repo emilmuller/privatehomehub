@@ -36,7 +36,7 @@ use crate::{
     show, simple, spending,
     standins::{self, Candidate, Turn},
     tasks, tidy,
-    tools::{self, AnswerFor, Failure, Work, consent::SAID_NO},
+    tools::{self, AnswerFor, BrowserTakeOver, Failure, Work, consent::SAID_NO},
     unasked::Back,
 };
 
@@ -644,6 +644,7 @@ impl Thread {
 
     async fn finish(&mut self, talk: &Talk, run: &Run) -> Result<Next> {
         let account = self.account.clone();
+        account.hub.browsers.take_back(talk.shown.id).await;
         account.books.set_run_state(run.id, RunState::Done).await?;
         account.show(account.books.set_state(talk.shown.id, ConversationState::Idle, None).await?.shown);
         let answer = context::answer(self.path());
@@ -749,6 +750,7 @@ impl Thread {
             books.call_done(call.id, "Stopped by the person.", true, &Extras::default()).await?;
         }
         self.file_results(talk).await?;
+        account.hub.browsers.take_back(id).await;
         books.set_run_state(run.id, RunState::Stopped).await?;
         account.note(Happened { status: Some("Stopped".into()), ..account.work_in(&talk.shown) }).await;
         account.show(books.set_state(id, ConversationState::Idle, None).await?.shown);
@@ -913,7 +915,8 @@ impl Thread {
                 WaitsFor::Computer { .. } => {}
                 WaitsFor::Approval { question: text, .. }
                 | WaitsFor::Question { question: text, .. }
-                | WaitsFor::Preview { summary: text, .. } => {
+                | WaitsFor::Preview { summary: text, .. }
+                | WaitsFor::TakeOver { what: text, .. } => {
                     question.get_or_insert(text);
                 }
             }
@@ -1017,6 +1020,13 @@ impl Thread {
                         }
                         // They may talk about what they have seen there.
                         said.map(|said| format!("{said}\n{}", consequences(preview, true)).trim_end().to_owned())
+                    }
+                    (WaitsFor::TakeOver { sign_in, .. }, answer) => {
+                        self.account.emit(AiEvent::Call { call: show::call(call, None, Record::default()) });
+                        let recorder = Recorder::new(self.account.clone(), show::call(call, None, Record::default()));
+                        let result = recorder.during(BrowserTakeOver::end(work, sign_in.as_deref(), answer)).await;
+                        record = recorder.finish();
+                        result
                     }
                     (_, Some(Answer::Deny { text })) if !text.trim().is_empty() => {
                         Err(Failure(format!("{SAID_NO}: {text}")))
@@ -1210,7 +1220,7 @@ impl Thread {
         if let Err(failure) = tools::refused(tool, work, input) {
             return Ok(Some(Err(failure)));
         }
-        match tool.waits_for(work, input) {
+        match tool.waits_for(work, input).await {
             Ok(None) => {}
             Ok(Some(waits_for)) => {
                 self.wait_for(work, call, waits_for).await?;

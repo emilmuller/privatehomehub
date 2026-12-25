@@ -165,7 +165,8 @@ fn what_for(job: &str) -> AiUse {
         | "search"
         | "title"
         | "notes"
-        | "the same question about many things" => AiUse::Assistant,
+        | "the same question about many things"
+        | "whether a step needs a yes" => AiUse::Assistant,
         "chat" | "whether to speak" | "whether it is a yes" => AiUse::Messages,
         "task" | "whether it waits for this" => AiUse::Tasks,
         "idea" | "search for an idea" | "whether there is something to do" => AiUse::Suggestions,

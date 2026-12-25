@@ -54,6 +54,7 @@ use crate::{
     motion::{FOLDING, appear, quick},
     places::{self, with_places},
     planned::{Planned, PlannedEvent},
+    take_over,
     talk::{Built, Changed, Effect, Row, Said, Shot, Shown, Step, StepKind, StepState, Talk, Turn},
     terminal,
     written::Writings,
@@ -1461,6 +1462,33 @@ impl Transcript {
                                     .kind(Kind::Subtle),
                             ),
                     )
+                    .into_any_element()
+            }
+            Some(WaitsFor::TakeOver { what, site, sign_in }) => {
+                let (about, button) = match &sign_in {
+                    Some(_) => (
+                        format!(
+                            "You sign in to {site} yourself. Your assistant can't see your password, and can use the \
+                             website as you afterwards."
+                        ),
+                        "Sign in",
+                    ),
+                    None => (format!("Your assistant can't see the page on {site} until you're done."), "Open page"),
+                };
+                let conversation = call.conversation;
+                let open =
+                    Button::new(("take-over", id.as_u128() as u64), button).primary().on_click(move |_, window, cx| {
+                        match &sign_in {
+                            Some(address) => take_over::sign_in(address, Some(id), window, cx),
+                            None => take_over::take_over(conversation, id, window, cx),
+                        }
+                    });
+                let not_now = Button::new(("not-now", id.as_u128() as u64), "Not now").kind(Kind::Subtle).on_click(
+                    cx.listener(move |this, _, _, cx| this.answer(id, Answer::Deny { text: String::new() }, cx)),
+                );
+                card.child(head(Icon::Globe, what))
+                    .child(div().text_body(&style).text_color(c.text_secondary).line_height(pt(21.)).child(about))
+                    .child(div().flex().items_center().gap(px(8.)).child(open).child(div().flex_1()).child(not_now))
                     .into_any_element()
             }
             Some(WaitsFor::Question { question, details, choices }) => {

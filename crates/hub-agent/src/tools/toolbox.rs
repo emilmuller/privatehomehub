@@ -50,6 +50,7 @@ pub const SCREENS: &str = "screens";
 pub const HOUSE: &str = "house";
 pub const PLUGINS: &str = "plugins";
 pub const WIKI: &str = "wiki";
+pub const BROWSER: &str = "browser";
 const TASKS: &str = "tasks";
 const PROJECTS: &str = "projects";
 
@@ -193,12 +194,16 @@ const GROUPS: &[Group] = &[
         is_usual: false,
     },
     Group {
-        name: "browser",
-        about: "a real browser, for pages that web_fetch cannot read and for clicking and typing",
+        name: BROWSER,
+        about: "a real browser: look things up, order, book and fill in forms on websites, also where they are signed \
+            in, and pages that web_fetch cannot read",
         tools: &[
             <browser::BrowserOpen as Job>::NAME,
             <browser::BrowserUse as Job>::NAME,
             <browser::BrowserLook as Job>::NAME,
+            <browser::BrowserConfirm as Job>::NAME,
+            <browser::BrowserTakeOver as Job>::NAME,
+            <browser::BrowserSites as Job>::NAME,
         ],
         guides: &[],
         kinds: &[],

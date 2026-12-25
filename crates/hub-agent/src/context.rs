@@ -27,7 +27,7 @@ use crate::{
     skills::{self, CHARACTER, Row},
     standins::Candidate,
     tasks, tidy,
-    tools::{self, DATA, HOUSE, OPEN_TOOLS, Open, PLUGINS, SCREENS},
+    tools::{self, BROWSER, DATA, HOUSE, OPEN_TOOLS, Open, PLUGINS, SCREENS},
     writing,
 };
 
@@ -345,8 +345,11 @@ pub async fn news(
         Some(computer) => (folder::topics(computer, scene.around.as_ref()), vec![]),
         None => {
             let open = Open::now(account, talk, in_use);
-            let (mut shared, of_the_person) = data(account, secrecy, &open).await?;
+            let (mut shared, mut of_the_person) = data(account, secrecy, &open).await?;
             shared.extend(guides(account, &open).await?);
+            if open.has(BROWSER) && matches!(account.works_for, WorksFor::Person { .. }) {
+                of_the_person.push(("Websites this person is signed in to".into(), websites(account, private).await?));
+            }
             (shared, of_the_person)
         }
     };
@@ -404,6 +407,16 @@ async fn guides(account: &Account, open: &Open) -> anyhow::Result<Vec<(String, S
     let guides = open.guides().into_iter().filter(|guide| !is_known(guide) && !is_not_for_it(guide));
     let person = person.as_deref().unwrap_or("the people in this chat");
     Ok(guides.map(|guide| (guide.title().to_owned(), guide.text(person))).collect())
+}
+
+/// Which ones somebody uses is private, too.
+async fn websites(account: &Account, private: bool) -> sqlx::Result<String> {
+    let sites: Vec<_> = account.websites().await?.into_iter().map(|website| website.site).collect();
+    Ok(match (sites.is_empty(), private) {
+        (true, _) => NONE.into(),
+        (false, true) => format!("{}. The browser opens them as this person.", sites.join(", ")),
+        (false, false) => "There are some. browser_sites lists them, which makes this conversation private.".into(),
+    })
 }
 
 type Topics = Vec<(String, String)>;

@@ -25,6 +25,39 @@ pub struct Target {
 /// What only says something in a form, and does nothing before the form is sent.
 const ONLY_SETS: &[&str] = &["field", "checkbox", "radio", "choice", "combobox", "tab", "file"];
 
+/// Whether opening an address may do something, such as `/subscription/cancel?id=7`. It should not, but on many websites it
+/// does.
+pub fn may_act(address: &str) -> bool {
+    const WORDS: &[&str] = &[
+        "accept",
+        "activate",
+        "approve",
+        "authorize",
+        "book",
+        "buy",
+        "cancel",
+        "checkout",
+        "confirm",
+        "deactivate",
+        "delete",
+        "logout",
+        "pay",
+        "purchase",
+        "remove",
+        "revoke",
+        "send",
+        "signout",
+        "submit",
+        "subscribe",
+        "transfer",
+        "unsubscribe",
+        "vote",
+    ];
+    let place = address.split_once("://").map_or(address, |(_, rest)| rest);
+    let path = place.find(['/', '?']).map_or("", |at| &place[at..]);
+    path.split(|c: char| !c.is_alphanumeric()).any(|word| WORDS.contains(&&*word.to_ascii_lowercase()))
+}
+
 /// One step on a page.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Deed {
@@ -40,7 +73,10 @@ pub struct Deed {
 impl Deed {
     /// Whether it can set something off, such as an order. Typing, scrolling and opening another page does not.
     pub fn sets_off(&self) -> bool {
-        let is_link = self.target.as_ref().is_some_and(|target| target.leads_to.is_some() && !target.pays);
+        let is_link = self
+            .target
+            .as_ref()
+            .is_some_and(|target| target.leads_to.as_ref().is_some_and(|address| !may_act(address)) && !target.pays);
         let is_field = self.target.as_ref().is_some_and(|target| target.kind == "field");
         match &self.step {
             Step::Click(_) => {
@@ -193,6 +229,7 @@ mod tests {
             (Step::Click(1), "button", None, true),
             (Step::Click(1), "link", None, true),
             (Step::Click(1), "link", Some("https://example.com/tea"), false),
+            (Step::Click(1), "link", Some("https://example.com/subscription/cancel?id=7"), true),
             (Step::Click(1), "field", None, false),
             (press("Enter"), "field", None, true),
             (press("Space"), "button", None, true),

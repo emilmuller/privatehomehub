@@ -92,6 +92,8 @@ pub struct Account {
     asked: Mutex<HashMap<Uuid, oneshot::Sender<ComputerResult>>>,
     /// What the calls that run right now have done so far.
     pub running: Running,
+    /// Which steps on websites need a yes, by what was asked about them.
+    pub judged_steps: Mutex<HashMap<String, bool>>,
     /// Commands that run on people's computers, with the device they run on.
     commands: Mutex<Vec<(Uuid, RunningCommand)>>,
     background: Mutex<Vec<JoinHandle<()>>>,
@@ -140,6 +142,7 @@ impl Account {
             computers: Mutex::default(),
             asked: Mutex::default(),
             running: Running::default(),
+            judged_steps: Mutex::default(),
             commands: Mutex::default(),
             background: Mutex::default(),
         });

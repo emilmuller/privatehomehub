@@ -3,11 +3,12 @@ use hub_protocol::{
     RestorePoint,
     activity::ModelRequest,
     ai::{
-        AiEvent, AiOffer, AiProvider, AiSettings, AiSpending, AiStatus, AiTrouble, Answer, AutonomySettings, Begun,
-        ChatStep, ChooseModel, ComputerCall, ComputerReady, ComputerResult, Content, Conversation, ConversationChange,
-        ConversationDetails, FirstWords, HouseholdAutonomy, Ideas, LookedAround, NewConversation, NewMessage, NewTask,
-        Notification, Permission, Preview, Queued, Schedule, ScheduleChange, Skill, SkillGoBack, SkillName,
-        SkillVersion, Undone,
+        AiEvent, AiOffer, AiProvider, AiSettings, AiSpending, AiStatus, AiTrouble, Answer, AutonomySettings,
+        BeginSignIn, Begun, ChatStep, ChooseModel, ComputerCall, ComputerReady, ComputerResult, Content, Conversation,
+        ConversationChange, ConversationDetails, FirstWords, HouseholdAutonomy, Ideas, LookedAround, NewConversation,
+        NewMessage, NewTask, Notification, Permission, Preview, Queued, Schedule, ScheduleChange, Skill, SkillGoBack,
+        SkillName, SkillVersion, Undone, Website,
+        browser::Hand,
         computer::{ComputerNews, RunningCommand},
     },
     projects::{AddThings, NewProject, Project, ProjectChange, ProjectThing},
@@ -324,6 +325,36 @@ impl Ai {
 
     pub async fn take_permission(&self, key: &str) -> Result<(), Error> {
         self.post("/permissions/remove", &json!({ "key": key })).await
+    }
+
+    /// The websites that this person has signed in to for the AI.
+    pub async fn websites(&self) -> Result<Vec<Website>, Error> {
+        self.get("/websites").await
+    }
+
+    /// Opens a page to sign in on. It is used like the one of a conversation, under the id of the website.
+    pub async fn begin_sign_in(&self, address: &str) -> Result<Website, Error> {
+        self.post("/websites", &BeginSignIn { address: address.into() }).await
+    }
+
+    /// The person is done, so the AI can use the website as them from now on.
+    pub async fn end_sign_in(&self, website: Uuid) -> Result<Website, Error> {
+        self.post(&format!("/websites/{website}/done"), &()).await
+    }
+
+    /// Closes the page. Everything stays as it was before.
+    pub async fn cancel_sign_in(&self, website: Uuid) -> Result<(), Error> {
+        self.post(&format!("/websites/{website}/cancel"), &()).await
+    }
+
+    /// Signs out of a website and removes everything that is left of it on the hub.
+    pub async fn forget_website(&self, website: Uuid) -> Result<(), Error> {
+        self.with(Method::DELETE, &format!("/websites/{website}"), &()).await
+    }
+
+    /// Uses the page that is open in a conversation, or to sign in, in this order. Wait for it before sending more.
+    pub async fn use_page(&self, conversation: Uuid, hands: &[Hand]) -> Result<(), Error> {
+        self.post(&format!("/conversations/{conversation}/browser"), &hands).await
     }
 
     /// Earlier versions of this person's private data.
