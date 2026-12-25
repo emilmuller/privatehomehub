@@ -72,7 +72,7 @@ pub use copyable::Copyable;
 pub use dialog::{
     Asked, Sure, close_dialog, close_dialogs, dialog_buttons, dialog_content, open_beside, open_dialog, open_one_beside,
 };
-pub use drawer::{AfterClick, Beside, close_list, list_folds, list_room, with_list};
+pub use drawer::{AfterClick, Beside, close_list, list_folds, list_room, open_list, with_list};
 pub use emoji::{EmojiPicker, PickedEmoji, PickedNone, Picture, languages};
 pub use faces::{Face, Faces, face_icon};
 pub use field::{Field, LongField, go_on_with, is_searching};

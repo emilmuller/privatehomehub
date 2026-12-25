@@ -81,7 +81,7 @@ impl Files {
             let area = MapArea { south, west, north, east, apart: 0. };
             PhotosThere { latitude, longitude, count: count as u32, photo, area }
         };
-        Ok(rows.into_iter().map(there).collect())
+        Ok(joined(rows.into_iter().map(there), apart, apart_down))
     }
 
     /// The places that a text names, of those where the photos of these audiences were taken, and the words that are not
@@ -102,6 +102,43 @@ impl Files {
         .await?;
         Ok(named(known, words))
     }
+}
+
+/// Two groups can be next to each other on both sides of a line of the grid. Those become one, with the newest photo of
+/// both, which is that of the first.
+fn joined(groups: impl IntoIterator<Item = PhotosThere>, across: f64, down: f64) -> Vec<PhotosThere> {
+    /// Part of the size of a group. On the map, a photo is a little smaller than a group.
+    const CLOSE: f64 = 0.65;
+    let mut all: Vec<PhotosThere> = Vec::new();
+    for mut group in groups {
+        // The middle moves with every group that joins, which can bring it close to another one.
+        let mut place = all.len();
+        while let Some(near) = all.iter().position(|other| {
+            let (x, y) = ((other.longitude - group.longitude) / across, (other.latitude - group.latitude) / down);
+            x.hypot(y) < CLOSE
+        }) {
+            let is_newer = near < place;
+            place = place.min(near);
+            let other = all.remove(near);
+            let (one, two) = (f64::from(other.count), f64::from(group.count));
+            let middle = |a: f64, b: f64| (a * one + b * two) / (one + two);
+            group = PhotosThere {
+                latitude: middle(other.latitude, group.latitude),
+                longitude: middle(other.longitude, group.longitude),
+                count: other.count + group.count,
+                photo: if is_newer { other.photo } else { group.photo },
+                area: MapArea {
+                    south: other.area.south.min(group.area.south),
+                    west: other.area.west.min(group.area.west),
+                    north: other.area.north.max(group.area.north),
+                    east: other.area.east.max(group.area.east),
+                    apart: 0.,
+                },
+            };
+        }
+        all.insert(place, group);
+    }
+    all
 }
 
 /// "Rome, Italy" means only Rome, and "Rome and Paris" both of them.
@@ -135,6 +172,22 @@ fn named(known: Vec<String>, words: &[String]) -> (Vec<String>, Vec<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn close_groups_are_one() {
+        let group = |photo, longitude, count| {
+            let area = MapArea { south: 0., west: longitude, north: 0., east: longitude, apart: 0. };
+            PhotosThere { latitude: 0., longitude, count, photo: Uuid::from_u128(photo), area }
+        };
+        let found = |groups: Vec<PhotosThere>| {
+            let all = joined(groups, 1., 1.).into_iter();
+            all.map(|group| (group.photo.as_u128(), group.count, group.area.west, group.area.east)).collect::<Vec<_>>()
+        };
+        assert_eq!(found(vec![group(1, 0., 1), group(2, 1., 2)]), [(1, 1, 0., 0.), (2, 2, 1., 1.)]);
+        assert_eq!(found(vec![group(1, 5., 1), group(2, 0.4, 3), group(3, 0., 1)]), [(1, 1, 5., 5.), (2, 4, 0., 0.4)]);
+        // The third is between the others, and then all are close to each other.
+        assert_eq!(found(vec![group(1, 0., 1), group(2, 1., 1), group(3, 0.5, 1)]), [(1, 3, 0., 1.)]);
+    }
 
     #[test]
     fn places_in_a_text() {

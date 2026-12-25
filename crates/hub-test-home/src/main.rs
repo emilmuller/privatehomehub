@@ -19,6 +19,7 @@ mod mail;
 mod newer;
 mod packing;
 mod photos;
+mod places;
 mod posts;
 mod pretend_ai;
 mod pretend_yr;
@@ -135,6 +136,7 @@ async fn fill(family: &Family, hub: SocketAddr, data: &Path, post: &PretendMail)
     house::build(&family.bob).await?;
     calendar::fill(family).await?;
     packing::fill(family).await?;
+    places::save(&family.alice).await?;
     let samples = data.join("samples");
     match photos::add(family, &samples).await {
         Ok(()) => family.choose_pictures(&samples).await?,

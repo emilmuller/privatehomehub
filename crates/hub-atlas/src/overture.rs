@@ -469,7 +469,11 @@ fn put_together(addresses: Vec<Address>, places: Vec<Place>, area: Area) -> Town
             name: name.trim().into(),
             kind: in_words(&kind.unwrap_or_default()),
             at: place.bbox.into(),
-            address: place.addresses.and_then(|all| all.into_iter().next()?.freeform).unwrap_or_default(),
+            address: place
+                .addresses
+                .and_then(|all| all.into_iter().next()?.freeform)
+                .map(|address| in_small_letters(&address))
+                .unwrap_or_default(),
             phone: place.phones.and_then(|all| all.into_iter().next()),
             website: place.websites.and_then(|all| all.into_iter().next()).filter(|site| site.starts_with("http")),
         });

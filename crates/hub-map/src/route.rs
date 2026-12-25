@@ -747,11 +747,15 @@ mod tests {
 
     #[test]
     fn turns_are_to_the_right_side() {
-        let east = [(0., 0.), (100., 0.)];
-        assert_eq!(turn(&east, &[(100., 0.), (100., 100.)]), Turn::Right);
-        assert_eq!(turn(&east, &[(100., 0.), (100., -100.)]), Turn::Left);
-        assert_eq!(turn(&east, &[(100., 0.), (200., 20.)]), Turn::Straight);
-        assert_eq!(turn(&east, &[(100., 0.), (0., 1.)]), Turn::Back);
+        // At the equator, where a unit is largest.
+        let from_the_corner = |across: f64, down: f64| {
+            let corner = (100., UNITS / 2.);
+            turn(&[(0., corner.1), corner], &[corner, (corner.0 + across, corner.1 + down)])
+        };
+        assert_eq!(from_the_corner(0., 100.), Turn::Right);
+        assert_eq!(from_the_corner(0., -100.), Turn::Left);
+        assert_eq!(from_the_corner(100., 20.), Turn::Straight);
+        assert_eq!(from_the_corner(-100., 1.), Turn::Back);
     }
 
     #[test]

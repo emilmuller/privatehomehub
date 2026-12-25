@@ -33,6 +33,10 @@ impl Atlas {
         for (rest, spot) in towns.named {
             found.extend(self.search_around(&Query::new(&rest), spot, spot, true).await);
         }
+        // What is a little further away can be somewhere that nobody has looked at yet.
+        if found.is_empty() && words.trim().chars().count() > 3 {
+            found = self.search_around(&query, here, here, true).await;
+        }
         found.sort_by(|a, b| b.0.total_cmp(&a.0));
         let mut seen = BTreeSet::new();
         found.retain(|(_, place)| seen.insert((Folded::new(&place.name).text, Folded::new(&place.address).text)));
@@ -143,7 +147,11 @@ fn towns(words: &str, here: Spot) -> Towns {
     for (rank, (place, latitude, longitude)) in atlas.find(words, 5, fold).into_iter().enumerate() {
         let address = [&place.region, &place.country].into_iter().filter(|part| !part.is_empty()).cloned();
         let address = address.collect::<Vec<_>>().join(", ");
-        let score = 5. + f64::from(place.inhabitants + 1).log10() * 0.8 - rank as f64;
+        // Everybody knows a city on the other side of the world, and nobody a village there.
+        let size = f64::from(place.inhabitants + 1).log10();
+        let away = here.distance(Spot { latitude, longitude }) / 1000.;
+        let unknown = (1. - size / 7.).max(0.) * (1. + away / 200.).ln();
+        let score = 5. + size * 0.8 - rank as f64 - unknown;
         let kind = if place.inhabitants >= 50_000 { "City" } else { "Town" };
         let place =
             MapPlace { name: place.town, kind: kind.into(), address, latitude, longitude, phone: None, website: None };
@@ -373,7 +381,7 @@ mod tests {
                 house(0, "12B", 50),
                 house(0, "14", 100),
                 house(1, "12", 900),
-                house(2, "3", 9),
+                house(2, "3", 500),
             ],
             businesses: vec![Business {
                 name: "Kafé Bjørn".into(),

@@ -48,7 +48,7 @@ async fn set_location(
 async fn places(
     State(home): State<Home>,
     State(private): State<PrivateHomes>,
-    SignedIn(me): SignedIn,
+    SignedIn { device: me, .. }: SignedIn,
 ) -> Result<Json<Vec<SavedPlace>>, ApiError> {
     let family = home.places().await?.into_iter().map(|place| (Audience::Family, place));
     let mine = private.open(me.user_id).await?.home.places().await?;
@@ -61,7 +61,7 @@ async fn places(
 async fn save_place(
     State(home): State<Home>,
     State(private): State<PrivateHomes>,
-    SignedIn(me): SignedIn,
+    SignedIn { device: me, .. }: SignedIn,
     Json(SavePlace { audience, place }): Json<SavePlace>,
 ) -> Result<Json<SavedPlace>, ApiError> {
     let NewPlace { name, address, latitude, longitude } = place;
@@ -80,7 +80,7 @@ async fn save_place(
 async fn rename_place(
     State(home): State<Home>,
     State(private): State<PrivateHomes>,
-    SignedIn(me): SignedIn,
+    SignedIn { device: me, .. }: SignedIn,
     Path(id): Path<Uuid>,
     Json(NewPerson { name }): Json<NewPerson>,
 ) -> Result<StatusCode, ApiError> {
@@ -93,7 +93,7 @@ async fn rename_place(
 async fn remove_place(
     State(home): State<Home>,
     State(private): State<PrivateHomes>,
-    SignedIn(me): SignedIn,
+    SignedIn { device: me, .. }: SignedIn,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
     let is_done = home.remove_place(id).await? || private.open(me.user_id).await?.home.remove_place(id).await?;

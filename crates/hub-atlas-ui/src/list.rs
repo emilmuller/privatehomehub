@@ -2,7 +2,7 @@
 //! is none of these, everything that the map can show.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, AnyElement, App, Context, Role, SharedString, Window, div, px};
+use gpui_kit::{Anchor, AnyElement, App, Context, Hsla, Role, SharedString, Window, div, px};
 use hub_app::HomeLocation;
 use hub_calendar_ui::{open_event, when};
 use hub_client::protocol::{MapPlace, calendar::Audience};
@@ -15,7 +15,7 @@ use jiff::ZonedDateTime;
 
 use crate::{
     layers::Layers,
-    page::{AROUND, MapPage, Shown, WIDTH},
+    page::{AROUND, MapPage, Shown, WIDTH, looks},
 };
 
 /// The list, for [`hub_ui::side_width`].
@@ -94,7 +94,7 @@ impl MapPage {
                 .hover(|this| this.bg(c.subtle_hover))
                 .active(|this| this.bg(c.subtle_pressed))
                 .on_click(cx.listener(move |this, _, window, cx| this.choose(choice.clone(), window, cx)))
-                .child(Icon::Place.size(px(18.)).flex_none().text_color(c.accent_text))
+                .child(badge(looks(place, cx), 30.))
                 .child(
                     div()
                         .flex_1()
@@ -117,15 +117,7 @@ impl MapPage {
         let style = cx.style();
         let c = &style.colors;
         let place = &shown.place;
-        let sign = div()
-            .flex_none()
-            .flex()
-            .items_center()
-            .justify_center()
-            .size(px(42.))
-            .rounded_full()
-            .bg(shown.color)
-            .child(shown.icon.clone().size(px(22.)).plain().text_color(gpui_kit::white()));
+        let sign = badge((shown.icon.clone(), shown.color), 42.);
         let away = home(cx).map(|home| home.distance(shown.spot())).filter(|away| *away > 30.);
         let away = away.map(|away| format!("{} from home", region().distance(away)));
         let words = div()
@@ -300,6 +292,19 @@ impl MapPage {
             .child(layer("layer-photos", "Photos", layers.photos, |layers, on| layers.photos = on))
             .into_any_element()
     }
+}
+
+/// The icon of a place in a circle, as on the map.
+fn badge((icon, color): (Icon, Hsla), size: f32) -> impl IntoElement {
+    div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(px(size))
+        .rounded_full()
+        .bg(color)
+        .child(icon.size(px((size * 0.54).round())).plain().text_color(gpui_kit::white()))
 }
 
 fn home(cx: &App) -> Option<Spot> {

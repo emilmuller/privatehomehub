@@ -55,6 +55,11 @@ pub async fn add(family: &Family, cache: &Path) -> anyhow::Result<()> {
                 let picture = web.get(address).send().await?.error_for_status()?.bytes().await?;
                 fs::write(&path, picture)?;
             }
+            if let Some((_, latitude, longitude)) = PLACES.iter().find(|(album, ..)| *album == photo.album) {
+                // Not all of them are from the same corner.
+                let aside = |factor: usize| ((n * factor % 17) as f64 - 8.) / 400.;
+                set_place(&path, latitude + aside(5), longitude + aside(7) * 2.)?;
+            }
             set_time(&path, photo.taken)?;
             // What is private is Bob's.
             let who = if photo.space == Space::Private { photographers[0] } else { photographers[n % 3] };
@@ -94,6 +99,53 @@ const VIDEOS: [(&str, &str, &str, &[u8]); 3] = [
     ("VID_0108.mp4", "2026-08-10T11:32", "A week by the sea", include_bytes!("videos/kites.mp4")),
     ("VID_0109.mp4", "2026-12-05T13:41", "First snow", include_bytes!("videos/snow.mp4")),
 ];
+
+/// Where the family was. The photos do not say it, because Open Images removes that.
+const PLACES: [(&str, f64, f64); 9] = [
+    ("A week by the sea", 58.0310, 7.4490),
+    ("Autumn colours", 59.9930, 10.6700),
+    ("First snow", 59.9780, 10.6640),
+    ("Leo's birthday", 59.9210, 10.7010),
+    ("New Year's Eve", 59.9090, 10.7280),
+    ("Road trip to the mountains", 61.6360, 8.3120),
+    ("Sailing", 59.0510, 10.0270),
+    ("Scotland", 57.2740, -5.5160),
+    ("Skiing in the Alps", 47.1290, 10.2640),
+];
+
+/// Writes the place into a JPEG the way a phone does: in a segment with EXIF right at its start.
+fn set_place(path: &Path, latitude: f64, longitude: f64) -> anyhow::Result<()> {
+    let mut exif = b"Exif\0\0MM\0\x2a\0\0\0\x08".to_vec();
+    let entry = |tag: u16, kind: u16, count: u32, value: [u8; 4]| {
+        [&tag.to_be_bytes()[..], &kind.to_be_bytes(), &count.to_be_bytes(), &value].concat()
+    };
+    // The first directory has one entry, which says that the one about the place comes after it, at 26. That one takes 54.
+    let (long, ascii, rational) = (4, 2, 5);
+    exif.extend(1u16.to_be_bytes());
+    exif.extend(entry(0x8825, long, 1, 26u32.to_be_bytes()));
+    exif.extend([0; 4]);
+    exif.extend(4u16.to_be_bytes());
+    let side = |is_positive: bool, yes: u8, no: u8| [if is_positive { yes } else { no }, 0, 0, 0];
+    exif.extend(entry(1, ascii, 2, side(latitude >= 0., b'N', b'S')));
+    exif.extend(entry(2, rational, 3, 80u32.to_be_bytes()));
+    exif.extend(entry(3, ascii, 2, side(longitude >= 0., b'E', b'W')));
+    exif.extend(entry(4, rational, 3, 104u32.to_be_bytes()));
+    exif.extend([0; 4]);
+    for degrees in [latitude.abs(), longitude.abs()] {
+        let (minutes, seconds) = (degrees.fract() * 60., (degrees * 60.).fract() * 6000.);
+        for (over, under) in [(degrees as u32, 1u32), (minutes as u32, 1), (seconds as u32, 100)] {
+            exif.extend(over.to_be_bytes());
+            exif.extend(under.to_be_bytes());
+        }
+    }
+    let size = u16::try_from(exif.len() + 2)?.to_be_bytes();
+    let begin = [&[0xff, 0xd8, 0xff, 0xe1][..], &size, &exif].concat();
+    let picture = fs::read(path)?;
+    if picture.starts_with(&[0xff, 0xd8]) && !picture.starts_with(&begin) {
+        fs::write(path, [&begin, &picture[2..]].concat())?;
+    }
+    Ok(())
+}
 
 fn set_time(path: &Path, taken: DateTime) -> anyhow::Result<()> {
     let taken = TimeZone::system().to_timestamp(taken)?;
