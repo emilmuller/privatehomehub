@@ -419,7 +419,7 @@ impl Render for Pill {
             .w(card.size.width)
             .h(card.size.height)
             .on_hover(move |is_over, window, cx| over(is_over, window, cx))
-            .child(floating_sheet(radius))
+            .child(floating_sheet(radius, &style))
             .child(inside);
         div()
             .size_full()
