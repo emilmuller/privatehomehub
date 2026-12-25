@@ -4,6 +4,7 @@
 
 pub mod computer;
 pub mod page;
+pub mod record;
 
 use std::collections::BTreeMap;
 
@@ -12,7 +13,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
-use self::computer::{FileChange, Picture, RunningCommand};
+use self::{
+    computer::{FileChange, Picture, RunningCommand},
+    record::Record,
+};
 use crate::{changes::ChangedThing, notices::Notice, screens::Look};
 
 /// Whether the AI can be used, and what this person may choose from.
@@ -643,6 +647,9 @@ pub enum EntryBody {
         /// The letter it read, which is shown with what the hub would add because of it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         paper: Option<Uuid>,
+        /// What it did on the way.
+        #[serde(default, skip_serializing_if = "Record::is_empty")]
+        record: Record,
     },
     /// The AI summarised everything before this to have room for more. Earlier entries are still there for people.
     Summary {
@@ -731,6 +738,8 @@ pub struct ChatStep {
     /// Nothing while it is still going on.
     pub output: Option<String>,
     pub failed: bool,
+    #[serde(default, skip_serializing_if = "Record::is_empty")]
+    pub record: Record,
 }
 
 /// A tool call that is not finished.
@@ -743,6 +752,12 @@ pub struct Call {
     pub name: String,
     pub title: String,
     pub waits_for: Option<WaitsFor>,
+    /// Since when it runs. None while it waits for a person.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub began_at: Option<Timestamp>,
+    /// What it has done so far.
+    #[serde(default, skip_serializing_if = "Record::is_empty")]
+    pub record: Record,
 }
 
 fn yes() -> bool {
@@ -1131,7 +1146,7 @@ pub enum AiEvent {
     DraftDropped {
         conversation: Uuid,
     },
-    /// A call has started or begins to wait for somebody.
+    /// A call has started, begins to wait for somebody, or has done something more, see [`Call::record`].
     Call {
         call: Call,
     },

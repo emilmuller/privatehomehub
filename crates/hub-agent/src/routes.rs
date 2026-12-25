@@ -3,8 +3,11 @@ use std::{convert::Infallible, sync::Arc, time::Duration};
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, FromRef, FromRequestParts, Path, Query, State, rejection::JsonRejection},
-    http::request::Parts,
-    response::sse::{Event as Sse, KeepAlive, Sse as Stream},
+    http::{header::CONTENT_TYPE, request::Parts},
+    response::{
+        IntoResponse,
+        sse::{Event as Sse, KeepAlive, Sse as Stream},
+    },
     routing::{any, delete, get, patch, post, put},
 };
 use futures::StreamExt;
@@ -64,6 +67,7 @@ where
         .route("/conversations", get(conversations).post(start))
         .route("/conversations/{id}", get(conversation).patch(change).delete(remove))
         .route("/conversations/{id}/pieces/{call}", post(touch_piece))
+        .route("/conversations/{id}/kept/{kept}", get(kept))
         .route("/conversations/{id}/stop", post(stop))
         .route("/conversations/{id}/continue", post(go_on))
         .route("/projects", get(all_projects).post(make_project))
@@ -311,12 +315,18 @@ async fn conversation(mine: Mine, Path(id): Path<Uuid>) -> Reply<ConversationDet
     let waits_for = |call: &StoredCall| call.waits_for.clone().filter(|_| call.answer.is_none());
     Ok(Json(ConversationDetails {
         entries: look.path.iter().filter_map(show::entry).collect(),
-        calls: open.map(|call| show::call(call, waits_for(call))).collect(),
+        calls: open.map(|call| show::call(call, waits_for(call), account.running.record(call.id))).collect(),
         queued: account::queued(look.letters),
         draft: account.draft(id),
         commands: account.commands(id),
         conversation: look.talk.shown,
     }))
+}
+
+/// Something that is too large for the conversation itself, see [`Kept`](hub_protocol::ai::record::Kept).
+async fn kept(mine: Mine, Path((id, kept)): Path<(Uuid, Uuid)>) -> Result<impl IntoResponse, ApiError> {
+    let (media_type, content) = mine.account.books.kept(id, kept).await?.ok_or_else(ApiError::not_found)?;
+    Ok(([(CONTENT_TYPE, media_type)], content))
 }
 
 async fn change(mine: Mine, Path(id): Path<Uuid>, change: Sent<ConversationChange>) -> Reply<Conversation> {

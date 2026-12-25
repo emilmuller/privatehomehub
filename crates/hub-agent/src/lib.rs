@@ -27,6 +27,7 @@ mod people;
 mod post;
 mod previews;
 mod projects;
+mod recorder;
 mod routes;
 mod secrecy;
 mod settings;
@@ -59,10 +60,11 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
+    time::Instant,
 };
 
 use futures::future::BoxFuture;
-use hub_ai::{Effort, Message, Model, Piece, Reply, Request, Stop, ToolDefinition};
+use hub_ai::{Effort, Message, Model, Piece, Reply, Request, Stop, ToolDefinition, Usage};
 use hub_atlas::Atlas;
 use hub_browser::{Browsers, Reach};
 use hub_files::Files;
@@ -75,7 +77,7 @@ use hub_plugins::Plugins;
 use hub_postgres::{AccountDatabases, PerAccount};
 use hub_protocol::{
     Era, PersonSummary,
-    ai::{Absence, AiTrouble},
+    ai::{Absence, AiChoice, AiTrouble, Made},
 };
 use hub_safe::Safe;
 use hub_screens::Screens;
@@ -167,15 +169,43 @@ pub struct Shared {
     stopping: AtomicBool,
 }
 
+/// What an answer took that began at this time.
+fn made((model, choice): (&Model, &AiChoice), usage: Usage, began: Instant) -> Made {
+    Made {
+        by: choice.clone(),
+        dollars: hub_ai::cost(model, usage),
+        read: usage.input,
+        remembered: usage.cached,
+        written: usage.output,
+        milliseconds: began.elapsed().as_millis() as u64,
+        instead: None,
+    }
+}
+
 impl Shared {
     /// Asks a model, within the limit of the owner, and remembers whether it answered.
     async fn reply(
         &self,
         (model, choice): &Candidate,
         request: &Request<'_>,
-        on_piece: impl FnMut(Piece) + Send,
+        mut on_piece: impl FnMut(Piece) + Send,
     ) -> hub_ai::Result<Reply> {
+        // People can see what a step asks a model for, and what that model does.
+        let mut recorded = recorder::Request::begin(choice);
+        let began = Instant::now();
+        let on_piece = |piece| {
+            if let Some(recorded) = &mut recorded {
+                recorded.hear(&piece);
+            }
+            on_piece(piece);
+        };
         let reply = self.spending.reply(self.settings.monthly_limit(), model, request, on_piece).await;
+        if let Some(recorded) = recorded {
+            recorded.end(match &reply {
+                Ok(reply) => Ok((reply, made((model, choice), reply.usage, began))),
+                Err(error) => Err(error.to_string()),
+            });
+        }
         match &reply {
             Ok(_) => self.standins.answered(choice),
             Err(error) => self.standins.failed(choice, error),

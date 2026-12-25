@@ -3,6 +3,7 @@
 
 use std::sync::LazyLock;
 
+use hub_protocol::ai::record::{Act, Did, Record, WebPage};
 use regex_lite::{Captures, Regex};
 use serde_json::Value;
 
@@ -62,6 +63,36 @@ pub fn value(given: &Value) -> Value {
         ),
         other => other.clone(),
     }
+}
+
+pub fn record(given: &Record) -> Record {
+    let page = |page: &WebPage| WebPage {
+        address: text(&page.address),
+        title: text(&page.title),
+        age: page.age.clone(),
+        quotes: page.quotes.iter().map(|quote| text(quote)).collect(),
+    };
+    let did = |did: &Did| match did {
+        Did::Asked { .. } | Did::Unknown => did.clone(),
+        Did::Thought { text: thought } => Did::Thought { text: text(thought) },
+        Did::Searched { with, queries, pages } => Did::Searched {
+            with: with.clone(),
+            queries: queries.iter().map(|query| text(query)).collect(),
+            pages: pages.iter().map(page).collect(),
+        },
+        Did::Opened { page: one, picture } => Did::Opened { page: page(one), picture: picture.clone() },
+        Did::LookedFor { text: words, page: one } => Did::LookedFor { text: text(words), page: page(one) },
+        Did::Used { what, page: one, picture } => {
+            Did::Used { what: text(what), page: page(one), picture: picture.clone() }
+        }
+        Did::Ran { program } => Did::Ran { program: text(program) },
+    };
+    let acts = given.acts.iter().map(|act| Act {
+        did: did(&act.did),
+        problem: act.problem.as_ref().map(|problem| text(problem)),
+        ..act.clone()
+    });
+    Record { acts: acts.collect(), ..given.clone() }
 }
 
 #[cfg(test)]

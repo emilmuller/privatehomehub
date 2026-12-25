@@ -165,7 +165,7 @@ impl Composer {
                 title: hidden::text(&tools::title(&call.name, &call.input)),
                 state: StepState::Working,
             }),
-            Part::Thinking { .. } | Part::Provider { .. } => None,
+            Part::Thinking { .. } | Part::Web(_) => None,
         }
     }
 
@@ -229,16 +229,28 @@ pub async fn step(account: &Account, talk: Uuid, id: &str) -> anyhow::Result<Opt
     let path = entries(account, talk).await?;
     let Some(call) = find(&path, id) else { return Ok(None) };
     let result = path.iter().find_map(|entry| match &entry.body {
-        Body::Result { call, output, failed, .. } if call == id => Some((hidden::text(output), *failed)),
+        Body::Result { call, output, failed, extras, .. } if call == id => {
+            Some(((hidden::text(output), *failed), hidden::record(&extras.record)))
+        }
         _ => None,
     });
+    let (result, record) = result.unzip();
     let (output, failed) = result.unzip();
+    let record = match record {
+        Some(record) => record,
+        None => {
+            let calls = account.books.calls(talk).await?;
+            let running = calls.iter().find(|call| call.call.id == id);
+            running.map(|call| account.running.record(call.id)).unwrap_or_default()
+        }
+    };
     Ok(Some(ChatStep {
         name: call.name.clone(),
         title: hidden::text(&tools::title(&call.name, &call.input)),
         input: hidden::value(&call.input),
         output,
         failed: failed.unwrap_or_default(),
+        record,
     }))
 }
 

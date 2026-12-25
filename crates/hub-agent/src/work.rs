@@ -13,7 +13,7 @@ use hub_ai::{Error, Model, Part, Piece, Reply, Stop, Usage};
 use hub_home::Applied;
 use hub_protocol::ai::{
     Absence, AiEvent, Answer, ComputerCall, ComputerResult, ConversationKind, ConversationState, Instead, Made,
-    WaitsFor,
+    WaitsFor, record::Record,
 };
 use jiff::{SignedDuration, Timestamp};
 use tokio::sync::watch;
@@ -29,8 +29,9 @@ use crate::{
     },
     context::{self, Scene, Seen},
     finds::CONVERSATIONS,
-    ideas, initiative,
+    hidden, ideas, initiative,
     previews::consequences,
+    recorder::Recorder,
     secrecy::Secrecy,
     show,
     standins::{self, Candidate, Turn},
@@ -361,17 +362,11 @@ impl Thread {
                     account.write(id, text);
                 }
             }
+            Piece::Web(_) => {}
         };
         let began = Instant::now();
-        let made = |usage: Usage| Made {
-            by: choice.clone(),
-            dollars: hub_ai::cost(&who.0, usage),
-            read: usage.input,
-            remembered: usage.cached,
-            written: usage.output,
-            milliseconds: began.elapsed().as_millis() as u64,
-            instead: instead.clone(),
-        };
+        let made =
+            |usage: Usage| Made { instead: instead.clone(), ..crate::made((&who.0, &who.1), usage, began) };
         let answer = {
             let answer = hub.reply(&who, &request, on_piece);
             tokio::pin!(answer);
@@ -892,7 +887,9 @@ impl Thread {
                             let result: ComputerResult = serde_json::from_value(result)?;
                             // Files on somebody's own computer are as private as it gets.
                             work.mark(Secrecy::Own).await?;
-                            extras = Extras { pictures: result.pictures, changes: result.changes, paper: None };
+                            let took = call.began_at.map(|began| Timestamp::now().duration_since(began).as_millis());
+                            extras = Extras { pictures: result.pictures, changes: result.changes, ..Extras::default() };
+                            extras.record.milliseconds = took.and_then(|took| took.try_into().ok());
                             if result.failed { Err(Failure(result.output)) } else { Ok(result.output) }
                         }
                     }
@@ -901,7 +898,7 @@ impl Thread {
                         Some(answer @ (Answer::AllowOnce | Answer::AllowInConversation | Answer::AllowAlways)),
                     ) => {
                         self.remember_permission(work, call, &answer).await?;
-                        match self.perform(work, call, true).await? {
+                        match self.perform(work, call, true, &mut extras).await? {
                             Some(result) => result,
                             None => return Ok(()),
                         }
@@ -956,7 +953,7 @@ impl Thread {
                 let text = "The hub was switched off while this was running. Check whether it took effect.";
                 Err(Failure(text.into()))
             }
-            _ => match self.perform(work, call, false).await? {
+            _ => match self.perform(work, call, false, &mut extras).await? {
                 Some(result) => result,
                 None => return Ok(()),
             },
@@ -970,7 +967,13 @@ impl Thread {
         let line = self.account.line(&work.talk.shown).await?;
         let room = line.iter().map(|(model, _)| context::room(model) * 3 / 4).min();
         let longest = room.map_or(LONGEST_RESULT, |room| LONGEST_RESULT.min(room));
-        books.call_done(call.id, &tools::cut(&output, longest), failed, &extras).await?;
+        let cut = tools::cut(&output, longest);
+        if cut != output {
+            // People can still read all of it.
+            let whole = hidden::text(&output);
+            extras.record.whole = Some(books.keep(call.conversation, "text/plain; charset=utf-8", whole.as_bytes()).await?);
+        }
+        books.call_done(call.id, &cut, failed, &extras).await?;
         let (conversation, call) = (work.talk.shown.id, call.call.id.clone());
         self.account.emit(AiEvent::CallDone { conversation, call });
         Ok(())
@@ -1045,7 +1048,7 @@ impl Thread {
             return Ok(Err(Failure(why.into())));
         }
         self.account.books.call_shows(call.id, &shown.card, &shown.planned).await?;
-        self.account.emit(AiEvent::Call { call: show::call(call, Some(shown.card)) });
+        self.account.emit(AiEvent::Call { call: show::call(call, Some(shown.card), Record::default()) });
         Ok(Ok(true))
     }
 
@@ -1056,7 +1059,7 @@ impl Thread {
             return Ok(Err(Failure("There is no preview any more. Nothing was changed.".into())));
         };
         books.call_started(call.id).await?;
-        self.account.emit(AiEvent::Call { call: show::call(call, None) });
+        self.account.emit(AiEvent::Call { call: show::call(call, None, Record::default()) });
         let recorded = match work.doer.does(planned.apply(&self.account)).await {
             Ok(Applied::Made(recorded)) => recorded,
             Ok(Applied::Outdated) => {
@@ -1079,6 +1082,7 @@ impl Thread {
         work: &Work,
         call: &StoredCall,
         is_allowed: bool,
+        extras: &mut Extras,
     ) -> Result<Option<std::result::Result<String, Failure>>> {
         let input = &call.call.input;
         // Comes first, because it also counts for what can never work.
@@ -1129,16 +1133,19 @@ impl Thread {
             Err(failure) => return Ok(Some(Err(failure))),
         }
         self.account.books.call_started(call.id).await?;
-        self.account.emit(AiEvent::Call { call: show::call(call, None) });
+        let shown = show::call(call, None, Record::default());
+        self.account.emit(AiEvent::Call { call: shown.clone() });
         const LONGEST: Duration = Duration::from_secs(15 * 60);
-        let result =
-            tokio::time::timeout(LONGEST, tools::CALL.scope(call.call.id.clone(), tools::run(tool, work, input))).await;
+        let recorder = Recorder::new(self.account.clone(), shown);
+        let run = tools::CALL.scope(call.call.id.clone(), tools::run(tool, work, input));
+        let result = tokio::time::timeout(LONGEST, recorder.during(run)).await;
+        extras.record = recorder.finish();
         Ok(Some(result.unwrap_or_else(|_| Err(Failure("This took too long and was stopped".into())))))
     }
 
     async fn wait_for(&self, work: &Work, call: &StoredCall, waits_for: WaitsFor) -> Result<()> {
         self.account.books.call_waits(call.id, &waits_for).await?;
-        self.account.emit(AiEvent::Call { call: show::call(call, Some(waits_for.clone())) });
+        self.account.emit(AiEvent::Call { call: show::call(call, Some(waits_for.clone()), Record::default()) });
         if let (WaitsFor::Computer { device_id }, Some(computer)) = (waits_for, &work.talk.shown.computer) {
             let call = computer_call(call, work.talk.head, &computer.folder);
             self.account.emit_to(device_id, AiEvent::ComputerCall { call });
