@@ -68,8 +68,19 @@ pub(super) fn watch(beat: &'static AtomicU64) {
             let free = beat.load(Ordering::Relaxed);
             let stands = |until: u64| Duration::from_millis(until.saturating_sub(last)).saturating_sub(LOOKS);
             if free != last {
-                if stands(free) > LATE && !seen.is_empty() {
-                    mark(&places(&seen, &mut names));
+                let stood = stands(free);
+                if stood > LATE {
+                    // This thread has nothing to do with the windows. If it could not look either, nothing in the app ran.
+                    let could = stood.saturating_sub(SOON).as_millis() / OFTEN.as_millis();
+                    if seen.len() as u128 * 3 < could {
+                        mark(&format!(
+                            "the computer gave the whole app no time, {} looks instead of {could}",
+                            seen.len()
+                        ));
+                    }
+                    if !seen.is_empty() {
+                        mark(&places(&seen, &mut names));
+                    }
                 }
                 seen.clear();
                 last = free;
