@@ -31,17 +31,16 @@ const MAIL: &str = "mail";
 
 #[derive(Deserialize, JsonSchema)]
 pub struct SearchInput {
-    /// What you look for, as somebody would say or write it, such as: warranty of the dishwasher.
+    /// Such as: warranty of the dishwasher.
     query: String,
-    /// Only these kinds, such as event, person, conversation, memo, wiki, mail, file, photo, video, album, picture for one
-    /// in a document, or any other kind or table. Usually left out.
+    /// Only event, person, conversation, memo, wiki, mail, file, photo, video, album, picture (in a document) or any other kind
+    /// or table. Usually left out.
     #[serde(default)]
     kinds: Vec<String>,
-    /// Ids of people, projects, albums, folders, calendars or anything else that it has to do with, all of them. Two people find the
-    /// photos with both.
+    /// Ids of people, albums, projects or anything else that it has to do with, all of them.
     #[serde(default)]
     with: Vec<Uuid>,
-    /// Only what is from this day or later, such as 2026-12-24. Photos count from when they were taken.
+    /// The first day, such as 2026-12-24.
     #[serde(default)]
     #[schemars(with = "Option<String>")]
     from: Option<Date>,
@@ -52,10 +51,10 @@ pub struct SearchInput {
     /// The newest first, instead of the best.
     #[serde(default)]
     newest_first: bool,
-    /// How many to show, up to 200. Usually 8. More are for photos and files that you want to do something with.
+    /// Up to 200, usually 8.
     #[serde(default)]
     most: Option<u32>,
-    /// How many hits of this search you have seen, to get the next ones.
+    /// How many hits to skip.
     #[serde(default)]
     after: u32,
 }
@@ -65,13 +64,10 @@ pub struct Search;
 impl Job for Search {
     type Input = SearchInput;
     const NAME: &'static str = "search";
-    const ABOUT: &'static str = "Finds anything you may know, by its words and by what it means: data in all databases, \
-        the pages of the wiki, what was kept from talks, what was said in earlier conversations, your skills, mail, posts, \
-        everything that is written in files, scans and photos, who is in photos and what they show, and pictures in \
-        documents. The best comes first, each with the passage that fits and its id. If nothing fits, nothing comes \
-        back, so try other words before you say that there is nothing. What a photo shows is a guess, so the last \
-        ones may be wrong. An empty query with any of the other fields shows the newest. read_conversation, read_page \
-        and read_document show more of it, and query the data.";
+    const ABOUT: &'static str = "Finds anything you may know, by its words and by its meaning: all data, the wiki, what was \
+        kept or said earlier, skills, mail, posts, what is written in files and scans, and who and what is in photos. The best \
+        comes first, with the passage that fits and its id. If nothing fits, nothing comes back, so try other words. What a \
+        photo shows is a guess. An empty query with other fields shows the newest.";
 
     fn title(input: &Self::Input) -> String {
         match input.query.trim() {

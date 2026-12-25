@@ -12,6 +12,8 @@ const LONGEST_TITLE: usize = 200;
 /// A page as it was when it was opened.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WebPage {
+    /// Where it was in the end, which can be another address than the one that was asked for.
+    pub address: String,
     /// Empty if the page does not say what it is called.
     pub title: String,
     /// What there is to read on it, as Markdown.
@@ -23,7 +25,7 @@ impl Internet {
     pub async fn page(&self, address: &str) -> Result<WebPage, Problem> {
         let accept = HeaderValue::from_static("text/markdown, text/html;q=0.9, */*;q=0.8");
         let mut response = self.get(address, HeaderMap::from_iter([(ACCEPT, accept)])).await?;
-        let status = response.status();
+        let (status, address) = (response.status(), response.url().to_string());
         let kind = response.headers().get(CONTENT_TYPE).and_then(|kind| kind.to_str().ok()).unwrap_or_default();
         let kind = kind.to_lowercase();
         let is_text = ["text/", "json", "xml", "javascript"].iter().any(|known| kind.contains(known));
@@ -43,8 +45,9 @@ impl Internet {
             let read = tokio::task::spawn_blocking(move || from_html(&text)).await;
             read.map_err(|error| Problem::Unreachable(error.to_string()))?
         } else {
-            WebPage { title: heading(&text), text }
+            WebPage { title: heading(&text), text, ..WebPage::default() }
         };
+        let page = WebPage { address, ..page };
         if status.is_success() { Ok(page) } else { Err(Problem::Refused { status, says: page.text }) }
     }
 }
@@ -53,7 +56,7 @@ fn from_html(html: &str) -> WebPage {
     let skip = vec!["script", "style", "noscript", "svg", "iframe", "template", "head"];
     let text = htmd::HtmlToMarkdown::builder().skip_tags(skip).build().convert(html).unwrap_or_default();
     let title = title_in(html).filter(|title| !title.is_empty()).unwrap_or_else(|| heading(&text));
-    WebPage { title, text }
+    WebPage { title, text, ..WebPage::default() }
 }
 
 /// What stands in the tab of a browser.

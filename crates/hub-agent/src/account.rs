@@ -29,6 +29,7 @@ use crate::{
     clock,
     groups::{Group, Groups},
     happenings, initiative, minutes,
+    recorder::Running,
     standins::Candidate,
     tidy, timer, work,
 };
@@ -89,6 +90,8 @@ pub struct Account {
     computers: Mutex<HashMap<Uuid, usize>>,
     /// What the hub itself wants to know from a computer. Nobody else sees these calls.
     asked: Mutex<HashMap<Uuid, oneshot::Sender<ComputerResult>>>,
+    /// What the calls that run right now have done so far.
+    pub running: Running,
     /// Commands that run on people's computers, with the device they run on.
     commands: Mutex<Vec<(Uuid, RunningCommand)>>,
     background: Mutex<Vec<JoinHandle<()>>>,
@@ -136,6 +139,7 @@ impl Account {
             drafts: Mutex::default(),
             computers: Mutex::default(),
             asked: Mutex::default(),
+            running: Running::default(),
             commands: Mutex::default(),
             background: Mutex::default(),
         });
@@ -336,8 +340,9 @@ impl Account {
         let name = self.chosen(talk).await?;
         let settings = &self.hub.settings;
         Ok(match talk.kind {
-            // Nobody waits for it, and it reads a lot for a few sentences.
-            ConversationKind::Tidying => settings.tidying_line(name.as_deref()),
+            // Nobody waits for it, and it reads a lot for a few sentences. Once somebody wants what was suggested, it is a
+            // task, and the best one does it.
+            ConversationKind::Tidying | ConversationKind::Idea => settings.tidying_line(name.as_deref()),
             _ => settings.line(name.as_deref()),
         })
     }

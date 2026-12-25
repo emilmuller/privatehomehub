@@ -8,14 +8,17 @@ use hub_web::{ApiError, Body, Gate, SignedIn};
 
 use crate::{Index, Key, Reader};
 
+/// What the routes work with.
+#[derive(Clone, FromRef)]
+struct RouterState {
+    gate: Gate,
+    index: Index,
+}
+
 /// What somebody looks for does not belong into an address, because those are written down in too many places.
-pub fn router<S>() -> Router<S>
-where
-    S: Clone + Send + Sync + 'static,
-    Gate: FromRef<S>,
-    Index: FromRef<S>,
-{
-    Router::new().route("/search", post(search)).route("/search/entry", post(entry))
+pub fn router(gate: Gate, index: Index) -> Router {
+    let routes = Router::new().route("/search", post(search)).route("/search/entry", post(entry));
+    routes.with_state(RouterState { gate, index })
 }
 
 async fn search(who: SignedIn, State(index): State<Index>, Body(find): Body<Find>) -> Result<Json<Finds>, ApiError> {

@@ -14,7 +14,7 @@ use std::{fmt::Write as _, sync::Arc, time::Duration};
 
 use hub_index::Ahead;
 use hub_notice::Asked;
-use hub_protocol::ai::{AiEvent, Autonomy, IdeaOutcome};
+use hub_protocol::ai::{AiEvent, AiUse, Autonomy, IdeaOutcome};
 use jiff::{SignedDuration, Timestamp, ToSpan, tz::TimeZone};
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use uuid::Uuid;
@@ -63,7 +63,8 @@ struct Pace {
     /// How long it waits in between.
     between: SignedDuration,
     by_night: bool,
-    /// What this may cost for each account, as a part of the limit of the owner. The rest is for what people ask for.
+    /// What suggestions may cost for everyone at home together, as a part of the limit of the owner. The rest is for what
+    /// people ask for.
     share: f64,
 }
 
@@ -71,9 +72,9 @@ impl Pace {
     fn of(autonomy: Autonomy) -> Option<Self> {
         let (looks_into, shows, minutes, by_night, share) = match autonomy {
             Autonomy::OnlyWhenAsked => return None,
-            Autonomy::Suggests => (2, 1, 120, false, 0.2),
-            Autonomy::HelpsOut => (5, 4, 60, true, 0.2),
-            Autonomy::WorksFreely => (20, 12, 30, true, 0.5),
+            Autonomy::Suggests => (2, 1, 120, false, 0.05),
+            Autonomy::HelpsOut => (5, 4, 60, true, 0.1),
+            Autonomy::WorksFreely => (20, 12, 30, true, 0.25),
         };
         Some(Self { looks_into, shows, between: SignedDuration::from_mins(minutes), by_night, share })
     }
@@ -256,13 +257,7 @@ impl Moment {
             sqlx::query_as("select created_at, title <> '', outcome from ideas order by created_at desc limit 60")
                 .fetch_all(pool)
                 .await?;
-        let spent: f64 = sqlx::query_scalar(
-            "select coalesce(sum((e.body->'made'->>'dollars')::float8), 0)
-             from ideas i join entries e on e.conversation_id = i.conversation_id and e.kind = 'ai'
-             where e.created_at > now() - interval '30 days' and e.created_at <= coalesce(i.ended_at, now())",
-        )
-        .fetch_one(pool)
-        .await?;
+        let spent = account.hub.spending.this_month().uses.get(&AiUse::Suggestions).copied().unwrap_or_default();
         let limit = account.hub.settings.monthly_limit().unwrap_or(USUAL_LIMIT);
         let share = Pace::of(autonomy).map_or(0., |pace| pace.share);
         let earlier = earlier.into_iter().map(|(at, was_shown, outcome)| Earlier {

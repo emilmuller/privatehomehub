@@ -11,6 +11,7 @@
 mod arrange;
 mod brings;
 mod check;
+mod dates;
 mod for_home;
 mod heal;
 mod homes;
@@ -185,7 +186,9 @@ pub async fn move_in(home: &Home, whose: Audience) -> Result<(), ScreenError> {
     };
     home.announce_new_tables(&mut connection).await?;
     drop(connection);
-    let brings = Brings { page: true, glance: true, calendar: true, plans: true, notices: true, ..Brings::default() };
+    let rules = Some(Rules { when: vec!["to_dos".into()], every: Some(Every::Day) });
+    let brings =
+        Brings { page: true, glance: true, calendar: true, plans: true, notices: true, rules, ..Brings::default() };
     save(home, &Change { screen, name, icon, about, code, why, brings: Some(&brings), ..Change::default() }).await?;
     Ok(())
 }

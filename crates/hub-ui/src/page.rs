@@ -3,6 +3,7 @@ use gpui_kit::{AnyElement, App, Div, Pixels, SharedString, div, px};
 
 use crate::{
     ActiveStyle, Scrolls, Style, StyledText,
+    choose::dots_for_right_click,
     frame::{Toolbar, screen},
 };
 
@@ -41,7 +42,7 @@ pub fn heading(title: impl Into<SharedString>, words: impl Into<SharedString>, c
 }
 
 /// A row in a card: something to recognise it by, a title, a text that may need several lines in a narrow window, and
-/// what can be done with it.
+/// what can be done with it. If that includes three dots, a right click on the row opens them too.
 pub fn row(
     front: impl IntoElement,
     title: impl Into<SharedString>,
@@ -72,4 +73,5 @@ pub fn row(
         // When there is no room for both, what can be done goes under the words instead of squeezing them.
         .child(div().flex_1().min_w(px(230.)).flex().items_center().gap(px(16.)).child(front).child(words))
         .children(actions)
+        .child(dots_for_right_click())
 }

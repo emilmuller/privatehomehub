@@ -10,6 +10,7 @@ use std::time::Instant;
 
 use anyhow::{Context, Result};
 use hub_earth::{Camera, Earth, Picture, Shot, Spot};
+use hub_gpu::Scene;
 use image::{Rgba, RgbaImage};
 
 fn main() -> Result<()> {
@@ -35,12 +36,12 @@ fn main() -> Result<()> {
     let started = Instant::now();
     let mut earth = Earth::new(shot.moment, None)?;
     let ready = started.elapsed();
-    let Picture { size: (width, height), bytes, stride } = earth.draw(&shot)?;
+    let Picture { size: (width, height), bytes, stride } = earth.picture(&shot)?;
     let first = started.elapsed() - ready;
     let mut fastest = first;
     for _ in 0..6 {
         let started = Instant::now();
-        earth.draw(&shot)?;
+        earth.picture(&shot)?;
         fastest = fastest.min(started.elapsed());
     }
     println!("ready after {ready:.0?}, the first picture after {first:.0?}, and later ones after {fastest:.1?}");

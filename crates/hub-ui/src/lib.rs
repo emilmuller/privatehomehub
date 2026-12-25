@@ -21,10 +21,12 @@ mod assistant_icon;
 mod busy;
 mod button;
 mod choose;
+mod chosen;
 mod code_colors;
 mod code_field;
 mod colors;
 mod copyable;
+mod covered;
 pub mod daylight;
 mod details;
 mod dialog;
@@ -46,6 +48,7 @@ mod lasso;
 mod list_keys;
 pub mod live;
 pub mod motion;
+mod moving;
 mod name;
 mod nearby;
 mod on_photo;
@@ -82,13 +85,15 @@ pub use choose::{
     Choice, DateField, Menu, ON_OFF, Picked, Pictured, RightClickMenu, Segmented, date_state, floats, flyout, menu,
     menu_at, menu_layer, on_off, open_menu, options, switch,
 };
+pub use chosen::{Chosen, choose_button, chosen_bar};
 pub use code_colors::code_colors;
 pub use code_field::CodeField;
 pub use colors::{Colors, contrast, legible};
 pub use copyable::Copyable;
 pub use details::DetailRows;
 pub use dialog::{
-    Asked, Sure, close_dialog, close_dialogs, dialog_buttons, dialog_content, open_beside, open_dialog, open_one_beside,
+    Asked, Sure, close_dialog, close_dialogs, dialog_buttons, dialog_content, dialog_room, open_beside, open_dialog,
+    open_one_beside,
 };
 pub use drawer::{AfterClick, Beside, close_list, list_folds, list_room, open_list, with_list};
 pub use emoji::{EmojiPicker, PickedEmoji, PickedNone, Picture, languages};
@@ -100,8 +105,8 @@ pub use flow::{Flow, Shape, flow};
 pub use focus::{Reachable, ring_inside};
 pub use frame::{
     Edge, KnownSides, Side, Toolbar, WindowMenu, drag_area, forget_window, page_bounds, page_width, screen, set_corner,
-    set_rail, set_strip, show_window_menu, side, side_heading, side_item, side_item_with, side_title, side_width,
-    side_widths, status_bar, to_go_to, up_and_down, window_menu_arrow, window_menu_button,
+    set_rail, set_strip, show_window_menu, side, side_heading, side_icon, side_item, side_item_with, side_title,
+    side_width, side_widths, status_bar, to_go_to, up_and_down, window_menu_arrow, window_menu_button,
 };
 pub use glass::{FLOATING_SHADOW, floating_sheet, glass, melt, pane, paper, raised, sheet, well};
 pub use glide::{glides, takes_steps};
@@ -110,6 +115,7 @@ pub use icon_choice::{IconChoice, IconChosen, fitting_icon};
 pub use in_view::InView;
 pub use lasso::{Lasso, Lassoed, begin as begin_lasso, give_up as give_up_lasso, lasso, on_scrolled};
 pub use list_keys::{ListKey, ListKeys, Rows};
+pub use moving::MovingPicture;
 pub use name::AskName;
 pub use nearby::Nearby;
 pub use on_photo::{OnPhoto, by_night, on_photo, over_photo};
@@ -121,7 +127,7 @@ pub use parts::{
     progress_ring, progress_ring_on, quiet_badge, sign, tile_words, two_lines, words_below,
 };
 pub use passing::passing;
-pub use people::{Avatar, Changeable, GROUP, Portrait, Profile, colors_of, home_sign};
+pub use people::{Avatar, Changeable, GROUP, Portrait, Profile, colors_of, home_sign, together};
 pub use pull::{pull_edge, pulled};
 pub use region::{Region, region};
 pub use scene::expect_scene;
@@ -132,8 +138,9 @@ pub use sign::Sign;
 pub use slider::Slider;
 pub use smooth::{Smooth, smooth};
 pub use style::{
-    ActiveStyle, Appearance, Follows, Letters, Metrics, Outlook, Platform, ReadingFont, Style, StyledText, TextSize,
-    font_for_pictures, has_scene, high, home_place, outlook, pt, set_night, set_place, set_weather, wear, wide, worn,
+    ActiveStyle, Appearance, Follows, Letters, Metrics, Outlook, Platform, READING_FONTS, ReadingFont, Style,
+    StyledText, TextSize, font_for_pictures, has_scene, high, home_place, outlook, pt, set_night, set_place,
+    set_weather, wear, wide, worn,
 };
 pub use system::has_material;
 pub use taskbar::{
@@ -146,7 +153,7 @@ pub use turn::{Arrival, Coming, PATIENCE, Turn, turns};
 pub use watch::mark;
 pub use window::{
     CAN_STAY_ON_TOP, TitleBar, app_window_options, keep_on_top, let_others_come_to_front, mark_windows, number_of,
-    remove_system_shadow, screen_in_use, see_through, set_title, window_buttons,
+    remove_system_shadow, screen_in_use, see_through, set_title, window_buttons, window_options,
 };
 pub use window_icon::{icon_png, keep_icon_file, set_window_face, set_window_icon};
 

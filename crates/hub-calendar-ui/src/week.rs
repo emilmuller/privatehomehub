@@ -283,7 +283,7 @@ fn heading(page: &CalendarPage, day: Date, cx: &mut Context<CalendarPage>) -> An
         .flex_none()
         .items_center()
         .justify_center()
-        .size(px(32.))
+        .size(pt(32.))
         .rounded_full()
         .text_subtitle(&style)
         .text_as_large_as(pt(18.))
@@ -307,9 +307,10 @@ fn heading(page: &CalendarPage, day: Date, cx: &mut Context<CalendarPage>) -> An
         facts.push(light.moon.name().to_owned());
         let facts = facts.join("  \u{b7}  ");
         // The weather matters more than the moon. This is what the hours and the date leave for both.
-        let room = page.room.get().0 - 290.;
-        let facts = Some(facts).filter(|facts| facts.chars().count() as f32 * 6.6 + 200. < room);
-        let room = room - facts.as_ref().map_or(0., |facts| facts.chars().count() as f32 * 6.6);
+        let room = page.room.get().0 - pt(290.).as_f32();
+        let width = |facts: &String| facts.chars().count() as f32 * pt(6.6).as_f32();
+        let facts = Some(facts).filter(|facts| width(facts) + 200. < room);
+        let room = room - facts.as_ref().map_or(0., width);
         return heading
             .px(px(10.))
             .child(number)

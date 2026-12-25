@@ -318,8 +318,9 @@ impl Store {
         Ok(self.home.location().await?.and_then(|location| location.country))
     }
 
-    async fn has_table(&self, name: &str) -> Result<bool> {
-        let found = sqlx::query_scalar("select to_regclass($1) is not null").bind(name);
+    /// Whether there is a table or a view with this name.
+    pub async fn has_table(&self, name: &str) -> Result<bool> {
+        let found = sqlx::query_scalar("select to_regclass($1) is not null").bind(quote_name(name));
         Ok(found.fetch_one(&mut *self.connection().await?).await?)
     }
 

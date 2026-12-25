@@ -158,7 +158,8 @@ impl Stage {
         self.go(to, cx);
     }
 
-    fn go(&mut self, to: Option<f64>, cx: &mut Context<Self>) {
+    /// To this time, or to now.
+    pub fn go(&mut self, to: Option<f64>, cx: &mut Context<Self>) {
         let now = self.now();
         // The hour that it is now is now.
         let to = to.filter(|to| self.track.index(*to) != self.track.index(now));
@@ -167,7 +168,7 @@ impl Stage {
     }
 
     /// Goes on by so many steps of the forecast, or back.
-    fn step(&mut self, by: isize, cx: &mut Context<Self>) {
+    pub fn step(&mut self, by: isize, cx: &mut Context<Self>) {
         let at = self.track.index(self.time.aim(self.now())).saturating_add_signed(by);
         let step = self.track.steps.get(at.min(self.track.steps.len().saturating_sub(1)));
         if let Some(to) = step.map(|step| step.middle()) {
@@ -185,7 +186,7 @@ impl Stage {
         self.go(to, cx);
     }
 
-    fn play(&mut self, cx: &mut Context<Self>) {
+    pub fn play(&mut self, cx: &mut Context<Self>) {
         if self.time.is_playing {
             let at = self.time.aim(self.now());
             self.go(self.track.step(at).map(|step| step.middle()), cx);
@@ -475,7 +476,7 @@ impl Render for Stage {
             has_table,
             list: self.list,
         };
-        self.sky.update(cx, |sky, _| sky.look(look));
+        self.sky.update(cx, |sky, cx| sky.look(look, cx));
 
         let (measured, this) = (self.bounds.clone(), cx.entity().downgrade());
         let is_held = self.held.is_some();
@@ -528,9 +529,6 @@ impl Render for Stage {
             .on_key_down(cx.listener(|this, event, window, cx| this.key(event, window, cx)))
             .on_scroll(cx.listener(|this, event, _, cx| this.wheel(event, cx)))
             .on_mouse_down(MouseButton::Left, cx.listener(|this, event, window, cx| this.take(event, window, cx)))
-            .on_mouse_move(cx.listener(|this, _: &MouseMoveEvent, _, cx| {
-                this.sky.update(cx, |sky, _| sky.touch());
-            }))
             .child(measure.absolute().inset_0().size_full())
             .child(takes_steps())
             .child(div().absolute().inset_0().child(front))

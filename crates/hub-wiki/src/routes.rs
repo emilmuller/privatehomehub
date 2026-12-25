@@ -40,13 +40,15 @@ impl From<WikiError> for ApiError {
     }
 }
 
-pub fn router<S>() -> Router<S>
-where
-    S: Clone + Send + Sync + 'static,
-    Gate: FromRef<S>,
-    Wikis: FromRef<S>,
-    Home: FromRef<S>,
-{
+/// What the routes work with.
+#[derive(Clone, FromRef)]
+struct RouterState {
+    gate: Gate,
+    wikis: Wikis,
+    home: Home,
+}
+
+pub fn router(gate: Gate, wikis: Wikis, home: Home) -> Router {
     Router::new()
         .route("/wiki", get(cards))
         .route("/wiki/history", get(all_history))
@@ -61,6 +63,7 @@ where
         .route("/wiki/{of}/memos/{id}", delete(forget))
         .route("/wiki/{of}/questions/{id}", delete(settle_question))
         .layer(axum::extract::DefaultBodyLimit::max(LARGEST_CHANGE))
+        .with_state(RouterState { gate, wikis, home })
 }
 
 /// Their name goes with what they write, also when they are called something else later.

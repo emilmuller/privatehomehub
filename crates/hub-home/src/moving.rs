@@ -4,10 +4,14 @@
 //! What belongs to what is in the database already. Whatever would be deleted together with a thing goes along with it.
 //! What only refers to something that stays is empty afterwards, and people are known everywhere. A table that the others
 //! don't have yet is made there the way it is here. Either all of it arrives, or nothing changes.
+//!
+//! What it was before stays with nobody: whoever cannot see something any more doesn't find it among the last changes
+//! either, and whoever sees it from now on doesn't learn what it said earlier.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use futures::TryStreamExt;
+use hub_protocol::Audience;
 use sqlx::{AssertSqlSafe, Connection, FromRow, PgConnection};
 use uuid::Uuid;
 
@@ -25,6 +29,15 @@ pub struct Moving<'a> {
     pub rows: Vec<(&'a str, &'a str, Uuid)>,
     /// A program that works with it. The views and functions that it names go along.
     pub code: &'a str,
+}
+
+/// Whether `me` can let `to` see something instead of `now`. Everyone sees what somebody shows to all of them. Anything
+/// else takes it away from someone, and only whoever added it can do that.
+pub fn may_move(added_by: Option<Uuid>, me: Uuid, now: Audience, to: Audience) -> Result<()> {
+    if to == Audience::Home || now == Audience::Private || added_by == Some(me) {
+        return Ok(());
+    }
+    Err(stays("Only the person who added this can hide it from others"))
 }
 
 /// The tables that a program works with and that only exist for that, because the AI made them. Those that they are
@@ -183,6 +196,7 @@ pub async fn move_between(from: &Home, to: &Home, family: &Home, what: &Moving<'
     }
     announce::give_voice(&mut there).await?;
 
+    forget(&mut here, what, &tables).await?;
     take_away(&mut here, what, &helpers, &tables).await?;
     // An interruption between these two leaves it twice, but never loses it.
     there.commit().await.map_err(in_words)?;
@@ -550,6 +564,35 @@ async fn carry(here: &mut PgConnection, there: &mut PgConnection, table: &str, e
         );
         sqlx::query(AssertSqlSafe(next)).bind(table).bind(&column).execute(&mut *there).await?;
     }
+    Ok(())
+}
+
+/// Leaves nothing about it among the last changes.
+async fn forget(here: &mut PgConnection, what: &Moving<'_>, tables: &[String]) -> Result<()> {
+    let mut ids: Vec<String> = Vec::new();
+    for table in tables.iter().filter(|table| !what.tables.contains(*table)) {
+        let query = format!(
+            "with moved as (
+                 select to_jsonb(t) as it from public.{} t join pg_temp.hub_moving m on m.tab = $1 and m.at = t.ctid
+             ), gone as (
+                 delete from hub.changes c using moved
+                 where c.tab = $1 and (c.became = moved.it or coalesce(c.became, c.was) ->> 'id' = moved.it ->> 'id')
+             ) select it ->> 'id' from moved where it ->> 'id' is not null",
+            quoted(table)
+        );
+        ids.extend(sqlx::query_scalar::<_, String>(AssertSqlSafe(query)).bind(table).fetch_all(&mut *here).await?);
+    }
+    // Also what belonged to it once and is gone. Only an id that nothing else can have says so.
+    ids.retain(|id| id.parse::<Uuid>().is_ok());
+    sqlx::query(
+        "delete from hub.changes c where c.tab = any($1)
+             or exists (select from jsonb_each_text(coalesce(c.became, c.was)) field where field.value = any($2))",
+    )
+    .bind(what.tables.iter().cloned().collect::<Vec<_>>())
+    .bind(ids)
+    .execute(&mut *here)
+    .await?;
+    run(here, "select pg_notify('hub', 'changes')".into()).await?;
     Ok(())
 }
 

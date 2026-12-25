@@ -4,6 +4,7 @@
 
 pub mod computer;
 pub mod page;
+pub mod record;
 
 use std::collections::BTreeMap;
 
@@ -12,7 +13,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
-use self::computer::{FileChange, Picture, RunningCommand};
+use self::{
+    computer::{FileChange, Picture, RunningCommand},
+    record::Record,
+};
 use crate::{activity::Sent, changes::ChangedThing, notices::Notice, screens::Look};
 
 /// Whether the AI can be used, and what this person may choose from.
@@ -59,9 +63,36 @@ pub struct Made {
     pub remembered: u64,
     pub written: u64,
     pub milliseconds: u64,
+    /// What the money went to. Empty if it was free.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub costs: Vec<Cost>,
     /// Set when it stepped in for the model that was chosen.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instead: Option<Instead>,
+    /// The model for small tasks answered, because the message needed nothing else.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_simple: bool,
+}
+
+/// A part of what an answer cost.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Cost {
+    pub of: CostOf,
+    pub tokens: u64,
+    pub dollars: f64,
+}
+
+/// What a model gets paid for. The first four are what it reads, as in the parts of a
+/// [`ModelRequest`](crate::activity::ModelRequest).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CostOf {
+    Instructions,
+    Tools,
+    Background,
+    Conversation,
+    Output,
+    WebSearch,
 }
 
 /// For whom a model stepped in.
@@ -530,6 +561,10 @@ pub struct ConversationDetails {
     pub entries: Vec<Entry>,
     /// Tool calls that are not finished yet.
     pub calls: Vec<Call>,
+    /// What came out of those that are done, while others that the AI made together with them are not. Each is an
+    /// [`EntryBody::Result`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub results: Vec<EntryBody>,
     /// Messages the AI has not seen yet.
     pub queued: Vec<Queued>,
     /// What the AI is writing right now.
@@ -643,6 +678,9 @@ pub enum EntryBody {
         /// The letter it read, which is shown with what the hub would add because of it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         paper: Option<Uuid>,
+        /// What it did on the way.
+        #[serde(default, skip_serializing_if = "Record::is_empty")]
+        record: Record,
         /// What left the home with it.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         sent: Vec<Sent>,
@@ -740,6 +778,8 @@ pub struct ChatStep {
     /// Nothing while it is still going on.
     pub output: Option<String>,
     pub failed: bool,
+    #[serde(default, skip_serializing_if = "Record::is_empty")]
+    pub record: Record,
     /// What left the home with it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sent: Vec<Sent>,
@@ -758,6 +798,12 @@ pub struct Call {
     pub name: String,
     pub title: String,
     pub waits_for: Option<WaitsFor>,
+    /// Since when it runs. None while it waits for a person.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub began_at: Option<Timestamp>,
+    /// What it has done so far.
+    #[serde(default, skip_serializing_if = "Record::is_empty")]
+    pub record: Record,
 }
 
 fn yes() -> bool {
@@ -1146,13 +1192,16 @@ pub enum AiEvent {
     DraftDropped {
         conversation: Uuid,
     },
-    /// A call has started or begins to wait for somebody.
+    /// A call has started, begins to wait for somebody, or has done something more, see [`Call::record`].
     Call {
         call: Call,
     },
     CallDone {
         conversation: Uuid,
         call: String,
+        /// The [`EntryBody::Result`]. The entry itself only comes when all calls that the AI made together are done.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        result: Option<EntryBody>,
     },
     /// Somebody wrote something while a command runs. It goes on in the background, so that the AI can read it.
     ComputerHurry {

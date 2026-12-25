@@ -14,7 +14,7 @@ use hub_client::{
 use hub_files_ui::{Shelf, Shot, choose_photos};
 use hub_ui::{
     ActiveStyle, Asked, Avatar, Button, EmojiPicker, Icon, Picked, PickedEmoji, StyledText, close_dialog,
-    dialog_buttons, flyout, go_on_with, menu, open_dialog, page_width, smooth, well,
+    dialog_buttons, flyout, go_on_with, menu, open_dialog, page_width, smooth, well, wide,
 };
 use uuid::Uuid;
 
@@ -28,7 +28,7 @@ const TILE: Pixels = px(84.);
 /// Where a new post waits that somebody has begun to write.
 const NEW: &str = "post";
 /// Below this, who sees a post gets a line of its own.
-pub const NARROW: Pixels = px(560.);
+pub const NARROW: f32 = 560.;
 
 pub struct Composer {
     text: Entity<TextareaState>,
@@ -472,7 +472,7 @@ impl Render for Composer {
         };
         let audience = div().flex().items_center().child(self.audience(cx));
         let foot = div().flex().gap(px(12.)).pt(px(12.));
-        let foot = match page_width(window, cx) < NARROW {
+        let foot = match page_width(window, cx) < wide(NARROW) {
             true => foot
                 .flex_col()
                 .child(audience)

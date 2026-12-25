@@ -17,6 +17,7 @@ use crate::{
     focus::KeyboardFocus,
     motion::{Leaving, Opens, PAGE},
     page_width, side_width,
+    style::wide,
 };
 
 /// Narrower than this, a page needs all there is.
@@ -54,7 +55,7 @@ pub enum AfterClick {
 
 /// Whether there is no room for a list beside the page.
 pub fn list_folds(window: &Window, cx: &App) -> bool {
-    page_width(window, cx) < px(ROOM)
+    page_width(window, cx) < wide(ROOM)
 }
 
 /// What the list with this name takes from the page, see [`side`](crate::side).

@@ -14,12 +14,14 @@ use uuid::Uuid;
 
 use crate::{Maker, Screens};
 
-pub fn router<S>() -> Router<S>
-where
-    S: Clone + Send + Sync + 'static,
-    Gate: FromRef<S>,
-    Screens: FromRef<S>,
-{
+/// What the routes work with.
+#[derive(Clone, FromRef)]
+struct RouterState {
+    gate: Gate,
+    screens: Screens,
+}
+
+pub fn router(gate: Gate, screens: Screens) -> Router {
     Router::new()
         .route("/screens", get(list))
         .route("/screens/glances", get(glances))
@@ -30,6 +32,7 @@ where
         .route("/customizations", get(customizations).post(customize))
         .route("/customizations/{id}/undo", post(undo))
         .route("/customizations/{id}/restore", post(restore))
+        .with_state(RouterState { gate, screens })
 }
 
 async fn list(State(screens): State<Screens>, who: SignedIn) -> Result<Json<Vec<Screen>>, ApiError> {

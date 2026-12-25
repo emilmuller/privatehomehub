@@ -308,6 +308,12 @@ impl Agents {
         answer::step(&account, talk, call).await
     }
 
+    /// Something large that a step in this chat put aside, with its type, under the same condition.
+    pub async fn kept_in_room(&self, memory: Uuid, kept: Uuid) -> anyhow::Result<Option<(String, Vec<u8>)>> {
+        let Some((account, talk)) = self.open_room(memory).await? else { return Ok(None) };
+        Ok(account.books.kept(talk, kept).await?)
+    }
+
     /// What a model got to read for an answer in this chat, under the same condition.
     pub async fn request_in_room(&self, memory: Uuid, answer: Uuid) -> anyhow::Result<Option<ModelRequest>> {
         let Some((account, talk)) = self.open_room(memory).await? else { return Ok(None) };
