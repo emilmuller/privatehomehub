@@ -24,6 +24,7 @@ use hub_homes::{FromHome, Got, HomeNews, Homes, HomesError, Shareable, Shared, S
 use hub_live::To;
 use hub_protocol::{
     Audience, HomeOf, ProblemCode, clean_name,
+    design::{Drawing, Node, Shape, Span},
     homes::{Access, SCREENS},
     screens::{Act, Button, Column, Form, Item, Look, Part, Screen, TableRow, Tag, Touch},
 };
@@ -205,6 +206,7 @@ impl Screens {
                     audience: Audience::Home,
                     others: vec![],
                     page: true,
+                    element: None,
                     adds: vec![],
                     replaces: None,
                     home: Some(HomeOf { id: home.id, name: home.name.clone(), can_edit }),
@@ -347,7 +349,9 @@ impl Guest {
             | Part::Chart { .. }
             | Part::Tabs { .. }
             | Part::Search { .. }
+            | Part::Slider { .. }
             | Part::Divider) => part,
+            Part::Design(node) => Part::Design(Box::new(self.node(*node))),
             Part::Event { .. }
             | Part::Agenda { .. }
             | Part::Photos { .. }
@@ -355,6 +359,27 @@ impl Guest {
             | Part::Devices { .. }
             | Part::Unknown => return None,
         })
+    }
+
+    fn node(&self, node: Node) -> Node {
+        let shape = |shape| self.shape(shape);
+        Node {
+            inside: node.inside.into_iter().map(|node| self.node(node)).collect(),
+            words: node.words.into_iter().map(|span| Span { press: self.press(span.press), ..span }).collect(),
+            // The ids are those of the other home.
+            photo: None,
+            drawing: node
+                .drawing
+                .map(|drawing| Drawing { shapes: drawing.shapes.into_iter().map(shape).collect(), ..drawing }),
+            part: node.part.and_then(|part| self.part(*part)).map(Box::new),
+            press: self.press(node.press),
+            ..node
+        }
+    }
+
+    fn shape(&self, shape: Shape) -> Shape {
+        let inside = shape.inside.into_iter().map(|shape| self.shape(shape)).collect();
+        Shape { inside, press: self.press(shape.press), ..shape }
     }
 
     fn items(&self, items: Vec<Item>) -> Vec<Item> {
@@ -397,6 +422,7 @@ impl Guest {
         match act {
             Act::Run { .. } => self.can_edit.then_some(act),
             Act::Set(_) => Some(act),
+            Act::Link(ref address) => hub_design::is_safe_link(address).then_some(act),
             Act::Form(form) => self.form(*form).map(|form| Act::Form(Box::new(form))),
             // The assistant here does not take orders from there, and nothing else here is theirs to open or share.
             Act::Ask(_) | Act::Screen(_) | Act::Share { .. } => None,
@@ -422,15 +448,23 @@ mod tests {
             { "part": "button", "label": "Ask", "press": { "ask": "Unlock the door" } },
             { "part": "drawing", "svg": "<svg><image href=\"http://x\"/></svg>" },
             { "part": "devices" },
+            { "part": "design", "press": { "ask": "Unlock the door" }, "inside": [
+                { "photo": { "id": "0193f5a0-0000-7000-8000-000000000000" } }, { "words": [{ "text": "Hi", "press": run }] },
+                { "part": { "part": "devices" } }, { "press": { "link": "file:///c:/secret" } },
+            ] },
         ] });
         let look: Look = serde_json::from_value(look).unwrap();
         let shown = |can_edit| outward(look.clone(), can_edit).parts;
-        let [Part::List { items, .. }, Part::Card { parts, .. }] = &shown(true)[..] else {
+        let [Part::List { items, .. }, Part::Card { parts, .. }, Part::Design(design)] = &shown(true)[..] else {
             panic!("something is left")
         };
+        assert!(design.press.is_none() && design.inside.iter().all(|node| node.press.is_none()));
+        assert!(
+            design.inside[0].is_empty() && design.inside[1].words[0].press.is_some() && design.inside[2].is_empty()
+        );
         assert!(items[0].check.is_some() && items[0].press.is_none() && items[0].person.is_none());
         assert_eq!((items[0].buttons.len(), items[0].tags[0].text.as_str(), parts.len()), (1, "Leo", 1));
-        let [Part::List { items, .. }, _] = &shown(false)[..] else { panic!("something is left") };
+        let [Part::List { items, .. }, ..] = &shown(false)[..] else { panic!("something is left") };
         assert!(items[0].check.is_none() && items[0].buttons.is_empty() && items[0].checked == Some(false));
     }
 }

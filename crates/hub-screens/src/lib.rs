@@ -11,6 +11,7 @@
 mod arrange;
 mod brings;
 mod check;
+mod elements;
 mod for_home;
 mod heal;
 mod homes;
@@ -25,9 +26,10 @@ mod things;
 mod versions;
 
 pub use brings::{Brings, Every, Rules};
-pub use check::{is_icon, no_icon};
+pub use elements::{Element, is_element, is_tag, uses};
 pub use heal::Watch;
 pub use homes::{SeenPage, between_homes};
+pub use hub_design::{is_icon, no_icon};
 pub use outline::outline;
 pub use routes::router;
 use run::On;

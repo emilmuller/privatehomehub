@@ -34,6 +34,8 @@
     const tidy = parts => [parts].flat(Infinity)
         // `things.length && list(things)` leaves a 0 when there are none.
         .filter(part => part && part !== true)
+        // Data can look like a design, but only html`…` makes one.
+        .filter(part => part.part !== 'html' || __hub.is_design(part))
         .map(part => isPlain(part) ? part : { part: 'text', text: part });
     const press = act => typeof act === 'string' ? act_(act) : act;
     const act_ = (action, input = {}, more = {}) => ({ run: { action, with: input, ...more } });
@@ -99,6 +101,8 @@
             const first = options[0];
             return { part: 'tabs', name, options, value: state()[name] ?? (isPlain(first) ? first.value : first) };
         },
+        slider: (name, { least = 0, most = 100, value = least, ...more } = {}) =>
+            ({ part: 'slider', name, least, most, ...more, value: Number(state()[name] ?? value) || 0 }),
         search: (name, placeholder) => ({ part: 'search', name, placeholder, value: state()[name] ?? '' }),
         empty: (title, more = {}) => ({ part: 'empty', title, ...more }),
         divider: () => ({ part: 'divider' }),
@@ -115,6 +119,7 @@
         dialog: (fields, done, more) => ({ form: form(fields, done, more) }),
         ask: text => ({ ask: text }),
         screen: name => ({ screen: name }),
+        link: address => ({ link: address }),
         share: (id, name) => ({ share: { id, name } }),
 
         days_until: text => Math.round((date(text) - date(today)) / DAY),
@@ -134,6 +139,7 @@
     const nothing = value => value === undefined ? null : value;
 
     globalThis.__hub = {
+        press,
         begin(about) {
             remembered = about.state ?? {};
             Object.assign(globalThis, { me: about.me, today: about.today, now: about.now, shared: about.shared, audience: about.audience });
@@ -169,8 +175,9 @@
                 buttons: (thing.buttons ?? []).filter(Boolean).map(button => with_press(button, 'press', 'undo')),
             })));
         },
-        brings: (has, adds, replaces, rules) => json({
+        brings: (has, adds, replaces, rules, example) => json({
             ...has,
+            element: example ? { example } : null,
             adds: Object.keys(adds ?? {}),
             replaces,
             rules: typeof rules?.run === 'function' ? { when: [rules.when ?? []].flat(), every: rules.every ?? null } : null,
@@ -180,6 +187,11 @@
             rules?.run();
         },
         changes: () => call_hub('changes', null),
+        /// What an element looks like with its own example.
+        sample: (draw, example) => json({
+            parts: [{ part: 'html', inside: JSON.parse(__hub.draw(draw, example, [], remembered)) }],
+            state: remembered,
+        }),
         view: view => json({ parts: tidy(view(remembered)), state: remembered }),
         glance(glance) {
             const seen = glance();

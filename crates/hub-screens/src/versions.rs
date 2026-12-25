@@ -53,6 +53,7 @@ impl Row {
             audience,
             others: vec![],
             page: brings.page,
+            element: brings.element.map(|element| element.tag),
             adds: adds.collect(),
             replaces: brings.replaces,
             home: None,

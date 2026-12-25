@@ -1,6 +1,9 @@
 //! What a screen looks like, in words. The AI cannot see what it made, so it reads this.
 
-use hub_protocol::screens::{Button, Form, Item, Look, Part, Series};
+use hub_protocol::{
+    design::{Node, Order, Shape},
+    screens::{Button, Form, Item, Look, Part, Series},
+};
 
 const MOST_ITEMS: usize = 8;
 const MOST_VALUES: usize = 31;
@@ -82,6 +85,10 @@ fn one(part: &Part, depth: usize, into: &mut String) {
             };
             line(&format!("tabs: {}", options.iter().map(shown).collect::<Vec<_>>().join(" | ")), depth, into);
         }
+        Part::Slider { name, label, value, least, most, unit, .. } => {
+            let (label, unit) = (label.as_ref().unwrap_or(name), unit.as_deref().unwrap_or_default());
+            line(&format!("slider “{label}”: {value} {unit}, from {least} to {most}"), depth, into);
+        }
         Part::Search { value, .. } => line(&format!("search field “{value}”"), depth, into),
         Part::Empty { title, text, button, .. } => {
             let button = button.as_ref().map(pressable).unwrap_or_default();
@@ -104,8 +111,68 @@ fn one(part: &Part, depth: usize, into: &mut String) {
             line(&things("devices", ids.len(), &Some(which).filter(|which| !which.is_empty()), title), depth, into);
         }
         Part::Drawing { about, .. } => line(&format!("drawing: {about}"), depth, into),
+        Part::Design(node) => design(node, depth, into),
         Part::Unknown => line("(unknown)", depth, into),
     }
+}
+
+/// The words of a design in the order in which people read them.
+fn design(node: &Node, depth: usize, into: &mut String) {
+    if let Some(words) = in_one_line(node) {
+        if !words.trim().is_empty() {
+            line(words.trim(), depth, into);
+        }
+        return;
+    }
+    if let Some(part) = &node.part {
+        one(part, depth, into);
+    }
+    if node.press.is_some() {
+        let about = node.about.as_ref().map(|about| format!(" “{about}”")).unwrap_or_default();
+        line(&format!("(press{about}):"), depth, into);
+    }
+    let depth = if node.press.is_some() { depth + 1 } else { depth };
+    node.inside.iter().for_each(|node| design(node, depth, into));
+}
+
+/// The words of something that stands in one line. None if there are several.
+fn in_one_line(node: &Node) -> Option<String> {
+    let words = if !node.words.is_empty() {
+        node.words.iter().map(|span| span.text.as_str()).collect::<String>().replace('\n', " / ")
+    } else if let Some(drawing) = &node.drawing {
+        let mut texts = Vec::new();
+        drawing.shapes.iter().for_each(|shape| texts_of(shape, &mut texts));
+        let texts = texts.join(", ");
+        match (&node.about, texts.is_empty()) {
+            (Some(about), true) => format!("[drawing: {about}]"),
+            (Some(about), false) => format!("[drawing: {about}: {texts}]"),
+            (None, true) => String::new(),
+            (None, false) => format!("[drawing: {texts}]"),
+        }
+    } else if node.photo.is_some() {
+        format!("[photo{}]", node.about.as_ref().map(|about| format!(": {about}")).unwrap_or_default())
+    } else if node.part.is_some() {
+        return None;
+    } else {
+        let inside: Vec<_> = node.inside.iter().map(in_one_line).collect::<Option<_>>()?;
+        let inside: Vec<_> = inside.into_iter().filter(|words| !words.trim().is_empty()).collect();
+        if inside.len() > 1 && !matches!(node.place.order, Order::Right | Order::Left) {
+            return None;
+        }
+        inside.join("  ")
+    };
+    let words = match (&node.about, words.trim().is_empty()) {
+        (Some(about), true) => about.clone(),
+        _ => words,
+    };
+    Some(if node.press.is_some() { format!("({words})") } else { words })
+}
+
+fn texts_of(shape: &Shape, into: &mut Vec<String>) {
+    if !shape.text.trim().is_empty() {
+        into.push(shape.text.trim().to_owned());
+    }
+    shape.inside.iter().for_each(|shape| texts_of(shape, into));
 }
 
 fn list(items: &[Item], depth: usize, into: &mut String) {
