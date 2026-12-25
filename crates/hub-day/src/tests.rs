@@ -191,14 +191,14 @@ fn somebody_has_to_take_the_child_when_both_parents_are_busy() {
         .with(OWN, "Guitar with Sam", 2, "14:00-16:00", &[]);
     let notices = known.notices();
     let [notice] = notices.as_slice() else { panic!("{notices:#?}") };
-    assert_eq!(notice.title, "Nobody can take Leo at 14:15");
-    assert_eq!(notice.text, "Dentist on Wednesday. You have a private event, and Alice has Quarterly review.");
+    assert_eq!(notice.title, "Nobody can take Leo to the dentist");
+    assert_eq!(notice.text, "Wednesday at 14:15. You have a private event, and Alice has Quarterly review.");
     assert_eq!(notice.weight, Weight::Matters);
     let labels: Vec<&str> = notice.presses.iter().map(|press| press.label.as_str()).collect();
     assert_eq!(labels, ["Ask Rose", "I'll go"]);
     let Does::Write { to, text } = &notice.presses[0].does else { panic!("{notice:#?}") };
     assert_eq!(*to, ROSE);
-    assert_eq!(text, "Could you take Leo to dentist on Wednesday, from 14:15 to 15:00? None of us is free then.");
+    assert_eq!(text, "Could you take Leo to the dentist on Wednesday, from 14:15 to 15:00? None of us is free then.");
 }
 
 #[test]
@@ -211,7 +211,7 @@ fn it_also_counts_when_nobody_can_fetch_them() {
         &[BOB, ALICE],
     );
     let notices = known.notices();
-    assert_eq!(notices[0].title, "Nobody can pick up Leo at 17:00");
+    assert_eq!(notices[0].title, "Nobody can pick up Leo from a playdate");
     assert_eq!(notices[0].weight, Weight::Urgent);
 }
 
@@ -268,8 +268,8 @@ fn a_plumber_needs_somebody_at_home() {
         .with(WORK, "Conference in Lisbon", 1, "", &[])
         .with(OWN, "Run", 1, "07:30-08:30", &[]);
     let notices = known.notices();
-    assert_eq!(notices[0].title, "Nobody is home at 08:00");
-    assert_eq!(notices[0].text, "Plumber tomorrow. You have a private event, and Alice has Conference in Lisbon.");
+    assert_eq!(notices[0].title, "Nobody is home tomorrow at 08:00");
+    assert_eq!(notices[0].text, "Plumber. You have a private event, and Alice has Conference in Lisbon.");
 }
 
 #[test]

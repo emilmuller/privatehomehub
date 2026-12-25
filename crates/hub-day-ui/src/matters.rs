@@ -9,7 +9,7 @@ use hub_client::protocol::{
     notices::{Notice, Weight},
 };
 use hub_ui::{
-    ActiveStyle, Button, Icon, Kind, Picked, Picture, StyledText, Tile, menu, open_menu, over_photo, pane, plate,
+    ActiveStyle, Button, Icon, Kind, Picked, Picture, StyledText, Tile, menu, open_menu, over_photo, pane, sign,
     smooth, tile_words,
 };
 
@@ -69,7 +69,7 @@ fn card(today: &Entity<Today>, notice: &Notice, cx: &App) -> AnyElement {
                 .pl(px(12.))
                 .pr(px(8.))
                 .py(px(12.))
-                .child(sign(notice, cx))
+                .child(sign_of(notice, cx))
                 .child(words)
                 .child(div().flex_none().mt(px(-4.)).child(off)),
         )
@@ -85,22 +85,24 @@ fn tile(notice: &Notice, cx: &App) -> AnyElement {
             open(thing, window, cx);
         }
     };
-    let words = tile_words(sign(notice, cx), notice.title.clone(), in_short(&notice.text).to_owned(), cx);
+    let words = tile_words(sign_of(notice, cx), notice.title.clone(), in_short(&notice.text).to_owned(), cx);
     let id = SharedString::from(format!("notice-{}", notice.id));
     Tile::new(id, format!("{}. {}", notice.title, notice.text), go).child(words).into_any_element()
 }
 
-/// The first sentence of a text that has more to say than there is room for.
+/// The first sentence of a text that has more to say than there is room for. One alone is no text any more, and has no
+/// full stop.
 fn in_short(text: &str) -> &str {
     /// What fits on two lines.
     const FITS: usize = 64;
     /// Shorter than this it is an abbreviation, or says too little.
     const LEAST: usize = 12;
-    if text.chars().count() <= FITS {
-        return text;
+    let mut ends = text.match_indices(". ").map(|(at, _)| at).filter(|at| *at >= LEAST);
+    match ends.next() {
+        Some(_) if text.chars().count() <= FITS => text,
+        Some(end) => &text[..end],
+        None => text.strip_suffix('.').unwrap_or(text),
     }
-    let mut ends = text.match_indices(". ").map(|(at, _)| at + 1);
-    ends.find(|end| *end >= LEAST).map_or(text, |end| &text[..end])
 }
 
 /// Says that something private needs somebody, but not what, because anybody in the room can read it. `show` tells them.
@@ -118,14 +120,13 @@ pub fn private_tile(
         count => format!("{count} private items need attention"),
     };
     let small = "Open to show details";
-    let sign = plate(Icon::Named("lock").size(px(20.)), cx.style().colors.text.opacity(0.13));
+    let lock = sign(Icon::Named("lock").size(px(20.)), cx);
     let line = Tile::new("private-notices", format!("{big}. {small}"), move |_, window, cx| show(window, cx));
-    Some(line.child(tile_words(sign, big, small, cx)).into_any_element())
+    Some(line.child(tile_words(lock, big, small, cx)).into_any_element())
 }
 
-/// Its picture, on a plate like everything else that has no face.
-fn sign(notice: &Notice, cx: &App) -> Div {
-    plate(Picture::new(&notice.icon).size(px(20.)), cx.style().colors.text.opacity(0.13))
+fn sign_of(notice: &Notice, cx: &App) -> Div {
+    sign(Picture::new(&notice.icon).size(px(20.)), cx)
 }
 
 /// All of them side by side. Each one keeps its column for as long as it is there, so that nothing jumps when another one
@@ -321,15 +322,15 @@ mod tests {
 
     #[test]
     fn a_long_text_becomes_its_first_sentence() {
-        assert_eq!(in_short("Until 20:00."), "Until 20:00.");
+        assert_eq!(in_short("Until 20:00."), "Until 20:00");
         assert_eq!(
             in_short("Sunday at 15:00. Rose asks if you are coming."),
             "Sunday at 15:00. Rose asks if you are coming."
         );
         let long = "10 GB of 271 GB left. When it's full, nothing new can be saved. Delete what you don't need.";
-        assert_eq!(in_short(long), "10 GB of 271 GB left.");
+        assert_eq!(in_short(long), "10 GB of 271 GB left");
         let long = "Dr. Holm has time on Monday, on Tuesday and on Friday. Which of these days is best for all of you?";
-        assert_eq!(in_short(long), "Dr. Holm has time on Monday, on Tuesday and on Friday.");
+        assert_eq!(in_short(long), "Dr. Holm has time on Monday, on Tuesday and on Friday");
     }
 
     fn notices(names: &str) -> Vec<Notice> {
