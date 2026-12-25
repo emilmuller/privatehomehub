@@ -100,7 +100,8 @@ impl Child {
 fn real(place: &Path) -> io::Result<PathBuf> {
     let real = place.canonicalize()?;
     // Not every part of Windows understands this way to write it, which `canonicalize` prefers.
-    let short = real.to_str().and_then(|path| path.strip_prefix(r"\\?\")).filter(|path| path.as_bytes()[1] == b':');
+    let short =
+        real.to_str().and_then(|path| path.strip_prefix(r"\\?\")).filter(|path| path.as_bytes().get(1) == Some(&b':'));
     Ok(short.map(PathBuf::from).unwrap_or(real))
 }
 
@@ -439,7 +440,7 @@ fn command_line(file: &Path, args: &[OsString]) -> Vec<u16> {
 fn quote(part: &OsStr, line: &mut Vec<u16>) {
     const QUOTE: u16 = b'"' as u16;
     const BACKSLASH: u16 = b'\\' as u16;
-    if !part.is_empty() && !part.encode_wide().any(|letter| [b' ', b'\t', b'"'].map(u16::from).contains(&letter)) {
+    if !part.is_empty() && !part.encode_wide().any(|letter| b" \t\"".map(u16::from).contains(&letter)) {
         return line.extend(part.encode_wide());
     }
     line.push(QUOTE);
