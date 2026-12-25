@@ -2727,6 +2727,12 @@ async fn it_goes_through_what_it_found_page_by_page() {
     assert_eq!(text, "No more results.");
     let (text, _) = app.call("search", json!({ "query": "", "kinds": ["note"] })).await;
     assert!(text.contains("“Swimming trunks” (note, private, id"), "{text}");
+    // Whoever looks in the wrong place hears where it is.
+    let (text, _) = app.call("search", json!({ "query": "trunks", "kinds": ["file", "memo"] })).await;
+    let start = "No results of these kinds. This is what others have:\n1. “Swimming trunks” (note, private, id";
+    assert!(text.starts_with(start), "{text}");
+    let (text, _) = app.call("search", json!({ "query": "submarine", "kinds": ["file"] })).await;
+    assert_eq!(text, "No results.");
 }
 
 /// The examples that the AI reads have to work.

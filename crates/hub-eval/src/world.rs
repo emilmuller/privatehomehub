@@ -303,14 +303,26 @@ impl World {
     /// Lets the keepers of the wikis of Emil and of the family put in order what is new, and waits until they are done.
     pub async fn tidy(&self) -> anyhow::Result<()> {
         self.emil.ai().tidy().await?;
+        self.until_nowhere("wiki", "select from this_wiki where keeper is not null").await
+    }
+
+    /// Waits until the hub has looked for what is worth keeping in everything that people said to each other. It begins
+    /// once they have been quiet for a while.
+    pub async fn chats_are_looked_over(&self) -> anyhow::Result<()> {
+        let waits = "select from heard where not looked_over and who is not null and not by_ai";
+        self.until_nowhere("chats", waits).await
+    }
+
+    /// Waits until this finds nothing any more in the databases with this beginning.
+    async fn until_nowhere(&self, beginning: &str, query: &str) -> anyhow::Result<()> {
         loop {
-            let mut is_going_on = false;
-            for name in self.databases("wiki")? {
-                let mut wiki = self.connect(&name).await?;
-                let query = "select exists (select from this_wiki where keeper is not null)";
-                is_going_on |= sqlx::query_scalar::<_, bool>(query).fetch_one(&mut wiki).await?;
+            let mut is_somewhere = false;
+            for name in self.databases(beginning)? {
+                let mut database = self.connect(&name).await?;
+                let query = AssertSqlSafe(format!("select exists ({query})"));
+                is_somewhere |= sqlx::query_scalar::<_, bool>(query).fetch_one(&mut database).await?;
             }
-            if !is_going_on {
+            if !is_somewhere {
                 return Ok(());
             }
             tokio::time::sleep(Duration::from_millis(500)).await;
