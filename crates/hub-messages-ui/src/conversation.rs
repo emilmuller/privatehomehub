@@ -32,7 +32,7 @@ use hub_client::{
 };
 use hub_map_ui::MapView;
 use hub_ui::{
-    ActiveStyle, Avatar, Button, EmojiPicker, Icon, Link, OnGlass, PickedEmoji, StyledText, colors_of, glass, high,
+    ActiveStyle, Avatar, Button, EmojiPicker, Icon, Link, OnGlass, PickedEmoji, StyledText, glass, high,
     motion::Rise, pt,
 };
 use jiff::ZonedDateTime;

@@ -130,6 +130,7 @@ impl Pane {
     }
 
     /// The same where nobody can look at what is behind it.
+    #[cfg(not(windows))]
     pub(crate) fn solid(mut self) -> Self {
         if self.sees_through() {
             let share = self.tint[3];

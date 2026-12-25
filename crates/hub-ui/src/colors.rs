@@ -114,6 +114,12 @@ fn hardest(dark: bool) -> Hsla {
     if dark { over(side(true), grey(GROUND_BY_NIGHT)) } else { grey(GROUND_BY_DAY) }
 }
 
+/// What words stand on, at its worst. A theme can have a tone that is even harder than the ground.
+fn words_stand_on(pane: Hsla, dark: bool) -> Hsla {
+    let hardest = hardest(dark);
+    if (luminance(pane) > luminance(hardest)) == dark { pane } else { hardest }
+}
+
 /// A list beside a page is a little lighter than what is around it.
 fn side(dark: bool) -> Hsla {
     clear(WHITE, if dark { 0.045 } else { 0.5 })
@@ -161,9 +167,9 @@ impl Colors {
     /// The color of the name of a person or a home where it is written, such as over a message. The same name always
     /// gets the same one, and it can be read like any other small text.
     pub fn of_name(&self, name: &str) -> Hsla {
-        let ground = over(self.pane, self.window);
+        let dark = luminance(self.pane) <= 0.18;
         let (light, deep) = colors_of(name);
-        legible(if luminance(ground) > 0.18 { deep } else { light }, ground, 5.)
+        legible(if dark { light } else { deep }, words_stand_on(self.pane, dark), 5.)
     }
 
     /// How a see-through color looks on a page. For parts of a text, whose colors would otherwise lie on each other.
@@ -177,9 +183,7 @@ impl Colors {
             Some(tones) => (Greys::toned(tones, dark), Accent::from_one(rgb(tones.accent.0))),
             None => (Greys::of(platform, dark), accent),
         };
-        // What text stands on, at its worst. A theme can have a tone that is even harder than the ground.
-        let harder = |a: Hsla, b: Hsla| if (luminance(a) > luminance(b)) == dark { a } else { b };
-        let ground = harder(hardest(dark), greys.pane);
+        let ground = words_stand_on(greys.pane, dark);
         // Lines and shades are the text colour, seen through.
         let ink = |opacity| clear(if dark { WHITE } else { BLACK }, opacity);
         let either = |light: Hsla, night: Hsla| if dark { night } else { light };

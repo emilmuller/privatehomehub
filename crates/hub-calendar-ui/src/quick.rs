@@ -418,7 +418,7 @@ impl Quick {
 }
 
 /// What comes up below the field.
-fn panel(style: &Style) -> Stateful<Div> {
+fn panel() -> Stateful<Div> {
     div().id("understood").occlude().p(px(16.)).rounded(px(16.)).on_glass(glass(px(16.)).thick(0.8))
 }
 
@@ -483,7 +483,7 @@ impl Render for Quick {
             )
             .children(preview.map(|preview| {
                 // Wherever the field is, all of it stays inside the window.
-                let panel = div().w(px(440.)).child(div().child(panel(&style).child(preview)).opens(false));
+                let panel = div().w(px(440.)).child(div().child(panel().child(preview)).opens(false));
                 let panel = anchored().snap_to_window_with_margin(px(10.)).child(panel);
                 in_front(div().absolute().top(height + px(6.)).left_0().child(panel), size(px(440.), px(420.)), window)
             }))

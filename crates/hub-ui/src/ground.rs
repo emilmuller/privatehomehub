@@ -12,7 +12,7 @@ use hub_scenes::small;
 use hub_themes::Theme;
 use image::{Frame, RgbaImage, imageops::thumbnail};
 
-use crate::{ActiveStyle, Style};
+use crate::{ActiveStyle, Coming, Style};
 
 /// Paints the ground of a window where it is put in, which has to be `relative`. It hides what is behind it, for
 /// something that lies on a page and looks like one.
@@ -79,9 +79,12 @@ impl Grounds {
         }
         if grounds.making.as_ref().is_none_or(|(making, _)| *making != what) {
             let tone = style.colors.window;
+            // A window that comes waits for the first one.
+            let coming = grounds.made.is_empty().then(|| Coming::new(cx));
             let making = cx.background_executor().spawn(async move { make(what, tone) });
             let task = cx.spawn(async move |cx| {
                 let picture = making.await;
+                drop(coming);
                 cx.update(|cx| {
                     let grounds = cx.global_mut::<Self>();
                     grounds.making = None;
