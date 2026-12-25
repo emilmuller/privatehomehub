@@ -12,7 +12,7 @@ use hub_app::{Account, DraggedFiles, HomeAssistant, ask_files, failure, gone, on
 use hub_chat_ui::look;
 use hub_client::{
     Error, Session,
-    protocol::mail::{Draft, DraftContent, DraftState, LARGEST_MAIL, Mailbox, Wish},
+    protocol::mail::{Draft, DraftContent, DraftState, LARGEST_MAIL, MailAccess, Mailbox, Wish},
 };
 use hub_ui::{
     ActiveStyle, Button, Choice, FileIcon, Icon, Kind, Light, Notice, StyledText, Sure, Tone, progress_ring, smooth,
@@ -562,8 +562,16 @@ impl Composer {
             .into_any_element()
     }
 
-    /// Where the assistant gets told what to say.
-    fn helper(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// Where the assistant gets told what to say. It doesn't help with a mailbox that it has no access to.
+    fn helper(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self
+            .post
+            .read(cx)
+            .mailbox(self.draft.content.mailbox)
+            .is_some_and(|one| one.details.access == MailAccess::Off)
+        {
+            return None;
+        }
         let style = cx.style();
         let c = &style.colors;
         let has_words = !self.wish.read(cx).value().trim().is_empty();
@@ -601,7 +609,7 @@ impl Composer {
                 .into_any_element(),
             false => div().flex().flex_1().min_w_0().items_center().child(input).into_any_element(),
         };
-        div()
+        let helper = div()
             .flex()
             .flex_col()
             .px(px(10.))
@@ -617,8 +625,8 @@ impl Composer {
                     .child(line)
                     .when(!self.is_writing, |this| this.child(write)),
             )
-            .child(smooth("quick-answers").children(quick))
-            .into_any_element()
+            .child(smooth("quick-answers").children(quick));
+        Some(helper.into_any_element())
     }
 
     fn files(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -736,7 +744,7 @@ impl Render for Composer {
             }))
             .on_drop(cx.listener(|this, files: &DraggedFiles, window, cx| this.drop_from_hub(files, window, cx)))
             .child(self.head(cx))
-            .child(self.helper(cx))
+            .children(self.helper(cx))
             .child(text)
             .child(smooth("by-ai").in_gap(px(12.)).children(by_ai))
             .child(smooth("files").in_gap(px(12.)).children(self.files(cx)))

@@ -72,7 +72,7 @@ impl Calendars {
             store.known(calendar).await?.into_iter().map(|known| (known.address.clone(), known)).collect();
         let mut account = account.clone();
         let mut is_again = false;
-        let (mut pair, went) = loop {
+        let (pair, went) = loop {
             let key = match self.accounts.key(&account).await {
                 Ok(key) => key,
                 Err(error) => {

@@ -972,6 +972,7 @@ impl Thread {
             details: request.details,
             can_always: request.can_always,
             always: request.always,
+            can_repeat: !request.keys.is_empty(),
         }))
     }
 
@@ -1037,7 +1038,7 @@ impl Thread {
         self.account.books.call_waits(call.id, &waits_for).await?;
         self.account.emit(AiEvent::Call { call: show::call(call, Some(waits_for.clone())) });
         if let (WaitsFor::Computer { device_id }, Some(computer)) = (waits_for, &work.talk.shown.computer) {
-            let call = computer_call(call, &computer.folder);
+            let call = computer_call(call, work.talk.head, &computer.folder);
             self.account.emit_to(device_id, AiEvent::ComputerCall { call });
         }
         Ok(())
@@ -1134,11 +1135,13 @@ fn held(calls: &[StoredCall]) -> Vec<bool> {
     calls.iter().enumerate().map(is_held).collect()
 }
 
-pub fn computer_call(call: &StoredCall, folder: &str) -> ComputerCall {
+/// `head` is the end of the conversation, which is the answer with the calls until all of them are done.
+pub fn computer_call(call: &StoredCall, head: Option<Uuid>, folder: &str) -> ComputerCall {
     ComputerCall {
         id: call.id,
         conversation: call.conversation,
         call: call.call.id.clone(),
+        answer: head.unwrap_or_default(),
         folder: folder.into(),
         name: call.call.name.clone(),
         input: call.call.input.clone(),

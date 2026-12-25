@@ -38,7 +38,7 @@ fn area(area: Area) -> &'static str {
     match area {
         Area::Plans => "Calendars and lists",
         Area::Files => "Files and albums",
-        Area::Mail => "Email drafts",
+        Area::Mail => "Email folders and drafts",
         Area::Messages => "Messages to people at home",
         Area::Devices => "Lights and devices",
     }
@@ -130,6 +130,7 @@ impl Noticed {
             .child(mine)
             .children((mine_earned && household.most >= Autonomy::HelpsOut).then(|| self.offer(Whose::Mine, cx)))
             .children(self.areas(Whose::Mine, level, autonomy, true, cx))
+            .children(self.access.iter().cloned())
             .child(shared)
             .children(all_earned.then(|| self.offer(Whose::Household, cx)))
             .children(self.areas(Whose::Household, household.shared.level, &household.shared, is_owner, cx))

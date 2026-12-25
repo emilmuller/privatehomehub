@@ -177,6 +177,7 @@ iroh = { version = "1.7.0", default-features = false, features = ["platform-veri
 # Where guests in a browser meet the hub. Also part of iroh, so the version has to be the same.
 iroh-relay = { version = "1.7.0", default-features = false, features = ["platform-verifier", "tls-aws-lc-rs"] }
 # Only to ask how a connection of iroh is sealed. The version has to be the one that iroh uses.
+nucleo-matcher = "0.3.1"
 noq-proto = { version = "1.7.0", default-features = false, features = ["rustls"] }
 ignore = "0.4.35"
 image = { version = "0.25.10", default-features = false, features = ["bmp", "gif", "jpeg", "png", "tiff", "webp"] }

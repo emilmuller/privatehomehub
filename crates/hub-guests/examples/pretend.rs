@@ -21,7 +21,7 @@ use hub_call::{
     keys::{CallKey, Kind, Part, new_part},
     talk::{Event, Picture, Talk},
 };
-use hub_guests::{Guests, Setup};
+use hub_guests::{Guests, Setup, Works};
 use hub_meet::{
     Keys, Link,
     link::new_secret,
@@ -153,7 +153,7 @@ async fn main() {
         key: door,
         card,
         relay: RELAY.into(),
-        times: vec![(now, now + 86_400)],
+        works: Works::Until(now + 86_400),
     }]);
 
     let key = [9; 32];

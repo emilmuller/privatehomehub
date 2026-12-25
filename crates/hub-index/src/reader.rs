@@ -8,11 +8,15 @@ use crate::Audience;
 ///
 /// Only make one from somebody whom the hub has let in, or from the account that the AI works for. There is no way to add
 /// a shelf to it later.
+///
+/// Everybody leaves out what is hidden from the AI, see [`Source::hidden`](crate::Source::hidden). Only somebody who asks in
+/// person finds that as well.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reader {
     audiences: Vec<Audience>,
     pub(crate) only_open: bool,
     pub(crate) except: Vec<Key>,
+    pub(crate) with_hidden: bool,
 }
 
 impl Reader {
@@ -34,7 +38,7 @@ impl Reader {
     }
 
     fn of(audiences: Vec<Audience>) -> Self {
-        Self { audiences, only_open: false, except: Vec::new() }
+        Self { audiences, only_open: false, except: Vec::new(), with_hidden: false }
     }
 
     /// For work that others will see: leaves out what is private to this person.
@@ -61,6 +65,6 @@ impl Reader {
 impl From<&SignedIn> for Reader {
     /// Being the owner of the hub opens nothing more.
     fn from(who: &SignedIn) -> Self {
-        Self::who_lives_here(who.user_id)
+        Self { with_hidden: !who.is_assistant, ..Self::who_lives_here(who.user_id) }
     }
 }

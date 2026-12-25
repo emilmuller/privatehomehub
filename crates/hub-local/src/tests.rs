@@ -32,14 +32,28 @@ fn computer() -> Computer {
 
 impl Computer {
     async fn step(&self, call: &str, name: &str, input: Value) -> Outcome {
+        self.step_of(Uuid::now_v7(), call, name, input).await
+    }
+
+    async fn step_of(&self, answer: Uuid, call: &str, name: &str, input: Value) -> Outcome {
         let folder = self.folder.to_str().unwrap().to_owned();
-        let (id, conversation) = (Uuid::now_v7(), Uuid::nil());
-        self.tools.perform(ComputerCall { id, conversation, call: call.into(), folder, name: name.into(), input }).await
+        let (id, conversation, call, name) = (Uuid::now_v7(), Uuid::nil(), call.into(), name.into());
+        self.tools.perform(ComputerCall { id, conversation, call, answer, folder, name, input }).await
     }
 
     async fn does(&self, name: &str, input: Value) -> Result<String, String> {
         let result = self.step("", name, input).await?;
         if result.failed { Err(result.output) } else { Ok(result.output) }
+    }
+
+    async fn edit(&self, path: &str, change: Value) -> Result<String, String> {
+        self.edit_in(Uuid::now_v7(), path, change).await
+    }
+
+    /// The AI writes all calls of an answer before it sees what comes of them.
+    async fn edit_in(&self, answer: Uuid, path: &str, mut change: Value) -> Result<String, String> {
+        change["path"] = path.into();
+        self.step_of(answer, "", "edit_file", change).await.map(|result| result.output)
     }
 
     fn put(&self, path: &str, text: &str) {
@@ -64,10 +78,6 @@ fn lines(from: usize, to: usize, first: &str, last: &str, text: &str) -> Value {
     json!({ "from": from, "to": to, "first": first, "last": last, "text": text })
 }
 
-fn edit(path: &str, changes: &[Value]) -> Value {
-    json!({ "path": path, "changes": changes })
-}
-
 fn in_bash() -> bool {
     matches!(crate::shell::Shell::here(), crate::shell::Shell::Bash(_))
 }
@@ -90,6 +100,7 @@ async fn it_works_in_chosen_folders_and_nowhere_else() {
         id: Uuid::nil(),
         conversation: Uuid::nil(),
         call: String::new(),
+        answer: Uuid::nil(),
         folder: here.folder.to_str().unwrap().into(),
         name: "list_files".into(),
         input: json!({}),
@@ -190,53 +201,72 @@ async fn it_changes_exactly_the_lines_it_means() {
     let here = computer();
     let old = "fn one() {\n    1\n}\n\nfn two() {\n    2\n}\n\nfn three() {\n    3\n}\n";
     here.put("a.rs", old);
-    let change = lines(5, 7, "fn two() {", "}", "fn two() -> u8 {\n    let two = 2;\n    two\n}");
-    let done = here.step("", "edit_file", edit("a.rs", std::slice::from_ref(&change))).await.unwrap();
+    let mut change = lines(5, 7, "fn two() {", "}", "fn two() -> u8 {\n    let two = 2;\n    two\n}");
+    change["path"] = "a.rs".into();
+    let done = here.step("", "edit_file", change.clone()).await.unwrap();
     let shown = "3\t}\n4\t\n5\tfn two() -> u8 {\n6\t    let two = 2;\n7\t    two\n8\t}\n9\t\n10\tfn three() {";
-    assert_eq!(done.output, format!("Changed. What comes after them moved down by 1.\n{shown}"));
+    assert_eq!(done.output, format!("Changed. What comes after it moved down by 1.\n{shown}"));
     assert_eq!((done.changes[0].added, done.changes[0].removed), (3, 2));
     // It still counts like before the change.
-    here.does("edit_file", edit("a.rs", &[lines(9, 11, "fn three() {", "}", "")])).await.unwrap();
+    here.edit("a.rs", lines(9, 11, "fn three() {", "}", "")).await.unwrap();
     assert_eq!(
         here.text("a.rs").unwrap(),
         "fn one() {\n    1\n}\n\nfn two() -> u8 {\n    let two = 2;\n    two\n}\n\n"
     );
     // The same again finds nothing any more, and shows how it is.
-    let gone = here.does("edit_file", edit("a.rs", &[change])).await.unwrap_err();
+    let gone = here.edit("a.rs", change).await.unwrap_err();
     assert!(gone.contains("Line 5 isn't “fn two() {”") && gone.contains("5\tfn two() -> u8 {"), "{gone}");
 
-    // Off by one, several at once, and one that does not fit while the others do.
+    // Off by one.
     here.put("b.rs", old);
-    let changes = [lines(2, 2, "1", "", "    10"), lines(8, 8, "fn three() {", "", "fn four() {")];
-    here.does("edit_file", edit("b.rs", &changes)).await.unwrap();
-    assert_eq!(here.text("b.rs").unwrap(), old.replace("    1\n", "    10\n").replace("three", "four"));
-    let changes = [lines(2, 2, "10", "", "    // More\n    11"), lines(5, 5, "nobody", "", "")];
-    let partly = here.does("edit_file", edit("b.rs", &changes)).await.unwrap();
-    assert!(partly.starts_with("Changed 1 of 2 places, see the end for the others."), "{partly}");
-    assert!(partly.contains("\n3\t    11\n") && partly.contains("Line 5 isn't “nobody”"), "{partly}");
-    let end = partly.split("Now it reads:").nth(1).unwrap();
-    assert!(end.contains("\n6\tfn two() {\n"), "{partly}");
-    here.does("edit_file", edit("b.rs", &[lines(2, 3, "// More", "11", "    10")])).await.unwrap();
+    here.edit("b.rs", lines(8, 8, "fn three() {", "", "fn four() {")).await.unwrap();
+    assert_eq!(here.text("b.rs").unwrap(), old.replace("three", "four"));
     // The beginning of a line is enough where its number is right, and nowhere else.
-    here.does("edit_file", edit("b.rs", &[lines(5, 7, "fn tw", "}", "fn two() {\n    2\n}\n\n")])).await.unwrap();
-    let short = here.does("edit_file", edit("b.rs", &[lines(9, 9, "fn on", "", "")])).await.unwrap_err();
+    here.edit("b.rs", lines(5, 7, "fn tw", "}", "fn two() {\n    2\n}\n\n")).await.unwrap();
+    let short = here.edit("b.rs", lines(9, 9, "fn on", "", "")).await.unwrap_err();
     assert!(short.contains("Line 9 isn't “fn on”"), "{short}");
-    here.does("edit_file", edit("b.rs", &[lines(8, 8, "", "", "")])).await.unwrap();
+    here.edit("b.rs", lines(8, 8, "", "", "")).await.unwrap();
+    here.put("a.css", "p { margin: 0 }\nh1 { color: red }\n");
+    here.edit("a.css", lines(1, 2, "p {", "h1 {", "p { margin: 1em }")).await.unwrap();
+    assert_eq!(here.text("a.css").unwrap(), "p { margin: 1em }\n");
     // Only a bracket, and not where it should be.
-    let unclear = here.does("edit_file", edit("b.rs", &[lines(4, 4, "}", "", "")])).await.unwrap_err();
+    let unclear = here.edit("b.rs", lines(4, 4, "}", "", "")).await.unwrap_err();
     assert!(unclear.contains("several places (from line 3, 7, 11)"), "{unclear}");
-    let both = [lines(1, 3, "fn one() {", "}", ""), lines(3, 3, "}", "", "}")];
-    assert!(here.does("edit_file", edit("b.rs", &both)).await.unwrap_err().contains("both replace line 3"));
 
     // The person changed something in between, after the AI has read it.
     here.does("read_file", json!({ "path": "b.rs" })).await.unwrap();
     here.put("b.rs", &here.text("b.rs").unwrap().replace("    2\n", "    20\n"));
-    let stale = lines(5, 7, "fn two() {", "}", "");
-    let stale = here.does("edit_file", edit("b.rs", &[stale])).await.unwrap_err();
+    let stale = here.edit("b.rs", lines(5, 7, "fn two() {", "}", "")).await.unwrap_err();
     assert!(stale.contains("changed since you read them") && stale.contains("6\t    20"), "{stale}");
     here.put("b.rs", &format!("// new\n{}", here.text("b.rs").unwrap()));
-    here.does("edit_file", edit("b.rs", &[lines(5, 7, "fn two() {", "}", "")])).await.unwrap();
+    here.edit("b.rs", lines(5, 7, "fn two() {", "}", "")).await.unwrap();
     assert!(!here.text("b.rs").unwrap().contains("20"));
+}
+
+#[tokio::test]
+async fn an_answer_counts_in_what_was_there_before_it() {
+    let here = computer();
+    // Every number fits more than one place once the first change has moved the others.
+    here.put("a.txt", "a\n}\n}\n}\nb\n}\n}\nc\n");
+    for is_known in [false, true] {
+        if is_known {
+            here.put("a.txt", "a\n}\n}\n}\nb\n}\n}\nc\n");
+            here.does("read_file", json!({ "path": "a.txt" })).await.unwrap();
+        }
+        let answer = Uuid::now_v7();
+        here.edit_in(answer, "a.txt", lines(1, 1, "a", "", "a\n}")).await.unwrap();
+        here.edit_in(answer, "a.txt", lines(3, 3, "}", "", "x")).await.unwrap();
+        here.edit_in(answer, "a.txt", lines(6, 7, "}", "}", "y")).await.unwrap();
+        assert_eq!(here.text("a.txt").unwrap(), "a\n}\n}\nx\n}\nb\ny\nc\n");
+        // One that does not fit leaves the others alone.
+        assert!(here.edit_in(answer, "a.txt", lines(7, 7, "nobody", "", "")).await.is_err());
+        let twice = here.edit_in(answer, "a.txt", lines(3, 3, "}", "", "z")).await.unwrap_err();
+        assert!(twice.contains("Line 3 has changed since you read it") && twice.contains("4\tx"), "{twice}");
+        here.edit_in(answer, "a.txt", lines(8, 8, "c", "", "d")).await.unwrap();
+        // The next answer has seen all of it.
+        here.edit("a.txt", lines(4, 4, "x", "", "}")).await.unwrap();
+        assert_eq!(here.text("a.txt").unwrap(), "a\n}\n}\n}\n}\nb\ny\nd\n");
+    }
 }
 
 #[tokio::test]
@@ -245,16 +275,15 @@ async fn files_stay_the_way_they_are_written() {
     here.put("win.txt", "\u{feff}eins\r\nzwei\r\ndrei");
     let read = here.does("read_file", json!({ "path": "win.txt" })).await.unwrap();
     assert_eq!(read, "1\teins\n2\tzwei\n3\tdrei");
-    let changes = [lines(1, 1, "eins", "", "1\n1b"), lines(3, 3, "drei", "", "3")];
-    here.does("edit_file", edit("win.txt", &changes)).await.unwrap();
+    let answer = Uuid::now_v7();
+    here.edit_in(answer, "win.txt", lines(1, 1, "eins", "", "1\n1b")).await.unwrap();
+    here.edit_in(answer, "win.txt", lines(3, 3, "drei", "", "3")).await.unwrap();
     assert_eq!(here.text("win.txt").unwrap(), "\u{feff}1\r\n1b\r\nzwei\r\n3");
     here.does("write_file", json!({ "path": "win.txt", "text": "all\nnew\n" })).await.unwrap();
     assert_eq!(here.text("win.txt").unwrap(), "all\r\nnew\r\n");
     // Numbers and curly quotation marks come from how it was shown and how models write.
     here.put("c.txt", "say “hi”\nbye\n");
-    here.does("edit_file", edit("c.txt", &[lines(1, 2, "1\tsay \"hi\"", "bye", "1\tsay hi\n2\tbye now")]))
-        .await
-        .unwrap();
+    here.edit("c.txt", lines(1, 2, "1\tsay \"hi\"", "bye", "1\tsay hi\n2\tbye now")).await.unwrap();
     assert_eq!(here.text("c.txt").unwrap(), "say hi\nbye now\n");
 
     // What it has not read, or not as it is now, is not replaced.
@@ -273,7 +302,9 @@ async fn everything_can_be_undone() {
     let here = computer();
     here.put("a.txt", "one\n");
     here.put("b.txt", "b\n");
-    here.step("1", "edit_file", edit("a.txt", &[lines(1, 1, "one", "", "two")])).await.unwrap();
+    let mut change = lines(1, 1, "one", "", "two");
+    change["path"] = "a.txt".into();
+    here.step("1", "edit_file", change).await.unwrap();
     here.step("2", "write_file", json!({ "path": "new/c.txt", "text": "c\n" })).await.unwrap();
     let command = if in_bash() {
         "echo three > a.txt; rm b.txt; echo d > d.txt; exit 1"
@@ -426,7 +457,9 @@ async fn it_sees_what_it_makes() {
     let seen = here.step("", "use_page", json!({ "open": "site/index.html", "device": "computer" })).await.unwrap();
     assert!(seen.output.contains("3 left at 1280"), "{}", seen.output);
     let wrong = here.step("", "use_page", json!({ "steps": [{ "click": 9 }] })).await.unwrap();
-    assert!(wrong.failed && wrong.output.contains("3 left"), "{}", wrong.output);
+    assert!(wrong.failed && wrong.output.contains("The text is the same as before."), "{}", wrong.output);
+    let again = here.step("", "use_page", json!({ "part": 1 })).await.unwrap();
+    assert!(again.output.contains("3 left at 1280"), "{}", again.output);
     assert!(here.step("", "use_page", json!({ "open": "../secret.html" })).await.is_err());
     assert!(here.step("", "use_page", json!({ "open": "missing.html" })).await.is_err());
     let nobody = here.step("", "use_page", json!({ "open": "localhost:47999" })).await.unwrap();

@@ -66,9 +66,14 @@ pub trait Chats: Send + 'static {
     /// A call that this person began is over.
     fn over(&self, chat: Uuid, video: bool, ending: Ending);
 
-    /// Whether there may be more than one other person in the chat.
+    /// Whether it is the chat of a group, however many are in it.
     fn is_group(&self, _chat: Uuid) -> bool {
         false
+    }
+
+    /// Whether there is nobody but this person and one other in the chat. A call is over when that one does not want to.
+    fn is_between_two(&self, chat: Uuid) -> bool {
+        !self.is_group(chat)
     }
 
     /// Whether calls in the chat go through the hub from the beginning: those of groups, those with somebody in another
@@ -409,6 +414,11 @@ impl Caller {
     /// Lets a call that comes in be heard. Until then it is only shown, because this may be a bad moment.
     pub fn ring(&self, call: Uuid) {
         self.tell(Input::Ring { call });
+    }
+
+    /// Lets it be heard once that a guest asks to join.
+    pub fn knock(&self) {
+        self.tell(Input::Knock);
     }
 
     /// The hub does not answer. What rings here stops, and rings again if somebody still calls once the hub is back.

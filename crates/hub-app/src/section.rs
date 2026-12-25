@@ -1,4 +1,7 @@
-use std::{collections::HashMap, rc::Rc};
+use std::{
+    collections::{BTreeMap, HashMap},
+    rc::Rc,
+};
 
 use gpui_kit::{AnyView, App, BorrowAppContext, Global, Hsla, SharedString, Task, Window};
 use hub_client::protocol::Role;
@@ -63,6 +66,29 @@ pub struct Section {
     pub find: Option<Find>,
     pub create: Option<Create>,
     pub within: Option<Within>,
+    pub parts: &'static [Part],
+}
+
+/// What people look for by its own name although it is a part of a page, such as a view of the calendar. The search
+/// finds it.
+#[derive(Clone, Copy)]
+pub struct Part {
+    pub name: &'static str,
+    pub icon: Icon,
+    /// Shows it on the page.
+    pub enter: Option<fn(&mut Window, &mut App)>,
+}
+
+impl Part {
+    /// One that is in view as soon as the page is.
+    pub const fn of(name: &'static str, icon: Icon) -> Self {
+        Self { name, icon, enter: None }
+    }
+
+    pub const fn entered(mut self, enter: fn(&mut Window, &mut App)) -> Self {
+        self.enter = Some(enter);
+        self
+    }
 }
 
 /// Where a section is that has no window of its own.
@@ -95,6 +121,7 @@ impl Section {
             find: None,
             create: None,
             within: None,
+            parts: &[],
         }
     }
 
@@ -204,6 +231,11 @@ impl Section {
         self
     }
 
+    pub const fn parts(mut self, parts: &'static [Part]) -> Self {
+        self.parts = parts;
+        self
+    }
+
     pub fn is_for_me(&self, cx: &App) -> bool {
         self.possible && (!self.owner_only || cx.global::<Account>().me.role == Role::Owner)
     }
@@ -227,6 +259,24 @@ type Then = Box<dyn FnOnce(&mut Window, &mut App)>;
 pub struct Destination(pub Option<(Goal, Option<Then>)>);
 
 impl Global for Destination {}
+
+/// See [`offer_access`].
+#[derive(Default)]
+struct AccessRows(BTreeMap<&'static str, fn(&mut App) -> AnyView>);
+
+impl Global for AccessRows {}
+
+/// Adds something to the page where people say how much the assistant does: what it may do in this section, as a
+/// [`row`](hub_ui::row). Call it when the section [starts](Section::starts).
+pub fn offer_access(section: &'static str, make: fn(&mut App) -> AnyView, cx: &mut App) {
+    cx.default_global::<AccessRows>().0.insert(section, make);
+}
+
+/// What the sections have offered.
+pub fn access_rows(cx: &mut App) -> Vec<AnyView> {
+    let all: Vec<_> = cx.default_global::<AccessRows>().0.values().copied().collect();
+    all.into_iter().map(|make| make(cx)).collect()
+}
 
 /// How many things wait in each section. Home shows it.
 #[derive(Default)]

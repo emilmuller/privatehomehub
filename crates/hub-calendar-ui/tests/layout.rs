@@ -35,6 +35,7 @@ fn occurrence(when: When) -> Occurrence {
         status: EventStatus::Confirmed,
         people: vec![],
         reminders: vec![],
+        meeting: None,
     }
 }
 

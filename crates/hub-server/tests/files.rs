@@ -859,12 +859,14 @@ async fn albums_that_make_themselves() {
     assert!(emil.wall().await.unwrap().iter().any(|photo| photo.id == late));
 }
 
-/// A wide landscape with a calm sky, or with a lot going on where the words of Home are.
+/// A wide landscape with a calm sky, or with a lot going on where the words of Home are. So much that the luck of the day
+/// cannot make up for it.
 fn landscape(seed: u8, calm: bool) -> Vec<u8> {
     let picture = image::RgbImage::from_fn(1500, 900, |x, y| {
         let busy = if calm { y > 500 } else { y <= 500 };
         let stripes = (x / 15 + y / 15) % 2 == 0;
-        image::Rgb(if busy && stripes { [200, seed.wrapping_mul(25), 40] } else { [60, 90, 120] })
+        let stripe = if calm { [200, seed.wrapping_mul(25), 40] } else { [255; 3] };
+        image::Rgb(if busy && stripes { stripe } else { [60, 90, 120] })
     });
     let mut png = Cursor::new(Vec::new());
     picture.write_to(&mut png, image::ImageFormat::Png).unwrap();

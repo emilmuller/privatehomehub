@@ -18,7 +18,7 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, Button, Edge, Field, Icon, Kind, Notice, Portrait, RightClickMenu, StyledText, Tone, Toolbar, badge,
-    menu, motion::Rise, page_width, progress_ring, screen, side, side_title, side_width, to_go_to,
+    menu, motion::Rise, name_and_time, page_width, progress_ring, screen, side, side_title, side_width, to_go_to,
 };
 use jiff::{Timestamp, ZonedDateTime};
 use uuid::Uuid;
@@ -32,7 +32,7 @@ use crate::{
     faces::{face, others},
     old::{self, OldChats, OldTalk, old_face},
     rows::{first_name, in_short, last_words},
-    start::NewChat,
+    start::{NewChat, NewMeeting},
 };
 
 const LIST_WIDTH: f32 = 292.;
@@ -273,6 +273,9 @@ impl Messages {
         let is_empty = lines.is_empty();
         let new = Button::icon_only("new-chat", Icon::Compose, "New chat")
             .on_click(cx.listener(|this, _, window, cx| this.start(Vec::new(), window, cx)));
+        let new_meeting = Button::icon_only("new-meeting", Icon::Named("video-call"), "New meeting")
+            .on_click(|_, window, cx| NewMeeting::ask(window, cx));
+        let new = div().flex().when(*cx.global::<HubIs>() == HubIs::There, |this| this.child(new_meeting)).child(new);
         let title = match self.is_narrow {
             true => Toolbar::new(MESSAGES.name).bare().right(new).into_any_element(),
             false => side_title(MESSAGES.name, new, window, cx).into_any_element(),
@@ -350,6 +353,9 @@ impl Messages {
         for chat in found {
             let id = chat.id;
             let is_selected = selected == Some(id);
+            let time = chat
+                .last()
+                .map(|last| div().text_size(px(11.)).text_color(c.text_tertiary).child(short_time(last, now)));
             let line = div()
                 .id(ElementId::Uuid(id))
                 .role(Role::Tab)
@@ -368,12 +374,9 @@ impl Messages {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .child(div().truncate().text_body(&style).child(chat.title.clone()))
+                        .child(name_and_time(div().text_body(&style).child(chat.title.clone()), time))
                         .child(div().truncate().text_caption(&style).child(chat.service.clone())),
-                )
-                .children(chat.last().map(|last| {
-                    div().flex_none().text_size(px(11.)).text_color(c.text_tertiary).child(short_time(last, now))
-                }));
+                );
             lines.push(line.into_any_element());
         }
         lines
@@ -536,6 +539,11 @@ impl Messages {
                     Button::icon_only("video-call", Icon::Named("video-call"), "Video call")
                         .on_click(move |_, _, cx| hub_calls_ui::call(id, true, cx)),
                 );
+        } else if hub_calls_ui::can_meet(chat, cx) {
+            toolbar = toolbar.right(
+                Button::icon_only("start-meeting", Icon::Named("video-call"), "Start meeting")
+                    .on_click(move |_, _, cx| hub_calls_ui::meet(id, true, cx)),
+            );
         }
         if self.only.is_none() {
             toolbar = toolbar.inner();
@@ -616,11 +624,20 @@ impl Messages {
             )
             .child(div().relative().mt(px(26.)).flex().flex_wrap().justify_center().gap(px(10.)).children(people))
             .child(
-                div().relative().mt(px(26.)).child(
-                    Button::new("start-group", "New group")
-                        .icon(Icon::People)
-                        .on_click(cx.listener(|this, _, window, cx| this.start(Vec::new(), window, cx))),
-                ),
+                div()
+                    .relative()
+                    .mt(px(26.))
+                    .flex()
+                    .gap(px(8.))
+                    .child(
+                        Button::new("start-group", "New group")
+                            .icon(Icon::People)
+                            .on_click(cx.listener(|this, _, window, cx| this.start(Vec::new(), window, cx))),
+                    )
+                    .when(*cx.global::<HubIs>() == HubIs::There, |this| {
+                        let meet = Button::new("start-meeting", "New meeting").icon(Icon::Named("video-call"));
+                        this.child(meet.on_click(|_, window, cx| NewMeeting::ask(window, cx)))
+                    }),
             )
             .when(is_new, |this| {
                 let bring = Button::new("bring", "Import chats").kind(Kind::Subtle);
@@ -649,16 +666,11 @@ impl Entry {
         let is_new = self.unread > 0;
         let time = self.at.map(|at| {
             div()
-                .flex_none()
-                .text_caption(&style)
                 .text_size(px(11.))
                 .text_color(if is_new { c.waiting_text } else { c.text_tertiary })
                 .child(short_time(at, now))
         });
         let title = div()
-            .flex_1()
-            .min_w_0()
-            .truncate()
             .text_body(&style)
             .font_weight(if is_new { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
             .child(self.title.clone());
@@ -693,7 +705,7 @@ impl Entry {
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .child(div().flex().items_center().gap(px(8.)).child(title).children(time))
+                    .child(name_and_time(title, time))
                     .child(div().flex().items_center().gap(px(8.)).h(px(18.)).child(words).children(number)),
             )
     }

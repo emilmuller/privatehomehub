@@ -40,7 +40,7 @@ pub use hub_search::{Key, Part, Thing};
 pub use news::{Change, How, News};
 pub use reader::Reader;
 pub use routes::router;
-pub use source::{Audience, OPEN, OUTSIDE, Source, is_private, version_from, version_of};
+pub use source::{Audience, HIDDEN, OPEN, OUTSIDE, Source, is_private, version_from, version_of};
 
 use source::PRIVATE;
 use work::Pending;
@@ -119,6 +119,12 @@ impl Index {
     /// it for both. It only takes a note, and thousands of ids are no problem.
     pub fn changed(&self, source: &'static str, audience: Audience, ids: impl IntoIterator<Item = Uuid>) {
         self.note(audience, |pending| pending.soon.extend(ids.into_iter().map(|id| (source, id))));
+    }
+
+    /// Takes these in without telling anybody, because they are only new here, such as the old mail of a mailbox that
+    /// somebody adds.
+    pub fn brought(&self, source: &'static str, audience: Audience, ids: impl IntoIterator<Item = Uuid>) {
+        self.note(audience, |pending| pending.later.extend(ids.into_iter().map(|id| (source, id))));
     }
 
     /// Says that anything can be different, because the source has gone back to an earlier time, for instance. Everything is
@@ -227,7 +233,10 @@ impl Index {
             let (hits, total) = {
                 let (find, places, models) = (find.clone(), places.clone(), self.models());
                 let (suggested, most) = (suggested.clone(), most - finds.finds.len());
-                let (except, only_open) = (reader.except.clone(), reader.only_open);
+                let except = reader.except.clone();
+                let without = [(reader.only_open, PRIVATE), (!reader.with_hidden, HIDDEN)];
+                let without: Vec<&str> =
+                    without.into_iter().filter_map(|(leaves, what)| leaves.then_some(what)).collect();
                 tokio::task::spawn_blocking(move || {
                     let shelves: Vec<&Shelf> = places.iter().map(|place| &place.shelf).collect();
                     let kinds: Vec<&str> = find.kinds.iter().map(String::as_str).collect();
@@ -237,7 +246,7 @@ impl Index {
                         kinds: &kinds,
                         from: find.from,
                         until: find.until,
-                        without: if only_open { &[PRIVATE] } else { &[] },
+                        without: &without,
                         except: &except,
                         skip,
                         most,
@@ -250,7 +259,7 @@ impl Index {
             };
             skip += hits.len();
             let wanted = hits.len();
-            let there = self.still_there(audiences, hits).await;
+            let there = self.still_there(reader, hits).await;
             let gone = wanted - there.len();
             finds.total = total.saturating_sub(gone) as u32;
             finds.finds.extend(there.into_iter().map(found));
@@ -281,8 +290,9 @@ impl Index {
         futures::future::join_all(asked).await.concat()
     }
 
-    /// Leaves out what is not there any more, or not for these people. If nobody can say, it is not shown.
-    async fn still_there(&self, audiences: &[Audience], hits: Vec<Hit>) -> Vec<Hit> {
+    /// Leaves out what is not there any more, or not for this reader. If nobody can say, it is not shown.
+    async fn still_there(&self, reader: &Reader, hits: Vec<Hit>) -> Vec<Hit> {
+        let audiences = reader.audiences();
         let mut asked: HashMap<(usize, String), Vec<Uuid>> = HashMap::new();
         for hit in &hits {
             asked.entry((hit.shelf, hit.key.source.to_string())).or_default().push(hit.key.id);
@@ -295,7 +305,7 @@ impl Index {
                     if !gone.is_empty() {
                         self.changed(source.name(), audiences[shelf], gone);
                     }
-                    Some(((shelf, name), there))
+                    Some(((shelf, name), read::shown(reader, &*source, audiences[shelf], there).await))
                 }
                 Err(error) => {
                     tracing::error!("Nobody knows whether something from {name} is still there: {error:#}");
