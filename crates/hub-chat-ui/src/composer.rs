@@ -527,7 +527,7 @@ const LEVELS: [(Freedom, Icon, &str, &str); 4] = [
     (Freedom::Files, Icon::Edit, "Edit files", "Edits files without asking, asks before running commands"),
     (
         Freedom::Everything,
-        Icon::Sparkle,
+        Icon::Laptop,
         "Full access",
         "Edits files and runs commands, asks before leaving this folder",
     ),

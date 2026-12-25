@@ -84,4 +84,5 @@ pub fn let_go(cx: &mut App) {
     drop(kept);
     cx.set_global(Badges::default());
     crate::doing::forget(cx);
+    crate::arranged::forget(cx);
 }

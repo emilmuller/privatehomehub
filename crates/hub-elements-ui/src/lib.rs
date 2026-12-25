@@ -9,8 +9,11 @@
 //! - [`with_figures`] lets any text show diagrams and formulas, which `larger` opens in a window of their own.
 //! - [`links`] keeps links from running programs.
 //! - [`written`] draws what people write to each other, and [`look`] says how text to read looks everywhere.
+//! - [`Screens`] knows all programs of a home, and [`additions`] shows what they add to a page of ours.
 //! - Events, photos and other things of the home are drawn by the crates they belong to, see [`draws`].
 
+mod additions;
+mod change;
 mod chart;
 mod draw;
 mod drawing;
@@ -23,12 +26,16 @@ mod live;
 pub mod look;
 mod own;
 mod paint;
+mod screens;
 mod sure;
 pub mod written;
 
+pub use additions::{Additions, additions};
+pub use change::{Half, ask_for_change, ask_to_remove};
 pub use figures::{ready, with_figures};
 pub use live::{Live, Program, Room};
-pub use own::draws;
+pub use own::{asks, draws};
+pub use screens::{SCREEN, Screens, Whereabouts};
 pub use sure::make_sure;
 
 use hub_ui::Icon;

@@ -161,13 +161,8 @@ pub fn find_everywhere(words: &str, cx: &mut App) -> Task<Vec<Hit>> {
     let mut hits = Vec::new();
     for somebody in all.into_iter().filter(|somebody| somebody.name.to_lowercase().contains(words)) {
         let address = somebody.address;
-        hits.push(Hit {
-            icon: Icon::Named("place"),
-            color: None,
-            title: format!("{}'s location", first_name(&somebody.name)).into(),
-            note: somebody.words(cx),
-            open: std::rc::Rc::new(move |_, cx| show_on_map(Some(address), cx)),
-        });
+        let title = format!("{}'s location", first_name(&somebody.name));
+        hits.push(Hit::new(Icon::Place, title, somebody.words(cx), move |_, cx| show_on_map(Some(address), cx)));
     }
     Task::ready(hits)
 }

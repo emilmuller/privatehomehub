@@ -15,6 +15,7 @@ use crate::{
     marks::marks,
     page::CalendarPage,
     person::plans_on,
+    photos::{share, strip},
     tint::Tint,
 };
 
@@ -25,7 +26,7 @@ const HIGHEST: f32 = 104.;
 /// What is above the rows: the marks of the day, the weather and the hours.
 const HEAD: f32 = 130.;
 
-pub fn draw(page: &CalendarPage, _: &mut Window, cx: &mut Context<CalendarPage>) -> AnyElement {
+pub fn draw(page: &CalendarPage, window: &mut Window, cx: &mut Context<CalendarPage>) -> AnyElement {
     let (width, height) = page.room.get();
     let width = width - 2. * EDGE;
     if width <= 0. {
@@ -35,7 +36,10 @@ pub fn draw(page: &CalendarPage, _: &mut Window, cx: &mut Context<CalendarPage>)
     let (day, now) = (page.day, ZonedDateTime::now().with_time_zone(page.zone.clone()));
     let plans = plans_on(day, &page.zone, &page.visible(), &page.calendars, cx);
     let people = people(page, cx);
-    let row = (height - HEAD) / (people.len() + 1) as f32;
+    let high = share(page, 0.1, 72., 120.);
+    let photos = strip(page, day, (width, high), window, cx).map(|it| div().pb(px(10.)).child(it));
+    let head = HEAD + if photos.is_some() { high + 10. } else { 0. };
+    let row = (height - head) / (people.len() + 1) as f32;
     let board = Board {
         hands: hands(cx),
         day,
@@ -56,6 +60,7 @@ pub fn draw(page: &CalendarPage, _: &mut Window, cx: &mut Context<CalendarPage>)
         .px(px(EDGE))
         .py(px(12.))
         .children(about_the_day)
+        .children(photos)
         .child(div().when(width >= LEAST, |this| this.pt(px(4.))).child(board))
         .into_any_element()
 }
@@ -116,7 +121,7 @@ fn about_the_day(
             .into_any_element()
     });
     let mut all: Vec<_> = days.collect();
-    all.extend(marks(page, page.day, 16., width, cx));
+    all.extend(marks(page, page.day, 16., width, false, cx));
     // A narrow window only has the month at the top.
     let name = (width < LEAST).then(|| page.day.strftime("%A %-d").to_string());
     let name = name.map(|name| div().flex_none().pr(px(4.)).text_subtitle(&style).child(name).into_any_element());

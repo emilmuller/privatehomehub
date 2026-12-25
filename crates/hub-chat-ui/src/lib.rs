@@ -49,6 +49,8 @@ mod terminal;
 mod timeline;
 mod transcript;
 
+use std::rc::Rc;
+
 use gpui_kit::App;
 use hub_app::Section;
 use hub_ui::Icon;
@@ -60,12 +62,12 @@ pub use mind::MIND;
 pub use model::ModelInUse;
 pub use naming::Naming;
 pub use page::{Page, begin, show};
-pub use setup::MODELS;
+pub use setup::{MODELS, SEARCH};
 pub use transcript::{InChat, Moved, Shape, Transcript};
 
 /// Chats with the assistant, and the projects they belong to.
 pub const ASSISTANT: Section =
-    Section::new("assistant", "Assistant", Icon::Sparkle, |window, cx| Page::of(window, cx).into())
+    Section::new("assistant", "Assistant", Icon::Assistant, |window, cx| Page::of(window, cx).into())
         .about("Ask questions and get things done")
         .size(1240., 820.)
         .comes_back()
@@ -81,7 +83,13 @@ pub const ASSISTANT: Section =
             Assistant::listening(cx);
         })
         .things(page::thing)
-        .finds(list::find_everywhere);
+        .opens(|thing, _| {
+            if let Some(project) = thing.is("home", "project") {
+                return Some(Rc::new(move |_, cx| begin(Some(project), cx)));
+            }
+            let (chat, entry) = (thing.is("conversations", "conversation")?, thing.part);
+            Some(Rc::new(move |_, cx| list::open(chat, entry, cx)))
+        });
 
 /// Asks the AI from anywhere in the app, and shows the answer.
 pub fn ask(words: String, cx: &mut App) {

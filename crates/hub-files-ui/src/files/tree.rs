@@ -7,7 +7,8 @@ use gpui_kit::{
 use hub_app::{DraggedFiles, go_to};
 use hub_client::protocol::Space;
 use hub_ui::{
-    ActiveStyle, Edge, FileIcon, Icon, Picked, open_menu, side, side_heading, side_item, side_item_with, side_title,
+    ActiveStyle, Edge, FileIcon, Icon, Picked, Side, open_menu, side, side_heading, side_item, side_item_with,
+    side_title,
 };
 
 use super::{Explorer, TREE, deeds::Deed, places::Where, spans};
@@ -16,7 +17,7 @@ use crate::uploads::Target;
 const DEEPER: f32 = 14.;
 
 impl Explorer {
-    pub fn tree(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+    pub fn tree(&self, window: &Window, cx: &mut Context<Self>) -> Side {
         let folders = self.folders.read(cx);
         let mut rows = Vec::new();
         // From the outside in, and only what is open.

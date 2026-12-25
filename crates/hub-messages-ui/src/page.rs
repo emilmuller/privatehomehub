@@ -1,6 +1,6 @@
 //! The whole page: chats on the left, and the open one beside them.
 
-use std::{collections::HashMap, rc::Rc, sync::Arc};
+use std::{collections::HashMap, sync::Arc};
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
@@ -254,7 +254,7 @@ impl Messages {
 
     // Drawing
 
-    fn list(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn list(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let style = cx.style();
         let words = self.search.read(cx).value().trim().to_lowercase();
         let view = self.chats.read(cx).view().clone();
@@ -308,10 +308,11 @@ impl Messages {
                         this.child(div().p(px(16.)).text_center().text_caption(&style).child("No results"))
                     }),
             );
-        if self.is_narrow {
-            return content.bg(style.colors.side).into_any_element();
-        }
-        side("chats-list", Edge::Left, LIST_WIDTH, content, cx).into_any_element()
+        content
+    }
+
+    fn list_beside(&self, page: impl IntoElement, window: &Window, cx: &mut Context<Self>) -> Div {
+        side("chats-list", Edge::Left, LIST_WIDTH, self.list(window, cx), cx).lay(page, cx)
     }
 
     /// Chats from other apps, under one line that opens them. Whoever looks for something sees them right away.
@@ -871,13 +872,7 @@ pub fn find_everywhere(words: &str, cx: &mut App) -> Task<Vec<Hit>> {
     let chats = Chats::of(cx);
     let hits = chats.read(cx).view().chats.iter().filter_map(|chat| {
         let (id, said) = (chat.id, find(chat, words)?);
-        Some(Hit {
-            icon: Icon::Comment,
-            color: None,
-            title: chat.title.clone().into(),
-            note: said.into(),
-            open: Rc::new(move |_, cx| show_chat(id, cx)),
-        })
+        Some(Hit::new(Icon::Comment, chat.title.clone(), said, move |_, cx| show_chat(id, cx)))
     });
     Task::ready(hits.take(6).collect())
 }
@@ -893,13 +888,13 @@ impl Render for Messages {
         let spot = self.spot(cx);
         if shows_list && self.told != spot {
             self.told = spot;
-            now_showing(whole(spot), MESSAGES.name, MESSAGES.icon, window, cx);
+            now_showing(whole(spot), MESSAGES.name_here(cx), MESSAGES.icon_here(cx), window, cx);
         }
         self.is_narrow = page_width(window, cx) < NARROW;
         let list = if shows_list { side_width("chats-list", LIST_WIDTH, cx) } else { 0. };
         let room = page_width(window, cx) - px(list);
         if self.is_narrow && shows_list {
-            return div().size_full().child(self.list(window, cx));
+            return div().size_full().child(self.list(window, cx).bg(cx.style().colors.side));
         }
         // It was deleted, or somebody else signed in.
         let old = self.old.take_if(|old| !self.old_chats.read(cx).has(old.read(cx).id));
@@ -907,11 +902,7 @@ impl Render for Messages {
         if let Some(old) = &self.old {
             old.update(cx, |old, _| old.room = room);
             let old = div().size_full().child(old.clone());
-            return div()
-                .size_full()
-                .flex()
-                .child(self.list(window, cx))
-                .child(div().flex_1().min_w_0().h_full().child(old));
+            return self.list_beside(old, window, cx);
         }
         if let Some(open) = &self.open {
             open.update(cx, |open, _| open.room = room);
@@ -926,11 +917,8 @@ impl Render for Messages {
                 (if shows_list { toolbar.inner() } else { toolbar }, self.welcome(cx))
             }
         };
-        div()
-            .size_full()
-            .flex()
-            .when(shows_list, |this| this.child(self.list(window, cx)))
-            .child(div().flex_1().min_w_0().h_full().child(screen(toolbar, middle, cx)))
+        let page = screen(toolbar, middle, cx);
+        if shows_list { self.list_beside(page, window, cx) } else { page }
     }
 }
 

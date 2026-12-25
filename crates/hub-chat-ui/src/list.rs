@@ -1,7 +1,7 @@
 //! What stands beside the chat in the window of the assistant: a button for a new chat, the projects with their chats, all
 //! other chats, and the tasks. The field at the top finds chats by their names and by what was said in them.
 
-use std::{collections::HashSet, ops::Range, rc::Rc, time::Duration};
+use std::{collections::HashSet, ops::Range, time::Duration};
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
@@ -9,7 +9,7 @@ use gpui_kit::{
     AnyElement, App, ClickEvent, Context, Div, Entity, ExternalPaths, FontWeight, HighlightStyle, MouseButton,
     MouseDownEvent, Pixels, Point, SharedString, Stateful, Subscription, Task, Window, div, px,
 };
-use hub_app::{Account, Hit, HomeAssistant, failure, online, show as show_thing};
+use hub_app::{Account, failure, online, show as show_thing};
 use hub_client::{
     Error, Session,
     protocol::{
@@ -19,8 +19,8 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, Button, Edge, Field, Icon, Light, Picked, StyledText, Sure, name_and_time, open_menu, side,
-    side_heading, side_item, side_title, to_go_to,
+    ActiveStyle, AssistantIcon, Button, Edge, Field, Icon, Picked, Side, StyledText, Sure, name_and_time, open_menu,
+    side, side_heading, side_item, side_title, to_go_to,
 };
 use jiff::ZonedDateTime;
 use uuid::Uuid;
@@ -109,7 +109,7 @@ fn stays(content: impl IntoElement) -> Stateful<Div> {
 }
 
 impl Page {
-    pub(crate) fn list(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn list(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Side {
         let field = self.find_field(window, cx);
         let words = self.list.words(cx);
         let running = self.jobs(cx).read(cx).running();
@@ -154,7 +154,7 @@ impl Page {
                     .child(lines),
             )
             .child(div().flex_none().p(px(8.)).border_t_1().border_color(c.divider).child(tasks));
-        side(NAME, Edge::Left, WIDTH, list, cx).into_any_element()
+        side(NAME, Edge::Left, WIDTH, list, cx)
     }
 
     fn all_lines(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -278,7 +278,9 @@ impl Page {
         let is_new = !is_unfolded && chats.iter().any(|chat| self.assistant.read(cx).is_new(chat));
         let mark = match (first(ConversationState::Waiting), first(ConversationState::Working)) {
             (Some(_), _) => Some(div().size(px(8.)).rounded_full().bg(c.waiting).into_any_element()),
-            (_, Some(_)) => Some(Light::new(("project-light", number), px(12.)).working(true).into_any_element()),
+            (_, Some(_)) => {
+                Some(AssistantIcon::new(("project-light", number), px(12.)).working(true).into_any_element())
+            }
             _ => is_new.then(|| div().size(px(8.)).rounded_full().bg(c.accent).into_any_element()),
         };
         let group = SharedString::from(format!("project-{id}"));
@@ -388,7 +390,9 @@ impl Page {
         let number = id.as_u64_pair().1;
         let dot = |color| Some(div().flex_none().size(px(8.)).rounded_full().bg(color).into_any_element());
         let mark = match chat.state {
-            ConversationState::Working => Some(Light::new(("light", number), px(12.)).working(true).into_any_element()),
+            ConversationState::Working => {
+                Some(AssistantIcon::new(("light", number), px(12.)).working(true).into_any_element())
+            }
             ConversationState::Waiting => dot(c.waiting),
             ConversationState::Failed => {
                 Some(Icon::Warning.size(px(12.)).text_color(c.waiting_text).into_any_element())
@@ -773,42 +777,12 @@ fn has(name: &str, words: &[String]) -> bool {
     !words.is_empty() && words.iter().all(|word| name.contains(word))
 }
 
-/// For the search for everything: projects and chats by name first, and then what was said.
-pub fn find_everywhere(words: &str, cx: &mut App) -> Task<Vec<Hit>> {
-    let words: Vec<String> = words.split_whitespace().map(str::to_owned).collect();
-    let show = |id: Uuid, entry: Option<Uuid>| -> Rc<dyn Fn(&mut Window, &mut App)> {
-        Rc::new(move |_, cx| match entry {
-            Some(entry) => page::in_the_window(move |page, _, cx| page.show_place(id, entry, cx), cx),
-            None => page::show(id, cx),
-        })
-    };
-    let listening = Assistant::listening(cx);
-    let hit = |icon, name: &str, note: SharedString, open| Hit { icon, color: None, title: title(name), note, open };
-    let mut hits: Vec<Hit> = Vec::new();
-    let mut known = Vec::new();
-    let assistant = listening.read(cx);
-    for project in called(assistant, &words).take(3) {
-        let id = project.id;
-        hits.push(hit(Icon::Folder, &project.name, "Project".into(), Rc::new(move |_, cx| page::begin(Some(id), cx))));
+/// Shows a chat, and if there is an entry, the place where it is.
+pub fn open(chat: Uuid, entry: Option<Uuid>, cx: &mut App) {
+    match entry {
+        Some(entry) => page::in_the_window(move |page, _, cx| page.show_place(chat, entry, cx), cx),
+        None => page::show(chat, cx),
     }
-    let note = SharedString::from(format!("Chat with {}", HomeAssistant::called(cx)));
-    for chat in named(assistant, &words).take(4) {
-        known.push(chat.id);
-        let within = assistant.project_of(chat).map_or(note.clone(), |project| project.name.clone().into());
-        hits.push(hit(Icon::Sparkle, &chat.title, within, show(chat.id, None)));
-    }
-    let session = Account::session(cx);
-    let asked = words.join(" ");
-    let answer = online(cx, async move { was_said(&session, asked).await });
-    cx.spawn(async move |_| {
-        for found in answer.await.unwrap_or_default() {
-            if !known.contains(&found.id) && hits.len() < 8 {
-                let note = excerpt(&found.text, &words).0.into();
-                hits.push(hit(Icon::Sparkle, &found.title, note, show(found.id, found.part_id)));
-            }
-        }
-        hits
-    })
 }
 
 /// Chats in which this was said, or something that means the same.

@@ -45,7 +45,18 @@ pub struct WikiPage {
     pub sources: Vec<WikiSource>,
     /// The page as Markdown, for whoever wants to change it. `[^1]` is the first of the sources.
     pub text: String,
+    /// Where `[[name]]` leads, as far as there is such a page.
+    pub links: Vec<WikiLink>,
     pub linked_from: Vec<WikiCard>,
+}
+
+/// A link in the text of a page.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WikiLink {
+    /// As it is written in the text.
+    pub name: String,
+    pub of: WikiOf,
+    pub page: Uuid,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -66,6 +77,23 @@ pub struct WikiLine {
     /// The number of the line that says something else.
     pub against: Option<u32>,
     pub check_on: Option<Date>,
+}
+
+impl WikiLine {
+    /// The line with its footnotes, as it stands in the text of the page.
+    pub fn with_notes(&self) -> String {
+        with_notes(&self.text, self.sources.iter().map(|cite| cite.source))
+    }
+}
+
+/// A line with footnotes behind it. The last bar of a table stays the last.
+pub fn with_notes(text: &str, notes: impl IntoIterator<Item = u32>) -> String {
+    let marks: String = notes.into_iter().map(|note| format!("[^{note}]")).collect();
+    match text.strip_suffix('|').filter(|_| text.trim_start().starts_with('|')) {
+        _ if marks.is_empty() => text.to_owned(),
+        Some(row) => format!("{} {marks} |", row.trim_end()),
+        None => format!("{text} {marks}"),
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -140,6 +168,8 @@ pub struct WikiEdit {
     pub by: Option<String>,
     pub why: String,
     pub at: Timestamp,
+    /// The page was removed. Going back to an earlier version restores it.
+    pub is_gone: bool,
 }
 
 /// Something that the AI kept from a talk.

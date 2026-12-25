@@ -21,7 +21,7 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, Avatar, Button, FileIcon, Icon, Kind, Light, Notice, Picked, StyledText, Sure, Tone, menu,
+    ActiveStyle, AssistantIcon, Avatar, Button, FileIcon, Icon, Kind, Notice, Picked, StyledText, Sure, Tone, menu,
     motion::Rise, progress_ring, smooth,
 };
 use jiff::ZonedDateTime;
@@ -248,7 +248,7 @@ impl Reading {
         let id = self.id;
         let done =
             |_: &mut Self, paper: hub_client::protocol::papers::Paper, _: &mut Window, cx: &mut Context<Self>| {
-                hub_papers_ui::show(paper.id, cx);
+                hub_papers_ui::show_paper(paper.id, cx);
             };
         self.ask(Busy::Remembering, async move |session| session.remember_mail(id).await, done, window, cx);
     }
@@ -433,7 +433,7 @@ impl Reading {
         });
         let deeds = (!deeds.is_empty())
             .then(|| div().flex().flex_wrap().gap(px(8.)).when(has_words, |this| this.pl(px(36.))).children(deeds));
-        let light = has_words.then(|| Light::new("advice", px(22.)).working(self.busy.is_some()));
+        let light = has_words.then(|| AssistantIcon::new("advice", px(22.)).working(self.busy.is_some()));
         Some(
             div()
                 .flex()

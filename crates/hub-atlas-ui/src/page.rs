@@ -2,7 +2,6 @@
 
 use std::{
     hash::{DefaultHasher, Hash, Hasher},
-    rc::Rc,
     sync::Arc,
     time::Duration,
 };
@@ -157,13 +156,20 @@ async fn events(session: Session, home: Option<Spot>) -> Result<Vec<There>, Erro
         let there = |(words, events): (String, Vec<_>)| Some(There { place: known(&words)?, events: events.into() });
         return Ok(all.into_iter().filter_map(there).collect());
     };
-    let places = all.iter().map(|(words, _)| words.clone()).collect();
-    let asked = FindPlaces { places, latitude: here.latitude, longitude: here.longitude };
-    let found = session.find_places(&asked).await?;
-    let there = |((words, events), found): ((String, Vec<_>), Option<MapPlace>)| {
-        Some(There { place: known(&words).or(found)?, events: events.into() })
+    let unknown: Vec<String> =
+        all.iter().map(|(words, _)| words.clone()).filter(|words| known(words).is_none()).collect();
+    let found = match unknown.is_empty() {
+        true => Vec::new(),
+        false => {
+            let asked = FindPlaces { places: unknown, latitude: here.latitude, longitude: here.longitude };
+            session.find_places(&asked).await?
+        }
     };
-    Ok(all.into_iter().zip(found).filter_map(there).collect())
+    let mut found = found.into_iter();
+    let there = |(words, events): (String, Vec<_>)| {
+        Some(There { place: known(&words).or_else(|| found.next().flatten())?, events: events.into() })
+    };
+    Ok(all.into_iter().filter_map(there).collect())
 }
 
 fn palette(cx: &App) -> &'static Palette {
@@ -805,13 +811,9 @@ pub fn find_everywhere(words: &str, cx: &mut App) -> Task<Vec<Hit>> {
         for SavedPlace { place, .. } in saved.filter(|saved| saved.place.name.to_lowercase().contains(&words)) {
             let spot = Spot { latitude: place.latitude, longitude: place.longitude };
             let wish = Wish::Place { name: place.name.clone().into(), address: place.address.clone().into(), spot };
-            hits.push(Hit {
-                icon: Icon::Named("bookmark"),
-                color: None,
-                title: place.name.into(),
-                note: place.address.into(),
-                open: Rc::new(move |_, cx| show_on_map(wish.clone(), cx)),
-            });
+            hits.push(Hit::new(Icon::Named("bookmark"), place.name, place.address, move |_, cx| {
+                show_on_map(wish.clone(), cx);
+            }));
         }
         hits
     })

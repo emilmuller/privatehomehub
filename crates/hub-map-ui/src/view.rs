@@ -468,8 +468,19 @@ impl MapView {
         let size = self.size.get();
         let is_small = size.0 < SMALL;
         let people = self.markers.iter().filter(|moving| moving.marker.is_somebody()).count();
+        let name = |marker: &Marker| match &marker.looks {
+            Looks::Person { words, .. } if !is_small || people > 1 => Some(words.clone()),
+            Looks::Place { name, has_name: true, .. } => Some(name.clone()),
+            _ => None,
+        };
+        let names: Vec<_> = self.markers.iter().map(|moving| name(&moving.marker)).collect();
+        let wanted = self.markers.iter().zip(circles).zip(&names).map(|((moving, circle), name)| {
+            (*circle, name.as_ref().map_or(0, |name| name.chars().count()), moving.marker.is_somebody())
+        });
+        let room = marker::has_room(&wanted.collect::<Vec<_>>());
+        let names = names.into_iter().zip(room).map(|(name, has_room)| name.filter(|_| has_room));
         let mut drawn = Vec::new();
-        for (moving, &(x, y, radius)) in self.markers.iter().zip(circles) {
+        for ((moving, &(x, y, radius)), name) in self.markers.iter().zip(circles).zip(names) {
             let marker = &moving.marker;
             if x < -60. || y < -60. || x > size.0 + 60. || y > size.1 + 60. {
                 continue;
@@ -504,21 +515,16 @@ impl MapView {
                     )
                 });
             drawn.push(face.into_any_element());
-            let words = match &marker.looks {
-                Looks::Person { words, .. } if !is_small || people > 1 => Some(words),
-                Looks::Place { name, has_name: true, .. } => Some(name),
-                _ => None,
-            };
-            if let Some(words) = words {
+            if let Some(name) = name {
                 // Wider than any name, so that its middle is below the face.
                 let label = div()
                     .absolute()
                     .left(px(x - 90.))
-                    .top(px(y + radius + 3.))
+                    .top(px(y + radius + marker::BELOW))
                     .w(px(180.))
                     .flex()
                     .justify_center()
-                    .child(marker::label(words.clone(), cx));
+                    .child(marker::label(name, cx));
                 drawn.push(label.into_any_element());
             }
         }

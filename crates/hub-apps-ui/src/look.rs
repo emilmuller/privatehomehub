@@ -30,7 +30,7 @@ pub fn icon_of(area: &str) -> Icon {
     match area {
         "calendar" => Icon::Calendar,
         "files" => Icon::Photos,
-        "ai" => Icon::Sparkle,
+        "ai" => Icon::Assistant,
         "people" => Icon::People,
         _ => Icon::Link,
     }

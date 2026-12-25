@@ -46,8 +46,18 @@ pub fn apply(text: &str, seen: &Seen, change: &Edit) -> Result<Edited, String> {
         _ => "\n",
     };
     let text = without_numbers(&change.text);
+    let mut new: Vec<&str> = text.lines().collect();
+    // Some end every line with a break, and others mean an empty line with the last one. Those had one there before, or
+    // would change nothing otherwise.
+    let is_same = |(old, new): &(&&str, &str)| old.trim_end_matches(['\r', '\n']) == *new;
+    let is_all_same =
+        new.len() == range.len() && lines[range.clone()].iter().zip(new.iter().copied()).all(|pair| is_same(&pair));
+    let had_empty = lines[range.end - 1].trim().is_empty() && new.last().is_some_and(|last| !last.trim().is_empty());
+    if text.ends_with('\n') && (is_all_same || had_empty) {
+        new.push("");
+    }
     let mut out = lines[..range.start].concat();
-    out.extend(text.lines().flat_map(|line| [line, ending]));
+    out.extend(new.iter().flat_map(|line| [*line, ending]));
     out.extend(lines[range.end..].iter().copied());
     // The file ends the way it did.
     if range.end == lines.len() && !body.ends_with('\n') && !text.ends_with('\n') {
@@ -59,11 +69,10 @@ pub fn apply(text: &str, seen: &Seen, change: &Edit) -> Result<Edited, String> {
     }
 
     // Often the new lines begin or end with the old ones, and whoever means those does not mean the new ones.
-    let is_same = |(old, new): &(&&str, &str)| old.trim_end_matches(['\r', '\n']) == *new;
-    let count = text.lines().count();
-    let start = lines[range.clone()].iter().zip(text.lines()).take_while(is_same).count();
-    let (old_rest, new_rest) = (&lines[range.start + start..range.end], text.lines().skip(start).collect::<Vec<_>>());
-    let end = old_rest.iter().rev().zip(new_rest.into_iter().rev()).take_while(is_same).count();
+    let count = new.len();
+    let start = lines[range.clone()].iter().zip(new.iter().copied()).take_while(is_same).count();
+    let (old_rest, new_rest) = (&lines[range.start + start..range.end], &new[start..]);
+    let end = old_rest.iter().rev().zip(new_rest.iter().rev().copied()).take_while(is_same).count();
     let change = Hunk { gone: range.start + start..range.end - end, new: count - start - end };
 
     let new = range.start..range.start + count;

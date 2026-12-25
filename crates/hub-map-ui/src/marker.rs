@@ -247,6 +247,31 @@ pub fn label(words: SharedString, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
+/// How far below its marker a name is.
+pub const BELOW: f32 = 3.;
+
+/// Whether there is room for the name of each marker. The later ones lie on top of the others, so theirs count more. Each
+/// is its circle, how many letters its name has, and whether the name has to be there.
+pub fn has_room(all: &[((f32, f32, f32), usize, bool)]) -> Vec<bool> {
+    // Left, top, right and bottom.
+    let mut taken: Vec<[f32; 4]> = Vec::new();
+    let mut room = vec![false; all.len()];
+    for (place, &((x, y, radius), letters, must)) in all.iter().enumerate().rev() {
+        let (half, top) = (letters as f32 * 3.2 + 9., y + radius + BELOW);
+        let name = [x - half, top, x + half, top + 20.];
+        let covers =
+            |other: &[f32; 4]| other[0] < name[2] && name[0] < other[2] && other[1] < name[3] && name[1] < other[3];
+        room[place] = letters > 0 && (must || !taken.iter().any(covers));
+        if room[place] {
+            taken.push(name);
+        }
+        // The corners of a circle are empty.
+        let wide = radius * 0.85;
+        taken.push([x - wide, y - wide, x + wide, y + wide]);
+    }
+    room
+}
+
 /// Whoever is at the same place as others stands next to them, on their right. Circles are their middle and radius.
 pub fn beside(others: &[(f32, f32, f32)], (mut x, y, radius): (f32, f32, f32)) -> f32 {
     // They may cover a little of each other. Each step ends further right, so this ends.
@@ -261,6 +286,16 @@ pub fn beside(others: &[(f32, f32, f32)], (mut x, y, radius): (f32, f32, f32)) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_do_not_cover_each_other() {
+        let school = ((100., 100., 13.), 15, false);
+        let rose = |x, y| ((x, y, 23.), 4, true);
+        assert_eq!(has_room(&[school, rose(100., 300.)]), [true, true]);
+        assert_eq!(has_room(&[school, rose(120., 95.)]), [false, true]);
+        assert_eq!(has_room(&[school, ((110., 105., 13.), 10, false)]), [false, true]);
+        assert_eq!(has_room(&[school, ((100., 100., 25.), 0, false)]), [false, false]);
+    }
 
     #[test]
     fn those_at_the_same_place_stand_in_a_row() {

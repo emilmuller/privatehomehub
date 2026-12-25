@@ -18,6 +18,7 @@ use hub_home::{
 };
 use hub_plugins::Plugins;
 use hub_protocol::{
+    customize::{SPOTS, built_in, is_spot},
     house::Command,
     screens::{Dated, Doing, Glance, Look, Noticed},
 };
@@ -29,10 +30,11 @@ use sqlx::{Connection, PgConnection};
 use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
 
-use crate::{ScreenError, check};
+use crate::{Brings, ScreenError, check};
 
 /// People wait for it, so a screen that takes longer is broken.
 const LONGEST: Duration = Duration::from_secs(10);
+const TOO_LONG: &str = "It took too long";
 const LONGEST_STATEMENT: Duration = Duration::from_secs(5);
 const MEMORY: usize = 64 * 1024 * 1024;
 /// How many tabs are tried out before a screen is saved.
@@ -61,8 +63,21 @@ pub struct Viewer {
     pub zone: TimeZone,
 }
 
+/// A thing that a program adds something to, inside of a page of the apps.
+#[derive(Debug, Clone, PartialEq)]
+pub struct On {
+    /// The page, or the place in it.
+    pub spot: String,
+    /// What the program gets: `id`, `kind`, `name`, `day` and `place`, which says in which database it is.
+    pub thing: Value,
+}
+
 pub enum Task {
     Look,
+    /// Looks at what it adds there, after doing something if there is something to do.
+    Add(On, Option<Doing>),
+    /// Puts things right in the background.
+    Rule,
     Glance,
     /// What it puts into the calendar from the first to the last day, both included.
     Calendar(Date, Date),
@@ -88,6 +103,18 @@ pub struct Result {
     pub noticed: Vec<Noticed>,
     /// What the apps would leave out without a word. Only [`Task::Try`] looks for it.
     pub doubts: Vec<String>,
+    /// What it adds to things of the home, with words for what that is, for each of `looks`. Only for [`Task::Try`].
+    pub additions: Vec<Vec<(String, Look)>>,
+    /// Everything the program is for. Only for [`Task::Try`].
+    pub brings: Brings,
+    /// Whether [`Task::Rule`] had anything to put right.
+    pub has_changed: bool,
+}
+
+/// A program that runs into the limits may be fine, and only the computer was busy.
+fn trouble(problem: String) -> ScreenError {
+    let is_slow = problem == TOO_LONG || problem.contains("statement timeout");
+    if is_slow { ScreenError::Slow(problem) } else { ScreenError::Broken(problem) }
 }
 
 /// Runs it once.
@@ -98,32 +125,31 @@ pub async fn run(
     state: Map<String, Value>,
     task: Task,
 ) -> std::result::Result<Result, ScreenError> {
-    let now = Timestamp::now();
-    let about = json!({
-        "me": { "id": viewer.id, "name": viewer.name },
-        "today": now.to_zoned_datetime(viewer.zone.clone()).date().to_string(),
-        "now": now.to_string(),
-        "shared": reach.family.is_none(),
-        "state": state,
-    });
+    let about = about(viewer, reach.family.is_none(), &state);
     let task = Arc::new(task);
     let mut tries = 0;
     loop {
         tries += 1;
         match once(reach, code, &about, &task).await {
-            Err(Failure::Home(trouble)) if trouble.is_disconnect() && tries < TRIES => {}
-            Err(Failure::Home(trouble)) => {
-                let is_away = trouble.is_disconnect();
-                return Err(match trouble {
+            Err(Failure::Home(problem)) if problem.is_disconnect() && tries < TRIES => {}
+            Err(Failure::Home(problem)) => {
+                let is_away = problem.is_disconnect();
+                return Err(match problem {
                     // Nothing is wrong with the program.
                     Trouble::Home(error) => ScreenError::Home(error),
                     Trouble::Database(error) if is_away => ScreenError::Database(error),
-                    trouble => ScreenError::Broken(trouble.to_string()),
+                    other => trouble(other.to_string()),
                 });
             }
             Err(Failure::Refused(words)) => return Err(ScreenError::Refused(words)),
-            Err(Failure::Program(problem)) => return Err(ScreenError::Broken(problem)),
+            Err(Failure::Program(problem)) => return Err(trouble(problem)),
             Ok(Seen { refused: Some(words), .. }) => return Err(ScreenError::Refused(words)),
+            Ok(Seen { unshown: Some(problem), .. }) => {
+                return Err(match trouble(problem) {
+                    ScreenError::Broken(problem) => ScreenError::Unshown(problem),
+                    slow => slow,
+                });
+            }
             Ok(seen) => return check::read(seen, matches!(*task, Task::Try(_))),
         }
     }
@@ -158,10 +184,22 @@ pub struct Seen {
     pub behind: Vec<Value>,
     /// Events, photos and files that it shows and that are not there.
     pub missing: Vec<Uuid>,
+    /// What it adds to things of the home, for each of `looks`.
+    pub additions: Vec<Vec<(String, Value)>>,
+    pub brings: Brings,
+    pub has_changed: bool,
+    /// What somebody did went well, but showing how things are after it did not. Then nothing is kept of it.
+    pub unshown: Option<String>,
+}
+
+impl Task {
+    fn changes(&self) -> bool {
+        matches!(self, Self::Act(_) | Self::Try(_) | Self::Rule | Self::Add(_, Some(_)))
+    }
 }
 
 async fn once(reach: Reach<'_>, code: &str, about: &Value, task: &Arc<Task>) -> std::result::Result<Seen, Failure> {
-    let changes = matches!(**task, Task::Act(_) | Task::Try(_));
+    let changes = task.changes();
     let mut own = open(reach.own).await?;
     let mut family = match reach.family {
         Some(home) => Some(open(home).await?),
@@ -172,21 +210,93 @@ async fn once(reach: Reach<'_>, code: &str, about: &Value, task: &Arc<Task>) -> 
         Some(family) => Some(family.begin_with("begin read only").await?),
         None => None,
     };
+    let (seen, orders) = serve(&mut own_tx, family_tx.as_deref_mut(), reach.house, code, about, task).await?;
+    if changes && !matches!(**task, Task::Try(_)) && seen.refused.is_none() && seen.unshown.is_none() {
+        // First, because if a door is blocked nothing else should look as if it were open.
+        for (device, command) in orders {
+            let Some(house) = reach.house else { continue };
+            house.use_device(device, command, false).await.map_err(|error| Failure::Refused(error.to_string()))?;
+        }
+        own_tx.commit().await?;
+    }
+    Ok(seen)
+}
+
+/// Whether a program still works for whoever uses this connection to its database, with all that they have changed and not
+/// finished yet. Leaves everything as it was. The error says what is wrong.
+pub(crate) async fn still_works(
+    connection: &mut PgConnection,
+    reach: Reach<'_>,
+    code: &str,
+    viewer: &Viewer,
+) -> std::result::Result<(), ScreenError> {
+    let away = |trouble: Trouble| ScreenError::Slow(trouble.to_string());
+    let mut family = match reach.family {
+        Some(home) => Some(open(home).await.map_err(away)?),
+        None => None,
+    };
+    let mut family_tx = match &mut family {
+        Some(family) => Some(family.begin_with("begin read only").await?),
+        None => None,
+    };
+    let mut attempt = connection.begin().await?;
+    let task = Arc::new(Task::Try(vec![]));
+    let about = about(viewer, reach.family.is_none(), &Map::new());
+    let answer = serve(&mut attempt, family_tx.as_deref_mut(), reach.house, code, &about, &task).await;
+    attempt.rollback().await?;
+    match answer {
+        Ok((seen, _)) => check::read(seen, false).map(drop),
+        Err(Failure::Program(problem) | Failure::Refused(problem)) => Err(trouble(problem)),
+        Err(Failure::Home(Trouble::Database(error))) => Err(ScreenError::Database(error)),
+        Err(Failure::Home(problem)) => Err(trouble(problem.to_string())),
+    }
+}
+
+/// What the program knows from the start.
+fn about(viewer: &Viewer, shared: bool, state: &Map<String, Value>) -> Value {
+    let now = Timestamp::now();
+    json!({
+        // A rule for everyone runs for nobody in particular.
+        "me": (!viewer.id.is_nil()).then(|| json!({ "id": viewer.id, "name": viewer.name })),
+        "today": now.to_zoned_datetime(viewer.zone.clone()).date().to_string(),
+        "now": now.to_string(),
+        "shared": shared,
+        "state": state,
+    })
+}
+
+/// Runs the program on a thread of its own and answers its queries. Also says what it wants devices to do.
+async fn serve(
+    own: &mut PgConnection,
+    mut family: Option<&mut PgConnection>,
+    house: Option<&Plugins>,
+    code: &str,
+    about: &Value,
+    task: &Arc<Task>,
+) -> std::result::Result<(Seen, Vec<(Uuid, Command)>), Failure> {
+    let changes = task.changes();
+    let mut samples = Vec::new();
+    if matches!(**task, Task::Try(_)) {
+        samples = things_to_try(&mut *own, if family.is_some() { "private" } else { "home" }).await?;
+        if let Some(family) = family.as_deref_mut() {
+            samples.extend(things_to_try(family, "home").await?);
+        }
+    }
 
     let (queries, mut incoming) = mpsc::unbounded_channel::<Query>();
     // Tells the thread to give up when nobody waits for it any more.
     let abandoned = Arc::new(AtomicBool::new(false));
     let _abandon = SetOnDrop(abandoned.clone());
     let (code, about, given) = (code.to_owned(), about.to_string(), task.clone());
-    let mut program = tokio::task::spawn_blocking(move || execute(&code, &about, &given, queries, abandoned));
+    let mut program = tokio::task::spawn_blocking(move || execute(&code, &about, &given, &samples, queries, abandoned));
     let mut lost = None;
     let mut orders = Vec::new();
     let result = loop {
         tokio::select! {
             Some(query) = incoming.recv() => {
                 if query.place == "device" {
-                    let order = if changes { order(reach.house, &query.input).await } else {
-                        Err("A screen can only use devices inside an action".into())
+                    let order = if changes { order(house, &query.input).await } else {
+                        Err("A screen can only use devices inside an action or a rule".into())
                     };
                     let _ = query.reply.send(order.map(|order| {
                         orders.push(order);
@@ -194,13 +304,11 @@ async fn once(reach: Reach<'_>, code: &str, about: &Value, task: &Arc<Task>) -> 
                     }));
                     continue;
                 }
-                let connection = match query.place.as_str() {
-                    "own" => Some(&mut *own_tx),
-                    _ => family_tx.as_deref_mut(),
-                };
-                let answer = match connection {
-                    Some(connection) => answer(connection, &query.input).await,
-                    None => Err(Trouble::Other("A shared screen only has sql, which works with the home database".into())),
+                let answer = match (query.place.as_str(), family.as_deref_mut()) {
+                    ("changes", _) => changed_rows(&mut *own).await,
+                    ("own", _) => answer(&mut *own, &query.input).await,
+                    (_, Some(family)) => answer(family, &query.input).await,
+                    _ => Err(Trouble::Other("A shared screen only has sql, which works with the home database".into())),
                 };
                 let answer = answer.map_err(|trouble| {
                     let words = trouble.to_string();
@@ -219,28 +327,55 @@ async fn once(reach: Reach<'_>, code: &str, about: &Value, task: &Arc<Task>) -> 
     }
     let mut seen = result.map_err(|error| Failure::Program(error.to_string()))?.map_err(Failure::Program)?;
     if matches!(**task, Task::Try(_)) {
+        let mut waits_for = seen.brings.rules.as_ref().map(|rules| rules.when.clone()).unwrap_or_default();
+        for connection in std::iter::once(&mut *own).chain(family.as_deref_mut()) {
+            if waits_for.is_empty() {
+                break;
+            }
+            let query = "select tablename::text from pg_tables where schemaname = 'public' and tablename = any($1)";
+            let there: Vec<String> = sqlx::query_scalar(query).bind(&waits_for).fetch_all(connection).await?;
+            waits_for.retain(|table| !there.contains(table));
+        }
+        if let Some(table) = waits_for.first() {
+            return Err(Failure::Program(format!("rules: there is no table called “{table}” to wait for")));
+        }
         let mut things = Vec::new();
-        seen.looks.iter().chain(&seen.behind).for_each(|look| referred_to(&look["parts"], &mut things));
-        for connection in std::iter::once(&mut *own_tx).chain(family_tx.as_deref_mut()) {
+        let added = seen.additions.iter().flatten().map(|(_, look)| look);
+        seen.looks.iter().chain(&seen.behind).chain(added).for_each(|look| referred_to(&look["parts"], &mut things));
+        for connection in std::iter::once(own).chain(family) {
             if things.is_empty() {
                 break;
             }
             // The AI can reshape these databases, and then this cannot tell.
             let there = sqlx::query_scalar("select id from entities where id = any($1)").bind(&things);
-            let Ok(there) = there.fetch_all(connection).await else { return Ok(seen) };
+            let Ok(there) = there.fetch_all(connection).await else { return Ok((seen, orders)) };
             things.retain(|id: &Uuid| !there.contains(id));
         }
         seen.missing = things;
     }
-    if matches!(**task, Task::Act(_)) && seen.refused.is_none() {
-        // First, because if a door is blocked nothing else should look as if it were open.
-        for (device, command) in orders {
-            let Some(house) = reach.house else { continue };
-            house.use_device(device, command, false).await.map_err(|error| Failure::Refused(error.to_string()))?;
-        }
-        own_tx.commit().await?;
+    Ok((seen, orders))
+}
+
+/// A few of the newest things of every kind that a program can add something to.
+async fn things_to_try(connection: &mut PgConnection, place: &str) -> std::result::Result<Vec<On>, Trouble> {
+    const SOME: &str = "select id, name from entities where kind = $1 order by id desc limit 2";
+    let mut found = Vec::new();
+    for spot in SPOTS {
+        let things: Vec<(Uuid, String)> = sqlx::query_as(SOME).bind(spot.kind).fetch_all(&mut *connection).await?;
+        found.extend(things.into_iter().map(|(id, name)| On {
+            spot: spot.id.into(),
+            thing: json!({ "id": id, "kind": spot.kind, "name": name, "day": null, "place": place }),
+        }));
     }
-    Ok(seen)
+    Ok(found)
+}
+
+/// How many rows were written since the beginning of the transaction.
+async fn changed_rows(connection: &mut PgConnection) -> std::result::Result<String, Trouble> {
+    const COUNT: &str =
+        "select coalesce(sum(n_tup_ins + n_tup_upd + n_tup_del), 0)::bigint from pg_stat_xact_user_tables";
+    let count: i64 = sqlx::query_scalar(COUNT).fetch_one(connection).await?;
+    Ok(count.to_string())
 }
 
 /// Something for a device to do, once the program is through. Says right away if it cannot.
@@ -371,6 +506,7 @@ fn execute(
     code: &str,
     about: &str,
     task: &Task,
+    samples: &[On],
     queries: mpsc::UnboundedSender<Query>,
     abandoned: Arc<AtomicBool>,
 ) -> std::result::Result<Seen, String> {
@@ -382,9 +518,10 @@ fn execute(
         started.elapsed() > LONGEST || abandoned.load(Ordering::Relaxed)
     })));
     let context = Context::full(&runtime).map_err(|error| error.to_string())?;
-    let result = context.with(|ctx| start(&ctx, code, about, task, queries).catch(&ctx).map_err(|e| e.to_string()));
+    let result =
+        context.with(|ctx| start(&ctx, code, about, task, samples, queries).catch(&ctx).map_err(|e| e.to_string()));
     match result {
-        Err(_) if started.elapsed() > LONGEST => Err("It took too long".into()),
+        Err(_) if started.elapsed() > LONGEST => Err(TOO_LONG.into()),
         other => other,
     }
 }
@@ -394,6 +531,7 @@ fn start<'js>(
     code: &str,
     about: &str,
     task: &Task,
+    samples: &[On],
     queries: mpsc::UnboundedSender<Query>,
 ) -> rquickjs::Result<Seen> {
     let call = move |ctx: Ctx<'js>, place: String, input: String| -> rquickjs::Result<String> {
@@ -410,7 +548,12 @@ fn start<'js>(
     evaluate::<()>(ctx, "hub", &format!("__hub.begin({about})"))?;
     evaluate::<()>(ctx, "screen", &complete(code))?;
 
+    let no = |problem: &str| Exception::throw_message(ctx, problem);
+    let has_page: bool = evaluate(ctx, "hub", "typeof view === 'function'")?;
     let look = || -> rquickjs::Result<Value> {
+        if !has_page {
+            return Ok(json!({ "parts": [], "state": {} }));
+        }
         let seen: String = evaluate(ctx, "hub", "__hub.view(view)")?;
         Ok(serde_json::from_str(&seen).unwrap_or_default())
     };
@@ -429,8 +572,30 @@ fn start<'js>(
         let noticed: String = evaluate(ctx, "hub", "typeof notices === 'function' ? __hub.notices(notices) : 'null'")?;
         Ok(serde_json::from_str(&noticed).ok().filter(|noticed: &Value| !noticed.is_null()))
     };
+    let add = |on: &On| -> rquickjs::Result<Value> {
+        let (spot, thing) = (json!(on.spot), &on.thing);
+        let ask = format!("__hub.add(typeof adds === 'undefined' ? null : adds, {spot}, {thing})");
+        let seen: String = evaluate(ctx, "hub", &ask)?;
+        Ok(serde_json::from_str(&seen).unwrap_or_default())
+    };
+    let rule = || evaluate::<()>(ctx, "hub", "__hub.rule(typeof rules === 'undefined' ? null : rules)");
+    let changed = || evaluate::<f64>(ctx, "hub", "__hub.changes()");
     let mut seen = Seen::default();
     match task {
+        Task::Look if !has_page => return Err(no("It has no page of its own")),
+        Task::Rule => {
+            rule()?;
+            seen.has_changed = changed()? > 0.;
+        }
+        Task::Add(on, doing) => {
+            if let Some(doing) = doing {
+                let answer = act(doing)?;
+                (seen.said, seen.refused) = (answer.said, answer.refused);
+            }
+            if seen.refused.is_none() {
+                seen.show(ctx, doing.is_some(), add(on))?;
+            }
+        }
         Task::Calendar(from, to) => seen.dated = calendar(*from, *to)?,
         Task::Notices => seen.noticed = notices()?,
         Task::Look => seen.looks.push(look()?),
@@ -442,18 +607,32 @@ fn start<'js>(
             let answer = act(doing)?;
             (seen.said, seen.refused) = (answer.said, answer.refused);
             if seen.refused.is_none() {
-                seen.looks.push(look()?);
+                seen.show(ctx, true, look())?;
             }
         }
         Task::Try(all) => {
+            let brings: String = evaluate(ctx, "hub", BRINGS)?;
+            seen.brings = serde_json::from_str(&brings).map_err(|error| no(&format!("rules: {error}")))?;
+            makes_sense(&seen.brings).map_err(|problem| no(&problem))?;
+            let places = places_of(&seen.brings, samples);
+            let added = || -> rquickjs::Result<Vec<(String, Value)>> {
+                let one = |(words, on): &(String, On)| match add(on).catch(ctx) {
+                    Ok(look) => Ok((words.clone(), look)),
+                    Err(error) => Err(no(&format!("What it adds to {words}: {error}"))),
+                };
+                places.iter().map(one).collect()
+            };
             seen.looks.push(look()?);
+            seen.additions.push(added()?);
             for Attempt { doing, on } in all {
                 let mut doing = doing.clone();
                 if let Some(words) = on {
-                    let shown = seen.looks.last().and_then(|look| passed_on(&look["parts"], &doing.action, words));
+                    let last = seen.additions.last().into_iter().flatten().map(|(_, look)| look);
+                    let mut shown = seen.looks.last().into_iter().chain(last);
+                    let shown = shown.find_map(|look| passed_on(&look["parts"], &doing.action, words));
                     let Some(with) = shown else {
                         let text = format!("Nothing with “{words}” on the screen offers the action {}", doing.action);
-                        return Err(Exception::throw_message(ctx, &text));
+                        return Err(no(&text));
                     };
                     doing.values = std::mem::replace(&mut doing.with, with);
                 }
@@ -461,6 +640,19 @@ fn start<'js>(
                 let mut after = look()?;
                 after["say"] = json!(answer.said.or(answer.refused));
                 seen.looks.push(after);
+                seen.additions.push(added()?);
+            }
+            if seen.brings.rules.is_some() {
+                rule()?;
+                let once = changed()?;
+                rule()?;
+                let twice = changed()? - once;
+                if twice > 0. {
+                    return Err(no(&format!(
+                        "rules: running it a second time changed {twice} rows again, so it would never come to an end. \
+                         Change only what is not right yet, for example with a where that leaves out what is done"
+                    )));
+                }
             }
             let mut tabs = Vec::new();
             choices(&seen.looks[0]["parts"], &mut tabs);
@@ -482,11 +674,75 @@ fn start<'js>(
     Ok(seen)
 }
 
+impl Seen {
+    /// Keeps a look. If somebody has done something just before, it is told apart what of the two went wrong.
+    fn show<'js>(&mut self, ctx: &Ctx<'js>, acted: bool, look: rquickjs::Result<Value>) -> rquickjs::Result<()> {
+        if !acted {
+            self.looks.push(look?);
+            return Ok(());
+        }
+        match look.catch(ctx) {
+            Ok(look) => self.looks.push(look),
+            Err(error) => self.unshown = Some(error.to_string()),
+        }
+        Ok(())
+    }
+}
+
+/// Asks a program for everything it is for.
+const BRINGS: &str = "__hub.brings({
+    page: typeof view === 'function', glance: typeof glance === 'function', calendar: typeof calendar === 'function',
+    notices: typeof notices === 'function',
+}, typeof adds === 'undefined' ? null : adds, typeof replaces === 'undefined' ? null : replaces,
+    typeof rules === 'undefined' ? null : rules)";
+
+fn makes_sense(brings: &Brings) -> std::result::Result<(), String> {
+    let all = || {
+        let pages = hub_protocol::customize::PAGES.iter().map(|page| page.id);
+        pages.chain(SPOTS.iter().map(|spot| spot.id)).collect::<Vec<_>>().join(", ")
+    };
+    if let Some(unknown) = brings.adds.iter().find(|spot| !is_spot(spot)) {
+        return Err(format!("adds: there is no place called “{unknown}”. There are {}", all()));
+    }
+    if let Some(page) = &brings.replaces {
+        if built_in(page).is_none() {
+            return Err(format!("replaces: there is no page called “{page}”"));
+        }
+        if !brings.page {
+            return Err("replaces: it needs a view, which is what people see there instead".into());
+        }
+    }
+    if brings.rules.as_ref().is_some_and(|rules| rules.when.is_empty() && rules.every.is_none()) {
+        return Err("rules: say with when or every when it has to run".into());
+    }
+    if !brings.page && brings.adds.is_empty() && brings.rules.is_none() {
+        return Err("It needs a view, adds or rules. Otherwise nobody gets anything from it".into());
+    }
+    Ok(())
+}
+
+/// Where to try what a program adds, in words for the AI.
+fn places_of(brings: &Brings, samples: &[On]) -> Vec<(String, On)> {
+    let mut places = Vec::new();
+    for spot in &brings.adds {
+        if let Some(page) = built_in(spot) {
+            let on = On { spot: spot.clone(), thing: json!({}) };
+            places.push((format!("the page {}", page.name), on));
+        }
+        let things = samples.iter().filter(|on| on.spot == *spot);
+        places.extend(things.map(|on| {
+            let what = |key: &str| on.thing[key].as_str().unwrap_or_default();
+            (format!("the {} “{}”", what("kind"), what("name")), on.clone())
+        }));
+    }
+    places
+}
+
 /// Something small can also be only what there is to see, without a function around it.
 fn complete(code: &str) -> Cow<'_, str> {
     let has_view =
         code.contains("function view") || code.split("view").skip(1).any(|rest| rest.trim_start().starts_with('='));
-    if has_view {
+    if has_view || crate::defines(code, "adds") || crate::defines(code, "rules") {
         return code.into();
     }
     let is_statement = ["const ", "let ", "var ", "return ", "if ", "function "];
@@ -582,7 +838,7 @@ mod tests {
         });
         let about = r#"{"me":{"name":"Emil"},"today":"2026-12-24","state":{"tab":"a"}}"#;
         let doing = Doing { action: "say".into(), with: Map::new(), values: Map::new() };
-        execute(code, about, &Task::Try(vec![Attempt { doing, on: None }]), queries, Arc::default())
+        execute(code, about, &Task::Try(vec![Attempt { doing, on: None }]), &[], queries, Arc::default())
             .map(|seen| seen.looks)
     }
 
@@ -608,7 +864,7 @@ mod tests {
         let code = "const view = () => []; const actions = { move() {} };
             function calendar(from, to) { return [null, [{ title: from, day: to, time: '17:00', move: 'move' }]] }";
         let task = Task::Calendar("2026-12-01".parse().unwrap(), "2026-12-31".parse().unwrap());
-        let seen = execute(code, "{}", &task, mpsc::unbounded_channel().0, Arc::default()).unwrap();
+        let seen = execute(code, "{}", &task, &[], mpsc::unbounded_channel().0, Arc::default()).unwrap();
         let dated = check::read(seen, false).unwrap().dated;
         assert_eq!((dated[0].item.title.as_str(), dated[0].day.to_string()), ("2026-12-01", "2026-12-31".into()));
         assert!(dated[0].time.is_some_and(|time| time.hour() == 17) && dated[0].to_move.is_some());
@@ -617,7 +873,7 @@ mod tests {
     #[test]
     fn small_ones_need_no_function() {
         let title = |code: &str| {
-            let seen = execute(code, "{}", &Task::Look, mpsc::unbounded_channel().0, Arc::default()).unwrap();
+            let seen = execute(code, "{}", &Task::Look, &[], mpsc::unbounded_channel().0, Arc::default()).unwrap();
             seen.looks[0]["parts"]
                 .as_array()
                 .unwrap()

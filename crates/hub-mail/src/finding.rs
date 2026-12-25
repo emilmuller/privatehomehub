@@ -43,6 +43,7 @@ fn thing(mail: MailRow, is_hidden: bool) -> Thing {
         parts: parts.into_iter().filter(|part: &Part| !part.text.is_empty()).collect(),
         at: Some(mail.at.to_jiff()),
         labels: labels.into_iter().filter(|(has, _)| *has).map(|(_, label)| label.into()).collect(),
+        with: vec![mail.mailbox],
     }
 }
 

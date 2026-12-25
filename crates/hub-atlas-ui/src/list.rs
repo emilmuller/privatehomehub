@@ -8,8 +8,8 @@ use hub_calendar_ui::{open_event, when};
 use hub_client::protocol::{MapPlace, calendar::Audience};
 use hub_map::Spot;
 use hub_ui::{
-    ActiveStyle, Button, Edge, Field, Icon, Kind, Notice, Picked, StyledText, Tone, menu, progress_ring, region, side,
-    side_heading, side_item, side_title, switch,
+    ActiveStyle, Button, Edge, Field, Icon, Kind, Notice, Picked, Side, StyledText, Tone, menu, progress_ring, region,
+    side, side_heading, side_item, side_title, switch,
 };
 use jiff::ZonedDateTime;
 
@@ -22,7 +22,7 @@ use crate::{
 const LIST: &str = "map-list";
 
 impl MapPage {
-    pub(crate) fn list(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn list(&self, window: &Window, cx: &mut Context<Self>) -> Side {
         let is_searching = self.found.is_some() || self.searching.is_some();
         let below = match (&self.directions, &self.shown) {
             _ if is_searching => self.results(cx),
@@ -60,7 +60,7 @@ impl MapPage {
                     .children(trouble)
                     .child(below),
             );
-        side(LIST, Edge::Left, WIDTH, content, cx).into_any_element()
+        side(LIST, Edge::Left, WIDTH, content, cx)
     }
 
     fn results(&self, cx: &mut Context<Self>) -> AnyElement {
