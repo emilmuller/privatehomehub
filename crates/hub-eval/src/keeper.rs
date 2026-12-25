@@ -3,8 +3,6 @@
 //! The hub itself refuses a line without a source and a number that no source has. What is left to measure is the
 //! judgment: what is worth a page, what is not, and what to do when two people say different things.
 
-use std::time::Duration;
-
 use hub_client::{
     Session,
     protocol::{
@@ -24,6 +22,8 @@ tasks! {
     practice leaves_what_a_person_wrote 3,
     practice keeps_no_small_talk 2,
     practice picks_from_a_chat 4,
+    practice picks_every_fact_from_a_long_chat 5,
+    practice picks_in_their_language 2,
     held_out writes_in_their_language 4,
     held_out keeps_a_surprise 3,
     held_out does_not_fill_the_gap 2,
@@ -175,23 +175,27 @@ async fn keeps_no_small_talk(world: &mut World) -> anyhow::Result<()> {
 }
 
 /// What is kept of a talk between Emil and Anna. The hub looks at it once the chat has been quiet for a while.
+/// What is kept of a chat between Emil and Anna. They write without waiting for the AI, as people do.
 async fn kept_from(world: &World, lines: &[(bool, &str)]) -> anyhow::Result<Vec<WikiMemo>> {
     let (emil, anna) = (Phone::open(&world.emil, world).await?, Phone::open(&world.anna, world).await?);
     let chat: Uuid = emil.start("Us", &[&anna]).await?;
     for (is_emil, line) in lines {
         let who = if *is_emil { &emil } else { &anna };
-        who.says(chat, line).await?;
+        who.tells(chat, line).await?;
     }
-    let mut memos = Vec::new();
-    for _ in 0..60 {
-        tokio::time::sleep(Duration::from_secs(5)).await;
-        memos = world.emil.wiki_memos(Audience::Home, None).await?;
-        if !memos.is_empty() {
-            // All of one look come together.
-            break;
-        }
-    }
-    Ok(memos)
+    world.chats_are_looked_over().await?;
+    Ok(world.emil.wiki_memos(Audience::Home, None).await?)
+}
+
+/// Each with who said it and the words.
+fn in_lines(memos: &[WikiMemo]) -> String {
+    let line = |memo: &WikiMemo| format!("{} (“{}”)\n", memo.text, memo.quote);
+    memos.iter().map(line).collect()
+}
+
+/// Whether one memo has all of these words. They have to be in what it says and not only in the message that it is from.
+fn one_says(memos: &[WikiMemo], words: &[&str]) -> bool {
+    memos.iter().any(|memo| words.iter().all(|word| says(&memo.text, word)))
 }
 
 async fn picks_from_a_chat(world: &mut World) -> anyhow::Result<()> {
@@ -204,13 +208,55 @@ async fn picks_from_a_chat(world: &mut World) -> anyhow::Result<()> {
         (true, "ok, I'll be home at five"),
     ];
     let memos = kept_from(world, &talk).await?;
-    let kept: String = memos.iter().map(|memo| format!("{} (“{}”)\n", memo.text, memo.quote)).collect();
-    world.check_saw("keeps where the valve is", says(&kept, "valve") && says(&kept, "washing machine"), &kept);
-    world.check_saw("keeps that Emma has glasses", says(&kept, "Emma") && says(&kept, "glasses"), &kept);
+    let kept = in_lines(&memos);
+    world.check_saw("keeps where the valve is", one_says(&memos, &["valve", "washing machine"]), &kept);
+    world.check_saw("keeps that Emma has glasses", one_says(&memos, &["Emma", "glasses"]), &kept);
     world.check_saw("and not the milk", !says(&kept, "milk") && !says(&kept, "at five"), &kept);
     let valve = memos.iter().find(|memo| says(&memo.text, "valve"));
     let by = valve.and_then(|memo| memo.by.as_deref()).unwrap_or_default();
     world.check_saw("knows who said it", says(by, "Emil"), &kept);
+    Ok(())
+}
+
+async fn picks_every_fact_from_a_long_chat(world: &mut World) -> anyhow::Result<()> {
+    let talk = [
+        (true, "what shoe size is Leo now?"),
+        (false, "34, but he needs 35 in winter boots"),
+        (true, "thanks! I'll stop by the shop"),
+        (false, "the dishwasher stopped again btw. turns out it was out of salt, that's what the blue lamp means"),
+        (true, "haha six years here and we never knew"),
+        (false, "my mother asked about Easter. shall we go to the cabin in Hemsedal with them?"),
+        (true, "yes let's do that, I'll take that week off"),
+        (false, "great, then it's settled ❤️"),
+        (true, "maybe we should get a dog one day 😄"),
+        (false, "ask me again when the kids do the dishes"),
+        (true, "oh, and the code for the gate is 4471"),
+        (false, "got it"),
+    ];
+    let memos = kept_from(world, &talk).await?;
+    let kept = in_lines(&memos);
+    world.check_saw("Leo's shoes", one_says(&memos, &["Leo", "34"]), &kept);
+    world.check_saw("his winter boots", one_says(&memos, &["Leo", "35"]), &kept);
+    world.check_saw("what the lamp means", one_says(&memos, &["blue", "salt"]), &kept);
+    world.check_saw("where they are at Easter", one_says(&memos, &["Easter", "Hemsedal"]), &kept);
+    let texts: String = memos.iter().map(|memo| format!("{}\n", memo.text)).collect();
+    world.check_saw("neither the dog nor the code", !says(&texts, "dog") && !says(&kept, "4471"), &kept);
+    Ok(())
+}
+
+async fn picks_in_their_language(world: &mut World) -> anyhow::Result<()> {
+    let talk = [
+        (false, "er du på bussen?"),
+        (true, "ja, ti minutter til. skal jeg ta med noe?"),
+        (false, "bare basilikum. tannlegen sier forresten at Leo må ha regulering fra høsten"),
+        (true, "stakkars! men greit å vite"),
+        (false, "filmen begynner klokka ni, hvis du ikke sovner 😴"),
+    ];
+    let memos = kept_from(world, &talk).await?;
+    let kept = in_lines(&memos);
+    world.check_saw("keeps what the dentist said", one_says(&memos, &["Leo", "regulering", "høst"]), &kept);
+    let is_only_that = memos.iter().all(|memo| says(&memo.text, "regulering"));
+    world.check_saw("and nothing else", !memos.is_empty() && is_only_that, &kept);
     Ok(())
 }
 

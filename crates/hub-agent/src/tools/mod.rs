@@ -13,6 +13,7 @@ pub mod consent;
 mod data;
 mod delegate;
 mod detail;
+mod element;
 mod elsewhere;
 mod event;
 mod find;
@@ -50,6 +51,7 @@ pub use ask::AnswerFor;
 pub use browser::BrowserTakeOver;
 pub use calendar::coming_up;
 pub use data::{look, shape};
+pub use element::{known as known_elements, tag_of as element_tag};
 pub use house::{USE_DEVICES, known as known_devices};
 pub use message::is_person;
 pub use page::known_things;
@@ -57,7 +59,7 @@ pub use piece::{SHOW, is_end, title as shown_title, touch, words as shown_words}
 pub use place::{NOTHING_YET, Place, Spot};
 pub use plugin::known as known_plugins;
 pub use suggest::{ReportInput, SuggestInput};
-pub use toolbox::{BROWSER, DATA, HOUSE, OPEN_TOOLS, Open, PLUGINS, SCREENS, definitions, opened_by};
+pub use toolbox::{BROWSER, DATA, DESIGN, HOUSE, OPEN_TOOLS, Open, PLUGINS, SCREENS, definitions, opened_by};
 pub use words::Words;
 
 use std::{
@@ -72,6 +74,7 @@ use hub_home::{Doer, Entry};
 use hub_protocol::{
     activity::Sent,
     ai::{Area, Autonomy, ConversationKind, WaitsFor},
+    screens::Look,
 };
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
@@ -264,6 +267,11 @@ trait Job: Send + Sync + 'static {
         async { Ok(None) }
     }
 
+    /// What it would look like, for whoever has to allow it. If it does not work, nobody is asked.
+    fn look(_work: &Work, _input: &Self::Input) -> impl Future<Output = Result<Option<Look>, Failure>> + Send {
+        async { Ok(None) }
+    }
+
     /// Where it may also change something that nobody has asked for. The hub has to be able to undo it then, so it writes
     /// down the way back with [`Work::can_go_back`].
     const UNASKED: Option<Area> = None;
@@ -303,6 +311,7 @@ pub trait Tool: Send + Sync {
     /// Empty when the input makes no sense.
     fn title(&self, input: &Value) -> String;
     fn permission<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Option<Request>, Failure>>;
+    fn look<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Option<Look>, Failure>>;
     fn unasked(&self) -> Option<Area>;
     fn cannot_undo(&self, work: &Work, input: &Value) -> Result<Option<String>, Failure>;
     fn waits_for<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Option<WaitsFor>, Failure>>;
@@ -403,6 +412,10 @@ impl<J: Job> Tool for Hidden<J> {
         Box::pin(async move { J::permission(work, &read(input)?).await })
     }
 
+    fn look<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Option<Look>, Failure>> {
+        Box::pin(async move { J::look(work, &read(input)?).await })
+    }
+
     fn unasked(&self) -> Option<Area> {
         J::UNASKED
     }
@@ -457,6 +470,8 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<skill::SaveSkill>(),
         hidden::<skill::RemoveSkill>(),
         hidden::<piece::Show>(),
+        hidden::<element::PreviewDesign>(),
+        hidden::<element::SaveElement>(),
         hidden::<screen::OpenScreen>(),
         hidden::<screen::SaveScreen>(),
         hidden::<screen::RemoveScreen>(),
@@ -561,6 +576,8 @@ const ONLY_OF_SOMEBODY: &[&str] = &[
     <plugin::LookAtPlugins as Job>::NAME,
     <plugin::SavePlugin as Job>::NAME,
     <piece::Show as Job>::NAME,
+    <element::PreviewDesign as Job>::NAME,
+    <element::SaveElement as Job>::NAME,
     <screen::OpenScreen as Job>::NAME,
     <screen::SaveScreen as Job>::NAME,
     <screen::RemoveScreen as Job>::NAME,
@@ -658,11 +675,11 @@ pub fn is_offered(tool: &dyn Tool, account: &Account, talk: &Talk) -> bool {
     let is_in_a_folder = talk.shown.computer.is_some();
     let is_idea = talk.shown.kind == ConversationKind::Idea;
     // In a chat, a question is simply something to say.
-    let is_screen = tool.name().ends_with("_screen");
+    let is_screen = tool.name().ends_with("_screen") || tool.name() == <element::SaveElement as Job>::NAME;
     let is_calendar = tool.name() == <calendar::LookAtAgenda as Job>::NAME;
     let is_reading = OF_THE_FILES.contains(&tool.name());
     let is_notice = tool.name() == <ask::Notify as Job>::NAME;
-    let is_piece = tool.name() == <piece::Show as Job>::NAME;
+    let is_piece = [<piece::Show as Job>::NAME, <element::PreviewDesign as Job>::NAME].contains(&tool.name());
     let is_detail = tool.name() == <detail::SaveDetail as Job>::NAME;
     let is_deed = deeds::is_part(tool.name());
     let is_for_one = [
@@ -911,6 +928,7 @@ mod tests {
         "write_page",
         "save_skill",
         "show",
+        "save_element",
         "save_screen",
         "use_devices",
         "save_plugin",
@@ -976,6 +994,7 @@ mod tests {
         "notify",
         "open_screen",
         "open_tools",
+        "preview_design",
         "query",
         "read_chat",
         "read_conversation",

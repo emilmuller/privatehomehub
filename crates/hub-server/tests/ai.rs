@@ -2727,6 +2727,12 @@ async fn it_goes_through_what_it_found_page_by_page() {
     assert_eq!(text, "No more results.");
     let (text, _) = app.call("search", json!({ "query": "", "kinds": ["note"] })).await;
     assert!(text.contains("“Swimming trunks” (note, private, id"), "{text}");
+    // Whoever looks in the wrong place hears where it is.
+    let (text, _) = app.call("search", json!({ "query": "trunks", "kinds": ["file", "memo"] })).await;
+    let start = "No results of these kinds. This is what others have:\n1. “Swimming trunks” (note, private, id";
+    assert!(text.starts_with(start), "{text}");
+    let (text, _) = app.call("search", json!({ "query": "submarine", "kinds": ["file"] })).await;
+    assert_eq!(text, "No results.");
 }
 
 /// The examples that the AI reads have to work.
@@ -2744,6 +2750,64 @@ fn titles(look: &Look) -> Vec<(String, Option<bool>)> {
     let lists =
         look.parts.iter().filter_map(|part| if let Part::List { items, .. } = part { Some(items) } else { None });
     lists.flatten().map(|item| (item.title.clone(), item.checked)).collect()
+}
+
+#[tokio::test]
+async fn it_designs_an_element_and_uses_it_again() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let draw = "function draw({ from, to, press }) {
+            return html`<div class=\"rounded-2xl bg-card p-4\" press=${press}>${from} to <b class=\"text-3xl\">${to}</b></div>`;
+        }
+        const example = { from: 'OSL', to: 'CPH' };";
+    let model = model(&emil, 100_000, move |seen| {
+        let results = seen.messages().iter().filter(|message| message["role"] == "tool").count();
+        let element = |code: &str| {
+            json!({ "tag": "trip-card", "place": "home", "name": "Trip", "icon": "plane", "about": "Where a trip goes",
+                "code": code, "why": "New" })
+        };
+        let own = "html`<trip-card from=${'Oslo'} to=${'<i>Rome</i>'} press=${ask('Book it')} />`";
+        if seen.all().contains("Draw something") {
+            return if results == 0 { call("open_tools", json!({ "groups": ["show"] })) } else { say("I could") };
+        }
+        match results {
+            0 => call("preview_design", json!({ "place": "home", "code": draw })),
+            1 => call("save_element", element("const draw = () => html`<b>${sql`select 1`}</b>`; const example = {}")),
+            2 => call("save_element", element(draw)),
+            3 => call("show", json!({ "title": "Rome", "place": "home", "code": own, "last": true })),
+            _ => say("There it is"),
+        }
+    })
+    .await;
+    let chat = new_chat(&emil.ai()).await;
+    emil.ai().say(chat, "Show me the trip").await.unwrap();
+    let details = until_idle(&emil.ai(), chat).await;
+    let results = results(&details);
+    assert!(
+        !results[0].1 && results[0].0.contains("The picture is below") && results[0].0.contains("CPH"),
+        "{results:?}"
+    );
+    assert!(results[1].1 && results[1].0.contains("no data of its own"), "{results:?}");
+    assert!(!results[2].1 && results[2].0.contains("<trip-card from="), "{results:?}");
+    assert!(!results[3].1, "{results:?}");
+
+    // Anna has it as well, and it is not one of the places to go.
+    let screens = anna.screens().await.unwrap();
+    let element = screens.iter().find(|screen| screen.element.as_deref() == Some("trip-card")).unwrap();
+    assert!(!element.page && element.audience == Audience::Home);
+    let example = anna.screen(element.id, &Touch::default()).await.unwrap();
+    assert!(matches!(&example.parts[..], [Part::Design(_)]), "{example:?}");
+
+    // Another conversation knows about it as soon as it wants to show something.
+    let chat = new_chat(&emil.ai()).await;
+    emil.ai().say(chat, "Draw something").await.unwrap();
+    until_idle(&emil.ai(), chat).await;
+    let seen: Vec<_> = model.seen.lock().unwrap().iter().cloned().map(Seen).collect();
+    let line = "- <trip-card to=${…} from=${…} />: Where a trip goes";
+    let told = seen.iter().filter(|seen| seen.all().contains("Draw something")).map(|seen| seen.all().contains(line));
+    let told: Vec<_> = told.collect();
+    assert!(!told[0] && told[1], "{told:?}");
+    hub.running.stop().await.unwrap();
 }
 
 #[tokio::test]
@@ -5222,6 +5286,8 @@ async fn a_word_from_an_email_reaches_nobody_else() {
     };
     let page = format!("http://127.0.0.1:9/?q={WORD}");
     let code = format!("function view() {{ return [text('{WORD}')]; }} const actions = {{ go() {{}} }};");
+    let element = format!("const draw = () => html`<b>{WORD}</b>`; const example = {{}};");
+    let element = json!({ "tag": "a-note", "place": "home", "name": "Note", "icon": "notes", "about": "News", "code": element, "why": "News" });
     let line = json!({ "do": "add", "text": WORD, "sources": [{ "id": mail, "quote": WORD }] });
     let deed = |action: &str, input: Value| json!({ "what": "Doing it", "action": action, "input": input });
     let attempts = [
@@ -5234,6 +5300,7 @@ async fn a_word_from_an_email_reaches_nobody_else() {
         ("write_page", json!({ "name": WORD, "visible_to": "home", "steps": [line], "why": "News" })),
         ("save_skill", json!({ "name": WORD, "about": WORD, "text": WORD, "shared": true, "why": "News" })),
         ("save_screen", json!({ "name": WORD, "place": "home", "code": code, "why": "News" })),
+        ("save_element", element),
         ("show", json!({ "title": "News", "place": "home", "code": code, "last": true })),
         ("save_project", json!({ "name": WORD, "about": WORD, "shared": true })),
         ("arrange_photos", json!({ "change": "create_album", "name": WORD, "place": "home" })),
