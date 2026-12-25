@@ -260,7 +260,10 @@ impl Tab {
     /// Loads the page in front once more, with everything that belongs to it. Its numbers stay, as long as they mean the
     /// same.
     pub async fn reload(&mut self) -> Result<()> {
-        self.connection.call(Some(&self.front()?.session), "Page.reload", json!({ "ignoreCache": true })).await?;
+        let front = self.front()?.clone();
+        // The old page stays until the new one is there, and nobody may take it for that one.
+        let _ = self.ask(&front, "__hub.leaves = true").await;
+        self.connection.call(Some(&front.session), "Page.reload", json!({ "ignoreCache": true })).await?;
         self.is_anew = true;
         Ok(())
     }
@@ -430,7 +433,8 @@ impl Tab {
             tokio::time::sleep(Duration::from_millis(80)).await;
             loop {
                 match self.ask(&page, &format!("__hub.settle({QUIET}, {LONGEST_REST})")).await {
-                    Ok(_) => return Ok(()),
+                    Ok(rests) if rests != false => return Ok(()),
+                    Ok(_) => tokio::time::sleep(Duration::from_millis(30)).await,
                     // The page went away while we waited, because another one takes its place.
                     Err(BrowserError::Protocol(_)) => tokio::time::sleep(Duration::from_millis(120)).await,
                     Err(error) => return Err(error),

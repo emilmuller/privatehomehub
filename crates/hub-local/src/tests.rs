@@ -233,6 +233,14 @@ async fn it_changes_exactly_the_lines_it_means() {
     let unclear = here.edit("b.rs", lines(4, 4, "}", "", "")).await.unwrap_err();
     assert!(unclear.contains("several places (from line 3, 7, 11)"), "{unclear}");
 
+    // A break at the end means an empty line where there was one, and where nothing else would change.
+    here.put("c.rs", "one\n\ntwo\n");
+    here.edit("c.rs", lines(1, 2, "one", "", "1\n")).await.unwrap();
+    here.edit("c.rs", lines(3, 3, "two", "", "2\n")).await.unwrap();
+    assert_eq!(here.text("c.rs").unwrap(), "1\n\n2\n");
+    here.edit("c.rs", lines(3, 3, "2", "", "2\n")).await.unwrap();
+    assert_eq!(here.text("c.rs").unwrap(), "1\n\n2\n\n");
+
     // The person changed something in between, after the AI has read it.
     here.does("read_file", json!({ "path": "b.rs" })).await.unwrap();
     here.put("b.rs", &here.text("b.rs").unwrap().replace("    2\n", "    20\n"));
