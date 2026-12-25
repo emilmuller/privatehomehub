@@ -162,16 +162,17 @@ fn between(pixels: &[Pixel], (width, height): (usize, usize), left: f32, top: f3
 /// A darker color of the picture itself, because black looks like smoke in front of a bright sky. It covers as much as
 /// the brightest places need, such as sky between leaves, because words are lost there first.
 fn shade(pixels: &[Pixel], (width, height): (usize, usize), lie: Lie) -> Hsla {
-    const DARK_ENOUGH: f32 = 0.40;
+    const DARK_ENOUGH: f32 = 0.44;
+    const DARK: f32 = 0.17;
     let rows = ((height as f32 * TITLE_BAR / lie.height).ceil() as usize).clamp(1, height);
     let top = &pixels[..rows * width];
     let mut lights: Vec<f32> = top.iter().map(|pixel| lightness(*pixel) / 255.).collect();
     let most = lights.len() * 9 / 10;
     let bright = *lights.select_nth_unstable_by(most, f32::total_cmp).1;
-    let color = calm(average(top), 1.).map(|part| part * 0.5);
-    let dark = lightness(color) / 255.;
-    let covers = (bright - DARK_ENOUGH) / (bright - dark).max(0.01);
-    solid(color).opacity(covers.clamp(0.14, 1.))
+    let color = vivid(vivid(average(top)));
+    let darker = (DARK * 255. / lightness(color).max(1.)).min(1.);
+    let covers = (bright - DARK_ENOUGH) / (bright - DARK).max(0.01);
+    solid(color.map(|part| part * darker)).opacity(covers.clamp(0.14, 1.))
 }
 
 /// Pictures hold blue, green, red and opacity.
