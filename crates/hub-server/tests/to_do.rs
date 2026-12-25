@@ -175,7 +175,7 @@ async fn tasks_repeat_and_shopping_comes_back() {
     let lists = below(&first, "Lists");
     assert_eq!(names(&lists), ["Chores", "Shopping"]);
     let list = |place: usize| match &lists[place].press {
-        Some(Act::Set(state)) => state["list"].clone(),
+        Some(Act::Set { to, .. }) => to["list"].clone(),
         other => panic!("{other:?}"),
     };
     let (chores, shopping) = (list(0), list(1));

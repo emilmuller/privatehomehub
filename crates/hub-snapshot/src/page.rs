@@ -344,7 +344,7 @@ impl Writer<'_> {
 
     fn drawing(&mut self, drawing: &Drawing, turned: f32, around: &Around) {
         let same = self.scheme.paint(around.ink, Use::Shape, &around.on);
-        let place = hub_design::Around { scheme: self.scheme, on: &around.on, ink: same, font: "Onest" };
+        let place = hub_design::Around { scheme: self.scheme, on: &around.on, ink: same, font: "Onest", pointed: None };
         let [_, _, width, height] = drawing.view;
         let svg = hub_design::svg(drawing, Some([width, height]), self.now, turned, &place).svg;
         let fit = if drawing.stretch { "fill" } else { "contain" };

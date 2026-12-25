@@ -20,6 +20,8 @@ pub struct Around<'a> {
     pub ink: Rgba,
     /// The font of its words, as CSS writes it.
     pub font: &'a str,
+    /// The id of the shape that the pointer is over, see [`Drawn::spots`].
+    pub pointed: Option<&'a str>,
 }
 
 pub struct Drawn<'d> {
@@ -169,6 +171,7 @@ impl<'d> Writer<'d, '_> {
             return;
         }
         let mut pen = pen.within(&shape.with, self.now);
+        let mut fades = None;
         self.push("<");
         self.push(&shape.kind);
         if shape.press.is_some() || shape.about.is_some() {
@@ -176,9 +179,15 @@ impl<'d> Writer<'d, '_> {
             if !shape.with.contains_key("id") {
                 self.with("id", &id);
             }
+            fades = shape.press.is_some().then(|| self.around.pointed == Some(&id));
             self.drawn.spots.push((id, shape));
         }
         self.all(&shape.with);
+        if let Some(is_pointed) = fades {
+            // Also written when it is not, so that it can change smoothly.
+            let own = self.number(shape, "opacity").unwrap_or(1.);
+            self.replace("opacity", &(if is_pointed { own * 0.8 } else { own }).to_string());
+        }
         let is_line = shape.kind == "text";
         if is_line {
             pen.on = Some(self.behind(self.middle(shape, &pen)));
@@ -443,7 +452,7 @@ mod tests {
     fn around(scheme: &Scheme) -> Around<'_> {
         // Both live as long as the theme.
         let on = Box::leak(Box::new(Surface::theme(scheme.card)));
-        Around { scheme, on, ink: scheme.text, font: "Onest" }
+        Around { scheme, on, ink: scheme.text, font: "Onest", pointed: None }
     }
 
     #[test]

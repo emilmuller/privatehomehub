@@ -115,7 +115,7 @@
 
         field,
         act: act_,
-        set: changes => ({ set: changes }),
+        set: changes => ({ set: { to: changes, forget: Object.keys(changes).filter(name => changes[name] === undefined) } }),
         dialog: (fields, done, more) => ({ form: form(fields, done, more) }),
         ask: text => ({ ask: text }),
         screen: name => ({ screen: name }),

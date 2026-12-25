@@ -421,7 +421,7 @@ impl Guest {
     fn act(&self, act: Act) -> Option<Act> {
         match act {
             Act::Run { .. } => self.can_edit.then_some(act),
-            Act::Set(_) => Some(act),
+            Act::Set { .. } => Some(act),
             Act::Link(ref address) => hub_design::is_safe_link(address).then_some(act),
             Act::Form(form) => self.form(*form).map(|form| Act::Form(Box::new(form))),
             // The assistant here does not take orders from there, and nothing else here is theirs to open or share.

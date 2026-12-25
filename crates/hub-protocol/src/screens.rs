@@ -152,7 +152,12 @@ pub enum Act {
         confirm: Option<String>,
     },
     /// Changes what the screen remembers and shows it again.
-    Set(Map<String, Value>),
+    Set {
+        to: Map<String, Value>,
+        /// What it no longer remembers.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        forget: Vec<String>,
+    },
     /// Opens a form in front of the screen.
     Form(Box<Form>),
     /// Asks the AI: in a new conversation, or in the one it is part of. What was typed into a form is added.

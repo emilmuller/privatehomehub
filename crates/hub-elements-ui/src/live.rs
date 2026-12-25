@@ -330,7 +330,10 @@ impl Live {
                     None => self.do_it(doing, undo, cx),
                 }
             }
-            Act::Set(changes) => self.remember(changes.clone(), cx),
+            Act::Set { to, forget } => {
+                self.state.retain(|name, _| !forget.contains(name));
+                self.remember(to.clone(), cx);
+            }
             Act::Form(form) => {
                 let title = form.title.clone().or_else(|| form.button.clone()).unwrap_or_default();
                 let page = cx.weak_entity();
