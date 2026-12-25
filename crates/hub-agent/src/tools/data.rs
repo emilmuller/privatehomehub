@@ -113,7 +113,7 @@ pub async fn shape(space: &Space, only: Option<&[String]>, count: bool) -> Resul
             and c.relname not in ('pages', 'screens', 'customizations') and c.relname !~ '_migrations$'
             and ($1::text[] is null or c.relname = any($1))
         group by c.oid order by c.relname";
-    let mut connection = sql::connect(&space.home, LONGEST_STATEMENT).await?;
+    let mut connection = sql::connect(&space.home, LONGEST_STATEMENT, "UTC").await?;
     Ok(sqlx::query_scalar(SHAPE).bind(only).bind(count).fetch_all(&mut *connection).await?)
 }
 
@@ -138,20 +138,20 @@ impl Job for Query {
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
         let Spot::There(database) = input.database.find(&work.account).await? else { return Ok(NOTHING_YET.into()) };
-        let text = look(&work.account.space(database).await?, &input.sql).await?;
+        let text = look(&work.account.space(database).await?, &input.sql, &work.account.time_zone().await?).await?;
         Ok(Output::new(text, database))
     }
 }
 
 /// Runs one query in a transaction that cannot change anything.
-pub async fn look(space: &Space, sql: &str) -> Result<String, Failure> {
+pub async fn look(space: &Space, sql: &str, zone: &str) -> Result<String, Failure> {
     let sql = sql.trim().trim_end_matches(';');
     // Sent as a single statement, so nothing can follow or end the transaction.
     let statement = format!("with q as ({sql}\n) select row_to_json(q)::text from q limit {}", MOST_ROWS + 1);
     let mut tries = 0;
     let rows = loop {
         tries += 1;
-        match rows(space, &statement).await {
+        match rows(space, &statement, zone).await {
             Err(trouble) if trouble.is_disconnect() && tries < TRIES => {}
             other => break other?,
         }
@@ -163,8 +163,8 @@ pub async fn look(space: &Space, sql: &str) -> Result<String, Failure> {
     })
 }
 
-async fn rows(space: &Space, statement: &str) -> Result<Vec<String>, Trouble> {
-    let mut connection = sql::connect(&space.home, LONGEST_STATEMENT).await?;
+async fn rows(space: &Space, statement: &str, zone: &str) -> Result<Vec<String>, Trouble> {
+    let mut connection = sql::connect(&space.home, LONGEST_STATEMENT, zone).await?;
     let mut tx = connection.begin_with("begin read only").await?;
     Ok(sqlx::query_scalar(AssertSqlSafe(statement.to_owned())).persistent(false).fetch_all(&mut *tx).await?)
 }
@@ -343,7 +343,7 @@ async fn reached(work: &Work, database: Audience, statements: &[String]) -> Resu
     for statement in statements {
         check(statement)?;
     }
-    Ok(rehearsed(&home, statements, &elsewhere).await?.reached)
+    Ok(rehearsed(&home, statements, &elsewhere, &work.account.time_zone().await?).await?.reached)
 }
 
 /// What became of statements that were run once and taken back.
@@ -354,24 +354,29 @@ struct Rehearsed {
     reached: Reached,
 }
 
-async fn rehearsed(home: &Home, statements: &[String], elsewhere: &Elsewhere) -> Result<Rehearsed, Trouble> {
+async fn rehearsed(
+    home: &Home,
+    statements: &[String],
+    elsewhere: &Elsewhere,
+    zone: &str,
+) -> Result<Rehearsed, Trouble> {
     let mut tries = 0;
     loop {
         tries += 1;
-        match rehearse(home, statements, elsewhere).await {
+        match rehearse(home, statements, elsewhere, zone).await {
             Err(trouble) if trouble.is_disconnect() && tries < TRIES => {}
             other => return other,
         }
     }
 }
 
-async fn rehearse(home: &Home, statements: &[String], elsewhere: &Elsewhere) -> Result<Rehearsed, Trouble> {
+async fn rehearse(home: &Home, statements: &[String], elsewhere: &Elsewhere, zone: &str) -> Result<Rehearsed, Trouble> {
     // What changes the shape of a table changes everything in it.
     let mut reshaped = BTreeSet::new();
     for statement in statements.iter().filter(|statement| !undo::can_undo(statement)) {
         reshaped.extend(tables_in(home, statement).await.map_err(Trouble::Home)?);
     }
-    let mut connection = sql::connect(home, LONGEST_STATEMENT).await?;
+    let mut connection = sql::connect(home, LONGEST_STATEMENT, zone).await?;
     let mut tx = connection.begin().await?;
     let recording = undo::record(&mut tx).await?;
     let results = execute(&mut tx, statements).await?;
@@ -406,7 +411,8 @@ async fn try_out(work: &Work, place: Audience, statements: &[String]) -> Result<
     }
     let home = work.account.space(place).await?.home;
     let elsewhere = Elsewhere::of(work, place, &home).await?;
-    let Rehearsed { results, recorded, reached } = rehearsed(&home, statements, &elsewhere).await?;
+    let zone = work.account.time_zone().await?;
+    let Rehearsed { results, recorded, reached } = rehearsed(&home, statements, &elsewhere, &zone).await?;
     let recorded = recorded.ok_or("This is too much at once to try out. Do it in smaller parts")?;
     if !recorded.tables.is_empty() {
         return Err(Failure(format!("{ONLY_ROWS}, and this also makes the table {}", recorded.tables.join(", "))));
@@ -466,7 +472,8 @@ async fn change(
     statements: &[String],
     is_recorded: bool,
 ) -> Result<Option<Vec<String>>, Trouble> {
-    let mut connection = sql::connect(&space.home, LONGEST_STATEMENT).await?;
+    let zone = work.account.time_zone().await?;
+    let mut connection = sql::connect(&space.home, LONGEST_STATEMENT, &zone).await?;
     let mut tx = connection.begin().await?;
     let screens = Screens::begin(work, (place, space), statements, &mut tx).await?;
     let recording = if is_recorded { Some(undo::record(&mut tx).await?) } else { None };

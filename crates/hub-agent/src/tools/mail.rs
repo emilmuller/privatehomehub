@@ -105,8 +105,9 @@ pub struct BrowseMailInput {
     label: Option<String>,
     #[serde(default)]
     only_unread: bool,
-    /// Only what fits this, the way it's written in mail programs: from:, to:, subject:, has:attachment, filename:,
-    /// after:2026-03-01, before:, newer_than:30d, older_than:, is:read, is:flagged.
+    /// Only what fits this, the way it's written in mail programs: from:, to: and with: an address, a name or who it is to
+    /// them, such as from:mother, subject:, has:attachment, filename:, after:2026-03-01, before:, newer_than:30d,
+    /// older_than:, is:read, is:flagged.
     #[serde(default)]
     fits: Option<String>,
     /// The address of one of their mailboxes, if they have several and mean one.

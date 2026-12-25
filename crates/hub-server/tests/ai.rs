@@ -3301,7 +3301,9 @@ async fn it_sees_the_calendar_with_everything_that_repeats() {
             json!({ "database": database, "from": "2026-03-02", "until": "2026-03-08", "special_days": true }),
         )
     };
-    let (swimming, therapy) = (write(family, "Swimming"), write(own, "Therapy"));
+    let swimming = write(family, "Swimming");
+    // The same time with its offset from UTC, which the clocks at home decide about.
+    let therapy = write(own, "Therapy").replace("'2026-01-06 17:00'", "timestamptz '2026-01-06 16:00Z'");
     model(&owner, 100_000, move |seen| match seen.last().as_str() {
         last if last.contains("start") && last.contains("(Europe/Oslo)") => change("home", swimming.clone()),
         last if last.contains("Tuesday 2026-03-03") && !last.contains("Therapy") => change("private", therapy.clone()),
@@ -3320,7 +3322,8 @@ async fn it_sees_the_calendar_with_everything_that_repeats() {
     let (home, private) = (&results[1].0, &results[3].0);
     assert!(home.contains("- 17:00–18:00 Swimming · "), "{home}");
     assert!(home.contains("full-moon") && home.contains("easter-sunday") && !home.contains(&own.to_string()), "{home}");
-    assert!(private.contains("Swimming") && private.contains("Therapy") && private.contains(&own.to_string()));
+    assert!(private.contains("Swimming") && private.contains(&own.to_string()), "{private}");
+    assert!(private.contains("- 17:00–18:00 Therapy"), "{private}");
 }
 
 #[tokio::test]
