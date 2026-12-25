@@ -305,7 +305,7 @@ impl Page {
                     div()
                         .text_body(&style)
                         .text_color(style.colors.text_secondary)
-                        .child("Use your favorite calendar, mail and AI apps with your hub."),
+                        .child("Use your favorite calendar and AI apps with your hub, or open its files in other apps."),
                 )
                 .into_any_element();
         }
