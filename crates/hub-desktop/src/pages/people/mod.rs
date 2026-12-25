@@ -430,9 +430,23 @@ impl People {
                     .gap(px(10.))
                     .child(Field::new(name, "Name").icon(Icon::Person).disabled(*adding))
                     .child(smooth("known").in_gap(px(10.)).children(known))
-                    .child(div().flex().items_end().gap(px(8.)).child(div().flex_1().child(born)).child(button))
+                    .child(born)
                     .children(account)
-                    .child(div().text_caption(&style).text_color(style.colors.text_secondary).child(words))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(12.))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_caption(&style)
+                                    .text_color(style.colors.text_secondary)
+                                    .child(words),
+                            )
+                            .child(button),
+                    )
                     .child(
                         smooth("trouble")
                             .in_gap(px(10.))

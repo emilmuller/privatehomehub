@@ -136,7 +136,7 @@ impl Child {
             ),
             row(
                 front(Icon::Person),
-                "Independence",
+                "Ownership",
                 format!("When {name} is old enough, hand over the account so that only {name} manages it."),
                 vec![over.into_any_element()],
                 false,
@@ -223,8 +223,9 @@ impl Render for Child {
         div()
             .flex()
             .flex_col()
-            .child(smooth("trouble").in_gap(GAP).children(trouble))
+            .gap(GAP)
             .child(smooth("child").child(content))
+            .child(smooth("trouble").in_gap(GAP).children(trouble))
     }
 }
 
