@@ -3,7 +3,7 @@ use std::rc::Rc;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, SharedString, Window, div, px};
 use hub_client::protocol::calendar::SpecialDay;
-use hub_ui::{ActiveStyle, Icon, StyledText};
+use hub_ui::{ActiveStyle, Icon, Scrolls, StyledText};
 
 type OnPick = Rc<dyn Fn(&SpecialDay, &mut Window, &mut App)>;
 
@@ -85,7 +85,7 @@ pub fn list(
     div()
         .id("special-days")
         .h(px(320.))
-        .overflow_y_scroll()
+        .scrolls()
         .p(px(4.))
         .rounded(style.metrics.control_radius)
         .border_1()

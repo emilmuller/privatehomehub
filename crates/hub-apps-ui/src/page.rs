@@ -141,9 +141,9 @@ impl Page {
         } else {
             "Enter these in apps that ask for your hub's address."
         };
-        // Windows has the files in Explorer already, without an app or a password.
+        // Windows has the files in File Explorer already, without an app or a password.
         let text = if cfg!(windows) {
-            format!("{text} To open your hub's files in Windows, use Files in Explorer in Settings instead.")
+            format!("{text} To see your hub's files in Windows, use File Explorer in Settings instead.")
         } else {
             text.to_owned()
         };

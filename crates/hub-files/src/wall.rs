@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use hub_protocol::{MapArea, PhotoSort, Photos, WallPhoto};
+use hub_protocol::{MapArea, PhotoSort, Photos, PhotosApart, WallPhoto};
 use jiff_sqlx::Timestamp as SqlTimestamp;
 use uuid::Uuid;
 
@@ -98,6 +98,23 @@ impl Files {
             .fetch_all(&self.0.pool)
             .await?;
         Ok(rows.into_iter().map(|row| row.show(viewer)).collect())
+    }
+
+    /// How many were set apart.
+    pub async fn count_apart(&self, viewer: &Viewer) -> Result<PhotosApart> {
+        let (screenshots, papers): (i64, i64) = sqlx::query_as(
+            "select count(*) filter (where i.sort = $2), count(*) filter (where i.sort = $3) from items i
+             where i.audience = any($1) and i.kind in ('photo', 'video') and i.trashed_at is null
+               and i.sort in ($2, $3)
+               and (i.parent = any(array(select id from out_of_photos))) is not true
+               and i.id not in (select id from motions)",
+        )
+        .bind(viewer.audiences())
+        .bind(sorts::name(PhotoSort::Screenshot))
+        .bind(sorts::name(PhotoSort::Paper))
+        .fetch_one(&self.0.pool)
+        .await?;
+        Ok(PhotosApart { screenshots: screenshots as u32, papers: papers as u32 })
     }
 
     /// All that are nearly equal to a photo, together with it and the best first.

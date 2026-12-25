@@ -230,7 +230,7 @@ impl Section {
 
     /// The whole section, for a window or a tab.
     ///
-    /// `key` is what the page says to [`now_showing`](crate::now_showing) there.
+    /// `key` is what the page says to [`InTab::shows`](crate::InTab::shows) there.
     pub fn thing_at<V: Into<AnyView>>(
         &self,
         key: impl Into<SharedString>,

@@ -360,5 +360,5 @@ fn weather_in_words(hours: &[&WeatherHour], known: &Known, is_said: bool) -> Opt
         return None;
     }
     let sky = if is_said { String::new() } else { format!("{}. ", words.join(", ")) };
-    Some(format!("{sky}It is {feels}."))
+    Some(format!("{sky}It's {feels}."))
 }

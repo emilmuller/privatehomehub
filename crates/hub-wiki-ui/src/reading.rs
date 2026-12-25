@@ -25,7 +25,8 @@ use hub_elements_ui::{
     look, ready, with_figures,
 };
 use hub_ui::{
-    ActiveStyle, Beside, Button, Icon, InView, Kind, Notice, Picked, StyledText, Tone, Toolbar, high, menu,
+    ActiveStyle, Beside, Button, Coming, Icon, InView, Kind, Notice, Picked, Scrolls, StyledText, Tone, Toolbar, high,
+    menu,
     motion::{Fades, Rise},
     progress_ring, screen, smooth,
 };
@@ -152,6 +153,7 @@ impl Reading {
 
     fn load(&mut self, cx: &mut Context<Self>) {
         let (session, of, id, then) = (Account::session(cx), self.of, self.id, self.then);
+        let coming = self.laid.ready().is_none().then(|| Coming::new(cx));
         let answer = online(cx, async move {
             match then {
                 Some(version) => session.wiki_page_then(of, id, version).await,
@@ -160,12 +162,13 @@ impl Reading {
         });
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
-            this.update(cx, |this, cx| {
+            let _ = this.update(cx, |this, cx| {
                 // Somebody may look at another version by now.
                 if this.then == then {
                     this.arrived(answer, cx);
                 }
-            })
+            });
+            drop(coming);
         })
         .detach();
         if self.history.is_some() {
@@ -949,7 +952,7 @@ impl Reading {
         div()
             .id("page")
             .size_full()
-            .overflow_y_scroll()
+            .scrolls()
             .track_scroll(&self.scroll)
             .px(px(32.))
             .pt(px(26.))
@@ -1026,7 +1029,7 @@ impl Reading {
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_history(cx))),
                     ),
             )
-            .child(div().id("versions").flex_1().min_h_0().overflow_y_scroll().px(px(8.)).pb(px(12.)).children(edits))
+            .child(div().id("versions").flex_1().min_h_0().scrolls().px(px(8.)).pb(px(12.)).children(edits))
             .into_any_element()
     }
 }

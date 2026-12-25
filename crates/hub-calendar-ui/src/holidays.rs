@@ -4,12 +4,15 @@
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Entity, EventEmitter, SharedString, Window, div, px};
-use hub_app::{Account, HomeLocation, Loaded};
-use hub_client::protocol::{
-    Location,
-    calendar::{Country, ReadyMade, WorldPlace},
+use hub_app::{HomeLocation, Loaded};
+use hub_client::{
+    Session,
+    protocol::{
+        Location,
+        calendar::{Country, ReadyMade, WorldPlace},
+    },
 };
-use hub_ui::{ActiveStyle, Choice, Field, Icon, Picture, StyledText, high, search_key};
+use hub_ui::{ActiveStyle, Choice, Field, Icon, Picture, Scrolls, StyledText, high, search_key};
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Picked {
@@ -41,10 +44,10 @@ impl HolidayPicker {
     pub fn new(picked: Picked, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search for a country or region"));
         cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify()).detach();
-        let session = Account::session(cx);
-        Loaded::fetch(cx, |this: &mut Self| &mut this.countries, async move { session.holiday_countries().await });
-        let session = Account::session(cx);
-        Loaded::fetch(cx, |this: &mut Self| &mut this.places, async move { session.world_places().await });
+        let countries = |session: Session| async move { session.holiday_countries().await };
+        Loaded::follow(cx, &[], |this: &mut Self| &mut this.countries, countries);
+        let places = |session: Session| async move { session.world_places().await };
+        Loaded::follow(cx, &[], |this: &mut Self| &mut this.places, places);
         Self { countries: Loaded::Loading, places: Loaded::Loading, search, picked }
     }
 
@@ -152,7 +155,7 @@ impl HolidayPicker {
             .flex()
             .flex_col()
             .h(px(146.))
-            .overflow_y_scroll()
+            .scrolls()
             .p(px(4.))
             .rounded(style.metrics.control_radius)
             .border_1()
