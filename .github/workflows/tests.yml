@@ -50,6 +50,15 @@ jobs:
           sudo apt-get install -yq --no-install-recommends libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
             libfontconfig-dev libasound2-dev libgdk-pixbuf-2.0-dev
 
+      # Windows Server does not load the driver for files in the cloud unless somebody asks. The disk of the system is slow,
+      # and the tests make many databases.
+      - name: Load the driver for synced files, and use the faster disk
+        if: runner.os == 'Windows'
+        run: |
+          fltmc load cldflt || true
+          fltmc
+          printf 'TEMP=%s\nTMP=%s\n' "$RUNNER_TEMP" "$RUNNER_TEMP" >> "$GITHUB_ENV"
+
       - name: Get PostgreSQL
         run: .github/get-postgres.sh
 

@@ -352,7 +352,11 @@ impl Home {
             .when(is_on_picture, |this| this.child(self.melting()))
             .child(smooth("notices").folded(self.up != Some(Up::Notices)).child(notices))
             .child(smooth("apps").folded(self.up != Some(Up::Apps)).child(apps))
-            .child(smooth("things").from_bottom(is_on_picture).folded(self.up.is_some()).children(things));
+            // From the first moment on they are where they stay.
+            .children(
+                things
+                    .map(|things| smooth("things").from_bottom(is_on_picture).folded(self.up.is_some()).child(things)),
+            );
         // Some of the picture is always to be seen. Without one, the page stands a little above the middle.
         let above = match (is_on_picture, is_narrow) {
             (true, true) => px(150.),
