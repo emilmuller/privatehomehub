@@ -66,14 +66,11 @@ impl Whole {
             .flex()
             .flex_none()
             .items_center()
-            .when(private > 0, |this| {
-                let (icon, name) = match self.is_open {
-                    true => ("eye-off", "Hide private items"),
-                    false => ("eye", "Show private items"),
-                };
+            // While they are covered, the words below the others show them.
+            .when(private > 0 && self.is_open, |this| {
                 this.child(
-                    Button::icon_only("private", Icon::Named(icon), name)
-                        .on_click(cx.listener(|this, _, _, cx| this.show_private(!this.is_open, cx))),
+                    Button::icon_only("private", Icon::Named("eye-off"), "Hide private items")
+                        .on_click(cx.listener(|this, _, _, cx| this.show_private(false, cx))),
                 )
             })
             .child(

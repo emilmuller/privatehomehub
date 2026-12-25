@@ -70,7 +70,9 @@ impl Table {
             Worth::Usual => 4,
             Worth::Little => 5,
         };
-        offers.sort_by_key(|offer| (worth(offer), before(offer)));
+        // Whatever takes the whole width would part those above it from those below.
+        let is_across = |offer: &Offer| offer.thing.kind != HomeKind::Day && offer.sizes[0] == HomeSize::Large;
+        offers.sort_by_key(|offer| (is_across(offer), worth(offer), before(offer)));
         let enough = offers.iter().filter(|offer| offer.worth > Worth::Little).count() >= 3;
         let mut behind: Vec<&Offer> =
             self.offers.iter().filter(|offer| offer.is_behind()).filter(is_wanted).collect();

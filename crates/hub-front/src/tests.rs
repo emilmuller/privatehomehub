@@ -79,6 +79,14 @@ fn there_is_more_to_read_without_a_picture() {
 }
 
 #[test]
+fn what_takes_the_whole_width_comes_last() {
+    let mut table = usual();
+    table.offers.push(offer(HomeKind::Schedule, Worth::Matters, &[Large]));
+    let keys = table.by_rules().into_iter().map(|pick| pick.key).collect::<Vec<_>>();
+    assert_eq!(keys, ["day", "weather", "upcoming", "schedule", "photo"]);
+}
+
+#[test]
 fn rules_leave_things_where_they_were() {
     let mut table = usual();
     table.offers[2].worth = Worth::Usual;

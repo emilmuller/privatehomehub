@@ -19,7 +19,7 @@ use gpui_kit::{
     AnyElement, App, Context, Entity, EventEmitter, FocusHandle, KeyDownEvent, Pixels, Point, ScrollHandle, Task,
     Window, canvas, div, px,
 };
-use hub_app::{Account, Badges, on_doing, on_windows_change};
+use hub_app::{Account, Badges, keep_clear, on_doing, on_windows_change};
 use hub_chat_ui::AtHand;
 use hub_client::protocol::front::{HomeKind, HomePlaced, HomeSize};
 use hub_day_ui::{Folded, Today, Whole};
@@ -324,6 +324,7 @@ impl Home {
         // It stays where it is while the page moves, like the taskbar, unless that leaves too little of the page.
         let is_fixed = rows * ROW < whole.height * 0.3;
         let dock = div().flex_none().px(edge - INNER).pt(px(12.)).pb(px(16.)).child(dock);
+        keep_clear(if is_fixed { rows * ROW + px(28.) } else { px(28.) }, window, cx);
         let (fixed, moving) = if is_fixed { (Some(dock), None) } else { (None, Some(dock.mt_auto())) };
         let is_on_picture = self.is_on_picture;
         let shelf = div()
