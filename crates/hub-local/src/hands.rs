@@ -129,7 +129,7 @@ impl Hands {
                 Some(ComputerEvent::Ask { id, ask }) => {
                     let hands = self.clone();
                     tokio::spawn(async move {
-                        let told = match hands.answer(ask).await {
+                        let told = match hands.answer_from_afar(ask).await {
                             Ok(answer) => Told::Well { answer },
                             Err(why) => Told::Wrong { why },
                         };
@@ -151,9 +151,8 @@ impl Hands {
         }
     }
 
-    /// Tells the hub what this computer is, and takes on what waits for it.
     /// What somebody asks for from another device, and what the hub needs for the AI.
-    async fn answer(&self, ask: Ask) -> Result<Value, String> {
+    async fn answer_from_afar(&self, ask: Ask) -> Result<Value, String> {
         let (worker, folders) = (&self.worker, &self.tools.folders);
         match ask {
             Ask::Fetch { folder, name, parcel } => {
@@ -166,6 +165,7 @@ impl Hands {
         }
     }
 
+    /// Tells the hub what this computer is, and takes on what waits for it.
     async fn is_ready(self: &Arc<Self>) {
         let folders = &self.tools.folders;
         let programs = tokio::task::spawn_blocking(programs).await.unwrap_or_default();

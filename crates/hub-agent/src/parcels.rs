@@ -11,12 +11,11 @@ use std::{
 use axum::body::{Body, Bytes};
 use hub_files::{FilesError, Viewer};
 use hub_protocol::{
-    File,
+    Destination, File, NewUpload, UploadState,
     ai::{
         Computer,
         computers::{Ask, FileKnown},
     },
-    files::{Destination, NewUpload, UploadState},
 };
 use serde_json::Value;
 use uuid::Uuid;

@@ -8,7 +8,7 @@ use gpui_kit::{App, Context, Entity, SharedString, Task, Window};
 use hub_app::{Account, ask_folder, failure, folder, go_to, keep, kept, online, online_at_quit, own_folder};
 use hub_client::protocol::ai::{
     Computer, Freedom,
-    computers::{Ask, KnownComputer},
+    computers::{Ask, KeepFile, KnownComputer},
 };
 use hub_local::{Folders, History, Pages, Python, this_computer};
 use hub_ui::{Icon, Picked};
@@ -120,6 +120,19 @@ pub fn ask<T: DeserializeOwned + Send + 'static>(computer: Uuid, ask: Ask, cx: &
         Ok(answer) => Ok(answer),
         Err(error) => Err(cx.update(|cx| failure(&error, cx))),
     })
+}
+
+/// Puts files from a folder on that computer among the person's own on the hub.
+pub fn save(computer: &Computer, paths: Vec<String>, cx: &mut App) -> Task<Told<()>> {
+    let ai = Account::session(cx).ai();
+    let (computer, folder) = (computer.device_id, computer.folder.clone());
+    let saved = online(cx, async move {
+        for path in paths {
+            ai.keep_file(computer, &KeepFile { folder: folder.clone(), path }).await?;
+        }
+        Ok(())
+    });
+    cx.spawn(async move |cx| saved.await.map_err(|error| cx.update(|cx| failure(&error, cx))))
 }
 
 /// Lets the AI work in a folder that the person has just picked, as freely as the last time.

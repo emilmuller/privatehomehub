@@ -7,6 +7,7 @@
 mod ask;
 mod browser;
 mod calendar;
+mod carry;
 mod commands;
 mod computer;
 pub mod consent;
@@ -506,6 +507,8 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<computer::LookAtRunning>(),
         hidden::<computer::StopRunning>(),
         hidden::<computer::UsePage>(),
+        hidden::<carry::BringFiles>(),
+        hidden::<carry::SaveToHub>(),
     ]
 });
 

@@ -13,7 +13,7 @@ use axum::{
 use futures::{StreamExt, stream::BoxStream};
 use hub_notice::Here;
 use hub_protocol::{
-    Audience, File, RestorePoint,
+    Audience, Destination, File, RestorePoint,
     activity::ModelRequest,
     ai::{
         AiEvent, AiOffer, AiPrice, AiProtocol, AiProvider, AiSettings, AiSpending, AiStatus, AiTrouble, AiUse,
@@ -24,7 +24,6 @@ use hub_protocol::{
         computer::{ComputerNews, RunningCommand},
         computers::{Ask, ComputerCall, ComputerEvent, ComputerReady, ComputerResult, KeepFile, KnownComputer, Told},
     },
-    files::Destination,
     projects::{AddThings, NewProject, Project, ProjectChange, ProjectThing},
     screens,
 };

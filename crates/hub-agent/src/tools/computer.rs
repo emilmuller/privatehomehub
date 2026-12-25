@@ -50,7 +50,7 @@ fn place(work: &Work) -> &str {
 type Asked = Result<Option<Request>, Failure>;
 
 /// Every change can be undone, except for what the change sets off.
-fn to_change(work: &Work, path: &str, question: String, details: String) -> Asked {
+pub(super) fn to_change(work: &Work, path: &str, question: String, details: String) -> Asked {
     let sets_off = runs_by_itself(path);
     match freedom(work) {
         Freedom::Look => Err(Failure(ONLY_LOOKING.into())),
@@ -132,7 +132,7 @@ fn may_run(work: &Work, judged: Judged, purpose: &str, details: &str) -> Asked {
 
 /// One without a folder gets one when it calls the first of these tools. Ideas only look, and whoever looks after the wiki
 /// has other work.
-fn works_with_files(talk: &Talk) -> bool {
+pub(super) fn works_with_files(talk: &Talk) -> bool {
     talk.shown.computer.is_some()
         || matches!(talk.shown.kind, ConversationKind::Chat | ConversationKind::Task | ConversationKind::Helper)
 }
