@@ -10,7 +10,7 @@ use futures::{
 };
 use gpui_kit::{App, AsyncApp, Context, Global, SharedString, Task};
 use hub_client::{Error, Session};
-use hub_ui::PATIENCE;
+use hub_ui::{Coming, PATIENCE};
 use tokio::{
     runtime::{Builder, Handle, Runtime},
     sync::mpsc::{UnboundedReceiver, unbounded_channel},
@@ -61,11 +61,15 @@ pub fn runtime(cx: &App) -> Handle {
     cx.global::<Online>().handle.clone()
 }
 
-/// Runs a call to the hub. Await the task on the user interface side, or detach it.
+/// Runs a call to the hub. Await the task on the user interface side, or detach it. A page or a window that opens at the
+/// same time waits a moment for the answer, see [`Coming`].
 pub fn online<T: Send + 'static>(cx: &App, call: impl Future<Output = T> + Send + 'static) -> Task<T> {
     let call = cx.global::<Online>().handle.spawn(call);
-    cx.background_executor().spawn(async move {
-        match call.await {
+    let coming = Coming::new(cx);
+    cx.spawn(async move |_| {
+        let answer = call.await;
+        drop(coming);
+        match answer {
             Ok(answer) => answer,
             // The app is about to be gone.
             Err(error) if error.is_cancelled() => pending().await,

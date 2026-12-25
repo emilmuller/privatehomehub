@@ -15,7 +15,7 @@ use hub_client::protocol::{
     calendar::{Look, Occurrence},
     weather::Forecast,
 };
-use hub_ui::{ActiveStyle, Avatar, Icon, Picture, StyledText, daylight::Daylight, pt, region};
+use hub_ui::{ActiveStyle, Avatar, Icon, Picture, StyledText, daylight::Daylight, high, pt, region};
 use jiff::{ZonedDateTime, civil::Date, tz::TimeZone};
 use uuid::Uuid;
 
@@ -27,17 +27,28 @@ use crate::{
 };
 
 /// One line of things that are on, and what is drawn of it.
-const LANE: f32 = 32.;
-const BAR: f32 = 27.;
+fn lane() -> f32 {
+    high(32.).into()
+}
+
+fn bar_high() -> f32 {
+    high(27.).into()
+}
+
 /// Narrower than this, a day is a list: hours side by side would be too narrow to say anything.
 pub const LEAST: f32 = 620.;
 /// The hours are written so far apart, or further.
-const APART: f32 = 74.;
+fn apart() -> f32 {
+    pt(74.).into()
+}
+
 /// The light, and where it is below the top.
 const LIGHT: f32 = 5.;
 
 /// So high is the row of somebody at least.
-pub const ROW: f32 = LANE + 12.;
+pub fn row_high() -> f32 {
+    lane() + 12.
+}
 
 type OnOpen = Rc<dyn Fn(&Occurrence, &mut Window, &mut App)>;
 type OnMenu = Rc<dyn Fn(&Occurrence, Point<Pixels>, &mut Window, &mut App)>;
@@ -285,7 +296,7 @@ impl<'a> Board<'a> {
                 this.child(div().text_body(&style).text_color(style.colors.text_tertiary).child("No events"))
             })
             .when(lanes > 0, |this| {
-                this.child(div().relative().h(px(LANE * lanes as f32 - (LANE - BAR))).children(drawn))
+                this.child(div().relative().h(px(lane() * lanes as f32 - (lane() - bar_high()))).children(drawn))
             })
             .when(!tasks.is_empty(), |this| {
                 let tasks = tasks.iter().map(|(index, plan)| self.task(*index, plan, cx));
@@ -327,8 +338,7 @@ impl<'a> Board<'a> {
                 .items_center()
                 .gap(px(5.))
                 .min_w_0()
-                .text_size(pt(12.5))
-                .line_height(pt(BAR))
+                .letters(style.metrics.caption)
                 .text_color(color)
                 .children(plan.icon.as_ref().map(|icon| Picture::new(icon).size(px(15.))))
                 .children(self.time(plan).map(|time| div().flex_none().opacity(0.72).child(time)))
@@ -361,8 +371,8 @@ impl<'a> Board<'a> {
             .group("plan")
             .absolute()
             .left(px(left))
-            .top(px(LANE * place.lane as f32))
-            .h(px(BAR))
+            .top(px(lane() * place.lane as f32))
+            .h(px(bar_high()))
             .flex()
             .gap(px(4.))
             .tooltip(about(plan, self.now.date()))
@@ -380,13 +390,13 @@ impl<'a> Board<'a> {
             .flex()
             .items_center()
             .gap(px(6.))
-            .h(px(BAR - 3.))
+            .h(px(bar_high() - 3.))
             .pl(px(6.))
             .pr(px(9.))
             .rounded_full()
             .border_1()
             .border_color(c.divider)
-            .text_size(pt(12.5))
+            .letters(style.metrics.caption)
             .text_color(if is_done { c.text_tertiary } else { c.text })
             .hover(|this| this.bg(c.subtle_hover))
             .child(self.circle(index, plan, is_done, cx))
@@ -484,7 +494,7 @@ impl<'a> Board<'a> {
 
 /// How many hours there are from one to the next that is written.
 fn step(scale: Scale) -> u8 {
-    (APART / scale.hour()).ceil().max(1.) as u8
+    (apart() / scale.hour()).ceil().max(1.) as u8
 }
 
 /// Something to do on this day, at whatever time.
@@ -516,9 +526,12 @@ fn name(whose: Whose, cx: &App) -> Div {
 /// About how wide the words are, with some room to spare. Asking the font for each of them in every frame would take
 /// longer than the drawing.
 fn words_width(plan: &Plan, time: Option<&str>) -> f32 {
-    const LETTER: f32 = 7.1;
+    let letter = f32::from(pt(7.1));
     // Letters of the far east are as wide as they are high.
-    let letters = |text: &str| text.chars().map(|letter| if letter < '\u{1100}' { LETTER } else { 13. }).sum::<f32>();
+    let wide_letter = f32::from(pt(13.));
+    let letters = |text: &str| -> f32 {
+        text.chars().map(|character| if character < '\u{1100}' { letter } else { wide_letter }).sum()
+    };
     let icon = if plan.icon.is_some() { 20. } else { 0. };
     18. + icon + letters(&plan.title) + time.map_or(0., |time| letters(time) + 5.)
 }

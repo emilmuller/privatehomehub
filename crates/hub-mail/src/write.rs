@@ -23,7 +23,7 @@ use serde_json::json;
 use uuid::Uuid;
 
 use crate::{
-    Mail, MailError, Reader, Result,
+    Mail, MailError, Purpose, Reader, Result,
     content::{self, bare_subject},
     digest::told,
     invalid, is_address,
@@ -195,7 +195,19 @@ impl Mail {
         self.allow(reader, &store, &[store.draft_row(id).await?.mailbox], MailAccess::Organize).await?;
         store.remove_draft(id).await?;
         self.tell(reader.user, DRAFTS);
-        Ok(())
+        store.let_drafts_go().await
+    }
+
+    /// Brings back a draft that somebody deleted a moment ago. One that was to leave later still does.
+    pub async fn restore_draft(&self, reader: Reader, id: Uuid) -> Result<Draft> {
+        let store = self.open(reader).await?;
+        store.restore_draft(id).await?;
+        let draft = store.draft(id).await?;
+        if let DraftState::Waiting { until } = draft.state {
+            self.send_later(reader.user, id, until);
+        }
+        self.tell(reader.user, DRAFTS);
+        Ok(draft)
     }
 
     pub async fn attach(&self, reader: Reader, id: Uuid, name: &str, mime: &str, content: &[u8]) -> Result<Draft> {
@@ -569,8 +581,8 @@ impl Mail {
                 "required": ["text"],
             }),
         };
-        let title = "Drafted an email";
-        let reply = (self.0.setup.writer)(reader.user, title, WRITER, &[tool], &[Message::user(facts)]).await;
+        let purpose = Purpose { title: "Drafted an email", reason: Some("Someone asked for a draft") };
+        let reply = (self.0.setup.writer)(reader.user, purpose, WRITER, &[tool], &[Message::user(facts)]).await;
         let reply = reply.map_err(|error| {
             tracing::warn!("The AI could not write a mail: {error:#}");
             MailError::Service("The AI isn't available right now".into())

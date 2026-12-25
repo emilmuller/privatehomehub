@@ -48,7 +48,7 @@ impl Render for AtHand {
                 .active(|this| this.bg(c.subtle_pressed))
                 .tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx))
                 .on_click(move |_, _, cx| page::show(id, cx))
-                .child(AssistantIcon::new("at-hand-light", px(12.)).working(!is_waiting))
+                .child(AssistantIcon::new("at-hand-light", px(14.)).working(!is_waiting))
                 // Somebody has to do something about a question.
                 .when(is_waiting && has_room, |this| this.child(div().text_body(&style).child(words)))
         }))

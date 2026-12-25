@@ -9,12 +9,16 @@ mod drawing;
 
 use std::{
     ops::Range,
-    sync::mpsc::{self, Receiver, Sender},
+    sync::{
+        Arc,
+        mpsc::{self, Receiver, Sender},
+    },
 };
 
 use bytes::Bytes;
 
 use drawing::Drawing;
+pub use drawing::add_fonts;
 
 /// Deep pages need a lot of it, and only what is used takes room.
 const STACK: usize = 64 << 20;
@@ -22,14 +26,41 @@ const STACK: usize = 64 << 20;
 pub const PIECE: u32 = 1024;
 
 /// How a page should look.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Look {
     /// How wide it may be, in points.
     pub width: f32,
     /// How many pixels a point has.
     pub scale: f32,
-    /// What is behind it, if that is dark: red, green and blue.
-    pub dark: Option<[u8; 3]>,
+    /// How many times larger than the sender made it, for people who want larger text.
+    pub text: f32,
+    pub reading: Reading,
+    pub paper: Paper,
+    /// Without the parts that whoever hands it over has marked with `data-earlier`.
+    pub hides_earlier: bool,
+}
+
+/// How somebody reads all other text. A page on [`Paper::Clear`] stands among it and is nothing but text, so it looks like
+/// that too. A page that somebody designed stays as it is.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Reading {
+    /// How large the letters are, in points. Most letters of the page get this size, and all others stay as many times
+    /// larger or smaller than those.
+    pub size: f32,
+    /// How long a line may be, in points.
+    pub line: f32,
+    /// If they chose a font. It is used in place of those that the page asks for.
+    pub font: Option<Arc<str>>,
+}
+
+/// What a page is drawn on. The colours are red, green and blue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Paper {
+    White,
+    /// A page that was made for white paper looks as if it was made for this.
+    Toned([u8; 3]),
+    /// It has no paper and no room at its sides, because it stands among other things. They have this colour behind them.
+    Clear([u8; 3]),
 }
 
 /// A page that is open. It goes when this does.
@@ -42,6 +73,7 @@ enum Ask {
     Point(f32, f32),
     Press { x: f32, y: f32, clicks: usize },
     Drag(f32, f32),
+    SelectAll,
     Clear,
 }
 
@@ -133,6 +165,10 @@ impl Page {
         let _ = self.0.send(Ask::Drag(x, y));
     }
 
+    pub fn select_all(&self) {
+        let _ = self.0.send(Ask::SelectAll);
+    }
+
     /// Selects nothing any more.
     pub fn clear(&self) {
         let _ = self.0.send(Ask::Clear);
@@ -155,6 +191,7 @@ fn run(html: &str, asked: &Receiver<Ask>, say: &dyn Fn(Said)) -> Option<()> {
                 Ask::Point(x, y) => point = Some((x, y)),
                 Ask::Press { x, y, clicks } => drawing.press(x, y, clicks),
                 Ask::Drag(x, y) => drawing.drag(x, y),
+                Ask::SelectAll => drawing.select_all(),
                 Ask::Clear => drawing.clear(),
             }
         }

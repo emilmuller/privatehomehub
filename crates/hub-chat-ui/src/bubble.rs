@@ -1,17 +1,29 @@
 //! What messages are written on.
 
+use std::time::Duration;
+
 use gpui_kit::prelude::*;
-use gpui_kit::{App, BorderStyle, BoxShadow, Corners, Hsla, Pixels, canvas, div, px, quad, transparent_black};
-use hub_ui::{ActiveStyle, high};
+use gpui_kit::{
+    App, BorderStyle, BoxShadow, Corners, Hsla, Pixels, TimedTransformation, Transformation, canvas, div, px, quad,
+    radians, svg, transparent_black,
+};
+use hub_ui::{ActiveStyle, Style, high, motion::moves_in_lists};
 
 /// As wide as a chat gets, however wide the window is.
 pub const WIDTH: f32 = 880.;
-/// As wide as one message gets.
-pub const WIDEST: f32 = WIDTH * 0.7;
+/// How much of its color text keeps that matters less, on whatever a message is written on.
+pub const QUIET: f32 = 0.85;
+/// The room beside the words of a message.
+pub const BESIDE: Pixels = px(16.);
 
 const ROUND: Pixels = px(14.);
 /// Where a bubble touches the next one of the same person.
 const NEAR: Pixels = px(4.);
+
+/// As wide as one message gets: a line that is good to read, and the room around it.
+pub fn widest(style: &Style) -> Pixels {
+    style.metrics.measure + BESIDE * 2.
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Side {
@@ -59,12 +71,22 @@ pub fn background(side: Side, corners: Corners<Pixels>, lit: f32, cx: &App) -> i
     .inset_0()
 }
 
-/// Three dots that rise one after the other, for somebody who is writing. `time` is in seconds.
-pub fn dots(color: Hsla, time: f32) -> impl IntoElement {
-    div().flex().items_center().gap(px(5.)).h(high(20.)).children((0..3).map(move |index| {
-        let phase = (time * 1.25 - index as f32 * 0.16).rem_euclid(1.);
-        // Up and down in the first half, then a rest.
-        let up = if phase < 0.5 { (phase * 2. * std::f32::consts::PI).sin() } else { 0. };
-        div().relative().top(px(-4. * up)).size(px(7.)).rounded_full().bg(color.opacity(0.45 + 0.5 * up))
-    }))
+/// Three dots for somebody who is writing. They go up and down one after the other, like something that floats. The
+/// graphics card moves them, so nothing around them is drawn again.
+pub fn dots(color: Hsla) -> impl IntoElement {
+    /// It turns around the middle of the drawing, which it is a little beside.
+    const DOT: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 22 22"><circle cx="11" cy="7.4" r="7"/></svg>"##;
+    /// How far each one is behind the one before it, in degrees.
+    const BEHIND: f32 = 75.;
+    div()
+        .flex()
+        .items_center()
+        .gap(px(1.))
+        .h(high(20.))
+        .children((0..3).map(move |index| {
+            let from = Transformation::rotate(radians((-BEHIND * index as f32).to_radians()));
+            let turns = TimedTransformation::rotation(Duration::from_millis(1300), from);
+            svg().data(DOT).flex_none().size(px(11.)).text_color(color.opacity(0.75)).with_timed_transformation(turns)
+        }))
+        .child(moves_in_lists())
 }

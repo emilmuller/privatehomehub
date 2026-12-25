@@ -10,10 +10,10 @@ use hub_protocol::{
     Destination, File, ProblemCode,
     accounts::{BeginSignIn, FinishSignIn, Service, SignInPage},
     mail::{
-        AnswerInvitation, Away, ChangeThreads, Counts, Draft, DraftContent, FileLook, FindNews, FindThreads,
-        FoundService, Invitation, LARGEST_MAIL, Label, MailNews, MailPage, Mailbox, MailboxDetails, NewDraft, NewLabel,
-        NewMailbox, NewRule, Overview, Party, Rule, RuleDetails, SendDraft, StopSubscription, Subscription, Template,
-        TemplateContent, Thread, Threads, TriedRule, Wish,
+        AnswerInvitation, Away, ChangeThreads, Counts, Draft, DraftContent, Erase, Erased, FileLook, FindNews,
+        FindThreads, FoundService, Invitation, LARGEST_MAIL, Label, MailNews, MailPage, Mailbox, MailboxDetails,
+        NewDraft, NewLabel, NewMailbox, NewRule, Overview, Party, Rule, RuleDetails, SendDraft, StopSubscription,
+        Subscription, Template, TemplateContent, Thread, Threads, TriedRule, Wish,
     },
     papers::Paper,
 };
@@ -23,13 +23,15 @@ use uuid::Uuid;
 
 use crate::{Mail, MailError, Reader};
 
+/// What the routes work with.
+#[derive(Clone, FromRef)]
+struct RouterState {
+    gate: Gate,
+    mail: Mail,
+}
+
 /// Every request opens only the mail of whoever makes it.
-pub fn router<S>() -> Router<S>
-where
-    S: Clone + Send + Sync + 'static,
-    Gate: FromRef<S>,
-    Mail: FromRef<S>,
-{
+pub fn router(gate: Gate, mail: Mail) -> Router {
     Router::new()
         .route("/mail/services", get(services))
         .route("/mail/services/find", post(find_service))
@@ -44,6 +46,7 @@ where
         .route("/mail/overview", get(overview))
         .route("/mail/threads/find", post(find))
         .route("/mail/threads/change", post(change))
+        .route("/mail/threads/erase", post(erase))
         .route("/mail/threads/{id}", get(thread))
         .route("/mail/threads/{id}/summarize", post(summarize))
         .route("/mail/threads/{id}/unsubscribe", post(unsubscribe))
@@ -71,9 +74,11 @@ where
         .route("/mail/drafts/{id}/write", post(write))
         .route("/mail/drafts/{id}/send", post(send))
         .route("/mail/drafts/{id}/stop", post(stop_sending))
+        .route("/mail/drafts/{id}/restore", post(restore_draft))
         .route("/mail/drafts/{id}/files/hub/{file}", post(attach_from_hub))
         .route("/mail/drafts/{id}/files/{index}", delete(detach))
         .route("/mail/drafts/{id}/files", post(attach).layer(DefaultBodyLimit::max(LARGEST_MAIL as usize)))
+        .with_state(RouterState { gate, mail })
 }
 
 impl From<MailError> for ApiError {
@@ -170,6 +175,10 @@ async fn news(State(mail): State<Mail>, me: SignedIn, Body(find): Body<FindNews>
 async fn change(State(mail): State<Mail>, me: SignedIn, Body(change): Body<ChangeThreads>) -> Done {
     mail.change(reader(&me), &change).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn erase(State(mail): State<Mail>, me: SignedIn, Body(what): Body<Erase>) -> Reply<Erased> {
+    Ok(Json(mail.erase(reader(&me), &what).await?))
 }
 
 async fn overview(State(mail): State<Mail>, me: SignedIn) -> Reply<Overview> {
@@ -277,6 +286,10 @@ async fn change_draft(
 async fn remove_draft(State(mail): State<Mail>, me: SignedIn, Path(id): Path<Uuid>) -> Done {
     mail.remove_draft(reader(&me), id).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn restore_draft(State(mail): State<Mail>, me: SignedIn, Path(id): Path<Uuid>) -> Reply<Draft> {
+    Ok(Json(mail.restore_draft(reader(&me), id).await?))
 }
 
 async fn write(State(mail): State<Mail>, me: SignedIn, Path(id): Path<Uuid>, Body(wish): Body<Wish>) -> Reply<Draft> {

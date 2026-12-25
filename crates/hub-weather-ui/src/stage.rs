@@ -10,7 +10,7 @@ use gpui_kit::{
     ScrollEvent, ScrollStrategy, Task, UniformListScrollHandle, Window, canvas, div, px,
 };
 use hub_client::protocol::weather::{Forecast, WeatherHour};
-use hub_ui::{ActiveStyle, Button, Icon, Link, StyledText, over_photo, takes_steps};
+use hub_ui::{ActiveStyle, Button, Icon, Link, StyledText, high, over_photo, takes_steps};
 use jiff::{Timestamp, civil::Date, tz::TimeZone};
 
 use crate::{
@@ -23,13 +23,9 @@ use crate::{
 };
 
 const YR: &str = "https://www.yr.no";
-/// The line that says who made the forecast.
-const THANKS: f32 = 26.;
 const INSIDE: f32 = 8.;
 /// With less than this from side to side, only what has to be said about where the forecast is from has room.
 const ROOM_FOR_UNITS: f32 = 500.;
-/// The glass with everything in it.
-const GLASS: f32 = INSIDE + week::HEIGHT + 6. + strip::HEIGHT + THANKS;
 /// A window lower than this has no room for the facts, and one even lower none for the days either.
 const LOW: f32 = 610.;
 const LOWEST: f32 = 590.;
@@ -162,7 +158,8 @@ impl Stage {
         self.go(to, cx);
     }
 
-    fn go(&mut self, to: Option<f64>, cx: &mut Context<Self>) {
+    /// To this time, or to now.
+    pub fn go(&mut self, to: Option<f64>, cx: &mut Context<Self>) {
         let now = self.now();
         // The hour that it is now is now.
         let to = to.filter(|to| self.track.index(*to) != self.track.index(now));
@@ -171,7 +168,7 @@ impl Stage {
     }
 
     /// Goes on by so many steps of the forecast, or back.
-    fn step(&mut self, by: isize, cx: &mut Context<Self>) {
+    pub fn step(&mut self, by: isize, cx: &mut Context<Self>) {
         let at = self.track.index(self.time.aim(self.now())).saturating_add_signed(by);
         let step = self.track.steps.get(at.min(self.track.steps.len().saturating_sub(1)));
         if let Some(to) = step.map(|step| step.middle()) {
@@ -189,7 +186,7 @@ impl Stage {
         self.go(to, cx);
     }
 
-    fn play(&mut self, cx: &mut Context<Self>) {
+    pub fn play(&mut self, cx: &mut Context<Self>) {
         if self.time.is_playing {
             let at = self.time.aim(self.now());
             self.go(self.track.step(at).map(|step| step.middle()), cx);
@@ -384,7 +381,7 @@ impl Stage {
             .flex()
             .items_center()
             .gap(px(4.))
-            .h(px(THANKS))
+            .h(px(thanks_high()))
             .px(px(14.))
             .text_caption(&style)
             .child(
@@ -430,8 +427,15 @@ impl Stage {
     }
 }
 
+/// The line that says who made the forecast.
+fn thanks_high() -> f32 {
+    high(26.).into()
+}
+
+/// The glass with everything in it.
 fn glass_height(has_days: bool) -> f32 {
-    if has_days { GLASS } else { strip::HEIGHT + THANKS }
+    let days = if has_days { INSIDE + week::height() + 6. } else { 0. };
+    days + strip::height() + thanks_high()
 }
 
 impl Focusable for Stage {
@@ -472,7 +476,7 @@ impl Render for Stage {
             has_table,
             list: self.list,
         };
-        self.sky.update(cx, |sky, _| sky.look(look));
+        self.sky.update(cx, |sky, cx| sky.look(look, cx));
 
         let (measured, this) = (self.bounds.clone(), cx.entity().downgrade());
         let is_held = self.held.is_some();
@@ -525,9 +529,6 @@ impl Render for Stage {
             .on_key_down(cx.listener(|this, event, window, cx| this.key(event, window, cx)))
             .on_scroll(cx.listener(|this, event, _, cx| this.wheel(event, cx)))
             .on_mouse_down(MouseButton::Left, cx.listener(|this, event, window, cx| this.take(event, window, cx)))
-            .on_mouse_move(cx.listener(|this, _: &MouseMoveEvent, _, cx| {
-                this.sky.update(cx, |sky, _| sky.touch());
-            }))
             .child(measure.absolute().inset_0().size_full())
             .child(takes_steps())
             .child(div().absolute().inset_0().child(front))

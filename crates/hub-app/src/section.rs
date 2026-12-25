@@ -281,6 +281,8 @@ impl Section {
 pub enum Goal {
     /// By [`Section::id`].
     Section(&'static str),
+    /// A [`Part`] of a section, by the name of both.
+    Part(&'static str, &'static str),
     /// A screen that the AI made.
     Screen(Uuid),
     /// The same, by its name.
@@ -367,6 +369,11 @@ pub fn go_to(section: &'static str, cx: &mut App) {
 /// The same, and then does something in the window that shows it. [`keep_in`](crate::keep_in) finds the page there.
 pub fn go_to_and(section: &'static str, then: impl FnOnce(&mut Window, &mut App) + 'static, cx: &mut App) {
     go(Goal::Section(section), Some(Box::new(then)), cx);
+}
+
+/// Opens one of the [`parts`](Section::parts) of a section.
+pub fn go_to_part(section: &'static str, part: &'static str, cx: &mut App) {
+    go(Goal::Part(section, part), None, cx);
 }
 
 /// Opens a screen that the AI made.

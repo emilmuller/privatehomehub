@@ -55,6 +55,39 @@ pub enum Form {
     },
 }
 
+impl Form {
+    /// What it is drawn around.
+    pub fn middle(&self) -> Point {
+        let points: Vec<Point> = match self {
+            Self::Line { corners, .. } => corners.iter().map(|corner| corner.at).collect(),
+            Self::Curve { start, parts, .. } => parts.iter().map(|part| part[2]).chain([*start]).collect(),
+            Self::Circle { center, .. }
+            | Self::Arc { center, .. }
+            | Self::Gear { center, .. }
+            | Self::Rays { center, .. } => vec![*center],
+        };
+        let between = |along: fn(&Point) -> f32| {
+            let (least, most) = points.iter().map(along).fold((f32::MAX, f32::MIN), |(a, b), v| (a.min(v), b.max(v)));
+            (least + most) / 2.
+        };
+        Point { x: between(|point| point.x), y: between(|point| point.y) }
+    }
+
+    /// The same form somewhere else.
+    pub fn moved(mut self, x: f32, y: f32) -> Self {
+        let to = |point: &mut Point| *point = Point { x: point.x + x, y: point.y + y };
+        match &mut self {
+            Self::Line { corners, .. } => corners.iter_mut().for_each(|corner| to(&mut corner.at)),
+            Self::Curve { start, parts, .. } => parts.iter_mut().flatten().chain([start]).for_each(to),
+            Self::Circle { center, .. }
+            | Self::Arc { center, .. }
+            | Self::Gear { center, .. }
+            | Self::Rays { center, .. } => to(center),
+        }
+        self
+    }
+}
+
 /// What a shape is painted with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Paint {
@@ -199,20 +232,17 @@ fn shape(line: &'static str) -> Option<Shape> {
             let parts = points.chunks(3).map(|part| part.try_into().ok()).collect::<Option<Vec<_>>>()?;
             Form::Curve { start, parts, closed: kind == "blob" }
         }
-        // A star with four points, bent inwards.
+        // A star with four round points, bent inwards.
         "spark" => {
             let (c, r) = (point(words.next()?)?, number(words.next()?)?);
-            let to = |x: f32, y: f32| Point { x: c.x + x * r, y: c.y + y * r };
-            let quarter = |x: f32, y: f32, u: f32, v: f32| {
-                [to(x * 0.36 + u * 0.16, y * 0.36 + v * 0.16), to(x * 0.16 + u * 0.36, y * 0.16 + v * 0.36), to(u, v)]
+            // In a quarter whose point is on top: around that point, and then on to the one on the right.
+            let quarter = [[(-0.032, -1.), (0.032, -1.), (0.05, -0.955)], [(0.23, -0.5), (0.5, -0.23), (0.955, -0.05)]];
+            let turned = |turns: usize, (x, y): (f32, f32)| {
+                let (x, y) = (0..turns).fold((x, y), |(x, y), _| (-y, x));
+                Point { x: c.x + x * r, y: c.y + y * r }
             };
-            let parts = vec![
-                quarter(0., -1., 1., 0.),
-                quarter(1., 0., 0., 1.),
-                quarter(0., 1., -1., 0.),
-                quarter(-1., 0., 0., -1.),
-            ];
-            Form::Curve { start: to(0., -1.), parts, closed: true }
+            let parts = (0..4).flat_map(|turns| quarter.map(|curve| curve.map(|point| turned(turns, point)))).collect();
+            Form::Curve { start: turned(0, (-0.05, -0.955)), parts, closed: true }
         }
         "gear" => Form::Gear {
             center: point(words.next()?)?,

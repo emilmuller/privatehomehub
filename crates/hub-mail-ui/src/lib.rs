@@ -17,6 +17,7 @@ mod ideas;
 mod invitation;
 mod keys;
 mod labels;
+mod leaving;
 mod lines;
 mod links;
 mod looks;
@@ -42,6 +43,7 @@ use hub_ui::Icon;
 use uuid::Uuid;
 
 const ENVELOPE: Icon = Icon::Named("mail");
+const INBOX: Icon = Icon::Named("inbox");
 const ENVELOPE_OPEN: Icon = Icon::Named("mail-open");
 
 pub const MAIL: Section = Section::new("mail", "Mail", ENVELOPE, |window, cx| page::MailPage::of(window, cx).into())

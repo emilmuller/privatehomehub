@@ -17,13 +17,14 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyView, AnyWindowHandle, App, Bounds, Context, DispatchPhase, Entity, FocusHandle, Global, MouseButton,
     MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, Role, ScrollHandle,
-    SharedString, Size, Subscription, Task, Window, WindowBounds, WindowId, canvas, div, point, px, size,
+    SharedString, Size, Subscription, Task, Window, WindowBounds, WindowId, WindowOptions, canvas, div, point, px,
+    size,
 };
 use hub_ui::{
-    ActiveStyle, Arranged, AssistantIcon, Button, Faces, Icon, Picked, Sign, Style, StyledText, app_window_options,
+    ActiveStyle, Arranged, Arrival, Button, Faces, Follows, Icon, Picked, Sign, Style, StyledText, app_window_options,
     drag_area, face_icon, forget_window, glides, has_material, high, keep_on_top, mark_windows, menu_layer, open_menu,
-    set_arranged, set_corner, set_rail, set_strip, set_title, set_window_face, set_window_icon, show_window_menu,
-    smooth, turns, window_buttons, window_menu_arrow,
+    progress_ring, set_arranged, set_corner, set_rail, set_strip, set_title, set_window_face, set_window_icon,
+    show_window_menu, smooth, turns, window_buttons, window_menu_arrow,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -77,7 +78,7 @@ pub struct Thing {
     /// See [`Thing::comes_back`].
     comes_back: bool,
     /// What a list takes on its left that is not part of the page, see [`set_rail`].
-    rail: Pixels,
+    rail: f32,
     how_arranged: Option<HowArranged>,
     make: Make,
 }
@@ -100,7 +101,7 @@ impl Thing {
             tabbed: false,
             whole: false,
             comes_back: false,
-            rail: px(0.),
+            rail: 0.,
             how_arranged: None,
             make: Rc::new(move |window, cx| make(window, cx).into()),
         }
@@ -116,8 +117,8 @@ impl Thing {
         self
     }
 
-    pub fn rail(mut self, width: Pixels) -> Self {
-        self.rail = width;
+    pub fn rail(mut self, usual: f32) -> Self {
+        self.rail = usual;
         self
     }
 
@@ -686,6 +687,8 @@ pub fn is_on_top(window: WindowId, cx: &App) -> bool {
 fn open(things: Vec<Thing>, active: usize, at: WindowBounds, on_top: bool, cx: &mut App) {
     let Some(first) = things.get(active).or(things.first()).cloned() else { return };
     let options = app_window_options(first.title.clone(), app_id(), at, first.least);
+    // It shows itself once it has everything, so nobody sees it empty.
+    let (options, arrival) = (WindowOptions { show: false, ..options }, Arrival::new(cx));
     let opening = gpui_kit::open_window(options, cx, move |window, cx| {
         let view = cx.new(|cx| HubWindow::new(on_top, window, cx));
         let handle = window.window_handle();
@@ -701,6 +704,7 @@ fn open(things: Vec<Thing>, active: usize, at: WindowBounds, on_top: bool, cx: &
     });
     cx.spawn(async move |cx| {
         let opened = opening.await;
+        arrival.complete(cx).await;
         cx.update(|cx| {
             let then = cx.global_mut::<Open>().opening.remove(&first.opens_as()).unwrap_or_default();
             match opened {
@@ -988,7 +992,7 @@ struct HubWindow {
     place: Option<Place>,
     /// What the taskbar shows for it: the picture, what it belongs to, and how large everything is on this screen.
     signed: Option<(Sign, SharedString, f32)>,
-    _follows: [Subscription; 6],
+    _follows: Follows,
     _others: [Subscription; 4],
 }
 
@@ -1627,7 +1631,7 @@ pub fn connection_line(cx: &App) -> impl IntoElement + use<> {
             .border_t_1()
             .border_color(style.colors.divider)
             .text_caption(&style)
-            .child(AssistantIcon::new("looking", px(10.)).working(true))
+            .child(progress_ring("looking", px(12.), cx))
             .child(div().min_w_0().truncate().child(match last_heard(cx) {
                 Some(from) => format!("Can't connect to your hub. Last updated {}. Retrying…", words::at(from)),
                 None => "Can't connect to your hub. Retrying…".into(),

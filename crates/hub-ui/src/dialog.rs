@@ -7,19 +7,22 @@ use gpui_kit::component::{ActiveTheme as _, WindowExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyView, AnyWindowHandle, App, Bounds, Context, FocusHandle, Global, KeyBinding, Pixels, Point, Role, SharedString,
-    Subscription, TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowKind, WindowOptions, actions, canvas,
-    div, point, px, size,
+    Size, TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowKind, WindowOptions, actions, canvas, div,
+    point, px, size,
 };
 
 use crate::{
     ActiveStyle, Button, Kind, Platform, Scrolls, Style, StyledText, choose::menu_layer, frame::drag_area,
-    glide::glides, smooth::take_to_come, style::wide, system::has_material, window::close_button,
+    glide::glides, smooth::take_to_come, style::Follows, style::wide, system::has_material, window::close_button,
+    window_options,
 };
 
 actions!(dialog, [CloseDialog]);
 
 const KEYS: &str = "Dialog";
 const TITLE: Pixels = px(42.);
+/// Left and right of what it asks.
+const SIDE: Pixels = px(22.);
 
 pub(crate) fn init(cx: &mut App) {
     cx.bind_keys([KeyBinding::new("escape", CloseDialog, Some(KEYS))]);
@@ -149,7 +152,7 @@ fn open<A: Into<Asked>>(
         window_decorations: Some(WindowDecorations::Client),
         // It shows itself once it knows how high it is, so nobody sees it change its size.
         show: false,
-        ..Default::default()
+        ..window_options()
     };
     let opening = gpui_kit::open_window(options, cx, move |window, cx| {
         let Asked { view, focus } = make(window, cx).into();
@@ -181,7 +184,7 @@ struct DialogWindow {
     here: FocusHandle,
     /// Whether it was measured and can be seen.
     is_shown: Rc<Cell<bool>>,
-    _follows: [Subscription; 6],
+    _follows: Follows,
 }
 
 impl DialogWindow {
@@ -278,7 +281,7 @@ impl Render for DialogWindow {
                             )
                             .when(!mac, |this| this.child(close_button(&style, window))),
                     )
-                    .child(div().relative().px(px(22.)).pt(px(8.)).pb(px(20.)).child(self.view.clone()))
+                    .child(div().relative().px(SIDE).pt(px(8.)).pb(px(20.)).child(self.view.clone()))
                     .child(measure),
             );
         // Lists that open are not part of what is measured or scrolls.
@@ -286,10 +289,17 @@ impl Render for DialogWindow {
     }
 }
 
+/// How much room there is for what a dialog asks: as wide as it is, and as high as the screen lets it grow.
+pub fn dialog_room(window: &Window, cx: &App) -> Size<Pixels> {
+    // The title, the buttons and a line that says what went wrong.
+    let height = most(window, cx) - px(170.);
+    let line = if cfg!(any(target_os = "windows", target_os = "macos")) { px(0.) } else { px(1.) };
+    size(window.viewport_size().width - (SIDE + line) * 2., height)
+}
+
 /// What a dialog asks. Scrolls if the screen is too small for it, so that the buttons under it always stay in view.
 pub fn dialog_content(content: impl IntoElement, window: &Window, cx: &App) -> impl IntoElement {
-    // The title, the buttons and a line that says what went wrong.
-    let most = most(window, cx) - px(170.);
+    let most = dialog_room(window, cx).height;
     // Rings around whatever has the focus need a little room at the sides.
     div().id("dialog-content").max_h(most).mx(px(-6.)).px(px(6.)).scrolls().child(content)
 }
@@ -313,9 +323,18 @@ pub struct Sure {
     words: SharedString,
     yes: SharedString,
     no: SharedString,
-    /// Whether `no` is what most people should choose.
-    is_warning: bool,
+    stress: Stress,
     act: Rc<dyn Fn(&mut App)>,
+}
+
+/// What stands out in a question.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Stress {
+    Yes,
+    /// Yes, and that something is lost with it.
+    Loss,
+    /// What most people should choose.
+    No,
 }
 
 impl Sure {
@@ -330,8 +349,22 @@ impl Sure {
         cx: &mut App,
     ) {
         let words = words.into();
-        let sure = Self { words, yes: yes.into(), no: no.into(), is_warning: false, act: Rc::new(act) };
+        let sure = Self { words, yes: yes.into(), no: no.into(), stress: Stress::Yes, act: Rc::new(act) };
         open_dialog(title, px(420.), |_, cx| cx.new(|_| sure), window, cx);
+    }
+
+    /// The same for something that nobody can bring back. `yes` is red, and the other button cancels.
+    pub fn lose(
+        title: impl Into<SharedString>,
+        words: impl Into<SharedString>,
+        yes: &'static str,
+        act: impl Fn(&mut App) + 'static,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let words = words.into();
+        let sure = Self { words, yes: yes.into(), no: "Cancel".into(), stress: Stress::Loss, act: Rc::new(act) };
+        open_dialog(title, px(440.), |_, cx| cx.new(|_| sure), window, cx);
     }
 
     /// The same for something that is most likely a mistake, so that `no` is what stands out.
@@ -345,7 +378,7 @@ impl Sure {
         cx: &mut App,
     ) {
         let words = words.into();
-        let sure = Self { words, yes: yes.into(), no: no.into(), is_warning: true, act: Rc::new(act) };
+        let sure = Self { words, yes: yes.into(), no: no.into(), stress: Stress::No, act: Rc::new(act) };
         open_dialog(title, px(420.), |_, cx| cx.new(|_| sure), window, cx);
     }
 }
@@ -358,10 +391,10 @@ impl Render for Sure {
             act(cx);
         });
         let no = Button::new("no", self.no.clone()).on_click(|_, window, cx| close_dialog(window, cx));
-        let buttons = if self.is_warning {
-            dialog_buttons(no.kind(Kind::Primary), yes, None, cx).into_any_element()
-        } else {
-            dialog_buttons(yes.kind(Kind::Primary), no, None, cx).into_any_element()
+        let buttons = match self.stress {
+            Stress::Yes => dialog_buttons(yes.kind(Kind::Primary), no, None, cx).into_any_element(),
+            Stress::Loss => dialog_buttons(yes.kind(Kind::Danger), no, None, cx).into_any_element(),
+            Stress::No => dialog_buttons(no.kind(Kind::Primary), yes, None, cx).into_any_element(),
         };
         gpui_kit::div()
             .flex()

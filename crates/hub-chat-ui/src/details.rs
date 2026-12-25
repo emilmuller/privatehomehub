@@ -21,7 +21,7 @@ use hub_client::{
 use hub_files_ui::{choose_photos, open_by_id, upload_into};
 use hub_ui::{
     ActiveStyle, Asked, Button, FileIcon, Icon, IconChoice, IconChosen, LongField, Picked, StyledText, close_dialog,
-    dialog_buttons, high, open_dialog, open_menu, progress_ring, pt, smooth,
+    dialog_buttons, high, open_dialog, open_menu, progress_ring, smooth,
 };
 use uuid::Uuid;
 
@@ -237,7 +237,6 @@ impl Details {
 
     fn instructions(&self, project: &Project, cx: &mut Context<Self>) -> Div {
         let style = cx.style();
-        let c = &style.colors;
         let edit = cx.listener(|this, _: &ClickEvent, window, cx| this.edit_instructions(window, cx));
         let about = project.about.trim().to_owned();
         let (icon, name) = if about.is_empty() { (Icon::Add, "Add") } else { (Icon::Edit, "Edit") };
@@ -252,9 +251,7 @@ impl Details {
                 .id("instructions")
                 .px(px(14.))
                 .pb(px(12.))
-                .text_body(&style)
-                .line_height(pt(20.))
-                .text_color(c.text_secondary)
+                .text_note(&style)
                 .line_clamp(7)
                 .on_click(open)
                 .child(about),

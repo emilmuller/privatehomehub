@@ -22,7 +22,7 @@ use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::{Mail, MailError, Reader, Result, store::Store, text};
+use crate::{Mail, MailError, Purpose, Reader, Result, store::Store, text};
 
 /// How many conversations the AI reads at once, each by itself.
 const TOGETHER: usize = 3;
@@ -276,9 +276,12 @@ impl Mail {
             facts += INVITED;
         }
         facts += &self.retell(store, thread, MOST_TO_READ, &zone).await?;
-        let reply =
-            (self.0.setup.sorter)(user, "Summarized an email conversation", READER, &[tool()], &[Message::user(facts)])
-                .await?;
+        let reason = match is_wanted {
+            true => "Someone asked for the points",
+            false => "It's long, or someone is waiting for a reply",
+        };
+        let purpose = Purpose { title: "Summarized an email conversation", reason: Some(reason) };
+        let reply = (self.0.setup.sorter)(user, purpose, READER, &[tool()], &[Message::user(facts)]).await?;
         let form = reply.calls().find(|call| call.name == "note_down").filter(|_| reply.stop != Stop::Refused);
         let form = form.and_then(|call| serde_json::from_value::<Form>(call.input.clone()).ok()).unwrap_or_default();
         store.digested(thread, &Digest::new(form, &zone), looked_at).await?;

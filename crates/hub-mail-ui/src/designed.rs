@@ -1,5 +1,5 @@
-//! An email as its sender designed it, right among the others. The page is drawn by [`hub_page`], and its pictures come from
-//! the hub, so nothing here reaches out into the internet.
+//! An email with the formatting of its sender, right among the others. The page is drawn by [`hub_page`], and its pictures
+//! come from the hub, so nothing here reaches out into the internet.
 
 use std::{collections::BTreeMap, ops::Range, sync::Arc, time::Duration};
 
@@ -11,9 +11,12 @@ use gpui_kit::{
     SharedString, Window, canvas, div, point, px, size,
 };
 use hub_app::{Account, online};
-use hub_client::{Session, protocol::mail::MailPage};
-use hub_page::{Look, Over, PIECE, Page, Piece, Said};
-use hub_ui::{ActiveStyle, Button, Icon, StyledText, progress_ring};
+use hub_client::{
+    Session,
+    protocol::mail::{Mail, MailPage},
+};
+use hub_page::{Look, Over, PIECE, Page, Paper, Piece, Reading, Said};
+use hub_ui::{ActiveStyle, Button, Icon, READING_FONTS, ReadingFont, StyledText, progress_ring};
 use image::{Frame, RgbaImage};
 use tokio::sync::mpsc::unbounded_channel;
 use uuid::Uuid;
@@ -34,10 +37,16 @@ pub enum Did {
     Failed,
     /// The pointer is over a link to there, or over none any more.
     Over(Option<SharedString>),
+    /// [`Designed::needs_words`] says something else.
+    Shown,
 }
 
 pub struct Designed {
     mail: Uuid,
+    /// What it says, for those who cannot see it.
+    words: SharedString,
+    /// Whether it lies there like a sheet of paper. Others go on where the mail around them stops.
+    is_sheet: bool,
     pub sender: Sender,
     page: Option<Page>,
     /// The hub knows about it as much as this.
@@ -49,6 +58,8 @@ pub struct Designed {
     pieces: BTreeMap<u32, Arc<RenderImage>>,
     look: Option<Look>,
     shown: Range<f32>,
+    /// Whether the earlier mails that it repeats are there as well.
+    shows_earlier: bool,
     /// Somebody wants to see its own colours also in the dark.
     pub is_bright: bool,
     over: Over,
@@ -75,12 +86,14 @@ fn image_of(piece: Piece) -> Option<Arc<RenderImage>> {
 }
 
 impl Designed {
-    pub fn new(mail: Uuid, sender: Sender, cx: &mut Context<Self>) -> Self {
+    pub fn new(mail: &Mail, shows_earlier: bool, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
         cx.on_release(|this: &mut Self, cx| this.forget(cx)).detach();
         let this = Self {
-            mail,
-            sender,
+            mail: mail.id,
+            words: mail.text.clone().into(),
+            is_sheet: mail.is_designed,
+            sender: Sender::of(mail),
             page: None,
             about: None,
             waits: true,
@@ -89,6 +102,7 @@ impl Designed {
             pieces: BTreeMap::new(),
             look: None,
             shown: 0. ..0.,
+            shows_earlier,
             is_bright: false,
             over: Over::default(),
             pointed: None,
@@ -102,6 +116,7 @@ impl Designed {
             cx.background_executor().timer(QUICK).await;
             this.update(cx, |this, cx| {
                 this.is_slow = true;
+                cx.emit(Did::Shown);
                 cx.notify();
             })
         })
@@ -132,6 +147,7 @@ impl Designed {
 
     fn open(&mut self, about: MailPage, cx: &mut Context<Self>) {
         let (say, mut said) = unbounded_channel();
+        hub_page::add_fonts(&READING_FONTS);
         self.page = Some(Page::open(about.html.clone(), move |what| drop(say.send(what))));
         cx.spawn(async move |this, cx| {
             while let Some(what) = said.recv().await {
@@ -208,6 +224,25 @@ impl Designed {
         self.about.as_ref().map_or(&[], |about| &about.trackers)
     }
 
+    /// Whether its words should stand there until it can be seen. The hub may have to get it from the mail service first.
+    pub fn needs_words(&self) -> bool {
+        !self.is_sheet && self.is_slow && self.pieces.is_empty()
+    }
+
+    pub fn has_earlier(&self) -> bool {
+        self.about.as_ref().is_some_and(|about| about.has_earlier)
+    }
+
+    pub fn show_earlier(&mut self, shows: bool, cx: &mut Context<Self>) {
+        self.shows_earlier = shows;
+        cx.notify();
+    }
+
+    /// Whether it has paper of its own now.
+    pub fn is_sheet(&self, cx: &App) -> bool {
+        self.is_sheet || self.is_bright && cx.style().dark
+    }
+
     pub fn set_bright(&mut self, is_bright: bool, cx: &mut Context<Self>) {
         self.is_bright = is_bright;
         cx.notify();
@@ -217,7 +252,7 @@ impl Designed {
         match said {
             Said::Height(height) => {
                 self.height = Some(height);
-                let count = self.look.map_or(0, |look| ((height * look.scale).ceil() as u32).div_ceil(PIECE));
+                let count = self.look.as_ref().map_or(0, |look| ((height * look.scale).ceil() as u32).div_ceil(PIECE));
                 // What somebody sees stays until the new pieces are there.
                 for image in self.pieces.split_off(&count).into_values() {
                     cx.drop_image(image, None);
@@ -225,6 +260,9 @@ impl Designed {
             }
             Said::Piece(piece) => {
                 let number = piece.number;
+                if self.pieces.is_empty() {
+                    cx.emit(Did::Shown);
+                }
                 if let Some(old) = image_of(piece).and_then(|image| self.pieces.insert(number, image)) {
                     cx.drop_image(old, None);
                 }
@@ -292,21 +330,28 @@ impl Designed {
 
     fn on_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         let key = &event.keystroke;
-        if key.modifiers.secondary(cx) && key.key == "c" && !self.selected.is_empty() {
-            cx.write_to_clipboard(ClipboardItem::new_string(self.selected.clone()));
-            cx.stop_propagation();
+        if !key.modifiers.secondary(cx) {
+            return;
         }
+        match (key.key.as_str(), &self.page) {
+            ("c", _) if !self.selected.is_empty() => {
+                cx.write_to_clipboard(ClipboardItem::new_string(self.selected.clone()));
+            }
+            ("a", Some(page)) => page.select_all(),
+            _ => return,
+        }
+        cx.stop_propagation();
     }
 
     // Drawing
 
-    /// Tells the page how it should look now, and what of it somebody sees.
-    fn fit(&mut self, place: Bounds<Pixels>, seen: Bounds<Pixels>, scale: f32, paper: Option<[u8; 3]>) {
+    /// Tells the page how it should look now, as far as this place lets it, and what of it somebody sees.
+    fn fit(&mut self, place: Bounds<Pixels>, seen: Bounds<Pixels>, look: Look) {
         self.place = place;
         let Some(page) = self.page.as_ref().filter(|_| !self.waits) else { return };
-        let look = Look { width: place.size.width.as_f32().max(80.), scale, dark: paper };
-        if self.look != Some(look) {
-            self.look = Some(look);
+        let look = Look { width: place.size.width.as_f32().max(80.), ..look };
+        if self.look.as_ref() != Some(&look) {
+            self.look = Some(look.clone());
             page.look(look);
         }
         let seen = place.intersect(&seen);
@@ -318,7 +363,7 @@ impl Designed {
         }
     }
 
-    fn paint(&self, place: Bounds<Pixels>, scale: f32, window: &mut Window) {
+    fn paint(&self, place: Bounds<Pixels>, scale: f32, radius: Pixels, window: &mut Window) {
         let last = self.pieces.keys().last().copied();
         let high = px(PIECE as f32 / scale);
         for (number, image) in &self.pieces {
@@ -326,7 +371,7 @@ impl Designed {
             let from = place.origin + point(px(0.), high * *number as f32);
             let all = size(px(all.width.0 as f32 / scale), px(all.height.0 as f32 / scale));
             let (first, last) = (*number == 0, Some(*number) == last);
-            let round = |is_end: bool| if is_end { RADIUS } else { px(0.) };
+            let round = |is_end: bool| if is_end { radius } else { px(0.) };
             let corners = Corners {
                 top_left: round(first),
                 top_right: round(first),
@@ -377,8 +422,21 @@ impl Render for Designed {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
         let c = style.colors.clone();
-        let dark = Some(c.on_pane(c.card)).filter(|_| style.dark && !self.is_bright);
-        let (paper, ground) = (dark.map(rgb), dark.unwrap_or(gpui_kit::white()));
+        let is_sheet = self.is_sheet(cx);
+        let night = c.on_pane(c.card);
+        let (paper, ground) = match (is_sheet, style.dark && !self.is_bright) {
+            (true, true) => (Paper::Toned(rgb(night)), night),
+            (true, false) => (Paper::White, gpui_kit::white()),
+            (false, _) => (Paper::Clear(rgb(c.on_pane(c.pane))), gpui_kit::transparent_black()),
+        };
+        let reading = Reading {
+            size: style.metrics.reading.size.as_f32(),
+            line: style.metrics.measure.as_f32(),
+            font: cx.global::<ReadingFont>().name.as_ref().map(|name| Arc::from(name.as_ref())),
+        };
+        let look =
+            Look { width: 0., scale: 1., text: style.metrics.text, reading, paper, hides_earlier: !self.shows_earlier };
+        let radius = if is_sheet { RADIUS } else { px(0.) };
         let hidden = self.holds_back().then(|| {
             let show = Button::new("show-pictures", "Show pictures")
                 .icon(Icon::Named("image"))
@@ -391,7 +449,7 @@ impl Render for Designed {
                 .child(show)
                 .child(div().text_caption(&style).child("The sender may see that you opened the email."))
         });
-        let waiting = (self.height.is_none() && self.is_slow).then(|| {
+        let waiting = (is_sheet && self.height.is_none() && self.is_slow).then(|| {
             div().absolute().inset_0().flex().items_center().justify_center().child(progress_ring(
                 "designed",
                 px(18.),
@@ -407,12 +465,12 @@ impl Render for Designed {
                 let (pointer, is_over) = (window.mouse_position(), area.is_hovered(window));
                 this.update(cx, |this, _| {
                     let has_moved = this.place != place;
-                    this.fit(place, seen, scale, paper);
+                    this.fit(place, seen, Look { scale, ..look });
                     if has_moved {
                         this.moved(pointer, is_over);
                     }
                 });
-                this.read(cx).paint(place, scale, window);
+                this.read(cx).paint(place, scale, radius, window);
                 let on_move = this.downgrade();
                 window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
                     let _ = on_move.update(cx, |this, _| {
@@ -436,22 +494,28 @@ impl Render for Designed {
             Over { is_text: true, .. } => CursorStyle::IBeam,
             _ => CursorStyle::Arrow,
         };
-        let height = self.height.map_or(px(160.), |height| px(height));
+        let height = match self.height {
+            _ if self.needs_words() => px(0.),
+            Some(height) => px(height),
+            None => px(if is_sheet { 160. } else { 40. }),
+        };
         let sheet = div()
             .id(SharedString::from(format!("designed-{}", self.mail)))
             .role(Role::Document)
+            .aria_label(self.words.clone())
             .track_focus(&self.focus)
             .relative()
             .w_full()
             .h(height)
-            .rounded(RADIUS)
+            .rounded(radius)
             .bg(ground)
             .cursor(cursor)
             .on_mouse_down(MouseButton::Left, cx.listener(Self::press))
             .on_key_down(cx.listener(Self::on_key))
             .children(waiting)
             .child(page.size_full());
-        let frame = div().rounded(RADIUS).border_1().border_color(c.card_border).child(sheet);
+        let frame =
+            div().when(is_sheet, |this| this.rounded(RADIUS).border_1().border_color(c.card_border)).child(sheet);
         div().w_full().children(hidden).child(frame)
     }
 }

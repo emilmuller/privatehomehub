@@ -227,7 +227,8 @@ print("Saved mandelbrot.png,", picture.size)
 
 fn mandelbrot(turn: usize) -> Say {
     match turn {
-        0 => {
+        0 => Say { calls: vec![("open_tools", json!({ "groups": ["computer"] }))], ..Say::default() },
+        1 => {
             let script = json!({ "purpose": "Drawing the Mandelbrot set", "code": MANDELBROT,
                                  "packages": ["numpy", "pillow"] });
             Say { thinking: "I'll draw it with Python.", calls: vec![("run_python", script)], ..Say::default() }
@@ -255,7 +256,7 @@ fn on_the_mac(turn: usize) -> Say {
 fn space(turn: usize) -> Say {
     match turn {
         0 => Say { calls: vec![("open_tools", json!({ "groups": ["computer"] }))], ..Say::default() },
-        1 => Say { calls: vec![run("df -h . > space.txt; cat space.txt", "Checking the disk")], ..Say::default() },
+        1 => Say { calls: vec![run("df -h .", "Checking the disk")], ..Say::default() },
         _ => Say { text: "There is plenty of space left on this computer.", ..Say::default() },
     }
 }

@@ -7,11 +7,11 @@ use gpui_kit::component::text::{TextView, TextViewState};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, AnyView, App, ClickEvent, Context, Entity, EventEmitter, MouseButton, Pixels, ScrollAnchor,
+    Anchor, AnyElement, AnyView, App, ClickEvent, Context, Entity, EventEmitter, MouseButton, ScrollAnchor,
     ScrollHandle, SharedString, StyleRefinement, Subscription, WeakEntity, Window, div, px,
 };
 use hub_app::{
-    Account, Loaded, ToShare, can_undo, every_minute, failure, gone, on_change, online, seen_by, seen_by_icon, share,
+    Account, Loaded, ToShare, can_undo, every_minute, failure, on_change, online, seen_by, seen_by_icon, share,
     words::ago,
 };
 use hub_client::{
@@ -27,8 +27,7 @@ use hub_elements_ui::{
     look, ready, with_figures,
 };
 use hub_ui::{
-    ActiveStyle, Beside, Button, Coming, Icon, InView, Kind, Notice, Picked, Scrolls, StyledText, Tone, Toolbar, high,
-    menu,
+    ActiveStyle, Beside, Button, Icon, InView, Kind, Notice, Scrolls, StyledText, Tone, Toolbar, high, menu,
     motion::{Fades, Rise},
     progress_ring, screen, smooth,
 };
@@ -37,12 +36,11 @@ use uuid::Uuid;
 use crate::{
     blocks::{Block, Change, Piece, Target, mark, next_mark, pieces, rewritten, target},
     change::{unchanged, undo},
+    deeds::deeds,
     source::{self, Preview, changed_since},
     words::{edited, path},
 };
 
-/// Lines longer than this are hard to read.
-const READING_WIDTH: Pixels = px(760.);
 const HISTORY_WIDTH: f32 = 300.;
 
 /// Where somebody wants to go from here.
@@ -155,7 +153,6 @@ impl Reading {
 
     fn load(&mut self, cx: &mut Context<Self>) {
         let (session, of, id, then) = (Account::session(cx), self.of, self.id, self.then);
-        let coming = self.laid.ready().is_none().then(|| Coming::new(cx));
         let answer = online(cx, async move {
             let answer = match then {
                 Some(version) => session.wiki_page_then(of, id, version).await,
@@ -178,7 +175,6 @@ impl Reading {
                 None if this.then == then => this.arrived(answer, cx),
                 None => {}
             });
-            drop(coming);
         })
         .detach();
         if self.history.is_some() {
@@ -326,27 +322,6 @@ impl Reading {
         self.ask(call, |_, _, _| {}, cx);
     }
 
-    fn remove(&mut self, cx: &mut Context<Self>) {
-        let Some(version) = self.laid.ready().map(|laid| laid.page.version) else { return };
-        let (session, of, id) = (Account::session(cx), self.of, self.id);
-        let answer = online(cx, async move { session.remove_wiki_page(of, id).await });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| match answer {
-                Ok(()) => {
-                    let back = async move |session: Session| session.go_back_in_wiki(of, id, version).await.map(drop);
-                    gone("Page deleted", back, cx);
-                    cx.emit(Leads::Away);
-                }
-                Err(error) => {
-                    this.trouble = Some(failure(&error, cx));
-                    cx.notify();
-                }
-            })
-        })
-        .detach();
-    }
-
     fn write(&mut self, what: Edited, window: &mut Window, cx: &mut Context<Self>) {
         let line = match what {
             Edited::Line(number) => self.laid.ready().and_then(|laid| laid.line(number)),
@@ -467,8 +442,7 @@ impl Reading {
         with_figures(TextView::new(state))
             .selectable(true)
             .style(look::markdown(&style, cx))
-            .text_size(look::text_size(&style))
-            .line_height(look::line_height(&style))
+            .text_reading(&style)
             .text_color(ink)
             .list_style(StyleRefinement::default().text_color(style.colors.text_tertiary))
             .link(move |link, _| (target(&link.url, &links).is_some() || is_safe(&link.url)).then(|| link.clone()))
@@ -615,13 +589,8 @@ impl Reading {
                 Some(chip.into_any_element())
             })
             .collect();
-        let field = Textarea::new(&edit.text)
-            .appearance(false)
-            .px(px(0.))
-            .py(px(0.))
-            .text_size(look::text_size(&style))
-            .line_height(look::line_height(&style))
-            .aria_label("Text");
+        let field =
+            Textarea::new(&edit.text).appearance(false).px(px(0.)).py(px(0.)).text_reading(&style).aria_label("Text");
         let is_line = matches!(edit.what, Edited::Line(_));
         div()
             .relative()
@@ -832,13 +801,7 @@ impl Reading {
             .border_color(c.divider)
             .child(div().text_title(&style).child(card.name.clone()))
             .when(!card.about.is_empty(), |this| {
-                this.child(
-                    div()
-                        .text_size(look::text_size(&style))
-                        .line_height(look::line_height(&style))
-                        .text_color(c.text_secondary)
-                        .child(card.about.clone()),
-                )
+                this.child(div().text_reading(&style).text_color(c.text_secondary).child(card.about.clone()))
             })
             .child(
                 div()
@@ -871,22 +834,9 @@ impl Reading {
     fn toolbar(&self, cx: &mut Context<Self>) -> Toolbar {
         let Some(laid) = self.laid.ready() else { return Toolbar::new("").inner() };
         let page = laid.page.clone();
-        let always = page.card.always;
-        let options = vec![
-            Picked::from("Use in every conversation").icon(Icon::Named("pin")).chosen(always),
-            Picked::from("Delete").icon(Icon::Delete).divided(),
-        ];
-        let this = cx.weak_entity();
+        let (options, run) = deeds(&page.card);
         let trigger = Button::icon_only("more", Icon::More, "More");
-        let more = menu("page-menu", trigger, Anchor::TopRight, options, move |index, _, cx| {
-            let _ = this.update(cx, |this, cx| match index {
-                0 => {
-                    let Some(page) = this.laid.ready().map(|laid| laid.page.clone()) else { return };
-                    this.save(SaveWikiPage { always: !always, ..unchanged(&page) }, cx);
-                }
-                _ => this.remove(cx),
-            });
-        });
+        let more = menu("page-menu", trigger, Anchor::TopRight, options, run);
         let history = Button::icon_only("history", Icon::History, "Version history")
             .on_click(cx.listener(|this, _, _, cx| this.toggle_history(cx)));
         let edit = Button::new("edit-page", "Edit")
@@ -967,7 +917,7 @@ impl Reading {
         });
         let column = div()
             .w_full()
-            .max_w(READING_WIDTH)
+            .max_w(cx.style().metrics.measure)
             .child(smooth("notices").children(
                 (!notices.is_empty()).then(|| div().flex().flex_col().gap(px(10.)).pb(px(18.)).children(notices)),
             ))

@@ -100,6 +100,8 @@ pub enum ThingKind {
     Backups,
     /// Who can get a copy of what is private to somebody. It has no id.
     EmergencyAccess,
+    /// People and businesses outside the home. It has no id.
+    Contacts,
     /// Something that a later hub knows about.
     #[serde(other)]
     Other,

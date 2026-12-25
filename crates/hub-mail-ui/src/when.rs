@@ -107,6 +107,11 @@ pub fn said_of(at: Timestamp) -> String {
     said(TimeZone::system().to_datetime(at), now())
 }
 
+/// The same in the middle of a sentence, such as `tomorrow 08:00`.
+pub fn until(at: Timestamp) -> String {
+    said_of(at).replacen("Today", "today", 1).replacen("Tomorrow", "tomorrow", 1)
+}
+
 /// The moments for a menu, each with its time at the end of the line, and one more to pick any other.
 pub fn options(title: &'static str, moments: &[Moment], now: DateTime) -> Vec<Picked> {
     let ones = moments.iter().map(|moment| Picked::from(moment.name).icon(Icon::Clock).keys(said(moment.at, now)));

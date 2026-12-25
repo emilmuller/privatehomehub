@@ -20,12 +20,14 @@ use uuid::Uuid;
 
 use crate::{Homes, HomesError, Viewer};
 
-pub fn router<S>() -> Router<S>
-where
-    S: Clone + Send + Sync + 'static,
-    Gate: FromRef<S>,
-    Homes: FromRef<S>,
-{
+/// What the routes work with.
+#[derive(Clone, FromRef)]
+struct RouterState {
+    gate: Gate,
+    homes: Homes,
+}
+
+pub fn router(gate: Gate, homes: Homes) -> Router {
     Router::new()
         .route("/homes", get(list).post(connect))
         .route("/homes/invitations", post(invite))
@@ -38,6 +40,7 @@ where
         .route("/shares/{area}/{item}", get(sharing))
         .route("/shares/{area}/{item}/audience", put(show_to))
         .route("/shares/{area}/{item}/homes/{home}", put(share).delete(unshare))
+        .with_state(RouterState { gate, homes })
 }
 
 impl From<HomesError> for ApiError {

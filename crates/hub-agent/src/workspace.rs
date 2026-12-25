@@ -13,6 +13,9 @@ use uuid::Uuid;
 
 use crate::{account::Account, books::Talk, computers::NotDone, finds::CONVERSATIONS, folder};
 
+/// The topic that says where a conversation works.
+pub const PLACE: &str = "Where you work";
+
 impl Account {
     /// Gives a conversation a folder of its own, on that computer if one is named. Otherwise it is the one that somebody
     /// writes on, or one that all of their devices may use.
@@ -112,7 +115,7 @@ impl Account {
         let about = &computer.about;
         let system = format!("{}. Commands run in {}.", about.system, about.shell);
         let topics = vec![
-            ("Where you work".to_owned(), place),
+            (PLACE.to_owned(), place),
             ("What you may do here".to_owned(), folder::may(Freedom::Files).to_owned()),
             ("The computer".to_owned(), folder::system_and_programs(&system, &about.programs)),
         ];
@@ -173,7 +176,7 @@ pub fn topics(computer: &Computer, around: Option<&Surroundings>, known: &[Known
     if around.is_none() {
         place += " That computer doesn't answer at the moment. What you ask it for is done when it is back.";
     }
-    let mut topics = vec![("Where you work".to_owned(), place)];
+    let mut topics = vec![(PLACE.to_owned(), place)];
     topics.extend(folder::topics(computer, around));
     topics.extend(others(computer.device_id, known));
     topics

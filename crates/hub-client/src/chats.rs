@@ -165,6 +165,10 @@ impl Post for HubPost {
         self.0.get(&format!("/chats/{chat}/door")).await.map_err(problem)
     }
 
+    async fn delete_file(&self, chat: Uuid, file: Uuid) -> Result<(), PostError> {
+        self.0.take_back_chat_file(chat, file).await.map_err(problem)
+    }
+
     async fn read(&self, chat: Uuid, number: i64) -> Result<(), PostError> {
         self.0.tell(Method::POST, &format!("/chats/{chat}/read"), &ReadUpTo { number }).await
     }

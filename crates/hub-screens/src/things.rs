@@ -2,7 +2,7 @@
 //! with everything that belongs to it, and the screens over there show it from then on.
 
 use futures::future::BoxFuture;
-use hub_home::{Home, Moving, move_between};
+use hub_home::{Home, Moving, may_move, move_between};
 use hub_homes::{HomesError, Shareable, Sharer, Thing};
 use hub_protocol::{Audience, homes::THINGS};
 use uuid::Uuid;
@@ -11,7 +11,7 @@ use crate::{
     Asking, ScreenError, Screens,
     homes::{for_sharer, refused},
     move_in,
-    moving::{may_move, told},
+    moving::told,
 };
 
 struct Found {
@@ -22,8 +22,10 @@ struct Found {
 }
 
 /// These are shared in another way, or cannot be. The rest of them would stay behind.
-const OTHERS: &[&str] =
-    &["person", "calendar", "event", "folder", "file", "photo", "video", "part", "album", "device", "project", "paper"];
+const OTHERS: &[&str] = &[
+    "person", "contact", "calendar", "event", "folder", "file", "photo", "video", "part", "album", "device", "project",
+    "paper",
+];
 
 /// Everything with a row in `entities`.
 #[derive(Clone)]
@@ -49,7 +51,7 @@ impl Things {
         if now == audience {
             return Ok(());
         }
-        may_move(asking, added_by, now, audience)?;
+        may_move(added_by, asking.person, now, audience).map_err(told)?;
         let databases = self.0.databases(asking).await?;
         let (_, to) = databases.iter().find(|(of, _)| *of == audience).ok_or(ScreenError::NotFound)?;
         let moving = Moving { rows: vec![("entities", "id", id)], ..Moving::default() };

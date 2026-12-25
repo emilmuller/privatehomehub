@@ -18,8 +18,9 @@ use std::{
     sync::LazyLock,
 };
 
+use draw::MIDDLE;
 pub use lead::Lead;
-use read::{Icon, Icons};
+use read::{Icon, Icons, Point, Shape};
 
 /// What to draw of an icon.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -33,7 +34,8 @@ pub enum Layer {
     Ink,
     /// The lines that take the accent color. They belong on top of [`Self::Ink`].
     Accent,
-    /// Only one of its painted shapes, for the second color of a [`Part`].
+    /// Only one of its painted shapes, for the second color of a [`Part`]. It lies in the middle, so that it can turn and
+    /// grow around itself.
     Part(usize),
     /// The same shape once more, for the first color. It belongs on top of [`Self::Part`] and lets more and more of it
     /// through.
@@ -42,10 +44,12 @@ pub enum Layer {
 
 /// One shape of a painted icon, for a view that moves the shapes on their own. They come in the order in which they lie on
 /// top of each other.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Part {
     /// The two colors it goes through, such as `#439cf0`.
     pub colors: [String; 2],
+    /// Where its middle belongs, across and down from the middle of the icon. 0.5 is its edge.
+    pub place: [f32; 2],
 }
 
 static ICONS: LazyLock<Icons> = LazyLock::new(|| read::icons(include_str!("drawings.txt")));
@@ -96,7 +100,11 @@ pub fn svg(name: &str, pixels: u32, layer: Layer) -> Option<String> {
 /// The shapes of a painted icon, to draw with [`Layer::Part`] and [`Layer::PartLight`]. Empty for one that has only lines.
 pub fn parts(name: &str, lead: Lead) -> Vec<Part> {
     let shapes = icon(name).into_iter().flat_map(Icon::painted);
-    shapes.map(|(_, color)| Part { colors: ICONS.colors[color].led_by(lead) }).collect()
+    let part = |(shape, color): (&Shape, &str)| {
+        let Point { x, y } = shape.form.middle();
+        Part { colors: ICONS.colors[color].led_by(lead), place: [x, y].map(|at| (at - MIDDLE) / (2. * MIDDLE)) }
+    };
+    shapes.map(part).collect()
 }
 
 /// A square picture in the form that Windows wants for an icon: a bitmap from the bottom to the top, with an empty mask from
@@ -155,6 +163,7 @@ mod tests {
         let parts = parts("assistant", Lead::default());
         assert_eq!(parts.len(), 3);
         assert_eq!(parts[0].colors, ["#439cf0", "#1162c6"]);
+        assert!(parts[0].place[0] > 0. && parts[1].place.iter().all(|place| (-0.5..0.).contains(place)));
         let drawn = |layer| svg("assistant", 32, layer).unwrap().matches("<path").count();
         assert_eq!((drawn(Layer::Part(0)), drawn(Layer::PartLight(2)), drawn(Layer::Part(3))), (1, 1, 0));
     }

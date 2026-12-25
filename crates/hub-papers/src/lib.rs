@@ -22,9 +22,10 @@ pub use letter::{Letter, LetterError, Sheet};
 pub use routes::router;
 pub use understand::{Ask, Found, Known, Understood, takes_events, understand};
 
-use std::{sync::Arc, time::Duration};
+use std::{panic::AssertUnwindSafe, sync::Arc, time::Duration};
 
-use futures::{StreamExt, TryStreamExt, stream::FuturesUnordered};
+use anyhow::anyhow;
+use futures::{FutureExt, StreamExt, TryStreamExt, stream::FuturesUnordered};
 use hub_ai::{Message, Reply, ToolDefinition};
 use hub_calendar::{CalendarError, Calendars, Viewer};
 use hub_files::{Files, FilesError};
@@ -243,7 +244,9 @@ impl Papers {
     async fn read(&self, reader: Reader, id: Uuid) -> Result<()> {
         let store = self.store(reader).await?;
         let Some(paper) = store.paper(id).await? else { return Ok(()) };
-        match self.understand(reader, &paper).await {
+        // It would crash again and again if nobody noted that this letter is the reason.
+        let understood = AssertUnwindSafe(self.understand(reader, &paper)).catch_unwind().await;
+        match understood.unwrap_or_else(|_| Err(anyhow!("reading it crashed"))) {
             Ok(understood) => store.finish(id, &understood).await,
             Err(error) => {
                 tracing::warn!("A letter could not be read: {error:#}");

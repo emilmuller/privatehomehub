@@ -25,8 +25,8 @@ use crate::{
 };
 
 /// The size of the letters, and what one line takes with that.
-const LETTERS: Pixels = px(12.);
-const LINE: f32 = 1.6 * 12.;
+/// How many times as high as its letters a line of a diff is.
+const LINE: f32 = 1.6;
 /// Longer ones scroll.
 const HIGHEST: f32 = 440.;
 
@@ -54,13 +54,15 @@ impl Lines {
 
     pub fn draw(&self, window: &Window, cx: &App) -> Div {
         let style = cx.style();
+        let letters = style.metrics.code.size;
         // A thin line stands before each place.
-        let height = self.lines as f32 * LINE + self.places as f32 * window.rem_size().as_f32() * 0.25;
+        let height =
+            self.lines as f32 * (letters * LINE).as_f32() + self.places as f32 * window.rem_size().as_f32() * 0.25;
         div().w_full().h(px(height.min(HIGHEST) + 2.)).rounded(px(8.)).overflow_hidden().child(
             Diff::new(&self.state)
                 .header_visible(false)
                 .hunk_separator(DiffHunkSeparator::Simple)
-                .text_size(LETTERS)
+                .letters(style.metrics.code)
                 .font_family(style.mono_font.clone())
                 .size_full(),
         )

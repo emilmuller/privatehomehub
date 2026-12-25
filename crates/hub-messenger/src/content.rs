@@ -168,6 +168,9 @@ pub enum Event {
     Renamed {
         title: String,
     },
+    /// The group has another photo or emoji.
+    PictureChanged,
+    PictureRemoved,
     Added {
         who: Address,
         name: String,

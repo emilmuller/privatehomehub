@@ -4,7 +4,7 @@
 //! pressed where nothing is, and puts [`lasso`] on top of what scrolls. Shift adds to what was chosen, Ctrl (or Cmd)
 //! turns around what the frame touches, and at the top or the bottom the page scrolls along.
 
-use std::{collections::HashSet, hash::Hash, time::Duration};
+use std::{collections::HashSet, hash::Hash, time::Instant};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -154,31 +154,28 @@ fn choice<Id: Clone + Eq + Hash>(before: &HashSet<Id>, touched: Vec<Id>, how: Ho
 
 /// Goes on while the frame reaches over the top or the bottom, faster the further it does.
 fn scroll_along<P: Lassoed>(window: &mut Window, cx: &mut Context<P>) {
-    cx.spawn_in(window, async move |page, cx| {
-        loop {
-            cx.background_executor().timer(Duration::from_millis(16)).await;
-            let goes_on = page.update_in(cx, |page, window, cx| {
-                let Some(lasso) = page.lasso() else { return false };
-                let (scroll, pointer) = (lasso.scroll.clone(), lasso.pointer);
-                let (offset, over) = (scroll.offset(), lasso.over());
-                if over == px(0.) {
-                    lasso.scrolls = false;
-                    return false;
-                }
-                let by = (over * 0.4).clamp(px(-32.), px(32.));
-                let y = (offset.y - by).clamp(-scroll.max_offset().y.abs(), px(0.));
-                if y != offset.y {
-                    scroll.set_offset(point(offset.x, y));
-                    stretch(page, pointer, window, cx);
-                }
-                true
-            });
-            if !goes_on.unwrap_or(false) {
-                return;
-            }
+    /// How far it goes in a second for each pixel that the pointer is outside, and at most.
+    const FAST: f32 = 25.;
+    const FASTEST: f32 = 2000.;
+    let before = Instant::now();
+    cx.on_next_frame(window, move |page, window, cx| {
+        let Some(lasso) = page.lasso() else { return };
+        let (scroll, pointer) = (lasso.scroll.clone(), lasso.pointer);
+        let (offset, over) = (scroll.offset(), lasso.over());
+        if over == px(0.) {
+            lasso.scrolls = false;
+            return;
         }
-    })
-    .detach();
+        // The screen says when, so this goes by the time. After a pause it does not jump.
+        let seconds = before.elapsed().as_secs_f32().min(0.05);
+        let by = (over * FAST).clamp(px(-FASTEST), px(FASTEST)) * seconds;
+        let y = (offset.y - by).clamp(-scroll.max_offset().y.abs(), px(0.));
+        if y != offset.y {
+            scroll.set_offset(point(offset.x, y));
+            stretch(page, pointer, window, cx);
+        }
+        scroll_along(window, cx);
+    });
 }
 
 /// The frame as it is drawn. Goes on top of what scrolls and is as large as what can be seen of it.

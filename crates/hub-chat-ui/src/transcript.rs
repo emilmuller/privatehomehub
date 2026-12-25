@@ -33,8 +33,8 @@ use hub_client::{
 use hub_elements_ui::{Live, Program, Room, ready, with_figures};
 use hub_papers_ui::Suggestions;
 use hub_ui::{
-    ActiveStyle, AssistantIcon, Button, Coming, DetailRows, Icon, Kind, Notice, Scrolls, Style, StyledText, Tone,
-    dialog_content, high, open_beside, paper, pt, smooth,
+    ActiveStyle, AssistantIcon, Button, DetailRows, Icon, Kind, Notice, Scrolls, Style, StyledText, Tone,
+    dialog_content, high, open_beside, paper, smooth,
 };
 use jiff::Timestamp;
 use uuid::Uuid;
@@ -379,7 +379,6 @@ impl Transcript {
         let ai = Account::session(cx).ai();
         let answer = online(cx, async move { ai.conversation(id).await });
         self.loads += 1;
-        let coming = self.talk.ready().is_none().then(|| Coming::new(cx));
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| {
@@ -407,7 +406,6 @@ impl Transcript {
                 cx.emit(Moved::Loaded);
                 cx.notify();
             });
-            drop(coming);
         })
         .detach();
     }
@@ -938,13 +936,8 @@ impl Transcript {
             Some(folder) => with_places(view, folder),
             None => view,
         };
-        let words = view
-            .selectable(true)
-            .stream_fade(is_writing)
-            .style(look::markdown(&style, cx))
-            .text_size(look::text_size(&style))
-            .line_height(look::line_height(&style))
-            .text_color(style.colors.text);
+        let words =
+            view.selectable(true).stream_fade(is_writing).style(look::markdown(&style, cx)).text_reading(&style);
         let copied = self.is_copied(&Copied::Answer(number));
         let copy = Button::icon_only(
             ("copy", number),
@@ -972,9 +965,9 @@ impl Transcript {
                         div()
                             .relative()
                             .min_w_0()
-                            .max_w(px(WIDTH))
+                            .max_w(bubble::widest(&style))
                             .child(bubble::background(Side::Ai, corners, 0., cx))
-                            .child(div().relative().px(px(16.)).py(px(11.)).child(words)),
+                            .child(div().relative().px(bubble::BESIDE).py(px(11.)).child(words)),
                     )
                     // There from the start, so that the text does not get narrower when it is done.
                     .when(self.within.is_none(), |this| {
@@ -1436,7 +1429,7 @@ impl Transcript {
                 .flex()
                 .gap(px(12.))
                 .child(icon.size(px(16.)).mt(px(2.)).text_color(c.accent_text))
-                .child(div().flex_1().min_w_0().text_strong(&style).line_height(pt(22.)).child(question))
+                .child(div().flex_1().min_w_0().text_strong(&style).child(question))
         };
         let radius = style.metrics.card_radius;
         let card =
@@ -1509,8 +1502,7 @@ impl Transcript {
                     })
                     .collect();
                 let hint = if choices.is_empty() { "Type your reply below" } else { "Or type a reply below" };
-                let details = (!details.is_empty())
-                    .then(|| div().text_body(&style).text_color(c.text_secondary).line_height(pt(21.)).child(details));
+                let details = (!details.is_empty()).then(|| div().text_note(&style).child(details));
                 card.child(head(Icon::Assistant, question))
                     .children(details)
                     .when(!choices.is_empty(), |this| this.child(div().flex().flex_col().gap(px(8.)).children(choices)))
@@ -1665,15 +1657,7 @@ fn email(whole: &str, style: &Style) -> Div {
                 .text_caption(style)
                 .children(lines.collect::<Vec<_>>()),
         )
-        .child(
-            div()
-                .px(px(14.))
-                .py(px(12.))
-                .text_body(style)
-                .line_height(pt(21.))
-                .text_color(c.text)
-                .child(text.trim_end().to_owned()),
-        )
+        .child(div().px(px(14.)).py(px(12.)).text_reading(style).child(text.trim_end().to_owned()))
 }
 
 /// The command that the AI waits for right now.
@@ -1751,10 +1735,10 @@ pub fn said_bubble(
     div()
         .relative()
         .min_w_0()
-        .max_w(px(bubble::WIDEST))
+        .max_w(bubble::widest(&style))
         .when(is_faint, |this| this.opacity(0.7))
         .child(bubble::background(Side::Mine, bubble::corners(Side::Mine, shape.opens, shape.closes), 0., cx))
-        .child(div().relative().px(px(15.)).py(px(9.)).children(pictures).children(files).children(words))
+        .child(div().relative().px(bubble::BESIDE).py(px(8.)).children(pictures).children(files).children(words))
 }
 
 /// The small words under a message.
@@ -1764,7 +1748,6 @@ pub fn under(words: impl IntoElement, cx: &App) -> AnyElement {
         .px(px(8.))
         .pt(px(5.))
         .text_caption(&style)
-        .text_size(pt(11.5))
         .text_color(style.colors.text_tertiary)
         .child(words)
         .into_any_element()

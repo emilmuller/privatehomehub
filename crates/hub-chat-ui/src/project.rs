@@ -173,7 +173,7 @@ impl Page {
         open_menu(at, options, on_pick, window, cx);
     }
 
-    fn rename_project(&self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn rename_project(&self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
         let assistant = self.assistant.clone();
         let now = assistant.read(cx).project(id).map(|project| project.name.clone().into()).unwrap_or_default();
         let act = move |name: String, cx: &mut App| {
@@ -205,7 +205,7 @@ impl Page {
         }
     }
 
-    fn delete_project(&self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn delete_project(&self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
         let assistant = self.assistant.clone();
         let Some(project) = assistant.read(cx).project(id).cloned() else { return };
         let whose = if project.private { "" } else { " for everyone at home" };
@@ -599,7 +599,8 @@ impl NewProjectForm {
                     this.is_shared = index == 1;
                     cx.notify();
                 });
-            });
+            })
+            .notes(["Only you can see it.", SHARED]);
         let note = self.is_shared.then(|| div().pt(px(6.)).text_caption(&style).child(SHARED));
         div()
             .flex()

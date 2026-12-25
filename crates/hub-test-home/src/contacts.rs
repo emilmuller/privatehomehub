@@ -1,4 +1,4 @@
-//! Who the family calls when something is the matter. None of the numbers can belong to anybody.
+//! Who the family calls when something is the matter, and whom Bob knows from work and tennis. None of the numbers can belong to anybody.
 
 use hub_client::{
     Session,
@@ -8,7 +8,6 @@ use hub_client::{
     },
 };
 use jiff::civil::{Date, date};
-use uuid::Uuid;
 
 use crate::family::Family;
 
@@ -65,13 +64,23 @@ const FOR_ALL: &[Known] = &[
     },
 ];
 
-const OF_BOB: &[Known] = &[Known {
-    name: "Erik Lund",
-    about: "Plays tennis on Thursdays",
-    phones: &[("", "+47 00 00 06 21")],
-    email: "erik.lund@havna.example",
-    ..NOBODY
-}];
+const OF_BOB: &[Known] = &[
+    Known {
+        name: "Erik Lund",
+        about: "Plays tennis on Thursdays",
+        phones: &[("", "+47 00 00 06 21")],
+        email: "erik.lund@havna.example",
+        ..NOBODY
+    },
+    Known {
+        name: "Maja Strand",
+        about: "Works with me at Havna",
+        phones: &[("Work", "+47 00 00 06 44")],
+        email: "maja.strand@havna.example",
+        birthday: Some(date(1988, 1, 8)),
+        ..NOBODY
+    },
+];
 
 pub async fn save(family: &Family) -> anyhow::Result<()> {
     add(&family.bob, Audience::Home, FOR_ALL).await?;
@@ -88,7 +97,6 @@ async fn add(session: &Session, audience: Audience, some: &[Known]) -> anyhow::R
     for known in some {
         let one = |value: &str| (!value.is_empty()).then(|| way("", value)).into_iter().collect();
         let contact = Contact {
-            id: Uuid::now_v7(),
             audience,
             name: known.name.into(),
             about: known.about.into(),
@@ -99,6 +107,7 @@ async fn add(session: &Session, audience: Audience, some: &[Known]) -> anyhow::R
                 addresses: one(known.address),
                 links: one(known.link),
             },
+            ..Contact::new()
         };
         session.save_contact(&contact).await?;
     }

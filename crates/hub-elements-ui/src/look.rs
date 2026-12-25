@@ -2,17 +2,8 @@
 
 use gpui_kit::component::text::TextViewStyle;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Div, FontWeight, HighlightStyle, Overflow, Pixels, StyleRefinement, div, px, rems};
-use hub_ui::{Style, code_colors, pt};
-
-/// A little larger than elsewhere in the app, because this is for reading.
-pub fn text_size(style: &Style) -> Pixels {
-    style.metrics.body + px(1.)
-}
-
-pub fn line_height(_: &Style) -> Pixels {
-    pt(24.)
-}
+use gpui_kit::{App, Div, FontWeight, HighlightStyle, Overflow, StyleRefinement, div, px, rems};
+use hub_ui::{Style, StyledText, code_colors};
 
 /// For what has to be read letter by letter.
 pub fn exact(style: &Style) -> Div {
@@ -22,23 +13,13 @@ pub fn exact(style: &Style) -> Div {
         .py(px(10.))
         .rounded(px(10.))
         .bg(style.colors.subtle_hover)
-        .font_family(style.mono_font.clone())
-        .text_size(pt(12.))
-        .line_height(pt(18.))
+        .text_code(style)
         .text_color(style.colors.text_secondary)
 }
 
 /// Code inside such a surface, which needs none of its own.
 pub fn bare(style: &Style) -> StyleRefinement {
-    StyleRefinement::default()
-        .m_0()
-        .p_0()
-        .rounded_none()
-        .border_0()
-        .bg(gpui_kit::transparent_black())
-        .font_family(style.mono_font.clone())
-        .text_size(pt(12.))
-        .line_height(pt(18.))
+    StyleRefinement::default().m_0().p_0().rounded_none().border_0().bg(gpui_kit::transparent_black()).text_code(style)
 }
 
 /// The same, in the colors of its language.
@@ -60,9 +41,7 @@ pub fn markdown(style: &Style, _: &App) -> TextViewStyle {
         .border_1()
         .border_color(edge)
         .bg(c.field)
-        .font_family(style.mono_font.clone())
-        .text_size(pt(13.))
-        .line_height(pt(20.));
+        .text_code(style);
     code.overflow.x = Some(Overflow::Scroll);
     // Not scrollable: gpui-base would paint over the corners then, which shows on glass. Cells wrap instead.
     let table = StyleRefinement::default()
@@ -71,14 +50,20 @@ pub fn markdown(style: &Style, _: &App) -> TextViewStyle {
         .rounded(px(14.))
         .border_1()
         .border_color(edge)
-        .bg(c.subtle_hover);
+        .bg(c.subtle_hover)
+        // More fits next to each other, and nobody reads a table from beginning to end.
+        .letters(style.metrics.body);
+    let reading = style.metrics.reading.size;
     TextViewStyle { highlight_theme: code_colors(style.dark), is_dark: style.dark, ..TextViewStyle::default() }
-        .paragraph_gap(rems(0.8))
-        .heading_font_size(|level, base| match level {
-            1 => base + px(8.),
-            2 => base + px(4.),
-            3 => base + px(2.),
-            _ => base,
+        // Clearly more than between two lines, so that each paragraph is seen as one.
+        .paragraph_gap(rems(1.))
+        // Large enough to find the way around by them. There is more room above a heading than below it, so that it
+        // belongs to what follows.
+        .heading_font_size(move |level, _| match level {
+            1 => reading * 1.5,
+            2 => reading * 1.25,
+            3 => reading * 1.1,
+            _ => reading,
         })
         .code_block(code)
         .table(table)

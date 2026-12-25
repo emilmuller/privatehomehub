@@ -29,7 +29,6 @@ use uuid::Uuid;
 use crate::{
     attached::{self, Attached, AttachedFile, Found},
     hands::{self, Where, name},
-    look,
     mention::{self, Mention},
     motion::quick,
     transcript::WIDTH,
@@ -660,7 +659,7 @@ impl Composer {
                     .on_click(move |_, _, cx| cx.open_with_system(&folder))
             })
             .tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx))
-            .text_size(style.metrics.body - px(1.))
+            .letters(style.metrics.caption)
             .child(icon.size(px(14.)).flex_none().text_color(c.accent_text))
             .child(div().truncate().text_color(c.text).child(words))
             .children(note.map(|note| div().flex_none().text_color(c.text_secondary).child(note)))
@@ -825,8 +824,7 @@ impl Render for Composer {
             .token(mention::chip)
             .px(px(0.))
             .py(px(0.))
-            .text_size(look::text_size(&style))
-            .line_height(look::line_height(&style));
+            .text_reading(&style);
 
         div()
             .id("composer")

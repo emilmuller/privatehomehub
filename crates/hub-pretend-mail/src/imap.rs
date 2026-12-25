@@ -366,8 +366,8 @@ impl Talk {
                 let id = ask.strip_prefix("HEADER Message-ID ").map(str::to_owned);
                 let found = self.folder(&open, |folder| {
                     let fits = |letter: &&Letter| {
-                        if ask == "UNDELETED" {
-                            return !letter.is("\\Deleted");
+                        if ask == "DELETED" || ask == "UNDELETED" {
+                            return letter.is("\\Deleted") == (ask == "DELETED");
                         }
                         let head = String::from_utf8_lossy(header(&letter.raw)).to_lowercase();
                         let line = head.lines().find(|line| line.starts_with("message-id:")).unwrap_or_default();

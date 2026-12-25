@@ -11,13 +11,6 @@ use crate::programs_folder;
 
 const APP: &str = "homehub";
 
-/// Whether this file is the one that people download, and not the app in its place. They differ by their name only, so
-/// there is just one program to build, to sign and to get.
-pub fn came_as_installer() -> bool {
-    let this = std::env::current_exe().ok();
-    this.and_then(|this| Some(this.file_stem()?.to_string_lossy().to_lowercase().contains("setup"))).unwrap_or(false)
-}
-
 /// The app that is installed on this computer, if it is newer than this one.
 pub fn newer_app() -> Option<PathBuf> {
     let app = programs_folder().ok()?.join(file_name(APP));

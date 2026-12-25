@@ -43,6 +43,7 @@ struct Row {
     name: String,
     about: String,
     birthday: Option<String>,
+    added_by: Option<Uuid>,
     phones: Json<Value>,
     emails: Json<Value>,
     addresses: Json<Value>,
@@ -64,6 +65,7 @@ impl Row {
             ways: self.ways(),
             id: self.id,
             audience,
+            added_by: self.added_by,
             name: self.name,
             about: self.about,
             birthday: self.birthday.and_then(|day| day.parse().ok()),
@@ -103,25 +105,49 @@ impl Store {
         self.audience
     }
 
-    /// Those outside the home, or those who live here.
-    async fn rows(connection: &mut PgConnection, live_here: bool) -> Result<Vec<Row>> {
+    pub fn home(&self) -> &Home {
+        &self.home
+    }
+
+    /// Those outside the home, or those who live here. All of them, or only the one with this id.
+    async fn rows(connection: &mut PgConnection, live_here: bool, only: Option<Uuid>) -> Result<Vec<Row>> {
         Ok(sqlx::query_as(
-            "select c.id, e.name, c.about, c.birthday::text, c.phones, c.emails, c.addresses, c.links
+            "select c.id, e.name, e.added_by, c.about, c.birthday::text, c.phones, c.emails, c.addresses, c.links
              from contacts c join entities e on e.id = c.id
-             where exists (select from people p where p.id = c.id) = $1 order by lower(e.name), c.id",
+             where exists (select from people p where p.id = c.id) = $1 and ($2::uuid is null or c.id = $2)
+             order by lower(e.name), c.id",
         )
         .bind(live_here)
+        .bind(only)
         .fetch_all(connection)
         .await?)
     }
 
+    pub async fn contact(&self, id: Uuid) -> Result<Option<Contact>> {
+        let rows = Self::rows(&mut *self.home.connection().await?, false, Some(id)).await?;
+        Ok(rows.into_iter().next().map(|row| row.contact(self.audience)))
+    }
+
+    /// The contacts that `person` added when everyone at home could see every new one.
+    pub async fn added_openly(&self, person: Uuid) -> Result<Vec<Uuid>> {
+        Ok(sqlx::query_scalar(
+            "select e.id from contacts c join entities e on e.id = c.id
+             where e.added_by = $1 and not exists (select from people p where p.id = c.id)
+               and e.created_at < (select installed_on from _contacts_migrations where version = 3)
+             order by lower(e.name), e.id",
+        )
+        .bind(person)
+        .fetch_all(&mut *self.home.connection().await?)
+        .await?)
+    }
+
     pub async fn contacts(&self) -> Result<Vec<Contact>> {
-        let rows = Self::rows(&mut *self.home.connection().await?, false).await?;
+        let rows = Self::rows(&mut *self.home.connection().await?, false, None).await?;
         Ok(rows.into_iter().map(|row| row.contact(self.audience)).collect())
     }
 
     pub async fn people(&self) -> Result<Vec<PersonWays>> {
-        let rows = Self::rows(&mut *self.home.connection().await?, true).await?;
+        let rows = Self::rows(&mut *self.home.connection().await?, true, None).await?;
         Ok(rows.into_iter().map(|row| PersonWays { person: row.id, ways: row.ways() }).collect())
     }
 
@@ -166,7 +192,7 @@ impl Store {
     pub async fn import(&self, cards: Vec<Contact>) -> Result<ImportedContacts> {
         let mut connection = self.home.connection().await?;
         let mut tx = connection.begin().await?;
-        let there = Self::rows(&mut tx, false).await?;
+        let there = Self::rows(&mut tx, false, None).await?;
         let mut there: HashMap<String, Contact> =
             there.into_iter().map(|row| (row.name.to_lowercase(), row.contact(self.audience))).collect();
         let mut counts = ImportedContacts::default();

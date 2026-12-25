@@ -11,17 +11,20 @@ use serde::Deserialize;
 
 use crate::{FrontError, Fronts};
 
-pub fn router<S>() -> Router<S>
-where
-    S: Clone + Send + Sync + 'static,
-    Gate: FromRef<S>,
-    Fronts: FromRef<S>,
-{
+/// What the routes work with.
+#[derive(Clone, FromRef)]
+struct RouterState {
+    gate: Gate,
+    fronts: Fronts,
+}
+
+pub fn router(gate: Gate, fronts: Fronts) -> Router {
     Router::new()
         .route("/home/page", get(page))
         .route("/home/page/wish", put(want))
         .route("/home/page/automatic", put(set_automatic))
         .route("/home/page/opened", post(opened))
+        .with_state(RouterState { gate, fronts })
 }
 
 impl From<FrontError> for ApiError {

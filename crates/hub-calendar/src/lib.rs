@@ -26,6 +26,8 @@ pub use homes::between_homes;
 pub use provide::{Answer, Asked, Provided, Provider, Providers, Touched};
 pub use routes::{AREA, outside_router, router};
 
+use std::collections::HashMap;
+
 use futures::future::try_join_all;
 use hub_accounts::Accounts;
 use hub_dates::{DateError, catalogue, holidays, read::KnownPerson};
@@ -127,6 +129,31 @@ impl Stores {
     async fn calendar(&self, id: Uuid) -> Result<Calendar> {
         let found = try_join_all(self.all().map(|store| store.calendar(id))).await?;
         found.into_iter().flatten().next().ok_or(CalendarError::NotFound)
+    }
+
+    /// Where to look for what a live calendar shows. One for everyone at home also shows `viewer` what the same view
+    /// finds in their own databases, such as the birthdays of contacts that only they know. Where they have a calendar of
+    /// its own for that view, that one shows it.
+    async fn behind(
+        &self,
+        calendar: &Calendar,
+        view: &str,
+        all: &HashMap<Uuid, Calendar>,
+        viewer: Option<Viewer>,
+    ) -> Result<Vec<&Store>> {
+        let mut found = vec![self.of(calendar.audience)?];
+        if calendar.audience != Audience::Home || viewer.is_none() {
+            return Ok(found);
+        }
+        let shows =
+            |other: &Calendar| matches!(&other.details.content, CalendarContent::Live { view: its } if its == view);
+        for store in &self.own {
+            let has_own = all.values().any(|other| other.audience == store.audience && shows(other));
+            if !has_own && store.has_table(view).await? {
+                found.push(store);
+            }
+        }
+        Ok(found)
     }
 
     async fn names_from_elsewhere(&self) -> Result<std::collections::HashSet<String>> {
@@ -270,9 +297,8 @@ impl Calendars {
             return invalid("In this calendar, only events can be changed");
         };
         let zone = hub_dates::time_zone(&touch.time_zone)?;
-        self.providers
-            .touch(&Touched { viewer, by, with: touch.with, title: touch.title, when: touch.when, zone })
-            .await
+        let TouchProvided { with, title, when, repeat, .. } = touch;
+        self.providers.touch(&Touched { viewer, by, with, title, when, repeat, zone }).await
     }
 
     pub async fn add_calendar(&self, viewer: Viewer, new: NewCalendar) -> Result<Calendar> {

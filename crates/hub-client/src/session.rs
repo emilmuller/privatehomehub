@@ -722,6 +722,24 @@ impl Session {
         }
     }
 
+    /// Something that stays as it is for as long as it has this name: the copy on this device, or else what `ask` brings,
+    /// which stays here from then on.
+    pub(crate) async fn kept<T: Serialize + DeserializeOwned + Clone + Send + 'static>(
+        &self,
+        name: String,
+        ask: impl Future<Output = Result<T, Error>>,
+    ) -> Result<T, Error> {
+        let Some(copies) = self.1.clone() else { return ask.await };
+        let (here, wanted) = (copies.clone(), name.clone());
+        if let Ok(Some(kept)) = spawn_blocking(move || here.remembered(&wanted)).await {
+            return Ok(kept);
+        }
+        let value = ask.await?;
+        let kept = value.clone();
+        spawn_blocking(move || copies.remember(&name, &kept));
+        Ok(value)
+    }
+
     /// The same for a photo and everything else that takes a while to come or go.
     pub(crate) async fn send_large(
         &self,

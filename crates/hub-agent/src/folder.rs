@@ -95,7 +95,7 @@ pub fn topics(computer: &Computer, around: Option<&Surroundings>) -> Vec<(String
     let computer = system_and_programs(&around.system, &around.programs);
     topics.push(("The computer".into(), format!("{computer}\n{git}")));
     let files = if around.files.is_empty() { "Nothing yet.".into() } else { around.files.join("\n") };
-    topics.push(("What lies in the folder".into(), files));
+    topics.push((FILES.into(), files));
     for rules in &around.rules {
         topics.push((format!("Rules of the project, from {}", rules.path), tools::cut(&rules.text, 40_000)));
     }
@@ -109,6 +109,9 @@ pub fn topics(computer: &Computer, around: Option<&Surroundings>) -> Vec<(String
     }
     topics
 }
+
+/// The topic that says what lies there.
+pub const FILES: &str = "What lies in the folder";
 
 pub fn system_and_programs(system: &str, programs: &[String]) -> String {
     match programs {

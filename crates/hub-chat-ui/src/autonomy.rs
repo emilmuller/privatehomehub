@@ -7,7 +7,7 @@ use hub_client::{
     Error,
     protocol::ai::{AiEvent, Area, Autonomy, AutonomySettings, HouseholdAutonomy, Ideas},
 };
-use hub_ui::{ActiveStyle, Button, Card, Choice, Icon, Notice, StyledText, Tone, row, switch};
+use hub_ui::{ActiveStyle, Button, Card, Choice, Icon, Notice, Picked, StyledText, Tone, row, switch};
 
 use crate::{assistant::Assistant, mind::MIND};
 
@@ -212,7 +212,7 @@ impl HowMuch {
         choose: impl Fn(&mut Self, Autonomy, &mut Context<Self>) + 'static,
     ) -> AnyElement {
         let levels: Vec<_> = LEVELS.into_iter().filter(|level| *level <= most).collect();
-        let names = levels.iter().map(|level| name(*level).into()).collect();
+        let names = levels.iter().map(|level| Picked::from(name(*level)).note(about(*level))).collect();
         let selected = levels.iter().position(|level| *level == now);
         let this = cx.weak_entity();
         let choice = Choice::new(id, names, selected).width(px(CHOICE)).on_pick(move |index, _, cx| {

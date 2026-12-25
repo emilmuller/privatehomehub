@@ -16,7 +16,7 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, AskName, Button, Choice, Field, Icon, Kind, Notice, Picked, Scrolls, StyledText, Tone, Toolbar, pt,
+    ActiveStyle, AskName, Button, Choice, Field, Icon, Kind, Notice, Picked, Scrolls, StyledText, Tone, Toolbar,
     screen, smooth, switch,
 };
 use uuid::Uuid;
@@ -290,15 +290,7 @@ impl Editor {
                             text.focus(window, cx);
                         });
                     }))
-                    .child(
-                        div()
-                            .flex_none()
-                            .w(px(38.))
-                            .font_family(style.mono_font.clone())
-                            .text_size(pt(12.))
-                            .text_color(c.accent_text)
-                            .child(mark),
-                    )
+                    .child(div().flex_none().w(px(38.)).text_code(&style).text_color(c.accent_text).child(mark))
                     .child(source::icon(source).size(px(15.)).flex_none().text_color(c.text_secondary))
                     .child(div().flex_1().min_w_0().text_body(&style).truncate().child(source::title(source)))
                     .into_any_element()
@@ -355,13 +347,7 @@ impl Render for Editor {
                         .border_1()
                         .border_color(if is_writing { c.accent } else { c.field_edge })
                         .bg(if is_writing { c.field_focused } else { c.field })
-                        .child(
-                            Textarea::new(&self.text)
-                                .appearance(false)
-                                .text_size(pt(14.))
-                                .line_height(pt(23.))
-                                .aria_label("Text"),
-                        ),
+                        .child(Textarea::new(&self.text).appearance(false).text_reading(&style).aria_label("Text")),
                 )
                 .child(div().text_caption(&style).child(
                     "Markdown works: ## for a heading, - for a list, [[Page name]] for a link to another page.",

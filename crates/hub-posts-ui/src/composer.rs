@@ -11,11 +11,10 @@ use hub_client::{
     Source,
     protocol::{ChangePost, LONGEST_POST, MOST_IN_A_POST, Post, WallPhoto},
 };
-use hub_elements_ui::look;
 use hub_files_ui::{Shelf, Shot, choose_photos};
 use hub_ui::{
     ActiveStyle, Asked, Avatar, Button, EmojiPicker, Icon, Picked, PickedEmoji, StyledText, close_dialog,
-    dialog_buttons, flyout, go_on_with, menu, open_dialog, page_width, smooth, well,
+    dialog_buttons, flyout, go_on_with, menu, open_dialog, page_width, smooth, well, wide,
 };
 use uuid::Uuid;
 
@@ -29,7 +28,7 @@ const TILE: Pixels = px(84.);
 /// Where a new post waits that somebody has begun to write.
 const NEW: &str = "post";
 /// Below this, who sees a post gets a line of its own.
-pub const NARROW: Pixels = px(560.);
+pub const NARROW: f32 = 560.;
 
 pub struct Composer {
     text: Entity<TextareaState>,
@@ -457,9 +456,7 @@ impl Render for Composer {
             .bordered(false)
             .aria_label("New post")
             .on_paste(move |item, window, cx| this.update(cx, |this, cx| this.paste(item, window, cx)).unwrap_or(false))
-            .text_color(c.text)
-            .text_size(look::text_size(&style))
-            .line_height(look::line_height(&style));
+            .text_reading(&style);
         let is_focused = self.text.focus_handle(cx).is_focused(window);
         let done = match (&self.saving, is_change) {
             (_, false) => Button::new("post", "Post").icon(Icon::Send).primary(),
@@ -475,7 +472,7 @@ impl Render for Composer {
         };
         let audience = div().flex().items_center().child(self.audience(cx));
         let foot = div().flex().gap(px(12.)).pt(px(12.));
-        let foot = match page_width(window, cx) < NARROW {
+        let foot = match page_width(window, cx) < wide(NARROW) {
             true => foot
                 .flex_col()
                 .child(audience)

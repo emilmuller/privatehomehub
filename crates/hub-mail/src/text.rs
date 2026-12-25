@@ -45,21 +45,24 @@ impl Whole {
     }
 }
 
-/// Without a last line like "On Monday, Kim wrote:", in whatever language.
+/// Whether a line is one like "On Monday, 4 January, Kim wrote:", in whatever language.
+pub fn introduces(line: &str) -> bool {
+    line.ends_with(':') && line.chars().count() < 250 && line.chars().any(|c| c.is_ascii_digit())
+}
+
+/// Without a last line that says who wrote what follows.
 fn without_introduction(text: &str) -> &str {
     let text = text.trim_end();
     let line = text.rfind('\n').map_or(0, |at| at + 1);
     let last = text[line..].trim();
-    // The line can be broken in two, when the address in it is long.
-    let is_one =
-        |line: &str| line.ends_with(':') && line.chars().count() < 250 && line.chars().any(|c| c.is_ascii_digit());
-    if is_one(last) {
+    if introduces(last) {
         return text[..line].trim_end();
     }
+    // The line can be broken in two, when the address in it is long.
     let before = text[..line].trim_end();
     let begin = before.rfind('\n').map_or(0, |at| at + 1);
     let both = format!("{} {last}", &before[begin..]);
-    if last.ends_with(':') && last.contains('@') && is_one(&both) { before[..begin].trim_end() } else { text }
+    if last.ends_with(':') && last.contains('@') && introduces(&both) { before[..begin].trim_end() } else { text }
 }
 
 /// Where the lines begin that only repeat something, if nothing else follows.
@@ -119,6 +122,9 @@ pub fn from_plain(text: &str, is_flowed: bool) -> Whole {
         }
         goes_on = continues;
     }
+    if !is_flowed {
+        lines = unwrapped(lines);
+    }
     let mut out = String::with_capacity(text.len());
     for (index, line) in lines.iter().enumerate() {
         let is_followed = lines.get(index + 1).is_some_and(|next| !next.trim().is_empty());
@@ -127,6 +133,53 @@ pub fn from_plain(text: &str, is_flowed: bool) -> Whole {
         out.push_str(if is_followed && !line.trim().is_empty() && !line.starts_with('>') { "  \n" } else { "\n" });
     }
     Whole(out)
+}
+
+/// Many programs break the lines of plain text after 70 to 78 letters. In a column of another width that leaves long and
+/// short lines in turn, which are hard to read. So these lines go together again, and the breaks that somebody made stay.
+///
+/// The two are easy to tell apart: a program only goes to the next line when the next word has no room in this one.
+fn unwrapped(lines: Vec<String>) -> Vec<String> {
+    let length = |line: &str| line.trim_end().chars().count();
+    let is_address = |word: &str| word.contains("://");
+    let is_text = |line: &str| {
+        let is_table = line.trim().contains("   ") || line.contains(['\t', '|']);
+        !line.starts_with('>') && !is_table && line.chars().any(char::is_alphabetic)
+    };
+    let is_item = |line: &str| {
+        let first = line.split_whitespace().next().unwrap_or_default();
+        let number = first.trim_end_matches(['.', ')']);
+        ["-", "*", "•", "+"].contains(&first)
+            || number.len() < first.len() && !number.is_empty() && number.chars().all(|c| c.is_ascii_digit())
+    };
+    let written = lines.iter().take_while(|line| line.trim_end() != "--").count();
+    // An address is never broken, so it says nothing about how long lines get.
+    let whole = lines[..written].iter().filter(|line| !line.starts_with('>') && !line.split(' ').any(is_address));
+    let column = whole.map(|line| length(line)).max().unwrap_or_default();
+    let goes_on = |line: &str, next: &str| {
+        let word = next.split_whitespace().next().map_or(0, |word| word.chars().count());
+        is_text(line) && is_text(next) && !is_item(next) && word > 0 && length(line) + 1 + word > column
+    };
+    let starts_small = |line: &str| line.trim_start().starts_with(char::is_lowercase);
+    let is_wrapped = (60..=80).contains(&column)
+        && lines[..written].windows(2).any(|two| starts_small(&two[1]) && goes_on(&two[0], &two[1]));
+    if !is_wrapped {
+        return lines;
+    }
+    let mut whole: Vec<String> = Vec::with_capacity(lines.len());
+    let mut before = String::new();
+    for (index, line) in lines.into_iter().enumerate() {
+        match whole.last_mut().filter(|_| index < written && goes_on(&before, &line)) {
+            Some(last) => {
+                last.truncate(last.trim_end().len());
+                last.push(' ');
+                last.push_str(line.trim_start());
+            }
+            None => whole.push(line.clone()),
+        }
+        before = line;
+    }
+    whole
 }
 
 /// So that nothing in a line of plain text turns into something else. Lists and quotes may stay what they are.
@@ -175,13 +228,13 @@ fn plain_words(word: &str) -> String {
     out
 }
 
-fn attribute(element: &Element, name: &str) -> String {
-    element.node.attr(name).map(|value| value.to_string()).unwrap_or_default()
+fn attribute(node: &Node<'_>, name: &str) -> String {
+    node.attr(name).map(|value| value.to_string()).unwrap_or_default()
 }
 
 /// Most newsletters begin with a line that only shows in lists.
 fn is_hidden(element: &Element) -> bool {
-    let style: String = attribute(element, "style").to_lowercase().split_whitespace().collect();
+    let style: String = attribute(element.node, "style").to_lowercase().split_whitespace().collect();
     let hides = ["display:none", "visibility:hidden", "max-height:0", "font-size:0", "mso-hide:all"];
     // `font-size:0.9em` is small and not gone.
     let is_zero = |rule: &str| {
@@ -193,8 +246,8 @@ fn is_hidden(element: &Element) -> bool {
 }
 
 /// Where programs put the mails that they repeat.
-fn repeats(element: &Element) -> bool {
-    let (class, id) = (attribute(element, "class"), attribute(element, "id"));
+pub fn repeats(node: &Node<'_>) -> bool {
+    let (class, id) = (attribute(node, "class"), attribute(node, "id"));
     let has = |names: &[&str]| class.split(' ').any(|class| names.contains(&class));
     has(&[
         "gmail_quote",
@@ -205,21 +258,21 @@ fn repeats(element: &Element) -> bool {
         "tutanota_quote",
     ]) || ["divRplyFwdMsg", "appendonsend", "isReplyContent", "OLK_SRC_BODY_SECTION"].contains(&id.as_str())
         || id.starts_with("mail-editor-reference-message")
-        || element.tag == "blockquote" && attribute(element, "type").eq_ignore_ascii_case("cite")
-        || is_line_of_outlook(element)
+        || node.tag_name() == Some("blockquote") && attribute(node, "type").eq_ignore_ascii_case("cite")
+        || is_line_of_outlook(node)
 }
 
 /// Outlook only draws a line above the names of who wrote what is below.
-fn is_line_of_outlook(element: &Element) -> bool {
-    let style: String = attribute(element, "style").to_lowercase().split_whitespace().collect();
-    element.tag == "div"
+fn is_line_of_outlook(node: &Node<'_>) -> bool {
+    let style: String = attribute(node, "style").to_lowercase().split_whitespace().collect();
+    node.tag_name() == Some("div")
         && ["border-top:solid#e1e1e1", "border-top:solid#b5c4df"].iter().any(|line| style.contains(line))
 }
 
 /// Everything after these belongs to what is repeated, not only what is in them.
-fn is_only_the_beginning(element: &Element) -> bool {
-    let (class, id) = (attribute(element, "class"), attribute(element, "id"));
-    is_line_of_outlook(element)
+pub fn is_only_the_beginning(node: &Node<'_>) -> bool {
+    let (class, id) = (attribute(node, "class"), attribute(node, "id"));
+    is_line_of_outlook(node)
         || class.contains("moz-cite-prefix")
         || ["divRplyFwdMsg", "appendonsend"].contains(&id.as_str())
 }
@@ -234,9 +287,9 @@ fn block(handlers: &dyn Handlers, element: &Element) -> Option<HandlerResult> {
     }
     let content = inside(handlers, element);
     let content = content.trim_matches('\n');
-    if repeats(element) {
+    if repeats(element.node) {
         // The end is found by the last one of these. Without one, everything below is repeated.
-        let end = if is_only_the_beginning(element) { String::new() } else { END.to_string() };
+        let end = if is_only_the_beginning(element.node) { String::new() } else { END.to_string() };
         return Some(format!("\n\n{BEGIN}{content}{end}\n\n").into());
     }
     Some(if content.trim().is_empty() { "".into() } else { format!("\n\n{content}\n\n").into() })
@@ -278,7 +331,7 @@ fn table(handlers: &dyn Handlers, element: &Element) -> Option<HandlerResult> {
     let is_row = |node: &Node| node.tag_name() == Some("tr");
     let is_table = |node: &Node| node.tag_name() == Some("table");
     let holds_another = element.node.children().iter().any(|child| child.find(is_table).is_some());
-    if is_hidden(element) || repeats(element) || holds_another {
+    if is_hidden(element) || repeats(element.node) || holds_another {
         return block(handlers, element);
     }
     let mut rows = vec![];
@@ -315,7 +368,7 @@ fn table(handlers: &dyn Handlers, element: &Element) -> Option<HandlerResult> {
 fn link(handlers: &dyn Handlers, element: &Element) -> Option<HandlerResult> {
     let content = inside(handlers, element);
     let words = content.split_whitespace().collect::<Vec<_>>().join(" ");
-    let address = attribute(element, "href").trim().replace([' ', '\n', '\t'], "");
+    let address = attribute(element.node, "href").trim().replace([' ', '\n', '\t'], "");
     let is_page = ["https://", "http://", "mailto:", "tel:"].iter().any(|kind| address.starts_with(kind));
     if words.is_empty() {
         let picture = element.node.find(|node| node.tag_name() == Some("img") && node.attr("alt").is_some());
@@ -349,7 +402,7 @@ pub fn from_page(html: &str) -> Whole {
     };
     let blocks =
         vec!["div", "tbody", "thead", "tfoot", "td", "th", "section", "article", "header", "footer", "main", "center"];
-    let quote = |handlers: &dyn Handlers, element: &Element| match repeats(element) {
+    let quote = |handlers: &dyn Handlers, element: &Element| match repeats(element.node) {
         true => block(handlers, element),
         false => handlers.fallback(element),
     };
@@ -494,6 +547,37 @@ mod tests {
         let head = "<thead><tr><th>What</th><th>Price</th></tr></thead>";
         let (bill, _) = from_page(&format!("<table>{head}<tbody>{rows}</tbody></table>")).split();
         assert_eq!(bill, "| What | Price |\n| --- | --- |\n| Milk | **20 kr** |\n| Bread | 35 \\| 40 |");
+    }
+
+    #[test]
+    fn lines_that_a_program_broke_go_together() {
+        let plain = "Hi Bo,\nthanks for the invitation. We would love to come on Saturday, but the\nkids have football \
+                     until three. Would four o'clock be fine as well? We\ncan bring a cake.\n\nThings to bring:\n- the \
+                     large blanket, which is still in the car since the last time we\n  were at the lake\n- two chairs\n\n\
+                     Kim\nMain Street 5\n-- \nKim Holm, who has a very long line about the company in every email here\n\
+                     and more";
+        let (own, _) = from_plain(plain, false).split();
+        let lines: Vec<&str> = own.lines().map(str::trim_end).collect();
+        assert_eq!(lines[0], "Hi Bo,");
+        assert_eq!(
+            lines[1],
+            "thanks for the invitation. We would love to come on Saturday, but the kids have football until three. \
+             Would four o'clock be fine as well? We can bring a cake."
+        );
+        assert_eq!(
+            lines[3..7],
+            [
+                "Things to bring:",
+                "- the large blanket, which is still in the car since the last time we were at the lake",
+                "- two chairs",
+                ""
+            ]
+        );
+        assert_eq!(lines[7..9], ["Kim", "Main Street 5"]);
+        assert_eq!(lines.last(), Some(&"and more"));
+        // Nobody broke these but who wrote them.
+        let poem = "Roses are red\nviolets are blue\nand this is a line that somebody wrote in one go, without any break at all";
+        assert_eq!(from_plain(poem, false).split().0.lines().count(), 3);
     }
 
     #[test]

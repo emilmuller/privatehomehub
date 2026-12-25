@@ -32,6 +32,7 @@ use uuid::Uuid;
 use crate::{
     MESSAGES,
     faces::others,
+    group_photos::GroupPhotos,
     page,
     places::Places,
     rows::{Writer, first_name, in_short},
@@ -61,10 +62,12 @@ pub struct Chats {
     /// Chats with something in them that came in while this computer was off or had no connection.
     missed: HashSet<Uuid>,
     trouble: Option<SharedString>,
+    pub(crate) photos: GroupPhotos,
 }
 
 enum News {
-    View(View),
+    /// The chats changed. Whoever hears of it looks at how they are by then.
+    View,
     Writing(HashMap<Writing, Instant>),
     Positions(HashMap<Uuid, Position>),
     Lost(Option<Problem>),
@@ -129,12 +132,15 @@ impl Chats {
             knows: false,
             missed: HashSet::new(),
             trouble: None,
+            photos: GroupPhotos::default(),
         }
     }
 
     fn hear(&mut self, news: News, cx: &mut Context<Self>) {
         match news {
-            News::View(view) => {
+            News::View => {
+                let Some(client) = &self.client else { return };
+                let view = client.view().borrow().clone();
                 match view.online {
                     true => drop(self.online_since.get_or_insert_with(Instant::now)),
                     false => self.online_since = None,
@@ -142,6 +148,7 @@ impl Chats {
                 view.chats.iter().for_each(|chat| self.tell_about(chat, cx));
                 self.view = view;
                 self.knows = true;
+                self.show_group_photos(cx);
                 if self.view.sharing(Timestamp::now()).next().is_some() {
                     Places::of(cx).update(cx, |places, cx| places.tick(cx));
                 }
@@ -271,6 +278,10 @@ impl Chats {
 
     // Doing
 
+    pub(crate) fn client(&self) -> Option<Client> {
+        self.client.clone()
+    }
+
     fn act<T>(&self, act: impl FnOnce(&Client) -> Result<T, ChatError>) -> Option<T> {
         match act(self.client.as_ref()?) {
             Ok(done) => Some(done),
@@ -281,14 +292,38 @@ impl Chats {
         }
     }
 
-    pub fn start(&self, others: &[Address], title: &str, emoji: &str, with_ai: bool) -> Option<Uuid> {
+    pub fn start(
+        &mut self,
+        others: &[Address],
+        title: &str,
+        emoji: &str,
+        with_ai: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<Uuid> {
         let kind = if others.len() == 1 && title.is_empty() { ChatKind::Direct } else { ChatKind::Group };
-        self.act(|client| client.start(kind, title, emoji, others, with_ai))
+        self.begin(|client| client.start(kind, title, emoji, others, with_ai), cx)
     }
 
     /// A chat with a name of its own, also with only one other person or with nobody yet.
-    pub fn start_group(&self, others: &[Address], title: &str, emoji: &str) -> Option<Uuid> {
-        self.act(|client| client.start(ChatKind::Group, title, emoji, others, false))
+    pub fn start_group(
+        &mut self,
+        others: &[Address],
+        title: &str,
+        emoji: &str,
+        cx: &mut Context<Self>,
+    ) -> Option<Uuid> {
+        self.begin(|client| client.start(ChatKind::Group, title, emoji, others, false), cx)
+    }
+
+    /// Whoever starts a chat goes there at once, so it is in the view before anybody hears of it.
+    fn begin(
+        &mut self,
+        start: impl FnOnce(&Client) -> Result<Uuid, ChatError>,
+        cx: &mut Context<Self>,
+    ) -> Option<Uuid> {
+        let chat = self.act(start)?;
+        self.hear(News::View, cx);
+        Some(chat)
     }
 
     pub fn say(&self, chat: Uuid, content: impl Into<Content>) {
@@ -385,7 +420,7 @@ async fn open(session: Session, folder: PathBuf) -> Result<Client, Error> {
 
 /// Everything that changes. The chats only move for as long as somebody listens.
 fn keep_up(session: Session, client: Client) -> impl Stream<Item = News> + Send + 'static {
-    let views = changes(client.view()).map(News::View);
+    let views = changes(client.view()).map(|_| News::View);
     let writing = changes(client.writing()).map(News::Writing);
     let positions = changes(client.positions()).map(News::Positions);
     let lost = say_where(client.clone()).map(News::Lost);
