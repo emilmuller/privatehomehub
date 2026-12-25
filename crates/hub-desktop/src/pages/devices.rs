@@ -1,5 +1,5 @@
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, SharedString, Window, div, px};
+use gpui_kit::{AnyElement, App, Context, Div, SharedString, Window, div, px};
 use hub_app::{Account, Loaded, Section, failure, online, words::ago};
 use hub_client::protocol::Device;
 use hub_ui::{ActiveStyle, Button, Card, Icon, Kind, Notice, Tone, page, row, smooth};
@@ -47,36 +47,15 @@ impl Devices {
     }
 
     fn device(&self, device: &Device, first: bool, cx: &mut Context<Self>) -> impl IntoElement {
-        let style = cx.style();
-        let icon = match device.platform.as_str() {
-            "ios" | "android" => Icon::Phone,
-            _ => Icon::Laptop,
-        };
-        let system = match device.platform.as_str() {
-            "windows" => "Windows",
-            "macos" => "macOS",
-            "linux" => "Linux",
-            "ios" => "iPhone",
-            "android" => "Android",
-            other => other,
-        };
-        let seen = if device.current {
-            format!("{system}, this device")
-        } else {
-            format!("{system}, last active {}", ago(device.last_seen_at))
-        };
         let id = device.id;
-        let actions = if device.current {
-            Vec::new()
-        } else {
-            let button = Button::new(SharedString::from(id.to_string()), "Sign out")
+        let button = (!device.current).then(|| {
+            Button::new(SharedString::from(id.to_string()), "Sign out")
                 .kind(Kind::Danger)
                 .busy(self.leaving == Some(id))
-                .on_click(cx.listener(move |this, _, _, cx| this.sign_out(id, cx)));
-            vec![button.into_any_element()]
-        };
-        let front = icon.size(px(24.)).text_color(style.colors.text_secondary);
-        row(front, device.name.clone(), seen, actions, first, cx)
+                .on_click(cx.listener(move |this, _, _, cx| this.sign_out(id, cx)))
+                .into_any_element()
+        });
+        device_row(device, button.into_iter().collect(), first, cx)
     }
 
     /// What all these devices are connected to.
@@ -104,6 +83,29 @@ impl Devices {
                 this.child(div().p(px(20.)).border_t_1().border_color(style.colors.divider).child(details))
             })
     }
+}
+
+/// A device that somebody is signed in on, with what can be done about it.
+pub fn device_row(device: &Device, actions: Vec<AnyElement>, first: bool, cx: &App) -> Div {
+    let icon = match device.platform.as_str() {
+        "ios" | "android" => Icon::Phone,
+        _ => Icon::Laptop,
+    };
+    let system = match device.platform.as_str() {
+        "windows" => "Windows",
+        "macos" => "macOS",
+        "linux" => "Linux",
+        "ios" => "iPhone",
+        "android" => "Android",
+        other => other,
+    };
+    let seen = if device.current {
+        format!("{system}, this device")
+    } else {
+        format!("{system}, last active {}", ago(device.last_seen_at))
+    };
+    let front = icon.size(px(24.)).text_color(cx.style().colors.text_secondary);
+    row(front, device.name.clone(), seen, actions, first, cx)
 }
 
 impl Render for Devices {

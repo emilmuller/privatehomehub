@@ -44,6 +44,10 @@ pub enum VaultError {
     OnlyOwner,
     #[error("the account was removed")]
     Removed,
+    #[error("somebody has to look after a child")]
+    NeedsCarer,
+    #[error("the account of a child has no other role")]
+    StaysChild,
     #[error(transparent)]
     Database(#[from] sqlx::Error),
     #[error(transparent)]
@@ -154,18 +158,32 @@ impl Vault {
             .map(|(secret, _)| secret)
     }
 
-    /// Creates a link for a person to get an account, and makes earlier ones for that person useless.
-    pub async fn join_link(&self, person_id: Uuid, invited_by: Uuid) -> Result<(String, Timestamp)> {
+    /// Creates a link for a person to get an account, and makes earlier ones for that person useless. The account of a
+    /// child stays with those who look after them, or with whoever invites them if nobody does.
+    pub async fn join_link(&self, person_id: Uuid, is_child: bool, invited_by: Uuid) -> Result<(String, Timestamp)> {
         if self.account_of(person_id).await?.is_some() {
             return Err(VaultError::UsernameTaken);
         }
         self.has_no_removed_account(person_id).await?;
         sqlx::query("delete from links where person_id = $1").bind(person_id).execute(&self.pool).await?;
-        self.create_link(LinkPurpose::Join, Uuid::now_v7(), person_id, Role::Member, Some(invited_by), 7 * 24).await
+        if is_child {
+            sqlx::query(
+                "insert into carers (person_id, user_id) select $1, $2 where not exists (
+                     select from carers join accounts on accounts.id = carers.user_id where carers.person_id = $1)",
+            )
+            .bind(person_id)
+            .bind(invited_by)
+            .execute(&self.pool)
+            .await?;
+            self.live.tell(To::Everyone, "accounts");
+        }
+        let role = if is_child { Role::Child } else { Role::Member };
+        self.create_link(LinkPurpose::Join, Uuid::now_v7(), person_id, role, Some(invited_by), 7 * 24).await
     }
 
-    /// Creates a link to choose a new password for an existing account.
-    pub async fn recover_link(&self, username: &str) -> Result<(String, Timestamp)> {
+    /// Creates a link to choose a new password for an existing account. `by` is set if somebody else asks for it, who
+    /// looks after a child.
+    pub async fn recover_link(&self, username: &str, by: Option<Uuid>) -> Result<(String, Timestamp)> {
         let (user_id, person_id, role): (Uuid, Uuid, String) =
             sqlx::query_as("select id, person_id, role from accounts where username = $1")
                 .bind(username)
@@ -173,7 +191,7 @@ impl Vault {
                 .await?
                 .ok_or(VaultError::NotFound)?;
         sqlx::query("delete from links where user_id = $1").bind(user_id).execute(&self.pool).await?;
-        self.create_link(LinkPurpose::Recover, user_id, person_id, role_from(&role), None, 24).await
+        self.create_link(LinkPurpose::Recover, user_id, person_id, role_from(&role), by, 24).await
     }
 
     async fn create_link(
@@ -270,8 +288,10 @@ impl Vault {
                 Some("users_person_id_key") => VaultError::LinkNotValid,
                 _ => error.into(),
             })?;
-            // From now on they decide for themselves.
-            sqlx::query("delete from carers where person_id = $1").bind(link.person_id).execute(&mut *tx).await?;
+            if link.role != Role::Child {
+                // From now on they decide for themselves.
+                sqlx::query("delete from carers where person_id = $1").bind(link.person_id).execute(&mut *tx).await?;
+            }
         }
         if link.purpose == LinkPurpose::Claim {
             let claimed =
@@ -348,8 +368,10 @@ impl Vault {
     /// Makes somebody an administrator, or a member again. A hub always has exactly one owner, so this neither makes one
     /// nor takes it from them. Returns the account if it was something else before.
     pub async fn change_role(&self, by: &SignedInDevice, person_id: Uuid, role: Role) -> Result<Option<Uuid>> {
-        if role == Role::Owner {
-            return Err(VaultError::StaysOwner);
+        match role {
+            Role::Owner => return Err(VaultError::StaysOwner),
+            Role::Child => return Err(VaultError::StaysChild),
+            Role::Administrator | Role::Member => {}
         }
         let mut tx = self.pool.begin().await?;
         let (user, before): (Uuid, String) =
@@ -360,6 +382,7 @@ impl Vault {
                 .ok_or(VaultError::NotFound)?;
         match role_from(&before) {
             Role::Owner => return Err(VaultError::StaysOwner),
+            Role::Child => return Err(VaultError::StaysChild),
             before if before == role => return Ok(None),
             _ => {}
         }
@@ -549,6 +572,7 @@ fn role_text(role: Role) -> &'static str {
     match role {
         Role::Owner => "owner",
         Role::Administrator => "administrator",
+        Role::Child => "child",
         Role::Member => "member",
     }
 }
@@ -558,6 +582,7 @@ fn role_from(text: &str) -> Role {
     match text {
         "owner" => Role::Owner,
         "administrator" => Role::Administrator,
+        "child" => Role::Child,
         _ => Role::Member,
     }
 }

@@ -9,6 +9,7 @@ mod answer;
 mod begun;
 mod books;
 mod chat;
+mod children;
 mod clock;
 mod context;
 mod deeds;
@@ -56,6 +57,7 @@ use std::{
     },
 };
 
+use futures::future::BoxFuture;
 use hub_ai::{Effort, Message, Model, Piece, Reply, Request, ToolDefinition};
 use hub_atlas::Atlas;
 use hub_browser::{Browsers, Reach};
@@ -109,6 +111,8 @@ pub struct Setup {
     pub atlas: Atlas,
     /// Whether an account has a mailbox on the hub.
     pub has_mail: HasMail,
+    /// Who looks after somebody, if the account is a child's.
+    pub carers: Carers,
     /// The devices of the house, and whatever else plugins can do.
     pub plugins: Plugins,
     /// Everything that can be found.
@@ -124,6 +128,9 @@ const FAMILY: Uuid = Uuid::from_bytes(*b"the family's hub");
 
 pub type HasMail = Box<dyn Fn(Uuid) -> bool + Send + Sync>;
 
+/// Asked with a person. `None` for everybody who is not a child with an account.
+pub type Carers = Box<dyn Fn(Uuid) -> BoxFuture<'static, anyhow::Result<Option<Vec<Uuid>>>> + Send + Sync>;
+
 /// What the work for all accounts has in common.
 pub struct Shared {
     era: Era,
@@ -136,6 +143,7 @@ pub struct Shared {
     calendar_providers: hub_calendar::Providers,
     files: Files,
     has_mail: HasMail,
+    carers: Carers,
     atlas: Atlas,
     plugins: Plugins,
     index: Index,
@@ -245,6 +253,7 @@ impl Agents {
             files: setup.files,
             atlas: setup.atlas,
             has_mail: setup.has_mail,
+            carers: setup.carers,
             plugins: setup.plugins,
             index: setup.index,
             wikis: setup.wikis,

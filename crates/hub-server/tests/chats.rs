@@ -146,7 +146,7 @@ async fn a_group_and_people_who_come_and_go() {
     let folder = tempfile::tempdir().unwrap();
     let (emil, anna) = family(&hub).await;
     let leo = emil.add_person("Leo").await.unwrap();
-    let link: HubLink = emil.invite(leo.id).await.unwrap().link.parse().unwrap();
+    let link: HubLink = emil.invite(leo.id, false).await.unwrap().link.parse().unwrap();
     let leo = FoundHub::from_link(&link).await.unwrap().sign_up(&link, form("leo", "Leo", "a dinosaur")).await.unwrap();
     let emil = Person::open(&emil, folder.path()).await;
     let anna = Person::open(&anna, folder.path()).await;
@@ -392,7 +392,7 @@ async fn the_ai_is_a_member_like_any_other() {
     .await;
     let asked = |text: &str| seen.lock().unwrap().iter().filter(|seen| seen.contains(text)).count();
     let leo = emil.add_person("Leo").await.unwrap();
-    let link: HubLink = emil.invite(leo.id).await.unwrap().link.parse().unwrap();
+    let link: HubLink = emil.invite(leo.id, false).await.unwrap().link.parse().unwrap();
     let leo = FoundHub::from_link(&link).await.unwrap().sign_up(&link, form("leo", "Leo", "a dinosaur")).await.unwrap();
     let emil = Person::open(&emil, folder.path()).await;
     let anna = Person::open(&anna, folder.path()).await;
@@ -519,7 +519,7 @@ async fn what_matters_in_a_chat_is_kept_until_somebody_takes_it_back() {
     .await;
     let asked = || seen.lock().unwrap().iter().filter(|seen| seen.contains("What is worth keeping")).count();
     let leo = emil.add_person("Leo").await.unwrap();
-    let link: HubLink = emil.invite(leo.id).await.unwrap().link.parse().unwrap();
+    let link: HubLink = emil.invite(leo.id, false).await.unwrap().link.parse().unwrap();
     let leo = FoundHub::from_link(&link).await.unwrap().sign_up(&link, form("leo", "Leo", "a dinosaur")).await.unwrap();
     let emil = Person::open(&emil, folder.path()).await;
     let anna = Person::open(&anna, folder.path()).await;
@@ -643,7 +643,7 @@ async fn files_are_only_for_the_chat() {
 
     // Somebody else in the same home finds nothing, not even with the key.
     let leo = emil.session.add_person("Leo").await.unwrap();
-    let link: HubLink = emil.session.invite(leo.id).await.unwrap().link.parse().unwrap();
+    let link: HubLink = emil.session.invite(leo.id, false).await.unwrap().link.parse().unwrap();
     let leo = FoundHub::from_link(&link).await.unwrap().sign_up(&link, form("leo", "Leo", "a dinosaur")).await.unwrap();
     assert_eq!(common::refusal(leo.chat_file(chat, &sent).await.unwrap_err()), ProblemCode::NotFound);
     assert!(leo.send_chat_bytes(chat, "spam".into()).await.is_err());
@@ -733,7 +733,7 @@ async fn sharing_where_somebody_is() {
     let folder = tempfile::tempdir().unwrap();
     let (emil, anna) = family(&hub).await;
     let leo = emil.add_person("Leo").await.unwrap();
-    let link: HubLink = emil.invite(leo.id).await.unwrap().link.parse().unwrap();
+    let link: HubLink = emil.invite(leo.id, false).await.unwrap().link.parse().unwrap();
     let leo = FoundHub::from_link(&link).await.unwrap().sign_up(&link, form("leo", "Leo", "a dinosaur")).await.unwrap();
     let emil = Person::open(&emil, folder.path()).await;
     let anna = Person::open(&anna, folder.path()).await;

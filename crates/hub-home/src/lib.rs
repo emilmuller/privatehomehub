@@ -17,6 +17,7 @@ pub use private::{Furnish, PrivateHome, PrivateHomes};
 pub use restore::RestorePoints;
 
 use std::{
+    collections::HashMap,
     ops::{Deref, DerefMut},
     sync::{Arc, RwLock},
     time::Duration,
@@ -24,6 +25,8 @@ use std::{
 
 use hub_live::{Live, To};
 use hub_protocol::Person;
+use jiff::civil::Date;
+use jiff_sqlx::Date as SqlDate;
 use sqlx::{Connection, PgConnection, PgPool, Postgres, migrate::Migrator, pool::PoolConnection};
 use tokio::sync::OwnedRwLockReadGuard;
 use uuid::Uuid;
@@ -253,6 +256,14 @@ impl Home {
                 .fetch_optional(&mut *self.connection().await?)
                 .await?;
         Ok(row.map(|(id, name)| Person { id, name }))
+    }
+
+    /// The days people were born, where somebody has said so.
+    pub async fn birthdays(&self) -> Result<HashMap<Uuid, Date>> {
+        let days: Vec<(Uuid, SqlDate)> = sqlx::query_as("select id, birthday from people where birthday is not null")
+            .fetch_all(&mut *self.connection().await?)
+            .await?;
+        Ok(days.into_iter().map(|(id, day)| (id, day.to_jiff())).collect())
     }
 
     pub async fn people(&self) -> Result<Vec<Person>> {

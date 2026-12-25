@@ -2988,7 +2988,7 @@ async fn it_knows_where_people_are_who_share_it_and_nobody_else_can_ask() {
     let folder = tempfile::tempdir().unwrap();
     let (emil, anna) = family(&hub).await;
     let leo = emil.add_person("Leo").await.unwrap();
-    let link = emil.invite(leo.id).await.unwrap().link.parse().unwrap();
+    let link = emil.invite(leo.id, false).await.unwrap().link.parse().unwrap();
     let leo = hub_client::Hub::from_link(&link).await.unwrap();
     let leo = leo.sign_up(&link, common::form("leo", "Leo", "a dinosaur")).await.unwrap();
     let home = Location { address: "Storgata 1, Oslo".into(), latitude: 59.9139, longitude: 10.7522, country: None };
@@ -4343,4 +4343,32 @@ async fn it_uses_the_house_and_connects_it_with_something_new() {
     let look = anna.screen(night.id, &doing("go", json!({}))).await.unwrap();
     assert_eq!(look.say.as_deref(), Some("Good night"));
     assert_eq!(lamp().await.is_on, Some(false));
+}
+
+#[tokio::test]
+async fn it_knows_that_it_talks_to_a_child_until_the_account_is_handed_over() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let leo = anna.add_person("Leo").await.unwrap().id;
+    let today = jiff::ZonedDateTime::now().date();
+    anna.set_birthday(leo, Some(today.checked_sub(jiff::Span::new().years(9)).unwrap())).await.unwrap();
+    let link = emil.invite(leo, true).await.unwrap().link.parse().unwrap();
+    let leos = hub_client::Hub::from_link(&link).await.unwrap();
+    let leos = leos.sign_up(&link, common::form("leo", "Leo", "a dinosaur")).await.unwrap();
+    let model = model(&emil, 100_000, |_| say("Hi!")).await;
+    let hears = async |who: &Session| {
+        let (ai, before) = (who.ai(), model.seen.lock().unwrap().len());
+        let id = new_chat(&ai).await;
+        ai.say(id, "Hello").await.unwrap();
+        until_idle(&ai, id).await;
+        let seen = model.seen.lock().unwrap();
+        seen[before..].iter().find(|seen| seen["tools"].is_array()).unwrap()["messages"].to_string()
+    };
+    let told = hears(&leos).await;
+    assert!(told.contains("Leo is a child") && told.contains("9 years old. The account is managed by Anna."), "{told}");
+    assert!(!hears(&anna).await.contains("is a child"));
+
+    anna.hand_over(leo).await.unwrap();
+    assert!(!hears(&leos).await.contains("is a child"));
+    hub.running.stop().await.unwrap();
 }

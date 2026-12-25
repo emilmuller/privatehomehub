@@ -4,9 +4,9 @@ use futures::Stream;
 use hub_crypto::{account::AccountKey, away::AwayKey, device::DeviceKey, locker::Locker, password::Registration};
 use hub_protocol::{
     AllowWeather, Bytes, Carers, ChangeRole, CodeFinish, CodeStart, CodeStarted, Device, FindPlaces, FromAnywhere,
-    HubKey, InviteCreated, Location, MapArea, MapPlace, Me, NewHubName, NewPerson, NewRestorePoint, NewWay, Outside,
-    Person, PersonPicture, PersonSummary, PhotosThere, Place, ProblemCode, RestorePoint, Role, SavePlace, SavedPlace,
-    SignedIn, StartByItself, WallPhoto, WayHome, weather::Forecast,
+    HubKey, InviteCreated, Location, MapArea, MapPlace, Me, NewHubName, NewInvite, NewPerson, NewRestorePoint, NewWay,
+    Outside, Person, PersonPicture, PersonSummary, PhotosThere, Place, ProblemCode, RestorePoint, Role, SavePlace,
+    SavedPlace, SignedIn, StartByItself, WallPhoto, WayHome, weather::Forecast,
 };
 use reqwest::{Method, RequestBuilder, Response, header::AUTHORIZATION};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -411,10 +411,29 @@ impl Session {
         self.send(Method::DELETE, &format!("/people/{person}"), |request| request).await.map(drop)
     }
 
-    /// Says who looks after somebody without an account.
+    /// Says who looks after a child, or somebody without an account.
     pub async fn look_after(&self, person: Uuid, carers: Vec<Uuid>) -> Result<(), Error> {
         let new = Carers { people: carers };
         self.send(Method::PUT, &format!("/people/{person}/carers"), |request| request.json(&new)).await.map(drop)
+    }
+
+    /// The account of a child is like any other from now on. Only for those who look after them.
+    pub async fn hand_over(&self, person: Uuid) -> Result<(), Error> {
+        self.send(Method::DELETE, &format!("/people/{person}/carers"), |request| request).await.map(drop)
+    }
+
+    /// Makes a link with which a child chooses a new password. Only for those who look after them.
+    pub async fn password_link(&self, person: Uuid) -> Result<InviteCreated, Error> {
+        self.post(&format!("/people/{person}/password-link"), &()).await
+    }
+
+    /// Where a child is signed in. Only for those who look after them.
+    pub async fn devices_of(&self, person: Uuid) -> Result<Vec<Device>, Error> {
+        self.get(&format!("/people/{person}/devices")).await
+    }
+
+    pub async fn sign_out_device_of(&self, person: Uuid, device: Uuid) -> Result<(), Error> {
+        self.send(Method::DELETE, &format!("/people/{person}/devices/{device}"), |request| request).await.map(drop)
     }
 
     /// Makes somebody an administrator, or a member again. Only the owner can.
@@ -455,9 +474,9 @@ impl Session {
         Ok(())
     }
 
-    /// Makes a link with which this person can create an account.
-    pub async fn invite(&self, person: Uuid) -> Result<InviteCreated, Error> {
-        self.post(&format!("/people/{person}/invite"), &()).await
+    /// Makes a link with which this person can create an account. Whoever looks after a child goes on doing that.
+    pub async fn invite(&self, person: Uuid, is_child: bool) -> Result<InviteCreated, Error> {
+        self.post(&format!("/people/{person}/invite"), &NewInvite { is_child }).await
     }
 
     /// Where the family lives, once the owner has said so.

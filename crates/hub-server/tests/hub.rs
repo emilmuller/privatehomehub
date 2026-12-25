@@ -59,7 +59,7 @@ async fn setting_up_signing_in_and_inviting() {
 
     // Anna is a person first and gets an account later.
     let anna = first.add_person("Anna").await.unwrap();
-    let link: HubLink = first.invite(anna.id).await.unwrap().link.parse().unwrap();
+    let link: HubLink = first.invite(anna.id, false).await.unwrap().link.parse().unwrap();
     let details = found.inspect(&link).await.unwrap();
     assert_eq!((details.purpose, details.person_name.as_deref()), (LinkPurpose::Join, Some("Anna")));
     let taken = found.sign_up(&link, form("emil", "Anna", "battery staple")).await.err().unwrap();
@@ -73,7 +73,7 @@ async fn setting_up_signing_in_and_inviting() {
 
     // Members cannot act for the owner or touch other people's devices.
     assert_eq!(refusal(anna_session.restore_points().await.unwrap_err()), ProblemCode::NotAllowed);
-    assert_eq!(refusal(anna_session.invite(anna.id).await.unwrap_err()), ProblemCode::NotAllowed);
+    assert_eq!(refusal(anna_session.invite(anna.id, false).await.unwrap_err()), ProblemCode::NotAllowed);
     assert_eq!(refusal(anna_session.sign_out_device(devices[0].id).await.unwrap_err()), ProblemCode::NotFound);
 
     // Everybody at home knows where it is, and the owner says so.
@@ -142,7 +142,7 @@ async fn the_owner_can_have_help() {
     anna.restore_points().await.unwrap();
     let leo = emil.add_person("Leo").await.unwrap();
     anna.rename_person(leo.id, "Leo Müller").await.unwrap();
-    anna.invite(leo.id).await.unwrap();
+    anna.invite(leo.id, false).await.unwrap();
 
     // What opens everybody's private things stays with the owner, and so does who has a say. Nobody can take that away.
     assert_eq!(refusal(anna.recovery_key().await.unwrap_err()), ProblemCode::NotAllowed);
@@ -184,7 +184,7 @@ async fn an_account_can_be_removed_and_restored() {
     let known = people.iter().find(|person| person.person.id == annas).unwrap();
     assert!(known.account.is_none());
     assert_eq!(known.removed.as_ref().unwrap().username, "anna");
-    assert_eq!(refusal(emil.invite(annas).await.unwrap_err()), ProblemCode::Refused);
+    assert_eq!(refusal(emil.invite(annas, false).await.unwrap_err()), ProblemCode::Refused);
     assert_eq!(refusal(emil.remove_person(annas).await.unwrap_err()), ProblemCode::Refused);
 
     // It stays that way after a restart, and everything is as before once it is restored.
@@ -200,7 +200,7 @@ async fn an_account_can_be_removed_and_restored() {
 
     // Only the owner removes an administrator.
     let leo = emil.add_person("Leo").await.unwrap();
-    let link: HubLink = emil.invite(leo.id).await.unwrap().link.parse().unwrap();
+    let link: HubLink = emil.invite(leo.id, false).await.unwrap().link.parse().unwrap();
     let leos = FoundHub::from_link(&link).await.unwrap();
     let leos = leos.sign_up(&link, form("leo", "Leo", "a long password")).await.unwrap();
     for person in [annas, leo.id] {
@@ -490,10 +490,10 @@ async fn a_child_is_looked_after_until_it_has_an_account() {
     anna.rename_person(leo, "Leo Müller").await.unwrap();
     anna.choose_picture(leo, picture()).await.unwrap();
     anna.set_birthday(leo, Some("2025-05-03".parse().unwrap())).await.unwrap();
-    not_allowed(anna.invite(leo).await.map(drop));
+    not_allowed(anna.invite(leo, false).await.map(drop));
 
     // Years later it is the same person who signs in, with everything there is about them.
-    let link: HubLink = emil.invite(leo).await.unwrap().link.parse().unwrap();
+    let link: HubLink = emil.invite(leo, false).await.unwrap().link.parse().unwrap();
     let found = FoundHub::from_link(&link).await.unwrap();
     let leos = found.sign_up(&link, form("leo", "Leo Müller", "blue tractor!")).await.unwrap();
     let who = leos.me().await.unwrap();
@@ -519,7 +519,7 @@ async fn a_child_is_looked_after_until_it_has_an_account() {
 
     // Somebody who was added by mistake goes again, and so does the way in.
     let twice = anna.add_person("Leo").await.unwrap().id;
-    let link: HubLink = emil.invite(twice).await.unwrap().link.parse().unwrap();
+    let link: HubLink = emil.invite(twice, false).await.unwrap().link.parse().unwrap();
     not_allowed(leos.remove_person(twice).await);
     anna.remove_person(twice).await.unwrap();
     assert!(summary(twice).await.is_none());
@@ -544,5 +544,78 @@ async fn a_private_database_is_never_opened_while_it_is_deleted() {
     }
     homes.remove(account).await.unwrap();
     assert!(!homes.is_there(account).await.unwrap() && homes.open_if_there(account).await.unwrap().is_none());
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn parents_manage_the_account_of_a_child() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let (me, her) = (emil.me().await.unwrap().person.id, anna.me().await.unwrap().person.id);
+    let not_allowed = |answer: Result<(), Error>| assert_eq!(refusal(answer.unwrap_err()), ProblemCode::NotAllowed);
+    let refused = |answer: Result<(), Error>| assert_eq!(refusal(answer.unwrap_err()), ProblemCode::Refused);
+    let summary = async |id| emil.people().await.unwrap().into_iter().find(|it| it.person.id == id).unwrap();
+
+    // Anna added Leo, so she goes on with it, although Emil made the invitation. Leo hears of it first.
+    let leo = anna.add_person("Leo").await.unwrap().id;
+    let link: HubLink = emil.invite(leo, true).await.unwrap().link.parse().unwrap();
+    let found = FoundHub::from_link(&link).await.unwrap();
+    assert_eq!(found.inspect(&link).await.unwrap().managed_by, ["Anna"]);
+    let leos = found.sign_up(&link, form("leo", "Leo", "blue tractor!")).await.unwrap();
+    assert_eq!(leos.me().await.unwrap().role, Role::Child);
+    assert_eq!(summary(leo).await.carers, [her]);
+
+    // She decides, and he has a say in what he is called. The owner of the hub does not come into it.
+    anna.rename_person(leo, "Leo Müller").await.unwrap();
+    leos.rename_person(leo, "Leo M.").await.unwrap();
+    not_allowed(emil.rename_person(leo, "Baby").await);
+    not_allowed(emil.password_link(leo).await.map(drop));
+    not_allowed(emil.devices_of(leo).await.map(drop));
+    not_allowed(emil.look_after(leo, vec![me]).await);
+    let decides = async |who: &Session, person| {
+        let known = who.people_in_photos().await.unwrap();
+        known.iter().find(|known| known.person == person).unwrap().may_decide
+    };
+    assert_eq!((decides(&anna, leo).await, decides(&leos, leo).await, decides(&emil, leo).await), (true, false, false));
+    assert_eq!((decides(&anna, her).await, decides(&anna, me).await), (true, false));
+
+    // Nothing of that is up to him, and nobody makes him an administrator.
+    not_allowed(leos.look_after(leo, vec![me]).await);
+    not_allowed(leos.hand_over(leo).await);
+    not_allowed(leos.password_link(leo).await.map(drop));
+    refused(emil.change_role(leo, Role::Administrator).await);
+    refused(emil.change_role(her, Role::Child).await);
+    refused(anna.look_after(leo, vec![]).await);
+    refused(anna.remove_person(leo).await);
+    let teddy = leos.add_person("Teddy").await.unwrap().id;
+    assert_eq!(summary(teddy).await.carers, [her]);
+    assert_eq!(refusal(anna.look_after(teddy, vec![leo]).await.unwrap_err()), ProblemCode::NotFound);
+
+    // She can end what a lost tablet still gets, and help when he has forgotten his password.
+    let tablet = &anna.devices_of(leo).await.unwrap()[0];
+    assert!(!tablet.current);
+    anna.sign_out_device_of(leo, tablet.id).await.unwrap();
+    assert!(leos.me().await.unwrap_err().is_signed_out());
+    let link: HubLink = anna.password_link(leo).await.unwrap().link.parse().unwrap();
+    let details = found.inspect(&link).await.unwrap();
+    assert_eq!((details.purpose, details.username.as_deref()), (LinkPurpose::Recover, Some("leo")));
+    let leos = found.sign_up(&link, form("leo", "Leo", "red tractor!")).await.unwrap();
+    assert_eq!(leos.me().await.unwrap().role, Role::Child);
+
+    // Both parents share it. If neither is there any more, the administrators step in.
+    anna.look_after(leo, vec![her, me]).await.unwrap();
+    emil.look_after(leo, vec![her]).await.unwrap();
+    not_allowed(emil.devices_of(leo).await.map(drop));
+    emil.remove_account(her).await.unwrap();
+    assert_eq!(emil.devices_of(leo).await.unwrap().len(), 1);
+    emil.look_after(leo, vec![me]).await.unwrap();
+
+    // One day he is old enough.
+    emil.hand_over(leo).await.unwrap();
+    assert_eq!(leos.me().await.unwrap().role, Role::Member);
+    assert!(summary(leo).await.carers.is_empty());
+    not_allowed(emil.password_link(leo).await.map(drop));
+    not_allowed(emil.look_after(leo, vec![me]).await);
+    assert!(decides(&leos, leo).await);
     hub.running.stop().await.unwrap();
 }
