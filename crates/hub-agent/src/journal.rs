@@ -133,7 +133,8 @@ fn costs(model: &Model, request: &Request<'_>, usage: Usage) -> Vec<Cost> {
     }
     let mut remembered = usage.cached;
     let read = parts.map(|(of, tokens)| {
-        let input = (tokens as f64 / sum * usage.input as f64).round() as u64;
+        // The shortest message is still a part of it, next to long instructions.
+        let input = ((tokens as f64 / sum * usage.input as f64).round() as u64).max(u64::from(tokens > 0));
         let cached = input.min(remembered);
         remembered -= cached;
         (of, input, Usage { input, cached, ..Usage::default() })
