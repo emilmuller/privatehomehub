@@ -23,7 +23,7 @@ use hub_index::Index;
 use hub_meaning::{Kind, Local, MeaningError};
 use hub_protocol::search::{EmbeddingModel, ModelServer, SearchModels, SearchStage, SearchStatus};
 use hub_safe::Safe;
-use hub_search::Model;
+use hub_search::{Center, Centered, Model};
 use tokio::sync::Notify;
 use url::Url;
 
@@ -132,7 +132,7 @@ impl Models {
             *now = Now { local: std::mem::take(&mut now.local), reranker: reranker.clone(), ..Now::default() };
         }
         let mut before = match &chosen.before {
-            // It was in use, so it is here. If not, only words are found for a while.
+            // It was in use, so it is there. If not, only words are found for a while.
             Some(before) => self.open_model(before).await.unwrap_or_default(),
             None => None,
         };
@@ -142,29 +142,23 @@ impl Models {
         let model = loop {
             match self.open_model(&chosen.embedding).await {
                 Ok(model) => break model,
-                Err(error) => {
-                    tracing::warn!("The embedding model for the search is not here yet: {error}");
-                    self.now().problem = Some(match error {
-                        MeaningError::Missing(hub_models::ModelError::Download(_)) => {
-                            "Couldn't download the model. Check the hub's internet connection.".into()
-                        }
-                        other => format!("Couldn't load the model: {other}"),
-                    });
+                Err(problem) => {
+                    tracing::warn!("The embedding model for the search is not here yet: {problem}");
+                    self.now().problem = Some(problem);
                     tokio::time::sleep(pause).await;
                     pause = (pause * 2).min(PAUSES.1);
                 }
             }
         };
         self.0.index.read_with(model.clone(), before.clone());
-        let is_used = |local: &Local| {
-            let names = [&model, &before].into_iter().flatten().map(|model| model.name());
-            names.into_iter().any(|name| name == local.kind().name)
+        let runs = |embedding: Option<&Embedding>, local: &Local| {
+            embedding.and_then(|embedding| kind_of(&embedding.model)).is_some_and(|kind| kind.name == local.kind().name)
         };
         {
             let mut now = self.now();
             now.problem = None;
             now.is_open = true;
-            now.local.retain(is_used);
+            now.local.retain(|local| runs(Some(&chosen.embedding), local) || runs(chosen.before.as_ref(), local));
         }
         loop {
             tokio::time::sleep(MINUTE).await;
@@ -182,7 +176,7 @@ impl Models {
             if before.is_some() && self.0.index.progress().await.is_ok_and(|(left, _)| left == 0) {
                 before = None;
                 self.0.index.read_with(model.clone(), None);
-                self.now().local.retain(|local| model.as_ref().is_some_and(|it| it.name() == local.kind().name));
+                self.now().local.retain(|local| runs(Some(&chosen.embedding), local));
                 let _changing = self.0.changing.lock().await;
                 let chosen = Chosen { before: None, ..self.0.store.get() };
                 if let Err(error) = self.0.store.put(chosen) {
@@ -192,24 +186,58 @@ impl Models {
         }
     }
 
-    /// `None` if the search is to do without one.
-    async fn open_model(&self, embedding: &Embedding) -> Result<Option<Arc<dyn Model>>, MeaningError> {
+    /// `None` if the search is to do without one. The error says what is wrong, for the owner.
+    async fn open_model(&self, embedding: &Embedding) -> Result<Option<Arc<dyn Model>>, String> {
         if let EmbeddingModel::Server(server) = &embedding.model {
-            let embedder = Arc::new(Embedder::new(self.0.ai.clone(), server.clone(), embedding.range));
+            let embedder = Arc::new(Embedder::new(self.0.ai.clone(), server.clone()));
             self.now().embedder = Some(embedder.clone());
-            return Ok(Some(embedder));
+            let center = match &embedding.center {
+                Some(center) => center.clone(),
+                None => self.remember(embedding, trial::center_of(server, &embedder).await?).await,
+            };
+            return Ok(Some(Arc::new(Centered::new(embedder, center))));
         }
         let Some(kind) = kind_of(&embedding.model).filter(|_| self.0.runs_models) else { return Ok(None) };
         let known = self.now().local.iter().find(|local| local.kind().name == kind.name).cloned();
         let local = match known {
             Some(local) => local,
             None => {
-                let local = Local::open(kind, &self.0.folder).await?;
+                let local = Local::open(kind, &self.0.folder).await.map_err(|error| match error {
+                    MeaningError::Missing(hub_models::ModelError::Download(_)) => {
+                        "Couldn't download the model. Check the hub's internet connection.".to_owned()
+                    }
+                    other => format!("Couldn't load the model: {other}"),
+                })?;
                 self.now().local.push(local.clone());
                 local
             }
         };
-        Ok(Some(Arc::new(local)))
+        let center = match &embedding.center {
+            Some(center) => center.clone(),
+            None => {
+                let model = local.clone();
+                let center = tokio::task::spawn_blocking(move || Center::find(&model)).await;
+                let center = center.map_err(|error| error.to_string()).and_then(|center| match center {
+                    Ok(center) => center.ok_or_else(|| "it can't tell similar texts from different ones".to_owned()),
+                    Err(error) => Err(error.to_string()),
+                });
+                let center = center.map_err(|error| format!("Couldn't load the model: {error}"))?;
+                self.remember(embedding, center).await
+            }
+        };
+        Ok(Some(Arc::new(Centered::new(local, center))))
+    }
+
+    /// So that the model does not have to read all of that again after every start.
+    async fn remember(&self, embedding: &Embedding, center: Center) -> Center {
+        let _changing = self.0.changing.lock().await;
+        let mut chosen = self.0.store.get();
+        let places = [Some(&mut chosen.embedding), chosen.before.as_mut()].into_iter().flatten();
+        places.filter(|known| known.model == embedding.model).for_each(|known| known.center = Some(center.clone()));
+        if let Err(error) = self.0.store.put(chosen) {
+            tracing::warn!("The hub could not write down what it found out about a model: {error}");
+        }
+        center
     }
 
     pub async fn status(&self) -> SearchStatus {
@@ -245,21 +273,22 @@ impl Models {
     pub async fn change(&self, new: SearchModels) -> Result<(), String> {
         let _changing = self.0.changing.lock().await;
         let old = self.0.store.get();
-        let embedding = match new.embedding {
-            EmbeddingModel::Server(server) => {
-                let server = self.at_home(server)?;
+        let model = match new.embedding {
+            EmbeddingModel::Server(server) => EmbeddingModel::Server(self.at_home(server)?),
+            model => model,
+        };
+        let known =
+            [Some(&old.embedding), old.before.as_ref()].into_iter().flatten().find(|known| known.model == model);
+        let embedding = match (known, &model) {
+            (Some(known), _) => known.clone(),
+            (None, EmbeddingModel::Server(server)) => {
                 if server.model.is_empty() {
                     return Err("Choose a model.".into());
                 }
-                let model = EmbeddingModel::Server(server.clone());
-                if model == old.embedding.model {
-                    old.embedding.clone()
-                } else {
-                    let embedder = Embedder::new(self.0.ai.clone(), server.clone(), (0.0, 1.0));
-                    Embedding { model, range: trial::range_of(&server, &embedder).await? }
-                }
+                let center = trial::center_of(server, &Embedder::new(self.0.ai.clone(), server.clone())).await?;
+                Embedding { model, center: Some(center) }
             }
-            model => Embedding { model, range: Default::default() },
+            (None, _) => Embedding { model, center: None },
         };
         let reranker = match new.reranker {
             Some(server) => {

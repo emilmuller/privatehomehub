@@ -22,12 +22,15 @@ const PAUSE: Duration = Duration::from_millis(600);
 /// A field for a place, with what the map finds below it.
 pub struct PlaceSearch {
     label: SharedString,
+    example: SharedString,
     words: Entity<InputState>,
     chosen: Option<Location>,
     found: Option<Vec<Location>>,
     searching: Option<Task<()>>,
     trouble: Option<SharedString>,
     bare: bool,
+    /// The field says by itself what is in it while it is empty, because it lies on a photo.
+    on_photo: bool,
     /// Only looks for towns, which the hub knows by itself.
     towns: Option<Timestamp>,
     saved: Option<Entity<SavedPlaces>>,
@@ -54,7 +57,8 @@ impl PlaceSearch {
         cx: &mut Context<Self>,
     ) -> Self {
         let address = chosen.as_ref().map(|chosen| chosen.address.clone()).unwrap_or_default();
-        let words = cx.new(|cx| InputState::new(window, cx).placeholder(example).default_value(address));
+        let example = example.into();
+        let words = cx.new(|cx| InputState::new(window, cx).placeholder(example.clone()).default_value(address));
         cx.subscribe_in(&words, window, |this, _, event: &InputEvent, window, cx| match event {
             InputEvent::PressEnter { .. } => {
                 let saved = this.saved.as_ref().and_then(|saved| saved.read(cx).first(cx));
@@ -70,12 +74,14 @@ impl PlaceSearch {
         .detach();
         Self {
             label: label.into(),
+            example,
             words,
             chosen,
             found: None,
             searching: None,
             trouble: None,
             bare: false,
+            on_photo: false,
             towns: None,
             saved: None,
         }
@@ -195,9 +201,16 @@ impl PlaceSearch {
 }
 
 impl Render for PlaceSearch {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let on_photo = cx.style().on_photo;
+        if self.on_photo != on_photo {
+            self.on_photo = on_photo;
+            let example = if on_photo { SharedString::default() } else { self.example.clone() };
+            self.words.update(cx, |words, cx| words.set_placeholder(example, window, cx));
+        }
         let field = Field::new(&self.words, self.label.clone()).icon(Icon::Search);
         let field = if self.bare { field.bare() } else { field };
+        let field = if on_photo { field.on_photo(self.example.clone()) } else { field };
         // What the hub finds by itself is there so soon that a ring would only flicker.
         let below = if self.searching.is_some() && self.towns.is_none() {
             let ring = progress_ring("searching", px(24.), cx);

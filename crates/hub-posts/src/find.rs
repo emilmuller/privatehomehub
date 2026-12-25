@@ -73,9 +73,9 @@ fn thing(version: u64, post: Post) -> Thing {
     let with = [post.author.id].into_iter().chain(photos).collect();
     let said = post.talk.comments.into_iter().map(|comment| Part {
         name: Some(comment.author.name),
-        page: None,
         id: Some(comment.id),
         text: comment.text,
+        ..Part::default()
     });
     Thing {
         key: Key::new(POSTS, post.id),

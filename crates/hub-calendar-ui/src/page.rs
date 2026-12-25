@@ -35,6 +35,7 @@ use crate::{
     drag::Landing,
     editor::Editor,
     layout,
+    manage::CalendarEditor,
     motion::slide_in,
     next,
     pull::Pull,
@@ -589,6 +590,10 @@ impl CalendarPage {
         let Some(calendar) = self.default_calendar() else { return };
         let when = When::Times { start, end, time_zone: hub_client::time_zone(), end_time_zone: None };
         self.edit_new(crate::editor::empty(calendar, when), window, cx);
+    }
+
+    pub fn add_calendar(&self, window: &mut Window, cx: &mut Context<Self>) {
+        CalendarEditor::open(None, self.known(), window, cx);
     }
 
     /// Opens an empty event as soon as that is possible.

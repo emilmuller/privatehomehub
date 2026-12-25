@@ -1,7 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod anywhere;
-mod apps;
 mod code;
 mod commands;
 mod desk;

@@ -7,12 +7,20 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Div, Entity, EventEmitter, Role, SharedString, Window, div, px};
 use hub_app::{Account, HomeAssistant, HomePeople, Loaded, failure, on_change, online, words::many};
 use hub_chat_ui::days::short_time;
-use hub_client::protocol::mail::{Change, MAIL, Overview as Found, OverviewLine, ReplyIdea, ThreadLine};
+use hub_client::protocol::mail::{
+    AnswerInvitation, Change, Invitation, MAIL, MailAccess, Overview as Found, OverviewLine, ReplyIdea, ThreadLine,
+};
 use hub_ui::{ActiveStyle, AssistantIcon, Avatar, Field, Icon, StyledText, Tick, motion::Rise, smooth, to_go_to};
 use jiff::ZonedDateTime;
 use uuid::Uuid;
 
-use crate::{ENVELOPE, ideas::ideas, post::Post, words};
+use crate::{
+    ENVELOPE,
+    ideas::ideas,
+    invitation::{self, Deed, Shown, Size},
+    post::Post,
+    words,
+};
 
 const WIDEST: f32 = 720.;
 /// As long as a tick takes to fill.
@@ -141,9 +149,72 @@ impl Overview {
         cx.notify();
     }
 
+    /// The invitation in a mail that stands here.
+    fn invitation_in(&mut self, mail: Uuid) -> Option<&mut Invitation> {
+        let Loaded::Ready(found) = &mut self.found else { return None };
+        let mut all = found.to_do.iter_mut().filter_map(|one| one.invitation.as_mut());
+        all.find(|(its, _)| *its == mail).map(|(_, invitation)| &mut **invitation)
+    }
+
+    /// Once it has an answer, there is nothing left to do about it, and the line closes.
+    fn answer(&mut self, mail: Uuid, said: AnswerInvitation, cx: &mut Context<Self>) {
+        let Some(shown) = self.invitation_in(mail) else { return };
+        let before = shown.clone();
+        shown.answer = Some(said.answer);
+        let this = cx.weak_entity();
+        let took = move |now: Option<Invitation>, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| {
+                if let (None, Some(shown)) = (now, this.invitation_in(mail)) {
+                    shown.answer = None;
+                    cx.notify();
+                }
+            });
+        };
+        invitation::say(mail, &before, Some(said), took, cx);
+        cx.notify();
+    }
+
+    fn invited(&self, one: &OverviewLine, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (mail, shown) = one.invitation.as_ref()?;
+        let (id, mail) = (one.line.id, *mail);
+        let mailbox = self.post.read(cx).mailbox(one.line.mailbox);
+        let can_write = mailbox.is_some_and(|mailbox| mailbox.details.access != MailAccess::Off);
+        let shown = Shown { mail, invitation: shown, size: Size::Small, can_write };
+        let this = cx.weak_entity();
+        let on = move |deed: Deed, _: &mut Window, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| match deed {
+                Deed::Say(answer) => this.answer(mail, AnswerInvitation { answer, words: String::new() }, cx),
+                Deed::AnotherTime(idea) => cx.emit(Go::Take(id, idea)),
+                // Where the whole of it is.
+                Deed::Join(_) | Deed::Remove => cx.emit(Go::Open(id)),
+            });
+        };
+        let line = div()
+            .id(SharedString::from(format!("invited-{id}")))
+            .role(Role::Button)
+            .aria_label(shown.invitation.details.title.clone())
+            .on_click(cx.listener(move |_, _, _, cx| cx.emit(Go::Open(id))))
+            .child(invitation::invitation(&shown, on, cx));
+        Some(line.into_any_element())
+    }
+
     fn to_do(&self, one: &OverviewLine, is_first: bool, now: &ZonedDateTime, cx: &mut Context<Self>) -> Option<Div> {
         let style = cx.style();
         let c = &style.colors;
+        let row = |tick: Option<AnyElement>, about: AnyElement| {
+            div()
+                .flex()
+                .items_start()
+                .gap(px(14.))
+                .px(px(18.))
+                .py(px(14.))
+                .when(!is_first, |this| this.border_t_1().border_color(c.divider))
+                .children(tick)
+                .child(div().flex_1().min_w_0().child(about))
+        };
+        if let Some(invited) = self.invited(one, cx) {
+            return Some(row(None, invited));
+        }
         let line = &one.line;
         let to_do = line.to_do.as_ref()?;
         let id = line.id;
@@ -189,17 +260,8 @@ impl Overview {
             let _ = this.update(cx, |_, cx| cx.emit(Go::Take(id, idea)));
         };
         let replies = (!one.replies.is_empty() && !is_ticked).then(|| ideas(&id.to_string(), &one.replies, pick, cx));
-        Some(
-            div()
-                .flex()
-                .items_start()
-                .gap(px(14.))
-                .px(px(18.))
-                .py(px(14.))
-                .when(!is_first, |this| this.border_t_1().border_color(c.divider))
-                .child(div().pt(px(1.)).child(tick))
-                .child(div().flex_1().min_w_0().flex().flex_col().gap(px(11.)).child(words).children(replies)),
-        )
+        let about = div().flex().flex_col().gap(px(11.)).child(words).children(replies);
+        Some(row(Some(div().pt(px(1.)).child(tick).into_any_element()), about.into_any_element()))
     }
 
     fn new_mail(&self, line: &ThreadLine, now: &ZonedDateTime, cx: &mut Context<Self>) -> AnyElement {
@@ -351,7 +413,7 @@ mod tests {
             "at": "2027-01-12T10:00:00Z", "mails": 1, "unread": true, "flagged": false, "is_answered": false,
             "to_answer": true, "has_files": false, "kind": "for_you", "to_remember": false,
         });
-        OverviewLine { line: serde_json::from_value(line).unwrap(), replies: vec![] }
+        OverviewLine { line: serde_json::from_value(line).unwrap(), replies: vec![], invitation: None }
     }
 
     fn ids(lines: &[OverviewLine]) -> Vec<u128> {

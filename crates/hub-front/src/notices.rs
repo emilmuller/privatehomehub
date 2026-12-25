@@ -42,16 +42,16 @@ pub fn all(notices: &[Notice]) -> Vec<Offer> {
 }
 
 fn offer(notice: &Notice) -> Offer {
-    let (worth, sizes): (_, &'static [HomeSize]) = match notice.weight {
-        Weight::Danger => (Worth::Danger, &[HomeSize::Large]),
-        Weight::Urgent => (Worth::Urgent, &[HomeSize::Medium]),
-        Weight::Matters => (Worth::Matters, &[HomeSize::Medium, HomeSize::Small]),
-        Weight::Note => (Worth::Usual, &[HomeSize::Small, HomeSize::Medium]),
+    let (worth, sizes, why): (_, &'static [HomeSize], _) = match notice.weight {
+        Weight::Danger => (Worth::Danger, &[HomeSize::Large], "Warnings about danger always come first"),
+        Weight::Urgent => (Worth::Urgent, &[HomeSize::Medium], "Urgent items are always shown"),
+        Weight::Matters => (Worth::Matters, &[HomeSize::Medium, HomeSize::Small], "This needs attention"),
+        Weight::Note => (Worth::Usual, &[HomeSize::Small, HomeSize::Medium], "This is good to know today"),
     };
     let says = if notice.text.is_empty() { notice.title.clone() } else { format!("{}. {}", notice.title, notice.text) };
     Offer::new(HomeThing::new(HomeKind::Notice, &notice.id), notice.title.clone(), sizes)
         .sort(format!("notice:{}", notice.kind))
         .facts(says)
-        .worth(worth, notice.title.clone())
+        .worth(worth, why)
         .tells(notice.about.clone())
 }

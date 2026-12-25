@@ -22,6 +22,7 @@ pub fn show(window: &mut Window, cx: &mut App) {
         line("Duplicate window", "Ctrl+Shift+N"),
         line("Move tab to new window", "Ctrl+Shift+D"),
         line("Full screen", "F11"),
+        line("Exit full screen", "Esc"),
     ];
     if hub_ui::CAN_STAY_ON_TOP {
         windows.push(line("Always on top", "Ctrl+Shift+P"));

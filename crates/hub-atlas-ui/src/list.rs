@@ -1,21 +1,21 @@
-//! What is beside the map: the search, and below it what it found, the place somebody looks at, or the way there. If it
-//! is none of these, everything that the map can show.
+//! What is beside the map: the search, and below it what it found, or the place somebody looks at. If it is neither,
+//! everything that the map can show.
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, Context, Hsla, Role, SharedString, Window, div, px};
-use hub_app::HomeLocation;
 use hub_calendar_ui::{open_event, when};
 use hub_client::protocol::{Audience, MapPlace};
 use hub_map::Spot;
 use hub_ui::{
-    ActiveStyle, Button, Edge, Field, Icon, Kind, Notice, Picked, Side, StyledText, Tone, menu, progress_ring, region,
-    side, side_heading, side_item, side_title, switch,
+    ActiveStyle, Button, Choice, Edge, Field, Icon, Kind, Notice, Picked, Side, StyledText, Tone, menu, progress_ring,
+    region, side, side_heading, side_item, side_title, switch,
 };
 use jiff::ZonedDateTime;
 
 use crate::{
-    layers::Layers,
-    page::{AROUND, MapPage, Shown, WIDTH, looks},
+    directions::MapApp,
+    page::{AROUND, MapPage, Shown, WIDTH, home_spot, looks},
+    settings::Settings,
 };
 
 /// The list, for [`hub_ui::side_width`].
@@ -24,42 +24,27 @@ const LIST: &str = "map-list";
 impl MapPage {
     pub(crate) fn list(&self, window: &Window, cx: &mut Context<Self>) -> Side {
         let is_searching = self.found.is_some() || self.searching.is_some();
-        let below = match (&self.directions, &self.shown) {
+        let below = match &self.shown {
             _ if is_searching => self.results(cx),
-            (Some(directions), _) => self.directions(directions, cx),
-            (None, Some(shown)) => self.about(shown, cx),
-            _ => self.everything(cx),
-        };
-        let is_way = self.directions.is_some();
-        let title = if is_way { "Directions" } else { "Map" };
-        let tool = match () {
-            () if is_way => Some(
-                Button::icon_only("end-way", Icon::Close, "Close directions")
-                    .on_click(cx.listener(|this, _, _, cx| this.end_way(cx))),
-            ),
-            () if self.shown.is_some() => None,
-            () => Some(
-                Button::icon_only("begin-way", Icon::Named("directions"), "Directions")
-                    .on_click(cx.listener(|this, _, window, cx| this.begin_way(window, cx))),
-            ),
+            Some(shown) => self.about(shown, cx),
+            None => self.everything(cx),
         };
         let trouble = self.trouble.clone().map(|words| Notice::new(Tone::Caution, words));
-        let content =
-            div().size_full().flex().flex_col().child(side_title(title, div().children(tool), window, cx)).child(
-                div()
-                    .id("map-list")
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .gap(px(10.))
-                    .px(AROUND)
-                    .pb(px(14.))
-                    .child(Field::new(&self.words, "Search the map").icon(Icon::Search).bare())
-                    .children(trouble)
-                    .child(below),
-            );
+        let content = div().size_full().flex().flex_col().child(side_title("Map", div(), window, cx)).child(
+            div()
+                .id("map-list")
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .gap(px(10.))
+                .px(AROUND)
+                .pb(px(14.))
+                .child(Field::new(&self.words, "Search the map").icon(Icon::Search).bare())
+                .children(trouble)
+                .child(below),
+        );
         side(LIST, Edge::Left, WIDTH, content, cx)
     }
 
@@ -74,7 +59,7 @@ impl MapPage {
             let words = "No results";
             return div().px(px(4.)).text_body(&style).text_color(c.text_secondary).child(words).into_any_element();
         }
-        let here = home(cx);
+        let here = home_spot(cx);
         let line = |(number, place): (usize, &MapPlace)| {
             let spot = Spot { latitude: place.latitude, longitude: place.longitude };
             let away = here.map(|home| region().distance(home.distance(spot)));
@@ -118,7 +103,7 @@ impl MapPage {
         let c = &style.colors;
         let place = &shown.place;
         let sign = badge((shown.icon.clone(), shown.color), 42.);
-        let away = home(cx).map(|home| home.distance(shown.spot())).filter(|away| *away > 30.);
+        let away = home_spot(cx).map(|home| home.distance(shown.spot())).filter(|away| *away > 30.);
         let away = away.map(|away| format!("{} from home", region().distance(away)));
         let words = div()
             .flex_1()
@@ -138,11 +123,12 @@ impl MapPage {
             .child(sign)
             .child(words)
             .child(close.on_click(cx.listener(|this, _, _, cx| this.close(cx))));
-        let way = Button::new("way-there", "Directions")
+        let (app, spot) = (self.settings.directions, shown.spot());
+        let directions = Button::new("directions", "Directions")
             .icon(Icon::Named("directions"))
             .primary()
-            .on_click(cx.listener(|this, _, window, cx| this.begin_way(window, cx)));
-        let buttons = div().flex().gap(px(8.)).child(way).child(self.keep(shown, cx));
+            .on_click(move |_, _, cx| cx.open_url(&app.directions(spot)));
+        let buttons = div().flex().gap(px(8.)).child(directions).child(self.keep(shown, cx));
         let fact = |icon: Icon, words: SharedString| {
             div()
                 .flex()
@@ -236,10 +222,7 @@ impl MapPage {
             .into_any_element();
         }
         let button = Button::new("save-place", "Save").icon(Icon::Named("bookmark")).opens_menu();
-        let who = vec![
-            Picked::from("Family").icon(Icon::People).note("Everyone sees it"),
-            Picked::from("Only me").icon(Icon::Lock).note("Private"),
-        ];
+        let who = vec![Picked::from("Everyone at home").icon(Icon::People), Picked::from("Private").icon(Icon::Lock)];
         menu("save-menu", button, Anchor::TopLeft, who, move |index, _, cx| {
             let audience = if index == 0 { Audience::Home } else { Audience::Private };
             let _ = this.update(cx, |this, cx| this.save(audience, cx));
@@ -263,18 +246,26 @@ impl MapPage {
                 .on_click(cx.listener(move |this, _, window, cx| this.choose_saved(&place, window, cx)))
         });
         let items: Vec<_> = items.collect();
-        let layers = self.layers;
-        let layer = |id: &'static str, name: &'static str, on: bool, set: fn(&mut Layers, bool)| {
+        let settings = self.settings;
+        let layer = |id: &'static str, name: &'static str, on: bool, set: fn(&mut Settings, bool)| {
             let this = cx.entity().downgrade();
             let change = move |on: bool, _: &mut Window, cx: &mut App| {
                 let _ = this.update(cx, |this, cx| {
-                    let mut layers = this.layers;
-                    set(&mut layers, on);
-                    this.set_layers(layers, cx);
+                    let mut settings = this.settings;
+                    set(&mut settings, on);
+                    this.set_settings(settings, cx);
                 });
             };
             div().px(px(10.)).py(px(4.)).child(switch(id, name, on, cx, change))
         };
+        let this = cx.entity().downgrade();
+        let chosen = MapApp::ALL.iter().position(|app| *app == settings.directions);
+        let names = MapApp::ALL.iter().map(|app| app.name().into()).collect();
+        let app = Choice::new("map-app", names, chosen).on_pick(move |index, _, cx| {
+            let _ = this.update(cx, |this, cx| {
+                this.set_settings(Settings { directions: MapApp::ALL[index], ..this.settings }, cx);
+            });
+        });
         div()
             .flex()
             .flex_col()
@@ -287,9 +278,11 @@ impl MapPage {
             .when(items.is_empty(), |this| this.child(quiet("Click on a place to save it")))
             .children(items)
             .child(side_heading("Show on map", cx))
-            .child(layer("layer-saved", "Saved places", layers.saved, |layers, on| layers.saved = on))
-            .child(layer("layer-events", "Upcoming events", layers.events, |layers, on| layers.events = on))
-            .child(layer("layer-photos", "Photos", layers.photos, |layers, on| layers.photos = on))
+            .child(layer("layer-saved", "Saved places", settings.saved, |settings, on| settings.saved = on))
+            .child(layer("layer-events", "Upcoming events", settings.events, |settings, on| settings.events = on))
+            .child(layer("layer-photos", "Photos", settings.photos, |settings, on| settings.photos = on))
+            .child(side_heading("Open directions in", cx))
+            .child(div().px(px(10.)).child(app))
             .into_any_element()
     }
 }
@@ -305,10 +298,6 @@ fn badge((icon, color): (Icon, Hsla), size: f32) -> impl IntoElement {
         .rounded_full()
         .bg(color)
         .child(icon.size(px((size * 0.54).round())).plain().text_color(gpui_kit::white()))
-}
-
-fn home(cx: &App) -> Option<Spot> {
-    HomeLocation::get(cx).map(|home| Spot { latitude: home.latitude, longitude: home.longitude })
 }
 
 /// `cafe.no/menu` of `https://www.cafe.no/menu/?from=map`.

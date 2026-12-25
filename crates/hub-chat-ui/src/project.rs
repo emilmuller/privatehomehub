@@ -100,11 +100,15 @@ impl Page {
         let this = cx.weak_entity();
         let on_pick = move |index: usize, window: &mut Window, cx: &mut App| {
             let _ = this.update(cx, |this, cx| match index {
-                0 => this.ask_new_project("".into(), Folder::None, None, window, cx),
+                0 => this.new_project(window, cx),
                 _ => this.open_folder(window, cx),
             });
         };
         open_menu(at, options, on_pick, window, cx);
+    }
+
+    pub(crate) fn new_project(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.ask_new_project("".into(), Folder::None, None, window, cx);
     }
 
     fn open_folder(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -584,7 +588,7 @@ impl NewProjectForm {
         div()
             .flex()
             .flex_col()
-            .child(div().pb(px(5.)).text_label(&style).child("Who can see it"))
+            .child(div().pb(px(5.)).text_label(&style).child("Visible to"))
             .child(div().flex().child(choice))
             .child(smooth("who-note").children(note))
     }

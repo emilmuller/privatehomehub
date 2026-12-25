@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use uuid::Uuid;
 
-use super::{Failure, Job, Output, Request, Work, cut, first_words, is_helper, mail_care};
+use super::{Failure, Job, Output, Request, Work, cut, first_words, is_helper, mail_care, mail_invitation};
 use crate::{
     account::{Account, WorksFor},
     books::{Body, Talk, text_of},
@@ -275,6 +275,7 @@ fn show(mail: &Mail, zone: &TimeZone, longest: usize, with_quoted: bool) -> Stri
     for file in &mail.files {
         text += &format!("File {}: {} ({} kB)\n", file.index, first_words(&file.name, 200), file.size.div_ceil(1000));
     }
+    text += &mail.invitation.as_deref().map(mail_invitation::show).unwrap_or_default();
     text += &inside(&cut(&mail.text, longest));
     if !mail.quoted.is_empty() {
         text += &match with_quoted {
@@ -759,6 +760,7 @@ impl Job for WriteMail {
             subject: input.subject.unwrap_or(known.subject),
             text: input.text,
             event: known.event,
+            answer: known.answer,
         };
         let path = format!("/mail/drafts/{}", draft.id);
         let mut draft: Draft = ask(&work.account, "PUT", path.clone(), Some(&content)).await?;

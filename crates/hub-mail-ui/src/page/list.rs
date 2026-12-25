@@ -403,7 +403,7 @@ impl MailPage {
         let drafts: Vec<(Timestamp, Draft)> =
             self.post.read(cx).scheduled().into_iter().map(|(at, draft)| (at, draft.clone())).collect();
         if drafts.is_empty() {
-            return nothing(("No scheduled emails", "Emails you send later wait here."), cx);
+            return nothing(("No scheduled emails", "Emails you schedule show up here."), cx);
         }
         let rows = drafts.into_iter().enumerate().map(|(turn, (at, draft))| {
             let id = draft.id;

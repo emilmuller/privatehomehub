@@ -14,7 +14,7 @@ use hub_ui::{ActiveStyle, Button, Icon, Picked, RightClickMenu, StyledText, menu
 
 use super::{
     Home,
-    front::{Front, why},
+    front::{Front, why_and_who},
     things::name,
 };
 use crate::{desk, pages::HOME_SCREEN, sections};
@@ -191,7 +191,7 @@ fn thing_menu(
         offers.extend(wishes(hands, placed));
     }
     if let Some((first, _)) = offers.first_mut() {
-        *first = first.clone().heading(why(placed));
+        *first = first.clone().heading(why_and_who(placed));
     }
     offers.push(customize());
     split(offers)
@@ -265,14 +265,19 @@ fn customize() -> (Picked, Run) {
 }
 
 /// For a screen on the wall. The display stays on as long as Home fills it.
-fn full_screen() -> (Picked, Run) {
+fn full_screen(window: &Window) -> (Picked, Run) {
+    let (name, icon, keys) = match window.is_fullscreen() {
+        true => ("Exit full screen", "fullscreen-exit", "Esc"),
+        false => ("Full screen", "fullscreen", "F11"),
+    };
     let run = does(|window, _| window.toggle_fullscreen());
-    (Picked::from("Full screen").icon(Icon::Named("fullscreen")).keys("F11"), run)
+    (Picked::from(name).icon(Icon::Named(icon)).keys(keys), run)
 }
 
 /// What a click beside everything offers: what there is to do with what is behind it all, and with the whole page.
 pub(super) fn page_menu(
     hands: &Hands,
+    window: &Window,
     cx: &mut App,
 ) -> (Vec<Picked>, impl Fn(usize, &mut Window, &mut App) + 'static + use<>) {
     let page = hands.front.read(cx).page().cloned().unwrap_or_default();
@@ -281,10 +286,10 @@ pub(super) fn page_menu(
         offers.extend(of_its_own(hands, behind, cx));
         offers.extend(wishes(hands, behind));
         if let Some((first, _)) = offers.first_mut() {
-            *first = first.clone().heading(why(behind));
+            *first = first.clone().heading(why_and_who(behind));
         }
     }
     offers.push(customize());
-    offers.push(full_screen());
+    offers.push(full_screen(window));
     split(offers)
 }

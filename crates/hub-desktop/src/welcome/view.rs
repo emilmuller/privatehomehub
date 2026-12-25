@@ -6,7 +6,7 @@ use gpui_kit::{
     Animation, AnimationExt, AnyElement, Context, Div, Entity, Pixels, SharedString, Window, div, px, relative,
 };
 use hub_client::{
-    Hub,
+    Error, Hub,
     protocol::{LinkDetails, LinkPurpose},
 };
 use hub_ui::{
@@ -16,9 +16,9 @@ use hub_ui::{
     on_photo, progress_ring, pt, sheet, smooth, switch,
 };
 
-use hub_app::words::and;
+use hub_app::words::{and, explain};
 
-use super::{Ask, Step, Strength, Welcome};
+use super::{Ask, Step, Strength, Welcome, start::Start};
 use crate::{
     NAME,
     code::ChooseCode,
@@ -248,9 +248,16 @@ impl Welcome {
         if self.hub_sleeps || self.wakes.is_some() {
             return self.asleep(cx).child(another);
         }
-        let words = self.trouble.as_ref().map(|trouble| trouble.words.clone()).unwrap_or_default();
+        let title = match &self.who {
+            Some(known) => format!("Can't connect to {}", known.person.hub.name),
+            None => "Can't connect to your hub".into(),
+        };
+        let words = match &self.trouble {
+            Some(trouble) => trouble.words.clone(),
+            None => explain(&Error::Unreachable),
+        };
         column()
-            .child(heading("Can't connect to your hub", words, cx))
+            .child(heading(title, words, cx))
             .child(self.failure(cx))
             .child(
                 div()
@@ -261,11 +268,26 @@ impl Welcome {
                     .child(progress_ring("trying", px(18.), cx))
                     .child(div().flex_1().min_w_0().child("Retrying. You'll be signed in when the hub responds.")),
             )
+            .children(self.new_hub(cx))
             .child(div().pt(px(4.)).child(another))
     }
 
+    /// Leads to the new hub on this computer.
+    fn new_hub(&self, cx: &mut Context<Self>) -> Option<Door> {
+        let open = cx.listener(|this, _, window, cx| this.open_new_hub(window, cx));
+        let new = Door::new("new-hub", "New hub", "On this computer, not set up yet").on_click(open);
+        self.new_hub_here.is_some().then_some(new)
+    }
+
     fn find(&self, cx: &mut Context<Self>) -> Div {
-        let doors = self.nearby.iter().enumerate().map(|(index, hub)| {
+        let new_here = match &self.new_hub_here {
+            Some(Start::SetUp(hub, ..)) => Some(hub.key()),
+            _ => None,
+        };
+        let new_hub = self.new_hub(cx);
+        let nearby = self.nearby.iter().filter(|hub| Some(hub.key()) != new_here);
+        let has_door = new_hub.is_some() || !self.nearby.is_empty();
+        let doors = nearby.enumerate().map(|(index, hub)| {
             let info = hub.info();
             let door = if info.claimed {
                 let hub = hub.clone();
@@ -297,13 +319,13 @@ impl Welcome {
             .child(self.failure(cx))
             .child(self.sleeper(cx));
         let no_hub = cx.listener(|this, _, window, cx| this.make_hub(window, cx));
-        let page = if self.nearby.is_empty() {
-            page.child(searching)
+        let page = if has_door {
+            page.child(div().flex().flex_col().gap(px(10.)).children(doors).children(new_hub))
         } else {
-            page.child(div().flex().flex_col().gap(px(10.)).children(doors))
+            page.child(searching)
         };
         // One thing at a time: most people only need the door.
-        if !self.nearby.is_empty() && !self.has_link && self.form.is_empty(Ask::Place, cx) {
+        if has_door && !self.has_link && self.form.is_empty(Ask::Place, cx) {
             let use_link = cx.listener(|this, _, window, cx| {
                 this.has_link = true;
                 this.form.focus(Ask::Place, window, cx);
@@ -324,7 +346,7 @@ impl Welcome {
         )
         .child(self.go_on("Continue", cx))
         .children(
-            (self.nearby.is_empty() && Self::can_make_hub())
+            (!has_door && Self::can_make_hub())
                 .then(|| Door::new("no-hub", "No hub yet?", "Set up a new one").icon(Icon::Add).on_click(no_hub)),
         )
     }

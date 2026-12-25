@@ -411,7 +411,7 @@ async fn may_decide_for(app: &App, me: &SignedIn, person: Uuid) -> Result<(), Ap
 /// For what is only up to those who look after somebody, so also not to a child itself.
 async fn may_look_after(app: &App, me: &SignedIn, person: Uuid) -> Result<(), ApiError> {
     if app.vault.account_of(person).await?.is_some_and(|account| account.role != Role::Child) {
-        return Err(ApiError::new(ProblemCode::NotAllowed, "People with their own account manage themselves"));
+        return Err(ApiError::new(ProblemCode::NotAllowed, "People with their own account manage their own profile"));
     }
     if person == me.person_id {
         return Err(ApiError::new(ProblemCode::NotAllowed, "Only people who manage you can change this"));

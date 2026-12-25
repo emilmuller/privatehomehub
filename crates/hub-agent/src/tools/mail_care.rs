@@ -669,6 +669,6 @@ impl Job for SetAutomaticReply {
         let (mailbox, away) = mailbox_and_away(work, &input).await?;
         let path = format!("/mail/mailboxes/{}/away", mailbox.id);
         let _: Mailbox = ask(&work.account, "PUT", path, Some(&away)).await?;
-        Ok(if away.is_some() { "It is set up." } else { "It is off." }.into())
+        Ok(if away.is_some() { "Automatic replies are on." } else { "Automatic replies are off." }.into())
     }
 }

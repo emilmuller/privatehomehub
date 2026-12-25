@@ -172,9 +172,8 @@ impl Finder {
             self.sections.clear();
             return;
         }
-        // What begins with it comes first.
-        known.retain(|hit| hit.title.to_lowercase().contains(&small));
-        known.sort_by_key(|hit| !hit.title.to_lowercase().starts_with(&small));
+        known.retain(|hit| fits(&hit.title, &small).is_some());
+        known.sort_by_key(|hit| fits(&hit.title, &small));
         known.truncate(PLACES);
         self.known = if self.filter == 0 { known } else { Vec::new() };
         self.ask_hub(cx);
@@ -503,6 +502,18 @@ fn on(at: Timestamp) -> String {
     format!("{day}{time}")
 }
 
+/// How well a name fits what somebody typed, in small letters. The best is the least: it begins with that, has it
+/// somewhere, or has all of the words in another order.
+fn fits(name: &str, typed: &str) -> Option<u8> {
+    let name = name.to_lowercase();
+    let begins = |word: &str| name.split(|c: char| !c.is_alphanumeric()).any(|known| known.starts_with(word));
+    match name.find(typed) {
+        Some(0) => Some(0),
+        Some(_) => Some(1),
+        None => typed.split_whitespace().all(begins).then_some(2),
+    }
+}
+
 /// Whether this is a question or something to do, and not a few words to look for. It goes by the form alone, so that it
 /// works in every language.
 fn is_said_to_somebody(words: &str) -> bool {
@@ -536,7 +547,8 @@ fn known(with_parts: bool, cx: &mut App) -> Vec<Hit> {
         known.push(Hit::new(section.icon, section.name, "", go));
     }
     for section in &mine {
-        if let Some(create) = creates(section, cx) {
+        let Some(create) = creates(section, cx) else { continue };
+        for create in std::iter::once(create).chain(section.more.iter().copied()) {
             let id = section.id;
             let make = move |_: &mut Window, cx: &mut App| {
                 go_to_and(id, move |window, cx| (create.make)(window, cx), cx);
@@ -560,6 +572,9 @@ fn known(with_parts: bool, cx: &mut App) -> Vec<Hit> {
             known.push(Hit::new(part.icon, part.name, place, go));
         }
     }
+    // Its settings have the same name, and come after it.
+    let keys = anywhere::name_now(cx).unwrap_or_default();
+    known.push(Hit::new(Icon::Add, "Quick add", keys, |_, cx| quick_add::open(cx)));
     for section in mine.iter().filter(|section| section.setting) {
         let id = section.id;
         let go = move |_: &mut Window, cx: &mut App| hub_app::go_to(id, cx);
@@ -570,8 +585,6 @@ fn known(with_parts: bool, cx: &mut App) -> Vec<Hit> {
         let open = move |_: &mut Window, cx: &mut App| open_window_set(&name, cx);
         known.push(Hit::new(Icon::Named("window-set"), title, "Saved layout", open));
     }
-    let keys = anywhere::name_now(cx).unwrap_or_default();
-    known.push(Hit::new(Icon::Add, "Quick add", keys, |_, cx| quick_add::open(cx)));
     let mut command = |icon, title: &'static str, keys: &str, open: fn(&mut Window, &mut App)| {
         known.push(Hit::new(icon, title, shortcut(keys), open));
     };
@@ -681,6 +694,15 @@ mod tests {
         assert_eq!(plain, "… To fill up the boiler, open the tap Blåser Ås");
         assert_eq!(marks.into_iter().map(|mark| &plain[mark]).collect::<Vec<_>>(), ["boiler", "Blåser", "Ås"]);
         assert_eq!(super::plain("well-known 5 - 3", &[]).0, "well-known 5 3");
+    }
+
+    #[test]
+    fn what_begins_with_the_words_comes_first() {
+        let fits = |typed| ["New meeting", "Merge all windows", "Start a new meeting"].map(|name| fits(name, typed));
+        assert_eq!(fits("new meeting"), [Some(0), None, Some(1)]);
+        assert_eq!(fits("meeting new"), [Some(2), None, Some(2)]);
+        assert_eq!(fits("me"), [Some(1), Some(0), Some(1)]);
+        assert_eq!(fits("new meetings of today"), [None; 3]);
     }
 
     #[test]

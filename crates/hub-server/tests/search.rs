@@ -389,7 +389,7 @@ mod pretend {
 
     /// What the hub tries models with, and which of them belongs to this one.
     fn known(text: &str) -> Option<usize> {
-        let pairs: Value = serde_json::from_str(include_str!("../../hub-search-models/src/pairs.json")).unwrap();
+        let pairs: Value = serde_json::from_str(include_str!("../../hub-search/src/pairs.json")).unwrap();
         pairs.as_array().unwrap().iter().position(|pair| pair["question"] == text || pair["text"] == text)
     }
 

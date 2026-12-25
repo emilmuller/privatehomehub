@@ -5,9 +5,9 @@ use std::{cell::Cell, rc::Rc};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, Context, DispatchPhase, Entity, FocusHandle, Focusable, KeyDownEvent, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent, Task, Window, canvas, div,
-    px,
+    Animation, AnimationExt, AnyElement, App, Bounds, Context, DispatchPhase, Entity, EventEmitter, FocusHandle,
+    Focusable, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollDelta,
+    ScrollEvent, ScrollStrategy, Task, UniformListScrollHandle, Window, canvas, div, px,
 };
 use hub_client::protocol::weather::{Forecast, WeatherHour};
 use hub_ui::{ActiveStyle, Button, Icon, Link, StyledText, over_photo, takes_steps};
@@ -15,8 +15,8 @@ use jiff::{Timestamp, civil::Date, tz::TimeZone};
 
 use crate::{
     every_minute, front,
-    living::{ASIDE_GLASS, LivingSky, Look},
-    strip,
+    living::{ASIDE_GLASS, LivingSky, Look, UNFOLDS},
+    strip, table,
     time::Time,
     track::{Track, seconds, timestamp},
     week, words,
@@ -32,7 +32,9 @@ const ROOM_FOR_UNITS: f32 = 500.;
 const GLASS: f32 = INSIDE + week::HEIGHT + 6. + strip::HEIGHT + THANKS;
 /// A window lower than this has no room for the facts, and one even lower none for the days either.
 const LOW: f32 = 610.;
-const LOWEST: f32 = 500.;
+const LOWEST: f32 = 590.;
+/// Where the horizon is when no glass covers it, from 0 to 1.
+const NO_GLASS: f32 = 0.92;
 /// Whoever moves less than this wants to click.
 const A_CLICK: f32 = 4.;
 /// For how long something keeps going that somebody lets go of while it moves, in seconds.
@@ -61,13 +63,31 @@ pub struct Stage {
     /// Where the strip is in the window.
     strip: Rc<Cell<Bounds<Pixels>>>,
     focus: FocusHandle,
+    /// How wide the list of places is, which lies in front of the sky as well.
+    list: Pixels,
+    /// All hours as a table instead.
+    as_table: bool,
+    scroll: UniformListScrollHandle,
     _clock: Task<()>,
 }
 
+/// It shows the table now, or no longer.
+pub struct Switched;
+
+impl EventEmitter<Switched> for Stage {}
+
 impl Stage {
     pub fn new(place: (f64, f64), window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let look =
-            Look { place, moment: seconds(Timestamp::now()), weather: Default::default(), moves: false, glass: None };
+        let look = Look {
+            place,
+            moment: seconds(Timestamp::now()),
+            weather: Default::default(),
+            moves: false,
+            glass: None,
+            horizon: NO_GLASS,
+            has_table: false,
+            list: px(0.),
+        };
         Self {
             place,
             zone: TimeZone::system(),
@@ -79,12 +99,15 @@ impl Stage {
             bounds: Rc::default(),
             strip: Rc::default(),
             focus: cx.focus_handle(),
+            list: px(0.),
+            as_table: false,
+            scroll: UniformListScrollHandle::new(),
             _clock: every_minute(cx),
         }
     }
 
     /// Lets the keys go through the forecast, whichever button was pressed last.
-    fn take_keys(&self, window: &mut Window, cx: &mut App) {
+    pub fn take_keys(&self, window: &mut Window, cx: &mut App) {
         window.focus(&self.focus, cx);
     }
 
@@ -93,10 +116,15 @@ impl Stage {
     }
 
     /// Shows this place from now on. Another one is always shown as it is now.
-    pub fn show(&mut self, place: (f64, f64), forecast: Option<&Forecast>, cx: &mut Context<Self>) {
+    pub fn show(&mut self, place: (f64, f64), forecast: Option<&Forecast>, list: Pixels, cx: &mut Context<Self>) {
         if self.place != place {
             self.place = place;
             self.time = Time::new();
+            self.scroll.scroll_to_item(0, ScrollStrategy::Top);
+            cx.notify();
+        }
+        if self.list != list {
+            self.list = list;
             cx.notify();
         }
         if self.forecast.as_ref() != forecast {
@@ -106,6 +134,16 @@ impl Stage {
             self.zone = zone.unwrap_or(TimeZone::system());
             cx.notify();
         }
+    }
+
+    pub fn is_table(&self) -> bool {
+        self.as_table
+    }
+
+    pub fn show_table(&mut self, as_table: bool, cx: &mut Context<Self>) {
+        self.as_table = as_table;
+        cx.emit(Switched);
+        cx.notify();
     }
 
     /// Now, as the middle of its hour, because that is where its place on the strip is.
@@ -119,7 +157,7 @@ impl Stage {
     }
 
     /// Shows the hour in which this moment is.
-    pub fn go_to(&mut self, moment: Timestamp, cx: &mut Context<Self>) {
+    fn go_to(&mut self, moment: Timestamp, cx: &mut Context<Self>) {
         let to = self.track.step(seconds(moment)).map(|step| step.middle());
         self.go(to, cx);
     }
@@ -166,7 +204,7 @@ impl Stage {
 
     fn key(&mut self, event: &KeyDownEvent, window: &Window, cx: &mut Context<Self>) {
         let keys = &event.keystroke;
-        if keys.modifiers.alt || keys.modifiers.platform || self.track.steps.is_empty() {
+        if keys.modifiers.alt || keys.modifiers.platform || self.track.steps.is_empty() || self.as_table {
             return;
         }
         let far = keys.modifiers.control || keys.modifiers.shift;
@@ -186,7 +224,7 @@ impl Stage {
     }
 
     fn wheel(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
-        if self.track.steps.is_empty() {
+        if self.track.steps.is_empty() || self.as_table {
             return;
         }
         cx.stop_propagation();
@@ -214,7 +252,7 @@ impl Stage {
 
     fn take(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.take_keys(window, cx);
-        if self.track.steps.is_empty() {
+        if self.track.steps.is_empty() || self.as_table {
             return;
         }
         let at = event.position.x;
@@ -372,6 +410,18 @@ impl Stage {
         Some(glass.into_any_element())
     }
 
+    fn table(&self, width: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let this = cx.entity().downgrade();
+        let pick = move |hour, window: &mut Window, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| {
+                this.take_keys(window, cx);
+                this.show_table(false, cx);
+                this.go_to(hour, cx);
+            });
+        };
+        Some(table::draw(self.forecast.as_ref()?, &self.zone, width, &self.scroll, pick, cx))
+    }
+
     /// Without a forecast, the sun is still known.
     fn without(&self, cx: &mut Context<Self>) -> AnyElement {
         let today = self.zone.to_datetime(Timestamp::now()).date();
@@ -401,6 +451,11 @@ impl Render for Stage {
         let (width, high) = (bounds.size.width.as_f32(), bounds.size.height.as_f32());
         let has_days = high >= LOWEST;
         let has_forecast = !self.track.steps.is_empty();
+        let has_table = has_forecast && self.as_table;
+        // The table stands under the title bar and takes the rest.
+        let below_title = style.metrics.title_bar_height + px(4.);
+        let table_height = bounds.size.height - below_title - ASIDE_GLASS;
+        let glass = if has_table { table_height } else { px(glass_height(has_days)) };
         let is_resting = self.time.is_now() && !self.time.moves();
         let moment = if is_resting { seconds(Timestamp::now()) } else { self.time.sky(self.now()) };
         let look = Look {
@@ -408,7 +463,14 @@ impl Render for Stage {
             moment,
             weather: self.track.weather(moment),
             moves: self.time.moves() || self.held.as_ref().is_some_and(|held| held.is_drag),
-            glass: has_forecast.then(|| (px(glass_height(has_days)), ASIDE_GLASS, style.metrics.card_radius)),
+            glass: has_forecast.then_some((glass, ASIDE_GLASS, style.metrics.card_radius)),
+            // Behind the days and hours, where it also stays when there is a table.
+            horizon: match has_forecast && high >= 1. {
+                true => (1. - (glass_height(has_days) * 0.55 + ASIDE_GLASS.as_f32()) / high).clamp(0.5, 1.),
+                false => NO_GLASS,
+            },
+            has_table,
+            list: self.list,
         };
         self.sky.update(cx, |sky, _| sky.look(look));
 
@@ -443,6 +505,12 @@ impl Render for Stage {
         );
         let front = over_photo(cx, |cx| {
             let is_laid_out = width >= 1.;
+            if has_table && is_laid_out {
+                let table = self.table(width - ASIDE_GLASS.as_f32() * 2., cx);
+                let table = div().size_full().rounded(style.metrics.card_radius).overflow_hidden().children(table);
+                let table = table.with_animation("table", Animation::new(UNFOLDS), |this, t| this.opacity(t));
+                return div().size_full().pt(below_title).px(ASIDE_GLASS).pb(ASIDE_GLASS).child(table);
+            }
             let front = is_laid_out.then(|| self.front(high, cx).unwrap_or_else(|| self.without(cx)));
             let glass = is_laid_out.then(|| self.glass(width, has_days, cx)).flatten();
             let top = style.metrics.title_bar_height + px(14.);

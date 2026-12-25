@@ -5,8 +5,8 @@ use std::{rc::Rc, time::Duration};
 use futures::future::join_all;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, App, Context, Div, Entity, Focusable, MouseButton, ScrollStrategy, SharedString, Stateful,
-    StyleRefinement, Task, UniformListScrollHandle, Window, div, px,
+    Anchor, AnyElement, App, Context, Div, Entity, Focusable, MouseButton, SharedString, Stateful, StyleRefinement,
+    Task, Window, div, px,
 };
 use hub_app::{
     Account, HomeLocation, HomeWeather, Loaded, PlacePicked, PlaceSearch, can_undo, failure, for_whom, go_to, gone,
@@ -22,13 +22,17 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, AfterClick, Button, Edge, Icon, Kind, Notice, Picked, Segmented, Side, StyledText, Tone, Toolbar,
-    close_list, list_room, menu, open_menu, over_photo, page_width, progress_ring, region, screen, side, side_heading,
+    close_list, list_folds, list_room, menu, open_menu, over_photo, progress_ring, region, screen, side, side_heading,
     side_item, side_item_with, side_title, with_list,
 };
-use jiff::{Timestamp, tz::TimeZone};
+use jiff::Timestamp;
 use serde_json::json;
 
-use crate::{TOPICS, every_minute, stage::Stage, table, words};
+use crate::{
+    TOPICS, every_minute,
+    stage::{Stage, Switched},
+    words,
+};
 
 type OnPick = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
@@ -67,9 +71,6 @@ pub struct WeatherPage {
     is_busy: bool,
     /// The sky over the place that is shown, with everything in front of it.
     stage: Entity<Stage>,
-    /// All hours as a table instead.
-    as_table: bool,
-    scroll: UniformListScrollHandle,
     _clock: Task<()>,
 }
 
@@ -140,6 +141,8 @@ impl WeatherPage {
             }
         })
         .detach();
+        let stage = cx.new(|cx| Stage::new((0., 0.), window, cx));
+        cx.subscribe(&stage, |_, _, _: &Switched, cx| cx.notify()).detach();
         Self {
             spots: Loaded::Loading,
             visited: None,
@@ -150,9 +153,7 @@ impl WeatherPage {
             finder,
             trouble: None,
             is_busy: false,
-            stage: cx.new(|cx| Stage::new((0., 0.), window, cx)),
-            as_table: false,
-            scroll: UniformListScrollHandle::new(),
+            stage,
             _clock: every_minute(cx),
         }
     }
@@ -192,7 +193,6 @@ impl WeatherPage {
 
     fn go(&mut self, place: Option<Location>, cx: &mut Context<Self>) {
         self.showing = place;
-        self.scroll.scroll_to_item(0, ScrollStrategy::Top);
         cx.notify();
     }
 
@@ -364,6 +364,8 @@ impl WeatherPage {
             cx.stop_propagation();
             from_button(event.position(), window, cx);
         });
+        // It covers the degrees, in front of the sky as well.
+        let ground = if cx.style().on_photo { gpui_kit::rgb(0x2b3038).into() } else { cx.style().colors.flyout };
         item.group(group.clone())
             .on_mouse_down(MouseButton::Right, move |event, window, cx| {
                 cx.stop_propagation();
@@ -375,7 +377,7 @@ impl WeatherPage {
                     .right(px(4.))
                     .opacity(0.)
                     .group_hover(group, |this| this.opacity(1.))
-                    .child(div().rounded(px(6.)).bg(cx.style().colors.flyout).child(more)),
+                    .child(div().rounded(px(6.)).bg(ground).child(more)),
             )
     }
 
@@ -392,7 +394,7 @@ impl WeatherPage {
             let remove = Picked::from(words).icon(Icon::Delete);
             options.push(match (is_shared, spot.place.is_some() && has_calendar) {
                 (true, true) => remove.note("Also from the shared calendar"),
-                (true, false) => remove.note("For everyone who sees the calendar"),
+                (true, false) => remove.note("For everyone with access to the calendar"),
                 (false, true) => remove.note("Also from your calendar"),
                 (false, false) => remove,
             });
@@ -407,9 +409,18 @@ impl WeatherPage {
         (options, Rc::new(on_pick))
     }
 
-    fn list(&self, all: &[Spot], window: &Window, cx: &mut Context<Self>) -> Side {
+    /// The list of places. A clear one lies in front of the sky.
+    fn list(&self, all: &[Spot], is_clear: bool, window: &Window, cx: &mut Context<Self>) -> Side {
+        let content = match is_clear {
+            true => over_photo(cx, |cx| self.places(all, window, cx)).into_any_element(),
+            false => self.places(all, window, cx).into_any_element(),
+        };
+        side(LIST, Edge::Left, LIST_WIDTH, content, cx).clear(is_clear)
+    }
+
+    fn places(&self, all: &[Spot], window: &Window, cx: &mut Context<Self>) -> Div {
         let items: Vec<_> = all.iter().enumerate().map(|(at, spot)| self.item(at, spot, cx)).collect();
-        let content = div().size_full().flex().flex_col().child(side_title("Weather", div(), window, cx)).child(
+        div().size_full().flex().flex_col().child(side_title("Weather", div(), window, cx)).child(
             div()
                 .id("weather-places")
                 .flex()
@@ -426,8 +437,7 @@ impl WeatherPage {
                 .when(all.len() == 1, |this| {
                     this.child(side_heading("Add places you want to follow, such as a holiday destination.", cx))
                 }),
-        );
-        side(LIST, Edge::Left, LIST_WIDTH, content, cx)
+        )
     }
 
     fn toolbar(&self, spot: &Spot, cx: &mut Context<Self>) -> Toolbar {
@@ -435,19 +445,14 @@ impl WeatherPage {
         let detail = detail.filter(|detail| *detail != spot.name.as_ref()).unwrap_or_default();
         let mut bar = Toolbar::new(spot.name.clone()).detail(detail).inner();
         if spot.forecast.is_some() {
-            let this = cx.entity().downgrade();
-            bar = bar.right(Segmented::new(
-                "weather-view",
-                &["Sky", "Table"],
-                self.as_table.into(),
-                move |at, window, cx| {
-                    let _ = this.update(cx, |this, cx| {
-                        this.take_keys(window, cx);
-                        this.as_table = at == 1;
-                        cx.notify();
+            let (stage, is_table) = (self.stage.downgrade(), self.stage.read(cx).is_table());
+            bar =
+                bar.right(Segmented::new("weather-view", &["Sky", "Table"], is_table.into(), move |at, window, cx| {
+                    let _ = stage.update(cx, |stage, cx| {
+                        stage.take_keys(window, cx);
+                        stage.show_table(at == 1, cx);
                     });
-                },
-            ));
+                }));
         }
         if !spot.calendars.is_empty() {
             let button = Button::new("in-calendar", "Added to calendar")
@@ -531,34 +536,25 @@ fn empty(title: &'static str, words: &'static str, button: Option<Button>, cx: &
 }
 
 impl WeatherPage {
-    /// All hours in rows.
-    fn table(&self, forecast: &Forecast, width: f32, cx: &mut Context<Self>) -> AnyElement {
-        let zone = TimeZone::get(&forecast.time_zone).unwrap_or(TimeZone::system());
-        let this = cx.entity().downgrade();
-        let pick = move |hour, window: &mut Window, cx: &mut App| {
-            let _ = this.update(cx, |this, cx| {
-                this.take_keys(window, cx);
-                this.as_table = false;
-                this.stage.update(cx, |stage, cx| stage.go_to(hour, cx));
-                cx.notify();
-            });
+    /// What lies in front of the sky: the weather at a place, or why there is none.
+    fn outside(&self, spot: Option<&Spot>, cx: &mut Context<Self>) -> AnyElement {
+        let nothing = match spot {
+            Some(spot) if spot.forecast.is_some() => None,
+            Some(spot) => Some(over_photo(cx, |cx| self.nothing(spot, cx))),
+            None => Some(over_photo(cx, |cx| waiting(cx))),
         };
-        table::draw(forecast, &zone, width, &self.scroll, pick, cx).into_any_element()
-    }
-
-    /// The sky over a place, up to the top of the window.
-    fn outside(&self, spot: &Spot, at: (f64, f64), cx: &mut Context<Self>) -> AnyElement {
-        self.stage.update(cx, |stage, cx| stage.show(at, spot.forecast.as_ref(), cx));
-        let nothing = spot.forecast.is_none().then(|| over_photo(cx, |cx| self.nothing(spot, cx)));
         let nothing =
             nothing.map(|nothing| div().absolute().inset_0().flex().items_center().justify_center().child(nothing));
-        let toolbar = over_photo(cx, |cx| self.toolbar(spot, cx).bare());
+        let toolbar = over_photo(cx, |cx| match spot {
+            Some(spot) => self.toolbar(spot, cx).bare(),
+            None => Toolbar::new("").inner().places("Weather").bare(),
+        });
+        // Before anything is known, there are only the sky and the ring.
+        let stage = spot.map(|_| self.stage.clone().cached(StyleRefinement::default().absolute().inset_0()));
         div()
             .relative()
             .size_full()
-            .bg(cx.style().colors.pane)
-            .child(div().absolute().inset_0().child(self.stage.read(cx).sky()))
-            .child(self.stage.clone().cached(StyleRefinement::default().absolute().inset_0()))
+            .children(stage)
             .children(nothing)
             .child(div().absolute().top_0().left_0().right_0().child(toolbar))
             .into_any_element()
@@ -569,7 +565,6 @@ impl Render for WeatherPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let all = self.all();
         let here = self.waits_with().or_else(|| self.here(&all));
-        let width = page_width(window, cx).as_f32() - list_room(LIST, LIST_WIDTH, window, cx);
         let at = here.as_ref().and_then(|spot| spot.place.as_ref()).or(HomeLocation::get(cx));
         let at = at.map(|place| (place.latitude, place.longitude));
         let trouble = self.trouble.clone().map(|words| {
@@ -577,27 +572,43 @@ impl Render for WeatherPage {
             div().absolute().top(px(56.)).left(px(20.)).right(px(20.)).child(notice)
         });
         let middle = |content: AnyElement| div().size_full().flex().items_center().justify_center().child(content);
-        let page = match (&here, at) {
-            (Some(spot), Some(_)) if self.as_table && spot.forecast.is_some() => {
-                let table = spot.forecast.as_ref().map(|forecast| self.table(forecast, width, cx));
-                screen(self.toolbar(spot, cx), div().size_full().children(table), cx).into_any_element()
-            }
-            (Some(spot), Some(at)) => self.outside(spot, at, cx),
-            (Some(spot), None) => {
+        let failed = match &self.spots {
+            Loaded::Failed(words) if here.is_none() => Some(words.clone()),
+            _ => None,
+        };
+        let sky = at.filter(|_| failed.is_none()).map(|at| {
+            let (forecast, list) =
+                (here.as_ref().and_then(|spot| spot.forecast.as_ref()), list_room(LIST, LIST_WIDTH, window, cx));
+            self.stage.update(cx, |stage, cx| {
+                stage.show(at, forecast, px(list), cx);
+                stage.sky()
+            })
+        });
+        let page = match (&here, &sky, failed) {
+            (here, Some(_), _) => self.outside(here.as_ref(), cx),
+            (Some(spot), None, _) => {
                 let nothing = self.nothing(spot, cx);
                 screen(self.toolbar(spot, cx), middle(nothing), cx).into_any_element()
             }
-            (None, _) => {
-                let content = match &self.spots {
-                    Loaded::Failed(words) => {
-                        Notice::new(Tone::Critical, "Couldn't load the forecast").text(words.clone()).into_any_element()
+            (None, None, failed) => {
+                let content = match failed {
+                    Some(words) => {
+                        Notice::new(Tone::Critical, "Couldn't load the forecast").text(words).into_any_element()
                     }
-                    _ => waiting(cx),
+                    None => waiting(cx),
                 };
                 screen(Toolbar::new("").inner().places("Weather"), middle(content), cx).into_any_element()
             }
         };
         let page = div().relative().size_full().child(page).children(trouble);
-        with_list(self.list(&all, window, cx), page, AfterClick::Goes, window, cx)
+        // The sky goes on behind the list, unless that opens like a menu.
+        let list = self.list(&all, sky.is_some() && !list_folds(window, cx), window, cx);
+        let whole = with_list(list, page, AfterClick::Goes, window, cx);
+        div()
+            .relative()
+            .size_full()
+            .bg(cx.style().colors.pane)
+            .children(sky.map(|sky| div().absolute().inset_0().child(sky)))
+            .child(whole)
     }
 }

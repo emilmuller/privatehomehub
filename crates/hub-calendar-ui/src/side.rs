@@ -79,7 +79,7 @@ pub fn draw(page: &CalendarPage, window: &Window, cx: &mut Context<CalendarPage>
         );
     }
     let add = side_item("add-calendar", Icon::Add, "Add calendar", None, false, cx)
-        .on_click(cx.listener(|this, _, window, cx| CalendarEditor::open(None, this.known(), window, cx)));
+        .on_click(cx.listener(|this, _, window, cx| this.add_calendar(window, cx)));
     // Where it hangs under its name, it is never narrower than usual.
     let width = side_width(NAME, WIDTH, cx);
     let width = if list_folds(window, cx) { width.max(WIDTH) } else { width };

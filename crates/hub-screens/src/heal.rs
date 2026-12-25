@@ -136,14 +136,14 @@ fn notice(one: Troubled, private: bool) -> Notice {
     let (title, text) = if is_restored {
         (format!("{name} was restored to an earlier version"), "The newer version had an error.")
     } else {
-        (format!("{name} isn’t working"), "It has an error that the assistant can fix.")
+        (format!("{name} isn't working"), "It has an error that the assistant can fix.")
     };
     let ask = if is_restored {
         format!(
             "The newest version of “{name}” had an error, so an earlier one was restored. Fix the error and bring back what was new. The error was: {problem}"
         )
     } else {
-        format!("“{name}” isn’t working. Fix it. The error is: {problem}")
+        format!("“{name}” isn't working. Fix it. The error is: {problem}")
     };
     Notice {
         id: format!("version:{id}"),

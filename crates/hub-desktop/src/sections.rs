@@ -138,7 +138,7 @@ pub fn arranged_places(arrangement: &Arrangement, cx: &mut App) -> Vec<Place> {
         key: SETTINGS.into(),
         name: "Settings".into(),
         usual_name: "Settings".into(),
-        about: "Appearance, notifications, AI and your hub".into(),
+        about: "Appearance, security, AI and your hub".into(),
         icon: Icon::Settings,
         is_private: false,
         is_hidden: false,

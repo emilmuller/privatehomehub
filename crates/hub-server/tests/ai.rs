@@ -37,8 +37,9 @@ use hub_client::{
         customize::{CustomizationState, Customize},
         homes::{self, CALENDARS, SCREENS},
         mail::{
-            Begins, Change, Doubt, Draft, DraftContent, DraftState, FindThreads, Kind, MailAccess, Mailbox,
-            MailboxDetails, NewDraft, NewMailbox, Overview, OverviewLine, Party, Place, SendDraft, ThreadLine, Wish,
+            Answer as Comes, Begins, Change, Doubt, Draft, DraftContent, DraftState, FindThreads, Kind, MailAccess,
+            Mailbox, MailboxDetails, NewDraft, NewMailbox, Overview, OverviewLine, Party, Place, SendDraft, ThreadLine,
+            Told, Wish,
         },
         notices::{Does, Notice, PressNotice},
         projects::{NewProject, ProjectChange},
@@ -880,8 +881,8 @@ async fn it_waits_until_something_happens_and_goes_on_by_itself() {
     .expect("nobody compared");
     tokio::time::sleep(Duration::from_secs(1)).await;
     let mut kept = noted(&mut books).await;
-    // The first lists of the page To-do may only just have been found.
-    kept.retain(|text| !text.starts_with("New (list "));
+    // The first lists of the page To-do and the first calendars may only just have been found.
+    kept.retain(|text| !text.starts_with("New (list ") && !text.starts_with("New (calendar "));
     assert!(kept.len() == 1 && kept[0].starts_with("New (event ") && kept[0].contains("): Swimming"), "{kept:?}");
     assert_eq!(answers(&until_idle(&ai, id).await), ["I will tell you."]);
 
@@ -4575,7 +4576,7 @@ async fn an_email_that_offers_times_takes_one_click_to_answer() {
     overview("the warning", |found| found.news.iter().any(|line| line.is_doubtful)).await;
     service.deliver("emil@post.example", &letter(KARI, "Class 3B", "Which time suits you: 17:40 or 18:20?"));
     let mut found = overview("the times", |found| found.to_do.iter().any(|one| !one.replies.is_empty())).await;
-    let OverviewLine { line, replies } = found.to_do.remove(0);
+    let OverviewLine { line, replies, .. } = found.to_do.remove(0);
     let to_do = line.to_do.clone().unwrap();
     assert_eq!((to_do.text.as_str(), to_do.due), ("Pick a time for the parents' evening", Some(day)));
     let labels: Vec<_> = replies.iter().map(|reply| (reply.label.as_str(), reply.clash.as_deref())).collect();
@@ -4627,6 +4628,79 @@ async fn an_email_that_offers_times_takes_one_click_to_answer() {
     emil.change_mail(vec![bill.id], Change::Done(false)).await.unwrap();
     assert_eq!(emil.mail_overview().await.unwrap().to_do.len(), 1);
     hub.running.stop().await.unwrap();
+}
+
+/// An invitation from Kari for tomorrow at noon.
+fn invitation(day: jiff::civil::Date) -> String {
+    let at = |hour: i8| day.at(hour, 0, 0, 0).strftime("%Y%m%dT%H%M%SZ").to_string();
+    let file = format!(
+        "BEGIN:VCALENDAR\nVERSION:2.0\nPRODID:-//Friends//EN\nMETHOD:REQUEST\nBEGIN:VEVENT\nUID:boat@friends.example\n\
+         DTSTAMP:20260101T000000Z\nDTSTART:{}\nDTEND:{}\nSUMMARY:The boat\nORGANIZER;CN=Kari Berg:mailto:kari@friends.example\n\
+         ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:emil@post.example\nEND:VEVENT\nEND:VCALENDAR",
+        at(12),
+        at(13),
+    );
+    let mail = letter(KARI, "The boat", &file);
+    mail.replacen("Subject:", "MIME-Version: 1.0\nContent-Type: text/calendar; method=REQUEST\nSubject:", 1)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn it_answers_an_invitation_once_somebody_has_seen_what_it_says() {
+    let (service, hub) = post_office().await;
+    let emil = owner(&hub).await;
+    let model = model(&emil, 100_000, |seen| match seen.last() {
+        _ if seen.last_is_result() => say("Done."),
+        last if last.contains("What the person wants: ") => {
+            call("write_mail", json!({ "subject": "", "text": "Does Friday suit you?" }))
+        }
+        last => wanted(&last).unwrap_or_else(|| say("All right.")),
+    })
+    .await;
+    let own = add_mailbox(&service, &emil, "emil@post.example").await;
+    let day = jiff::Timestamp::now().to_zoned_datetime(jiff::tz::TimeZone::UTC).date().tomorrow().unwrap();
+    let mut secret = whole_day(&emil, Audience::Private, "Clinic").await;
+    secret.when = serde_json::from_value(json!({
+        "type": "times", "start": day.at(12, 30, 0, 0), "end": day.at(14, 0, 0, 0), "time_zone": "UTC",
+    }))
+    .unwrap();
+    emil.add_event(&secret).await.unwrap();
+    service.deliver("emil@post.example", &invitation(day));
+    let thread = inbox(&emil, 1).await.remove(0).id;
+    let mail = emil.mail_thread(thread).await.unwrap().mails[0].id;
+    let (said, failed) = uses(&emil, "read_mail", json!({ "id": thread })).await;
+    assert!(!failed && said.contains("Event: “The boat”, waits for an answer"), "{said}");
+    assert!(said.contains("The person already has “Clinic” then."), "{said}");
+
+    // Nobody is asked about what cannot happen, and nothing goes out before they have seen it.
+    let yes = json!({ "mail": mail, "answer": "yes", "note": "I bring the paint" });
+    let (said, failed) = uses(&emil, "answer_invitation", yes.clone()).await;
+    assert!(failed && said.contains("is set to “Read”"), "{said}");
+    allow(&emil, &own, MailAccess::Send).await;
+    let (ai, id) = want(&emil, "answer_invitation", yes).await;
+    let waits =
+        until(&ai, id, "that it asks", |details| details.conversation.state == ConversationState::Waiting).await;
+    let Some(WaitsFor::Approval { question, details, can_always, can_repeat, .. }) = &waits.calls[0].waits_for else {
+        panic!("{waits:?}")
+    };
+    assert_eq!(question, "Tell Kari Berg that you're coming to “The boat”?");
+    for line in ["To: Kari Berg <kari@friends.example>", "Reply: Yes", "Overlaps: Clinic", "\n\nI bring the paint"] {
+        assert!(details.contains(line), "{details}");
+    }
+    assert!(!can_always && !can_repeat && emil.mail_drafts().await.unwrap().is_empty());
+    ai.answer(waits.calls[0].id, &Answer::AllowOnce).await.unwrap();
+    assert!(!results(&until_idle(&ai, id).await)[0].1);
+    let shown = emil.mail_thread(thread).await.unwrap().mails.remove(0).invitation.unwrap();
+    assert_eq!((shown.answer, shown.told), (Some(Comes::Yes), Some(Told::Soon)));
+    emil.take_back_answer(mail).await.unwrap();
+
+    // Whoever writes a mail for him knows when he is busy, but not why, so it cannot tell anybody.
+    let begins = Some(Begins::Answer(mail));
+    let draft = emil.begin_mail(&NewDraft { mailbox: None, begins }).await.unwrap();
+    emil.write_mail(draft.id, &Wish { words: "Suggest another time".into() }).await.unwrap();
+    let seen = model.seen.lock().unwrap();
+    let written = seen.iter().map(Value::to_string).find(|seen| seen.contains("What the person wants: ")).unwrap();
+    assert!(written.contains("When the person is busy") && written.contains("12:30 to 14:00"), "{written}");
+    assert!(!written.contains("Clinic"), "{written}");
 }
 
 /// It reads mail that wants to trick somebody, so it must not be the one who falls for it.

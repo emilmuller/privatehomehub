@@ -355,7 +355,7 @@ fn whereabouts(brings: &Brings) -> String {
     let mut words = Vec::new();
     match &brings.replaces {
         Some(page) => words.push(format!("It is what people see on the page {page} now.")),
-        None if brings.page => words.push("It is in the app now, in the menu.".into()),
+        None if brings.page => words.push("It is in the app now: on Home under More, until someone pins it to Home.".into()),
         None => {}
     }
     if !brings.adds.is_empty() {

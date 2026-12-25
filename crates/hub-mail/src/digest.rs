@@ -4,14 +4,14 @@
 //! A reply can agree to a time. Then the event goes into the person's own calendar once the reply is out, and they see
 //! before what else they have at that time.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use hub_ai::{Message, Stop, ToolDefinition};
 use hub_calendar::{CalendarError, Viewer};
 use hub_protocol::{
     Audience,
-    calendar::{AgendaRequest, Calendar, CalendarContent, EventDetails, EventStatus, When},
-    mail::{MailAccess, Overview, OverviewLine, ReplyIdea, Thread},
+    calendar::{AgendaRequest, Calendar, CalendarContent, EventDetails, EventStatus, Occurrence, When},
+    mail::{DayPlan, MailAccess, Overview, OverviewLine, ReplyIdea, Thread},
 };
 use jiff::{
     Timestamp, ToSpan,
@@ -32,10 +32,17 @@ const MOST_TO_READ: usize = 12_000;
 const MOST_REPLIES: usize = 6;
 /// How far ahead the hub looks into the calendar at once, in days.
 const FURTHEST: i32 = 370;
+/// A day with more than this is full, and nobody has to read it all.
+const MOST_PLANS: usize = 8;
 /// In seconds. The day on which the clocks change has only 23 hours.
 const DAY: i64 = 23 * 3600;
 /// How long before an event it reminds them, in minutes.
 const REMIND: i32 = 60;
+
+/// For a conversation with an invitation that the hub understands by itself.
+const INVITED: &str = "The newest mail has an invitation or something else for the calendar. The app shows it with buttons \
+                       for yes, maybe and no, which also put it into the calendar. So leave out what only answers it or \
+                       writes it down, both in to_do and in replies.\n";
 
 const READER: &str = "\
 You read one conversation from a person's mail for them. Call note_down once.
@@ -151,16 +158,34 @@ impl Agreed {
         (!title.is_empty()).then(|| Self { title, when, place: text::beginning(&form.place, 200) })
     }
 
-    /// From when to when. `zone` is where the person lives.
-    fn span(&self, zone: &TimeZone) -> Option<(Timestamp, Timestamp)> {
-        let at = |then: DateTime| Some(then.to_zoned_datetime(zone.clone()).ok()?.timestamp());
-        match &self.when {
-            When::Days { first, last } => Some((
-                at(first.to_datetime(Time::midnight()))?,
-                at(last.tomorrow().ok()?.to_datetime(Time::midnight()))?,
-            )),
-            When::Times { start, end, .. } => Some((at(*start)?, at(*end)?)),
+    fn details(&self, calendar: Uuid) -> EventDetails {
+        EventDetails {
+            calendar,
+            title: self.title.clone(),
+            when: self.when.clone(),
+            repeat: None,
+            location: self.place.clone(),
+            notes: String::new(),
+            color: None,
+            icon: None,
+            busy: true,
+            status: EventStatus::Confirmed,
+            reminders: if matches!(self.when, When::Times { .. }) { vec![REMIND] } else { vec![] },
+            people: vec![],
+            about: vec![],
+            meeting: None,
         }
+    }
+}
+
+/// From when to when. `zone` is where the person lives, whose clocks it is on.
+fn span(when: &When, zone: &TimeZone) -> Option<(Timestamp, Timestamp)> {
+    let at = |then: DateTime| Some(then.to_zoned_datetime(zone.clone()).ok()?.timestamp());
+    match when {
+        When::Days { first, last } => {
+            Some((at(first.to_datetime(Time::midnight()))?, at(last.tomorrow().ok()?.to_datetime(Time::midnight()))?))
+        }
+        When::Times { start, end, .. } => Some((at(*start)?, at(*end)?)),
     }
 }
 
@@ -247,6 +272,9 @@ impl Mail {
         if is_wanted {
             facts += "The person asks for the points.\n";
         }
+        if !store.with_invitations(&[thread]).await?.is_empty() {
+            facts += INVITED;
+        }
         facts += &self.retell(store, thread, MOST_TO_READ, &zone).await?;
         let reply = (self.0.setup.sorter)(user, READER, &[tool()], &[Message::user(facts)]).await?;
         let form = reply.calls().find(|call| call.name == "note_down").filter(|_| reply.stop != Stop::Refused);
@@ -280,8 +308,13 @@ impl Mail {
             (store.to_do().await?, store.unread_lately(false).await?, store.unread_lately(true).await?);
         let ids: Vec<Uuid> = to_do.iter().map(|line| line.id).collect();
         let mut replies = self.ideas(reader, &store, &ids).await?;
-        let to_do =
-            to_do.into_iter().map(|line| OverviewLine { replies: replies.remove(&line.id).unwrap_or_default(), line });
+        let mut invitations = self.waiting_invitations(reader, &store, &ids).await?;
+        let to_do = to_do.into_iter().map(|line| {
+            let invitation = invitations.remove(&line.id).map(|(mail, invitation)| (mail, Box::new(invitation)));
+            // One question at a time.
+            let replies = replies.remove(&line.id).filter(|_| invitation.is_none()).unwrap_or_default();
+            OverviewLine { replies, invitation, line }
+        });
         Ok(Overview { to_do: to_do.collect(), news, newsletters })
     }
 
@@ -297,22 +330,25 @@ impl Mail {
         for (_, ideas) in &mut found {
             // Nobody can agree to what is over.
             ideas.retain(|idea| {
-                let span = idea.event.as_ref().and_then(|event| event.span(&zone));
+                let span = idea.event.as_ref().and_then(|event| span(&event.when, &zone));
                 span.is_none_or(|(start, _)| start > now)
             });
         }
-        let events: Vec<&Agreed> =
-            found.iter().flat_map(|(_, ideas)| ideas).filter_map(|idea| idea.event.as_ref()).collect();
-        let plans = match self.plans(reader, &events).await {
+        let events = found.iter().flat_map(|(_, ideas)| ideas).filter_map(|idea| idea.event.as_ref());
+        let whens: Vec<When> = events.map(|event| event.when.clone()).collect();
+        let plans = match self.plans(reader, &whens).await {
             Ok(plans) => plans,
             Err(error) => {
                 tracing::warn!("The calendar could not be asked about an email: {error}");
                 None
             }
         };
+        // Without a calendar of their own there is nowhere to put it.
+        let viewer = Viewer { user: reader.user, person: reader.person };
+        let own = if plans.is_some() { self.own_calendar(viewer).await.unwrap_or_default().zip(plans) } else { None };
         let show = |idea: Idea| {
             let known =
-                idea.event.zip(plans.as_ref()).map(|(event, plans)| (plans.details(&event), plans.clash(&event)));
+                idea.event.zip(own.as_ref()).map(|(event, (own, plans))| (event.details(*own), plans.clash(&event.when)));
             let (event, clash) = known.unzip();
             ReplyIdea { label: idea.label, says: idea.says, event, clash: clash.flatten() }
         };
@@ -323,13 +359,12 @@ impl Mail {
         Ok(own(&self.0.setup.calendars.calendars(viewer).await?))
     }
 
-    /// What the person has on the days of these events, and the calendar that they would go into.
-    async fn plans(&self, reader: Reader, events: &[&Agreed]) -> Result<Option<Plans>, CalendarError> {
-        let days = events.iter().map(|event| event.when.start().date());
+    /// What the person has on these days.
+    pub(crate) async fn plans(&self, reader: Reader, whens: &[When]) -> Result<Option<Plans>, CalendarError> {
+        let days = whens.iter().map(|when| when.start().date());
         let (Some(first), Some(last)) = (days.clone().min(), days.max()) else { return Ok(None) };
         let viewer = Viewer { user: reader.user, person: reader.person };
         let calendars = self.0.setup.calendars.calendars(viewer).await?;
-        let Some(own) = own(&calendars) else { return Ok(None) };
         let zone = self.zone().await;
         let request = AgendaRequest {
             from: first.saturating_sub(1.day()),
@@ -344,8 +379,14 @@ impl Mail {
                 && plan.status != EventStatus::Cancelled
                 && plan.whose(calendar, reader.person).contains(&reader.person)
         });
-        let theirs = theirs.map(|plan| (plan.starts_at, plan.ends_at, plan.title)).collect();
-        Ok(Some(Plans { calendar: own, zone, theirs }))
+        let plan = |plan: Occurrence| Plan {
+            event: plan.event,
+            starts_at: plan.starts_at,
+            ends_at: plan.ends_at,
+            when: plan.when,
+            title: plan.title,
+        };
+        Ok(Some(Plans { zone, theirs: theirs.map(plan).collect() }))
     }
 }
 
@@ -357,41 +398,75 @@ fn own(calendars: &[Calendar]) -> Option<Uuid> {
     calendars.iter().find(is_own).map(|calendar| calendar.id)
 }
 
-struct Plans {
-    /// Where the events go.
-    calendar: Uuid,
+/// What somebody has in their calendar for some days.
+pub(crate) struct Plans {
     zone: TimeZone,
-    theirs: Vec<(Timestamp, Timestamp, String)>,
+    theirs: Vec<Plan>,
+}
+
+struct Plan {
+    event: Option<Uuid>,
+    starts_at: Timestamp,
+    ends_at: Timestamp,
+    when: When,
+    title: String,
 }
 
 impl Plans {
-    fn details(&self, event: &Agreed) -> EventDetails {
-        EventDetails {
-            calendar: self.calendar,
-            title: event.title.clone(),
-            when: event.when.clone(),
-            repeat: None,
-            location: event.place.clone(),
-            notes: String::new(),
-            color: None,
-            icon: None,
-            busy: true,
-            status: EventStatus::Confirmed,
-            reminders: if matches!(event.when, When::Times { .. }) { vec![REMIND] } else { vec![] },
-            people: vec![],
-            about: vec![],
-            meeting: None,
+    /// When they have something from a day on, for a mail that suggests a time. It does not say what, because whoever writes the mail
+    /// can't give away what it does not know.
+    pub(crate) fn taken(&self, from: Date) -> Vec<String> {
+        let mut days: BTreeMap<Date, Vec<String>> = BTreeMap::new();
+        for plan in &self.theirs {
+            let (start, end) = (self.zone.to_datetime(plan.starts_at), self.zone.to_datetime(plan.ends_at));
+            let all = start.date().series(1.day()).take_while(|day| day.at(0, 0, 0, 0) < end || *day == start.date());
+            for day in all.take(FURTHEST as usize) {
+                let from = (day == start.date() && start.time() != Time::midnight()).then(|| start.strftime("%H:%M"));
+                let until = (day == end.date()).then(|| end.strftime("%H:%M"));
+                let said = match (from, until) {
+                    (None, None) => "the whole day".into(),
+                    (Some(from), None) => format!("from {from}"),
+                    (None, Some(until)) => format!("until {until}"),
+                    (Some(from), Some(until)) => format!("{from} to {until}"),
+                };
+                days.entry(day).or_default().push(said);
+            }
         }
+        let days = days.into_iter().filter(|(day, _)| *day >= from);
+        days.map(|(day, times)| format!("{}: {}", day.strftime("%A, %Y-%m-%d"), times.join(", "))).collect()
     }
 
-    /// What else they have then. An hour of sport does not keep anybody from going away for days, but another trip does.
-    fn clash(&self, event: &Agreed) -> Option<String> {
-        let (start, end) = event.span(&self.zone)?;
-        let is_days = matches!(event.when, When::Days { .. });
-        let counts = |begins: Timestamp, ends: Timestamp| !is_days || ends.as_second() - begins.as_second() >= DAY;
-        let clash =
-            self.theirs.iter().find(|(begins, ends, _)| *begins < end && *ends > start && counts(*begins, *ends));
-        clash.map(|(.., title)| title.clone())
+    /// Whether something is in the way. An hour of sport does not keep anybody from going away for days, but another trip does.
+    fn clashes(&self, plan: &Plan, when: &When) -> bool {
+        let Some((start, end)) = span(when, &self.zone) else { return false };
+        let counts = matches!(when, When::Times { .. }) || plan.ends_at.as_second() - plan.starts_at.as_second() >= DAY;
+        plan.starts_at < end && plan.ends_at > start && counts
+    }
+
+    /// What else they have then.
+    fn clash(&self, when: &When) -> Option<String> {
+        self.theirs.iter().find(|plan| self.clashes(plan, when)).map(|plan| plan.title.clone())
+    }
+
+    /// What else they have that day, apart from the event itself if it is there already.
+    pub(crate) fn on_the_day(&self, when: &When, itself: Option<Uuid>) -> Vec<DayPlan> {
+        let (first, last) = (when.start().date(), when.end().date());
+        let Some((start, end)) = span(&When::Days { first, last: last.max(first) }, &self.zone) else { return vec![] };
+        let theirs = self.theirs.iter().filter(|plan| {
+            let is_itself = itself.is_some() && plan.event == itself;
+            plan.starts_at < end && plan.ends_at > start && !is_itself
+        });
+        let shown = theirs.map(|plan| DayPlan {
+            title: plan.title.clone(),
+            when: hub_calendar::invited::on_clocks_of(&plan.when, &self.zone),
+            clashes: self.clashes(plan, when),
+        });
+        let mut shown: Vec<DayPlan> = shown.collect();
+        // What is in the way must not be left out.
+        shown.sort_by_key(|plan| !plan.clashes);
+        shown.truncate(MOST_PLANS);
+        shown.sort_by_key(|plan| (matches!(plan.when, When::Times { .. }), plan.when.start()));
+        shown
     }
 }
 
@@ -442,14 +517,29 @@ mod tests {
         };
         let day = jiff::civil::date(2027, 1, 27);
         let away = Agreed { title: String::new(), when: When::Days { first: day, last: day }, place: String::new() };
-        let (leaves, returns) = away.span(&zone).unwrap();
-        let theirs = vec![(at(17), at(18), "Judo".into()), (leaves, returns, "Conference".into())];
-        let plans = Plans { calendar: Uuid::nil(), zone: zone.clone(), theirs };
-        let clash = |start: &str, end: &str| {
+        let (leaves, returns) = span(&away.when, &zone).unwrap();
+        let judo = Uuid::from_u128(1);
+        let plan = |event, starts_at: Timestamp, ends_at, title: &str| {
+            let start = zone.to_datetime(starts_at);
+            let when = When::Times { start, end: zone.to_datetime(ends_at), time_zone: "UTC".into(), end_time_zone: None };
+            Plan { event, starts_at, ends_at, when, title: title.into() }
+        };
+        let theirs = vec![plan(Some(judo), at(17), at(18), "Judo"), plan(None, leaves, returns, "Conference")];
+        let plans = Plans { zone: zone.clone(), theirs };
+        let when = |start: &str, end: &str| {
             let form =
                 FormEvent { title: "Meeting".into(), start: start.into(), end: end.into(), place: String::new() };
-            plans.clash(&Agreed::new(form, &zone).unwrap())
+            Agreed::new(form, &zone).unwrap().when
         };
+        let late = when("2027-01-21T21:00", "2027-01-21T22:00");
+        let that_day = plans.on_the_day(&late, None);
+        assert_eq!((that_day.len(), that_day[0].title.as_str(), that_day[0].clashes), (1, "Judo", false));
+        assert!(plans.on_the_day(&when("2027-01-21T17:40", "2027-01-21T17:50"), None)[0].clashes);
+        assert_eq!(plans.on_the_day(&late, Some(judo)), []);
+        // Whoever writes about it hears when, and not what.
+        let taken = plans.taken(jiff::civil::date(2027, 1, 1)).join("\n");
+        assert!(taken.contains("Thursday, 2027-01-21: ") && !taken.contains("Judo"), "{taken}");
+        let clash = |start, end| plans.clash(&when(start, end));
         assert_eq!(clash("2027-01-21T17:40", "2027-01-21T17:50").as_deref(), Some("Judo"));
         assert_eq!(clash("2027-01-21T18:00", "2027-01-21T18:10"), None);
         // Whoever goes away for days misses judo, but cannot be in two places.

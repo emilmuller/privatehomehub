@@ -124,7 +124,7 @@ impl Setup {
         let line = row(
             icon.size(px(20.)).text_color(color),
             "Advanced",
-            trouble.unwrap_or_else(|| "The models that search your hub".into()),
+            trouble.unwrap_or_else(|| "Search models".into()),
             vec![chevron.size(px(16.)).text_color(style.colors.text_tertiary).into_any_element()],
             true,
             cx,

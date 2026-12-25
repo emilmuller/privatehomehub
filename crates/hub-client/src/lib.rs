@@ -67,11 +67,18 @@ pub use talk::{Topic, Topics};
 pub use themes::LOOK;
 pub use updates::NewApp;
 
-use hub_protocol::HubLink;
+use hub_protocol::{HubKey, HubLink};
 
 /// The link to set up a new hub that runs on this very computer, if there is one waiting for an owner.
 pub fn local_setup_link() -> Option<HubLink> {
     from_local_hub("setup-link.txt")?.parse().ok()
+}
+
+/// Which hub is on this very computer, whether it runs or not. `None` if there is none, or if it is so old that it does
+/// not say.
+pub fn local_hub() -> Option<HubKey> {
+    let says = || from_local_hub("hub-key.txt")?.trim().parse().ok();
+    says().or_else(|| local_setup_link().map(|link| link.hub_key))
 }
 
 /// Why the hub on this very computer could not start the last time, in the words of its log. There is nothing to hear

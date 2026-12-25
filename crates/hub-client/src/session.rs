@@ -125,7 +125,7 @@ impl SavedSession {
         Self { open: None, ..self }
     }
 
-    pub(crate) fn hub_key(&self) -> HubKey {
+    pub fn hub_key(&self) -> HubKey {
         self.hub_key
     }
 
@@ -443,24 +443,6 @@ impl Session {
     /// Where the places are that people wrote down for something, in the same order.
     pub async fn find_places(&self, places: &FindPlaces) -> Result<Vec<Option<MapPlace>>, Error> {
         read(self.send(Method::POST, "/map/find", |request| request.json(places)).await?).await
-    }
-
-    /// `None` if there is no way, or if nobody would go so far like that.
-    pub async fn directions(
-        &self,
-        from: hub_map::Spot,
-        to: hub_map::Spot,
-        way: hub_map::Way,
-    ) -> Result<Option<hub_map::Route>, Error> {
-        #[derive(serde::Serialize)]
-        struct Asked {
-            from: String,
-            to: String,
-            way: hub_map::Way,
-        }
-        let words = |spot: hub_map::Spot| format!("{},{}", spot.latitude, spot.longitude);
-        let query = Asked { from: words(from), to: words(to), way };
-        read(self.send(Method::GET, "/map/route", |request| request.query(&query)).await?).await
     }
 
     /// The places that the family saved, and those only this person can see.
