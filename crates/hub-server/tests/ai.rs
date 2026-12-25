@@ -2624,6 +2624,9 @@ async fn it_designs_an_element_and_uses_it_again() {
                 "code": code, "why": "New" })
         };
         let own = "html`<trip-card from=${'Oslo'} to=${'<i>Rome</i>'} press=${ask('Book it')} />`";
+        if seen.all().contains("Draw something") {
+            return if results == 0 { call("open_tools", json!({ "groups": ["show"] })) } else { say("I could") };
+        }
         match results {
             0 => call("preview_design", json!({ "place": "home", "code": draw })),
             1 => call("save_element", element("const draw = () => html`<b>${sql`select 1`}</b>`; const example = {}")),
@@ -2652,12 +2655,15 @@ async fn it_designs_an_element_and_uses_it_again() {
     let example = anna.screen(element.id, &Touch::default()).await.unwrap();
     assert!(matches!(&example.parts[..], [Part::Design(_)]), "{example:?}");
 
-    // Another conversation knows about it.
+    // Another conversation knows about it as soon as it wants to show something.
     let chat = new_chat(&emil.ai()).await;
-    emil.ai().say(chat, "Hello").await.unwrap();
+    emil.ai().say(chat, "Draw something").await.unwrap();
     until_idle(&emil.ai(), chat).await;
-    let last = Seen(model.seen.lock().unwrap().last().unwrap().clone());
-    assert!(last.all().contains("<trip-card from=${…} to=${…} />: Where a trip goes"));
+    let seen: Vec<_> = model.seen.lock().unwrap().iter().cloned().map(Seen).collect();
+    let line = "- <trip-card to=${…} from=${…} />: Where a trip goes";
+    let told = seen.iter().filter(|seen| seen.all().contains("Draw something")).map(|seen| seen.all().contains(line));
+    let told: Vec<_> = told.collect();
+    assert!(!told[0] && told[1], "{told:?}");
     hub.running.stop().await.unwrap();
 }
 
