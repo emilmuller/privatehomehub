@@ -82,8 +82,7 @@ impl Planned {
     }
 
     fn answer(&self, id: &'static str, label: &'static str, answer: Answer, cx: &mut Context<Self>) -> Button {
-        Button::new(id, label)
-            .on_click(cx.listener(move |_, _, _, cx| cx.emit(PlannedEvent::Answered(answer.clone()))))
+        Button::new(id, label).on_click(cx.listener(move |_, _, _, cx| cx.emit(PlannedEvent::Answered(answer.clone()))))
     }
 
     /// Things that the hub notices, on a surface in the color of how much they matter.
@@ -153,11 +152,12 @@ impl Planned {
                 .child(icon.size(px(14.)).text_color(c.text_secondary))
                 .child(words)
         });
+        // In the place of the warnings, which come and go.
         let sections = [
+            ("quiet", quiet),
             ("warnings", self.notices((Icon::Warning, "Warnings", c.waiting_text), &warnings, cx)),
             ("info", self.notices((Icon::Info, "Info", c.text_secondary), &info, cx)),
             ("resolved", self.notices((Icon::Success, "Resolved", c.added), &settled, cx)),
-            ("quiet", quiet),
         ];
         let sections = sections.into_iter().map(|(id, section)| smooth(id).in_gap(px(8.)).children(section));
         div().flex().flex_col().gap(px(8.)).children(sections.collect::<Vec<_>>()).into_any_element()
@@ -169,7 +169,7 @@ impl Render for Planned {
         let style = cx.style();
         let c = style.colors.clone();
         let Some(WaitsFor::Preview { summary, details, reaches, .. }) = self.call.waits_for.clone() else {
-            return div();
+            return div().into_any_element();
         };
         let is_outdated = self.preview.is_outdated;
         let radius = style.metrics.card_radius;
@@ -237,6 +237,7 @@ impl Render for Planned {
             .child(changed_things(&self.preview.things, self.preview.more, cx))
             .child(self.consequences(cx));
         div()
+            .id("preview")
             .relative()
             .rounded(radius)
             .child(paper(radius))
@@ -252,5 +253,6 @@ impl Render for Planned {
             .child(smooth("caution").in_gap(px(14.)).children(caution))
             .child(buttons)
             .child(smooth("exactly").in_gap(px(14.)).children(exactly))
+            .into_any_element()
     }
 }

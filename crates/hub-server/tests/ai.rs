@@ -28,8 +28,8 @@ use hub_client::{
             Absence, AiEvent, AiModel, AiPart, AiProtocol, AiProvider, AiSettings, Answer, AnswerPart, Area, Autonomy,
             AutonomySettings, Computer, Content, ConversationChange, ConversationDetails, ConversationKind,
             ConversationState, EntryBody, Freedom, HouseholdAutonomy, Idea, IdeaOutcome, Instead, NOT_NOW,
-            NewConversation, NewMessage, NewTask, Preview, Schedule, ScheduleChange, SkillGoBack, SkillName, WaitsFor, Watch,
-            When, computer::CommandState,
+            NewConversation, NewMessage, NewTask, Preview, Schedule, ScheduleChange, SkillGoBack, SkillName, WaitsFor,
+            Watch, When, computer::CommandState,
         },
         apps::{Access, Allowed},
         calendar::{Calendar, CalendarContent, CalendarDetails, EventDetails, NewCalendar},
@@ -4833,10 +4833,7 @@ async fn a_change_shows_what_it_leads_to_before_somebody_applies_it() {
     let change = move |mode: &str, database: &str, event: Uuid, days: i32, hour: i8| {
         let [start, end] = [hour, hour + 3].map(|hour| day(days).at(hour, 0, 0, 0));
         let sql = format!("update events set starts = '{start}', ends = '{end}' where id = '{event}'");
-        call(
-            "change_data",
-            json!({ "database": database, "summary": "Move it", "statements": sql, "mode": mode }),
-        )
+        call("change_data", json!({ "database": database, "summary": "Move it", "statements": sql, "mode": mode }))
     };
     let model = model(&emil, 100_000, move |seen| {
         if seen.last_is_result() {
@@ -4868,9 +4865,9 @@ async fn a_change_shows_what_it_leads_to_before_somebody_applies_it() {
     // The AI looks for a day by itself. Nobody sees anything of it, and nothing happens.
     let (soon, failed) = tells("Try it soon").await;
     assert!(!failed && soon.starts_with("Nothing was changed."), "{soon}");
-    assert!(soon.contains("It leads to:\n- Nobody can take Leo at 14:00 Dentist"), "{soon}");
+    assert!(soon.contains("It leads to:\n- Nobody can take Leo to the dentist "), "{soon}");
     let (later, _) = tells("Try it later").await;
-    assert!(later.contains("Nobody can take Leo at 14:00 Swimming on "), "{later}");
+    assert!(later.contains("Nobody can take Leo to swimming "), "{later}");
     assert_eq!(starts().await, day(4).at(13, 0, 0, 0));
     assert!(!matters().await.iter().any(|title| title.contains("Nobody")));
 
@@ -4884,15 +4881,13 @@ async fn a_change_shows_what_it_leads_to_before_somebody_applies_it() {
     let (id, preview, reaches) = shown(&waiting).unwrap();
     let [thing] = &preview.things[..] else { panic!("{preview:#?}") };
     assert_eq!((thing.kind.as_str(), thing.name.as_str(), reaches), ("event", "Client visit", None));
-    assert_eq!(titles(&preview.new), ["Nobody can take Leo at 14:00"]);
+    assert_eq!(titles(&preview.new), ["Nobody can take Leo to the dentist"]);
     assert!(preview.new[0].presses.is_empty() && !preview.is_incomplete, "{preview:#?}");
     let twelve = ai.preview(id, false).await.unwrap();
-    assert_eq!(titles(&twelve.new), ["Nobody can take Leo at 2 pm"]);
+    assert!(matches!(&twelve.new[..], [one] if one.text.contains(" at 2 pm.")), "{twelve:#?}");
     assert!(anna.ai().preview(id, true).await.is_err(), "nobody else sees it");
     let review = anna.event(review).await.unwrap();
-    anna.delete_event(review.id, &serde_json::from_value(json!({ "scope": "all" })).unwrap())
-        .await
-        .unwrap();
+    anna.delete_event(review.id, &serde_json::from_value(json!({ "scope": "all" })).unwrap()).await.unwrap();
     assert_eq!(titles(&ai.preview(id, true).await.unwrap().new), [""; 0], "Anna can take him now");
     assert!(ai.answer(id, &Answer::AllowAlways).await.is_err());
     ai.answer(id, &Answer::Deny { text: String::new() }).await.unwrap();
@@ -4918,9 +4913,12 @@ async fn a_change_shows_what_it_leads_to_before_somebody_applies_it() {
     event.details.when = serde_json::from_value(json!({ "type": "times", "start": day(5).at(9, 0, 0, 0),
         "end": day(5).at(10, 0, 0, 0), "time_zone": hub_client::time_zone() }))
     .unwrap();
-    emil.change_event(visit, &serde_json::from_value(json!({ "version": event.version, "scope": "all", "details": event.details })).unwrap())
-        .await
-        .unwrap();
+    emil.change_event(
+        visit,
+        &serde_json::from_value(json!({ "version": event.version, "scope": "all", "details": event.details })).unwrap(),
+    )
+    .await
+    .unwrap();
     assert!(ai.preview(id, true).await.unwrap().is_outdated);
     ai.answer(id, &Answer::AllowOnce).await.unwrap();
     let (said, failed) = results(&until_idle(&ai, chat).await).pop().unwrap();

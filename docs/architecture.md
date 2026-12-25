@@ -408,7 +408,7 @@ A preview shows what a change leads to before anybody makes it: move the dentist
 - **What it leads to** is the difference between what the hub notices with the changes and without them (`Notices::difference`). It looks at today and at the days that the changes are about. A feature that works something out ahead of time says so in `Lookout::look_ahead`.
 - **For the AI,** `change_data` has three modes. With `try` it finds out by itself what an idea leads to, as often as it wants. With `preview` the person sees a card with the changes and what follows from them, and chooses Apply or Discard. The third one makes the change, and says afterwards what it led to.
 - **Always up to date.** The card asks again whenever something changes, so a warning goes away when somebody else moves their appointment. If somebody changes the same columns of the same rows, the preview cannot be applied any more, and the AI prepares a new one.
-- **Private things.** A preview is worked out for one person, from what that person may see. A warning that comes from something private is marked, and the AI does not hear of it in a place where others read along.
+- **Private things.** A preview is worked out for one person, from what that person may see. A warning that comes from something private is marked, and the AI does not hear of it in a place where others read along. The same card says who else will see the change, whenever the AI would have to ask before it makes one at once.
 
 What to keep in mind: whoever keeps in memory what they have worked out from a database adds `Preview::now()` to the key, and does not write in passing while one is shown. A task that is started on the way (`tokio::spawn`) sees the real database.
 

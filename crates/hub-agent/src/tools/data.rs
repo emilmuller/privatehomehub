@@ -228,7 +228,10 @@ impl Job for ChangeData {
     }
 
     fn title(input: &Self::Input) -> String {
-        input.summary.clone()
+        match input.mode {
+            Mode::Try => format!("Checking: {}", input.summary),
+            Mode::Now | Mode::Preview => input.summary.clone(),
+        }
     }
 
     async fn permission(work: &Work, input: &Self::Input) -> Result<Option<Request>, Failure> {

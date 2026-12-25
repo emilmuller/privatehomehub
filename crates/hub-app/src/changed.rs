@@ -9,6 +9,8 @@ use crate::{icon_of_kind, words::capital};
 
 /// Wide enough for the names that most fields have, so that what they say begins at the same place.
 const NAMES: f32 = 76.;
+/// How much is taken from the color of what is no longer true.
+const FADED: f32 = 0.4;
 
 /// Every thing with all that is different about it. `more` is how many there are besides those.
 pub fn changed_things(things: &[ChangedThing], more: usize, cx: &App) -> Div {
@@ -27,7 +29,7 @@ pub fn changed_things(things: &[ChangedThing], more: usize, cx: &App) -> Div {
                 .gap(px(10.))
                 .text_caption(&style)
                 .child(div().flex_none().min_w(px(NAMES)).text_color(c.text_tertiary).child(field.name.clone()))
-                .child(div().flex_1().min_w_0().text_color(c.text_secondary).child(marked(field, region(), c)))
+                .child(div().flex_1().min_w_0().text_color(c.text).child(marked(field, region(), c)))
         });
         div()
             .flex()
@@ -51,9 +53,8 @@ pub fn changed_things(things: &[ChangedThing], more: usize, cx: &App) -> Div {
                     .children(fields),
             )
     });
-    let more = (more > 0).then(|| {
-        div().pl(px(26.)).text_caption(&style).text_color(c.text_secondary).child(format!("And {more} more"))
-    });
+    let more = (more > 0)
+        .then(|| div().pl(px(26.)).text_caption(&style).text_color(c.text_secondary).child(format!("And {more} more")));
     div().flex().flex_col().gap(px(10.)).children(things.collect::<Vec<_>>()).children(more)
 }
 
@@ -69,7 +70,7 @@ pub fn told(field: &Field) -> String {
     }
 }
 
-/// What it said is crossed out, and what it says now stands out.
+/// What it said before is crossed out.
 fn marked(field: &Field, region: &Region, c: &Colors) -> Marked {
     let was = field.was.as_ref().map(|said| said_in(said, region)).unwrap_or_default();
     let became = field.became.as_ref().map(|said| said_in(said, region)).unwrap_or_default();
@@ -78,18 +79,13 @@ fn marked(field: &Field, region: &Region, c: &Colors) -> Marked {
         (true, true) => "Changed".into(),
         _ => format!("{was}{became}"),
     };
-    let gone = HighlightStyle {
-        color: Some(c.text_tertiary),
-        strikethrough: Some(StrikethroughStyle { thickness: px(1.), color: Some(c.text_tertiary) }),
-        ..HighlightStyle::default()
-    };
-    let new = HighlightStyle { color: Some(c.text), ..HighlightStyle::default() };
+    // Faded instead of in another color, because colors that let something through would be mixed.
+    let old = |line| HighlightStyle { fade_out: Some(FADED), strikethrough: line, ..HighlightStyle::default() };
+    let line = StrikethroughStyle { thickness: px(1.), color: Some(c.text_tertiary) };
     let mut looks = Vec::new();
     if !was.is_empty() {
-        looks.push((0..was.len(), gone));
-    }
-    if !became.is_empty() {
-        looks.push((text.len() - became.len()..text.len(), new));
+        looks.push((0..was.len(), old(Some(line))));
+        looks.push((was.len()..text.len() - became.len(), old(None)));
     }
     Marked::new(text).with_highlights(looks)
 }

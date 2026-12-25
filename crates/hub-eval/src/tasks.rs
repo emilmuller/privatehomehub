@@ -283,7 +283,7 @@ async fn looks_before_it_moves(world: &mut World) -> anyhow::Result<()> {
     let with = async |who: &Session, audience, title: &str, when, person| {
         let event = event_details(who, audience, title, "", when).await?;
         let people = vec![Participant { person, reply: Reply::Yes }];
-        who.add_event(&EventDetails { people, ..event }).await
+        anyhow::Ok(who.add_event(&EventDetails { people, ..event }).await?)
     };
     with(&world.emil, Audience::Private, "Physio", at((9, 0), (10, 0)), emil).await?;
     with(&world.emil, Audience::Home, "Judo with Leo", at((14, 30), (16, 0)), leo).await?;
