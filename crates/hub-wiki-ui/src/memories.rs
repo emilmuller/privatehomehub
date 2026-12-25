@@ -6,7 +6,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Entity, ScrollAnchor, ScrollHandle, SharedString, Subscription, Window, div, px};
 use hub_app::{
-    Account, Loaded, every_minute, failure, on_change, online, show, thing,
+    Account, Loaded, every_minute, failure, on_change, online,
     words::{ago, capital},
 };
 use hub_client::protocol::{
@@ -19,7 +19,7 @@ use hub_ui::{
 };
 use uuid::Uuid;
 
-use crate::source::short;
+use crate::source::{said, short};
 
 /// What the hub sends at once.
 const AT_ONCE: usize = 50;
@@ -180,13 +180,9 @@ impl Memories {
             about.push(format!("Used in {}", memo.pages.join(", ")));
         }
         let has_quote = !memo.quote.is_empty() && memo.quote != memo.text;
-        let origin = memo.talk.map(|talk| {
-            let key = format!("{}:{talk}", if memo.is_chat { "messages" } else { "assistant" });
-            Button::icon_only(("origin", id.as_u64_pair().1), Icon::Comment, "Open chat").on_click(move |_, _, cx| {
-                if let Some(talk) = thing(&key, cx) {
-                    show(talk, cx);
-                }
-            })
+        let origin = memo.talk.and_then(|talk| said(talk, memo.message, memo.is_chat, cx)).map(|go| {
+            Button::icon_only(("origin", id.as_u64_pair().1), Icon::Comment, "Open chat")
+                .on_click(move |_, window, cx| go(window, cx))
         });
         let is_chosen = self.chosen == Some(id);
         div()

@@ -67,7 +67,7 @@ impl WayIn {
             Self::Code => "PIN",
             Self::Passkey => "Passkey",
             Self::Password => "Password",
-            Self::Open => "No password",
+            Self::Open => "Stay signed in",
         }
     }
 
