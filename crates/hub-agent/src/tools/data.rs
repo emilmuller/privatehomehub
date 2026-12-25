@@ -11,7 +11,7 @@ use hub_home::{
 };
 use hub_protocol::ai::Area;
 use schemars::JsonSchema;
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 use sqlx::{AssertSqlSafe, Connection};
 
 use super::{Failure, Job, Output, Place, Request, Work, first_words, sharing};
@@ -145,8 +145,25 @@ pub struct ChangeInput {
     database: Place,
     /// What this does, in a few words the person understands, such as "Add a book to the reading list".
     summary: String,
-    /// PostgreSQL statements, one per item, without BEGIN or COMMIT. Either all of them take effect or none.
+    /// PostgreSQL statements with a semicolon after each, without BEGIN or COMMIT. Either all of them take effect or none.
+    #[serde(deserialize_with = "statements")]
+    #[schemars(with = "String")]
     statements: Vec<String>,
+}
+
+/// One text, because models make more mistakes with quotation marks in a list of texts. A list works as well.
+fn statements<'de, D: Deserializer<'de>>(input: D) -> Result<Vec<String>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Written {
+        Script(String),
+        List(Vec<String>),
+    }
+    let written = match Written::deserialize(input)? {
+        Written::Script(script) => vec![script],
+        Written::List(list) => list,
+    };
+    Ok(written.iter().flat_map(|part| sql::split(part)).map(Into::into).collect())
 }
 
 pub struct ChangeData;
@@ -231,6 +248,14 @@ async fn change(work: &Work, place: Place, statements: &[String]) -> Result<Vec<
         let too_much =
             || Trouble::Other("Nothing was changed. This is too much at once to do without being asked".into());
         let recorded = recording.end(&mut tx).await?.ok_or_else(too_much)?;
+        if !work.may_replace()
+            && let Some(what) = recorded.replaces(&work.recorded().await?)
+        {
+            return Err(Trouble::Other(format!(
+                "Nothing was changed. People have entered {what} themselves, and nobody has asked for this. You can add \
+                 things and fill in what is empty. Do without, or make it a part of what you suggest."
+            )));
+        }
         if recorded != Recorded::default() {
             work.can_go_back(Back::Rows { place, recorded }).await?;
         }

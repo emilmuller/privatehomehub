@@ -210,6 +210,11 @@ impl Job for SendMessage {
     const CHANGES: bool = true;
     const UNASKED: Option<Area> = Some(Area::Messages);
 
+    fn cannot_undo(_: &Work, input: &Self::Input) -> Option<String> {
+        let why = "They see what you suggest or report anyway, so a message is only for a question with answer";
+        input.answer.is_none().then(|| why.into())
+    }
+
     fn title(input: &Self::Input) -> String {
         let does = if input.answer.is_some() { "Asking" } else { "Telling" };
         format!("{does} {}: {}", input.to, first_words(&input.text, 80))
