@@ -322,7 +322,7 @@ async fn people_take_turns() {
 
     // Who did what.
     let chores = below(&look(&emil, screen).await, "Lists")[0].press.clone();
-    let Some(Act::Set(mut state)) = chores else { panic!("{chores:?}") };
+    let Some(Act::Set { to: mut state, .. }) = chores else { panic!("{chores:?}") };
     state.insert("past".into(), json!(true));
     let past = emil.screen(screen, &Touch { state, ..Touch::default() }).await.unwrap();
     assert_eq!(
