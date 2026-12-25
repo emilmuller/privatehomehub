@@ -420,11 +420,11 @@ async fn data(account: &Account, secrecy: &Secrecy, open: &Open) -> anyhow::Resu
     let (home, own) = tokio::join!(tables(&account.home), tables(&account.private));
     let of_groups = of_groups(account, secrecy, &home).await?;
     let (same, own) = beside(&home, own);
-    shared.push(("Tables in home".to_owned(), map(home)));
+    shared.push(("Tables in home".to_owned(), map(home, IN_MIND)));
     shared.push(("Screens in everyone's app".to_owned(), screens(&account.home).await));
     let mut of_the_person = if private {
         vec![
-            (PRIVATE_TABLES.to_owned(), format!("The same as in home: {same}. Others:\n\n{}", map(own))),
+            (PRIVATE_TABLES.to_owned(), format!("The same as in home: {same}. Others:\n\n{}", map(own, IN_MIND))),
             ("Screens only this person has".to_owned(), screens(&account.private).await),
         ]
     } else {
@@ -457,7 +457,7 @@ async fn of_groups(account: &Account, secrecy: &Secrecy, home: &[String]) -> any
         let (name, space) = (names.of(audience), account.space(audience).await?);
         let (tables, screens) = tokio::join!(tables(&space), screens(&space));
         let (same, own) = beside(home, tables);
-        let others = if own.is_empty() { String::new() } else { format!(" Others:\n\n{}", map(own)) };
+        let others = if own.is_empty() { String::new() } else { format!(" Others:\n\n{}", map(own, IN_MIND)) };
         topics.push((tables_in(&name), format!("The same as in home: {same}.{others}")));
         if screens != NONE {
             topics.push((format!("Screens in {name}"), screens));
@@ -480,11 +480,13 @@ pub async fn groups(account: &Account) -> anyhow::Result<String> {
     Ok(if text.is_empty() { "This person is in no group yet.".into() } else { text })
 }
 
-/// The shape of a database, which saves the AI from looking first. When it gets long, the longest tables are shortened
-/// first, so that what people had it make stays in full next to the big tables of the hub. Without the number of rows,
-/// because this is only sent again when it changes.
-pub fn map(mut tables: Vec<String>) -> String {
-    const IN_FULL: usize = 9_000;
+/// How much of a database the AI has in mind from the moment it can use it.
+const IN_MIND: usize = 4_500;
+
+/// The shape of a database, which saves the AI from looking first. When it gets longer than `most`, the longest tables are
+/// shortened first, so that what people had it make stays in full next to the big tables of the hub. Without the number of
+/// rows, because this is only sent again when it changes.
+pub fn map(mut tables: Vec<String>, most: usize) -> String {
     let own = tables.extract_if(.., |table| OWN_BOOKS.contains(&name_of(table))).collect::<Vec<_>>();
     let own = match own.is_empty() {
         true => String::new(),
@@ -497,23 +499,27 @@ pub fn map(mut tables: Vec<String>) -> String {
         return format!("{NONE}{own}");
     }
     let mut length: usize = tables.iter().map(|table| table.len() + 1).sum();
-    if length <= IN_FULL {
+    if length <= most {
         return tables.join("\n\n") + &own;
     }
+    let full = tables.clone();
     let mut longest: Vec<usize> = (0..tables.len()).collect();
-    longest.sort_by_key(|at| std::cmp::Reverse(tables[*at].len()));
-    for at in longest {
-        if length <= IN_FULL {
-            break;
-        }
-        let brief = names_only(&tables[at]);
-        if brief.len() < tables[at].len() {
-            length = length - tables[at].len() + brief.len();
-            tables[at] = brief;
+    longest.sort_by_key(|at| std::cmp::Reverse(full[*at].len()));
+    for shorter in [names_only, purpose_only] {
+        for &at in &longest {
+            if length <= most {
+                break;
+            }
+            let brief = shorter(&full[at]);
+            if brief.len() < tables[at].len() {
+                length = length - tables[at].len() + brief.len();
+                tables[at] = brief;
+            }
         }
     }
-    let note = "Tables with [names] of columns are shortened. describe_data shows them in full if you name them.";
-    format!("{note}\n\n{}{own}", short(tables, IN_FULL))
+    let note = "Tables with only the [names] of their columns or without any are shortened. describe_data shows them in \
+                full if you name them.";
+    format!("{note}\n\n{}{own}", short(tables, most))
 }
 
 /// Tables that the hub looks after by itself. Knowing that they are there is enough.
@@ -538,6 +544,12 @@ fn names_only(table: &str) -> String {
         .filter_map(|line| line.trim().split(' ').next())
         .filter(|word| word.chars().all(|c| c.is_lowercase() || c.is_numeric() || c == '_'));
     format!("{name} [{}]", columns.collect::<Vec<_>>().join(", "))
+}
+
+/// Only what a table is for, in one sentence.
+fn purpose_only(table: &str) -> String {
+    let line = table.lines().next().unwrap_or_default();
+    line.split_once(". ").map_or_else(|| line.to_owned(), |(first, _)| format!("{first}."))
 }
 
 async fn tables(space: &Space) -> Vec<String> {
@@ -952,13 +964,13 @@ mod tests {
             let columns: String = (0..columns).map(|at| format!("\n  c{at} text not null -- What it is for")).collect();
             format!("{name}: For {name}. With more to say.{columns}\n  PRIMARY KEY (c0)")
         };
-        let few = map(vec![table("big", 20), table("groceries", 2)]);
+        let few = map(vec![table("big", 20), table("groceries", 2)], 9000);
         assert!(few.contains("big: For big. With more to say.\n  c0 text"), "{few}");
-        let many = map(vec![table("big", 400), table("groceries", 2), table("huge", 500)]);
+        let many = map(vec![table("big", 400), table("groceries", 2), table("huge", 500)], 9000);
         assert!(many.contains("huge: For huge. With more to say. [c0, c1, c2,"), "{many}");
         assert!(many.contains("groceries: For groceries. With more to say.\n  c0 text not null"), "{many}");
         assert!(many.len() <= 12_200 && !many.contains("PRIMARY KEY (c0)]"), "{many}");
-        assert_eq!(map(Vec::new()), "None yet.");
+        assert_eq!(map(Vec::new(), 9000), "None yet.");
     }
 
     fn entry(minutes: i64, body: Body) -> Entry {

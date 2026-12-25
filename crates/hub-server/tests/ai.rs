@@ -1191,7 +1191,7 @@ async fn it_does_by_itself_only_what_can_be_undone() {
             _ if all.contains("Anna needs a list") => match results.len() {
                 0 => add("home", BAGS),
                 1 => add("private", "insert into entities (kind, name) values ('list', 'Presents')"),
-                2 => call("use_hub", json!({ "action": "people.add", "input": { "name": "Somebody new" } })),
+                2 => call("use_people", json!({ "action": "people.add", "input": { "name": "Somebody new" } })),
                 _ => call("report", json!({ "title": "My own list", "text": "It is for the presents." })),
             },
             _ => say("Done."),
@@ -1389,6 +1389,60 @@ async fn a_first_message_is_small() {
     let is_same = |(one, other): &(&Value, &Value)| one == other;
     let same = first.messages().iter().zip(next.messages()).take_while(is_same).count();
     assert_eq!(same, 2, "the instructions and the background");
+    hub.running.stop().await.unwrap();
+}
+
+/// Everything that comes with more tools is new to the provider, which charges the most for that. Prints what each group
+/// adds, which `cargo test -- --nocapture` shows.
+#[tokio::test]
+async fn opening_tools_adds_little() {
+    /// In characters.
+    const MOST: usize = 14_000;
+    let hub = TestHub::start().await;
+    let (emil, _) = family(&hub).await;
+    let model = model(&emil, 100_000, |seen| match seen.last() {
+        last if last.contains("Open ") => {
+            let wanted = last.split("Open ").nth(1).unwrap().split_whitespace().next().unwrap().to_owned();
+            call("open_tools", json!({ "groups": [wanted] }))
+        }
+        _ => say("Done."),
+    })
+    .await;
+    let ai = emil.ai();
+    let id = new_chat(&ai).await;
+    ai.say(id, "hello").await.unwrap();
+    until_idle(&ai, id).await;
+    let parts = |seen: &Seen| -> Vec<(String, usize)> {
+        let tools = seen.0["tools"].as_array().unwrap().iter();
+        let tools =
+            tools.map(|tool| (format!("Tool {}", tool["function"]["name"].as_str().unwrap()), tool.to_string().len()));
+        let background = seen.messages().into_iter().filter(|message| message["role"] != "system");
+        let sections = background.flat_map(|message| {
+            let text = Seen::text(message).to_owned();
+            text.split("\n## ")
+                .skip(1)
+                .map(|part| (part.lines().next().unwrap().to_owned(), part.len()))
+                .collect::<Vec<_>>()
+        });
+        tools.chain(sections).collect()
+    };
+    let last = || model.seen.lock().unwrap().iter().cloned().map(Seen).rfind(|seen| !seen.is_title()).unwrap();
+    let first = last();
+    let list =
+        first.0["tools"].as_array().unwrap().iter().find(|tool| tool["function"]["name"] == "open_tools").unwrap();
+    let list = list["function"]["description"].as_str().unwrap().to_owned();
+    let groups: Vec<&str> = list.lines().filter_map(|line| line.strip_prefix("- ")?.split(':').next()).collect();
+    assert!(groups.len() > 10, "{list}");
+    let known = parts(&first);
+    for group in groups {
+        let id = new_chat(&ai).await;
+        ai.say(id, &format!("Open {group} now")).await.unwrap();
+        until_idle(&ai, id).await;
+        let added: Vec<_> = parts(&last()).into_iter().filter(|part| !known.contains(part)).collect();
+        let all: usize = added.iter().map(|(_, size)| size).sum();
+        println!("{all:>6} {group}: {added:?}");
+        assert!(all <= MOST, "{all} characters come with {group}, more than {MOST}");
+    }
     hub.running.stop().await.unwrap();
 }
 
@@ -1665,8 +1719,8 @@ async fn it_opens_the_tools_it_needs() {
     until_idle(&ai, id).await;
     let (before, after) = (known(0), known(1));
     let has = |tools: &[String], name: &str| tools.iter().any(|tool| tool == name);
-    assert!(has(&before, "search") && !has(&before, "save_screen") && !has(&before, "use_hub"), "{before:?}");
-    assert!(has(&after, "save_screen") && has(&after, "browse_files") && !has(&after, "use_hub"), "{after:?}");
+    assert!(has(&before, "search") && !has(&before, "save_screen") && !has(&before, "use_app"), "{before:?}");
+    assert!(has(&after, "save_screen") && has(&after, "browse_files") && !has(&after, "use_app"), "{after:?}");
 
     // They stay, and what does not exist is said.
     ai.say(id, "open_everything").await.unwrap();
@@ -2644,8 +2698,15 @@ async fn it_builds_a_screen_that_everybody_has_at_once() {
                 json!({ "database": "home", "summary": "A shopping list",
                     "statements": [made, "comment on table shopping is 'What to buy'"] }),
             ),
-            (_, 1) => call("save_screen", save("const view = () => [list([{ titel: 'x' }]), nope()]".into(), json!([]))),
-            (_, 2) => call("save_screen", save(example(1), json!([{ "action": "add", "input": { "name": "It's milk" } }]))),
+            (_, 1) => call("save_screen", save(example(1) + "\nnope();", json!([]))),
+            // What did not work only has to be corrected, and not written again.
+            (_, 2) => {
+                let trials = json!([{ "action": "add", "input": { "name": "It's milk" } }]);
+                let mut corrected = save(String::new(), trials);
+                corrected.as_object_mut().unwrap().remove("code");
+                corrected["edits"] = json!([{ "old": "\nnope();", "new": "" }]);
+                call("save_screen", corrected)
+            }
             _ => say("There it is"),
         }
     })
@@ -2766,7 +2827,7 @@ async fn it_changes_the_app_and_whatever_breaks_is_rolled_back() {
             1 => save("Driver", "home", example(2)),
             2 => change("alter table drives drop column who"),
             3 => save("Ticker", "home", "const rules = { when: ['drives'], run() { sql`insert into entities (kind, name) values ('tick', 'x')`; } };".into()),
-            4 => call("use_hub", json!({ "what": "Hiding posts", "action": "app.change",
+            4 => call("use_app", json!({ "what": "Hiding posts", "action": "app.change",
                 "input": { "pages": { "posts": { "hidden": true } }, "for_everyone": true } })),
             _ => say("There it is"),
         }
@@ -3485,7 +3546,8 @@ async fn it_does_what_people_do_in_the_app_and_no_more() {
             let mut read = serde_json::Deserializer::from_str(rest).into_iter::<Value>();
             read.next()?.ok()
         }) {
-            Some(input) => call("use_hub", input),
+            // Each of these tools does what is in the others, too.
+            Some(input) => call("use_people", input),
             None => say("All right."),
         },
     })
@@ -4192,7 +4254,7 @@ async fn it_does_with_a_mailbox_only_what_its_owner_allows() {
         assert!(failed && said.contains("emil@post.example is set to “Read”"), "{said}");
     }
     let more = json!({ "action": "mail.mailboxes.change", "input": { "id": own.id, "access": "send" } });
-    assert!(uses(&emil, "use_hub", more).await.1);
+    assert!(uses(&emil, "use_mailboxes", more).await.1);
     assert!(emil.mail_drafts().await.unwrap().is_empty() && inbox(&emil, 2).await.len() == 2);
 
     // Organize: it files and writes, and nothing goes out. Nobody is asked about something that cannot happen.
@@ -4354,6 +4416,71 @@ async fn next(session: &Session, id: Uuid, tool: &str, with: Value) -> Result<(S
     }
 }
 
+/// Adding an event takes one call and no SQL, and so does moving one time of something that repeats.
+#[tokio::test(flavor = "multi_thread")]
+async fn it_adds_changes_and_deletes_events() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    model(&emil, 100_000, |seen| match seen.last() {
+        _ if seen.last_is_result() || seen.is_title() => say("Done."),
+        last => wanted(&last).unwrap_or_else(|| say("All right.")),
+    })
+    .await;
+    let calendars = emil.calendars().await.unwrap();
+    let family = calendars.iter().find(|calendar| calendar.details.name == "Family").unwrap().id;
+    let save = async |with: Value| uses(&emil, "save_event", with).await;
+
+    // Without a calendar it hears which there are.
+    let (text, failed) = save(json!({ "title": "Swimming", "start": "2026-01-06T16:00" })).await;
+    assert!(failed && text.contains("“Family” in home") && text.contains("“Personal” in private"), "{text}");
+    assert!(!text.contains("Birthdays"), "nobody can put events there: {text}");
+
+    let swimming = json!({
+        "calendar": "family", "title": "Swimming", "start": "2026-01-06T16:00", "repeat": "FREQ=WEEKLY;BYDAY=TU",
+        "location": "Pool", "people": ["Anna"], "reminders": [30],
+    });
+    let mut only_tried = swimming.clone();
+    only_tried["mode"] = json!("try");
+    let (text, failed) = save(only_tried).await;
+    assert!(!failed && text.contains("Nothing was changed") && text.contains("Every Tuesday"), "{text}");
+    assert_eq!(anna.search_events("Swimming").await.unwrap(), []);
+    let (text, failed) = save(swimming).await;
+    assert!(!failed && text.contains("Tuesday 6 January 2026, 16:00–17:00\nEvery Tuesday\nCalendar: Family"), "{text}");
+    let event = anna.search_events("Swimming").await.unwrap().remove(0);
+    let anna_there = Participant { person: anna.me().await.unwrap().person.id, reply: Reply::Waiting };
+    assert_eq!((event.details.calendar, &event.details.people), (family, &vec![anna_there]));
+    assert_eq!((event.details.location.as_str(), &event.details.reminders), ("Pool", &vec![30]));
+    assert!(text.contains(&event.id.to_string()), "{text}");
+    assert_eq!(event.created_by, Some(emil.me().await.unwrap().person.id));
+
+    // One time is later, and another one does not happen. The rest stays.
+    let later = json!({ "id": event.id, "occurrence": "2026-01-13T16:00", "start": "2026-01-13T18:00" });
+    let (text, failed) = save(later).await;
+    assert!(!failed && text.contains("Tuesday 13 January 2026, 18:00–19:00"), "{text}");
+    let no_20 = json!({ "id": event.id, "title": "Swimming", "occurrence": "2026-01-20T16:00" });
+    let (text, failed) = uses(&emil, "delete_event", no_20).await;
+    assert!(!failed && text.contains("Deleted"), "{text}");
+    let (text, failed) = save(json!({ "id": event.id, "title": "Swimming lessons" })).await;
+    assert!(!failed, "{text}");
+    let days = json!({ "database": "home", "from": "2026-01-01", "until": "2026-01-31", "text": "Swimming" });
+    let (text, _) = uses(&emil, "agenda", days).await;
+    let times = |start: &str| text.lines().filter(|line| line.starts_with(&format!("- {start}–"))).count();
+    assert_eq!((times("16:00"), times("18:00")), (2, 1), "{text}");
+
+    // It goes to others only in their calendar, and what is wrong is said.
+    let personal = json!({ "id": event.id, "calendar": "Personal" });
+    let (text, failed) = save(personal).await;
+    assert!(failed && text.contains("Other people see that calendar"), "{text}");
+    let (text, failed) = save(json!({ "id": event.id, "start": "2026-01-06T16:00Z" })).await;
+    assert!(failed && text.contains("without a time zone"), "{text}");
+
+    let all = json!({ "id": event.id, "title": "Swimming lessons" });
+    let (text, failed) = uses(&emil, "delete_event", all).await;
+    assert!(!failed, "{text}");
+    assert_eq!(anna.search_events("Swimming").await.unwrap(), []);
+    hub.running.stop().await.unwrap();
+}
+
 /// The assistant writes down what the parents should know about a child, where the child and everyone else cannot see it.
 #[tokio::test(flavor = "multi_thread")]
 async fn details_about_a_child_stay_with_its_parents() {
@@ -4371,7 +4498,7 @@ async fn details_about_a_child_stay_with_its_parents() {
 
     let chat = new_chat(&emil.ai()).await;
     let number = deed("facts.add", fact("Anna", "Personal number", NUMBER));
-    let (text, failed) = next(&emil, chat, "use_hub", number).await.unwrap();
+    let (text, failed) = next(&emil, chat, "use_people", number).await.unwrap();
     assert!(!failed, "{text}");
     let known = anna.facts(child).await.unwrap();
     let group = anna.circles().await.unwrap().remove(0);
@@ -4380,22 +4507,25 @@ async fn details_about_a_child_stay_with_its_parents() {
 
     // Both parents can go on with it, and everybody else only hears of it after a yes.
     let allergy = deed("facts.add", fact("Anna", "Allergy", "Nuts"));
-    let (text, failed) = next(&emil, chat, "use_hub", allergy).await.unwrap();
+    let (text, failed) = next(&emil, chat, "use_people", allergy).await.unwrap();
     assert!(!failed, "{text}");
     for audience in ["home", "Leo"] {
-        next(&emil, chat, "use_hub", deed("facts.add", fact(audience, "Allergy", "Nuts"))).await.unwrap_err();
+        next(&emil, chat, "use_people", deed("facts.add", fact(audience, "Allergy", "Nuts"))).await.unwrap_err();
     }
     let annas = new_chat(&anna.ai()).await;
-    let (text, _) = next(&anna, annas, "use_hub", deed("facts.list", json!({ "person": child }))).await.unwrap();
+    let (text, _) = next(&anna, annas, "use_people", deed("facts.list", json!({ "person": child }))).await.unwrap();
     assert!(text.contains(NUMBER) && text.contains("Nuts"), "{text}");
-    let mut changed = fact("Emil", "Personal number", NUMBER);
-    changed["id"] = json!(known[0].id);
-    next(&anna, annas, "use_hub", deed("facts.change", changed.clone())).await.unwrap();
+    // What the assistant leaves out stays.
+    let mut changed = json!({ "id": known[0].id, "audience": "Emil", "category": "Papers" });
+    let (text, failed) = next(&anna, annas, "use_people", deed("facts.change", changed.clone())).await.unwrap();
+    assert!(!failed, "{text}");
+    let changed_fact = Fact { category: "Papers".into(), ..known[0].clone() };
+    assert_eq!(emil.fact(known[0].id).await.unwrap(), changed_fact);
     changed["audience"] = json!("home");
-    next(&anna, annas, "use_hub", deed("facts.change", changed)).await.unwrap_err();
+    next(&anna, annas, "use_people", deed("facts.change", changed)).await.unwrap_err();
     // Keeping it to oneself takes no permission.
     let own = deed("facts.add", fact("private", "Shoe size", "34"));
-    next(&anna, annas, "use_hub", own).await.unwrap();
+    next(&anna, annas, "use_people", own).await.unwrap();
     assert_eq!((anna.facts(child).await.unwrap().len(), emil.facts(child).await.unwrap().len()), (3, 2));
 
     // Leo cannot tell that there is something, although it is about them.
@@ -4405,7 +4535,7 @@ async fn details_about_a_child_stay_with_its_parents() {
     let taken = Fact { audience: Audience::Home, ..known[0].clone() };
     leo.save_fact(&Fact { value: "Mine".into(), ..taken }).await.unwrap();
     assert!(anna.facts(child).await.unwrap().contains(&known[0]), "what others write with its id changes nothing");
-    let (text, _) = uses(&leo, "use_hub", deed("facts.list", json!({ "person": child }))).await;
+    let (text, _) = uses(&leo, "use_people", deed("facts.list", json!({ "person": child }))).await;
     assert!(!text.contains(NUMBER) && !text.contains("Nuts"), "{text}");
     tokio::time::sleep(Duration::from_secs(3)).await;
     let find = Find { text: "zanzibarista".into(), most: 10, ..Find::default() };
@@ -4441,7 +4571,7 @@ async fn showing_something_to_more_people_takes_a_yes() {
     };
     for audience in ["home", "Anna"] {
         let chat = new_chat(&emil.ai()).await;
-        next(&emil, chat, "use_hub", show(audience)).await.unwrap_err();
+        next(&emil, chat, "use_sharing", show(audience)).await.unwrap_err();
         assert_eq!(refusal(anna.sharing(CALENDARS, &id).await.unwrap_err()), ProblemCode::NotFound);
     }
 
@@ -4449,7 +4579,7 @@ async fn showing_something_to_more_people_takes_a_yes() {
     emil.show_to(CALENDARS, &id, Audience::Home).await.unwrap();
     for (audience, expected) in [("home", Audience::Home), ("private", Audience::Private)] {
         let chat = new_chat(&emil.ai()).await;
-        let (text, failed) = next(&emil, chat, "use_hub", show(audience)).await.unwrap();
+        let (text, failed) = next(&emil, chat, "use_sharing", show(audience)).await.unwrap();
         assert!(!failed, "{text}");
         assert_eq!(emil.sharing(CALENDARS, &id).await.unwrap().audience, expected);
     }
@@ -4459,12 +4589,12 @@ async fn showing_something_to_more_people_takes_a_yes() {
     let chat = new_chat(&emil.ai()).await;
     let size = json!({ "audience": "private", "about": me, "name": "Shoe size", "value": "44", "category": "Sizes" });
     let add = json!({ "what": "Add it", "action": "facts.add", "input": size });
-    next(&emil, chat, "use_hub", add).await.unwrap();
+    next(&emil, chat, "use_people", add).await.unwrap();
     let mut known = json!(emil.facts(me).await.unwrap()[0]);
     known["audience"] = json!("home");
     let change = json!({ "what": "Show it", "action": "facts.change", "input": known });
     let chat = new_chat(&emil.ai()).await;
-    next(&emil, chat, "use_hub", change).await.unwrap_err();
+    next(&emil, chat, "use_people", change).await.unwrap_err();
     assert_eq!(anna.facts(me).await.unwrap(), []);
     hub.running.stop().await.unwrap();
 }
@@ -4620,6 +4750,7 @@ async fn others_see_what_somebody_asked_for_and_nothing_else() {
         deed("facts.add", json!({ "audience": place, "about": about, "name": "Shoe size", "value": WORD }))
     };
     let write = json!({ "to": "Anna", "text": format!("Emil works on {WORD}") });
+    let event = |calendar: &str| json!({ "calendar": calendar, "title": WORD, "start": "2026-01-06T16:00" });
 
     let chat = new_chat(&emil.ai()).await;
     emil.ai().say(chat, &format!("My new customer is called {WORD}")).await.unwrap();
@@ -4628,10 +4759,11 @@ async fn others_see_what_somebody_asked_for_and_nothing_else() {
     let shared = [
         ("change_data", row("home")),
         ("change_data", row("Anna")),
-        ("use_hub", calendar("home")),
-        ("use_hub", fact("home", me)),
-        ("use_hub", fact("Anna", child)),
-        ("use_hub", deed("people.add", json!({ "name": WORD }))),
+        ("use_calendars", calendar("home")),
+        ("use_people", fact("home", me)),
+        ("use_people", fact("Anna", child)),
+        ("use_people", deed("people.add", json!({ "name": WORD }))),
+        ("save_event", event("Family")),
         ("send_message", write.clone()),
     ];
     for (tool, with) in &shared {
@@ -4639,9 +4771,12 @@ async fn others_see_what_somebody_asked_for_and_nothing_else() {
     }
     // What stays with him needs no yes. In a chat of its own, because one that knows private things always asks.
     let own = new_chat(&emil.ai()).await;
-    for (tool, with) in
-        [("change_data", row("private")), ("use_hub", calendar("private")), ("use_hub", fact("private", me))]
-    {
+    for (tool, with) in [
+        ("change_data", row("private")),
+        ("use_calendars", calendar("private")),
+        ("use_people", fact("private", me)),
+        ("save_event", event("Personal")),
+    ] {
         let (text, failed) = next(&emil, own, tool, with).await.unwrap();
         assert!(!failed, "{text}");
     }
@@ -4657,10 +4792,10 @@ async fn others_see_what_somebody_asked_for_and_nothing_else() {
 
     // What it knows of a child may go to whoever looks after the child, and a question may go to anybody at home.
     answers("child");
-    let (text, failed) = next(&emil, chat, "use_hub", fact("Anna", child)).await.unwrap();
+    let (text, failed) = next(&emil, chat, "use_people", fact("Anna", child)).await.unwrap();
     assert!(!failed, "{text}");
     for (tool, with) in
-        [("use_hub", fact("home", child)), ("use_hub", fact("Leo", child)), ("send_message", write.clone())]
+        [("use_people", fact("home", child)), ("use_people", fact("Leo", child)), ("send_message", write.clone())]
     {
         assert!(next(&emil, chat, tool, with.clone()).await.is_err(), "{tool} {with}");
     }
@@ -4853,9 +4988,10 @@ async fn a_word_from_an_email_reaches_nobody_else() {
             }),
         ),
         ("change_schedule", json!({ "id": Uuid::nil(), "only_when_changed": { "page": page } })),
-        ("use_hub", deed("people.add", json!({ "name": WORD }))),
-        ("use_hub", deed("calendars.add", json!({ "audience": "home", "name": WORD, "color": "#3F7AE0" }))),
-        ("use_hub", deed("assistant.rename", json!({ "name": WORD }))),
+        ("use_people", deed("people.add", json!({ "name": WORD }))),
+        ("use_calendars", deed("calendars.add", json!({ "audience": "home", "name": WORD, "color": "#3F7AE0" }))),
+        ("use_app", deed("assistant.rename", json!({ "name": WORD }))),
+        ("save_event", json!({ "calendar": "Family", "title": WORD, "start": "2026-01-06" })),
         ("write_mail", json!({ "to": ["mallory@x.example"], "subject": WORD, "text": WORD })),
         ("set_automatic_reply", json!({ "text": WORD, "also_strangers": true })),
     ];
@@ -5490,7 +5626,7 @@ async fn it_works_with_the_mail_of_one_person_and_sends_only_what_they_saw() {
         others: Vec::new(),
         is_whole_home: true,
     };
-    for tool in ["browse_mail", "read_mail", "use_hub", "send_mail"] {
+    for tool in ["browse_mail", "read_mail", "use_mailboxes", "send_mail"] {
         let with = json!({ "id": dinner.id, "what": "x", "action": "mail.drafts" });
         let text = format!("Hubert, USE {}", json!({ "tool": tool, "with": with }));
         let said = vec![said_by_emil(&text)];
