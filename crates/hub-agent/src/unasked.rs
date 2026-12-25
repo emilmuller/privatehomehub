@@ -43,6 +43,8 @@ pub enum Back {
     Draft { id: Uuid },
     Mail { changes: Vec<ChangeThreads> },
     MailRule { id: Uuid },
+    /// Out of the calendar again. An answer that went out to somebody is not undone.
+    Invitation { mail: Uuid },
     Schedule { id: Uuid },
     RenameFile { id: Uuid, name: String },
     MoveFile { id: Uuid, to: Destination },
@@ -112,7 +114,7 @@ impl Back {
             Self::RemoveAlbum { id } | Self::RenameAlbum { id, .. } => vec![*id],
             Self::AddToAlbum { album, .. } | Self::RemoveFromAlbum { album, .. } => vec![*album],
             // Nothing about the mail itself is different, and the search does not know the pages of the app.
-            Self::Mail { .. } | Self::Screen { .. } => vec![],
+            Self::Mail { .. } | Self::Invitation { .. } | Self::Screen { .. } => vec![],
         }
     }
 }
@@ -270,6 +272,10 @@ async fn go_back(account: &Arc<Account>, back: Back) -> anyhow::Result<usize> {
         }
         Back::MailRule { id } => {
             let path = format!("/mail/rules/{id}");
+            ask(account, deeds::HubRequest { method: "DELETE", path, body: None }).await?;
+        }
+        Back::Invitation { mail } => {
+            let path = format!("/mail/mails/{mail}/invitation");
             ask(account, deeds::HubRequest { method: "DELETE", path, body: None }).await?;
         }
         Back::Schedule { id } => stayed = usize::from(!timer::remove(account, id).await?),

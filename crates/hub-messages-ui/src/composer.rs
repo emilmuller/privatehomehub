@@ -607,6 +607,7 @@ impl Render for Composer {
             .on_key_down(cx.listener(|this, event: &gpui_kit::KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape" && this.about.is_some() {
                     this.forget_about(window, cx);
+                    cx.stop_propagation();
                 }
             }))
             .children(self.about(cx))

@@ -22,6 +22,7 @@ use crate::{
     care::{labels_of_service, put_label},
     content::{Content, READING, Stop, bare_subject},
     digest::{Digest, Idea},
+    invitations::{keep_invite, set_aside, waits},
     looks::wants_looks,
     pictures::keep_page,
 };
@@ -38,7 +39,7 @@ pub fn word<T: Serialize>(value: T) -> String {
     serde_json::to_value(value).ok().and_then(|word| word.as_str().map(str::to_owned)).unwrap_or_default()
 }
 
-fn from_word<T: DeserializeOwned>(word: &str) -> Option<T> {
+pub fn from_word<T: DeserializeOwned>(word: &str) -> Option<T> {
     serde_json::from_value(word.into()).ok()
 }
 
@@ -182,13 +183,31 @@ struct ThreadRow {
     is_done: bool,
 }
 
-const THREAD: &str = "t.id, t.mailbox, t.subject, t.shown_at as at, t.kind, t.gist, t.to_answer, t.to_remember, \
-                      t.mails, t.unread, t.flagged, t.has_files, t.folders, t.labels, t.snoozed_until, \
-                      t.back_at is not null as is_back, t.muted, t.is_doubtful, (select id from rules where id = t.rule) as rule, \
-                      t.to_do, t.due, t.done_at is not null as is_done";
+/// Whether somebody waits to hear whether the person comes to something.
+macro_rules! is_invited {
+    () => {
+        concat!(
+            "exists (select from invitations i join mails m on m.id = i.mail where m.thread = t.id and ",
+            waits!(),
+            ")"
+        )
+    };
+}
 
+const THREAD: &str = concat!(
+    "t.id, t.mailbox, t.subject, t.shown_at as at, t.kind, t.gist, t.to_remember, t.mails, t.unread, t.flagged,
+     t.has_files, t.folders, t.labels, t.snoozed_until, t.back_at is not null as is_back, t.muted, t.is_doubtful,
+     (select id from rules where id = t.rule) as rule, t.to_do, t.due, t.done_at is not null as is_done,
+     (t.to_answer or ",
+    is_invited!(),
+    ") as to_answer"
+);
+
+/// Those that somebody has to answer.
+const WAITS: &str = concat!("(t.to_answer or ", is_invited!(), ")");
 /// Those that somebody still has to do something about.
-const HAS_TO_DO: &str = "t.to_do is not null and t.done_at is null and not t.is_doubtful";
+const HAS_TO_DO: &str =
+    concat!("(t.to_do is not null and t.done_at is null or ", is_invited!(), ") and not t.is_doubtful");
 /// What is in the inbox: what the service has there, and what came back, without what somebody has put off.
 const IN_INBOX: &str = "((t.roles @> '{inbox}' or t.back_at is not null) and t.snoozed_until is null)";
 
@@ -244,6 +263,7 @@ impl MailRow {
             has_page: self.has_page,
             is_designed: self.is_designed,
             doubts: if self.is_vouched { vec![] } else { self.doubts.0 },
+            invitation: None,
         }
     }
 }
@@ -265,8 +285,9 @@ pub struct DraftRow {
     pub by_ai: bool,
     pub remind_at: Option<SqlTimestamp>,
     pub event: Option<Json<EventDetails>>,
-    /// Who sent it with that event.
+    /// Who sent it with that event or answer.
     pub event_for: Option<Uuid>,
+    pub answer: Option<String>,
     pub changed_at: SqlTimestamp,
     /// The conversation of the mail it answers.
     pub thread: Option<Uuid>,
@@ -293,6 +314,7 @@ impl DraftRow {
             subject: self.subject.clone(),
             text: self.body.clone(),
             event: self.event.as_ref().map(|event| event.0.clone()),
+            answer: self.answer.as_deref().and_then(from_word),
         }
     }
 }
@@ -370,7 +392,7 @@ impl Store {
     }
 
     /// Whoever finds something by its id asks this before anybody sees it.
-    fn has(&self, mailbox: Uuid) -> bool {
+    pub fn has(&self, mailbox: Uuid) -> bool {
         self.only.as_ref().is_none_or(|only| only.contains(&mailbox))
     }
 
@@ -708,6 +730,7 @@ impl Store {
         .bind(searchable(&content))
         .execute(&mut *tx)
         .await?;
+        keep_invite(&mut tx, row.mailbox, mail, content.invite.as_ref()).await?;
         sqlx::query("delete from pages where mail = $1").bind(mail).execute(&mut *tx).await?;
         if let Some(page) = content.page.filter(|_| content.is_designed) {
             keep_page(&mut tx, mail, &page, true).await?;
@@ -799,7 +822,7 @@ impl Store {
         let query = format!(
             "select count(*) filter (where unread and kind = 'for_you'),
                  count(*) filter (where unread and kind = 'updates'), count(*) filter (where unread and kind = 'news'),
-                 count(*) filter (where to_answer)
+                 count(*) filter (where {WAITS})
              from threads t where {IN_INBOX} and ($1::uuid[] is null or mailbox = any($1))"
         );
         let rows: (i64, i64, i64, i64) =
@@ -837,7 +860,7 @@ impl Store {
         let query = format!(
             "select {THREAD} from threads t
              where {is} and t.labels @> $15 and t.folders @> $1 and t.roles @> $2 and ($3::text is null or not $3 = any(t.roles))
-                 and ($4::text is null or t.kind = $4) and (not $5 or t.to_answer) and (not $6 or t.flagged)
+                 and ($4::text is null or t.kind = $4) and (not $5 or {WAITS}) and (not $6 or t.flagged)
                  and ($7::boolean is null or t.is_gone = $7) and ($8::uuid is null or t.mailbox = $8)
                  and ($14::uuid[] is null or t.mailbox = any($14))
                  and (not $9 or t.unread) and ($10::timestamptz is null or (t.shown_at, t.id) < ($10, $13))
@@ -1128,6 +1151,7 @@ impl Store {
                 .bind(on)
                 .execute(&mut *tx)
                 .await?;
+                set_aside(&mut tx, threads, !on).await?;
             }
             Change::Done(on) => {
                 sqlx::query(
@@ -1141,6 +1165,7 @@ impl Store {
                 .bind(on)
                 .execute(&mut *tx)
                 .await?;
+                set_aside(&mut tx, threads, on).await?;
             }
             Change::Snooze(until) => {
                 sqlx::query(
@@ -1280,7 +1305,9 @@ impl Store {
             // Only if nothing came meanwhile. What a person said about it counts more, and whoever answered is done.
             "update threads t set kind = case when kind_by_person then kind else $2 end, gist = nullif($3, ''),
                  to_answer = $4 and not coalesce((select is_mine from mails where thread = t.id order by at desc limit 1), false),
-                 to_remember = $5, sorted_at = now(),
+                 -- What has a file for the calendar gets there with that.
+                 to_remember = $5 and not exists (select from invitations i join mails m on m.id = i.mail where m.thread = t.id),
+                 sorted_at = now(),
                  -- What there is still to do can have changed too.
                  wants_digest = $4 or $5 or $7 or (to_do is not null and done_at is null)
                      or $2 = 'for_you' and (mails >= $8
@@ -1362,7 +1389,7 @@ impl Store {
     pub async fn unread_lately(&self, newsletters: bool) -> Result<Vec<ThreadLine>> {
         let kind = if newsletters { "=" } else { "<>" };
         let what = format!(
-            "t.unread and t.at > now() - interval '3 days' and t.kind {kind} 'news' and (t.to_do is null or t.is_doubtful)"
+            "t.unread and t.at > now() - interval '3 days' and t.kind {kind} 'news' and not ({HAS_TO_DO}) and (t.to_do is null or t.is_doubtful)"
         );
         self.pick(&what, "t.at desc", 12).await
     }
@@ -1452,8 +1479,8 @@ impl Store {
         passes_on: Option<Uuid>,
     ) -> Result<Uuid> {
         Ok(sqlx::query_scalar(
-            "insert into drafts (mailbox, receivers, copied, hidden, subject, body, answers, passes_on)
-             values ($1, $2, $3, $4, $5, $6, $7, $8) returning id",
+            "insert into drafts (mailbox, receivers, copied, hidden, subject, body, answers, passes_on, answer)
+             values ($1, $2, $3, $4, $5, $6, $7, $8, $9) returning id",
         )
         .bind(content.mailbox)
         .bind(Json(&content.to))
@@ -1463,6 +1490,7 @@ impl Store {
         .bind(&content.text)
         .bind(answers)
         .bind(passes_on)
+        .bind(content.answer.map(word))
         .fetch_one(&self.pool)
         .await?)
     }
@@ -1471,7 +1499,7 @@ impl Store {
     pub async fn change_draft(&self, id: Uuid, content: &DraftContent, by_ai: bool) -> Result<()> {
         let changed = sqlx::query(
             "update drafts set mailbox = $2, receivers = $3, copied = $4, hidden = $5, subject = $6, body = $7,
-                 by_ai = $8, event = $9, state = 'writing', problem = null, changed_at = now()
+                 by_ai = $8, event = $9, answer = $10, state = 'writing', problem = null, changed_at = now()
              where id = $1 and state in ('writing', 'failed')",
         )
         .bind(id)
@@ -1483,6 +1511,7 @@ impl Store {
         .bind(&content.text)
         .bind(by_ai)
         .bind(content.event.as_ref().map(Json))
+        .bind(content.answer.map(word))
         .execute(&self.pool)
         .await?;
         if changed.rows_affected() == 0 {
@@ -1534,7 +1563,7 @@ impl Store {
 
     /// Whoever sends a draft agrees to what is in it.
     pub async fn event_is_for(&self, id: Uuid, person: Uuid) -> Result<()> {
-        sqlx::query("update drafts set event_for = $2 where id = $1 and event is not null")
+        sqlx::query("update drafts set event_for = $2 where id = $1 and (event is not null or answer is not null)")
             .bind(id)
             .bind(person)
             .execute(&self.pool)
@@ -1970,6 +1999,7 @@ async fn add_mail(
     .bind(content.is_proven)
     .fetch_one(&mut *tx)
     .await?;
+    keep_invite(tx, mailbox.id, mail, content.invite.as_ref()).await?;
     if let Some(page) = content.page.filter(|_| is_fresh && content.is_designed) {
         keep_page(tx, mail, &page, true).await?;
     }

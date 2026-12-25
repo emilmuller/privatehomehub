@@ -39,8 +39,6 @@ pub struct Kind {
     pub name: &'static str,
     /// How much there is to download.
     pub bytes: u64,
-    /// How close two texts are that have nothing to do with each other, and two that say the same.
-    range: (f32, f32),
     summary: Summary,
     vocabulary: Vocabulary,
     /// Arranges the weights for the processor once instead of for every text. That takes half as much memory again, and
@@ -84,7 +82,6 @@ enum Vocabulary {
 pub const SMALL: Kind = Kind {
     name: "bekko-embedding-v1-a25m",
     bytes: 234_000_000,
-    range: (0.15, 0.6),
     summary: Summary::Mean,
     vocabulary: Vocabulary::Pairs,
     arranged: false,
@@ -105,7 +102,6 @@ pub const SMALL: Kind = Kind {
 pub const STRONG: Kind = Kind {
     name: "bge-m3-int8",
     bytes: 586_000_000,
-    range: (0.32, 0.65),
     summary: Summary::First,
     vocabulary: Vocabulary::Likely,
     arranged: true,
@@ -200,10 +196,6 @@ impl hub_search::Model for Local {
     fn read(&self, texts: &[&str], is_question: bool) -> hub_search::Result<Vec<Vec<f32>>> {
         let read = if is_question { self.0.answer(texts) } else { self.0.read(texts) };
         read.map_err(|error| SearchError::Model(error.to_string()))
-    }
-
-    fn range(&self) -> (f32, f32) {
-        self.0.kind.range
     }
 
     fn get_ready(&self) {

@@ -4,17 +4,18 @@
 //! - `… lookups with bge-m3` also by meaning, with the numbers of that model from `vectors`.
 //! - `show` says what went wrong with the ones to practise on. What went wrong with the others stays unsaid, because
 //!   knowing it would spoil them.
-//! - `tune` tries other weights on the ones to practise on, and says which are better.
+//! - `tune` tries other weights on the ones to practise on, and says which are better. With several models, such as
+//!   `with bge-m3,bekko-embedding-v1-a25m`, for all of them together.
 
 use std::{
     collections::{BTreeMap, HashMap},
     error::Error,
     fs,
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 use data_encoding::BASE64;
-use hub_search::{Hit, Key, Model, Question, Shelf, Thing, Weights, search_with};
+use hub_search::{Center, Centered, Hit, Key, Model, Part, Question, Shelf, Thing, Weights, search_with};
 use serde::Deserialize;
 use tempfile::TempDir;
 use uuid::Uuid;
@@ -28,12 +29,28 @@ struct Home {
     questions: Vec<Asked>,
 }
 
+fn folder() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../hub-eval/lookups")
+}
+
+impl Home {
+    fn open(name: &str) -> Result<Self> {
+        Ok(serde_json::from_slice(&fs::read(folder().join(name).with_extension("json"))?)?)
+    }
+}
+
 #[derive(Deserialize)]
 struct Text {
     id: String,
     audience: String,
     kind: String,
     title: String,
+    #[serde(default)]
+    within: String,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    only_words: bool,
     text: String,
 }
 
@@ -56,23 +73,28 @@ struct Vectors {
 struct ByHeart {
     texts: HashMap<String, Vec<f32>>,
     questions: HashMap<String, Vec<f32>>,
-    range: (f32, f32),
 }
 
 impl ByHeart {
-    fn new(home: &Home, vectors: &Vectors, range: (f32, f32)) -> Result<Self> {
+    fn open(model: &str, home: &str) -> Result<Self> {
+        let vectors = fs::read(folder().join(format!("vectors/{model}.{home}.json")))?;
+        Self::new(&Home::open(home)?, &serde_json::from_slice(&vectors)?)
+    }
+
+    fn new(home: &Home, vectors: &Vectors) -> Result<Self> {
         let numbers = |text: &String| -> Result<Vec<f32>> {
             Ok(BASE64.decode(text.as_bytes())?.into_iter().map(|byte| f32::from(byte.cast_signed())).collect())
         };
         // As `with_its_place` writes it.
         let written = |text: &Text| {
-            let lines = [text.title.trim(), text.text.trim()];
+            let name = text.name.as_deref().unwrap_or_default();
+            let lines = [text.title.trim(), text.within.trim(), name.trim(), text.text.trim()];
             lines.into_iter().filter(|line| !line.is_empty()).collect::<Vec<_>>().join("\n")
         };
         let texts = home.texts.iter().zip(&vectors.texts).map(|(text, all)| Ok((written(text), numbers(all)?)));
         let questions = home.questions.iter().zip(&vectors.questions);
         let questions = questions.map(|(asked, all)| Ok((asked.words.clone(), numbers(all)?)));
-        Ok(Self { texts: texts.collect::<Result<_>>()?, questions: questions.collect::<Result<_>>()?, range })
+        Ok(Self { texts: texts.collect::<Result<_>>()?, questions: questions.collect::<Result<_>>()? })
     }
 }
 
@@ -86,17 +108,13 @@ impl Model for ByHeart {
         let read = |text: &&str| known.get(*text).unwrap_or_else(|| panic!("nobody read this: {text}")).clone();
         Ok(texts.iter().map(read).collect())
     }
-
-    fn range(&self) -> (f32, f32) {
-        self.range
-    }
 }
 
 /// One of the homes, with everything on its shelves.
 struct Place {
     home: Home,
     shelves: BTreeMap<String, Shelf>,
-    model: Option<ByHeart>,
+    model: Option<Centered<ByHeart>>,
     _folder: TempDir,
 }
 
@@ -132,11 +150,12 @@ const WITHOUT_ANSWER: [&str; 2] = ["none", "elses"];
 
 impl Place {
     fn open(name: &str, model: Option<&str>) -> Result<Self> {
-        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../hub-eval/lookups");
-        let home: Home = serde_json::from_slice(&fs::read(folder.join(name).with_extension("json"))?)?;
+        let home = Home::open(name)?;
         let model = model.map(|model| {
-            let vectors = fs::read(folder.join(format!("vectors/{model}.{name}.json")))?;
-            ByHeart::new(&home, &serde_json::from_slice(&vectors)?, range(model))
+            // The pairs come from this one.
+            let center = Center::find(&ByHeart::open(model, "practice")?)?;
+            let center = center.ok_or("this model does not know what belongs together")?;
+            Ok::<_, Box<dyn Error>>(Centered::new(ByHeart::open(model, name)?, center))
         });
         let model = model.transpose()?;
         let place = tempfile::tempdir()?;
@@ -152,8 +171,13 @@ impl Place {
                 version: 1,
                 kind: text.kind.clone().into(),
                 title: text.title.clone(),
-                within: String::new(),
-                parts: vec![text.text.clone().into()],
+                within: text.within.clone(),
+                parts: vec![Part {
+                    name: text.name.clone(),
+                    only_words: text.only_words,
+                    text: text.text.clone(),
+                    ..Part::default()
+                }],
                 at: None,
                 labels: Vec::new(),
                 with: Vec::new(),
@@ -210,18 +234,6 @@ impl Place {
     }
 }
 
-/// How close two texts are that have nothing to do with each other, and two that say the same.
-fn range(model: &str) -> (f32, f32) {
-    match model {
-        "bekko-embedding-v1-a25m" => (0.15, 0.6),
-        "bge-m3" => (0.32, 0.65),
-        "Qwen3-Embedding-4B" => (0.16, 0.6),
-        "embeddinggemma-2" => (0.59, 0.8),
-        "granite-embedding-311m-multilingual-r2" => (0.775, 0.9),
-        other => panic!("nobody knows the range of {other}"),
-    }
-}
-
 fn show(name: &str, place: &Place, counts: BTreeMap<&str, Count>) {
     println!("\n{name}: {} texts, {} questions", place.home.texts.len(), place.home.questions.len());
     println!("{:10} {:>5} {:>7} {:>7} {:>6} {:>6} {:>8}", "", "asked", "first", "five", "mrr", "hits", "private");
@@ -259,48 +271,44 @@ fn worth(counts: &BTreeMap<&str, Count>) -> f32 {
     worth / asked as f32
 }
 
+/// The homes to practise on.
+const PRACTICE: [&str; 3] = ["practice", "names", "lived_in"];
+
 /// Changes one number at a time for as long as that helps.
-fn tune(place: &mut Place) -> Result<()> {
+fn tune(places: &[Place]) -> Result<()> {
+    let worth_of = |weights: &Weights| -> Result<f32> {
+        let mut sum = 0.0;
+        for place in places {
+            sum += worth(&place.ask(weights, false)?) / places.len() as f32;
+        }
+        Ok(sum)
+    };
     let mut best = Weights::default();
-    let mut most = worth(&place.ask(&best, false)?);
+    let mut most = worth_of(&best)?;
     println!("{most:.4} with {best:?}");
     let numbers: [fn(&mut Weights) -> &mut f32; 8] = [
+        |weights| &mut weights.apart,
+        |weights| &mut weights.close,
         |weights| &mut weights.title,
         |weights| &mut weights.whole_title,
         |weights| &mut weights.words,
         |weights| &mut weights.meaning,
         |weights| &mut weights.least,
         |weights| &mut weights.least_of_best,
-        |weights| &mut weights.within,
-        |weights| &mut weights.recent,
     ];
     loop {
         let before = most;
-        for number in numbers.iter().take(6) {
+        for number in &numbers {
             for step in [-0.2, -0.1, -0.05, -0.02, 0.02, 0.05, 0.1, 0.2] {
                 let mut other = best;
                 *number(&mut other) = (*number(&mut other) + step).clamp(0.0, 1.0);
-                let worth = worth(&place.ask(&other, false)?);
+                let worth = worth_of(&other)?;
                 if worth > most + 0.0005 {
                     (best, most) = (other, worth);
                 }
             }
         }
-        let range = place.model.as_ref().map(|model| model.range);
-        for (low, high) in [(-0.05, 0.0), (-0.02, 0.0), (0.02, 0.0), (0.05, 0.0), (0.0, -0.05), (0.0, 0.05)] {
-            let Some((old_low, old_high)) = range else { break };
-            let known = place.model.as_ref().map(|model| model.range);
-            if let Some(model) = &mut place.model {
-                model.range = (old_low + low, old_high + high);
-            }
-            let worth = worth(&place.ask(&best, false)?);
-            if worth > most + 0.0005 {
-                most = worth;
-            } else if let (Some(model), Some(known)) = (&mut place.model, known) {
-                model.range = known;
-            }
-        }
-        println!("{most:.4} with {best:?} and {:?}", place.model.as_ref().map(|model| model.range));
+        println!("{most:.4} with {best:?}");
         if most <= before {
             return Ok(());
         }
@@ -312,7 +320,9 @@ fn main() -> Result<()> {
     let has = |word: &str| words.iter().any(|known| known == word);
     let model = words.iter().position(|word| word == "with").and_then(|at| words.get(at + 1)).map(String::as_str);
     if has("tune") {
-        return tune(&mut Place::open("practice", model)?);
+        let models: Vec<_> = model.map_or(vec![None], |models| models.split(',').map(Some).collect());
+        let homes = models.iter().flat_map(|model| PRACTICE.map(|home| Place::open(home, *model)));
+        return tune(&homes.collect::<Result<Vec<_>>>()?);
     }
     // Any weight can be tried out, such as `least=0.2`.
     let mut weights = Weights::default();
@@ -322,14 +332,16 @@ fn main() -> Result<()> {
             "words" => weights.words = value,
             "meaning" => weights.meaning = value,
             "whole_title" => weights.whole_title = value,
+            "apart" => weights.apart = value,
+            "close" => weights.close = value,
             "least" => weights.least = value,
             "least_of_best" => weights.least_of_best = value,
             other => return Err(format!("there is no weight {other}").into()),
         }
     }
-    for (name, is_shown) in [("practice", has("show")), ("names", has("show")), ("held_out", false)] {
+    for name in PRACTICE.into_iter().chain(["held_out"]) {
         let place = Place::open(name, model)?;
-        let counts = place.ask(&weights, is_shown)?;
+        let counts = place.ask(&weights, has("show") && name != "held_out")?;
         show(name, &place, counts);
     }
     Ok(())

@@ -40,7 +40,7 @@ mod world;
 use std::rc::Rc;
 
 pub use element::element;
-use hub_app::{Part, Section, tint};
+use hub_app::{Create, Part, Section, tint};
 use hub_ui::Icon;
 use jiff::{ZonedDateTime, tz::TimeZone};
 pub use on_home::upcoming;
@@ -76,4 +76,7 @@ pub const CALENDAR: Section = Section::new("calendar", "Calendar", Icon::Calenda
     .entered(|window, cx| page::enter_family(ZonedDateTime::now().date(), window, cx))])
 .creates("New event", |window, cx| {
     page::CalendarPage::of(window, cx).update(cx, |page, cx| page.new_event_soon(cx));
-});
+})
+.also_creates(&[Create::of("Add calendar", |window, cx| {
+    page::CalendarPage::of(window, cx).update(cx, |page, cx| page.add_calendar(window, cx));
+})]);

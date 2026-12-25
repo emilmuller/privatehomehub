@@ -89,6 +89,14 @@ pub fn init(cx: &mut App) {
     cx.on_action(|_: &TabToWindow, cx| in_front(cx, tab_to_window));
     cx.on_action(|_: &StayOnTop, cx| in_front(cx, stay_on_top));
     cx.on_action(|_: &FullScreen, cx| in_front(cx, |window, _| window.toggle_fullscreen()));
+    // Whatever has a use for Escape keeps it for itself, such as an open menu. Then this never hears of it.
+    cx.observe_keystrokes(|event, window, _| {
+        let is_escape = event.keystroke.key == "escape" && !event.keystroke.modifiers.modified();
+        if is_escape && event.action.is_none() && window.is_fullscreen() {
+            window.toggle_fullscreen();
+        }
+    })
+    .detach();
     cx.on_action(|_: &Create, cx| {
         in_front(cx, |window, cx| {
             if let Some(create) = desk::section_in(window, cx).and_then(|section| creates(section, cx)) {

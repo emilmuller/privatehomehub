@@ -51,6 +51,7 @@ impl Suggestions {
             let leave = cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key == "escape" {
                     this.stop_edit(cx);
+                    cx.stop_propagation();
                 }
             });
             return div().on_key_down(leave).child(Card::new().child(fields).child(buttons)).into_any_element();

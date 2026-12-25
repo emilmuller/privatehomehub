@@ -6,10 +6,12 @@ mod files;
 
 use std::{
     collections::{HashMap, HashSet},
+    rc::Rc,
     time::Duration,
 };
 
 use gpui_kit::component::{
+    input::InputState,
     text::{TextView, TextViewState},
     tooltip::Tooltip,
 };
@@ -28,7 +30,8 @@ use hub_client::{
     Error, Session,
     protocol::{
         mail::{
-            Begins, Change, Draft, DraftState, Mail, MailAccess, NewDraft, Party, ReplyIdea, Thread, ToDo, Unsubscribe,
+            AnswerInvitation, Begins, Change, Draft, DraftState, Invitation, InvitationState, Mail, MailAccess,
+            NewDraft, Party, ReplyIdea, Thread, ThreadLine, ToDo, Unsubscribe,
         },
         notices::{Thing, ThingKind},
         papers::Paper,
@@ -46,6 +49,7 @@ use crate::{
     composer::{Composer, Done},
     designed::{Designed, Did, trackers_said, whole},
     ideas::ideas,
+    invitation::{self, Deed, Shown, Size},
     labels,
     links::{self, Sender},
     looks::Looks,
@@ -77,6 +81,8 @@ pub struct Reading {
     were_new: HashSet<Uuid>,
     /// Those whose earlier mails are in view.
     quotes: HashSet<Uuid>,
+    /// What somebody adds to their answer to the invitation in a mail.
+    notes: HashMap<Uuid, Entity<InputState>>,
     shows_earlier: bool,
     pub answer: Option<Entity<Composer>>,
     _answers: Option<Subscription>,
@@ -145,6 +151,7 @@ impl Reading {
             folded: HashMap::new(),
             were_new: HashSet::new(),
             quotes: HashSet::new(),
+            notes: HashMap::new(),
             shows_earlier: false,
             answer: None,
             _answers: None,
@@ -285,6 +292,65 @@ impl Reading {
             }
         };
         self.ask(Busy::Answering, begin, done, window, cx);
+    }
+
+    /// The invitation in one of the mails here.
+    fn invitation_in(&mut self, mail: Uuid) -> Option<&mut Invitation> {
+        let Loaded::Ready(thread) = &mut self.thread else { return None };
+        thread.mails.iter_mut().find(|one| one.id == mail)?.invitation.as_deref_mut()
+    }
+
+    fn begin_note(&mut self, mail: Uuid, window: &mut Window, cx: &mut Context<Self>) {
+        let note = cx.new(|cx| InputState::new(window, cx).placeholder("Sent with your reply"));
+        note.update(cx, |note, cx| note.focus(window, cx));
+        self.notes.insert(mail, note);
+        cx.notify();
+    }
+
+    fn about_invitation(&mut self, mail: Uuid, deed: Deed, window: &mut Window, cx: &mut Context<Self>) {
+        let said = match deed {
+            Deed::AnotherTime(idea) => return self.take(idea, window, cx),
+            Deed::Join(link) => {
+                let its = self.thread.ready().and_then(|thread| thread.mails.iter().find(|one| one.id == mail));
+                let sender = its.map(Sender::of).unwrap_or_default();
+                return links::follow("Join video call", &link, &sender, window, cx);
+            }
+            Deed::Remove => None,
+            Deed::Say(answer) => {
+                let words = self.notes.get(&mail).map(|note| note.read(cx).value().trim().to_owned());
+                Some(AnswerInvitation { answer, words: words.unwrap_or_default() })
+            }
+        };
+        let Some(shown) = self.invitation_in(mail) else { return };
+        let before = shown.clone();
+        let answer = said.as_ref().map(|said| said.answer).filter(|_| before.state == InvitationState::Asks);
+        if let (Some(answer), Some(said)) = (answer, &said) {
+            if before.answer == Some(answer) && said.words.is_empty() {
+                return;
+            }
+            // The hub needs a moment, and nobody should wonder whether it worked.
+            (shown.answer, shown.told) = (Some(answer), None);
+            if let Loaded::Ready(thread) = &mut self.thread {
+                thread.line.to_answer = false;
+            }
+        }
+        let (this, asked) = (cx.weak_entity(), before.clone());
+        let took = move |now: Option<Invitation>, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| {
+                match &now {
+                    Some(_) => drop(this.notes.remove(&mail)),
+                    None => this.load(cx),
+                }
+                // Somebody may have changed their mind already.
+                let shown = this.invitation_in(mail).filter(|shown| answer.is_none() || shown.answer == answer);
+                if let Some(shown) = shown {
+                    *shown = now.unwrap_or(before);
+                }
+                cx.notify();
+            });
+        };
+        invitation::say(mail, &asked, said, took, cx);
+        cx.notify();
     }
 
     pub fn pass_on(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -500,8 +566,10 @@ impl Reading {
             };
             ideas("advice", &thread.replies, pick, cx)
         });
+        // Then what waits for an answer is the invitation, which has its own buttons.
+        let is_invited = thread.mails.iter().filter_map(|mail| mail.invitation.as_ref()).any(|one| one.waits());
         let mut deeds: Vec<AnyElement> = Vec::new();
-        if line.to_answer && self.answer.is_none() {
+        if line.to_answer && self.answer.is_none() && !is_invited {
             // The replies above are one click away. This one is for own words.
             let answer = Button::new("answer", if ideas.is_some() { "Write a reply" } else { "Reply" })
                 .icon(Icon::Reply)
@@ -517,7 +585,7 @@ impl Reading {
             }
         }
         // A reply that agrees to a time adds it as well, and to the time that they chose.
-        if line.to_remember && !thread.replies.iter().any(|idea| idea.event.is_some()) {
+        if line.to_remember && !is_invited && !thread.replies.iter().any(|idea| idea.event.is_some()) {
             let remember = Button::new("remember", "Add to calendar")
                 .icon(Icon::Calendar)
                 .busy(is_busy(Busy::Remembering))
@@ -585,10 +653,13 @@ impl Reading {
         const MAILS: usize = 3;
         const LETTERS: usize = 1800;
         let letters: usize = thread.mails.iter().map(|mail| mail.text.len()).sum();
-        let access = self.post.read(cx).mailbox(thread.line.mailbox).map(|mailbox| mailbox.details.access);
-        (thread.mails.len() >= MAILS || letters > LETTERS)
-            && !thread.line.is_doubtful
-            && access.is_some_and(|access| access != MailAccess::Off)
+        (thread.mails.len() >= MAILS || letters > LETTERS) && self.helps_with(&thread.line, cx)
+    }
+
+    /// Whether the assistant may read it and write about it.
+    fn helps_with(&self, line: &ThreadLine, cx: &App) -> bool {
+        let access = self.post.read(cx).mailbox(line.mailbox).map(|mailbox| mailbox.details.access);
+        !line.is_doubtful && access.is_some_and(|access| access != MailAccess::Off)
     }
 
     fn summarize(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -768,6 +839,11 @@ impl Reading {
                                 .child(div().flex_1().text_strong(&style).child("You"))
                                 .child(state),
                         )
+                        .children(draft.content.answer.map(|_| {
+                            let icon = Icon::Calendar.size(px(16.)).flex_none().text_color(c.accent_text);
+                            let line = div().flex().items_center().gap(px(8.)).pt(px(8.)).text_body(&style);
+                            line.child(icon).child(draft.content.subject.clone())
+                        }))
                         .child(
                             div()
                                 .pt(px(8.))
@@ -860,6 +936,25 @@ impl Reading {
         menu(("mail-menu", turn), button, Anchor::TopRight, options, pick).into_any_element()
     }
 
+    fn invitation(&self, mail: &Mail, one: &Invitation, cx: &mut Context<Self>) -> AnyElement {
+        let id = mail.id;
+        let (this, note_this) = (cx.weak_entity(), cx.weak_entity());
+        let on_note = move |window: &mut Window, cx: &mut App| {
+            let _ = note_this.update(cx, |this, cx| this.begin_note(id, window, cx));
+        };
+        let line = self.thread.ready().map(|thread| &thread.line);
+        let shown = Shown {
+            mail: id,
+            invitation: one,
+            size: Size::Whole { note: self.notes.get(&id), on_note: Rc::new(on_note) },
+            can_write: self.answer.is_none() && line.is_some_and(|line| self.helps_with(line, cx)),
+        };
+        let on = move |deed: Deed, window: &mut Window, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| this.about_invitation(id, deed, window, cx));
+        };
+        invitation::invitation(&shown, on, cx)
+    }
+
     fn mail(&mut self, mail: &Mail, can_fold: bool, turn: usize, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = style.colors.clone();
@@ -938,6 +1033,9 @@ impl Reading {
         });
         let files = self.files(mail, turn, cx);
         let warning = self.warning(mail, turn, cx);
+        let invitation = mail.invitation.as_deref().map(|one| self.invitation(mail, one, cx));
+        // What somebody designed fills the page from side to side, but this belongs to the mail like its text.
+        let invitation = invitation.map(|one| div().when(design.is_some(), |this| this.pl(px(50.))).child(one));
         div()
             .flex()
             .flex_col()
@@ -952,6 +1050,7 @@ impl Reading {
                     // It has its own room at the sides.
                     .when(design.is_none(), |this| this.pl(px(50.)))
                     .child(smooth(("warning", turn)).in_gap(px(12.)).children(warning))
+                    .child(smooth(("invitation", turn)).in_gap(px(12.)).children(invitation))
                     .children(design)
                     .children(text)
                     .when(is_empty, |this| {

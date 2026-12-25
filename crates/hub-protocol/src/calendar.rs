@@ -200,6 +200,14 @@ impl When {
             Self::Times { start, .. } => *start,
         }
     }
+
+    /// The last day begins then if it is whole days.
+    pub fn end(&self) -> DateTime {
+        match self {
+            Self::Days { last, .. } => last.to_datetime(jiff::civil::Time::midnight()),
+            Self::Times { end, .. } => *end,
+        }
+    }
 }
 
 /// How an event repeats.
