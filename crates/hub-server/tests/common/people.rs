@@ -5,7 +5,7 @@ use std::{path::Path, time::Duration};
 use hub_client::{
     Chats, Session,
     messenger::{Address, Body, ChatView, Position, Sharing, View},
-    protocol::chats::Contact,
+    protocol::{Changed, chats::Contact},
 };
 use uuid::Uuid;
 
@@ -27,6 +27,20 @@ impl Person {
             async move { session.keep_up(&chats).await }
         });
         Self { session, chats, address, app }
+    }
+
+    /// Somebody with an app that has no live connection. It looks for something new only with [`Self::looks`].
+    pub async fn open_without_news(session: &Session, folder: &Path) -> Self {
+        let chats = Self::chats(session, folder).await;
+        let app = tokio::spawn({
+            let chats = chats.clone();
+            async move { chats.run().await }
+        });
+        Self { session: session.clone(), address: chats.me(), chats, app }
+    }
+
+    pub fn looks(&self) {
+        self.chats.hear(&Changed::EVERYTHING);
     }
 
     /// The chats of a device that nobody is at. Every device has a folder of its own in `folder`, as they do at home.

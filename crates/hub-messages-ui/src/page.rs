@@ -19,7 +19,8 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, Button, Edge, Field, Icon, Kind, Notice, Portrait, RightClickMenu, StyledText, Tone, Toolbar, badge,
-    menu, motion::Rise, name_and_time, page_width, progress_ring, screen, side, side_title, side_width, to_go_to,
+    menu, motion::Rise, name_and_time, page_width, progress_ring, quiet_badge, screen, side, side_title, side_width,
+    to_go_to,
 };
 use jiff::{Timestamp, ZonedDateTime};
 use uuid::Uuid;
@@ -422,6 +423,8 @@ impl Messages {
             words: words.into(),
             at: Some(chat.at),
             unread: chat.unread,
+            is_pinned: chat.options.pinned,
+            is_muted: chat.options.is_muted(Timestamp::now()),
             is_lively: !writers.is_empty(),
             is_selected: selected == Some(id),
         };
@@ -674,6 +677,8 @@ struct Entry {
     words: SharedString,
     at: Option<jiff::Timestamp>,
     unread: usize,
+    is_pinned: bool,
+    is_muted: bool,
     is_lively: bool,
     is_selected: bool,
 }
@@ -683,10 +688,12 @@ impl Entry {
         let style = cx.style();
         let c = &style.colors;
         let is_new = self.unread > 0;
+        // A muted chat does not ask for anything.
+        let calls = is_new && !self.is_muted;
         let time = self.at.map(|at| {
             div()
                 .text_size(px(11.))
-                .text_color(if is_new { c.waiting_text } else { c.text_tertiary })
+                .text_color(if calls { c.waiting_text } else { c.text_tertiary })
                 .child(short_time(at, now))
         });
         let title = div()
@@ -704,7 +711,18 @@ impl Entry {
                 _ => c.text_secondary,
             })
             .child(self.words);
-        let number = is_new.then(|| badge(self.unread, &style));
+        let number = is_new.then(|| match calls {
+            true => badge(self.unread, &style).into_any_element(),
+            false => quiet_badge(self.unread, &style).into_any_element(),
+        });
+        let sign = |icon: &'static str, label: &'static str| {
+            div()
+                .id(icon)
+                .role(Role::Image)
+                .aria_label(label)
+                .child(Icon::Named(icon).size(px(13.)).plain().text_color(c.text_tertiary))
+        };
+        let signs = [self.is_muted.then(|| sign("bell-off", "Muted")), self.is_pinned.then(|| sign("pin", "Pinned"))];
         div()
             .id(id)
             .role(Role::Tab)
@@ -719,13 +737,16 @@ impl Entry {
             .map(|this| to_go_to(this, self.is_selected, cx))
             .child(face)
             .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .child(name_and_time(title, time))
-                    .child(div().flex().items_center().gap(px(8.)).h(px(18.)).child(words).children(number)),
+                div().flex_1().min_w_0().flex().flex_col().child(name_and_time(title, time)).child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .h(px(18.))
+                        .child(words)
+                        .children(signs.into_iter().flatten())
+                        .children(number),
+                ),
             )
     }
 }

@@ -1764,11 +1764,13 @@ async fn add_mail(
             continue;
         }
         sqlx::query(
-            "insert into acquaintances (mailbox, address, name, written, heard, last_at) values ($6, $1, $2, $3, $4, $5)
+            "insert into acquaintances (mailbox, address, name, written, heard, first_at, last_at)
+             values ($6, $1, $2, $3, $4, $5, $5)
              on conflict (mailbox, address) do update set written = acquaintances.written + excluded.written,
                  heard = acquaintances.heard + excluded.heard,
                  name = case when excluded.name <> '' and (acquaintances.name = '' or excluded.last_at > acquaintances.last_at)
                      then excluded.name else acquaintances.name end,
+                 first_at = least(acquaintances.first_at, excluded.first_at),
                  last_at = greatest(acquaintances.last_at, excluded.last_at)",
         )
         .bind(&party.address)

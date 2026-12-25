@@ -4772,9 +4772,13 @@ async fn it_knows_that_it_talks_to_a_child_until_the_account_is_handed_over() {
     };
     let told = hears(&leos).await;
     assert!(told.contains("Leo is a child") && told.contains("9 years old. The account is managed by Anna."), "{told}");
-    assert!(!hears(&anna).await.contains("is a child"));
+    // Everybody's knows who looks after whom, because it decides who may know something.
+    let looked_after = "- Leo: child, 9 years old, looked after by Anna";
+    let told = hears(&anna).await;
+    assert!(!told.contains("is a child") && told.contains(looked_after), "{told}");
 
     anna.hand_over(leo).await.unwrap();
-    assert!(!hears(&leos).await.contains("is a child"));
+    let told = hears(&leos).await;
+    assert!(!told.contains("is a child") && !told.contains("looked after by Anna"), "{told}");
     hub.running.stop().await.unwrap();
 }

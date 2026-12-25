@@ -50,6 +50,7 @@ where
         .route("/chats/{id}/letters", get(letters).post(post_letter))
         .route("/chats/{id}/door", get(door))
         .route("/chats/{id}/read", post(read))
+        .route("/chats/{id}/options", put(set_options))
         .route("/chats/{id}/writing", post(writing))
         .layer(DefaultBodyLimit::max(LARGEST_LETTER))
         .merge(
@@ -122,6 +123,16 @@ async fn read(
     Body(up_to): Body<ReadUpTo>,
 ) -> Result<StatusCode> {
     messages.read(sender(&messages, &me), chat, up_to.number).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn set_options(
+    State(messages): State<Messages>,
+    me: SignedIn,
+    Path(chat): Path<Uuid>,
+    Body(options): Body<ChatOptions>,
+) -> Result<StatusCode> {
+    messages.set_options(sender(&messages, &me), chat, options).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

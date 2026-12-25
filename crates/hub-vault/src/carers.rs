@@ -51,16 +51,6 @@ impl Vault {
         Ok(carers)
     }
 
-    /// Who looks after a child that has an account. `None` for everybody else.
-    pub async fn carers_of_child(&self, person: Uuid) -> Result<Option<Vec<Uuid>>> {
-        match self.account_of(person).await? {
-            Some(account) if account.role == Role::Child => {
-                Ok(Some(self.carers().await?.remove(&person).unwrap_or_default()))
-            }
-            _ => Ok(None),
-        }
-    }
-
     /// The accounts that see where this one is signed in: its own, and for a child those who look after it.
     pub async fn who_sees_devices_of(&self, user: Uuid) -> Result<Vec<Uuid>> {
         let users = sqlx::query_scalar(

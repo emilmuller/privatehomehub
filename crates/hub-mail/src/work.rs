@@ -257,6 +257,7 @@ impl Mail {
             (*missing, all) = (there.saturating_sub(here), all + there);
         }
 
+        let mut is_new = folders.iter().any(|folder| folder.next_uid.is_none());
         let mut round = 0;
         let mut looks_at_all = true;
         loop {
@@ -299,6 +300,10 @@ impl Mail {
             }
             *failures = 0;
             self.set_state(user, signals, MailboxState::Current);
+            if std::mem::take(&mut is_new) {
+                // Only now the hub knows whom the person has mail with.
+                self.sort_soon(user);
+            }
 
             // While there is nothing else to do.
             if let Some(is_other) = visit.read_again(&folders).await? {

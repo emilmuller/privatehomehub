@@ -344,6 +344,7 @@ mod tests {
             glimpse: None,
             preview: None,
             seconds: None,
+            waves: None,
         };
         writer.add(OldMessage { files: vec![file], text: String::new(), ..message(1) });
         let [page] = &writer.pages[..] else { panic!("one page") };

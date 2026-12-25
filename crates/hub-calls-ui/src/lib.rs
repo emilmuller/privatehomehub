@@ -15,6 +15,7 @@ mod picture;
 mod quiet;
 mod ringing;
 mod settings;
+pub mod voice;
 mod window;
 
 use std::{path::PathBuf, sync::Arc, time::Duration};
@@ -44,6 +45,10 @@ pub use settings::CALL_SETTINGS;
 /// Set this to try calls with made-up sound and pictures. No microphone and no camera is opened then. If it is the path of
 /// a photo, that is what the made-up camera sees.
 const PRETEND: &str = "HOMEHUB_PRETEND_CALLS";
+
+fn pretends() -> Option<PathBuf> {
+    std::env::var_os(PRETEND).map(PathBuf::from)
+}
 
 /// The calls of whoever is signed in.
 pub struct Calls {
@@ -100,7 +105,7 @@ fn changes<T: Clone + Send + Sync + 'static>(value: Receiver<T>) -> impl Stream<
 impl Calls {
     /// Listens for calls in these chats, for as long as somebody holds what comes back. `None` if this device cannot call.
     pub fn listen(client: Client, cx: &mut App) -> Option<Entity<Self>> {
-        let pretend = std::env::var_os(PRETEND).map(PathBuf::from);
+        let pretend = pretends();
         let pretend_view = pretend.clone().filter(|view| view.is_file());
         let setup = Setup { pretend: pretend.is_some(), pretend_view, devices: chosen::devices(), ..Setup::default() };
         let phone = Phone::start(Account::session(cx), client.clone(), setup, &Online::handle(cx));
