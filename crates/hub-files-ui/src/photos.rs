@@ -49,6 +49,7 @@ use crate::{
     order::{Order, OrderEvent, OrderRow},
     pick,
     pictures::Pictures,
+    shelf::unavailable,
     slides::can_show,
     tile::{Being, tile},
     uploads::{Uploads, drop_zone},
@@ -1117,6 +1118,13 @@ impl Photos {
     }
 
     /// The name of the place, and what is there.
+    /// Why some photos of this album don't come.
+    fn unavailable(&self, cx: &App) -> Option<String> {
+        let Showing::Album(id) = self.showing else { return None };
+        let home = self.album(id)?.home.as_ref()?;
+        unavailable(self.shown.as_ref()?, &home.name, &self.pictures, cx)
+    }
+
     fn heading(&self, cx: &App) -> (SharedString, SharedString) {
         let count = self.shown.as_ref().map_or_else(SharedString::default, |shown| photos(shown.len() as u64));
         match &self.showing {
@@ -1992,6 +2000,13 @@ impl Render for Photos {
             .child(smooth("trouble").children(self.trouble.clone().map(|words| {
                 div().px(px(EDGE)).pt(px(12.)).child(Notice::new(Tone::Critical, "Something went wrong").text(words))
             })))
+            .child(
+                smooth("offline").children(
+                    self.unavailable(cx).map(|words| {
+                        div().px(px(EDGE)).pt(px(12.)).pb(px(4.)).child(Notice::new(Tone::Caution, words))
+                    }),
+                ),
+            )
             .child(
                 div()
                     .relative()

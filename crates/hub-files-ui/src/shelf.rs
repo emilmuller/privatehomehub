@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, ObjectFit, Pixels, Window, div, img, px};
-use hub_app::show;
+use hub_app::{OtherHomes, show};
 use hub_client::protocol::{PreviewSize, WallPhoto};
 use hub_ui::{ActiveStyle, Icon};
 use uuid::Uuid;
@@ -46,6 +46,11 @@ impl Shelf {
         photo(it, large, radius, 1., &self.0, window, cx)
     }
 
+    /// What to say about photos from another home if some of them don't come because its hub is offline.
+    pub fn unavailable(&self, photos: &[WallPhoto], home: &str, cx: &App) -> Option<String> {
+        unavailable(photos, home, &self.0, cx)
+    }
+
     /// A small square of a photo of which only the id is known. The icon stands there until the picture arrives.
     pub fn square(&self, id: Uuid, side: Pixels, icon: Icon, cx: &mut App) -> AnyElement {
         let picture = self.0.update(cx, |pictures, cx| pictures.get(id, PreviewSize::Small, cx));
@@ -57,6 +62,15 @@ impl Shelf {
             None => square.child(icon.size(px(16.)).text_color(cx.style().colors.text_secondary)).into_any_element(),
         }
     }
+}
+
+pub(crate) fn unavailable(photos: &[WallPhoto], home: &str, pictures: &Entity<Pictures>, cx: &App) -> Option<String> {
+    let pictures = pictures.read(cx);
+    let is_missing = |photo: &WallPhoto| {
+        pictures.absent(photo.id).is_some() && pictures.kept(photo.id, PreviewSize::Small).is_none()
+    };
+    let is_so = OtherHomes::is_offline(home, cx) && photos.iter().any(is_missing);
+    is_so.then(|| format!("{home} is offline. Some photos aren't available until it's back online."))
 }
 
 /// Opens photos in a window of their own, beginning with one of them.
