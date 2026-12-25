@@ -205,14 +205,13 @@ pub struct MailRow {
     pub seen: bool,
     pub flagged: bool,
     pub thread: Uuid,
-    pub is_proven: Option<bool>,
     pub doubts: Json<Vec<Doubt>>,
     pub is_vouched: bool,
 }
 
 pub const MAIL: &str = "m.id, m.mailbox, m.message_id, m.refs, m.sender, m.receivers, m.copied, m.reply_to, \
                         m.subject, m.at, m.body, m.quoted, m.files, m.has_page, m.is_designed, m.unsubscribe, m.is_automatic, \
-                        m.is_mine, m.seen, m.flagged, m.thread, m.is_proven, m.doubts, m.is_vouched";
+                        m.is_mine, m.seen, m.flagged, m.thread, m.doubts, m.is_vouched";
 
 /// Nobody looks for spam, or for what they threw away.
 pub const FINDABLE: &str = "exists (select from copies c join folders f on f.id = c.folder
