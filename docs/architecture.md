@@ -367,6 +367,7 @@ The app is a program for a computer and not a website in a window. Somebody who 
 - **Everything has the same menu in every place.** The three dots over a chat and a right click on it in the list offer the same, and both come from one function. `right_click_menu` brings it to a row or a card, and one without it is not finished.
 - **Nothing slides over a page or dims it.** A choice opens a menu (`menu`, `flyout`). Anything bigger opens a small window next to the click (`open_beside`, `open_one_beside`), which people can move away, or a dialog that waits for an answer (`open_dialog`).
 - **A list is beside the page and says where somebody is.** It never appears and disappears by itself.
+- **A list stays as it is when something in it is selected.** The row is marked, and what it is about shows beside the list. `ListKeys` in `hub-ui` brings the keys to any list: arrows, Home, End, letters, Enter, F2, Delete and Escape. A right click is about the row under the pointer and selects nothing.
 - **One click selects or goes there, two open a window of its own.** The pointer stays an arrow. Only a link, which looks like one, turns it into a hand.
 - **A name means one thing.** Before a page gets a name, look at the names that are there already. "Home", "House", "Homes" and "Your home" were four things.
 - **An empty page says what belongs there and has the button that brings the first one.**
