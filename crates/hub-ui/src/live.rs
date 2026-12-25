@@ -165,6 +165,8 @@ impl<S: Scene> Live<S> {
                         }
                     }
                 };
+                // Whatever happens from here on is not in this picture, so it has to bring the next one.
+                while woken.try_recv().is_ok() {}
                 let next = this.update_in(cx, |this, window, cx| {
                     let (beat, is_seen) = this.beat(window);
                     let (shot, good) = direct(beat, window, cx);
@@ -202,7 +204,6 @@ impl<S: Scene> Live<S> {
                     rehearsals -= 1;
                     continue;
                 }
-                while woken.try_recv().is_ok() {}
                 let mut is_woken = async |after| {
                     let mut timer = cx.background_executor().timer(after).fuse();
                     select_biased! { () = timer => false, _ = woken.next() => true }

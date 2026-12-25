@@ -46,6 +46,8 @@ pub struct Backdrop {
     scene: Option<Shown>,
     /// The one of the theme before, until the new one covers it.
     last_scene: Option<Shown>,
+    /// Whether it is about the scene and not about a photo. The theme may have none, until somebody chooses another.
+    wants_scene: bool,
     /// Whether somebody is in, so that the scene is close.
     is_home: bool,
     /// The photo that was shown before.
@@ -141,7 +143,7 @@ impl Backdrop {
                 }
             }),
             cx.observe_global_in::<Worn>(window, |this, window, cx| {
-                if this.scene.is_some() {
+                if this.scene.is_some() || this.wants_scene {
                     this.show_scene(window, cx);
                 }
             }),
@@ -167,6 +169,7 @@ impl Backdrop {
             photo: None,
             scene: None,
             last_scene: None,
+            wants_scene: false,
             is_home: false,
             before: None,
             turn: 0,
@@ -202,6 +205,7 @@ impl Backdrop {
         self.turn += 1;
         self.wait = Duration::ZERO;
         if self.photo.is_some() {
+            self.wants_scene = false;
             if let Some(shown) = &self.scene {
                 shown.come_down(cx);
                 self.wait = shown.until_close(cx);
@@ -233,6 +237,7 @@ impl Backdrop {
     /// Shows the scene of the theme at once, until there is a photo.
     pub fn show_scene(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.turning = Task::ready(());
+        self.wants_scene = true;
         let scene = &worn(cx).scene;
         let is_right = |shown: &Shown| shown.scene == scene && shown.down.is_down() == self.is_home;
         if self.scene.as_ref().is_some_and(is_right) {
