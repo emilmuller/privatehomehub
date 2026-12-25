@@ -1,183 +1,41 @@
-name: Release
+name: Effects
 
-run-name: ${{ inputs.version && format('Version {0}', inputs.version) || 'Test build' }}
-
-# Builds a version for every system. All of it goes into a draft that only the owner of this repository sees. No hub
-# accepts it before it is signed, see scripts/release.ps1, with a key that GitHub never gets. GitHub adds the tag to the
-# commit when the draft is published.
-#
-# Without a version, it builds and tests the same things and keeps nothing.
+# Only on this branch: whether call effects work on Windows once their models are downloaded.
 on:
   workflow_dispatch:
-    inputs:
-      version:
-        description: "Version, such as 0.2.0. Empty for a test build"
 
 permissions:
-  contents: write
-  # For the proof that this workflow has built a file, and from what.
-  id-token: write
-  attestations: write
-
-env:
-  CARGO_TERM_COLOR: always
-  VERSION: ${{ inputs.version }}
+  contents: read
 
 jobs:
-  # At the same time as the builds, which take as long. scripts/release.ps1 signs nothing before all of it has passed.
-  test:
-    uses: ./.github/workflows/tests.yml
-
-  draft:
-    if: inputs.version
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Make a draft
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || ! grep -qxF "## $VERSION" NEWS.md; then
-            echo "::error::NEWS.md has no version $VERSION"
-            exit 1
-          fi
-          case "$(gh release view "v$VERSION" --json isDraft --jq .isDraft || true)" in
-            false)
-              echo "::error::Version $VERSION is public already"
-              exit 1
-              ;;
-            # From an earlier try, maybe of another commit.
-            true) gh release delete "v$VERSION" --yes ;;
-          esac
-          gh release create "v$VERSION" --draft --target "$GITHUB_SHA" \
-            --title "Private Home Hub $VERSION" --notes "Not signed yet."
-
-  build:
-    needs: draft
-    # A test build has no draft.
-    if: ${{ !cancelled() && needs.draft.result != 'failure' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { part: hub, on: windows-2025, target: x86_64-pc-windows-msvc }
-          # The oldest ones, so that the programs also start on systems that are a few years old.
-          - { part: hub, on: ubuntu-22.04, target: x86_64-unknown-linux-gnu }
-          - { part: hub, on: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu }
-          - { part: app, on: windows-2025, target: x86_64-pc-windows-msvc }
-    runs-on: ${{ matrix.on }}
-    timeout-minutes: 150
-    env:
-      HOMEHUB_VERSION: ${{ inputs.version || '0.0.0-test' }}
-      # A Windows that nobody installed anything on does not have the libraries of the compiler.
-      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
+  effects:
+    runs-on: windows-2025
+    timeout-minutes: 120
     defaults:
       run:
         shell: bash
+    env:
+      CARGO_TERM_COLOR: never
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+      HOMEHUB_VERSION: 0.0.0-test
     steps:
       - uses: actions/checkout@v7
-
-      # Without a cache, so that nothing but this version gets into it.
-      - name: Build what packs
-        run: cargo build --release --locked --bin homehub-release
-
-      - name: Build the hub
-        if: matrix.part == 'hub'
-        run: cargo build --release --locked --bin homehub-server --bin homehub-background
-
-      # First of all, because the app knows their fingerprints.
-      - name: Pack what the app downloads only when somebody needs it
-        if: matrix.part == 'app'
-        env:
-          TARGET: ${{ matrix.target }}
+      - name: Pack
         run: |
-          cargo build --profile app --locked --bin homehub-diagrams
-          target/release/homehub-release extras --programs target/app --target "$TARGET" --to out
-          export HOMEHUB_EXTRAS="$(cygpath -m "$PWD/out")"
-          echo "HOMEHUB_EXTRAS=$HOMEHUB_EXTRAS" >> "$GITHUB_ENV"
+          cargo build --locked --bin homehub-diagrams --bin homehub-release
+          target/debug/homehub-release extras --programs target/debug --target x86_64-pc-windows-msvc --to out
           ls -l out
-          cargo test --release --locked -p hub-extras
-
-      - name: Build the app
-        if: matrix.part == 'app'
-        run: cargo build --profile app --locked --bin homehub
-
-      - name: Get the libraries of Microsoft that PostgreSQL needs
-        if: matrix.part == 'hub' && runner.os == 'Windows'
+      - name: Look
         run: |
-          studio="$("/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe" -latest -products '*' -property installationPath)"
-          libraries="$(ls -d "$(cygpath "$studio")"/VC/Redist/MSVC/*/x64/Microsoft.VC*.CRT | sort -V | tail -1)"
-          cp "$libraries"/{msvcp140,vcruntime140,vcruntime140_1}.dll target/release/
-
-      # On a computer that never had one, the way people do it.
-      - name: Install, start and stop a hub
-        if: matrix.part == 'hub'
-        env:
-          HOMEHUB_PROGRAMS: ${{ runner.temp }}/hub/programs
-          HOMEHUB_DATA: ${{ runner.temp }}/hub/data
-          HOMEHUB_UNLISTED: "true"
-          HOMEHUB_HOMES_ONLY_HERE: "true"
-        run: |
-          # Not shown, because it has the link that makes somebody the owner.
-          if ! target/release/homehub-server install --no-automatic-start > "$RUNNER_TEMP/output" 2>&1; then
-            grep -v homehub: "$RUNNER_TEMP/output"
-            cat "$HOMEHUB_DATA"/logs/*
-            exit 1
-          fi
-          cat "$HOMEHUB_DATA"/logs/*
-          "$HOMEHUB_PROGRAMS/homehub-server" stop
-
-      - name: Pack the hub
-        if: matrix.part == 'hub'
-        env:
-          TARGET: ${{ matrix.target }}
-        run: |
-          target/release/homehub-release pack --part hub --target "$TARGET" --from target/release --to out
-          case "$TARGET" in *linux*) gzip -9 < target/release/homehub-server > "out/homehub-server-$TARGET.gz" ;; esac
-          ls -l out
-
-      # The installer has the package in it.
-      - name: Pack the app
-        if: matrix.part == 'app'
-        env:
-          TARGET: ${{ matrix.target }}
-        run: |
-          target/release/homehub-release pack --part app --target "$TARGET" --from target/app --to out
-          export HOMEHUB_APP_PACKAGE="$(cygpath -m "$PWD/out/private-home-hub-app-$TARGET.tar.zst")"
-          cargo build --profile app --locked --bin homehub-setup
-          cp target/app/homehub-setup.exe out/PrivateHomeHubSetup.exe
-          ls -l target/app/*.exe out
-
-      - name: Install, open and uninstall the app
-        if: matrix.part == 'app'
-        shell: pwsh
-        env:
-          HOMEHUB_PROGRAMS: ${{ runner.temp }}\app\programs
-          HOMEHUB_APP_DATA: ${{ runner.temp }}\app\data
-        run: |
-          $app = "$env:HOMEHUB_PROGRAMS\homehub.exe"
-          Start-Process out\PrivateHomeHubSetup.exe
-          $window = $null
-          foreach ($second in 1..60) {
-              Start-Sleep 1
-              $window = Get-Process homehub -ErrorAction Ignore | Where-Object { $_.Path -eq $app -and $_.MainWindowHandle }
-              if ($window) { break }
-          }
-          Get-ChildItem $env:HOMEHUB_PROGRAMS | Format-Table Name, Length
-          if (-not $window) { throw 'The app did not open' }
-          Write-Host "The window was there after $second s"
-          Start-Process $app '--quit' -Wait
-          Start-Process $app '--uninstall', '--quiet' -Wait
-          if (Test-Path $app) { throw 'The app is still installed' }
-
-      - uses: actions/attest-build-provenance@v4
-        if: inputs.version
+          export HOMEHUB_EXTRAS="$(cygpath -m "$PWD/out")" RUST_LOG=info,hub_calls=debug,hub_video=debug,hub_looks=debug,hub_extras=debug
+          curl -sSfLo person.png https://raw.githubusercontent.com/scikit-image/scikit-image/v0.25.2/skimage/data/astronaut.png
+          mkdir looks
+          cargo build --locked -p hub-calls --example look_check
+          timeout 300 target/debug/examples/look_check person.png looks 2>&1 | tail -80
+          ls -lR looks | head -40
+      - uses: actions/upload-artifact@v4
+        if: always()
         with:
-          subject-path: out/*
-
-      - name: Put it into the draft
-        if: inputs.version
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release upload "v$VERSION" out/* --clobber
+          name: looks
+          path: looks/*.png
