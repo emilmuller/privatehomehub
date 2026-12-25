@@ -4,7 +4,7 @@ mod share;
 mod sources;
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::PathBuf,
     sync::{Arc, Mutex},
     time::Duration,
@@ -19,7 +19,7 @@ use hub_postgres::{AccountDatabases, Database, Engine};
 use hub_protocol::{
     self as protocol,
     search::{Find, Found},
-    wiki::{SaveWikiPage, WikiLink, WikiPage},
+    wiki::{SaveWikiPage, WikiCite, WikiLink, WikiPage},
 };
 use hub_wiki::{Cite, Evidence, For, NewMemo, Origin, Person, Place, Sight, Step, Wiki, WikiError, Wikis, Write};
 use jiff::{Timestamp, civil::date, tz::TimeZone};
@@ -191,6 +191,15 @@ fn from(evidence: Evidence, quote: &str) -> Vec<Cite> {
 
 fn add(text: &str, cites: Vec<Cite>) -> Step {
     Step::Add { at: Place::End, text: text.into(), gap: false, cites, against: None, check_on: None }
+}
+
+/// Who or what each line rests on.
+fn grounds(page: &WikiPage) -> Vec<Vec<String>> {
+    let name = |cite: &WikiCite| {
+        let source = &page.sources[cite.source as usize - 1];
+        source.by.clone().unwrap_or_else(|| source.title.clone())
+    };
+    page.lines.iter().map(|line| line.sources.iter().map(name).collect()).collect()
 }
 
 /// The change that somebody sends who has this page in front of them.
@@ -473,6 +482,37 @@ async fn one_answer_names_everything_that_is_wrong() {
     assert_eq!(emma.card.about, "Her shoes and sports");
     let leo = Write { name: Some("Leo".into()), ..write(None, vec![]) };
     refused(wiki.write(leo).await, "There are People");
+    kit.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn somebody_who_changes_their_mind_is_one_source() {
+    let kit = Kit::new().await;
+    let wiki = kit.wikis.home();
+    let first = wiki.save(&emil(), &by_hand("The house", "The hedge is cut in May\nThe tap leaks")).await.unwrap().page;
+    // What they say now counts instead of what they said before, but only where they say something else.
+    let second = wiki.save(&emil(), &changed(&first, |text| text.replace("May", "June"))).await.unwrap().page;
+    assert_eq!(grounds(&second), [["Emil"], ["Emil"]]);
+    let ids = |page: &WikiPage| page.sources.iter().map(|source| source.id).collect::<Vec<_>>();
+    assert_eq!(second.sources.len(), 2);
+    assert!(second.sources[0].at > first.sources[0].at && ids(&second)[1] == ids(&first)[0], "{second:?}");
+
+    // What somebody else said there stays, and so does a file or a page on the web.
+    let hers = wiki.save(&anna(), &changed(&second, |text| text.replace("June", "July"))).await.unwrap().page;
+    assert_eq!(grounds(&hers), [vec!["Emil", "Anna"], vec!["Emil"]]);
+    let memo = kit.remember(&[Audience::Home], "The tap leaks", "the tap leaks", false).await;
+    let mut named = changed(&hers, |text| text.replace("The tap leaks", "The tap leaks [^9]"));
+    named.sources.push(memo);
+    named.text = named.text.replace("[^9]", &format!("[^{}]", named.sources.len()));
+    let named = wiki.save(&emil(), &named).await.unwrap().page;
+    // They only say how they know it, so they have still said it when they did.
+    assert_eq!(named.lines[1].sources.len(), 2);
+    let said = named.sources.iter().filter(|source| source.kind == "hand").map(|source| source.id);
+    assert_eq!(said.collect::<HashSet<_>>(), ids(&hers).into_iter().collect());
+
+    // The version from before still says what it rested on.
+    let then = wiki.page(first.card.id, Some(1), Sight::All).await.unwrap();
+    assert_eq!((grounds(&then), ids(&then)), (grounds(&first), ids(&first)));
     kit.end().await;
 }
 

@@ -29,7 +29,7 @@ use crate::{
     LIST, WIKI,
     change::{unchanged, undo},
     deeds::{deeds, folder_deeds, remove, rename, rename_folder, thing},
-    editor::{Editor, EditorEvent},
+    editor::{Editor, EditorEvent, NEW_PAGE},
     memories::Memories,
     overview::Overview,
     reading::{Leads, Reading},
@@ -251,9 +251,15 @@ impl WikiPages {
         cx.notify();
     }
 
+    /// Whether somebody writes a page that is not there yet.
+    fn is_making(&self, cx: &App) -> bool {
+        matches!(&self.shown, Shown::Editor(editor) if editor.read(cx).is_new())
+    }
+
     /// The tab and the taskbar say what is shown.
     fn tell(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let title: SharedString = match self.here {
+            _ if self.is_making(cx) => NEW_PAGE.into(),
             Here::Overview => WIKI.name.into(),
             Here::Memories(_) => "Memories".into(),
             Here::Page(of, id) => self.card(of, id).map_or(WIKI.name.into(), |card| card.name.clone().into()),

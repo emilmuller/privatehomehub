@@ -16,8 +16,8 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, AskName, Button, Choice, Field, Icon, Kind, Notice, Picked, Scrolls, StyledText, Tone, Toolbar,
-    screen, smooth, switch,
+    ActiveStyle, AskName, Button, Choice, Field, Icon, Kind, Notice, PAGE_WIDTH, Picked, Scrolls, StyledText, Tone,
+    Toolbar, screen, smooth, switch,
 };
 use uuid::Uuid;
 
@@ -26,6 +26,9 @@ use crate::{
     source,
     words::path,
 };
+
+/// What a page is called that has no name yet.
+pub const NEW_PAGE: &str = "New page";
 
 pub enum EditorEvent {
     /// It is saved, and stands there now.
@@ -144,6 +147,11 @@ impl Editor {
             private: self.is_private && self.of == Audience::Private,
             ..self.before.clone()
         }
+    }
+
+    /// Whether it is a page that is not there yet.
+    pub fn is_new(&self) -> bool {
+        self.before.id.is_none()
     }
 
     pub fn is_changed(&self, cx: &App) -> bool {
@@ -400,7 +408,7 @@ impl Render for Editor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
         let c = &style.colors;
-        let is_new = self.before.id.is_none();
+        let is_new = self.is_new();
         let is_there = !self.name.read(cx).value().trim().is_empty() && !self.text.read(cx).value().trim().is_empty();
         let can_save = is_there && (is_new || self.is_changed(cx));
         let cancel = Button::cancel("cancel-page")
@@ -411,7 +419,7 @@ impl Render for Editor {
             .busy(self.is_busy)
             .disabled(!can_save)
             .on_click(cx.listener(|this, _, _, cx| this.save(cx)));
-        let toolbar = Toolbar::new(if is_new { "New page" } else { "Edit page" }).inner().right(cancel).right(save);
+        let toolbar = Toolbar::new(if is_new { NEW_PAGE } else { "Edit page" }).inner().right(cancel).right(save);
         let trouble = self.trouble.clone().map(|words| Notice::new(Tone::Caution, "Couldn't save").text(words));
         let is_writing = self.text.focus_handle(cx).is_focused(window);
         let text =
@@ -446,7 +454,7 @@ impl Render for Editor {
                 .flex()
                 .flex_col()
                 .gap(px(16.))
-                .max_w(px(820.))
+                .max_w(PAGE_WIDTH)
                 .child(smooth("trouble").children(trouble))
                 .child(whose)
                 .child(
