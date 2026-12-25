@@ -423,34 +423,51 @@ impl Papers {
         Ok(details.about.len() > before)
     }
 
-    /// The list of chores belongs to the home database. Until it has one, chores are not proposed.
+    /// The lists of what to do belong to the home database. Until it has some, chores are not proposed.
     async fn has_chores(&self) -> Result<bool> {
         let columns: i64 = sqlx::query_scalar(
-            "select count(*) from information_schema.columns
-             where table_schema = 'public' and table_name = 'chores' and column_name in ('id', 'who', 'due', 'done_at')",
+            "select count(*) from information_schema.columns where table_schema = 'public'
+             and (table_name, column_name) in (('to_dos', 'id'), ('to_dos', 'list'), ('to_dos', 'name'),
+                  ('to_dos', 'who'), ('to_dos', 'due'), ('to_do_lists', 'id'), ('to_do_lists', 'kind'))",
         )
         .fetch_one(&mut *self.0.home.connection().await?)
         .await?;
-        Ok(columns == 4)
+        Ok(columns == 7)
     }
 
+    /// It goes on the first list of the family. That is the one for chores, as long as they keep it.
     async fn add_chore(&self, chore: &NewChore) -> Result<Uuid> {
         let title = chore.title.trim();
         if title.is_empty() {
-            return Err(PapersError::Invalid("The chore needs a name".into()));
+            return Err(PapersError::Invalid("The task needs a name".into()));
         }
         let id = Uuid::now_v7();
         let mut connection = self.0.home.connection().await?;
         let mut tx = connection.begin().await?;
-        sqlx::query("insert into entities (id, kind, name) values ($1, 'chore', $2)")
-            .bind(id)
-            .bind(title)
-            .execute(&mut *tx)
-            .await?;
+        let list = "select l.id from to_do_lists l join entities e using (id) where l.kind = 'tasks'
+            order by e.created_at, l.id limit 1";
+        let list: Uuid = match sqlx::query_scalar(list).fetch_optional(&mut *tx).await? {
+            Some(list) => list,
+            None => {
+                let list = Uuid::now_v7();
+                sqlx::query("insert into entities (id, kind, name) values ($1, 'list', 'Tasks')")
+                    .bind(list)
+                    .execute(&mut *tx)
+                    .await?;
+                sqlx::query("insert into to_do_lists (id, kind) values ($1, 'tasks')")
+                    .bind(list)
+                    .execute(&mut *tx)
+                    .await?;
+                list
+            }
+        };
         sqlx::query(
-            "insert into chores (id, who, due) values ($1, (select id from people where id = $2), $3::text::date)",
+            "insert into to_dos (id, list, name, who, due)
+             values ($1, $2, $3, (select id from people where id = $4), $5::text::date)",
         )
         .bind(id)
+        .bind(list)
+        .bind(title)
         .bind(chore.who)
         .bind(chore.due.map(|due| due.to_string()))
         .execute(&mut *tx)
@@ -481,7 +498,7 @@ impl Papers {
                     }
                 }
                 Suggested::Chore(_) => {
-                    sqlx::query("delete from entities where id = $1 and kind = 'chore'")
+                    sqlx::query("delete from to_dos where id = $1")
                         .bind(thing)
                         .execute(&mut *self.0.home.connection().await?)
                         .await?;

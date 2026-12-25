@@ -187,7 +187,7 @@ impl Page {
                 (Left::Project(*project).key(), assistant.project(*project).map(|project| project.name.clone().into()))
             }
             (_, Shown::Start(None)) => (ASSISTANT.id.into(), None),
-            (_, Shown::Tasks) => (ASSISTANT.id.into(), Some("Tasks".into())),
+            (_, Shown::Tasks) => (ASSISTANT.id.into(), Some(jobs::NAME.into())),
         };
         now_showing(key, title.unwrap_or(ASSISTANT.name.into()), ASSISTANT.icon, window, cx);
     }

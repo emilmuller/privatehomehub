@@ -47,7 +47,7 @@ impl Job for ReadLetter {
     type Input = ReadLetterInput;
     const NAME: &'static str = "read_letter";
     const ABOUT: &'static str = "Reads one letter, invoice, invitation, school note, appointment or email that the person \
-        gives you, and shows them in the conversation which events, reminders and chores would come out of it, each with \
+        gives you, and shows them in the conversation which events, reminders and tasks would come out of it, each with \
         buttons to add, change or dismiss it. Use it without being asked whenever something with dates, bills or tasks from \
         someone else is pasted, photographed or attached, instead of adding events yourself. Call it once for each letter. \
         For files and pictures that are something else, and for questions about them, read_document or looking at the \
@@ -160,7 +160,7 @@ fn about(paper: &Paper) -> String {
     text += &format!("{}\n\n", paper.summary);
     if paper.proposals.is_empty() {
         return text
-            + "There is nothing to add to the calendar or the chores. Answer what they asked, or say in a sentence what \
+            + "There is nothing to add to the calendar or the to-do lists. Answer what they asked, or say in a sentence what \
                        it is about.";
     }
     text += "The person sees these suggestions in the conversation, each with its buttons:\n";
@@ -180,7 +180,7 @@ fn line(proposal: &Proposal) -> String {
     let (kind, day) = match &proposal.what {
         Suggested::Event(details) => ("Event", Some(details.when.start().to_string())),
         Suggested::Reminder(details) => ("Reminder", Some(details.when.start().date().to_string())),
-        Suggested::Chore(chore) => ("Chore", chore.due.map(|due| due.to_string())),
+        Suggested::Chore(chore) => ("Task", chore.due.map(|due| due.to_string())),
     };
     let state = match proposal.state {
         ProposalState::Waiting => None,

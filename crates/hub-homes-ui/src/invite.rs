@@ -5,14 +5,14 @@ use gpui_kit::{AnyElement, App, ClipboardItem, Context, SharedString, Window, di
 use hub_app::{Account, Loaded, failure, online, words::until};
 use hub_client::protocol::homes::{HomeInvitation, Homes, OtherHome};
 use hub_ui::{
-    ActiveStyle, Button, Copyable, Icon, Notice, StyledText, Tone, close_dialog, dialog_buttons, home_sign,
+    ActiveStyle, Button, Copyable, Icon, Notice, StyledText, Tone, close_dialog, dialog_buttons, heading, home_sign,
     open_dialog, smooth,
 };
 use uuid::Uuid;
 
 use crate::{
     TOPICS,
-    look::{COMPARE, heading, numbers, who_is_found},
+    look::{COMPARE, numbers, who_is_found},
 };
 
 /// Makes an invitation, and stays until somebody uses it or whoever made it has better things to do.

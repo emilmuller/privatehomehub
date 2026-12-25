@@ -1,34 +1,17 @@
-//! How the app starts on this computer, and how whoever is signed in gets into it.
+//! How whoever is signed in gets into the app on this computer, and when it locks.
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Entity, Focusable, SharedString, Window, div, px};
-use hub_app::{Account, Loaded, Part, Section, failure, go_to};
-use hub_client::protocol::StartByItself;
-use hub_ui::{ActiveStyle, Button, Card, Choice, Icon, Notice, Picked, Tone, on_off, page, row, smooth};
+use hub_app::{Account, failure};
+use hub_ui::{ActiveStyle, Button, Card, Choice, Icon, Notice, Picked, Tone, row, smooth};
 
-use super::{PASSKEYS, YOUR_HOME};
 use crate::{
     code::ChooseCode,
-    desk, drives, passkeys,
+    drives, passkeys,
     remember::{self, LocksAfter, WayIn},
-    start_by_itself,
 };
 
-pub const START_AND_LOCK: Section =
-    Section::new("start-and-lock", "Startup and lock", Icon::Lock, |_, cx| cx.new(StartAndLock::new).into())
-        .setting()
-        .parts(&[
-            Part::of("Auto-lock", Icon::Lock),
-            Part::of("PIN", Icon::Lock),
-            Part::of("Sign-in on this computer", Icon::Lock),
-        ]);
-
-struct StartAndLock {
-    /// Whether the app starts with the computer. Nothing if it cannot do that here.
-    starts: Option<bool>,
-    /// Whether the hub does, which matters if it is on the same computer. Only its owner can ask.
-    hub_starts: Loaded<Option<StartByItself>>,
-    trouble: Option<SharedString>,
+pub(super) struct Here {
     /// How the user gets in on this computer.
     way_in: WayIn,
     locks_after: LocksAfter,
@@ -36,71 +19,21 @@ struct StartAndLock {
     choose: Option<Entity<ChooseCode>>,
     /// The system asks for a new passkey.
     is_asked: bool,
+    trouble: Option<SharedString>,
 }
 
 const WRONG_PIN: &str = "After five wrong attempts, you'll need your password.";
 
-const SYSTEM: &str = if cfg!(windows) { "Windows" } else { "the computer" };
-
-impl StartAndLock {
-    fn new(cx: &mut Context<Self>) -> Self {
-        let Account { session, me } = cx.global::<Account>().clone();
-        if me.role.is_in_charge() && session.hub().is_here() {
-            Loaded::follow(
-                cx,
-                &["start-by-itself"],
-                |this: &mut Self| &mut this.hub_starts,
-                |session| async move { session.starts_by_itself().await },
-            );
-        }
-        let known = remember::known(&session);
+impl Here {
+    pub(super) fn new(cx: &mut Context<Self>) -> Self {
+        let known = remember::known(&Account::session(cx));
         Self {
-            starts: start_by_itself::is_possible().then(start_by_itself::is_on),
-            hub_starts: Loaded::Loading,
-            trouble: None,
             way_in: known.as_ref().map(|known| known.way_in).unwrap_or_default(),
             locks_after: known.map(|known| known.locks_after).unwrap_or_default(),
             choose: None,
             is_asked: false,
+            trouble: None,
         }
-    }
-
-    fn start(&mut self, on: bool, cx: &mut Context<Self>) {
-        self.trouble = None;
-        match start_by_itself::set(on) {
-            Ok(()) => self.starts = Some(on),
-            Err(error) => {
-                tracing::warn!(%error, "the app cannot start by itself");
-                self.trouble = Some(format!("Couldn't change this. Check the startup settings of {SYSTEM}.").into());
-            }
-        }
-        cx.notify();
-    }
-
-    fn starting(&self, on: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let turn = cx.listener(|this, on: &bool, _, cx| this.start(*on, cx));
-        let pick =
-            on_off("starts", format!("Start with {SYSTEM}"), on, cx, move |on, window, cx| turn(&on, window, cx));
-        let place = if cfg!(windows) { "It runs in the system tray" } else { "It runs in the Dock" };
-        let line = row(
-            Icon::Power.size(px(24.)).text_color(cx.style().colors.text_secondary),
-            format!("Start with {SYSTEM}"),
-            format!("Get notifications without opening the app. {place}."),
-            vec![pick.into_any_element()],
-            true,
-            cx,
-        );
-        // Without its hub the app can wait as long as it likes.
-        let is_alone = on && self.hub_starts.ready().copied().flatten().is_some_and(|hub| !hub.on);
-        let hub = is_alone.then(|| {
-            let open = Button::new("hub", "Open settings").on_click(|_, _, cx| go_to(YOUR_HOME.id, cx));
-            div().px(px(16.)).pb(px(16.)).child(
-                Notice::new(Tone::Info, format!("Your hub doesn't start with {SYSTEM}"))
-                    .text("It's on this computer, and you won't get notifications until it runs.")
-                    .child(div().pt(px(10.)).flex().child(open)),
-            )
-        });
-        Card::new().flush().child(line).children(hub)
     }
 
     fn pick_way_in(&mut self, way_in: WayIn, window: &mut Window, cx: &mut Context<Self>) {
@@ -172,21 +105,19 @@ impl StartAndLock {
             return card.child(choose);
         }
         let (name, about, change) = if self.way_in == WayIn::Passkey {
-            let manage = Button::new("passkeys", "Manage passkeys")
-                .on_click(|_, _, cx| desk::open_settings(Some(&PASSKEYS), cx));
-            ("Passkey", "If it doesn't work, you can use your password.", manage)
+            ("Passkey", "If it doesn't work, you can use your password.", None)
         } else if self.choose.is_some() {
             let cancel = Button::new("no-new-code", "Cancel").on_click(cx.listener(|this, _, _, cx| {
                 this.choose = None;
                 cx.notify();
             }));
-            ("PIN", WRONG_PIN, cancel)
+            ("PIN", WRONG_PIN, Some(cancel))
         } else {
             let change = Button::new("new-code", "Change PIN")
                 .on_click(cx.listener(|this, _, window, cx| this.choose_code(window, cx)));
-            ("PIN", WRONG_PIN, change)
+            ("PIN", WRONG_PIN, Some(change))
         };
-        let change = vec![change.into_any_element()];
+        let change = change.into_iter().map(IntoElement::into_any_element).collect();
         let pick = cx.listener(|this, index: &usize, _, cx| {
             this.locks_after = LocksAfter::ALL[*index];
             remember::set_locks_after(&Account::session(cx), this.locks_after);
@@ -209,19 +140,17 @@ impl StartAndLock {
     }
 }
 
-impl Render for StartAndLock {
+impl Render for Here {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let body = div()
+        div()
             .flex()
             .flex_col()
-            .gap(px(16.))
+            .gap(px(10.))
             .child(
                 smooth("trouble")
-                    .in_gap(px(16.))
+                    .in_gap(px(10.))
                     .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words))),
             )
             .child(self.way_in(cx))
-            .children(self.starts.map(|on| self.starting(on, cx)));
-        page("start-and-lock", "Startup and lock", "How the app starts and how you sign in on this computer.", body, cx)
     }
 }

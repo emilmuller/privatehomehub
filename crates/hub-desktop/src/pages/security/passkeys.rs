@@ -9,7 +9,7 @@ use gpui_kit::{
     div, px,
 };
 use hub_app::{
-    Account, Loaded, Section, failure, online,
+    Account, Loaded, failure, online,
     words::{ago, explain},
 };
 use hub_client::{
@@ -19,7 +19,7 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, Asked, Button, Card, Field, Icon, Kind, Notice, StyledText, Sure, Tone, close_dialog, dialog_buttons,
-    open_dialog, page, row, smooth,
+    heading, open_dialog, row, smooth,
 };
 use uuid::Uuid;
 
@@ -28,10 +28,7 @@ use crate::{
     remember::{self, WayIn},
 };
 
-pub const PASSKEYS: Section =
-    Section::new("passkeys", "Passkeys", Icon::Key, |_, cx| cx.new(Passkeys::new).into()).setting();
-
-struct Passkeys {
+pub(super) struct Passkeys {
     passkeys: Loaded<Vec<Passkey>>,
     /// The system asks for a new one.
     creates: bool,
@@ -40,7 +37,7 @@ struct Passkeys {
 }
 
 impl Passkeys {
-    fn new(cx: &mut Context<Self>) -> Self {
+    pub(super) fn new(cx: &mut Context<Self>) -> Self {
         Loaded::follow(
             cx,
             &["passkeys"],
@@ -165,31 +162,28 @@ impl Render for Passkeys {
             waiting => waiting.show(cx, |_| div().into_any_element()),
         };
         let create = passkeys::are_possible().then(|| {
-            div().flex().child(
-                Button::new("create", "Create a passkey")
-                    .primary()
-                    .icon(Icon::Add)
-                    .busy(self.creates)
-                    .on_click(cx.listener(|this, _, window, cx| this.create(window, cx))),
-            )
+            Button::new("create", "Create a passkey")
+                .icon(Icon::Add)
+                .busy(self.creates)
+                .on_click(cx.listener(|this, _, window, cx| this.create(window, cx)))
         });
         let words = if passkeys::are_possible() {
             "Sign in with Windows Hello, your phone or a security key instead of your password."
         } else {
             "You can create passkeys in the app for Windows."
         };
-        let body = div()
+        let heading = heading("Passkeys", words, cx).flex_1().min_w_0();
+        div()
             .flex()
             .flex_col()
-            .gap(px(16.))
+            .gap(px(10.))
+            .child(div().flex().items_end().gap(px(16.)).child(heading).children(create))
             .child(
                 smooth("trouble")
-                    .in_gap(px(16.))
+                    .in_gap(px(10.))
                     .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words))),
             )
             .child(list)
-            .children(create);
-        page("passkeys", "Passkeys", words, body, cx)
     }
 }
 

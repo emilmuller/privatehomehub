@@ -5,7 +5,7 @@ use std::{collections::HashMap, rc::Rc, time::Duration};
 use futures::future::BoxFuture;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyView, App, Context, Entity, SharedString, Task, Window, div, px};
+use gpui_kit::{AnyView, App, Context, Entity, Pixels, Point, ScrollHandle, SharedString, Task, Window, div, px};
 use hub_app::{Account, Loaded, failure, go_to_screen_called, on_any_change, online};
 use hub_client::{
     Error, Session,
@@ -55,6 +55,11 @@ pub struct Live {
     /// Answers can overtake each other. These say which one was asked for last and which one is shown.
     asked: u64,
     shown: u64,
+    scroll: ScrollHandle,
+    /// What it remembered when the hub made what is shown now.
+    seen: Map<String, Value>,
+    /// How far down people were in what they have left, such as a list of lists. Back there, they go on where they were.
+    left: HashMap<String, Point<Pixels>>,
     pub(crate) forms: HashMap<String, Entity<FormView>>,
     searches: HashMap<String, Entity<InputState>>,
     /// Things of the home that other crates draw, by where they are.
@@ -95,6 +100,9 @@ impl Live {
             state: Map::new(),
             asked: 0,
             shown: 0,
+            scroll: ScrollHandle::new(),
+            seen: Map::new(),
+            left: HashMap::new(),
             forms: HashMap::new(),
             searches: HashMap::new(),
             own: HashMap::new(),
@@ -209,6 +217,13 @@ impl Live {
         if self.asked == self.shown {
             self.ticked.clear();
         }
+        // What begins in another way is another page, and people read a page from the top.
+        let before = self.look.ready().map(|look| look.parts.first());
+        if before.is_some_and(|before| before != look.parts.first()) && self.seen != self.state {
+            self.left.insert(place(&self.seen), self.scroll.offset());
+            self.scroll.set_offset(self.left.remove(&place(&self.state)).unwrap_or_default());
+        }
+        self.seen = self.state.clone();
         self.look = Loaded::Ready(look);
     }
 
@@ -394,7 +409,7 @@ impl Render for Live {
                 .relative()
                 .size_full()
                 .child(
-                    div().id("page").size_full().overflow_y_scroll().child(
+                    div().id("page").size_full().overflow_y_scroll().track_scroll(&self.scroll).child(
                         div()
                             .flex()
                             .flex_col()
@@ -413,6 +428,13 @@ impl Render for Live {
             }
         }
     }
+}
+
+/// Where somebody is in a program, by what it remembers. What it has forgotten makes no difference.
+fn place(state: &Map<String, Value>) -> String {
+    let known: Map<_, _> =
+        state.iter().filter(|(_, value)| !value.is_null()).map(|(k, v)| (k.clone(), v.clone())).collect();
+    Value::Object(known).to_string()
 }
 
 /// What was typed into a form, one line for each field.

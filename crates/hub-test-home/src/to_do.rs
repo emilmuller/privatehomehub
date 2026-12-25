@@ -1,0 +1,200 @@
+//! Lists that a family uses, on the page To-do: chores, shopping, and what to take along on trips of different kinds. One
+//! trip is over, one is soon, one is from the calendar, and one list only Bob sees.
+
+use anyhow::Context;
+use hub_client::{
+    Session,
+    protocol::{
+        PersonSummary,
+        screens::{Doing, Screen, Touch},
+    },
+};
+use jiff::{ToSpan, ZonedDateTime};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+/// What there is to do, who does it, how many days from now, how often, and whether it is done.
+const TASKS: &[(&str, &str, Option<i32>, &str, bool)] = &[
+    ("Sort the recycling", "Emma", Some(-1), "", true),
+    ("Take out the bins", "Leo", Some(0), "7 days", false),
+    ("Bring back the library books", "Bob", Some(-1), "", false),
+    ("Wrap the presents", "Alice", Some(1), "", false),
+    ("Bake ginger biscuits", "Rose", Some(1), "", true),
+    ("Water the plants", "Emma", Some(3), "3 days", false),
+    ("Fix the hall lamp", "Bob", None, "", false),
+];
+const SHOPPING: &str = "Milk, Eggs, Ground coffee, Oranges, Wrapping paper, Batteries";
+
+/// What is on a packing list, for whom, and whether it is packed.
+type Things = &'static [(&'static str, &'static str, bool)];
+
+const BEFORE: Things = &[
+    ("Passports, Sun cream, First aid kit, Playing cards", "", true),
+    ("Snorkel, Sun hat", "Leo", true),
+    ("Swimsuit, E-reader", "Alice", true),
+];
+const SOON: Things = &[
+    ("Sleeping bags, Board games", "", false),
+    ("Something for breakfast", "", true),
+    ("Guitar", "Bob", false),
+    ("Teddy bear, Wellies", "Leo", true),
+];
+const IN_THE_CALENDAR: Things = &[
+    ("First aid kit, Thermos", "", false),
+    ("Playing cards", "", true),
+    ("Ski boots, Goggles", "Emma", false),
+    ("Ski boots, Helmet, Mittens", "Leo", false),
+    ("Wool socks", "Alice", true),
+];
+const ONLY_BOB: Things = &[("The present for Alice, Running shoes", "", false), ("Book about sourdough", "", true)];
+
+pub async fn fill(session: &Session) -> anyhow::Result<()> {
+    let page = Page::open(session).await?;
+    let today = ZonedDateTime::now().date();
+    let on = |days: i32| today.saturating_add(days.days()).to_string();
+
+    let chores = page.list("Chores").await?;
+    for (name, who, days, every, done) in TASKS {
+        let look = page.add(&chores, name, None).await?;
+        let Some(tick) = find(&look, name, TICK) else { continue };
+        let (who, due) = (page.id_of(who), days.map(on));
+        let task = json!({ "id": tick["id"], "name": name, "who": who, "due": due, "every": every });
+        page.run("change", task).await?;
+        if *done {
+            page.run("tick", tick).await?;
+        }
+    }
+    let look = page.add(&page.list("Shopping").await?, SHOPPING, None).await?;
+    if let Some(tick) = find(&look, "Oranges", TICK) {
+        page.run("tick", tick).await?;
+    }
+
+    page.pack("A week on Crete", Some((on(-171), on(-164))), BEFORE).await?;
+    page.pack("Weekend with the Larsens", Some((on(8), on(10))), SOON).await?;
+    page.pack_for("mountains", IN_THE_CALENDAR).await?;
+    page.private()?.pack_for("mountains", ONLY_BOB).await
+}
+
+/// What ticking off a thing passes on.
+const TICK: &str = "/check/run/with";
+
+/// The page, used the way people do. That also puts what has a day into the calendar.
+struct Page<'a> {
+    session: &'a Session,
+    screen: Screen,
+    people: Vec<PersonSummary>,
+}
+
+impl<'a> Page<'a> {
+    async fn open(session: &'a Session) -> anyhow::Result<Self> {
+        let screens = session.screens().await?;
+        let screen = screens.into_iter().find(|screen| screen.name == "To-do").context("there is no page for lists")?;
+        Ok(Self { session, screen, people: session.people().await? })
+    }
+
+    /// The same page with the lists that only this person sees.
+    fn private(mut self) -> anyhow::Result<Self> {
+        self.screen.id = self.screen.mine.context("nobody has lists of their own")?;
+        Ok(self)
+    }
+
+    fn id_of(&self, name: &str) -> Option<Uuid> {
+        let known = |person: &&PersonSummary| !name.is_empty() && person.person.name.starts_with(name);
+        self.people.iter().find(known).map(|person| person.person.id)
+    }
+
+    async fn look(&self) -> anyhow::Result<Value> {
+        look(self.session, self.screen.id, &Touch::default()).await
+    }
+
+    async fn list(&self, name: &str) -> anyhow::Result<Value> {
+        find(&self.look().await?, name, "/press/set/list").with_context(|| format!("there is no list {name}"))
+    }
+
+    /// Does something, and shows the list it is about.
+    async fn run(&self, action: &str, with: Value) -> anyhow::Result<Value> {
+        let state = [("list".to_owned(), with["list"].clone())].into_iter().collect();
+        let doing = Doing { action: action.into(), with: serde_json::from_value(with)?, values: Default::default() };
+        look(self.session, self.screen.id, &Touch { act: Some(doing), state, ..Touch::default() }).await
+    }
+
+    async fn add(&self, list: &Value, names: &str, who: Option<Uuid>) -> anyhow::Result<Value> {
+        self.run("add", json!({ "list": list, "name": names, "who": who })).await
+    }
+
+    async fn pack(&self, trip: &str, days: Option<(String, String)>, things: Things) -> anyhow::Result<()> {
+        let (starts, ends) = days.unzip();
+        let list = json!({ "name": trip, "kind": "packing", "starts": starts, "ends": ends });
+        self.put(self.run("create", list).await?, things).await
+    }
+
+    /// For a trip that is in the calendar, if there is one with this word.
+    async fn pack_for(&self, trip: &str, things: Things) -> anyhow::Result<()> {
+        let offered = item(&self.look().await?, &|title| title.contains(trip), "/press/run/with");
+        let Some(begin) = offered else { return Ok(()) };
+        self.put(self.run("begin", begin).await?, things).await
+    }
+
+    async fn put(&self, look: Value, things: Things) -> anyhow::Result<()> {
+        let list = &look["state"]["list"];
+        for (names, who, packed) in things {
+            let look = self.add(list, names, self.id_of(who)).await?;
+            for name in names.split(", ").filter(|_| *packed) {
+                if let Some(tick) = find(&look["parts"], name, TICK) {
+                    self.run("tick", tick).await?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The AI once made a page for shopping, before there were lists. What is still to buy goes on the list, and nobody
+/// sees two of them. The page can be restored under Customize.
+pub async fn move_shopping(session: &Session) -> anyhow::Result<()> {
+    let is_former = |name: &str, about: &str| name == "Shopping" && about == "What to buy";
+    let screens = session.screens().await?;
+    let Some(former) = screens.iter().find(|screen| is_former(&screen.name, &screen.about)) else { return Ok(()) };
+    let look = look(session, former.id, &Touch::default()).await?;
+    let mut open = Vec::new();
+    unticked(&look, &mut open);
+    if !open.is_empty() {
+        let page = Page::open(session).await?;
+        page.add(&page.list("Shopping").await?, &open.join(", "), None).await?;
+    }
+    session.remove_screen(former.id).await?;
+    Ok(())
+}
+
+async fn look(session: &Session, screen: Uuid, touch: &Touch) -> anyhow::Result<Value> {
+    Ok(serde_json::to_value(session.screen(screen, touch).await?)?)
+}
+
+/// What is at this place in the item with this title.
+fn find(look: &Value, title: &str, place: &str) -> Option<Value> {
+    item(look, &|known| known == title, place)
+}
+
+fn item(look: &Value, is_it: &impl Fn(&str) -> bool, place: &str) -> Option<Value> {
+    let inside = |value: &Value| item(value, is_it, place);
+    match look {
+        Value::Object(thing) if thing.get("title").and_then(Value::as_str).is_some_and(is_it) => {
+            look.pointer(place).cloned().or_else(|| thing.values().find_map(inside))
+        }
+        Value::Object(parts) => parts.values().find_map(inside),
+        Value::Array(parts) => parts.iter().find_map(inside),
+        _ => None,
+    }
+}
+
+/// The titles of everything that is not ticked off.
+fn unticked(look: &Value, into: &mut Vec<String>) {
+    match look {
+        Value::Object(item) if item.get("checked") == Some(&Value::Bool(false)) => {
+            into.extend(item.get("title").and_then(Value::as_str).map(str::to_owned));
+        }
+        Value::Object(parts) => parts.values().for_each(|part| unticked(part, into)),
+        Value::Array(parts) => parts.iter().for_each(|part| unticked(part, into)),
+        _ => {}
+    }
+}

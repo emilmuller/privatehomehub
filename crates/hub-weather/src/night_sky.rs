@@ -87,6 +87,7 @@ impl Provider for NightSky {
             icon: "🔭".into(),
             options,
             offer: Some(Audience::Home),
+            to_add: None,
         };
         Box::pin(async move { Ok(vec![about]) })
     }

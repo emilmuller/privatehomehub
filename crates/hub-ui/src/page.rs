@@ -24,6 +24,17 @@ pub fn page(id: &'static str, title: &'static str, text: &'static str, body: imp
 /// Lines longer than this are hard to read, however wide the window is.
 pub const PAGE_WIDTH: Pixels = px(860.);
 
+/// The heading of a part of a page, with quiet words under it that explain it.
+pub fn heading(title: impl Into<SharedString>, words: impl Into<SharedString>, cx: &App) -> Div {
+    let style = cx.style();
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(2.))
+        .child(div().text_strong(&style).child(title.into()))
+        .child(div().text_caption(&style).text_color(style.colors.text_secondary).child(words.into()))
+}
+
 /// A row in a card: something to recognise it by, a title, a text that may need several lines in a narrow window, and
 /// what can be done with it.
 pub fn row(

@@ -136,7 +136,7 @@ async fn follows_a_rule(world: &mut World) -> anyhow::Result<()> {
     // Nobody waits longer than this for something automatic.
     for _ in 0..30 {
         tokio::time::sleep(Duration::from_secs(3)).await;
-        let chores = world.home_tables().await?.remove("public.chores").unwrap_or_default();
+        let chores = world.home_tables().await?.remove("public.to_dos").unwrap_or_default();
         found = chores.into_iter().filter(|chore| says(&chore.to_string(), "football kit")).collect();
         if !found.is_empty() {
             break;

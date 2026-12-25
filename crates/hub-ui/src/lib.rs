@@ -100,7 +100,7 @@ pub use lasso::{Lasso, Lassoed, begin as begin_lasso, give_up as give_up_lasso, 
 pub use name::{NameForm, ask_name};
 pub use on_photo::{OnPhoto, by_night, on_photo, over_photo};
 pub use outside::{Backdrop, Place, Scene, Sky, Weather};
-pub use page::{PAGE_WIDTH, page, row};
+pub use page::{PAGE_WIDTH, heading, page, row};
 pub use painting::Painting;
 pub use parts::{
     Card, Door, FRONT, Launcher, Notice, Tile, Tone, badge, details_row, front, head, name_and_time, plate,

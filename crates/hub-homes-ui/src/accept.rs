@@ -6,15 +6,12 @@ use gpui_kit::{App, Context, Entity, Focusable, SharedString, Window, div, px};
 use hub_app::{Account, failure, online};
 use hub_client::protocol::homes::{HomeLink, Homes, OtherHome};
 use hub_ui::{
-    ActiveStyle, Asked, Button, Field, Icon, Notice, StyledText, Tone, close_dialog, dialog_buttons, home_sign,
-    open_dialog, smooth,
+    ActiveStyle, Asked, Button, Field, Icon, Notice, StyledText, Tone, close_dialog, dialog_buttons, heading,
+    home_sign, open_dialog, smooth,
 };
 use uuid::Uuid;
 
-use crate::{
-    invite::connected,
-    look::{heading, who_is_found},
-};
+use crate::{invite::connected, look::who_is_found};
 
 /// Uses an invitation that somebody from another home sent.
 pub struct Accept {
