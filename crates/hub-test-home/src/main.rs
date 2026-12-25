@@ -117,7 +117,7 @@ async fn start() -> anyhow::Result<()> {
     if config.apps_listen.port() == APPS_PORT {
         config.apps_listen.set_port(APPS_PORT + 1);
     }
-    // With a password that everybody knows, no other home may come here.
+    // With a password that everybody knows, no other home may come here. Guests of a meeting have no use for it.
     config.homes_only_here = true;
     let data = config.data()?;
     prepare(&data, fresh)?;
