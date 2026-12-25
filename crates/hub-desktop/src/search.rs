@@ -321,13 +321,13 @@ impl Finder {
 
     fn take(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(hit) = self.hits(cx).into_iter().nth(index) else { return };
-        let (from, here) = (self.from, window.window_handle());
+        let from = self.from;
         floating::close(SEARCH, window, cx);
         cx.defer(move |cx| {
-            // Without another window, this one is still there for a moment.
-            let there = from.is_some_and(|from| from.update(cx, |_, window, cx| (hit.open)(window, cx)).is_ok());
-            if !there {
-                let _ = here.update(cx, |_, window, cx| (hit.open)(window, cx));
+            let is_open = from.is_some_and(|from| from.update(cx, |_, window, cx| (hit.open)(window, cx)).is_ok());
+            // They searched from another program, or have closed the window since.
+            if !is_open {
+                desk::in_a_window(Box::new(move |window, cx| (hit.open)(window, cx)), cx);
             }
         });
     }

@@ -179,6 +179,7 @@ impl History {
                 at: deed.at,
                 by: person(deed.person),
                 by_assistant: deed.by_assistant,
+                home: deed.home,
                 audience,
                 things,
                 more,

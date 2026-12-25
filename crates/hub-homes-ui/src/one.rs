@@ -5,10 +5,10 @@ use std::{collections::HashSet, rc::Rc};
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, App, Context, Div, Role as Aria, SharedString, WeakEntity, Window, div, px};
 use hub_app::{HomePeople, ToShare, access_words, hide_shared, words::ago};
-use hub_client::protocol::homes::{ALBUMS, Access, CALENDARS, FILES, HomeState, Homes, OtherHome, PEOPLE};
+use hub_client::protocol::homes::{ALBUMS, Access, CALENDARS, FILES, HomeState, Homes, OtherHome, PEOPLE, Way};
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Card, Icon, Kind, Picked, StyledText, Sure, Toolbar, heading, home_sign, in_order,
-    menu, pt,
+    ActiveStyle, Avatar, Button, Card, DetailRows, Details, Icon, Kind, Picked, StyledText, Sure, Toolbar, heading,
+    home_sign, in_order, menu, pt,
 };
 use uuid::Uuid;
 
@@ -251,7 +251,42 @@ fn parts(home: &OtherHome, all: &Homes, cx: &mut Context<HomesPage>) -> [Card; 5
     let received = part("Shared with you", "Visible to everyone at home.".into(), received);
 
     let since = div().pt(px(6.)).text_caption(&style).text_color(c.text_secondary);
-    let since = since.child(format!("Connected since {}", ago(home.since)));
+    let since = since.child(format!("Connected {}", ago(home.since)));
     let numbers = div().child(numbers(&home.name, &home.number, &all.number, cx)).child(since);
-    [who, received, sees, finds, part("Verify connection", COMPARE.into(), numbers)]
+    let connection = Card::new()
+        .flush()
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .p(px(18.))
+                .gap(px(12.))
+                .child(heading("Verify connection", COMPARE, cx))
+                .child(numbers),
+        )
+        .child(Details::new(("connection", index_of(id)), connection(home)));
+    [who, received, sees, finds, connection]
+}
+
+/// How what is sent gets there, and who could read it on the way.
+fn connection(home: &OtherHome) -> DetailRows {
+    let way = match &home.way {
+        Some(Way::Direct) => vec!["Direct, from your hub to theirs".to_owned()],
+        Some(Way::Relay { host }) => vec![
+            format!("Through the relay server {host}, because there's no direct connection right now"),
+            "The relay server can't read anything".to_owned(),
+        ],
+        None => vec!["Offline. The hub reconnects automatically".to_owned()],
+    };
+    DetailRows::new()
+        .lines("Connection", way)
+        .lines(
+            "Encryption",
+            [
+                "TLS 1.3, X25519 with ML-KEM-768. Both hubs prove who they are with an ML-DSA-65 key",
+                "Messages and calls are also end-to-end encrypted between devices",
+            ],
+        )
+        .lines("Location", ["Removed from photos and videos before they're sent"])
+        .lines("History", ["Settings › Activity shows what was sent and when"])
 }
