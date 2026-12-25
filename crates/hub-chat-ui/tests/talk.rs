@@ -19,6 +19,7 @@ fn conversation(state: ConversationState) -> Conversation {
         call: None,
         state,
         problem: None,
+        asks: None,
         model: None,
         project: None,
         computer: None,

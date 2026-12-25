@@ -611,7 +611,7 @@ impl Reading {
             .on_click(cx.listener(|this, _, window, cx| this.ask_source(window, cx)));
         let field =
             Textarea::new(&edit.text).appearance(false).px(px(0.)).py(px(0.)).text_reading(&style).aria_label("Text");
-        let cancel = Button::new("cancel-line", "Cancel").kind(Kind::Subtle).small();
+        let cancel = Button::cancel("cancel-line").kind(Kind::Subtle).small();
         let cancel = cancel.on_click(cx.listener(|this, _, _, cx| {
             this.line = None;
             cx.notify();

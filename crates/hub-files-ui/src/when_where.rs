@@ -126,7 +126,7 @@ impl Render for WhenAndWhere {
                     .kind(Kind::Primary)
                     .busy(self.saving)
                     .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
-                Button::new("cancel", "Cancel").on_click(|_, window, cx| close_dialog(window, cx)),
+                Button::cancel("cancel").on_click(|_, window, cx| close_dialog(window, cx)),
                 None,
                 cx,
             ))

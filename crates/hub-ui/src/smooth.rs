@@ -3,7 +3,7 @@
 //!
 //! What is in it has its full size from the first moment, so a click or a key never waits for the movement.
 
-use std::{cell::Cell, iter::Peekable, time::Instant};
+use std::{cell::Cell, time::Instant};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -64,33 +64,6 @@ impl Smooth {
         self.from_bottom = from_bottom;
         self
     }
-}
-
-/// One line of a tree, for [`branches`].
-pub struct Branch {
-    pub line: AnyElement,
-    pub depth: usize,
-    /// For a line that has others in it: an id, and whether it is open.
-    pub opens: Option<(ElementId, bool)>,
-}
-
-/// A tree as a list of lines with `gap` between them, each one followed by those in it. When somebody opens or closes one
-/// of them, what is in it unfolds and what is below it glides along. The lines in a closed one can be left out, except
-/// right after it was open ([`JustClosed`]).
-pub fn branches(lines: impl IntoIterator<Item = Branch>, gap: Pixels) -> Vec<AnyElement> {
-    fn below(depth: usize, gap: Pixels, lines: &mut Peekable<impl Iterator<Item = Branch>>) -> Vec<AnyElement> {
-        let mut all = Vec::new();
-        while let Some(branch) = lines.next_if(|branch| branch.depth >= depth) {
-            all.push(branch.line);
-            if let Some((id, is_open)) = branch.opens {
-                let inside = below(branch.depth + 1, gap, lines);
-                let inside = (!inside.is_empty()).then(|| div().flex().flex_col().gap(gap).children(inside));
-                all.push(smooth(id).in_gap(gap).folded(!is_open).children(inside).into_any_element());
-            }
-        }
-        all
-    }
-    below(0, gap, &mut lines.into_iter().peekable())
 }
 
 /// What somebody has just closed. It is still in view until it is covered, so its lines are needed until then.

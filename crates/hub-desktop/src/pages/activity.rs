@@ -23,8 +23,8 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Card, DetailRows, Icon, Kind, Notice, Segmented, StyledText, Tone, fold_arrow, page,
-    region, smooth,
+    ActiveStyle, Avatar, Button, Card, DetailRows, Icon, Kind, Notice, Segmented, StyledText, Tone, fold_arrow,
+    in_order, page, region, smooth,
 };
 use jiff::{Timestamp, ZonedDateTime, civil::Date, tz::TimeZone};
 use uuid::Uuid;
@@ -145,14 +145,15 @@ impl Activity {
             return div().text_body(&style).text_color(style.colors.text_secondary).child(words).into_any_element();
         }
         let days = days.into_iter().map(|(day, items)| {
-            let rows = items.iter().enumerate().map(|(index, item)| self.item(item, index == 0, &zone, cx));
+            let rows = items.iter().enumerate();
+            let rows = rows.map(|(index, item)| (item.id, self.item(item, index == 0, &zone, cx)));
             let rows: Vec<_> = rows.collect();
             div()
                 .flex()
                 .flex_col()
                 .gap(px(8.))
                 .child(div().text_strong(&style).child(day_name(day, today)))
-                .child(Card::new().flush().child(div().flex().flex_col().children(rows)))
+                .child(Card::new().flush().child(in_order(day.to_string(), px(0.), rows)))
         });
         let days: Vec<_> = days.collect();
         let more = all.next.is_some().then(|| {

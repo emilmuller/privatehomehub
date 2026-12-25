@@ -682,7 +682,7 @@ impl CalendarEditor {
                 .kind(Kind::Danger)
                 .busy(self.busy)
                 .on_click(cx.listener(|this, _, window, cx| this.delete(window, cx)));
-            let no = Button::new("keep", "Cancel").on_click(cx.listener(|this, _, _, cx| {
+            let no = Button::cancel("keep").on_click(cx.listener(|this, _, _, cx| {
                 this.deleting = false;
                 cx.notify();
             }));
@@ -708,7 +708,7 @@ impl CalendarEditor {
             .primary()
             .busy(self.busy)
             .on_click(cx.listener(|this, _, window, cx| this.save(window, cx)));
-        let cancel = Button::new("cancel", "Cancel").on_click(|_, window, cx| close_dialog(window, cx));
+        let cancel = Button::cancel("cancel").on_click(|_, window, cx| close_dialog(window, cx));
         dialog_buttons(save, cancel, delete, cx).into_any_element()
     }
 }

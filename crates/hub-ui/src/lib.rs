@@ -20,6 +20,7 @@ mod arranged;
 mod assistant_icon;
 mod busy;
 mod button;
+mod cancel;
 mod choose;
 mod chosen;
 mod code_colors;
@@ -54,6 +55,7 @@ mod moving;
 mod name;
 mod nearby;
 mod on_photo;
+mod order;
 mod outside;
 mod page;
 mod painting;
@@ -84,6 +86,7 @@ pub use arranged::{Arranged, set_arranged};
 pub use assistant_icon::AssistantIcon;
 pub use busy::{Busy, share_ring};
 pub use button::{Button, Kind, Link};
+pub use cancel::cancel;
 pub use choose::{
     Choice, DateField, Menu, ON_OFF, Picked, Pictured, RightClickMenu, Segmented, date_state, floats, flyout, menu,
     menu_at, menu_layer, on_off, open_menu, options, switch,
@@ -124,6 +127,7 @@ pub use moving::MovingPicture;
 pub use name::AskName;
 pub use nearby::Nearby;
 pub use on_photo::{OnPhoto, by_night, on_photo, over_photo};
+pub use order::{Branch, Order, branches, in_order};
 pub use outside::{Backdrop, Place, Scene, Sky, Weather};
 pub use page::{PAGE_WIDTH, heading, note_width, page, row};
 pub use painting::Painting;
@@ -142,7 +146,7 @@ pub use search::search_key;
 pub use shortcuts::{Shortcuts, key_caps, shortcut, show_shortcuts};
 pub use sign::Sign;
 pub use slider::Slider;
-pub use smooth::{Branch, JustClosed, Smooth, branches, smooth};
+pub use smooth::{JustClosed, Smooth, smooth};
 pub use style::{
     ActiveStyle, Appearance, Follows, Letters, Metrics, Outlook, Platform, READING_FONTS, ReadingFont, Style,
     StyledText, TextSize, font_for_pictures, has_scene, high, home_place, outlook, pt, set_night, set_place,

@@ -622,7 +622,7 @@ impl Render for AddingDialog {
         });
         let Some(((content, next), back, trouble)) = drawn else { return div() };
         let content = div().flex().flex_col().gap(px(16.)).child(content).child(trouble);
-        let cancel = Button::new("cancel", "Cancel").on_click(|_, window, cx| close_dialog(window, cx));
+        let cancel = Button::cancel("cancel").on_click(|_, window, cx| close_dialog(window, cx));
         div()
             .flex()
             .flex_col()

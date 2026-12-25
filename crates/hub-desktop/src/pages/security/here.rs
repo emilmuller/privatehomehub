@@ -107,7 +107,7 @@ impl Here {
         let (name, about, change) = if self.way_in == WayIn::Passkey {
             ("Passkey", "If it doesn't work, you can use your password.", None)
         } else if self.choose.is_some() {
-            let cancel = Button::new("no-new-code", "Cancel").on_click(cx.listener(|this, _, _, cx| {
+            let cancel = Button::cancel("no-new-code").on_click(cx.listener(|this, _, _, cx| {
                 this.choose = None;
                 cx.notify();
             }));

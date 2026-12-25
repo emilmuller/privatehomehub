@@ -194,6 +194,7 @@ struct TalkRow {
     computer: Option<Json<Computer>>,
     state: String,
     problem: Option<String>,
+    asks: Option<String>,
     head_id: Option<Uuid>,
     private: bool,
     groups: Vec<Uuid>,
@@ -217,6 +218,7 @@ impl From<TalkRow> for Talk {
                 call: row.call,
                 state: from_word(&row.state).unwrap_or(ConversationState::Idle),
                 problem: row.problem,
+                asks: row.asks,
                 model: row.model,
                 project: row.project_id,
                 computer: row.computer.map(|computer| computer.0),
@@ -449,7 +451,13 @@ pub async fn mark(connection: &mut PgConnection, id: Uuid, secrecy: &Secrecy) ->
 /// Conversations as [`TalkRow`]s, with the folder of their project. What is done by itself has the whole hub instead of
 /// a folder.
 const TALKS: &str = "select c.*, p.computer, s.id as task, coalesce(s.asks_first, false) as asks_first,
-        coalesce(s.about, '{}') as about
+        coalesce(s.about, '{}') as about,
+        case when c.state = 'waiting' then (
+            select coalesce(a.waits_for->>'question', a.waits_for->>'summary', a.waits_for->>'what')
+            from calls a where a.conversation_id = c.id and a.state = 'waiting' and a.answer is null
+                and a.waits_for->>'device_id' is null
+            order by a.position, a.id limit 1
+        ) end as asks
     from conversations c left join projects p on p.id = c.project_id and c.kind in ('chat', 'helper')
         left join lateral (
             select * from schedules s

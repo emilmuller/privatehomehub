@@ -403,7 +403,7 @@ impl Search {
                     .flex()
                     .justify_end()
                     .gap(px(8.))
-                    .child(Button::new("cancel", "Cancel").disabled(self.is_saving).on_click(cancel))
+                    .child(Button::cancel("cancel").disabled(self.is_saving).on_click(cancel))
                     .child(
                         go.primary()
                             .busy(connecting.is_busy || self.is_saving)

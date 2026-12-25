@@ -12,26 +12,23 @@ use gpui_kit::{
     AnyElement, AnyView, App, ClickEvent, Context, Entity, FocusHandle, KeyBinding, Pixels, Point, SharedString,
     Subscription, Task, Window, actions, div, px,
 };
-use hub_app::{
-    Account, InTab, Loaded, ToShare, audiences, can_undo, faces, failure, keep_in, online, seen_by, seen_by_icon,
-    share, words::many,
-};
+use hub_app::{Account, InTab, Loaded, audiences, can_undo, faces, failure, keep_in, online, seen_by, seen_by_icon};
 use hub_client::protocol::{
-    Audience, homes,
+    Audience,
     search::{Find, Found},
     wiki::{SaveWikiPage, WikiCard, WikiPage},
 };
 use hub_ui::{
-    ActiveStyle, AfterClick, Branch, Button, Edge, Field, Icon, JustClosed, ListKey, ListKeys, Notice, Picked,
-    RightClickMenu, Scrolls, Side, StyledText, Sure, Tone, badge, branches, fold_arrow, high, search_key, side,
-    side_heading, side_title, smooth, turns, wide, with_list,
+    ActiveStyle, AfterClick, Branch, Button, Edge, Field, Icon, JustClosed, ListKey, ListKeys, Notice, RightClickMenu,
+    Scrolls, Side, StyledText, Sure, Tone, badge, branches, fold_arrow, high, search_key, side, side_heading,
+    side_title, smooth, turns, wide, with_list,
 };
 use uuid::Uuid;
 
 use crate::{
     LIST, WIKI,
     change::{unchanged, undo},
-    deeds::{deeds, remove, rename, thing},
+    deeds::{deeds, folder_deeds, remove, rename, rename_folder, thing},
     editor::{Editor, EditorEvent},
     memories::Memories,
     overview::Overview,
@@ -197,16 +194,23 @@ impl WikiPages {
         self.cards.ready()?.iter().find(|card| card.of == of && card.id == id)
     }
 
-    /// Goes there, unless somebody still has to decide what happens to what they wrote.
     pub fn go(&mut self, here: Here, window: &mut Window, cx: &mut Context<Self>) {
-        let Shown::Editor(editor) = &self.shown else { return self.show(here, window, cx) };
-        if !editor.read(cx).is_changed(cx) {
-            return self.show(here, window, cx);
+        self.leave(move |this, window, cx| this.show(here, window, cx), window, cx);
+    }
+
+    /// Goes on with something else, unless somebody still has to decide what happens to what they wrote.
+    fn leave(
+        &mut self,
+        then: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !matches!(&self.shown, Shown::Editor(editor) if editor.read(cx).is_changed(cx)) {
+            return then(self, window, cx);
         }
         let (this, there) = (cx.weak_entity(), window.window_handle());
         let leave = move |cx: &mut App| {
-            let this = this.clone();
-            let _ = there.update(cx, |_, window, cx| this.update(cx, |this, cx| this.show(here, window, cx)));
+            let _ = there.update(cx, |_, window, cx| this.update(cx, |this, cx| then(this, window, cx)));
         };
         Sure::ask(
             "Discard changes?",
@@ -272,16 +276,24 @@ impl WikiPages {
     }
 
     pub fn new_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.write(None, "", window, cx);
+        self.leave(|this, window, cx| this.write(None, "", window, cx), window, cx);
+    }
+
+    fn new_page_in(&mut self, folder: (Audience, String), window: &mut Window, cx: &mut Context<Self>) {
+        let write = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            this.folder = Some(folder.clone());
+            this.write(None, "", window, cx);
+        };
+        self.leave(write, window, cx);
     }
 
     /// Changes a page, or makes a new one with this name.
     fn write(&mut self, page: Option<Arc<WikiPage>>, name: &str, window: &mut Window, cx: &mut Context<Self>) {
         // A new page is most likely about something close to what somebody looks at.
-        let beside = match self.here {
+        let beside = self.folder.clone().or_else(|| match self.here {
             Here::Page(of, id) => self.card(of, id).map(|card| (of, card.folder.clone())),
             _ => None,
-        };
+        });
         let cards = self.cards.ready().map_or(&[][..], |cards| cards);
         let of_each = audiences(cx).into_iter().map(|of| (of, folders(cards.iter().filter(|card| card.of == of))));
         let folders: HashMap<Audience, Vec<String>> = of_each.collect();
@@ -424,6 +436,7 @@ impl WikiPages {
                     rename(&card, window, cx);
                 }
             }
+            ListKey::Rename(Line::Folder(of, path)) => rename_folder(path, self.inside(*of, path), window, cx),
             ListKey::Delete(Line::To(here)) => {
                 if let Some(card) = card(here) {
                     remove(&card, cx);
@@ -505,14 +518,15 @@ impl WikiPages {
                     named(depth, Line::Folder(of, path.clone()), &name);
                     let id = SharedString::from(format!("in-{of}-{path}"));
                     let line = self.folder(of, path, name, depth, is_open, cx);
-                    Branch { line, depth, opens: Some((id.into(), is_open)) }
+                    Branch { key: id.into(), line, depth, opens: Some(is_open) }
                 }
                 Row::Page { card, depth } => {
                     named(depth, Line::To(Here::Page(card.of, card.id)), &card.name);
-                    Branch { line: self.line(card, depth, None, cx), depth, opens: None }
+                    let line = self.line(card, depth, None, cx);
+                    Branch { key: card.id.into(), line, depth, opens: None }
                 }
             });
-            all.extend(branches(rows, px(1.)));
+            all.push(branches(SharedString::from(format!("pages-{of}")), px(1.), rows).into_any_element());
         }
         all
     }
@@ -571,13 +585,12 @@ impl WikiPages {
                 }
             }))
             .right_click_menu(move |_, cx| {
-                let deeds = page.upgrade().map(|page| page.read(cx).folder_deeds(of, &shared));
-                let (options, run) = deeds.map_or((Vec::new(), None), |(options, run)| (options, Some(run)));
-                (options, move |index: usize, window: &mut Window, cx: &mut App| {
-                    if let Some(run) = &run {
-                        run(index, window, cx);
-                    }
-                })
+                let inside = page.upgrade().map_or_else(Vec::new, |page| page.read(cx).inside(of, &shared));
+                let (page, folder) = (page.clone(), (of, shared.clone()));
+                let new_page = move |window: &mut Window, cx: &mut App| {
+                    let _ = page.update(cx, |page, cx| page.new_page_in(folder.clone(), window, cx));
+                };
+                folder_deeds(&shared, inside, new_page)
             })
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.folder = Some((of, folding.clone()));
@@ -634,22 +647,15 @@ impl WikiPages {
             .into_any_element()
     }
 
-    /// What can be done with the pages that are in the folder now. The folder is where they are, and nothing by itself.
-    fn folder_deeds(&self, of: Audience, path: &str) -> (Vec<Picked>, impl Fn(usize, &mut Window, &mut App) + use<>) {
-        let cards = self.cards.ready().map_or(&[][..], |cards| cards).iter();
+    /// The pages in a folder and in the folders below it.
+    fn inside(&self, of: Audience, path: &str) -> Vec<WikiCard> {
         let folder = search_key(path);
         let is_in = |card: &&WikiCard| {
             let there = search_key(&card.folder);
             let below = there.strip_prefix(folder.as_str());
             card.of == of && below.is_some_and(|below| below.is_empty() || below.starts_with('/'))
         };
-        let pages: Vec<(Uuid, Audience)> = cards.filter(is_in).map(|card| (card.id, card.of)).collect();
-        let name = path.rsplit('/').next().unwrap_or_default().to_owned();
-        let run = move |_: usize, window: &mut Window, cx: &mut App| {
-            let what = format!("“{name}” ({})", many(pages.len(), "page", "pages"));
-            share(ToShare::all(homes::WIKI, pages.clone(), what), window, cx);
-        };
-        (vec![Picked::from("Share").icon(Icon::Named("share"))], run)
+        self.cards.ready().map_or(&[][..], |cards| cards).iter().filter(is_in).cloned().collect()
     }
 
     fn results(&self, words: &str, lines: &mut Lines, cx: &mut Context<Self>) -> Vec<AnyElement> {
