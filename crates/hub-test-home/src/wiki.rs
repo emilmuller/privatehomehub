@@ -301,7 +301,7 @@ pub fn keep(of: Audience, new: &str, results: &str, turn: usize) -> Say {
     let id = |source: &str| -> Option<String> {
         // Memos are listed with what is new, and documents were searched for.
         new.lines()
-            .find(|line| line.starts_with(&format!("- {}", source.to_lowercase())))
+            .find(|line| line.trim_start_matches(['-', ' ', '“']).starts_with(&source.to_lowercase()))
             .or_else(|| results.lines().find(|line| line.contains(&format!("“{source}”"))))
             .and_then(id_in)
     };
