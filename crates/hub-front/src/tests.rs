@@ -260,7 +260,8 @@ fn reads_what_the_assistant_chose() {
             // There are two of this sort.
             ("notice:late:Matters", Small, ""),
             ("notice:late:Matters", Small, ""),
-            ("photo", Background, "x"),
+            // What it says about a picture that it has not seen is a guess.
+            ("photo", Background, ""),
         ]
     );
     assert_eq!(ask::read(&table, "I cannot do that."), None);
