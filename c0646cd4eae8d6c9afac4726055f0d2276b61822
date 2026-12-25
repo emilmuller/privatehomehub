@@ -1,0 +1,51 @@
+{
+ "broken": [
+  {
+   "what": "Linux: did not finish",
+   "crate": null,
+   "on": [
+    "Linux"
+   ],
+   "after": null,
+   "since": "c0646cd4eae8d6c9afac4726055f0d2276b61822"
+  },
+  {
+   "what": "Windows: did not finish",
+   "crate": null,
+   "on": [
+    "Windows"
+   ],
+   "after": null,
+   "since": "c0646cd4eae8d6c9afac4726055f0d2276b61822"
+  },
+  {
+   "what": "hub-1: did not finish",
+   "crate": null,
+   "on": [
+    "hub-1"
+   ],
+   "after": null,
+   "since": "c0646cd4eae8d6c9afac4726055f0d2276b61822"
+  },
+  {
+   "what": "hub-2: did not finish",
+   "crate": null,
+   "on": [
+    "hub-2"
+   ],
+   "after": null,
+   "since": "c0646cd4eae8d6c9afac4726055f0d2276b61822"
+  },
+  {
+   "what": "hub-3: did not finish",
+   "crate": null,
+   "on": [
+    "hub-3"
+   ],
+   "after": null,
+   "since": "c0646cd4eae8d6c9afac4726055f0d2276b61822"
+  }
+ ],
+ "by_chance": [],
+ "run": "https://github.com/emilmuller/privatehomehub/actions/runs/51786090576"
+}
