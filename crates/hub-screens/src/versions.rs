@@ -93,6 +93,7 @@ pub struct Maker {
 
 /// Puts the table for screens into a database.
 pub async fn furnish(home: &Home) -> Result<(), HomeError> {
+    home.brings(&["screens", "customizations", "to_do_lists", "to_dos"]);
     // The AI can delete it like any other table. This brings it back, and does nothing when all is well.
     let mut connection = home.connection().await?;
     sqlx::raw_sql(include_str!("screens.sql")).execute(&mut *connection).await?;

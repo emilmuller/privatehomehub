@@ -4069,6 +4069,60 @@ async fn details_about_a_child_stay_with_its_parents() {
     hub.running.stop().await.unwrap();
 }
 
+/// What only some people see is shown to others after a yes, even in a chat that knows nothing about it yet.
+#[tokio::test(flavor = "multi_thread")]
+async fn showing_something_to_more_people_takes_a_yes() {
+    let hub = TestHub::start().await;
+    let (emil, anna, _) = family_with_leo(&hub).await;
+    model(&emil, 100_000, |seen| match seen.last() {
+        _ if seen.last_is_result() || seen.is_title() => say("Done."),
+        last => wanted(&last).unwrap_or_else(|| say("All right.")),
+    })
+    .await;
+    let details = CalendarDetails {
+        name: "Surprises".into(),
+        description: String::new(),
+        color: "#3F7AE0".into(),
+        icon: None,
+        people: vec![],
+        content: CalendarContent::Events,
+    };
+    let own = NewCalendar { audience: Audience::Private, details };
+    let id = emil.add_calendar(&own).await.unwrap().id.to_string();
+    let show = |audience: &str| {
+        let input = json!({ "area": CALENDARS, "item": id, "audience": audience });
+        json!({ "what": "Share the calendar", "action": "share.at_home", "input": input })
+    };
+    for audience in ["home", "Anna"] {
+        let chat = new_chat(&emil.ai()).await;
+        next(&emil, chat, "use_hub", show(audience)).await.unwrap_err();
+        assert_eq!(refusal(anna.sharing(CALENDARS, &id).await.unwrap_err()), ProblemCode::NotFound);
+    }
+
+    // What everyone sees can be shown to everyone, and kept to oneself again.
+    emil.show_to(CALENDARS, &id, Audience::Home).await.unwrap();
+    for (audience, expected) in [("home", Audience::Home), ("private", Audience::Private)] {
+        let chat = new_chat(&emil.ai()).await;
+        let (text, failed) = next(&emil, chat, "use_hub", show(audience)).await.unwrap();
+        assert!(!failed, "{text}");
+        assert_eq!(emil.sharing(CALENDARS, &id).await.unwrap().audience, expected);
+    }
+
+    // The same goes for a detail about somebody.
+    let me = emil.me().await.unwrap().person.id;
+    let chat = new_chat(&emil.ai()).await;
+    let size = json!({ "audience": "private", "about": me, "name": "Shoe size", "value": "44", "category": "Sizes" });
+    let add = json!({ "what": "Add it", "action": "facts.add", "input": size });
+    next(&emil, chat, "use_hub", add).await.unwrap();
+    let mut known = json!(emil.facts(me).await.unwrap()[0]);
+    known["audience"] = json!("home");
+    let change = json!({ "what": "Show it", "action": "facts.change", "input": known });
+    let chat = new_chat(&emil.ai()).await;
+    next(&emil, chat, "use_hub", change).await.unwrap_err();
+    assert_eq!(anna.facts(me).await.unwrap(), []);
+    hub.running.stop().await.unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_surprise_stays_with_those_who_share_it() {
     const WORD: &str = "zanzibarista";

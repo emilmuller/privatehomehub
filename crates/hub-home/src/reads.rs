@@ -2,41 +2,67 @@
 
 use std::collections::{BTreeSet, HashMap};
 
+use sqlx::PgConnection;
+
 use crate::{Home, Result};
+
+/// What a program names, also by way of views and functions.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Named {
+    pub tables: BTreeSet<String>,
+    pub views: BTreeSet<String>,
+    pub functions: BTreeSet<String>,
+}
+
+impl Named {
+    pub(crate) fn and(mut self, other: Self) -> Self {
+        self.tables.extend(other.tables);
+        self.views.extend(other.views);
+        self.functions.extend(other.functions);
+        self
+    }
+}
 
 /// The tables that a program reads or changes, also by way of views and functions. It cannot name one without having its
 /// name somewhere. So this finds all of them, and at most a few more.
 pub async fn tables_in(home: &Home, code: &str) -> Result<BTreeSet<String>> {
+    Ok(named_in(&mut *home.connection().await?, code).await?.tables)
+}
+
+pub(crate) async fn named_in(connection: &mut PgConnection, code: &str) -> Result<Named> {
     const NAMES: &str = "
-        select c.relname::text, null
+        select c.relname::text, 'table', null
         from pg_class c where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'p', 'f', 'm')
         union all
-        select c.relname::text, pg_get_viewdef(c.oid)
+        select c.relname::text, 'view', pg_get_viewdef(c.oid)
         from pg_class c where c.relnamespace = 'public'::regnamespace and c.relkind in ('v', 'm')
         union all
-        select p.proname::text, p.prosrc from pg_proc p
+        select p.proname::text, 'function', p.prosrc from pg_proc p
         where p.pronamespace = 'public'::regnamespace and not exists (
             select from pg_depend d where d.objid = p.oid and d.deptype = 'e')";
-    let names: Vec<(String, Option<String>)> = sqlx::query_as(NAMES).fetch_all(&mut *home.connection().await?).await?;
-    let mut insides: HashMap<String, Vec<Option<String>>> = HashMap::new();
-    for (name, inside) in names {
-        insides.entry(name).or_default().push(inside);
+    let names: Vec<(String, String, Option<String>)> = sqlx::query_as(NAMES).fetch_all(connection).await?;
+    let mut all: HashMap<String, Vec<(String, Option<String>)>> = HashMap::new();
+    for (name, kind, inside) in names {
+        all.entry(name).or_default().push((kind, inside));
     }
-    let (mut tables, mut known, mut open) = (BTreeSet::new(), BTreeSet::new(), vec![code.to_owned()]);
+    let (mut named, mut known, mut open) = (Named::default(), BTreeSet::new(), vec![code.to_owned()]);
     while let Some(text) = open.pop() {
-        for name in names_in(&text, insides.keys()) {
+        for name in names_in(&text, all.keys()) {
             if !known.insert(name.clone()) {
                 continue;
             }
-            for inside in &insides[&name] {
-                match inside {
-                    Some(inside) => open.push(inside.clone()),
-                    None => drop(tables.insert(name.clone())),
-                }
+            for (kind, inside) in &all[&name] {
+                let list = match kind.as_str() {
+                    "table" => &mut named.tables,
+                    "view" => &mut named.views,
+                    _ => &mut named.functions,
+                };
+                list.insert(name.clone());
+                open.extend(inside.clone());
             }
         }
     }
-    Ok(tables)
+    Ok(named)
 }
 
 fn names_in<'a>(text: &str, names: impl Iterator<Item = &'a String>) -> Vec<String> {

@@ -27,7 +27,7 @@ An action can also switch something in the house: `use_device(id, "on")`, `use_d
 - `tabs(name, [options])` and `search(name, placeholder)` keep their value in `state[name]`, and `state[name]` is undefined until someone uses them.
 
 ## What a press does
-`act("name", { … }, { confirm: "Delete it for good?" })` runs an action. `dialog([fields], act(…), { title, button })` opens a form, for adding with many details and for changing. `set({ … })` changes the state. `screen("Name")` opens another screen. `ask("…")` says something to the AI, such as "Suggest three dinners with what is in the pantry". As the act of a form or dialog it also passes on what was filled in.
+`act("name", { … }, { confirm: "Delete it for good?" })` runs an action. `dialog([fields], act(…), { title, button })` opens a form, for adding with many details and for changing. `set({ … })` changes the state. `screen("Name")` opens another screen. `share(id, name)` lets people choose who can see a thing, such as a list: it moves with everything that belongs to it, so give each thing that people could want to share an id in entities. `ask("…")` says something to the AI, such as "Suggest three dinners with what is in the pantry". As the act of a form or dialog it also passes on what was filled in.
 
 Colours: red, orange, yellow, green, teal, blue, purple, pink, gray.
 

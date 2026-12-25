@@ -39,6 +39,7 @@ pub enum Effect {
     Final,
 }
 
+#[derive(Clone, Copy)]
 pub struct Deed {
     pub name: &'static str,
     pub method: &'static str,
@@ -54,6 +55,8 @@ pub struct Deed {
     pub private: bool,
     /// Each thing in the answer says who sees it, and nothing in it is for fewer people than that.
     pub says_who: bool,
+    /// Where the hub says who sees it until now. Showing it to anybody else needs a yes.
+    pub so_far: Option<&'static str>,
     /// Leaves out what the AI does not need.
     pub shorten: Option<fn(Value) -> Value>,
     /// It changes nothing that anybody would want to undo, so the AI may also do it without being asked.
@@ -69,7 +72,19 @@ const fn deed(
     about: &'static str,
 ) -> Deed {
     let is_harmless = matches!(effect, Effect::Looks);
-    Deed { name, method, path, about, input, effect, private: true, says_who: false, shorten: None, is_harmless }
+    Deed {
+        name,
+        method,
+        path,
+        about,
+        input,
+        effect,
+        private: true,
+        says_who: false,
+        so_far: None,
+        shorten: None,
+        is_harmless,
+    }
 }
 
 impl Deed {
@@ -80,6 +95,10 @@ impl Deed {
 
     const fn says_who(self) -> Self {
         Self { says_who: true, ..self }
+    }
+
+    const fn so_far(self, path: &'static str) -> Self {
+        Self { so_far: Some(path), ..self }
     }
 
     const fn shortened(self, by: fn(Value) -> Value) -> Self {
@@ -150,7 +169,8 @@ pub static DEEDS: &[Deed] = &[
         "{ id, and everything facts.add takes }",
         "Give all of it as facts.list shows it, with what should be different, such as who can see it.",
     )
-    .says_who(),
+    .says_who()
+    .so_far("/facts/{id}"),
     deed("facts.delete", "DELETE", "/facts/{id}", Shared, "{ id }", "Undo it with changes.undo."),
     deed(
         "groups.list",
@@ -293,14 +313,6 @@ pub static DEEDS: &[Deed] = &[
         Shared,
         "{ id, version: number, and everything calendars.add takes except for audience }",
         "Give all of it as calendars.list shows it, with what should be different. Undo it the same way.",
-    ),
-    deed(
-        "calendars.share",
-        "POST",
-        "/calendars/{id}/share",
-        Shared,
-        "{ id, audience: \"home\" | \"private\" | names of the others }",
-        "Shows a calendar with all its events to the family or to a group, or keeps it to the person again.",
     ),
     deed("calendars.delete", "DELETE", "/calendars/{id}", Final, "{ id }", "With all events in it."),
     // What the hub noticed
@@ -673,6 +685,15 @@ pub static DEEDS: &[Deed] = &[
         "{ home: string, person: string, on: boolean }",
         "Lets someone of this home be found from another one, with name and picture, or not any more.",
     ),
+    deed(
+        "share.at_home",
+        "PUT",
+        "/shares/{area:word}/{item}/audience",
+        Shared,
+        "{ area: \"calendars\" | \"photos\" | \"files\" | \"screens\" | \"things\", item: string /* the id of a calendar, an album, a folder or file, a screen, or of anything else in entities, such as a list */, audience: \"home\" | \"private\" | names of the others }",
+        "Shows something to these people at home and to nobody else, with everything in it. A screen takes along the tables that were made for it, and a thing what belongs to it in other tables. So never copy or make it again for that. Undo it by showing it to those who saw it before.",
+    )
+    .so_far("/shares/{area:word}/{item}"),
     deed(
         "homes.shared_with",
         "GET",

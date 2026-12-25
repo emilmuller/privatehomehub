@@ -14,12 +14,14 @@ mod check;
 mod for_home;
 mod heal;
 mod homes;
+mod moving;
 mod noticing;
 mod on_calendar;
 mod outline;
 mod routes;
 mod rules;
 mod run;
+mod things;
 mod versions;
 
 pub use brings::{Brings, Every, Rules};
@@ -30,6 +32,7 @@ pub use outline::outline;
 pub use routes::router;
 use run::On;
 pub use run::{Attempt, Reach, Result as Ran, Task, Viewer, run};
+pub use things::Things;
 pub use versions::{
     Change, Maker, ONLY_ADMINISTRATORS_REPLACE, Row, Version, code_of, furnish, history, list, remove, save, undo,
 };
@@ -154,8 +157,9 @@ pub async fn move_in(home: &Home, whose: Audience) -> Result<(), ScreenError> {
     let lists: &[&str] = match whose {
         Audience::Home => &["Chores", "Shopping"],
         Audience::Private => &["Tasks"],
-        // Whoever is in it has the page already.
-        Audience::Circle(_) => return Ok(()),
+        // Whoever is in it has the page already, and needs another one only for a list that they share.
+        Audience::Circle(_) if !has_lists(home).await? => return Ok(()),
+        Audience::Circle(_) => &[],
     };
     let First { name, icon, about, tables, code } = TO_DO;
     let mut connection = home.connection().await?;
@@ -183,6 +187,15 @@ pub async fn move_in(home: &Home, whose: Audience) -> Result<(), ScreenError> {
     let brings = Brings { page: true, glance: true, calendar: true, plans: true, notices: true, ..Brings::default() };
     save(home, &Change { screen, name, icon, about, code, why, brings: Some(&brings), ..Change::default() }).await?;
     Ok(())
+}
+
+async fn has_lists(home: &Home) -> Result<bool, ScreenError> {
+    let mut connection = home.connection().await?;
+    let query = "select to_regclass('public.to_do_lists') is not null";
+    if !sqlx::query_scalar::<_, bool>(query).fetch_one(&mut *connection).await? {
+        return Ok(false);
+    }
+    Ok(sqlx::query_scalar("select exists (select from to_do_lists)").fetch_one(&mut *connection).await?)
 }
 
 /// Moves what was on the former screens, unless somebody has changed one of them or uses its tables for something else.

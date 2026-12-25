@@ -11,7 +11,7 @@ use hub_client::{
     Error, Session,
     protocol::{
         Audience,
-        homes::{ALBUMS, Access, CALENDARS, FILES, HOMES, HomeState, Homes, OtherHome, SCREENS, Sharing},
+        homes::{ALBUMS, Access, CALENDARS, FILES, HOMES, HomeState, Homes, OtherHome, SCREENS, Sharing, THINGS},
     },
 };
 use hub_ui::{
@@ -375,6 +375,8 @@ impl Share {
                 let words = words("Friends and family with their own hub can see it, too.".into());
                 div().flex().items_center().gap(px(12.)).child(words).child(connect).into_any_element()
             }
+            // It would only say that no other home can have it.
+            _ if self.thing.area == THINGS => return div().into_any_element(),
             _ if self.thing.only().is_none() => match &*self.thing.area {
                 FILES => {
                     words("To share these with another home, share an album or a folder.".into()).into_any_element()

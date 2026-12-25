@@ -132,6 +132,8 @@ pub enum Act {
     Ask(String),
     /// Opens another screen by its name.
     Screen(String),
+    /// Lets people choose who can see something that the screen shows, such as a list.
+    Share { id: Uuid, name: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -353,7 +353,8 @@ async fn serve(
                     ("changes", _) => changed_rows(&mut *own).await,
                     ("own", _) => answer(&mut *own, &query.input).await,
                     (_, Some(family)) => answer(family, &query.input).await,
-                    _ => Err(Trouble::Other("A shared screen only has sql, which works with the home database".into())),
+                    // What everyone sees is all there is for a screen that they share. It may have been private before.
+                    (_, None) => answer(&mut *own, &query.input).await,
                 };
                 let answer = answer.map_err(|trouble| {
                     let words = trouble.to_string();

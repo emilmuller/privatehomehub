@@ -291,6 +291,7 @@ impl Store {
         /// Only one at a time, so that nobody sees half of it.
         static PREPARING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
         home.needs(NEEDED);
+        home.brings(&["offered_calendars", "world_places"]);
         let store = Self { home, audience };
         if !store.is_ready().await? {
             let _one = PREPARING.lock().await;

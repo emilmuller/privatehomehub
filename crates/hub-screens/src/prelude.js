@@ -115,6 +115,7 @@
         dialog: (fields, done, more) => ({ form: form(fields, done, more) }),
         ask: text => ({ ask: text }),
         screen: name => ({ screen: name }),
+        share: (id, name) => ({ share: { id, name } }),
 
         days_until: text => Math.round((date(text) - date(today)) / DAY),
         add_days: (text, days) => new Date(date(text).getTime() + days * DAY).toISOString().slice(0, 10),

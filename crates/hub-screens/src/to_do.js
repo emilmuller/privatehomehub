@@ -171,6 +171,7 @@ function content(l, all, state) {
                 is_trip(l) && !l.event && field("starts", "From", { kind: "date", value: l.starts, optional: true }),
                 is_trip(l) && !l.event && field("ends", "Until", { kind: "date", value: l.ends, optional: true }),
             ], act("rename", { id: l.id }), { title: "Edit list", button: "Save" }), { icon: "edit" }),
+            button("Share", share(l.id, l.name), { icon: "share" }),
         ),
         is_trip(l) ? progress(l.things ? l.done / l.things : 0, {
             label: [l.name, when(l)].filter(Boolean).join(", "), end: l.things ? `${l.done} of ${l.things} packed` : "", color: "green",
