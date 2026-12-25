@@ -160,6 +160,7 @@ impl Mail {
     /// Mails that waited when the hub was stopped go out now. Of those that were on their way, nobody knows.
     async fn go_on_sending(&self, user: Uuid) -> Result<()> {
         let store = self.store(user).await?;
+        store.let_drafts_go().await?;
         for draft in store.drafts().await? {
             match draft.state {
                 DraftState::Waiting { until } if self.0.setup.era.has_lost(until) => {

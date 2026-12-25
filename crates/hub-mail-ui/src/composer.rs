@@ -11,7 +11,7 @@ use gpui_kit::{
     Anchor, AnyElement, App, ClipboardEntry, ClipboardItem, Context, Entity, EventEmitter, ExternalPaths, Focusable,
     Role, SharedString, Subscription, Task, Window, div, px,
 };
-use hub_app::{Account, DraggedFiles, HomeAssistant, ask_files, did_not_work, failure, gone, online, words::size};
+use hub_app::{Account, DraggedFiles, HomeAssistant, ask_files, failure, gone, online, words::size};
 use hub_chat_ui::look;
 use hub_client::{
     Error, Session,
@@ -21,8 +21,8 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, AssistantIcon, Button, Choice, FileIcon, Icon, Kind, Notice, Picked, StyledText, Sure, Tone, high,
-    menu, progress_ring, pt, shortcut, smooth,
+    ActiveStyle, AssistantIcon, Button, Choice, FileIcon, Icon, Kind, Notice, Picked, StyledText, Tone, high, menu,
+    progress_ring, pt, shortcut, smooth,
 };
 use jiff::Timestamp;
 use uuid::Uuid;
@@ -80,6 +80,8 @@ pub struct Composer {
     saved: DraftContent,
     /// It was begun here, and nobody wrote anything yet.
     is_untouched: bool,
+    /// Somebody deleted it.
+    is_gone: bool,
     /// When it comes back to the inbox if nobody answers.
     remind_at: Option<Timestamp>,
     /// Replies that would fit what it answers.
@@ -97,7 +99,7 @@ pub enum Done {
     /// It leaves in a moment.
     Sent(Uuid),
     /// Nobody wants it any more.
-    Dropped,
+    Dropped(Uuid),
     /// The assistant wrote in it, so it is as long as it will be for now.
     Written,
 }
@@ -188,6 +190,7 @@ impl Composer {
             saves: None,
             saved: content,
             is_untouched: is_new,
+            is_gone: false,
             remind_at: draft.remind_at,
             ideas: Vec::new(),
             calendars: Vec::new(),
@@ -384,31 +387,37 @@ impl Composer {
         }
     }
 
-    fn ask_to_discard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Nobody has to be asked, because it can be taken back. What was never saved is saved first, so that it comes back as
+    /// it was.
+    fn discard(&mut self, cx: &mut Context<Self>) {
+        let id = self.draft.id;
         if self.text.read(cx).value().trim().is_empty() && self.draft.files.is_empty() {
-            return self.discard(cx);
+            let session = Account::session(cx);
+            online(cx, async move { session.remove_mail_draft(id).await }).detach();
+        } else {
+            let (saved, post) = (self.save(cx), self.post.clone());
+            cx.spawn(async move |_, cx| {
+                // Without its last words is better than not at all.
+                let _ = saved.await;
+                cx.update(|cx| post.update(cx, |post, cx| post.delete_drafts(vec![id], cx)));
+            })
+            .detach();
         }
-        let this = cx.weak_entity();
-        let discard = move |cx: &mut App| drop(this.update(cx, |this, cx| this.discard(cx)));
-        Sure::ask("Discard this email?", "It hasn't been sent.", "Discard", "Cancel", discard, window, cx);
+        self.let_go();
+        cx.emit(Done::Dropped(id));
     }
 
-    fn discard(&mut self, cx: &mut Context<Self>) {
+    /// Somebody deleted it, so nothing has to be saved any more.
+    pub fn let_go(&mut self) {
         self.saves = None;
-        let (session, id) = (Account::session(cx), self.draft.id);
-        let answer = online(cx, async move { session.remove_mail_draft(id).await });
-        cx.spawn(async move |_, cx| {
-            if let Err(error) = answer.await {
-                cx.update(|cx| did_not_work("Couldn't discard the draft.", &error, cx));
-            }
-        })
-        .detach();
-        self.is_untouched = false;
-        cx.emit(Done::Dropped);
+        self.is_gone = true;
     }
 
     /// Somebody goes elsewhere. What they wrote stays, and what is empty does not.
     pub fn leave(&mut self, cx: &mut Context<Self>) {
+        if self.is_gone {
+            return;
+        }
         if self.is_untouched && !self.is_writing && self.draft.files.is_empty() && self.coming.is_empty() {
             let (session, id) = (Account::session(cx), self.draft.id);
             online(cx, async move { session.remove_mail_draft(id).await }).detach();
@@ -807,8 +816,8 @@ impl Render for Composer {
             .child(self.remind_button(cx))
             .child(div().flex_1().text_caption(&style).text_color(c.text_tertiary).child(state))
             .child(
-                Button::icon_only("discard", Icon::Delete, "Discard")
-                    .on_click(cx.listener(|this, _, window, cx| this.ask_to_discard(window, cx))),
+                Button::icon_only("discard", Icon::Delete, "Delete draft")
+                    .on_click(cx.listener(|this, _, _, cx| this.discard(cx))),
             );
         let trouble = self.trouble.clone().map(|words| Notice::new(Tone::Critical, words));
         div()

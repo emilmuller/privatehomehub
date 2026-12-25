@@ -313,9 +313,18 @@ pub struct Sure {
     words: SharedString,
     yes: SharedString,
     no: SharedString,
-    /// Whether `no` is what most people should choose.
-    is_warning: bool,
+    stress: Stress,
     act: Rc<dyn Fn(&mut App)>,
+}
+
+/// What stands out in a question.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Stress {
+    Yes,
+    /// Yes, and that something is lost with it.
+    Loss,
+    /// What most people should choose.
+    No,
 }
 
 impl Sure {
@@ -330,8 +339,22 @@ impl Sure {
         cx: &mut App,
     ) {
         let words = words.into();
-        let sure = Self { words, yes: yes.into(), no: no.into(), is_warning: false, act: Rc::new(act) };
+        let sure = Self { words, yes: yes.into(), no: no.into(), stress: Stress::Yes, act: Rc::new(act) };
         open_dialog(title, px(420.), |_, cx| cx.new(|_| sure), window, cx);
+    }
+
+    /// The same for something that nobody can bring back. `yes` is red, and the other button cancels.
+    pub fn lose(
+        title: impl Into<SharedString>,
+        words: impl Into<SharedString>,
+        yes: &'static str,
+        act: impl Fn(&mut App) + 'static,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let words = words.into();
+        let sure = Self { words, yes: yes.into(), no: "Cancel".into(), stress: Stress::Loss, act: Rc::new(act) };
+        open_dialog(title, px(440.), |_, cx| cx.new(|_| sure), window, cx);
     }
 
     /// The same for something that is most likely a mistake, so that `no` is what stands out.
@@ -345,7 +368,7 @@ impl Sure {
         cx: &mut App,
     ) {
         let words = words.into();
-        let sure = Self { words, yes: yes.into(), no: no.into(), is_warning: true, act: Rc::new(act) };
+        let sure = Self { words, yes: yes.into(), no: no.into(), stress: Stress::No, act: Rc::new(act) };
         open_dialog(title, px(420.), |_, cx| cx.new(|_| sure), window, cx);
     }
 }
@@ -358,10 +381,10 @@ impl Render for Sure {
             act(cx);
         });
         let no = Button::new("no", self.no.clone()).on_click(|_, window, cx| close_dialog(window, cx));
-        let buttons = if self.is_warning {
-            dialog_buttons(no.kind(Kind::Primary), yes, None, cx).into_any_element()
-        } else {
-            dialog_buttons(yes.kind(Kind::Primary), no, None, cx).into_any_element()
+        let buttons = match self.stress {
+            Stress::Yes => dialog_buttons(yes.kind(Kind::Primary), no, None, cx).into_any_element(),
+            Stress::Loss => dialog_buttons(yes.kind(Kind::Danger), no, None, cx).into_any_element(),
+            Stress::No => dialog_buttons(no.kind(Kind::Primary), yes, None, cx).into_any_element(),
         };
         gpui_kit::div()
             .flex()

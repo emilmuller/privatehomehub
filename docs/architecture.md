@@ -220,7 +220,7 @@ flowchart LR
 | `hub-index` | Everything in the hub that can be found, on a shelf for each group of people that may see it. Every part of the hub tells it what it has. |
 | `hub-reader` | Gets the words out of PDFs, office documents, mails, scans and photos, and draws the pages of PDFs |
 | `hub-papers` | Letters, invoices and invitations: reads them and proposes what to remember because of them |
-| `hub-page` | Draws an email as its sender designed it, light or dark, without a browser and without any way into the internet |
+| `hub-page` | Draws an email with the formatting of its sender, light or dark, without a browser and without any way into the internet |
 | `hub-mail` | The mailboxes people have elsewhere: keeps a copy at home, sends, and has the AI sort what comes in |
 | `hub-pretend-mail` | A mail service that is only made up, for tests and the test home |
 | `hub-pretend-storage` | A made-up storage service that speaks S3 (with Deep Archive) and WebDAV, and remembers everything it was sent, for tests |
@@ -834,7 +834,11 @@ People let the hub into the mailboxes they have elsewhere, and `hub-mail` keeps 
 
 **What a mail says** (`content`, `text`) becomes simple text. Signs of a design go, tables that are tables stay, and what a mail repeats of earlier ones is folded away. This is what the index, the AI and every list see. Files are fetched again when somebody opens them, so that the copy stays small. When the hub learns to see more in a mail, `READING` goes up, and it reads what it already has again: the last year by itself, and older mail when somebody opens it.
 
-**What a mail looks like** (`page`, `pictures`, `hub-page`). Mail that somebody designed, such as a newsletter, is shown as it was designed. What people write to each other is shown as text, in the style of the app.
+**What a mail looks like** (`page`, `pictures`, `hub-page`). Every mail is shown with the formatting that its sender gave it. "Show text only" in its menu shows the simple text instead, and mail that has no formatting is always shown that way.
+
+- What somebody designed, such as a newsletter, is a sheet of its own (`is_designed`). What people write to each other goes on where the mail around it stops: without a frame, without room at the sides, and with nothing of its own behind it (`Paper::Clear`).
+- What a mail repeats of earlier ones is folded away here as well. The hub finds those parts with the same rules as for the simple text and marks them (`earlier`), and `hub-page` leaves out what is marked until somebody wants to see it.
+- The hub keeps the pages of new mail. It has to ask the mail service for the page of an older one, so the simple text stands there if that takes longer than a moment, and stays if the service cannot be reached.
 
 - The hub cleans the page first: no scripts, no forms, nothing that reaches out into the internet. Its pictures only have numbers, and the marks that say who follows a link are gone.
 - The hub gets the pictures when the mail comes in, and after the rules went through it. So whoever sent it learns that a hub took it, and not whether, when or where somebody reads it. Pictures that are only there to count readers are left out, and the app says whose they were. Spam never gets any. Each mailbox has a switch to be asked first (`loads_pictures`).
@@ -885,6 +889,14 @@ Nothing is hidden because of a doubt. The app shows it above the mail and in the
 **Searching** (`asked`) understands what people know from Gmail, such as `from:kari has:attachment older_than:1m -label:school`. What it does not know is looked for as a word.
 
 **Sending** (`write`). A mail waits for ten seconds before it leaves, so that it can be taken back. The AI writes drafts. It can only send one after its person has seen exactly that version and said yes, or if they always allow mail to these people, see above. A mail can also leave at a later time, and come back if nobody has answered it by then. People write with a few signs of Markdown that the app shows as what they mean (`hub-format`), and the mail has a page and a plain text.
+
+**Deleting.** What somebody deletes goes to the trash, here and at the mail service, and "Undo" brings it back. Only from the trash and from spam can mail go permanently (`Mail::erase`, `Errand::Erase`), and the app asks first, because the hub has no other copy and nobody can bring it back.
+
+- The service is asked for exactly these mails, by their ids (`UID EXPUNGE`). Where it can't do that, whatever else somebody marked as deleted there loses that mark for a moment, so that it stays.
+- How long mail stays in the trash is up to the mail service. The app says so where the hub knows it.
+- A draft only exists at the hub, so it has no trash. "Undo" brings it back, and the hub lets go of it after a day (`gone_at`).
+- In the list, drafts and what is scheduled behave like conversations, with the same keys. What a key does counts for what the list shows, and never for a conversation behind it.
+- The assistant has a tool of its own for this (`delete_mail_permanently`). It asks its person every time, whatever the mailbox allows, and shows what would go.
 
 **What else it does.** A conversation can be handed to the [letters](#letters), which proposes events and reminders. What it finds in a mail goes only into calendars of the person's own, unless they choose another one. Newsletters stop with one press if they say how (RFC 8058, or a mail). Mail that waits for an answer is a `Notice`, too. The AI can wait for a certain mail and then do something, because it hears of everything that the index hears of.
 
