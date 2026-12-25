@@ -13,7 +13,7 @@ use gpui_kit::{
     Anchor, AnyElement, App, ClipboardItem, Context, Entity, KeyDownEvent, Pixels, SharedString, StyleRefinement,
     Subscription, Task, Window, div, px, relative,
 };
-use hub_app::{Account, Thing, failure, now_showing, on_change, online, open, show, words::ago};
+use hub_app::{Account, InTab, Thing, failure, on_change, online, open, show, words::ago};
 use hub_client::{
     Error, Session,
     protocol::{Bytes, File},
@@ -577,7 +577,7 @@ impl Render for Reader {
         }
         if std::mem::take(&mut self.is_new) {
             let kind = if matches!(self.from, From::Hub) { TEXT } else { SENT };
-            now_showing(format!("{kind}:{}", self.id), self.name.clone(), Icon::Notes, window, cx);
+            InTab::here(window, cx).shows(format!("{kind}:{}", self.id), self.name.clone(), Icon::Notes, window, cx);
             self.is_copied = false;
             self.bring_in(window, cx);
         }

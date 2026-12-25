@@ -12,8 +12,7 @@ use gpui_kit::base::motion::transition;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, ExternalPaths, Pixels, SharedString, Subscription, Window, div, px};
 use hub_app::{
-    Account, DraggedFiles, Loaded, Thing, failure, go_to_and, keep_in, now_showing, online, own_window,
-    show as show_thing,
+    Account, DraggedFiles, InTab, Loaded, Thing, failure, go_to_and, keep_in, online, own_window, show as show_thing,
 };
 use hub_client::protocol::{
     ai::{AiEvent, Answer, Begun, Computer, Content, ConversationState, NewConversation, Notification},
@@ -51,6 +50,8 @@ const REST: SignedDuration = SignedDuration::from_mins(60);
 
 pub struct Page {
     pub(crate) place: Place,
+    /// The tab with this page.
+    tab: InTab,
     pub(crate) assistant: Entity<Assistant>,
     pub(crate) shown: Shown,
     /// Those that were opened since the window is there, so that going back to one is instant.
@@ -144,6 +145,7 @@ impl Page {
         let in_view = assistant.update(cx, |assistant, _| assistant.add_page(window.window_handle().window_id()));
         let mut this = Self {
             place,
+            tab: InTab::here(window, cx),
             shown: Shown::Start(None),
             known: HashMap::new(),
             composer: None,
@@ -197,7 +199,7 @@ impl Page {
             (_, Shown::Start(None)) => (ASSISTANT.id.into(), None),
             (_, Shown::Tasks) => (ASSISTANT.id.into(), Some(jobs::NAME.into())),
         };
-        now_showing(key, title.unwrap_or(ASSISTANT.name.into()), ASSISTANT.icon, window, cx);
+        self.tab.shows(key, title.unwrap_or(ASSISTANT.name.into()), ASSISTANT.icon, window, cx);
     }
 
     /// Shows what somebody left here. A chat goes on for a while, and later there is room for a new one.

@@ -83,6 +83,10 @@ pub struct AppUser {
 }
 
 impl OutsideApp {
+    pub fn name(&self) -> &str {
+        &self.0.name
+    }
+
     pub fn may(&self, permission: Permission) -> Result<AppUser, ApiError> {
         let app = &self.0;
         if !app.allowed.includes(permission.area, permission.access) {

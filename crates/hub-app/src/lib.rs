@@ -5,7 +5,7 @@
 //! - [`Loaded`] is something that comes from the hub and may still be on its way. [`Loaded::follow`] keeps it up to date
 //!   when somebody else changes it, and [`could_not_load`] says that it did not come, with a way to try again.
 //! - A [`Thing`] is what a window or a tab shows, such as a section, a chat or a photo. [`show`] opens it, or finds the
-//!   window that has it already. [`now_showing`] says that a page shows something else now.
+//!   window that has it already. [`InTab::shows`] is how a page says what it shows now.
 //! - [`keep`] holds on to something for as long as somebody is signed in, and [`keep_in`] for as long as its tab is open.
 //! - [`keep_half_written`] remembers what somebody has begun to write, for when they come back to it.
 //! - [`own_folder`] is where the app keeps what belongs to whoever is signed in.
@@ -65,7 +65,7 @@ pub mod words;
 pub use arranged::{arrange, arrangement, follow_arrangement, hide_page, is_arranged, on_arrangement, when_arranged};
 pub use ask_files::{Offer, PICTURES, ask_file, ask_files, ask_folder, ask_folders};
 pub use audience::{Circles, audiences, seen_by, seen_by_icon, seen_by_means};
-pub use changed::{changed_things, told};
+pub use changed::{change_details, changed_things, told, turn_back};
 pub use doing::{Doing, all_doing, done_doing, now_doing, on_doing};
 pub use dragged::{DraggedFiles, drag_label, for_a_moment};
 pub use faces::forget_face;
@@ -96,8 +96,8 @@ pub use undo::{can_undo, did_not_work, gone, is_anything_done, keep_clear, undo}
 pub use visible::{add_group, ask_for_whom, choose_people, edit_group, for_whom, visible_to};
 pub use who::who;
 pub use windows::{
-    Thing, Things, app_id, bring_back, can_bring_back, close_own_windows, close_tab, connection_line, follow_window,
-    forget_window_set, frame, gather, is_on_top, keep_windows_for_later, new_tab, next_tab, now_showing,
+    InTab, Thing, Things, app_id, bring_back, can_bring_back, close_own_windows, close_tab, connection_line,
+    follow_window, forget_window_set, frame, gather, is_on_top, keep_windows_for_later, new_tab, next_tab,
     on_windows_change, open_tab, open_window, open_window_set, own_section, own_window, plain_frame, remember_window,
     reopen_windows, save_window_set, save_windows, show, show_and, show_twice, show_window, shown_in, stay_on_top,
     tab_count, tab_to_window, thing, usual_place, window_count, window_sets,

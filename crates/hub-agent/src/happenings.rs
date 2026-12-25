@@ -351,7 +351,8 @@ async fn what_fits<'a>(
         waits.join("\n"),
         new.join("\n")
     );
-    let answer = chat::ask_small(account, "whether it waits for this", WHAT_FITS, question).await?;
+    let occasion = account.occasion("happenings", "Checked whether something new matters to a task");
+    let answer = chat::ask_small(account, "whether it waits for this", &occasion, WHAT_FITS, question).await?;
     let fits = read(&answer);
     tracing::info!(waiting = could_be.len(), happened = happened.len(), fits = fits.len(), "A small model compared");
     let fitting = could_be.into_iter().enumerate().filter_map(|(n, one)| {

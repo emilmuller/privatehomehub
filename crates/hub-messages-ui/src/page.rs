@@ -9,8 +9,8 @@ use gpui_kit::{
     Stateful, Subscription, Task, Window, div, px,
 };
 use hub_app::{
-    BRING, Go, Hit, HomeAssistant, HubIs, Reference, Sign, Thing, go_to, go_to_and, keep_in, kept, now_showing,
-    own_window, show, show_and,
+    BRING, Go, Hit, HomeAssistant, HubIs, InTab, Reference, Sign, Thing, go_to, go_to_and, keep_in, kept, own_window,
+    show, show_and,
 };
 use hub_chat_ui::days::short_time;
 use hub_client::{
@@ -156,10 +156,11 @@ impl Messages {
         };
         if let Some(only) = only {
             this.show(only, window, cx);
+            let tab = InTab::here(window, cx);
             // Its name may change, or arrive only now.
             cx.observe_in(&this.chats.clone(), window, move |_, _, window, cx| {
                 let (title, sign) = (title_of(only, cx), sign_of(only, cx));
-                now_showing(window_of(only), title, sign, window, cx);
+                tab.shows(window_of(only), title, sign, window, cx);
             })
             .detach();
         }
@@ -947,7 +948,7 @@ impl Render for Messages {
         let spot = self.spot(cx);
         if shows_list && self.told != spot {
             self.told = spot;
-            now_showing(whole(spot), MESSAGES.name_here(cx), MESSAGES.icon_here(cx), window, cx);
+            InTab::here(window, cx).shows(whole(spot), MESSAGES.name_here(cx), MESSAGES.icon_here(cx), window, cx);
         }
         self.is_narrow = page_width(window, cx) < NARROW;
         let list = if shows_list { side_width("chats-list", LIST_WIDTH, cx) } else { 0. };

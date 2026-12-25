@@ -12,7 +12,7 @@ use gpui_kit::{
     AnyElement, AnyView, App, Context, Entity, FocusHandle, KeyBinding, MouseButton, MouseDownEvent, Pixels, Point,
     SharedString, Subscription, Task, Window, actions, div, px,
 };
-use hub_app::{Account, Loaded, audiences, can_undo, failure, keep_in, now_showing, online, seen_by};
+use hub_app::{Account, InTab, Loaded, audiences, can_undo, failure, keep_in, online, seen_by};
 use hub_client::protocol::{
     Audience,
     search::{Find, Found},
@@ -227,7 +227,7 @@ impl WikiPages {
         };
         let now = (self.here.key(), title);
         if self.told.as_ref() != Some(&now) {
-            now_showing(now.0.clone(), now.1.clone(), WIKI.icon, window, cx);
+            InTab::here(window, cx).shows(now.0.clone(), now.1.clone(), WIKI.icon, window, cx);
             self.told = Some(now);
         }
     }
