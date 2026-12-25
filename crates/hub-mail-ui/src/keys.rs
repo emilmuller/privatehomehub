@@ -1,7 +1,7 @@
 //! The keys of the page. The letters are those that people know from Gmail.
 
 use gpui_kit::{App, Global, KeyBinding, Window, actions};
-use hub_ui::{Shortcuts, show_shortcuts};
+use hub_ui::{Shortcuts, main_key, show_shortcuts};
 
 actions!(
     mail,
@@ -53,8 +53,12 @@ pub fn bind(cx: &mut App) {
         return;
     }
     cx.set_global(Bound);
+    cx.bind_keys(all());
+}
+
+fn all() -> Vec<KeyBinding> {
     let here = Some(KEYS);
-    cx.bind_keys([
+    vec![
         KeyBinding::new("down", Next, here),
         KeyBinding::new("j", Next, here),
         KeyBinding::new("up", Before, here),
@@ -73,7 +77,7 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("l", PutLabel, here),
         KeyBinding::new("v", MoveTo, here),
         KeyBinding::new("x", Choose, here),
-        KeyBinding::new("secondary-a", ChooseAll, here),
+        KeyBinding::new(main_key!("a"), ChooseAll, here),
         KeyBinding::new("/", Seek, here),
         KeyBinding::new("c", Write, here),
         KeyBinding::new("escape", LetGo, here),
@@ -83,14 +87,14 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("g d", GoDrafts, here),
         KeyBinding::new("g t", GoSent, here),
         KeyBinding::new("?", ShowKeys, here),
-        KeyBinding::new("secondary-b", MakeBold, Some(WRITING)),
-        KeyBinding::new("secondary-i", MakeItalic, Some(WRITING)),
-        KeyBinding::new("secondary-shift-x", MakeStruck, Some(WRITING)),
-        KeyBinding::new("secondary-shift-8", MakeBullets, Some(WRITING)),
-        KeyBinding::new("secondary-shift-7", MakeNumbers, Some(WRITING)),
-        KeyBinding::new("secondary-shift-9", MakeQuote, Some(WRITING)),
-        KeyBinding::new("secondary-k", MakeLink, Some(WRITING)),
-    ]);
+        KeyBinding::new(main_key!("b"), MakeBold, Some(WRITING)),
+        KeyBinding::new(main_key!("i"), MakeItalic, Some(WRITING)),
+        KeyBinding::new(main_key!("shift-x"), MakeStruck, Some(WRITING)),
+        KeyBinding::new(main_key!("shift-8"), MakeBullets, Some(WRITING)),
+        KeyBinding::new(main_key!("shift-7"), MakeNumbers, Some(WRITING)),
+        KeyBinding::new(main_key!("shift-9"), MakeQuote, Some(WRITING)),
+        KeyBinding::new(main_key!("k"), MakeLink, Some(WRITING)),
+    ]
 }
 
 type Group = (&'static str, &'static [(&'static str, &'static str)]);
@@ -150,4 +154,13 @@ pub fn show(window: &mut Window, cx: &mut App) {
         lines: lines.iter().map(|(what, keys)| ((*what).into(), (*keys).to_owned())).collect(),
     };
     show_shortcuts(LEFT.iter().map(group).collect(), RIGHT.iter().map(group).collect(), window, cx);
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn all_keys_are_ones_that_exist() {
+        // One that does not would stop the app when somebody opens the page.
+        assert!(super::all().len() > 30);
+    }
 }

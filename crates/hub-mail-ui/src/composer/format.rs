@@ -27,9 +27,9 @@ impl Composer {
         let text = self.text.read(cx).value();
         let shown = |look: Look| HighlightStyle {
             color: match look {
-                Look { sign: true, block: false, .. } => Some(c.text_disabled),
+                Look { sign: true, block: false, .. } => Some(c.on_pane(c.text_disabled)),
                 Look { link: true, .. } | Look { block: true, .. } => Some(c.accent_text),
-                Look { quote: true, .. } => Some(c.text_secondary),
+                Look { quote: true, .. } => Some(c.on_pane(c.text_secondary)),
                 _ => None,
             },
             font_weight: look.bold.then_some(FontWeight::BOLD),

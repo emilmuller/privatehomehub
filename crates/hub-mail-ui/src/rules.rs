@@ -88,7 +88,8 @@ impl Rules {
     fn line(&self, rule: &Rule, index: usize, cx: &mut Context<Self>) -> AnyElement {
         let post = self.post.read(cx);
         let mut about = match rule.last_at {
-            Some(at) => format!("Applied {}, last {}", many(rule.times as usize, "time", "times"), ago(at)),
+            Some(at) if rule.times == 1 => format!("Applied once, {}", ago(at)),
+            Some(at) => format!("Applied {} times, last {}", rule.times, ago(at)),
             None => "Not applied yet".to_owned(),
         };
         if rule.by_ai {

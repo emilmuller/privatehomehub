@@ -498,7 +498,7 @@ impl MailPage {
             Button::icon_only("back-to-list", Icon::Back, "Back").on_click(cx.listener(|this, _, _, cx| this.close(cx)))
         };
         let toolbar = match &self.writing {
-            Some(_) => Toolbar::new("New mail").inner().bare(),
+            Some(_) => Toolbar::new("New email").inner().bare(),
             None => Toolbar::new("").inner().bare(),
         };
         let toolbar = if is_alone { toolbar.lead(back()) } else { toolbar };
@@ -689,7 +689,9 @@ impl Render for MailPage {
         let shows_one = self.open.is_some() || self.writing.is_some() || self.chosen.len() > 1;
         let places = self.places(&mailboxes, window, cx);
         let page = match is_wide {
-            _ if whole.is_some() && !shows_one => div().size_full().children(whole).into_any_element(),
+            // There is no list beside it.
+            _ if whole.is_some() && shows_one => self.pane(true, cx),
+            _ if whole.is_some() => div().size_full().children(whole).into_any_element(),
             true => {
                 let list = self.list(&mailboxes, false, cx);
                 side("mail-list", Edge::Left, LIST, list, cx).lay(self.pane(false, cx), cx).into_any_element()

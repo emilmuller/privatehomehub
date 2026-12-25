@@ -190,7 +190,7 @@ pub fn fitting(fits: &Fits) -> String {
         None => {}
     }
     if !fits.about.trim().is_empty() {
-        parts.push(format!("is about {}", fits.about.trim()));
+        parts.push(format!("is about “{}”", fits.about.trim()));
     }
     parts.join(", ")
 }
@@ -264,7 +264,7 @@ mod tests {
         };
         assert_eq!(fitting(&fits), "from kari@x.example or @shop.example, subject contains “sale”, has attachments");
         let about = Fits { about: "invitations for the kids".into(), ..Fits::default() };
-        assert_eq!(fitting(&about), "is about invitations for the kids");
+        assert_eq!(fitting(&about), "is about “invitations for the kids”");
     }
 
     #[test]

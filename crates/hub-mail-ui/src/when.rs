@@ -108,10 +108,12 @@ pub fn said_of(at: Timestamp) -> String {
 }
 
 /// The moments for a menu, each with its time at the end of the line, and one more to pick any other.
-pub fn options(moments: &[Moment], now: DateTime) -> Vec<Picked> {
+pub fn options(title: &'static str, moments: &[Moment], now: DateTime) -> Vec<Picked> {
     let ones = moments.iter().map(|moment| Picked::from(moment.name).icon(Icon::Clock).keys(said(moment.at, now)));
     let other = Picked::from("Choose date and time").icon(Icon::Calendar).divided();
-    ones.chain([other]).collect()
+    let mut all: Vec<_> = ones.chain([other]).collect();
+    all[0] = all[0].clone().heading(title);
+    all
 }
 
 type OnMoment = Rc<dyn Fn(Timestamp, &mut Window, &mut App)>;

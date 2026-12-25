@@ -217,6 +217,9 @@ const EARLIER_NEWS: &[(&str, (&str, &str), bool, &[&str])] = &[
     ("garden", ("Green Fingers", "post@greenfingers.example"), false, &["Bulbs in the ground", "Leaves are not rubbish", "The last roses"]),
 ];
 
+/// They have numbers from here on.
+const EARLIER: usize = 1000;
+
 const EMPTY: Letter = Letter {
     talk: "",
     from: ("", ""),
@@ -245,6 +248,7 @@ pub async fn fill(family: &Family, post: &PretendMail) -> anyhow::Result<()> {
         post.add_mailbox(address, PASSWORD);
     }
     post.add_folder(BOB.1, "House", None);
+    post.add_folder(BOB.1, "Archive", Some("\\Archive"));
     let now = ZonedDateTime::now();
     // The oldest first, as they would have come.
     let mut letters: Vec<_> = LETTERS.iter().map(|letter| (letter.came(&now), letter)).collect();
@@ -266,7 +270,7 @@ pub async fn fill(family: &Family, post: &PretendMail) -> anyhow::Result<()> {
             let days = 9 + 7 * i64::try_from(week)?;
             let letter = Letter { talk, from: *from, to: &[BOB], subject, at: (days, 6, 0), is_news: true, ..EMPTY };
             let came = letter.came(&now);
-            let raw = Letter { text: "There is more about it on our page.", ..letter }.raw(1000 + week, &came)?;
+            let raw = Letter { text: "There is more about it on our page.", ..letter }.raw(EARLIER + week, &came)?;
             let flags: &[&str] = if *is_read { &["\\Seen"] } else { &[] };
             post.put(BOB.1, "Archive", &raw, flags, came.timestamp()).context("there is no archive")?;
         }
@@ -404,7 +408,9 @@ impl Letter {
     fn raw(&self, index: usize, came: &ZonedDateTime) -> anyhow::Result<String> {
         let id = |index: usize| format!("{}-{index}@bergs.example", self.talk);
         let is_first = !self.subject.starts_with("Re: ");
-        let own = if is_first { format!("{}@bergs.example", self.talk) } else { id(index) };
+        // An earlier newsletter does not belong to a conversation.
+        let is_alone = index >= EARLIER;
+        let own = if is_first && !is_alone { format!("{}@bergs.example", self.talk) } else { id(index) };
         let mut mail = MessageBuilder::new()
             .from(self.from)
             .to(self.to.to_vec())
@@ -415,7 +421,12 @@ impl Letter {
             mail = mail.header("References", MessageId::new(format!("{}@bergs.example", self.talk)));
         }
         if self.is_news {
-            mail = mail.header("List-Unsubscribe", Raw::new(format!("<https://{}.example/stop>", self.talk)));
+            // Most can be told with a mail, and some only on their page.
+            let how = match self.talk {
+                "source" => format!("<https://{}.example/stop>", self.talk),
+                talk => format!("<mailto:stop@{talk}.example>"),
+            };
+            mail = mail.header("List-Unsubscribe", Raw::new(how));
         }
         if !self.text.is_empty() {
             mail = mail.text_body(self.text);

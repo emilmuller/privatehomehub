@@ -91,6 +91,9 @@ pub struct Extras {
     /// Only people see these. The AI knows what it did.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub changes: Vec<FileChange>,
+    /// The letter it is about, which people see with what the hub would add because of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paper: Option<Uuid>,
 }
 
 impl Body {
@@ -120,8 +123,13 @@ pub fn said(reply: &Reply) -> String {
     all.join("\n\n")
 }
 
+/// What somebody said, with the names of the files that came with it.
 pub fn text_of(content: &[Content]) -> String {
-    let texts = content.iter().filter_map(|c| if let Content::Text { text } = c { Some(text.as_str()) } else { None });
+    let texts = content.iter().filter_map(|content| match content {
+        Content::Text { text } => Some(text.as_str()),
+        Content::File { name, .. } => Some(name.as_str()),
+        Content::Image { .. } => None,
+    });
     texts.collect::<Vec<_>>().join("\n\n")
 }
 

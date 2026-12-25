@@ -43,7 +43,7 @@ pub(super) async fn ask<T: DeserializeOwned>(
     let (status, answer) = hands.ask(*user, HubRequest { method, path, body }).await?;
     match status {
         200..300 => Ok(serde_json::from_value(answer)?),
-        404 => Err(Failure("There is nothing with this id. Take one from search, browse_mail or read_mail".into())),
+        404 => Err(Failure("There is nothing with this id. Take one that another tool gave you".into())),
         _ => Err(Failure(answer["title"].as_str().map_or_else(|| answer.to_string(), str::to_owned))),
     }
 }

@@ -244,6 +244,11 @@ async fn until_task(ai: &Ai, what: &str, is_true: impl Fn(&Schedule) -> bool) ->
     panic!("never happened: {what}\n{:#?}", ai.schedules().await.unwrap());
 }
 
+/// The id of the task that it is told to set up.
+fn task_in(text: &str) -> &str {
+    &text.split_once("This is your task ").unwrap().1[..36]
+}
+
 /// Whether a task has worked so often, and is through with it.
 fn has_worked(times: usize) -> impl Fn(&Schedule) -> bool {
     move |task| task.runs.len() == times && task.runs.iter().all(|run| run.state == ConversationState::Idle)
@@ -1270,7 +1275,6 @@ async fn a_small_model_does_routine_work_and_hands_over_what_is_hard() {
 async fn it_keeps_doing_what_somebody_wrote_down() {
     let hub = TestHub::start().await;
     let (emil, anna) = family(&hub).await;
-    let task_in = |text: &str| text.split_once("This is your task ").unwrap().1[..36].to_owned();
     let model = model(&emil, 100_000, move |seen| {
         let (last, all) = (seen.last(), seen.all());
         let is_small = seen.0["model"] == "little";
@@ -3978,6 +3982,74 @@ async fn it_takes_care_of_mail_from_now_on_and_no_mail_talks_it_into_hiding_othe
         asks("set_automatic_reply", reply, Answer::Deny { text: String::new() }).await;
     assert!(!can_always && details.contains("I'm on vacation."), "{details}\n{said}");
     assert!(emil.mailboxes().await.unwrap()[0].away.is_none());
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn rules_that_a_task_made_stop_with_it() {
+    let (service, hub) = post_office().await;
+    let emil = owner(&hub).await;
+    model(&emil, 100_000, |seen| match seen.last() {
+        last if last.contains("They have given you a task") => {
+            let is_once = last.contains("mail from the shop");
+            let from = if is_once { "@shop.example" } else { "@bank.example" };
+            let mut change = json!({ "id": task_in(&last), "title": "Flag mail", "instructions": "There is a rule." });
+            change[if is_once { "done" } else { "time" }] =
+                if is_once { json!(true) } else { json!({ "every_minutes": 600 }) };
+            let rule = json!({ "from": [from], "then": ["flag"] });
+            Say { calls: vec![("save_mail_rule", rule), ("change_schedule", change)], ..Say::default() }
+        }
+        last if last.contains("<mail number=\"1\"") => {
+            let entry = json!({ "number": 1, "kind": "for_you", "gist": "Read this", "to_answer": false, "to_remember": false });
+            call("sort_mail", json!({ "mails": [entry] }))
+        }
+        _ => say("Done."),
+    })
+    .await;
+    let own = add_mailbox(&service, &emil, "emil@post.example").await;
+    allow(&emil, &own, MailAccess::Organize).await;
+    let ai = emil.ai();
+    let add = async |words: &str| {
+        ai.add_task(&NewTask { words: words.into(), about: vec!["mail".into()], ..NewTask::default() }).await.unwrap();
+        until_task(&ai, "that it is set up", |task| task.words == words && task.is_ready && has_worked(1)(task)).await
+    };
+    let task = add("Flag everything from my bank").await;
+    let rules = emil.mail_rules().await.unwrap();
+    assert_eq!((rules.len(), rules[0].task, rules[0].is_paused, rules[0].by_ai), (1, Some(task.id), false, true));
+
+    // Each of these comes in alone, and is flagged or not.
+    let mut before = 0;
+    let mut comes = async |from: &str, subject: &str| {
+        service.deliver("emil@post.example", &letter(from, subject, "Read this."));
+        before += 1;
+        // The rules come before the AI sorts it.
+        for _ in 0..200 {
+            let found = inbox(&emil, before).await.into_iter().find(|line| line.subject == subject).unwrap();
+            if found.gist.is_some() {
+                return found.flagged;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("{subject} was never sorted");
+    };
+    let bank = "Bank <hello@bank.example>";
+    assert!(comes(bank, "While it is on").await);
+    ai.change_schedule(task.id, &ScheduleChange { enabled: Some(false), ..ScheduleChange::default() }).await.unwrap();
+    assert!(emil.mail_rules().await.unwrap()[0].is_paused);
+    assert!(!comes(bank, "While it is paused").await);
+    ai.change_schedule(task.id, &ScheduleChange { enabled: Some(true), ..ScheduleChange::default() }).await.unwrap();
+    assert!(comes(bank, "After it goes on").await);
+    ai.remove_schedule(task.id).await.unwrap();
+    assert!(!comes(bank, "When it is gone").await);
+    assert!(emil.mail_rules().await.unwrap().is_empty());
+
+    // If all there was to do was to make the rule, the rule stays.
+    let task = add("Flag mail from the shop").await;
+    assert!(task.is_over());
+    let rules = emil.mail_rules().await.unwrap();
+    assert_eq!((rules.len(), rules[0].task, rules[0].is_paused), (1, None, false));
+    ai.remove_schedule(task.id).await.unwrap();
+    assert!(comes("Shop <hello@shop.example>", "From the shop").await);
     hub.running.stop().await.unwrap();
 }
 

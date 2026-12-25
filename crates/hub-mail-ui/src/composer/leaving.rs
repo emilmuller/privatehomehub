@@ -56,7 +56,7 @@ impl Composer {
     pub(super) fn send_later_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let now = when::now();
         let moments = when::to_send(now);
-        let options = when::options(&moments, now);
+        let options = when::options("Send later", &moments, now);
         let this = cx.weak_entity();
         let button = Button::icon_only("send-later", Icon::Clock, "Send later");
         menu("send-later-menu", button, Anchor::BottomLeft, options, move |index, window, cx| {
@@ -71,7 +71,7 @@ impl Composer {
     pub(super) fn remind_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let now = when::now();
         let moments = when::to_hear_back(now);
-        let options = when::options(&moments, now);
+        let options = when::options("Remind me if no one replies", &moments, now);
         let this = cx.weak_entity();
         let button = Button::icon_only("remind", Icon::Bell, "Remind me if no one replies");
         menu("remind-menu", button, Anchor::BottomLeft, options, move |index, window, cx| {

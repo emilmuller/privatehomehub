@@ -35,7 +35,6 @@ hub-import-ui.workspace = true
 hub-keeper.workspace = true
 hub-mail-ui.workspace = true
 hub-messages-ui.workspace = true
-hub-papers-ui.workspace = true
 hub-posts-ui.workspace = true
 hub-release.workspace = true
 hub-setup.workspace = true

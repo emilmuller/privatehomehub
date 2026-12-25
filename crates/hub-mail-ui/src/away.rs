@@ -211,6 +211,7 @@ impl Render for Reply {
             Some(away) if away.is_on(now) => "On",
             Some(away) if away.from > now => "Starts later",
             Some(_) => "Ended",
+            None if self.is_on => "Not turned on yet",
             None => "Off",
         };
         let head = div()
@@ -264,7 +265,7 @@ impl Render for Reply {
                 .flex()
                 .flex_col()
                 .child(head)
-                .child(smooth("away-form").in_gap(px(16.)).children(form.map(|form| div().pt(px(16.)).child(form))))
+                .child(smooth("away-form").children(form.map(|form| div().pt(px(16.)).child(form))))
                 .child(smooth("away-trouble").children(trouble.map(|words| div().pt(px(16.)).child(words)))),
         )
     }

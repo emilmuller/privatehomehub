@@ -55,7 +55,9 @@ impl MailPage {
         let questions = self.assistant.read(cx).questions(cx);
         let is_here = self.here == Here::Assistant && !is_searching;
         let mailbox = self.mailbox;
-        let face = HomeAssistant::face("mail-assistant-face", px(18.), cx);
+        // Drawn a little larger than the icons below it, in the same room.
+        let face = HomeAssistant::face("mail-assistant-face", px(20.), cx);
+        let face = div().flex().flex_none().items_center().justify_center().size(px(16.)).child(face);
         let assistant =
             side_item_with("mail-assistant", face, HomeAssistant::name(cx), number(questions as u32), is_here, cx)
                 .on_click(cx.listener(move |this, _, window, cx| this.go_to(Here::Assistant, mailbox, window, cx)));

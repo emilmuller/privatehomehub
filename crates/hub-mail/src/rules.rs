@@ -348,7 +348,7 @@ impl Mail {
         let tasks: BTreeSet<Uuid> = rules.iter().filter_map(|rule| rule.task).collect();
         for id in tasks {
             let task = (self.0.setup.tasks)(user, id).await;
-            let mut of_it = rules.iter_mut().filter(|rule| rule.task == Some(id));
+            let of_it = rules.iter_mut().filter(|rule| rule.task == Some(id));
             match task {
                 // There was nothing left to do but what the rules do, so they stand on their own from now on.
                 Ok(Some(task)) if task.is_over() => {

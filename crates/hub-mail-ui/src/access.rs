@@ -76,7 +76,9 @@ pub fn choice(
         .gap(px(14.))
         .p(px(14.))
         .rounded(style.metrics.card_radius)
-        .bg(c.subtle_hover)
+        .bg(c.card)
+        .border_1()
+        .border_color(c.card_border)
         .child(
             div()
                 .flex()

@@ -485,7 +485,7 @@ impl MailPage {
     fn reschedule(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
         let now = when::now();
         let moments = when::to_send(now);
-        let options = when::options(&moments, now);
+        let options = when::options("Send later", &moments, now);
         let this = cx.weak_entity();
         let pick = move |index: usize, window: &mut Window, cx: &mut App| {
             let this = this.clone();

@@ -236,11 +236,13 @@ impl Render for Subscriptions {
                     ("Others", read),
                     ("Unsubscribed", stopped),
                 ];
+                let is_plain = groups.iter().all(|(name, all)| *name == "Others" || all.is_empty());
                 let groups = groups.into_iter().filter(|(_, all)| !all.is_empty()).map(|(name, all)| {
                     let rows = all.iter().enumerate().map(|(at, (index, one))| self.line(one, *index, at == 0, cx));
                     let rows: Vec<_> = rows.collect();
                     let count = SharedString::from(format!("{name}  {}", all.len()));
-                    div().child(side_heading(count, cx)).child(Card::new().flush().children(rows))
+                    let heading = (!is_plain).then(|| side_heading(count, cx));
+                    div().children(heading).child(Card::new().flush().children(rows))
                 });
                 let groups: Vec<_> = groups.collect();
                 div().flex().flex_col().gap(px(8.)).children(groups).into_any_element()

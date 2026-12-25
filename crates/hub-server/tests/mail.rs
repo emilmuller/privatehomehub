@@ -469,7 +469,7 @@ async fn mail_that_waits_is_noticed_and_settled_with_one_press() {
     emil.take_back_press(&TakeBack { id: notice.id, with: pressed.back.unwrap() }).await.unwrap();
     assert_eq!(waits(&emil).await.len(), 1);
 
-    // One press stops a newsletter, and another hands a mail to the paperwork.
+    // One press stops a newsletter, and another has the hub read what is in a mail.
     emil.unsubscribe_mail(id).await.unwrap();
     assert!(service.sent().iter().any(|sent| sent.to.iter().any(|to| to == "stop@friends.example")));
     let paper = emil.remember_mail(id).await.unwrap();

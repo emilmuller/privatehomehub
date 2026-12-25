@@ -347,7 +347,7 @@ impl MailPage {
         }
         let now = when::now();
         let moments = when::to_come_back(now);
-        let options = when::options(&moments, now);
+        let options = when::options("Snooze until", &moments, now);
         let this = cx.weak_entity();
         let pick = move |index: usize, window: &mut Window, cx: &mut App| {
             let (this, threads) = (this.clone(), threads.clone());

@@ -23,7 +23,7 @@ pub struct Assistant {
 
 impl Assistant {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let tasks = cx.new(|cx| Tasks::new(Some(MAIL.id), &EXAMPLES, cx));
+        let tasks = cx.new(|cx| Tasks::new(Some(MAIL), &EXAMPLES, cx));
         cx.subscribe(&tasks, |_, _, ShowChat(chat), cx| hub_chat_ui::show(*chat, cx)).detach();
         cx.observe(&tasks, |_, _, cx| cx.notify()).detach();
         Self { tasks, access: cx.new(AllAccess::new) }

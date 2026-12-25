@@ -8,6 +8,14 @@ use crate::{
     style::{ActiveStyle, StyledText},
 };
 
+/// A shortcut with the key that they begin with: Command on a Mac and Ctrl elsewhere.
+#[macro_export]
+macro_rules! main_key {
+    ($key:literal) => {
+        if cfg!(target_os = "macos") { concat!("cmd-", $key) } else { concat!("ctrl-", $key) }
+    };
+}
+
 /// How this system writes a shortcut that Windows calls `Ctrl+Shift+N`.
 pub fn shortcut(windows: &str) -> String {
     if cfg!(target_os = "macos") {
