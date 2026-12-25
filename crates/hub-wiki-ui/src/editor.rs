@@ -7,7 +7,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Context, Entity, EventEmitter, Focusable, SharedString, Subscription, Window, div, px,
 };
-use hub_app::{Account, can_undo, failure, online, visible_to};
+use hub_app::{Account, can_undo, failure, online, seen_by, seen_by_icon, seen_by_means, visible_to};
 use hub_client::{
     Session,
     protocol::{
@@ -231,20 +231,36 @@ impl Editor {
             .into_any_element()
     }
 
-    /// Whose the new page is, and whether what is new on a private one is used elsewhere.
-    fn whose(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let this = cx.weak_entity();
-        if self.before.id.is_none() {
-            let pick = move |of: Audience, _: &mut Window, cx: &mut App| {
-                let _ = this.update(cx, |this, cx| {
-                    this.of = of;
-                    cx.notify();
-                });
-            };
-            let choice = visible_to("whose-page", self.of, cx, pick).width(px(240.));
-            return Some(div().flex().child(choice).into_any_element());
+    /// Who sees what somebody writes here. For a new page they choose that, and it stays so while they change one.
+    fn whose(&self, cx: &mut Context<Self>) -> AnyElement {
+        let style = cx.style();
+        let c = &style.colors;
+        if self.before.id.is_some() {
+            return div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .text_caption(&style)
+                .text_color(c.text_secondary)
+                .child(seen_by_icon(self.of).size(px(13.)).flex_none())
+                .child(SharedString::from(format!("Visible to: {}", seen_by(self.of, cx))))
+                .into_any_element();
         }
-        None
+        let this = cx.weak_entity();
+        let pick = move |of: Audience, _: &mut Window, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| {
+                this.of = of;
+                cx.notify();
+            });
+        };
+        let choice = visible_to("whose-page", self.of, cx, pick).width(px(240.));
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(5.))
+            .child(div().flex().child(choice))
+            .child(div().text_caption(&style).text_color(c.text_secondary).child(seen_by_means(self.of, cx)))
+            .into_any_element()
     }
 
     fn sources(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -370,7 +386,7 @@ impl Render for Editor {
                     .gap(px(16.))
                     .max_w(px(820.))
                     .child(smooth("trouble").children(trouble))
-                    .children(whose)
+                    .child(whose)
                     .child(
                         div()
                             .flex()

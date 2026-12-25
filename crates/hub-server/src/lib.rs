@@ -68,7 +68,7 @@ use hub_updates::Updates;
 use hub_vault::{Vault, VaultError};
 use hub_weather::{NightSky, WeatherService};
 use hub_web::Gate;
-use hub_wiki::Wikis;
+use hub_wiki::{SharedPages, Wikis};
 use jiff::SignedDuration;
 use tokio::task::JoinHandle;
 use uuid::Uuid;
@@ -567,6 +567,7 @@ impl Hub {
             Arc::new(SharedFiles(files.clone())),
             Arc::new(screens.clone()),
             Arc::new(Things(screens.clone())),
+            Arc::new(SharedPages { wikis: wikis.clone(), home: databases.home.clone() }),
         ]);
         agents.give_hands(inside.clone());
         away.start(router.clone()).await?;

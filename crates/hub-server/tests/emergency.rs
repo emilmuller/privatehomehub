@@ -107,7 +107,7 @@ async fn a_contact_gets_a_copy_when_nobody_denies_it() {
     // The rest stays closed: she is not him, and can change nothing. Neither can Leo use it.
     assert!(is_refused(as_him.me().await));
     assert!(is_refused(as_him.ai().conversations().await));
-    assert!(is_refused(as_him.wiki_memos(Audience::Private, 0).await));
+    assert!(is_refused(as_him.wiki_memos(Audience::Private, None).await));
     assert!(is_refused(as_him.mailboxes().await));
     assert!(is_refused(as_him.devices().await));
     assert!(is_refused(as_him.save_wiki_page(&page).await));

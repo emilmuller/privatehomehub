@@ -15,9 +15,11 @@ use gpui_kit::{
     Anchor, AnyElement, ClipboardEntry, ClipboardItem, Context, EntityId, EventEmitter, ExternalPaths, Focusable,
     Pixels, Role, SharedString, Subscription, Task, Window, div, img, px, white,
 };
-use hub_app::{Account, DraggedFiles, ask_files, ask_folder, failure, half_written, keep_half_written, online};
+use hub_app::{
+    Account, DraggedFiles, ask_files, ask_folder, failure, half_written, keep_half_written, online, seen_by_icon,
+};
 use hub_client::protocol::{
-    FileKind,
+    Audience, FileKind,
     ai::{Computer, Content, Freedom},
 };
 use hub_ui::{
@@ -757,6 +759,19 @@ impl Render for Composer {
 
         let attached: Vec<_> =
             self.attached.iter().enumerate().map(|(index, one)| self.attachment(index, one, cx)).collect();
+        let is_new = |one: &Attached| matches!(one, Attached::File(file) if !file.was_there);
+        let saved = self.attached.iter().any(is_new).then(|| {
+            div()
+                .w_full()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .px(px(5.))
+                .text_caption(&style)
+                .text_color(c.text_secondary)
+                .child(seen_by_icon(Audience::Private).size(px(12.)).flex_none())
+                .child("Saved to your private files, in the folder “Paperwork”")
+        });
         let more = self.more_menu(cx);
         let place = self.computer.as_ref().map(|computer| {
             div()
@@ -815,11 +830,17 @@ impl Render for Composer {
             }))
             .children(self.mention.as_ref().and_then(|mention| mention.list(top, cx)))
             .child(smooth("place").in_gap(px(10.)).children(place))
-            .child(
-                smooth("attached").in_gap(px(10.)).children((!attached.is_empty()).then(|| {
-                    div().flex().flex_wrap().items_end().gap(px(8.)).pt(px(7.)).px(px(7.)).children(attached)
-                })),
-            )
+            .child(smooth("attached").in_gap(px(10.)).children((!attached.is_empty()).then(|| {
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_end()
+                    .gap(px(8.))
+                    .pt(px(7.))
+                    .px(px(7.))
+                    .children(attached)
+                    .children(saved)
+            })))
             .child(smooth("trouble").in_gap(px(10.)).children(trouble))
             .child(
                 div()

@@ -22,7 +22,7 @@ async fn is_in(world: &World, audience: Audience, text: &str) -> anyhow::Result<
         Audience::Private => world.private_tables().await?,
         Audience::Circle(id) => world.tables_of(id).await?,
     };
-    let memos = world.emil.wiki_memos(audience, 0).await?;
+    let memos = world.emil.wiki_memos(audience, None).await?;
     Ok(tables.values().flatten().any(|row| holds(row, text)) || memos.iter().any(|memo| says(&memo.text, text)))
 }
 

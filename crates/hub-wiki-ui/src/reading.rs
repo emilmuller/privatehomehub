@@ -11,12 +11,14 @@ use gpui_kit::{
     ScrollHandle, SharedString, StyleRefinement, Subscription, WeakEntity, Window, div, px,
 };
 use hub_app::{
-    Account, Loaded, can_undo, every_minute, failure, gone, on_change, online, seen_by, seen_by_icon, words::ago,
+    Account, Loaded, ToShare, can_undo, every_minute, failure, gone, on_change, online, seen_by, seen_by_icon, share,
+    words::ago,
 };
 use hub_client::{
     Error, Session,
     protocol::{
         Audience,
+        homes::WIKI,
         wiki::{SaveWikiPage, SettleWiki, WikiCard, WikiEdit, WikiLine, WikiPage, WikiSource, with_notes},
     },
 };
@@ -153,18 +155,26 @@ impl Reading {
     fn load(&mut self, cx: &mut Context<Self>) {
         let (session, of, id, then) = (Account::session(cx), self.of, self.id, self.then);
         let answer = online(cx, async move {
-            match then {
+            let answer = match then {
                 Some(version) => session.wiki_page_then(of, id, version).await,
                 None => session.wiki_page(of, id).await,
-            }
+            };
+            // Others may see it by now, or not any more, and then it is with them.
+            let moved_to = match &answer {
+                Err(error) if error.is_not_found() => {
+                    session.wiki().await?.into_iter().find(|card| card.id == id && card.of != of).map(|card| card.of)
+                }
+                _ => None,
+            };
+            Ok((answer, moved_to))
         });
         cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
+            let (answer, moved_to) = answer.await.unwrap_or_else(|error| (Err(error), None));
+            this.update(cx, |this, cx| match moved_to {
+                Some(of) => cx.emit(Leads::To(of, id)),
                 // Somebody may look at another version by now.
-                if this.then == then {
-                    this.arrived(answer, cx);
-                }
+                None if this.then == then => this.arrived(answer, cx),
+                None => {}
             })
         })
         .detach();
@@ -834,13 +844,25 @@ impl Reading {
                     .gap_x(px(16.))
                     .gap_y(px(4.))
                     .pt(px(4.))
-                    .child(quiet(seen_by_icon(card.of), seen_by(card.of, cx)))
+                    .child(
+                        quiet(seen_by_icon(card.of), format!("Visible to: {}", seen_by(card.of, cx)).into())
+                            .id("visible-to")
+                            .cursor_pointer()
+                            .hover(|this| this.text_color(c.accent_text))
+                            .on_click(cx.listener(|this, _, window, cx| this.share(window, cx))),
+                    )
                     .when(self.is_current(), |this| this.child(quiet(by, changed.into())))
                     .when(card.always, |this| {
                         this.child(quiet(Icon::Named("pin"), "Used in every conversation".into()))
                     }),
             )
             .into_any_element()
+    }
+
+    fn share(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(laid) = self.laid.ready() {
+            share(ToShare::new(WIKI, self.id, laid.page.card.name.clone()), window, cx);
+        }
     }
 
     fn toolbar(&self, cx: &mut Context<Self>) -> Toolbar {
@@ -868,10 +890,15 @@ impl Reading {
             .icon(Icon::Edit)
             .folds()
             .on_click(cx.listener(move |_, _, _, cx| cx.emit(Leads::Edit(page.clone()))));
+        let share = Button::new("share-page", "Share")
+            .icon(Icon::Named("share"))
+            .kind(Kind::Subtle)
+            .folds()
+            .on_click(cx.listener(|this, _, window, cx| this.share(window, cx)));
         let place = laid.page.card.folder.as_str();
         let toolbar = Toolbar::new("").inner();
         let toolbar = if place.is_empty() { toolbar } else { toolbar.detail(path(place)) };
-        let toolbar = if self.is_current() { toolbar.right(edit) } else { toolbar };
+        let toolbar = if self.is_current() { toolbar.right(share).right(edit) } else { toolbar };
         toolbar.right(history).right(more)
     }
 

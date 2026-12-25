@@ -396,7 +396,8 @@ impl Render for Overview {
         let pages = self.cards.ready().map_or(0, Vec::len);
         let about = (pages > 0).then(|| {
             div().text_body(&style).text_color(style.colors.text_secondary).child(capital(&format!(
-                "{} that your assistant and everyone at home keep up to date.",
+                "{} that your assistant keeps up to date. What comes from your own chats and files \
+                 stays private until you share it.",
                 many(pages, "page", "pages")
             )))
         });
