@@ -277,7 +277,7 @@ flowchart LR
 | `hub-sky` | Draws the sky over a place with its weather, moving |
 | `hub-app` | What every screen builds on: the session, calls to the hub, wording |
 | `hub-map-ui` | A map to put anywhere, with people and places on it, and opening the page with the map |
-| `hub-atlas-ui` | The page with the map: search, places, directions, and the people, events and photos on it |
+| `hub-atlas-ui` | The page with the map: search, places, and the people, events and photos on it |
 | `hub-import-ui` | The page where people bring things along, from files, folders and other systems |
 | `hub-files-ui` | The screens for photos, files and backups. `wall` works out where photos go and draws nothing. |
 | `hub-calendar-ui` | The screens of the calendar. Where everything goes is worked out in `layout`, which draws nothing. |
@@ -1006,7 +1006,7 @@ A plugin connects the hub with something else (`hub-plugins`). It is one program
 
 **What the AI knows about it.** With each position goes a second one, sealed for the AI of the home, unless the person has switched that off. Everybody in the chat sees whether it is on. The AI keeps the newest in memory (`hub-agent/src/whereabouts.rs`), and its tool `whereabouts` only answers about shares that everybody it is working for can see themselves. The tool says places and distances instead of coordinates, and makes the conversation private. A schedule can wait for somebody to come near a place or leave it, and ends with the share.
 
-**The map** is OpenStreetMap, as Protomaps publishes it. `hub-atlas` reads only the parts that are needed from one large file on the internet, and in pieces so large (a whole town) that they do not tell where in it somebody is. All apps get them from the hub. The app draws them itself, in its own colours (`hub-map`). House numbers and businesses that OpenStreetMap lacks come from Overture Maps, the same way: `hub-atlas` keeps an index of the large files and reads only the rows of the square, about 20 km wide. Searching the map is answered from what the hub has, so nobody outside learns what somebody looks for. Directions come from the same map (`route.rs` in `hub-map`): every street around both ends, and the larger roads in between. Places that somebody saves are rows of `places`, in the family's database or in a private one, where the AI finds and adds them too.
+**The map** is OpenStreetMap, as Protomaps publishes it. `hub-atlas` reads only the parts that are needed from one large file on the internet, and in pieces so large (a whole town) that they do not tell where in it somebody is. All apps get them from the hub. The app draws them itself, in its own colours (`hub-map`). House numbers and businesses that OpenStreetMap lacks come from Overture Maps, the same way: `hub-atlas` keeps an index of the large files and reads only the rows of the square, about 20 km wide. Searching the map is answered from what the hub has, so nobody outside learns what somebody looks for. The hub finds no routes: without traffic and public transport they would always be worse than those of Google Maps. "Directions" opens the place in the map app that somebody chose (`directions.rs` in `hub-atlas-ui`), which gets the coordinates and nothing else. Places that somebody saves are rows of `places`, in the family's database or in a private one, where the AI finds and adds them too.
 
 **A group without an admin** goes to whoever has been in it for the longest time. Every device works that out by itself and refuses any other choice.
 

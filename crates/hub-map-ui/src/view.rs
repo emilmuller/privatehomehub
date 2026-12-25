@@ -46,7 +46,6 @@ pub struct MapView {
     size: Rc<Shared<(f32, f32)>>,
     markers: Vec<Moving>,
     /// The way from one place to another.
-    line: Rc<[World]>,
     /// It keeps everybody in view, until somebody moves it.
     follows: bool,
     /// Only one of them, instead of everybody.
@@ -122,7 +121,6 @@ impl MapView {
             covered: (0., 0.),
             radius: px(0.),
             closest: 15.4,
-            line: Rc::default(),
             is_moved: false,
             click: Task::ready(()),
             is_on_sight: false,
@@ -169,12 +167,6 @@ impl MapView {
                 None => Moving::new(marker),
             })
             .collect();
-        cx.notify();
-    }
-
-    /// Draws the way through these places. Nothing if there are none.
-    pub fn set_line(&mut self, line: impl IntoIterator<Item = Spot>, cx: &mut Context<Self>) {
-        self.line = line.into_iter().map(Spot::on_map).collect();
         cx.notify();
     }
 
@@ -641,23 +633,6 @@ impl MapView {
     }
 }
 
-/// Without the points that nobody sees, because they are at about the same place of the window as the one before.
-fn simpler(points: impl Iterator<Item = Point<Pixels>>) -> Vec<Point<Pixels>> {
-    let mut kept: Vec<Point<Pixels>> = Vec::new();
-    let mut last = None;
-    for at in points {
-        let is_far = |before: &Point<Pixels>| f32::from(at.x - before.x).hypot(f32::from(at.y - before.y)) > 2.;
-        if kept.last().is_none_or(is_far) {
-            kept.push(at);
-            last = None;
-        } else {
-            last = Some(at);
-        }
-    }
-    kept.extend(last);
-    kept
-}
-
 /// What lies between the map and the faces: how sure a position is, and where somebody is going.
 struct Under {
     x: f32,
@@ -720,9 +695,8 @@ impl Render for MapView {
                 .collect();
         }
         let waits = (look.is_some() && pictures.is_empty() && !self.is_still).then(|| self.waits(cx));
-        let (radius, accent) = (self.radius, style.colors.accent);
+        let radius = self.radius;
         let frame = look.map(|look| look.frame(size_now, scale));
-        let line = self.line.clone();
         let size_then = self.size.clone();
         let this = cx.weak_entity();
         let map = canvas(
@@ -747,24 +721,6 @@ impl Render for MapView {
                     let (from, to) = place(&frame, tile);
                     let square = Bounds::from_corners(at(from), at(to));
                     let _ = window.paint_image(bounds, square, corners, image, 0, false);
-                }
-                if line.len() > 1 {
-                    // Under the names, and with an edge so that it stands out on every road.
-                    let middle = |spot: &World| {
-                        let (x, y) = frame.place(*spot);
-                        bounds.origin + point(px(x), px(y))
-                    };
-                    let points = simpler(line.iter().map(middle));
-                    for (wide, color) in [(8., gpui_kit::white()), (5., accent)] {
-                        let mut path = PathBuilder::stroke(px(wide));
-                        points.iter().enumerate().for_each(|(number, at)| match number {
-                            0 => path.move_to(*at),
-                            _ => path.line_to(*at),
-                        });
-                        if let Ok(path) = path.build() {
-                            window.paint_path(path, color);
-                        }
-                    }
                 }
                 if let Some(names) = names {
                     let grown = (frame.zoom - names.frame.zoom).exp2() as f32;

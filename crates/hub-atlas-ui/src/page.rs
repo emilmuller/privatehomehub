@@ -26,10 +26,7 @@ use hub_ui::{ActiveStyle, AfterClick, Icon, NameForm, Toolbar, ask_name, close_d
 use jiff::{ToSpan, ZonedDateTime};
 use uuid::Uuid;
 
-use crate::{
-    layers::Layers,
-    way::{Directions, End, Side, home},
-};
+use crate::settings::Settings;
 
 /// Somebody who stops typing for this long wants to see what there is. The hub answers without asking anybody.
 const PAUSE: Duration = Duration::from_millis(140);
@@ -60,10 +57,6 @@ impl Shown {
     pub fn spot(&self) -> Spot {
         Spot { latitude: self.place.latitude, longitude: self.place.longitude }
     }
-
-    fn end(&self) -> End {
-        End { name: self.place.name.clone().into(), spot: self.spot() }
-    }
 }
 
 /// Events at one place.
@@ -83,13 +76,12 @@ pub struct MapPage {
     pub(crate) trouble: Option<SharedString>,
     pub(crate) shown: Option<Shown>,
     looking: Task<()>,
-    pub(crate) directions: Option<Directions>,
     pub(crate) saved: Loaded<Vec<SavedPlace>>,
     events: Loaded<Vec<There>>,
     photos: Vec<PhotosThere>,
     counting: Task<()>,
     pictures: Entity<Pictures>,
-    pub(crate) layers: Layers,
+    pub(crate) settings: Settings,
     _changes: [Subscription; 7],
 }
 
@@ -184,8 +176,8 @@ pub(crate) fn looks(place: &MapPlace, cx: &App) -> (Icon, Hsla) {
     }
 }
 
-fn home_spot(cx: &App) -> Option<Spot> {
-    home(cx).map(|home| home.spot)
+pub(crate) fn home_spot(cx: &App) -> Option<Spot> {
+    HomeLocation::get(cx).map(|home| Spot { latitude: home.latitude, longitude: home.longitude })
 }
 
 impl MapPage {
@@ -211,7 +203,7 @@ impl MapPage {
                 _ => {}
             }),
             cx.observe(&pictures, |this, _, cx| {
-                if this.layers.photos {
+                if this.settings.photos {
                     this.arrange(cx);
                 }
             }),
@@ -235,13 +227,12 @@ impl MapPage {
             trouble: None,
             shown: None,
             looking: Task::ready(()),
-            directions: None,
             saved: Loaded::Loading,
             events: Loaded::Loading,
             photos: Vec::new(),
             counting: Task::ready(()),
             pictures,
-            layers: Layers::load(cx),
+            settings: Settings::load(cx),
             _changes: changes,
         };
         this.arrange(cx);
@@ -317,7 +308,7 @@ impl MapPage {
     }
 
     fn fetch_events(&mut self, cx: &mut Context<Self>) {
-        if !self.layers.events {
+        if !self.settings.events {
             return;
         }
         let (session, home) = (Account::session(cx), home_spot(cx));
@@ -338,7 +329,7 @@ impl MapPage {
     /// Asks for the photos in and around what is in view.
     fn count_photos(&mut self, cx: &mut Context<Self>) {
         let map = self.map.read(cx);
-        let (true, Some((low, high)), Some((_, zoom))) = (self.layers.photos, map.corners(), map.center()) else {
+        let (true, Some((low, high)), Some((_, zoom))) = (self.settings.photos, map.corners(), map.center()) else {
             return;
         };
         // In whole steps, so that the groups do not change with every little movement.
@@ -363,9 +354,9 @@ impl MapPage {
     pub(crate) fn arrange(&mut self, cx: &mut Context<Self>) {
         let c = cx.style().colors.clone();
         let mut markers = Vec::new();
-        let chosen = self.shown.as_ref().filter(|_| self.directions.is_none()).map(Shown::spot);
+        let chosen = self.shown.as_ref().map(Shown::spot);
         let is_free = |spot: Spot| chosen.is_none_or(|chosen| chosen.distance(spot) > 3.);
-        if self.layers.photos {
+        if self.settings.photos {
             let pictures = self.pictures.clone();
             for group in &self.photos {
                 let picture = pictures.update(cx, |all, cx| all.get(group.photo, PreviewSize::Small, cx));
@@ -378,12 +369,12 @@ impl MapPage {
                 ));
             }
         }
-        let events = self.events.ready().filter(|_| self.layers.events).into_iter().flatten();
+        let events = self.events.ready().filter(|_| self.settings.events).into_iter().flatten();
         let events: Vec<Spot> =
             events.map(|there| Spot { latitude: there.place.latitude, longitude: there.place.longitude }).collect();
         // What happens at a saved place says more than its name.
         let is_quiet = |spot: Spot| events.iter().all(|event| event.distance(spot) > 3.);
-        if self.layers.saved {
+        if self.settings.saved {
             for saved in self.saved.ready().into_iter().flatten() {
                 let spot = Spot { latitude: saved.place.latitude, longitude: saved.place.longitude };
                 if is_free(spot) && is_quiet(spot) {
@@ -392,7 +383,7 @@ impl MapPage {
                 }
             }
         }
-        if self.layers.events {
+        if self.settings.events {
             for (number, there) in self.events.ready().into_iter().flatten().enumerate() {
                 let spot = Spot { latitude: there.place.latitude, longitude: there.place.longitude };
                 if is_free(spot) {
@@ -407,18 +398,8 @@ impl MapPage {
         }
         markers.extend(home_spot(cx).map(Marker::home));
         markers.extend(self.sharers.read(cx).markers());
-        match (&self.directions, &self.shown) {
-            (Some(directions), _) => markers.extend(directions.ends().map(|(side, end)| {
-                let id = mark("end", side == Side::From);
-                match side {
-                    Side::From => Marker::place(id, end.spot, Icon::Named("directions"), c.accent, end.name.clone()),
-                    Side::To => Marker::chosen(id, end.spot, c.critical, end.name.clone()),
-                }
-            })),
-            (None, Some(shown)) => {
-                markers.push(Marker::chosen(mark("shown", 0), shown.spot(), c.critical, shown.place.name.clone()));
-            }
-            _ => {}
+        if let Some(shown) = &self.shown {
+            markers.push(Marker::chosen(mark("shown", 0), shown.spot(), c.critical, shown.place.name.clone()));
         }
         self.map.update(cx, |map, cx| map.set_markers(markers, cx));
         cx.notify();
@@ -428,9 +409,9 @@ impl MapPage {
         Tint::of(event.color.as_deref().unwrap_or("#3f7ae0"), &cx.style()).solid
     }
 
-    pub(crate) fn set_layers(&mut self, layers: Layers, cx: &mut Context<Self>) {
-        self.layers = layers;
-        layers.save(cx);
+    pub(crate) fn set_settings(&mut self, settings: Settings, cx: &mut Context<Self>) {
+        self.settings = settings;
+        settings.save(cx);
         self.fetch_events(cx);
         self.count_photos(cx);
         self.arrange(cx);
@@ -496,13 +477,9 @@ impl MapPage {
     }
 
     fn click(&mut self, spot: Spot, sight: Option<Sight>, window: &mut Window, cx: &mut Context<Self>) {
-        let is_picking = self.directions.as_ref().is_some_and(|directions| directions.picking.is_some());
         let Some(sight) = sight else {
-            if self.directions.is_some() && !is_picking {
-                return;
-            }
             // The first click on the map only puts away what somebody looked at.
-            if self.shown.is_some() && !is_picking {
+            if self.shown.is_some() {
                 return self.close(cx);
             }
             let shown = Shown { is_looking: true, ..self.as_shown(empty("Selected location", spot), cx) };
@@ -526,19 +503,6 @@ impl MapPage {
         self.looking = cx.spawn(async move |this, cx| {
             let answer = call.await;
             let _ = this.update(cx, |this, cx| {
-                if let Ok(found) = &answer
-                    && !is_known
-                    && let Some(directions) = &mut this.directions
-                {
-                    // Somebody clicked on the map to start or to end there.
-                    let is_it = |end: &&mut End| end.spot == spot;
-                    let ends = [directions.from.as_mut(), directions.to.as_mut()];
-                    if let Some(end) = ends.into_iter().flatten().find(is_it)
-                        && !found.name.is_empty()
-                    {
-                        end.name = found.name.clone().into();
-                    }
-                }
                 if let Some(shown) = this.shown.as_mut().filter(|shown| shown.spot() == spot) {
                     shown.is_looking = false;
                     if let Ok(found) = answer {
@@ -582,20 +546,10 @@ impl MapPage {
         self.choose(MapPlace { address, ..empty(name, Spot { latitude, longitude }) }, window, cx);
     }
 
-    /// Shows a place, or uses it for the directions if those wait for one.
+    /// Shows a place that somebody picked.
     fn take(&mut self, shown: Shown, window: &mut Window, cx: &mut Context<Self>) {
         self.clear_search(window, cx);
-        match &mut self.directions {
-            Some(directions) if directions.picking.is_some() => {
-                directions.pick(shown.end());
-                self.find_way(cx);
-            }
-            _ => {
-                self.directions = None;
-                self.map.update(cx, |map, cx| map.set_line([], cx));
-                self.show(shown, cx);
-            }
-        }
+        self.show(shown, cx);
         open_list(window, cx);
     }
 
@@ -613,8 +567,7 @@ impl MapPage {
     }
 
     pub(crate) fn close(&mut self, cx: &mut Context<Self>) {
-        (self.shown, self.directions, self.trouble) = (None, None, None);
-        self.map.update(cx, |map, cx| map.set_line([], cx));
+        (self.shown, self.trouble) = (None, None);
         self.arrange(cx);
     }
 
@@ -760,35 +713,6 @@ impl MapPage {
             });
         })
         .detach();
-    }
-
-    // Directions
-
-    pub(crate) fn begin_way(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let to = self.shown.as_ref().map(Shown::end);
-        let is_there = |from: &End| to.as_ref().is_none_or(|to| from.spot.distance(to.spot) > 30.);
-        let from = home(cx).filter(is_there);
-        self.directions = Some(Directions::new(from, to));
-        self.find_way(cx);
-        if self.directions.as_ref().is_some_and(|directions| directions.picking.is_some()) {
-            self.words.update(cx, |words, cx| words.focus(window, cx));
-        }
-    }
-
-    pub(crate) fn pick_end(&mut self, side: Side, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(directions) = &mut self.directions {
-            let both = directions.from.is_some() && directions.to.is_some();
-            directions.picking = if directions.picking == Some(side) && both { None } else { Some(side) };
-        }
-        self.words.update(cx, |words, cx| words.focus(window, cx));
-        cx.notify();
-    }
-
-    /// Puts the directions away, and shows the place again that they were about.
-    pub(crate) fn end_way(&mut self, cx: &mut Context<Self>) {
-        self.directions = None;
-        self.map.update(cx, |map, cx| map.set_line([], cx));
-        self.arrange(cx);
     }
 }
 
