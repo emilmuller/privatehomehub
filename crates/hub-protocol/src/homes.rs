@@ -26,6 +26,8 @@ pub const SCREENS: &str = "screens";
 pub const CONTACTS: &str = "contacts";
 /// Anything else that has a row in `entities`, such as a list.
 pub const THINGS: &str = "things";
+/// Pages of the wiki. Only for the people at home, too.
+pub const WIKI: &str = "wiki";
 
 /// How long an invitation can be used.
 pub const INVITATION_DAYS: i64 = 7;

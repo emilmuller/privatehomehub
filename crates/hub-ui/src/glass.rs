@@ -148,11 +148,22 @@ pub fn pane(radius: Pixels) -> impl IntoElement {
 /// The one thing in front of a scene that everything is about: thicker than [`glass`], with an edge that catches the
 /// light and a shadow that lifts it off. In a theme without a scene it is paper. Put it in like [`glass`].
 pub fn sheet(radius: Pixels) -> impl IntoElement {
+    thick(radius, has_scene)
+}
+
+/// What lifts off a page for as long as somebody needs it, such as the menu on Home. Nothing below it can be read
+/// through it. Put it in like [`glass`].
+pub fn raised(radius: Pixels) -> impl IntoElement {
+    thick(radius, |cx| cx.style().on_photo)
+}
+
+/// Glass if there is a picture to see through it, and paper otherwise.
+fn thick(radius: Pixels, is_glass: fn(&App) -> bool) -> impl IntoElement {
     canvas(
         |_, _, _| {},
         move |bounds, (), window, cx| {
             let radii = Corners::all(radius);
-            if !has_scene(cx) {
+            if !is_glass(cx) {
                 let c = &cx.style().colors;
                 let shadow = BoxShadow::new(px(0.), px(8.), c.shadow.opacity(0.4)).blur_radius(px(16.));
                 window.paint_drop_shadows(bounds, radii, &[shadow.spread_radius(px(-4.))]);

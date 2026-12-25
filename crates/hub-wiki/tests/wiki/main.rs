@@ -1,5 +1,7 @@
 //! The wiki with a real database, and a drawer of papers that stands for the rest of the hub.
 
+mod share;
+
 use std::{
     collections::HashMap,
     path::PathBuf,
@@ -82,6 +84,7 @@ impl Source for Drawer {
 
 struct Kit {
     engine: Engine,
+    circles: Circles,
     wikis: Wikis,
     index: Index,
     drawer: Drawer,
@@ -116,12 +119,13 @@ impl Kit {
         let index = Index::new(folder.path().join("index"));
         let live = Live::default();
         let circles = Circles::open(groups.pool(&admin), live.clone()).await.unwrap();
-        let wikis = Wikis::open(database.pool(&admin), &accounts, circles, index.clone(), live.clone()).await.unwrap();
+        let wikis = Wikis::open(database.pool(&admin), &accounts, circles.clone(), index.clone(), live.clone());
+        let wikis = wikis.await.unwrap();
         let drawer = Drawer::default();
         index.add(Arc::new(drawer.clone()));
         hub_wiki::add_to(&index, &wikis);
         tokio::spawn(index.clone().work(vec![Audience::Home, Audience::Own(EMIL), Audience::Own(ANNA)], live));
-        Self { engine, wikis, index, drawer, _folder: folder }
+        Self { engine, circles, wikis, index, drawer, _folder: folder }
     }
 
     async fn end(self) {
@@ -167,6 +171,7 @@ fn write(page: Option<Uuid>, steps: Vec<Step>) -> Write {
         steps,
         why: "Something new came in".into(),
         private: false,
+        for_whom: None,
         zone: TimeZone::UTC,
     }
 }
@@ -469,7 +474,7 @@ async fn people_have_the_last_word() {
     let check_on = Some(date(2027, 1, 24));
     let replace = Step::Replace { number: 3, text: "The tap is repaired".into(), cites: cites(), check_on };
     let written = wiki.write(write(Some(id), vec![replace])).await.unwrap();
-    assert!(written.notes[0].contains("Line 3 is by Emil, so it stays"), "{written:?}");
+    assert!(written.notes[0].contains("Emil wrote line 3, so it wasn't changed"), "{written:?}");
     let house = page(&wiki, "The house").await;
     assert_eq!(texts(&house)[2..4], ["The tap leaks", "The tap is repaired"]);
     assert_eq!((house.lines[3].against, house.card.open), (Some(3), 1));
@@ -665,7 +670,7 @@ async fn what_is_private_stays_there() {
     let ring = kit.remember(&[own], "Emil buys Anna a ring", "I will buy her a ring", true).await;
     let for_all = For { private: true, ..HOME };
     refused(kit.wikis.remember(memo("A ring", "a ring"), &[for_all], &TimeZone::UTC).await, "not private");
-    assert!(kit.wikis.home().memos(10, 0).await.unwrap().is_empty(), "nothing private gets to the family");
+    assert!(kit.wikis.home().memos(10, None).await.unwrap().is_empty(), "nothing private gets to the family");
 
     let sailing = || from(Evidence::Source(open), "sailing");
     let a_ring = || from(Evidence::Source(ring), "a ring");
@@ -732,10 +737,10 @@ async fn what_is_private_stays_there() {
     // Kept for both, and both lose it when somebody takes it back.
     let both = [own, Audience::Own(ANNA)];
     let cabin = kit.remember(&both, "They rent a cabin", "we rent a cabin", false).await;
-    assert!(hers.memos(10, 0).await.unwrap().iter().any(|memo| memo.id == cabin));
+    assert!(hers.memos(10, None).await.unwrap().iter().any(|memo| memo.id == cabin));
     kit.wikis.forget_memo(cabin).await.unwrap();
     for wiki in [&mine, &hers] {
-        assert!(!wiki.memos(10, 0).await.unwrap().iter().any(|memo| memo.id == cabin));
+        assert!(!wiki.memos(10, None).await.unwrap().iter().any(|memo| memo.id == cabin));
     }
     kit.end().await;
 }

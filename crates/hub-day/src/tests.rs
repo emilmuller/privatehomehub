@@ -383,7 +383,7 @@ fn heavy_snow_is_said_once() {
     assert!(light.kinds().is_empty() && facts(&light).contains("snow in the evening"));
     assert_eq!(heavy.brief(), "Nothing planned today.");
     assert_eq!(heavy.kinds(), ["heavy-snow"]);
-    assert!(facts(&heavy).ends_with("Weather: It is freezing.\n"), "the AI does not say it again either");
+    assert!(facts(&heavy).ends_with("Weather: It's freezing.\n"), "the AI does not say it again either");
 }
 
 #[test]

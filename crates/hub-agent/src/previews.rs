@@ -84,7 +84,7 @@ impl Planned {
 pub fn consequences(preview: &Preview, may_be_private: bool) -> String {
     let mut text = String::new();
     let mut is_hidden = false;
-    for (title, notices) in [("It leads to:", &preview.new), ("No longer the matter then:", &preview.settled)] {
+    for (title, notices) in [("It leads to:", &preview.new), ("It resolves:", &preview.settled)] {
         let told: Vec<&Notice> = notices.iter().filter(|notice| may_be_private || !notice.private).collect();
         is_hidden |= told.len() < notices.len();
         if !told.is_empty() {
@@ -131,8 +131,8 @@ mod tests {
             settled: vec![notice("Who takes Leo?", false)],
             ..Preview::default()
         };
-        let all = "It leads to:\n- Nobody can take Leo at 14:00\n- You have a schedule conflict\nNo longer the matter \
-                   then:\n- Who takes Leo?\n";
+        let all = "It leads to:\n- Nobody can take Leo at 14:00\n- You have a schedule conflict\nIt resolves:\n- Who \
+                   takes Leo?\n";
         assert_eq!(consequences(&preview, true), all);
         let less = consequences(&preview, false);
         assert!(!less.contains("conflict") && less.contains("Something private"), "{less}");

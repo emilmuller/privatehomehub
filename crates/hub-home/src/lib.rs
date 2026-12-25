@@ -3,6 +3,7 @@
 //! It belongs to the AI, which may reshape it. Two things keep that safe: [`restore`] can bring back an earlier
 //! version, and the server depends on as little of the shape as possible.
 
+pub mod activity;
 mod announce;
 mod assistant;
 pub mod changes;
@@ -18,6 +19,7 @@ pub mod sql;
 mod tables;
 pub mod undo;
 
+pub use activity::{Entry, Journal};
 pub use assistant::{ASSISTANT, NAME as ASSISTANT_NAME};
 pub use circles::Circles;
 pub use doer::Doer;
@@ -133,6 +135,7 @@ impl Home {
         sqlx::migrate!().run(&pool).await?;
         let mut connection = pool.acquire().await?;
         announce::give_voice(&mut connection).await?;
+        activity::prepare(&mut connection).await?;
         // The AI has more to say about them, such as which version counts.
         announce::leave_out(&mut connection, "skills", &["*"]).await?;
         // They keep all of their versions.

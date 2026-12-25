@@ -10,11 +10,11 @@ use gpui_kit::{
     Window, div, px,
 };
 use hub_app::{
-    Account, HomePeople, Loaded, Offer, ToShare, ask_files, did_not_work, failure, gone, keep_in, online, seen_by_icon,
-    seen_by_whom, share,
+    Account, HomePeople, Loaded, Offer, ToShare, ask_files, did_not_work, each, each_of, failure, gone, keep_in,
+    online, seen_by_icon, seen_by_whom, share,
 };
 use hub_client::{
-    Error, Session,
+    Session,
     protocol::{
         Audience,
         contacts::{Contact, Contacts, ImportContacts, ImportedContacts},
@@ -24,7 +24,7 @@ use hub_client::{
 };
 use hub_day_ui::{Today, noticed_by};
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Card, Chosen, Field, Icon, Kind, Notice, Picked, StyledText, Tone, Toolbar,
+    ActiveStyle, Avatar, Button, Card, Chosen, Field, Icon, Kind, Notice, Picked, Scrolls, StyledText, Tone, Toolbar,
     chosen_bar, menu, open_menu, screen, smooth,
 };
 use uuid::Uuid;
@@ -377,39 +377,25 @@ fn share_all(contacts: &[Contact], window: &mut Window, cx: &mut App) {
 
 /// They are gone at once, and come back the way they were if somebody wants that.
 fn delete(contacts: Vec<Contact>, cx: &mut App) {
-    async fn each<F: Future<Output = Result<(), Error>>>(
-        contacts: Vec<Contact>,
-        call: impl Fn(Contact) -> F,
-    ) -> Result<(), Error> {
-        for contact in contacts {
-            call(contact).await?;
-        }
-        Ok(())
-    }
     let what = match contacts.as_slice() {
         [one] => one.name.clone(),
         many => things(many),
     };
-    let (session, left) = (Account::session(cx), contacts.clone());
-    let answer = online(cx, async move {
-        each(left, |contact| {
-            let session = session.clone();
-            async move { session.remove_contact(contact.id).await }
-        })
-        .await
-    });
-    let back = async move |session: Session| {
-        each(contacts, |contact| {
-            let session = session.clone();
-            async move { session.save_contact(&contact).await }
-        })
-        .await
-    };
+    let left = contacts.clone();
+    let delete = async |session: Session, contact: Contact| session.remove_contact(contact.id).await;
+    let answer = online(cx, each_of(Account::session(cx), left, delete));
     cx.spawn(async move |cx| {
         let answer = answer.await;
-        cx.update(|cx| match answer {
-            Ok(()) => gone(format!("{what} deleted"), back, cx),
-            Err(error) => did_not_work(&format!("Couldn't delete {what}."), &error, cx),
+        cx.update(|cx| {
+            let (done, answer) = answer;
+            if !done.is_empty() {
+                let what = if done.len() == 1 { done[0].name.clone() } else { things(&done) };
+                let save = async |session: Session, contact: Contact| session.save_contact(&contact).await;
+                gone(format!("{what} deleted"), move |session| each(session, done, save), cx);
+            }
+            if let Err(error) = answer {
+                did_not_work(&format!("Couldn't delete {what}."), &error, cx);
+            }
         });
     })
     .detach();
@@ -501,7 +487,7 @@ impl Render for ContactsPage {
             .child(smooth("noticed").in_gap(px(12.)).children(noticed))
             .child(smooth("said").in_gap(px(12.)).children(trouble.or(imported)))
             .child(body);
-        let list = div().id("contacts").size_full().overflow_y_scroll().px(px(24.)).pt(px(16.)).pb(px(28.)).child(page);
+        let list = div().id("contacts").size_full().scrolls().px(px(24.)).pt(px(16.)).pb(px(28.)).child(page);
         screen(toolbar, div().relative().size_full().child(list).children(choices), cx).bg(style.colors.pane)
     }
 }

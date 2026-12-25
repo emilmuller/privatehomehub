@@ -16,9 +16,11 @@ use hub_ui::close_dialogs;
 use crate::{
     NAME,
     desktop::{self, Desktop},
+    floating,
     home::front::opened,
     menus,
     pages::CUSTOMIZE,
+    quick_add,
     remember::{self, Known},
     search, sections,
     sections::{creates, section, sections, thing},
@@ -168,6 +170,7 @@ pub fn does(ask: Ask, cx: &mut App) {
         Ask::Thing(key) => open(&key, cx),
         Ask::New(id) => make_new(&id, cx),
         Ask::Search => search::open(cx),
+        Ask::QuickAdd => quick_add::open(cx),
     };
     if !Account::is_in(cx) {
         cx.global_mut::<Desk>().wanted = Some(Box::new(act));
@@ -322,6 +325,7 @@ pub fn lock(cx: &mut App) {
 /// Closes everything. False if there is no Home that could be the door.
 fn go_out(arrival: Arrival, ready: Task<()>, cx: &mut App) -> bool {
     close_own_windows(cx);
+    floating::close_all(cx);
     close_dialogs(cx);
     Account::leave(cx);
     let Some((window, desktop)) = cx.global::<Desk>().home.clone() else {

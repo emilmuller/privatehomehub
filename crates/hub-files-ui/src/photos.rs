@@ -13,23 +13,24 @@ use gpui_kit::{
     px, size, white,
 };
 use hub_app::{
-    Account, BRING, Create, DraggedFiles, Loaded, OtherHomes, Section, ToShare, can_undo, failure, go_to, go_to_and,
-    gone, hide_shared, keep, keep_in, offer_access, on_change, online, seen_by, seen_by_icon, share, show, words,
+    Account, BRING, Create, DraggedFiles, Loaded, OtherHomes, Section, ToShare, ask_hub, can_undo, could_not_load,
+    did_not_work, each, each_of, failure, go_to, go_to_and, gone, hide_shared, keep, keep_in, offer_access, on_change,
+    online, seen_by, seen_by_icon, share, show, soon, words,
 };
 use hub_client::{
     Error, Session, Topics,
     protocol::{
         Album, Audience, Destination, File, Guess, InPhotos, NewAlbum, NewTag, Person, PersonSummary, PhotoSort,
-        WallPhoto,
+        PhotosApart, WallPhoto,
         homes::{ALBUMS, FILES},
     },
 };
 use hub_talk_ui::Listener;
 use hub_ui::{
-    ActiveStyle, AfterClick, Avatar, Button, Chosen, Edge, Field, Icon, Kind, Lasso, Lassoed, Notice, Picked, Side,
-    StyledText, Tone, Toolbar, begin_lasso, chosen_bar, close_dialog, give_up_lasso, high, is_searching, lasso,
-    list_room,
-    motion::{Ramp, mix, spring},
+    ActiveStyle, AfterClick, AskName, Avatar, Button, Chosen, Edge, Field, Icon, Kind, Lasso, Lassoed, Notice, Picked,
+    Reachable, Scrolls, Side, StyledText, Tone, Toolbar, begin_lasso, chosen_bar, give_up_lasso, high, is_searching,
+    lasso, list_room,
+    motion::{mix, spring},
     on_scrolled, open_menu, page_width, progress_ring, pt, screen, side, side_item, side_title, smooth, switch,
     with_list,
 };
@@ -42,7 +43,7 @@ use crate::{
     library::Library,
     on_home::show_on_home,
     order::{Order, OrderEvent, OrderRow},
-    pick::{self, NameForm, ask_name},
+    pick,
     pictures::Pictures,
     slides::can_show,
     tile::{Being, tile},
@@ -127,7 +128,8 @@ enum Showing {
 struct Card {
     title: SharedString,
     text: SharedString,
-    cover: Uuid,
+    /// None as long as it is empty.
+    cover: Option<Uuid>,
     /// The cover, if it is from another home.
     front: Option<WallPhoto>,
     opens: Showing,
@@ -144,7 +146,7 @@ pub struct Photos {
     wall: Loaded<Arc<Vec<WallPhoto>>>,
     albums: Loaded<Vec<Album>>,
     /// How many there are of each.
-    apart: Loaded<[usize; 2]>,
+    apart: Loaded<PhotosApart>,
     order: Entity<Order>,
     people: Loaded<Everybody>,
     loading: bool,
@@ -153,12 +155,17 @@ pub struct Photos {
     showing: Showing,
     /// What the current place shows, in order. `None` while it is on its way.
     shown: Option<Arc<Vec<WallPhoto>>>,
+    /// Why there is nothing to show.
+    failed: Option<SharedString>,
+    /// Where the keyboard is.
+    at: Option<Uuid>,
     unseen: u64,
     layout: Rc<Wall>,
     /// What the layout was made for.
     laid_out: Option<(f32, f32)>,
     memories: Vec<Card>,
-    arrived: Ramp,
+    /// To where somebody wants to go, while that is on its way.
+    going: Option<Task<()>>,
     row: usize,
     scroll: ScrollHandle,
     /// What is free on the right for the years.
@@ -211,11 +218,13 @@ impl Photos {
             outdated: false,
             showing: Showing::Timeline,
             shown: None,
+            failed: None,
+            at: None,
             unseen: 0,
             layout: Rc::default(),
             laid_out: None,
             memories: Vec::new(),
-            arrived: Ramp::now(260),
+            going: None,
             row: 3,
             scroll: ScrollHandle::new(),
             rail: RAIL,
@@ -235,8 +244,19 @@ impl Photos {
         cx.observe(&library, Self::photos_changed).detach();
         this.photos_changed(library, cx);
         this.load(cx);
-        Loaded::follow(cx, &["files"], |this: &mut Self| &mut this.apart, count_apart);
-        on_change(cx, &["files", "albums", "tags", "entities", "people"], |this, cx| this.load(cx));
+        Loaded::follow(
+            cx,
+            &["files"],
+            |this: &mut Self| &mut this.apart,
+            |session| async move { session.count_photos_apart().await },
+        );
+        on_change(cx, &["files", "albums", "tags", "entities", "people"], |this, cx| {
+            this.load(cx);
+            // These are not on the wall, so the library does not say when they change.
+            if matches!(this.showing, Showing::Apart(_)) || this.failed.is_some() {
+                this.refill(cx);
+            }
+        });
         this
     }
 
@@ -296,13 +316,37 @@ impl Photos {
         window.focus(&self.focus, cx);
     }
 
+    /// Goes there as soon as the photos are known. Until then, everything stays as it is.
     fn show(&mut self, to: Showing, cx: &mut Context<Self>) {
+        let Some(answer) = ask(&to, cx) else {
+            self.going = None;
+            self.turn_to(to, cx);
+            return self.refill(cx);
+        };
+        self.going = Some(cx.spawn(async move |this, cx| {
+            let answer = soon(answer, cx).await;
+            let turned = this.update(cx, |this, cx| this.turn_to(to.clone(), cx));
+            let answer = match answer {
+                Ok(answer) => answer,
+                Err(answer) => answer.await,
+            };
+            if turned.is_ok() {
+                let _ = this.update(cx, |this, cx| this.arrived(&to, answer, cx));
+            }
+        }));
+    }
+
+    fn turn_to(&mut self, to: Showing, cx: &mut Context<Self>) {
+        // What was found before stays until there is something new.
+        if !matches!((&self.showing, &to), (Showing::Found(_), Showing::Found(_))) {
+            self.shown = None;
+        }
         self.showing = to;
-        self.shown = None;
+        self.failed = None;
+        self.at = None;
+        self.laid_out = None;
         self.chosen.clear();
-        self.arrived = Ramp::now(260);
         self.scroll.set_offset(point(px(0.), px(0.)));
-        self.refill(cx);
         cx.notify();
     }
 
@@ -310,77 +354,47 @@ impl Photos {
     fn refill(&mut self, cx: &mut Context<Self>) {
         let Some(wall) = self.wall.ready().cloned() else { return };
         self.laid_out = None;
-        match self.showing.clone() {
+        match &self.showing {
             Showing::Timeline | Showing::Albums | Showing::People | Showing::Order => self.shown = Some(wall),
-            Showing::Apart(sort) => {
-                self.fetch(cx, async move |session: Session| Ok((session.photos_apart(sort).await?, 0)));
-            }
             Showing::Memory(year) => {
                 let today = jiff::ZonedDateTime::now().date();
-                self.shown = Some(Arc::new(around(&wall, today, year).to_vec()));
+                self.shown = Some(Arc::new(around(&wall, today, *year).to_vec()));
             }
             Showing::Only(_, ids) => {
                 self.shown = Some(Arc::new(wall.iter().filter(|photo| ids.contains(&photo.id)).cloned().collect()));
             }
-            Showing::Album(album) => self.fetch(cx, async move |session: Session| {
-                let mut files: Vec<File> = Vec::new();
-                loop {
-                    let page = session.album(album, files.len()).await?;
-                    if page.is_empty() {
-                        return Ok((files.iter().filter_map(as_photo).collect(), 0));
-                    }
-                    files.extend(page);
-                }
-            }),
-            Showing::Person(person) => self.fetch(cx, async move |session: Session| {
-                let mut files: Vec<File> = Vec::new();
-                loop {
-                    let page = session.photos_of(person, files.len()).await?;
-                    if page.is_empty() {
-                        return Ok((files.iter().filter_map(as_photo).collect(), 0));
-                    }
-                    files.extend(page);
-                }
-            }),
-            Showing::Found(text) => self.fetch(cx, async move |session: Session| {
-                let found = session.search(None, &text, Some(true)).await?;
-                Ok((found.files.iter().filter_map(as_photo).collect(), found.unseen))
-            }),
+            showing => {
+                let showing = showing.clone();
+                let Some(answer) = ask(&showing, cx) else { return };
+                cx.spawn(async move |this, cx| {
+                    let answer = answer.await;
+                    this.update(cx, |this, cx| this.arrived(&showing, answer, cx))
+                })
+                .detach();
+            }
         }
     }
 
-    fn fetch<F>(&mut self, cx: &mut Context<Self>, call: impl FnOnce(Session) -> F)
-    where
-        F: Future<Output = Result<(Vec<WallPhoto>, u64), Error>> + Send + 'static,
-    {
-        let answer = online(cx, call(Account::session(cx)));
-        let showing = self.showing.clone();
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
-                if this.showing != showing {
-                    return;
-                }
-                match answer {
-                    Ok((photos, unseen)) => {
-                        // The wall knows a little more about them, but not all of them are on it.
-                        let wall = this.wall.ready().cloned().unwrap_or_default();
-                        let known: HashMap<Uuid, &WallPhoto> = wall.iter().map(|photo| (photo.id, photo)).collect();
-                        let photos = photos.into_iter().map(|it| known.get(&it.id).copied().cloned().unwrap_or(it));
-                        let photos = photos.collect();
-                        this.shown = Some(Arc::new(photos));
-                        this.unseen = unseen;
-                        this.laid_out = None;
-                    }
-                    Err(error) => {
-                        this.shown = Some(Arc::default());
-                        this.trouble = Some(failure(&error, cx));
-                    }
-                }
-                cx.notify();
-            })
-        })
-        .detach();
+    fn arrived(&mut self, at: &Showing, answer: Result<(Vec<WallPhoto>, u64), Error>, cx: &mut Context<Self>) {
+        if self.showing != *at {
+            return;
+        }
+        match answer {
+            Ok((photos, unseen)) => {
+                // The wall knows a little more about them, but not all of them are on it.
+                let wall = self.wall.ready().cloned().unwrap_or_default();
+                let known: HashMap<Uuid, &WallPhoto> = wall.iter().map(|photo| (photo.id, photo)).collect();
+                let photos = photos.into_iter().map(|it| known.get(&it.id).copied().cloned().unwrap_or(it));
+                self.shown = Some(Arc::new(photos.collect()));
+                (self.failed, self.unseen, self.laid_out) = (None, unseen, None);
+            }
+            // What is there stays.
+            Err(error) => {
+                let why = failure(&error, cx);
+                self.failed = self.shown.is_none().then_some(why);
+            }
+        }
+        cx.notify();
     }
 
     fn search_soon(&mut self, cx: &mut Context<Self>) {
@@ -389,10 +403,7 @@ impl Photos {
             let _ = this.update(cx, |this, cx| {
                 let text = this.search.read(cx).value().trim().to_owned();
                 if !text.is_empty() {
-                    // What was found before stays until there is something new.
-                    let before = matches!(this.showing, Showing::Found(_)).then(|| this.shown.take()).flatten();
                     this.show(Showing::Found(text.into()), cx);
-                    this.shown = before;
                 } else if matches!(this.showing, Showing::Found(_)) {
                     this.show(Showing::Timeline, cx);
                 }
@@ -414,11 +425,13 @@ impl Photos {
                 let photos = around(wall, today, year);
                 let title = years_ago(ago);
                 let cover = photos.get(photos.len() / 2)?.id;
-                Some(Card { title, text: "On this day".into(), cover, front: None, opens: Showing::Memory(year) })
+                let opens = Showing::Memory(year);
+                Some(Card { title, text: "On this day".into(), cover: Some(cover), front: None, opens })
             })
             .take(2)
             .collect();
-        cards.extend(albums.iter().filter_map(|album| album_card(album, cx)).take(4 - cards.len()));
+        let with_photos = albums.iter().filter(|album| album.cover.is_some());
+        cards.extend(with_photos.map(|album| album_card(album, cx)).take(4 - cards.len()));
         cards
     }
 
@@ -510,7 +523,12 @@ impl Photos {
             return;
         }
         let keys = &event.keystroke;
+        if self.is_wall() && self.on_wall_key(event, window, cx) {
+            cx.stop_propagation();
+            return cx.notify();
+        }
         match keys.key.as_str() {
+            "f" if keys.modifiers.secondary(cx) => self.search.update(cx, |search, cx| search.focus(window, cx)),
             "escape" if give_up_lasso(self, cx) => {}
             "escape" if !self.chosen.is_empty() => self.chosen.clear(),
             "escape" if self.showing != Showing::Timeline => self.go(self.back(), window, cx),
@@ -525,6 +543,72 @@ impl Photos {
         }
         cx.stop_propagation();
         cx.notify();
+    }
+
+    /// Moves over the photos and does something with the one it is on. With Shift, everything on the way is chosen.
+    fn on_wall_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(shown) = self.shown.clone().filter(|shown| !shown.is_empty()) else { return false };
+        // The field of the search has the same keys.
+        if !self.focus.is_focused(window) || event.keystroke.modifiers.secondary(cx) {
+            return false;
+        }
+        let shift = event.keystroke.modifiers.shift;
+        let here = self.at.and_then(|at| self.index_of(at));
+        let page = self.scroll.bounds().size.height.as_f32() * 0.9;
+        let to = match (event.keystroke.key.as_str(), here) {
+            ("left", Some(here)) => here.saturating_sub(1),
+            ("right", Some(here)) => here + 1,
+            ("up", Some(here)) => self.layout.beyond(here, -1.).unwrap_or(here),
+            ("down", Some(here)) => self.layout.beyond(here, 1.).unwrap_or(here),
+            ("pageup", Some(here)) => self.layout.beyond(here, -page).unwrap_or(0),
+            ("pagedown", Some(here)) => self.layout.beyond(here, page).unwrap_or(shown.len() - 1),
+            ("home", _) => 0,
+            ("end", _) => shown.len() - 1,
+            // The first press goes to what is in view, wherever somebody has scrolled.
+            ("left" | "right" | "up" | "down" | "pageup" | "pagedown", None) => self.first_in_view(),
+            ("enter", Some(here)) => {
+                self.open(here, window, cx);
+                return true;
+            }
+            ("space", Some(here)) => {
+                self.choose(here, shift, cx);
+                return true;
+            }
+            ("menu", Some(here)) | ("f10", Some(here)) if shift || event.keystroke.key == "menu" => {
+                let place = self.place_on_window(here).map_or_else(|| window.mouse_position(), |place| place.center());
+                self.photo_menu(here, shown[here].id, place, window, cx);
+                return true;
+            }
+            _ => return false,
+        };
+        let to = to.min(shown.len() - 1);
+        self.at = Some(shown[to].id);
+        if shift {
+            if self.chosen.last().is_none() {
+                self.chosen.only(shown[here.unwrap_or(to)].id);
+            }
+            self.chosen.reach(to, shown.iter().map(|photo| photo.id));
+        }
+        self.bring_into_view(to);
+        true
+    }
+
+    fn first_in_view(&self) -> usize {
+        let top = -self.scroll.offset().y.as_f32() - self.lead();
+        self.layout.touched((f32::MIN, top), (f32::MAX, f32::MAX)).next().unwrap_or(0)
+    }
+
+    /// Scrolls no further than it takes to see all of a photo.
+    fn bring_into_view(&self, index: usize) {
+        const AIR: f32 = 16.;
+        let Some((_, top, _, height)) = self.layout.find(index) else { return };
+        let (top, view) = (top + self.lead(), self.scroll.bounds().size.height.as_f32());
+        let offset = -self.scroll.offset().y.as_f32();
+        if top - AIR < offset {
+            self.scroll_to(top - AIR);
+        } else if top + height + AIR > offset + view {
+            self.scroll_to(top + height + AIR - view);
+        }
     }
 
     /// Between the photos, next to a month or below the last one, somebody can begin to draw a frame around many.
@@ -557,24 +641,35 @@ impl Photos {
         }
     }
 
-    /// Does something with all chosen photos, then shows how things are now.
-    fn with_chosen<F>(&mut self, cx: &mut Context<Self>, call: impl Fn(Session, Uuid) -> F + Send + 'static)
-    where
+    /// Does something with all chosen photos, and goes on with those for which it worked, for example to let people undo
+    /// it. The others are chosen again, so that somebody can try once more. `couldnt` is a sentence.
+    fn with_chosen<F>(
+        &mut self,
+        couldnt: &'static str,
+        call: impl Fn(Session, Uuid) -> F + Send + Sync + 'static,
+        then: impl FnOnce(Vec<Uuid>, &mut App) + 'static,
+        cx: &mut Context<Self>,
+    ) where
         F: Future<Output = Result<(), Error>> + Send + 'static,
     {
-        let session = Account::session(cx);
-        let answer = online(cx, each(session, self.chosen.take(), call));
-        self.finish(answer, cx);
-    }
-
-    fn finish(&mut self, answer: Task<Result<(), Error>>, cx: &mut Context<Self>) {
+        let ids = self.chosen.take();
+        let answer = online(cx, each_of(Account::session(cx), ids.clone(), call));
         cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
-                // What did change is heard from the hub.
-                this.trouble = answer.err().map(|error| failure(&error, cx));
-                cx.notify();
-            })
+            let (done, answer) = answer.await;
+            let left: Vec<Uuid> = ids.into_iter().filter(|id| !done.contains(id)).collect();
+            cx.update(|cx| {
+                if !done.is_empty() {
+                    then(done, cx);
+                }
+                let Err(error) = answer else { return };
+                did_not_work(couldnt, &error, cx);
+                let _ = this.update(cx, |this, cx| {
+                    if this.chosen.is_empty() {
+                        this.chosen.choose_all(left);
+                        cx.notify();
+                    }
+                });
+            });
         })
         .detach();
         cx.notify();
@@ -587,9 +682,10 @@ impl Photos {
 
     /// Copies photos of another home to this one, where they stay.
     fn keep(&mut self, space: Audience, cx: &mut Context<Self>) {
-        self.with_chosen(cx, move |session, id| async move {
+        let copy = move |session: Session, id| async move {
             session.copy_file(id, Destination { space, parent: None }).await.map(drop)
-        });
+        };
+        self.with_chosen("Couldn't save a copy.", copy, |_, _| {}, cx);
     }
 
     /// What can be done with a photo, or with all that are chosen if it is one of them.
@@ -709,24 +805,27 @@ impl Photos {
     }
 
     fn trash(&mut self, cx: &mut Context<Self>) {
-        let ids: Vec<Uuid> = self.chosen.iter().copied().collect();
-        self.with_chosen(cx, |session, id| async move { session.move_photo_to_trash(id).await });
-        out_of_the_trash(ids, cx);
+        let trash = |session: Session, id| async move { session.move_photo_to_trash(id).await };
+        self.with_chosen("Couldn't move everything to trash.", trash, out_of_the_trash, cx);
     }
 
     fn sort_chosen(&mut self, sort: Option<PhotoSort>, cx: &mut Context<Self>) {
-        let ids: Vec<Uuid> = self.chosen.iter().copied().collect();
         let before = if let Showing::Apart(sort) = self.showing { Some(sort) } else { None };
-        self.with_chosen(cx, move |session, id| async move { session.sort_photo(id, sort).await });
-        let back = move |session, id| async move { Session::sort_photo(&session, id, before).await };
-        can_undo(move |session| each(session, ids, back), cx);
+        let place = match sort {
+            Some(PhotoSort::Screenshot) => "Moved to Screenshots",
+            Some(PhotoSort::Paper) => "Moved to Documents",
+            None => "Moved to All photos",
+        };
+        let to = move |sort| move |session: Session, id| async move { session.sort_photo(id, sort).await };
+        let then = move |ids, cx: &mut App| gone(place, move |session| each(session, ids, to(before)), cx);
+        self.with_chosen("Couldn't move everything.", to(sort), then, cx);
     }
 
     fn leave_album(&mut self, album: Uuid, cx: &mut Context<Self>) {
-        let ids: Vec<Uuid> = self.chosen.iter().copied().collect();
-        self.with_chosen(cx, move |session, id| async move { session.remove_from_album(album, id).await });
-        let back = move |session, id| async move { Session::add_to_album(&session, album, id).await };
-        can_undo(move |session| each(session, ids, back), cx);
+        let leave = move |session: Session, id| async move { session.remove_from_album(album, id).await };
+        let back = move |session: Session, id| async move { session.add_to_album(album, id).await };
+        let then = move |ids, cx: &mut App| gone("Removed from album", move |session| each(session, ids, back), cx);
+        self.with_chosen("Couldn't remove everything from the album.", leave, then, cx);
     }
 
     /// Asks who can see them. They stay chosen, for whatever comes next.
@@ -810,13 +909,13 @@ impl Photos {
             items.push(at(is_exactly(&to), to, item, cx));
         }
         items.extend(add);
-        let [screens, papers] = self.apart.ready().copied().unwrap_or_default();
+        let PhotosApart { screenshots, papers } = self.apart.ready().copied().unwrap_or_default();
         for (to, id, icon, name, count) in [
-            (Showing::Apart(PhotoSort::Screenshot), "screenshots", Icon::Phone, "Screenshots", screens),
+            (Showing::Apart(PhotoSort::Screenshot), "screenshots", Icon::Phone, "Screenshots", screenshots),
             (Showing::Apart(PhotoSort::Paper), "papers", Icon::Notes, "Documents", papers),
         ] {
             if count > 0 || is_exactly(&to) {
-                let item = side_item(id, icon, name, Some(words::count(count as u64).into()), is_exactly(&to), cx);
+                let item = side_item(id, icon, name, Some(words::count(count.into()).into()), is_exactly(&to), cx);
                 items.push(at(is_exactly(&to), to, item, cx));
             }
         }
@@ -830,7 +929,7 @@ impl Photos {
                 .flex_col()
                 .flex_1()
                 .min_h_0()
-                .overflow_y_scroll()
+                .scrolls()
                 .gap(px(1.))
                 .px(px(8.))
                 .pb(px(12.))
@@ -1025,7 +1124,7 @@ impl Photos {
     fn card(&self, n: usize, card: Card, height: Pixels, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let radius = style.metrics.card_radius;
-        let on_wall = self.wall.ready().and_then(|wall| wall.iter().find(|photo| photo.id == card.cover)).cloned();
+        let on_wall = card.cover.and_then(|cover| self.photo(cover)).cloned();
         let away = card.front.is_some();
         let cover = card.front.or(on_wall);
         let hovered = window.use_keyed_state(("card", n), cx, |_, _| false);
@@ -1053,8 +1152,13 @@ impl Photos {
             .when_some(album.filter(|_| !away), |this, album| {
                 this.on_mouse_down(MouseButton::Right, album_menu(album, title.clone()))
             })
+            .when(card.cover.is_none(), |this| {
+                let sign = Icon::Album.size(px(32.)).text_color(style.colors.text_tertiary);
+                this.child(div().absolute().inset_0().flex().items_center().justify_center().pb(px(28.)).child(sign))
+            })
             .children(cover.map(|cover| photo(&cover, false, radius, mix(1., 1.05, lift), &self.pictures, window, cx)))
             .child(shade(radius, 0.72))
+            .reachable(cx)
             .child(
                 div()
                     .absolute()
@@ -1126,6 +1230,7 @@ impl Photos {
                             chosen: self.chosen.contains(&photo.id),
                             choosing: !self.chosen.is_empty(),
                             away: away == Some(photo.id),
+                            at: self.at == Some(photo.id) && window.last_input_was_keyboard(),
                         };
                         let place = Bounds::new(
                             point(px(cell.left + EDGE), px(strip.top)),
@@ -1167,11 +1272,16 @@ impl Photos {
     }
 
     /// The years on the right. Dragging along them flies through time.
+    fn has_years(&self) -> bool {
+        let (most, height) = (self.scroll.max_offset().y, self.scroll.bounds().size.height);
+        self.showing == Showing::Timeline && most >= px(600.) && height >= px(248.)
+    }
+
     fn rail(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let style = cx.style();
         let most = self.scroll.max_offset().y.as_f32();
         let track = self.scroll.bounds().size.height.as_f32() - 48.;
-        if self.showing != Showing::Timeline || most < 600. || track < 200. {
+        if !self.has_years() {
             return None;
         }
         let (lead, total) = (self.lead(), self.layout.height + self.lead());
@@ -1287,7 +1397,8 @@ impl Photos {
                 let this = this.clone();
                 move |album, _, cx| {
                     let _ = this.update(cx, |this, cx| {
-                        this.with_chosen(cx, move |session, id| async move { session.add_to_album(album, id).await })
+                        let add = move |session: Session, id| async move { session.add_to_album(album, id).await };
+                        this.with_chosen("Couldn't add everything to the album.", add, |_, _| {}, cx);
                     });
                 }
             },
@@ -1300,10 +1411,11 @@ impl Photos {
             people,
             move |person, _, cx| {
                 let _ = this.update(cx, |this, cx| {
-                    this.with_chosen(cx, move |session, id| {
+                    let tag = move |session: Session, id| {
                         let tag = NewTag { person: person.id, home: None, name: person.name.clone(), face: None };
                         async move { session.add_tag(id, &tag).await.map(drop) }
-                    })
+                    };
+                    this.with_chosen("Couldn't tag every photo.", tag, |_, _| {}, cx);
                 });
             },
         );
@@ -1342,6 +1454,12 @@ impl Photos {
                 (Icon::Album, "This album is empty", "Photos show up here when the other home adds them.")
             }
             Showing::Album(_) => (Icon::Album, "This album is empty", "Select photos and add them to this album."),
+            Showing::Albums => {
+                (Icon::Album, "No albums yet", "Your hub creates albums automatically, for example of trips.")
+            }
+            Showing::People => {
+                (Icon::Person, "No people yet", "People appear here when you add them on the People page.")
+            }
             Showing::Person(_) => (Icon::Person, "No photos of this person yet", "To tag someone, open a photo."),
             Showing::Apart(_) => (Icon::Success, "No items", "New ones are added automatically."),
             _ => (Icon::Photos, "No photos yet", "Drag photos here or select Upload."),
@@ -1362,29 +1480,38 @@ impl Photos {
             .into_any_element()
     }
 
+    /// Stands in for something that is not there: because it is on its way, because it failed or because there is none.
+    fn missing<T>(&self, what: &Loaded<T>, couldnt: &'static str, cx: &mut Context<Self>) -> AnyElement {
+        match what {
+            Loaded::Failed(why) => failed(couldnt, why),
+            Loaded::Ready(_) if !matches!(self.showing, Showing::Timeline) || self.shown.is_some() => self.nothing(cx),
+            _ => {
+                let ring = progress_ring("loading", px(28.), cx);
+                div().flex().justify_center().pt(px(120.)).child(ring).into_any_element()
+            }
+        }
+    }
+
     fn content(&mut self, width: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         match &self.showing {
             Showing::Albums => {
-                let cards: Vec<Card> =
-                    self.albums_by_home().into_iter().filter_map(|album| album_card(album, cx)).collect();
+                if self.albums.ready().is_none_or(Vec::is_empty) {
+                    return self.missing(&self.albums, "Couldn't load your albums", cx);
+                }
+                let cards: Vec<Card> = self.albums_by_home().into_iter().map(|album| album_card(album, cx)).collect();
                 return self.cards(cards, width - 2. * EDGE, window, cx);
+            }
+            Showing::People if self.people.ready().is_none_or(|all| all.people.is_empty()) => {
+                return self.missing(&self.people, "Couldn't load people", cx);
             }
             Showing::People => return self.everybody(window, cx),
             Showing::Order => return self.order.clone().into_any_element(),
             _ => {}
         }
         let Some(shown) = self.shown.clone() else {
-            return match &self.wall {
-                Loaded::Failed(words) => div()
-                    .px(px(EDGE))
-                    .child(Notice::new(Tone::Critical, "Couldn't load your photos").text(words.clone()))
-                    .into_any_element(),
-                _ => div()
-                    .flex()
-                    .justify_center()
-                    .pt(px(120.))
-                    .child(progress_ring("loading", px(28.), cx))
-                    .into_any_element(),
+            return match &self.failed {
+                Some(why) => failed("Couldn't load these photos", why),
+                None => self.missing(&self.wall, "Couldn't load your photos", cx),
             };
         };
         if shown.is_empty() {
@@ -1552,7 +1679,16 @@ impl Photos {
                         .child(div().text_subtitle(&style).child("Same person?"))
                         .child(div().text_caption(&style).child("Your answers improve face recognition.")),
                 )
-                .child(div().id("questions").flex().gap(px(12.)).px(px(EDGE)).overflow_x_scroll().children(cards))
+                .child(
+                    div()
+                        .id("questions")
+                        .flex()
+                        .gap(px(12.))
+                        .px(px(EDGE))
+                        .pb(px(14.))
+                        .scrolls_sideways()
+                        .children(cards),
+                )
                 .into_any_element(),
         )
     }
@@ -1569,7 +1705,16 @@ impl Photos {
                 session.remove_tag(guess.file, guess.tag).await
             }
         });
-        self.finish(answer, cx);
+        cx.spawn(async move |this, cx| {
+            let Err(error) = answer.await else { return };
+            let _ = this.update(cx, |this, cx| {
+                this.answered.remove(&guess.tag);
+                did_not_work("Couldn't save your answer.", &error, cx);
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
     }
 
     /// Asks whoever is here whether they want to be recognised, until they do.
@@ -1615,7 +1760,18 @@ impl Photos {
         }
         let session = Account::session(cx);
         let answer = online(cx, async move { session.recognise(person, yes).await });
-        self.finish(answer, cx);
+        cx.spawn(async move |this, cx| {
+            let Err(error) = answer.await else { return };
+            let _ = this.update(cx, |this, cx| {
+                if let Some(known) = this.people.ready_mut().and_then(|all| all.known.get_mut(&person)) {
+                    known.recognised = !yes;
+                }
+                did_not_work("Couldn't change face recognition.", &error, cx);
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
     }
 }
 
@@ -1674,19 +1830,19 @@ fn around(wall: &[WallPhoto], today: Date, year: i16) -> &[WallPhoto] {
     &wall[first..last]
 }
 
-fn album_card(album: &Album, cx: &App) -> Option<Card> {
+fn album_card(album: &Album, cx: &App) -> Card {
     let text = match (&album.home, album.space) {
         (Some(home), _) => format!("From {}, {}", home.name, photos(album.count)),
         (None, Audience::Home) => photos(album.count).to_string(),
         (None, space) => format!("{}, {}", seen_by(space, cx), photos(album.count)),
     };
-    Some(Card {
+    Card {
         title: album.name.clone().into(),
         text: text.into(),
-        cover: album.cover?,
+        cover: album.cover,
         front: album.front.clone(),
         opens: Showing::Album(album.id),
-    })
+    }
 }
 
 fn photos(count: u64) -> SharedString {
@@ -1716,7 +1872,6 @@ impl Render for Photos {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let room = page_width(window, cx) - px(list_room("photo-places-list", 208., window, cx));
         let width = room.as_f32();
-        let arrived = self.arrived.at(window, cx);
         let content = self.content(width, window, cx);
         let page = div()
             .id("photos-page")
@@ -1758,8 +1913,9 @@ impl Render for Photos {
                         div()
                             .id("wall")
                             .size_full()
-                            .overflow_y_scroll()
+                            .scrolls()
                             .track_scroll(&self.scroll)
+                            .bar(!self.has_years())
                             .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
                                 if event.modifiers.secondary(cx) {
                                     let up = event.delta.pixel_delta(px(20.)).y > px(0.);
@@ -1768,7 +1924,7 @@ impl Render for Photos {
                                 }
                             }))
                             .on_mouse_down(MouseButton::Left, cx.listener(Self::press_on_nothing))
-                            .child(div().opacity(arrived).mt(px(14. * (1. - arrived))).child(content)),
+                            .child(content),
                     )
                     .children(lasso(self.lasso.as_ref(), cx))
                     .children(self.rail(cx)),
@@ -1780,6 +1936,36 @@ impl Render for Photos {
         let places = self.places(window, cx);
         with_list(places, screen, AfterClick::Goes, window, cx)
     }
+}
+
+/// Asks the hub for the photos of a place, and how many of them it hasn't looked at yet. The other places are on the wall
+/// already.
+fn ask(showing: &Showing, cx: &App) -> Option<Task<Result<(Vec<WallPhoto>, u64), Error>>> {
+    async fn all<F>(page: impl Fn(usize) -> F) -> Result<(Vec<WallPhoto>, u64), Error>
+    where
+        F: Future<Output = Result<Vec<File>, Error>>,
+    {
+        let mut files: Vec<File> = Vec::new();
+        loop {
+            let page = page(files.len()).await?;
+            if page.is_empty() {
+                return Ok((files.iter().filter_map(as_photo).collect(), 0));
+            }
+            files.extend(page);
+        }
+    }
+
+    let session = Account::session(cx);
+    Some(match showing.clone() {
+        Showing::Apart(sort) => online(cx, async move { Ok((session.photos_apart(sort).await?, 0)) }),
+        Showing::Album(album) => online(cx, async move { all(|skip| session.album(album, skip)).await }),
+        Showing::Person(person) => online(cx, async move { all(|skip| session.photos_of(person, skip)).await }),
+        Showing::Found(text) => online(cx, async move {
+            let found = session.search(None, &text, Some(true)).await?;
+            Ok((found.files.iter().filter_map(as_photo).collect(), found.unseen))
+        }),
+        _ => return None,
+    })
 }
 
 /// What can be done with an album of another home.
@@ -1812,21 +1998,15 @@ fn album_menu(album: Uuid, name: SharedString) -> impl Fn(&MouseDownEvent, &mut 
 }
 
 fn rename_album(album: Uuid, name: SharedString, window: &mut Window, cx: &mut App) {
-    let form = move |window: &mut Window, cx: &mut Context<NameForm>| {
-        let before = name.to_string();
-        let rename = move |name: String, window: &mut Window, cx: &mut App| {
-            let (new, before) = (name, before.clone());
-            online(cx, {
-                let session = Account::session(cx);
-                async move { session.rename_album(album, &new).await }
-            })
-            .detach();
-            can_undo(async move |session: Session| session.rename_album(album, &before).await, cx);
-            close_dialog(window, cx);
-        };
-        NameForm::new("Name", "Rename", window, cx, rename).starting_with(&name, window, cx)
+    let before = name.to_string();
+    let rename = move |name: String, cx: &mut App| {
+        ask_hub(async move |session: Session| session.rename_album(album, &name).await, cx)
     };
-    ask_name("Rename album", form, window, cx);
+    let then = move |_, _: &mut Window, cx: &mut App| {
+        let before = before.clone();
+        can_undo(async move |session: Session| session.rename_album(album, &before).await, cx);
+    };
+    AskName::new("Rename album", "Name", "Rename").now(name).ask(rename, then, window, cx);
 }
 
 fn delete_album(album: Uuid, cx: &mut App) {
@@ -1845,8 +2025,13 @@ fn delete_album(album: Uuid, cx: &mut App) {
         Ok::<_, Error>((known, files))
     });
     cx.spawn(async move |cx| {
-        let Ok((Some(known), files)) = answer.await else { return };
-        let words = format!("Deleted album “{}”. Its photos weren't deleted", known.name);
+        let (known, files) = match answer.await {
+            Ok((Some(known), files)) => (known, files),
+            // Somebody else was faster.
+            Ok((None, _)) => return,
+            Err(error) => return cx.update(|cx| did_not_work("Couldn't delete the album.", &error, cx)),
+        };
+        let words = format!("Album “{}” deleted. Its photos are still in All photos", known.name);
         let back = async move |session: Session| {
             let made = session.create_album(&NewAlbum { space: known.space, name: known.name }).await?;
             each(session, files, move |session, id| async move { session.add_to_album(made.id, id).await }).await
@@ -1856,9 +2041,9 @@ fn delete_album(album: Uuid, cx: &mut App) {
     .detach();
 }
 
-async fn count_apart(session: Session) -> Result<[usize; 2], Error> {
-    let screens = session.photos_apart(PhotoSort::Screenshot).await?.len();
-    Ok([screens, session.photos_apart(PhotoSort::Paper).await?.len()])
+/// What is on the page instead of photos, albums or people that did not come.
+fn failed(couldnt: &'static str, why: &SharedString) -> AnyElement {
+    div().px(px(EDGE)).pt(px(12.)).child(could_not_load(couldnt, why.clone())).into_any_element()
 }
 
 /// Lets people take back that they moved something to the trash.
@@ -1875,16 +2060,4 @@ pub fn out_of_the_trash(ids: Vec<Uuid>, cx: &mut App) {
         Ok(())
     };
     gone(words, back, cx);
-}
-
-/// Does something with every one. If it does not work for some, it is still done for the others.
-async fn each<F>(session: Session, ids: Vec<Uuid>, call: impl Fn(Session, Uuid) -> F) -> Result<(), Error>
-where
-    F: Future<Output = Result<(), Error>>,
-{
-    let mut all = Ok(());
-    for id in ids {
-        all = all.and(call(session.clone(), id).await);
-    }
-    all
 }

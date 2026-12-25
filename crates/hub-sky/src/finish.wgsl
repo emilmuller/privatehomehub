@@ -91,6 +91,27 @@ fn snow(at: vec2f, all: vec3f, light: vec3f) -> vec3f {
     return seen;
 }
 
+// How far a place is under the list on the left side, from 0 to 1. There is no line where it ends.
+fn under_list(position: vec2f) -> f32 {
+    let wide = view.flash.z;
+    if wide < 1.0 { return 0.0; }
+    let far = shares(position.x, wide * 0.72, wide + 90.0 * view.dot);
+    return 1.0 - far * far * (3.0 - 2.0 * far);
+}
+
+// Looking through frosted glass, every place gets a little of what is around it.
+fn frosted(in: Corner, wide: f32) -> vec3f {
+    var light = vec3f(0.0);
+    let turn = hash(in.position.xy).x * 6.2832;
+    for (var i = 0; i < 14; i++) {
+        let r = sqrt((f32(i) + 0.5) / 14.0) * wide;
+        let a = f32(i) * 2.39996 + turn * 0.12;
+        let at = in.at + vec2f(cos(a) / aspect(), sin(a)) * r;
+        light += min(scene(clamp(at, vec2f(0.002), vec2f(0.998))), vec3f(2.0));
+    }
+    return light / 14.0;
+}
+
 fn eye(light: vec3f) -> vec3f {
     // After "AgX" and others: bright light turns white instead of to the nearest strong colour.
     let x = max(light, vec3f(0.0));
@@ -111,34 +132,32 @@ fn to_glass(pixel: vec2f) -> f32 {
 @fragment
 fn finish(in: Corner) -> @location(0) vec4f {
     let all = everywhere() * (1.0 + view.flash.y * 0.5);
+    let list = under_list(in.position.xy);
     var away = 1.0;
     if view.glass.z > view.glass.x { away = to_glass(in.position.xy); }
     var light: vec3f;
     if away < 0.0 {
-        // Looking through frosted glass, every place gets a little of what is around it.
-        light = vec3f(0.0);
-        let turn = hash(in.position.xy).x * 6.2832;
-        for (var i = 0; i < 14; i++) {
-            let r = sqrt((f32(i) + 0.5) / 14.0) * 0.075;
-            let a = f32(i) * 2.39996 + turn * 0.12;
-            let at = in.at + vec2f(cos(a) / aspect(), sin(a)) * r;
-            light += min(scene(clamp(at, vec2f(0.002), vec2f(0.998))), vec3f(2.0));
-        }
-        light = fogged(in.at, light / 14.0, all);
+        light = fogged(in.at, frosted(in, 0.075), all);
     } else {
-        light = fogged(in.at, scene(in.at), all);
-        light = rain(in.at, all, light);
-        light = snow(in.at, all, light);
+        var seen = scene(in.at);
+        if list > 0.0 { seen = mix(seen, frosted(in, 0.075 * list), min(list * 3.0, 1.0)); }
+        light = fogged(in.at, seen, all);
+        // Nothing falls in front of the names in the list.
+        light = mix(snow(in.at, all, rain(in.at, all, light)), light, list);
     }
     light += vec3f(0.55, 0.65, 1.0) * view.flash.y * 0.05;
     var colour = eye(light);
     // Words are white, so it has to be dark enough behind them wherever the sky is bright.
-    let left = (1.0 - smoothstep(0.5, 1.0, in.at.x / max(view.words.x, 0.01))) * (1.0 - smoothstep(0.5, 1.0, in.at.y / max(view.words.y, 0.01)));
+    let left = (1.0 - list) * (1.0 - smoothstep(0.5, 1.0, in.at.x / max(view.words.x, 0.01))) * (1.0 - smoothstep(0.5, 1.0, in.at.y / max(view.words.y, 0.01)));
     // There are more of them at the very top and right over the glass.
     let top = 0.7 * (1.0 - smoothstep(10.0, 130.0, in.position.y / view.dot));
     let low = 1.0 - smoothstep(30.0, 170.0, (view.glass.y - in.position.y) / view.dot);
     let bright = dot(colour, vec3f(0.3, 0.59, 0.11));
     colour *= 1.0 - 0.45 * view.shade * max(max(left, top), low) * smoothstep(0.22, 0.80, bright);
+    // In the list, small and pale words have to be easy to read as well.
+    let lit = dot(colour, vec3f(0.3, 0.59, 0.11));
+    let calm = 0.37 * (1.0 - exp(-lit / 0.37)) / max(lit, 1e-3);
+    colour *= mix(1.0, calm, list);
     if away < 1.0 {
         let glass = mix(colour, vec3f(dot(colour, vec3f(0.3, 0.59, 0.11))), 0.15) * 0.42 + vec3f(0.012, 0.018, 0.032);
         // Light catches on its upper edge.

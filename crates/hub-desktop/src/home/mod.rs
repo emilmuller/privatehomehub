@@ -1,7 +1,8 @@
-//! Where you start: what the hub chose for this person and this moment, and the dock.
+//! Where you start: what the hub chose for this person and this moment, and the menu.
 //!
 //! [`front`] knows what that is and keeps it still while somebody looks. [`things`] draws each of them, [`by_hand`] is
-//! what somebody can change about them, and [`bar`] the top of the window. Nothing has a place of its own but the dock.
+//! what somebody can change about them, [`bar`] the top of the window, and [`dock`] the menu at the bottom, which is the
+//! only one that has a place of its own.
 //! A photo is one of the things too: it can be behind all the others, a picture among them, or not there.
 //!
 //! Anybody in the room can look at it. So it shows nothing that somebody wrote, and of what is private only that there is
@@ -9,6 +10,7 @@
 
 mod bar;
 mod by_hand;
+mod dock;
 pub mod front;
 mod things;
 
@@ -26,16 +28,19 @@ use hub_day_ui::{Folded, Today, Whole};
 use hub_files_ui::PhotoOfTheDay;
 use hub_messages_ui::SharingPill;
 use hub_screens_ui::Screens;
-use hub_ui::{ActiveStyle, Backdrop, RightClickMenu, Shape, flow, has_scene, mark, melt, over_photo, smooth};
+use hub_ui::{
+    ActiveStyle, Backdrop, RightClickMenu, Scrolls, Shape, flow, has_scene, high, mark, melt, motion::Fades,
+    over_photo, smooth,
+};
 
 use crate::{
-    apps,
     desktop::Going,
     look,
     remember::{self, Person},
     updates,
 };
 use by_hand::Held;
+use dock::Drawn;
 use front::Front;
 
 /// Between the words and the edges, in a narrow window that has no room to give away, and in a wide one with plenty.
@@ -56,8 +61,12 @@ const HEADLINE: Pixels = px(560.);
 /// Between the columns, and between what is in them.
 const BETWEEN: Pixels = px(16.);
 const BELOW: Pixels = px(8.);
-/// How high one row of the dock is.
-const ROW: Pixels = px(74.);
+/// How high the top of the window is, and the row of the menu.
+const BAR: f32 = 48.;
+const ROW: f32 = 86.;
+/// What the menu has below and above it.
+const UNDER: Pixels = px(16.);
+const OVER: Pixels = px(12.);
 /// What is behind the page begins to melt so far above the first words.
 const ABOVE: Pixels = px(116.);
 
@@ -89,6 +98,8 @@ pub struct Home {
     most: (usize, Pixels, usize),
     /// What is pulled up over the page.
     up: Option<Up>,
+    /// What was there before that.
+    was: Option<Up>,
     /// While it goes up or down.
     glides: Option<Task<()>>,
     /// Where the pointer was when what it holds got its last place.
@@ -99,14 +110,18 @@ pub struct Home {
     melts: Rc<Cell<Pixels>>,
     /// Everybody who uses this computer.
     known: Vec<Person>,
+    /// What somebody is dragging in the menu.
+    carrying: Option<dock::Carrying>,
+    row: Rc<Cell<dock::Row>>,
+    row_focus: FocusHandle,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Up {
     /// Everything that needs somebody.
     Notices,
-    /// Everything there is to open.
-    Apps,
+    /// Everything there is to open that is not in the menu.
+    More,
 }
 
 impl EventEmitter<Going> for Home {}
@@ -162,12 +177,16 @@ impl Home {
             is_there: false,
             most: Default::default(),
             up: None,
+            was: None,
             glides: None,
             held_at: None,
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
             melts: Rc::default(),
             known: remember::people(),
+            carrying: None,
+            row: Rc::default(),
+            row_focus: cx.focus_handle(),
         };
         home.set_the_scene(window, cx);
         home
@@ -190,16 +209,18 @@ impl Home {
         }
         let things = self.front.read(cx).things();
         let behind = things.iter().find(|placed| placed.size == HomeSize::Background).map(|placed| placed.thing.kind);
+        let behind = match behind {
+            // The last photo is gone, and the hub has not said yet what takes its place.
+            Some(HomeKind::Photo) if self.photo.read(cx).is_empty() => Some(HomeKind::Theme),
+            behind => behind,
+        };
         look::set_scene_on_home(behind == Some(HomeKind::Theme), cx);
         let pixels = window.viewport_size().width.as_f32() * window.scale_factor();
         let photo = match behind {
             Some(HomeKind::Photo) => match self.photo.update(cx, |photo, cx| photo.scene(pixels, cx)) {
                 Some(scene) => Some(scene),
                 // It is on its way.
-                None if !self.photo.read(cx).is_empty() => {
-                    return self.backdrop.update(cx, |backdrop, cx| backdrop.wait_for_photo(window, cx));
-                }
-                None => None,
+                None => return self.backdrop.update(cx, |backdrop, cx| backdrop.wait_for_photo(window, cx)),
             },
             _ => None,
         };
@@ -221,7 +242,7 @@ impl Home {
         if self.up == up {
             return;
         }
-        self.up = up;
+        self.was = std::mem::replace(&mut self.up, up);
         self.glides = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(GLIDES).await;
             let _ = this.update(cx, |this, cx| {
@@ -232,7 +253,8 @@ impl Home {
                 cx.notify();
             });
         }));
-        if up.is_some() {
+        // Whoever opens the menu goes on from there.
+        if up == Some(Up::Notices) {
             window.focus(&self.focus, cx);
         }
         cx.notify();
@@ -353,22 +375,14 @@ impl Home {
         let things = self.things(room, window, cx);
         self.whole.update(cx, |all, _| all.set_width(room));
         let notices = div().px(INNER).pt(px(18.)).child(self.whole.clone());
-        let home = cx.weak_entity();
-        let pulls = move |turn: fn(Option<Up>) -> Option<Up>| -> Rc<dyn Fn(&mut Window, &mut App)> {
-            let home = home.clone();
-            Rc::new(move |window, cx| {
-                let _ = home.update(cx, |home, cx| home.pull(turn(home.up), window, cx));
-            })
-        };
-        let apps = apps::all_apps(room, pulls(|_| None), cx);
-        let apps = div().px(INNER).pt(px(18.)).child(apps);
-        let toggle = pulls(|up| (up != Some(Up::Apps)).then_some(Up::Apps));
-        let (dock, rows) = apps::dock(room + INNER * 2., self.up == Some(Up::Apps), toggle, cx);
-        // It stays where it is while the page moves, like the taskbar, unless that leaves too little of the page.
-        let is_fixed = rows * ROW < whole.height * 0.3;
-        let dock = div().flex_none().px(edge - INNER).pt(px(12.)).pb(px(16.)).child(dock);
-        keep_clear(if is_fixed { rows * ROW + px(28.) } else { px(28.) }, window, cx);
-        let (fixed, moving) = if is_fixed { (Some(dock), None) } else { (None, Some(dock.mt_auto())) };
+        // The page keeps this much free for the menu, whatever that does, and goes on below it if it is longer. Where the
+        // menu is as wide as the page, it ends behind it, so that no half of a line looks out below.
+        let row = high(ROW) + OVER + UNDER;
+        let Drawn { menu, is_covered, grows } =
+            self.dock(room + INNER * 2., whole.height - high(BAR) - row, window, cx);
+        let ends = if is_covered { row / 2. } else { px(0.) };
+        keep_clear(row + grows, window, cx);
+        let menu = div().absolute().bottom(UNDER).left_0().right_0().flex().justify_center().child(menu);
         let is_on_picture = self.is_on_picture;
         let shelf = div()
             .relative()
@@ -376,12 +390,10 @@ impl Home {
             .px(edge - INNER)
             .when(is_on_picture, |this| this.child(self.melting()))
             .child(smooth("notices").folded(self.up != Some(Up::Notices)).child(notices))
-            .child(smooth("apps").folded(self.up != Some(Up::Apps)).child(apps))
             // From the first moment on they are where they stay.
-            .children(
-                things
-                    .map(|things| smooth("things").from_bottom(is_on_picture).folded(self.up.is_some()).child(things)),
-            );
+            .children(things.map(|things| {
+                smooth("things").from_bottom(is_on_picture).folded(self.up == Some(Up::Notices)).child(things)
+            }));
         // Some of the picture is always to be seen. Without one, the page stands a little above the middle.
         let above = match (is_on_picture, is_narrow) {
             (true, true) => px(150.),
@@ -402,9 +414,18 @@ impl Home {
             .id("page")
             .flex_1()
             .min_h_0()
-            .overflow_y_scroll()
+            .scrolls()
             .track_scroll(&self.scroll)
-            .child(div().flex().flex_col().min_h_full().child(above).child(shelf).children(below).children(moving));
+            .child(div().flex().flex_col().min_h_full().pb(row - ends).child(above).child(shelf).children(below));
+        // A click beside the menu lets it down, and does nothing else.
+        let is_behind = self.up == Some(Up::More);
+        let beside = is_behind.then(|| {
+            let close = cx.listener(|this, _, window, cx| this.pull(None, window, cx));
+            div().id("beside").absolute().inset_0().occlude().on_click(close)
+        });
+        let page = div().relative().flex().flex_col().flex_1().min_h_0().mb(ends).child(page).children(beside);
+        let dark = if cx.style().dark { 0.3 } else { 0.07 };
+        let shade = div().absolute().inset_0().bg(gpui_kit::black().opacity(dark)).shown("shade", is_behind);
         let lets_go = cx.listener(|this, event: &KeyDownEvent, window, cx| {
             if this.up.is_some() && event.keystroke.key == "escape" {
                 this.pull(None, window, cx);
@@ -428,7 +449,8 @@ impl Home {
             .when(is_on_picture && self.is_there, |this| this.child(melt(self.melts.clone(), window, cx)))
             .child(div().relative().flex_none().child(self.bar(window, cx)))
             .child(page)
-            .children(fixed)
+            .child(shade)
+            .child(menu)
     }
 
     /// Finds out where the picture begins to melt, which goes by where the first words are.

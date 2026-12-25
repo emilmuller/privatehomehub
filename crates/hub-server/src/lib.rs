@@ -36,8 +36,7 @@ use anyhow::Context;
 use axum_server::{Handle, tls_rustls::RustlsConfig};
 use hands::Inside;
 use hub_accounts::Accounts;
-use hub_agent::{Agents, AskError};
-use hub_ai::Effort;
+use hub_agent::{Agents, AskError, Occasion};
 use hub_apps::{Apps, Door};
 use hub_atlas::Atlas;
 use hub_backup::Backups;
@@ -68,7 +67,7 @@ use hub_updates::Updates;
 use hub_vault::{Vault, VaultError};
 use hub_weather::{NightSky, WeatherService};
 use hub_web::Gate;
-use hub_wiki::Wikis;
+use hub_wiki::{SharedPages, Wikis};
 use jiff::SignedDuration;
 use tokio::task::JoinHandle;
 use uuid::Uuid;
@@ -436,9 +435,12 @@ impl Hub {
             }),
             ask: Box::new({
                 let agents = agents.clone();
-                move |who: Viewer, system, facts| {
+                move |who: Viewer, title: &'static str, system, facts| {
                     let agents = agents.clone();
-                    Box::pin(async move { agents.ask_briefly_for(who.user, who.person, system, facts).await })
+                    Box::pin(async move {
+                        let occasion = Occasion::new(Some(who.user), title, title);
+                        agents.ask_briefly_for((who.user, who.person), &occasion, system, facts).await
+                    })
                 }
             }),
         });
@@ -463,7 +465,8 @@ impl Hub {
                 let agents = agents.clone();
                 move |user, person, system, facts| {
                     let agents = agents.clone();
-                    Box::pin(async move { agents.ask_briefly_for(user, person, system, facts).await })
+                    let occasion = Occasion::new(Some(user), "home page", "Arranged the Home page");
+                    Box::pin(async move { agents.ask_briefly_for((user, person), &occasion, system, facts).await })
                 }
             }),
             left_out: Box::new({
@@ -569,6 +572,7 @@ impl Hub {
             Arc::new(screens.clone()),
             Arc::new(contacts),
             Arc::new(Things(screens.clone())),
+            Arc::new(SharedPages { wikis: wikis.clone(), home: databases.home.clone() }),
         ]);
         agents.give_hands(inside.clone());
         away.start(router.clone()).await?;
@@ -729,13 +733,14 @@ impl Hub {
     }
 }
 
-/// The model that reads letters is the one of the AI chat, but it gets none of its tools. It hardly has to think: the score of
-/// `hub-papers` was perfect with little effort, and more only costs more.
-fn letter_reader(agents: Agents) -> Box<hub_papers::Ask> {
-    Box::new(move |system, tools, messages| {
+/// The model that reads letters is the one of the AI chat, but it gets none of its tools.
+fn letter_reader(agents: Agents) -> Box<hub_papers::AskFor> {
+    Box::new(move |reader, system, tools, messages| {
         let agents = agents.clone();
         Box::pin(async move {
-            match agents.ask(Effort::Low, system, tools, messages).await {
+            let occasion = Occasion::new(Some(reader.user), "letter", "Read a document from Papers");
+            let who = (reader.user, reader.person);
+            match agents.ask_for(who, false, &occasion, system, tools, messages).await {
                 Err(AskError::Ai(error)) => Err(error.into()),
                 other => Ok(other?),
             }
@@ -745,11 +750,13 @@ fn letter_reader(agents: Agents) -> Box<hub_papers::Ask> {
 
 /// Asks the model that the owner of a mail has chosen. Sorting is a small job that comes up many times a day.
 fn mail_reader(agents: Agents, vault: Vault, is_small: bool) -> Box<hub_mail::Ask> {
-    Box::new(move |user, system, tools, messages| {
+    Box::new(move |user, title, system, tools, messages| {
         let (agents, vault) = (agents.clone(), vault.clone());
         Box::pin(async move {
             let owner = vault.owners().await?.into_iter().find(|(known, _)| *known == user);
-            match agents.ask_for(owner.context("there is no such account")?, is_small, system, tools, messages).await {
+            let owner = owner.context("there is no such account")?;
+            let occasion = Occasion::new(Some(user), title, title);
+            match agents.ask_for(owner, is_small, &occasion, system, tools, messages).await {
                 Err(AskError::Ai(error)) => Err(error.into()),
                 other => Ok(other?),
             }

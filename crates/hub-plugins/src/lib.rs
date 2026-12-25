@@ -114,6 +114,8 @@ pub struct Ability {
     pub name: String,
     pub actions: BTreeMap<String, ActionAbout>,
     pub tables: BTreeMap<String, String>,
+    /// The services on the internet that it talks to.
+    pub reaches: Vec<String>,
 }
 
 /// Cheap to clone.
@@ -605,6 +607,7 @@ impl Plugins {
                 plugin: added.row.id,
                 name: manifest.about.name.clone(),
                 actions: manifest.actions.clone(),
+                reaches: manifest.about.reaches.clone(),
                 tables: manifest.tables.iter().map(|(name, table)| (name.clone(), table.about.clone())).collect(),
             })
         })

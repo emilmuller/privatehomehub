@@ -1,9 +1,14 @@
 //! The weather at some place: now, in the coming days, and what it was like lately.
 
-use jiff::{Timestamp, civil::Date};
+use jiff::{SignedDuration, Timestamp, civil::Date};
 use serde::{Deserialize, Serialize};
 
 use crate::Weather;
+
+/// So far ahead people want to know when the weather turns.
+const AHEAD: SignedDuration = SignedDuration::from_hours(24);
+/// Rain that stops for less than this comes and goes.
+const BREAK: SignedDuration = SignedDuration::from_hours(3);
 
 /// What is known about one place.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -26,6 +31,48 @@ impl Forecast {
     pub fn day(&self, day: Date) -> Option<&WeatherDay> {
         self.days.iter().find(|weather| weather.day == day)
     }
+
+    /// When rain or snow begins next, or when it stops. It goes by the symbols of the hours, because everybody sees
+    /// those beside what is said here, and however little falls, both have to agree. None if nothing is known.
+    pub fn turn(&self, now: Timestamp) -> Option<Turn<'_>> {
+        let mut ahead = self.hours.iter().filter(|hour| hour.until() > now && hour.from < now + AHEAD).peekable();
+        if !ahead.peek()?.sky.is_wet() {
+            return Some(ahead.find(|hour| hour.sky.is_wet()).map_or(Turn::StaysDry, Turn::Starts));
+        }
+        let (mut on_and_off, mut dry_from) = (false, None);
+        for hour in ahead {
+            match dry_from {
+                None if !hour.sky.is_wet() => dry_from = Some(hour.from),
+                Some(at) if hour.sky.is_wet() && hour.from.duration_since(at) >= BREAK => {
+                    return Some(Turn::Stops { at, on_and_off, again: Some(hour.from) });
+                }
+                Some(_) if hour.sky.is_wet() => (on_and_off, dry_from) = (true, None),
+                _ => {}
+            }
+        }
+        Some(match dry_from {
+            Some(at) => Turn::Stops { at, on_and_off, again: None },
+            None => Turn::Continues { on_and_off },
+        })
+    }
+}
+
+/// What rain and snow do in the next 24 hours.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Turn<'a> {
+    StaysDry,
+    /// It is dry until this hour.
+    Starts(&'a WeatherHour),
+    Stops {
+        at: Timestamp,
+        /// It has short breaks before that.
+        on_and_off: bool,
+        /// When it begins once more.
+        again: Option<Timestamp>,
+    },
+    Continues {
+        on_and_off: bool,
+    },
 }
 
 /// The weather from one moment on.
@@ -87,7 +134,7 @@ pub struct CloudLayers {
 
 impl WeatherHour {
     pub fn until(&self) -> Timestamp {
-        self.from.saturating_add(jiff::SignedDuration::from_hours(self.hours.into())).unwrap_or(Timestamp::MAX)
+        self.from.saturating_add(SignedDuration::from_hours(self.hours.into())).unwrap_or(Timestamp::MAX)
     }
 
     /// What it feels like, with the wind when it is cold and the damp when it is hot. The formulas are those of the

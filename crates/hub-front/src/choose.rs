@@ -92,7 +92,7 @@ pub fn say_once(offers: &mut [Offer], wishes: &HashMap<String, Wish>) {
         let offer = &mut offers[index];
         let is_told = |thing: &Thing| told.iter().any(|told| is_same(told, thing));
         if offer.worth < Worth::Matters && !offer.tells.is_empty() && offer.tells.iter().all(is_told) {
-            offer.worth = Worth::Little;
+            (offer.worth, offer.is_told) = (Worth::Little, true);
         }
         told.extend(offer.tells.iter().cloned());
     }
@@ -130,9 +130,7 @@ impl Table {
         };
         offers.sort_by_key(|offer| (is_across(&offer.key(), offer.sizes[0]), worth(offer), before(offer)));
         let enough = offers.iter().filter(|offer| offer.worth > Worth::Little).count() >= 3;
-        let mut behind: Vec<&Offer> = self.offers.iter().filter(|offer| offer.is_behind()).filter(is_wanted).collect();
-        behind.sort_by_key(|offer| (std::cmp::Reverse(offer.worth), before(offer)));
-        let behind = behind.first();
+        let behind = self.background(&[]);
         // Without a picture there is room for more to read.
         let (usual, most_medium) = match behind {
             Some(_) => (None, MOST_MEDIUM),
@@ -155,6 +153,16 @@ impl Table {
         }
         picks.extend(behind.map(|offer| Pick::by_rules(offer, HomeSize::Background)));
         picks
+    }
+
+    /// What belongs behind everything else, of all that has no place yet. What was there stays, if it is worth the same.
+    fn background(&self, placed: &[HomePlaced]) -> Option<&Offer> {
+        let before = |offer: &Offer| self.last.picks.iter().any(|pick| pick.key == offer.key() && pick.is_behind());
+        let is_free = |offer: &&Offer| placed.iter().all(|placed| placed.thing != offer.thing);
+        let offers = self.offers.iter().filter(|offer| offer.is_behind() && self.wish(offer).show != Some(false));
+        let size = |offer: &Offer| self.wish(offer).size.unwrap_or(HomeSize::Background);
+        let offers = offers.filter(is_free).filter(|offer| size(offer) == HomeSize::Background);
+        offers.min_by_key(|offer| (std::cmp::Reverse(offer.worth), !before(offer)))
     }
 
     /// Stands in for a choice that is not there yet. Whatever was there stays, and only what is news comes to it.
@@ -271,14 +279,27 @@ impl Table {
         }
         // Only one can be behind the others. What somebody chose by hand counts more.
         let by_hand = behind.iter().position(|placed| placed.wish.show == Some(true)).unwrap_or(0);
-        front.extend(behind.into_iter().nth(by_hand));
+        let behind = behind.into_iter().nth(by_hand);
+        // Nobody can choose that there is none. Whoever wants a plain page hides what is there.
+        let background = || Some(place(self.background(&front)?, Some(HomeSize::Background), "", ChosenBy::Rules));
+        let behind = behind.or_else(background);
+        front.extend(behind);
         front.splice(0..0, dangers.into_iter().map(|offer| place(offer, None, "", ChosenBy::Rules)));
 
         // Also what was chosen but had no room.
         let others = self.offers.iter().filter(|offer| front.iter().all(|placed| placed.thing != offer.thing));
+        let has_background = front.iter().any(|placed| placed.size == HomeSize::Background);
         let others = others.map(|offer| HomeOther {
             thing: offer.thing.clone(),
             name: offer.name.clone(),
+            why: match offer.worth {
+                _ if self.wish(offer).show == Some(false) => "You chose to never show it",
+                _ if offer.is_behind() && has_background => "Something else is in the background",
+                _ if offer.is_told => "Something else on Home already says it",
+                Worth::Little => "There's little to see in it right now",
+                _ => "Other things matter more right now",
+            }
+            .into(),
             passing: offer.sort.is_some(),
             wish: self.wish(offer),
         });

@@ -15,7 +15,7 @@ use crate::{
     ActiveStyle, Icon, Side, StyledText,
     choose::{floats, is_menu_open},
     focus::KeyboardFocus,
-    motion::{Opens, PAGE},
+    motion::{Leaving, Opens, PAGE},
     page_width, side_width,
 };
 
@@ -30,6 +30,12 @@ const AROUND: f32 = 8.;
 struct Open(HashMap<WindowId, Bounds<Pixels>>);
 
 impl Global for Open {}
+
+/// The same for a list that was just closed.
+#[derive(Default)]
+struct Closed(HashMap<WindowId, (Bounds<Pixels>, Leaving)>);
+
+impl Global for Closed {}
 
 /// Where the name is in every window that has one.
 #[derive(Default)]
@@ -77,8 +83,9 @@ pub fn open_list(window: &mut Window, cx: &mut App) {
 /// Closes the list that hangs under its name, for a choice in it that is not a click.
 pub fn close_list(window: &mut Window, cx: &mut App) {
     let id = window.window_handle().window_id();
-    if open_under(window, cx).is_some() {
+    if let Some(under) = open_under(window, cx) {
         cx.default_global::<Open>().0.remove(&id);
+        cx.default_global::<Closed>().0.insert(id, (under, Leaving::now()));
         window.refresh();
     }
 }
@@ -86,6 +93,7 @@ pub fn close_list(window: &mut Window, cx: &mut App) {
 /// Forgets a window that is closed.
 pub(crate) fn forget(window: WindowId, cx: &mut App) {
     cx.default_global::<Open>().0.remove(&window);
+    cx.default_global::<Closed>().0.remove(&window);
     cx.default_global::<Names>().0.remove(&window);
 }
 
@@ -158,14 +166,19 @@ impl RenderOnce for WhereButton {
 
 /// Puts `list` beside `page`. Where there is no room for that, it opens under the
 /// name in the toolbar of the page.
-pub fn with_list(list: Side, page: impl IntoElement, after: AfterClick, window: &mut Window, cx: &mut App) -> Div {
+pub fn with_list(content: Side, page: impl IntoElement, after: AfterClick, window: &mut Window, cx: &mut App) -> Div {
     if !list_folds(window, cx) {
         close_list(window, cx);
-        return list.lay(page, cx);
+        return content.lay(page, cx);
     }
     let whole = div().relative().size_full().flex();
     let page = div().flex_1().min_w_0().h_full().child(page);
-    let Some(under) = open_under(window, cx) else { return whole.child(page) };
+    let closed = cx.try_global::<Closed>().and_then(|closed| closed.0.get(&window.window_handle().window_id()));
+    let closed = closed.and_then(|(under, leaving)| Some((*under, leaving.left(window, cx)?)));
+    let is_open = open_under(window, cx).is_some();
+    let Some((under, left)) = open_under(window, cx).map(|under| (under, 1.)).or(closed) else {
+        return whole.child(page);
+    };
     let away = |_: &ClickEvent, window: &mut Window, cx: &mut App| close_list(window, cx);
     let (all, rail) = (window.viewport_size(), window.viewport_size().width - page_width(window, cx));
     let top = under.bottom() + px(4.);
@@ -174,12 +187,21 @@ pub fn with_list(list: Side, page: impl IntoElement, after: AfterClick, window: 
     let behind = div().id("behind-the-list").occlude().w(all.width - rail).h(rest);
     let list = floats(cx)
         .id("list-under-its-name")
-        .occlude()
         .overflow_hidden()
         .flex()
         .flex_col()
         .max_h(rest - px(AROUND))
-        .max_w(all.width - rail - px(2. * AROUND))
+        .max_w(all.width - rail - px(2. * AROUND));
+    let at = |left: Pixels, what: AnyElement| anchored().position(point(left, top)).child(what);
+    let beside = under.left().max(rail + px(AROUND));
+    if !is_open {
+        // Nothing in it takes a click any more.
+        let list = list.relative().child(content).child(div().absolute().inset_0().occlude()).opacity(left);
+        let list = at(beside, list.into_any_element()).snap_to_window_with_margin(px(AROUND));
+        return whole.child(page).child(deferred(list).with_priority(1));
+    }
+    let list = list
+        .occlude()
         .when(after == AfterClick::Goes, |this| this.on_click(away))
         .on_mouse_down_out(move |event, window, cx| {
             // The name itself closes it with the click that this is the beginning of.
@@ -187,10 +209,9 @@ pub fn with_list(list: Side, page: impl IntoElement, after: AfterClick, window: 
                 close_list(window, cx);
             }
         })
-        .child(list)
+        .child(content)
         .opens(false);
-    let at = |left: Pixels, what: AnyElement| anchored().position(point(left, top)).child(what);
-    let list = at(under.left().max(rail + px(AROUND)), list.into_any_element()).snap_to_window_with_margin(px(AROUND));
+    let list = at(beside, list.into_any_element()).snap_to_window_with_margin(px(AROUND));
     let both = div().child(at(rail, behind.into_any_element())).child(list);
     whole.child(page).child(deferred(both).with_priority(1))
 }

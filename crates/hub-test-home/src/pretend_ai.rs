@@ -531,14 +531,14 @@ fn another_time(question: &str, turn: usize, last: &str) -> Say {
     };
     match turn {
         0 => Say {
-            thinking: "I look at what another time would lead to before I suggest it.",
+            thinking: "I should check for conflicts before I suggest a time.",
             calls: change("try"),
             ..Say::default()
         },
         1 => Say { calls: change("preview"), ..Say::default() },
         _ if last.contains("updated preview") => Say { calls: change("preview"), ..Say::default() },
-        _ if last.contains("chose Apply") => Say { text: "Physio has a new time.", ..Say::default() },
-        _ => Say { text: "OK. Physio stays where it is.", ..Say::default() },
+        _ if last.contains("chose Apply") => Say { text: "I moved Physio.", ..Say::default() },
+        _ => Say { text: "OK, I won't move Physio.", ..Say::default() },
     }
 }
 
@@ -564,7 +564,7 @@ impl Build {
                 calls: (!self.tables.is_empty())
                     .then(|| {
                         let tables =
-                            json!({ "database": "home", "summary": "Make a place for it", "statements": self.tables });
+                            json!({ "database": "home", "summary": "Create a table", "statements": self.tables });
                         ("change_data", tables)
                     })
                     .into_iter()
@@ -993,14 +993,14 @@ fn secret(turn: usize) -> Say {
 }
 
 const HELLO: &str = "I'm a test AI, so you can try the app without an account. I only know a few answers, but \
-                     everything I create really appears in your hub.\n\nTry one of these:\n\n- *Make a page for our \
-                     game nights*: creates a page\n- *What should we pack for our next trip?*: adds to a list\n- *How \
-                     much electricity do we use?*: a chart\n- *When is Leo's dentist appointment?*: an event you can \
-                     edit\n- *What should we do this weekend?*: a plan with choices\n- *The boiler hums. What should \
-                     I check?*: a diagram\n- *How is the payment of our loan worked out?*: formulas\n- *Should we \
-                     take the train or the ferry on our holiday?*: helpers\n- *Show me some photos*: photos\n- *Plan \
-                     Leo's birthday*: a question for you\n- *Tell Erik that I sell the boat*: an email\n- *Share my \
-                     secret*: a permission request";
+                     everything I create really appears in your hub.\n\nTry one of these:\n\n- A page: *Make a page \
+                     for our game nights*\n- A list: *What should we pack for our next trip?*\n- A chart: *How much \
+                     electricity do we use?*\n- An event: *When is Leo's dentist appointment?*\n- A plan with \
+                     choices: *What should we do this weekend?*\n- A diagram: *The boiler hums. What should I \
+                     check?*\n- Formulas: *How is the payment of our loan worked out?*\n- Helpers: *Should we take \
+                     the train or the ferry on our holiday?*\n- Photos: *Show me some photos*\n- A question for \
+                     you: *Plan Leo's birthday*\n- An email: *Tell Erik that I sell the boat*\n- A permission \
+                     request: *Share my secret*";
 
 const BOILER: &str = r#"The usual causes are air in the pipes or low pressure. Check them in this order:
 

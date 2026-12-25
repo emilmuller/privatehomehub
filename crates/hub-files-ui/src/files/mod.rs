@@ -27,8 +27,8 @@ use gpui_kit::{
     Pixels, Point, SharedString, Subscription, Task, UniformListScrollHandle, Window, div, px,
 };
 use hub_app::{
-    Account, DraggedFiles, Loaded, Section, Thing, failure, keep_in, now_showing, on_change, online, open, open_tab,
-    open_window, show, show_and, words,
+    Account, DraggedFiles, InTab, Loaded, Section, Thing, failure, keep_in, on_change, online, open, open_tab,
+    open_window, show, show_and, soon, words,
 };
 use hub_client::{
     Error, Session,
@@ -117,7 +117,8 @@ pub struct Explorer {
     seen: HashMap<Where, Arc<Vec<File>>>,
     loading: bool,
     outdated: bool,
-    arrived: Ramp,
+    /// To where somebody wants to go, while that is on its way.
+    going: Option<Task<()>>,
     waiting: Ramp,
     folders: Entity<Folders>,
     habits: Entity<Habits>,
@@ -200,7 +201,7 @@ impl Explorer {
             seen: HashMap::new(),
             loading: false,
             outdated: false,
-            arrived: Ramp::now(180),
+            going: None,
             waiting: Ramp::now(1200),
             folders,
             habits,
@@ -347,7 +348,10 @@ impl Explorer {
         // What was found belongs to a word that is gone then.
         if !matches!(self.here, Where::Found(_)) || !matches!(to, Where::Found(_)) {
             let step = self.step_here();
-            self.back.push(step);
+            // They may still be on their way from here to somewhere else.
+            if self.back.last().is_none_or(|last| last.place != step.place) {
+                self.back.push(step);
+            }
         }
         self.ahead.clear();
         // Up, the folder that somebody comes from is chosen.
@@ -379,7 +383,26 @@ impl Explorer {
         }
     }
 
+    /// Goes there as soon as it's known what is there. Until then, everything stays as it is.
     fn arrive(&mut self, step: Step, window: &mut Window, cx: &mut Context<Self>) {
+        if self.seen.contains_key(&step.place) {
+            self.going = None;
+            return self.turn_to(step, window, cx);
+        }
+        let space = self.folders.read(cx).target(&step.place).map(|target| target.space);
+        let answer = online(cx, fetch(Account::session(cx), step.place.clone(), space));
+        self.going = Some(cx.spawn_in(window, async move |this, cx| {
+            let answer = soon(answer, cx).await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                if let Ok(Ok(files)) = answer {
+                    this.seen.insert(step.place.clone(), Arc::new(files));
+                }
+                this.turn_to(step, window, cx);
+            });
+        }));
+    }
+
+    fn turn_to(&mut self, step: Step, window: &mut Window, cx: &mut Context<Self>) {
         self.stop_typing(window, cx);
         self.renaming = None;
         self.searching = None;
@@ -392,7 +415,6 @@ impl Explorer {
         self.said = None;
         self.lines = None;
         self.chosen.clear();
-        self.arrived = Ramp::now(180);
         self.waiting = Ramp::now(1200);
         self.scroll = UniformListScrollHandle::new();
         self.scroll.0.borrow().base_handle.set_offset(step.scrolled);
@@ -429,14 +451,7 @@ impl Explorer {
                     // What was found before stays until there is something new.
                     this.here = Where::Found(text);
                 } else {
-                    let step = this.step_here();
-                    this.back.push(step);
-                    this.ahead.clear();
-                    this.here = Where::Found(text);
-                    this.waiting = Ramp::now(1200);
-                    this.shown = Loaded::Loading;
-                    this.scroll = UniformListScrollHandle::new();
-                    this.chosen.clear();
+                    return this.go(Where::Found(text), window, cx);
                 }
                 this.load(cx);
                 cx.notify();
@@ -674,12 +689,11 @@ impl Render for Explorer {
         self.name_what_is_new(window, cx);
         let now = (key_of(&self.here), self.folders.read(cx).name(&self.here));
         if self.told.as_ref() != Some(&now) {
-            now_showing(now.0.clone(), now.1.clone(), self.here.icon(), window, cx);
+            InTab::here(window, cx).shows(now.0.clone(), now.1.clone(), self.here.icon(), window, cx);
             self.told = Some(now);
         }
         let style = cx.style();
         let c = style.colors.clone();
-        let arrived = self.arrived.at(window, cx);
         let content = self.content(window, cx);
         let target = self.folders.read(cx).target(&self.here);
         let files = div()
@@ -705,7 +719,7 @@ impl Render for Explorer {
                         this.drop_on(dragged, target, window, cx);
                     }))
             })
-            .child(div().size_full().opacity(arrived).child(content));
+            .child(content);
         let files = match self.has_aside(window, cx) {
             true => self.aside(window, cx).lay(files, cx),
             false => div().size_full().child(files),

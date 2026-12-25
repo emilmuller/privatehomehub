@@ -5,7 +5,7 @@ use std::rc::Rc;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Div, SharedString, UniformListScrollHandle, Window, div, px, uniform_list};
 use hub_client::protocol::weather::{Forecast, WeatherHour};
-use hub_ui::{ActiveStyle, StyledText, high, region};
+use hub_ui::{ActiveStyle, StyledText, high, region, with_bar};
 use jiff::{Timestamp, tz::TimeZone};
 
 use crate::{front::arrow, strip::span, words};
@@ -81,7 +81,7 @@ pub fn draw(
         .flex()
         .flex_col()
         .child(head)
-        .child(list.track_scroll(scroll).flex_1().min_h_0())
+        .child(div().flex_1().min_h_0().child(with_bar(list.track_scroll(scroll).size_full(), scroll)))
         .into_any_element()
 }
 

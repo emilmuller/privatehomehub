@@ -49,9 +49,9 @@ pub static SETTINGS_FOR: &[(&str, &[Section])] = &[
             hub_export_ui::EXPORT,
         ],
     ),
-    ("This computer", &[pages::NOTIFICATIONS, hub_calls_ui::CALL_SETTINGS, pages::FILES_HERE]),
+    ("This computer", &[pages::NOTIFICATIONS, pages::QUICK_ADD, hub_calls_ui::CALL_SETTINGS, pages::FILES_HERE]),
     ("AI", &[hub_chat_ui::MIND, hub_chat_ui::MODELS]),
-    ("Your hub", &[pages::YOUR_HOME, pages::CHANGES, hub_house_ui::PLUGINS, hub_files_ui::BACKUPS, pages::UPDATES]),
+    ("Your hub", &[pages::YOUR_HOME, pages::ACTIVITY, hub_house_ui::PLUGINS, hub_files_ui::BACKUPS, pages::UPDATES]),
 ];
 
 /// All of them, the settings last.
@@ -138,7 +138,7 @@ pub fn arranged_places(arrangement: &Arrangement, cx: &mut App) -> Vec<Place> {
         key: SETTINGS.into(),
         name: "Settings".into(),
         usual_name: "Settings".into(),
-        about: "Appearance, notifications, AI and your hub".into(),
+        about: "Appearance, security, AI and your hub".into(),
         icon: Icon::Settings,
         is_private: false,
         is_hidden: false,

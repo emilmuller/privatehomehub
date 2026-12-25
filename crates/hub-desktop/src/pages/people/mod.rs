@@ -32,9 +32,9 @@ use hub_client::{
 use hub_homes_ui::{HomesPage, OTHER_HOMES, Wish};
 use hub_messages_ui::{Friend, InShort, Steady, can_write_to, friends, where_people_are, write_to};
 use hub_ui::{
-    ActiveStyle, AfterClick, Avatar, Button, Card, Edge, Field, Icon, Link, Notice, Picked, Side, StyledText, Tile,
-    Tone, Toolbar, flyout, high, home_sign, list_room, motion::Rise, open_menu, options, page_width, screen, side,
-    side_heading, side_item, side_item_with, side_title, smooth, switch, with_list,
+    ActiveStyle, AfterClick, Avatar, Button, Card, Edge, Field, Icon, Link, Notice, Picked, Scrolls, Side, StyledText,
+    Tile, Tone, Toolbar, Turn, flyout, high, home_sign, list_room, motion::Rise, open_menu, options, page_width,
+    screen, side, side_heading, side_item, side_item_with, side_title, smooth, switch, with_list,
 };
 use jiff::{ZonedDateTime, civil::Date};
 use uuid::Uuid;
@@ -255,7 +255,7 @@ impl People {
                 .flex_col()
                 .flex_1()
                 .min_h_0()
-                .overflow_y_scroll()
+                .scrolls()
                 .gap(px(1.))
                 .px(px(8.))
                 .pb(px(12.))
@@ -563,19 +563,19 @@ fn write_button(id: Uuid, name: &str) -> impl IntoElement + use<> {
 
 impl Render for People {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let page = match self.here {
+        if let Here::Person(id) = self.here {
+            let known = self.known.entry(id);
+            let person = known.or_insert_with(|| cx.new(|cx| person::Person::new(id, true, window, cx)));
+            if let Some((_, is_child)) = self.invites.take_if(|(whom, _)| *whom == id) {
+                person.update(cx, |person, cx| person.open_invitation(is_child, cx));
+            }
+        }
+        let page = Turn::to("here", self.here, window, cx).draw(|here| match here {
             Here::Everybody => self.everybody(window, cx),
             Here::Homes => self.homes.clone().into_any_element(),
             Here::Contacts => self.contacts.clone().into_any_element(),
-            Here::Person(id) => {
-                let known = self.known.entry(id);
-                let person = known.or_insert_with(|| cx.new(|cx| person::Person::new(id, true, window, cx)));
-                if let Some((_, is_child)) = self.invites.take_if(|(whom, _)| *whom == id) {
-                    person.update(cx, |person, cx| person.open_invitation(is_child, cx));
-                }
-                person.clone().into_any_element()
-            }
-        };
+            Here::Person(id) => div().size_full().children(self.known.get(id).cloned()).into_any_element(),
+        });
         with_list(self.list(window, cx), page, AfterClick::Goes, window, cx)
     }
 }
@@ -622,7 +622,7 @@ impl People {
         let add = self.somebody_else(cx).into_any_element();
         screen(
             Toolbar::new("Everyone").inner().right(add),
-            div().id("people").size_full().overflow_y_scroll().px(px(24.)).pt(px(20.)).pb(px(28.)).child(body),
+            div().id("people").size_full().scrolls().px(px(24.)).pt(px(20.)).pb(px(28.)).child(body),
             cx,
         )
         .bg(style.colors.pane)

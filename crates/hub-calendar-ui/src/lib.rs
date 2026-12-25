@@ -18,7 +18,6 @@ pub mod layout;
 mod manage;
 mod marks;
 mod month;
-mod motion;
 mod next;
 mod on_home;
 mod open;
@@ -45,12 +44,13 @@ use hub_ui::Icon;
 use jiff::{ZonedDateTime, tz::TimeZone};
 pub use on_home::upcoming;
 pub use open::{open_event, open_event_of, open_event_on};
-pub use page::{show_day, show_family};
+pub use page::{fill_in, show_day, show_family};
 pub use person::{
     Birthday, Everybody, Plan, With, birthdays, next_for_everybody, next_with, read_birthday, set_birthday,
 };
+pub use quick::{Quick, QuickEvent};
 pub use tasks::{done, tick};
-pub use tint::{EVENT, Tint, name as event_name};
+pub use tint::Tint;
 pub use words::{day, when};
 
 /// The tables on the hub that decide what a calendar shows. A change in one of them is on the screen right away.

@@ -6,7 +6,7 @@ use gpui_kit::{
 };
 use hub_app::seen_by_icon;
 use hub_client::protocol::{Audience, WallPhoto};
-use hub_ui::{ActiveStyle, Icon, choose_button, motion::mix, pt};
+use hub_ui::{ActiveStyle, Icon, choose_button, motion::mix, pt, ring_inside};
 
 use crate::{cover, pictures::Pictures};
 
@@ -22,6 +22,8 @@ pub struct Being {
     pub choosing: bool,
     /// It is open at the moment and has left its place.
     pub away: bool,
+    /// The keyboard is on it.
+    pub at: bool,
 }
 
 /// A photo on the wall. `on_click` also says whether the round button in the corner was meant.
@@ -87,6 +89,7 @@ pub fn tile(
                 }
             },
         ))
+        .when(being.at, |this| this.child(ring_inside(RADIUS, cx)))
         .child(choose_button(
             id,
             being.chosen,

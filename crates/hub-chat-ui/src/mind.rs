@@ -5,7 +5,7 @@ use gpui_kit::component::text::{TextView, TextViewState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, Subscription, Window, div, px};
 use hub_app::{
-    ASSISTANT_MAY, Account, Loaded, Part, Section, failure, keep_in, on_change, online,
+    ASSISTANT_MAY, Account, Loaded, Part, Section, failure, go_to, keep_in, on_change, online,
     words::{ago, capital},
 };
 use hub_client::{
@@ -118,7 +118,7 @@ impl Mind {
 
     fn load_memos(&mut self, cx: &mut Context<Self>) {
         let session = Account::session(cx);
-        let memos = async move { session.wiki_memos(Audience::Private, 0).await };
+        let memos = async move { session.wiki_memos(Audience::Private, None).await };
         Loaded::fetch(cx, |this: &mut Self| &mut this.memos, memos);
     }
 
@@ -304,11 +304,22 @@ impl Mind {
             .flex()
             .flex_col()
             .gap(px(12.))
-            .child(heading(
-                "Memories",
-                "Only you and your assistant can see these. Deleting one also removes it from your wiki.",
-                cx,
-            ))
+            .child(
+                div()
+                    .flex()
+                    .items_end()
+                    .gap(px(12.))
+                    .child(
+                        heading(
+                            "Private memories",
+                            "Only you and your assistant can see these. Shared memories are in the wiki, under Memories.",
+                            cx,
+                        )
+                        .flex_1()
+                        .min_w_0(),
+                    )
+                    .child(Button::new("open-wiki", "Open wiki").on_click(|_, _, cx| go_to("wiki", cx))),
+            )
             .child(memos)
             .child(div().h(px(10.)))
             .child(heading("Skills", "Instructions your assistant writes for itself and keeps improving.", cx))

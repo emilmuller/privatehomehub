@@ -1,12 +1,13 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod apps;
+mod anywhere;
 mod code;
 mod commands;
 mod desk;
 mod desktop;
 mod dock;
 mod drives;
+mod floating;
 mod home;
 mod hub_details;
 mod installing;
@@ -16,6 +17,7 @@ mod look;
 mod menus;
 mod pages;
 mod passkeys;
+mod quick_add;
 mod remember;
 mod search;
 mod sections;
@@ -62,6 +64,7 @@ fn main() {
         [hub_app::OPEN, key, ..] => Some(Ask::Thing(key.into())),
         [menus::NEW, section, ..] => Some(Ask::New(section.into())),
         [menus::SEARCH, ..] => Some(Ask::Search),
+        [menus::QUICK_ADD, ..] => Some(Ask::QuickAdd),
         // Only to be there, without a window.
         [start_by_itself::QUIET, ..] => None,
         _ => Some(Ask::Home),
@@ -95,6 +98,8 @@ fn main() {
         commands::init(cx);
         menus::init(cx);
         search::init(cx);
+        quick_add::init(cx);
+        anywhere::init(cx);
         window_menu::init(cx);
         tray::init(cx);
         drives::init(cx);

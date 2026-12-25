@@ -218,7 +218,7 @@ impl Models {
                 let model = local.clone();
                 let center = tokio::task::spawn_blocking(move || Center::find(&model)).await;
                 let center = center.map_err(|error| error.to_string()).and_then(|center| match center {
-                    Ok(center) => center.ok_or_else(|| "it doesn't know what belongs together".to_owned()),
+                    Ok(center) => center.ok_or_else(|| "it can't tell similar texts from different ones".to_owned()),
                     Err(error) => Err(error.to_string()),
                 });
                 let center = center.map_err(|error| format!("Couldn't load the model: {error}"))?;
