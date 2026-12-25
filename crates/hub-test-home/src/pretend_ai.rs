@@ -23,6 +23,7 @@ use hub_client::{
         ai::{AiModel, AiProtocol, AiProvider, AiSettings, ConversationState, NewConversation},
     },
 };
+use jiff::ToSpan;
 use serde_json::{Value, json};
 
 use crate::{coding, day, ideas, letters, mail, projects, tasks, wiki};
@@ -384,6 +385,7 @@ fn decide(messages: &[Value]) -> Say {
             () if about("dentist") => "Leo's dentist appointment",
             () if about("keep an eye") => "Daily plan and reminders",
             () if about("folder") => "Notes from the folder",
+            () if about("physio") || about("another time") => "Another time for physio",
             () => "Another question",
         };
         return Say { text, ..Say::default() };
@@ -450,6 +452,9 @@ fn decide(messages: &[Value]) -> Say {
     if about("folder") {
         return folder(turn);
     }
+    if about("physio") || about("another time") {
+        return another_time(&question, turn, &messages.last().map(text).unwrap_or_default());
+    }
     if about("boiler") {
         return Say { text: BOILER, ..Say::default() };
     }
@@ -505,6 +510,35 @@ fn in_a_chat(last: &str, turn: usize) -> Say {
                    shopping list.",
             ..Say::default()
         },
+    }
+}
+
+/// Finds another time for Bob's physio, which is in the way when Leo has to be somewhere, and shows what that leads to.
+fn another_time(question: &str, turn: usize, last: &str) -> Say {
+    let tomorrow = jiff::ZonedDateTime::now().date().saturating_add(1.day());
+    // There is coffee with Rose on the day after.
+    let (day, hour, minute) =
+        if question.contains("tomorrow") { (tomorrow, 18, 30) } else { (tomorrow.saturating_add(1.day()), 15, 15) };
+    let start = day.at(hour, minute, 0, 0);
+    let summary = format!("Move Physio to {}", start.strftime("%A at %H:%M"));
+    let change = |mode: &str| {
+        let sql = format!(
+            "update events set starts = '{start}', ends = '{}' where id in (select id from entities where name = 'Physio')",
+            start.saturating_add(1.hour())
+        );
+        let input = json!({ "database": "private", "summary": summary, "statements": sql, "mode": mode });
+        vec![("change_data", input)]
+    };
+    match turn {
+        0 => Say {
+            thinking: "I look at what another time would lead to before I suggest it.",
+            calls: change("try"),
+            ..Say::default()
+        },
+        1 => Say { calls: change("preview"), ..Say::default() },
+        _ if last.contains("updated preview") => Say { calls: change("preview"), ..Say::default() },
+        _ if last.contains("chose Apply") => Say { text: "Physio has a new time.", ..Say::default() },
+        _ => Say { text: "OK. Physio stays where it is.", ..Say::default() },
     }
 }
 

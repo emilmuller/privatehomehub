@@ -323,6 +323,7 @@ What people would want to know before they ask, such as a letter that waits for 
 - `Weight::Matters` is for what goes wrong if nobody does anything. Everything else is a `Note`.
 - Set `private` if it comes from something that only this person can see.
 - `look` runs often, so it reads what is there and asks no AI. If an AI has to judge, do that when the thing itself changes, and keep what it said.
+- `look_ahead` is for what is only the matter on a later day, such as two appointments at the same time. Previews ask for it.
 - An error from `look` means that nobody knows, and an empty list that nothing is the matter. After an error, people go on seeing what the feature said last, for a few minutes at most.
 - Tables of `home` and the private databases tell by themselves that something changed. Everything else calls `Notices::changed`.
 
@@ -400,9 +401,11 @@ Everything has one `Audience`: `Home`, `Private`, or a `Circle`, which is what p
 
 - **Groups** (`circles.rs` in `hub-home`) have a name, such as "Parents", or are simply the same few people. Their people are persons and not accounts. Someone who isn't in a group never learns that there is one, because groups are for surprises too. Whoever is taken out sees nothing of it from that moment on.
 - **One dialog.** `share.rs` in `hub-app` asks who can see something, at home and in other homes, whatever it is. `visible.rs` is the same choice for something new. A kind of thing takes part by implementing `hub_homes::Shareable`, with `show_to` for the people at home. Moving something takes along what is in it, and `left_albums` in `files` remembers what it was part of, so that it can be undone.
+- **Pages and single things.** `hub_home::move_between` moves whole tables, or single rows with everything that belongs to them, from one database to another. It takes the types, views, functions and rows along, empties references to what others can't see, and refuses with a reason if something else needs the same data. `Screens` uses it for pages that the assistant built, and `Things` for anything with a row in `entities`, such as one to-do list (`share(id, name)` on a page). So the AI never has to rewrite tables to show something to someone.
+- **Who may hide it.** Whoever sees something can show it to more people. Only the person who added it can hide a file, a page or a single thing from others who see it. `entities.added_by` is filled in by the database itself.
 - **Administrators** look after accounts, devices and backups. They see nothing of a group or of someone else that they aren't part of.
 - **Details about people** (`hub-facts`) are what is looked up again: a personal number, an allergy, a shoe size. Each one is in the database of those who may know it, so two people can see different ones on the page of the same person. Longer stories are in [the wiki](#the-wiki). They never leave the home: `stays_here` in `hub-homes` refuses to share whatever reads them, such as a page or a calendar, and stops if a shared one begins to. Which tables that are comes from the program (`hub_home::reads`) and, when it runs, from PostgreSQL.
-- **The AI** decides for whom something is, see [The AI](#the-ai). It names people and groups as people do ("home", "private", "Anna", "Parents"), also in the actions of `use_hub`, and the hub asks before anybody sees more than they already may.
+- **The AI** decides for whom something is, see [The AI](#the-ai). It names people and groups as people do ("home", "private", "Anna", "Parents"), also in the actions of `use_hub`, and the hub asks before anybody sees more than they already may. An action that shows something names where the hub says who sees it so far (`Deed::so_far`), so the hub asks even in a chat that knows nothing about the thing yet.
 
 ### Recent changes
 
@@ -414,6 +417,18 @@ Restore points are for emergencies: going back takes everything along. For every
 - **Undo** puts back only what nobody has changed since, and says how many rows stayed. It is written down as well, so it can be redone. People undo what they or their assistant did, administrators also what others did where everyone sees it, and in a group all grown-ups who are in it.
 
 It keeps 30 days. A restore point brings back the list of its own time.
+
+### Previews
+
+A preview shows what a change leads to before anybody makes it: move the dentist to Thursday, and nobody can fetch the children. No feature has to do anything for it.
+
+- **The databases as they would be.** The changes of a preview are a `Draft`, the same rows that undoing works with. Everything that runs in `Preview::shows` sees them on top of the database as it is now, because `Home::connection()` hides each table with changes behind a temporary view of the same name (`hub-home/src/preview.rs`). Nothing is copied and nobody has to wait. Nothing can be written there, and nobody else sees any of it.
+- **What it leads to** is the difference between what the hub notices with the changes and without them (`Notices::difference`). It looks at today and at the days that the changes are about. A feature that works something out ahead of time says so in `Lookout::look_ahead`.
+- **For the AI,** `change_data` has three modes. With `try` it finds out by itself what an idea leads to, as often as it wants. With `preview` the person sees a card with the changes and what follows from them, and chooses Apply or Discard. The third one makes the change, and says afterwards what it led to.
+- **Always up to date.** The card asks again whenever something changes, so a warning goes away when somebody else moves their appointment. If somebody changes the same columns of the same rows, the preview cannot be applied any more, and the AI prepares a new one.
+- **Private things.** A preview is worked out for one person, from what that person may see. A warning that comes from something private is marked, and the AI does not hear of it in a place where others read along. The same card says who else will see the change, whenever the AI would have to ask before it makes one at once.
+
+What to keep in mind: whoever keeps in memory what they have worked out from a database adds `Preview::now()` to the key, and does not write in passing while one is shown. A task that is started on the way (`tokio::spawn`) sees the real database.
 
 ### Restore points
 
@@ -928,7 +943,7 @@ Its answers there are `ChatAnswer`s (`answer.rs`): words, steps and pieces to us
 
 - The same goes for answers (`show`): instead of a Markdown table, the AI puts a small program into the conversation. It runs again whenever somebody looks, so what it takes from the database stays true, and ticking something changes the real thing.
 - A screen is a row in the database whose data it shows. One in `home` belongs to everybody and reaches nothing private. One in a private database can read `home` and change nothing there.
-- A shared and a private screen with the same name are one place in the app, with a switch between “Everyone” and “Only me”, and the same goes for one of a group. They are separate programs in separate databases, so nothing private can get into the shared one by mistake.
+- Screens with the same name for the home, a group and one person are one place in the app, with a switch for whose it shows (`Screen::others`). So a to-do list that two people share is under To-do, next to everyone's and their own. They are separate programs in separate databases, so nothing private can get into the shared one by mistake.
 - **To-do** is such a screen too (`to_do.js`, `move_in`). Every home has it from the first day, once for everybody and once for each person, and the family and the AI change it like any other. As long as nobody did, a newer hub brings its newer version. All lists of things to do, buy or pack are rows of the same two tables (`to_do_lists` and `to_dos`), so a new list needs no new screen. Whatever has a day is in the calendar too, and something that repeats moves on to its next day when it is ticked off. A packing list takes its dates and its place from the trip in the calendar, if it is there. What the assistant does by itself is called "Scheduled" and has nothing to do with these lists.
 - Looking runs in a read-only transaction. What a press does is a single one, so it happens completely or not at all.
 - Everything that changes anywhere makes open screens look again. The AI does nothing for that.

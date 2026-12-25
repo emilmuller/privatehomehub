@@ -35,7 +35,8 @@ type Reply<T> = Result<T, ApiError>;
 
 #[derive(Deserialize)]
 struct About {
-    person: Uuid,
+    /// Everybody if it is left out.
+    person: Option<Uuid>,
 }
 
 async fn about(State(facts): State<Facts>, me: SignedIn, Query(of): Query<About>) -> Reply<Json<Vec<Fact>>> {

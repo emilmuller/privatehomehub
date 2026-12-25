@@ -27,7 +27,8 @@ pub struct HomeSource {
 }
 
 /// Columns that say when something was put into the computer. It says little about the thing itself.
-pub(crate) const PAPERWORK: [&str; 6] = ["created_at", "updated_at", "added_at", "changed_at", "version", "attributes"];
+pub(crate) const PAPERWORK: [&str; 7] =
+    ["created_at", "updated_at", "added_by", "added_at", "changed_at", "version", "attributes"];
 
 /// What columns with a name in them are usually called.
 const NAMES: [&str; 8] = ["name", "title", "label", "what", "item", "task", "subject", "text"];

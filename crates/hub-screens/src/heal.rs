@@ -6,7 +6,7 @@
 //! Something somebody does is one step with what they see after it, so nothing of it has happened when that fails. If the
 //! action itself fails, that may be because of what they typed, and is no reason to go back.
 
-use hub_home::Home;
+use hub_home::{Home, Preview};
 use hub_notice::Asked;
 use hub_protocol::notices::{Does, Notice, Press, Thing, ThingKind, Weight};
 use serde_json::{Map, Value};
@@ -37,8 +37,9 @@ pub(crate) async fn show(
         _ => false,
     };
     let problem = match attempt(&row.code).await {
-        // If it is known to be broken, it has been through this before, and there was nothing to go back to.
-        Err(error) if row.broken.is_none() && blames_program(&error) => error,
+        // If it is known to be broken, it has been through this before, and there was nothing to go back to. And what
+        // somebody only previews has not happened.
+        Err(error) if row.broken.is_none() && Preview::now().is_none() && blames_program(&error) => error,
         other => return other,
     };
     // Somebody may have been changing the tables at that very moment.

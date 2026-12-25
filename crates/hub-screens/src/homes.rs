@@ -33,7 +33,10 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast::error::RecvError;
 use uuid::Uuid;
 
-use crate::{Asking, Kept, Reach, Row, ScreenError, Screens, Task, Viewer, check::drawings, run, run::run_watched};
+use crate::{
+    Asking, Kept, Reach, Row, ScreenError, Screens, Task, Viewer, check::drawings, moving::origin, run,
+    run::run_watched,
+};
 
 /// In letters, for what another home says about why something could not be done.
 const LONGEST_REFUSAL: usize = 200;
@@ -46,8 +49,18 @@ struct Visit {
     name: String,
 }
 
-fn for_sharer(sharer: Sharer) -> Asking {
+pub(crate) fn for_sharer(sharer: Sharer) -> Asking {
     Asking { user: sharer.account, person: sharer.person }
+}
+
+/// Why somebody cannot change who sees something.
+pub(crate) fn refused(error: ScreenError) -> HomesError {
+    match error {
+        ScreenError::NotFound => HomesError::NotFound,
+        ScreenError::Refused(why) | ScreenError::Forbidden(why) => HomesError::Refused(why),
+        ScreenError::Homes(error) => error,
+        other => HomesError::Thing(other.into()),
+    }
 }
 
 impl Shareable for Screens {
@@ -63,12 +76,23 @@ impl Shareable for Screens {
                 found => found?,
             };
             let shows = shown_by(kept.reach(self), &kept.row.code).await?;
+            let can_move = !origin(&kept).await?.is_included;
             let Kept { audience, row, .. } = kept;
             let ways = if row.brings().page { vec![Access::Read, Access::Edit] } else { vec![] };
-            // Its tables would have to come along, and others can use them. That takes the assistant.
-            let can_move = false;
             let state = row.id.to_string();
             Ok(Some(Thing { ways, audience, can_move, shows, state, name: row.name, icon: Some(row.icon) }))
+        })
+    }
+
+    fn show_to<'a>(
+        &'a self,
+        sharer: Sharer,
+        item: &'a str,
+        audience: Audience,
+    ) -> BoxFuture<'a, hub_homes::Result<()>> {
+        Box::pin(async move {
+            let id = item.parse().map_err(|_| HomesError::NotFound)?;
+            self.move_to(for_sharer(sharer), id, audience).await.map_err(refused)
         })
     }
 }
@@ -179,7 +203,7 @@ impl Screens {
                     icon: got.icon.unwrap_or_default(),
                     about: format!("Shared by {}", home.name),
                     audience: Audience::Home,
-                    mine: None,
+                    others: vec![],
                     page: true,
                     adds: vec![],
                     replaces: None,
@@ -374,8 +398,8 @@ impl Guest {
             Act::Run { .. } => self.can_edit.then_some(act),
             Act::Set(_) => Some(act),
             Act::Form(form) => self.form(*form).map(|form| Act::Form(Box::new(form))),
-            // The assistant here does not take orders from there, and other pages are not theirs to open.
-            Act::Ask(_) | Act::Screen(_) => None,
+            // The assistant here does not take orders from there, and nothing else here is theirs to open or share.
+            Act::Ask(_) | Act::Screen(_) | Act::Share { .. } => None,
         }
     }
 }

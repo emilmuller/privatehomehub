@@ -1,4 +1,9 @@
 // What to do, buy and pack, in lists. Everybody has the shared ones and some of their own, and both run this.
+const WHO = {
+    home: { can: "Everyone at home can add things and check them off.", packing: "our packing list" },
+    group: { can: "Everyone in the group can add things and check them off.", packing: "the packing list of our group" },
+    private: { can: "Only you can see these lists.", packing: "my private packing list" },
+}[audience];
 const calendars = shared ? [sql] : [sql, family_sql];
 const KINDS = {
     tasks: { icon: "chores", left: "to do", add: "Add a task", edit: "Edit task", none: "No tasks", all: "All done", done: "Done" },
@@ -58,10 +63,10 @@ const things = ({ list = null, until = null }) => sql`
 function view(state) {
     const all = lists(), planned = in_the_calendar(all.map(l => l.event));
     const open = all.find(l => l.id === state.list);
-    if (open) return content(open, all, state);
     // With a single list there is nothing to choose.
     const is_enough = all.length === 1 && is_plain(all[0]) && !planned.length;
-    return is_enough ? [content(all[0], all, state), new_lists(all)] : overview(all, planned);
+    if (is_enough) return [content(all[0], all, state, true), new_lists(all)];
+    return open ? content(open, all, state) : overview(all, planned);
 }
 
 function overview(all, planned) {
@@ -90,7 +95,7 @@ function overview(all, planned) {
             title: e.name, text: about(e), icon: "calendar", end: "Create packing list", press: act("begin", { event: e.id }),
         })), { title: "Upcoming trips" }),
         !all.length && empty("No lists", {
-            icon: "chores", text: shared ? "Everyone at home can add things and check them off." : "Only you can see these lists.",
+            icon: "chores", text: WHO.can,
         }),
         new_lists(all),
         over.length > 0 && list(over.map(line), { title: "Past trips" }),
@@ -151,7 +156,7 @@ function row_for(i, all, with_list) {
     };
 }
 
-function content(l, all, state) {
+function content(l, all, state, is_only = false) {
     const { add, none, all: finished, done: ticked, icon } = kind(l), every = things({ list: l.id });
     const family = people();
     const whose = is_trip(l) && family.length > 1 && [{ value: "", label: "Everyone" }, ...options(family)];
@@ -161,9 +166,9 @@ function content(l, all, state) {
     const like = earlier(all, l.id), details = [when(l), l.location].filter(Boolean).join(", ");
     return [
         row(
-            all.length > 1 && button("All lists", set({ list: null }), { icon: "back" }),
+            !is_only && button("All lists", set({ list: null }), { icon: "back" }),
             is_trip(l) && button("Suggest items", ask(
-                `Suggest what to pack for “${l.name}”${details && ` (${details})`} and put it on ${shared ? "our packing list" : "my private packing list"}. `
+                `Suggest what to pack for “${l.name}”${details && ` (${details})`} and put it on ${WHO.packing}. `
                 + "Consider the destination, the weather there, who is coming and what we took on past trips."), { icon: "assistant" }),
             button("Edit", dialog([
                 field("name", is_trip(l) ? "Destination" : "Name", { value: l.name }),
@@ -171,6 +176,7 @@ function content(l, all, state) {
                 is_trip(l) && !l.event && field("starts", "From", { kind: "date", value: l.starts, optional: true }),
                 is_trip(l) && !l.event && field("ends", "Until", { kind: "date", value: l.ends, optional: true }),
             ], act("rename", { id: l.id }), { title: "Edit list", button: "Save" }), { icon: "edit" }),
+            button("Share", share(l.id, l.name), { icon: "share" }),
         ),
         is_trip(l) ? progress(l.things ? l.done / l.things : 0, {
             label: [l.name, when(l)].filter(Boolean).join(", "), end: l.things ? `${l.done} of ${l.things} packed` : "", color: "green",

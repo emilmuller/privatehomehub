@@ -3,10 +3,9 @@
 use std::collections::HashSet;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Div, ElementId, SharedString, Window, div, px};
+use gpui_kit::{AnyElement, Context, ElementId, SharedString, Window, div, px};
 use hub_app::{
-    Account, HomeAssistant, Loaded, Section, failure, on_change, online, seen_by,
-    words::{capital, many},
+    Account, HomeAssistant, Loaded, Section, changed_things, failure, on_change, online, seen_by, told, words::many,
 };
 use hub_chat_ui::days::day_name;
 use hub_client::{
@@ -228,7 +227,8 @@ impl RecentChanges {
             .child(words)
             .children(turn)
             .child(div().w(px(14.)).children(arrow));
-        let details = is_open.then(|| details(change, cx));
+        let details = is_open
+            .then(|| changed_things(&change.things, change.more, cx).pl(px(56.)).pr(px(14.)).pt(px(4.)).pb(px(12.)));
         div()
             .id(ElementId::Uuid(id))
             .when(!first, |this| this.border_t_1().border_color(c.divider))
@@ -251,54 +251,9 @@ async fn fetch(session: Session, parts: usize) -> Result<Changes, Error> {
     Ok(all)
 }
 
-/// Everything about it, one thing under the other.
-fn details(change: &Change, cx: &App) -> Div {
-    let style = cx.style();
-    let c = &style.colors;
-    let things = change.things.iter().map(|thing| {
-        let how = match thing.how {
-            How::Added => "Added",
-            How::Changed => "Changed",
-            How::Deleted => "Deleted",
-        };
-        let name = if thing.name.is_empty() { capital(&thing.kind) } else { thing.name.clone() };
-        let fields =
-            thing.fields.iter().map(|field| div().text_caption(&style).text_color(c.text_secondary).child(told(field)));
-        div()
-            .child(
-                div()
-                    .flex()
-                    .gap(px(8.))
-                    .child(div().text_body(&style).child(name))
-                    .child(div().text_caption(&style).text_color(c.text_tertiary).pt(px(2.)).child(how)),
-            )
-            .children(fields)
-    });
-    let things: Vec<_> = things.collect();
-    let more = (change.more > 0)
-        .then(|| div().text_caption(&style).text_color(c.text_secondary).child(format!("And {} more", change.more)));
-    div().pl(px(56.)).pr(px(14.)).pt(px(4.)).pb(px(12.)).flex().flex_col().gap(px(8.)).children(things).children(more)
-}
-
 /// Whether it only says that something is done, which the title says already.
 fn is_done(field: &Field) -> bool {
     field.name == "Completed"
-}
-
-/// Such as `Start: 6 January at 14:15 → 7 January at 10:00`.
-fn told(field: &Field) -> String {
-    let said = |said: &Said| match said {
-        Said::Text(text) => text.split_whitespace().collect::<Vec<_>>().join(" "),
-        Said::Day(day) => day.strftime("%-d %B %Y").to_string(),
-        Said::Time(time) => time.strftime("%-d %B at %H:%M").to_string(),
-    };
-    let name = &field.name;
-    match (&field.was, &field.became) {
-        (Some(was), Some(became)) => format!("{name}: {} → {}", said(was), said(became)),
-        (None, Some(became)) => format!("{name}: {}", said(became)),
-        (Some(was), None) => format!("{name}: {} (removed)", said(was)),
-        (None, None) => format!("{name} changed"),
-    }
 }
 
 /// Such as `Anna moved the event Dentist` or `You completed 3 tasks`.

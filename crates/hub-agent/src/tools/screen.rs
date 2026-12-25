@@ -25,7 +25,7 @@ use crate::{
 /// What a screen gets to that is kept in `own`, the database of this audience.
 pub fn reach<'a>(account: &'a Account, audience: Audience, own: &'a Home) -> Reach<'a> {
     let house = account.chat().is_none_or(|chat| !chat.has_guests()).then_some(&account.hub.plugins);
-    Reach { own, family: (audience != Audience::Home).then_some(&account.home.home), house }
+    Reach { audience, own, family: (audience != Audience::Home).then_some(&account.home.home), house }
 }
 
 async fn find(home: &Home, name: &str) -> Result<Option<Row>, Failure> {

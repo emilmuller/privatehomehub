@@ -3,14 +3,17 @@
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, Focusable, SharedString, Window, div, px};
-use hub_app::{Account, failure, online};
-use hub_client::protocol::{Audience, screens::Screen};
+use hub_app::{Account, failure, online, seen_by};
+use hub_client::protocol::{
+    Audience,
+    screens::{Screen, Twin},
+};
 use hub_ui::{Asked, Button, Icon, close_dialog, dialog_buttons, open_dialog};
 use uuid::Uuid;
 
 use crate::{make_sure, own};
 
-/// One of the two programs that a place can have.
+/// One of the programs that share a place.
 #[derive(Clone)]
 pub struct Half {
     pub id: Uuid,
@@ -18,26 +21,34 @@ pub struct Half {
     pub audience: Audience,
     /// Whether it is in the place of a page of ours.
     pub replaces: bool,
-    /// Whether there is another one with the same name.
-    has_other: bool,
+    /// Who sees this one, if there is another one with the same name.
+    whose: Option<String>,
 }
 
 impl Half {
-    pub fn of(screen: &Screen, mine: bool) -> Self {
-        let (id, audience) = match screen.mine {
-            Some(id) if mine => (id, Audience::Private),
-            _ => (screen.id, screen.audience),
-        };
-        let (replaces, has_other) = (screen.replaces.is_some(), screen.mine.is_some());
-        Self { id, name: screen.name.clone(), audience, replaces, has_other }
+    /// The one with this id, or else the first.
+    pub fn of(screen: &Screen, id: Uuid, cx: &App) -> Self {
+        let Twin { id, audience } =
+            screen.all().find(|one| one.id == id).unwrap_or(Twin { id: screen.id, audience: screen.audience });
+        let whose = (!screen.others.is_empty()).then(|| match audience {
+            Audience::Home => "everyone at home can see".into(),
+            Audience::Private => "only I can see".into(),
+            Audience::Circle(_) => {
+                let people = seen_by(audience, cx);
+                match people.strip_prefix("You and ").or_else(|| people.strip_prefix("You, ")) {
+                    Some(others) => format!("only {others} and I can see"),
+                    None => format!("only “{people}” can see"),
+                }
+            }
+        });
+        Self { id, name: screen.name.clone(), audience, replaces: screen.replaces.is_some(), whose }
     }
 
     /// What the AI calls it, also inside of a sentence.
     pub fn for_the_ai(&self) -> String {
-        match (self.has_other, self.audience) {
-            (true, Audience::Private) => format!("screen “{}”, which only I can see", self.name),
-            (true, _) => format!("screen “{}”, which everyone at home can see", self.name),
-            (false, _) => format!("screen “{}”", self.name),
+        match &self.whose {
+            Some(whose) => format!("screen “{}”, which {whose}", self.name),
+            None => format!("screen “{}”", self.name),
         }
     }
 }

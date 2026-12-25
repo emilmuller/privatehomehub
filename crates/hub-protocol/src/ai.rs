@@ -13,7 +13,7 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use self::computer::{FileChange, Picture, RunningCommand};
-use crate::screens::Look;
+use crate::{changes::ChangedThing, notices::Notice, screens::Look};
 
 /// Whether the AI can be used, and what this person may choose from.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -751,8 +751,44 @@ pub enum WaitsFor {
         details: String,
         choices: Vec<String>,
     },
+    /// The AI shows a change before it makes it. [`Answer::AllowOnce`] applies it, and [`Answer::Deny`] discards it.
+    Preview {
+        /// What it does, such as `Move the dentist to Thursday`.
+        summary: String,
+        /// What it would do when the AI showed it. Things may have happened since, so apps ask for it again.
+        preview: Preview,
+        /// Exactly what would happen, for those who want to know.
+        details: String,
+        /// Whom it reaches, in a sentence, if somebody has to know that before they apply it. Then the details are important.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reaches: Option<String>,
+    },
     /// The app on that computer has to do it.
     Computer { device_id: Uuid },
+}
+
+/// What a change would do that nobody has made yet.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Preview {
+    /// What would be different. What matters most comes first.
+    pub things: Vec<ChangedThing>,
+    /// How many there are besides those.
+    pub more: usize,
+    /// What the person would have to know of then, such as that nobody is free to fetch a child.
+    pub new: Vec<Notice>,
+    /// What would no longer be the matter.
+    pub settled: Vec<Notice>,
+    /// Some part of the hub could not say what it would lead to.
+    pub is_incomplete: bool,
+    /// Somebody has changed the same things since, so it cannot be applied any more.
+    pub is_outdated: bool,
+}
+
+impl Preview {
+    /// Whether any of it comes from something that only this person can see.
+    pub fn is_private(&self) -> bool {
+        self.new.iter().chain(&self.settled).any(|notice| notice.private)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
