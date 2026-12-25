@@ -27,7 +27,7 @@ use crate::{
 };
 
 /// How high an event is, and something to do.
-const EVENT: f32 = 39.;
+const EVENT: f32 = 42.;
 const TASK: f32 = 31.;
 /// What is further away than this only counts if there is nothing else.
 const SOON: i32 = 7;
@@ -263,9 +263,8 @@ fn edge(color: &str, cx: &App) -> Div {
 
 fn two(title: String, more: String, cx: &App) -> Div {
     let style = cx.style();
-    let title = div().truncate().text_strong(&style).line_height(px(18.) * style.metrics.text).child(title);
-    let more = (!more.is_empty())
-        .then(|| div().truncate().text_caption(&style).line_height(px(16.) * style.metrics.text).child(more));
+    let title = div().truncate().text_strong(&style).child(title);
+    let more = (!more.is_empty()).then(|| div().truncate().text_caption(&style).child(more));
     div().flex_1().min_w_0().child(title).children(more)
 }
 

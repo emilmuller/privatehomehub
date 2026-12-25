@@ -191,7 +191,10 @@ pub fn plate(picture: impl IntoElement, color: Hsla) -> gpui_kit::Div {
 
 /// The picture of a line on Home. All of them are on the same plate, so that they line up whatever they show.
 pub fn sign(picture: impl IntoElement, cx: &App) -> gpui_kit::Div {
-    plate(picture, cx.style().colors.text.opacity(0.13))
+    let style = cx.style();
+    // Black on white is stronger than white on black.
+    let much = if style.dark || style.on_photo { 0.13 } else { 0.07 };
+    plate(picture, style.colors.text.opacity(much))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

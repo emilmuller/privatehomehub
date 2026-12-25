@@ -115,7 +115,7 @@ impl Fit {
         // The longest name of our own pages has room in that.
         if slot >= wide(60.) {
             let slot = slot.min(wide(88.));
-            return Self { slot, icon: px(34.), has_names: true, scrolls: false, height: high(68.) + AROUND };
+            return Self { slot, icon: px(40.), has_names: true, scrolls: false, height: high(74.) + AROUND };
         }
         const LEAST: Pixels = px(44.);
         let icon = if slot >= px(52.) { px(34.) } else { px(30.) };

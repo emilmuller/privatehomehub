@@ -110,8 +110,7 @@ pub fn tile_figure(
 
 /// A number that is what a tile is about, such as how warm it is.
 pub fn large_number(figure: impl Into<SharedString>, letters: Pixels, cx: &App) -> Div {
-    // The line would be higher than the digits need, and they are all that is ever in it.
-    div().flex_none().heading(&cx.style(), letters).line_height(letters * 1.12).child(figure.into())
+    div().flex_none().heading(&cx.style(), letters).child(figure.into())
 }
 
 /// What is the matter, with a picture before it and a sentence below it. In the middle of a tile with this much `room`.
@@ -124,7 +123,7 @@ pub fn tile_message(
 ) -> Div {
     let style = cx.style();
     let words = words.into();
-    let title = div().text_strong(&style).line_height(high(18.)).line_clamp(2).text_ellipsis().child(title.into());
+    let title = div().text_strong(&style).line_clamp(2).text_ellipsis().child(title.into());
     let words = (!words.is_empty()).then(|| {
         let words = div().line_clamp(2).text_ellipsis().child(words);
         // In a small tile there is room for two lines of each then.

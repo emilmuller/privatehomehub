@@ -113,7 +113,8 @@ pub struct Arrangement {
     pub reset: bool,
     /// By the key of the page: its id, or [`SCREEN`] with the id of the program.
     pub pages: BTreeMap<String, PageChange>,
-    /// The keys of pages in the order that somebody wants. What is not in here comes after them, as it was before.
+    /// The keys of pages in the order that somebody wants. What is not in here comes after them, as it was before, but
+    /// not after the settings if these are the last.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub order: Vec<String>,
 }
@@ -145,7 +146,10 @@ impl Arrangement {
         }
         let before = std::mem::replace(&mut self.order, newer.order);
         let others: Vec<String> = before.into_iter().filter(|key| !self.order.contains(key)).collect();
-        self.order.extend(others);
+        // Whoever puts the settings at the end wants them to stay there.
+        let many = self.order.len();
+        let at = if many > 1 && self.order[many - 1] == SETTINGS { many - 1 } else { many };
+        self.order.splice(at..at, others);
     }
 
     /// The keys of the pages that nobody wants to see.

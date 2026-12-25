@@ -22,7 +22,7 @@ const ON: Pixels = px(7.);
 /// Easier to hit than it looks.
 const REACH: Pixels = px(16.);
 /// The hours below it.
-const HOURS: Pixels = px(15.);
+const HOURS: Pixels = px(18.);
 /// Somebody in the schedule has at least this much, and at most that.
 const ROW: Pixels = px(17.);
 const ROOMY: Pixels = px(28.);
@@ -196,7 +196,6 @@ fn below(hours: Hours, cx: &App) -> Div {
             .w(WIDE)
             .text_center()
             .text_caption(&style)
-            .line_height(HOURS)
             .child(region().hour(hour))
     });
     div().relative().flex_none().h(HOURS).children(names.collect::<Vec<_>>())
