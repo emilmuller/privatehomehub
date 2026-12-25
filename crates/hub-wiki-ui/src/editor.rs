@@ -187,10 +187,15 @@ impl Editor {
         cx.notify();
     }
 
-    /// Puts the number of a source where somebody writes.
+    /// Puts the number of a source behind the line where somebody writes.
     fn insert(&self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.text.update(cx, |text, cx| {
-            text.insert(format!("[^{}]", at + 1), window, cx);
+            let value = text.value();
+            let place = behind_line(&value, text.cursor());
+            let before = &value[..place];
+            let space = if before.is_empty() || before.ends_with(']') { "" } else { " " };
+            text.set_selected_range(place..place, cx);
+            text.insert(format!("{space}[^{}]", at + 1), window, cx);
             text.focus(window, cx);
         });
     }
@@ -362,6 +367,25 @@ impl Editor {
             .child(div().mx(px(-10.)).children(rows))
             .child(div().flex().pt(px(4.)).child(add))
             .into_any_element()
+    }
+}
+
+/// Where the number of a source goes, which is behind the words of a line. `cursor` is where somebody writes.
+fn behind_line(text: &str, cursor: usize) -> usize {
+    // Nobody has been in the text yet.
+    let cursor = if cursor == 0 { text.len() } else { cursor };
+    let mut before = &text[..text[cursor..].find('\n').map_or(text.len(), |end| cursor + end)];
+    loop {
+        before = before.trim_end();
+        let begins = before.rfind('\n').map_or(0, |end| end + 1);
+        let line = before[begins..].trim_start();
+        let Some(row) = line.strip_prefix('|').and_then(|row| row.strip_suffix('|')) else { return before.len() };
+        if row.contains(|letter| !matches!(letter, '|' | '-' | ':' | ' ')) {
+            // The last bar of a table stays the last.
+            return before[..before.len() - 1].trim_end().len();
+        }
+        // This only separates the header from the rows.
+        before = &before[..begins];
     }
 }
 

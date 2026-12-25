@@ -65,11 +65,16 @@ Not worth keeping is
 - questions, and ideas that nobody has agreed to,
 - passwords, codes, the numbers of cards, and what someone asks to keep secret from the hub,
 - what is kept already, and what the AI says.
-Most of the time there is nothing. Then answer with the word none.
 
-Otherwise answer with one line for each fact: the numbers of the messages that say it, a colon, and the fact, such as
+Go through the new messages from the first to the last, and answer with one line for each: its number, a colon, and the \
+fact in it that is worth keeping, or a hyphen if there is none. Most have none, such as
+3: -
 4: Anna is allergic to nuts
+5: -
+6: -
 6, 7: Emma starts at the new school in August
+- Something worth keeping can stand in the middle of small talk. Look at every sentence of a message.
+- A message with several facts gets a line for each of them.
 - One sentence that can be understood without the chat, with names instead of I, she and here, in the language of the chat.
 - No more than the messages say, and no surer. What may be so may be so, and whoever wants something only wants it.
 - Numbers, days and times exactly as they were said, such as “next Friday”. The day of the message is kept with it.
@@ -240,7 +245,7 @@ fn written(line: &Line, you: &str, zone: &TimeZone) -> String {
     }
 }
 
-/// Lines such as `6, 7: Emma starts at the new school in August`. Everything else is talk.
+/// Lines such as `6, 7: Emma starts at the new school in August`. Everything else is talk, or says that there is nothing.
 fn read(answer: &str) -> Vec<Fact> {
     let lines = answer.lines().filter_map(|line| {
         let (numbers, text) = line.trim().trim_start_matches(['-', '*', ' ']).split_once(':')?;
@@ -249,7 +254,8 @@ fn read(answer: &str) -> Vec<Fact> {
             from.insert(number.parse::<usize>().ok()?.checked_sub(1)?);
         }
         let text = text.trim();
-        (!from.is_empty() && !text.is_empty()).then(|| Fact { from: from.into_iter().collect(), text: text.into() })
+        let says_something = text.contains(char::is_alphanumeric) && !text.eq_ignore_ascii_case("none");
+        (!from.is_empty() && says_something).then(|| Fact { from: from.into_iter().collect(), text: text.into() })
     });
     lines.collect()
 }
@@ -426,6 +432,7 @@ mod tests {
         let fact = |from: &[usize], text: &str| Fact { from: from.to_vec(), text: text.into() };
         assert_eq!(read("none"), []);
         assert_eq!(read("Here is what I found:\nNone: nothing"), []);
+        assert_eq!(read("1: -\n2: –\n3: none\n4, 5: -"), []);
         assert_eq!(
             read("4: Anna is allergic to nuts\n- 7, 6: Emma starts at 8:15 in August\n0: Nobody\n3:"),
             [fact(&[3], "Anna is allergic to nuts"), fact(&[5, 6], "Emma starts at 8:15 in August")]

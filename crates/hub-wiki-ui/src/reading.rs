@@ -611,7 +611,14 @@ impl Reading {
             .on_click(cx.listener(|this, _, window, cx| this.ask_source(window, cx)));
         let field =
             Textarea::new(&edit.text).appearance(false).px(px(0.)).py(px(0.)).text_reading(&style).aria_label("Text");
-        let is_line = matches!(edit.what, Edited::Line(_));
+        let cancel = Button::new("cancel-line", "Cancel").kind(Kind::Subtle).small();
+        let cancel = cancel.on_click(cx.listener(|this, _, _, cx| {
+            this.line = None;
+            cx.notify();
+        }));
+        let done = if matches!(edit.what, Edited::Line(_)) { "Save" } else { "Add" };
+        let done = Button::new("save-line", done).primary().small().busy(self.is_busy);
+        let done = done.on_click(cx.listener(|this, _, _, cx| this.write_done(cx)));
         div()
             .relative()
             .flex()
@@ -628,25 +635,20 @@ impl Reading {
             .child(
                 div()
                     .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(px(6.))
-                    .children(sources)
-                    .child(add_source)
-                    .child(div().flex_1())
-                    .child(Button::new("cancel-line", "Cancel").kind(Kind::Subtle).small().on_click(cx.listener(
-                        |this, _, _, cx| {
-                            this.line = None;
-                            cx.notify();
-                        },
-                    )))
+                    .items_end()
+                    .gap(px(12.))
                     .child(
-                        Button::new("save-line", if is_line { "Save" } else { "Add" })
-                            .primary()
-                            .small()
-                            .busy(self.is_busy)
-                            .on_click(cx.listener(|this, _, _, cx| this.write_done(cx))),
-                    ),
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(px(6.))
+                            .children(sources)
+                            .child(add_source),
+                    )
+                    .child(div().flex_none().flex().gap(px(6.)).child(cancel).child(done)),
             )
             .rise("writing", 0)
             .into_any_element()

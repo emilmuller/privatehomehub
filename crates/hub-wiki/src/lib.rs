@@ -54,7 +54,7 @@ use sqlx::PgPool;
 use tokio::sync::broadcast;
 use uuid::Uuid;
 
-pub use check::says;
+pub use check::{has_id, says};
 pub use finds::{MEMOS, PAGES, add_to};
 pub use keeper::{Cite, Due, Evidence, Place, Step, Voucher, Write, Written};
 pub use mind::{InMind, Open};

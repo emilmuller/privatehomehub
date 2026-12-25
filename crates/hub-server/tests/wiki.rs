@@ -177,10 +177,10 @@ async fn anything_in_the_hub_can_be_a_source() {
                 insert into screens (screen, name, code, why)
                     values (uuidv7(), 'Wine', 'const view = () => [String(sql`select from bottles`.length)]', 'New');";
     sqlx::raw_sql(made).execute(&mut home).await.unwrap();
-    let private = hub.running.private_homes().open(emil.me().await.unwrap().user_id).await.unwrap();
-    private.home.announce_new_tables(&mut home).await.unwrap();
     let row = "insert into bottles (name, opened, notes) values ('Barolo', '2026-02-03', 'Tastes of mushrooms')";
     sqlx::raw_sql(row).execute(&mut home).await.unwrap();
+    let private = hub.running.private_homes().open(emil.me().await.unwrap().user_id).await.unwrap();
+    private.home.announce_new_tables(&mut home).await.unwrap();
     let details = serde_json::from_value(json!({ "name": "Family", "color": "#3F7AE0" })).unwrap();
     let calendar = emil.add_calendar(&NewCalendar { audience: Audience::Home, details }).await.unwrap();
     let day = "2027-01-05".parse().unwrap();

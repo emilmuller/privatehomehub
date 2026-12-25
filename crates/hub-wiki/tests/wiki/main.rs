@@ -437,12 +437,13 @@ async fn one_answer_names_everything_that_is_wrong() {
         add("Wears size 39", is_size()),
         add("Likes red", from(Evidence::Unknown("memo-1".into()), "red")),
         add("Plays handball", is_sport()),
+        add("- *Is it 38 or 39?*", is_size()),
     ];
     let about = Some(("Her shoes and sports".into(), vec![]));
     let bad = Write { name: Some("Emma".into()), about: about.clone(), ..write(None, steps) };
     let Err(WikiError::Refused(why)) = wiki.write(bad).await else { panic!("it was written") };
-    for part in ["Nothing is written", "needs a folder", "“Shoes”", "begin with ##", "number 39", "source “memo-1”"]
-    {
+    let parts = ["Nothing is written", "needs a folder", "“Shoes”", "begin with ##", "number 39", "source “memo-1”"];
+    for part in parts.into_iter().chain(["39?*” is a question"]) {
         assert!(why.contains(part), "{part}: {why}");
     }
     assert!(!why.contains("handball") && !why.contains("Her shoes"), "{why}");
@@ -518,7 +519,12 @@ async fn people_have_the_last_word() {
         let house = page(&wiki, "The house").await;
         assert_eq!(texts(&house).contains(&"The hedge is cut in June"), stays);
         if stays {
-            wiki.write(write(Some(id), vec![Step::Remove { number: new, cites }])).await.unwrap();
+            // The line against it stays as well, until somebody says something about it.
+            let remove = |cites| write(Some(id), vec![Step::Remove { number: new, cites }]);
+            refused(wiki.write(remove(cites)).await, "Both stay until someone decides");
+            let after_all = NewMemo { at: Timestamp::now(), ..memo("The hedge is cut in June", "in June after all") };
+            let said = kit.wikis.remember(after_all, &[HOME], &TimeZone::UTC).await.unwrap().id;
+            wiki.write(remove(from(Evidence::Source(said), "in June after all"))).await.unwrap();
         }
     }
     let settled = page(&wiki, "The house").await;
