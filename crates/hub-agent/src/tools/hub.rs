@@ -7,12 +7,14 @@ use serde_json::{Map, Value};
 use uuid::Uuid;
 
 use super::{
-    Failure, Job, Output, Request, Sent, Work, cut,
+    Failure, Job, Output, Request, Sent, Work,
+    consent::{self, Plan},
+    cut,
     place::{Place, Spot},
 };
 use crate::{
     account::{Account, WorksFor},
-    deeds::{self, Deed, Effect, HubRequest},
+    deeds::{self, Deed, Effect, HubRequest, Tells},
     secrecy::Secrecy,
 };
 
@@ -63,32 +65,41 @@ impl Job for UseHub {
 
     async fn permission(work: &Work, input: &Self::Input) -> Result<Option<Request>, Failure> {
         let deed = deed(input)?;
+        let account = &work.account;
         let to = audience(work, &input.input).await?.map(|(_, spot)| spot);
-        let asks = match (deed.effect, &to) {
-            (Effect::Looks | Effect::Mine, _) => false,
+        let told = match &to {
+            Some(to) => Some(to.clone()),
+            None => told(work, deed, &input.input).await?,
+        };
+        // Whether it asks in any case, or only if nobody wanted it.
+        let is_sure = match (deed.effect, &told) {
+            (Effect::Looks | Effect::Mine, _) => return Ok(None),
             // Whoever gets to see it may know all that this conversation knows, and the thing itself.
-            (Effect::Shared, Some(to)) => {
+            (Effect::Shared, Some(told)) => {
                 let secrecy = work.secrecy().and(so_far(work, deed, &input.input).await?);
-                !to.may_know(&work.account, &secrecy)
+                !told.may_know(account, &secrecy)
             }
             (Effect::Shared, None) => work.is_private(),
             (Effect::Final, _) => true,
         };
-        if !asks {
-            return Ok(None);
+        let question = format!("{}?", input.what.trim_end_matches(['.', '?', '!']));
+        let details = details(account, deed, &input.input).await?;
+        if !is_sure {
+            let Some(told) = told.filter(|told| !told.may_know(account, &consent::of_the_talk(account))) else {
+                return Ok(None);
+            };
+            let (who, what) = (told.who(account).await?, format!("{question}\n{details}"));
+            if consent::is_wanted(work, &[told], &Plan { who: &who, what: &what, is_question: false }).await? {
+                return Ok(None);
+            }
         }
         // Whoever says yes to showing something to one person has not said yes to showing it to everyone.
         let to = to.map(|to| match to {
             Spot::There(audience) => audience.to_string(),
-            new @ Spot::New(_) => new.key(&work.account),
+            new @ Spot::New(_) => new.key(account),
         });
-        Ok(Some(Request {
-            keys: vec![["hub", deed.name].into_iter().chain(to.as_deref()).collect::<Vec<_>>().join(":")],
-            question: format!("{}?", input.what.trim_end_matches(['.', '?', '!'])),
-            details: details(&work.account, deed, &input.input).await?,
-            can_always: false,
-            always: None,
-        }))
+        let keys = vec![["hub", deed.name].into_iter().chain(to.as_deref()).collect::<Vec<_>>().join(":")];
+        Ok(Some(Request { keys, question, details, can_always: false, always: None }))
     }
 
     /// Other homes keep copies of what they get to see.
@@ -139,21 +150,51 @@ fn did_not_work(answer: &Value) -> Failure {
     Failure(format!("That failed: {why}"))
 }
 
+/// Who gets to read what the AI writes with this, if the input does not say so.
+async fn told(work: &Work, deed: &Deed, input: &Map<String, Value>) -> Result<Option<Spot>, Failure> {
+    Ok(match deed.tells {
+        Tells::Nobody => None,
+        Tells::Home => Some(Spot::HOME),
+        Tells::HomeIf(name) => {
+            let is_for_all = input.get(name).and_then(Value::as_bool).unwrap_or_default();
+            Some(if is_for_all { Spot::HOME } else { Audience::Private.into() })
+        }
+        Tells::WhoeverSeesIt(path) => {
+            let seen_by = look(work, deed, path, input).await?.as_ref().and_then(audience_of);
+            Some(seen_by.map_or(Spot::HOME, Spot::from))
+        }
+    })
+}
+
 /// Who sees something that this would show to others.
 async fn so_far(work: &Work, deed: &Deed, input: &Map<String, Value>) -> Result<Secrecy, Failure> {
-    let (Some(path), WorksFor::Person { user, .. }) = (deed.so_far, &work.account.works_for) else {
-        return Ok(Secrecy::Open);
-    };
+    let Some(path) = deed.so_far else { return Ok(Secrecy::Open) };
+    // Without it there is nothing to show either.
+    Ok(look(work, deed, path, input).await?.map_or(Secrecy::Open, |answer| known_to(&answer)))
+}
+
+/// What the hub answers this person there. Nothing if there is no such thing.
+async fn look(
+    work: &Work,
+    deed: &Deed,
+    path: &'static str,
+    input: &Map<String, Value>,
+) -> Result<Option<Value>, Failure> {
+    let WorksFor::Person { user, .. } = &work.account.works_for else { return Ok(None) };
     let hands = work.account.hub.hands().ok_or_else(|| Failure("The hub is still starting".into()))?;
     let look = Deed { method: "GET", path, ..*deed };
     let request = HubRequest { body: None, ..look.request(input.clone(), "UTC").map_err(Failure)? };
     let (status, answer) = hands.ask(*user, request).await?;
     match status {
-        200..300 => Ok(known_to(&answer)),
-        // Then there is nothing to show either.
-        404 => Ok(Secrecy::Open),
+        200..300 => Ok(Some(answer)),
+        404 => Ok(None),
         _ => Err(did_not_work(&answer)),
     }
+}
+
+/// Who sees something, if it says so.
+fn audience_of(one: &Value) -> Option<Audience> {
+    ["audience", "space"].iter().find_map(|name| one[*name].as_str()?.parse().ok())
 }
 
 /// Who may know an answer in which each thing says who sees it.
@@ -162,8 +203,7 @@ fn known_to(answer: &Value) -> Secrecy {
         Value::Array(all) => all.as_slice(),
         one => std::slice::from_ref(one),
     };
-    let audience = |one: &Value| ["audience", "space"].iter().find_map(|name| one[*name].as_str()?.parse().ok());
-    let audiences: Option<Vec<Audience>> = all.iter().map(audience).collect();
+    let audiences: Option<Vec<Audience>> = all.iter().map(audience_of).collect();
     audiences.map_or(Secrecy::Own, |all| all.into_iter().collect())
 }
 

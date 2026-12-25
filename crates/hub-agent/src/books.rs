@@ -101,6 +101,9 @@ pub struct Extras {
     /// What it changed, see [`hub_home::changes`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deed: Option<Uuid>,
+    /// What the person said yes to before it ran.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allowed: Option<String>,
 }
 
 impl Body {

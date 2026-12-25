@@ -4,7 +4,7 @@ use hub_protocol::ai::{AnswerWatch, Area, Schedule, Watch, When};
 use schemars::JsonSchema;
 use serde::Deserialize;
 
-use super::{Failure, Job, Output, Request, Sent, Work, cut, first_words, is_helper, screen};
+use super::{Failure, Job, Output, Request, Sent, Spot, Work, consent, cut, first_words, is_helper, screen};
 use crate::{
     account::WorksFor,
     books::Talk,
@@ -233,8 +233,22 @@ impl Job for SendMessage {
             Way::Chat(chat) => (chat.id, &chat.title),
             Way::Assistant(neighbour) => (neighbour.account, &neighbour.name),
         };
-        // To other homes always. At home, once there is something private that could slip in, or if they want to see it.
-        Ok((has_guests || work.is_private() || work.talk.asks_first).then(|| Request {
+        // To other homes always. At home, once there is something private that could slip in, if they want to see it, or if
+        // they have not asked for it.
+        let is_sure = has_guests || work.is_private() || work.talk.asks_first;
+        let is_own = !consent::of_the_talk(&work.account).is_open();
+        if !is_sure && is_own {
+            let to = match &way {
+                Way::Chat(_) => vec![],
+                Way::Assistant(neighbour) => vec![Spot::New(vec![neighbour.person])],
+            };
+            let what = format!("A message to {name}: {}", input.text);
+            let plan = consent::Plan { who: name, what: &what, is_question: input.answer.is_some() };
+            if consent::is_wanted(work, &to, &plan).await? {
+                return Ok(None);
+            }
+        }
+        Ok((is_sure || is_own).then(|| Request {
             keys: vec![format!("message:{id}:{name}")],
             question: format!("Send this to {name}?"),
             details: input.text.clone(),
@@ -324,6 +338,7 @@ async fn wait_for_answer(work: &Work, way: &Way, question: &str, answer: &Answer
         asks_first: false,
         model: None,
         project: None,
+        asked_in: None,
     };
     Ok(timer::create(&work.account, new, Some(work.talk.shown.id)).await?)
 }

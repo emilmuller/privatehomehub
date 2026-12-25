@@ -9,6 +9,7 @@ mod browser;
 mod calendar;
 mod commands;
 mod computer;
+pub mod consent;
 mod data;
 mod delegate;
 mod detail;
@@ -766,8 +767,9 @@ fn reaching_homes(is_private: bool, owners: &[String], seen_by: &[String], detai
     Some(Request { keys: vec![], question, details, can_always: false, always: None })
 }
 
-/// Writing where others read needs permission once the conversation knows something that not all of them may know. The
-/// question gets to know who they are.
+/// Writing where others read needs permission, unless whoever the AI works for has asked for it, see [`consent`]. Once the
+/// conversation knows something else that not all of them may know, it needs permission in any case. The question gets to
+/// know who they are.
 async fn sharing(
     work: &Work,
     to: &[Spot],
@@ -775,30 +777,45 @@ async fn sharing(
     details: String,
 ) -> Result<Option<Request>, Failure> {
     let account = &work.account;
-    let secrecy = work.secrecy();
+    let (knows_more, others) = news(work, to);
+    // Whoever may tell everyone at home here may also tell some of them.
+    if others.is_empty() || account.books.is_allowed(work.talk.shown.id, WRITE_HOME, false).await? {
+        return Ok(None);
+    }
+    let mut who = Vec::new();
+    for spot in &others {
+        who.push(spot.who(account).await?);
+    }
+    let who = listed(&who);
+    let question = question(&who);
+    if !knows_more {
+        let plan = consent::Plan { who: &who, what: &format!("{question}\n{details}"), is_question: false };
+        if consent::is_wanted(work, to, &plan).await? {
+            return Ok(None);
+        }
+    }
+    let keys = others.iter().map(|spot| spot.key(account)).collect();
+    Ok(Some(Request { keys, question, details, can_always: false, always: None }))
+}
+
+/// Those of these places where something from this conversation would be news to somebody. True if it knows more that they
+/// may not know than what was said and given to the AI here.
+fn news<'a>(work: &Work, to: &'a [Spot]) -> (bool, Vec<&'a Spot>) {
+    let account = &work.account;
     // What a chat knows is no secret at home when everybody who lives there is in it.
     let is_whole_home = account.chat().is_some_and(|chat| chat.is_whole_home());
-    let is_news = |spot: &&Spot| !(is_whole_home && **spot == Spot::HOME) && !spot.may_know(account, &secrecy);
-    let mut news: Vec<&Spot> = to.iter().filter(is_news).collect();
+    let without = |secrecy: &Secrecy| {
+        let is_news = |spot: &&Spot| !(is_whole_home && **spot == Spot::HOME) && !spot.may_know(account, secrecy);
+        to.iter().filter(is_news).collect::<Vec<_>>()
+    };
+    let known = without(&work.secrecy());
+    let knows_more = !known.is_empty();
+    let mut news = if knows_more { known } else { without(&consent::of_the_talk(account)) };
     if let Some(home) = news.iter().position(|spot| **spot == Spot::HOME) {
         // That is everyone.
         news = vec![news[home]];
     }
-    // Who may tell everyone at home here may also tell some of them.
-    if news.is_empty() || account.books.is_allowed(work.talk.shown.id, WRITE_HOME, false).await? {
-        return Ok(None);
-    }
-    let mut who = Vec::new();
-    for spot in &news {
-        who.push(spot.who(account).await?);
-    }
-    Ok(Some(Request {
-        keys: news.iter().map(|spot| spot.key(account)).collect(),
-        question: question(&listed(&who)),
-        details,
-        can_always: false,
-        always: None,
-    }))
+    (knows_more, news)
 }
 
 /// Shortens a text to what fits, and says so.

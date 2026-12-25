@@ -35,7 +35,7 @@ use crate::{
     show,
     standins::{self, Candidate, Turn},
     tasks, tidy,
-    tools::{self, AnswerFor, Failure, Work},
+    tools::{self, AnswerFor, Failure, Work, consent::SAID_NO},
     unasked::Back,
 };
 
@@ -48,6 +48,8 @@ const MOST_REPEATS: usize = 3;
 const STUCK: &str = "You have made exactly this call several times already with the same result. Do something else.";
 
 const LONGEST_RESULT: usize = 30_000;
+/// How much is kept of what somebody said yes to.
+const LONGEST_ALLOWED: usize = 1_500;
 
 const CALL_CUT_OFF: &str = "Your answer became too long while you were writing this call, so it did not run. Do it in \
                             smaller steps.";
@@ -911,7 +913,7 @@ impl Thread {
 
     async fn handle_call(&self, work: &Work, call: &StoredCall, speaks_up: bool) -> Result<()> {
         let books = &self.account.books;
-        let (mut pictures, mut changes, mut deed) = (vec![], vec![], None);
+        let (mut pictures, mut changes, mut deed, mut allowed) = (vec![], vec![], None, None);
         let result = match (call.state, &call.waits_for, &call.answer) {
             (CallState::Waiting, Some(waits_for), answer) => {
                 let answer = answer.clone().and_then(|answer| serde_json::from_value::<Answer>(answer).ok());
@@ -930,10 +932,11 @@ impl Thread {
                         }
                     }
                     (
-                        WaitsFor::Approval { .. },
+                        WaitsFor::Approval { question, details, .. },
                         Some(answer @ (Answer::AllowOnce | Answer::AllowInConversation | Answer::AllowAlways)),
                     ) => {
                         self.remember_permission(work, call, &answer).await?;
+                        allowed = Some(tools::cut(&format!("{question}\n{details}"), LONGEST_ALLOWED));
                         match self.perform(work, call, true).await? {
                             Some(result) => result,
                             None => return Ok(()),
@@ -952,6 +955,7 @@ impl Thread {
                         let said = match answer {
                             Some(Answer::AllowOnce) => {
                                 deed = Some(work.doer.deed);
+                                allowed = Some(tools::title(&call.call.name, &call.call.input));
                                 self.apply(work, call).await?
                             }
                             Some(Answer::Deny { text } | Answer::Text { text }) if !text.trim().is_empty() => {
@@ -972,7 +976,7 @@ impl Thread {
                         said.map(|said| format!("{said}\n{}", consequences(preview, true)).trim_end().to_owned())
                     }
                     (_, Some(Answer::Deny { text })) if !text.trim().is_empty() => {
-                        Err(Failure(format!("The person said no: {text}")))
+                        Err(Failure(format!("{SAID_NO}: {text}")))
                     }
                     (WaitsFor::Question { .. }, Some(Answer::Text { text })) => {
                         Ok(format!("The person answered: {text}"))
@@ -981,7 +985,7 @@ impl Thread {
                         Err(Failure(format!("The person did not allow it and wrote: {text}")))
                     }
                     (WaitsFor::Approval { .. }, Some(_)) => {
-                        Err(Failure("The person said no. Do not try to reach the same in another way.".into()))
+                        Err(Failure(format!("{SAID_NO}. Do not try to reach the same in another way.")))
                     }
                     (_, _) => {
                         Err(Failure("The person did not answer this but wrote something else, see below.".into()))
@@ -998,7 +1002,7 @@ impl Thread {
             },
         };
         let extras = work.extras_of(&call.call.id);
-        let extras = Extras { pictures, changes, deed: extras.deed.or(deed), ..extras };
+        let extras = Extras { pictures, changes, deed: extras.deed.or(deed), allowed, ..extras };
         let (output, failed) = match result {
             Ok(output) => (output, false),
             Err(failure) => (failure.0, true),
