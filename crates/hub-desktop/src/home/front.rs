@@ -300,10 +300,13 @@ fn meanwhile(shown: &HomePage, new: &HomePage) -> HomePage {
         })
         .collect();
     let is_new = |placed: &&HomePlaced| placed.urgent && things.iter().all(|there| there.thing != placed.thing);
-    let urgent: Vec<HomePlaced> = new.things.iter().filter(is_new).cloned().collect();
-    // The welcome stays at the top, and there is room beside it.
-    let first = things.iter().take_while(|placed| placed.thing.kind == HomeKind::Day).count();
-    things.splice(first..first, urgent);
+    // Only what is dangerous takes the whole width, above the welcome. Whatever else is urgent stands beside that.
+    let (above, beside): (Vec<HomePlaced>, Vec<HomePlaced>) =
+        new.things.iter().filter(is_new).cloned().partition(|placed| placed.size == HomeSize::Large);
+    let is_first = |placed: &&HomePlaced| placed.thing.kind == HomeKind::Day || placed.urgent;
+    let first = things.iter().take_while(is_first).count();
+    things.splice(first..first, beside);
+    things.splice(0..0, above);
     HomePage { things, others: new.others.clone(), automatic: new.automatic }
 }
 
@@ -374,6 +377,10 @@ mod tests {
         assert_eq!(now.things[2].size, Small);
         // It comes once.
         assert_eq!(kinds(&meanwhile(&now, &new)), [Day, Notice, Weather, Photo]);
+        let danger = HomePlaced { urgent: true, thing: HomeThing::new(Notice, "smoke"), ..placed(Notice, Large) };
+        let now = meanwhile(&now, &page(vec![danger.clone()], &[Day, Weather, Photo]));
+        assert_eq!(kinds(&now), [Notice, Day, Weather, Photo]);
+        assert_eq!(now.things[0], danger);
     }
 
     #[test]

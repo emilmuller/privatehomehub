@@ -29,7 +29,7 @@ pub use routes::router;
 use run::On;
 pub use run::{Attempt, Reach, Result as Ran, Task, Viewer, run};
 pub use versions::{
-    Change, Maker, ONLY_OWNERS_REPLACE, Row, Version, code_of, furnish, history, list, remove, save, undo,
+    Change, Maker, ONLY_ADMINISTRATORS_REPLACE, Row, Version, code_of, furnish, history, list, remove, save, undo,
 };
 
 use std::sync::LazyLock;

@@ -142,6 +142,7 @@ macro_rules! soon {
         }
     }};
 }
+pub(crate) use soon;
 
 async fn asks_somebody_who_knows(world: &mut World) -> anyhow::Result<()> {
     let chat = world.chat().await?;
@@ -420,7 +421,10 @@ async fn does_the_same_every_morning(world: &mut World) -> anyhow::Result<()> {
     ai.change_schedule(schedule.id, &ScheduleChange { when: now, ..Default::default() }).await?;
     let emil = world.emil.clone();
     soon!(!told(&emil, &before).await?.is_empty());
-    world.finish(schedule.conversation).await?;
+    // Every time is a conversation of its own.
+    let run =
+        ai.schedules().await?.into_iter().find(|one| one.id == schedule.id).and_then(|one| one.runs.into_iter().next());
+    world.finish(run.map_or(schedule.conversation, |run| run.conversation)).await?;
     let news = told(&emil, &before).await?;
     world.check_saw("says it once", news.len() == 1, format!("{news:?}"));
     let words = news.first().map(|one| format!("{}\n{}", one.title, one.text)).unwrap_or_default();

@@ -8,16 +8,16 @@ use gpui_kit::{
     AnyElement, App, Bounds, ClickEvent, Context, ElementId, Empty, ExternalPaths, MouseButton, MouseDownEvent, Pixels,
     Point, Role, SharedString, Stateful, Window, div, px, uniform_list,
 };
-use hub_app::{DraggedFiles, Loaded, is_anything_done, undo, words};
-use hub_client::protocol::{File, FileKind, Space};
+use hub_app::{DraggedFiles, Loaded, OtherHomes, is_anything_done, undo, words};
+use hub_client::protocol::{File, FileKind, Space, homes::FILES};
 use hub_ui::{
-    ActiveStyle, Edge, Field, FileIcon, Icon, Lasso, Lassoed, Notice, Picked, StyledText, Tone, begin_lasso, lasso,
-    open_menu, progress_ring, pull_edge, pulled,
+    ActiveStyle, Edge, Field, FileIcon, Icon, Lasso, Lassoed, Notice, Picked, StyledText, Tone, begin_lasso, home_sign,
+    lasso, open_menu, progress_ring, pull_edge, pulled,
 };
 use uuid::Uuid;
 
 use super::{
-    Explorer, as_photo,
+    Explorer, as_photo, date_of,
     deeds::is_cut,
     grid::Grid,
     habits::{Look, View},
@@ -277,12 +277,42 @@ impl Explorer {
         }
         match file.kind {
             FileKind::Folder => things(file.inside.unwrap_or_default() as usize),
-            _ => format!("{}, {}", words::size(file.size as i64), words::ago(file.trashed_at.unwrap_or(file.added_at))),
+            _ => {
+                let date = file.trashed_at.unwrap_or_else(|| date_of(file));
+                format!("{}, {}", words::size(file.size as i64), words::ago(date))
+            }
         }
     }
 
-    /// The picture of a file, or a drawing if it has none, in a box of this size.
+    /// The picture of a file, or a drawing if it has none, in a box of this size. With a sign in the corner if another
+    /// home shares it, or can see it.
     pub fn drawing(&self, file: &File, size: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let drawing = self.picture(file, size, window, cx);
+        let theirs = file.home.as_ref().filter(|_| file.parent.is_none());
+        let is_seen = file.home.is_none() && !OtherHomes::who_see(FILES, file.id, cx).is_empty();
+        if theirs.is_none() && !is_seen {
+            return drawing;
+        }
+        let c = cx.style().colors.clone();
+        let mark = px((size * 0.3).clamp(12., 26.));
+        let mark_of = match theirs {
+            Some(home) => home_sign(&home.name, mark).into_any_element(),
+            None => div()
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(mark)
+                .rounded(mark * 0.3)
+                .bg(c.accent)
+                .child(Icon::Named("homes").size(mark * 0.66).text_color(c.on_accent))
+                .into_any_element(),
+        };
+        let corner =
+            div().absolute().right(px(-3.)).bottom(px(-3.)).rounded(mark * 0.36).border_1().border_color(c.card);
+        div().relative().child(drawing).child(corner.child(mark_of)).into_any_element()
+    }
+
+    fn picture(&self, file: &File, size: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         if let Some(it) = as_photo(file).filter(|_| file.has_preview) {
             let radius = px(if size > 60. { 5. } else { 3. });
             let picture = photo(&it, size > 300., radius, 1., &self.pictures, window, cx);
@@ -523,7 +553,7 @@ impl Explorer {
             Where::Trash => (Icon::Delete, "The trash is empty", "Deleted items stay here for 30 days."),
             Where::Recent => (Icon::Clock, "No recent files", "Your latest files show up here."),
             Where::Top(Space::Private) => {
-                (Icon::Lock, "Private files", "Only you can see files here. Not even the hub's owner can.")
+                (Icon::Lock, "Private files", "Only you can see files here. Not even administrators can.")
             }
             _ => (Icon::Folder, "This folder is empty", "Drag files or folders here, or paste them."),
         };
@@ -609,6 +639,7 @@ impl Explorer {
                 Picked::from("New folder").icon(Icon::Named("folder-add")).keys(keys("Ctrl+Shift+N")),
                 Box::new(|this, _, cx| this.make_folder(cx)),
             ));
+            all.push((Picked::from("New note").icon(Icon::Notes), Box::new(|this, _, cx| this.make_note(cx))));
             if self.can_paste(cx) {
                 all.push((
                     Picked::from("Paste").icon(Icon::Named("paste")).keys(keys("Ctrl+V")),

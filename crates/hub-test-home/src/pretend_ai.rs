@@ -25,7 +25,7 @@ use hub_client::{
 };
 use serde_json::{Value, json};
 
-use crate::{coding, day, ideas, letters, mail, projects, wiki};
+use crate::{coding, day, ideas, letters, mail, projects, tasks, wiki};
 
 /// Where the model of a hub is. Always the same for one hub, because it remembers where its AI is. And another one for
 /// each hub, because two test homes that run side by side can be of different ages.
@@ -138,6 +138,7 @@ pub async fn move_in(owner: &Session) -> anyhow::Result<()> {
         ask(owner, question).await?;
     }
     projects::fill(owner).await?;
+    tasks::fill(owner).await?;
     change_the_app(owner).await
 }
 
@@ -313,6 +314,14 @@ fn decide(messages: &[Value]) -> Say {
     }
     if is_told("They want it. You can do everything") {
         return ideas::wanted(turn);
+    }
+    if is_told("Here you set up a task") {
+        return tasks::set_up(&question, turn);
+    }
+    if is_told("tasks here. Each time is a conversation of its own")
+        && let Some(say) = tasks::work(&question, turn)
+    {
+        return say;
     }
     if about("nobody is waiting for you now") {
         return Say { text: "There is nothing to change.", ..Say::default() };
@@ -511,8 +520,9 @@ fn shopping() -> Build {
             "create table if not exists shopping (id uuid primary key default uuidv7(), name text not null, bought \
              boolean not null default false)",
             "comment on table shopping is 'What the family has to buy.'",
-            "insert into shopping (name, bought) values ('Milk', false), ('Rye bread', false), ('Clementines', true), \
-             ('Light bulbs for the hall', false), ('Coffee', true)",
+            "insert into shopping (name, bought) select * from (values ('Milk', false), ('Rye bread', false), \
+             ('Clementines', true), ('Light bulbs for the hall', false), ('Coffee', true)) items \
+             where not exists (select from shopping)",
         ],
         screen: json!({
             "name": "Shopping", "place": "home", "icon": "basket", "why": "Things to buy",

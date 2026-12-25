@@ -37,6 +37,13 @@ pub enum FilesError {
     Picture(#[from] image::ImageError),
 }
 
+impl FilesError {
+    /// It may still come back from a backup.
+    pub(crate) fn is_missing(&self) -> bool {
+        matches!(self, Self::Storage(hub_blobs::Error::NotFound(_)))
+    }
+}
+
 impl From<NameError> for FilesError {
     fn from(error: NameError) -> Self {
         Self::BadRequest(format!("The name {error}"))
@@ -51,6 +58,9 @@ impl From<FilesError> for ApiError {
             FilesError::NotAllowed(why) => Self::new(ProblemCode::NotAllowed, why),
             FilesError::Conflict => Self::new(ProblemCode::Conflict, "Someone else changed it in the meantime"),
             FilesError::BadRequest(why) => Self::bad_request(why),
+            FilesError::Storage(Storage::NotFound(_)) => Self::refused(
+                "The hub can't find this file right now. If it was just restored from a backup, try again later.",
+            ),
             FilesError::Homes(error) => error.into(),
             FilesError::Talk(error) => error.into(),
             FilesError::Storage(error @ (Storage::Mismatch { .. } | Storage::WrongOffset { .. })) => {

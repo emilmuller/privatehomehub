@@ -20,8 +20,6 @@ fn main() -> Result<()> {
             "strong" => gpu.is_strong = true,
             "weak" => gpu.is_strong = false,
             "light" => look.light = true,
-            "skin" => look.soft = true,
-            "middle" => look.middle = true,
             "soft" => look.behind = Behind::Soft,
             "blurred" => look.behind = Behind::Blurred,
             "lamps" => look.behind = Behind::Scene(Scene::Lamps),

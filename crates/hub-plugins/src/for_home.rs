@@ -76,7 +76,8 @@ fn offer(devices: &[Device]) -> Option<Offer> {
     }
 
     let (worth, why) = match (&danger, minds.first(), rest.first()) {
-        (Some(danger), _, _) => (Worth::Urgent, danger.clone()),
+        // It is a notice, too, which nobody can overlook.
+        (Some(danger), _, _) => (Worth::Matters, danger.clone()),
         (None, Some(mind), _) => (Worth::Useful, mind.clone()),
         (None, None, Some(rest)) => (Worth::Usual, rest.clone()),
         _ => (Worth::Little, "Everything is off and closed".to_owned()),

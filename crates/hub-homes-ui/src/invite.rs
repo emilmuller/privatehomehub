@@ -5,13 +5,14 @@ use gpui_kit::{AnyElement, App, ClipboardItem, Context, SharedString, Window, di
 use hub_app::{Account, Loaded, failure, online, words::until};
 use hub_client::protocol::homes::{HomeInvitation, Homes, OtherHome};
 use hub_ui::{
-    ActiveStyle, Button, Copyable, Icon, Notice, StyledText, Tone, close_dialog, dialog_buttons, open_dialog, smooth,
+    ActiveStyle, Button, Copyable, Icon, Notice, StyledText, Tone, close_dialog, dialog_buttons, home_sign,
+    open_dialog, smooth,
 };
 use uuid::Uuid;
 
 use crate::{
     TOPICS,
-    look::{COMPARE, heading, numbers, sign, who_is_found},
+    look::{COMPARE, heading, numbers, who_is_found},
 };
 
 /// Makes an invitation, and stays until somebody uses it or whoever made it has better things to do.
@@ -191,7 +192,7 @@ pub fn connected(home: &OtherHome, ours: &str, cx: &App) -> AnyElement {
                 .items_center()
                 .gap(px(10.))
                 .py(px(10.))
-                .child(sign(&home.name, px(64.)))
+                .child(home_sign(&home.name, px(64.)))
                 .child(div().text_title(&style).text_center().child(format!("Connected with {}", home.name)))
                 .child(
                     div()

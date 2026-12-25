@@ -59,12 +59,13 @@ impl Table {
     pub fn by_rules(&self) -> Vec<Pick> {
         let before =
             |offer: &Offer| self.last.picks.iter().position(|pick| pick.key == offer.key()).unwrap_or(usize::MAX);
-        let is_wanted = |offer: &&Offer| self.wish(offer).show != Some(false);
+        // What is dangerous has its place already, see `settle`.
+        let is_wanted = |offer: &&Offer| self.wish(offer).show != Some(false) && offer.worth < Worth::Danger;
         let mut offers: Vec<&Offer> = self.offers.iter().filter(|offer| !offer.is_behind()).filter(is_wanted).collect();
         // The day itself is what people begin with. What cannot wait stands right beside it.
         let worth = |offer: &Offer| match offer.worth {
             _ if offer.thing.kind == HomeKind::Day => 0,
-            Worth::Urgent => 1,
+            Worth::Danger | Worth::Urgent => 1,
             Worth::Matters => 2,
             Worth::Useful => 3,
             Worth::Usual => 4,
@@ -108,7 +109,8 @@ impl Table {
         }
         let is_news = |offer: &&Offer| self.last.worth.get(&offer.key()).is_none_or(|worth| offer.worth > *worth);
         let is_there = |offer: &&Offer| self.last.picks.iter().any(|pick| pick.key == offer.key());
-        let news = self.offers.iter().filter(|offer| offer.worth > Worth::Usual && !offer.is_behind());
+        let is_open = |offer: &&Offer| offer.worth > Worth::Usual && offer.worth < Worth::Danger;
+        let news = self.offers.iter().filter(is_open).filter(|offer| !offer.is_behind());
         let news = news.filter(is_news).filter(|offer| !is_there(offer));
         let (first, last): (Vec<&Offer>, Vec<&Offer>) = news.partition(|offer| offer.worth > Worth::Useful);
         let kept = self.last.picks.iter().map(|pick| {
@@ -141,10 +143,11 @@ impl Table {
                 sizes: offer.sizes.to_vec(),
                 why: if why.is_empty() { offer.why.clone() } else { why.into() },
                 by,
-                urgent: offer.worth == Worth::Urgent,
+                urgent: offer.worth >= Worth::Urgent,
                 wish,
             }
         };
+        let dangers: Vec<&Offer> = left.extract_if(.., |offer| offer.worth == Worth::Danger).collect();
         for pick in picks {
             let Some(at) = left.iter().position(|offer| offer.key() == pick.key) else { continue };
             if self.wish(left[at]).show == Some(false) {
@@ -186,6 +189,7 @@ impl Table {
         // Only one can be behind the others. What somebody chose by hand wins.
         let by_hand = behind.iter().position(|placed| placed.wish.show == Some(true)).unwrap_or(0);
         front.extend(behind.into_iter().nth(by_hand));
+        front.splice(0..0, dangers.into_iter().map(|offer| place(offer, None, "", ChosenBy::Rules)));
 
         let others = rest.into_iter().map(|offer| HomeOther {
             thing: offer.thing.clone(),

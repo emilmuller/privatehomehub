@@ -7,8 +7,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyWindowHandle, App, Global, Task, WeakEntity, Window, WindowOptions, px, size};
 use hub_app::{
     Account, Destination, Goal, Section, SignedOut, Things, Ways, app_id, begin_to_use, close_own_windows,
-    follow_arrangement, keep_in, keep_windows_for_later, online, own_section, reopen_windows, show, show_and,
-    show_window, shown_in, usual_place,
+    follow_arrangement, keep_in, keep_windows_for_later, online, open::ShowText, own_section, reopen_windows, show,
+    show_and, show_window, shown_in, usual_place,
 };
 use hub_screens_ui::{Screens, Whereabouts, section_thing};
 use hub_ui::close_dialogs;
@@ -51,6 +51,7 @@ pub fn init(cx: &mut App) {
     cx.set_global(Desk::default());
     cx.set_global(Things(sections::thing));
     cx.set_global(Ways(sections::way));
+    cx.set_global(ShowText(hub_files_ui::show_sent));
     cx.observe_global::<Destination>(|cx| {
         // Taking it is a change too, which leads here once more.
         if cx.global::<Destination>().0.is_none() {
@@ -286,6 +287,7 @@ fn start_sections(cx: &mut App) {
             start(cx);
         }
     }
+    hub_day_ui::tell_what_cannot_wait(show_home, cx);
     follow_arrangement(cx);
     Screens::all(cx);
     menus::fill(cx);

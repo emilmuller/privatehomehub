@@ -4,7 +4,7 @@ use anyhow::Context;
 
 use hub_client::{
     Error, Hub, SavedSession, Session, SignUp,
-    protocol::{HubLink, Person},
+    protocol::{HubLink, Person, Role},
 };
 use jiff::civil::{Date, date};
 
@@ -14,6 +14,7 @@ pub const PASSWORD: &str = "123";
 pub struct Family {
     /// Owns the hub.
     pub bob: Session,
+    /// Takes care of it as well.
     pub alice: Session,
     /// Their daughter.
     pub emma: Session,
@@ -47,6 +48,7 @@ impl Family {
         // Somebody has to take him where he has to be. Rose is only asked when they both cannot.
         let parents = [family.bob.me().await?.person.id, family.alice.me().await?.person.id];
         family.bob.look_after(family.leo.id, parents.into()).await?;
+        family.bob.change_role(parents[1], Role::Administrator).await?;
         Ok(family)
     }
 

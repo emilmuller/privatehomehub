@@ -205,6 +205,9 @@ pub struct Item {
     pub at: Timestamp,
     pub from: Address,
     pub what: What,
+    /// Said before, to a hub that has lost it since.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub again: bool,
 }
 
 #[cfg(test)]

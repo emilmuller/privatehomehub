@@ -3,7 +3,7 @@
 
 use gpui_kit::{Context, SharedString};
 use hub_app::words::many;
-use hub_client::protocol::house::{Command, Device, DeviceKind};
+use hub_client::protocol::house::{Command, Danger, Device, DeviceKind};
 use hub_ui::Icon;
 use uuid::Uuid;
 
@@ -60,17 +60,15 @@ pub fn notes(all: &[Device]) -> Vec<Note> {
     };
     let mut notes = Vec::new();
 
-    for device in all.iter().filter(|device| device.reachable && is_on(device)) {
-        let (icon, words) = match (device.kind, device.what.as_deref()) {
-            (DeviceKind::Sensor, Some("smoke")) => ("fire", "Smoke"),
-            (DeviceKind::Sensor, Some("gas")) => ("fire", "Gas"),
-            (DeviceKind::Sensor, Some("carbon_monoxide")) => ("fire", "Carbon monoxide"),
-            (DeviceKind::Sensor, Some("moisture")) => ("water", "Water"),
-            (DeviceKind::Alarm, _) if device.state.as_deref() == Some("triggered") => ("alarm", "Alarm"),
-            _ => continue,
+    for device in all {
+        let Some(danger) = device.danger() else { continue };
+        let icon = match danger {
+            Danger::Smoke | Danger::Gas | Danger::CarbonMonoxide => "fire",
+            Danger::Water => "water",
+            Danger::Alarm => "alarm",
         };
         let place = device.room.as_ref().unwrap_or(&device.name);
-        notes.push(note(Weight::Danger, icon, format!("{words}: {place}"), &[device]));
+        notes.push(note(Weight::Danger, icon, format!("{}: {place}", danger.words()), &[device]));
     }
 
     let unlocked = find(&|device| device.kind == DeviceKind::Lock && is_on(device));

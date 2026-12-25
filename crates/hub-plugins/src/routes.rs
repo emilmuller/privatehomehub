@@ -8,7 +8,7 @@ use hub_protocol::{
     house::{ChangeDevice, Device, UseDevice},
     plugins::{BuildPlugin, ChangePlugin, NewPlugin, PluginProgram, Plugins as List, Step},
 };
-use hub_web::{ApiError, Body, Gate, Owner, SignedIn};
+use hub_web::{Administrator, ApiError, Body, Gate, SignedIn};
 use uuid::Uuid;
 
 use crate::{Plugins, PluginsError};
@@ -65,32 +65,36 @@ async fn use_device(
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn list(State(plugins): State<Plugins>, _: Owner) -> Reply<List> {
+async fn list(State(plugins): State<Plugins>, _: Administrator) -> Reply<List> {
     Ok(Json(plugins.list().await))
 }
 
-async fn add(State(plugins): State<Plugins>, me: Owner, Body(new): Body<NewPlugin>) -> Reply<Step> {
+async fn add(State(plugins): State<Plugins>, me: Administrator, Body(new): Body<NewPlugin>) -> Reply<Step> {
     Ok(Json(plugins.add(me.0.user_id, new).await?))
 }
 
-async fn build(State(plugins): State<Plugins>, me: Owner, Body(new): Body<BuildPlugin>) -> Reply<Step> {
+async fn build(State(plugins): State<Plugins>, me: Administrator, Body(new): Body<BuildPlugin>) -> Reply<Step> {
     Ok(Json(plugins.build(me.0.user_id, new).await?))
 }
 
 async fn change(
     State(plugins): State<Plugins>,
-    _: Owner,
+    _: Administrator,
     Path(id): Path<Uuid>,
     Body(change): Body<ChangePlugin>,
 ) -> Reply<Step> {
     Ok(Json(plugins.change(id, change).await?))
 }
 
-async fn remove(State(plugins): State<Plugins>, _: Owner, Path(id): Path<Uuid>) -> Result<StatusCode, ApiError> {
+async fn remove(
+    State(plugins): State<Plugins>,
+    _: Administrator,
+    Path(id): Path<Uuid>,
+) -> Result<StatusCode, ApiError> {
     plugins.remove(id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn program(State(plugins): State<Plugins>, _: Owner, Path(id): Path<Uuid>) -> Reply<PluginProgram> {
+async fn program(State(plugins): State<Plugins>, _: Administrator, Path(id): Path<Uuid>) -> Reply<PluginProgram> {
     Ok(Json(plugins.program(id).await?))
 }

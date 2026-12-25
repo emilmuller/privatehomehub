@@ -3,6 +3,7 @@ use std::{collections::HashSet, path::Path};
 use bytes::Bytes;
 use futures::{StreamExt, TryStreamExt};
 use hub_blobs::*;
+use hub_pretend_storage::Storage;
 
 const DAY: u64 = 86_400;
 
@@ -87,8 +88,7 @@ async fn private_files_stay_private() {
     let b = main.put(&his, stream(&letter)).await.unwrap();
     // Nothing about the stored file shows that both have the same letter.
     assert_ne!(a.id, b.id);
-    let peek = main.read(&a.id, &his, 0..u64::MAX).await.unwrap();
-    assert!(collect(peek).await.is_err());
+    assert!(main.read(&a.id, &his, 0..u64::MAX).await.is_err());
     let name = a.id.to_string();
     let raw = std::fs::read(dir.path().join("main/blobs").join(&name[..2]).join(name)).unwrap();
     assert!(!raw.windows(10).any(|w| w == b"Dear diary"));
@@ -156,7 +156,7 @@ async fn archive_story(place: &PlaceConfig, dir: &Path) {
     catalogue.get("2027-01-01", &names).await.unwrap();
     assert_eq!(std::fs::read(&names).unwrap(), b"names and albums");
     let wrong = Catalogue::open(place, private.clone()).await.unwrap().get("2027-01-01", &names).await;
-    assert!(matches!(wrong, Err(Error::Unsealable)));
+    assert!(matches!(wrong, Err(Error::WrongKey)));
 
     let new = store(dir, "new home").await;
     let one = archive.plan_restore([candidates[4].id, candidates[9].id]);
@@ -196,35 +196,38 @@ async fn archive_in_a_folder() {
     archive_story(&folder(&dir.path().join("archive")), dir.path()).await;
 }
 
-/// Needs an S3 simulator, for example `moto_server -p 5555` with a bucket named `hub`:
-/// `HUB_TEST_S3=http://127.0.0.1:5555 cargo test -p hub-blobs -- --ignored`
-fn simulator(prefix: &str, storage_class: Option<&str>) -> S3 {
-    S3 {
-        endpoint: Some(std::env::var("HUB_TEST_S3").expect("HUB_TEST_S3 is the address of the simulator")),
-        region: "us-east-1".into(),
-        bucket: "hub".into(),
-        prefix: prefix.into(),
-        access_key_id: "test".into(),
-        secret_access_key: Secret::new("test"),
-        storage_class: storage_class.map(Into::into),
-    }
-}
-
 #[tokio::test]
-#[ignore = "needs an S3 simulator"]
 async fn archive_in_deep_archive() {
     let dir = tempfile::tempdir().unwrap();
-    archive_story(&PlaceConfig::S3(simulator("deep archive", Some("DEEP_ARCHIVE"))), dir.path()).await;
+    let service = Storage::start().await.unwrap();
+    archive_story(&service.s3("deep archive", Some("DEEP_ARCHIVE")), dir.path()).await;
+    assert_eq!(service.readable(&["names and albums", "password"]), [""; 0]);
 }
 
 #[tokio::test]
-#[ignore = "needs an S3 simulator"]
 async fn main_storage_on_s3() {
-    let dir = tempfile::tempdir().unwrap();
-    let frozen = PlaceConfig::S3(simulator("main", Some("DEEP_ARCHIVE")));
-    assert!(matches!(Store::open(&frozen, dir.path()).await, Err(Error::TooSlow)));
+    let service = Storage::start().await.unwrap();
+    let frozen = service.s3("main", Some("DEEP_ARCHIVE"));
+    assert!(matches!(Store::open(&frozen, "scratch").await, Err(Error::TooSlow)));
+    main_storage_story(&service.s3("main", None)).await;
+    assert_eq!(service.readable(&["password"]), [""; 0]);
+}
 
-    let cloud = Store::open(&PlaceConfig::S3(simulator("main", None)), dir.path().join("scratch")).await.unwrap();
+#[tokio::test]
+async fn main_storage_on_web_dav() {
+    let service = Storage::start().await.unwrap();
+    main_storage_story(&service.web_dav("main folder")).await;
+    let dir = tempfile::tempdir().unwrap();
+    moving_story(&service.web_dav("moving"), dir.path()).await;
+    let dir = tempfile::tempdir().unwrap();
+    archive_story(&service.web_dav("archive"), dir.path()).await;
+    assert!(!service.files().keys().any(|name| name.contains(".partial")));
+    assert_eq!(service.readable(&["password"]), [""; 0]);
+}
+
+async fn main_storage_story(place: &PlaceConfig) {
+    let dir = tempfile::tempdir().unwrap();
+    let cloud = Store::open(place, dir.path().join("scratch")).await.unwrap();
     let home = store(dir.path(), "home").await;
     let key = Key::generate().unwrap();
     // Large enough to be sent in several pieces.
@@ -235,6 +238,14 @@ async fn main_storage_on_s3() {
     assert_eq!(cloud.check(&id).await.unwrap(), Health::Good);
     let middle = cloud.read(&id, &key, 30_000_000..30_100_000).await.unwrap();
     assert_eq!(collect(middle).await.unwrap(), data[30_000_000..30_100_000]);
+
+    // What is damaged at home does not get there, however large it is.
+    for len in [200_000, 40_000_000] {
+        let id = home.put(&key, stream(&bytes(4, len))).await.unwrap().id;
+        damage(&dir.path().join("home"), &id);
+        assert!(matches!(cloud.copy_from(&home, &id).await, Err(Error::Mismatch { .. })));
+        assert!(!cloud.contains(&id).await.unwrap());
+    }
 
     let direct = cloud.put(&key, stream(&data[..1000])).await.unwrap();
     assert_eq!(collect(cloud.read(&direct.id, &key, 0..u64::MAX).await.unwrap()).await.unwrap(), data[..1000]);
@@ -317,8 +328,8 @@ async fn moving_to_another_disk() {
 }
 
 #[tokio::test]
-#[ignore = "needs an S3 simulator"]
 async fn moving_to_s3() {
     let dir = tempfile::tempdir().unwrap();
-    moving_story(&PlaceConfig::S3(simulator("moving", None)), dir.path()).await;
+    let service = Storage::start().await.unwrap();
+    moving_story(&service.s3("moving", None), dir.path()).await;
 }

@@ -140,6 +140,7 @@ impl Account {
 
     /// Goes on with what was not finished when the hub was switched off.
     pub async fn resume(self: &Arc<Self>) -> sqlx::Result<()> {
+        self.books.note_restore(&self.hub.era).await?;
         let open: Vec<Uuid> = sqlx::query_scalar(
             "select conversation_id from runs where state = 'working'
              union select conversation_id from inbox where not quiet
@@ -348,6 +349,10 @@ impl Account {
     pub fn schedules_changed(&self) {
         self.schedules_changed.notify_one();
         self.emit(AiEvent::SchedulesChanged);
+    }
+
+    pub fn is_of(&self, somebody: Uuid) -> bool {
+        matches!(self.works_for, WorksFor::Person { user, .. } if user == somebody)
     }
 
     /// Whose shelf in the search has what this account keeps.

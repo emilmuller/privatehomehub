@@ -1,0 +1,110 @@
+//! Copies everything that belongs to somebody out of the hub, into a folder with files that other programs can open.
+//!
+//! - `files` are the photos, videos and files, in the same folders as in Explorer.
+//! - `texts` are the calendars, the wiki and what was said with the assistant.
+//! - `chats` are the messages. Only the app can read those, so all of this runs there and not on the hub.
+//!
+//! `hub-import` reads the photos, calendars and chats again, so somebody can take them to a hub of their own.
+//!
+//! What is complete from an earlier try stays. So an export that was interrupted goes on where it was.
+
+mod chats;
+mod files;
+mod names;
+mod texts;
+
+use std::{path::PathBuf, sync::Arc};
+
+use hub_client::{Error, Session, messenger::ChatView};
+
+use names::Names;
+
+/// What to copy, and where to.
+#[derive(Debug, Clone)]
+pub struct Wanted {
+    /// It is made if it is not there.
+    pub folder: PathBuf,
+    /// Also what everyone at home shares, and not only what is private to this person.
+    pub shared: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Part {
+    Calendars,
+    Wiki,
+    Assistant,
+    Messages,
+    Files,
+}
+
+/// How far a part is: the files in bytes, everything else in pieces.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Progress {
+    pub part: Part,
+    pub done: u64,
+    pub all: u64,
+}
+
+/// What came out of it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Outcome {
+    /// How many files there are now, of all kinds.
+    pub files: usize,
+    /// Those that could not be copied, by the name they have in the folder. Another try may help.
+    pub left_out: Vec<String>,
+}
+
+struct Export<'a> {
+    session: &'a Session,
+    wanted: &'a Wanted,
+    tell: &'a (dyn Fn(Progress) + Send + Sync),
+    outcome: Outcome,
+}
+
+/// Copies everything. `chats` are the messages that this device knows.
+pub async fn export(
+    session: &Session,
+    chats: &[Arc<ChatView>],
+    wanted: &Wanted,
+    tell: impl Fn(Progress) + Send + Sync,
+) -> Result<Outcome, Error> {
+    let mut export = Export { session, wanted, tell: &tell, outcome: Outcome::default() };
+    let mut tops = Names::default();
+    tokio::fs::create_dir_all(&wanted.folder).await.map_err(disk)?;
+    export.calendars(&wanted.folder.join(tops.folder("Calendars"))).await?;
+    export.wiki(&wanted.folder.join(tops.folder("Wiki"))).await?;
+    export.assistant(&wanted.folder.join(tops.folder("Assistant"))).await?;
+    export.messages(chats, &wanted.folder.join(tops.folder("Messages"))).await?;
+    export.files(&wanted.folder).await?;
+    Ok(export.outcome)
+}
+
+impl Export<'_> {
+    fn tell(&self, part: Part, done: usize, all: usize) {
+        (self.tell)(Progress { part, done: done as u64, all: all as u64 });
+    }
+
+    /// A text of its own. The folders around it are made if they are not there.
+    async fn write(&mut self, to: PathBuf, content: impl AsRef<[u8]>) -> Result<(), Error> {
+        if let Some(folder) = to.parent() {
+            tokio::fs::create_dir_all(folder).await.map_err(disk)?;
+        }
+        tokio::fs::write(to, content).await.map_err(disk)?;
+        self.outcome.files += 1;
+        Ok(())
+    }
+
+    /// Something went wrong with a single file. The others may still work, unless the disk or the hub is gone.
+    fn leave_out(&mut self, name: String, error: Error) -> Result<(), Error> {
+        if error.is_signed_out() || !matches!(error, Error::Refused(_) | Error::Protocol) {
+            return Err(error);
+        }
+        tracing::warn!("A file was left out of the export: {error}");
+        self.outcome.left_out.push(name);
+        Ok(())
+    }
+}
+
+fn disk(error: std::io::Error) -> Error {
+    Error::Disk(error.into())
+}

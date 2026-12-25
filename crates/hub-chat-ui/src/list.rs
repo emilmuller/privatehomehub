@@ -112,7 +112,7 @@ impl Page {
     pub(crate) fn list(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Side {
         let field = self.find_field(window, cx);
         let words = self.list.words(cx);
-        let running = self.jobs(cx).read(cx).running();
+        let running = self.jobs(cx).read(cx).running(cx);
         let lines = if words.is_empty() { self.all_lines(cx) } else { self.found_lines(&words, cx) };
         let style = cx.style();
         let c = style.colors.clone();

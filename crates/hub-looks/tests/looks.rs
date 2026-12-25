@@ -25,8 +25,7 @@ fn paint_all(gpu: Gpu) {
 
     let behind = [Behind::Room, Behind::Soft, Behind::Blurred, Behind::Picture(own.clone())];
     let behind = behind.into_iter().chain(Scene::ALL.map(Behind::Scene));
-    let looks = behind
-        .flat_map(|behind| [false, true].map(|on| Look { behind: behind.clone(), light: on, soft: on, middle: on }));
+    let looks = behind.flat_map(|behind| [false, true].map(|light| Look { behind: behind.clone(), light }));
     for look in looks {
         let gpu = studio.gpu();
         let (from, onto) = (gpu.take(&room, FORMAT), gpu.canvas(room.dimensions(), FORMAT));

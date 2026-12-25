@@ -100,9 +100,12 @@ impl Files {
         Ok(())
     }
 
-    /// Deletes the album. The photos stay.
+    /// Deletes the album. The photos stay. One of another home only disappears here.
     pub async fn delete_album(&self, viewer: &Viewer, album: Uuid) -> Result<()> {
-        self.album_audience(viewer, album).await?;
+        match self.album_audience(viewer, album).await {
+            Err(FilesError::NotFound) => return self.hide_album(album).await,
+            audience => audience?,
+        };
         sqlx::query("delete from albums where id = $1").bind(album).execute(&self.0.pool).await?;
         self.home_changed();
         Ok(())
@@ -142,7 +145,7 @@ impl Files {
     }
 
     pub async fn add_to_album(&self, viewer: &Viewer, album: Uuid, item: Uuid) -> Result<()> {
-        let audience = self.album_audience(viewer, album).await?;
+        let audience = self.album_audience(viewer, album).await;
         let item = self.item(viewer, item).await?;
         if item.kind == "folder" {
             return Err(FilesError::BadRequest("Albums can only contain photos and videos, not folders".into()));
@@ -150,6 +153,10 @@ impl Files {
         if item.kind == "enclosed" {
             return Err(FilesError::BadRequest("This is part of a document. Copy it to Photos first".into()));
         }
+        let audience = match audience {
+            Err(FilesError::NotFound) => return self.add_to_album_elsewhere(viewer, album, &item).await,
+            audience => audience?,
+        };
         if item.audience != audience {
             // Quietly sharing a private photo would be the worst possible surprise.
             return Err(FilesError::BadRequest("Share the photo with everyone at home first".into()));
@@ -168,7 +175,10 @@ impl Files {
     }
 
     pub async fn remove_from_album(&self, viewer: &Viewer, album: Uuid, item: Uuid) -> Result<()> {
-        self.album_audience(viewer, album).await?;
+        match self.album_audience(viewer, album).await {
+            Err(FilesError::NotFound) => return self.remove_from_album_elsewhere(album, item).await,
+            audience => audience?,
+        };
         // The hub does not put it there again.
         sqlx::query(
             "with gone as (delete from album_items where album = $1 and item = $2 returning album, item)

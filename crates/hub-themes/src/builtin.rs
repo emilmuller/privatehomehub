@@ -96,7 +96,7 @@ fn theme(
 }
 
 /// One where nothing moves yet.
-const STILL: Photo = Photo { name: "", focus: [0.5; 2], air: None, moves: None, lamps: 0., snows: false };
+const STILL: Photo = Photo { name: "", focus: [0.5; 2], air: None, moves: None, lamps: 0., snow: 0. };
 
 /// A lake in Iceland, with somebody who looks up.
 const NORTHERN_LIGHTS: Photo = Photo {
@@ -107,7 +107,7 @@ const NORTHERN_LIGHTS: Photo = Photo {
     ..STILL
 };
 
-const WINTER: Photo = Photo { name: "winter", focus: [0.68, 0.50], air: Some(Air::Clouds), ..STILL };
+const WINTER: Photo = Photo { name: "winter", focus: [0.68, 0.50], air: Some(Air::Clouds), snow: 0.55, ..STILL };
 
 /// The low sun shines through the twigs, and flickers with them.
 const SPRING: Photo = Photo { name: "spring", focus: [0.58, 0.34], moves: Some(Moves::Leaves), lamps: 0.12, ..STILL };
@@ -125,7 +125,7 @@ const AUTUMN: Photo =
     Photo { name: "autumn", focus: [0.60, 0.42], air: Some(Air::Mist), moves: Some(Moves::Leaves), ..STILL };
 
 const CHRISTMAS: Photo =
-    Photo { name: "christmas", focus: [0.67, 0.57], air: Some(Air::Mist), lamps: 0.22, snows: true, ..STILL };
+    Photo { name: "christmas", focus: [0.67, 0.57], air: Some(Air::Mist), lamps: 0.22, snow: 1., ..STILL };
 
 /// The City Palace in Udaipur, in Rajasthan, across Lake Pichola.
 const DIWALI: Photo = Photo {

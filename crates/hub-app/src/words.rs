@@ -8,7 +8,7 @@ pub fn explain(error: &Error) -> SharedString {
     match error {
         Error::Unreachable => {
             "Can't connect to your hub. Check that it's turned on and that this device is online. If you're not at \
-             home, the hub's owner has to turn on remote access."
+             home, an administrator has to turn on remote access."
         }
         Error::NotTheHub => {
             "Blocked: this isn't the hub you signed in to. If someone reinstalled the hub, ask them for a new link."
@@ -41,7 +41,7 @@ pub fn explain(error: &Error) -> SharedString {
             ProblemCode::UsernameTaken => "This username is taken. Choose another one.",
             ProblemCode::SignedOut => "You've been signed out on this device. Sign in again.",
             // The hub says why, in words for people.
-            ProblemCode::NotAllowed | ProblemCode::BadRequest => {
+            ProblemCode::NotAllowed | ProblemCode::BadRequest | ProblemCode::WrongKey => {
                 let why = capital(problem.title.trim_end_matches('.'));
                 return format!("{why}.").into();
             }

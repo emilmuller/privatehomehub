@@ -60,8 +60,10 @@ pub enum Weight {
     Note,
     /// Something goes wrong if nobody does anything.
     Matters,
-    /// And it does so soon.
+    /// And it does so soon. From here on, the apps also show it as a notification of the system.
     Urgent,
+    /// Somebody may get hurt, or the house damaged. Everyone hears of it at once, and nobody can turn that off.
+    Danger,
 }
 
 /// Anything that an app can open.
@@ -92,6 +94,10 @@ pub enum ThingKind {
     /// A conversation between people.
     Conversation,
     Weather,
+    /// The devices of the house. The id is the one of a device.
+    House,
+    /// Where the files of the hub are, and the copies of everything. It has no id.
+    Backups,
     /// Something that a later hub knows about.
     #[serde(other)]
     Other,

@@ -83,6 +83,15 @@ struct Written {
     came: SharedString,
 }
 
+const SAYS_COPIED: Duration = Duration::from_secs(2);
+
+#[derive(Debug, Clone, PartialEq)]
+enum Copied {
+    Answer(usize),
+    /// Of the step with this call.
+    Output(SharedString),
+}
+
 pub struct Transcript {
     within: Option<InChat>,
     /// The steps that somebody looked into, by their calls. Only [`InChat`], where answers come without them.
@@ -117,7 +126,8 @@ pub struct Transcript {
     opened: HashSet<Fold>,
     /// The row that is opening or closing, and since when.
     folding: Option<(usize, Instant)>,
-    copied: Option<(usize, Instant)>,
+    /// The answer or the output that was copied last.
+    copied: Option<(Copied, Instant)>,
     /// Something that was found and should come into view once it is loaded.
     wanted: Option<Uuid>,
     /// The row that was found, lit up for a moment.
@@ -184,6 +194,7 @@ impl Transcript {
             model: None,
             project: project.map(|project| project.id),
             computer: project.and_then(|project| project.computer.clone()),
+            task: None,
             archived: false,
             created_at: now,
             updated_at: now,
@@ -833,21 +844,14 @@ impl Transcript {
             .text_size(look::text_size(&style))
             .line_height(look::line_height(&style))
             .text_color(style.colors.text);
-        let copied = self.copied.is_some_and(|(copied, at)| copied == number && at.elapsed().as_secs() < 2);
+        let copied = self.is_copied(&Copied::Answer(number));
         let copy = Button::icon_only(
             ("copy", number),
             if copied { Icon::Check } else { Icon::Copy },
             if copied { "Copied" } else { "Copy" },
         )
         .on_click(cx.listener(move |this, _, _, cx| {
-            cx.write_to_clipboard(ClipboardItem::new_string(text.to_string()));
-            this.copied = Some((number, Instant::now()));
-            cx.notify();
-            cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(std::time::Duration::from_secs(2)).await;
-                this.update(cx, |_, cx| cx.notify())
-            })
-            .detach();
+            this.copy(&text, Copied::Answer(number), cx);
         }));
         let group = SharedString::from(format!("answer-{}-{number}", cx.entity_id()));
         let corners = bubble::corners(Side::Ai, shape.opens, shape.closes);
@@ -987,11 +991,19 @@ impl Transcript {
         );
         let front = if running.is_some() {
             AssistantIcon::new(("work-light", number), px(16.)).working(true).into_any_element()
-        } else if did().any(|step| step.state == StepState::Failed) {
+        } else if did().next_back().is_some_and(Step::has_failed) {
             Icon::Warning.size(px(16.)).text_color(c.waiting_text).into_any_element()
         } else {
             did().next_back().map_or(StepKind::Thinking, |step| step.kind).icon().size(px(16.)).into_any_element()
         };
+        // What went wrong on the way matters less once it goes on.
+        let failed = match (did().filter(|step| step.has_failed()).count(), did().count()) {
+            (0, _) => None,
+            (_, 1) => Some("Failed".into()),
+            (failed, _) => Some(format!("{failed} failed")),
+        };
+        let is_over = did().next_back().is_some_and(Step::has_failed);
+        let failed = failed.filter(|_| running.is_none()).map(|words| failure_note(words, is_over, cx));
         let (added, removed) = Changed::by(steps.iter()).lines();
         let live = awaited(steps)
             .map(|command| div().w_full().pl(px(26.)).pt(px(6.)).pb(px(6.)).child(terminal::live(&command, cx)));
@@ -1020,6 +1032,7 @@ impl Transcript {
             .child(front)
             .child(div().text_body(&style).text_color(c.text_secondary).truncate().child(words))
             .children(changes::counts(added, removed, cx))
+            .children(failed)
             .child(
                 svg()
                     .path("icons/chevron-right.svg")
@@ -1079,6 +1092,21 @@ impl Transcript {
         .detach();
     }
 
+    fn is_copied(&self, what: &Copied) -> bool {
+        self.copied.as_ref().is_some_and(|(copied, at)| copied == what && at.elapsed() < SAYS_COPIED)
+    }
+
+    fn copy(&mut self, text: &str, what: Copied, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
+        self.copied = Some((what, Instant::now()));
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SAYS_COPIED).await;
+            this.update(cx, |_, cx| cx.notify())
+        })
+        .detach();
+    }
+
     fn has_more(&self, step: &Step) -> bool {
         let is_known = !(step.input.is_empty() && step.output.is_empty() && step.changes.is_empty());
         // In a chat, what is behind a step comes when somebody wants to see it.
@@ -1106,11 +1134,24 @@ impl Transcript {
                 .child(div().flex().flex_col().gap(px(8.)).children(inside));
             div().flex().flex_col().gap(px(4.)).child(title).child(inside)
         };
-        let exactly = {
-            let step = step.clone();
-            Button::new(("exactly", place), "Show all")
+        let command = step.given["command"].as_str().filter(|_| step.kind == StepKind::Computer);
+        let is_all_there = command.is_some_and(|command| !terminal::is_cut(command, &step.output));
+        let exactly = if is_all_there {
+            let is_copied = self.is_copied(&Copied::Output(step.call.clone()));
+            let (call, output) = (step.call.clone(), step.output.clone());
+            let copy = Button::new(("copy-output", place), if is_copied { "Copied" } else { "Copy" })
+                .icon(if is_copied { Icon::Check } else { Icon::Copy })
                 .kind(Kind::Subtle)
-                .on_click(move |_, window, cx| exactly::open(&step, window, cx))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.copy(&output, Copied::Output(call.clone()), cx);
+                }));
+            (!step.output.trim().is_empty()).then_some(copy)
+        } else {
+            let step = step.clone();
+            let all = Button::new(("exactly", place), "Show all")
+                .kind(Kind::Subtle)
+                .on_click(move |_, window, cx| exactly::open(&step, window, cx));
+            Some(all)
         };
         let helper = (step.kind == StepKind::Helper && !step.call.is_empty() && self.id.is_some()).then(|| {
             let (call, title) = (step.call.clone(), step.title.clone());
@@ -1119,7 +1160,6 @@ impl Transcript {
             )
         });
         let mut parts: Vec<AnyElement> = Vec::new();
-        let command = step.given["command"].as_str().filter(|_| step.kind == StepKind::Computer);
         match command {
             Some(_) if step.state == StepState::Running => {}
             Some(command) => parts.push(terminal::done(command, &step.output, cx).into_any_element()),
@@ -1152,7 +1192,7 @@ impl Transcript {
             let lines = lines.as_ref().map(|lines| lines.draw(window, cx));
             parts.push(div().flex().flex_col().gap(px(4.)).children(name).children(lines).into_any_element());
         }
-        let links = div().flex().ml(px(-8.)).child(exactly).children(helper);
+        let links = div().flex().ml(px(-8.)).children(exactly).children(helper);
         Some(div().flex().flex_col().gap(px(6.)).children(parts).child(links))
     }
 
@@ -1161,7 +1201,7 @@ impl Transcript {
         if let Some(known) = self.written.get(&step.call).filter(|known| known.came == step.output) {
             return known.clone();
         }
-        let mut given = Given::of(&step.given);
+        let mut given = Given::of(step);
         given.codes = given.codes.into_iter().map(|(name, code)| (name, code.shortened())).collect();
         let is_there = !step.output.trim().is_empty();
         let output = is_there.then(|| Code::output(&step.given, &step.output).shortened());
@@ -1231,6 +1271,7 @@ impl Transcript {
             .text_color(c.text_secondary)
             .child(step.words())
             .children(changes::counts(added, removed, cx))
+            .children(step.has_failed().then(|| failure_note("Failed".into(), true, cx)))
             .when(has_more, |this| {
                 this.hover(|this| this.text_color(c.text)).on_click({
                     let call = step.call.clone();
@@ -1320,7 +1361,10 @@ impl Transcript {
                             .gap(px(8.))
                             .child(button("once", "Allow".into(), Answer::AllowOnce).primary())
                             .when(can_repeat, |this| {
-                                this.child(button("here", "Allow in this chat".into(), Answer::AllowInConversation))
+                                // Each time that a task does its work is a chat of its own.
+                                let is_task = self.conversation().is_some_and(|chat| chat.task.is_some());
+                                let words = if is_task { "Allow for this task" } else { "Allow in this chat" };
+                                this.child(button("here", words.into(), Answer::AllowInConversation))
                             })
                             .when(can_always, |this| {
                                 let words = always.map_or("Always allow".into(), |what| format!("Always allow {what}"));
@@ -1523,6 +1567,13 @@ pub fn status(words: &'static str, cx: &App) -> impl IntoElement + use<> {
         .child(AssistantIcon::new("beginning", px(16.)).working(true))
         // Only the icon moves. A shimmer over the words would draw the whole chat again for every picture of it.
         .child(div().min_w_0().text_body(&style).text_color(style.colors.text_secondary).child(words))
+}
+
+/// Behind a step. Quiet if the AI went on and it worked in the end.
+fn failure_note(words: String, is_over: bool, cx: &App) -> impl IntoElement + use<> {
+    let style = cx.style();
+    let color = if is_over { style.colors.waiting_text } else { style.colors.text_tertiary };
+    div().flex_none().text_caption(&style).text_color(color).child(words)
 }
 
 fn aside(icon: Icon, words: SharedString, cx: &App) -> impl IntoElement + use<> {

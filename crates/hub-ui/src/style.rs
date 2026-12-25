@@ -5,7 +5,7 @@ use std::{
     time::Duration,
 };
 
-use gpui_kit::component::Theme;
+use gpui_kit::component::{Theme, highlighter::HighlightTheme};
 use gpui_kit::{
     App, Background, ColorSpace, Context, FontWeight, Global, Hsla, Pixels, SharedString, Styled, Subscription, Window,
     WindowAppearance, linear_color_stop, linear_gradient, px,
@@ -405,7 +405,9 @@ fn apply(system: WindowAppearance, cx: &mut App) {
     Theme::change(theme, None, cx);
     Theme::update(cx, |theme| {
         let colors = &style.colors;
-        theme.highlight_theme = code_colors(style.dark);
+        let mut highlights = HighlightTheme::clone(&code_colors(style.dark));
+        highlights.style.editor_gutter_background = Some(colors.code);
+        theme.highlight_theme = Arc::new(highlights);
         theme.font_family = style.text_font.clone();
         theme.mono_font_family = style.mono_font.clone();
         theme.font_size = style.metrics.body;

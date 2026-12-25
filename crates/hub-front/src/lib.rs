@@ -31,6 +31,7 @@ use futures::future::join_all;
 use hub_home::{Home, HomeError, PrivateHomes};
 use hub_notice::{Answer, Asked};
 use hub_protocol::front::{ChosenBy, HomePage, HomePlaced, HomeThing, HomeWish, Wish};
+use hub_vault::Vault;
 use jiff::{SignedDuration, Timestamp, civil::Weekday, tz::TimeZone};
 use uuid::Uuid;
 
@@ -72,6 +73,7 @@ pub type Result<T, E = FrontError> = std::result::Result<T, E>;
 
 /// What this needs from the hub.
 pub struct Setup {
+    pub vault: Vault,
     pub private_homes: PrivateHomes,
     pub has_ai: Box<dyn Fn() -> bool + Send + Sync>,
     pub ask: Box<Ask>,
@@ -294,7 +296,7 @@ impl Fronts {
 
     /// Makes the choice for each part of the day shortly before it begins, for everybody who has looked lately. Never
     /// ends. Takes the account and the person of everybody with a private database.
-    pub async fn work(self, everybody: Vec<(Uuid, Uuid)>) {
+    pub async fn work(self) {
         let mut rounds = tokio::time::interval(ROUND);
         rounds.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
@@ -302,8 +304,13 @@ impl Fronts {
             if !(self.0.setup.has_ai)() {
                 continue;
             }
-            for (user, person) in &everybody {
-                if let Err(error) = self.prepare(*user, *person).await {
+            // People come and go while the hub runs.
+            let everybody = self.0.setup.vault.owners().await.unwrap_or_else(|error| {
+                tracing::warn!("Nobody's Home page could be prepared: {error}");
+                Vec::new()
+            });
+            for (user, person) in everybody {
+                if let Err(error) = self.prepare(user, person).await {
                     tracing::warn!("A Home page could not be prepared: {error:#}");
                 }
             }
@@ -311,6 +318,10 @@ impl Fronts {
     }
 
     async fn prepare(&self, user: Uuid, person: Uuid) -> Result<()> {
+        // Whoever has no database of their own has not looked at Home either.
+        if !self.0.setup.private_homes.is_there(user).await? {
+            return Ok(());
+        }
         let store = self.store(user).await?;
         let now = Timestamp::now();
         let Some(look) = store.look().await? else { return Ok(()) };

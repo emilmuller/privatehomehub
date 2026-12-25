@@ -9,13 +9,13 @@ use futures::{StreamExt, TryStreamExt, stream::BoxStream};
 use hub_protocol::PlaceConfig;
 use opendal::{
     ErrorKind, Operator,
-    layers::{RetryLayer, TimeoutLayer},
+    layers::{RetryLayer, SimulateLayer, TimeoutLayer},
     services,
 };
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio_util::io::ReaderStream;
 
-use crate::{Error, Result, key::random_name};
+use crate::{Error, Result, dav::Dav, key::random_name};
 
 pub type ByteStream = BoxStream<'static, Result<Bytes>>;
 
@@ -35,15 +35,19 @@ pub(crate) enum Use {
 #[derive(Clone)]
 pub(crate) enum Place {
     Disk(PathBuf),
-    Remote(Operator),
+    /// WebDAV also needs what OpenDAL cannot do.
+    Remote(Operator, Option<Dav>),
 }
 
 impl Place {
     pub async fn open(config: &PlaceConfig, usage: Use) -> Result<Self> {
-        let operator = match config {
+        let (operator, dav) = match config {
             PlaceConfig::Folder(folder) => {
-                tokio::fs::create_dir_all(folder.path.join(PARTIAL)).await?;
-                return Ok(Self::Disk(folder.path.clone()));
+                match tokio::fs::create_dir_all(folder.path.join(PARTIAL)).await {
+                    // A disk that is protected can still be read.
+                    Err(error) if !folder.path.is_dir() => return Err(error.into()),
+                    _ => return Ok(Self::Disk(folder.path.clone())),
+                }
             }
             PlaceConfig::S3(s3) => {
                 let mut builder = services::S3::default()
@@ -64,15 +68,19 @@ impl Place {
                 {
                     builder = builder.default_storage_class(class);
                 }
-                Operator::new(builder)?
+                (Operator::new(builder)?, None)
             }
-            PlaceConfig::WebDav(dav) => Operator::new(
-                services::Webdav::default()
+            PlaceConfig::WebDav(dav) => {
+                let builder = services::Webdav::default()
                     .endpoint(&dav.url)
                     .username(&dav.username)
                     .password(dav.password.expose())
-                    .root(&dav.prefix),
-            )?,
+                    .root(&dav.prefix)
+                    // Many servers refuse to list everything at once, such as Apache as it is set up at first. So this
+                    // goes from folder to folder.
+                    .disable_depth_infinity(true);
+                (Operator::new(builder)?.layer(SimulateLayer::default()), Some(Dav::new(dav)?))
+            }
         };
         // Harmless to repeat. Without it, network places have nothing to connect with.
         opendal::install_default();
@@ -80,6 +88,7 @@ impl Place {
             operator
                 .layer(TimeoutLayer::new().with_io_timeout(Duration::from_secs(120)))
                 .layer(RetryLayer::new().with_jitter()),
+            dav,
         ))
     }
 
@@ -91,7 +100,7 @@ impl Place {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
                 Err(e) => Err(e.into()),
             },
-            Self::Remote(op) => match op.stat(path).await {
+            Self::Remote(op, _) => match op.stat(path).await {
                 Ok(meta) => Ok(Some(meta.content_length())),
                 Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
                 Err(e) => Err(e.into()),
@@ -110,7 +119,7 @@ impl Place {
                 let reader = file.take(range.end - range.start);
                 Ok(ReaderStream::with_capacity(reader, 256 * 1024).map_err(Error::from).boxed())
             }
-            Self::Remote(op) => {
+            Self::Remote(op, _) => {
                 let reader = op.reader_with(path).chunk(4 * 1024 * 1024).concurrent(2).await?;
                 Ok(reader.into_bytes_stream(range).await?.map_err(Error::from).boxed())
             }
@@ -120,7 +129,7 @@ impl Place {
     pub async fn read_all(&self, path: &str) -> Result<Bytes> {
         match self {
             Self::Disk(root) => Ok(tokio::fs::read(root.join(path)).await?.into()),
-            Self::Remote(op) => Ok(op.read(path).await?.to_bytes()),
+            Self::Remote(op, _) => Ok(op.read(path).await?.to_bytes()),
         }
     }
 
@@ -145,7 +154,30 @@ impl Place {
                 }
                 written
             }
-            Self::Remote(op) => {
+            // A server for WebDAV may keep half a file if the connection is lost, so it gets another name first.
+            Self::Remote(op, Some(dav)) => {
+                let partial = format!("{PARTIAL}/{}", random_name()?);
+                let written = async {
+                    if len < PIECE as u64 {
+                        let content: Vec<Bytes> = content.try_collect().await?;
+                        op.write(&partial, content).await?;
+                    } else {
+                        op.create_dir(&format!("{PARTIAL}/")).await?;
+                        dav.send(&partial, len, content).await?;
+                    }
+                    let arrived = op.stat(&partial).await?.content_length();
+                    if arrived != len {
+                        return Err(Error::Refused(format!("only {arrived} of {len} bytes arrived")));
+                    }
+                    Ok(op.rename(&partial, path).await?)
+                }
+                .await;
+                if written.is_err() {
+                    let _ = op.delete(&partial).await;
+                }
+                written
+            }
+            Self::Remote(op, None) => {
                 // S3 allows 10,000 pieces per file, so very large files use larger pieces.
                 let piece = PIECE.max((len / 9_000) as usize);
                 let mut writer = op.writer_with(path).chunk(piece).concurrent(4).await?;
@@ -172,7 +204,7 @@ impl Place {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
                 _ => Ok(()),
             },
-            Self::Remote(op) => Ok(op.delete(path).await?),
+            Self::Remote(op, _) => Ok(op.delete(path).await?),
         }
     }
 
@@ -203,7 +235,7 @@ impl Place {
                 })
                 .await
             }
-            Self::Remote(op) => {
+            Self::Remote(op, _) => {
                 let mut entries = op.lister_with(folder).recursive(true).await?;
                 let mut found = Vec::new();
                 while let Some(entry) = entries.try_next().await? {

@@ -39,7 +39,7 @@ impl HomeScreenPage {
     fn automatic(&self, cx: &mut Context<Self>) -> Card {
         let is_on = self.front.read(cx).page().is_none_or(|page| page.automatic);
         let words = match is_on {
-            true => "Home shows what matters at the moment. It doesn't change while you're looking at it.",
+            true => "Home shows what matters most right now. It doesn't change while you're looking at it.",
             false => "Home stays the same. Urgent items still show up.",
         };
         let front = self.front.clone();

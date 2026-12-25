@@ -79,6 +79,20 @@ fn there_is_more_to_read_without_a_picture() {
 }
 
 #[test]
+fn danger_is_above_everything() {
+    let mut table = usual();
+    table.offers.push(notice("Late", Worth::Urgent));
+    table.offers.push(notice("Smoke", Worth::Danger));
+    let hidden = Wish { show: Some(false), ..Default::default() };
+    table.wishes = HashMap::from([("notice:Smoke".into(), hidden)]);
+    for picks in [table.by_rules(), table.until_chosen(), vec![pick("weather", Small)], vec![]] {
+        let (things, _) = table.settle(&picks);
+        assert_eq!((things[0].name.as_str(), things[0].urgent), ("Smoke", true));
+        assert_eq!(things.iter().filter(|placed| placed.name == "Smoke").count(), 1);
+    }
+}
+
+#[test]
 fn what_takes_the_whole_width_comes_last() {
     let mut table = usual();
     table.offers.push(offer(HomeKind::Schedule, Worth::Matters, &[Large]));

@@ -389,7 +389,14 @@ impl Preview {
                 .opacity(strength)
                 .child(AssistantIcon::new("points", px(22.)).working(true))
         });
-        let picture = img(image).size_full().object_fit(ObjectFit::Cover);
+        // A picture that is a pixel off would be scaled, which makes every letter soft.
+        let drawn = image.size(0).map(|pixels| pixels.0 as f32 / window.scale_factor());
+        let room = self.place.get().size;
+        let is_off = |drawn: f32, room: Pixels| (drawn - room.as_f32()).abs() < 2.;
+        let picture = match is_off(drawn.width, room.width) && is_off(drawn.height, room.height) {
+            true => img(image).w(px(drawn.width)).h(px(drawn.height)),
+            false => img(image).size_full().object_fit(ObjectFit::Cover),
+        };
         let screen = div()
             .id("page")
             .relative()
@@ -464,8 +471,8 @@ impl Preview {
 }
 
 /// In the order of the bytes that the screen wants.
-fn for_screen(jpeg: &[u8]) -> Option<Arc<RenderImage>> {
-    let mut pixels = image::load_from_memory_with_format(jpeg, image::ImageFormat::Jpeg).ok()?.into_rgba8();
+fn for_screen(picture: &[u8]) -> Option<Arc<RenderImage>> {
+    let mut pixels = image::load_from_memory(picture).ok()?.into_rgba8();
     pixels.chunks_exact_mut(4).for_each(|pixel| pixel.swap(0, 2));
     Some(Arc::new(RenderImage::new(vec![Frame::new(pixels)])))
 }

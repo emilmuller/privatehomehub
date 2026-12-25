@@ -61,6 +61,7 @@ use hub_protocol::ai::{Area, Autonomy, ConversationKind, WaitsFor};
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
+use uuid::Uuid;
 
 use crate::{
     account::{Account, Space, WorksFor},
@@ -91,6 +92,11 @@ impl Work {
 
     pub fn is_private(&self) -> bool {
         self.private.load(Ordering::SeqCst)
+    }
+
+    /// The task that is set up here, or that does its work here.
+    pub fn task(&self) -> Option<Uuid> {
+        self.talk.shown.task
     }
 
     /// Whether the AI puts a wiki in order.
@@ -419,6 +425,18 @@ const IN_A_FOLDER: &[&str] = &[
 /// [`Job::UNASKED`], and to how much of that people want.
 const FOR_IDEAS: &[&str] = &[SUGGEST, REPORT, <memory::Remember as Job>::NAME, <script::RunScript as Job>::NAME];
 
+/// What is no change that people want to read about afterwards.
+const NO_DEEDS: &[&str] = &[
+    SUGGEST,
+    REPORT,
+    <memory::Remember as Job>::NAME,
+    <script::RunScript as Job>::NAME,
+    <ask::Notify as Job>::NAME,
+    <delegate::HandOver as Job>::NAME,
+    <delegate::Delegate as Job>::NAME,
+    <schedule::ChangeSchedule as Job>::NAME,
+];
+
 /// What works with the photos and files of the home, which guests in a chat must not see.
 const OF_THE_FILES: &[&str] = &[
     <reading::ReadDocument as Job>::NAME,
@@ -472,18 +490,12 @@ pub fn is_offered(tool: &dyn Tool, account: &Account, talk: &Talk) -> bool {
         [<hub::UseHub as Job>::NAME, <message::ReadChat as Job>::NAME, <message::SendMessage as Job>::NAME]
             .contains(&tool.name());
     let is_house = [<house::UseDevices as Job>::NAME, <plugin::UsePlugin as Job>::NAME].contains(&tool.name());
-    // Only the owner can change plugins, and a chat has none.
+    // Only administrators can change plugins, and a chat has none.
     let is_plugin = [<plugin::LookAtPlugins as Job>::NAME, <plugin::SavePlugin as Job>::NAME].contains(&tool.name());
     let is_question = tool.name() == <ask::AskPerson as Job>::NAME;
     let is_project =
         [<project::LookAtProjects as Job>::NAME, <project::SaveProject as Job>::NAME].contains(&tool.name());
     let is_mail = OF_THE_MAIL.contains(&tool.name());
-    let is_hand_over = tool.name() == <delegate::HandOver as Job>::NAME;
-    // Only for whoever does regular work in place of somebody better.
-    let is_small = || {
-        let model = talk.shown.model.as_deref();
-        talk.shown.kind == ConversationKind::Task && account.hub.settings.is_for_routine(model)
-    };
     let may_change = || tool.unasked().is_some_and(|area| account.may_change(area));
     let is_report = tool.name() == REPORT;
     tool.is_offered(talk)
@@ -501,7 +513,6 @@ pub fn is_offered(tool: &dyn Tool, account: &Account, talk: &Talk) -> bool {
         && (!is_notice || account.chat().is_none() || talk.shown.kind != ConversationKind::Chat)
         && (!is_piece || account.chat().is_none() || talk.shown.kind == ConversationKind::Chat)
         && (!is_house || !account.hub.plugins.is_empty())
-        && (!is_hand_over || is_small())
         && (!(is_question || is_for_one || is_plugin || is_project) || account.chat().is_none())
 }
 
@@ -571,10 +582,31 @@ pub async fn run(tool: &dyn Tool, work: &Work, input: &Value) -> Result<String, 
     if output.private {
         work.mark_private().await?;
     }
-    if work.is_unasked() && tool.changes() && !FOR_IDEAS.contains(&tool.name()) {
+    if work.is_recorded() && tool.changes() && !NO_DEEDS.contains(&tool.name()) {
         work.did(&tool.title(input)).await?;
     }
     Ok(output.text)
+}
+
+/// What belongs to another home, or is seen by one, needs a yes that names the home. If it is theirs, always, and if it
+/// is ours, once something private is involved. That everybody at home knows it anyway is no reason here.
+fn reaching_homes(is_private: bool, owners: &[String], seen_by: &[String], details: String) -> Option<Request> {
+    let question = match (owners, seen_by) {
+        ([], []) => return None,
+        ([], _) if !is_private => return None,
+        ([], homes) => format!("Change something that {} can see?", names(homes)),
+        (homes, _) => format!("Send this to {}?", names(homes)),
+    };
+    Some(Request { keys: vec![], question, details, can_always: false, always: None })
+}
+
+/// Such as "Kari's place and The Hansens".
+fn names(all: &[String]) -> String {
+    match all {
+        [] => String::new(),
+        [only] => only.clone(),
+        [first @ .., last] => format!("{} and {last}", first.join(", ")),
+    }
 }
 
 /// Writing where everybody in the household can read needs permission once the conversation knows something private.
@@ -651,6 +683,7 @@ mod tests {
         "browser_open",
         "browser_use",
         "create_schedule",
+        "change_schedule",
         "use_hub",
         "send_mail",
         "send_message",
@@ -667,7 +700,6 @@ mod tests {
         "browse_files",
         "browser_look",
         "change_mail",
-        "change_schedule",
         "delegate",
         "describe_data",
         "edit_file",

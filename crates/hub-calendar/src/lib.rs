@@ -6,6 +6,7 @@
 mod agenda;
 mod dav;
 mod follow;
+mod homes;
 mod ics;
 mod import;
 mod items;
@@ -19,12 +20,14 @@ mod suggest;
 mod undo;
 mod world;
 
+pub use homes::between_homes;
 pub use provide::{Answer, Asked, Provided, Provider, Providers, Touched};
 pub use routes::{AREA, outside_router, router};
 
 use hub_accounts::Accounts;
 use hub_dates::{DateError, catalogue, holidays, read::KnownPerson};
 use hub_home::{Home, HomeError, PrivateHomes};
+use hub_homes::{Homes, HomesError};
 use hub_internet::Internet;
 use hub_live::Live;
 use hub_protocol::{
@@ -59,6 +62,8 @@ pub enum CalendarError {
     #[error(transparent)]
     Home(#[from] HomeError),
     #[error(transparent)]
+    Homes(#[from] HomesError),
+    #[error(transparent)]
     Database(#[from] sqlx::Error),
 }
 
@@ -80,6 +85,7 @@ pub struct Viewer {
 pub struct Calendars {
     family: Home,
     private: PrivateHomes,
+    homes: Homes,
     internet: Internet,
     providers: Providers,
     undos: undo::Undos,
@@ -129,6 +135,9 @@ impl Stores {
             content if content.can_change() => Ok(calendar),
             CalendarContent::Connected { service, .. } => {
                 invalid(format!("You can only view this calendar from {service}"))
+            }
+            CalendarContent::Shared { .. } => {
+                invalid("You can only view this calendar. The home it belongs to can let you edit it")
             }
             CalendarContent::Followed { .. } => {
                 invalid("This calendar is managed by someone else. It can only be changed there")
@@ -211,13 +220,14 @@ impl Calendars {
     pub fn new(
         family: Home,
         private: PrivateHomes,
+        homes: Homes,
         internet: Internet,
         providers: Providers,
         accounts: Accounts,
         live: Live,
     ) -> Self {
         let (undos, worker) = Default::default();
-        Self { family, private, internet, providers, undos, accounts, live, worker }
+        Self { family, private, homes, internet, providers, undos, accounts, live, worker }
     }
 
     async fn stores(&self, viewer: Viewer) -> Result<Stores> {
@@ -271,6 +281,9 @@ impl Calendars {
     pub async fn add_calendar(&self, viewer: Viewer, new: NewCalendar) -> Result<Calendar> {
         if let CalendarContent::Connected { .. } = new.details.content {
             return invalid("Sign in to the calendar's account first");
+        }
+        if let CalendarContent::Shared { .. } = new.details.content {
+            return invalid("Ask the other home to share this calendar");
         }
         let stores = self.stores(viewer).await?;
         let store = stores.of(new.audience);
@@ -348,6 +361,10 @@ impl Calendars {
         let calendar = stores.calendar(id).await?;
         if let CalendarContent::Connected { .. } = calendar.details.content {
             self.disconnect(id).await?;
+        }
+        if let CalendarContent::Shared { .. } = calendar.details.content {
+            // They still share it, so it can come back.
+            self.homes.hide(id, true).await?;
         }
         stores.of(calendar.audience).delete_calendar(id).await
     }

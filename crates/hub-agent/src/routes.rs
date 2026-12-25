@@ -14,14 +14,14 @@ use hub_protocol::{
         AiEvent, AiOffer, AiPrice, AiProtocol, AiProvider, AiSettings, AiSpending, AiStatus, AiTrouble, Answer,
         AutonomySettings, Begun, ChooseModel, Computer, ComputerCall, ComputerReady, ComputerResult, Content,
         Conversation, ConversationChange, ConversationDetails, ConversationKind, FirstWords, HouseholdAutonomy, Ideas,
-        LookedAround, NewConversation, NewMessage, Notification, Permission, Queued, Schedule, ScheduleChange, Skill,
-        SkillGoBack, SkillName, SkillVersion, Undone, WaitsFor,
+        LookedAround, NewConversation, NewMessage, NewTask, Notification, Permission, Queued, Schedule, ScheduleChange,
+        Skill, SkillGoBack, SkillName, SkillVersion, Undone, WaitsFor,
         computer::{ComputerNews, RunningCommand},
     },
     projects::{AddThings, NewProject, Project, ProjectChange, ProjectThing},
     screens,
 };
-use hub_web::{ApiError, Gate, Owner, SignedIn};
+use hub_web::{Administrator, ApiError, Gate, SignedIn};
 use jiff_sqlx::Timestamp as SqlTimestamp;
 use serde::Deserialize;
 use sqlx::types::Json as Stored;
@@ -35,7 +35,7 @@ use crate::{
     finds::CONVERSATIONS,
     hidden, ideas, mcp,
     projects::ProjectError,
-    settings, show, skills, tidy, timer, tools, work,
+    settings, show, skills, tasks, tidy, timer, tools, work,
 };
 
 type Reply<T> = Result<Json<T>, ApiError>;
@@ -74,8 +74,9 @@ where
         .route("/computer/ready", post(computer_ready))
         .route("/computer/commands", post(computer_command))
         .route("/conversations/{id}/news", post(computer_news))
-        .route("/schedules", get(schedules))
+        .route("/schedules", get(schedules).post(add_task))
         .route("/schedules/{id}", patch(change_schedule).delete(remove_schedule))
+        .route("/conversations/{id}/undo", post(undo_run))
         .route("/ideas", get(ideas))
         .route("/ideas/look", post(look_around))
         .route("/ideas/{id}/answer", post(answer_idea))
@@ -166,26 +167,26 @@ async fn choose_model(State(agents): State<Agents>, mine: Mine, choice: Sent<Cho
     Ok(Json(()))
 }
 
-async fn settings(State(agents): State<Agents>, _: Owner) -> Json<AiSettings> {
+async fn settings(State(agents): State<Agents>, _: Administrator) -> Json<AiSettings> {
     Json(agents.0.shared.settings.shown())
 }
 
-async fn spending(State(agents): State<Agents>, _: Owner) -> Json<AiSpending> {
+async fn spending(State(agents): State<Agents>, _: Administrator) -> Json<AiSpending> {
     Json(agents.0.shared.spending.this_month())
 }
 
 /// What is wrong with the models right now.
-async fn troubles(State(agents): State<Agents>, _: Owner) -> Json<Vec<AiTrouble>> {
+async fn troubles(State(agents): State<Agents>, _: Administrator) -> Json<Vec<AiTrouble>> {
     Json(agents.0.shared.standins.troubles())
 }
 
 /// The owner has done something about them, so everybody is asked again.
-async fn forget_troubles(State(agents): State<Agents>, _: Owner) -> Reply<()> {
+async fn forget_troubles(State(agents): State<Agents>, _: Administrator) -> Reply<()> {
     agents.go_on_everywhere().await?;
     Ok(Json(()))
 }
 
-async fn change_settings(State(agents): State<Agents>, _: Owner, new: Sent<AiSettings>) -> Reply<AiSettings> {
+async fn change_settings(State(agents): State<Agents>, _: Administrator, new: Sent<AiSettings>) -> Reply<AiSettings> {
     agents.0.shared.settings.change(new?.0).map_err(ApiError::bad_request)?;
     agents.start_keeper().await;
     agents.go_on_everywhere().await?;
@@ -197,7 +198,7 @@ async fn change_settings(State(agents): State<Agents>, _: Owner, new: Sent<AiSet
 }
 
 /// Asks a provider what it offers. This also shows whether the address and the key are right.
-async fn models(State(agents): State<Agents>, _: Owner, provider: Sent<AiProvider>) -> Reply<Vec<AiOffer>> {
+async fn models(State(agents): State<Agents>, _: Administrator, provider: Sent<AiProvider>) -> Reply<Vec<AiOffer>> {
     let shared = &agents.0.shared;
     let provider = shared.settings.with_known_key(provider?.0);
     let models = shared.spending.client().models(&settings::endpoint(&provider)).await;
@@ -224,7 +225,7 @@ async fn models(State(agents): State<Agents>, _: Owner, provider: Sent<AiProvide
 const AT_HOME: [(&str, u16); 4] = [("Ollama", 11434), ("LM Studio", 1234), ("llama.cpp", 8080), ("vLLM", 8000)];
 
 /// Looks for programs on the hub's own computer that run a model.
-async fn at_home(State(agents): State<Agents>, _: Owner) -> Json<Vec<AiProvider>> {
+async fn at_home(State(agents): State<Agents>, _: Administrator) -> Json<Vec<AiProvider>> {
     let ask = AT_HOME.map(|(name, port)| {
         let provider = AiProvider {
             name: name.into(),
@@ -612,8 +613,22 @@ async fn schedules(mine: Mine) -> Reply<Vec<Schedule>> {
     Ok(Json(timer::list(&mine.account).await?.into_iter().map(|(schedule, _)| schedule).collect()))
 }
 
+/// Somebody has written down what they want. The AI works out the rest.
+async fn add_task(mine: Mine, task: Sent<NewTask>) -> Reply<Schedule> {
+    if mine.account.hub.settings.model(None).is_none() {
+        return Err(ApiError::bad_request("Set up an AI model first"));
+    }
+    let added = tasks::add(&mine.account, task?.0).await;
+    added.map(Json).map_err(|error| ApiError::bad_request(error.to_string()))
+}
+
+/// Undoes what a task did in one of its times.
+async fn undo_run(mine: Mine, Path(id): Path<Uuid>) -> Reply<Undone> {
+    tasks::undo(&mine.account, id).await?.map(Json).ok_or_else(ApiError::not_found)
+}
+
 async fn change_schedule(mine: Mine, Path(id): Path<Uuid>, change: Sent<ScheduleChange>) -> Reply<Schedule> {
-    let changed = timer::change(&mine.account, id, change?.0, false).await;
+    let changed = timer::change(&mine.account, id, change?.0, None).await;
     changed.map(Json).map_err(|error| ApiError::bad_request(error.to_string()))
 }
 
@@ -634,7 +649,7 @@ async fn choose_autonomy(mine: Mine, settings: Sent<AutonomySettings>) -> Reply<
 
 async fn choose_for_the_household(
     State(agents): State<Agents>,
-    _: Owner,
+    _: Administrator,
     household: Sent<HouseholdAutonomy>,
 ) -> Reply<()> {
     ideas::choose_for_the_household(&agents.0.shared, household?.0).map_err(ApiError::bad_request)?;

@@ -63,7 +63,7 @@ pub const CALENDAR: Section = Section::new("calendar", "Calendar", Icon::Calenda
     page.update(cx, |page, cx| page.focus_days(window, cx));
     page.into()
 })
-.about("Events, birthdays and tasks")
+.about("Events and birthdays")
 .starts(reminders::start)
 .opens(|thing, _| {
     let (event, at) = (thing.is("home", "event")?, thing.at);

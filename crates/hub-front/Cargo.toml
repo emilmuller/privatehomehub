@@ -12,6 +12,7 @@ futures.workspace = true
 hub-home.workspace = true
 hub-notice.workspace = true
 hub-protocol.workspace = true
+hub-vault.workspace = true
 hub-web.workspace = true
 jiff.workspace = true
 jiff-sqlx.workspace = true

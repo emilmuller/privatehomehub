@@ -1,23 +1,18 @@
 // Puts everything together: the person in front, whatever is behind them, and the light on both.
 
 struct Dressing {
-    // The part of the picture that is shown: its upper left corner and its size.
-    part: vec4<f32>,
-    // The part of what is behind that is shown.
+    // The part of what is behind that is shown: its upper left corner and its size.
     behind: vec4<f32>,
     // 0: the room as it is. 1: the room, blurred. 2: something else.
     kind: u32,
-    // How much of small spots on skin is gone.
-    soft: f32,
     // How many times as bright the dark parts become.
     light: f32,
     light_behind: f32,
-    // Where a soft light shines on somebody: its middle, how far it reaches, and how strong it is.
-    lamp: vec4<f32>,
     // How much of the noise of a camera in the dark is gone.
     grain: f32,
+    // Where a soft light shines on somebody: its middle, how far it reaches, and how strong it is.
+    lamp: vec4<f32>,
     moment: f32,
-    unused: vec2<f32>,
 }
 
 @group(0) @binding(0) var<uniform> dressing: Dressing;
@@ -41,14 +36,14 @@ fn lit(colour: vec3<f32>, gain: f32) -> vec3<f32> {
     return to_colour(mix(brighter, vec3(new_), saturate((most - 1.0) / max(most - new_, 1e-4))));
 }
 
-fn calmed(colour: vec3<f32>, skin: vec4<f32>, how_much: f32) -> vec3<f32> {
+fn calmed(colour: vec3<f32>, without: vec4<f32>) -> vec3<f32> {
     let bright = brightness(colour);
-    return colour * mix(1.0, (skin.r * bright + skin.g) / max(bright, 1e-3), how_much);
+    return colour * mix(1.0, (without.r * bright + without.g) / max(bright, 1e-3), dressing.grain);
 }
 
 @fragment
 fn paint(place: Place) -> @location(0) vec4<f32> {
-    let at = dressing.part.xy + place.uv * dressing.part.zw;
+    let at = place.uv;
     let colour = textureSampleLevel(picture, between, at, 0.0).rgb;
     let line = textureSampleLevel(edge, between, at, 0.0);
     let share = smoothstep(0.04, 0.96, dot(line.rgb, colour) + line.a);
@@ -63,15 +58,15 @@ fn paint(place: Place) -> @location(0) vec4<f32> {
     let sure = smoothstep(0.02, 0.1, near_people.a) * smoothstep(0.02, 0.1, near_room.a);
     var person = mix(colour, unmixed, sure);
 
-    let skin = textureSampleLevel(calm, between, at, 0.0);
-    person = calmed(person, skin, max(dressing.soft * skin.b, dressing.grain));
+    let without = textureSampleLevel(calm, between, at, 0.0);
+    person = calmed(person, without);
 
     let aspect = vec2<f32>(textureDimensions(picture));
     let away = (at - dressing.lamp.xy) * vec2(aspect.x / aspect.y, 1.0) / max(dressing.lamp.z, 1e-3);
     let lamp = dressing.lamp.w * exp(-dot(away, away));
     person = lit(person, dressing.light * (1.0 + lamp));
 
-    var back = lit(calmed(colour, skin, dressing.grain), dressing.light_behind);
+    var back = lit(calmed(colour, without), dressing.light_behind);
     if dressing.kind > 0u {
         let from_ = select(dressing.behind.xy + place.uv * dressing.behind.zw, at, dressing.kind == 1u);
         let there = textureSampleLevel(behind, between, from_, 0.0);

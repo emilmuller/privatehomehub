@@ -30,6 +30,7 @@ mod emoji;
 mod faces;
 mod field;
 mod file_icon;
+mod file_kind;
 mod flow;
 mod focus;
 mod frame;
@@ -83,6 +84,7 @@ pub use emoji::{EmojiPicker, PickedEmoji, PickedNone, Picture, languages};
 pub use faces::{Face, Faces, face_icon};
 pub use field::{Field, LongField, go_on_with, is_searching};
 pub use file_icon::FileIcon;
+pub use file_kind::{is_markdown, is_text};
 pub use flow::{Flow, flow};
 pub use frame::{
     Edge, KnownSides, Side, Toolbar, WindowMenu, drag_area, forget_window, page_bounds, page_width, screen, set_corner,
@@ -104,7 +106,7 @@ pub use parts::{
     progress_ring, progress_ring_on, two_lines, words_below,
 };
 pub use passing::passing;
-pub use people::{Avatar, Changeable, Portrait, Profile, colors_of};
+pub use people::{Avatar, Changeable, Portrait, Profile, colors_of, home_sign};
 pub use pull::{pull_edge, pulled};
 pub use region::{Region, region};
 pub use scene::expect_scene;

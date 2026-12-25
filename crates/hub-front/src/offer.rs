@@ -111,6 +111,8 @@ pub enum Worth {
     Matters,
     /// And that soon. It is always there, whatever was chosen.
     Urgent,
+    /// Somebody may get hurt, or the house damaged. It is above everything else.
+    Danger,
 }
 
 impl Worth {
@@ -121,6 +123,7 @@ impl Worth {
             Self::Useful => "useful today",
             Self::Matters => "matters",
             Self::Urgent => "urgent",
+            Self::Danger => "danger, and it is always there",
         }
     }
 }

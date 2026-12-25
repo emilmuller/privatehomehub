@@ -43,6 +43,7 @@ pub static SETTINGS_FOR: &[(&str, &[Section])] = &[
             pages::PASSKEYS,
             hub_apps_ui::CONNECTED_APPS,
             hub_import_ui::BRING,
+            hub_export_ui::EXPORT,
         ],
     ),
     ("This computer", &[pages::NOTIFICATIONS, hub_calls_ui::CALL_SETTINGS, pages::START_AND_LOCK, pages::FILES_HERE]),
@@ -169,6 +170,9 @@ pub fn thing(key: &str, cx: &mut App) -> Option<Thing> {
     }
     if id == hub_screens_ui::SCREEN {
         return Some(hub_screens_ui::thing(rest.parse().ok()?, cx));
+    }
+    if id == hub_files_ui::TEXT {
+        return Some(hub_files_ui::text(rest.parse().ok()?));
     }
     let section = section(id).filter(|section| !section.setting && section.is_for_me(cx))?;
     if !rest.is_empty() {

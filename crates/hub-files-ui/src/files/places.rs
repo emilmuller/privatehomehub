@@ -74,8 +74,8 @@ impl Where {
 
 pub fn name_of(space: Space) -> &'static str {
     match space {
-        Space::Household => "For everyone",
-        Space::Private => "Only me",
+        Space::Household => "Everyone at home",
+        Space::Private => "Private",
     }
 }
 
@@ -145,7 +145,7 @@ impl Folders {
     pub fn learn(&mut self, file: &File) {
         if file.kind == FileKind::Folder && file.trashed_at.is_none() && !self.all.contains_key(&file.id) {
             let (id, space, parent, name) = (file.id, file.space, file.parent, file.name.clone());
-            self.all.insert(id, FolderPlace { id, space, parent, name });
+            self.all.insert(id, FolderPlace { id, space, parent, name, home: file.home.clone() });
             self.sort();
         }
     }
@@ -187,9 +187,24 @@ impl Folders {
     pub fn target(&self, place: &Where) -> Option<Target> {
         match place {
             Where::Top(space) => Some(Target { space: *space, folder: None }),
-            Where::Folder(id) => self.get(*id).map(|folder| Target { space: folder.space, folder: Some(*id) }),
+            Where::Folder(id) => {
+                let folder = self.get(*id).filter(|folder| folder.home.as_ref().is_none_or(|home| home.can_edit))?;
+                Some(Target { space: folder.space, folder: Some(*id) })
+            }
             _ => None,
         }
+    }
+
+    /// The folder of another home that one is in or is itself. Things can only be moved within that.
+    pub fn share_of(&self, folder: Option<Uuid>) -> Option<Uuid> {
+        let folder = self.get(folder?).filter(|folder| folder.home.is_some())?;
+        folder.parent.map_or(Some(folder.id), |parent| self.share_of(Some(parent)))
+    }
+
+    /// The name of the other home, if this is what it shares and not only something in that.
+    pub fn shared_by(&self, folder: Uuid) -> Option<SharedString> {
+        let folder = self.get(folder).filter(|folder| folder.parent.is_none())?;
+        folder.home.as_ref().map(|home| home.name.clone().into())
     }
 
     /// A place as text, the way people type it. No name has a slash in it.
@@ -203,8 +218,8 @@ impl Folders {
         let mut steps = text.split(['/', '\\']).map(str::trim).filter(|step| !step.is_empty());
         let first = steps.next()?;
         let starts = match (first, first.to_lowercase().as_str()) {
-            (_, "for everyone" | "everyone") => vec![Where::Top(Space::Household)],
-            (_, "only me" | "me") => vec![Where::Top(Space::Private)],
+            (_, "everyone at home" | "everyone") => vec![Where::Top(Space::Household)],
+            (_, "private" | "me") => vec![Where::Top(Space::Private)],
             (_, "recent") => vec![Where::Recent],
             (_, "trash") => vec![Where::Trash],
             _ => {
@@ -269,6 +284,7 @@ mod tests {
             space,
             parent: (parent > 0).then(|| Uuid::from_u128(parent)),
             name: name.into(),
+            home: None,
         };
         let mut folders = Folders::default();
         folders.set(vec![
@@ -288,7 +304,7 @@ mod tests {
     #[test]
     fn paths_lead_where_they_say() {
         let folders = folders();
-        assert_eq!(folders.written(&at(4)), "For everyone/Trips/Italy 9/Maps");
+        assert_eq!(folders.written(&at(4)), "Everyone at home/Trips/Italy 9/Maps");
         for place in [at(4), at(5), Where::Top(Space::Private), Where::Trash] {
             assert_eq!(folders.find(&folders.written(&place), &Where::Recent), Some(place));
         }
@@ -304,7 +320,7 @@ mod tests {
     #[test]
     fn what_is_typed_finds_folders() {
         let folders = folders();
-        assert_eq!(folders.suggest("For everyone/Trips/", &at(5)), [at(3), at(2)]);
+        assert_eq!(folders.suggest("Everyone at home/Trips/", &at(5)), [at(3), at(2)]);
         assert_eq!(folders.suggest("trips/italy 1", &at(5)), [at(2)]);
         assert_eq!(folders.suggest("ta", &at(1)), [at(5), at(3), at(2)]);
         assert_eq!(folders.suggest("nowhere/x", &at(1)), []);

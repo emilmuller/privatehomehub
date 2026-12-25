@@ -43,6 +43,7 @@ pub fn all(notices: &[Notice]) -> Vec<Offer> {
 
 fn offer(notice: &Notice) -> Offer {
     let (worth, sizes): (_, &'static [HomeSize]) = match notice.weight {
+        Weight::Danger => (Worth::Danger, &[HomeSize::Large]),
         Weight::Urgent => (Worth::Urgent, &[HomeSize::Medium]),
         Weight::Matters => (Worth::Matters, &[HomeSize::Medium, HomeSize::Small]),
         Weight::Note => (Worth::Usual, &[HomeSize::Small, HomeSize::Medium]),

@@ -35,7 +35,9 @@ impl Habit {
 
 /// Leaves out what is not wanted and what was noticed twice, and puts the rest in order.
 pub fn arrange(mut notices: Vec<Notice>, known: &Known, now: Timestamp) -> Vec<Notice> {
-    notices.retain(|notice| !known.waved_off.contains(&notice.id) && !known.unwanted.contains(&notice.kind));
+    // Somebody who never wants to hear of batteries still has to hear of smoke, whatever its kind is called.
+    let is_wanted = |notice: &Notice| notice.weight == Weight::Danger || !known.unwanted.contains(&notice.kind);
+    notices.retain(|notice| !known.waved_off.contains(&notice.id) && is_wanted(notice));
     let is_tired_of = |notice: &Notice| known.habits.get(&notice.kind).is_some_and(|habit| habit.is_tired_of_it());
     for notice in &mut notices {
         if notice.weight == Weight::Matters && is_tired_of(notice) {
@@ -141,6 +143,13 @@ mod tests {
         assert_eq!(ids(&arrange(notices(), &known, NOW)), ["day:rain#2"]);
         let known = Known { unwanted: ["day:rain".into()].into(), ..Known::default() };
         assert!(arrange(notices(), &known, NOW).is_empty());
+    }
+
+    #[test]
+    fn nobody_can_turn_off_danger() {
+        let known = Known { unwanted: ["house:smoke".into()].into(), ..Known::default() };
+        let notices = vec![notice("day:nobody-free#1", Weight::Urgent), notice("house:smoke#1", Weight::Danger)];
+        assert_eq!(ids(&arrange(notices, &known, NOW)), ["house:smoke#1", "day:nobody-free#1"]);
     }
 
     #[test]

@@ -104,11 +104,13 @@ hub-browser.workspace = true
 hub-call-in.workspace = true
 hub-calls.workspace = true
 hub-client.workspace = true
+hub-export.workspace = true
 hub-import.workspace = true
 hub-line.workspace = true
 hub-local.workspace = true
 hub-passkey = { workspace = true, features = ["pretend"] }
 hub-pretend-mail.workspace = true
+hub-pretend-storage.workspace = true
 hub-sync = { workspace = true, features = ["pretend"] }
 image.workspace = true
 reqwest = { workspace = true, features = ["form"] }

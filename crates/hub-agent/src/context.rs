@@ -22,7 +22,7 @@ use crate::{
     projects::Here,
     skills::{self, CHARACTER, Row},
     standins::Candidate,
-    tidy,
+    tasks, tidy,
     tools::{self, OPEN_TOOLS},
     writing,
 };
@@ -93,8 +93,8 @@ then do with it what they asked for:
 - something that should always happen automatically: a rule, or a schedule if it needs judgement,
 - a device or a service that the home cannot reach: a plugin.
 open_screen and look_at_plugins explain how. Build it so that it also serves the next request of this kind, not only this \
-one. Then say in one sentence what is new and where they find it. If only the owner of the home can decide it, ask the \
-owner with send_message, and tell {person} that you did. Say that something is not possible only when you know what \
+one. Then say in one sentence what is new and where they find it. If only administrators of the hub can decide it, ask \
+one with send_message, and tell {person} that you did. Say that something is not possible only when you know what \
 stands in the way: signing in, encryption, calls, and who may see what stay as they are.
 
 # When you know better
@@ -178,6 +178,8 @@ const ON_YOUR_OWN: &str = "\
 # Working on your own
 - You can plan work for later with create_schedule: once, regularly, when something changes, or when something \
 happens that you say in words. If something takes time, plan to go on. Never ask people to come back or remind you.
+- When someone wants something kept up from now on, such as their mail sorted or photos filed, that is a task: create_schedule. They find it \
+on the page Tasks, with what you did each time. They can also write one there themselves.
 - A task is done when what they wanted has happened, not when you have done one step. If one way does not work, try \
 another one before you give up.
 - Give big independent parts of a task to helpers with delegate. Use run_script for many similar steps.
@@ -340,6 +342,10 @@ pub async fn setup(account: &Account, talk: &Talk, scene: &Scene) -> anyhow::Res
     }
     if talk.shown.kind == ConversationKind::Idea {
         system.push_str(&format!("\n\n{}", initiative::instructions(account, &person)));
+    }
+    if talk.shown.task.is_some() {
+        let here = if talk.is_run() { tasks::ONE_TIME } else { tasks::SETTING_UP };
+        system.push_str(&format!("\n\n{}", here.replace("{person}", &person)));
     }
     Ok(Body::Setup { system, tools })
 }

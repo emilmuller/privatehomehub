@@ -29,6 +29,7 @@ mod show;
 mod skills;
 mod spending;
 mod standins;
+mod tasks;
 mod tidy;
 mod timer;
 mod tools;
@@ -65,7 +66,10 @@ use hub_live::Live;
 use hub_notice::Notices;
 use hub_plugins::Plugins;
 use hub_postgres::{AccountDatabases, PerAccount};
-use hub_protocol::ai::{Absence, AiTrouble};
+use hub_protocol::{
+    Era,
+    ai::{Absence, AiTrouble},
+};
 use hub_safe::Safe;
 use hub_wiki::Wikis;
 use tokio::sync::{OnceCell, broadcast, watch};
@@ -84,6 +88,7 @@ use whereabouts::Whereabouts;
 pub struct Setup {
     /// Where the choice of models is kept.
     pub settings_file: PathBuf,
+    pub era: Era,
     /// Where the keys of the providers are kept.
     pub safe: Safe,
     pub home: Home,
@@ -121,6 +126,7 @@ pub type HasMail = Box<dyn Fn(Uuid) -> bool + Send + Sync>;
 
 /// What the work for all accounts has in common.
 pub struct Shared {
+    era: Era,
     settings: Settings,
     spending: Spending,
     standins: Standins,
@@ -199,7 +205,7 @@ impl Shared {
 /// Why [`Agents::ask`] has no answer.
 #[derive(Debug, thiserror::Error)]
 pub enum AskError {
-    #[error("the owner of the hub has not chosen an AI yet")]
+    #[error("no administrator has chosen an AI yet")]
     NoModel,
     #[error(transparent)]
     Ai(#[from] hub_ai::Error),
@@ -224,6 +230,7 @@ struct Inner {
 impl Agents {
     pub fn new(setup: Setup) -> anyhow::Result<Self> {
         let shared = Shared {
+            era: setup.era,
             spending: Spending::open(setup.settings_file.with_file_name("ai-spending.json")),
             settings: Settings::open(setup.settings_file, setup.safe)?,
             standins: Standins::default(),
@@ -277,6 +284,15 @@ impl Agents {
             }
         }
         self.start_keeper().await;
+    }
+
+    /// Stops working for an account that was removed. What is not finished goes on when it is restored.
+    pub fn let_go(&self, user: Uuid) {
+        let account = lock(&self.0.accounts).remove(&user).and_then(|cell| cell.get().cloned());
+        if let Some(account) = account {
+            // Tools that are running get a moment.
+            tokio::spawn(async move { account.stop().await });
+        }
     }
 
     /// Lets the AI look after the wiki of the family, as soon as there is an AI.

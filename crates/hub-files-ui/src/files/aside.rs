@@ -4,8 +4,11 @@ use std::sync::Arc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Role, SharedString, Window, div, px};
-use hub_app::{Account, online, words};
-use hub_client::protocol::{File, FileKind, PreviewSize};
+use hub_app::{Account, OtherHomes, access_words, online, words};
+use hub_client::protocol::{
+    File, FileKind, PreviewSize, Space,
+    homes::{Access, FILES},
+};
 use hub_ui::{ActiveStyle, Button, Edge, FileIcon, Kind, Side, StyledText, side, side_width};
 use jiff::{Timestamp, tz::TimeZone};
 
@@ -29,19 +32,23 @@ impl Explorer {
         }
         let Some(file) = self.all_chosen().pop() else { return };
         self.look_into(&file, cx);
-        if !order::is_text(&file) || self.lines.as_ref().is_some_and(|(id, _)| *id == file.id) {
+        let version = (file.id, file.size, file.taken_at);
+        if !order::is_text(&file) || self.lines.as_ref().is_some_and(|(known, _)| *known == version) {
             return;
         }
-        self.lines = Some((file.id, None));
+        // What was there before stays until somebody's changes are here.
+        let before = self.lines.take().filter(|((id, ..), _)| *id == file.id).and_then(|(_, lines)| lines);
+        self.lines = Some((version, before));
         let (session, id, size) = (Account::session(cx), file.id, file.size);
         let answer = online(cx, async move { session.content(id, 0..LINES.min(size)).await });
         cx.spawn(async move |this, cx| {
             let Ok(bytes) = answer.await else { return };
             let _ = this.update(cx, |this, cx| {
-                if let Some((_, lines)) = this.lines.as_mut().filter(|(now, _)| *now == id) {
+                if let Some((_, lines)) = this.lines.as_mut().filter(|(now, _)| *now == version) {
                     // The end may be in the middle of a letter.
                     let text = String::from_utf8_lossy(&bytes);
-                    *lines = Some(text.trim_end_matches('\u{fffd}').replace('\t', "    ").into());
+                    let text = text.trim_end_matches('\u{fffd}').replace('\t', "    ");
+                    *lines = (!text.trim().is_empty()).then(|| text.into());
                     cx.notify();
                 }
             });
@@ -212,7 +219,7 @@ impl Explorer {
         if file.has_preview {
             self.pictures.update(cx, |pictures, cx| drop(pictures.get(file.id, PreviewSize::Large, cx)));
         }
-        let lines = self.lines.as_ref().filter(|(id, _)| *id == file.id).and_then(|(_, lines)| lines.clone());
+        let lines = self.lines.as_ref().filter(|((id, ..), _)| *id == file.id).and_then(|(_, lines)| lines.clone());
         let shown = match lines {
             Some(lines) => div()
                 .w_full()
@@ -258,6 +265,18 @@ impl Explorer {
         }
         let enclosed = self.enclosed.as_ref().filter(|(id, files)| *id == file.id && !files.is_empty());
         let enclosed = enclosed.map(|(_, files)| files.clone()).map(|files| self.enclosed(&files, room, window, cx));
+        match &file.home {
+            Some(home) => {
+                facts.push(("Shared by", home.name.clone().into()));
+                facts.push(("Access", access_words(if home.can_edit { Access::Edit } else { Access::Read }).into()));
+            }
+            None => {
+                let home = if file.space == Space::Private { "Private" } else { "Everyone at home" };
+                let mut seen = vec![SharedString::from(home)];
+                seen.extend(OtherHomes::who_see(FILES, file.id, cx));
+                facts.push(("Visible to", seen.join(", ").into()));
+            }
+        }
         let folders = self.folders.read(cx);
         facts.push(("Location", folders.written(&Where::around(file)).replace('/', " › ").into()));
         div()
