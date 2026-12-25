@@ -145,7 +145,7 @@ pub use taskbar::{
 };
 pub use theme_preview::ThemePreview;
 pub use tick::Tick;
-pub use turn::{Coming, PATIENCE, Turn, turns};
+pub use turn::{Arrival, Coming, PATIENCE, Turn, turns};
 pub use watch::mark;
 pub use window::{
     CAN_STAY_ON_TOP, TitleBar, app_window_options, keep_on_top, let_others_come_to_front, mark_windows, number_of,

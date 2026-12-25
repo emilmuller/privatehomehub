@@ -133,7 +133,7 @@ impl AppearancePage {
         const MODES: [Appearance; 4] = [Appearance::System, Appearance::Sky, Appearance::Light, Appearance::Dark];
         let style = cx.style();
         let current = *cx.global::<Appearance>();
-        let words = match current {
+        let means = |mode: Appearance| match mode {
             Appearance::System => "Follows your system setting.",
             Appearance::Sky => "Light during the day, dark after sunset.",
             Appearance::Light => "Always light.",
@@ -143,13 +143,14 @@ impl AppearancePage {
         let pick =
             Segmented::new("mode", &["System", "Sunset to sunrise", "Light", "Dark"], selected, |index, _, cx| {
                 look::set_appearance(MODES[index], cx);
-            });
+            })
+            .notes(MODES.map(means));
         Card::new()
             .flush()
             .child(row(
                 Icon::Moon.size(px(24.)).text_color(style.colors.text_secondary),
                 "Mode",
-                words,
+                means(current),
                 vec![pick.into_any_element()],
                 true,
                 cx,

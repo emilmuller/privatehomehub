@@ -11,7 +11,7 @@ use gpui_kit::{
     SpringAnimationElement, SpringConfig, Window, anchored, px,
 };
 
-use crate::turn::is_calm;
+use crate::turn::came_with_page;
 
 /// For what lights up under the pointer.
 pub const TOUCH: SpringConfig = SpringConfig::new(1400., 75., 1.);
@@ -76,10 +76,9 @@ pub trait Rise: IntoElement + Styled + 'static {
         let wait = STAGGER * u32::try_from(turn.min(8)).unwrap_or(8);
         let whole = duration + wait;
         let start = wait.as_secs_f32() / whole.as_secs_f32();
-        let is_calm = is_calm();
         self.with_animation(
             id,
-            Animation::new(whole).with_easing(move |t| match is_calm {
+            Animation::new(whole).with_easing(move |t| match came_with_page(whole, t) {
                 true => 1.,
                 false => settle(((t - start) / (1. - start)).max(0.)),
             }),
@@ -95,7 +94,8 @@ pub trait Slides: IntoElement + Styled + 'static {
     /// every new `id`. `side` is 1 for what comes later, -1 for what was before, and 0 for what is only another view of
     /// the same.
     fn slides(self, id: impl Into<ElementId>, side: f32) -> AnimationElement<Self> {
-        self.with_animation(id, Animation::new(PAGE).with_easing(settle), move |this, t| {
+        let easing = |t| if came_with_page(PAGE, t) { 1. } else { settle(t) };
+        self.with_animation(id, Animation::new(PAGE).with_easing(easing), move |this, t| {
             this.opacity(t).relative().left(px(28. * side * (1. - t)))
         })
     }
