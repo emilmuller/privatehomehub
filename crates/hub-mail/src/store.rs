@@ -14,11 +14,12 @@ use sqlx::{FromRow, PgConnection, PgPool, types::Json};
 use uuid::Uuid;
 
 use crate::{
-    pictures::keep_page,
     MailError, Result,
     asked::{Asked, Wanted},
     care::{labels_of_service, put_label},
     content::{Content, READING, Stop, bare_subject},
+    looks::wants_looks,
+    pictures::keep_page,
 };
 
 /// How many conversations come at once.
@@ -180,7 +181,7 @@ const THREAD: &str = "t.id, t.mailbox, t.subject, t.shown_at as at, t.kind, t.gi
 /// What is in the inbox: what the service has there, and what came back, without what somebody has put off.
 const IN_INBOX: &str = "((t.roles @> '{inbox}' or t.back_at is not null) and t.snoozed_until is null)";
 
-#[derive(FromRow)]
+#[derive(Clone, FromRow)]
 pub struct MailRow {
     pub id: Uuid,
     pub mailbox: Uuid,
@@ -1757,9 +1758,9 @@ async fn add_mail(
     let mail = sqlx::query_scalar(
         "insert into mails (mailbox, thread, message_id, refs, sender, receivers, copied, reply_to, subject, at, body,
              quoted, files, has_page, unsubscribe, is_mine, seen, flagged, words, is_automatic, is_fresh, is_designed,
-             reading)
+             reading, wants_looks)
          values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18,
-             to_tsvector('simple', $19), $20, $21, $22, $23)
+             to_tsvector('simple', $19), $20, $21, $22, $23, $24)
          on conflict (mailbox, message_id) do update set thread = excluded.thread, refs = excluded.refs,
              sender = excluded.sender, receivers = excluded.receivers, copied = excluded.copied,
              reply_to = excluded.reply_to, subject = excluded.subject, at = excluded.at, body = excluded.body,
@@ -1791,6 +1792,7 @@ async fn add_mail(
     .bind(is_fresh)
     .bind(content.is_designed)
     .bind(READING)
+    .bind(is_fresh && wants_looks(&content, kind))
     .fetch_one(&mut *tx)
     .await?;
     if let Some(page) = content.page.filter(|_| is_fresh && content.is_designed) {

@@ -16,6 +16,7 @@ mod filter;
 mod keys;
 mod labels;
 mod lines;
+mod looks;
 mod page;
 mod post;
 mod reading;
@@ -24,6 +25,7 @@ mod rules;
 mod settings;
 mod subscriptions;
 mod templates;
+mod viewer;
 mod when;
 mod words;
 

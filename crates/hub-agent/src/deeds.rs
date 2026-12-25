@@ -146,6 +146,24 @@ pub static DEEDS: &[Deed] = &[
     ),
     deed("assistant.rename", "PUT", "/assistant/name", Shared, "{ name: string }", "What the whole family calls you.")
         .open(),
+    // What everybody changed
+    deed(
+        "changes.list",
+        "GET",
+        "/changes?time_zone&before",
+        Looks,
+        "{ before?: string /* next of the last answer, for older ones */ }",
+        "Who changed what in the last 30 days, the newest first, whether it was a person or you: events, tasks, contacts, people, places, pages and everything else in the databases. Mail, files, photos, posts, messages and the wiki are not in it.",
+    ),
+    deed(
+        "changes.undo",
+        "POST",
+        "/changes/{id}/undo",
+        Shared,
+        "{ id }",
+        "Undoes everything of one change of changes.list. What someone has changed since stays, and stayed says how much that is. Take it back with changes.redo.",
+    ),
+    deed("changes.redo", "POST", "/changes/{id}/redo", Shared, "{ id }", "Does again what someone has undone."),
     // The app itself
     deed(
         "app.pages",

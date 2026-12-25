@@ -33,6 +33,11 @@ const SORTED: i64 = 5000;
 const PICTURE: f32 = 0.6;
 /// And if it is of the right people or from the right place, too.
 const PICTURE_OF: f32 = 0.9;
+/// How sure it has to be before a picture is suggested among everything else. Whoever looks for “embedding” or “insurance”
+/// does not mean a photo, and some photo is always a little like such a word. With 41 of these words, the large model showed
+/// 5 of 400 photos of COCO instead of 46 without this, and the small one 19 of 800 instead of 101. Of the 80 things that they
+/// can show, 9 in 10 are still found. The search in the photos themselves shows them all.
+const LIKELY: f32 = 0.7;
 /// More of them would hide everything else.
 const MOST_SHOWN: usize = 50;
 
@@ -393,12 +398,16 @@ impl Files {
         let similar = self.similar(&audiences, &meaning, self.0.eyes.kind.relevant).await?;
         let blobs = similar.keys().map(|source| source.to_vec()).collect();
         let most = if wanted.is_plain() { PICTURE } else { PICTURE_OF };
+        // Whoever names people or wants photos and nothing else can see more of them.
+        let is_for_everything = wanted.is_plain() && only.kinds.is_empty() && only.with.is_empty();
+        let least = if is_for_everything { LIKELY } else { 0.0 };
         let mut shown: HashMap<Vec<u8>, (Uuid, f32)> = HashMap::new();
         for (id, blob) in self.with_people(&audiences, &wanted, Some(blobs), only).await? {
             let Some(blob) = blob else { continue };
-            if let Some(similarity) = similar.get(blob.as_slice()) {
+            let sure = similar.get(blob.as_slice()).map(|similarity| self.0.eyes.kind.sure(*similarity));
+            if let Some(sure) = sure.filter(|sure| *sure >= least) {
                 // The same picture twice says nothing more. The oldest is the original.
-                shown.insert(blob, (id, most * self.0.eyes.kind.sure(*similarity)));
+                shown.insert(blob, (id, most * sure));
             }
         }
         let mut shown: Vec<(Uuid, f32)> = shown.into_values().collect();

@@ -18,6 +18,7 @@ use crate::{family::Family, pretend_ai::Say};
 
 const SERVICE: &str = "Rune from Oslo Varme serviced the boiler on 14 October 2026 and wrote it into the record";
 const PENICILLIN: &str = "Emma is allergic to penicillin";
+const NUTS: &str = "Emma cannot eat nuts, she is allergic to them";
 const SIZE: &str = "Emma wears size 38 in shoes";
 const LARGER_SIZE: &str = "Emma needs size 39 in shoes now, her winter boots are too small";
 const JONAS: &str = "Leo's best friend is Jonas from his class, and his parents are called Siri and Omar";
@@ -124,6 +125,7 @@ const PAGES: &[Page] = &[
         lines: &[
             ("## Health", "", ""),
             ("- Allergic to penicillin.", PENICILLIN, "allergic to penicillin"),
+            ("- Allergic to nuts.", NUTS, "cannot eat nuts"),
             ("## Sizes", "", ""),
             ("- Shoes: 38.", SIZE, "size 38 in shoes"),
             ("- Shoes: 39.", LARGER_SIZE, "size 39 in shoes"),
@@ -189,6 +191,7 @@ pub async fn fill(family: &Family) -> anyhow::Result<()> {
     for (who, of, text) in [
         (&family.bob, Audience::Home, SERVICE),
         (&family.alice, Audience::Home, PENICILLIN),
+        (&family.alice, Audience::Home, NUTS),
         (&family.alice, Audience::Home, SIZE),
         (&family.rose, Audience::Home, LARGER_SIZE),
         (&family.alice, Audience::Home, JONAS),

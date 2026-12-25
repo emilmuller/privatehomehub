@@ -30,7 +30,7 @@ const MOST_EDITS: u32 = 30;
 
 #[derive(Deserialize, JsonSchema)]
 pub struct ReadInput {
-    /// The name of a page of the wiki, or of a skill.
+    /// The name of a page of the wiki, with or without its folder, or of a skill.
     name: String,
     /// Also shows what comes from private conversations and from groups, which makes this conversation private.
     #[serde(default)]
@@ -367,15 +367,17 @@ impl Job for WritePage {
             Audience::Circle(group) => account.shelf_of_a_group(group).await?,
             _ => account.shelf_of_the_home().ok_or_else(|| Failure("Someone here does not live here".into()))?,
         };
-        let known = match shelf.wiki.page_called(&input.name, shelf.sight).await {
-            Ok(page) => Some(page.card.id),
+        let page = match shelf.wiki.page_called(&input.name, shelf.sight).await {
+            Ok(page) => Some(page),
             Err(WikiError::NotFound) => None,
             Err(other) => return Err(other.into()),
         };
+        let known = page.as_ref().map(|page| page.card.id);
+        let listed = page.map(|page| page.sources).unwrap_or_default();
         let folder = input.folder.filter(|folder| !folder.trim().is_empty());
         let mut steps = Vec::new();
-        for step in input.steps {
-            let cites = cites(work, &shelf, step.sources).await?;
+        for step in cleared(input.steps) {
+            let cites = cites(work, &shelf, step.sources, &listed).await?;
             let number = || step.line.ok_or_else(|| Failure("Say which line, by its number".into()));
             steps.push(match step.r#do {
                 Do::Add => Step::Add {
@@ -398,7 +400,7 @@ impl Job for WritePage {
             });
         }
         let about = match input.about {
-            Some(About { text, sources }) => Some((text, cites(work, &shelf, sources).await?)),
+            Some(About { text, sources }) => Some((text, cites(work, &shelf, sources, &listed).await?)),
             None => None,
         };
         let write = Write {
@@ -419,23 +421,84 @@ impl Job for WritePage {
             let ask = Ask { question, page: Some(written.page), source: None, private: shelf.is_private };
             shelf.wiki.ask(&ask).await?;
         }
-        let mut text = format!("Written ({}).", shelf.whose());
+        let mut text = match written.has_changed {
+            true => format!("Written ({}).", shelf.whose()),
+            false => "Nothing is different, because the page says all of that already.".into(),
+        };
         if !written.lines.is_empty() {
             let lines: Vec<String> = written.lines.iter().map(u32::to_string).collect();
             let _ = write!(text, " New lines: {}.", lines.join(", "));
         }
         for note in written.notes {
-            let _ = write!(text, "\nLook at this once more: {note}.");
+            let _ = write!(text, "\n- {note}");
         }
         // In a page that has private lines as well, the numbers and doubts can say something about them.
         Ok(Output::new(text, shelf.is_private))
     }
 }
 
-async fn cites(work: &Work, shelf: &Shelf, sources: Vec<SourceInput>) -> Result<Vec<Cite>, Failure> {
+/// The steps without what models put into them besides: empty lines, headings that have no step of their own, and the signs
+/// that [`shown`] adds to a line.
+fn cleared(steps: Vec<StepInput>) -> Vec<StepInput> {
+    let mut space_before = false;
+    let mut cleared = Vec::new();
+    for mut step in steps {
+        if matches!(step.r#do, Do::Add) && step.text.trim().is_empty() {
+            space_before = true;
+            continue;
+        }
+        step.space_before |= std::mem::take(&mut space_before);
+        let mut lines: Vec<&str> = step.text.lines().filter(|line| !line.trim().is_empty()).collect();
+        while matches!(step.r#do, Do::Add) && lines.len() > 1 && lines[0].starts_with('#') {
+            cleared.push(StepInput {
+                r#do: Do::Add,
+                under: step.under.clone(),
+                line: step.line,
+                text: lines.remove(0).to_owned(),
+                space_before: std::mem::take(&mut step.space_before),
+                sources: Vec::new(),
+                against: None,
+                look_again_on: None,
+            });
+        }
+        step.text = lines.join("\n");
+        if let Some(line) = step.line.filter(|_| matches!(step.r#do, Do::Replace)) {
+            step.text = step.text.strip_prefix(&format!("{line}: ")).map(str::to_owned).unwrap_or(step.text);
+        }
+        step.text.truncate(without_marks(&step.text).len());
+        cleared.push(step);
+    }
+    cleared
+}
+
+/// Without the numbers of sources at the end, as in `Allergic to nuts [1][2]`.
+fn without_marks(line: &str) -> &str {
+    let mut rest = line.trim_end();
+    while let Some((before, number)) = rest.strip_suffix(']').and_then(|rest| rest.rsplit_once('[')) {
+        let is_mark = (1..=3).contains(&number.len()) && number.bytes().all(|letter| letter.is_ascii_digit());
+        if !is_mark || before.trim().is_empty() {
+            break;
+        }
+        rest = before.trim_end();
+    }
+    rest
+}
+
+/// `listed` are the sources that the page has already. They have a number there, which may stand for the id.
+async fn cites(
+    work: &Work,
+    shelf: &Shelf,
+    sources: Vec<SourceInput>,
+    listed: &[WikiSource],
+) -> Result<Vec<Cite>, Failure> {
     let mut cites = Vec::new();
     for SourceInput { id, quote } in sources {
         let id = id.trim();
+        let number = id.trim_start_matches('[').trim_end_matches(']').parse::<usize>().ok();
+        if let Some(source) = number.and_then(|number| listed.get(number.checked_sub(1)?)) {
+            cites.push(Cite { evidence: Evidence::Source(source.id), quote });
+            continue;
+        }
         let evidence = match id.parse::<Uuid>() {
             Ok(id) => knowledge::evidence(&work.account, shelf, id).await?,
             Err(_) if id.starts_with("http") => {
@@ -451,6 +514,52 @@ async fn cites(work: &Work, shelf: &Shelf, sources: Vec<SourceInput>) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_a_model_copies_from_a_page_does_not_get_into_a_line() {
+        for (line, clean) in [
+            ("Allergic to nuts [1][2]", "Allergic to nuts"),
+            ("Allergic to nuts. [12] ", "Allergic to nuts."),
+            ("See [[Emma]]", "See [[Emma]]"),
+            ("See [[2027]]", "See [[2027]]"),
+            ("The list [a]", "The list [a]"),
+            ("[1]", "[1]"),
+        ] {
+            assert_eq!(without_marks(line), clean);
+        }
+        let step = |r#do, line, text: &str| StepInput {
+            r#do,
+            under: None,
+            line,
+            text: text.into(),
+            space_before: false,
+            sources: vec![],
+            against: None,
+            look_again_on: None,
+        };
+        let steps = cleared(vec![
+            step(Do::Add, None, "## Health\n"),
+            step(Do::Add, None, " "),
+            step(Do::Add, None, "Allergic to nuts [1]"),
+            step(Do::Add, None, "## Sizes\n\nWears size 38 [2]"),
+            step(Do::Replace, Some(4), "4: Wears size 38"),
+            step(Do::Replace, Some(4), "5: the bus that she takes"),
+            step(Do::Remove, Some(7), ""),
+        ]);
+        let steps: Vec<(&str, bool)> = steps.iter().map(|step| (step.text.as_str(), step.space_before)).collect();
+        assert_eq!(
+            steps,
+            [
+                ("## Health", false),
+                ("Allergic to nuts", true),
+                ("## Sizes", false),
+                ("Wears size 38", false),
+                ("Wears size 38", false),
+                ("5: the bus that she takes", false),
+                ("", false),
+            ]
+        );
+    }
 
     #[test]
     fn long_pages_come_in_parts() {

@@ -30,7 +30,8 @@ fn main() {
             Said::Piece(mut piece) => {
                 let whole = whole.as_mut().expect("the height comes first");
                 piece.pixels.chunks_exact_mut(4).for_each(|pixel| pixel.swap(0, 2));
-                let pixels = image::RgbaImage::from_raw(piece.width, piece.height, piece.pixels).expect("all are there");
+                let pixels =
+                    image::RgbaImage::from_raw(piece.width, piece.height, piece.pixels).expect("all are there");
                 image::imageops::replace(whole, &pixels, 0, i64::from(piece.number * PIECE));
                 if piece.number * PIECE + piece.height >= whole.height() {
                     println!("drawn after {:?}", begun.elapsed());

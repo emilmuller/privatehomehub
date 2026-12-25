@@ -53,4 +53,5 @@ fn offer(notice: &Notice) -> Offer {
         .sort(format!("notice:{}", notice.kind))
         .facts(says)
         .worth(worth, notice.title.clone())
+        .tells(notice.about.clone())
 }

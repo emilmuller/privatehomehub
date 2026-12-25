@@ -61,6 +61,7 @@ use std::{
 
 use futures::future::BoxFuture;
 use hub_ai::ToolDefinition;
+use hub_home::Doer;
 use hub_protocol::ai::{Area, Autonomy, ConversationKind, WaitsFor};
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
@@ -85,6 +86,8 @@ pub struct Work {
     pub talk: Talk,
     /// Who the work is for in the end.
     pub origin: Origin,
+    /// So that people see everything that comes of one question as one change.
+    pub doer: Doer,
     /// Who may know everything that the conversation contains by now.
     secrecy: Mutex<Secrecy>,
     /// The letters that people see with the result of a call, by the call.
@@ -95,9 +98,14 @@ pub struct Work {
 
 impl Work {
     pub fn new(account: Arc<Account>, talk: Talk, origin: Origin) -> Self {
+        let person = match &account.works_for {
+            WorksFor::Person { person, .. } => Some(*person),
+            WorksFor::Chat(_) | WorksFor::Home => None,
+        };
         Self {
             account,
             origin,
+            doer: Doer::new(person, true),
             secrecy: Mutex::new(talk.secrecy.clone()),
             papers: Mutex::default(),
             is_outside: false,
@@ -647,7 +655,7 @@ pub fn refused(tool: &dyn Tool, work: &Work, input: &Value) -> Result<(), Failur
 
 /// Runs a call that needs no permission or already has it. What not everyone may know leaves its mark before anybody sees it.
 pub async fn run(tool: &dyn Tool, work: &Work, input: &Value) -> Result<String, Failure> {
-    let output = tool.run(work, input).await?;
+    let output = work.doer.does(tool.run(work, input)).await?;
     work.mark(output.secrecy).await?;
     if work.is_recorded() && tool.changes() && !NO_DEEDS.contains(&tool.name()) {
         work.did(&tool.title(input)).await?;

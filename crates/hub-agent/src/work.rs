@@ -1203,21 +1203,17 @@ fn provisional_title(text: &str) -> String {
     tools::first_words(text.lines().find(|line| !line.trim().is_empty()).unwrap_or_default(), 60)
 }
 
+const NAMES_IT: &str = "\
+You name conversations. Answer with a title of two to six words that says plainly what it is about, such as “Dentist \
+appointment for Leo”, without quotes, a colon or a full stop. Write it in the language they wrote in: an English message \
+gets an English title, whatever the names in it.";
+
 async fn find_title(account: Arc<Account>, id: Uuid, beginning: String) {
     let Ok(Some(talk)) = account.books.talk(id).await else { return };
     let Ok(line) = account.small_line(&talk.shown).await else { return };
-    let messages = [hub_ai::Message::user(format!("<conversation>\n{beginning}\n</conversation>\n\nWrite its title."))];
-    let request = hub_ai::Request {
-        system: "You name conversations. Answer with a title of two to six words that says plainly what it is about, such as “Dentist appointment for Leo”, without quotes, a colon or a full stop. Write it in the language they wrote in: an English message gets an \
-                 English title, whatever the names in it.",
-        tools: &[],
-        messages: &messages,
-        job: "title",
-        max_output: Some(2000),
-        ..hub_ai::Request::default()
-    };
-    let title = match account.hub.reply_in_turn(&line, &request).await {
-        Ok((_, reply)) => reply.text(),
+    let question = format!("<conversation>\n{beginning}\n</conversation>\n\nWrite its title.");
+    let title = match account.hub.few_words(&line, "title", NAMES_IT, question).await {
+        Ok(title) => title,
         Err(error) => return tracing::debug!("No title for a conversation: {error}"),
     };
     let title = title.lines().last().unwrap_or_default().trim_matches(['"', '“', '”', '*', '#', ' ', '.']).to_owned();
