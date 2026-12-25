@@ -291,8 +291,8 @@ impl Home {
         }
         self.spread.grid = Some(grid);
         self.spread.places = tiles.iter().map(|(index, _)| *index).collect();
-        let mut page = mosaic("things", grid, &filled).from_bottom(self.is_on_picture).lands(self.lands.take());
-        page = page.tells_origin(&self.spread.origin);
+        let mut page = mosaic("things", grid, &filled).from_bottom(self.is_on_picture);
+        page = page.lands(self.lands.take(), |cx| ground(TILE_RADIUS, true, cx)).tells_origin(&self.spread.origin);
         page = page.leaves(|cx| ground(TILE_RADIUS, false, cx));
         for ((_, placed), cell) in tiles.into_iter().zip(&filled.cells) {
             let room = grid.size(cell.across, cell.down);
@@ -301,7 +301,8 @@ impl Home {
             page = page.tile(things::name(&placed.thing), *cell, self.ground_of(placed, cx), content.size_full());
         }
         let headline = headline.into_iter().next().map(|(_, placed)| {
-            let content = self.headline(placed.size, window.viewport_size().width, cx);
+            let corner = self.corner(placed, cx);
+            let content = self.headline(placed.size, corner, window.viewport_size().width, cx);
             let content = self.by_hand(placed, None, content, window, cx);
             let content = content.min_w_0();
             div().flex().w(room.width).pl(px(4.)).pb(px(18.)).child(content).rise_for(ARRIVE, 14., "headline", 0)
