@@ -268,6 +268,47 @@ fn reads_what_the_assistant_chose() {
 }
 
 #[test]
+fn a_new_choice_changes_only_what_is_new() {
+    let mut table = usual();
+    let worth = |table: &Table| table.offers.iter().map(|offer| (offer.key(), offer.worth)).collect();
+    table.last = Last {
+        situation: String::new(),
+        picks: vec![pick("day", Large), pick("weather", Small), pick("upcoming", Medium), pick("photo", Background)],
+        worth: worth(&table),
+        is_now: true,
+    };
+    table.offers.push(notice("a", Worth::Matters));
+    let read = |table: &Table, answer: &str| -> Vec<(String, HomeSize)> {
+        ask::read(table, answer).unwrap().into_iter().map(|pick| (pick.key, pick.size)).collect()
+    };
+    let is = |known: &[(&str, HomeSize)]| -> Vec<(String, HomeSize)> {
+        known.iter().map(|(key, size)| ((*key).to_owned(), *size)).collect()
+    };
+    let late = "notice:late:Matters";
+    // Only the notice is new. The rest has other places and sizes for no reason, and the photo is gone.
+    let answer = "1, large: a\n7, medium: b\n2, small: c\n3, medium: d\nnone, background: e";
+    let right = [("day", Large), (late, Medium), ("weather", Small), ("upcoming", Medium), ("photo", Background)];
+    assert_eq!(read(&table, answer), is(&right));
+    // What is worth something else now may change.
+    table.offers[2].worth = Worth::Matters;
+    let right = [("day", Large), (late, Medium), ("upcoming", Medium), ("weather", Medium), ("photo", Background)];
+    assert_eq!(read(&table, answer), is(&right));
+    // At another time of the day everything may.
+    table.last.is_now = false;
+    let right = [("day", Large), (late, Medium), ("upcoming", Small), ("weather", Medium)];
+    assert_eq!(read(&table, answer), is(&right));
+}
+
+#[test]
+fn a_size_that_is_not_there_becomes_one_that_is() {
+    let mut table = usual();
+    table.offers.insert(1, offer(HomeKind::Schedule, Worth::Useful, &[Large]));
+    let picks = ask::read(&table, "1, large: a\n2, medium: only large\n4, small: c\n6, background: d").unwrap();
+    let picks: Vec<_> = picks.iter().map(|pick| (pick.key.as_str(), pick.size)).collect();
+    assert_eq!(picks, [("day", Large), ("weather", Small), ("schedule", Large), ("photo", Background)]);
+}
+
+#[test]
 fn the_assistant_is_told_what_there_is() {
     let mut table = usual();
     table.offers[2] = table.offers[2].clone().facts("4 degrees.\nSnow from 14:00");
@@ -284,11 +325,12 @@ fn the_assistant_is_told_what_there_is() {
          1. Day (large or medium; as usual).\n\
          2. Upcoming (medium or small or large; as usual).\n\
          3. Weather (small or medium or large; useful today). Says: 4 degrees. Snow from 14:00\n\
-         4. House (small; little to see).\n\
-         5. Theme (background; little to see).\n\n\
+         4. House (only small; little to see).\n\
+         5. Theme (only background; little to see).\n\n\
+         For the background: 5.\n\n\
          Decided by hand: 1 is always there and always medium.\n\n\
          What they often open at this time of the day: House.\n\n\
-         Last time, in this order:\n3, small\n"
+         There now, in this order:\n3, small (Weather)\n"
     );
 }
 

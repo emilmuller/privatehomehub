@@ -387,9 +387,13 @@ impl Situation {
             ("every reason is said briefly".into(), picks.iter().all(|pick| (2..=WORDS).contains(&words(&pick)))),
             ("nothing without anything to see".into(), front.iter().all(|pick| worth(pick) > Some(Little))),
         ];
-        let sized =
-            |pick: &Pick| self.offers.iter().any(|offer| offer.key() == pick.key && offer.sizes.contains(&pick.size));
-        checks.push(("only sizes that there are".into(), picks.iter().all(sized)));
+        // Only what somebody decided by hand takes it away.
+        let can_be_behind = |offer: &Offer| {
+            offer.sizes.contains(&Background) && offer.worth > Little && table.wish(offer).show != Some(false)
+        };
+        if self.offers.iter().any(can_be_behind) {
+            checks.push(("a picture behind it".into(), front.len() < picks.len()));
+        }
         checks.extend(self.has.iter().map(|wanted| (format!("has {wanted}"), is_there(wanted))));
         checks.extend(self.has_not.iter().map(|other| (format!("leaves out {other}"), !is_there(other))));
         if self.is_same {
