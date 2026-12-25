@@ -12,7 +12,7 @@ mod words;
 #[cfg(feature = "pictures")]
 pub use pictures::{has_picture, svg};
 #[cfg(feature = "pictures")]
-pub use words::{Languages, search, suggest};
+pub use words::{Languages, best, search, suggest};
 
 /// The one way to write an emoji, if this is one and nothing else.
 pub fn find(text: &str) -> Option<&'static Emoji> {

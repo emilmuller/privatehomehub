@@ -151,6 +151,6 @@ cargo test -p hub-crypto
 
 On Linux or a Mac, `scripts/check-windows.sh -p hub-desktop` checks whether the app also compiles for Windows.
 
-Once an hour, if something was pushed to `main`, GitHub checks in the background that the programs build and a hub starts. The result is shown next to the commit. All tests run only for a release.
+After a push to `main`, but at most once an hour, GitHub checks in the background that the programs build and a hub starts. The result is shown next to the commit. All tests run only for a release.
 
 The tests of `hub-server` run complete hubs. They download PostgreSQL for each one, unless `HOMEHUB_POSTGRES_PROGRAMS` points to a folder that already has it, such as `postgres/programs/19.0.0` in a hub's data folder.

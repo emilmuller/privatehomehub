@@ -22,9 +22,9 @@ impl Area {
         f64::from(self.longitude) / 100.0
     }
 
-    /// The name of its file, such as `5991_1075`.
-    pub fn name(self) -> String {
-        format!("{}_{}", self.latitude, self.longitude)
+    /// The name of its file, such as `5991_1075.json`. What is before the dot can be read again.
+    pub fn file(self) -> String {
+        format!("{}_{}.json", self.latitude, self.longitude)
     }
 }
 
@@ -47,6 +47,6 @@ mod tests {
         let area = Area::around(59.913_868, 10.752_245);
         assert_eq!((area.latitude(), area.longitude()), (59.91, 10.75));
         let south = Area::around(-33.868_8, 151.209_3);
-        assert_eq!(south.name().parse(), Ok(south));
+        assert_eq!(south.file().trim_end_matches(".json").parse(), Ok(south));
     }
 }

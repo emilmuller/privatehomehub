@@ -1,7 +1,7 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, SharedString, Window, div, px};
 use hub_client::protocol::calendar::Occurrence;
-use hub_ui::{ActiveStyle, Icon, PAGE_WIDTH, Scrolls, StyledText, region};
+use hub_ui::{ActiveStyle, Icon, PAGE_WIDTH, Scrolls, StyledText, pt, region, wide};
 use jiff::civil::Date;
 
 use crate::{
@@ -100,7 +100,7 @@ fn draw_day(
             div()
                 .flex()
                 .flex_none()
-                .w(px(108.))
+                .w(wide(116.))
                 .pt(px(8.))
                 .gap(px(10.))
                 .child(
@@ -109,7 +109,7 @@ fn draw_day(
                         .flex_none()
                         .items_center()
                         .justify_center()
-                        .size(px(32.))
+                        .size(pt(32.))
                         .rounded_full()
                         .text_subtitle(&style)
                         .when(is_today, |this| this.bg(c.accent).text_color(c.on_accent))

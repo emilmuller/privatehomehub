@@ -204,7 +204,7 @@ impl Pages {
         lines.push(if parts > 1 && news.is_none() { format!("\n[Part {number} of {parts}]") } else { String::new() });
         lines.push(news.unwrap_or_else(|| if text.is_empty() { "The page has no text.".into() } else { text }));
         let width = tab.view().size().width;
-        let picture = tab.picture().await.map_err(|error| error.to_string()).and_then(|taken| {
+        let picture = tab.picture(85).await.map_err(|error| error.to_string()).and_then(|taken| {
             pictures::of_a_page(&taken, width).inspect_err(|error| tracing::warn!("A page cannot be shown: {error}"))
         });
         Ok(ComputerResult {

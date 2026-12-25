@@ -39,7 +39,7 @@ use hub_ui::{
 use jiff::{ZonedDateTime, civil::Date};
 use uuid::Uuid;
 
-use contacts::ContactsPage;
+use contacts::{ContactsPage, ToPeople};
 
 pub const PEOPLE: Section = Section::new("people", "People", Icon::People, |window, cx| People::of(window, cx).into())
     .about("Your family, contacts and other homes")
@@ -181,6 +181,7 @@ impl People {
         cx.observe_global::<Circles>(|_, cx| cx.notify()).detach();
         let contacts = ContactsPage::of(window, cx);
         cx.observe(&contacts, |_, _, cx| cx.notify()).detach();
+        cx.subscribe_in(&contacts, window, |this, _, _: &ToPeople, window, cx| this.keys.focus(window, cx)).detach();
         let homes = HomesPage::of(window, cx);
         cx.observe(&homes, |_, _, cx| cx.notify()).detach();
         cx.subscribe(&homes, |this, _, wish: &Wish, cx| match wish {
@@ -228,6 +229,9 @@ impl People {
     fn on_key(&mut self, key: &ListKey<Row>, window: &mut Window, cx: &mut Context<Self>) {
         match key {
             ListKey::Select(row) => self.go_to(row, cx),
+            ListKey::Open(Row::To(Here::Contacts)) | ListKey::Unfold(Row::To(Here::Contacts)) => {
+                self.contacts.update(cx, |contacts, cx| contacts.focus(window, cx));
+            }
             ListKey::Open(Row::To(Here::Person(id))) => show(person::thing(*id, cx), cx),
             // On to the page.
             ListKey::Open(_) => window.focus_next(cx),

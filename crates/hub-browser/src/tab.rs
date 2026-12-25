@@ -2,7 +2,10 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
@@ -19,6 +22,7 @@ use url::Url;
 use crate::{
     BrowserError, Result,
     cdp::{Connection, Event, GONE},
+    deed::{Alone, Along, Deed, Plan, Target as Used},
     gate::{Gate, Internet, Reach, is_this_computer},
     keys::Key,
     view::{Press, Shown, Sight, Size, View},
@@ -51,20 +55,34 @@ struct Page {
     session: String,
 }
 
+/// What a tab belongs to.
+pub(crate) enum Home {
+    /// It knows nobody and forgets everything when it closes.
+    Clean(Reach),
+    /// It shares what the browser remembers, and so belongs to the websites that somebody is signed in to with it.
+    Kept { gate: Arc<Gate>, sites: Vec<String> },
+}
+
 pub struct Tab {
     connection: Connection,
-    pub(crate) context: String,
+    /// What it shares with no other tab, if there is something.
+    context: Option<String>,
+    /// The websites that somebody is signed in to here. The AI neither reads nor uses any other here, because what stands
+    /// there could be meant to misuse the sign-in. Empty for a clean one, which may go anywhere.
+    sites: Vec<String>,
     /// The last one is in front. Links can open new ones.
     pages: Vec<Page>,
     /// Frames with something in them, in the order they were read. Their numbers begin at [`FRAME`] times their place.
     frames: Vec<Page>,
     /// The page as it was read the last time.
     text: String,
+    /// What somebody is asked about right now.
+    planned: Option<Plan>,
     /// It was loaded once more since then, so its numbers are gone.
     is_anew: bool,
     news: Arc<Mutex<News>>,
     listener: JoinHandle<()>,
-    gate: Gate,
+    gate: Arc<Gate>,
     /// For people who look on.
     shown: Arc<Shown>,
 }
@@ -111,6 +129,9 @@ struct Target {
     url: String,
     #[serde(rename = "browserContextId", default)]
     context: String,
+    /// The page that has opened it.
+    #[serde(rename = "openerId", default)]
+    opener: String,
     #[serde(rename = "parentFrameId", default)]
     parent: String,
 }
@@ -133,19 +154,32 @@ impl Drop for Tab {
 }
 
 impl Tab {
-    pub(crate) async fn open(connection: Connection, reach: Reach) -> Result<Self> {
-        let gate = Gate::open(reach).await.map_err(|error| BrowserError::Start(error.to_string()))?;
-        // Addresses on this computer would go around the proxy otherwise.
-        let apart = json!({
-            "disposeOnDetach": true, "proxyServer": format!("http://{}", gate.address), "proxyBypassList": "<-loopback>",
-        });
-        let made = connection.call(None, "Target.createBrowserContext", apart).await?;
-        let context = made["browserContextId"].as_str().unwrap_or_default().to_owned();
-        let deny = json!({ "behavior": "deny", "browserContextId": context });
+    pub(crate) async fn open(connection: Connection, home: Home) -> Result<Self> {
+        let (gate, context, sites) = match home {
+            Home::Clean(reach) => {
+                let gate = Gate::open(reach).await.map_err(|error| BrowserError::Start(error.to_string()))?;
+                // Addresses on this computer would go around the proxy otherwise.
+                let apart = json!({
+                    "disposeOnDetach": true, "proxyServer": format!("http://{}", gate.address),
+                    "proxyBypassList": "<-loopback>",
+                });
+                let made = connection.call(None, "Target.createBrowserContext", apart).await?;
+                let context = made["browserContextId"].as_str().unwrap_or_default().to_owned();
+                (Arc::new(gate), Some(context), Vec::new())
+            }
+            Home::Kept { gate, sites } => (gate, None, sites),
+        };
+        let mut deny = json!({ "behavior": "deny" });
+        let mut blank = json!({ "url": "about:blank", "width": 1280, "height": 900, "newWindow": true });
+        if let Some(context) = &context {
+            deny["browserContextId"] = context.as_str().into();
+            blank["browserContextId"] = context.as_str().into();
+        }
         connection.call(None, "Browser.setDownloadBehavior", deny).await?;
         let news = Arc::<Mutex<News>>::default();
-        let listener = tokio::spawn(listen(connection.clone(), news.clone()));
         let shown = Arc::new(Shown {
+            is_private: AtomicBool::new(false),
+            says_yes: AtomicBool::new(sites.is_empty()),
             front: watch::Sender::default(),
             size: watch::Sender::default(),
             sights: broadcast::Sender::new(64),
@@ -153,22 +187,85 @@ impl Tab {
             filming: Mutex::default(),
             looks: watch::Sender::default(),
         });
+        let listener = tokio::spawn(listen(connection.clone(), news.clone(), shown.clone()));
         let mut tab = Self {
             connection,
             context,
+            sites,
             pages: vec![],
             frames: vec![],
             text: String::new(),
+            planned: None,
             is_anew: false,
             news,
             listener,
             gate,
             shown,
         };
-        let blank = json!({ "url": "about:blank", "browserContextId": tab.context, "width": 1280, "height": 900 });
         let made = tab.connection.call(None, "Target.createTarget", blank).await?;
         tab.bring(made["targetId"].as_str().unwrap_or_default()).await?;
         Ok(tab)
+    }
+
+    /// Closes its pages, and forgets everything if it is a clean one.
+    pub(crate) async fn close(&mut self) {
+        match &self.context {
+            Some(context) => {
+                let context = json!({ "browserContextId": context });
+                let _ = self.connection.call(None, "Target.disposeBrowserContext", context).await;
+            }
+            None => {
+                for page in std::mem::take(&mut self.pages) {
+                    let _ = self.connection.call(None, "Target.closeTarget", json!({ "targetId": page.target })).await;
+                }
+            }
+        }
+    }
+
+    /// The website that somebody is signed in to here.
+    pub fn site(&self) -> Option<&str> {
+        self.sites.first().map(String::as_str)
+    }
+
+    /// Whether the AI may read and use this address here.
+    pub fn may_use(&self, address: &str) -> bool {
+        self.sites.is_empty() || hub_sites::site(address).is_some_and(|site| self.sites.contains(&site))
+    }
+
+    /// Another website belongs to what somebody is signed in to here.
+    pub fn add_site(&mut self, site: String) {
+        if !self.sites.is_empty() && !self.sites.contains(&site) {
+            self.sites.push(site);
+        }
+    }
+
+    /// Only the person uses the page and sees it, until this is taken back. Meanwhile, the AI gets nothing from it.
+    pub fn set_private(&self, is_private: bool) {
+        self.shown.is_private.store(is_private, Ordering::Relaxed);
+    }
+
+    pub fn is_private(&self) -> bool {
+        self.shown.is_private.load(Ordering::Relaxed)
+    }
+
+    fn check_private(&self) -> Result<()> {
+        if self.is_private() {
+            return Err(BrowserError::Page("The person is using this page right now, so you can't".into()));
+        }
+        Ok(())
+    }
+
+    /// Where the page is, if that is another website than the one this tab belongs to.
+    async fn strange_host(&self) -> Result<Option<String>> {
+        if self.sites.is_empty() {
+            return Ok(None);
+        }
+        let address = self.address().await?;
+        Ok(if address.scheme() == "about" || self.may_use(address.as_str()) {
+            None
+        } else {
+            Some(address.host_str().unwrap_or(address.scheme()).to_owned())
+        })
     }
 
     /// For somebody who wants to see what the AI sees, and use it with their own hands.
@@ -234,9 +331,15 @@ impl Tab {
     }
 
     pub async fn go_to(&mut self, address: &str) -> Result<()> {
+        self.check_private()?;
+        self.planned = None;
         let url = Url::parse(address).map_err(|_| BrowserError::Page(format!("{address} isn't a web address")))?;
         if !matches!(url.scheme(), "http" | "https") {
             return Err(BrowserError::Page("Only web pages can be opened".into()));
+        }
+        if !self.may_use(address) {
+            let sites = self.sites.join(", ");
+            return Err(BrowserError::Page(format!("This browser is signed in to {sites} and opens nothing else")));
         }
         let session = self.front()?.session.clone();
         self.is_anew = true;
@@ -268,10 +371,17 @@ impl Tab {
         Ok(())
     }
 
-    /// Everything a person would see right now, as a JPEG.
-    pub async fn picture(&self) -> Result<Vec<u8>> {
+    /// Everything a person would see right now, as a JPEG. 85 is a good `quality`, and less makes it smaller.
+    pub async fn picture(&self, quality: u8) -> Result<Vec<u8>> {
+        self.check_private()?;
+        if let Some(host) = self.strange_host().await? {
+            return Err(BrowserError::Page(format!("The page is on {host} now")));
+        }
         let session = self.front()?.session.clone();
-        let how = json!({ "format": "jpeg", "quality": 85, "optimizeForSpeed": true });
+        for page in self.pages.last().into_iter().chain(&self.frames) {
+            let _ = self.ask(page, "__hub.cover()").await;
+        }
+        let how = json!({ "format": "jpeg", "quality": quality, "optimizeForSpeed": true });
         let _fitted = self.shown.fitted.lock().await;
         let taken = self.connection.call(Some(&session), "Page.captureScreenshot", how).await?;
         let picture = STANDARD.decode(taken["data"].as_str().unwrap_or_default());
@@ -280,6 +390,13 @@ impl Tab {
 
     /// Does the steps one after another and stops at the first that does not work.
     pub async fn act(&mut self, steps: &[Step]) -> Result<()> {
+        self.act_with(steps, &mut Alone).await
+    }
+
+    /// The same with somebody who sees each step before it happens and can stop it.
+    pub async fn act_with(&mut self, steps: &[Step], along: &mut impl Along) -> Result<()> {
+        self.check_private()?;
+        self.planned = None;
         if self.is_anew && !steps.is_empty() {
             let before = std::mem::take(&mut self.text);
             self.rest().await?;
@@ -291,7 +408,7 @@ impl Tab {
             }
         }
         for (number, step) in steps.iter().enumerate() {
-            if let Err(error) = self.step(step).await {
+            if let Err(error) = self.step_with(number, step, along).await {
                 let BrowserError::Page(problem) = error else { return Err(error) };
                 let done = match number {
                     0 => String::new(),
@@ -300,10 +417,92 @@ impl Tab {
                 };
                 return Err(BrowserError::Page(format!("Step {}: {problem}.{done}", number + 1)));
             }
-            self.rest().await?;
-            self.follow_new_pages().await?;
         }
         Ok(())
+    }
+
+    async fn step_with(&mut self, number: usize, step: &Step, along: &mut impl Along) -> Result<()> {
+        if !matches!(step, Step::Back | Step::Wait(_))
+            && let Some(host) = self.strange_host().await?
+        {
+            return Err(BrowserError::Page(format!("The page is on {host} now, where only the person can go on")));
+        }
+        let deed = self.deed(number, step).await?;
+        along.before(&deed).await?;
+        self.step(step).await?;
+        self.rest().await?;
+        self.follow_new_pages().await?;
+        along.after(&deed, self).await;
+        Ok(())
+    }
+
+    /// What a step would do on the page as it is now.
+    async fn deed(&self, number: usize, step: &Step) -> Result<Deed> {
+        let target = match step {
+            Step::Press(_) => self.ask(self.front()?, "__hub.about_focused()").await?,
+            _ => match number_in(step) {
+                Some(number) => {
+                    let (page, number) = self.owner(number)?;
+                    self.ask(&page, &format!("__hub.about({number})")).await?
+                }
+                None => Value::Null,
+            },
+        };
+        let target: Option<Used> =
+            serde_json::from_value(target).map_err(|error| BrowserError::Protocol(error.to_string()))?;
+        Ok(Deed { number, address: self.address().await?.into(), step: step.clone(), target })
+    }
+
+    /// What this step would do, for somebody who has to allow it. The page stays open for them for a long time, and this
+    /// stays the same until something is done with the page.
+    pub async fn plan(&mut self, step: &Step) -> Result<Plan> {
+        self.check_private()?;
+        if let Some(plan) = self.planned.as_ref().filter(|plan| plan.deed.step == *step) {
+            return Ok(plan.clone());
+        }
+        if let Some(host) = self.strange_host().await? {
+            return Err(BrowserError::Page(format!("The page is on {host} now, where only the person can go on")));
+        }
+        let plan = self.plan_now(step).await?;
+        self.planned = Some(plan.clone());
+        Ok(plan)
+    }
+
+    async fn plan_now(&self, step: &Step) -> Result<Plan> {
+        let deed = self.deed(0, step).await?;
+        let (page, number) = match number_in(step) {
+            Some(number) => self.owner(number).map(|(page, number)| (page, json!(number)))?,
+            None => (self.front()?.clone(), Value::Null),
+        };
+        let around = self.ask(&page, &format!("__hub.around({number})")).await?;
+        Ok(Plan { deed, around: around.as_str().unwrap_or_default().to_owned() })
+    }
+
+    /// Does the step that was planned last, which somebody has allowed by now. Nothing happens if the page would do
+    /// something else than what they saw. Only here, questions that pop up where somebody is signed in are answered with
+    /// OK.
+    pub async fn act_as_planned(&mut self, along: &mut impl Along) -> Result<()> {
+        self.check_private()?;
+        let gone = || BrowserError::Page("The page isn't open any more. Open it again and ask once more".into());
+        let plan = self.planned.take().ok_or_else(gone)?;
+        if !self.plan_now(&plan.deed.step).await.is_ok_and(|now| plan.is_still(&now)) {
+            let problem = "The page has changed since the person allowed this, so nothing was done. Look at it again";
+            return Err(BrowserError::Page(problem.into()));
+        }
+        let before = self.shown.says_yes.swap(true, Ordering::Relaxed);
+        let result = self.act_with(std::slice::from_ref(&plan.deed.step), along).await;
+        self.shown.says_yes.store(before, Ordering::Relaxed);
+        result
+    }
+
+    /// Nobody is asked about it any more.
+    pub(crate) fn drop_plan(&mut self) {
+        self.planned = None;
+    }
+
+    /// Somebody may still say yes to what is planned here.
+    pub(crate) fn has_plan(&self) -> bool {
+        self.planned.is_some()
     }
 
     async fn step(&mut self, step: &Step) -> Result<()> {
@@ -455,7 +654,23 @@ impl Tab {
         let mut all = self.connection.call(None, "Target.getTargets", json!({ "filter": [{}] })).await?;
         let all: Vec<Target> = serde_json::from_value(all["targetInfos"].take())
             .map_err(|error| BrowserError::Protocol(error.to_string()))?;
-        Ok(all.into_iter().filter(|target| target.kind == kind && target.context == self.context).collect())
+        let mut mine: Vec<Target> = all.into_iter().filter(|target| target.kind == kind).collect();
+        match &self.context {
+            Some(context) => mine.retain(|target| target.context == *context),
+            // Frames are found by the page they are in.
+            None if kind == "page" => {
+                let mut known: HashSet<String> = self.pages.iter().map(|page| page.target.clone()).collect();
+                // One page can have opened another, which has opened a third.
+                while let Some(new) =
+                    mine.iter().find(|target| known.contains(&target.opener) && !known.contains(&target.id))
+                {
+                    known.insert(new.id.clone());
+                }
+                mine.retain(|target| known.contains(&target.id));
+            }
+            None => {}
+        }
+        Ok(mine)
     }
 
     /// The frames of the page in front that come from other websites, also those inside of others.
@@ -472,6 +687,17 @@ impl Tab {
             mine.push(frame);
         }
         Ok(mine)
+    }
+
+    /// Where an address leads now that somebody has signed in, if that is another website. Many companies have several and
+    /// send people from one to the other. One that still wants somebody to sign in is none of them.
+    pub async fn leads_to(&mut self, address: &str) -> Result<Option<String>> {
+        self.go_to(address).await?;
+        self.rest().await?;
+        let now = self.address().await?;
+        let Some(site) = hub_sites::site(now.as_str()).filter(|_| !self.may_use(now.as_str())) else { return Ok(None) };
+        let asks = self.ask(self.front()?, "!!document.querySelector('input[type=password]')").await?;
+        Ok(Some(site).filter(|_| asks == false && !is_to_sign_in(&now)))
     }
 
     async fn follow_new_pages(&mut self) -> Result<()> {
@@ -498,8 +724,20 @@ impl Tab {
         if self.pages.is_empty() { Err(BrowserError::Gone) } else { Ok(()) }
     }
 
+    /// Brings a page to the front that the person has just opened from this one, such as the window of a sign-in.
+    pub(crate) async fn follow(&mut self) -> Result<()> {
+        let there = self.targets("page").await?;
+        if there.len() != self.pages.len()
+            || !self.pages.iter().all(|page| there.iter().any(|target| target.id == page.target))
+        {
+            self.follow_new_pages().await?;
+        }
+        Ok(())
+    }
+
     /// The page in front as text, once it is ready.
     pub async fn look(&mut self) -> Result<Seen> {
+        self.check_private()?;
         // Nobody else does it when a person has chosen another size and does not look any more.
         if let Err(BrowserError::Protocol(_)) = self.fit().await {
             // Another page is just about to take its place.
@@ -507,6 +745,12 @@ impl Tab {
             self.fit().await?;
         }
         self.rest().await?;
+        if let Some(host) = self.strange_host().await? {
+            self.is_anew = true;
+            let note =
+                format!("The page led to {host}. You can't read or use it here. The person can go on, or go back");
+            return Ok(Seen { address: format!("https://{host}/"), notes: vec![note], ..Seen::default() });
+        }
         let mut seen = self.read().await?;
         let mut news = self.news.lock().await;
         seen.notes = std::mem::take(&mut news.notes);
@@ -533,9 +777,17 @@ impl Tab {
             .map_err(|error| BrowserError::Protocol(error.to_string()))?;
         let mut sessions: HashMap<String, Page> =
             self.frames.drain(..).map(|frame| (frame.target.clone(), frame)).collect();
+        if !self.may_use(&seen.address) && !seen.address.starts_with("about:") {
+            // It has just gone somewhere else.
+            return Ok(Seen { address: seen.address, ..Seen::default() });
+        }
         for target in self.frames_in_front().await? {
             if self.frames.len() == MOST_FRAMES {
                 break;
+            }
+            // Advertisements, for example, could tell the AI to do something with the sign-in.
+            if !self.may_use(&target.url) {
+                continue;
             }
             let frame = match sessions.remove(&target.id) {
                 Some(frame) => frame,
@@ -559,6 +811,35 @@ impl Tab {
         self.is_anew = false;
         Ok(seen)
     }
+}
+
+/// Whether an address looks like one where people sign in, or say who may use their account.
+fn is_to_sign_in(address: &Url) -> bool {
+    const WORDS: &[&str] = &[
+        "login",
+        "logon",
+        "signin",
+        "signon",
+        "auth",
+        "oauth",
+        "oauth2",
+        "authorize",
+        "sso",
+        "saml",
+        "idp",
+        "id",
+        "identity",
+        "account",
+        "accounts",
+        "session",
+        "sessions",
+        "consent",
+        "challenge",
+    ];
+    let text = format!("{}{}", address.host_str().unwrap_or_default(), address.path()).to_ascii_lowercase();
+    // `sign-in` and `sign_in` are the same.
+    let text = text.replace(['-', '_'], "");
+    text.split(['.', '/']).any(|part| WORDS.contains(&part))
 }
 
 /// The number that a step is about.
@@ -599,7 +880,7 @@ fn moved(text: &str, by: u32) -> String {
 }
 
 /// Hears what the pages of one tab have to say.
-async fn listen(connection: Connection, news: Arc<Mutex<News>>) {
+async fn listen(connection: Connection, news: Arc<Mutex<News>>, shown: Arc<Shown>) {
     let mut events = connection.events();
     loop {
         let event = match events.recv().await {
@@ -622,14 +903,23 @@ async fn listen(connection: Connection, news: Arc<Mutex<News>>) {
             continue;
         }
         let text = event.params["message"].as_str().unwrap_or_default();
-        let is_question = event.params["type"] == "confirm";
-        news.notes.push(format!(
-            "A message popped up: “{text}”{}",
-            if is_question { ", and it was answered with OK" } else { "" }
-        ));
+        let is_question = matches!(event.params["type"].as_str(), Some("confirm" | "prompt"));
+        // Where somebody is signed in, nobody but they agree to something.
+        let is_fine =
+            !is_question || shown.says_yes.load(Ordering::Relaxed) || shown.is_private.load(Ordering::Relaxed);
+        if !shown.is_private.load(Ordering::Relaxed) {
+            news.notes.push(format!(
+                "A message popped up: “{text}”{}",
+                match (is_question, is_fine) {
+                    (false, _) => "",
+                    (true, true) => ", and it was answered with OK",
+                    (true, false) => ", and it was answered with Cancel, because the person has to allow it",
+                }
+            ));
+        }
         drop(news);
         // A page that shows a message stands still until somebody presses a button.
-        let accept = json!({ "accept": true });
+        let accept = json!({ "accept": is_fine });
         let _ = connection.call(event.session.as_deref(), "Page.handleJavaScriptDialog", accept).await;
     }
 }

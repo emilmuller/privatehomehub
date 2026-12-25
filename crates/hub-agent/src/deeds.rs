@@ -619,7 +619,9 @@ pub static DEEDS: &[Deed] = &[
         Looks,
         "{ latitude?: number, longitude?: number }",
         "The weather in the coming hours and days, at home if you give no place. In °C, mm and m/s. null if \
-         the weather is turned off.",
+         the weather is turned off. Where they are known, `more` has official warnings, `soon` with the rain of the \
+         next minutes in mm/h every 5 minutes, `weeks` with days further ahead, `lights` with northern or southern \
+         lights from 0 to 1, `air` with the air quality index from 1 (good) to 5, and `sea`.",
     )
     .open()
     .shortened(weather),
@@ -875,14 +877,17 @@ fn mailboxes(mut all: Value) -> Value {
     all
 }
 
-/// The next day and a half by the hour, and the days after that.
+/// The next day and a half by the hour, and the days after that. Of the rest, only what matters now.
 fn weather(mut forecast: Value) -> Value {
-    if let Some(hours) = forecast["hours"].as_array_mut() {
-        let now = jiff::Timestamp::now();
-        let is_over = |hour: &Value| {
-            let from = hour["from"].as_str().and_then(|from| from.parse::<jiff::Timestamp>().ok());
-            from.is_none_or(|from| from + jiff::SignedDuration::from_hours(1) < now)
-        };
+    let now = jiff::Timestamp::now();
+    let is_over = |hour: &Value| {
+        let from = hour["from"].as_str().and_then(|from| from.parse::<jiff::Timestamp>().ok());
+        from.is_none_or(|from| from + jiff::SignedDuration::from_hours(1) < now)
+    };
+    fn list<'a>(value: &'a mut Value, name: &str) -> Option<&'a mut Vec<Value>> {
+        value.get_mut(name)?.as_array_mut()
+    }
+    if let Some(hours) = list(&mut forecast, "hours") {
         hours.retain(|hour| !is_over(hour));
         hours.truncate(36);
         for hour in hours.iter_mut().filter_map(Value::as_object_mut) {
@@ -890,6 +895,20 @@ fn weather(mut forecast: Value) -> Value {
                 ["from", "sky", "temperature", "precipitation", "chance", "wind"].contains(&name.as_str())
             });
         }
+    }
+    let Some(more) = forecast.get_mut("more") else { return forecast };
+    // They change slowly, so now is enough.
+    for name in ["air", "sea"] {
+        if let Some(hours) = list(more, name) {
+            hours.retain(|hour| !is_over(hour));
+            hours.truncate(1);
+        }
+    }
+    if let Some(lights) = list(more, "lights") {
+        lights.retain(|lights| lights["strength"].as_f64().is_some_and(|strength| strength >= 0.3));
+    }
+    for day in list(more, "weeks").into_iter().flatten().filter_map(Value::as_object_mut) {
+        day.retain(|name, _| ["day", "low", "high", "precipitation", "chance"].contains(&name.as_str()));
     }
     forecast
 }

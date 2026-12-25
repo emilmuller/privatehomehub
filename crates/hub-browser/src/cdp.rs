@@ -1,4 +1,7 @@
 //! Talks to a browser over the Chrome DevTools Protocol.
+//!
+//! It goes through a pipe that only the hub and the browser hold. Whoever could join in would be signed in wherever the
+//! browser is, so there is no port that other programs on this computer could try.
 
 use std::{
     collections::HashMap,
@@ -9,10 +12,11 @@ use std::{
     time::Duration,
 };
 
-use futures::{SinkExt, StreamExt};
 use serde_json::{Value, json};
-use tokio::sync::{broadcast, mpsc, oneshot};
-use tokio_tungstenite::tungstenite::{Message, protocol::WebSocketConfig};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader},
+    sync::{broadcast, mpsc, oneshot},
+};
 
 use crate::{BrowserError, Result};
 
@@ -35,7 +39,7 @@ pub struct Event {
 /// Cheap to clone. Everything fails once the browser is gone.
 #[derive(Clone)]
 pub struct Connection {
-    out: mpsc::UnboundedSender<Message>,
+    out: mpsc::UnboundedSender<Vec<u8>>,
     waiting: Waiting,
     next: Arc<AtomicU64>,
     events: broadcast::Sender<Event>,
@@ -46,28 +50,35 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Connection {
-    pub async fn open(address: &str) -> Result<Self> {
-        // Pages can be long, and the only one who talks here is our own browser.
-        let config = WebSocketConfig::default().max_message_size(None).max_frame_size(None);
-        let (stream, _) = tokio_tungstenite::connect_async_with_config(address, Some(config), true)
-            .await
-            .map_err(|error| BrowserError::Start(error.to_string()))?;
-        let (mut sink, mut stream) = stream.split();
-        let (out, mut outgoing) = mpsc::unbounded_channel::<Message>();
+    /// `to` and `from` are the ends of the pipe to the browser. Each message ends with a zero.
+    pub fn open(
+        mut to: impl AsyncWrite + Send + Unpin + 'static,
+        from: impl AsyncRead + Send + Unpin + 'static,
+    ) -> Self {
+        let (out, mut outgoing) = mpsc::unbounded_channel::<Vec<u8>>();
         let waiting = Waiting::default();
         let events = broadcast::channel(1024).0;
         tokio::spawn(async move {
-            while let Some(message) = outgoing.recv().await {
-                if sink.send(message).await.is_err() {
+            while let Some(mut message) = outgoing.recv().await {
+                message.push(0);
+                if to.write_all(&message).await.is_err() || to.flush().await.is_err() {
                     return;
                 }
             }
         });
         let (answers, news) = (waiting.clone(), events.clone());
         tokio::spawn(async move {
-            while let Some(Ok(message)) = stream.next().await {
-                let Message::Text(text) = message else { continue };
-                let Ok(mut message) = serde_json::from_str::<Value>(&text) else { continue };
+            let mut from = BufReader::with_capacity(256 * 1024, from);
+            let mut text = Vec::new();
+            loop {
+                text.clear();
+                if !matches!(from.read_until(0, &mut text).await, Ok(1..)) {
+                    break;
+                }
+                if text.last() == Some(&0) {
+                    text.pop();
+                }
+                let Ok(mut message) = serde_json::from_slice::<Value>(&text) else { continue };
                 if let Some(id) = message["id"].as_u64() {
                     if let Some(answer) = lock(&answers).remove(&id) {
                         let problem = message["error"]["message"].as_str().map(str::to_owned);
@@ -85,7 +96,7 @@ impl Connection {
             lock(&answers).clear();
             let _ = news.send(Event { session: None, method: GONE.into(), params: Value::Null });
         });
-        Ok(Self { out, waiting, next: Arc::default(), events })
+        Self { out, waiting, next: Arc::default(), events }
     }
 
     pub fn events(&self) -> broadcast::Receiver<Event> {
@@ -99,7 +110,7 @@ impl Connection {
         if let Some(session) = session {
             message["sessionId"] = session.into();
         }
-        let _ = self.out.send(Message::text(message.to_string()));
+        let _ = self.out.send(message.to_string().into_bytes());
     }
 
     /// `session` is the page it is for, or nothing for the browser as a whole.
@@ -111,7 +122,7 @@ impl Connection {
         }
         let (send, answer) = oneshot::channel();
         lock(&self.waiting).insert(id, send);
-        self.out.send(Message::text(message.to_string())).map_err(|_| BrowserError::Gone)?;
+        self.out.send(message.to_string().into_bytes()).map_err(|_| BrowserError::Gone)?;
         let answer = tokio::time::timeout(LONGEST, answer).await;
         lock(&self.waiting).remove(&id);
         match answer {

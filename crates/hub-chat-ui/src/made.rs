@@ -90,7 +90,7 @@ fn thousands(count: u64) -> String {
     parts.join("\u{202f}")
 }
 
-fn price(dollars: f64) -> String {
+pub fn price(dollars: f64) -> String {
     if dollars < 0.01 { "less than $0.01".into() } else { format!("${dollars:.2}") }
 }
 

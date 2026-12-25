@@ -454,9 +454,10 @@ impl Mail {
     /// Everything that has come in goes through the rules once.
     pub(crate) async fn go_through(&self, user: Uuid) -> Result<()> {
         let store = self.store(user).await?;
+        let contacts = self.who_for(user).await.contacts();
         loop {
             let fresh = store.fresh().await?;
-            let has_changed = store.look_closely().await?;
+            let has_changed = store.look_closely(&contacts).await?;
             if fresh.is_empty() {
                 if has_changed {
                     self.tell(user, MAIL);
@@ -566,7 +567,7 @@ mod tests {
     use super::*;
 
     fn party(name: &str, address: &str) -> Party {
-        Party { name: name.into(), address: address.into() }
+        Party::new(name, address)
     }
 
     fn mail(from: Party, subject: &str, body: &str) -> MailRow {
@@ -594,6 +595,7 @@ mod tests {
             thread: Uuid::nil(),
             doubts: Json(vec![]),
             is_vouched: false,
+            is_proven: None,
         }
     }
 

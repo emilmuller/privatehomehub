@@ -8,6 +8,8 @@ use crate::Audience;
 
 /// What the hub says when contacts have to be fetched again.
 pub const CONTACTS: &str = "contacts";
+/// What it says when somebody said who people are to them.
+pub const KNOWN: &str = "known_people";
 
 /// One way to reach somebody.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -185,6 +187,56 @@ pub struct Contacts {
     /// By name: those of the family and the person's own.
     pub contacts: Vec<Contact>,
     pub people: Vec<PersonWays>,
+    /// What only this person knows about some of them, or about others at home.
+    #[serde(default)]
+    pub known: Vec<KnownAs>,
+}
+
+/// What somebody is to one person, and what only that person knows about them.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KnownAs {
+    /// Of a contact or of somebody who lives here.
+    pub id: Uuid,
+    /// Such as `mother`, or nothing.
+    #[serde(default)]
+    pub relation: String,
+    /// Addresses that are not with the contact itself, because others see that.
+    #[serde(default)]
+    pub emails: Vec<Way>,
+}
+
+/// Whose address something is, for one person.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Known {
+    /// Of a contact or of somebody who lives here.
+    pub id: Uuid,
+    pub name: String,
+    /// What they are to this person, such as `mother`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub relation: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lives_here: bool,
+}
+
+/// Somebody says whose address it is, or only what somebody is to them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Introduce {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
+    /// `None` if the address is nobody's any more.
+    pub who: Option<Whom>,
+    /// What they are to whoever says this, such as `mother`. Nothing leaves it as it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relation: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Whom {
+    /// Somebody who lives here, or a contact.
+    Known(Uuid),
+    /// A new contact, which only this person sees.
+    New { id: Uuid, name: String },
 }
 
 /// A file with contacts from a phone or another service.

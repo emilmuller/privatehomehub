@@ -255,6 +255,7 @@ impl Job for SaveScreen {
             code: &code,
             why: &input.why,
             brings: Some(&ran.brings),
+            from_hub: false,
             by: maker(account),
         };
         let version = hub_screens::save(reach.own, &change).await?;

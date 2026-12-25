@@ -80,6 +80,8 @@ pub struct Change<'a> {
     pub why: &'a str,
     /// What the program is for, if it was tried out.
     pub brings: Option<&'a Brings>,
+    /// Whether it came with the hub, and gets better with its updates.
+    pub from_hub: bool,
     pub by: Maker,
 }
 
@@ -125,12 +127,12 @@ pub(crate) async fn list_in(connection: &mut PgConnection) -> Result<Vec<Row>, S
 
 /// Returns the id of the new version.
 pub async fn save(home: &Home, change: &Change<'_>) -> Result<Uuid, ScreenError> {
-    let insert = "insert into screens (screen, name, icon, about, code, why, brings, made_by, by_assistant)
-        values ($1, $2, $3, $4, $5, $6, $7, $8, $9) returning id";
+    let insert = "insert into screens (screen, name, icon, about, code, why, brings, made_by, by_assistant, from_hub)
+        values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) returning id";
     let run = async || -> Result<Uuid, ScreenError> {
         let query = sqlx::query_scalar(insert).bind(change.screen).bind(change.name).bind(change.icon);
         let query = query.bind(change.about).bind(change.code).bind(change.why).bind(change.brings.map(Json));
-        let query = query.bind(change.by.person).bind(change.by.assistant);
+        let query = query.bind(change.by.person).bind(change.by.assistant).bind(change.from_hub);
         Ok(query.fetch_one(&mut *home.connection().await?).await?)
     };
     match run().await {
@@ -258,9 +260,9 @@ struct Made {
 /// of its own, it shows in the state of the others.
 pub(crate) async fn changes(home: &Home, whose: Audience) -> Result<Vec<Customization>, ScreenError> {
     let query = "select id, screen, name, why, made_by, by_assistant, created_at, broken is not null as broken
-        from screens where screen is not null and copy_of is null and why <> all($1) order by id desc limit 100";
+        from screens where screen is not null and copy_of is null and from_hub is not true order by id desc limit 100";
     let mut connection = home.connection().await?;
-    let made: Vec<Made> = sqlx::query_as(query).bind(&crate::FROM_THE_HUB[..]).fetch_all(&mut *connection).await?;
+    let made: Vec<Made> = sqlx::query_as(query).fetch_all(&mut *connection).await?;
     let mut counting: HashMap<Uuid, Option<Uuid>> = HashMap::new();
     for made in &made {
         if let Entry::Vacant(place) = counting.entry(made.screen) {

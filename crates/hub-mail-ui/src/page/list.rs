@@ -56,7 +56,6 @@ impl MailPage {
     }
 
     pub(super) fn list(&self, mailboxes: &[Mailbox], is_alone: bool, cx: &mut Context<Self>) -> AnyElement {
-        let style = cx.style();
         let words = self.words(cx);
         let place = self.place(cx);
         let title: SharedString = match self.here {
@@ -98,18 +97,7 @@ impl MailPage {
         let chips = (!chips.is_empty()).then(|| div().flex().flex_wrap().gap(px(6.)).children(chips));
         let head = match is_alone {
             true => Toolbar::new(title).inner().bare().right(div().children(filter)).into_any_element(),
-            false => div()
-                .relative()
-                .flex()
-                .flex_none()
-                .items_center()
-                .h(style.metrics.title_bar_height)
-                .pl(px(16.))
-                .pr(px(10.))
-                .child(drag_area())
-                .child(div().relative().flex_1().min_w_0().truncate().text_subtitle(&style).child(title))
-                .child(div().relative().occlude().children(filter))
-                .into_any_element(),
+            false => list_title(title, div().children(filter), cx).into_any_element(),
         };
         let kinds = match place {
             Place::Inbox(kind) => Some(self.kinds(kind, cx)),
@@ -149,7 +137,7 @@ impl MailPage {
                     .children(emptying)
                     .child(smooth("mail-needs").in_gap(px(10.)).children(needs)),
             )
-            .child(div().flex_1().min_h_0().child(content).rise(("list", self.turn), 0));
+            .child(div().flex_1().min_h_0().child(content));
         let on_key = cx.listener(|this, key: &ListKey, window, cx| this.on_key(*key, window, cx));
         self.keys
             .around(div(), self.rows(cx), move |key, window, cx| on_key(&key, window, cx))
@@ -256,6 +244,8 @@ impl MailPage {
                 },
             ))
         });
+        // Large text can need more room than the list has.
+        let segments = div().id("kinds-room").min_w_0().overflow_x_scroll().child(segments);
         div().flex().items_center().justify_between().child(segments).children(subscriptions).into_any_element()
     }
 
