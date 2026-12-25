@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 
 use hub_protocol::front::{ChosenBy, HomeKind, HomeOther, HomePlaced, HomeSize, Wish};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::offer::{Offer, Worth, key, kind_name};
@@ -41,10 +42,36 @@ impl Pick {
     }
 }
 
+/// What somebody wants of each thing right now. `wishes` is what they said about Home, and when. They can choose something
+/// for Home elsewhere, too, and whatever they decided last counts.
+pub fn decided(offers: &[Offer], mut wishes: HashMap<String, (Wish, Timestamp)>) -> HashMap<String, Wish> {
+    for offer in offers {
+        let Some(chosen_at) = offer.chosen_at else { continue };
+        let (wish, at) = wishes.entry(key(&offer.thing)).or_insert((Wish::default(), Timestamp::MIN));
+        if chosen_at > *at {
+            (wish.show, *at) = (Some(true), chosen_at);
+        }
+    }
+    // Only one can be behind the others, so a new one takes the place of the one before.
+    let is_behind = |name: &str, wish: &Wish| {
+        let offer = offers.iter().find(|offer| key(&offer.thing) == name);
+        offer.is_some_and(|offer| wish.size.unwrap_or(offer.sizes[0]) == HomeSize::Background)
+    };
+    let behind = wishes.iter().filter(|(name, (wish, _))| wish.show == Some(true) && is_behind(name, wish));
+    let mut behind: Vec<(Timestamp, String)> = behind.map(|(name, (_, at))| (*at, name.clone())).collect();
+    behind.sort_unstable();
+    behind.pop();
+    for (_, name) in behind {
+        wishes.entry(name).and_modify(|(wish, _)| wish.show = None);
+    }
+    let wishes = wishes.into_iter().map(|(name, (wish, _))| (name, wish));
+    wishes.filter(|(_, wish)| !wish.is_empty()).collect()
+}
+
 /// Everything that a choice depends on.
 pub struct Table {
     pub offers: Vec<Offer>,
-    /// What somebody decided by hand, by the name of the thing.
+    /// What somebody decided by hand, by the name of the thing. See [`decided`].
     pub wishes: HashMap<String, Wish>,
     /// So that nothing moves without a reason.
     pub last: Last,
@@ -159,9 +186,8 @@ impl Table {
         }
         // Whatever is urgent goes first. Nobody can say of it that they never want to see it.
         let is_missing = |offer: &&Offer| offer.worth == Worth::Urgent || self.wish(offer).show == Some(true);
-        let (missing, rest): (Vec<_>, Vec<_>) = left.into_iter().partition(is_missing);
         let mut first = after_the_day(placed.first().map(|placed| kind_name(placed.thing.kind)));
-        for offer in missing {
+        for offer in left.into_iter().filter(is_missing) {
             if offer.worth == Worth::Urgent {
                 placed.insert(first, place(offer, None, "", ChosenBy::Rules));
                 first += 1;
@@ -186,18 +212,21 @@ impl Table {
             let at = placed.wish.place.map_or(front.len(), |place| place as usize).min(front.len());
             front.insert(at, placed);
         }
-        // Only one can be behind the others. What somebody chose by hand wins.
+        // Only one can be behind the others. What somebody chose by hand counts more.
         let by_hand = behind.iter().position(|placed| placed.wish.show == Some(true)).unwrap_or(0);
         front.extend(behind.into_iter().nth(by_hand));
         front.splice(0..0, dangers.into_iter().map(|offer| place(offer, None, "", ChosenBy::Rules)));
 
-        let others = rest.into_iter().map(|offer| HomeOther {
+        // Also what was chosen but had no room.
+        let others = self.offers.iter().filter(|offer| front.iter().all(|placed| placed.thing != offer.thing));
+        let others = others.map(|offer| HomeOther {
             thing: offer.thing.clone(),
             name: offer.name.clone(),
             passing: offer.sort.is_some(),
             wish: self.wish(offer),
         });
-        (front, others.collect())
+        let others = others.collect();
+        (front, others)
     }
 }
 

@@ -1,5 +1,7 @@
 use hub_home::{Home, Part};
 use hub_themes::Choice;
+use jiff::Timestamp;
+use jiff_sqlx::Timestamp as SqlTimestamp;
 use sqlx::{AssertSqlSafe, migrate::Migrator};
 use tokio::sync::Mutex;
 
@@ -17,6 +19,7 @@ const NEEDED: &[Part] = &[
     ("theme_choice", "seasons", "boolean"),
     ("theme_choice", "holidays", "boolean"),
     ("theme_choice", "without", "ARRAY"),
+    ("theme_choice", "chosen_at", "timestamp with time zone"),
 ];
 
 /// What one person chose, in their private database.
@@ -60,16 +63,32 @@ impl Chosen {
         Ok(row.map(choice).unwrap_or_default())
     }
 
+    /// When they last chose something that they want to see. None if they never did.
+    pub async fn chosen_at(&self) -> Result<Option<Timestamp>> {
+        let at: Option<Option<SqlTimestamp>> = sqlx::query_scalar("select chosen_at from theme_choice")
+            .fetch_optional(&mut *self.0.connection().await?)
+            .await?;
+        Ok(at.flatten().map(SqlTimestamp::to_jiff))
+    }
+
     pub async fn choose(&self, choice: &Choice) -> Result<()> {
+        let before = self.choice().await?;
+        // Whoever turns something off does not ask for another theme.
+        let is_new = choice.theme != before.theme
+            || (choice.seasons && !before.seasons)
+            || (choice.holidays && !before.holidays);
         sqlx::query(
-            "insert into theme_choice (theme, seasons, holidays, without) values ($1, $2, $3, $4)
+            "insert into theme_choice (theme, seasons, holidays, without, chosen_at)
+             values ($1, $2, $3, $4, case when $5 then now() end)
              on conflict (only_one) do update set theme = excluded.theme, seasons = excluded.seasons,
-                 holidays = excluded.holidays, without = excluded.without",
+                 holidays = excluded.holidays, without = excluded.without,
+                 chosen_at = coalesce(excluded.chosen_at, theme_choice.chosen_at)",
         )
         .bind(&choice.theme)
         .bind(choice.seasons)
         .bind(choice.holidays)
         .bind(&choice.without)
+        .bind(is_new)
         .execute(&mut *self.0.connection().await?)
         .await?;
         Ok(())

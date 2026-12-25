@@ -18,6 +18,7 @@ use hub_client::{
         front::{ChosenBy, HOME_PAGE, HomeKind, HomePage, HomePlaced, HomeSize, HomeThing, HomeWish, Wish},
     },
 };
+use hub_themes::Choice;
 use serde_json::{Value, json};
 use tokio::sync::Mutex;
 
@@ -71,6 +72,20 @@ async fn everybody_decides_what_is_on_their_own_home() {
     assert!(!has_events(&page(&emil).await));
     assert!(has_events(&page(&anna).await));
     emil.undo_customization(hidden.id).await.unwrap();
+    assert_eq!(page(&emil).await, plain);
+
+    // Whoever chooses a theme sees it on Home, until they say otherwise there.
+    let behind = |page: &HomePage| find(page, HomeKind::Theme).map(|theme| theme.wish.show);
+    let choice = Choice { theme: "northern-lights".into(), ..Choice::default() };
+    emil.choose_theme(&choice).await.unwrap();
+    assert_eq!(behind(&page(&emil).await), Some(Some(true)));
+    emil.want_on_home(&wish(HomeKind::Theme, Wish { show: Some(false), ..Wish::default() })).await.unwrap();
+    assert_eq!(behind(&page(&emil).await), None);
+    emil.choose_theme(&Choice { without: vec!["christmas".into()], ..choice }).await.unwrap();
+    assert_eq!(behind(&page(&emil).await), None);
+    emil.choose_theme(&Choice::default()).await.unwrap();
+    assert_eq!(behind(&page(&emil).await), Some(Some(true)));
+    emil.want_on_home(&wish(HomeKind::Theme, Wish::default())).await.unwrap();
     assert_eq!(page(&emil).await, plain);
 
     // It stays as it is, although there is something else to show.

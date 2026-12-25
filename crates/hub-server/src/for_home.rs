@@ -74,6 +74,7 @@ impl Scenes {
             _ => Worth::Usual,
         };
         let offer = Offer::new(HomeKind::Theme, "Theme background", &[HomeSize::Background]);
+        let offer = offer.chosen_at(self.looks.chosen_at(asked.user).await?);
         let facts = format!("The {} theme: {}", theme.name, theme.about);
         Ok(vec![offer.facts(facts).worth(worth, format!("Goes with your {} theme", theme.name))])
     }
