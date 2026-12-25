@@ -14,14 +14,18 @@ pub fn is_safe(address: &str) -> bool {
     ["https", "http", "mailto", "tel"].iter().any(|safe| start.eq_ignore_ascii_case(safe))
 }
 
-/// What a click on a link does, for texts that do more with some of them.
-pub fn open_link(address: &str, event: &ClickEvent, cx: &App) {
-    let is_meant = match event {
+/// Whether somebody wants to open a link, and not do something else with it.
+pub fn is_meant(event: &ClickEvent) -> bool {
+    match event {
         ClickEvent::Mouse(click) => matches!(click.up.button, MouseButton::Left | MouseButton::Middle),
         ClickEvent::Touch(click) => !click.long_press,
         ClickEvent::Keyboard(_) => true,
-    };
-    if is_meant && is_safe(address) {
+    }
+}
+
+/// What a click on a link does, for texts that do more with some of them.
+pub fn open_link(address: &str, event: &ClickEvent, cx: &App) {
+    if is_meant(event) && is_safe(address) {
         cx.open_url(address);
     }
 }

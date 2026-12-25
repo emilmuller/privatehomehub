@@ -319,6 +319,9 @@ impl Mail {
         if details.changes.iter().any(|change| matches!(change, Change::Snooze(_))) {
             return invalid("A rule can't snooze emails");
         }
+        if details.changes.iter().any(|change| matches!(change, Change::Vouch(_))) {
+            return invalid("A rule can't say that emails are safe");
+        }
         let labels = store.labels().await?;
         for change in &details.changes {
             if let Change::Label { label, .. } = change
@@ -456,8 +459,10 @@ impl Mail {
             let mut rules = self.rules_in(user, &store).await?;
             rules.retain(|rule| rule.details.is_on && !rule.is_paused);
             let mailboxes = store.mailboxes().await?;
+            let known = store.acquainted().await?;
             let mut touched = vec![];
             for mail in &fresh {
+                store.look_closely(mail, &known).await?;
                 let Some(mailbox) = mailboxes.iter().find(|mailbox| mailbox.id == mail.mailbox) else { continue };
                 let mut is_gone = false;
                 for rule in &rules {
@@ -582,6 +587,9 @@ mod tests {
             seen: false,
             flagged: false,
             thread: Uuid::nil(),
+            is_proven: None,
+            doubts: Json(vec![]),
+            is_vouched: false,
         }
     }
 

@@ -308,6 +308,8 @@ pub struct Sure {
     words: SharedString,
     yes: SharedString,
     no: SharedString,
+    /// Whether `no` is what most people should choose.
+    is_warning: bool,
     act: Rc<dyn Fn(&mut App)>,
 }
 
@@ -322,26 +324,45 @@ impl Sure {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let sure = Self { words: words.into(), yes: yes.into(), no: no.into(), act: Rc::new(act) };
+        let words = words.into();
+        let sure = Self { words, yes: yes.into(), no: no.into(), is_warning: false, act: Rc::new(act) };
+        open_dialog(title, px(420.), |_, cx| cx.new(|_| sure), window, cx);
+    }
+
+    /// The same for something that is most likely a mistake, so that `no` is what stands out.
+    pub fn warn(
+        title: impl Into<SharedString>,
+        words: impl Into<SharedString>,
+        yes: &'static str,
+        no: &'static str,
+        act: impl Fn(&mut App) + 'static,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let words = words.into();
+        let sure = Self { words, yes: yes.into(), no: no.into(), is_warning: true, act: Rc::new(act) };
         open_dialog(title, px(420.), |_, cx| cx.new(|_| sure), window, cx);
     }
 }
+
 impl Render for Sure {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let act = self.act.clone();
+        let yes = Button::new("yes", self.yes.clone()).on_click(move |_, window, cx| {
+            close_dialog(window, cx);
+            act(cx);
+        });
+        let no = Button::new("no", self.no.clone()).on_click(|_, window, cx| close_dialog(window, cx));
+        let buttons = if self.is_warning {
+            dialog_buttons(no.kind(Kind::Primary), yes, None, cx).into_any_element()
+        } else {
+            dialog_buttons(yes.kind(Kind::Primary), no, None, cx).into_any_element()
+        };
         gpui_kit::div()
             .flex()
             .flex_col()
             .gap(px(18.))
             .child(gpui_kit::div().text_body(&cx.style()).child(self.words.clone()))
-            .child(dialog_buttons(
-                Button::new("yes", self.yes.clone()).kind(Kind::Primary).on_click(move |_, window, cx| {
-                    close_dialog(window, cx);
-                    act(cx);
-                }),
-                Button::new("no", self.no.clone()).on_click(|_, window, cx| close_dialog(window, cx)),
-                None,
-                cx,
-            ))
+            .child(buttons)
     }
 }

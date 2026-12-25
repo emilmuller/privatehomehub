@@ -124,11 +124,12 @@ pub fn draw(
                 .child(div().flex().child(subject_line()))
                 .child(about_line()),
         );
+    let warns = if line.is_doubtful { ". Suspicious" } else { "" };
     let row = div()
         .id(ElementId::Uuid(line.id))
         .group(group.clone())
         .role(Role::Tab)
-        .aria_label(format!("{who}. {subject}. {about}"))
+        .aria_label(format!("{who}. {subject}. {about}{warns}"))
         .aria_selected(look.is_open)
         .relative()
         .flex()
@@ -190,6 +191,7 @@ pub fn draw(
                                     .child(line.mails.to_string()),
                             )
                         })
+                        .when(line.is_doubtful, |this| this.child(sign(Icon::Warning).text_color(c.critical)))
                         .when(line.has_files, |this| this.child(sign(Icon::Attach).text_color(c.text_tertiary)))
                         .when(line.to_remember, |this| this.child(sign(Icon::Calendar)))
                         .when(line.muted, |this| this.child(sign(Icon::Named("mute")).text_color(c.text_tertiary)))

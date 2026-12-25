@@ -205,6 +205,11 @@ pub fn plate(picture: impl IntoElement, color: Hsla) -> gpui_kit::Div {
     front(picture).rounded(FRONT * 0.26).bg(color)
 }
 
+/// The picture of a line on Home. All of them are on the same plate, so that they line up whatever they show.
+pub fn sign(picture: impl IntoElement, cx: &App) -> gpui_kit::Div {
+    plate(picture, cx.style().colors.text.opacity(0.13))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tone {
     Info,

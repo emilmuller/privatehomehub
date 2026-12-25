@@ -1,5 +1,5 @@
 use gpui_kit::SharedString;
-use hub_client::protocol::mail::{Change, Fits, FolderRole, Kind, Party, Place};
+use hub_client::protocol::mail::{Change, Doubt, Fits, FolderRole, Kind, Mail, Party, Place};
 use hub_ui::Icon;
 
 use crate::when;
@@ -151,8 +151,47 @@ pub fn done(change: Change, count: usize) -> Option<String> {
         Change::Snooze(None) => Some(what("Unsnoozed")),
         Change::Mute(true) => Some(what("Muted")),
         Change::Mute(false) => Some(what("Unmuted")),
-        Change::Read(_) | Change::Flag(_) | Change::ToAnswer(_) | Change::Label { .. } => None,
+        Change::Vouch(true) => Some(what("Marked as safe")),
+        Change::Read(_) | Change::Flag(_) | Change::ToAnswer(_) | Change::Vouch(false) | Change::Label { .. } => None,
     }
+}
+
+/// What speaks against a mail: a title, and what to do about it.
+pub fn warning(mail: &Mail) -> Option<(String, String)> {
+    let name = mail.from.called();
+    // A title, what is wrong, and what to do about it.
+    let one = |doubt: &Doubt| match doubt {
+        Doubt::Scam => (
+            "This looks like a scam".into(),
+            "It seems to be after your money, passwords or personal information.".into(),
+            "Don't pay, sign in or open anything.",
+        ),
+        Doubt::Forged { site } => (
+            format!("This may not be from {site}"),
+            format!("Your email provider couldn't confirm that it was sent from {site}."),
+            "Be careful with links and files.",
+        ),
+        Doubt::LooksLike { site, known } => (
+            format!("This isn't from {known}"),
+            format!("It was sent from {site}, not {known}."),
+            "Don't sign in or pay.",
+        ),
+        Doubt::OtherName { shown } => (
+            format!("This isn't from {shown}"),
+            format!("It was sent from {}, not {shown}.", mail.from.address),
+            "Don't sign in or pay.",
+        ),
+        Doubt::NewAddress { known } => (
+            format!("New address for {name}"),
+            format!("{name} usually writes from {known}."),
+            "If you didn't expect this, check with them another way.",
+        ),
+    };
+    let all: Vec<_> = mail.doubts.iter().map(one).collect();
+    // The worst comes first, and has the advice that counts.
+    let (title, _, advice) = all.first()?.clone();
+    let facts: Vec<_> = all.into_iter().map(|(_, fact, _)| fact).collect();
+    Some((title, format!("{} {advice}", facts.join(" "))))
 }
 
 /// The same for a label.

@@ -149,6 +149,9 @@ mod tests {
             seen: true,
             flagged: false,
             thread: Uuid::nil(),
+            is_proven: None,
+            doubts: Json(vec![]),
+            is_vouched: false,
         };
         thing(mail, is_hidden)
     }

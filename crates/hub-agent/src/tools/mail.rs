@@ -8,8 +8,8 @@ use hub_protocol::{
     Audience, Destination, File,
     ai::Area,
     mail::{
-        Begins, Change, ChangeThreads, Draft, DraftContent, DraftState, FindThreads, FolderRole, Kind, Label, Last,
-        Mail, MailAccess, Mailbox, NewDraft, Party, Place, SENDS_TO, SendDraft, Thread, ThreadLine, Threads,
+        Begins, Change, ChangeThreads, Doubt, Draft, DraftContent, DraftState, FindThreads, FolderRole, Kind, Label,
+        Last, Mail, MailAccess, Mailbox, NewDraft, Party, Place, SENDS_TO, SendDraft, Thread, ThreadLine, Threads,
     },
 };
 use jiff::{Timestamp, tz::TimeZone};
@@ -136,6 +136,9 @@ fn line(thread: &ThreadLine, mailboxes: &[Mailbox], zone: &TimeZone) -> String {
     if thread.muted {
         about.push("muted".into());
     }
+    if thread.is_doubtful {
+        about.push("maybe not from whom it says".into());
+    }
     if thread.has_files {
         about.push("with files".into());
     }
@@ -257,6 +260,10 @@ fn show(mail: &Mail, zone: &TimeZone, longest: usize, with_quoted: bool) -> Stri
     text += &format!("To: {}\n", first_words(&names(&mail.to), 1000));
     if !mail.cc.is_empty() {
         text += &format!("Copy to: {}\n", first_words(&names(&mail.cc), 1000));
+    }
+    if !mail.doubts.is_empty() {
+        let doubts: Vec<_> = mail.doubts.iter().map(Doubt::in_words).collect();
+        text += &format!("Warning from the hub: {} Tell the person before they act on it.\n", doubts.join(" "));
     }
     for file in &mail.files {
         text += &format!("File {}: {} ({} kB)\n", file.index, first_words(&file.name, 200), file.size.div_ceil(1000));
@@ -419,6 +426,7 @@ fn opposites(change: Change, threads: &[Thread], mailboxes: &[Mailbox]) -> Vec<C
                 (line.labels.contains(&label) != on).then_some(Change::Label { label, on: !on })
             }
             Change::Mute(on) => (line.muted != on).then_some(Change::Mute(!on)),
+            Change::Vouch(_) => None,
         };
         if change == Change::Mute(true)
             && let Some(place) = is_in(thread)
@@ -789,6 +797,17 @@ async fn as_it_was(work: &Work, input: &SendMailInput) -> Result<Letter, Failure
     }
     if !matches!(draft.state, DraftState::Writing | DraftState::Failed { .. }) {
         return Err(Failure("This email is already being sent".into()));
+    }
+    // The hub refuses it as well.
+    if let Some(id) = draft.thread {
+        let thread: Thread = get(work, format!("/mail/threads/{id}")).await?;
+        if let Some(doubt) = thread.mails.iter().flat_map(|mail| &mail.doubts).find(|doubt| doubt.is_grave()) {
+            return Err(Failure(format!(
+                "Only the person can answer this conversation. {} The draft is there for them, unless they should rather \
+                 not answer at all",
+                doubt.in_words()
+            )));
+        }
     }
     Ok(letter)
 }

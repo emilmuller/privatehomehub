@@ -1,6 +1,7 @@
 //! One conversation: what the assistant says about it, every mail in it, and the answer somebody writes. [`files`] has
 //! what came with the mails.
 
+mod doubts;
 mod files;
 
 use std::{
@@ -18,7 +19,11 @@ use gpui_kit::{
     StyleRefinement, Subscription, Task, Window, div, px, relative,
 };
 use hub_app::{Account, HomePeople, Loaded, failure, on_change, online, open, words::ago};
-use hub_chat_ui::{days::short_time, links::safe_links, look};
+use hub_chat_ui::{
+    days::short_time,
+    links::{is_meant, safe_links},
+    look,
+};
 use hub_client::{
     Error, Session,
     protocol::{
@@ -39,6 +44,7 @@ use crate::{
     composer::{Composer, Done},
     designed::{Designed, Did, trackers_said, whole},
     labels,
+    links::{self, Sender},
     looks::Looks,
     post::Post,
     viewer::Viewer,
@@ -385,12 +391,19 @@ impl Reading {
     // Drawing
 
     /// What a mail says. It is laid out once, and can be selected.
-    fn text(&mut self, mail: Uuid, is_quote: bool, text: &str, cx: &mut Context<Self>) -> AnyElement {
+    fn text(&mut self, mail: &Mail, is_quote: bool, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
+        let text = if is_quote { &mail.quoted } else { &mail.text };
+        let (sender, all) = (Sender::of(mail), SharedString::from(text.clone()));
         let state =
-            self.texts.entry((mail, is_quote)).or_insert_with(|| cx.new(|cx| TextViewState::markdown(text, cx)));
+            self.texts.entry((mail.id, is_quote)).or_insert_with(|| cx.new(|cx| TextViewState::markdown(text, cx)));
         let ink = if is_quote { style.colors.text_secondary } else { style.colors.text };
         safe_links(TextView::new(state))
+            .on_link_click(move |address, event, window, cx| {
+                if is_meant(event) {
+                    links::follow(links::words_of(&all, address), address, &sender, window, cx);
+                }
+            })
             .selectable(true)
             .style(look::markdown(&style, cx))
             .text_size(look::text_size(&style))
@@ -405,11 +418,14 @@ impl Reading {
     }
 
     /// A mail as it was designed, which is drawn from the first time that somebody sees it.
-    fn design(&mut self, mail: Uuid, cx: &mut Context<Self>) -> Entity<Designed> {
-        if let Some(known) = self.designed.get(&mail) {
+    fn design(&mut self, mail: &Mail, cx: &mut Context<Self>) -> Entity<Designed> {
+        let sender = Sender::of(mail);
+        if let Some(known) = self.designed.get(&mail.id) {
+            known.update(cx, |designed, _| designed.sender = sender);
             return known.clone();
         }
-        let designed = cx.new(|cx| Designed::new(mail, cx));
+        let mail = mail.id;
+        let designed = cx.new(|cx| Designed::new(mail, sender, cx));
         cx.subscribe(&designed, move |this, _, did: &Did, cx| {
             match did {
                 Did::Failed => drop(this.chosen.insert(mail, false)),
@@ -716,7 +732,7 @@ impl Reading {
         // Whoever pretends to be somebody else has another address.
         let shows_address = !mail.is_mine && !mail.from.name.is_empty();
         let more = self.more(mail, &name, turn, cx);
-        let design = self.shows_design(mail).then(|| self.design(id, cx));
+        let design = self.shows_design(mail).then(|| self.design(mail, cx));
         let trackers = design.as_ref().and_then(|design| trackers_said(design.read(cx).trackers())).map(|words| {
             div()
                 .id(("trackers", turn))
@@ -763,11 +779,11 @@ impl Reading {
             .child(div().flex_none().text_caption(&style).child(hub_app::words::capital(&ago(mail.at))))
             .children(trackers)
             .child(more);
-        let text = (design.is_none() && !mail.text.trim().is_empty()).then(|| self.text(id, false, &mail.text, cx));
+        let text = (design.is_none() && !mail.text.trim().is_empty()).then(|| self.text(mail, false, cx));
         let is_empty = text.is_none() && design.is_none() && mail.files.is_empty();
         let shows_quote = self.quotes.contains(&id);
         let quote = shows_quote.then(|| {
-            let quoted = self.text(id, true, &mail.quoted, cx);
+            let quoted = self.text(mail, true, cx);
             div().pl(px(14.)).border_l_2().border_color(c.divider).child(quoted)
         });
         // What somebody designed has everything in it already.
@@ -783,6 +799,7 @@ impl Reading {
             div().flex().child(button)
         });
         let files = self.files(mail, turn, cx);
+        let warning = self.warning(mail, turn, cx);
         div()
             .flex()
             .flex_col()
@@ -796,6 +813,7 @@ impl Reading {
                     .gap(px(12.))
                     // It has its own room at the sides.
                     .when(design.is_none(), |this| this.pl(px(50.)))
+                    .child(smooth(("warning", turn)).in_gap(px(12.)).children(warning))
                     .children(design)
                     .children(text)
                     .when(is_empty, |this| {

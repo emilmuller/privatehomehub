@@ -22,6 +22,7 @@ use hub_client::{
 };
 use hub_pretend_mail::{PretendMail, Skills};
 use jiff::{Timestamp, ToSpan};
+use uuid::Uuid;
 
 const EMIL: &str = "emil@post.example";
 const ANNA: &str = "anna@post.example";
@@ -955,5 +956,63 @@ async fn photos_and_letters_show_without_another_program() {
     // Nobody else at home sees any of it, not even with the ids.
     assert!(not_found(anna.mail_file_look(mail.id, 0).await.unwrap_err()));
     assert!(not_found(anna.mail_file_page(mail.id, 0, 0, false).await.unwrap_err()));
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn whoever_pretends_to_be_somebody_else_is_noticed() {
+    let (service, hub) = hub(Skills::ALL).await;
+    let emil = owner(&hub).await;
+    let proof = |result: &str| format!("Authentication-Results: mx.post.example; dkim=none; dmarc={result}\n");
+    for id in ["one", "two", "three"] {
+        service.deliver(EMIL, &letter("Kari Berg <kari@friends.example>", id, id, &proof("pass"), "Hello"));
+    }
+    emil.add_mailbox(&mailbox(EMIL, "abcd efgh")).await.unwrap();
+    let known = threads(&emil, INBOX, |found| found.len() == 3).await;
+    assert!(known.iter().all(|line| !line.is_doubtful));
+
+    let post = |from: &str, subject: &str, result: &str| {
+        let id = subject.replace(' ', "-");
+        service.deliver(EMIL, &letter(from, subject, &id, &proof(result), "Can you send me 4,000 kr?"));
+    };
+    // The hub looks at mail in the order in which it came.
+    let warned = async |subject: &'static str| {
+        let session = emil.clone();
+        let find = FindThreads { place: INBOX, ..Default::default() };
+        let look = move || -> BoxFuture<'static, Option<Uuid>> {
+            let (session, find) = (session.clone(), find.clone());
+            Box::pin(async move {
+                let found = session.mail_threads(&find).await.unwrap().threads;
+                found.into_iter().find(|line| line.subject == subject && line.is_doubtful).map(|line| line.id)
+            })
+        };
+        let id = within(subject, look).await;
+        (id, emil.mail_thread(id).await.unwrap().mails.remove(0).doubts)
+    };
+    let friends = || "friends.example".to_owned();
+    let new = vec![Doubt::NewAddress { known: "kari@friends.example".into() }];
+    let kari = "Kari Berg <kari.berg@elsewhere.example>";
+    post("Bo <bo@boats.example>", "A stranger", "pass");
+    post(kari, "New address", "pass");
+    let (id, doubts) = warned("New address").await;
+    assert_eq!(doubts, new);
+    post("Kari Berg <kari@friends.example>", "Forged", "fail");
+    assert_eq!(warned("Forged").await.1, [Doubt::Forged { site: friends() }]);
+
+    // Emil knows better, and can change their mind. A rule cannot know it.
+    emil.change_mail(vec![id], Change::Vouch(true)).await.unwrap();
+    let thread = emil.mail_thread(id).await.unwrap();
+    assert!(!thread.line.is_doubtful && thread.mails[0].doubts.is_empty());
+    post(kari, "Another one", "pass");
+    post("Post <post@fr1ends.example>", "Alike", "pass");
+    assert_eq!(warned("Alike").await.1, [Doubt::LooksLike { site: "fr1ends.example".into(), known: friends() }]);
+    let all = threads(&emil, INBOX, |found| found.len() == 8).await;
+    let doubtful: Vec<_> = all.iter().filter(|line| line.is_doubtful).map(|line| line.subject.as_str()).collect();
+    assert_eq!(doubtful, ["Alike", "Forged"]);
+    emil.change_mail(vec![id], Change::Vouch(false)).await.unwrap();
+    assert_eq!(emil.mail_thread(id).await.unwrap().mails[0].doubts, new);
+    let details = RuleDetails { changes: vec![Change::Vouch(true)], ..RuleDetails::block("@elsewhere.example") };
+    let refused = emil.add_mail_rule(&NewRule { details, also_old: false, task: None }).await.unwrap_err();
+    assert_eq!(refusal(refused), ProblemCode::BadRequest);
     hub.running.stop().await.unwrap();
 }
