@@ -247,6 +247,16 @@ impl Global for Places {}
 struct Shows {
     keys: Vec<SharedString>,
     active: usize,
+    /// Whether the active one is the page of a whole section, and not only one thing of it.
+    whole: bool,
+}
+
+/// What somebody sees in a window.
+#[derive(Clone)]
+pub(crate) struct Seen {
+    pub key: SharedString,
+    /// See [`Shows::whole`].
+    pub whole: bool,
 }
 
 /// Set whenever that changes, for whoever wants to know.
@@ -819,9 +829,14 @@ pub(crate) fn when_shown(then: fn(&mut App), cx: &mut App) {
     cx.observe_global::<Shown>(then).detach();
 }
 
-/// All windows that stay, with the key of what each one shows. Home has none.
-pub(crate) fn windows_and_what_they_show(cx: &App) -> Vec<(AnyWindowHandle, Option<SharedString>)> {
-    cx.global::<Open>().used.iter().map(|window| (*window, shown_in(window.window_id(), cx))).collect()
+/// All windows that stay, with what each one shows. Home shows nothing of that kind.
+pub(crate) fn windows_and_what_they_show(cx: &App) -> Vec<(AnyWindowHandle, Option<Seen>)> {
+    let open = cx.global::<Open>();
+    let seen = |window: &AnyWindowHandle| {
+        let shows = open.shows.get(&window.window_id())?;
+        Some(Seen { key: shows.keys.get(shows.active)?.clone(), whole: shows.whole })
+    };
+    open.used.iter().map(|window| (*window, seen(window))).collect()
 }
 
 /// Brings a window to the front.
@@ -1119,7 +1134,9 @@ impl HubWindow {
         let Tab { made, view, .. } = self.shown();
         set_rail(made.rail, window, cx);
         set_arranged(made.how_arranged.and_then(|how| how(view, cx)), window, cx);
-        let shows = Shows { keys: self.tabs.iter().map(|tab| tab.key.clone()).collect(), active: self.active };
+        let keys = self.tabs.iter().map(|tab| tab.key.clone()).collect();
+        let Tab { made, key, .. } = self.shown();
+        let shows = Shows { keys, active: self.active, whole: made.whole || !key.contains(':') };
         cx.global_mut::<Open>().shows.insert(window.window_handle().window_id(), shows);
         cx.set_global(Shown);
         // As programs do it: what is open, and then in what.

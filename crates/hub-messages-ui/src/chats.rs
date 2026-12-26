@@ -12,7 +12,7 @@ use std::{
 use futures::{Stream, StreamExt, stream};
 use gpui_kit::{App, Context, Entity, SharedString};
 use hub_app::{
-    About, Account, Nudge, Says, follow, keep, nudge, nudge_all, online, own_folder, run_with, set_badge, shown_in,
+    About, Account, Nudge, Says, follow, keep, nudge, nudge_all, online, own_folder, run_with, set_badges, shown_in,
     take_back, window_used_last,
 };
 use hub_calls_ui::Calls;
@@ -183,7 +183,8 @@ impl Chats {
     }
 
     fn count(&self, cx: &mut Context<Self>) {
-        set_badge(MESSAGES.id, self.view.unread(), cx);
+        let each = self.view.unread_in_each().map(|(chat, unread)| (Some(page::window_of(chat)), unread));
+        set_badges(MESSAGES.id, each, cx);
     }
 
     /// Says what is new while the app is behind other windows or there is no time to look.
