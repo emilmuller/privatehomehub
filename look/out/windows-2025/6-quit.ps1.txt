@@ -1,0 +1,7 @@
+before: 1
+100ae [Progman] 1920x1080 at 0,0 style 96000000 ex 200080
+  100ba [SHELLDLL_DefView] 1920x1080 at 0,0 style 56010000 ex 80000
+    100be [SysListView32] 1920x1080 at 0,0 style 56003a40 ex 0
+  90164 [WorkerW] 1920x1080 at 0,0 style 58000000 ex 0
+
+left: 0

@@ -27,3 +27,7 @@
 ?? build.log
 17:22:26 did 5-flush.sh: 0
 ?? build.log
+17:23:03 did 6-quit.ps1: 0
+?? build.log
+17:23:05 did 7-flush.sh: 0
+?? build.log
