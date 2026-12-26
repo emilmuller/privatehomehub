@@ -296,7 +296,7 @@ impl Widgets {
         }
         self.all[index].extent = extent;
         if let Some(face) = self.windows.get(&id).and_then(|shown| shown.face(cx).cloned()) {
-            face.update(cx, |face, cx| face.set_extent(extent, cx));
+            face.update(cx, |face, cx| face.fit(extent.room(), cx));
         }
         self.changed(cx);
     }

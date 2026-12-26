@@ -308,7 +308,9 @@ fn show(outcome: &Outcome) {
         outcome.dollars,
     );
     for check in outcome.checks.iter().filter(|check| !check.passed) {
-        println!("       ✗ {}{}", check.what, check.saw.as_ref().map(|saw| format!(": {saw}")).unwrap_or_default());
+        // All of it is in the results.
+        let saw = check.saw.as_ref().map(|saw| format!(": {}", saw.chars().take(300).collect::<String>()));
+        println!("       ✗ {}{}", check.what, saw.unwrap_or_default());
     }
     if let Some(problem) = &outcome.problem {
         println!("       ! {problem}");

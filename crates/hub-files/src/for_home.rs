@@ -32,7 +32,7 @@ impl Files {
             let offer = Offer::new(HomeKind::Background, "Background", &[HomeSize::Background]);
             offer.chosen_at(since).facts(facts).worth(worth, why)
         };
-        let photo = Offer::new(HomeKind::Photo, "Photo", &[HomeSize::Medium, HomeSize::Large]);
+        let photo = Offer::new(HomeKind::Photo, "Photos", &[HomeSize::Medium, HomeSize::Large]);
         let kept = self.kept_on_home(viewer.user).await?.map(|(_, at)| {
             photo
                 .clone()
@@ -41,16 +41,18 @@ impl Files {
                 .worth(Worth::Usual, "You chose this photo")
         });
         let best = self.best_photo(&viewer, asked.today()).await?;
-        // One photo is enough, unless they keep one themselves.
+        // One photo is enough, unless they keep one themselves or always want to see the widget.
+        let mut spare = photo.clone().facts("There is a photo in the background already").worth(Worth::Little, "");
+        spare.is_told = true;
         let (behind, photo) = match (background, best) {
             (Background::Scene(scene), best) => {
                 let photo = best.map(|(worth, why)| photo.facts(why).worth(worth, why));
                 (behind(Worth::Usual, "You chose this background", scene.about()), photo)
             }
             (Background::Photo(_), _) => {
-                (behind(Worth::Usual, "You chose this background", "A photo that they chose"), None)
+                (behind(Worth::Usual, "You chose this background", "A photo that they chose"), Some(spare))
             }
-            (Background::PhotoOfTheDay, Some((worth, why))) => (behind(worth, why, why), None),
+            (Background::PhotoOfTheDay, Some((worth, why))) => (behind(worth, why, why), Some(spare)),
             (Background::PhotoOfTheDay, None) => (
                 behind(Worth::Little, "Shown when there's no photo", "The earth from space, as it looks right now"),
                 None,

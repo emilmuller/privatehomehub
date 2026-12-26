@@ -51,11 +51,11 @@ async fn everybody_decides_what_is_on_their_own_home() {
     assert_eq!(plain.things[0].thing.kind, HomeKind::Day, "{plain:#?}");
     assert_eq!(plain.things[0].by, ChosenBy::Rules);
     // Only who is in charge can set things up.
-    let location = HomeThing::new(HomeKind::SetUp, "location");
+    let location = HomeThing::new(HomeKind::Notice, "set-up:location");
     assert!(plain.things.iter().any(|placed| placed.thing == location), "{plain:#?}");
-    assert!(find(&page(&anna).await, HomeKind::SetUp).is_none());
+    assert!(find(&page(&anna).await, HomeKind::Notice).is_none());
 
-    let never = wish(HomeKind::Day, Wish { show: Some(false) });
+    let never = wish(HomeKind::Day, Wish { show: Some(false), ..Wish::default() });
     let before = emil.want_on_home(&never).await.unwrap();
     assert_eq!(before.wish, Wish::default());
     let without = page(&emil).await;
@@ -81,9 +81,18 @@ async fn everybody_decides_what_is_on_their_own_home() {
     // The background is behind everything, until they say otherwise.
     let behind = |page: &HomePage| find(page, HomeKind::Background).map(|placed| placed.wish.show);
     assert_eq!(behind(&plain), Some(None));
-    emil.want_on_home(&wish(HomeKind::Background, Wish { show: Some(false) })).await.unwrap();
+    emil.want_on_home(&wish(HomeKind::Background, Wish { show: Some(false), ..Wish::default() })).await.unwrap();
     assert_eq!(behind(&page(&emil).await), None);
     emil.want_on_home(&wish(HomeKind::Background, Wish::default())).await.unwrap();
+    assert_eq!(page(&emil).await, plain);
+
+    // They choose how large something is, too, and it stays that way until they change it.
+    let small = Wish { show: Some(true), size: Some(HomeSize::Small) };
+    emil.want_on_home(&wish(HomeKind::Upcoming, small)).await.unwrap();
+    let placed = page(&emil).await;
+    let placed = find(&placed, HomeKind::Upcoming).unwrap();
+    assert_eq!((placed.size, placed.wish), (HomeSize::Small, small));
+    assert_eq!(emil.want_on_home(&wish(HomeKind::Upcoming, Wish::default())).await.unwrap().wish, small);
     assert_eq!(page(&emil).await, plain);
 
     // It stays as it is, although there is something else to show.
@@ -98,7 +107,7 @@ async fn everybody_decides_what_is_on_their_own_home() {
     emil.add_person("Leo").await.unwrap();
     let kept = page(&emil).await;
     assert!(!kept.automatic);
-    let left: Vec<HomeKind> = kinds(&plain).into_iter().filter(|kind| *kind != HomeKind::SetUp).collect();
+    let left: Vec<HomeKind> = kinds(&plain).into_iter().filter(|kind| *kind != HomeKind::Notice).collect();
     assert_eq!(kinds(&kept), left);
     assert_eq!(kept.things[0].by, ChosenBy::Person);
     emil.set_home_automatic(true).await.unwrap();
@@ -173,7 +182,7 @@ async fn the_assistant_chooses_once_for_each_situation() {
     assert_eq!(heard.lock().await.len(), 1, "it is asked once");
 
     // What somebody asks for is there at once, and nothing else moves.
-    emil.want_on_home(&wish(HomeKind::Day, Wish { show: Some(true) })).await.unwrap();
+    emil.want_on_home(&wish(HomeKind::Day, Wish { show: Some(true), ..Wish::default() })).await.unwrap();
     let asked = page(&emil).await;
     let asked: Vec<_> = cards(&asked).into_iter().map(|placed| (placed.thing.kind, placed.by)).collect();
     assert_eq!(asked, [(HomeKind::Upcoming, ChosenBy::Assistant), (HomeKind::Day, ChosenBy::Person)]);
