@@ -180,12 +180,13 @@ impl Ai {
         let path = format!("/ai/conversations/{conversation}/browser");
         // A copy for later would wait for the end.
         let bytes = self.0.send_large(Method::GET, &path, |request| request).await?.bytes_stream();
-        let begin = (Box::pin(bytes), Unpack::default());
-        Ok(futures::stream::unfold(begin, |(mut bytes, mut unpack)| async move {
+        let begin = Some((Box::pin(bytes), Unpack::default()));
+        Ok(futures::stream::unfold(begin, |rest| async move {
+            let (mut bytes, mut unpack) = rest?;
             loop {
                 match unpack.take() {
-                    Some(Glimpse::News(BrowserNews::Gone)) => return None,
-                    Some(glimpse) => return Some((glimpse, (bytes, unpack))),
+                    Some(gone @ Glimpse::News(BrowserNews::Gone)) => return Some((gone, None)),
+                    Some(glimpse) => return Some((glimpse, Some((bytes, unpack)))),
                     None => unpack.push(&bytes.next().await?.ok()?),
                 }
             }

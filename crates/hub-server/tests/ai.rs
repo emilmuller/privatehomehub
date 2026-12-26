@@ -38,7 +38,7 @@ use hub_client::{
             CostOf, Entry, EntryBody, Freedom, Helper, HouseholdAutonomy, Idea, IdeaOutcome, Instead, LetAiSee,
             NOT_NOW, NewConversation, NewMessage, NewTask, Preview, Schedule, ScheduleChange, SearchEngine, SignIn,
             SkillGoBack, SkillName, TheirPart, WaitsFor, Watch, WebSearch, Website, WebsiteRight, When,
-            browser::{BrowserNews, Glimpse, Hand},
+            browser::{BrowserNews, Glimpse, Hand, SignInState},
             computer::CommandState,
             computers::{Ask, ComputerResult, FoldersThere, KeepFile, Step, StepsThere, Undone},
             handling::{CameFrom, Handled, Handling, Outcome, Reading},
@@ -4375,9 +4375,19 @@ async fn work_on_a_website_waits_for_one_sign_in_and_goes_on_alone() {
     assert_eq!((asked.is_new, asked.their_part), (false, TheirPart::Approval));
     assert_eq!(asked.through, ["id.localhost"]);
     assert_eq!((questions().await.len(), clinic.requests.load(Ordering::SeqCst)), (2, 1));
-    ai.begin_sign_in(&asked.address, Some(call)).await.unwrap();
+    let page = ai.begin_sign_in(&asked.address, Some(call)).await.unwrap().id;
+    let live = ai.browser(page).await.unwrap();
     clinic.asks_on_the_phone(2).await;
     clinic.is_approved();
+    // Whoever looks on hears that they are signed in, and then that the page is closed.
+    let news = live.filter_map(|glimpse| {
+        futures::future::ready(match glimpse {
+            Glimpse::News(news @ (BrowserNews::SignIn { .. } | BrowserNews::Gone)) => Some(news),
+            _ => None,
+        })
+    });
+    let news: Vec<_> = tokio::time::timeout(Duration::from_secs(20), news.collect()).await.expect("the page closes");
+    assert!(matches!(&*news, [.., BrowserNews::SignIn { is: SignInState::Done }, BrowserNews::Gone]), "{news:?}");
     let end = until_idle(&ai, chat).await;
     assert_eq!(results(&end).len(), steps_at_first);
 
