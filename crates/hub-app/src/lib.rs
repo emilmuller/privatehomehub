@@ -107,7 +107,7 @@ pub use own::{copies_of, forget_account, own_folder};
 pub use place_search::{PlacePicked, PlaceSearch};
 pub use reference::{Go, Reference, Ways, icon_of_kind, kind_in_words};
 pub use relation::{Entered, Relation, ask_relation, your};
-pub use saved_places::{SavedPicked, SavedPlaces};
+pub use saved_places::{SavedPicked, SavedPlaces, icon_of, says_nothing};
 pub use section::{
     ASSISTANT_MAY, BRING, Badges, Create, Destination, Find, Goal, Hit, Part, Section, access_rows, go_to, go_to_and,
     go_to_part, go_to_screen, go_to_screen_called, offer_access, on_badges, set_badge, set_badges, when_badges,
