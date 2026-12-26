@@ -72,8 +72,9 @@ struct Passing(HashSet<WindowId>);
 
 impl Global for Passing {}
 
-/// Says that this window closes as soon as somebody goes to another one, such as the search. What it opens then stands
-/// by itself. On Windows, a dialog closes together with the window that it belongs to.
+/// Says that this window closes as soon as somebody goes to another one, such as the search. It stays for as long as it
+/// [`waits_for_a_dialog`]. What it opens still stands by itself, because on Windows a dialog closes together with the
+/// window that it belongs to.
 pub fn closes_by_itself(window: &Window, cx: &mut App) {
     let open: Vec<_> = cx.windows().iter().map(|window| window.window_id()).collect();
     let passing = &mut cx.default_global::<Passing>().0;
@@ -87,6 +88,11 @@ struct Waiting(HashMap<WindowId, usize>);
 
 impl Global for Waiting {}
 
+/// Whether somebody has to answer a dialog of this window before they go on with it.
+pub fn waits_for_a_dialog(window: &Window, cx: &App) -> bool {
+    cx.try_global::<Waiting>().is_some_and(|waiting| waiting.0.contains_key(&window.window_handle().window_id()))
+}
+
 /// Makes a window wait for this dialog until that is closed.
 fn holds_up(window: AnyWindowHandle, cx: &mut Context<DialogWindow>) {
     // The window may be the one that something is being done to.
@@ -99,6 +105,10 @@ fn holds_up(window: AnyWindowHandle, cx: &mut Context<DialogWindow>) {
             *dialogs -= 1;
             if *dialogs == 0 {
                 waiting.remove(&window.window_id());
+                // Otherwise the system would choose who comes next.
+                if cx.default_global::<Passing>().0.contains(&window.window_id()) {
+                    cx.defer(move |cx| drop(window.update(cx, |_, window, _| window.activate_window())));
+                }
             }
         }
         draw(cx);
@@ -110,8 +120,12 @@ fn holds_up(window: AnyWindowHandle, cx: &mut Context<DialogWindow>) {
 pub(crate) fn waiting_veil(window: &Window, cx: &App) -> Option<AnyElement> {
     /// As much as on a Mac.
     const DARK: f32 = 0.2;
-    let waits = cx.try_global::<Waiting>()?.0.contains_key(&window.window_handle().window_id());
-    let veil = waits.then(|| {
+    cx.try_global::<Waiting>()?;
+    // Most of these windows is air around what one sees.
+    if cx.try_global::<Passing>().is_some_and(|passing| passing.0.contains(&window.window_handle().window_id())) {
+        return None;
+    }
+    let veil = waits_for_a_dialog(window, cx).then(|| {
         let veil = div().size_full().bg(gpui_kit::black().opacity(DARK));
         posed("veil", veil).comes(Pose::AWAY, DIMS).goes(Pose::AWAY, DIMS)
     });
@@ -216,7 +230,7 @@ fn open<A: Into<Asked>>(
         origin.x = origin.x.min(screen.right() - width).max(screen.left());
         origin.y = origin.y.min(screen.bottom() - height).max(screen.top());
     }
-    let behind = (kind == WindowKind::Dialog).then(|| window.window_handle());
+    let behind = (look != Look::Beside).then(|| window.window_handle());
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds { origin, size: whole })),
         titlebar: Some(TitlebarOptions {
