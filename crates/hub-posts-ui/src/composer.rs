@@ -15,8 +15,7 @@ use hub_app::{
 use hub_client::{
     Source,
     protocol::{
-        ChangeNote, ChangePost, LONGEST_NOTE, LONGEST_POST, MOST_IN_A_POST, NoteStays, Post, WallPhoto,
-        access::Reach,
+        ChangeNote, ChangePost, LONGEST_NOTE, LONGEST_POST, MOST_IN_A_POST, NoteStays, Post, WallPhoto, access::Reach,
     },
 };
 use hub_files_ui::{Shelf, Shot, choose_photos};

@@ -13,7 +13,7 @@ use hub_client::{
         wiki::Topic,
     },
 };
-use hub_ui::{ActiveStyle, Field, LongField, StyledText, switch};
+use hub_ui::{Field, FormGroup, LongField, form_words, smooth, switch};
 use hub_views::mail;
 use uuid::Uuid;
 
@@ -150,7 +150,7 @@ impl Render for MailboxSettings {
                 cx.notify();
             });
         };
-        let access = choice(id, "Assistant access", self.access, pick, cx);
+        let access = choice(id, self.access, pick, cx);
         let this = cx.weak_entity();
         let load = switch("pictures", "Load pictures automatically", self.loads_pictures, cx, move |on, _, cx| {
             let _ = this.update(cx, |this, cx| {
@@ -173,9 +173,7 @@ impl Render for MailboxSettings {
             });
         });
         let why = "Your hub gets them when an email arrives, so senders can't see when you read it.";
-        let with_why = |switch: AnyElement, why: String| {
-            div().flex().flex_col().gap(px(4.)).child(switch).child(div().text_caption(&cx.style()).child(why))
-        };
+        let with_why = |switch: AnyElement, why: String| div().w_full().child(switch).child(form_words(why, cx));
         let pictures = with_why(load.into_any_element(), why.to_owned());
         let why = format!(
             "Syncs your drafts with {service}, so you can continue them in other apps. When this is off, your drafts stay on \
@@ -208,14 +206,20 @@ impl Render for MailboxSettings {
             .flex()
             .flex_col()
             .gap(px(16.))
-            .child(Field::new(&self.name, "Your name").hint("Shown to recipients."))
-            .when(!self.is_new, |this| {
-                this.child(LongField::new(&self.signature, "Signature")).child(pictures).child(drafts)
-            })
-            .child(access)
-            .child(handle)
-            .children(follow)
-            .children(allowed)
+            .child(
+                FormGroup::new()
+                    .child(Field::new(&self.name, "Your name").hint("Shown to recipients."))
+                    .when(!self.is_new, |this| this.child(LongField::new(&self.signature, "Signature"))),
+            )
+            .when(!self.is_new, |this| this.child(FormGroup::new().child(pictures).child(drafts)))
+            .child(
+                FormGroup::new()
+                    .title(HomeAssistant::name(cx))
+                    .child(access)
+                    .child(handle)
+                    .child(smooth("follow-ups").children(follow))
+                    .child(smooth("allowed-people").children(allowed)),
+            )
             .into_any_element()
     }
 }

@@ -16,7 +16,8 @@ use hub_client::protocol::{
     },
 };
 use hub_ui::{
-    ActiveStyle, AssistantIcon, Button, Field, Icon, Kind, Scrolls, StyledText, Tick, motion::Appears, smooth, to_go_to,
+    ActiveStyle, AssistantIcon, Button, CARD_EDGE, Field, Icon, Kind, LineAbove, PAGE_EDGE, Scrolls, StyledText, Tick,
+    motion::Appears, section, smooth, to_go_to,
 };
 use hub_views::mail;
 use jiff::ZonedDateTime;
@@ -206,9 +207,9 @@ impl Overview {
                 .flex()
                 .items_start()
                 .gap(px(14.))
-                .px(px(18.))
-                .py(px(14.))
-                .when(!is_first, |this| this.border_t_1().border_color(c.divider))
+                .px(CARD_EDGE)
+                .py(px(12.))
+                .when(!is_first, |this| this.line_above(&style))
                 .children(tick)
                 .child(div().flex_1().min_w_0().child(about))
         };
@@ -296,7 +297,7 @@ impl Overview {
             .flex()
             .items_center()
             .gap(px(12.))
-            .px(px(16.))
+            .px(CARD_EDGE)
             .py(px(9.));
         to_go_to(row, false, cx)
             .on_click(cx.listener(move |_, _, _, cx| cx.emit(Go::Open(id))))
@@ -328,7 +329,7 @@ impl Overview {
             .flex()
             .items_center()
             .gap(px(12.))
-            .px(px(16.))
+            .px(CARD_EDGE)
             .py(px(9.));
         to_go_to(row, false, cx)
             .on_click(cx.listener(|_, _, _, cx| cx.emit(Go::Newsletters)))
@@ -364,7 +365,6 @@ impl Overview {
         let (open, new) = (open.count(), found.news.len());
         let (title, more) = mail::overview(open, new);
         let card = || div().rounded(style.metrics.card_radius).bg(c.card).overflow_hidden();
-        let part = |title: &'static str| div().pl(px(4.)).pt(px(8.)).text_strong(&style).child(title);
         let mut lines = Vec::new();
         for (index, one) in found.to_do.iter().enumerate() {
             let row = self.to_do(one, index == 0, &now, cx).filter(|_| !self.closing.contains(&one.line.id));
@@ -375,16 +375,14 @@ impl Overview {
         let to_do = (!lines.is_empty()).then(|| {
             let about = "From the emails in your inbox. They're on your list in To-do as well, so marking one as done here \
                          checks it off there. The email stays where it is.";
-            let about = div().pl(px(4.)).text_caption(&style).max_w(style.metrics.measure).child(about);
-            let head = div().flex().flex_col().gap(px(2.)).child(part("To-dos")).child(about);
-            div().flex().flex_col().gap(px(8.)).child(head).child(card().children(lines))
+            section("To-dos", about, cx).pt(px(4.)).child(card().children(lines))
         });
         let mut rows: Vec<AnyElement> = found.news.iter().map(|line| self.new_mail(line, &now, cx)).collect();
         if !found.newsletters.is_empty() {
             rows.push(self.newsletters(&found.newsletters, cx));
         }
-        let news = (!rows.is_empty())
-            .then(|| div().flex().flex_col().gap(px(8.)).child(part("New")).child(card().py(px(5.)).children(rows)));
+        let news =
+            (!rows.is_empty()).then(|| section("New", "", cx).pt(px(4.)).child(card().py(px(5.)).children(rows)));
         div()
             .flex()
             .flex_col()
@@ -422,7 +420,7 @@ impl Overview {
             .id("mail-overview")
             .size_full()
             .scrolls()
-            .child(div().w_full().max_w(px(WIDEST)).mx_auto().px(px(28.)).pt(px(18.)).pb(px(40.)).child(this.clone()))
+            .child(div().w_full().max_w(px(WIDEST)).mx_auto().px(PAGE_EDGE).pt(px(18.)).pb(px(40.)).child(this.clone()))
             .into_any_element()
     }
 }

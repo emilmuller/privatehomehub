@@ -8,12 +8,12 @@ use hub_client::protocol::{
     mail::{MailAccess, Mailbox, SENDS_TO},
 };
 use hub_ui::{
-    ActiveStyle, Button, Icon, Notice, Segmented, StyledText, Tone, close_dialog, dialog_content, motion::Appears,
-    open_dialog, row, smooth,
+    ActiveStyle, Button, FormGroup, Icon, Labeled, Notice, Segmented, StyledText, Tone, close_dialog, dialog_content,
+    form_block, form_row, motion::Appears, open_dialog, row, smooth,
 };
 use uuid::Uuid;
 
-use crate::{ENVELOPE, post::Post};
+use crate::{ENVELOPE, post::Post, signs::one_of_a_few};
 
 /// What each step adds to the one before it.
 const ADDS: [(MailAccess, &str); 3] = [
@@ -22,10 +22,9 @@ const ADDS: [(MailAccess, &str); 3] = [
     (MailAccess::Send, "Sends emails and unsubscribes you. Asks first, except for people you always allow"),
 ];
 
-/// The choice for one mailbox, and what comes with it. `title` is what stands beside the choice.
+/// The choice for one mailbox, and what comes with it, as the first row of a [`FormGroup`].
 pub fn choice(
     mailbox: Uuid,
-    title: impl Into<SharedString>,
     now: MailAccess,
     on_pick: impl Fn(MailAccess, &mut Window, &mut App) + 'static,
     cx: &App,
@@ -65,26 +64,12 @@ pub fn choice(
                     .child(*words),
             )
     });
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(14.))
-        .p(px(14.))
-        .rounded(style.metrics.card_radius)
-        .bg(c.card)
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(12.))
-                .child(div().flex_1().min_w_0().truncate().text_strong(&style).child(title.into()))
-                .child(pick),
-        )
-        .child(div().flex().flex_col().gap(px(8.)).children(lines.collect::<Vec<_>>()))
-        .into_any_element()
+    let lines = form_block().pt(px(4.)).flex().flex_col().gap(px(8.)).children(lines.collect::<Vec<_>>());
+    div().w_full().child(form_row("Access", pick, cx)).child(lines).into_any_element()
 }
 
-/// Whom the assistant may write to without asking. There is nothing to see while that is nobody.
+/// Whom the assistant may write to without asking, as a row of a [`FormGroup`]. There is nothing to see while that is
+/// nobody.
 pub struct Allowed {
     people: Loaded<Vec<Permission>>,
 }
@@ -94,6 +79,10 @@ impl Allowed {
         let this = Self { people: Loaded::Loading };
         Self::load(cx);
         this
+    }
+
+    fn is_empty(&self) -> bool {
+        self.people.ready().is_none_or(Vec::is_empty)
     }
 
     fn load(cx: &mut Context<Self>) {
@@ -123,38 +112,18 @@ impl Allowed {
 
 impl Render for Allowed {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let style = cx.style();
-        let c = &style.colors;
         let people = self.people.ready().filter(|people| !people.is_empty());
-        let chips = people.map(|people| {
+        let people = people.map(|people| {
             let chips = people.iter().enumerate().map(|(index, one)| {
                 let (key, address) = (one.key.clone(), one.key.trim_start_matches(SENDS_TO).to_owned());
                 let take = Button::icon_only(("take", index), Icon::Close, format!("Stop allowing {address}"))
-                    .small()
                     .on_click(cx.listener(move |this, _, _, cx| this.take(key.clone(), cx)));
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(4.))
-                    .pl(px(10.))
-                    .pr(px(3.))
-                    .rounded_full()
-                    .bg(c.control)
-                    .border_1()
-                    .border_color(c.control_border)
-                    .text_caption(&style)
-                    .text_color(c.text)
-                    .child(address)
-                    .child(take)
+                one_of_a_few(address, take, cx)
             });
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(8.))
-                .child(div().text_caption(&style).child("Can email without asking"))
-                .child(div().flex().flex_wrap().gap(px(6.)).children(chips.collect::<Vec<_>>()))
+            let chips = div().flex().flex_wrap().gap(px(6.)).children(chips.collect::<Vec<_>>());
+            Labeled::new("Can email without asking", chips).wide()
         });
-        smooth("allowed").children(chips)
+        smooth("allowed").children(people)
     }
 }
 
@@ -169,7 +138,9 @@ impl AllAccess {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let post = Post::of(cx);
         cx.observe(&post, |_, _, cx| cx.notify()).detach();
-        Self { post, allowed: cx.new(Allowed::new), trouble: None }
+        let allowed = cx.new(Allowed::new);
+        cx.observe(&allowed, |_, _, cx| cx.notify()).detach();
+        Self { post, allowed, trouble: None }
     }
 
     fn choose(&mut self, id: Uuid, access: MailAccess, cx: &mut Context<Self>) {
@@ -195,15 +166,17 @@ impl Render for AllAccess {
             let pick = move |access, _: &mut Window, cx: &mut App| {
                 let _ = this.update(cx, |this, cx| this.choose(id, access, cx));
             };
-            choice(id, mailbox.address.clone(), mailbox.details.access, pick, cx)
+            FormGroup::new().title(mailbox.address.clone()).child(choice(id, mailbox.details.access, pick, cx))
         });
         let choices: Vec<_> = choices.collect();
+        let has_allowed = can_send && !self.allowed.read(cx).is_empty();
+        let allowed = has_allowed.then(|| FormGroup::new().child(self.allowed.clone()));
         div()
             .flex()
             .flex_col()
-            .gap(px(12.))
+            .gap(px(20.))
             .children(choices)
-            .children(can_send.then(|| self.allowed.clone()))
+            .children(allowed)
             .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words)))
     }
 }
