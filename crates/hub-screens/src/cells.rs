@@ -221,7 +221,8 @@ mod tests {
             &[("id", "UUID"), ("day", "DATE"), ("paid_in_kr", "NUMERIC"), ("note", "TEXT")],
             &[&["7", "2026-12-04", "12500.00", "A | b\nc"], &["8", "2025-12-01", "null", "null"]],
         );
-        let text = "| Day | Paid in kr | Note |\n|---|---:|---|\n| 4 Dec 2026 | 12\u{a0}500 | A \\| b c |\n| 1 Dec 2025 |  |  |";
+        let text =
+            "| Day | Paid in kr | Note |\n|---|---:|---|\n| 4 Dec 2026 | 12 500 | A \\| b c |\n| 1 Dec 2025 |  |  |";
         assert_eq!(as_markdown(&services), text);
         assert_eq!(in_words(&services), "4 December 2026 12\u{a0}500 A | b\nc, 1 December 2025");
         assert_eq!(as_markdown(&table(&[("day", "DATE")], &[])), "No rows yet. Columns: Day");

@@ -40,7 +40,7 @@ pub struct Block {
     pub gap: bool,
     /// How large it is, for a heading.
     pub heading: Option<usize>,
-    /// The text of its line if that shows data, which stands above the rest then.
+    /// The text of its line if that shows data. It has no words then.
     pub data: Option<String>,
 }
 
@@ -169,13 +169,15 @@ impl Work<'_> {
     fn block(&mut self, lines: &[&WikiLine]) -> Block {
         let is_code = fence(&lines[0].text).is_some();
         let data = LiveBlock::read(&lines[0].text).map(|_| lines[0].text.clone());
+        // Its rows say where they are from.
+        let lines_to_read = if data.is_some() { &[] } else { lines };
         let mut markdown = String::new();
         let mut later = String::new();
-        for line in lines {
+        for line in lines_to_read {
             let notes = self.notes(line);
             if is_code {
                 // Nothing in it is a link, and the sources stand under it.
-                markdown += if data.is_some() { "" } else { &line.text };
+                markdown += &line.text;
                 later += &notes;
             } else {
                 let text = self.with_links(line);
@@ -426,13 +428,7 @@ mod tests {
             value("nothing", WikiValueNow::Problem("There is no column “nothing”".into())),
         ];
         let (pieces, targets) = pieces(&page, &[1]);
-        assert_eq!(
-            texts(&pieces),
-            [
-                "Paid [12\\*50 \\[kr\\]](wiki:0) on […](wiki:1), not [\\(error\\)](wiki:2)\n",
-                "\n\n<sup>\u{a0}[1](wiki:3)</sup>\n"
-            ]
-        );
+        assert_eq!(texts(&pieces), ["Paid [12\\*50 \\[kr\\]](wiki:0) on […](wiki:1), not [\\(error\\)](wiki:2)\n", ""]);
         let Target::Value { asks, problem: Some(problem) } = &targets[2] else { panic!("{targets:?}") };
         assert_eq!((asks.as_str(), problem.as_str()), ("nothing", "There is no column “nothing”"));
         assert!(matches!(&pieces[1], Piece::Block(block) if block.data.as_deref() == Some(table)));

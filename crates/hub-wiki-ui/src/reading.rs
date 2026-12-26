@@ -491,8 +491,7 @@ impl Reading {
 
     fn text(&self, laid: &Laid, block: &Block, cx: &mut Context<Self>) -> AnyElement {
         if let Some(data) = block.data.as_ref().and_then(|data| laid.data.get(data)) {
-            let sources = Some(self.words(laid, block, cx)).filter(|_| !block.markdown.trim().is_empty());
-            return div().py(px(4.)).child(data.clone()).children(sources).into_any_element();
+            return div().py(px(4.)).child(data.clone()).into_any_element();
         }
         self.words(laid, block, cx)
     }
@@ -629,9 +628,11 @@ impl Reading {
                 .small()
                 .on_click(cx.listener(move |this, _, _, cx| this.change(&Change::Replace { line, with: None }, cx)))
         });
+        // What is written in the corner of a table can be read all the same.
+        let above = if block.data.is_some() { -20. } else { -4. };
         div()
             .absolute()
-            .top(px(-4.))
+            .top(px(above))
             .right(px(0.))
             .flex()
             .p(px(2.))
@@ -640,10 +641,12 @@ impl Reading {
             .border_1()
             .border_color(c.flyout_border)
             .shadow_sm()
-            // Not `occlude`, because then the pointer would leave the line, and these would go away under it.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .opacity(0.)
             .group_hover(name.clone(), |this| this.opacity(1.))
+            // They reach over the edge, where the pointer would be on the block before this one.
+            .occlude()
+            .hover(|this| this.opacity(1.))
             .children(change)
             .child(edit)
             .child(add)

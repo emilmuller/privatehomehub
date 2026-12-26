@@ -333,14 +333,13 @@ impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
     fn table(&mut self, columns: &[TableColumn], rows: &[TableRow], path: &str) -> AnyElement {
         let style = self.style.clone();
         let c = &style.colors;
-        // The first column says what a row is about, so it gets more room.
+        let widths = widths(columns, rows);
         let cell = |index: usize| {
             let number = columns.get(index).is_some_and(|column| column.number);
-            let wide = index == 0 && !number;
             div()
                 .flex_basis(relative(0.))
                 .map(|mut this| {
-                    this.style().flex_grow = Some(if wide { 2. } else { 1. });
+                    this.style().flex_grow = widths.get(index).copied();
                     this
                 })
                 .min_w_0()
@@ -398,6 +397,17 @@ impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
             .rise(SharedString::from(format!("{path} rises")), 0)
             .into_any_element()
     }
+}
+
+/// How much of a table each column gets, by the longest that stands in it. A short one is never cut for a long one.
+fn widths(columns: &[TableColumn], rows: &[TableRow]) -> Vec<f32> {
+    const LEAST: usize = 6;
+    const MOST: usize = 28;
+    let longest = |(index, column): (usize, &TableColumn)| {
+        let cells = rows.iter().filter_map(|row| row.cells.get(index)).map(|cell| cell.0.chars().count());
+        cells.chain([column.title.chars().count()]).max().unwrap_or_default().clamp(LEAST, MOST) as f32
+    };
+    columns.iter().enumerate().map(longest).collect()
 }
 
 /// How far a slider goes at once if nobody says it: about a hundredth, and something people would count in.
@@ -528,5 +538,13 @@ mod tests {
         assert_eq!((usual_step(100.), usual_step(1.), usual_step(5000.), usual_step(24.)), (1., 0.01, 50., 0.5));
         assert_eq!(stepped(0.30000000004, 0., 0.1), 0.3);
         assert_eq!(stepped(17.4, 5., 5.), 15.);
+    }
+
+    #[test]
+    fn a_column_gets_room_for_what_stands_in_it() {
+        let label = |text: &str| hub_client::protocol::screens::Label(text.into());
+        let column = |title: &str| TableColumn { title: title.into(), number: false };
+        let rows = [TableRow { cells: vec![label("14 October 2026"), label("Rune")], press: None }];
+        assert_eq!(widths(&[column("Day"), column("By"), column("Price")], &rows), [15., 6., 6.]);
     }
 }

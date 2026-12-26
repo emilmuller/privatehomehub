@@ -323,6 +323,10 @@ fn decide(messages: &[Value]) -> Say {
     if is_told("You look after a family's photo") {
         return photos::seen(&question, is_told);
     }
+    if is_told("Decide whether they have asked for that") {
+        let is_for_all = ["keep track of the boiler", "shopping list"].iter().any(|words| about(words));
+        return Say { text: if is_for_all { "yes" } else { "no" }, ..Say::default() };
+    }
     if is_told("Decide whether that needs a yes") {
         return Say { text: if about("order") { "yes" } else { "no" }, ..Say::default() };
     }
