@@ -12,6 +12,11 @@ use crate::{
 pub struct Release {
     pub version: Version,
     pub made: Timestamp,
+    /// The oldest version that this one can replace. A hub that is even older installs that one first. See [`FROM`].
+    ///
+    /// [`FROM`]: crate::FROM
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<Version>,
     /// What is new, in words for the family. One line for each thing.
     #[serde(default)]
     pub news: Vec<String>,
@@ -73,6 +78,7 @@ mod tests {
         Release {
             version: Version::new(1, 2, 3),
             made: "2026-12-24T18:00:00Z".parse().unwrap(),
+            from: None,
             news: vec!["Snow on the first page".into()],
             packages: vec![],
             extras: vec![],
@@ -102,6 +108,19 @@ mod tests {
             let half_forged: Sealed = serde_json::from_value(json).unwrap();
             assert!(matches!(half_forged.open_from(&trusted), Err(Error::NotGenuine)), "{half}");
         }
+    }
+
+    /// What the programs out there can read must not change, because a hub may stay on a version for years.
+    #[test]
+    fn a_release_from_later_can_still_be_read() {
+        let key = ReleaseKey::new(&[1; 32]).unwrap();
+        let text = r#"{"version": "9.0.0", "made": "2031-01-01T00:00:00Z", "from": "4.2.0", "size of the moon": 3474,
+            "packages": [{"part": "car", "target": "wheels", "file": "car.zip", "size": 1, "fingerprint": "00", "doors": 5}]}"#;
+        let sealed = Sealed { release: text.into(), keys: key.public(), signatures: key.sign(text).unwrap() };
+        let mut json = serde_json::to_value(&sealed).unwrap();
+        json["another signature"] = "too new".into();
+        let release = serde_json::from_value::<Sealed>(json).unwrap().open_from(&[key.fingerprint()]).unwrap();
+        assert_eq!((release.version, release.from), (Version::new(9, 0, 0), Some(Version::new(4, 2, 0))));
     }
 
     #[test]

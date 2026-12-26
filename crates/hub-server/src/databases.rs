@@ -53,6 +53,8 @@ fn features(family: &Home) -> Vec<Furnish> {
         Arc::new(|home, _| Box::pin(async { Ok(hub_contacts::furnish(home).await?) })),
         Arc::new(|home, _| Box::pin(async move { Ok(hub_facts::furnish(&home).await?) })),
         Arc::new(|home, _| Box::pin(async move { Ok(hub_features::furnish(&home).await?) })),
+        // The page To-do shows where a task came from, so this is there before it.
+        Arc::new(|home, _| Box::pin(async { Ok(hub_to_dos::furnish(home).await?) })),
         Arc::new(|home, audience| Box::pin(async move { Ok(hub_screens::move_in(&home, audience).await?) })),
         Arc::new(|home, _| Box::pin(async { Ok(hub_papers::furnish(home).await?) })),
         Arc::new(|home, _| Box::pin(async { Ok(hub_notice::furnish(home).await?) })),
@@ -170,6 +172,7 @@ impl Databases {
         hub_contacts::furnish(home.clone()).await?;
         hub_facts::furnish(&home).await?;
         hub_features::furnish(&home).await?;
+        hub_to_dos::furnish(home.clone()).await?;
         hub_screens::furnish(&home).await?;
         hub_day::furnish(home.clone(), Audience::Home).await?;
         hub_projects::furnish(home.clone()).await?;

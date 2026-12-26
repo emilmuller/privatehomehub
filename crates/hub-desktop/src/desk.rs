@@ -5,14 +5,18 @@
 //! with everything that can be opened. Everywhere else Home takes the place of the door, and so it does on a tablet on the
 //! wall, see [`stand_on_wall`].
 
-use std::time::{Duration, Instant};
+use std::{
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyWindowHandle, App, Global, Task, WeakEntity, Window, WindowBounds, WindowOptions, px, size};
 use hub_app::{
-    Account, Destination, Goal, Openers, Section, SignedOut, Things, Ways, app_id, begin_to_use, close_own_windows,
-    count_window, follow_arrangement, go_to, is_opening, keep_in, keep_windows_for_later, online, open::ShowText,
-    own_section, reopen_windows, show, show_and, show_window, shown_in, usual_place,
+    About, Account, Destination, Goal, Nudge, Openers, Opens, Says, Section, SignedOut, Things, Ways, app_id,
+    begin_to_use, close_own_windows, count_window, follow_arrangement, go_to, is_opening, keep_in,
+    keep_windows_for_later, nudge, online, open::ShowText, own_section, reopen_windows, show, show_and, show_window,
+    shown_in, usual_place,
 };
 use hub_screens_ui::{Screens, Whereabouts, section_thing};
 use hub_ui::{close_dialogs, on_desktop, scroll_to_place};
@@ -31,6 +35,7 @@ use crate::{
     send_to,
     settings::Settings,
     single::Ask,
+    start_by_itself,
     welcome::{Again, Arrival, Start, try_again},
 };
 
@@ -78,6 +83,7 @@ pub fn init(cx: &mut App) {
     on_desktop::keep_free(is_on_wall, cx);
     cx.set_global(Things(sections::thing));
     cx.set_global(Ways(sections::way));
+    cx.set_global(Opens(hub_day_ui::open));
     cx.set_global(Openers(handing::opener));
     cx.set_global(ShowText(hub_files_ui::show_sent));
     cx.observe_global::<Destination>(|cx| {
@@ -273,13 +279,25 @@ pub fn wait_quietly(cx: &mut App) {
                     });
                 }
                 Start::Unreachable(..) => cx.background_executor().timer(wait).await,
-                // They need their password, which they find out when they open the app.
-                _ => return,
+                // Without a word, they would wait for messages that never come.
+                _ => return cx.update(ask_to_sign_in),
             }
             wait = (wait * 2).min(LONGEST);
         }
     });
     cx.global_mut::<Desk>().quiet = Some(quiet);
+}
+
+fn ask_to_sign_in(cx: &mut App) {
+    let words = "You're signed out on this computer, so you won't get messages and reminders here.";
+    let asks = Nudge {
+        id: "sign-in".into(),
+        about: About::App,
+        says: Says::openly("Sign in again to get notifications", words),
+        open: Rc::new(open_hub),
+        or: None,
+    };
+    nudge(asks, cx);
 }
 
 /// Does what somebody asked for from outside of the app, such as from the taskbar: now, or as soon as they are in.
@@ -507,6 +525,7 @@ fn start_sections(cx: &mut App) {
     as_apps::start(cx);
     at_taskbar::start(cx);
     screenshots::start(cx);
+    start_by_itself::begin(cx);
 }
 
 /// Out of the hub, and next time with whatever they chose.

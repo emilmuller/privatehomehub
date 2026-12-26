@@ -683,8 +683,10 @@ impl Thread {
             }
             return Ok(Next::Again);
         }
-        if is_chat && run.origin() == Origin::Person && !account.is_watched() && !answer.is_empty() {
-            account.point_to(talk.shown.id, &talk.shown.title, &tools::first_words(&answer, 240), false).await?;
+        if is_chat && run.origin() == Origin::Person && !account.is_in_view(talk.shown.id) && !answer.is_empty() {
+            // It gets its name from the first answer.
+            let title = if talk.shown.title.is_empty() { "New answer" } else { &talk.shown.title };
+            account.point_to(talk.shown.id, title, &tools::first_words(&answer, 240), false).await?;
         }
         let answers = self.path().iter().filter(|entry| matches!(entry.body, Body::Person { .. })).count();
         if is_chat && answers == 1 {
@@ -714,8 +716,11 @@ impl Thread {
         let matters = !is_idea && !matches!(talk.shown.kind, ConversationKind::Helper | ConversationKind::Tidying);
         // A chat between people is no place for problems of the hub.
         let matters = matters && self.account.chat().is_none();
-        if matters && !self.account.is_watched() {
-            let title = format!("Problem with “{}”", talk.shown.title);
+        if matters && !self.account.is_in_view(talk.shown.id) {
+            let title = match &talk.shown.title {
+                none if none.is_empty() => "The assistant ran into a problem".to_owned(),
+                title => format!("Problem with “{title}”"),
+            };
             match talk.shown.kind {
                 ConversationKind::Chat => self.account.point_to(talk.shown.id, &title, problem, false).await?,
                 // Nobody looks at the work itself.
@@ -975,7 +980,7 @@ impl Thread {
             return ideas::suggested(account, talk.shown.id, &call.call.input).await;
         }
         let for_another = calls.iter().any(|call| call.call.name == tools::ANSWER_FOR);
-        let is_seen = account.is_watched() && talk.shown.kind == ConversationKind::Chat && !for_another;
+        let is_seen = account.is_in_view(talk.shown.id) && !for_another;
         if let Some(question) = question.filter(|_| !is_seen) {
             let has_a_name = for_another || talk.shown.task.is_some();
             let title = if has_a_name { talk.shown.title.as_str() } else { "I need an answer from you" };

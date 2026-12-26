@@ -77,7 +77,7 @@ mod windows {
 
     use crate::{
         NAME, anywhere::Anywhere, assistant_panel, commands, desk, look, quick_add, search, sections::SETTINGS,
-        single::Ask,
+        single::Ask, start_by_itself,
     };
 
     /// The icon goes away with this.
@@ -168,14 +168,18 @@ mod windows {
         when_none_is_left(
             |cx| {
                 if Account::is_in(cx) && look::says_it_stays(cx) {
+                    let starts = start_by_itself::is_possible() && start_by_itself::is_on();
+                    let words = if starts {
+                        "You'll keep getting messages and reminders. It also starts with Windows, which you can turn off \
+                         in Settings > Notifications."
+                    } else {
+                        "You'll keep getting messages and reminders."
+                    };
                     nudge(
                         Nudge {
                             id: "still-here".into(),
                             about: About::App,
-                            says: Says::openly(
-                                "Still running in the system tray",
-                                "You'll keep getting messages and reminders.",
-                            ),
+                            says: Says::openly("Still running in the system tray", words),
                             open: Rc::new(desk::open_hub),
                             or: Some(("Quit".into(), Rc::new(commands::quit))),
                         },
