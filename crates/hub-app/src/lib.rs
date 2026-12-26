@@ -99,7 +99,7 @@ pub use arranged::{arrange, arrangement, follow_arrangement, hide_page, is_arran
 pub use ask_files::{Offer, PICTURES, ask_file, ask_files, ask_folder, ask_folders, ask_where_to};
 pub use audience::{
     Circles, audiences, faces, name_of_chosen, named_group, seen_by, seen_by_icon, seen_by_means, seen_by_members,
-    seen_by_picture, seen_by_whom, things_for, who_can_see,
+    seen_by_picture, seen_by_whom, things_for, who_can_see, who_can_see_and_change,
 };
 pub use background::HomeBackground;
 pub use before_sharing::{Settled, before_sharing};
@@ -163,7 +163,7 @@ pub use told::Told;
 pub use undo::{
     can_restore, can_undo, did_not_work, gone, gone_and, is_anything_done, keep_clear, say_here, undo, went_wrong,
 };
-pub use visible::{ForOthers, ask_for_whom, for_whom, seen_by_option, visible_to, visible_to_others};
+pub use visible::{ForOthers, ask_for_whom, for_whom, seen_by_button, seen_by_option, visible_to, visible_to_others};
 pub use who::{names, who};
 pub use windows::{
     Asks, InTab, Thing, Things, app_id, bring_back, can_bring_back, close_own_windows, close_tab, close_window,
