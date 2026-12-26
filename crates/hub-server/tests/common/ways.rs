@@ -64,8 +64,9 @@ fn ways_in(is_part: impl Fn(&str) -> bool) -> Vec<Way> {
     let mut ways = BTreeSet::new();
     for source in sources.iter().filter(|source| is_part(source)) {
         // Such as `.nest("/ai", routes)`, in the same file.
-        let within = source.split(".nest(\"").skip(1).filter_map(|rest| Some(rest.split_once('"')?.0)).last();
-        let within = within.filter(|within| *within != "/v1").unwrap_or_default();
+        // Code that reads code has some of this in it as well.
+        let within = source.split(".nest(\"").skip(1).filter_map(|rest| Some(rest.split_once('"')?.0));
+        let within = within.filter(|within| within.starts_with('/') && *within != "/v1").last().unwrap_or_default();
         for rest in source.split(".route(").skip(1) {
             let Some((path, rest)) = rest.trim_start_matches(|it: char| it != '"' && it != ')')[..]
                 .strip_prefix('"')
@@ -74,8 +75,7 @@ fn ways_in(is_part: impl Fn(&str) -> bool) -> Vec<Way> {
                 continue;
             };
             let path = path.replace("{{", "{").replace("}}", "}");
-            // Code that reads code has some of these in it as well.
-            if !path.starts_with(['/', '{']) || path.contains(char::is_whitespace) {
+            if !path.starts_with(['/', '{']) {
                 continue;
             }
             let handlers = until_closed(rest);

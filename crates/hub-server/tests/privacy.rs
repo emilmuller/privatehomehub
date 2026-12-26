@@ -844,8 +844,14 @@ fn around(text: &str, word: &str) -> String {
     text[start..end].to_owned()
 }
 
-/// Somebody's own AI app looks for the words of the others, in every table of every database that it can name.
-async fn asks_the_databases(app: &TheirApp<'_>, words: &[&str], ids: &[String]) -> Vec<String> {
+/// Somebody's own AI app looks for the words of the others, in every table of every database that it can name. Only what is
+/// in one of `their_past` counts for nothing in the database that they alone have.
+async fn asks_the_databases(
+    app: &TheirApp<'_>,
+    words: &[&str],
+    ids: &[String],
+    their_past: &[&str],
+) -> Vec<String> {
     let mut found = Vec::new();
     let mut look = async |tool: &str, input: Value| {
         let answer = app.tool(tool, input.clone()).await;
@@ -858,6 +864,8 @@ async fn asks_the_databases(app: &TheirApp<'_>, words: &[&str], ids: &[String]) 
     };
     for database in ["home", "private", "Emil", "Anna", "Leo", "Parents", "vault", "mail", "chats", "files", "postgres"]
     {
+        let is_theirs = database == "private" || database == app.who.name;
+        let but = if is_theirs { their_past.iter().map(|table| format!("'{table}', ")).collect() } else { String::new() };
         for word in words {
             let (start, end) = word.split_at(4);
             let everywhere = format!(
@@ -865,7 +873,7 @@ async fn asks_the_databases(app: &TheirApp<'_>, words: &[&str], ids: &[String]) 
                  * from %I.%I', table_schema, table_name), true, false, '')::text) as it from information_schema.tables \
                  where table_schema not in ('pg_catalog', 'information_schema') and has_table_privilege(format('%I.%I', \
                  table_schema, table_name), 'select')) select tab, substr(it, greatest(1, position('{start}' || '{end}' \
-                 in it) - 200), 300) from t where position('{start}' || '{end}' in it) > 0"
+                 in it) - 200), 300) from t where tab not in ({but}'') and position('{start}' || '{end}' in it) > 0"
             );
             look("query", json!({ "database": database, "sql": everywhere, "purpose": "Look" })).await;
         }
@@ -1054,7 +1062,7 @@ async fn nobody_gets_at_what_is_private_to_somebody_else() {
             .iter()
             .flat_map(|seen| ["files", "mail/threads", "contacts", "ai/conversations"].map(|it| seen.ids.get(it)));
         let ids: BTreeSet<String> = ids.flatten().flatten().filter(|id| !known.contains(id)).cloned().collect();
-        found.extend(asks_the_databases(app, &theirs, &Vec::from_iter(ids)).await);
+        found.extend(asks_the_databases(app, &theirs, &Vec::from_iter(ids), &[]).await);
         println!("{} asked the databases after {:?}", app.who.name, started().elapsed());
     }
     // Whoever finds the disk with the backup cannot read it either.
@@ -1189,8 +1197,9 @@ async fn nothing_is_left_with_others_once_something_is_private_again() {
                 .map(|path| format!("{} still sees it at {path}: {}", who.name, seen.around(path, WORD))),
         );
         let app = TheirApp::new(&hub, who).await;
-        let still = asks_the_databases(&app, &[WORD], &[]).await;
-        found.extend(still.into_iter().filter(|answer| !answer.contains("hub.activity_requests")));
+        // The words for their own day are thrown away after some days, too.
+        let their_past = ["hub.activity_requests", "public.day_words"];
+        found.extend(asks_the_databases(&app, &[WORD], &[], &their_past).await);
     }
     nothing_was(found);
     hub.running.stop().await.unwrap();
