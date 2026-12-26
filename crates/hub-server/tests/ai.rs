@@ -59,7 +59,7 @@ use hub_client::{
         },
         notices::{Does, Notice, PressNotice, Thing, ThingKind},
         projects::{NewProject, ProjectChange},
-        screens::{Act, Doing, Item, Look, Part, Screen, Subject, Touch},
+        screens::{Act, Doing, Item, Keep, Look, Part, Screen, Subject, Touch},
         search::{Find, Found},
         wiki::{AppliesTo, NewInstruction, NewWikiMemo, SaveWikiPage, Topic},
     },
@@ -1766,6 +1766,20 @@ async fn a_page_shows_a_table_live() {
     );
     let as_text = anna.wiki_page_as_text(Audience::Home, boiler.card.id).await.unwrap();
     assert!(as_text.lines[1].text.starts_with("| Day | Work | Cost |"), "{}", as_text.lines[1].text);
+
+    // A program on a page finds again what it kept for whoever looks, and nobody else does.
+    let game =
+        "```live\non_device(hub => hub.keep(hub.data), { data: sql`select count(*) from boiler_services` })\n```";
+    let game = emil.save_wiki_page(&page(Audience::Home, "Game", game)).await.unwrap().page;
+    let line = game.lines[0].number;
+    let keep = Keep { program: String::new(), value: "{\"best\":3}".into() };
+    let touch = Touch { keep: Some(keep), ..Touch::default() };
+    anna.wiki_data(Audience::Home, game.card.id, line, &touch).await.unwrap();
+    for (who, kept) in [(&anna, "{\"best\":3}"), (&emil, "")] {
+        let shown = look(who.clone(), Audience::Home, game.card.id, line).await.unwrap();
+        let [Part::OnDevice(program)] = &shown.parts[..] else { panic!("{shown:?}") };
+        assert_eq!(program.kept, kept);
+    }
 
     // It is as it is now.
     run("Run in home: insert into boiler_services values ('2026-12-20', 'New valve', 640.5)").await;

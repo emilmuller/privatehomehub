@@ -62,7 +62,7 @@ use tokio::sync::broadcast;
 use uuid::Uuid;
 
 pub use check::{has_id, says};
-pub use data::{Data, OnPage, Viewing, Wrong};
+pub use data::{Data, OnPage, Viewing, Visit, Wrong};
 pub use finds::{MEMOS, PAGES, add_to};
 pub use instructions::{FOLDER as INSTRUCTIONS, Told, Topics};
 pub use keeper::{Cite, Due, Evidence, Place, Step, Voucher, Write, Written};
