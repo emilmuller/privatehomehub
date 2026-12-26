@@ -81,6 +81,16 @@ impl From<TalkError> for ApiError {
     }
 }
 
+/// What stops this home from learning what is new in another one.
+impl From<TalkError> for HomesError {
+    fn from(error: TalkError) -> Self {
+        match error {
+            TalkError::Homes(error) => error,
+            other => Self::Thing(other.into()),
+        }
+    }
+}
+
 pub type Result<T, E = TalkError> = std::result::Result<T, E>;
 
 /// Somebody of this home who looks at something or says something about it.

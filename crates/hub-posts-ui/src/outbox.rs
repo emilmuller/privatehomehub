@@ -135,6 +135,7 @@ impl Leaving {
             author: Who { id: me.id, name: me.name.clone(), home: None },
             text: self.draft.text.clone(),
             photos: Vec::new(),
+            extras: Vec::new(),
             at: self.at,
             edited: false,
             homes: self.draft.homes.clone(),

@@ -77,7 +77,10 @@ impl Error {
                 ProblemCode::UsernameTaken => "This username is taken. Choose another one.",
                 ProblemCode::SignedOut => "You've been signed out on this device. Sign in again.",
                 // The hub says why, in words for people.
-                ProblemCode::NotAllowed | ProblemCode::BadRequest | ProblemCode::WrongKey => {
+                ProblemCode::NotAllowed
+                | ProblemCode::BadRequest
+                | ProblemCode::WrongKey
+                | ProblemCode::NotSupported => {
                     let why = capital(problem.title.trim_end_matches('.'));
                     return format!("{why}.");
                 }

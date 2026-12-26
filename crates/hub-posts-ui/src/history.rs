@@ -51,10 +51,27 @@ impl History {
         cx.notify();
     }
 
+<<<<<<< HEAD
     fn delete(&mut self, id: Uuid, cx: &mut Context<Self>) {
         self.ask(
             |session| async move { session.delete_post(id).await },
             |DeletedBy { change }, cx| can_restore("Note deleted", change, cx),
+=======
+    fn delete(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
+        let this = cx.weak_entity();
+        let act = move |cx: &mut App| {
+            let delete = |this: &mut Self, cx: &mut Context<Self>| {
+                this.ask(|session| async move { session.delete_post(id).await }, cx);
+            };
+            let _ = this.update(cx, delete);
+        };
+        Sure::lose(
+            "Delete this note?",
+            "This deletes the note and its comments for everyone.",
+            "Delete",
+            act,
+            window,
+>>>>>>> origin/main
             cx,
         );
     }

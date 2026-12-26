@@ -14,14 +14,14 @@ use hub_app::{
 use hub_client::{
     Source,
     protocol::{
-        ChangeNote, ChangePost, LONGEST_NOTE, LONGEST_POST, MOST_IN_A_POST, NoteStays, Post, WallPhoto,
-        free_paper,
+        ChangeNote, ChangePost, LONGEST_NOTE, LONGEST_POST, MOST_IN_A_POST, NoteStays, Post, WallPhoto, free_paper,
     },
 };
 use hub_files_ui::{Shelf, Shot, choose_photos};
 use hub_ui::{
     ActiveStyle, Asked, Avatar, Button, Card, EmojiPicker, Icon, Picked, PickedEmoji, Segmented, StyledText,
-    close_dialog, dialog_buttons, flyout, go_on_with, menu, motion::Appears, open_dialog, page_width, smooth, well, wide,
+    close_dialog, dialog_buttons, flyout, go_on_with, menu, motion::Appears, open_dialog, page_width, smooth, well,
+    wide,
 };
 use uuid::Uuid;
 
@@ -645,7 +645,10 @@ impl Render for Composer {
             (false, false) => Button::new("post", "Post").primary(),
         };
         let is_empty = self.is_empty(cx).then_some("Write something or add a photo");
-        let done = done.disabled(self.looking > 0).needs(is_empty).on_click(cx.listener(|this, _, window, cx| this.done(window, cx)));
+        let done = done
+            .disabled(self.looking > 0)
+            .needs(is_empty)
+            .on_click(cx.listener(|this, _, window, cx| this.done(window, cx)));
         let (done, buttons) = match is_dialog {
             true => {
                 let cancel = Button::cancel("cancel").on_click(|_, window, cx| close_dialog(window, cx));

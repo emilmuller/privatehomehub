@@ -4828,7 +4828,10 @@ async fn it_does_what_people_do_in_the_app_and_no_more() {
     };
 
     // Everything that only looks works without knowing more.
-    let looks = |deed: &&hub_agent::Deed| deed.effect == hub_agent::Effect::Looks && !deed.path.contains('{');
+    let looks = |deed: &&hub_agent::Deed| {
+        let needs_more = deed.path.contains('{') || !deed.input.is_empty() && !deed.input.contains("?:");
+        deed.effect == hub_agent::Effect::Looks && !needs_more
+    };
     for deed in hub_agent::DEEDS.iter().filter(looks) {
         let (said, failed) = does(&emil, deed.name, json!({})).await;
         assert!(!failed, "{}: {said}", deed.name);
