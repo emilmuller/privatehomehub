@@ -336,6 +336,7 @@ zstd = { version = "0.14.5", features = ["zstdmt"] }
 
 # See its CHANGES.md.
 [patch.crates-io]
+gpui-fast = { path = "vendor/gpui-fast" }
 gpui-fast-d3d11 = { path = "vendor/gpui-fast-d3d11" }
 
 [workspace.lints.rust]
