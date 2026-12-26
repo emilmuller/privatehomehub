@@ -1,3 +1,4 @@
 15:18:43 began on 10.0.26100.0
 15:18:49 the desktop
 15:54:07 built: 101
+16:03:13 did 0-build.sh: 0
