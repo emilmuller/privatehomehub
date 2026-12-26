@@ -8,7 +8,10 @@
 //! What it was before stays with nobody: whoever cannot see something any more doesn't find it among the last changes
 //! either, and whoever sees it from now on doesn't learn what it said earlier.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
+    time::Duration,
+};
 
 use futures::TryStreamExt;
 use hub_protocol::{Audience, activity::ACTIVITY};
@@ -138,7 +141,6 @@ fn in_words(error: sqlx::Error) -> HomeError {
         // It exists already, or other rows have the same key.
         "42P07" | "42710" | "42723" | "23505" => stays(HAS_ONE),
         "2BP01" | "23503" | "23001" => stays("Something else uses the same data, so it can't be moved on its own"),
-        "40001" | "40P01" => stays("Someone is changing this right now. Try again"),
         _ if code.starts_with("42") || code.starts_with("23") || code.starts_with("0A") => {
             tracing::warn!("Something cannot be moved: {error}");
             stays(UNUSUAL)
@@ -154,8 +156,27 @@ pub(crate) async fn run(connection: &mut PgConnection, statement: String) -> Res
     Ok(done.rows_affected())
 }
 
+/// How often it begins again when something else changes the same at that moment.
+const TRIES: u32 = 6;
+
 /// Moves it from one database to another. `family` is the database that knows everyone who lives here.
 pub async fn move_between(from: &Home, to: &Home, family: &Home, what: &Moving<'_>) -> Result<()> {
+    for tried in 1..=TRIES {
+        match move_once(from, to, family, what).await {
+            Err(HomeError::Database(error)) if is_overtaken(&error) => tracing::debug!(tried, "Moves it again: {error}"),
+            done => return done,
+        }
+        tokio::time::sleep(Duration::from_millis(20) * tried * tried).await;
+    }
+    Err(stays("Someone is changing this right now. Try again"))
+}
+
+/// Whether PostgreSQL has stopped this only because of what somebody else did at the same time.
+fn is_overtaken(error: &sqlx::Error) -> bool {
+    error.as_database_error().and_then(|error| error.code()).is_some_and(|code| code == "40001" || code == "40P01")
+}
+
+async fn move_once(from: &Home, to: &Home, family: &Home, what: &Moving<'_>) -> Result<()> {
     let everyone: BTreeSet<Uuid> = family.people().await?.into_iter().map(|person| person.id).collect();
     let (mut here, mut there) = (from.connection().await?, to.connection().await?);
     let mut here = here.begin_with("begin isolation level repeatable read").await?;
