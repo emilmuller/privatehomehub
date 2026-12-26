@@ -43,7 +43,7 @@ use axum_server::{Handle, tls_rustls::RustlsConfig};
 use futures::future::BoxFuture;
 use hands::Inside;
 use hub_accounts::{Accounts, Connections, PartOfHub};
-use hub_agent::{Agents, Arrival, AskError, Occasion};
+use hub_agent::{Agents, Arrival, AskError, Heard, Occasion};
 use hub_apps::{Apps, Door};
 use hub_atlas::Atlas;
 use hub_backup::Backups;
@@ -455,8 +455,10 @@ impl Hub {
                     })
                 }
             }),
+            tell: tell_the_assistant(agents.clone()),
         })
         .await?;
+        wikis.add_topics(Arc::new(posts.clone()));
         index.add(Arc::new(files.clone()));
         index.add(Arc::new(posts.clone()));
         let calls = messages.clone();
@@ -956,6 +958,26 @@ impl hub_mail::Handler for MailHandler {
             Ok(self.wikis.of(Audience::Private, user, person).await?.drop_topic(&topic).await?)
         })
     }
+}
+
+/// Lets the AI of the household read what somebody writes for everyone at home.
+fn tell_the_assistant(agents: Agents) -> Box<dyn Fn(hub_posts::News) + Send + Sync> {
+    Box::new(move |news| {
+        let agents = agents.clone();
+        tokio::spawn(async move {
+            let heard = match news {
+                hub_posts::News::Written { id, is_note, by, text } => {
+                    let thing = Thing::new(ThingKind::Post, id);
+                    let kind = if is_note { "note" } else { "post" };
+                    agents.heard(&Heard { thing, kind, topic: Topic::posts(), by, text }).await
+                }
+                hub_posts::News::Over(id) => agents.is_over(&Thing::new(ThingKind::Post, id)).await,
+            };
+            if let Err(error) = heard {
+                tracing::warn!("The AI could not read what somebody has written: {error:#}");
+            }
+        });
+    })
 }
 
 fn person(vault: Vault) -> Box<hub_mail::AskPerson> {

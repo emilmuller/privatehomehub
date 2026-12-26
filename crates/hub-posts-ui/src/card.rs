@@ -9,14 +9,15 @@ use gpui_kit::{
     relative,
 };
 use hub_app::{
-    Account, can_restore, did_not_work, failure, online,
+    AccessChip, Account, can_restore, did_not_work, failure, online,
     tint::Tint,
     words::{ago, and, capital},
 };
 use hub_client::{
     Topic,
-    protocol::{ChangeNote, Note, NoteEnd, NoteStays, Post, WallPhoto, changes::DeletedBy},
+    protocol::{Audience, ChangeNote, Note, NoteEnd, NoteStays, Post, WallPhoto, changes::DeletedBy, search::Named},
 };
+use hub_day_ui::{Today, offered, offered_about};
 use hub_elements_ui::written::Writings;
 use hub_files_ui::{Room, Shelf, Shot, show_photos};
 use hub_talk_ui::Conversation;
@@ -30,6 +31,7 @@ use hub_views::{
 use jiff::ZonedDateTime;
 
 use crate::{
+    alone::thing_of,
     audience::Friends,
     composer::Composer,
     ends,
@@ -52,12 +54,16 @@ pub struct PostCard {
     shelf: Shelf,
     friends: Entity<Friends>,
     conversation: Entity<Conversation>,
+    /// Knows what the assistant offers to do about it.
+    today: Entity<Today>,
     trouble: Option<SharedString>,
-    _changes: Subscription,
+    _changes: [Subscription; 2],
 }
 
 enum Leaves {
     On(Load),
+    Checks,
+    Held,
     Waits,
     Failed(SharedString),
 }
@@ -82,7 +88,8 @@ impl PostCard {
 
     fn with(post: Post, conversation: Entity<Conversation>, cx: &mut Context<Self>) -> Self {
         // It can be higher now.
-        let changes = cx.observe(&conversation, |_, _, cx| cx.notify());
+        let today = Today::of(cx);
+        let changes = [cx.observe(&conversation, |_, _, cx| cx.notify()), cx.observe(&today, |_, _, cx| cx.notify())];
         let friends = Friends::of(cx);
         cx.observe(&friends, |_, _, cx| cx.notify()).detach();
         let mut this = Self {
@@ -94,6 +101,7 @@ impl PostCard {
             shelf: Shelf::new(cx),
             friends,
             conversation,
+            today,
             trouble: None,
             post,
             _changes: changes,
@@ -122,6 +130,8 @@ impl PostCard {
         self.leaves = match &leaving.state {
             State::Arrived(post) => return self.show(post, cx),
             State::Leaves(load) => Some(Leaves::On(load.clone())),
+            State::Checks => Some(Leaves::Checks),
+            State::Held => Some(Leaves::Held),
             State::Waits => Some(Leaves::Waits),
             State::Failed(words) => Some(Leaves::Failed(words.clone())),
         };
@@ -279,14 +289,27 @@ impl PostCard {
         let c = &style.colors;
         let post = &self.post;
         let when = match (&self.leaves, post.edited) {
-            (Some(Leaves::Failed(_) | Leaves::Waits), _) => "not posted yet".to_owned(),
+            (Some(Leaves::Failed(_) | Leaves::Waits | Leaves::Held), _) => "not posted yet".to_owned(),
             (_, true) => format!("{} · edited", ago(post.at)),
             _ => ago(post.at),
         };
-        let (icon, whom) = match &post.author.home {
-            Some(home) => (Icon::Named("homes"), home.clone()),
-            None if post.homes.is_empty() => (Icon::Home, homes_that_see(&[])),
-            None => (Icon::Named("homes"), homes_that_see(&self.friends.read(cx).names(&post.homes))),
+        let sign = |icon: Icon, words: String| {
+            let icon = icon.size(px(13.)).flex_none().text_color(c.text_secondary);
+            div().flex().min_w_0().items_center().gap(px(5.)).child(icon).child(div().min_w_0().truncate().child(words))
+        };
+        let access = AccessChip::new("access", Named::post(post.id), Audience::Home);
+        let whom = match &post.author.home {
+            // From where it is says more than that everyone here sees it.
+            Some(home) => {
+                let from = sign(Icon::Named("homes"), home.clone());
+                from.child(div().flex_none().child("·")).child(access.icon_only()).into_any_element()
+            }
+            None if self.leaves.is_none() => access.plain().into_any_element(),
+            // The hub does not know it yet.
+            None if post.homes.is_empty() => sign(Icon::Home, homes_that_see(&[])).into_any_element(),
+            None => {
+                sign(Icon::Named("homes"), homes_that_see(&self.friends.read(cx).names(&post.homes))).into_any_element()
+            }
         };
         let more = self.deeds(cx).map(|(options, run)| {
             let button = Button::icon_only("more-button", Icon::More, "More").kind(Kind::Subtle);
@@ -328,8 +351,7 @@ impl PostCard {
                             .gap(px(5.))
                             .text_caption(&style)
                             .child(div().flex_none().child(format!("{} ·", capital(&when))))
-                            .child(icon.size(px(13.)).flex_none().text_color(c.text_secondary))
-                            .child(div().min_w_0().truncate().child(whom)),
+                            .child(whom),
                     ),
             )
             .children(more)
@@ -399,6 +421,11 @@ impl PostCard {
         let style = cx.style();
         let c = &style.colors;
         let differently = Button::new("change", "Edit post").on_click(cx.listener(|_, _, _, cx| cx.emit(WriteAgain)));
+        let goes = |words: String, share: f32| {
+            let bar = div().h_full().w(relative(share.max(0.03))).rounded_full().bg(c.accent);
+            let bar = div().w_full().h(px(4.)).rounded_full().bg(c.control_border).child(bar);
+            div().flex().flex_col().gap(px(8.)).child(div().text_caption(&style).child(words)).child(bar)
+        };
         Some(match self.leaves.as_ref()? {
             Leaves::On(load) => {
                 let share = load.share();
@@ -410,17 +437,16 @@ impl PostCard {
                     (Some(share), count) if share < 1. => format!("Uploading {count} photos"),
                     _ => "Posting".into(),
                 };
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.))
-                    .child(div().text_caption(&style).child(words))
-                    .child(
-                        div().w_full().h(px(4.)).rounded_full().bg(c.control_border).child(
-                            div().h_full().w(relative(share.unwrap_or(1.).max(0.03))).rounded_full().bg(c.accent),
-                        ),
-                    )
-                    .into_any_element()
+                goes(words, share.unwrap_or(1.)).into_any_element()
+            }
+            Leaves::Checks => goes("Checking who can see it".into(), 1.).into_any_element(),
+            Leaves::Held => {
+                let id = self.post.id;
+                let post = move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut App| {
+                    Outbox::of(cx).update(cx, |outbox, cx| outbox.send_anyway(id, cx));
+                };
+                let post = Button::new("post", "Post").primary().on_click(post);
+                div().flex().gap(px(8.)).child(post).child(differently).into_any_element()
             }
             Leaves::Waits => div()
                 .flex()
@@ -466,6 +492,8 @@ impl Render for PostCard {
         let photos = self.photos(window, cx);
         let leaving = self.leaving(window, cx);
         let talk = leaving.is_none().then(|| self.conversation.clone());
+        let offers = offered_about(&self.today, &thing_of(self.post.id), cx);
+        let offers: Vec<_> = offers.iter().map(|notice| offered(&self.today, notice, cx)).collect();
         let trouble = self.trouble.clone();
         let note = self.post.note.clone();
         let end = note.as_ref().map(|note| self.end(note, cx));
@@ -481,6 +509,7 @@ impl Render for PostCard {
             .children(extras)
             .children(photos)
             .children(end)
+            .child(smooth("offers").in_gap(px(12.)).children(offers))
             // Glides from the one to the other when the post has arrived.
             .child(smooth("below").children(leaving).children(talk))
             .child(smooth("trouble").in_gap(px(12.)).children(

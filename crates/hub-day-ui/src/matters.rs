@@ -4,7 +4,7 @@ use std::{rc::Rc, time::Duration};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Div, Entity, Hsla, MouseButton, Pixels, SharedString, Task, Window, div, px};
-use hub_client::protocol::notices::{Notice, Weight};
+use hub_client::protocol::notices::{Notice, Thing, Weight};
 use hub_ui::{
     ActiveStyle, Button, Icon, Picked, Picture, StyledText, TILE_PICTURE, TILE_ROW, high, menu, open_menu, over_photo,
     smooth, tile_picture, tile_row,
@@ -12,6 +12,9 @@ use hub_ui::{
 use hub_views::notices::in_short;
 
 use crate::{Today, open};
+
+/// The start of the ids of what the assistant suggests and did.
+const ASSISTANT: &str = "assistant";
 
 /// How high [`danger`] is at least, for [`high`].
 const DANGER: f32 = 64.;
@@ -124,6 +127,17 @@ pub fn noticed_by(today: &Entity<Today>, part: &str, cx: &App) -> Vec<AnyElement
     let notices = today.read(cx).notices().into_iter();
     let its = notices.filter(|notice| notice.id.split_once(':').is_some_and(|(id, _)| id == part));
     its.map(|notice| row(today, &notice, cx)).collect()
+}
+
+/// What the assistant did because of something or offers to do about it, such as a note on the wall, the newest first.
+pub fn offered_about(today: &Entity<Today>, thing: &Thing, cx: &App) -> Vec<Notice> {
+    let is_from_it = |notice: &Notice| notice.id.split_once(':').is_some_and(|(id, _)| id == ASSISTANT);
+    today.read(cx).notices_about(thing).into_iter().filter(is_from_it).collect()
+}
+
+/// One of these on the thing itself, with everything about it.
+pub fn offered(today: &Entity<Today>, notice: &Notice, cx: &App) -> AnyElement {
+    row(today, notice, cx)
 }
 
 /// What a click with the right button offers for one of them.

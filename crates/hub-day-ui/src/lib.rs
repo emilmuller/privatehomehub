@@ -14,10 +14,10 @@ mod whole;
 mod words;
 
 pub use front::{Front, opened};
-pub use matters::{Columns, danger, notice_alone, notice_choices, notice_row, noticed_by};
+pub use matters::{Columns, danger, notice_alone, notice_choices, notice_row, noticed_by, offered, offered_about};
 pub use open::{open, open_from_afar, open_paper};
 pub use ribbon::schedule;
 pub use tell::tell_what_cannot_wait;
-pub use today::Today;
+pub use today::{SUGGESTION, Today};
 pub use whole::{ATTENTION, Closed, Whole};
 pub use words::in_words;
