@@ -8,7 +8,7 @@ use hub_protocol::{
     Audience, ChangeFile, DeedKind, Destination, File, FileKind, FolderPlace, NewAlbum, NewFolder, NewTag, PhotoFacts,
     PhotoSort, Tagged,
     ai::Area,
-    changes::{ChangedThing, How, Said},
+    changes::{ChangedThing, Field, How, Said},
 };
 use jiff::{civil::DateTime, tz::TimeZone};
 use schemars::JsonSchema;
@@ -997,7 +997,13 @@ impl Job for ArrangePhotos {
                 let cover = needed(photos.first().copied(), "a photo of the album")?;
                 let before = files.albums(viewer).await?.into_iter().find(|other| other.id == album);
                 files.choose_cover(viewer, album, cover).await?;
-                let before = before.and_then(|album| album.cover).map(|cover| format!(" Before, it was {cover}."));
+                let was = before.as_ref().and_then(|album| album.cover);
+                if let Some((before, was)) = before.zip(was) {
+                    let mut told = ChangedThing::new(How::Changed, "album", album, before.name);
+                    told.fields.push(Field { name: "Cover".into(), was: None, became: None });
+                    work.can_go_back(Back::AlbumCover { album, cover: was }, vec![told]).await?;
+                }
+                let before = was.map(|cover| format!(" Before, it was {cover}."));
                 format!("The album has a new cover.{}", before.unwrap_or_default())
             }
             Arrangement::DeleteAlbum => {

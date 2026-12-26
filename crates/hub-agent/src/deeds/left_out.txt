@@ -14,6 +14,7 @@ POST,DELETE /mail/mails/{id}/invitation
 # With the tool arrange_photos
 POST /albums
 PATCH,DELETE /albums/{id}
+PUT /albums/{id}/cover/{file}
 PUT,DELETE /albums/{id}/files/{file}
 PUT,DELETE /files/{id}/alike
 PUT /files/{id}/sort
@@ -246,7 +247,7 @@ POST /wiki/{of}/pages/{id}/versions/{version}
 DELETE /wiki/{of}/questions/{id}
 POST /wiki/{of}/sources
 
-# Only people: who gets in, passwords and keys, accounts that somebody signs in to, and answers to the questions of the AI itself
+# Only people: who gets in, passwords and keys, accounts that somebody signs in to, what costs extra, and answers to the questions of the AI itself
 POST /accounts
 POST /accounts/begin
 POST /accounts/find
@@ -309,6 +310,7 @@ DELETE /people/{id}/devices/{device}
 POST /people/{id}/password-link
 GET,PUT,DELETE /people/{id}/picture
 PUT /people/{id}/role
+POST /photos/order/waiting/{space}
 PUT /search/models
 POST /setup/backups
 POST /setup/restore

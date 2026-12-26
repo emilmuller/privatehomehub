@@ -364,13 +364,11 @@ impl Mail {
         self.mailboxes(reader).await?.into_iter().find(|mailbox| mailbox.id == id).ok_or(MailError::NotFound)
     }
 
-    /// How much the assistant may do is up to the person alone.
+    /// How much the assistant may do is up to the person. When it changes this for them, they say yes first (`mail.settings`
+    /// in the deeds of `hub-agent`).
     pub async fn change_mailbox(&self, reader: Reader, id: Uuid, details: &MailboxDetails) -> Result<Mailbox> {
         let store = self.store(reader.user).await?;
         let before = store.mailbox(id).await?;
-        if reader.is_assistant {
-            return Err(MailError::NotAllowed { access: before.access(), address: before.address });
-        }
         store.change_mailbox(id, details).await?;
         if (before.access() == MailAccess::Off) != (details.access == MailAccess::Off) {
             self.0.setup.index.look_again(finding::SOURCE, Audience::Own(reader.user));

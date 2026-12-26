@@ -107,6 +107,10 @@ pub enum Back {
         id: Uuid,
         name: String,
     },
+    AlbumCover {
+        album: Uuid,
+        cover: Uuid,
+    },
     AddToAlbum {
         album: Uuid,
         photos: Vec<Uuid>,
@@ -132,6 +136,7 @@ impl Back {
             Self::ToTrash { id } | Self::FromTrash { id } | Self::Device { id, .. } => vec![*id],
             Self::RemoveAlbum { id } | Self::RenameAlbum { id, .. } => vec![*id],
             Self::AddToAlbum { album, .. } | Self::RemoveFromAlbum { album, .. } => vec![*album],
+            Self::AlbumCover { album, .. } => vec![*album],
             // Nothing about the mail itself is different, and the search does not know the pages of the app.
             Self::Mail { .. } | Self::NewMailRule { .. } | Self::Invitation { .. } | Self::Screen { .. } => vec![],
         }
@@ -367,6 +372,12 @@ async fn go_back(account: &Arc<Account>, back: Back) -> anyhow::Result<(usize, O
             let known = known.ok_or(FilesError::NotFound)?.name;
             files.rename_album(&viewer, id, &name).await?;
             Some(Back::RenameAlbum { id, name: known })
+        }
+        Back::AlbumCover { album, cover } => {
+            let known = files.albums(&viewer).await?.into_iter().find(|known| known.id == album);
+            let known = known.ok_or(FilesError::NotFound)?.cover;
+            files.choose_cover(&viewer, album, cover).await?;
+            known.map(|cover| Back::AlbumCover { album, cover })
         }
         Back::AddToAlbum { album, mut photos } => {
             let all = photos.len();

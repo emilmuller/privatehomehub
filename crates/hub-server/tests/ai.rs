@@ -1515,7 +1515,9 @@ async fn it_does_what_people_write_into_the_wiki() {
         ai.say(id, "Hello").await.unwrap();
         until_idle(&ai, id).await;
         let requests: Vec<Value> = std::mem::take(&mut *model.seen.lock().unwrap());
-        Seen::text(&Seen(requests[0].clone()).messages()[0])
+        // It also finds a title for the conversation.
+        let request = requests.into_iter().map(Seen).find(|request| !request.is_title()).unwrap();
+        Seen::text(&request.messages()[0])
     };
     let his = hello(&emil).await;
     assert!(his.contains("Call me Captain") && his.contains("Dinner is at six"), "{his}");
