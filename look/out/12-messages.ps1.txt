@@ -1,0 +1,30 @@
+closed: Mail; 
+Messages is at 924 304 996 728
+--- a picture is open
+6520 1296x861 at 36,171 [GpuiFast::Window] Photo from Rose - Messages   <- in front
+6520 996x728 at 924,304 [GpuiFast::Window] Messages
+--- what it says
+[Photo from Rose - Messages]
+TitleBar "Photo from Rose - Messages" at 44,179 1280x23
+MenuBar "System Menu Bar" at 44,179 22x22
+MenuItem "System" at 44,179 22x22
+Button "Previous" at 58,575 44x44
+Button "Next" at 1266,575 44x44
+Button "Menu" at 60,182 30x30
+Button "Zoom out" at 937,179 36x36
+Button "Zoom in" at 976,179 36x36
+Button "Save to your files" at 1020,179 36x36
+Button "Download" at 1059,179 36x36
+Button "Open in another app" at 1098,179 36x36
+Button "Full screen" at 1142,179 36x36
+Button "Minimize" at 1186,171 46x52
+Button "Maximize" at 1232,171 46x52
+Button "Close" at 1278,171 46x52
+Button "1 of 4" at 553,965 42x42
+Button "2 of 4" at 601,965 42x42
+Button "3 of 4" at 657,959 54x54
+Button "4 of 4" at 725,965 42x42
+
+press Close at 1301 197
+--- only the picture is closed
+6520 996x728 at 924,304 [GpuiFast::Window] Messages   <- in front
