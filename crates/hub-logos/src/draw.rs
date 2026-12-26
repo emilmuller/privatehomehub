@@ -20,6 +20,10 @@ const SMALLEST: u32 = 24;
 const SHARP: u32 = 48;
 /// A drawing with more in it than this is no logo, in bytes.
 const MOST_DRAWING: usize = 1 << 20;
+/// How many times as long as it is wide something can be. In a name written out, nobody could read the letters.
+const LONGEST: f32 = 2.2;
+/// So little that nobody misses what is cut off to make a square of it.
+const SQUARE: f32 = 1.25;
 /// How much of the square something without a background of its own takes.
 const MARK: f32 = 0.7;
 /// From here on, something counts as there, and as solid.
@@ -126,13 +130,13 @@ fn drawing(content: &[u8]) -> Option<RgbaImage> {
 /// Whatever is solid up to its edges fills the square. Anything else gets a ground that it stands out from.
 fn square(picture: RgbaImage) -> Option<RgbaImage> {
     let (left, top, width, height) = there(&picture)?;
-    let is_wide = width.max(height) * 4 > width.min(height) * 5;
-    if width.max(height) < SMALLEST || is_wide {
+    let (long, short) = (width.max(height) as f32, width.min(height) as f32);
+    if long < SMALLEST as f32 || long > LONGEST * short {
         return None;
     }
     let mark = imageops::crop_imm(&picture, left, top, width, height).to_image();
-    let side = |share: f32| ((width.max(height) as f32 / share) as u32).min(SIDE);
-    if let Some(ground) = ground(&mark) {
+    let side = |share: f32| ((long / share) as u32).min(SIDE);
+    if let Some(ground) = ground(&mark).filter(|_| long <= SQUARE * short) {
         let side = side(1.);
         let mut whole = RgbaImage::from_pixel(width, height, ground);
         imageops::overlay(&mut whole, &mark, 0, 0);
@@ -206,6 +210,10 @@ mod tests {
         let mark = drawn("<circle cx='50' cy='50' r='40'/>");
         assert_eq!((mark.get_pixel(2, 2), mark.get_pixel(128, 128)), (&WHITE, &Rgba([0, 0, 0, 255])));
         assert_eq!(drawn("<circle cx='50' cy='50' r='40' fill='#fff'/>").get_pixel(2, 2), &DARK);
+        // A tall letter is there as a whole.
+        let letter = drawn("<rect x='30' width='50' height='100' fill='#c00'/>");
+        let red = |y: u32| letter.get_pixel(SIDE / 2, y) == &Rgba([204, 0, 0, 255]);
+        assert_eq!([2, 40, 150, 189].map(red), [false, true, true, false]);
     }
 
     #[test]
