@@ -223,13 +223,17 @@ fn contents(whole: &Listing, within: &str) -> Result<Contents, Error> {
 /// `files`.
 pub fn rules_in(files: &Folder, path: &str) -> Result<(Contents, Vec<String>), Error> {
     let looked = Looked { files, missing: RefCell::default() };
-    let folder = folder(path);
-    let written = rules::one(&Below(&looked, folder), name_of(path));
-    let contents = Contents { instructions: written.map(instructions).into_iter().collect(), ..Contents::default() };
+    let contents = Contents { instructions: rules(&looked, path).into_iter().collect(), ..Contents::default() };
     if contents.instructions.is_empty() {
         return Err(no_use());
     }
     Ok((contents, looked.missing.into_inner().into_iter().collect()))
+}
+
+/// The rules in a file. What they refer to can be in another folder, and their own path begins at the file.
+fn rules(files: &impl Files, path: &str) -> Option<InstructionsOffer> {
+    let written = rules::one(files, path)?;
+    Some(instructions(Written { path: name_of(path).to_owned(), ..written }))
 }
 
 /// Remembers what somebody looked for and isn't there.
@@ -266,11 +270,7 @@ fn file(whole: &Listing, path: &str) -> Result<Contents, Error> {
         }
         return Ok(contents);
     }
-    let inside = Below(whole, folder);
-    match rules::one(&inside, name_of(path)) {
-        Some(written) => contents.instructions.push(instructions(written)),
-        None => return Err(no_use()),
-    }
+    contents.instructions.push(rules(whole, path).ok_or_else(no_use)?);
     Ok(contents)
 }
 

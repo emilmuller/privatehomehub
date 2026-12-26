@@ -348,11 +348,10 @@ mod tests {
 
     #[test]
     fn a_link_never_leads_to_another_repository_than_it_shows() {
-        for within in ["x%2F..%2F..%2Fb", "x%5C..%5Cb", "%2e%2e/%2e%2e/%2e%2e/%2e%2e/c/d"] {
-            let link = format!("https://github.com/a/b/tree/{within}");
-            if let Some(Place::Repository(at)) = read(&link) {
-                panic!("{at:?}");
-            }
+        for within in ["x%2F..%2F..%2Fb", "x%5C..%5Cb"] {
+            assert!(!matches!(read(&format!("https://github.com/a/b/tree/{within}")), Some(Place::Repository(_))));
         }
+        // This one is an ordinary link to `c/d`, and people see that name.
+        assert_eq!(found("https://github.com/a/b/%2e%2e/%2e%2e/c/d").0, "GitHub c/d");
     }
 }
