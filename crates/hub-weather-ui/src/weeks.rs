@@ -10,6 +10,7 @@ use gpui_kit::{
 };
 use hub_client::protocol::weather::LaterDay;
 use hub_ui::{ActiveStyle, StyledText, high, region};
+use hub_views::weather;
 use jiff::civil::{Date, Weekday};
 
 use crate::{lines, words};
@@ -194,7 +195,7 @@ fn about(day: &LaterDay, today: Date) -> String {
     let mut lines = vec![name, format!("{} to {}", degrees(day.low), degrees(day.high))];
     lines.push(format!("80 % chance of {} to {}", degrees(day.range.0), degrees(day.range.1)));
     let chance = day.chance.map(|chance| format!("{chance:.0} % chance of precipitation"));
-    let amount = (day.precipitation >= 0.05).then(|| words::millimetres(day.precipitation));
+    let amount = (day.precipitation >= 0.05).then(|| weather::millimetres(day.precipitation));
     let falls: Vec<_> = amount.into_iter().chain(chance).collect();
     if !falls.is_empty() {
         lines.push(falls.join(", "));

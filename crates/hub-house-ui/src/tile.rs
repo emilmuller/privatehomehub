@@ -12,14 +12,14 @@ use hub_client::protocol::house::{ChangeDevice, Command, Device, DeviceKind};
 use hub_ui::{
     ActiveStyle, AskName, Button, Icon, Kind, Picked, StyledText,
     motion::{self, Appears},
-    open_menu, paper,
+    open_menu, paper, region,
 };
+use hub_views::house::{self, step};
 use uuid::Uuid;
 
 use crate::{
-    controls,
+    controls, signs,
     state::{House, act},
-    words,
 };
 
 const HIGH: f32 = 112.;
@@ -116,13 +116,13 @@ impl RenderOnce for DeviceTile {
         let id = device.id;
         let key = SharedString::from(format!("device {id}"));
         let is_on = device.is_on == Some(true) && device.reachable;
-        let tint = words::tint(&device, &style);
+        let tint = signs::tint(&device, &style);
         let trouble = House::of(cx).read(cx).trouble(id);
-        let said: SharedString = trouble.clone().unwrap_or_else(|| words::how(&device).into());
+        let said: SharedString = trouble.clone().unwrap_or_else(|| house::how(&device, region()).into());
         // Only what has a level fills up. Music that is paused is as loud as before, which says nothing.
         let level = device.level.filter(|_| is_on && device.can("level")).unwrap_or(0.) as f32 / 100.;
         // A heater that has nothing to do is on, but no reason to look there.
-        let rests = is_on && device.kind == DeviceKind::Climate && !words::is_busy(&device);
+        let rests = is_on && device.kind == DeviceKind::Climate && !house::is_busy(&device);
 
         let on_tint = c.clone();
         let sign = div()
@@ -137,7 +137,7 @@ impl RenderOnce for DeviceTile {
                 true => this.bg(tint).text_color(ink_on(tint)),
                 false => this.bg(c.subtle_hover).text_color(on_tint.text_secondary),
             })
-            .child(words::icon(&device).size(px(18.)).plain());
+            .child(signs::icon(&device).size(px(18.)).plain());
         let tools = div().flex().items_center().gap(px(2.)).children(tools(&device, cx));
         let text = div()
             .relative()
@@ -202,7 +202,7 @@ impl RenderOnce for DeviceTile {
                 ])
             })
             .when(!device.reachable, |this| this.opacity(0.55))
-            .on_click(move |_: &ClickEvent, window, cx| match words::by_click(&clicked) {
+            .on_click(move |_: &ClickEvent, window, cx| match house::by_click(&clicked) {
                 Some(command) if clicked.reachable => act(&clicked, command, window, cx),
                 _ => controls::open(&clicked, window, cx),
             })
@@ -272,7 +272,7 @@ fn tools(device: &Rc<Device>, cx: &App) -> Vec<AnyElement> {
                 let colder = button("less", "minus", "Decrease", step(device, -1.));
                 let warmer = button("more", "add", "Increase", step(device, 1.));
                 let style = cx.style();
-                let target = words::measure(device.target.unwrap_or_default(), device.unit.as_deref());
+                let target = house::measure(device.target.unwrap_or_default(), device.unit.as_deref(), region());
                 tools.push(colder.into_any_element());
                 tools.push(div().text_strong(&style).child(target).into_any_element());
                 tools.push(warmer.into_any_element());
@@ -295,17 +295,6 @@ fn tools(device: &Rc<Device>, cx: &App) -> Vec<AnyElement> {
     let key = SharedString::from(format!("device {id}"));
     tools.push(div().opacity(0.35).group_hover(key, |this| this.opacity(1.)).child(more).into_any_element());
     tools
-}
-
-/// One step more or less, within the limits of the device.
-pub fn step(device: &Device, turns: f64) -> Command {
-    let details = &device.details;
-    let step = details.step.filter(|step| *step > 0.).unwrap_or(0.5);
-    let (least, most) = (details.least.unwrap_or(f64::MIN), details.most.unwrap_or(f64::MAX));
-    let now = device.target.unwrap_or_default();
-    // Steps of 0.1 would add up to something like 20.700000000000003.
-    let next = ((now + step * turns) / step).round() * step;
-    Command::to("target", ((next * 1000.).round() / 1000.).clamp(least, most))
 }
 
 /// Everything about a device that has nothing to do with how it is.
@@ -372,19 +361,7 @@ pub fn ask_room(device: &Device, place: Point<Pixels>, window: &mut Window, cx: 
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
-
     use super::*;
-    use crate::state::tests::device;
-
-    #[test]
-    fn steps_are_exact_and_stay_within_limits() {
-        let of = |target: f64, turns: f64| {
-            let details = json!({ "step": 0.1, "least": 5, "most": 21 });
-            step(&device(json!({ "kind": "climate", "target": target, "details": details })), turns).to
-        };
-        assert_eq!((of(20.6, 1.), of(20.7, -2.), of(21., 1.)), (json!(20.7), json!(20.5), json!(21.)));
-    }
 
     #[test]
     fn as_many_tiles_as_fit() {

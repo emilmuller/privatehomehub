@@ -7,11 +7,10 @@ use std::{collections::HashMap, time::Duration};
 
 use gpui_kit::{App, Context, Entity, SharedString, Window};
 use hub_app::{Account, Loaded, failure, keep, online};
-use hub_client::protocol::house::{ChangeDevice, Command, Device, DeviceKind, HOUSE};
+use hub_client::protocol::house::{ChangeDevice, Command, Device, HOUSE};
 use hub_ui::Sure;
+use hub_views::house::{expect, question};
 use uuid::Uuid;
-
-use crate::words;
 
 /// How long a device has to say how it is after it did something. Lamps that dim take their time.
 const SETTLES: Duration = Duration::from_millis(2500);
@@ -166,94 +165,15 @@ pub fn act(device: &Device, command: Command, window: &mut Window, cx: &mut App)
     if !device.needs_care(&command.name) {
         return House::of(cx).update(cx, |house, cx| house.ask(id, command, false, cx));
     }
-    let (title, yes) = words::question(device, &command);
+    let (title, yes) = question(device, &command);
     let act = move |cx: &mut App| {
         House::of(cx).update(cx, |house, cx| house.ask(id, command.clone(), true, cx));
     };
     Sure::ask(title, "This happens immediately, even if someone is there.", yes, "Cancel", act, window, cx);
 }
 
-/// How a device will be once it has done something. What nobody can know stays as it is.
-fn expect(device: &mut Device, command: &Command) {
-    let number = command.to.as_f64();
-    let words = command.to.as_str().map(str::to_owned);
-    let state = |device: &mut Device, state: &str| device.state = Some(state.into());
-    match command.name.as_str() {
-        "on" | "off" => {
-            let is_on = command.name == "on";
-            // A lamp that comes on is as bright as it was before, which only the lamp knows.
-            if device.is_on != Some(is_on) {
-                device.level = device.level.filter(|_| device.kind != DeviceKind::Light);
-            }
-            device.is_on = Some(is_on);
-            state(device, &command.name);
-        }
-        "level" => {
-            device.level = number;
-            let is_some = number.is_some_and(|level| level > 0.);
-            match device.kind {
-                DeviceKind::Media => {}
-                DeviceKind::Cover | DeviceKind::Valve => {
-                    device.is_on = Some(is_some);
-                    state(device, if is_some { "open" } else { "closed" });
-                }
-                _ => {
-                    device.is_on = Some(is_some);
-                    state(device, if is_some { "on" } else { "off" });
-                }
-            }
-        }
-        "target" => device.target = number,
-        "mode" => {
-            if let (DeviceKind::Climate, Some(mode)) = (device.kind, &words) {
-                device.is_on = Some(mode != "off");
-                state(device, mode);
-            }
-            device.mode = words;
-        }
-        "warmth" => (device.details.warmth, device.details.color, device.is_on) = (number, None, Some(true)),
-        "color" => (device.details.color, device.details.warmth, device.is_on) = (words, None, Some(true)),
-        "open" if device.kind == DeviceKind::Cover => state(device, "opening"),
-        "close" if device.kind == DeviceKind::Cover => state(device, "closing"),
-        // Whether a door is locked is nothing to guess about.
-        "lock" => state(device, "locking"),
-        "unlock" => state(device, "unlocking"),
-        "play" => state(device, "playing"),
-        "pause" => state(device, "paused"),
-        _ => {}
-    }
-}
-
-#[cfg(test)]
-pub mod tests {
-    use serde_json::{Value, json};
-
-    use super::*;
-
-    pub fn device(more: Value) -> Device {
-        let mut whole = json!({
-            "id": Uuid::nil(), "plugin": Uuid::nil(), "name": "Ceiling", "kind": "light", "reachable": true,
-            "changed_at": "2026-12-24T12:00:00Z",
-        });
-        whole.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
-        serde_json::from_value(whole).unwrap()
-    }
-
-    #[test]
-    fn devices_look_the_way_they_are_about_to_be() {
-        let mut lamp = device(json!({ "is_on": false, "state": "off" }));
-        expect(&mut lamp, &Command::to("level", 40.));
-        assert_eq!((lamp.is_on, lamp.level, lamp.state.as_deref()), (Some(true), Some(40.), Some("on")));
-        expect(&mut lamp, &Command::new("off"));
-        assert_eq!((lamp.is_on, lamp.level), (Some(false), None));
-
-        let mut heater = device(json!({ "kind": "climate", "is_on": true, "mode": "heat", "target": 20 }));
-        expect(&mut heater, &Command::to("mode", "off"));
-        assert_eq!((heater.is_on, heater.mode.as_deref()), (Some(false), Some("off")));
-
-        // A door is only unlocked when the lock says so.
-        let mut door = device(json!({ "kind": "lock", "is_on": false, "state": "locked" }));
-        expect(&mut door, &Command::new("unlock"));
-        assert_eq!((door.is_on, door.state.as_deref()), (Some(false), Some("unlocking")));
-    }
+/// Draws a view again whenever something in the house changes.
+pub fn follow_house<V: 'static>(cx: &mut Context<V>) {
+    let house = House::of(cx);
+    cx.observe(&house, |_, _, cx| cx.notify()).detach();
 }

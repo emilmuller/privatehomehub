@@ -135,7 +135,8 @@ pub async fn bring(home: &Home, copy: &DataCopy) -> Result<BroughtData> {
             statements.extend(table.rules.iter().cloned());
             continue;
         }
-        let there = columns_of(&mut tx, std::slice::from_ref(&table.name)).await?.remove(&table.name).unwrap_or_default();
+        let there =
+            columns_of(&mut tx, std::slice::from_ref(&table.name)).await?.remove(&table.name).unwrap_or_default();
         let new = table.columns.iter().filter(|column| !there.iter().any(|(name, _)| *name == column.name));
         statements
             .extend(new.map(|column| format!("alter table public.{} add column {}", quoted(&table.name), column.made)));
@@ -312,7 +313,8 @@ async fn place(tx: &mut PgConnection, table: &TableCopy, ties: &[Tie]) -> sqlx::
           and a.attgenerated = '' and a.attname = any($2) order by a.attnum";
     let theirs: Vec<&str> = table.columns.iter().map(|column| column.name.as_str()).collect();
     let written: Vec<String> = sqlx::query_scalar(written).bind(&table.name).bind(theirs).fetch_all(&mut *tx).await?;
-    let columns = |of: &str| written.iter().map(|column| format!("{of}{}", quoted(column))).collect::<Vec<_>>().join(", ");
+    let columns =
+        |of: &str| written.iter().map(|column| format!("{of}{}", quoted(column))).collect::<Vec<_>>().join(", ");
 
     let mut run = async |statement: String| -> sqlx::Result<u64> {
         Ok(sqlx::raw_sql(AssertSqlSafe(statement)).execute(&mut *tx).await?.rows_affected())
@@ -377,16 +379,17 @@ async fn place(tx: &mut PgConnection, table: &TableCopy, ties: &[Tie]) -> sqlx::
     let is_id = "(select format_type(a.atttypid, null) = 'uuid' from pg_attribute a where a.attrelid = 'pg_temp.hub_rows'::regclass
         and a.attname = $1)";
     let is_id: Option<bool> = match key.as_slice() {
-        [one] if has_key => sqlx::query_scalar(AssertSqlSafe(format!("select {is_id}"))).bind(one).fetch_one(&mut *tx).await?,
+        [one] if has_key => {
+            sqlx::query_scalar(AssertSqlSafe(format!("select {is_id}"))).bind(one).fetch_one(&mut *tx).await?
+        }
         _ => None,
     };
     let is_there = match is_id {
         Some(true) => there,
         _ => format!("{there} and {}", is("t", "r")),
     };
-    let here = format!(
-        "select count(*) from pg_temp.hub_rows r where exists (select from public.{name} t where {is_there})"
-    );
+    let here =
+        format!("select count(*) from pg_temp.hub_rows r where exists (select from public.{name} t where {is_there})");
     let here: i64 = sqlx::query_scalar(AssertSqlSafe(here)).fetch_one(&mut *tx).await?;
     count_on(tx, &table.name).await.map_err(|error| match error {
         crate::HomeError::Database(error) => error,

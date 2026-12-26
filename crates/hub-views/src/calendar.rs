@@ -11,6 +11,9 @@ use jiff::{
     civil::{Date, Weekday},
     tz::TimeZone,
 };
+pub use words::{day, here, span, week_number, when};
+
+mod words;
 
 /// The days an occurrence touches, the last one included.
 pub fn days(occurrence: &Occurrence, zone: &TimeZone) -> (Date, Date) {

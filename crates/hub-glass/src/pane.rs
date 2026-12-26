@@ -29,6 +29,7 @@ pub struct Glass {
     pub sides: f32,
     pub shadow: Shadow,
     pub light: Light,
+    pub arrow: Option<Arrow>,
 }
 
 impl Glass {
@@ -44,6 +45,7 @@ impl Glass {
             edge: self.edge.times(scale),
             shadow: Shadow { down: times(shadow.down), blur: times(shadow.blur), ..shadow },
             light: Light { at: light.at.map(times), reach: times(light.reach), ..light },
+            arrow: self.arrow.map(|arrow| arrow.times(scale)),
             ..self
         }
     }
@@ -171,6 +173,46 @@ pub struct Light {
     pub color: [f32; 3],
 }
 
+/// An arrow out of the edge of a pane, to what the pane belongs to. It is part of the glass, with the same line around it and
+/// the same shadow.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Arrow {
+    pub side: Side,
+    /// How far along that edge its tip is, from the left or from the top. At the edge it is about two and a half times as
+    /// wide as it is high, and there has to be room for that between the corners.
+    pub at: f32,
+    /// How far it reaches out.
+    pub high: f32,
+}
+
+impl Arrow {
+    /// The same on glass that is this many times as large.
+    pub fn times(self, scale: f32) -> Self {
+        Self { at: self.at * scale, high: self.high * scale, ..self }
+    }
+}
+
+/// One of the edges of a pane.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    Top,
+    Right,
+    Bottom,
+    Left,
+}
+
+impl Side {
+    /// Which way is out.
+    fn out(self) -> [f32; 2] {
+        match self {
+            Self::Top => [0., -1.],
+            Self::Right => [1., 0.],
+            Self::Bottom => [0., 1.],
+            Self::Left => [-1., 0.],
+        }
+    }
+}
+
 /// One pane in one frame, as the shader wants it. Goes with `Pane` in `glass.wgsl`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
@@ -187,6 +229,7 @@ pub struct Pane {
     light: [f32; 4],
     glow: [f32; 4],
     unit: [f32; 4],
+    arrow: [f32; 4],
     pub(crate) room: [f32; 4],
 }
 
@@ -202,6 +245,10 @@ impl Pane {
         let Shadow { down, blur, dark } = glass.shadow;
         let Light { at, reach, bright, color } = glass.light;
         let (edge, through) = (glass.edge, glass.through);
+        let arrow = glass.arrow.map_or([0.; 4], |Arrow { side, at, high }| {
+            let out = side.out();
+            [at, high, out[0], out[1]]
+        });
         Self {
             place,
             clip,
@@ -215,6 +262,7 @@ impl Pane {
             light: [at[0], at[1], reach, bright],
             glow: [color[0], color[1], color[2], opacity],
             unit: [glass.unit, glass.behind as u8 as f32, edge.apart, glass.sides],
+            arrow,
             room: [0.; 4],
         }
     }
@@ -244,8 +292,8 @@ impl Pane {
     pub(crate) fn sees(&self) -> [f32; 4] {
         let ([left, top, right, bottom], clip) = (self.place, self.clip);
         // The edge of glass shows what is behind its middle, and nothing beyond its other end. That of hollow glass shows
-        // what is around it, as far as the shader has it bend at most.
-        let around = 1. + (-self.edge[1]).max(0.) * 2.8;
+        // what is around it, as far as the shader has it bend at most. An arrow has something behind it as well.
+        let around = 1. + (-self.edge[1]).max(0.) * 2.8 + self.arrow[1];
         let start = |side: f32, clip: f32| side.max(clip) - around;
         let end = |side: f32, clip: f32| side.min(clip) + around;
         [start(left, clip[0]), start(top, clip[1]), end(right, clip[2]), end(bottom, clip[3])]

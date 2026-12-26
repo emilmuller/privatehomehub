@@ -1,0 +1,85 @@
+//! The icons of devices, and what they shine in.
+
+use gpui_kit::{Hsla, rgb};
+use hub_client::protocol::house::{Device, DeviceKind};
+use hub_colors::Hue;
+use hub_ui::{Icon, Style};
+use hub_views::house;
+
+pub fn icon(device: &Device) -> Icon {
+    named(house::icon(device))
+}
+
+/// Anything nobody has drawn looks like something to read about.
+pub fn named(name: &str) -> Icon {
+    Icon::named(name).unwrap_or(Icon::Info)
+}
+
+/// The color of the light that a lamp gives. Warm white if it does not say.
+pub fn glow(device: &Device) -> Hsla {
+    let details = &device.details;
+    let named = details.color.as_deref().and_then(|color| u32::from_str_radix(color.trim_start_matches('#'), 16).ok());
+    if let Some(color) = named {
+        let mut color: Hsla = rgb(color).into();
+        // A lamp shines, however dark its color is.
+        color.l = color.l.max(0.6);
+        return color;
+    }
+    white_of(details.warmth.unwrap_or(2700.))
+}
+
+/// About what white looks like at this many kelvin, a little stronger than it really is.
+pub fn white_of(kelvin: f64) -> Hsla {
+    const KNOWN: [(f64, [f32; 3]); 5] = [
+        (2000., [255., 157., 63.]),
+        (2700., [255., 183., 98.]),
+        (4000., [255., 219., 166.]),
+        (5200., [250., 240., 228.]),
+        (6500., [214., 230., 255.]),
+    ];
+    let kelvin = kelvin.clamp(KNOWN[0].0, KNOWN[KNOWN.len() - 1].0);
+    let next = KNOWN.iter().position(|(at, _)| *at >= kelvin).unwrap_or(0).max(1);
+    let ((from, a), (to, b)) = (KNOWN[next - 1], KNOWN[next]);
+    let t = ((kelvin - from) / (to - from)) as f32;
+    let [r, g, b] = [0, 1, 2].map(|part| (a[part] + (b[part] - a[part]) * t) / 255.);
+    gpui_kit::Rgba { r, g, b, a: 1. }.into()
+}
+
+pub fn warm() -> Hsla {
+    rgb(Hue::Orange.fill(false)).into()
+}
+
+pub fn cool() -> Hsla {
+    rgb(Hue::Blue.fill(true)).into()
+}
+
+/// What something that is on shines in. Lamps and heaters have a color of their own, and all others that of the app.
+pub fn tint(device: &Device, style: &Style) -> Hsla {
+    let c = &style.colors;
+    match (device.kind, device.state.as_deref()) {
+        (DeviceKind::Light, _) => glow(device),
+        (DeviceKind::Climate, Some("heating" | "preheating")) => warm(),
+        (DeviceKind::Climate, Some("cooling")) => cool(),
+        (DeviceKind::Climate, _) => match device.mode.as_deref() {
+            Some("heat") => warm(),
+            Some("cool") => cool(),
+            _ => c.accent,
+        },
+        (DeviceKind::Alarm, Some("triggered")) => c.critical,
+        // An open door is something to know about.
+        (DeviceKind::Lock, _) => c.waiting,
+        (DeviceKind::Cover, _) if device.needs_care("open") => c.waiting,
+        _ => c.accent,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn white_goes_from_warm_to_cold() {
+        let (candle, day) = (white_of(1800.).to_rgb(), white_of(6500.).to_rgb());
+        assert!(candle.r > candle.b + 0.5 && day.b > day.r);
+    }
+}

@@ -11,7 +11,7 @@ cpal = "0.18.2"
 hub-extras.workspace = true
 hub-sound.workspace = true
 # For microphones that do not record 48,000 times a second.
-rubato = "5.1.1"
+rubato.workspace = true
 # Passes sound to the thread that plays it, without ever making that wait.
 rtrb = "0.3.6"
 thiserror.workspace = true

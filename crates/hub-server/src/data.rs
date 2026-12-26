@@ -168,11 +168,12 @@ fn without_what_is_elsewhere(copy: &mut DataCopy) {
         .filter_map(|row| id(&row, "id"))
         .collect();
     let others = copy.tables.iter().filter(|table| table.name != "entities").flat_map(|table| &table.rows);
-    let mentioned: HashSet<Uuid> = others.flat_map(|row| ids_in(row.get())).filter(|id| elsewhere.contains(id)).collect();
+    let mentioned: HashSet<Uuid> =
+        others.flat_map(|row| ids_in(row.get())).filter(|id| elsewhere.contains(id)).collect();
     for table in copy.tables.iter_mut().filter(|table| table.name == "entities") {
-        table.rows.retain(|row| {
-            id(&read(row), "id").is_none_or(|id| !elsewhere.contains(&id) || mentioned.contains(&id))
-        });
+        table
+            .rows
+            .retain(|row| id(&read(row), "id").is_none_or(|id| !elsewhere.contains(&id) || mentioned.contains(&id)));
     }
 }
 
@@ -184,16 +185,14 @@ fn ids_in(text: &str) -> impl Iterator<Item = Uuid> {
 
 /// Who somebody is here, by their id in the copy. Whoever brings it is the one who took it out, and the others are known by
 /// their names.
-async fn same_people(
-    copy: &DataCopy,
-    me: Uuid,
-    family: &Home,
-) -> Result<HashMap<Uuid, (Uuid, String)>, ApiError> {
+async fn same_people(copy: &DataCopy, me: Uuid, family: &Home) -> Result<HashMap<Uuid, (Uuid, String)>, ApiError> {
     let here = family.people().await?;
     let is_person: HashSet<Uuid> = rows(copy, "people").filter_map(|row| id(&row, "id")).collect();
     let mut same = HashMap::new();
     for person in rows(copy, "entities") {
-        let Some(theirs) = id(&person, "id").filter(|id| is_person.contains(id) || *id == copy.person) else { continue };
+        let Some(theirs) = id(&person, "id").filter(|id| is_person.contains(id) || *id == copy.person) else {
+            continue;
+        };
         let name = text(&person, "name").trim().to_lowercase();
         let ours = match theirs == copy.person {
             true => here.iter().find(|one| one.id == me),
@@ -212,7 +211,8 @@ async fn same_things(copy: &DataCopy, home: &Home) -> Result<HashMap<Uuid, Uuid>
     let known = "select id, kind, name from entities where kind = any($1)";
     let known: Vec<(Uuid, String, String)> =
         sqlx::query_as(known).bind(BEGINS_WITH.as_slice()).fetch_all(&mut *connection).await?;
-    let pages = "select distinct on (screen) screen, 'screen', name from screens where from_hub order by screen, id desc";
+    let pages =
+        "select distinct on (screen) screen, 'screen', name from screens where from_hub order by screen, id desc";
     let has_pages: bool =
         sqlx::query_scalar("select to_regclass('public.screens') is not null").fetch_one(&mut *connection).await?;
     let pages: Vec<(Uuid, String, String)> = match has_pages {

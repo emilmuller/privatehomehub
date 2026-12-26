@@ -78,19 +78,17 @@ async fn it_comes_back_with_everything() {
     let (holiday, emil, anna) = (Uuid::from_u128(1), Uuid::now_v7(), Uuid::now_v7());
     let deed = Uuid::now_v7();
     let by = By { deed, person: emil, by_assistant: false };
-    let unwanted = Unwanted {
-        table: Some("chats"),
-        id: holiday,
-        kind: "chat",
-        name: "Holiday",
-        about: &json!({ "homes": 2 }),
-    };
+    let unwanted =
+        Unwanted { table: Some("chats"), id: holiday, kind: "chat", name: "Holiday", about: &json!({ "homes": 2 }) };
     let before = all(db).await;
 
     assert!(trash::throw_away(db, by, unwanted).await.unwrap());
     let left = all(db).await;
     assert_eq!(left.len(), 5, "the other chat, its message, its heart, and the notes: {left:#?}");
-    assert!(!trash::throw_away(db, by, Unwanted { id: Uuid::now_v7(), ..unwanted }).await.unwrap(), "there is no such chat");
+    assert!(
+        !trash::throw_away(db, by, Unwanted { id: Uuid::now_v7(), ..unwanted }).await.unwrap(),
+        "there is no such chat"
+    );
     let newest = Which::Newest { before: None, most: 10 };
     let thrown = trash::thrown(&mut *db, emil, newest).await.unwrap();
     assert_eq!((thrown.len(), thrown[0].id, &*thrown[0].name, thrown[0].restored_at), (1, holiday, "Holiday", None));
@@ -104,11 +102,15 @@ async fn it_comes_back_with_everything() {
 
     // Once more, and meanwhile the hub gets a newer version and something goes that a message belonged to.
     assert!(trash::throw_away(db, by, unwanted).await.unwrap());
-    run(db, "alter table chats add pinned bool not null default false, drop above; delete from folders where id = 2;
-             drop table hearts; create table hearts (message bigint, who text)")
+    run(
+        db,
+        "alter table chats add pinned bool not null default false, drop above; delete from folders where id = 2;
+             drop table hearts; create table hearts (message bigint, who text)",
+    )
     .await;
     assert!(trash::restore(db, holiday, emil).await.unwrap().is_some());
-    let texts = "select concat(c.name, m.n, m.body) from chats c left join \"All messages\" m on m.chat = c.id order by 1";
+    let texts =
+        "select concat(c.name, m.n, m.body) from chats c left join \"All messages\" m on m.chat = c.id order by 1";
     let texts: Vec<String> = sqlx::query_scalar(texts).fetch_all(&mut *db).await.unwrap();
     assert_eq!(texts, ["Flights3{}", "Holiday1{\"z\": 1,  \"a\": \"“1”\"}", "Other4{}"]);
 

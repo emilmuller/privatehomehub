@@ -69,7 +69,10 @@ async fn a_page_shows_what_the_databases_say() {
     // What the keeper writes has to work, and needs no source where the value itself is one.
     let steps = vec![add("Serviced on `= max(day) from services`", vec![]), add(SERVICES, vec![])];
     wiki.write(new_page("Boiler", steps)).await.unwrap();
-    refused(wiki.write(new_page("Oven", vec![add("Has 3 plates, `= x from services`", vec![])])).await, "The number beside");
+    refused(
+        wiki.write(new_page("Oven", vec![add("Has 3 plates, `= x from services`", vec![])])).await,
+        "The number beside",
+    );
     for (block, why) in [
         ("```live\nselect * from repairs\n```", "no table repairs"),
         ("`= max(day) from repairs`", "no table repairs"),
