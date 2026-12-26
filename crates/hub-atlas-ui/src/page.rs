@@ -427,7 +427,7 @@ impl MapPage {
         if self.somebody(cx).is_none() {
             self.person = None;
         }
-        self.offer_icons(cx);
+        self.refresh_card(cx);
         let at = self.shown.as_ref().map(|shown| chosen_mark(shown.spot())).or(self.person);
         if at != self.card_at {
             self.card_at = at;
@@ -754,14 +754,18 @@ impl MapPage {
     fn as_shown(&self, place: MapPlace, cx: &App) -> Shown {
         let spot = Spot { latitude: place.latitude, longitude: place.longitude };
         let saved = self.saved_at(spot).map(|saved| saved.id);
-        // At a saved place there may be something soon as well.
-        let there = |there: &&There| {
-            Spot { latitude: there.place.latitude, longitude: there.place.longitude }.distance(spot) < 3.
-        };
-        let events = self.events.ready().filter(|_| self.settings.events).and_then(|all| all.iter().find(there));
-        let events = events.map(|there| there.events.clone()).unwrap_or_default();
+        let events = self.events_at(spot);
         let (icon, color) = self.sign(&place, cx);
         Shown { place, icon, color, saved, events, is_looking: false }
+    }
+
+    /// What happens there soon.
+    fn events_at(&self, spot: Spot) -> Arc<[Occurrence]> {
+        let is_there = |there: &&There| {
+            Spot { latitude: there.place.latitude, longitude: there.place.longitude }.distance(spot) < 3.
+        };
+        let all = self.events.ready().filter(|_| self.settings.events);
+        all.and_then(|all| all.iter().find(is_there)).map(|there| there.events.clone()).unwrap_or_default()
     }
 
     fn saved_at(&self, spot: Spot) -> Option<&SavedPlace> {
@@ -940,8 +944,13 @@ impl MapPage {
         self.icon_choice.update(cx, |choice, cx| choice.open(window, cx));
     }
 
-    /// What is shown looks like the saved place that it is, and its icons are those that fit it.
-    fn offer_icons(&mut self, cx: &mut Context<Self>) {
+    /// The card that is open changes with what the hub has. The icons that it offers are those that fit the place.
+    fn refresh_card(&mut self, cx: &mut Context<Self>) {
+        let Some(spot) = self.shown.as_ref().map(Shown::spot) else { return };
+        let events = self.events_at(spot);
+        if let Some(shown) = &mut self.shown {
+            shown.events = events;
+        }
         let Some(id) = self.shown.as_ref().and_then(|shown| shown.saved) else { return };
         let saved = self.saved.ready().and_then(|all| all.iter().find(|saved| saved.id == id));
         let Some(place) = saved.map(|saved| saved.place.clone()) else { return };

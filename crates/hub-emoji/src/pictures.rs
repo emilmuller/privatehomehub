@@ -34,10 +34,61 @@ pub fn svg(emoji: &Emoji, pixels: u32) -> Option<String> {
     Some(format!("{head} viewBox=\"{view}\">{body}</svg>"))
 }
 
+/// The same for a dark ground, on which nobody would see the few that are nearly black all over, such as notes and paws.
+/// Those become as light as they were dark.
+pub fn svg_on_dark(emoji: &Emoji, pixels: u32) -> Option<String> {
+    let svg = svg(emoji, pixels)?;
+    let (_, body) = picture(emoji)?;
+    // A new moon is dark.
+    let is_dark = emoji.as_str() != "🌑" && colors(body).all(|(_, color)| luminance(color) < 0.28);
+    if !is_dark || colors(body).next().is_none() {
+        return Some(svg);
+    }
+    let (mut light, mut from) = (String::with_capacity(svg.len()), 0);
+    for (at, color) in colors(&svg) {
+        light += &svg[from..at];
+        for part in color {
+            light += &format!("{:02x}", 255 - (255 - part) / 5);
+        }
+        from = at + 6;
+    }
+    Some(light + &svg[from..])
+}
+
+/// Every color in a drawing, and where its six digits begin.
+fn colors(svg: &str) -> impl Iterator<Item = (usize, [u8; 3])> + '_ {
+    svg.match_indices('#').filter_map(|(at, _)| {
+        let digits = svg.get(at + 1..at + 7)?;
+        let number = u32::from_str_radix(digits, 16).ok()?;
+        Some((at + 1, [(number >> 16) as u8, (number >> 8) as u8, number as u8]))
+    })
+}
+
+/// How light it looks, from 0 to 1.
+fn luminance([red, green, blue]: [u8; 3]) -> f32 {
+    (0.2126 * f32::from(red) + 0.7152 * f32::from(green) + 0.0722 * f32::from(blue)) / 255.
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::find;
+
+    #[test]
+    fn everything_can_be_seen_in_the_dark() {
+        let changed = |emoji: &str| {
+            let emoji = find(emoji).unwrap();
+            svg(emoji, 16) != svg_on_dark(emoji, 16)
+        };
+        assert!(["🎶", "🐾", "♠️"].into_iter().all(changed));
+        assert!(!["🌑", "🟤", "🏫", "👍"].into_iter().any(changed));
+        let dark = |emoji: &&Emoji| {
+            svg_on_dark(emoji, 16).is_some_and(|svg| {
+                colors(&svg).next().is_some() && colors(&svg).all(|(_, color)| luminance(color) < 0.28)
+            })
+        };
+        assert_eq!(emojis::iter().filter(dark).map(Emoji::as_str).collect::<Vec<_>>(), ["🌑"]);
+    }
 
     #[test]
     fn nearly_everything_has_a_picture() {

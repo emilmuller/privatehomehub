@@ -78,7 +78,9 @@ impl RenderOnce for Picture {
                 let ours = if is_grey { ours.plain() } else { ours.when(size >= COLORED, SizedIcon::painted) };
                 return ours.into_any_element();
             }
-            match painted(emoji.as_str(), pixels, Lead::default(), || hub_emoji::svg(emoji, pixels), cx) {
+            let on_dark = cx.style().dark;
+            let draw = || if on_dark { hub_emoji::svg_on_dark(emoji, pixels) } else { hub_emoji::svg(emoji, pixels) };
+            match painted(emoji.as_str(), pixels, Lead::default(), on_dark, draw, cx) {
                 Some(image) => img(image).size(px(pixels as f32 / scale)).grayscale(is_grey).into_any_element(),
                 // Newer than our pictures, so the system draws it.
                 None => div().text_emoji(size).text_as_sign(0.84, size).child(emoji.as_str()).into_any(),

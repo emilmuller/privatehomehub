@@ -370,7 +370,7 @@ impl RenderOnce for SizedIcon {
         }
         if is_painted {
             let lead = cx.style().lead;
-            let image = painted(name, pixels, lead, || hub_icons::svg(name, pixels, Layer::Colors(lead)), cx);
+            let image = painted(name, pixels, lead, false, || hub_icons::svg(name, pixels, Layer::Colors(lead)), cx);
             return place.children(image.map(|image| img(image).size(exact)));
         }
         let ink = given.unwrap_or_else(|| window.text_style().color);
@@ -393,7 +393,7 @@ impl RenderOnce for SizedIcon {
 
 /// What was painted already. It stays, because an app only shows so many icons in so many sizes.
 #[derive(Default)]
-struct Painted(HashMap<(&'static str, u32, Lead), Arc<RenderImage>>);
+struct Painted(HashMap<(&'static str, u32, Lead, bool), Arc<RenderImage>>);
 
 impl Global for Painted {}
 
@@ -402,10 +402,11 @@ pub(crate) fn painted(
     name: &'static str,
     pixels: u32,
     lead: Lead,
+    on_dark: bool,
     draw: impl FnOnce() -> Option<String>,
     cx: &mut App,
 ) -> Option<Arc<RenderImage>> {
-    if let Some(image) = cx.default_global::<Painted>().0.get(&(name, pixels, lead)) {
+    if let Some(image) = cx.default_global::<Painted>().0.get(&(name, pixels, lead, on_dark)) {
         return Some(image.clone());
     }
     let svg = draw()?;
@@ -416,7 +417,7 @@ pub(crate) fn painted(
             return None;
         }
     };
-    cx.default_global::<Painted>().0.insert((name, pixels, lead), image.clone());
+    cx.default_global::<Painted>().0.insert((name, pixels, lead, on_dark), image.clone());
     Some(image)
 }
 
@@ -478,8 +479,9 @@ impl RenderOnce for Logo {
         let pixels = (f32::from(self.0) * scale).round().max(1.) as u32;
         // The same in every theme, because it is also the one on the taskbar and the desktop.
         let lead = Lead::default();
-        let image = painted("homehub", pixels, lead, || hub_icons::svg("homehub", pixels, Layer::Colors(lead)), cx)
-            .map(|image| img(image).size(px(pixels as f32 / scale)));
+        let image =
+            painted("homehub", pixels, lead, false, || hub_icons::svg("homehub", pixels, Layer::Colors(lead)), cx)
+                .map(|image| img(image).size(px(pixels as f32 / scale)));
         div().flex_none().size(self.0).children(image)
     }
 }
