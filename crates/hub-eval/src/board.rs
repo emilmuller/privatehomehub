@@ -1,6 +1,8 @@
 //! A year of letters to the board of a housing association. It is more than anybody wants to read in one go, every letter
 //! talks about ten things, and some only make sense together with an earlier one. No word gives away which ones matter.
 
+use std::ops::RangeInclusive;
+
 use fastrand::Rng;
 use hub_client::protocol::Audience;
 use jiff::{
@@ -318,6 +320,8 @@ fn in_words(on: Date) -> String {
 
 /// So many homes write about other matters only.
 const NOTHING: usize = 60;
+/// How many characters most paragraphs have that are about water.
+const SHORT: RangeInclusive<usize> = 90..=200;
 
 fn letters(year: i16) -> (Vec<Home>, Vec<Letter>) {
     // The same numbers every time, so that all models get the same letters.
@@ -363,6 +367,12 @@ fn letters(year: i16) -> (Vec<Home>, Vec<Letter>) {
     letters.sort_by_key(|letter| letter.on);
     for (letter, others) in letters.iter_mut().zip(OTHER_MATTERS.trim().split(NEXT)) {
         let mut parts: Vec<_> = others.split("\n\n").map(str::to_owned).collect();
+        // What the question is about is no longer and no shorter than the rest, or nobody would have to read anything.
+        for part in &mut parts {
+            if dice.bool() {
+                *part = shortened(part, dice.usize(SHORT)).to_owned();
+            }
+        }
         if !letter.text.is_empty() {
             parts.insert(dice.usize(1..parts.len()), letter.text.clone());
         }
@@ -374,6 +384,13 @@ fn letters(year: i16) -> (Vec<Home>, Vec<Letter>) {
         );
     }
     (homes, letters)
+}
+
+/// The first sentences, until there are as many characters.
+fn shortened(text: &str, most: usize) -> &str {
+    let ends = text.match_indices(['.', '?', '!']).map(|(at, _)| at + 1);
+    let mut ends = ends.filter(|end| text[*end..].starts_with(' ') || *end == text.len());
+    &text[..ends.find(|end| *end >= most).unwrap_or(text.len())]
 }
 
 /// The homes in the list, each with its month.
