@@ -1,0 +1,10 @@
+   8007a   3708 684x756 at 618,144 style 14c00000 ex 200188 owner 0 [GpuiFast::Window]    <- in front
+   30082   1984 1920x48 at 0,1032 style 96000000 ex 88 owner 0 [Shell_TrayWnd] 
+   1021a  10180 1129x635 at 122,130 style 14cf0000 ex 200100 owner 0 [CASCADIA_HOSTING_WINDOW_CLASS] D:\a\privatehomehub\privatehomehub\target\debug\homehub.exe
+   200cc   1984 1905x4 at 15,0 style 94000000 ex 8200080 owner 0 [EdgeUiInputTopWndClass] 
+   201ea  10180 160x28 at -32000,-32000 style 34cf0000 ex 200100 owner 0 [CASCADIA_HOSTING_WINDOW_CLASS] C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
+   1026c   3708 362x172 at 1548,18 style 14c00000 ex 8200180 owner 0 [GpuiFast::Window] Upcoming events
+   20242   3708 362x172 at 1548,200 style 14c00000 ex 8200180 owner 0 [GpuiFast::Window] Weather
+   1026e   3708 362x172 at 1548,382 style 14c00000 ex 8200180 owner 0 [GpuiFast::Window] Needs attention
+   100b2   1984 1920x1080 at 0,0 style 96000000 ex 200080 owner 0 [Progman] Program Manager
+
