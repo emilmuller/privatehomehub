@@ -14,7 +14,7 @@ An action can also switch something in the house: `use_device(id, "on")`, `use_d
 - `text(text, { size: "small" | "normal" | "heading" | "big", color })`, `heading(text)`, `markdown(text)`, `divider()`
 - `row(part, part, …)` side by side. `grid([parts], { width: 220 })` as many side by side as fit.
 - `card(title, [parts], { icon, color, press })`. Lists, forms, tables and charts stand on a surface of their own already, so use a card only to hold several things that belong together.
-- `list([items], { title })`. An item is a text or `{ title, text, icon, color, person, checked, check, end, tags, press, buttons }`. `text` is a second line, `end` stands at the end such as an amount or a time, `person` is a name and shows their portrait, `people` are several, `tags` are texts or `{ text, color, icon, press }`, `check` is what ticking does.
+- `list([items], { title })`. An item is a text or `{ title, text, icon, color, person, checked, check, uncheck, end, tags, press, buttons }`. `text` is a second line, `end` stands at the end such as an amount or a time, `person` is a name and shows their portrait, `people` are several, `tags` are texts or `{ text, color, icon, press }`, `check` is what ticking does.
 - `board([{ title, color, items, drop }])` lists side by side. Items with `drag: { id }` can be dragged; `drop: act("move", { to: "done" })` then gets the id too.
 - `table(["Name", { title: "Hours", number: true }], [["Emma", 12], …])`. A row can also be `{ cells: […], press }`.
 - `stat(label, value, { note, icon, color })` one important number. Put several in a grid.

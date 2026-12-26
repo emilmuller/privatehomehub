@@ -6,12 +6,13 @@
 //! - Words of a stranger give the assistant no rights. A skill can only ask for what the person could do anyway, and
 //!   whatever leaves the hub asks as always.
 //!
-//! [`link`] understands what people paste, [`fetch`] downloads it, [`unpack`] opens archives, and [`read`] finds out what
-//! is in there.
+//! [`link`] understands what people paste, [`fetch`] downloads it, [`unpack`] opens archives, [`read`] finds out what is in
+//! there, and [`picked`] makes pages of it.
 
 mod fetch;
 mod leads;
 mod link;
+mod picked;
 mod read;
 mod routes;
 #[cfg(test)]
@@ -74,7 +75,15 @@ struct Opened {
     user: Uuid,
     at: Instant,
     package: Package,
+    placed: Option<Placed>,
     files: Folder,
+}
+
+/// Where in a repository the paths of a package begin.
+struct Placed {
+    at: Repository,
+    branch: Option<String>,
+    folder: String,
 }
 
 impl Opened {
@@ -89,6 +98,7 @@ struct From {
     link: Option<String>,
     publisher: Option<String>,
     version: Option<String>,
+    placed: Option<Placed>,
 }
 
 impl Skills {
@@ -110,7 +120,7 @@ impl Skills {
                 Some(Place::Repository(at)) => Some(self.repository(&at).await?),
                 Some(Place::Web(url)) => fetch::web(self.reach(who, &url)?, &url).await?.map(|(link, contents)| {
                     let publisher = owner_of(&link);
-                    (From { link: Some(link), publisher, version: None }, contents)
+                    (From { link: Some(link), publisher, ..From::default() }, contents)
                 }),
                 None => {
                     let leads = self.0.leads.find(&self.0.internet, text).await;
@@ -137,7 +147,9 @@ impl Skills {
         let link = at.link(fetched.branch.as_deref(), &fetched.within);
         let publisher = format!("{} on {}", at.owner(), at.site.name());
         let version = fetched.contents.version.take().or(fetched.commit.map(|commit| commit.chars().take(7).collect()));
-        Ok((From { link: Some(link), publisher: Some(publisher), version }, fetched.contents))
+        let folder = read::begins(&fetched.within, &fetched.contents).to_owned();
+        let placed = Some(Placed { at: at.clone(), branch: fetched.branch, folder });
+        Ok((From { link: Some(link), publisher: Some(publisher), version, placed }, fetched.contents))
     }
 
     /// Opens a file that somebody has chosen.
@@ -200,7 +212,8 @@ impl Skills {
             servers: self.0.connectors.offers(who, servers),
             left_out,
         };
-        let opened = Opened { user: who.user, at: Instant::now(), package: package.clone(), files };
+        let opened =
+            Opened { user: who.user, at: Instant::now(), package: package.clone(), placed: from.placed, files };
         let mut all = self.all();
         all.insert(package.id, Arc::new(opened));
         make_room(&mut all, package.id);

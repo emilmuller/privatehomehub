@@ -8,11 +8,12 @@
 use base64::{Engine, prelude::BASE64_STANDARD};
 use hub_files::Shows;
 use hub_protocol::ai::{ConversationKind, computer::Picture};
+use hub_words::shortened;
 use schemars::JsonSchema;
 use serde::Deserialize;
 
 use super::{
-    Failure, Job, Output, Request, Sent, Work, first_words,
+    Failure, Job, Output, Request, Sent, Work,
     library::{self, Part},
     loose::{self, FileId},
     mail::{self, Where},
@@ -277,7 +278,7 @@ impl<'a> What<'a> {
             Self::Id(FileId::Mail { .. }) => "Opening a file from an email".into(),
             Self::Id(FileId::Id(_)) => "Opening an item".into(),
             Self::Place(place) => place.title(),
-            Self::Name(name) => format!("Reading the page “{}”", first_words(name, 80)),
+            Self::Name(name) => format!("Reading the page “{}”", shortened(name, 80)),
         }
     }
 }
@@ -314,7 +315,7 @@ impl Job for Open {
             [what] => What::of(what).title(),
             all => return format!("Opening {} items", all.len()),
         };
-        let find = input.find.as_deref().map(|find| format!(", “{}”", first_words(find, 60))).unwrap_or_default();
+        let find = input.find.as_deref().map(|find| format!(", “{}”", shortened(find, 60))).unwrap_or_default();
         what + &find
     }
 

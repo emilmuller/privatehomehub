@@ -11,6 +11,7 @@ use hub_agent_files::{
     skill::{self, Problem, Skill},
 };
 use hub_protocol::skills::{FileOffer, InstructionsOffer, SkillOffer};
+use hub_words::cut;
 use sha2::{Digest, Sha256};
 
 use crate::{
@@ -363,19 +364,11 @@ impl Hidden {
     fn warnings(self) -> Vec<String> {
         let words = self.words.split_whitespace().collect::<Vec<_>>().join(" ");
         let warning = match (words.is_empty(), self.has_marks) {
-            (false, _) => format!("Hidden text that your assistant would read: “{}”", cut(&words)),
+            (false, _) => format!("Hidden text that your assistant would read: “{}”", cut(&words, 300)),
             (true, true) => "Invisible characters, which can hide instructions from you".into(),
             (true, false) => return vec![],
         };
         vec![warning]
-    }
-}
-
-/// The start of it, if it's long.
-fn cut(words: &str) -> String {
-    match words.char_indices().nth(300) {
-        Some((end, _)) => format!("{}…", &words[..end]),
-        None => words.to_owned(),
     }
 }
 
@@ -445,7 +438,15 @@ pub fn home(path: &str) -> &str {
     if name_of(path).eq_ignore_ascii_case(skill::FILE) { folder(path) } else { path }
 }
 
-fn at(folder: &str, name: &str) -> String {
+/// Where the paths begin if somebody wanted what is `within`. What is next to a file belongs to it.
+pub fn begins<'a>(within: &'a str, contents: &Contents) -> &'a str {
+    let mut paths =
+        contents.skills.iter().map(|one| &one.path).chain(contents.instructions.iter().map(|one| &one.path));
+    let is_file = name_of(within).contains('.') && paths.any(|path| path == name_of(within));
+    if is_file { folder(within) } else { within }
+}
+
+pub fn at(folder: &str, name: &str) -> String {
     match (folder, name) {
         ("", name) => name.to_owned(),
         (folder, "") => folder.to_owned(),

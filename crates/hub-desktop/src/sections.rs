@@ -46,8 +46,7 @@ pub static SETTINGS_FOR: &[(&str, &[Section])] = &[
             ours::CUSTOMIZE,
             ours::SECURITY,
             ours::PRIVACY,
-            hub_accounts_ui::ACCOUNTS,
-            hub_apps_ui::CONNECTED_APPS,
+            hub_connections_ui::CONNECTIONS,
             hub_import_ui::BRING,
             hub_export_ui::EXPORT,
         ],
@@ -61,12 +60,9 @@ pub static SETTINGS_FOR: &[(&str, &[Section])] = &[
             hub_calls_ui::CALL_SETTINGS,
         ],
     ),
-    ("This computer", &[ours::NOTIFICATIONS, ours::QUICK_ADD, ours::FILES_HERE, ours::DEFAULT_APPS]),
-    ("AI", &[hub_chat_ui::MIND, hub_connectors_ui::CONNECTORS, hub_chat_ui::MODELS, hub_chat_ui::COMPUTERS]),
-    (
-        "Your hub",
-        &[ours::YOUR_HOME, hub_activity_ui::ACTIVITY, hub_house_ui::PLUGINS, hub_files_ui::BACKUPS, ours::UPDATES],
-    ),
+    ("This computer", &[ours::GENERAL, ours::NOTIFICATIONS, ours::FILES_HERE, ours::DEFAULT_APPS]),
+    ("AI", &[hub_chat_ui::MIND, hub_chat_ui::MODELS, hub_chat_ui::COMPUTERS]),
+    ("Your hub", &[ours::YOUR_HOME, hub_activity_ui::ACTIVITY, hub_files_ui::BACKUPS, ours::UPDATES]),
 ];
 
 /// All of them, the settings last.

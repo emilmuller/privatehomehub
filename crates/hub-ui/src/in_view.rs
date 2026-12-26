@@ -1,4 +1,8 @@
-use std::{cell::Cell, rc::Rc};
+use std::{
+    cell::Cell,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Bounds, Pixels, ScrollHandle, canvas, point, px};
@@ -6,15 +10,22 @@ use gpui_kit::{Bounds, Pixels, ScrollHandle, canvas, point, px};
 /// Scrolls to something that has just appeared, or has grown, such as a field to write in below the edge of the window.
 /// After that people can scroll away from it.
 #[derive(Clone, Default)]
-pub struct InView(Rc<Cell<Option<Pixels>>>);
+pub struct InView(Rc<Cell<Option<(Pixels, Instant)>>>);
+
+/// What is new in a list needs a moment until all of it is there, and only then can the area scroll that far.
+const SETTLES: Duration = Duration::from_millis(500);
 
 impl InView {
     /// Goes into what should be seen, which has to be `relative`. It is in the area that `scroll` moves.
     pub fn mark(&self, scroll: &ScrollHandle) -> impl IntoElement + use<> {
-        let (height, scroll) = (self.0.clone(), scroll.clone());
+        let (seen, scroll) = (self.0.clone(), scroll.clone());
         canvas(
             move |bounds, window, _| {
-                if height.replace(Some(bounds.size.height)) == Some(bounds.size.height) {
+                let height = bounds.size.height;
+                let since = seen.get().filter(|(before, _)| *before == height).map(|(_, since)| since);
+                let since = since.unwrap_or_else(Instant::now);
+                seen.set(Some((height, since)));
+                if since.elapsed() > SETTLES {
                     return;
                 }
                 let by = way_to(bounds, scroll.bounds());

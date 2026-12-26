@@ -4,7 +4,7 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Div, FontWeight, SharedString, Window, div, px, relative, transparent_black};
 use hub_app::{
-    OtherHomes, ToShare, app_settings, audiences, faces, group_deeds, hide_shared, named_group, seen_by,
+    OtherHomes, ToShare, app_settings, audiences, faces, group_deeds, hide_shared, named_group, search_field, seen_by,
     seen_by_picture, share,
 };
 use hub_client::protocol::{
@@ -16,17 +16,11 @@ use hub_ui::{
     ActiveStyle, Button, Edge, Icon, Picked, Picture, RightClickMenu, Scrolls, Side, StyledText, Tools, apart, high,
     in_order, list_folds, open_menu, pt, region, side, side_item, side_title, side_width,
 };
+use hub_views::calendar::page::View;
 use jiff::{ToSpan, civil::Date};
 use uuid::Uuid;
 
-use crate::{
-    layout,
-    manage::CalendarEditor,
-    page::{CalendarPage, View},
-    settings::CALENDAR_SETTINGS,
-    tint::Tint,
-    words,
-};
+use crate::{layout, manage::CalendarEditor, page::CalendarPage, settings::CALENDAR_SETTINGS, tint::Tint, words};
 
 /// For [`hub_ui::side_width`].
 pub const NAME: &str = "calendar-panel";
@@ -109,7 +103,7 @@ fn content(page: &CalendarPage, window: &Window, cx: &mut Context<CalendarPage>)
         .flex()
         .flex_col()
         .child(side_title("Calendar", Tools::new().tool(app_settings(CALENDAR_SETTINGS)), window, cx))
-        .child(div().flex_none().px(px(10.)).pb(px(10.)).child(page.quick.clone()))
+        .child(div().flex_none().px(px(10.)).pb(px(10.)).child(search_field(cx)))
         .child(
             div()
                 .id("calendar-side")

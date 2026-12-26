@@ -1,43 +1,35 @@
-//! The page in the settings: every connector and how it is, and a place to add one.
+//! Every connector and how it is.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, AnyElement, App, Context, Entity, SharedString, Window, div, px};
-use hub_app::{Account, HomePeople, Loaded, failure, online, seen_by_icon};
-use hub_client::protocol::{
-    Audience,
-    connectors::{CONNECTORS, ChangeConnector, Connector, ConnectorState},
-};
+use gpui_kit::{Anchor, AnyElement, App, Context, SharedString, Window, div, px};
+use hub_app::{AccessChip, Account, Connected, Fact, HomePeople, Loaded, ToConnect, failure, online};
+use hub_client::protocol::connectors::{CONNECTORS, ChangeConnector, Connector, ConnectorState};
 use hub_ui::{
-    ActiveStyle, Button, Card, Icon, Notice, Reachable, Tone, edges, in_order, letter_tile, menu, on_off, page, row,
-    section, smooth,
+    ActiveStyle, Button, Card, Icon, Notice, Reachable, Tone, edges, in_order, letter_tile, menu, on_off, row, section,
+    smooth,
 };
 use uuid::Uuid;
 
 use crate::{
     details::{act, change_here, offers},
-    finder::{Chosen, Finder, For, choose},
-    look::state,
+    look::{site, state},
     open_details, sign_in_again,
 };
 
-pub struct Page {
+pub struct ConnectorList {
     connectors: Loaded<Vec<Connector>>,
-    finder: Entity<Finder>,
     trouble: Option<SharedString>,
 }
 
-impl Page {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+impl ConnectorList {
+    pub fn new(cx: &mut Context<Self>) -> Self {
         Loaded::follow(
             cx,
             &[CONNECTORS],
             |this: &mut Self| &mut this.connectors,
             |session| async move { session.connectors().await },
         );
-        let finder = cx.new(|cx| Finder::new(For::Connectors, window, cx));
-        cx.subscribe_in(&finder, window, |_, finder, chosen: &Chosen, window, cx| choose(finder, chosen, window, cx))
-            .detach();
-        Self { connectors: Loaded::Loading, finder, trouble: None }
+        Self { connectors: Loaded::Loading, trouble: None }
     }
 
     /// Turns it on or off for the assistant of whoever is here. Everybody else keeps it as it is.
@@ -76,10 +68,11 @@ impl Page {
             Some(who) => format!("{}. Added by {who}.", state(connector).trim_end_matches('.')),
             None => state(connector),
         };
-        let shared = (connector.audience != Audience::Private).then(|| {
-            let icon = seen_by_icon(connector.audience).size(px(16.));
-            icon.text_color(style.colors.text_tertiary).into_any_element()
-        });
+        let facts = [
+            Fact::new(Icon::Assistant, "The assistant of everyone who can see it can use it."),
+            Fact::new(Icon::Named("link-place"), format!("Requests go to {}.", site(&connector.place))),
+        ];
+        let who = AccessChip::for_all_of(key("who"), connector.audience, facts, cx).plain();
         let sign_in = matches!(connector.state, ConnectorState::SignIn { .. }).then(|| {
             let name = name.clone();
             Button::new(key("sign-in"), "Sign in")
@@ -95,7 +88,7 @@ impl Page {
         let more = menu(key("menu"), more, Anchor::TopRight, offers(connector), move |index, window, cx| {
             act(&known, index, window, cx);
         });
-        let mut actions: Vec<_> = shared.into_iter().chain(sign_in).collect();
+        let mut actions: Vec<_> = [who.into_any_element()].into_iter().chain(sign_in).collect();
         actions.extend([is_on.into_any_element(), more.into_any_element()]);
         // What is in the row has clicks of its own.
         let actions = div()
@@ -122,38 +115,39 @@ impl Page {
             .into_any_element()
     }
 
-    fn list(&self, connectors: &[Connector], cx: &mut Context<Self>) -> Option<AnyElement> {
-        if connectors.is_empty() {
-            return None;
-        }
+    fn list(&self, connectors: &[Connector], cx: &mut Context<Self>) -> AnyElement {
         let rows = connectors
             .iter()
             .enumerate()
             .map(|(index, one)| (one.id, self.row(one, index == 0, index + 1 == connectors.len(), cx)));
         let rows: Vec<_> = rows.collect();
-        let words = "Turn a connector off to keep it without your assistant using it.";
-        let rows = Card::new().flush().child(in_order("connectors", px(0.), rows));
-        let list = section("Your connectors", words, cx).child(rows);
-        Some(list.into_any_element())
+        Card::new().flush().child(in_order("connectors", px(0.), rows)).into_any_element()
     }
 }
 
-impl Render for Page {
+impl Connected for ConnectorList {
+    fn is_empty(&self) -> Option<bool> {
+        match &self.connectors {
+            Loaded::Loading => None,
+            Loaded::Ready(all) => Some(all.is_empty()),
+            Loaded::Failed(_) => Some(false),
+        }
+    }
+
+    /// The [`Finder`](crate::Finder) knows them, because it looks on the internet as well.
+    fn to_connect(&self, _: &App) -> Vec<ToConnect> {
+        Vec::new()
+    }
+}
+
+impl Render for ConnectorList {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let list = match &self.connectors {
             Loaded::Ready(all) => self.list(&all.clone(), cx),
-            waiting => Some(waiting.show(cx, |_| div().into_any_element())),
+            waiting => waiting.show(cx, |_| div().into_any_element()),
         };
         let trouble = self.trouble.clone().map(|words| Notice::new(Tone::Critical, words));
-        let body = div()
-            .flex()
-            .flex_col()
-            .gap(px(16.))
-            .child(smooth("trouble").in_gap(px(16.)).children(trouble))
-            .child(smooth("list").in_gap(px(16.)).children(list))
-            .child(self.finder.clone());
-        let words = "Connectors let your assistant use other services, such as Notion or Todoist. Any service with an MCP \
-                     server works.";
-        page("connectors", "Connectors", words, body, cx)
+        let words = "Services your assistant can use. Turn one off to keep it without your assistant using it.";
+        section("Connectors", words, cx).child(smooth("trouble").children(trouble)).child(list)
     }
 }

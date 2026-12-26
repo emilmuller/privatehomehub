@@ -28,6 +28,9 @@ pub struct Project {
     pub made_by: Option<Uuid>,
     /// The folder on this person's computer in which the AI works in this project. Everybody has another one.
     pub computer: Option<Computer>,
+    /// The other computers that the AI uses for it as well, one folder on each.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub also_on: Vec<Computer>,
     /// This person is done with it for now.
     #[serde(default)]
     pub archived: bool,
@@ -77,6 +80,9 @@ pub struct ProjectChange {
     /// do.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub computer: Option<Computer>,
+    /// Another computer that the AI uses for it as well, and how freely. An empty folder ends that.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub also_on: Option<Computer>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub archived: Option<bool>,
 }
@@ -84,7 +90,7 @@ pub struct ProjectChange {
 impl ProjectChange {
     /// What an app shows until the hub says it too.
     pub fn apply_to(&self, known: &mut Project) {
-        let Self { name, icon, about, audience, computer, archived } = self.clone();
+        let Self { name, icon, about, audience, computer, also_on, archived } = self.clone();
         known.name = name.unwrap_or(std::mem::take(&mut known.name));
         known.icon = icon.unwrap_or(std::mem::take(&mut known.icon));
         known.about = about.unwrap_or(std::mem::take(&mut known.about));
@@ -92,6 +98,9 @@ impl ProjectChange {
         known.archived = archived.unwrap_or(known.archived);
         if let Some(computer) = computer {
             known.computer = Some(computer).filter(|computer| !computer.folder.is_empty());
+        }
+        if let Some(place) = also_on {
+            place.put_among(&mut known.also_on);
         }
     }
 }

@@ -27,6 +27,8 @@ pub struct Order {
     pub project: Option<uuid::Uuid>,
     pub model: Option<String>,
     pub effort: Option<AiEffort>,
+    /// The computer that it works on, if not on the one of the conversation.
+    pub computer: Option<uuid::Uuid>,
 }
 
 /// Gives this to a new helper, or to the one that has this title already. Returns what the AI gets to read.
@@ -58,7 +60,13 @@ pub async fn give(work: &Work, order: Order) -> Result<String, Failure> {
                 Some(model) if order.model.as_ref().is_some_and(is_other) => format!(" It keeps its model, {model}."),
                 _ => String::new(),
             };
-            let answer = format!("The helper “{title}” {when}.{keeps} Its answer will arrive here.");
+            let stays = match (&helper.shown.computer, order.computer) {
+                (Some(place), Some(wished)) if place.device_id != wished => {
+                    format!(" It stays on “{}”, and can use other computers itself.", place.name)
+                }
+                _ => String::new(),
+            };
+            let answer = format!("The helper “{title}” {when}.{keeps}{stays} Its answer will arrive here.");
             (helper, answer)
         }
         None => {
@@ -72,7 +80,15 @@ pub async fn give(work: &Work, order: Order) -> Result<String, Failure> {
                 true => String::new(),
                 false => format!(" with {model}"),
             };
-            (helper, format!("The helper “{title}” has started{with}. Its answer will arrive here."))
+            let on = match order.computer {
+                Some(computer) => {
+                    let place = account.give_folder(&helper, Some(computer)).await?;
+                    account.work_there(helper.shown.id, Some(&place)).await?;
+                    format!(" on “{}”", place.name)
+                }
+                None => String::new(),
+            };
+            (helper, format!("The helper “{title}” has started{with}{on}. Its answer will arrive here."))
         }
     };
     let id = helper.shown.id;
@@ -243,7 +259,14 @@ mod tests {
     }
 
     fn order(model: Option<&str>, effort: Option<AiEffort>) -> Order {
-        Order { title: "One".into(), task: "Count".into(), project: None, model: model.map(Into::into), effort }
+        Order {
+            title: "One".into(),
+            task: "Count".into(),
+            project: None,
+            model: model.map(Into::into),
+            effort,
+            computer: None,
+        }
     }
 
     #[test]

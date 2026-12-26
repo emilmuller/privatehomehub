@@ -17,7 +17,7 @@ use hub_client::protocol::{
 };
 use hub_ui::Icon;
 use hub_views::mail;
-use jiff::{Timestamp, ToSpan};
+use jiff::Timestamp;
 use uuid::Uuid;
 
 use crate::{MAIL, open_draft, show_thread};
@@ -295,24 +295,12 @@ impl Post {
 
     /// Those that go out at a time that somebody chose, or once the hub gets through to the service, the next one first.
     pub fn scheduled(&self) -> Vec<(Timestamp, &Draft)> {
-        // The others are only given a moment to change one's mind.
-        let soon = Timestamp::now() + 30.seconds();
-        let all = self.drafts.iter().filter_map(|draft| match draft.state {
-            DraftState::Waiting { until, ref problem } if until > soon || problem.is_some() => Some((until, draft)),
-            // It does not leave the list for the moment in which the hub tries it.
-            DraftState::Sending if self.late.contains(&draft.id) => Some((soon, draft)),
-            _ => None,
-        });
-        let mut all: Vec<_> = all.collect();
-        all.sort_by_key(|(until, _)| *until);
-        all
+        mail::scheduled(&self.drafts, &self.late, Timestamp::now())
     }
 
     /// What somebody can still write, or has to look at because it could not be sent.
     pub fn open_drafts(&self) -> impl Iterator<Item = &Draft> {
-        self.drafts.iter().filter(|draft| {
-            matches!(draft.state, DraftState::Writing | DraftState::Failed { .. }) && says_something(draft)
-        })
+        mail::open_drafts(&self.drafts)
     }
 }
 
@@ -383,11 +371,4 @@ fn tell(mail: NewMail, cx: &mut App) {
         thing: Some(Thing::new(ThingKind::Mail, thread)),
     };
     nudge(new, cx);
-}
-
-/// Whether somebody wrote anything in it. The receivers and the subject of an answer are there by themselves.
-fn says_something(draft: &Draft) -> bool {
-    let content = &draft.content;
-    let is_begun = draft.thread.is_none() && !(content.to.is_empty() && content.subject.trim().is_empty());
-    is_begun || !content.text.trim().is_empty() || !draft.files.is_empty() || content.is_for_calendars()
 }

@@ -10,6 +10,7 @@ use hub_protocol::{
 };
 use hub_screens::Task;
 use hub_wiki::{Ask, Cite, Evidence, Place, Sight, Step, WikiError, Write, has_id};
+use hub_words::shortened;
 use jiff::{civil::Date, tz::TimeZone};
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -188,7 +189,7 @@ async fn shown(account: &Account, shelf: &Shelf, page: &WikiPage, zone: &TimeZon
 /// Where a line is known from, with the id to look at it.
 fn in_words(source: &WikiSource, zone: &TimeZone) -> String {
     const LONGEST: usize = 300;
-    let words = |text: &str| super::first_words(text, LONGEST);
+    let words = |text: &str| shortened(text, LONGEST);
     let mut about = vec![match source.kind.as_str() {
         "memo" => format!("“{}”", words(&source.text)),
         "hand" => "written here".into(),

@@ -1,8 +1,8 @@
 use gpui_kit::component::input::{Input, InputContentType, InputState, Textarea, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Context, Div, ElementId, Entity, Focusable, FontWeight, Pixels, SharedString, Window, div, px, relative,
-    transparent_black,
+    App, Bounds, Context, Div, ElementId, Entity, Focusable, FontWeight, Pixels, SharedString, TextRun, Window, canvas,
+    div, font, px, relative, transparent_black,
 };
 
 use crate::{
@@ -13,6 +13,7 @@ use crate::{
     motion::Late,
     page::CARD_EDGE,
     smooth,
+    style::Letters,
 };
 
 /// A text field with its label, and a hint or an error under it.
@@ -108,13 +109,39 @@ impl Field {
     }
 }
 
+/// Whether all that is written in `state` can be seen in the row of a form, where `room` keeps how wide the field there is.
+fn is_all_seen(state: &InputState, room: Option<Pixels>, letters: Letters, window: &Window, cx: &App) -> bool {
+    // Until it has been drawn once.
+    const USUAL: Pixels = px(200.);
+    let (text, style) = (state.value(), cx.style());
+    if text.contains('\n') {
+        return false;
+    }
+    let run = TextRun { len: text.len(), font: font(style.text_font.clone()), ..Default::default() };
+    let written = window.text_system().shape_line(text, letters.size, &[run], None).width;
+    // The caret needs a little as well.
+    written + px(4.) < room.unwrap_or(USUAL)
+}
+
 impl Field {
-    /// As a row of a form. What is written there stands at its end, or at its beginning if nothing says what it is.
-    fn in_a_row(self, cx: &App) -> Div {
+    /// As a row of a form. What is written there stands at its end, or at its beginning if nothing says what it is. More
+    /// than there is room for begins at the left too, so that somebody sees how it begins.
+    fn in_a_row(self, window: &mut Window, cx: &mut App) -> Div {
         let style = cx.style();
         let c = &style.colors;
         let has_label = !self.bare && !self.label.is_empty();
         let letters = if self.large { style.metrics.subtitle } else { style.metrics.body };
+        let room = window.use_keyed_state(("field-room", self.state.entity_id()), cx, |_, _| None::<Pixels>);
+        let is_at_end = has_label && is_all_seen(self.state.read(cx), *room.read(cx), letters, window, cx);
+        let measure = move |bounds: Bounds<Pixels>, _: &mut Window, cx: &mut App| {
+            if *room.read(cx) != Some(bounds.size.width) {
+                room.update(cx, |room, cx| {
+                    *room = Some(bounds.size.width);
+                    cx.notify();
+                });
+            }
+        };
+        let measure = has_label.then(|| canvas(measure, |_, (), _, _| {}).absolute().inset_0());
         let input = Input::new(&self.state)
             .appearance(false)
             .bordered(false)
@@ -123,7 +150,7 @@ impl Field {
             .readonly(self.disabled)
             .when(self.password, |this| this.mask_toggle())
             .when_some(self.content_type, |this, kind| this.content_type(kind))
-            .when(has_label, |this| this.text_right())
+            .when(is_at_end, |this| this.text_right())
             .when(self.large, |this| this.font_weight(FontWeight::SEMIBOLD))
             .px(px(0.))
             .py(px(0.))
@@ -146,7 +173,7 @@ impl Field {
                     .on_click(move |_, window, cx| state.update(cx, |state, cx| state.focus(window, cx)))
                     .children(icon.map(|icon| icon.size(px(16.)).text_color(c.text_secondary)))
                     .children(has_label.then(|| div().flex_none().max_w(relative(0.6)).child(self.label)))
-                    .child(div().flex_1().min_w_0().child(input)),
+                    .child(div().relative().flex_1().min_w_0().children(measure).child(input)),
             )
             .child(smooth(("field-words", self.state.entity_id())).children(words))
     }
@@ -160,7 +187,7 @@ impl RenderOnce for Field {
             if is_blank && !self.bare && !self.label.is_empty() {
                 self.state.update(cx, |state, cx| state.set_placeholder("Required", window, cx));
             }
-            return self.in_a_row(cx);
+            return self.in_a_row(window, cx);
         }
         let mut style = Style::clone(&cx.style());
         if self.on_photo.is_some() {

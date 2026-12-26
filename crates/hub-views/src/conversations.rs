@@ -247,6 +247,7 @@ mod tests {
             effort: None,
             project: None,
             computer: None,
+            also_on: vec![],
             archived: false,
             created_at: at,
             updated_at: at,
@@ -293,6 +294,7 @@ mod tests {
             audience: Audience::Private,
             made_by: None,
             computer: None,
+            also_on: vec![],
             created_at: Timestamp::UNIX_EPOCH,
         };
         let projects = [project(8, false), project(9, true)];

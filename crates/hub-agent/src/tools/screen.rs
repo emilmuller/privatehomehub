@@ -518,6 +518,11 @@ fn whereabouts(brings: &Brings) -> String {
     if !brings.adds.is_empty() {
         words.push(format!("People see what it adds at {}.", brings.adds.join(", ")));
     }
+    if brings.widget {
+        let how = "People can add it to the desktop of a Windows PC as a widget, with “Show on desktop” in the menu of the \
+                   page or with “Edit widgets”.";
+        words.push(how.into());
+    }
     if brings.rules.is_some() {
         words.push("Its rule runs from now on.".into());
     }
@@ -536,6 +541,13 @@ fn shown(ran: &Ran, number: usize) -> String {
     }
     if additions.is_empty() && !ran.brings.adds.is_empty() {
         text.push_str("There is nothing yet to try the addition on.\n");
+    }
+    // They are drawn once, after everything that was tried.
+    if number + 1 >= ran.looks.len() {
+        for (name, look) in &ran.on_widgets {
+            let name = if name.is_empty() { "" } else { &format!(" {name}") };
+            text.push_str(&format!("On the widget{name}:\n{}", outline(look)));
+        }
     }
     if text.is_empty() { "(nothing that people see)\n".into() } else { text }
 }

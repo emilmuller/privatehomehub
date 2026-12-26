@@ -4,6 +4,7 @@ use hub_ai::{Lookup, LookupKind, Part, Stop};
 use hub_protocol::ai::{
     AiPart, Call, Content, Effects, Entry as Shown, EntryBody, WaitsFor, computer::FileChange, record::Record,
 };
+use hub_words::shortened;
 use jiff::Timestamp;
 
 use crate::{
@@ -61,14 +62,20 @@ pub fn nothing_changed() -> String {
 }
 
 /// Goes before what the AI should do about it.
-pub const NOT_NOTED: &str =
-    "This answer says that something can't be done here, but no feature request was added for it.";
+pub const NOT_NOTED: &str = "Something can't be done here, but no feature request was added for it.";
 
-/// How the AI hears that it left out to write down what is missing.
-pub fn not_noted(is_run: bool) -> String {
-    let then = match is_run {
-        true => "Do not notify them again. Then end with your sentence for the list once more.",
-        false => {
+/// How the AI hears that it left out to write down what is missing. `was_told` is whether a run has notified the person.
+pub fn not_noted(is_run: bool, was_told: bool) -> String {
+    let then = match (is_run, was_told) {
+        (true, true) => {
+            "Do not notify them again. Then end with your sentence for the list once more, and begin it with what did not work."
+        }
+        (true, false) => {
+            "They do not know about it yet, and nobody reads what you say here. So tell them with notify what you could not \
+             do, what stopped you and what they can do now, also if you have left them a to-do or a note. Then end with your \
+             sentence for the list once more, and begin it with what did not work."
+        }
+        (false, _) => {
             "Then say in one short sentence that it is noted. If nothing would have to be built for it, say in one sentence \
              what they can do instead. Leave out everything that you have already said."
         }
@@ -147,12 +154,12 @@ pub fn reason(text: &str) -> Option<String> {
         let news =
             news.lines().next().filter(|line| !line.starts_with("It is time.")).map(|line| line.trim_end_matches(':'));
         return Some(match news.filter(|news| !news.is_empty()) {
-            Some(news) => format!("Task “{title}”: {}", tools::first_words(&hidden::text(news), 200)),
+            Some(news) => format!("Task “{title}”: {}", shortened(&hidden::text(news), 200)),
             None => format!("Task “{title}”, at the time it is set to"),
         });
     }
     match notice(text, &Effects::default()) {
-        EntryBody::Notice { text, .. } => Some(tools::first_words(&text, 200)),
+        EntryBody::Notice { text, .. } => Some(shortened(&text, 200)),
         // Their own words, for a task that they have just written.
         _ => Some("You asked".into()),
     }

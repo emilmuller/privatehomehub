@@ -2,9 +2,9 @@
 
 use std::collections::HashSet;
 
-use hub_protocol::WallPhoto;
+use hub_protocol::{Album, WallPhoto};
 use hub_words::many;
-use jiff::{Timestamp, ToSpan, civil::Date, tz::TimeZone};
+use jiff::{Timestamp, ToSpan, ZonedDateTime, civil::Date, tz::TimeZone};
 use uuid::Uuid;
 
 pub mod crop;
@@ -105,6 +105,51 @@ fn written(moment: Timestamp, zone: &TimeZone) -> String {
 
 fn day(moment: Timestamp, zone: &TimeZone) -> Date {
     moment.to_zoned_datetime(zone.clone()).date()
+}
+
+/// Albums that stand together.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Shelf<'a> {
+    /// A year, or the home that shares them.
+    pub heading: Option<String>,
+    pub albums: Vec<&'a Album>,
+}
+
+/// Our own first, and then those of each home that shares some.
+pub fn albums_by_home(albums: &[Album]) -> Vec<&Album> {
+    let mut albums: Vec<&Album> = albums.iter().collect();
+    albums.sort_by_key(|album| album.home.as_ref().map(|home| (home.name.to_lowercase(), home.id)));
+    albums
+}
+
+/// All albums under the year they are from. After a few years there are hundreds of them. `photo` finds one on the wall.
+pub fn shelves<'a>(
+    albums: &'a [Album],
+    photo: impl Fn(Uuid) -> Option<&'a WallPhoto>,
+    now: &ZonedDateTime,
+) -> Vec<Shelf<'a>> {
+    /// So few are all in view, and need no headings.
+    const FEW: usize = 12;
+    let albums = albums_by_home(albums);
+    if albums.len() <= FEW {
+        return vec![Shelf { heading: None, albums }];
+    }
+    let mut shelves: Vec<Shelf> = Vec::new();
+    for album in albums {
+        let heading = match (&album.home, album.cover) {
+            (Some(home), _) => Some(format!("From {}", home.name)),
+            (None, Some(newest)) => {
+                photo(newest).map(|photo| now.time_zone().to_datetime(photo.taken_at).year().to_string())
+            }
+            // Somebody has just made it.
+            (None, None) => Some(now.year().to_string()),
+        };
+        match shelves.last_mut() {
+            Some(last) if heading.is_none() || heading == last.heading => last.albums.push(album),
+            _ => shelves.push(Shelf { heading, albums: vec![album] }),
+        }
+    }
+    shelves
 }
 
 #[cfg(test)]

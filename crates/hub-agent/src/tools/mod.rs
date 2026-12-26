@@ -59,7 +59,7 @@ mod words;
 pub use ask::{AnswerFor, AskWhoSees};
 pub use browser::BrowserTakeOver;
 pub use calendar::coming_up;
-pub use computer::described as described_computer;
+pub use computer::{got as got_place, place_of, wanted as wanted_computer};
 pub use data::{look, shape};
 pub use element::{known as known_elements, tag_of as element_tag};
 pub use house::{USE_DEVICES, known as known_devices};
@@ -99,7 +99,7 @@ use hub_protocol::{
     connectors::Form,
     screens::Look,
 };
-use hub_words::{capital, listed};
+use hub_words::{capital, listed, shortened};
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -957,7 +957,7 @@ pub fn about_permission(key: &str) -> String {
         folder => folder.to_owned(),
     };
     match rest.split_once(":run:") {
-        Some((folder, command)) => format!("Run `{}` in {}", first_words(command, 80), place(folder)),
+        Some((folder, command)) => format!("Run `{}` in {}", shortened(command, 80), place(folder)),
         None => format!("Edit files in {}", place(rest.trim_end_matches(":write"))),
     }
 }
@@ -1154,15 +1154,6 @@ pub fn cut(text: &str, longest: usize) -> String {
     match text.char_indices().nth(longest) {
         None => text.into(),
         Some((end, _)) => format!("{}\n[… cut off here, {} characters in total]", &text[..end], text.chars().count()),
-    }
-}
-
-/// The beginning of a text on one line.
-pub fn first_words(text: &str, longest: usize) -> String {
-    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    match line.char_indices().nth(longest) {
-        None => line,
-        Some((end, _)) => format!("{}…", line[..line[..end].rfind(' ').unwrap_or(end)].trim_end()),
     }
 }
 
