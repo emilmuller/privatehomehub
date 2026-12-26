@@ -11,6 +11,7 @@ pub mod apps;
 pub mod arrival;
 mod audience;
 mod away;
+pub mod background;
 mod bytes;
 pub mod calendar;
 pub mod changes;
