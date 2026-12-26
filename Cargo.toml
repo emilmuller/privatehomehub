@@ -268,6 +268,7 @@ interprocess = { version = "2.4.11", features = ["tokio"] }
 # The shortcut that works in every program. By the makers of `tray-icon`.
 global-hotkey = "0.11.0"
 tray-icon = "0.29.0"
+instant-acme = "0.8.6"
 jiff = { version = "1.1.1", features = ["js", "serde"] }
 js-sys = "0.3.108"
 jiff-sqlx = { version = "1.0.0", features = ["postgres"] }

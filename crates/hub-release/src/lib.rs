@@ -75,8 +75,17 @@ pub fn app_for_others() -> Option<String> {
 
 /// What people type on a computer without the app, so that the AI can work there.
 pub fn helper_command() -> Option<String> {
+    Some(format!("curl -fsSL {} | sh", script("helper.sh")?))
+}
+
+/// What an administrator types on a server, so that it becomes the relay of a home. Its address ends in `secret`.
+pub fn relay_command(secret: &str) -> Option<String> {
+    Some(format!("curl -fsSL {} | sh -s -- --secret={secret}", script("relay.sh")?))
+}
+
+fn script(name: &str) -> Option<url::Url> {
     let source: Source = RELEASES.parse().ok()?;
-    source.helper().filter(|_| trusts_somebody()).map(|script| format!("curl -fsSL {script} | sh"))
+    source.script(name).filter(|_| trusts_somebody())
 }
 
 pub fn version() -> Version {

@@ -23,6 +23,17 @@ impl Vault {
         Ok(())
     }
 
+    /// The relay that the owner runs, if they do.
+    pub async fn relay(&self) -> Result<Option<String>> {
+        Ok(sqlx::query_scalar("select relay from hub").fetch_one(&self.pool).await?)
+    }
+
+    pub async fn set_relay(&self, address: Option<&str>) -> Result<()> {
+        sqlx::query("update hub set relay = $1").bind(address).execute(&self.pool).await?;
+        self.live.tell(To::Everyone, AWAY);
+        Ok(())
+    }
+
     /// Whether somebody who is called this on the network may come to the door.
     pub async fn knows(&self, endpoint: &[u8; 32]) -> Result<bool> {
         Ok(sqlx::query_scalar(
