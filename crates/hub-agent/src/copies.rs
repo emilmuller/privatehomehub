@@ -3,7 +3,10 @@
 //! The hub remembers what was in the files of both folders when they were the same. So it knows on which side something has
 //! changed since, and never takes an old version for a new one. It works without git, and also for what isn't committed yet.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
+    sync::Arc,
+};
 
 use hub_protocol::{
     Bytes,
@@ -135,14 +138,14 @@ type Side = (String, String);
 
 impl Account {
     /// Asks a computer what is in its folder.
-    async fn compare(&self, place: &Computer, paths: Vec<String>) -> Result<FilesThere, NotDone> {
+    async fn compare(self: &Arc<Self>, place: &Computer, paths: Vec<String>) -> Result<FilesThere, NotDone> {
         let ask = Ask::Compare { folder: place.folder.clone(), paths };
         Ok(understood(self.ask_computer(place.device_id, ask).await?)?)
     }
 
     /// Makes the folder of one computer like the one of another, or the places in it that are named.
     pub async fn copy_files(
-        &self,
+        self: &Arc<Self>,
         from: &Computer,
         to: &Computer,
         select: &Selection,
@@ -161,17 +164,18 @@ impl Account {
         if !nowhere.is_empty() {
             return Err(NotDone::Wrong(format!("There is no {} on “{}”", nowhere.join(", "), from.name)));
         }
-        // One side may leave out what the other one doesn't, and that must not look as if it had been deleted.
-        let left_out = |path: &&String| !here.contains_key(*path) && last.contains_key(*path);
-        let unclear: Vec<_> = there.keys().filter(left_out).cloned().collect();
+        // A side may leave out what somebody has once copied by its name, and that must not look as if it had been deleted.
+        let known: BTreeSet<_> = last.keys().filter(|path| select.has(path)).collect();
+        let unclear: Vec<_> =
+            known.iter().filter(|path| !here.contains_key(**path)).map(|path| path.to_string()).collect();
         if !unclear.is_empty() {
             let files = self.compare(from, unclear).await?.files;
             sizes.extend(files.iter().map(|file| (file.path.clone(), file.size)));
             here.extend(contents(files));
         }
-        let left_out =
-            |path: &&String| !there.contains_key(*path) && (last.contains_key(*path) || is_in(path, &select.replace));
-        let unclear: Vec<_> = here.keys().filter(left_out).cloned().collect();
+        let replaced = here.keys().filter(|path| is_in(path, &select.replace));
+        let unclear: BTreeSet<_> = known.iter().copied().chain(replaced).collect();
+        let unclear: Vec<_> = unclear.into_iter().filter(|path| !there.contains_key(*path)).cloned().collect();
         if !unclear.is_empty() {
             there.extend(contents(self.compare(to, unclear).await?.files));
         }
@@ -197,8 +201,7 @@ impl Account {
                 None => drop(there.remove(path)),
             }
         }
-        let gone =
-            last.keys().filter(|path| select.has(path) && !here.contains_key(*path) && !there.contains_key(*path));
+        let gone = known.into_iter().filter(|path| !here.contains_key(*path) && !there.contains_key(*path));
         let same = here
             .iter()
             .filter(|(path, content)| there.get(*path) == Some(*content) && last.get(*path) != Some(*content));

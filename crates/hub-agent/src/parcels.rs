@@ -195,7 +195,7 @@ impl Account {
 
     /// Makes a folder on one computer like one on another, as far as `files` say.
     pub async fn pass_on(
-        &self,
+        self: &Arc<Self>,
         from: &Computer,
         to: &Computer,
         files: Vec<FileToTake>,
