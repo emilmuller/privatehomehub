@@ -7813,6 +7813,7 @@ dependencies = [
  "axum",
  "base64 0.23.1",
  "clap",
+ "fastrand",
  "futures",
  "hub-ai",
  "hub-client",
