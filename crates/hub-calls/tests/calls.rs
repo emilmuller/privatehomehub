@@ -341,7 +341,8 @@ fn a_group_talks_through_the_hub() {
     }
     std::thread::sleep(Duration::from_millis(100));
     let over = room.over.lock().unwrap().clone();
-    assert!(matches!(over[..], [(who, Ending::Done { .. })] if who == accounts[3]), "{over:?}");
+    // Only one of them. Dan goes as soon as he hears that Carla does, so either may be the last in the room.
+    assert!(matches!(over[..], [(who, Ending::Done { .. })] if accounts[2..].contains(&who)), "{over:?}");
 }
 
 #[test]

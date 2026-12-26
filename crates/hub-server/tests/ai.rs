@@ -2694,6 +2694,22 @@ async fn other_ai_apps_use_the_hub_as_far_as_their_person_allows() {
         assert!(failed && !text.contains("present"), "{name}: {text}");
     }
 
+    // One that may change what everybody sees saves events like the hub's own AI, and hears nothing of other calendars.
+    let open = OtherApp::new(&hub, &emil, Access::Write, false).await;
+    let own = NewCalendar { audience: Audience::Private, details: calendar_called("Surprises") };
+    emil.add_calendar(&own).await.unwrap();
+    let party = |calendar: &str| json!({ "title": "Party", "start": "2027-05-01T10:00", "calendar": calendar });
+    let (text, failed) = open.call("save_event", party("Surprises")).await;
+    assert!(failed && text.contains("Family") && !text.contains("(private"), "{text}");
+    assert!(!full.call("save_event", party("Surprises")).await.1);
+    let (text, failed) = open.call("save_event", party("Family")).await;
+    assert!(!failed && text.contains("Its id is "), "{text}");
+    let id = text.split("Its id is ").nth(1).unwrap()[..36].to_owned();
+    let (text, failed) = open.call("delete_event", json!({ "id": id, "title": "Party" })).await;
+    assert!(!failed, "{text}");
+    let (text, failed) = open.call("agenda", json!({ "database": "home", "from": "2027-05-01" })).await;
+    assert!(!failed && !text.contains("Party"), "{text}");
+
     // Everybody has their own private database, whatever their app is allowed.
     let annas = OtherApp::new(&hub, &anna, Access::Write, true).await;
     let (text, failed) = annas.call("query", look("private", "diary")).await;
@@ -6642,6 +6658,17 @@ async fn it_uses_the_house_and_connects_it_with_something_new() {
     assert_eq!(lamp().await.is_on, Some(false));
 }
 
+fn calendar_called(name: &str) -> CalendarDetails {
+    CalendarDetails {
+        name: name.into(),
+        description: String::new(),
+        color: "#3F7AE0".into(),
+        icon: None,
+        people: vec![],
+        content: CalendarContent::Events,
+    }
+}
+
 /// Whatever gets into something that another home sees is there right away. So once the conversation knows something
 /// private, somebody has to allow that, and always if it belongs to the other home.
 #[tokio::test(flavor = "multi_thread")]
@@ -6686,14 +6713,7 @@ async fn other_homes_get_nothing_private_without_a_yes() {
         }
     };
     let calendar = async |session: &Session, name: &str| {
-        let details = CalendarDetails {
-            name: name.into(),
-            description: String::new(),
-            color: "#3F7AE0".into(),
-            icon: None,
-            people: vec![],
-            content: CalendarContent::Events,
-        };
+        let details = calendar_called(name);
         session.add_calendar(&NewCalendar { audience: Audience::Home, details }).await.unwrap().id
     };
     let event = |calendar: Uuid| {
@@ -6740,6 +6760,16 @@ async fn other_homes_get_nothing_private_without_a_yes() {
     .await;
     assert_eq!(asks(false, event(theirs.id)).await, Some("Send this to Kari's place?".to_owned()));
     assert_eq!(asks(false, event(ours)).await, None);
+
+    // Another app has nobody to ask, so it hears who can.
+    let app = OtherApp::new(hub, emil, Access::Write, true).await;
+    let change = |sql: String| json!({ "database": "home", "summary": "Write it down", "statements": [sql] });
+    let (text, failed) = app.call("change_data", change(event(theirs.id))).await;
+    assert!(failed && text.starts_with("Send this to Kari's place?") && text.contains("ask_hub_ai"), "{text}");
+    let party = json!({ "title": "Party", "start": "2027-05-01T10:00", "calendar": theirs.id });
+    let (text, failed) = app.call("save_event", party).await;
+    assert!(failed && text.starts_with("Send this to Kari's place?"), "{text}");
+    assert!(!app.call("change_data", change(event(ours))).await.1);
 }
 
 #[tokio::test]

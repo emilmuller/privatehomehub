@@ -625,9 +625,10 @@ impl Job for ChangeMail {
 
 #[derive(Deserialize, JsonSchema)]
 pub struct WriteMailInput {
-    /// What it says, with empty lines between paragraphs, in the person's name and the way they write. Lists with `- `
-    /// or `1. `, **bold** words and [links](https://…) work, for where a letter would have them too, and no other
-    /// Markdown. The signature is added by itself.
+    /// What it says, with empty lines between paragraphs, in the person's name and the way they write. Begin with what
+    /// matters, without phrases such as "I hope this email finds you well" and without dashes ( — ). Lists with `- ` or
+    /// `1. `, **bold** words and [links](https://…) work, for where a letter would have them too, and no other Markdown.
+    /// The signature is added by itself.
     text: String,
     /// The id of the mail it answers, from read_mail. Then it goes to whoever wrote that, unless you say otherwise.
     #[serde(default)]

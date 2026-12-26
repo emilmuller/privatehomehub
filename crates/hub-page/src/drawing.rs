@@ -15,6 +15,7 @@ use blitz_traits::{
     shell::{ColorScheme, Viewport},
 };
 use bytes::Bytes;
+use kurbo::Rect;
 use peniko::Blob;
 
 use crate::{Link, Look, Over, PIECE, Paper, Piece, Said, dark::Dark};
@@ -30,6 +31,9 @@ const HIGHEST: f32 = 60_000.;
 const SMALLEST: f32 = 0.4;
 /// How much more than what somebody sees is drawn, in points, so that it is there before they scroll to it.
 const AHEAD: f32 = 700.;
+
+/// How much of words that are cut short has to be there, in sizes of their letters.
+const SHORTEST: f64 = 2.;
 
 /// How far away a piece has to be to go, in pieces.
 const FAR: u32 = 6;
@@ -399,6 +403,58 @@ impl Drawing {
         let size = |points: f32| (points * look.scale).ceil() as u32;
         let (width, height) = (size(look.width), size(self.height.min(highest)));
         Some((width, height, self.pixels(&look, 0, width, height)))
+    }
+
+    /// See [`crate::unread`].
+    pub fn unread(&mut self) -> Option<Vec<String>> {
+        self.lay_out()?;
+        let everything = Rect::new(f64::MIN, f64::MIN, f64::MAX, f64::MAX);
+        let mut unread = vec![];
+        let mut left = vec![(self.document.root_element().id, everything)];
+        while let Some((id, mut seen)) = left.pop() {
+            let Some(node) = self.document.get_node(id) else { continue };
+            let Some(element) = node.element_data() else { continue };
+            let Some(style) = node.primary_styles() else { continue };
+            let says = |name: &str| element.attrs().iter().any(|attribute| &*attribute.name.local == name);
+            if says("data-apart") {
+                continue;
+            }
+            let (from, size) = (node.absolute_position(0., 0.), node.final_layout().size);
+            let (x, y) = (f64::from(from.x), f64::from(from.y));
+            let cuts = node.is_scroll_container();
+            if says("data-scrolls") {
+                seen = everything;
+            } else if cuts {
+                seen = seen.intersect(Rect::new(x, y, x + f64::from(size.width), y + f64::from(size.height)));
+            }
+            if let Some(words) = &element.inline_layout_data
+                && !words.text.trim().is_empty()
+            {
+                let layout = node.final_layout();
+                let (x, y) = (
+                    x + f64::from(layout.border.left + layout.padding.left),
+                    y + f64::from(layout.border.top + layout.padding.top),
+                );
+                let (mut wanted, mut shown) = (0., 0.);
+                for line in words.layout.lines() {
+                    let line = line.metrics();
+                    let [left, right] = [line.offset, line.offset + line.advance - line.hanging_advance].map(f64::from);
+                    let [top, bottom] = [line.block_min_coord, line.block_max_coord].map(f64::from);
+                    let there = seen.intersect(Rect::new(x + left, y + top, x + right, y + bottom));
+                    wanted += right - left;
+                    // Half a line can't be read.
+                    shown += if there.height() > (bottom - top) * 0.6 { there.width() } else { 0. };
+                }
+                // A box that shortens its own words does that on purpose, as long as one can guess what they are.
+                let size = f64::from(style.get_font().slow_clone_font_size().used_size().px());
+                let enough = if cuts { wanted.min(size * SHORTEST) } else { wanted * 0.9 };
+                if shown < enough - 1. {
+                    unread.push(words.text.split_whitespace().collect::<Vec<_>>().join(" "));
+                }
+            }
+            left.extend(node.children.iter().rev().map(|child| (*child, seen)));
+        }
+        Some(unread)
     }
 
     // Pointing at it

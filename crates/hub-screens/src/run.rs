@@ -986,14 +986,21 @@ mod tests {
 
     /// What the apps get for a program that only has a design, and what the AI hears about it.
     fn designed(code: &str) -> std::result::Result<(Value, Vec<String>), String> {
+        let (parts, read, doubts) = all_parts(code)?;
+        assert_eq!(serde_json::to_value(read).unwrap(), parts, "nothing gets lost on the way to an app");
+        Ok((parts[0].clone(), doubts))
+    }
+
+    /// Everything it shows, as the hub writes it and as an app reads it.
+    fn all_parts(code: &str) -> std::result::Result<(Value, Vec<hub_protocol::screens::Part>, Vec<String>), String> {
         let seen = execute(code, "{}", &Task::Look, &[], mpsc::unbounded_channel().0, Arc::default())?;
         let mut look = seen.looks[0].clone();
         let zone = TimeZone::UTC;
         let mut reader = hub_design::Reader::new(&zone);
         hub_design::settle(&mut look["parts"], &mut reader)?;
         let read: Look = serde_json::from_value(look.clone()).map_err(|error| error.to_string())?;
-        assert_eq!(serde_json::to_value(&read.parts).unwrap(), look["parts"], "nothing gets lost on the way to an app");
-        Ok((look["parts"][0].clone(), reader.doubts.into_iter().collect()))
+        let doubts = reader.doubts.into_iter().chain(hub_snapshot::unread(&read.parts)).collect();
+        Ok((look["parts"].take(), read.parts, doubts))
     }
 
     #[test]
@@ -1071,11 +1078,10 @@ mod tests {
             if file.extension().is_none_or(|kind| kind != "js") {
                 continue;
             }
-            match designed(&std::fs::read_to_string(&file).unwrap()) {
-                Ok((part, doubts)) => {
+            match all_parts(&std::fs::read_to_string(&file).unwrap()) {
+                Ok((_, parts, doubts)) => {
                     println!("{}: {doubts:#?}", file.display());
-                    let part = serde_json::from_value(part).unwrap();
-                    let png = hub_snapshot::picture(&[part], &|_| "a ready-made part".into()).unwrap();
+                    let png = hub_snapshot::picture(&parts, &|_| "a ready-made part".into()).unwrap();
                     std::fs::write(file.with_extension("png"), png).unwrap();
                 }
                 Err(problem) => println!("{}: {problem}", file.display()),

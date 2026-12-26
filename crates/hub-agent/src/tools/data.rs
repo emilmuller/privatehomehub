@@ -283,16 +283,19 @@ impl Change {
         if self.mode != Mode::Now {
             return Ok(None);
         }
-        // Where there is nothing yet, no other home sees anything.
-        if let Spot::There(database) = self.spot {
-            let reached = reached(work, database, &self.statements).await?;
-            let (owners, seen_by) = (Vec::from_iter(reached.owners), Vec::from_iter(reached.seen_by));
-            if let Some(request) = reaching_homes(work.is_private(), &owners, &seen_by, self.details.clone()) {
-                return Ok(Some(request));
-            }
+        if let Some(request) = self.for_other_homes(work).await? {
+            return Ok(Some(request));
         }
         let question = |who: &str| format!("Share this with {who}? {}", self.summary);
         sharing(work, std::slice::from_ref(&self.spot), question, self.details.clone()).await
+    }
+
+    async fn for_other_homes(&self, work: &Work) -> Result<Option<Request>, Failure> {
+        // Where there is nothing yet, no other home sees anything.
+        let Spot::There(database) = self.spot else { return Ok(None) };
+        let reached = reached(work, database, &self.statements).await?;
+        let (owners, seen_by) = (Vec::from_iter(reached.owners), Vec::from_iter(reached.seen_by));
+        Ok(reaching_homes(work.is_private(), &owners, &seen_by, self.details.clone()))
     }
 
     pub async fn preview(&self, work: &Work) -> Result<Option<Shown>, Failure> {
@@ -336,6 +339,12 @@ impl Change {
         }
         for statement in &self.statements {
             check(statement)?;
+        }
+        if work.is_elsewhere()
+            && let Some(request) = self.for_other_homes(work).await?
+        {
+            let why = "Only the person can decide that, and only in the hub's own app. ask_hub_ai can ask them there";
+            return Err(Failure(format!("{} {why}", request.question)));
         }
         let database = self.spot.made(&work.account).await?;
         let space = work.account.space(database).await?;

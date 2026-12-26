@@ -145,7 +145,8 @@ impl LiveText {
         self.say(now).1 == 1
     }
 
-    /// The words right now, and how many seconds there are from one change to the next.
+    /// The words right now, and how many seconds there are from one change to the next. A
+    /// number and its unit are never on two lines.
     fn say(&self, now: Timestamp) -> (String, i64) {
         const MINUTE: i64 = 60;
         const HOUR: i64 = 60 * MINUTE;
@@ -160,14 +161,14 @@ impl LiveText {
                     Some(TimePart::Hours) => (format!("{hours:02}"), HOUR),
                     Some(TimePart::Minutes) => (format!("{minutes:02}"), MINUTE),
                     Some(TimePart::Seconds) => (format!("{:02}", seconds % 60), 1),
-                    _ if days > 1 => (format!("{days} days"), DAY),
-                    _ if days == 1 && hours > 0 => (format!("1 day {hours} h"), HOUR),
-                    _ if days == 1 => ("1 day".into(), HOUR),
+                    _ if days > 1 => (format!("{days}\u{a0}days"), DAY),
+                    _ if days == 1 && hours > 0 => (format!("1\u{a0}day {hours}\u{a0}h"), HOUR),
+                    _ if days == 1 => ("1\u{a0}day".into(), HOUR),
                     Some(TimePart::Rough) => match (hours, minutes) {
                         (0, 0) => ("now".into(), MINUTE),
-                        (0, _) => (format!("{minutes} min"), MINUTE),
-                        (_, 0) => (format!("{hours} h"), MINUTE),
-                        _ => (format!("{hours} h {minutes} min"), MINUTE),
+                        (0, _) => (format!("{minutes}\u{a0}min"), MINUTE),
+                        (_, 0) => (format!("{hours}\u{a0}h"), MINUTE),
+                        _ => (format!("{hours}\u{a0}h {minutes}\u{a0}min"), MINUTE),
                     },
                     None if hours > 0 => (format!("{hours}:{minutes:02}:{:02}", seconds % 60), 1),
                     None => (format!("{minutes:02}:{:02}", seconds % 60), 1),
@@ -797,7 +798,7 @@ mod tests {
 
     #[test]
     fn words_about_the_time_stay_right() {
-        let until = |seconds: i64, part| LiveText::Until { at: at(seconds), part }.now(at(0)).0;
+        let until = |seconds: i64, part| LiveText::Until { at: at(seconds), part }.now(at(0)).0.replace('\u{a0}', " ");
         assert_eq!(until(3 * 86400, None), "3 days");
         assert_eq!(until(86400 + 2 * 3600, None), "1 day 2 h");
         assert_eq!(until(2 * 3600 + 65, None), "2:01:05");
