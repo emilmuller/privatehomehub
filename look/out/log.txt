@@ -30,3 +30,4 @@
 17:16:16 did 26-click.ps1: 0 after 17 s
 17:16:53 did 27-click-off.ps1: 0 after 35 s
 17:19:05 did 28-build.sh: 0 after 106 s
+17:19:19 did 29-install.ps1: 0 after 12 s
