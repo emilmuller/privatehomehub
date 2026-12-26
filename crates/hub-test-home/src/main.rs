@@ -257,9 +257,11 @@ fn prepare(data: &Path, fresh: bool) -> anyhow::Result<()> {
     if fresh {
         empty(data, &[MARK, "secrets", "postgres", "models", "samples"])?;
         empty(&data.join("postgres"), &["programs"])?;
-        let backups = data.join("secrets/backups.json");
-        if backups.exists() {
-            remove(&backups)?;
+        for file in ["secrets/backups.json", "secrets/ai-consents.json"] {
+            let file = data.join(file);
+            if file.exists() {
+                remove(&file)?;
+            }
         }
         forget_people(&data.join("secrets"))?;
     }

@@ -265,6 +265,7 @@ POST /ai/models
 POST /ai/own/models
 GET,PUT /ai/own/settings
 GET /ai/own/troubles
+GET,PUT /ai/sees
 GET,DELETE /ai/troubles
 POST /ai/websites
 POST /ai/websites/{id}/cancel

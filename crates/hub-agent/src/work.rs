@@ -56,6 +56,8 @@ const MOST_REPEATS: usize = 3;
 const STUCK: &str = "You have made exactly this call several times already with the same result. Do something else.";
 
 const LONGEST_RESULT: usize = 30_000;
+/// And of what a helper has found out, which is the only thing that is left of its work.
+const LONGEST_REPORT: usize = 60_000;
 
 /// What the AI hears when somebody stops a single helper.
 const HELPER_STOPPED: &str = "Someone stopped it before it was done. What it did until then stays. Go on with what you have, \
@@ -762,7 +764,11 @@ impl Thread {
         let Some(parent) = talk.shown.parent.filter(|_| talk.shown.kind == ConversationKind::Helper) else {
             return Ok(());
         };
-        let text = show::report(&talk.shown.title, ending, &tools::cut(answer, LONGEST_RESULT));
+        let mut said = tools::cut(answer, LONGEST_REPORT);
+        if said.len() != answer.len() {
+            said += "\nIf the rest matters, give the same helper the task to say it in parts.";
+        }
+        let text = show::report(&talk.shown.title, ending, &said);
         let secrecy = self.account.books.talk(talk.shown.id).await?.map_or(Secrecy::Own, |talk| talk.secrecy);
         self.account.books.mark(parent, &secrecy).await?;
         let letter = NewLetter::notice(run.origin(), text, secrecy == Secrecy::Own);

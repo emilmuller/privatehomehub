@@ -91,7 +91,7 @@ pub fn draw(page: &CalendarPage, window: &mut Window, cx: &mut Context<CalendarP
     for bar in bars.iter().filter(|bar| bar.lane < lanes) {
         let occurrence = &visible[bar.index];
         let tint = tints.of(occurrence, cx);
-        let radius = px(4.);
+        let radius = px(lane());
         let (first, _) = layout::days(occurrence, &page.zone);
         let (drawn_from, width) = (days[bar.from], (page.room.get().0 - labels(page)) / count as f32);
         let grab = move |at: Point<Pixels>| grab_in_days(first, drawn_from, at.x, width);
@@ -131,10 +131,10 @@ pub fn draw(page: &CalendarPage, window: &mut Window, cx: &mut Context<CalendarP
                             .px(px(8.))
                             .when(!bar.continues_before, |this| this.rounded_l(radius))
                             .when(!bar.continues_after, |this| this.rounded_r(radius))
-                            .bg(tint.solid)
-                            .hover(|this| this.bg(tint.solid_hover))
+                            .bg(tint.whole)
+                            .hover(|this| this.bg(tint.whole_hover))
                             .text_caption(&style)
-                            .text_color(tint.on_solid)
+                            .text_color(tint.text)
                             .font_weight(gpui_kit::FontWeight::MEDIUM)
                             .gap(px(5.))
                             .children(page.icon(occurrence, 14.))
@@ -282,7 +282,7 @@ fn heading(page: &CalendarPage, day: Date, cx: &mut Context<CalendarPage>) -> An
     let (lit, unlit) = crate::tint::moon(&style);
     let name = div()
         .text_caption(&style)
-        .when(is_today, |this| this.text_color(c.accent_text).font_weight(gpui_kit::FontWeight::SEMIBOLD))
+        .when(is_today, |this| this.text_color(c.text).font_weight(gpui_kit::FontWeight::SEMIBOLD))
         .child(day.strftime(if alone { "%A" } else { "%a" }).to_string());
     let number = div()
         .flex()
@@ -293,7 +293,7 @@ fn heading(page: &CalendarPage, day: Date, cx: &mut Context<CalendarPage>) -> An
         .rounded_full()
         .text_subtitle(&style)
         .text_as_large_as(pt(18.))
-        .when(is_today, |this| this.bg(c.accent_ground).text_color(c.on_accent))
+        .when(is_today, |this| this.bg(c.today).text_color(c.on_today))
         .child(day.day().to_string());
     let moon = light.moon.draw(px(13.), lit, unlit);
     let heading = div()
@@ -421,10 +421,10 @@ fn hour_labels(page: &CalendarPage, light: &Daylight, cx: &mut Context<CalendarP
                     .px(px(5.))
                     .py(px(1.))
                     .rounded_full()
-                    .bg(style.colors.critical)
+                    .bg(style.colors.today)
                     .text_fine(&style)
                     .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                    .text_color(if style.dark { gpui_kit::black() } else { gpui_kit::white() })
+                    .text_color(style.colors.on_today)
                     .child(region().time(page.now.time())),
             )
         })
@@ -498,14 +498,14 @@ fn column(
         .children(slots)
         // Behind the events, so that it does not cross out their names.
         .when(day == page.today, |this| {
-            this.child(div().absolute().top(px(now - 1.)).left_0().right_0().h(px(2.)).bg(c.critical))
+            this.child(div().absolute().top(px(now - 1.)).left_0().right_0().h(px(2.)).bg(c.today))
         })
         .child(div().absolute().top_0().bottom_0().left(px(2.)).right(px(8.)).children(blocks))
         .children(page.pull.as_ref().and_then(|pull| pull.draw(day, cx)))
         // When it is let go somewhere else, nobody says so.
         .children(page.landing.as_ref().filter(|_| cx.has_active_drag()).and_then(|landing| landing.draw(day, cx)))
         .when(day == page.today, |this| {
-            let dot = div().absolute().top(px(now - 5.)).left(px(-5.)).size(px(10.)).rounded_full().bg(c.critical);
+            let dot = div().absolute().top(px(now - 5.)).left(px(-5.)).size(px(10.)).rounded_full().bg(c.today);
             this.child(dot)
         })
         .into_any_element()

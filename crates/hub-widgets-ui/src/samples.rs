@@ -3,6 +3,7 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ClickEvent, Context, Entity, Pixels, Role, SharedString, Window, div, px};
+use hub_posts_ui::WallWidget;
 use hub_ui::{ActiveStyle, Button, Kind as Look, StyledText, TILE_RADIUS, on_desktop};
 
 use crate::{
@@ -75,6 +76,8 @@ impl Offer {
         cx.observe(&widgets, |_, _, cx| cx.notify()).detach();
         let mut kinds = Kind::all(cx);
         kinds.retain(|kind| kind.extents().iter().all(|extent| widgets.read(cx).has(*kind, *extent).is_none()));
+        // An empty wall doesn't show anybody what it is good for.
+        kinds.retain(|kind| *kind != Kind::Wall || WallWidget::has_notes(cx));
         kinds.sort_by_key(|kind| kind.extents()[0] != Extent::Small);
         let mut widths = Vec::new();
         let mut offers = Vec::new();

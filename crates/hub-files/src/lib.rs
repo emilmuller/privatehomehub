@@ -64,7 +64,7 @@ pub use elsewhere::LentPhoto;
 pub use error::{FilesError, Result};
 pub use heard::is_sound;
 pub use lending::{Reach, SharedAlbums, SharedFiles};
-pub use order::{Diary, DiaryDay, Form, Judge, Judging, Look, Shown, Verdict};
+pub use order::{Diary, DiaryDay, FREELY, Form, Judge, Judging, Look, Shown, Verdict};
 pub use routes::{between_homes, router};
 pub use seen::{Closely, Loose, Seen, Shows};
 pub use texts::{FileText, LooseText, TextPage};

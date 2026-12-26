@@ -5,11 +5,11 @@ use std::{fs, io, path::PathBuf, rc::Rc, time::Duration};
 
 use gpui_kit::{App, Context, SharedString};
 use hub_app::{
-    About, Account, HomeAssistant, Nudge, Says, failure, line, nudge, nudge_all, online, open_thing_from_afar,
+    About, Account, HomeAssistant, Line, Nudge, Says, failure, line, nudge, nudge_all, online, open_thing_from_afar,
     own_folder, shown_in, take_back,
 };
 use hub_client::protocol::{
-    ai::{Notification, handling::CameFrom},
+    ai::{ConversationState, Notification, handling::CameFrom},
     mail::MAIL,
     notices::{Thing, ThingKind},
 };
@@ -40,6 +40,11 @@ pub fn beginning(text: &str) -> SharedString {
     format!("{}…", plain[..end].trim_end_matches([',', ';', ':', '.'])).into()
 }
 
+/// The same for one that the hub knows nothing of.
+fn chat_card(chat: Uuid) -> SharedString {
+    format!("chat-{chat}").into()
+}
+
 fn card(id: Uuid) -> SharedString {
     format!("news-{id}").into()
 }
@@ -59,32 +64,6 @@ fn is_in_view(thing: &Thing, cx: &App) -> bool {
         _ => return false,
     };
     cx.active_window().and_then(|window| shown_in(window.window_id(), cx)).is_some_and(|shown| shown == section)
-}
-
-fn about(news: &Notification, cx: &App) -> Nudge {
-    let chat = news.conversation;
-    let everything = line(news.title.clone(), beginning(&news.text));
-    if let Some(CameFrom { thing, from }) = news.about.clone() {
-        let (about, what) = kind_of(&thing);
-        return Nudge {
-            id: card(news.id),
-            about,
-            says: Says { everything, ..Says::from(from, "", what) },
-            open: Rc::new(move |cx| open_thing_from_afar(&thing, cx)),
-            or: None,
-        };
-    }
-    Nudge {
-        id: card(news.id),
-        about: About::Assistant,
-        // Its title says what it is about, so that is not only a name.
-        says: Says { everything, ..Says::from(HomeAssistant::name(cx), "", "New message") },
-        open: Rc::new(move |cx| match chat {
-            Some(chat) => page::show(chat, cx),
-            None => page::begin(None, cx),
-        }),
-        or: None,
-    }
 }
 
 /// What came while nothing on this computer listened. `known` is what it has heard of since the app started, and
@@ -144,7 +123,7 @@ impl Assistant {
             this.update(cx, |this, cx| {
                 let unseen = this.news.iter().filter(|news| missed.contains(&news.id) && !news.read);
                 let unseen = unseen.filter(|news| !this.is_news_seen(news, cx));
-                let all: Vec<_> = unseen.map(|news| about(news, cx)).collect();
+                let all: Vec<_> = unseen.map(|news| this.nudge_about(news, cx)).collect();
                 cx.defer(move |cx| nudge_all(all, cx));
             })
         })
@@ -171,7 +150,7 @@ impl Assistant {
         let (id, chat) = (news.id, news.conversation);
         let is_seen = self.is_news_seen(&news, cx);
         if !is_seen {
-            let shown = about(&news, cx);
+            let shown = self.nudge_about(&news, cx);
             cx.defer(move |cx| nudge(shown, cx));
         }
         let mut all = std::mem::take(&mut self.news);
@@ -181,6 +160,49 @@ impl Assistant {
         if let Some(chat) = chat.filter(|_| is_seen) {
             self.read_about(chat, cx);
         }
+    }
+
+    fn nudge_about(&self, news: &Notification, cx: &App) -> Nudge {
+        // Its title says what it is about, so that is not only a name.
+        let everything = line(news.title.clone(), beginning(&news.text));
+        if let Some(CameFrom { thing, from }) = news.about.clone() {
+            let (about, what) = kind_of(&thing);
+            return Nudge {
+                id: card(news.id),
+                about,
+                says: Says { everything, ..Says::from(from, "", what) },
+                open: Rc::new(move |cx| open_thing_from_afar(&thing, cx)),
+                or: None,
+            };
+        }
+        self.nudge_with(card(news.id), news.conversation, everything, cx)
+    }
+
+    /// Somebody has closed this chat so recently that the hub thinks they still see it, and says nothing.
+    pub(crate) fn nudge_about_chat(&self, chat: Uuid, cx: &mut Context<Self>) {
+        let title = self.title_of(chat).unwrap_or_else(|| HomeAssistant::name(cx));
+        let shown = self.nudge_with(chat_card(chat), Some(chat), line(title, self.what_is_new_in(Some(chat))), cx);
+        cx.defer(move |cx| nudge(shown, cx));
+    }
+
+    fn nudge_with(&self, id: SharedString, about: Option<Uuid>, everything: Line, cx: &App) -> Nudge {
+        Nudge {
+            id,
+            about: About::Assistant,
+            says: Says { everything, ..Says::from(HomeAssistant::name(cx), "", self.what_is_new_in(about)) },
+            open: Rc::new(move |cx| match about {
+                Some(about) => page::show(about, cx),
+                None => page::begin(None, cx),
+            }),
+            or: None,
+        }
+    }
+
+    /// Whoever reads nothing else should still know that the AI cannot go on without them.
+    fn what_is_new_in(&self, chat: Option<Uuid>) -> &'static str {
+        let chat = chat.and_then(|id| self.conversation(id));
+        let asks = chat.is_some_and(|chat| chat.state == ConversationState::Waiting);
+        if asks { "New question" } else { "New message" }
     }
 
     fn is_news_seen(&self, news: &Notification, cx: &App) -> bool {
@@ -217,6 +239,7 @@ impl Assistant {
 
     /// Whoever sees the conversation has seen what was said about it.
     pub(crate) fn read_about(&mut self, conversation: Uuid, cx: &mut Context<Self>) {
+        cx.defer(move |cx| take_back(&chat_card(conversation), cx));
         let about = self.news.iter().filter(|news| !news.read && news.conversation == Some(conversation));
         self.read(about.map(|news| news.id).collect(), cx);
     }

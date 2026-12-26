@@ -186,16 +186,22 @@ impl Assistant {
 
     /// Puts a conversation where it belongs by its time.
     pub(crate) fn put(&mut self, conversation: Conversation, cx: &mut Context<Self>) {
-        let is_seen = self.is_seen(InView::Chat(conversation.id), cx);
+        let about = conversation.id;
+        let is_seen = self.is_seen(InView::Chat(about), cx);
         let Loaded::Ready(all) = &mut self.conversations else { return };
         let before = all.iter().position(|other| other.id == conversation.id).map(|at| all.remove(at).state);
-        let is_done = before == Some(ConversationState::Working)
-            && matches!(conversation.state, ConversationState::Idle | ConversationState::Failed);
-        if is_done && !is_seen && conversation.kind == ConversationKind::Chat {
+        let is_news = before == Some(ConversationState::Working)
+            && conversation.state != ConversationState::Working
+            && !is_seen
+            && conversation.kind == ConversationKind::Chat;
+        if is_news && conversation.state != ConversationState::Waiting {
             self.unseen.insert(conversation.id);
         }
         let place = all.partition_point(|other| other.updated_at > conversation.updated_at);
         all.insert(place, conversation);
+        if let Some(chat) = self.looked_at.filter(|id| is_news && *id == about) {
+            self.nudge_about_chat(chat, cx);
+        }
         cx.notify();
     }
 
