@@ -15,6 +15,7 @@ Release notes that the app shows for a new version, newest first. Every version 
 - Large documents and data files: the assistant reads the beginning and an outline first, then opens the parts it needs.
 - Word and PowerPoint files from before 2007 and RTF files can be searched, and the assistant can read them.
 - One list of everything you've told the assistant, under Instructions in the wiki. If an instruction needs a scheduled task or a mail rule, it's set up automatically and shown below the instruction. Delete one, and the other is deleted too. You can undo that in Activity.
+- Restore what you deleted: files, photos, albums, and labels, rules and templates in Mail are now in Activity too, with Undo for 30 days. If other homes could see it, they can see it again.
 - Your own relay: remote access no longer has to depend on free public relays, which are meant for testing. Settings > Your home shows how to turn a small rented server into a relay that only your home can use.
 - The assistant does more with posts, notes and comments at home. It saves facts in the wiki, adds what someone has to do to that person's to-do list, and suggests the rest, such as an event for the calendar, a new contact or an item for the shopping list. Everything it did is shown below the post, and you can undo it there.
 - Signing in to a website again takes fewer steps: your hub repeats them, so you only enter a password or code, approve in your app or use a passkey.

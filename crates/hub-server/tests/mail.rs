@@ -710,15 +710,23 @@ async fn labels_show_everywhere_if_the_service_knows_them() {
     letters(&service, "[Gmail]/All Mail", 1).await;
     emil.change_mail(vec![id], Change::Label { label: label.id, on: true }).await.unwrap();
     letters(&service, "Barna", 1).await;
-    emil.remove_mail_label(label.id).await.unwrap();
-    let there = service.clone();
-    within("the label to go", move || {
-        let is_gone = there.letters(EMIL, "Barna").is_empty();
-        Box::pin(async move { is_gone.then_some(()) })
-    })
-    .await;
+    let gone = emil.remove_mail_label(label.id).await.unwrap().change;
+    letters(&service, "Barna", 0).await;
     assert!(threads(&emil, INBOX, |_| true).await[0].labels.is_empty());
     assert_eq!(emil.mail_labels().await.unwrap().len(), 1);
+    // Restoring it puts it back on what had it, also at the service, and that does not take it away again.
+    let deleted = emil.change(gone).await.unwrap();
+    assert_eq!((&*deleted.things[0].kind, &*deleted.things[0].name), ("label", "Barna"));
+    emil.undo_change(gone).await.unwrap();
+    letters(&service, "Barna", 1).await;
+    assert_eq!(threads(&emil, Place::Label(label.id), |_| true).await[0].labels, [label.id]);
+    let back = emil.mail_labels().await.unwrap().into_iter().find(|one| one.id == label.id).unwrap();
+    assert_eq!((back.name.as_str(), back.color.as_str()), ("Barna", "#c94f7c"));
+    // Not if there is another one with that name by now.
+    emil.redo_change(gone).await.unwrap();
+    letters(&service, "Barna", 0).await;
+    emil.add_mail_label(&new_label("barna")).await.unwrap();
+    assert_eq!(refusal(emil.undo_change(gone).await.unwrap_err()), ProblemCode::Refused);
     hub.running.stop().await.unwrap();
 }
 
@@ -912,8 +920,12 @@ async fn rules_count_from_the_moment_mail_arrives() {
     let refused = emil.add_mail_rule(&NewRule { details: judged, also_old: false, task: None }).await.unwrap_err();
     assert_eq!(refusal(refused), ProblemCode::NotAllowed);
     assert_eq!(anna.mail_rules().await.unwrap(), []);
-    emil.remove_mail_rule(rule.id).await.unwrap();
+    let known = emil.mail_rules().await.unwrap();
+    let gone = emil.remove_mail_rule(rule.id).await.unwrap().change;
     assert_eq!(emil.mail_rules().await.unwrap().len(), 1);
+    emil.undo_change(gone).await.unwrap();
+    assert_eq!(emil.mail_rules().await.unwrap(), known);
+    assert!(anna.change(gone).await.is_err());
     hub.running.stop().await.unwrap();
 }
 
