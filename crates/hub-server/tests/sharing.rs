@@ -406,6 +406,7 @@ async fn a_folder_of_one_home_is_open_to_another() {
             modified_at: None,
             replaces: Some(Replaces { file: file.id, content: was.into() }),
             history: None,
+            unsorted: false,
         };
         let mut file = tempfile::tempfile().unwrap();
         std::io::Write::write_all(&mut file, content).unwrap();

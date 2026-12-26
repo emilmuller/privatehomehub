@@ -353,7 +353,7 @@ pub async fn sum_up(account: &Account, talk: &Talk, last_words: &str) -> anyhow:
 /// That work is over.
 pub async fn finished(account: &Account, talk: &Talk) -> anyhow::Result<()> {
     if talk.source.is_some() {
-        handling::finished(account, talk.shown.id, None).await?;
+        handling::finished(account, talk, None).await?;
     }
     account.emit(AiEvent::SchedulesChanged);
     Ok(())

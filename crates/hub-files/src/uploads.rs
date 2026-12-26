@@ -11,6 +11,7 @@ use crate::{
     Files, FilesError, Result, Viewer,
     items::{add_blob, blob_id, clean_file_name, kind_name},
     previews::PDF,
+    unsorted,
 };
 
 /// Marks an upload as in use until dropped.
@@ -89,6 +90,7 @@ impl Files {
             modified_at: None,
             replaces: None,
             history: None,
+            unsorted: false,
         };
         match self.begin_upload(viewer, new).await? {
             UploadState::Send { upload, offset } => {
@@ -156,7 +158,13 @@ impl Files {
             .await?;
         }
         self.remember(&mut tx, viewer, new, id).await?;
+        if new.unsorted {
+            unsorted::mark(&mut tx, id, viewer.user).await?;
+        }
         tx.commit().await?;
+        if new.unsorted {
+            self.0.new_unsorted.notify_one();
+        }
         self.0.new_pictures.notify_one();
         self.home_changed();
         self.file(viewer, id).await.map(Some)
@@ -375,6 +383,10 @@ impl Files {
             sqlx::query("select comes_from_outside(array[$1])").bind(item).execute(&mut *tx).await?;
         }
         self.remember(&mut tx, viewer, &request, item).await?;
+        let is_unsorted = request.unsorted && instead_of.is_none();
+        if is_unsorted {
+            unsorted::mark(&mut tx, item, viewer.user).await?;
+        }
         sqlx::query("delete from uploads where id = $1").bind(id).execute(&mut *tx).await?;
         tx.commit().await?;
 
@@ -382,6 +394,9 @@ impl Files {
             self.0.store.delete(&stored.id).await?;
         }
         viewer.touched(item, audience, if instead_of.is_some() { Touch::Changed } else { Touch::Added });
+        if is_unsorted {
+            self.0.new_unsorted.notify_one();
+        }
         self.0.new_pictures.notify_one();
         self.home_changed();
         Ok(item)

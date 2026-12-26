@@ -444,6 +444,7 @@ impl Import {
             modified_at: named_after(name).or(entry.changed_at),
             replaces: None,
             history,
+            unsorted: false,
         };
         // It may have been on its way when the app was closed.
         let sending = short(&[&key, &serde_json::to_string(&new).expect("plain data")]);

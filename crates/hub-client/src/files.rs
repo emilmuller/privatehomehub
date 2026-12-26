@@ -222,6 +222,7 @@ impl Session {
             modified_at: None,
             replaces,
             history: None,
+            unsorted: false,
         };
         let content = Bytes::from(content);
         let mut state = self.begin_upload(&new).await?;

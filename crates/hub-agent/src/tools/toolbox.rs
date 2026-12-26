@@ -11,7 +11,7 @@
 use std::collections::HashSet;
 
 use hub_ai::ToolDefinition;
-use hub_protocol::ai::ConversationKind;
+use hub_protocol::{ai::ConversationKind, wiki::Topic};
 
 use super::{
     ASK_WHO_SEES, Failure, Job, Kit, OPEN, Output, Tool, Work, ask, browser, carry, computer, data, delegate, element,
@@ -45,8 +45,11 @@ impl Group {
             talk.shown.task.is_none() && matches!(talk.shown.kind, ConversationKind::Idea | ConversationKind::Task);
         let was_used = |tool: &&str| talk.used.iter().any(|one| one == tool);
         talk.is_run() && (self.kinds.iter().any(is_about) || self.tools.iter().any(was_used))
-            // Most of what comes in belongs into one of these.
-            || talk.source.is_some() && [EVENTS, FILES, WIKI].contains(&self.name)
+            // Most of what comes in belongs into one of these. What somebody uploads is only put away.
+            || talk.source.as_ref().is_some_and(|topic| match *topic == Topic::files() {
+                true => self.name == FILES,
+                false => [EVENTS, FILES, WIKI].contains(&self.name),
+            })
             || self.name == DATA && is_idea
             // Setting up a task means changing it.
             || self.name == TASKS && talk.shown.task.is_some() && !talk.is_run()

@@ -23,7 +23,7 @@ use super::{
     reading::{self, about, viewer},
     sharing,
 };
-use crate::{account::WorksFor, backs::Back, clock, groups::Names, recorder, secrecy::Secrecy};
+use crate::{account::WorksFor, backs::Back, clock, filing, groups::Names, recorder, secrecy::Secrecy};
 
 const MOST: usize = 200;
 /// More files than that are only counted.
@@ -418,6 +418,8 @@ enum FileChange {
     BringBack,
     /// Makes an empty folder at a path. Moving something to a path makes the folders by itself.
     CreateFolder,
+    /// Only says in about what a file is.
+    Describe,
 }
 
 /// One change to some files.
@@ -441,6 +443,9 @@ pub struct FileStep {
     /// Who sees it there. Left out, it stays with those who see it now. A new folder at the top needs it.
     #[serde(default)]
     place: Option<Place>,
+    /// What one file is, in one sentence. People see it with the file and find the file by it. Works with every change.
+    #[serde(default)]
+    about: Option<String>,
 }
 
 impl FileStep {
@@ -477,6 +482,7 @@ impl FileStep {
             FileChange::Trash => format!("Moving {files} to the trash"),
             FileChange::BringBack => format!("Restoring {files}"),
             FileChange::CreateFolder => format!("Creating the folder {}", name()),
+            FileChange::Describe => "Adding a description to a file".into(),
         }
     }
 }
@@ -565,6 +571,7 @@ struct Tally {
     copied: usize,
     trashed: usize,
     restored: usize,
+    described: usize,
     changed: Vec<File>,
     failed: Vec<String>,
 }
@@ -578,6 +585,7 @@ impl Tally {
             (self.copied, "copied"),
             (self.trashed, "in the trash now"),
             (self.restored, "restored"),
+            (self.described, "described"),
         ];
         let folders = (folders > 0).then(|| format!("{} created", many(folders, "folder")));
         let counts = counts.iter().filter(|(count, _)| *count > 0).map(|(count, what)| format!("{count} {what}"));
@@ -615,6 +623,17 @@ impl Files<'_> {
         self.work.can_go_back(back, vec![told]).await?;
         self.tally.renamed += 1;
         Ok(renamed)
+    }
+
+    async fn describe(&mut self, file: File, about: &str) -> Result<File, Failure> {
+        let change = ChangeFile { about: Some(about.into()), ..ChangeFile::default() };
+        let described = self.work.account.hub.files.change(self.viewer, file.id, change).await?;
+        let before = (!file.about.is_empty()).then(|| Said::from(&*file.about));
+        let told = Self::thing(How::Changed, &described).with("Description", before, Said::from(&*described.about));
+        let back = Back::DescribeFile { id: file.id, about: file.about, now: described.about.clone() };
+        self.work.can_go_back(back, vec![told]).await?;
+        self.tally.described += 1;
+        Ok(described)
     }
 
     /// Where a step takes this file.
@@ -682,6 +701,10 @@ impl Files<'_> {
                 back
             }
             FileChange::CreateFolder => file,
+            FileChange::Describe => {
+                needed(step.about.as_ref(), "about")?;
+                file
+            }
         })
     }
 
@@ -705,11 +728,17 @@ impl Files<'_> {
         if step.ids.is_empty() {
             return Err(Failure("Say which ones, by their ids".into()));
         }
-        if step.name.is_some() && step.ids.len() > 1 {
-            return Err(Failure("Give names one at a time".into()));
+        if (step.name.is_some() || step.about.is_some()) && step.ids.len() > 1 {
+            return Err(Failure("Give name and about to one file at a time".into()));
         }
         for id in &step.ids {
-            match self.change(step, spot, *id).await {
+            let mut changed = self.change(step, spot, *id).await;
+            if let Ok(file) = &changed
+                && let Some(about) = step.about.as_deref().filter(|about| *about != file.about)
+            {
+                changed = self.describe(file.clone(), about).await;
+            }
+            match changed {
                 Ok(file) => self.tally.changed.push(file),
                 Err(Failure(why)) => self.tally.failed.push(format!("{id}: {why}")),
             }
@@ -726,7 +755,9 @@ pub async fn changes_only_what_is_new(work: &Work, input: &serde_json::Value) ->
     let ids: Vec<Uuid> =
         input.changes.iter().filter(|step| !leaves_them(step)).flat_map(|step| &step.ids).copied().collect();
     let touched = those(work, &viewer(work).await?, &ids).await;
-    let is_new = |file: &File| file.added_at >= work.talk.shown.created_at;
+    // What somebody uploaded to have it put away is as new, however long that is ago.
+    let theirs = filing::of(&work.account, work.talk.shown.id).await?;
+    let is_new = |file: &File| file.added_at >= work.talk.shown.created_at || theirs.contains(&file.id);
     Ok(touched.len() == ids.len() && touched.iter().all(is_new))
 }
 

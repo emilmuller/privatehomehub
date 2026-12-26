@@ -80,7 +80,7 @@ macro_rules! findable {
                         case when i.kind = 'enclosed' then null else up.name end as folder,
                         case when i.kind = 'enclosed' then up.name end as document,
                         case when i.kind = 'enclosed' then up.mime end as document_mime,
-                        e.pages, e.under, e.about,
+                        e.pages, e.under, coalesce(e.about, nullif(i.about, '')) as about,
                         array(select g.name from tags g where g.item = i.id order by g.name) as people,
                         array(select a.name from album_items ai join albums a on a.id = ai.album
                               where ai.item = i.id and a.audience = i.audience order by a.name) as albums,
@@ -236,7 +236,7 @@ fn thing(row: Row, home: Option<String>, pages: Vec<Part>) -> Thing {
     };
     // What somebody calls it. Without that, the title only says what kind of thing it is.
     let name = match kind {
-        "picture" | "video" if is_enclosed && !about.is_empty() => Some(about),
+        "picture" | "video" if is_enclosed && !about.is_empty() => Some(about.clone()),
         "picture" => None,
         "photo" | "video" if is_from_a_camera(&row.name) => None,
         _ => Some(row.name),
@@ -255,6 +255,8 @@ fn thing(row: Row, home: Option<String>, pages: Vec<Part>) -> Thing {
     let mut within = row.albums;
     within.extend(place.into_iter().chain(row.folder).chain(home));
     let mut lines = vec![row.people.join(", "), row.location.unwrap_or_default(), row.under.unwrap_or_default()];
+    // Of a picture in a document, that is the title.
+    lines.insert(0, if is_enclosed { String::new() } else { about });
     lines.retain(|line| !line.is_empty());
     let mut parts = Vec::new();
     if only_words || !lines.is_empty() {

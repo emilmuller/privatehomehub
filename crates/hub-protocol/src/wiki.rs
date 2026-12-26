@@ -66,6 +66,7 @@ pub struct Topic {
 }
 
 const MAIL: &str = "mail";
+const FILES: &str = "files";
 const PROJECT: &str = "project";
 const TABLE: &str = "table";
 const SITE: &str = "site";
@@ -91,6 +92,11 @@ impl Topic {
     /// Everything that people at home write for everyone there.
     pub fn posts() -> Self {
         Self { part: POSTS.into(), thing: None }
+    }
+
+    /// All that people upload without saying where it belongs.
+    pub fn files() -> Self {
+        Self::all(FILES)
     }
 
     pub fn project(id: Uuid) -> Self {

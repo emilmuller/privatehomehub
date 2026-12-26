@@ -416,6 +416,7 @@ impl Drive {
         let to = self.destination(folder);
         let new = NewUpload {
             history: None,
+            unsorted: false,
             space: to.space,
             parent: to.parent,
             name: match &old {

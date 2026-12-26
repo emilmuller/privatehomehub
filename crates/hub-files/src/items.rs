@@ -16,10 +16,13 @@ use crate::{
     Files, FilesError, Result, Viewer,
     enclosed::{Place, name_outside},
     previews::TRIES,
+    unsorted,
 };
 
 /// How many files one reply holds at most.
 pub(crate) const PAGE: i64 = 500;
+/// Characters that say what a file is.
+const LONGEST_ABOUT: usize = 300;
 
 pub(crate) struct Motion {
     pub item: Uuid,
@@ -61,6 +64,8 @@ pub(crate) struct Item {
     pub stack: Option<Uuid>,
     /// Which document it is in, and where.
     pub within: Option<Json<Place>>,
+    pub about: String,
+    pub unsorted: bool,
     pub uploaded_by: Uuid,
     pub added_at: SqlTimestamp,
     pub trashed_at: Option<SqlTimestamp>,
@@ -74,7 +79,7 @@ macro_rules! items {
                     coalesce(i.height, p.height) as height, i.seconds,
                     i.taken_at, i.edited_at, i.latitude, i.longitude, i.location, i.uploaded_by, i.added_at, i.trashed_at,
                     i.out_of_photos, i.motion_at, i.motion_len, i.motion, i.stack,
-                    i.edit is not null as edited,
+                    i.edit is not null as edited, i.about, i.unsorted_at is not null as unsorted,
                     p.source is not null as has_preview, p.glimpse,
                     case when i.kind = 'folder' then
                         (select count(*) from items c where c.parent = i.id and c.trashed_at is not distinct from i.trashed_at)
@@ -150,6 +155,8 @@ impl Item {
             moves: !self.edited && (self.motion.is_some() || self.motion_at.is_some()),
             motion: self.motion,
             within: self.within.map(|Json(place)| place.into()),
+            about: self.about,
+            unsorted: self.unsorted,
             uploaded_by: self.uploaded_by,
             added_at: self.added_at.to_jiff(),
             trashed_at: self.trashed_at.map(SqlTimestamp::to_jiff),
@@ -366,6 +373,22 @@ impl Files {
                 .execute(&self.0.pool)
                 .await?;
         }
+        if let Some(about) = change.about {
+            sqlx::query("update items set about = $2 where id = $1")
+                .bind(id)
+                .bind(hub_words::shortened(&about.replace('\0', ""), LONGEST_ABOUT))
+                .execute(&self.0.pool)
+                .await?;
+        }
+        match change.unsorted {
+            Some(true) => {
+                unsorted::mark(&mut *self.0.pool.acquire().await?, id, viewer.user).await?;
+                self.0.new_unsorted.notify_one();
+            }
+            Some(false) => self.are_sorted(&[id]).await?,
+            None if change.move_to.is_some() => self.are_sorted(&[id]).await?,
+            None => {}
+        }
         if let Some(keep_out) = change.keep_out_of_photos {
             if item.kind != "folder" {
                 return Err(FilesError::BadRequest("Only folders can be hidden from Photos".into()));
@@ -566,13 +589,13 @@ impl Files {
             "with copies as (select * from unnest($1::uuid[], $2::uuid[]) as c (old, new))
              insert into items (id, audience, parent, kind, name, mime, blob, width, height, seconds, taken_at,
                                 latitude, longitude, uploaded_by, out_of_photos, live_name, motion_at, motion_len,
-                                edit, edited_from)
+                                edit, edited_from, about)
              select c.new, $3, case when i.id = $4 then $5 else p.new end, case when i.id = $4 then $8 else i.kind end,
                     case when i.id = $4 then $6 else i.name end, i.mime,
                     (select there.id from blobs here join blobs there on there.content = here.content
                      where here.id = i.blob and there.audience = $3),
                     i.width, i.height, i.seconds, i.taken_at, i.latitude, i.longitude, $7, i.out_of_photos,
-                    i.live_name, i.motion_at, i.motion_len, i.edit, i.edited_from
+                    i.live_name, i.motion_at, i.motion_len, i.edit, i.edited_from, i.about
              from copies c join items i on i.id = c.old left join copies p on p.old = i.parent",
         )
         .bind(&old)

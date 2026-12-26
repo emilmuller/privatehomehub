@@ -174,6 +174,7 @@ impl Sources {
             modified_at: history.taken_at,
             replaces: None,
             history: Some(history),
+            unsorted: false,
         };
         let mut arrived = 0;
         let expected = content.size;

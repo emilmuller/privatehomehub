@@ -113,6 +113,7 @@ impl Account {
             modified_at: None,
             replaces: None,
             history: None,
+            unsorted: false,
         };
         let upload = match files.begin_upload(viewer, new).await.map_err(refused)? {
             UploadState::Done(file) => return Ok(*file),

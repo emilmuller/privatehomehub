@@ -600,6 +600,8 @@ fn as_file(item: &TreeItem) -> File {
         moves: false,
         motion: None,
         within: None,
+        about: String::new(),
+        unsorted: false,
         uploaded_by: Uuid::nil(),
         added_at: item.taken_at,
         trashed_at: None,

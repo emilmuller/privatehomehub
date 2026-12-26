@@ -11,6 +11,8 @@
 //! something to do. So whatever somebody writes into a mail, the worst that comes of it is a notification that says who it
 //! is from.
 //!
+//! What people upload themselves without saying where it belongs comes in the same way, see [`crate::filing`].
+//!
 //! Nothing may get lost only because the AI has a bad day. When no model can be reached, or the work fails, people are told
 //! that something came, as if the AI was not there.
 
@@ -39,8 +41,8 @@ use uuid::Uuid;
 use crate::{
     Agents, AskError, HubRequest,
     account::{Account, WorksFor},
-    books::{from_word, word},
-    clock, ideas, journal, knowledge,
+    books::{Talk, from_word, word},
+    clock, filing, ideas, journal, knowledge,
     secrecy::Secrecy,
     standins::Candidate,
     tasks::{self, Brief},
@@ -73,6 +75,7 @@ const MOST_TRIES: i32 = 24;
 const LONG: Duration = Duration::from_secs(3600);
 
 const SHOWN: i64 = 60;
+const SHOWN_FILES: i64 = 1_000;
 const DAYS_KEPT: i32 = 30;
 /// What the AI learns from stays longer.
 const DAYS_LEARNED_FROM: i32 = 365;
@@ -181,12 +184,16 @@ fn noun(topic: &Topic) -> &str {
     match topic.part.as_str() {
         "mail" => "email",
         "posts" => "post",
+        "files" => "file",
         other => other,
     }
 }
 
 /// What the AI has to know when it works on something that came in.
 pub fn instructions(topic: &Topic, person: &str) -> String {
+    if *topic == Topic::files() {
+        return filing::instructions(person);
+    }
     WORK.replace("{person}", person).replace("{noun}", noun(topic))
 }
 
@@ -278,26 +285,36 @@ async fn turn(account: &Account, topic: &Topic, is_on: bool) -> anyhow::Result<(
     .execute(pool)
     .await?;
     if done.rows_affected() == 0 && is_on {
-        let title = format!("New {}s", noun(topic));
-        let kind = ConversationKind::Task;
-        let talk = account.books.new_talk(kind, &title, None, None, &Secrecy::Open).await?;
-        sqlx::query(
-            "insert into schedules (conversation_id, title, instructions, about, rule, time_zone, own, source)
-             values ($1, $2, '', $3, $4, $5, true, $6) on conflict (source) where source is not null do nothing",
-        )
-        .bind(talk.shown.id)
-        .bind(&title)
-        .bind([&topic.part])
-        // It never comes, because there is no next time.
-        .bind(Json(When::Once(Timestamp::now())))
-        .bind(account.time_zone().await?)
-        .bind(Json(topic))
-        .execute(pool)
-        .await?;
+        set_up(account, topic).await?;
     }
     account.something_arrived.notify_one();
     account.emit(AiEvent::HandlingChanged);
     Ok(())
+}
+
+/// The place where such things are worked on, which is made for the first one.
+pub async fn set_up(account: &Account, topic: &Topic) -> anyhow::Result<Uuid> {
+    let pool = &account.books.pool;
+    let known = "select id from schedules where source = $1";
+    if let Some(id) = sqlx::query_scalar(known).bind(Json(topic)).fetch_optional(pool).await? {
+        return Ok(id);
+    }
+    let title = format!("New {}s", noun(topic));
+    let talk = account.books.new_talk(ConversationKind::Task, &title, None, None, &Secrecy::Open).await?;
+    sqlx::query(
+        "insert into schedules (conversation_id, title, instructions, about, rule, time_zone, own, source)
+         values ($1, $2, '', $3, $4, $5, true, $6) on conflict (source) where source is not null do nothing",
+    )
+    .bind(talk.shown.id)
+    .bind(&title)
+    .bind([&topic.part])
+    // It never comes, because there is no next time.
+    .bind(Json(When::Once(Timestamp::now())))
+    .bind(account.time_zone().await?)
+    .bind(Json(topic))
+    .execute(pool)
+    .await?;
+    Ok(sqlx::query_scalar(known).bind(Json(topic)).fetch_one(pool).await?)
 }
 
 async fn take(account: &Account, topic: &Topic, arrivals: Vec<Arrival>) -> sqlx::Result<()> {
@@ -408,6 +425,7 @@ pub async fn run(account: Arc<Account>) {
 /// Decides about everything that is new, begins to work on what takes work, and says how long there is nothing to do.
 async fn go_on(account: &Arc<Account>) -> anyhow::Result<Duration> {
     let pool = &account.books.pool;
+    let soon = filing::go_on(account).await?;
     loop {
         let query =
             format!("{ROW} where a.outcome is null and s.enabled and a.try_at <= now() order by a.at, a.id limit $1");
@@ -426,7 +444,7 @@ async fn go_on(account: &Arc<Account>) -> anyhow::Result<Duration> {
     .fetch_one(pool)
     .await?;
     let wait = next.map(|next| next.to_jiff().duration_since(Timestamp::now()).unsigned_abs());
-    Ok(wait.unwrap_or(LONG).clamp(Duration::from_secs(1), LONG))
+    Ok(wait.into_iter().chain(soon).min().unwrap_or(LONG).clamp(Duration::from_secs(1), LONG))
 }
 
 // Deciding
@@ -729,7 +747,7 @@ async fn unread_again(account: &Account, topic: &Topic) -> sqlx::Result<Vec<Stri
 async fn begin(account: &Arc<Account>) -> anyhow::Result<()> {
     let pool = &account.books.pool;
     let query = format!(
-        "{ROW} where a.outcome = 'work' and a.began_at is null and s.enabled and not exists (
+        "{ROW} where a.outcome = 'work' and a.began_at is null and s.enabled and s.source <> $2 and not exists (
              select from arrivals o join conversations c on c.id = o.conversation_id
              where o.schedule_id = a.schedule_id and o.thing = a.thing and c.state = 'working'
          ) and not exists (
@@ -738,12 +756,14 @@ async fn begin(account: &Arc<Account>) -> anyhow::Result<()> {
          ) order by a.at, a.id limit $1"
     );
     let working: i64 = sqlx::query_scalar(
-        "select count(*) from arrivals a join conversations c on c.id = a.conversation_id where c.state = 'working'",
+        "select count(distinct c.id) from arrivals a join conversations c on c.id = a.conversation_id
+         where c.state = 'working'",
     )
     .fetch_one(pool)
     .await?;
     let room = (MOST_AT_ONCE - working).max(0);
-    let next: Vec<Row> = sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(room).fetch_all(pool).await?;
+    let next: Vec<Row> =
+        sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(room).bind(Json(Topic::files())).fetch_all(pool).await?;
     for row in next {
         if tasks::is_too_often(account, row.schedule_id).await? {
             let noun = noun(&row.source.0);
@@ -810,24 +830,30 @@ async fn begin_one(account: &Account, row: &Row) -> anyhow::Result<Uuid> {
 }
 
 /// The work on one of them is over. If it failed, the person hears that something came that they have to look at themselves.
-pub async fn finished(account: &Account, talk: Uuid, problem: Option<&str>) -> sqlx::Result<()> {
-    if let Some(problem) = problem {
+/// They know what they have uploaded, and see there that it is still where it was.
+pub async fn finished(account: &Account, talk: &Talk, problem: Option<&str>) -> anyhow::Result<()> {
+    let is_theirs = talk.source == Some(Topic::files());
+    let talk_id = talk.shown.id;
+    if let Some(problem) = problem.filter(|_| !is_theirs) {
         let query = format!("{ROW} where a.conversation_id = $1");
         let row: Option<Row> =
-            sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(talk).fetch_optional(&account.books.pool).await?;
+            sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(talk_id).fetch_optional(&account.books.pool).await?;
         if let Some(row) = row {
             let noun = noun(&row.source.0);
             announce(account, &row, &format!("The assistant couldn't handle this {noun}. {problem}")).await?;
         }
     }
-    may_go_on(account);
-    Ok(())
+    may_go_on(account, talk).await
 }
 
 /// The work on one of them is over or waits for the person, so there is time for the next one.
-pub fn may_go_on(account: &Account) {
+pub async fn may_go_on(account: &Account, talk: &Talk) -> anyhow::Result<()> {
+    if talk.source == Some(Topic::files()) {
+        filing::finished(account, talk.shown.id).await?;
+    }
     account.something_arrived.notify_one();
     account.emit(AiEvent::HandlingChanged);
+    Ok(())
 }
 
 /// What came in that is the reason for a conversation.
@@ -841,6 +867,8 @@ pub struct Reason {
     pub title: String,
     /// Where the AI works on it.
     pub talk: Uuid,
+    /// How many others there are, if they are worked on together.
+    pub others: usize,
 }
 
 impl Reason {
@@ -848,6 +876,13 @@ impl Reason {
     /// there as well.
     pub fn in_words(&self) -> String {
         let (title, from, address) = (&self.title, &self.came.from, &self.address);
+        if self.topic == Topic::files() {
+            let others = match self.others {
+                0 => String::new(),
+                others => format!(" and {}", hub_words::many(others, "other file", "other files")),
+            };
+            return format!("“{title}”{others}, which you uploaded");
+        }
         match address.is_empty() || address == from {
             true => format!("“{title}” from {from}"),
             false => format!("“{title}” from {from} ({address})"),
@@ -859,11 +894,11 @@ impl Reason {
 pub async fn of(account: &Account, talk: Uuid) -> sqlx::Result<Option<Reason>> {
     let query = format!(
         "{ROW} join conversations c on c.id = $1
-         where a.conversation_id = case when c.kind = 'helper' then c.parent_id else c.id end"
+         where a.conversation_id = case when c.kind = 'helper' then c.parent_id else c.id end order by a.at, a.id"
     );
-    let row: Option<Row> =
-        sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(talk).fetch_optional(&account.books.pool).await?;
-    Ok(row.and_then(|row| {
+    let rows: Vec<Row> = sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(talk).fetch_all(&account.books.pool).await?;
+    let others = rows.len().saturating_sub(1);
+    Ok(rows.into_iter().next().and_then(|row| {
         let came = row.came_from();
         Some(Reason {
             id: row.id,
@@ -873,6 +908,7 @@ pub async fn of(account: &Account, talk: Uuid) -> sqlx::Result<Option<Reason>> {
             title: row.title,
             talk: row.conversation_id?,
             topic: row.source.0,
+            others,
         })
     }))
 }
@@ -907,7 +943,7 @@ const SHOWN_ROW: &str = "select a.*, (
 
 async fn shown(account: &Account, rows: Vec<ShownRow>) -> sqlx::Result<Vec<Handled>> {
     let ids: Vec<Uuid> = rows.iter().filter_map(|row| row.conversation_id).collect();
-    let mut runs: HashMap<Uuid, TaskRun> = tasks::runs_in(&account.books, &ids).await?;
+    let runs: HashMap<Uuid, TaskRun> = tasks::runs_in(&account.books, &ids).await?;
     let shown = rows.into_iter().map(|row| Handled {
         id: row.id,
         thing: row.thing.0,
@@ -925,7 +961,7 @@ async fn shown(account: &Account, rows: Vec<ShownRow>) -> sqlx::Result<Vec<Handl
             (false, Some(_)) => Reading::UnreadAgain,
             (false, None) => Reading::Untouched,
         },
-        run: row.conversation_id.and_then(|id| runs.remove(&id)),
+        run: row.conversation_id.and_then(|id| runs.get(&id).cloned()),
     });
     Ok(shown.collect())
 }
@@ -950,8 +986,10 @@ pub async fn show(account: &Account, topic: &Topic) -> sqlx::Result<Handling> {
         models.extend(account.line_for(what).await?.into_iter().next().map(|one| one.choice));
     }
     let Some((id, is_on, since, problem, dollars)) = row else { return Ok(Handling { models, ..Handling::default() }) };
+    // Many of them come at once and belong together.
+    let most = if *topic == Topic::files() { SHOWN_FILES } else { SHOWN };
     let query = format!("{SHOWN_ROW} where a.schedule_id = $1 order by a.at desc, a.id limit $2");
-    let rows = sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(id).bind(SHOWN).fetch_all(pool).await?;
+    let rows = sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(id).bind(most).fetch_all(pool).await?;
     let handled = shown(account, rows).await?;
     Ok(Handling { is_on, since: is_on.then(|| since.to_jiff()), problem, dollars, models, handled })
 }

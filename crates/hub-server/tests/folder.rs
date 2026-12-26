@@ -495,6 +495,7 @@ async fn like_any_other_folder_in_windows() {
         modified_at: None,
         replaces: Some(Replaces { file: old.id, content: old.content.clone().unwrap() }),
         history: None,
+        unsorted: false,
     };
     emil.send_file(&mut file, &new, |_| {}).await.unwrap();
     let other = root.join("other name.bin");

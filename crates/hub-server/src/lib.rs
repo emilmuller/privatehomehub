@@ -507,6 +507,7 @@ impl Hub {
         })
         .await?;
         wikis.add_topics(Arc::new(posts.clone()));
+        wikis.add_topics(Arc::new(agents.clone()));
         index.add(Arc::new(files.clone()));
         index.add(Arc::new(posts.clone()));
         let calls = messages.clone();
@@ -815,6 +816,12 @@ impl Hub {
         first_jobs.keep("Assistant", (agents.clone(), accounts), |(agents, accounts)| agents.resume(accounts));
         first_jobs.keep("Assistant", app.clone(), |app| tell_about_models(app.agents, app.vault));
         first_jobs.keep("Assistant", agents.clone(), Agents::listen_to_what_happens);
+        first_jobs.keep("Assistant", (agents.clone(), databases.vault.clone()), |(agents, vault)| {
+            agents.put_files_away(move || {
+                let vault = vault.clone();
+                Box::pin(async move { Ok(vault.owners().await?) })
+            })
+        });
         first_jobs.keep("Assistant", chat_ai.clone(), ChatAi::work);
         let mut jobs = Jobs::new(&crashes);
         jobs.keep("Storage and backup", backups, Backups::work);

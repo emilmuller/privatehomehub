@@ -133,6 +133,7 @@ async fn pictures_go_where_their_document_goes() {
         modified_at: None,
         replaces: Some(Replaces { file: manual.id, content: Bytes(blake3::hash(&content).as_bytes().to_vec()) }),
         history: None,
+        unsorted: false,
     };
     let UploadState::Send { upload, .. } = anna.begin_upload(&new).await.unwrap() else { panic!("it is new") };
     let path = device.path().join("changed.html");
