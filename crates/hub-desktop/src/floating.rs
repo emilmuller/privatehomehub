@@ -26,8 +26,8 @@ impl Global for Open {}
 pub enum Stand {
     /// Over the window of the app that is in front, or else on the screen that somebody works on.
     Over,
-    /// Where another one was, whose window had these bounds.
-    After(Bounds<Pixels>),
+    /// In place of the one of this kind, which goes as soon as the new one is there.
+    InPlaceOf(&'static str),
     /// Right above or below this, such as a place on the taskbar, wherever there is more room.
     At(Bounds<Pixels>),
 }
@@ -95,6 +95,9 @@ pub fn toggle_at<V: Render + 'static>(
             Ok((window, _)) => cx.update(|cx| {
                 cx.default_global::<Open>().0.insert(kind, window);
                 let _ = window.update(cx, |_, window, _| window.activate_window());
+                if let Stand::InPlaceOf(other) = stand {
+                    close_kind(other, cx);
+                }
             }),
             Err(error) => tracing::error!(%error, kind, "a small window could not be opened"),
         })
@@ -117,17 +120,18 @@ fn place(
     };
     let (mut origin, display, is_above) = match stand {
         Stand::Over => {
-            let over =
-                from.and_then(|from| from.update(cx, |_, window, cx| (window.bounds(), window.display(cx))).ok());
-            let (over, display) = match over {
-                Some((bounds, display)) => (Some(bounds), display),
-                None => (None, screen_in_use(cx)),
-            };
-            let over = over.unwrap_or_else(|| free(&display));
+            let (over, display) = bounds_of(from, cx).unwrap_or_else(|| {
+                let display = screen_in_use(cx);
+                (free(&display), display)
+            });
             let origin = point(over.center().x - whole.width / 2., over.top() + over.size.height * 0.14);
             (origin, display, false)
         }
-        Stand::After(other) => (point(other.center().x - whole.width / 2., other.top()), on(other, cx), false),
+        Stand::InPlaceOf(other) => {
+            let other = cx.default_global::<Open>().0.get(other).copied();
+            let Some((other, display)) = bounds_of(other, cx) else { return place(Stand::Over, whole, from, cx) };
+            (point(other.center().x - whole.width / 2., other.top()), display, false)
+        }
         Stand::At(place) => {
             let display = on(place, cx);
             // The shadow is part of the window, and may reach over the taskbar.
@@ -143,6 +147,14 @@ fn place(
     origin.x = origin.x.min(screen.right() - whole.width).max(screen.left());
     origin.y = origin.y.min(screen.bottom() - whole.height).max(screen.top());
     (origin, display, is_above)
+}
+
+/// Where a window is, and on which screen.
+fn bounds_of(
+    window: Option<AnyWindowHandle>,
+    cx: &mut App,
+) -> Option<(Bounds<Pixels>, Option<Rc<dyn PlatformDisplay>>)> {
+    window?.update(cx, |_, window, cx| (window.bounds(), window.display(cx))).ok()
 }
 
 /// Whether there is one of this kind. Its window may have been closed by what is in it.

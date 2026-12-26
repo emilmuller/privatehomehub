@@ -3,7 +3,7 @@
 
 use gpui_kit::base::input::Escape;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Bounds, Context, Entity, Pixels, Window, px, size};
+use gpui_kit::{App, Context, Entity, Window, px, size};
 use hub_app::Account;
 use hub_chat_ui::{PANEL, PANEL_RADIUS, Page, panel};
 use hub_ui::{Follows, Style};
@@ -29,10 +29,10 @@ pub fn open_at(stand: Stand, cx: &mut App) {
     show(stand, None, cx);
 }
 
-/// Answers this where the other small window was.
-pub fn answer(question: String, other: Bounds<Pixels>, cx: &mut App) {
+/// Answers this in place of the other small window that somebody asked it in.
+pub fn answer(question: String, other: &'static str, cx: &mut App) {
     floating::close_kind(KIND, cx);
-    show(Stand::After(other), Some(question), cx);
+    show(Stand::InPlaceOf(other), Some(question), cx);
 }
 
 fn show(stand: Stand, question: Option<String>, cx: &mut App) {

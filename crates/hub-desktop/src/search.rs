@@ -392,11 +392,11 @@ impl Finder {
             .into_iter()
             .flat_map(|Group { hits, question, .. }| hits.into_iter().map(move |hit| (hit, question.clone())));
         let Some((hit, question)) = hits.into_iter().nth(index) else { return };
-        let (from, here) = (self.from, window.bounds());
-        floating::close(SEARCH, window, cx);
         if let Some(question) = question {
-            return assistant_panel::answer(question, here, cx);
+            return assistant_panel::answer(question, SEARCH, cx);
         }
+        let from = self.from;
+        floating::close(SEARCH, window, cx);
         cx.defer(move |cx| {
             let is_open = from.is_some_and(|from| from.update(cx, |_, window, cx| (hit.open)(window, cx)).is_ok());
             // They searched from another program, or have closed the window since.

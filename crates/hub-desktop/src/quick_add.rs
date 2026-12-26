@@ -112,9 +112,7 @@ impl QuickAdd {
         match self.question(cx) {
             Some(question) => {
                 keep_half_written(KIND, "", cx);
-                let here = window.bounds();
-                floating::close(KIND, window, cx);
-                assistant_panel::answer(question, here, cx);
+                assistant_panel::answer(question, KIND, cx);
             }
             None => self.quick.update(cx, |quick, cx| quick.add(window, cx)),
         }

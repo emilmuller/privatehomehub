@@ -56,10 +56,10 @@ impl TaskbarField {
     }
 }
 
-/// How wide it is with words, without them, and how much air it leaves on both sides.
-const WIDE: f32 = 176.;
-const NARROW: f32 = 40.;
-const AIR: f32 = 10.;
+/// How wide it is with words, and how much air it leaves on both sides.
+const WIDE: (f32, f32) = (176., 10.);
+/// The same with only its icon. Whoever has the names of all windows on the taskbar has very little room there.
+const NARROW: (f32, f32) = (36., 4.);
 /// The same height as the search of Windows, on a taskbar that is high enough.
 const HEIGHT: f32 = 32.;
 
@@ -75,7 +75,7 @@ struct Room {
 /// of that. The field stays where it was `before` if it can, because it must not jump whenever a program opens.
 fn find_room(taken: &[(i32, i32)], scale: f32, before: Option<Room>) -> Option<Room> {
     let length = |length: f32| (length * scale).round() as i32;
-    let (wide, narrow, air) = (length(WIDE), length(NARROW), length(AIR));
+    let [wide, narrow] = [WIDE, NARROW].map(|(width, air)| (length(width), length(air)));
     let mut taken: Vec<_> = taken.iter().copied().filter(|(left, right)| left < right).collect();
     taken.sort_unstable();
     // What is between two things, and in front of the first one. Behind the last one is a click that shows the desktop.
@@ -84,16 +84,19 @@ fn find_room(taken: &[(i32, i32)], scale: f32, before: Option<Room>) -> Option<R
         gaps.push((end, left));
         end = end.max(right);
     }
-    let room = |(_, right): (i32, i32), width: i32| Room { left: right - air - width, width, is_wide: width == wide };
-    let fits = |(left, right): (i32, i32), width: i32| right - left >= width + 2 * air;
+    let room = |(_, right): (i32, i32), (width, air): (i32, i32)| {
+        let is_wide = (width, air) == wide;
+        Room { left: right - air - width, width, is_wide }
+    };
+    let fits = |(left, right): (i32, i32), (width, air): (i32, i32)| right - left >= width + 2 * air;
     let is_there = |&&(left, right): &&(i32, i32)| before.is_some_and(|b| b.left >= left && b.left + b.width <= right);
     let now = gaps.iter().find(is_there).copied();
     if let Some(gap) = now.filter(|gap| fits(*gap, wide)) {
         // Whoever opens and closes one program does not want to see it grow and shrink each time.
-        let is_plenty = before.is_some_and(|before| before.is_wide) || fits(gap, wide + 2 * narrow);
+        let is_plenty = before.is_some_and(|before| before.is_wide) || fits(gap, (wide.0 + 2 * narrow.0, wide.1));
         return Some(room(gap, if is_plenty { wide } else { narrow }));
     }
-    let first = |width: i32| gaps.iter().rev().find(|gap| fits(**gap, width)).map(|gap| room(*gap, width));
+    let first = |size: (i32, i32)| gaps.iter().rev().find(|gap| fits(**gap, size)).map(|gap| room(*gap, size));
     first(wide).or_else(|| first(narrow))
 }
 
@@ -187,9 +190,12 @@ mod tests {
         assert_eq!(room(&with(&[]), None), Some((1514, 176)));
         // With so many programs there is only room for its icon, unless there is more on the left.
         assert_eq!(room(&with(&[(1200, 1600)]), None), Some((514, 176)));
-        assert_eq!(room(&with(&[(0, 700), (1200, 1600)]), None), Some((1650, 40)));
-        assert_eq!(room(&with(&[(0, 1690)]), None), None);
+        assert_eq!(room(&with(&[(0, 700), (1200, 1600)]), None), Some((1660, 36)));
+        assert_eq!(room(&with(&[(0, 1660)]), None), None);
         assert_eq!(room(&[], None), None);
+        // 24 windows with their names, on a screen at 150 %.
+        let full = [(0, 3423), (3510, 3558), (3558, 3840)];
+        assert_eq!(find_room(&full, 1.5, None), Some(Room { left: 3450, width: 54, is_wide: false }));
     }
 
     #[test]
@@ -200,7 +206,7 @@ mod tests {
         let left = find_room(&with(&[(1200, 1600)]), 1., wide);
         assert_eq!(room(&with(&[(1200, 1500)]), left), Some((514, 176)));
         let small = find_room(&with(&[(0, 700), (1200, 1600)]), 1., wide);
-        assert_eq!(room(&with(&[(0, 700), (1200, 1500)]), small), Some((1650, 40)));
+        assert_eq!(room(&with(&[(0, 700), (1200, 1500)]), small), Some((1660, 36)));
         assert_eq!(room(&with(&[(0, 700), (1200, 1400)]), small), Some((1514, 176)));
     }
 
