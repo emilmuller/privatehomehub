@@ -14,6 +14,7 @@ use hub_client::{
         Talk, Who,
         background::{Background, Scene},
         calendar::{AgendaRequest, CalendarContent, CalendarDetails, Look, NewCalendar},
+        changes::{Change, How},
     },
 };
 use jiff::civil::{Date, date};
@@ -164,6 +165,59 @@ async fn photos_from_upload_to_trash() {
     anna.move_to_trash(again.id).await.unwrap();
     anna.erase(again.id).await.unwrap();
     assert_eq!(stored(), 0);
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn deleted_files_are_in_activity() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let folder = tempfile::tempdir().unwrap();
+    let mut photos = Vec::new();
+    for (seed, name) in [(1, "Beach.jpg"), (2, "Boat.jpg"), (3, "Birds.jpg")] {
+        let path = write(folder.path(), name, &photo(seed));
+        photos.push(emil.upload(&path, Audience::Home, None, |_| {}).await.unwrap().id);
+    }
+    let album = emil.create_album(&NewAlbum { space: Audience::Home, name: "Summer".into() }).await.unwrap();
+    for photo in &photos[1..] {
+        emil.add_to_album(album.id, *photo).await.unwrap();
+    }
+    let here = async |session: &Session| session.photos(None, None).await.unwrap().len();
+
+    // The app sends one request for each photo, and people see one line.
+    for photo in &photos[..2] {
+        emil.move_to_trash(*photo).await.unwrap();
+    }
+    let all = emil.recent_changes(None).await.unwrap().changes;
+    let names = |change: &Change| change.things.iter().map(|thing| thing.name.clone()).collect::<Vec<_>>();
+    assert_eq!((all.len(), names(&all[0])), (1, vec!["Boat.jpg".into(), "Beach.jpg".into()]));
+    assert!(all[0].things.iter().all(|thing| thing.how == How::Deleted && thing.kind == "photo") && all[0].can_undo);
+    // Nobody else hears who deleted what, but they see it in the trash.
+    assert_eq!(anna.recent_changes(None).await.unwrap().changes, []);
+    assert_eq!(refusal(anna.undo_change(all[0].id).await.unwrap_err()), ProblemCode::NotFound);
+    assert_eq!(anna.trash().await.unwrap().len(), 2);
+
+    let deleted = all[0].id;
+    emil.undo_change(deleted).await.unwrap();
+    assert_eq!((here(&anna).await, anna.trash().await.unwrap().len()), (3, 0));
+    assert!(emil.change(deleted).await.unwrap().undone.is_some());
+    emil.redo_change(deleted).await.unwrap();
+    assert_eq!((here(&anna).await, emil.recent_changes(None).await.unwrap().changes.len()), (1, 1));
+    // Somebody else may be faster, and what is deleted for good is not there any more.
+    anna.bring_back(photos[0]).await.unwrap();
+    emil.erase(photos[1]).await.unwrap();
+    let left = emil.change(deleted).await.unwrap();
+    assert_eq!((names(&left), left.undone.unwrap().by.unwrap().name), (vec!["Beach.jpg".into()], "Anna".into()));
+
+    // An album comes back with the photos that are still there. Those stay when it goes.
+    let gone = anna.delete_album(album.id).await.unwrap().unwrap().change;
+    assert_eq!((emil.albums().await.unwrap().len(), here(&emil).await), (0, 2));
+    assert_eq!(names(&anna.change(gone).await.unwrap()), ["Summer"]);
+    anna.undo_change(gone).await.unwrap();
+    let back = emil.albums().await.unwrap().remove(0);
+    assert_eq!((back.id, back.name.as_str(), back.count), (album.id, "Summer", 1));
+    anna.redo_change(gone).await.unwrap();
+    assert_eq!(emil.albums().await.unwrap(), []);
     hub.running.stop().await.unwrap();
 }
 

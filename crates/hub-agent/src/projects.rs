@@ -230,6 +230,7 @@ impl Account {
     pub(crate) async fn project_changed(self: &Arc<Self>, id: Uuid) -> Result<()> {
         self.show_conversations_of(id).await?;
         self.emit(AiEvent::ProjectsChanged);
+        self.show_changes();
         Ok(())
     }
 

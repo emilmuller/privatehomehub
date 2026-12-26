@@ -670,7 +670,7 @@ impl Files<'_> {
                 copy
             }
             FileChange::Trash => {
-                files.move_to_trash(viewer, id, None, true).await?;
+                files.move_to_trash_as_part(viewer, id).await?;
                 work.can_go_back(Back::FromTrash { id }, vec![Self::thing(How::Deleted, &file)]).await?;
                 self.tally.trashed += 1;
                 file
@@ -1063,7 +1063,11 @@ impl Job for ArrangePhotos {
             Arrangement::DeleteAlbum => {
                 let album = needed(input.album, "an album")?;
                 files.delete_album(viewer, album).await?;
-                "The album is deleted. All of its photos are still there.".into()
+                // The trash tells people about it.
+                work.can_go_back(Back::RestoreAlbum { id: album }, vec![]).await?;
+                "The album is deleted. All of its photos are still there, and the album can be restored in Activity for \
+                 30 days."
+                    .into()
             }
             Arrangement::TagPerson => {
                 let person = needed(input.person, "a person")?;

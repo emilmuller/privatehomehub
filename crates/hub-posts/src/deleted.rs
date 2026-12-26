@@ -4,8 +4,9 @@
 use futures::future::BoxFuture;
 use hub_changes::{Trash, Viewer, who_deletes};
 use hub_index::{Touch, gone};
+use hub_live::To;
 use hub_postgres::trash::{self, Thrown, Unwanted};
-use hub_protocol::Post;
+use hub_protocol::{Post, changes::CHANGES};
 use hub_talk::{COMMENT, Me, say_again, unsay_again};
 use jiff_sqlx::Timestamp as SqlTimestamp;
 use serde::{Deserialize, Serialize};
@@ -48,6 +49,7 @@ impl Posts {
         (self.0.tell)(News::TakenBack(id));
         gone(POSTS, id, (kind, &name), Some(shelf(circle)));
         self.0.entities_behind.notify_one();
+        self.0.live.tell(To::User(me.user), CHANGES);
         Ok(by.deed)
     }
 
@@ -70,6 +72,7 @@ impl Posts {
         // A note could have been on the wall for long enough in the meantime.
         self.wall_is_different();
         self.tell_again(me, post.id).await?;
+        self.0.live.tell(To::User(me.user), CHANGES);
         Ok(true)
     }
 
