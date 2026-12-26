@@ -8,7 +8,7 @@ use hub_client::{
     Error,
     protocol::{Audience, accounts::ConnectedAccount, calendar::*},
 };
-use hub_ui::{ActiveStyle, Icon, Notice, StyledText, Tone, high, motion::Rise};
+use hub_ui::{ActiveStyle, Icon, Notice, StyledText, Tone, high, motion::Appears};
 use uuid::Uuid;
 
 use crate::tint::Tint;
@@ -91,7 +91,7 @@ impl Which {
             )
             .child(div().flex_1().min_w_0().truncate().text_body(&style).child(calendar.name.clone()))
             .children(about.map(|about| div().flex_none().text_caption(&style).child(about)))
-            .rise(("found", index), index)
+            .appears(("found", index))
             .into_any_element()
     }
 }

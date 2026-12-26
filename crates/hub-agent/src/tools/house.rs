@@ -5,14 +5,15 @@ use std::time::Duration;
 use futures::{StreamExt, stream};
 use hub_protocol::{
     ai::Area,
+    changes::{ChangedThing, How, Said},
     house::{Command, Device},
 };
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::{Failure, Job, Output, Request, Sent, Work};
-use crate::{account::Account, unasked::Back};
+use super::{Failure, Job, Output, Request, Sent, Work, capital};
+use crate::{account::Account, backs::Back};
 
 pub const USE_DEVICES: &str = "use_devices";
 const AT_ONCE: usize = 8;
@@ -135,6 +136,16 @@ fn way_back(device: &Device, command: &Command) -> Option<Vec<Command>> {
     old.iter().all(is_possible).then_some(old)
 }
 
+/// Such as "On" or "Level 40", for people.
+fn in_words(command: &Command) -> Said {
+    let name = capital(&command.name.replace('_', " "));
+    match &command.to {
+        Value::Null => name.into(),
+        Value::String(value) => format!("{name} {value}").into(),
+        value => format!("{name} {value}").into(),
+    }
+}
+
 pub struct UseDevices;
 
 impl Job for UseDevices {
@@ -187,9 +198,14 @@ impl Job for UseDevices {
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
         let plugins = &work.account.hub.plugins;
         let plan = plan(&plugins.devices().await?, &input.orders)?;
-        for (device, command) in plan.iter().filter(|_| work.is_recorded()) {
+        for (device, command) in &plan {
             match way_back(device, command) {
-                Some(commands) => work.can_go_back(Back::Device { id: device.id, commands }).await?,
+                Some(commands) => {
+                    let (was, now) = (commands.first().map(in_words), in_words(command));
+                    let told =
+                        ChangedThing::new(How::Changed, "device", device.id, &*device.name).with("State", was, now);
+                    work.can_go_back(Back::Device { id: device.id, commands }, vec![told]).await?;
+                }
                 None if work.is_unasked() => {
                     let what = format!("“{}” cannot be undone for {}", command.name, device.name);
                     return Err(Failure(format!("{what}, so suggest it instead.")));

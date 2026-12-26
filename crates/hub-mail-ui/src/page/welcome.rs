@@ -54,7 +54,7 @@ impl Render for Welcome {
                             .child("Nobody else at home can see your mail, not even through the assistant."),
                     ),
                 )
-                .rise("welcome", 0),
+                .appears("welcome"),
         )
     }
 }

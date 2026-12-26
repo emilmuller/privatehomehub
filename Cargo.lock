@@ -7414,6 +7414,7 @@ dependencies = [
 name = "hub-changes"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "axum",
  "futures",
  "hub-dates",
@@ -8155,6 +8156,7 @@ dependencies = [
 name = "hub-icons"
 version = "0.1.0"
 dependencies = [
+ "hub-colors",
  "resvg",
 ]
 

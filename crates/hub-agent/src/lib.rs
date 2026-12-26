@@ -7,6 +7,7 @@
 mod account;
 mod allowed;
 mod answer;
+mod backs;
 mod begun;
 mod books;
 mod chat;
@@ -212,6 +213,10 @@ pub struct Shared {
     whereabouts: Whereabouts,
     post: Post,
     hands: deeds::Held,
+    /// Tells the apps what is new.
+    live: Live,
+    /// Deeds that somebody has undone since the hub was started. What is done after that belongs to another one.
+    undone: Mutex<HashSet<Uuid>>,
     stopping: AtomicBool,
 }
 
@@ -391,7 +396,6 @@ struct Inner {
     shared: Arc<Shared>,
     books: PerAccount<Books>,
     private_homes: PrivateHomes,
-    live: Live,
     accounts: Mutex<HashMap<Uuid, Arc<OnceCell<Arc<Account>>>>>,
     /// What the AI says in chats without being asked right then.
     spoken: broadcast::Sender<Spoken>,
@@ -434,13 +438,14 @@ impl Agents {
             whereabouts: Whereabouts::new(),
             post: Post::default(),
             hands: Default::default(),
+            live: setup.live,
+            undone: Mutex::default(),
             stopping: AtomicBool::new(false),
         };
         let agents = Self(Arc::new(Inner {
             shared: Arc::new(shared),
             books: setup.databases.each("chats"),
             private_homes: setup.private_homes,
-            live: setup.live,
             accounts: Mutex::default(),
             spoken: broadcast::channel(256).0,
             closing: broadcast::channel(1).0,
@@ -648,7 +653,7 @@ impl Agents {
             WorksFor::Person { person, .. } => Some(person),
             WorksFor::Chat(_) | WorksFor::Home | WorksFor::Group(_) => None,
         };
-        let news = self.0.live.listen(id, person);
+        let news = self.0.shared.live.listen(id, person);
         let groups = Groups::new(&works_for, self.0.shared.home.home.clone(), self.0.private_homes.clone());
         let own = person.map(|person| self.0.shared.own.open(id, person)).transpose()?;
         let account = Account::new(works_for, self.0.shared.clone(), books, private, groups, own, news);

@@ -1,16 +1,9 @@
 use std::rc::Rc;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    AnimationExt, App, ElementId, Hsla, Pixels, Role, SharedString, SpringAnimation, Toggled, Window, div, px,
-    transparent_black,
-};
+use gpui_kit::{App, ElementId, Hsla, Pixels, Role, SharedString, Toggled, Window, div, px};
 
-use crate::{
-    ActiveStyle, Cheer, Icon, cheer,
-    focus::KeyboardFocus,
-    motion::{GLIDE, blend},
-};
+use crate::{ActiveStyle, Cheer, Icon, cheer, focus::KeyboardFocus};
 
 type OnTick = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 
@@ -71,19 +64,11 @@ impl RenderOnce for Tick {
         let (line, room) = if size < px(20.) { (1.5, size * 0.3) } else { (1.6, size * 0.3) };
         let ticked = window.use_keyed_state((self.id.clone(), "ticked"), cx, |_, _| 0_usize);
         let times = if on { *ticked.read(cx) } else { 0 };
-        let fill = SpringAnimation::new(GLIDE).to(if on { 1.0_f32 } else { 0.0 });
-        let round = div().relative().flex().items_center().justify_center().size(size).rounded_full().with_spring(
-            "fill",
-            fill,
-            move |this, t: f32| {
-                let share = t.clamp(0., 1.);
-                this.border(px(line))
-                    .border_color(blend(edge, light, share))
-                    .bg(blend(transparent_black(), light, share))
-                    // The check grows a little further than it has to and comes back.
-                    .child(Icon::Check.size((size * 0.65 * t).max(px(0.))).text_color(ink))
-            },
-        );
+        let round = div().relative().flex().items_center().justify_center().size(size).rounded_full().border(px(line));
+        let round = match on {
+            true => round.border_color(light).bg(light).child(Icon::Check.size(size * 0.65).text_color(ink)),
+            false => round.border_color(edge),
+        };
         div()
             .id(self.id)
             .role(Role::CheckBox)
