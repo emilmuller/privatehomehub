@@ -56,7 +56,7 @@ let wanted = CommandLine.arguments.dropFirst().map { $0.lowercased() }
         say("  shown \(Camera.progress(pictures, since: began))")
         if let box = Camera.box(pictures, since: began) { say("  box \(box)") }
         say("  bright \(Camera.brightness(pictures, since: began))")
-        let times = times ?? Camera.changes(pictures, since: began, most: 20)
+        let times = times ?? Camera.changes(pictures, since: began, most: name.hasPrefix("flyout") ? 40 : 20)
         say("  pictures of \(times.map { "\(Int(($0 * 1000).rounded()))" }.joined(separator: " "))")
         if let strip = Camera.strip(pictures, since: began, times: times, width: wide) { say("  strip \(name): \(strip)") }
     }
@@ -218,6 +218,90 @@ final class Tree: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate {
         await step("popover \(name) opens", at: area, most: 60) { popover.show(relativeTo: button.bounds, of: button, preferredEdge: edge) }
         await step("popover \(name) gets larger", at: area, most: 60) { popover.contentSize = NSSize(width: 300, height: 180) }
         await step("popover \(name) closes", at: area, most: 60) { popover.performClose(nil) }
+    }
+    window.close()
+}
+
+/// Somebody clicks there.
+@MainActor func click(_ at: NSPoint) {
+    mouse(.leftMouseDown, at)
+    mouse(.leftMouseUp, at)
+}
+
+/// Something small with a field and a button, as an app has it below what opens it. With real clicks, more than once,
+/// because the first time is always slower, and with every picture in its full size.
+@MainActor final class Flyouts: NSObject, NSToolbarDelegate {
+    let popover = NSPopover()
+    let button = NSButton(title: "Add birthday", target: nil, action: nil)
+    let opens = NSToolbarItem(itemIdentifier: .init("opens"))
+    let menu = NSMenuToolbarItem(itemIdentifier: .init("menu"))
+
+    override init() {
+        super.init()
+        let content = NSViewController()
+        content.view = NSView(frame: NSRect(x: 0, y: 0, width: 264, height: 68))
+        let name = NSTextField(labelWithString: "Birthday")
+        name.frame = NSRect(x: 12, y: 40, width: 200, height: 18)
+        let field = NSTextField(frame: NSRect(x: 12, y: 10, width: 176, height: 26))
+        field.placeholderString = "3 May 2014"
+        field.bezelStyle = .roundedBezel
+        let save = NSButton(title: "Save", target: nil, action: nil)
+        save.frame = NSRect(x: 194, y: 8, width: 60, height: 30)
+        for part in [name, field, save] { content.view.addSubview(part) }
+        popover.contentViewController = content
+        popover.behavior = .transient
+        for (item, name, sign) in [(opens, "Opens", "plus"), (menu as NSToolbarItem, "Menu", "ellipsis")] {
+            item.label = name
+            item.image = NSImage(systemSymbolName: sign, accessibilityDescription: name)
+            item.isBordered = true
+        }
+        (button.target, button.action) = (self, #selector(below))
+        (opens.target, opens.action) = (self, #selector(fromBar))
+        let offers = NSMenu()
+        for name in ["Rename", "Copy", "Move", "Delete"] { offers.addItem(withTitle: name, action: #selector(nothing), keyEquivalent: "") }
+        menu.menu = offers
+    }
+
+    @objc func nothing() {}
+    @objc func below() { popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY) }
+    @objc func fromBar() { popover.show(relativeTo: opens) }
+
+    func toolbarAllowedItemIdentifiers(_: NSToolbar) -> [NSToolbarItem.Identifier] { toolbarDefaultItemIdentifiers(NSToolbar()) }
+    func toolbarDefaultItemIdentifiers(_: NSToolbar) -> [NSToolbarItem.Identifier] {
+        [.flexibleSpace, opens.itemIdentifier, .space, menu.itemIdentifier]
+    }
+    func toolbar(_: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier, willBeInsertedIntoToolbar _: Bool) -> NSToolbarItem? {
+        id == opens.itemIdentifier ? opens : menu
+    }
+}
+
+@MainActor func flyouts() async {
+    let window = makeWindow("Flyouts", NSSize(width: 640, height: 400))
+    let (bar, inside) = (NSToolbar(identifier: "flyouts"), Flyouts())
+    bar.delegate = inside
+    window.toolbar = bar
+    window.toolbarStyle = .unified
+    inside.button.frame = NSRect(x: 260, y: 300, width: 120, height: 30)
+    window.contentView!.addSubview(inside.button)
+    window.makeKeyAndOrderFront(nil)
+    await pause(1)
+    let away = NSPoint(x: window.frame.minX + 60, y: window.frame.minY + 60)
+    let from = middle(of: inside.button)
+    let below = NSRect(x: from.x - 170, y: from.y - 135, width: 340, height: 160)
+    for time in ["first", "second", "third"] {
+        await step("flyout opens, \(time)", at: below, wide: 340, most: 60) { click(from) }
+        await step("flyout closes, \(time)", at: below, wide: 340, most: 60) { click(away) }
+    }
+    let items = window.contentView!.superview!.views(named: "ToolbarItemViewer")
+    let top = NSRect(x: window.frame.maxX - 300, y: window.frame.maxY - 190, width: 320, height: 190)
+    let ends = items.map { middle(of: $0) }.filter { $0.x > window.frame.midX }.sorted { $0.x < $1.x }
+    say("\nthe bar has buttons at \(ends)")
+    guard let first = ends.first, let last = ends.last else { return }
+    for time in ["first", "second"] {
+        await step("flyout of the bar opens, \(time)", at: top, wide: 320, most: 60) { click(first) }
+        await step("flyout of the bar closes, \(time)", at: top, wide: 320, most: 60) { click(away) }
+        await step("flyout menu of the bar opens, \(time)", at: top, wide: 320, most: 60) { click(last) }
+        await step("flyout menu of the bar closes, \(time)", at: top, wide: 320, most: 60) { click(away) }
     }
     window.close()
 }
@@ -625,6 +709,7 @@ struct Gallery: View {
     say("reduce motion: \(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion), reduce transparency: \(NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency), usual duration: \(NSAnimationContext.current.duration)")
     await windows()
     await dialogs()
+    await flyouts()
     await menus()
     await controls()
     await lists()
