@@ -1,6 +1,10 @@
 //! What the family and each person know, in pages whose every line says where it is known from.
 
-use std::{fmt::Display, ops::Range};
+use std::{
+    fmt::{Display, Formatter},
+    ops::Range,
+    str::FromStr,
+};
 
 use jiff::{Timestamp, civil::Date};
 use serde::{Deserialize, Serialize};
@@ -23,10 +27,170 @@ pub struct WikiCard {
     pub changed_by: Option<String>,
     /// The AI has it in mind in every conversation.
     pub always: bool,
+    /// The page says what the AI should do, and when. Otherwise it says what is known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub applies_to: Option<AppliesTo>,
     /// How many lines there are.
     pub lines: u32,
     /// How many lines somebody has to decide about, because another one says something else.
     pub open: u32,
+}
+
+/// When the AI goes by the instructions on a page.
+///
+/// It is written as one word, which also works in an address.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(into = "String", try_from = "String")]
+pub enum AppliesTo {
+    /// Whatever it does.
+    Everything,
+    /// It knows the name of the page and what that is about, and reads the rest when it does something like that.
+    WhenItFits,
+    /// Only for this, and always then.
+    Topic(Topic),
+}
+
+/// Something that people can give instructions for, such as all mail or one project. It is written as one word, too.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(into = "String", try_from = "String")]
+pub struct Topic {
+    /// Such as `mail`.
+    pub part: String,
+    /// Which one, if only one is meant. All of them otherwise.
+    pub thing: Option<Uuid>,
+}
+
+const MAIL: &str = "mail";
+const PROJECT: &str = "project";
+const EVERYTHING: &str = "everything";
+const WHEN_IT_FITS: &str = "when_it_fits";
+
+impl Topic {
+    pub fn mail() -> Self {
+        Self { part: MAIL.into(), thing: None }
+    }
+
+    /// `id` is the one of the mailbox.
+    pub fn mail_account(id: Uuid) -> Self {
+        Self { part: MAIL.into(), thing: Some(id) }
+    }
+
+    pub fn project(id: Uuid) -> Self {
+        Self { part: PROJECT.into(), thing: Some(id) }
+    }
+
+    /// Whether the AI works in there, and has its instructions in front of it anyway.
+    pub fn is_a_place(&self) -> bool {
+        self.part == PROJECT
+    }
+
+    /// This one after everything that it is a part of, so what is said about all mail comes before what is said about one
+    /// account.
+    pub fn with_all_above(&self) -> Vec<Self> {
+        let whole = self.thing.map(|_| Self { part: self.part.clone(), thing: None });
+        whole.into_iter().chain([self.clone()]).collect()
+    }
+}
+
+impl Display for Topic {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        match self.thing {
+            Some(thing) => write!(f, "{}/{thing}", self.part),
+            None => f.write_str(&self.part),
+        }
+    }
+}
+
+impl Display for AppliesTo {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Everything => f.write_str(EVERYTHING),
+            Self::WhenItFits => f.write_str(WHEN_IT_FITS),
+            Self::Topic(topic) => topic.fmt(f),
+        }
+    }
+}
+
+impl From<Topic> for String {
+    fn from(topic: Topic) -> Self {
+        topic.to_string()
+    }
+}
+
+impl TryFrom<String> for Topic {
+    type Error = String;
+
+    fn try_from(word: String) -> Result<Self, String> {
+        match word.parse()? {
+            AppliesTo::Topic(topic) => Ok(topic),
+            _ => Err(format!("“{word}” is no topic")),
+        }
+    }
+}
+
+impl From<Topic> for AppliesTo {
+    fn from(topic: Topic) -> Self {
+        Self::Topic(topic)
+    }
+}
+
+impl From<AppliesTo> for String {
+    fn from(applies_to: AppliesTo) -> Self {
+        applies_to.to_string()
+    }
+}
+
+impl TryFrom<String> for AppliesTo {
+    type Error = String;
+
+    fn try_from(word: String) -> Result<Self, String> {
+        word.parse()
+    }
+}
+
+impl FromStr for AppliesTo {
+    type Err = String;
+
+    fn from_str(word: &str) -> Result<Self, String> {
+        let wrong = || format!("Nothing is called “{word}” that instructions can be for");
+        let (part, thing) = match word.split_once('/') {
+            Some((part, thing)) => (part, Some(thing.parse().map_err(|_| wrong())?)),
+            None => (word, None),
+        };
+        match (part, thing) {
+            (EVERYTHING, None) => Ok(Self::Everything),
+            (WHEN_IT_FITS, None) => Ok(Self::WhenItFits),
+            (EVERYTHING | WHEN_IT_FITS, Some(_)) => Err(wrong()),
+            _ if part.is_empty() || !part.bytes().all(|letter| letter.is_ascii_lowercase() || letter == b'_') => {
+                Err(wrong())
+            }
+            _ => Ok(Self::Topic(Topic { part: part.into(), thing })),
+        }
+    }
+}
+
+/// A topic that somebody can choose.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WikiTopic {
+    pub applies_to: AppliesTo,
+    /// Such as `Mail to emil@example.org`. A new page about it is called that.
+    pub name: String,
+}
+
+/// One thing that a person wants the AI to do from now on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewInstruction {
+    pub of: Audience,
+    pub applies_to: AppliesTo,
+    /// In their words.
+    pub text: String,
+}
+
+/// The line that says so.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Instruction {
+    pub page: Uuid,
+    pub line: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -203,6 +367,8 @@ pub struct SaveWikiPage {
     pub name: String,
     pub about: String,
     pub always: bool,
+    #[serde(default)]
+    pub applies_to: Option<AppliesTo>,
     /// What is new on it stays between the person and their AI, even when it works on something that others will see. That
     /// is only possible on a page of their own.
     pub private: bool,
@@ -288,4 +454,30 @@ pub struct WikiQuestion {
     pub question: String,
     pub page: Option<String>,
     pub at: Timestamp,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_instructions_are_for_is_one_word() {
+        let id = Uuid::from_u128(7);
+        for (applies_to, word) in [
+            (AppliesTo::Everything, "everything".to_owned()),
+            (AppliesTo::WhenItFits, "when_it_fits".to_owned()),
+            (Topic::mail().into(), "mail".to_owned()),
+            (Topic::mail_account(id).into(), format!("mail/{id}")),
+        ] {
+            assert_eq!(serde_json::to_value(&applies_to).unwrap(), word);
+            assert_eq!(word.parse(), Ok(applies_to));
+        }
+        for wrong in ["", "Mail", "mail/", "mail/7", "mail account", "everything/7"] {
+            assert!(wrong.parse::<AppliesTo>().is_err(), "{wrong}");
+        }
+        let topic: Topic = serde_json::from_str("\"mail\"").unwrap();
+        assert_eq!(topic, Topic::mail());
+        assert!(serde_json::from_str::<Topic>("\"everything\"").is_err());
+        assert_eq!(Topic::mail_account(id).with_all_above(), [Topic::mail(), Topic::mail_account(id)]);
+    }
 }

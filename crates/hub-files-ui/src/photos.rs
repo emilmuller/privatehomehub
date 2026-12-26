@@ -1628,7 +1628,7 @@ impl Photos {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let style = cx.style();
-        let portrait = self.face(id, &name, portrait, seen_by.is_none(), px(RING));
+        let portrait = self.face(id, &name, portrait, seen_by.is_none());
         let seen_by = seen_by.map(|audience| {
             let words = format!("Visible to: {}", seen_by_whom(audience, cx));
             div()

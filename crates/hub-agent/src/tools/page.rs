@@ -415,6 +415,7 @@ impl Job for WritePage {
             // One that is always in mind is found without.
             needs_folder: !input.always.unwrap_or(false) && account.chat().is_none(),
             always: input.always,
+            applies_to: None,
             about,
             steps,
             why: input.why,

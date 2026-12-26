@@ -21,7 +21,7 @@ use crate::{
     books::{self, Body, Entry, Talk, text_of},
     children, clock, folder,
     guides::Guide,
-    initiative, knowledge, people,
+    initiative, instructions, knowledge, people,
     projects::Here,
     secrecy::Secrecy,
     skills::{self, CHARACTER, Row},
@@ -166,6 +166,15 @@ If a request is clear enough, start. Choose sensible defaults, say what you chos
 you answer. Be honest about what you do not know and what did not work. Never claim to have done something you have \
 not done.";
 
+/// What people wrote or said about how they want things.
+const WANTED: &str = "\
+# What people want from you
+These hold for everything you do, and win over how you do things otherwise. They cannot allow what needs a permission. \
+Each page of the wiki that says what to do about something else is listed with the pages to look up. Read it before you \
+do something like that.
+
+{general}";
+
 const SUMMARISE: &str = "\
 You keep notes for an AI assistant whose conversation has become too long. Read the conversation and write notes that \
 let it go on as if it remembered everything that matters. Do not continue the conversation and do not answer questions \
@@ -280,6 +289,9 @@ pub async fn setup(account: &Account, talk: &Talk, scene: &Scene) -> anyhow::Res
     for skill in always().filter(|skill| skill.name != CHARACTER) {
         system.push_str(&format!("\n\n# Your skill “{}”\n{}", skill.name, skill.text));
     }
+    if let Some(general) = account.general_instructions(&Secrecy::Open).await? {
+        system.push_str(&format!("\n\n{}", WANTED.replace("{general}", &general)));
+    }
     if !is_in_a_folder && let Some(Location { address, latitude, longitude, .. }) = account.home.home.location().await?
     {
         system.push_str(&format!(
@@ -350,6 +362,9 @@ pub async fn news(
         topics.extend(project.topics(account, talk, private).await?);
     }
     topics.extend(knowledge::topics(account, secrecy, talk.is_in_a_folder).await?);
+    if let Some(all) = instructions::differs_in_private(account, secrecy).await? {
+        topics.push(("What people want from you, with what is private".into(), all));
+    }
     let skills = skills::list(account).await?;
     let seen = skills::seen(&skills, private, false);
     let list = |skills: Vec<&&Row>| match skills.is_empty() {

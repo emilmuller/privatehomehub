@@ -25,6 +25,7 @@ mod happenings;
 mod hidden;
 mod ideas;
 mod initiative;
+mod instructions;
 mod journal;
 mod knowledge;
 mod mcp;

@@ -62,7 +62,7 @@ pub fn draw<Open: Fn(Uuid, &mut App) + Clone + 'static>(
                             .rounded_full()
                             .border_2()
                             .border_color(if is_next { c.accent } else { gpui_kit::transparent_black() })
-                            .child(Avatar::new(name).of(id).size(px(34.)).travels()),
+                            .child(Avatar::new(name).of(id).size(px(34.))),
                     )
                     .child(
                         div()

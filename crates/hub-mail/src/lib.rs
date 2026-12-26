@@ -42,6 +42,7 @@ mod sort;
 mod store;
 mod sync;
 mod text;
+mod topics;
 mod typed;
 mod who;
 mod work;

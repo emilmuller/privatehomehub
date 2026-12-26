@@ -4,10 +4,10 @@
 use std::{cell::RefCell, collections::HashMap};
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, IntoElement, Pixels, Styled, div, size};
+use gpui_kit::{App, IntoElement, Pixels, Styled, div};
 use hub_app::HomePeople;
 use hub_client::protocol::wiki::WikiCard;
-use hub_ui::{ActiveStyle, Avatar, Icon, Picture, Travels, fitting_icon, travels};
+use hub_ui::{ActiveStyle, Avatar, Icon, Picture, fitting_icon};
 use uuid::Uuid;
 
 #[derive(Clone)]
@@ -48,13 +48,7 @@ impl Sign {
     }
 }
 
-/// For a list that stays where it is when the page opens.
+/// The sign of a page, for a list, for a card, and for the top of the page itself.
 pub fn sign(card: &WikiCard, size: Pixels, cx: &App) -> impl IntoElement + use<> {
     Sign::of(card, cx).draw(size, cx)
-}
-
-/// For a card, and for the top of the page that it opens.
-pub fn sign_that_travels(card: &WikiCard, long: Pixels, cx: &App) -> Travels {
-    let sign = Sign::of(card, cx);
-    travels(card.id, size(long, long), move |size, _, cx| sign.draw(size.width, cx))
 }
