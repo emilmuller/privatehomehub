@@ -109,7 +109,7 @@ impl Hung {
         })
     }
 
-    pub fn draw(&self, gpu: &Gpu, onto: &Paper, shot: &Shot, snows: bool) {
+    pub fn draw(&self, gpu: &Gpu, onto: &Paper, shot: &Shot) {
         let shown = gpu.uniform(bytemuck::bytes_of(&self.shown(shot)));
         let shown = shown.as_entire_binding();
         let [edge, again] = [&self.edge, &self.again].map(wgpu::BindingResource::Sampler);
@@ -121,7 +121,7 @@ impl Hung {
         let picture = [shown.clone(), edge.clone(), again, photo, sky.clone(), parts, on_air, on_wind, bumps];
         steps.push((&self.picture, &picture));
         let snow = [shown.clone()];
-        steps.extend(self.snow.as_ref().filter(|_| snows).map(|painter| (painter, snow.as_slice())));
+        steps.extend(self.snow.as_ref().map(|painter| (painter, snow.as_slice())));
         gpu.paint(
             &[(in_the_air, &[(air, &[shown.clone(), edge, sky])]), (in_the_wind, &[(wind, &[shown])])],
             onto,

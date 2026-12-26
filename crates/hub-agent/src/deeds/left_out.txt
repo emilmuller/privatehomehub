@@ -253,7 +253,7 @@ POST /wiki/{of}/pages/{id}/versions/{version}
 DELETE /wiki/{of}/questions/{id}
 POST /wiki/{of}/sources
 
-# Only people: who gets in, passwords and keys, accounts that somebody signs in to, what costs extra, what becomes public, and answers to the questions of the AI itself
+# Only people: who gets in, passwords and keys, accounts that somebody signs in to, what costs extra, what becomes public or runs code from another home, and answers to the questions of the AI itself
 POST /accounts
 POST /accounts/begin
 POST /accounts/find
@@ -261,6 +261,13 @@ POST /accounts/finish
 GET /accounts/services
 PUT,DELETE /accounts/services/{id}
 POST /accounts/{id}/parts/{part}
+POST /add-ons/requests
+PUT /add-ons/requests/{id}
+POST /add-ons/send
+GET /add-ons/send/{screen}
+DELETE /add-ons/{id}
+POST /add-ons/{id}/add
+POST,DELETE /add-ons/{id}/try
 POST /ai/calls/{id}/answer
 GET /ai/calls/{id}/preview
 POST /ai/ideas/{id}/answer
@@ -271,6 +278,7 @@ GET /ai/own/troubles
 GET,PUT /ai/sees
 GET,DELETE /ai/troubles
 POST /ai/websites
+PATCH /ai/websites/{id}
 POST /ai/websites/{id}/cancel
 POST /ai/websites/{id}/done
 POST /apps
@@ -440,6 +448,7 @@ POST /uploads/{id}/finish
 POST /wiki/{of}/pages/{id}/lines/{line}
 
 # Other homes and other programs ask for these
+POST /add-ons
 ANY /.well-known/caldav
 GET /.well-known/oauth-authorization-server
 GET /.well-known/oauth-protected-resource

@@ -103,11 +103,11 @@ on_device(hub => {
   css: `
     #box { padding: 18px 20px 20px }
     header { display: flex; align-items: center; gap: 14px; margin-bottom: 16px }
-    header label { display: flex; align-items: center; gap: 10px; flex: 1; font-size: 13px; color: var(--quiet); font-variant-numeric: tabular-nums }
-    header span { width: 62px }
-    #speed { width: 160px }
+    header label { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; font-size: 13px; color: var(--quiet); font-variant-numeric: tabular-nums }
+    header span { width: 62px; flex: none }
+    #speed { width: 160px; min-width: 40px }
     button { border: 0; cursor: pointer; font-weight: 500 }
-    #play { width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center; background: var(--accent); color: var(--on-accent); transition: transform .12s }
+    #play { flex: none; width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center; background: var(--accent); color: var(--on-accent); transition: transform .12s }
     #play:active { transform: scale(.92) }
     #clear { background: var(--subtle); color: var(--text); padding: 7px 14px; border-radius: 9px; font-size: 13px }
     main { display: grid; grid-template-columns: auto 1fr; gap: 8px 14px; align-items: center }
@@ -118,5 +118,6 @@ on_device(hub => {
     i:hover { filter: brightness(1.08) }
     i.on { background: var(--c) }
     i.now { box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--text), transparent 70%) }
+    @media (max-width: 480px) { main div { grid-template-columns: repeat(8, 1fr) } i { height: 28px } }
     i.on.now { transform: scale(1.1, 1.14); box-shadow: 0 0 16px var(--c) }`,
 })

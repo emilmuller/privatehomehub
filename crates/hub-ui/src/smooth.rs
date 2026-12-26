@@ -34,6 +34,11 @@ pub(crate) fn take_to_come() -> Pixels {
     TO_COME.replace(px(0.))
 }
 
+/// For something that scrolls, once everything in it was drawn: it has only this much room left to get higher.
+pub(crate) fn limit_to_come(room: Pixels) {
+    TO_COME.set(TO_COME.get().min(room.max(px(0.))));
+}
+
 /// Lays its children out below each other. Without any it has no height, so something that comes and goes has one of
 /// these around it that stays: `smooth("trouble").children(self.trouble.map(...))`.
 pub fn smooth(id: impl Into<ElementId>) -> Smooth {
