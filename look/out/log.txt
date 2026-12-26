@@ -8,3 +8,4 @@
 20:13:09 did 5-try.ps1: 0 after 6 s
 20:16:29 did 6-port.ps1: 0 after 4 s
 20:20:42 did 7-start.ps1: 0 after 205 s
+20:21:08 did 8-app.ps1: 0 after 24 s

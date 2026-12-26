@@ -1,0 +1,95 @@
+--- started
+8172 1920x48 at 0,1032 [Shell_TrayWnd] 
+12800 656x748 at 632,117 [GpuiFast::Window] Private Home Hub   <- in front
+8172 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+7632 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
+12800 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+12800 362x172 at 1548,200 [GpuiFast::Window] Weather
+12800 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+12800 362x172 at 1548,564 [GpuiFast::Window] For you
+8172 1920x1080 at 0,0 [Progman] Program Manager
+--- errors
+--- what the windows say
+[Private Home Hub]
+TitleBar "Private Home Hub" at 640,125 640x23
+MenuBar "System Menu Bar" at 640,125 22x22
+MenuItem "System" at 640,125 22x22
+Edit "Search" at 686,131 462x22
+Button "Minimize" at 1188,117 46x51
+Button "Close" at 1234,117 46x51
+ListItem "Needs attention" at 646,175 628x54
+Button "Messages, 22 new" at 646,261 104x91
+Button "Calendar" at 750,261 104x91
+Button "Photos" at 854,261 104x91
+Button "Files" at 958,261 104x91
+Button "Posts, 6 new" at 1062,261 104x91
+Button "Mail, 11 new" at 1166,261 104x91
+Button "Game nights" at 646,352 104x91
+Button "To-do" at 750,352 104x91
+Button "People" at 854,352 104x91
+Button "Map" at 958,352 104x91
+Button "Weather" at 1062,352 104x91
+Button "Wiki" at 1166,352 104x91
+Button "Smart home" at 646,443 104x91
+Button "Assistant, 42 new" at 750,443 104x91
+Button "Settings" at 854,443 104x91
+Button "Hide" at 1223,546 49x24
+Button "Alice: I'm at the store, back soon. until 9:09 pm" at 668,584 164x164
+Button "New note" at 794,714 24x24
+Button "Wall. Add" at 668,584 164x164
+Button "Add" at 786,756 46x24
+Button "Open photo" at 876,584 164x164
+Button "Photos. Add" at 876,584 164x164
+Button "Add" at 994,756 46x24
+Hyperlink "Smart home. 69.3° inside. Kitchen window is open. Hall lock battery is low" at 1084,584 164x164
+Button "Smart home. Add" at 1084,584 164x164
+Button "Add" at 1202,756 46x24
+ListItem "Quick add" at 646,822 628x38
+ListItem "New chat" at 646,860 628x38
+ListItem "New meeting" at 646,898 628x38
+ListItem "New group" at 646,936 628x38
+ListItem "New post" at 646,974 628x38
+ListItem "New note" at 646,1012 628x38
+ListItem "New chat" at 646,1050 628x38
+ListItem "New project" at 646,1088 628x38
+ListItem "New event" at 646,1126 628x38
+ListItem "Add calendar" at 646,1164 628x38
+ListItem "New email" at 646,1202 628x38
+ListItem "New page" at 646,1240 628x38
+ListItem "Upload photos" at 646,1278 628x38
+ListItem "New album" at 646,1316 628x38
+ListItem "New folder" at 646,1354 628x38
+ListItem "Other homes" at 646,1424 628x38
+ListItem "Needs attention" at 646,1462 628x38
+ListItem "Widgets" at 646,1500 628x38
+ListItem "Reopen closed tab" at 646,1538 628x38
+ListItem "Keyboard shortcuts" at 646,1576 628x38
+ListItem "Sign out" at 646,1614 628x38
+Button "Bob Berg" at 646,815 108x36
+Button "Edit widgets" at 1141,818 133x30
+[Upcoming events]
+TitleBar "Upcoming events" at 1556,26 346x23
+Hyperlink "Upcoming events" at 1556,18 346x164
+Hyperlink "Movie night. Now. Until 10 pm" at 1662,34 230x43
+Hyperlink "Playdate with Leo. 2 pm. Tomorrow" at 1662,77 230x43
+Hyperlink "Call with Boston. 4:30 pm. Tomorrow" at 1662,120 230x43
+[Weather]
+TitleBar "Weather" at 1556,208 346x23
+Hyperlink "Weather. 22°. Snow starts in 9 min" at 1556,200 346x164
+[Needs attention]
+TitleBar "Needs attention" at 1556,390 346x23
+Hyperlink "Needs attention" at 1556,382 346x164
+Hyperlink "Nobody can pick up Leo from a playdate. Tomorrow at 5 pm. You have a private event, and Al" at 1566,424 326x43
+Button "Dismiss" at 1778,433 24x24
+Button "Ask Rose" at 1808,433 76x24
+Hyperlink "Nobody can take Leo to judo. Tomorrow at 5 pm. You have a private event, and Alice has Cal" at 1566,477 326x43
+Button "Dismiss" at 1778,486 24x24
+Button "Ask Rose" at 1808,486 76x24
+[For you]
+TitleBar "For you" at 1556,572 346x23
+Hyperlink "Family schedule" at 1556,564 346x164
+Button "Private event" at 1784,606 19x16
+Button "Call with Boston" at 1779,623 29x16
+Button "Playdate with Leo" at 1731,657 58x16
+Button "Judo with Leo" at 1789,657 19x16
+
