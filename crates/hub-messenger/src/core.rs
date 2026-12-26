@@ -9,11 +9,10 @@ use std::{
 };
 
 use hub_crypto::{account::AccountKey, locker::Locker, secret::random_bytes};
-use hub_protocol::{Bytes, Circle, Era, HubKey, chats::*};
+use hub_protocol::{Bytes, Circle, Era, HubKey, chats::*, known::More};
 use jiff::{SignedDuration, Timestamp};
 use openmls_traits::OpenMlsProvider;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use uuid::Uuid;
 
 use crate::{
@@ -65,6 +64,10 @@ pub struct ChatRow {
     pub joining: Option<NewLetter>,
     /// This change is waiting for the hub to accept it.
     pub changing: Option<NewLetter>,
+    /// [`ChatState::changed`] of a change that somebody made who may not. If the chat is still like that, `lost` is what it
+    /// was before.
+    #[serde(default)]
+    refused: Option<Timestamp>,
     renewed: Timestamp,
     /// When this device first knew of the chat.
     pub since: Timestamp,
@@ -202,7 +205,7 @@ impl Core {
             store,
         };
         for item in core.store.items()? {
-            core.remember(item);
+            core.remember(item.read_again());
         }
         Ok(core)
     }
@@ -549,7 +552,8 @@ impl Core {
                     link: None,
                     group: None,
                     changed: Timestamp::UNIX_EPOCH,
-                    newer: Default::default(),
+                    needs: Vec::new(),
+                    newer: More::new(),
                 },
                 cursor: 0,
                 epoch: 0,
@@ -562,6 +566,7 @@ impl Core {
                 start: None,
                 joining: None,
                 changing: None,
+                refused: None,
                 renewed: Timestamp::now(),
                 since: Timestamp::now(),
                 read: 0,
@@ -613,7 +618,7 @@ impl Core {
                 id: item.letter,
                 chat,
                 at: item.at,
-                task: Task::Say(content.clone()),
+                task: Task::Say(item.exact.clone().map_or_else(|| content.clone(), Content::Unknown)),
                 sealed: None,
                 failed: false,
                 again: Some(Spot { number: item.number, at: item.at }),
@@ -751,6 +756,7 @@ impl Core {
             copy: None,
             again: None,
             unread: false,
+            more: More::new(),
         });
         self.save(&[chat], |_| Ok(()))
     }
@@ -829,10 +835,17 @@ impl Core {
         let mut settled = Vec::new();
         let mut result = Ok(());
         for letter in letters {
-            let number = letter.number;
+            let (id, number, at) = (letter.id, letter.number, letter.at);
             match self.take_one(chat, letter, &mut settled) {
                 Ok(item) => new.extend(item),
                 Err(error) => {
+                    if let Error::NotAllowed { by, changed, .. } = error {
+                        let row = self.row_mut(chat)?;
+                        row.refused = Some(changed);
+                        let name = row.state.member(by).map(|member| member.name.clone()).unwrap_or_default();
+                        let what = What::Happened(vec![Event::NotAllowed { who: by, name }]);
+                        new.push(Item { chat, letter: id, number, at, from: by, what, exact: None, again: false });
+                    }
                     tracing::warn!("Lost track of chat {chat} at letter {number}: {error}");
                     result = Err(Error::StartOver);
                     break;
@@ -861,7 +874,7 @@ impl Core {
             return Err(Error::Forged("a letter out of order"));
         }
         let (id, Spot { number, at }, again) = (letter.id, letter.spot(), letter.again.is_some());
-        let item = |from, what| Item { chat, letter: id, number, at, from, what, again };
+        let item = |from, what| Item { chat, letter: id, number, at, from, what, exact: None, again };
         let me = self.me();
 
         if letter.device == self.device.certificate.device {
@@ -909,11 +922,11 @@ impl Core {
         }
         match self.device.open(chat, letter.data.as_ref(), &[]) {
             Ok(Opened::Message { from, device, data }) if device == letter.device => {
-                let content = serde_json::from_slice(&data).unwrap_or(Content::Unknown(Value::Null));
+                let (content, exact) = Content::read(&data);
                 if content == Content::Leave {
                     self.row_mut(chat)?.leaving.push(from);
                 }
-                Ok(Some(item(from, What::Said(content))))
+                Ok(Some(Item { exact, ..item(from, What::Said(content)) }))
             }
             Ok(Opened::Message { .. }) => Err(Error::Forged("a letter with the wrong sender")),
             Ok(_) => Err(Error::Forged("a change in the clothes of a message")),
@@ -998,7 +1011,9 @@ impl Core {
         let (hub, before) = (self.row_mut(chat)?.hub.clone(), self.row_mut(chat)?.state.clone());
         let mut state = state.clone();
         if state != before && state.changed <= before.changed {
-            state.changed = Timestamp::now().max(before.changed + SignedDuration::from_micros(1));
+            // Somebody may say that the last time was at the end of all days.
+            let after = before.changed.checked_add(SignedDuration::from_micros(1)).unwrap_or(before.changed);
+            state.changed = Timestamp::now().max(after);
         }
         let is_in_use = |address, device| hub.as_ref().is_none_or(|hub| !is_signed_out(hub, address, device));
         let epoch = self.device.epoch(chat)?;
@@ -1011,6 +1026,7 @@ impl Core {
             copy: None,
             again: None,
             unread: false,
+            more: More::new(),
         });
         self.save(&[chat], |_| Ok(()))
     }
@@ -1041,11 +1057,15 @@ impl Core {
             return Ok(false);
         }
         if let Some(lost) = row.lost.clone() {
-            if lost.changed > state.changed && state.may_become(&lost, me, &row.leaving).is_ok() {
+            // The hub lost it, or somebody changed it who may not, and nobody has done anything to the chat since.
+            let is_due = lost.changed > state.changed || row.refused == Some(state.changed);
+            let is_other = lost != ChatState { changed: lost.changed, ..state.clone() };
+            if is_due && is_other && state.may_become(&lost, me, &row.leaving).is_ok() {
                 self.change(chat, &lost)?;
                 return Ok(true);
             }
-            self.row_mut(chat)?.lost = None;
+            let row = self.row_mut(chat)?;
+            (row.lost, row.refused) = (None, None);
             self.save(&[chat], |_| Ok(()))?;
         }
         let row = self.rows.get(&chat).ok_or(Error::NotInChat)?;
@@ -1055,7 +1075,7 @@ impl Core {
         }
         let waiting = state.group.as_ref().map(|group| group.waiting.clone()).unwrap_or_default();
         self.bring(&mut state, &waiting)?;
-        let heir = state.heir();
+        let heir = state.heir().filter(|_| state.has_known_rules());
         for member in state.members.iter_mut().filter(|member| Some(member.address) == heir) {
             member.role = MemberRole::Admin;
         }
@@ -1092,6 +1112,11 @@ impl Core {
     pub fn grant(&mut self, chat: Uuid, wish: &Wish) -> Result<bool, Error> {
         let before = self.rows.get(&chat).ok_or(Error::NotInChat)?.state.clone();
         let mut after = before.clone();
+        // Anybody can do these, whatever else is allowed there.
+        let is_always_fine = matches!(wish, Wish::NewKey(_) | Wish::Ai { on: false, .. });
+        if !is_always_fine && !before.has_known_rules() {
+            return Err(Error::OtherRules);
+        }
         match wish {
             Wish::Rename(title) => after.title = title.trim().chars().take(80).collect(),
             Wish::Show(emblem) => after.show(emblem.clone()),
@@ -1146,6 +1171,7 @@ impl Core {
             home: contact.home.clone(),
             identity: contact.identity.clone().ok_or(Error::NotReachable)?,
             role: if contact.is_ai() { MemberRole::Ai } else { role },
+            newer: More::new(),
         })
     }
 
@@ -1192,7 +1218,7 @@ impl Core {
         }
         let mut state = self.new_state(ChatKind::Group, group.name.as_deref().unwrap_or_default(), emoji)?;
         let (home, id, changed) = (me.home, group.id, group.changed);
-        state.group = Some(HomeGroup { home, id, changed, waiting: Vec::new() });
+        state.group = Some(HomeGroup { home, id, changed, waiting: Vec::new(), newer: More::new() });
         self.bring(&mut state, &others)?;
         self.let_in(&mut state, guests, MemberRole::Member, with_ai)?;
         self.begin(home, Circle::chat_seed(id), state)
@@ -1209,7 +1235,8 @@ impl Core {
             link: None,
             group: None,
             changed: Timestamp::now(),
-            newer: Default::default(),
+            needs: Vec::new(),
+            newer: More::new(),
         })
     }
 
@@ -1246,6 +1273,7 @@ impl Core {
             start: Some(NewChat { id, keeper, seed: seed.into(), change }),
             joining: None,
             changing: None,
+            refused: None,
             renewed: state.changed,
             since: state.changed,
             read: 0,
@@ -1371,7 +1399,8 @@ impl Core {
         let data = self.device.seal(job.chat, &content)?.into();
         // It says something about a chat days later, too, while somebody writes the next thing.
         let unread = row.state.is_ai(me);
-        let sealed = NewLetter { id: job.id, epoch, data, change: None, copy, again: job.again, unread };
+        let sealed =
+            NewLetter { id: job.id, epoch, data, change: None, copy, again: job.again, unread, more: More::new() };
         let job = Job { sealed: Some(sealed.clone()), ..job };
         self.save(&[], |changes| changes.set_job(number, &job))?;
         self.jobs.insert(number, job);
@@ -1400,6 +1429,7 @@ impl Core {
             at: posted.at,
             from: me,
             what: What::Said(content),
+            exact: None,
             again: false,
         };
         self.save(&[job.chat], |changes| {
@@ -1522,7 +1552,9 @@ impl Core {
                 .archive_key
                 .open(&archive_place(*chat, *letter), data.as_ref())
                 .map_err(|_| Error::Forged("an archive with another key"))?;
-            return serde_json::from_slice(&data).map_err(|_| Error::Forged("an archive that makes no sense"));
+            let item: Item =
+                serde_json::from_slice(&data).map_err(|_| Error::Forged("an archive that makes no sense"))?;
+            return Ok(item.read_again());
         };
         let crypto = self.device.provider.crypto();
         let copy = envelope::open(crypto, Purpose::Copy, *chat, &self.device.identity, data, key)?;
@@ -1539,9 +1571,9 @@ impl Core {
         if !is_signed_by(crypto, identity, &copy.certificate, key, &message, copy.signature.as_ref()) {
             return Err(Error::Forged("a copy with a wrong signature"));
         }
-        let content = serde_json::from_slice(copy.content.as_ref()).unwrap_or(Content::Unknown(Value::Null));
+        let (content, exact) = Content::read(copy.content.as_ref());
         let what = What::Said(content);
-        Ok(Item { chat: *chat, letter: *letter, number: *number, at: *at, from, what, again: false })
+        Ok(Item { chat: *chat, letter: *letter, number: *number, at: *at, from, what, exact, again: false })
     }
 }
 
@@ -1553,3 +1585,6 @@ fn archive_place(chat: Uuid, letter: Uuid) -> Vec<u8> {
 fn is_signed_out(hub: &Chat, address: Address, device: Uuid) -> bool {
     hub.members.iter().any(|member| member.address == address && !member.devices.contains(&device))
 }
+
+#[cfg(test)]
+mod tests;

@@ -6,7 +6,7 @@ Release notes that the app shows for a new version, newest first. Every version 
 
 - The first release: calendar, to-do lists, messages, calls, photos, files, mail, posts, map, weather, wiki and the assistant.
 - A wall in Posts for notes at home, such as “Back at 5”. Notes that are no longer needed are removed automatically.
-- The assistant can handle new email automatically and notify you only when it matters. Turn it on for each mailbox in Mail.
+- The assistant can handle new email automatically, mark as read what you don't have to look at, and notify you only when it matters. Turn it on for each mailbox in Mail.
 - Groups with their own chat, files, photos, calendars and wiki, the same in every part of the app.
 - Everything shows who can see it. The assistant asks before you share something with more people than it seems meant for, and Settings > Privacy shows what the owner of the hub can and can't see.
 - One place for everything you have to do: what the assistant finds in your email goes on your list in To-do, and a checkmark counts everywhere.

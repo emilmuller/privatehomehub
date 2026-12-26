@@ -21,6 +21,7 @@ use hub_protocol::{
     about::FACTS,
     clean_name,
     homes::{Access, CONTACTS, HOMES, PEOPLE, SharedWith, Sharing, THINGS, WIKI},
+    known::is_name,
 };
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -67,7 +68,8 @@ pub struct Thing {
 
 /// A part of the hub with things that people can share with other homes.
 pub trait Shareable: Send + Sync + 'static {
-    /// Always the same word, because the list of what is shared remembers it. Other homes hear of changes by it too.
+    /// Always the same word, because the list of what is shared remembers it. Other homes hear of changes by it too, and
+    /// know what kind of thing it is by the [`hub_protocol::homes::Feature`] with that name.
     fn area(&self) -> &'static str;
 
     /// What this is, if whoever asks can see it. Nothing that is gone or belongs to somebody else now stays shared.
@@ -213,20 +215,27 @@ pub(crate) struct Gift {
     pub area: String,
     pub item: String,
     pub name: String,
+    #[serde(default)]
     pub icon: Option<String>,
+    /// Only for the screen. What it really allows is decided there, whenever somebody asks.
+    #[serde(default = "read")]
     pub access: Access,
+    #[serde(default)]
     pub by: Option<Uuid>,
     pub since: Timestamp,
 }
 
+fn read() -> Access {
+    Access::Read
+}
+
 impl Gift {
-    /// Nothing from another home is believed without a look at it.
+    /// Nothing from another home is believed without a look at it. What it is can be something that this hub does not know.
+    /// Then people hear that it is there.
     fn checked(mut self) -> Option<Self> {
         self.name = clean_name(&self.name).unwrap_or_else(|_| "Shared".into());
         self.icon = self.icon.filter(|icon| !icon.is_empty() && icon.len() <= 64);
-        let is_word = self.area.chars().all(|c| c.is_ascii_lowercase() || c == '_');
-        let is_fine = (1..=40).contains(&self.area.len()) && is_word && (1..=200).contains(&self.item.len());
-        is_fine.then_some(self)
+        (is_name(&self.area) && (1..=200).contains(&self.item.len())).then_some(self)
     }
 }
 
@@ -293,7 +302,9 @@ impl Homes {
         let with = self.homes_that_see(area, item, &thing.shows).await?;
         let Thing { name, ways, audience, can_move, .. } = thing;
         let ways = if why_not.is_some() { vec![] } else { ways };
-        Ok(Sharing { name, audience, can_move, ways, why_not, with })
+        let connected = self.connected().into_iter().map(|home| home.id);
+        let unsupported_by = connected.filter(|home| !self.knows(*home, area)).collect();
+        Ok(Sharing { name, audience, can_move, ways, why_not, with, unsupported_by })
     }
 
     /// The homes that see something. `shows` is what it shows now, see [`Thing::shows`].
@@ -529,8 +540,7 @@ impl Homes {
     }
 
     async fn try_learn_shared(&self, home: Uuid) -> Result<()> {
-        let mut gifts: Vec<Gift> = self.get(home, "/shared").await?;
-        gifts.truncate(MOST_THINGS);
+        let gifts: Vec<Gift> = self.list(home, "/shared", MOST_THINGS).await?;
         let gifts: Vec<Gift> = gifts.into_iter().filter_map(Gift::checked).collect();
         if self.0.store.learn_received(home, &gifts).await? {
             self.changed();

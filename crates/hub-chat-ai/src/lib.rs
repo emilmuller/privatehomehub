@@ -646,7 +646,7 @@ fn name_of(message: &Message) -> String {
 fn said(chat: &ChatView, message: &Message, me: Address) -> Option<Said> {
     let (text, note, is_deed) = match &message.body {
         _ if message.is_mine => return None,
-        Body::Text { text, files, answers, .. } => {
+        Body::Text { text, files, answers, unknown, .. } => {
             let answers = answers.iter().map(|quote| {
                 let start: String = quote.text.chars().take(80).collect();
                 let answered = chat.messages.iter().rfind(|message| message.id == quote.message);
@@ -659,8 +659,11 @@ fn said(chat: &ChatView, message: &Message, me: Address) -> Option<Said> {
                 file if file.is_video() => format!("(sent a video: {}, id {})", file.name, file.id),
                 file => format!("(sent a file: {}, id {})", file.name, file.id),
             });
+            let unknown = unknown
+                .iter()
+                .map(|words| format!("(sent something from another version of the app that only shows as: “{words}”)"));
             // It was answered long ago. Only the hub does not know that any more.
-            (text.clone(), answers.chain(files).collect::<Vec<_>>().join("\n"), message.again)
+            (text.clone(), answers.chain(files).chain(unknown).collect::<Vec<_>>().join("\n"), message.again)
         }
         Body::Location { .. } => (String::new(), "(started sharing their live location in this chat)".into(), true),
         _ => return None,

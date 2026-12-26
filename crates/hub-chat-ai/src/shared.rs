@@ -57,7 +57,7 @@ impl Chats for SharedChats {
 
     fn say(&self, chat: Uuid, text: String) -> anyhow::Result<()> {
         let ai = self.0.upgrade().context("The hub is being switched off")?;
-        ai.messenger.say(chat, Content::Text(Text { text: text.clone(), answers: None, files: Vec::new() }))?;
+        ai.messenger.say(chat, Content::Text(Text { text: text.clone(), ..Text::default() }))?;
         tokio::spawn(async move {
             let memory = ai.rooms.lock().await.get(&chat).map(|room| room.memory);
             if let Some(memory) = memory

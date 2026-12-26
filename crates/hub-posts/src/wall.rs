@@ -41,11 +41,12 @@ impl Posts {
     /// Those that were on the wall in the last weeks, the last one first.
     pub async fn removed_notes(&self, me: &Me) -> Result<Vec<Post>> {
         const MOST: i64 = 200;
-        let rows: Vec<Row> =
-            sqlx::query_as(posts!("where is_note and removed_at is not null order by removed_at desc, id desc limit $1"))
-                .bind(MOST)
-                .fetch_all(&self.0.pool)
-                .await?;
+        let rows: Vec<Row> = sqlx::query_as(posts!(
+            "where is_note and removed_at is not null order by removed_at desc, id desc limit $1"
+        ))
+        .bind(MOST)
+        .fetch_all(&self.0.pool)
+        .await?;
         let looked = self.looked(me).await?;
         self.show(me, rows, looked).await
     }
@@ -62,10 +63,9 @@ impl Posts {
     }
 
     async fn free_color(&self) -> Result<String> {
-        let used: Vec<String> =
-            sqlx::query_scalar("select color from posts where is_note and removed_at is null")
-                .fetch_all(&self.0.pool)
-                .await?;
+        let used: Vec<String> = sqlx::query_scalar("select color from posts where is_note and removed_at is null")
+            .fetch_all(&self.0.pool)
+            .await?;
         Ok(free_paper(used.iter().map(String::as_str)).into())
     }
 
@@ -285,9 +285,9 @@ fn checked_note(text: &str) -> Result<String> {
 }
 
 fn checked_color(color: String) -> Result<String> {
-    let is_color = color.strip_prefix('#').is_some_and(|digits| {
-        digits.len() == 6 && digits.bytes().all(|digit| digit.is_ascii_hexdigit())
-    });
+    let is_color = color
+        .strip_prefix('#')
+        .is_some_and(|digits| digits.len() == 6 && digits.bytes().all(|digit| digit.is_ascii_hexdigit()));
     if is_color { Ok(color) } else { Err(PostsError::BadRequest("A color looks like #FFCC00".into())) }
 }
 

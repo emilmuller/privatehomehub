@@ -81,7 +81,9 @@ async fn two_people_talk() {
         })
         .await;
     anna.chats.say(chat, Content::React { message: hello, emoji: Some("❤️".into()) }).unwrap();
-    anna.chats.say(chat, Content::Text(Text { text: "Dinner?".into(), answers: Some(hello), files: vec![] })).unwrap();
+    anna.chats
+        .say(chat, Content::Text(Text { text: "Dinner?".into(), answers: Some(hello), ..Text::default() }))
+        .unwrap();
     emil.chats.say(chat, Content::Edit { message: hello, text: "Hello Anna!".into() }).unwrap();
     // Nobody can edit what somebody else said.
     anna.chats.say(chat, Content::Edit { message: hello, text: "I am silly".into() }).unwrap();
