@@ -1,7 +1,7 @@
 //! Turns the color of a calendar or a label into the shades that go with the app's look.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Div, Hsla, Rgba, SharedString, Window, div, px, rgb, white};
+use gpui_kit::{AnyElement, App, Div, Hsla, Rgba, SharedString, Window, black, div, px, rgb, white};
 use hub_colors::{Greys, Hue};
 use hub_ui::{ActiveStyle, Style, StyledText, Swatch, Swatches, contrast, legible};
 
@@ -30,14 +30,16 @@ pub struct Tint {
     pub plain: Hsla,
     /// A sign on that, such as a tick.
     pub on_plain: Hsla,
-    /// A little deeper, so that words on it can be read: whole days in the month.
+    /// A little deeper, so that words on it can be read: what somebody is dragging.
     pub solid: Hsla,
-    pub solid_hover: Hsla,
     pub on_solid: Hsla,
     /// A quiet surface for events between the hours. Opaque, so that lines do not shine through.
     pub soft: Hsla,
     pub soft_hover: Hsla,
-    /// Text on that surface.
+    /// The same for whole days, a little stronger.
+    pub whole: Hsla,
+    pub whole_hover: Hsla,
+    /// Text on these surfaces.
     pub text: Hsla,
 }
 
@@ -66,16 +68,20 @@ impl Tint {
         // What the system itself uses where a color has to be deeper.
         let deep = hue.map_or(base, |hue| rgb(hue.ink(false)).into());
         let (solid, on_solid) = filled(base, deep);
-        let soft_hover = mix(under, base, if dark { 0.40 } else { 0.26 });
+        let shade = |day: f32, night: f32| mix(under, base, if dark { night } else { day });
+        let whole_hover = shade(0.34, 0.40);
+        // By day it is as dark as in the Calendar of a Mac.
+        let text = if dark { ink } else { mix(black(), base, 0.55) };
         Self {
             plain: base,
             on_plain: if contrast(white(), base) < 2. { on_solid } else { white() },
             solid,
-            solid_hover: legible(mix(under, solid, 0.88), on_solid, READABLE),
             on_solid,
-            soft: mix(under, base, if dark { 0.30 } else { 0.17 }),
-            soft_hover,
-            text: legible(ink, soft_hover, READABLE),
+            soft: shade(0.17, 0.26),
+            soft_hover: shade(0.26, 0.36),
+            whole: shade(0.25, 0.30),
+            whole_hover,
+            text: legible(text, whole_hover, READABLE),
         }
     }
 
@@ -86,18 +92,19 @@ impl Tint {
 
     fn faded_on(self, under: Hsla) -> Self {
         let paler = |color| mix(color, under, 0.5);
-        let (solid, soft_hover) = (paler(self.solid), paler(self.soft_hover));
+        let (solid, whole_hover) = (paler(self.solid), paler(self.whole_hover));
         let text = mix(self.text, under, 0.42);
         let on_solid = legible(text, solid, READABLE);
         Self {
             plain: paler(self.plain),
             on_plain: self.on_plain,
             solid,
-            solid_hover: legible(paler(self.solid_hover), on_solid, READABLE),
             on_solid,
             soft: mix(self.soft, under, 0.45),
-            soft_hover,
-            text: legible(text, soft_hover, READABLE),
+            soft_hover: paler(self.soft_hover),
+            whole: mix(self.whole, under, 0.45),
+            whole_hover,
+            text: legible(text, whole_hover, READABLE),
         }
     }
 }
@@ -151,9 +158,10 @@ mod tests {
                 for (when, tint) in [("now", tint), ("over", tint.faded_on(page(dark)))] {
                     for (text, ground) in [
                         (tint.on_solid, tint.solid),
-                        (tint.on_solid, tint.solid_hover),
                         (tint.text, tint.soft),
                         (tint.text, tint.soft_hover),
+                        (tint.text, tint.whole),
+                        (tint.text, tint.whole_hover),
                     ] {
                         let is = contrast(text, ground);
                         assert!(is >= 4.4, "{color} {when} dark={dark}: {is}");

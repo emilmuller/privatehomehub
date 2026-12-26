@@ -40,7 +40,8 @@ use crate::{
     account::account_menu,
     anywhere, assistant_panel, desk,
     dock::Entry,
-    floating, quick_add,
+    floating::{self, Stand},
+    quick_add,
     remember::{self, Person},
     sections::{all_places, creates, sections},
     single::Ask,
@@ -122,7 +123,11 @@ pub fn open(cx: &mut App) {
     if !Account::is_in(cx) {
         return desk::does(Ask::Search, cx);
     }
-    floating::toggle(SEARCH, size(WIDTH, HEIGHT), Finder::new, cx);
+    open_at(Stand::Over, cx);
+}
+
+fn open_at(stand: Stand, cx: &mut App) {
+    floating::toggle_at(SEARCH, stand, size(WIDTH, HEIGHT), Finder::new, cx);
 }
 
 /// Opens it because the app itself was opened. Whoever does not know the app yet has not asked for this window, so it
@@ -147,7 +152,7 @@ pub fn begin(cx: &mut App) {
                 if hub_widgets_ui::has_offers(cx) {
                     floating::stay(SEARCH, cx);
                 }
-                open(cx);
+                open_at(Stand::OnScreen, cx);
             }
         });
     })

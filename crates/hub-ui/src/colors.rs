@@ -64,6 +64,9 @@ pub struct Colors {
     /// The ground of a button that deletes something, and the words on it.
     pub critical_control: Hsla,
     pub on_critical_control: Hsla,
+    /// What day and what time it is, in a calendar. It is red on a Mac, whatever the accent color is.
+    pub today: Hsla,
+    pub on_today: Hsla,
     /// Behind a warning that somebody may get hurt, solid and the same everywhere. White words read well on it.
     pub danger: Hsla,
     /// What is new in a text that was changed. What is gone has the critical color.
@@ -240,6 +243,8 @@ impl Colors {
             critical_background: color(Hue::Red).opacity(either_f(dark, 0.09, 0.16)),
             critical_control,
             on_critical_control: legible(sign(Hue::Red), over(critical_control, ground), 4.55),
+            today: either(rgb(Hue::Red.ink(false)), color(Hue::Red)),
+            on_today: rgb(if dark { BLACK } else { WHITE }),
             added: sign(Hue::Green),
             added_line: color(Hue::Green),
             removed_line: color(Hue::Red),
@@ -438,6 +443,7 @@ mod tests {
             (c.on_waiting, c.waiting, 7.),
             (c.critical, ground, 4.5),
             (c.on_critical_control, over(c.critical_control, ground), 4.5),
+            (c.on_today, c.today, 4.5),
             (c.waiting_text, ground, 4.5),
             (c.of_name("Kari"), ground, 4.95),
             (c.of_name("The Bergs"), ground, 4.95),
