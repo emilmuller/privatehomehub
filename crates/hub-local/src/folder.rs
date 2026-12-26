@@ -6,12 +6,12 @@ use std::{
 };
 
 use hub_client::protocol::ai::computer::{Rules, Skill, Surroundings};
+use hub_shell::shell_name;
 
 use crate::{
     about::{programs, system},
     files::short,
     place::{inside, name, walk},
-    shell::Shell,
 };
 
 const RULES: [&str; 2] = ["AGENTS.md", "CLAUDE.md"];
@@ -39,7 +39,7 @@ pub fn look_around(folder: &Path) -> Result<Surroundings, String> {
     }
     let rules = rules_in(&root).map(|(file, text)| Rules { path: name(&root, &file), text });
     Ok(Surroundings {
-        system: format!("{} ({}). Commands run in {}.", system(), std::env::consts::ARCH, Shell::here().name()),
+        system: format!("{} ({}). Commands run in {}.", system(), std::env::consts::ARCH, shell_name()),
         programs: programs(),
         files,
         branch: branch(&root),

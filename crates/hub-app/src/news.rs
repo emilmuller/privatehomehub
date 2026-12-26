@@ -15,7 +15,7 @@ use crate::{
     Account, SignedOut, copies_of, faces,
     facts::TheFacts,
     let_go,
-    nudge::hush,
+    nudge::{clear, hush},
     online::{follow, runtime},
 };
 
@@ -125,7 +125,7 @@ impl Account {
         TheFacts::forget(cx);
         faces::forget(cx);
         let_go(cx);
-        hush(cx);
+        clear(cx);
         crate::live::forget(cx);
         crate::dragged::clean();
         crate::undo::forget(cx);

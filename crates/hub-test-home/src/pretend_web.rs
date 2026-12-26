@@ -219,8 +219,8 @@ pub fn order(last: Option<&str>) -> Say {
         return Say {
             text: "Babyhuset wants to know who's ordering.",
             calls: vec![(
-                "browser_take_over",
-                json!({ "what": "Sign in to Babyhuset", "signs_in": true, "url": checkout }),
+                "visit_site",
+                json!({ "site": checkout, "why": "Order the Bugaboo Butterfly 2 from your basket" }),
             )],
             ..Say::default()
         };

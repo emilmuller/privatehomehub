@@ -654,7 +654,8 @@ impl Import {
                     patiently!(self, self.session.write_note(&new).await)
                 }
                 None => {
-                    let new = NewPost { id, text, photos, homes: vec![], at };
+                    // If its group is not here, nobody else gets to see it instead.
+                    let new = NewPost { id, text, audience: post.audience, photos, homes: vec![], at };
                     patiently!(self, self.session.write_post(&new).await)
                 }
             };

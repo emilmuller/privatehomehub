@@ -14,8 +14,8 @@ use gpui_kit::{
     SharedString, Task, Window, actions, canvas, div, px,
 };
 use hub_app::{
-    Account, Loaded, add_to_do, can_undo, did_not_work, failure, go_to_and, gone, keep_in, on_any_change, on_change,
-    online, own_folder,
+    Account, Loaded, PLACE_TOPICS, add_to_do, can_undo, did_not_work, failure, go_to_and, gone, keep_in, on_any_change,
+    on_change, online, own_folder,
 };
 use hub_client::protocol::{
     Audience, Person,
@@ -402,7 +402,7 @@ impl CalendarPage {
             |this: &mut Self| &mut this.forecast,
             |session| async move { session.forecast(None).await },
         );
-        on_change(cx, &["world_places"], |this, cx| this.load_elsewhere(cx));
+        on_change(cx, PLACE_TOPICS, |this, cx| this.load_elsewhere(cx));
         on_change(cx, TOPICS, |this, cx| {
             this.load(cx);
             this.load_calendars(cx);
