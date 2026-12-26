@@ -9380,7 +9380,6 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bytemuck",
- "glam",
  "hub-earth",
  "hub-extras",
  "hub-gpu",
@@ -9958,7 +9957,6 @@ dependencies = [
  "serde_json",
  "sqlx",
  "thiserror 2.0.21",
- "tokio",
  "uuid",
 ]
 
