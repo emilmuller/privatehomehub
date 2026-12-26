@@ -14,7 +14,7 @@ use hub_ui::{
     page_width, row, switch,
 };
 
-use crate::wallpaper::{self, OnDesktop};
+use crate::{desk, wallpaper::OnDesktop};
 
 pub const BACKGROUND: Section = Section::new("background", "Background", Icon::Named("wallpaper"), |window, cx| {
     cx.new(|cx| BackgroundPage::new(window, cx)).into()
@@ -62,7 +62,7 @@ impl BackgroundPage {
         Loaded::follow(cx, &["home_photos", "files"], |this: &mut Self| &mut this.today, today);
         let pictures = Pictures::of(cx);
         let scenes = Scene::ALL.map(|scene| (scene, cx.new(|cx| ScenePreview::new(scene, cx)))).into();
-        let on_desktop = wallpaper::is_possible().then(|| OnDesktop::of(cx));
+        let on_desktop = OnDesktop::of(cx);
         if let Some(on_desktop) = &on_desktop {
             cx.observe(on_desktop, |_, _, cx| cx.notify()).detach();
         }
@@ -237,10 +237,14 @@ impl Render for BackgroundPage {
         let photos = grid(self.photos(window, cx).into());
         let scenes = grid(self.scenes(window, cx));
         let who = div().text_note(&cx.style()).child(Self::who_sees_it(cx));
+        let words = match desk::has_home(cx) {
+            true => "What you see behind Home and when you sign in, on all your devices.",
+            false => "What you see when you sign in, on all your devices.",
+        };
         page(
             "background",
             "Background",
-            "What you see behind Home and when you sign in, on all your devices.",
+            words,
             div()
                 .flex()
                 .flex_col()

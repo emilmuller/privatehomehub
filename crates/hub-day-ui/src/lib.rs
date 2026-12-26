@@ -4,6 +4,7 @@
 //! sentences under the greeting, [`matters`] is what needs somebody, and [`ribbon`] the light of the day with what is on
 //! in it. [`Whole`] is everything that needs somebody, in full.
 
+mod front;
 mod matters;
 mod open;
 mod ribbon;
@@ -12,8 +13,9 @@ mod today;
 mod whole;
 mod words;
 
+pub use front::{Front, opened, why, why_and_who};
 pub use matters::{Columns, danger, notice_alone, notice_choices, notice_row, noticed_by};
-pub use open::{open, open_paper};
+pub use open::{open, open_from_afar, open_paper};
 pub use ribbon::schedule;
 pub use tell::tell_what_cannot_wait;
 pub use today::Today;

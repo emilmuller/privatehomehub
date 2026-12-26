@@ -27,6 +27,7 @@ use crate::{
     content::{Content, READING, Stop, bare_subject},
     digest::{Digest, Idea},
     doubts::is_scam,
+    handing::is_handled,
     history::{By, note, note_changes, note_elsewhere, states},
     invitations::{keep_invite, set_aside, waits},
     inviting::keep_said,
@@ -1093,11 +1094,13 @@ impl Store {
     }
 
     /// Mail that came after a certain one. A mailbox that is new here brings many old ones, which are no news.
-    pub async fn news(&self, find: &FindNews) -> Result<MailNews> {
+    /// `handled` says since when the assistant handles what comes into a mailbox.
+    pub async fn news(&self, find: &FindNews, handled: &HashMap<Uuid, Timestamp>) -> Result<MailNews> {
         #[derive(FromRow)]
         struct News {
             id: Uuid,
             thread: Uuid,
+            mailbox: Uuid,
             sender: Json<Party>,
             subject: String,
             body: String,
@@ -1111,7 +1114,7 @@ impl Store {
             return Ok(MailNews { newest: Uuid::now_v7(), mails: vec![] });
         };
         let mut news: Vec<News> = sqlx::query_as(
-            "select m.id, m.thread, m.sender, m.subject, left(m.body, 4000) as body, t.kind, m.seen,
+            "select m.id, m.thread, m.mailbox, m.sender, m.subject, left(m.body, 4000) as body, t.kind, m.seen,
                  m.doubts <> '[]' and not m.is_vouched as is_doubtful, m.at > now() - interval '10 minutes' as is_from_now
              from mails m join threads t on t.id = m.thread
              where m.id > $1 and not m.is_mine and m.at > now() - interval '2 days' and t.roles @> '{inbox}'
@@ -1141,6 +1144,7 @@ impl Store {
             beginning: crate::text::beginning(&news.body, 200),
             kind: from_word(&news.kind).unwrap_or(Kind::ForYou),
             unread: !news.seen,
+            is_handled: is_handled(handled, news.mailbox, news.id),
         });
         Ok(MailNews { newest, mails: mails.collect() })
     }
@@ -2407,9 +2411,9 @@ async fn add_mail(
     let mail = sqlx::query_scalar(
         "insert into mails (mailbox, thread, message_id, refs, sender, receivers, copied, reply_to, subject, at, body,
              quoted, files, has_page, unsubscribe, is_mine, seen, flagged, words, is_automatic, is_fresh, is_designed,
-             reading, wants_looks, is_proven)
+             reading, wants_looks, is_proven, is_to_hand_over)
          values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18,
-             to_tsvector('simple', $19), $20, $21, $22, $23, $24, $25)
+             to_tsvector('simple', $19), $20, $21, $22, $23, $24, $25, $21)
          on conflict (mailbox, message_id) do update set thread = excluded.thread, refs = excluded.refs,
              sender = excluded.sender, receivers = excluded.receivers, copied = excluded.copied,
              reply_to = excluded.reply_to, subject = excluded.subject, at = excluded.at, body = excluded.body,

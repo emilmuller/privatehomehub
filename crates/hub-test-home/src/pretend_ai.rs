@@ -390,6 +390,12 @@ fn decide(messages: &[Value]) -> Say {
             _ => Say { text: letters::about(&messages.last().map(text).unwrap_or_default()), ..Say::default() },
         };
     }
+    if is_told("has an assistant that takes care of what comes in") {
+        return Say { calls: vec![("decide", mail::arrivals::decided(&question))], ..Say::default() };
+    }
+    if is_told("Something came in for") {
+        return mail::arrivals::work(&question, turn);
+    }
     if is_told("You sort the new mail of one person") {
         return Say { calls: vec![("sort_mail", mail::sorted(&question))], ..Say::default() };
     }

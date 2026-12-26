@@ -23,6 +23,7 @@ mod finds;
 mod folder;
 mod groups;
 mod guides;
+mod handling;
 mod happenings;
 mod hidden;
 mod ideas;
@@ -63,6 +64,7 @@ mod writing;
 
 pub use chat::{Kind, Member, OtherAi, Room, Said, Spoken, TouchError, calls};
 pub use deeds::{DEEDS, Deed, Effect, Hands, HubRequest};
+pub use handling::Arrival;
 pub use happenings::Happening;
 pub use journal::Occasion;
 pub use mcp::AREA;

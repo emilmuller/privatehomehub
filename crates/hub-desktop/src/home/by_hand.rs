@@ -10,14 +10,11 @@ use hub_client::protocol::{
     background::Background,
     front::{HomeKind, HomePlaced, HomeSize},
 };
+use hub_day_ui::{Front, why_and_who};
 use hub_files_ui::PhotoOfTheDay;
 use hub_ui::{Icon, Picked, RightClickMenu};
 
-use super::{
-    Home,
-    front::{Front, why_and_who},
-    things::name,
-};
+use super::{Home, things::name};
 use crate::{
     desk,
     pages::{BACKGROUND, HOME_SCREEN},

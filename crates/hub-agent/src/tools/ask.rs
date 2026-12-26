@@ -2,8 +2,8 @@ use hub_protocol::ai::{Viewers, WaitsFor};
 use schemars::JsonSchema;
 use serde::Deserialize;
 
-use super::{Failure, Job, Output, Place, Spot, Work, is_helper};
-use crate::books::Talk;
+use super::{Failure, Job, Output, Place, Spot, Work, is_helper, stranger};
+use crate::{books::Talk, handling};
 
 #[derive(Deserialize, JsonSchema)]
 pub struct NotifyInput {
@@ -31,7 +31,21 @@ impl Job for Notify {
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
-        work.account.notify(Some(work.talk.shown.id), &input.title, &input.text, input.urgent).await?;
+        let (account, talk) = (&work.account, work.talk.shown.id);
+        let Some(reason) = handling::of(account, talk).await? else {
+            account.notify(Some(talk), &input.title, &input.text, input.urgent).await?;
+            return Ok("Sent.".into());
+        };
+        // Each thing that comes in interrupts them at most once.
+        let has_told: bool =
+            sqlx::query_scalar("select exists (select from notifications where conversation_id = $1 and not repeats)")
+                .bind(reason.talk)
+                .fetch_one(&account.books.pool)
+                .await?;
+        if has_told {
+            return Err(Failure("They have been notified about this already. The rest is in their list".into()));
+        }
+        account.notify_about(Some(reason.talk), reason.came, &input.title, &input.text, input.urgent).await?;
         Ok("Sent.".into())
     }
 }
@@ -48,12 +62,8 @@ pub struct AskInput {
 pub struct AskPerson;
 
 impl AskPerson {
-    fn question(input: &AskInput) -> Option<WaitsFor> {
-        Some(WaitsFor::Question {
-            question: input.question.clone(),
-            details: String::new(),
-            choices: input.choices.clone(),
-        })
+    fn question(input: &AskInput, details: String) -> Option<WaitsFor> {
+        Some(WaitsFor::Question { question: input.question.clone(), details, choices: input.choices.clone() })
     }
 }
 
@@ -72,8 +82,12 @@ impl Job for AskPerson {
         !is_helper(talk)
     }
 
-    async fn waits_for(_: &Work, input: &Self::Input) -> Result<Option<WaitsFor>, Failure> {
-        Ok(Self::question(input))
+    async fn waits_for(work: &Work, input: &Self::Input) -> Result<Option<WaitsFor>, Failure> {
+        let why = match work.talk.from_outside {
+            true => stranger::why_it_asks(&work.account, work.talk.shown.id).await?,
+            false => String::new(),
+        };
+        Ok(Self::question(input, why))
     }
 
     async fn run(_: &Work, _: Self::Input) -> Result<Output, Failure> {
@@ -131,7 +145,9 @@ impl Job for AskWhoSees {
     }
 
     fn is_offered(talk: &Talk) -> bool {
-        !is_helper(talk)
+        // Their answer counts for whatever is saved next, and a stranger may have chosen that. What such work shares asks
+        // each time, with everything that others would see.
+        !is_helper(talk) && !talk.from_outside
     }
 
     async fn waits_for(work: &Work, input: &Self::Input) -> Result<Option<WaitsFor>, Failure> {
@@ -188,7 +204,7 @@ impl Job for AnswerFor {
     }
 
     async fn waits_for(_: &Work, input: &Self::Input) -> Result<Option<WaitsFor>, Failure> {
-        Ok(AskPerson::question(input))
+        Ok(AskPerson::question(input, String::new()))
     }
 
     async fn run(_: &Work, _: Self::Input) -> Result<Output, Failure> {

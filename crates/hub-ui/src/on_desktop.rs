@@ -29,7 +29,9 @@ use gpui_kit::{
 use hub_wallpaper::Behind;
 use uuid::Uuid;
 
-use crate::{ActiveStyle, OnGlass, Style, clear_glass, remove_system_shadow, see_through, window_options};
+use crate::{
+    ActiveStyle, OnGlass, Style, clear_glass, on_photo::beside_night, remove_system_shadow, see_through, window_options,
+};
 
 #[cfg(windows)]
 #[path = "on_desktop/windows_11.rs"]
@@ -531,6 +533,12 @@ fn overlap(one: Place, other: Place) -> bool {
 
 impl Render for Surface {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        beside_night(cx, |cx| self.view(window, cx))
+    }
+}
+
+impl Surface {
+    fn view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let place = self.go_on(window, cx);
         let behind = place.map(|place| self.behind(place, window, cx)).unwrap_or_default();
         let light = self.light(window, cx);

@@ -11,7 +11,7 @@ use hub_protocol::{
     Device,
     ai::{
         AiEvent, Computer, Conversation, Freedom,
-        computer::{CommandState, RunningCommand, Surroundings},
+        computer::Surroundings,
         computers::{AboutComputer, Ask, ComputerCall, ComputerEvent, ComputerReady, KnownComputer, Told},
     },
     projects::ProjectChange,
@@ -106,15 +106,12 @@ impl Account {
         }
     }
 
-    /// Commands end together with the app.
+    /// It may only be asleep. What runs there goes on once it is back, and nobody can know before.
     async fn computer_left(self: Arc<Self>, device: Uuid) {
         // Connections break and come back all the time.
         tokio::time::sleep(GONE_AFTER).await;
         if self.is_connected(device) || self.hub.is_stopping() {
             return;
-        }
-        for command in self.commands_on(device).into_iter().filter(|one| one.state == CommandState::Running) {
-            self.command(device, RunningCommand { state: CommandState::Stopped, ..command });
         }
         self.computer_changed(device).await;
         self.emit(AiEvent::ComputersChanged);
@@ -135,6 +132,7 @@ impl Account {
         .bind(Json(&ready.about))
         .execute(pool)
         .await?;
+        self.commands_that_run(device, &ready.commands);
         self.come_back(device, &ready.folders).await?;
         self.emit(AiEvent::ComputersChanged);
         let waiting: Vec<Uuid> = sqlx::query_scalar(
@@ -183,6 +181,20 @@ impl Account {
             WorksFor::Person { user, .. } => (self.hub.devices)(user).await,
             _ => Ok(vec![]),
         }
+    }
+
+    /// What people hear about work that waits for a computer, with what helps.
+    pub async fn why_away(&self, computer: Uuid) -> anyhow::Result<String> {
+        let device = self.devices().await?.into_iter().find(|device| device.id == computer);
+        Ok(match device {
+            Some(Device { name, is_helper: true, .. }) => {
+                format!("“{name}” is off or not connected. This continues when it's back")
+            }
+            Some(Device { name, .. }) => {
+                format!("“{name}” is off, or the app isn't open there. This continues when it's back")
+            }
+            None => "The computer for this is no longer signed in. Choose another one".into(),
+        })
     }
 
     /// Those that are on come first, and then those that were on last.
