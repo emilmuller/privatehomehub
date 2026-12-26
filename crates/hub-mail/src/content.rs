@@ -86,7 +86,7 @@ fn line(text: &str) -> String {
     text.replace(['\0', '\u{202e}', '\u{202d}'], "").split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn parties(list: Option<AddressList<'_>>) -> Vec<Party> {
+pub fn parties(list: Option<AddressList<'_>>) -> Vec<Party> {
     let mailboxes = list.into_iter().flat_map(|list| list.mailboxes());
     let party = |one: mail_parser::Mailbox<'_>| {
         let address = line(one.address()?).to_lowercase();
@@ -99,7 +99,7 @@ fn parties(list: Option<AddressList<'_>>) -> Vec<Party> {
 }
 
 /// What a file that came along is called.
-fn name_of(part: &MessagePart<'_>, index: usize) -> String {
+pub fn name_of(part: &MessagePart<'_>, index: usize) -> String {
     if let Some(nested) = part.nested() {
         return format!("{}.eml", line(nested.subject().unwrap_or("Forwarded mail")));
     }
@@ -113,7 +113,7 @@ fn name_of(part: &MessagePart<'_>, index: usize) -> String {
     }
 }
 
-fn mime_of(part: &MessagePart<'_>) -> String {
+pub fn mime_of(part: &MessagePart<'_>) -> String {
     if part.is_message() {
         return "message/rfc822".into();
     }
@@ -128,7 +128,7 @@ static CID: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"(?i)["'(=]\s*cid:([^"'()<>\s]+)"#).expect("the pattern is right"));
 
 /// The ids of the pictures that a page shows, of those that came with it.
-fn shown(html: &str) -> Vec<String> {
+pub fn shown(html: &str) -> Vec<String> {
     CID.captures_iter(html).map(|found| found[1].replace("%40", "@")).collect()
 }
 
@@ -141,7 +141,7 @@ pub fn is_in_page(mime: &str, id: Option<&str>, shown: &[String]) -> bool {
 
 /// Everything in a mail besides its words, in order. Pictures that stand between the words are part of the text for some
 /// programs, and of the files for people.
-fn attached<'m>(mail: &'m Message<'m>) -> Vec<MessagePart<'m>> {
+pub fn attached<'m>(mail: &'m Message<'m>) -> Vec<MessagePart<'m>> {
     mail.parts().filter(|part| !part.is_multipart() && (part.is_attachment() || !part.is_text())).collect()
 }
 
@@ -169,7 +169,7 @@ fn invite(parts: &[MessagePart<'_>]) -> (Option<Invite>, Vec<usize>) {
 }
 
 /// Whether a part is only there for other programs, such as an answer to an invitation next to the words that say the same.
-fn is_for_programs(part: &MessagePart<'_>) -> bool {
+pub fn is_for_programs(part: &MessagePart<'_>) -> bool {
     mime_of(part) == "text/calendar" && part.attachment_name().is_none()
 }
 
@@ -228,7 +228,7 @@ fn words(mail: &Message<'_>) -> (String, String) {
     };
     let from_page = html.as_deref().map(text::from_page).filter(|text| !text.is_empty());
     let (own, quoted) = from_page.unwrap_or_else(plain).split();
-    if PASSED_ON.is_match(mail.subject().unwrap_or_default()) || own.is_empty() {
+    if is_passed_on(mail.subject().unwrap_or_default()) || own.is_empty() {
         // What was passed on is what this mail is about.
         return ([own, quoted].join("\n\n").trim().to_owned(), String::new());
     }
@@ -282,6 +282,11 @@ static MARKS: LazyLock<Regex> = LazyLock::new(|| {
 static PASSED_ON: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)^\s*(fwd?|vs|vb|wg|tr|doorst|enc|rv)(\[\d+\])?\s*:").expect("the pattern is right")
 });
+
+/// Whether a subject says that somebody passes something on.
+pub fn is_passed_on(subject: &str) -> bool {
+    PASSED_ON.is_match(subject)
+}
 
 /// A subject without the marks that programs put in front of it.
 pub fn bare_subject(subject: &str) -> &str {

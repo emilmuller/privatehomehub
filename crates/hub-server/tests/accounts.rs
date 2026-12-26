@@ -80,7 +80,7 @@ async fn token(State(google): State<Google>, body: String) -> Response {
     let access = format!("key-{}", google.grants.len());
     google.access.push(access.clone());
     google.mail.set_password(EMAIL, &access);
-    let claims = BASE64URL_NOPAD.encode(json!({ "email": EMAIL }).to_string().as_bytes());
+    let claims = BASE64URL_NOPAD.encode(json!({ "email": EMAIL, "aud": "our-hub" }).to_string().as_bytes());
     let mut answer = json!({
         "access_token": access,
         "expires_in": 3600,

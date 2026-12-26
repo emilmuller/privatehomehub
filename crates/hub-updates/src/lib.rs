@@ -9,6 +9,7 @@
 
 mod apps;
 mod books;
+mod passing;
 mod routes;
 
 use std::{
@@ -30,6 +31,7 @@ use tokio::sync::{Mutex, Notify};
 pub use routes::{open_router, router};
 
 use books::Books;
+use passing::Passing;
 
 /// How often to look, and how soon again when nobody answered.
 const EVERY: SignedDuration = SignedDuration::from_hours(24);
@@ -69,6 +71,7 @@ struct Inner {
     busy: Mutex<()>,
     leaves: Notify,
     apps: Mutex<()>,
+    passing: Passing,
 }
 
 struct Now {
@@ -81,6 +84,9 @@ struct Now {
 impl Updates {
     pub fn open(setup: Setup) -> anyhow::Result<Self> {
         let books = Books::open(&setup.data.join("updates"))?;
+        if let Some(this) = books.this() {
+            passing::tidy(&books.packages(), &this);
+        }
         let newest = books.newest().filter(|release| release.version > version());
         let is_ready = |release: &Release| {
             // They are gone from there as soon as they were tried.
@@ -99,6 +105,7 @@ impl Updates {
             busy: Mutex::default(),
             leaves: Notify::new(),
             apps: Mutex::default(),
+            passing: Passing::default(),
         })))
     }
 
@@ -142,7 +149,7 @@ impl Updates {
                 version: release.version.to_string(),
                 made: release.made,
                 news: release.news.clone(),
-                bytes: release.package(Part::Hub).map_or(0, |package| package.size),
+                bytes: release.package(Part::Hub).map_or(0, |package| package.download.size),
                 failed: failed(release),
             }),
             doing: now.doing,
@@ -246,7 +253,7 @@ impl Updates {
         }
         let programs = self.0.setup.programs.as_ref().context("this hub can't update itself")?;
         let release = self.now().newest.clone().context("there is no update")?;
-        let package = release.package(Part::Hub)?;
+        let package = &release.package(Part::Hub)?.download;
         self.change(|now| (now.doing, now.trouble) = (Doing::Getting { done: 0. }, None));
         tracing::info!("Getting version {}", release.version);
         let file = programs.folder().join("package");
@@ -259,7 +266,7 @@ impl Updates {
             }
         };
         let got = async {
-            self.0.setup.source.fetch(&release, package, &file, heard).await?;
+            self.0.setup.source.fetch(&release.version, package, &file, heard).await?;
             let new = programs.new_programs();
             tokio::task::spawn_blocking(move || hub_release::unpack(&file, &new)).await??;
             tokio::fs::remove_file(programs.folder().join("package")).await?;

@@ -8,7 +8,7 @@ use hub_app::{HomePeople, ToShare, access_words, hide_shared, words::ago};
 use hub_client::protocol::homes::{ALBUMS, Access, CALENDARS, FILES, HomeState, Homes, OtherHome, PEOPLE, Way};
 use hub_ui::{
     ActiveStyle, Avatar, Button, Card, DetailRows, Details, Icon, Kind, Picked, StyledText, Sure, Toolbar, heading,
-    home_sign, in_order, menu, pt,
+    home_sign_of, in_order, menu, pt,
 };
 use uuid::Uuid;
 
@@ -50,7 +50,7 @@ pub fn card(home: &OtherHome, is_owner: bool, cx: &mut Context<HomesPage>) -> im
         .gap(px(14.))
         .p(px(16.))
         .rounded(style.metrics.card_radius)
-        .child(home_sign(&home.name, px(42.)))
+        .child(home_sign_of(home.id, &home.name, px(42.)))
         .child(words)
         .child(div().flex().flex_none().pl(px(8.)).children(faces));
     // There is nothing more to know about one that is gone.
@@ -121,7 +121,7 @@ fn ask_to_end(home: Uuid, name: &str, page: WeakEntity<HomesPage>, window: &mut 
 /// Everything about one of them.
 pub fn page(home: &OtherHome, all: &Homes, is_owner: bool, cx: &mut Context<HomesPage>) -> Div {
     let style = cx.style();
-    let head = div().flex().items_center().gap(px(20.)).child(home_sign(&home.name, px(72.))).child(
+    let head = div().flex().items_center().gap(px(20.)).child(home_sign_of(home.id, &home.name, px(72.))).child(
         div()
             .flex()
             .flex_col()

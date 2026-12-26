@@ -2,12 +2,22 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, Context, div, px};
+use hub_accounts_ui::service_tile;
 use hub_app::{Account, online, words::capital};
-use hub_client::protocol::ai::{AiProvider, AiSettings};
+use hub_client::protocol::ai::{Absence, AiProvider, AiSettings};
 use hub_ui::{ActiveStyle, Button, Card, Icon, Picked, in_order, menu, row};
 
 use super::{Place, Setup, heading, models::in_words};
 use crate::offers;
+
+/// What can be done with one of them.
+enum Do {
+    Add,
+    Open(String),
+    SignIn,
+    Renew,
+    Remove,
+}
 
 impl Setup {
     pub(super) fn services(&self, settings: &AiSettings, cx: &Context<Self>) -> impl IntoElement + use<> {
@@ -15,47 +25,74 @@ impl Setup {
         let c = &style.colors;
         let rows = settings.providers.iter().enumerate().map(|(index, provider)| {
             let trouble = self.troubles.iter().find(|trouble| trouble.provider.as_ref() == Some(&provider.name));
+            let account = provider.account.as_ref();
             let place = match &provider.address {
                 Some(address) => address.clone(),
                 None => "Default address".into(),
             };
             let key = if provider.has_key { "API key saved" } else { "no API key" };
-            let about = match trouble {
-                Some(trouble) => format!("{}: {}", capital(in_words(trouble.why)), trouble.message),
-                None => format!("{place}, {key}"),
+            let about = match (trouble, account) {
+                (Some(trouble), _) if trouble.message.is_empty() => format!("{}.", capital(in_words(trouble.why))),
+                (Some(trouble), _) => format!("{}: {}", capital(in_words(trouble.why)), trouble.message),
+                (None, Some(account)) => format!("Signed in as {}", account.username),
+                (None, None) => format!("{place}, {key}"),
             };
             let icon = match trouble {
                 Some(_) => Icon::Warning,
                 None if runs_at_home(provider) => Icon::Home,
                 _ => Icon::Cloud,
             };
-            let front =
-                div().flex().items_center().justify_center().size(px(26.)).child(
-                    icon.size(px(18.)).text_color(if trouble.is_some() { c.waiting_text } else { c.accent_text }),
-                );
-            let ask_again = trouble.is_some().then(|| {
-                Button::new(("ask-again", index), "Try again")
-                    .on_click(cx.listener(|this, _, _, cx| this.ask_again(cx)))
-                    .into_any_element()
+            let icon = icon.size(px(18.)).text_color(if trouble.is_some() { c.waiting_text } else { c.accent_text });
+            let front = match self.service_of(provider).filter(|_| trouble.is_none()) {
+                Some(service) => service_tile(service, px(20.), cx).into_any_element(),
+                None => icon.into_any_element(),
+            };
+            let front = div().flex().items_center().justify_center().size(px(26.)).child(front);
+            let is_locked_out = trouble.is_some_and(|trouble| trouble.why == Absence::SignedOut);
+            let ask_again = trouble.is_some().then(|| match is_locked_out {
+                true => {
+                    let provider = provider.clone();
+                    Button::new(("sign-in", index), "Sign in again")
+                        .on_click(cx.listener(move |this, _, window, cx| this.sign_in_again(&provider, window, cx)))
+                }
+                false => Button::new(("ask-again", index), "Try again")
+                    .on_click(cx.listener(|this, _, _, cx| this.ask_again(cx))),
             });
+            let ask_again = ask_again.map(Button::into_any_element);
+            let usage = self.service_of(provider).and_then(|service| service.usage.clone());
             let options = [
-                Picked::from("Add another model").icon(Icon::Add),
-                Picked::from(if provider.address.is_some() { "Change URL or API key" } else { "Change API key" })
-                    .icon(Icon::Key),
-                Picked::from("Remove").icon(Icon::Delete).divided(),
+                Some((Do::Add, "Add another model", Icon::Add)),
+                usage.map(|page| (Do::Open(page), "Manage usage", Icon::Globe)),
+                Some(match account {
+                    Some(_) => (Do::SignIn, "Sign in again", Icon::Key),
+                    None if provider.address.is_some() => (Do::Renew, "Change URL or API key", Icon::Key),
+                    None => (Do::Renew, "Change API key", Icon::Key),
+                }),
+                Some((Do::Remove, if account.is_some() { "Sign out" } else { "Remove" }, Icon::Delete)),
             ];
+            let (acts, options): (Vec<_>, Vec<_>) = options
+                .into_iter()
+                .flatten()
+                .map(|(act, name, icon)| {
+                    let option = Picked::from(name).icon(icon);
+                    let option = if matches!(act, Do::Remove) { option.divided() } else { option };
+                    (act, option)
+                })
+                .unzip();
             let (this, chosen) = (cx.weak_entity(), provider.clone());
             let more = menu(
                 ("service", index),
                 Button::icon_only(("service", index), Icon::More, format!("More options for {}", provider.name)),
                 Anchor::TopRight,
-                options.into(),
+                options,
                 move |picked, window, cx| {
                     let provider = chosen.clone();
-                    let _ = this.update(cx, |this, cx| match picked {
-                        0 => this.add_model(provider, window, cx),
-                        1 => this.renew(provider, window, cx),
-                        _ => this.change(|settings| remove(settings, &provider), cx),
+                    let _ = this.update(cx, |this, cx| match &acts[picked] {
+                        Do::Add => this.add_model(provider, window, cx),
+                        Do::Open(page) => cx.open_url(page),
+                        Do::SignIn => this.sign_in_again(&provider, window, cx),
+                        Do::Renew => this.renew(provider, window, cx),
+                        Do::Remove => this.change(|settings| remove(settings, &provider), cx),
                     });
                 },
             );

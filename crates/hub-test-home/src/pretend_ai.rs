@@ -84,6 +84,7 @@ pub async fn connect(owner: &Session, hub: SocketAddr) -> anyhow::Result<()> {
         address: Some(format!("http://{}/v1", address(hub))),
         key: None,
         has_key: false,
+        account: None,
     };
     let model = AiModel {
         name: NAME.into(),
@@ -113,6 +114,7 @@ pub async fn connect(owner: &Session, hub: SocketAddr) -> anyhow::Result<()> {
         address: Some(format!("http://{}", address(hub))),
         key: Some("pretend".into()),
         has_key: true,
+        account: None,
     };
     settings.providers.extend([provider, outside, searcher]);
     let quick = AiModel { name: format!("{NAME}, quick"), model: "pretend-quick".into(), ..model.clone() };

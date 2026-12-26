@@ -125,8 +125,14 @@ impl Standins {
     fn failed_at(&self, candidate: &Candidate, error: &Error, now: Timestamp) {
         let (model, provider) = (|| candidate.by_model(), || candidate.by_provider());
         let (who, why, wait) = match error {
-            Error::NoCredit(_) => (provider(), Absence::NoCredit, Some(UNTIL_SOMEBODY_HELPS)),
-            Error::NotAllowed(_) => (provider(), Absence::KeyRefused, Some(UNTIL_SOMEBODY_HELPS)),
+            Error::NoCredit(_) => {
+                let why = if candidate.choice.plan { Absence::PlanUsedUp } else { Absence::NoCredit };
+                (provider(), why, Some(UNTIL_SOMEBODY_HELPS))
+            }
+            Error::NotAllowed(_) => {
+                let why = if candidate.choice.plan { Absence::SignedOut } else { Absence::KeyRefused };
+                (provider(), why, Some(UNTIL_SOMEBODY_HELPS))
+            }
             Error::Unreachable(_) => (provider(), Absence::Unreachable, None),
             Error::Unavailable { retry_after, .. } => {
                 (model(), Absence::Unreachable, retry_after.filter(|wait| *wait > LONGEST_WAIT))
@@ -147,7 +153,7 @@ impl Standins {
         let is_news = known.is_none_or(|known| known.why != why);
         let trouble = Trouble {
             why,
-            message: error.to_string(),
+            message: error.said().into(),
             model: candidate.choice.name.clone(),
             times,
             since: known.filter(|_| !is_news).map_or(now, |known| known.since),
@@ -229,8 +235,12 @@ mod tests {
     use super::*;
 
     fn candidate(name: &str, provider: &str, room: u32) -> Candidate {
-        let endpoint =
-            hub_ai::Endpoint { protocol: hub_ai::Protocol::OpenAiChat, base_url: None, api_key: Some("key".into()) };
+        let endpoint = hub_ai::Endpoint {
+            protocol: hub_ai::Protocol::OpenAiChat,
+            base_url: None,
+            api_key: Some("key".into()),
+            plan: false,
+        };
         let model = Model {
             endpoint,
             name: name.into(),

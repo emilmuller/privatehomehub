@@ -1,6 +1,6 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Window, div, px};
-use hub_app::Section;
+use hub_app::{Part, Section};
 use hub_client::protocol::front::{ChosenBy, HomeKind, HomeThing, Wish};
 use hub_screens_ui::Screens;
 use hub_ui::{ActiveStyle, Card, Icon, Segmented, StyledText, heading, page, row, switch};
@@ -12,7 +12,8 @@ use crate::home::front::{Front, why};
 pub const HOME_SCREEN: Section = Section::new("home-screen", "Home screen", Icon::Home, |window, cx| {
     cx.new(|cx| HomeScreenPage::new(window, cx)).into()
 })
-.setting();
+.setting()
+.parts(&[Part::of("Show on Home", Icon::Home)]);
 
 /// What is on Home: whether it is chosen automatically, and what of it somebody always or never wants there.
 struct HomeScreenPage {

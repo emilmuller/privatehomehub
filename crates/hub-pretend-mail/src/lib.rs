@@ -157,6 +157,24 @@ impl Post {
         Some(uid)
     }
 
+    /// Takes letters out of a folder for good. Where all mail is in one folder, drafts are not only labels: they leave that
+    /// one, too, and end up in the trash if a program removes them, as at Gmail.
+    fn take_out(&mut self, email: &str, folder: &str, by_program: bool, goes: impl Fn(&Letter) -> bool) {
+        self.state += 1;
+        let Some(folders) = self.mailboxes.get_mut(email).map(|mailbox| &mut mailbox.folders) else { return };
+        let Some(from) = folders.get_mut(folder) else { return };
+        let is_drafts = from.mark.as_deref() == Some("\\Drafts");
+        let (gone, stays) = std::mem::take(&mut from.letters).into_iter().partition(goes);
+        from.letters = stays;
+        let gone: Vec<Letter> = gone;
+        let all = folders.values_mut().find(|folder| folder.mark.as_deref() == Some("\\All"));
+        let Some(all) = all.filter(|_| is_drafts) else { return };
+        all.letters.retain(|letter| !gone.iter().any(|gone| gone.raw == letter.raw));
+        for letter in gone.into_iter().filter(|_| by_program) {
+            self.put(email, "Trash", &letter.raw, &["\\Seen"], letter.came);
+        }
+    }
+
     fn add_folder(&mut self, email: &str, name: &str, mark: Option<&'static str>) {
         self.state += 1;
         let validity = self.state as u32;
@@ -269,12 +287,7 @@ impl PretendMail {
     }
 
     pub fn remove(&self, email: &str, folder: &str, uid: u32) {
-        self.0.office.change(|post| {
-            post.state += 1;
-            if let Some(folder) = post.mailboxes.get_mut(email).and_then(|mailbox| mailbox.folders.get_mut(folder)) {
-                folder.letters.retain(|letter| letter.uid != uid);
-            }
-        });
+        self.0.office.change(|post| post.take_out(email, folder, false, |letter| letter.uid == uid));
     }
 
     pub fn letters(&self, email: &str, folder: &str) -> Vec<Letter> {

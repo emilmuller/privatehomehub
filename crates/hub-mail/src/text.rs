@@ -51,7 +51,7 @@ pub fn introduces(line: &str) -> bool {
 }
 
 /// Without a last line that says who wrote what follows.
-fn without_introduction(text: &str) -> &str {
+pub fn without_introduction(text: &str) -> &str {
     let text = text.trim_end();
     let line = text.rfind('\n').map_or(0, |at| at + 1);
     let last = text[line..].trim();
@@ -66,7 +66,7 @@ fn without_introduction(text: &str) -> &str {
 }
 
 /// Where the lines begin that only repeat something, if nothing else follows.
-fn quotes_at_the_end(text: &str) -> Option<usize> {
+pub fn quotes_at_the_end(text: &str) -> Option<usize> {
     const OLD_WAY: &str = "-----Original Message-----";
     if let Some(at) = text.find(OLD_WAY) {
         return Some(at);
@@ -234,7 +234,11 @@ fn attribute(node: &Node<'_>, name: &str) -> String {
 
 /// Most newsletters begin with a line that only shows in lists.
 fn is_hidden(element: &Element) -> bool {
-    let style: String = attribute(element.node, "style").to_lowercase().split_whitespace().collect();
+    is_hidden_by(&attribute(element.node, "style")) || element.node.attr("hidden").is_some()
+}
+
+pub fn is_hidden_by(style: &str) -> bool {
+    let style: String = style.to_lowercase().split_whitespace().collect();
     let hides = ["display:none", "visibility:hidden", "max-height:0", "font-size:0", "mso-hide:all"];
     // `font-size:0.9em` is small and not gone.
     let is_zero = |rule: &str| {
@@ -242,7 +246,7 @@ fn is_hidden(element: &Element) -> bool {
             .find(rule)
             .is_some_and(|at| !style[at + rule.len()..].starts_with(['.', '1', '2', '3', '4', '5', '6', '7', '8', '9']))
     };
-    hides.iter().any(|rule| is_zero(rule)) || element.node.attr("hidden").is_some()
+    hides.iter().any(|rule| is_zero(rule))
 }
 
 /// Where programs put the mails that they repeat.

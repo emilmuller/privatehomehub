@@ -7,7 +7,7 @@ use gpui_kit::{AnyElement, App, Context, Div, EntityId, FontWeight, Role, Shared
 use hub_app::HomePeople;
 use hub_client::protocol::screens::{Act, Column, Item, Tag};
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Nearby, OnGlass, Reachable, Scrolls, Style, StyledText, Tick, glass, in_order,
+    ActiveStyle, Avatar, Button, Icon, Nearby, OnGlass, Reachable, Scrolls, Style, StyledText, Tick, glass, in_order,
     together, up_and_down,
 };
 use serde_json::{Map, Value};
@@ -97,9 +97,10 @@ fn tag(tag: &Tag, style: &Style) -> impl IntoElement {
 impl Draw<'_, '_, '_> {
     pub fn list(&mut self, items: &[Item], title: Option<&str>, path: &str) -> AnyElement {
         let style = self.style.clone();
-        // What is ticked off no longer counts, unless all of it is.
+        // What is ticked off no longer counts, unless all of it is, and then a tick says so.
         let open = items.iter().filter(|item| item.checked != Some(true)).count();
-        let count = if open == 0 { items.len() } else { open };
+        let is_done = open == 0 && !items.is_empty();
+        let count = if is_done { items.len() } else { open };
         let head = title.map(|title| {
             div()
                 .flex()
@@ -111,7 +112,15 @@ impl Draw<'_, '_, '_> {
                 .text_caption(&style)
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(title.to_owned())
-                .child(div().text_color(style.colors.text_disabled).child(count.to_string()))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(4.))
+                        .text_color(style.colors.text_disabled)
+                        .children(is_done.then(|| Icon::Check.size(px(12.)).text_color(style.colors.added)))
+                        .child(count.to_string()),
+                )
         });
         let has_head = head.is_some();
         let has_people = items.iter().any(|item| item.person.is_some() || !item.people.is_empty());

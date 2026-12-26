@@ -8,7 +8,7 @@ use gpui_kit::{
 };
 use hub_app::{go_to, go_to_screen};
 use hub_client::protocol::{Person, calendar::*};
-use hub_ui::{ActiveStyle, Avatar, HomeTile, Icon, StyledText, high, motion::Fades, region, tile_name};
+use hub_ui::{ActiveStyle, Avatar, HomeTile, StyledText, Tick, high, region, tile_name};
 use jiff::{Timestamp, ZonedDateTime, civil::Date};
 use uuid::Uuid;
 
@@ -301,48 +301,18 @@ fn task(
     let day = date(&occurrence, now);
     let day = (says_day && day != now.date()).then(|| near(day, now.date()));
     let id: ElementId = SharedString::from(format!("task-{index}-{}", occurrence.title)).into();
-    let mark = div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .relative()
-        .size(px(18.))
-        .rounded_full()
-        .border(px(1.5))
-        .border_color(c.text.opacity(0.7))
-        .child(
-            div()
-                .absolute()
-                .inset(px(-1.5))
-                .rounded_full()
-                .bg(c.accent)
-                .text_color(c.on_accent)
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(Icon::Check.size(px(13.)).text_color(c.on_accent))
-                .shown("done", is_done),
-        );
-    let tick = {
-        let (everybody, it) = (everybody.clone(), occurrence.clone());
-        move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-            cx.stop_propagation();
-            everybody.update(cx, |everybody, cx| everybody.tick(&it, cx));
+    let mark = Tick::new(id, if is_done { "Mark as not done" } else { "Mark as done" }, is_done).size(px(18.)).colors(
+        c.text.opacity(0.7),
+        c.accent,
+        c.on_accent,
+    );
+    let mark = match occurrence.check.is_some() {
+        true => {
+            let everybody = everybody.clone();
+            mark.on_change(move |_, _, cx| everybody.update(cx, |everybody, cx| everybody.tick(&occurrence, cx)))
         }
+        false => mark,
     };
-    let can = occurrence.check.is_some();
-    let mark = div()
-        .id(id)
-        .role(Role::CheckBox)
-        .aria_label(if is_done { "Mark as not done" } else { "Mark as done" })
-        .flex_none()
-        // Easier to hit than it looks.
-        .p(px(6.))
-        .m(px(-6.))
-        .rounded_full()
-        .when(can, |this| this.hover(|this| this.bg(c.subtle_hover)).on_click(tick))
-        .child(mark);
     div()
         .flex()
         .flex_none()

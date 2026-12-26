@@ -33,6 +33,7 @@ use crate::{
     memories::Memories,
     overview::Overview,
     reading::{Leads, Reading},
+    sign::sign,
     tree::{Row, fits, folders, rows},
 };
 
@@ -632,11 +633,7 @@ impl WikiPages {
             .on_drag(DraggedPage(held), |DraggedPage(card), at, _, cx| {
                 cx.new(|_| Held { name: card.name.clone().into(), at })
             })
-            .child(Icon::Book.size(px(15.)).flex_none().text_color(if is_here {
-                c.accent_text
-            } else {
-                c.text_tertiary
-            }))
+            .child(sign(card, px(17.), cx))
             .child(
                 div()
                     .flex_1()

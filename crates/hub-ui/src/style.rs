@@ -24,7 +24,7 @@ use crate::{
     outside::{Place, Sky, Weather},
     scroll::bars,
     system::{self, Accent, System},
-    window_glass::{Transparency, seen_through},
+    window_glass::{Transparency, wants_through},
 };
 
 /// The system the app is at home on. Decides about greys, fonts, sizes, corners and window buttons.
@@ -583,7 +583,7 @@ fn apply(system: WindowAppearance, cx: &mut App) {
     let scale = cx.global::<TextSize>().scale(cx);
     TEXT_SCALE.store(scale.to_bits(), Relaxed);
     let fonts = cx.text_system().all_font_names();
-    let style = Style::new(Platform::current(), dark, accent, worn(cx), seen_through(cx), &fonts)
+    let style = Style::new(Platform::current(), dark, accent, worn(cx), wants_through(cx), &fonts)
         .with_text(scale)
         .with_reading(cx.global::<ReadingFont>(), &fonts);
     if cx.try_global::<ActiveStyleGlobal>().is_some_and(|current| *current.0 == style) {

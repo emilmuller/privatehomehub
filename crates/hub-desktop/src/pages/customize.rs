@@ -6,8 +6,8 @@ use gpui_kit::{
     Anchor, AnyElement, App, Context, DragMoveEvent, Entity, Pixels, SharedString, Task, Window, WindowId, div, px,
 };
 use hub_app::{
-    Account, HomePeople, Loaded, Section, arrange, arrangement, can_undo, failure, on_arrangement, online, seen_by,
-    words::ago,
+    Account, HomePeople, Loaded, Part, Section, arrange, arrangement, can_undo, failure, on_arrangement, online,
+    seen_by, words::ago,
 };
 use hub_client::{
     Error, Session,
@@ -31,7 +31,8 @@ use crate::{
 pub const CUSTOMIZE: Section = Section::new("customize", "Customize", Icon::Named("adjust"), |window, cx| {
     cx.new(|cx| Customizing::new(window, cx)).into()
 })
-.setting();
+.setting()
+.parts(&[Part::of("Pages", Icon::Named("adjust")), Part::of("Elements", Icon::Named("adjust"))]);
 
 const LINE: Pixels = px(46.);
 /// How many changes there are to see before somebody asks for more.

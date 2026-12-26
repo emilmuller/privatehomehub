@@ -11,16 +11,19 @@
 //! - What the graphics card draws and what moves by itself is a [`live::Live`].
 //! - What appears uses [`motion::Rise`]. Controls bring their own movement.
 //! - One page takes the place of another with [`turns`], which waits until the next one is there.
+//! - A page about somebody has the colors of their picture behind its top, see [`screen_about`].
 //! - What is longer than its place uses [`Scrolls`], which brings a bar that shows where you are.
 //!
 //! To see the app in another light, start it with `HUB_THEME` set to `light` or `dark`. `HUB_STYLE` set to `windows`,
 //! `macos` or `gnome` shows how it looks on another system.
 
+mod ambience;
 mod arranged;
 mod assistant_icon;
 mod busy;
 mod button;
 mod cancel;
+mod cheer;
 mod choose;
 mod chosen;
 mod code_colors;
@@ -33,7 +36,9 @@ mod details;
 mod dialog;
 mod drag_picture;
 mod drawer;
+mod effects;
 mod emoji;
+mod face_tabs;
 mod faces;
 mod field;
 mod file_icon;
@@ -43,6 +48,7 @@ mod frame;
 mod glass;
 mod glide;
 mod ground;
+mod halo;
 mod home_tile;
 mod icon;
 mod icon_choice;
@@ -72,6 +78,7 @@ mod region;
 mod scene;
 mod scroll;
 mod search;
+mod settle;
 mod shelf;
 mod shortcuts;
 mod sign;
@@ -83,17 +90,20 @@ mod system;
 mod taskbar;
 mod theme_preview;
 mod tick;
+mod travel;
 mod turn;
 mod watch;
 mod window;
 mod window_glass;
 mod window_icon;
 
+pub use ambience::screen_about;
 pub use arranged::{Arranged, set_arranged};
 pub use assistant_icon::AssistantIcon;
 pub use busy::{Busy, share_ring};
 pub use button::{Button, Kind, Link};
 pub use cancel::cancel;
+pub use cheer::{Cheer, cheer};
 pub use choose::{
     Choice, DateField, Menu, ON_OFF, Picked, Pictured, RightClickMenu, Segmented, date_state, floats, flyout, menu,
     menu_at, menu_layer, on_off, open_menu, options, switch,
@@ -110,7 +120,11 @@ pub use dialog::{
 };
 pub use drag_picture::drag_picture;
 pub use drawer::{AfterClick, Beside, close_list, list_folds, list_room, open_list, with_list};
+pub use effects::{
+    AboutEffects, Effects, EffectsChoice, about_effects, choose_effects, effects, effects_choice, init_effects,
+};
 pub use emoji::{EmojiPicker, PickedEmoji, PickedNone, Picture, languages};
+pub use face_tabs::{FaceTab, FaceTabs};
 pub use faces::{Face, Faces};
 pub use field::{Field, LongField, go_on_with, is_searching};
 pub use file_icon::FileIcon;
@@ -118,9 +132,9 @@ pub use file_kind::{is_markdown, is_text};
 pub use focus::{KeyboardFocus, Reachable, ring_inside};
 pub use frame::{
     Edge, KnownSides, PAGE_RADIUS, Side, Toolbar, WindowMenu, drag_area, forget_window, list_title, on_page,
-    page_bounds, page_width, screen, set_corner, set_rail, set_strip, show_window_menu, side, side_heading, side_icon,
-    side_item, side_item_with, side_title, side_width, side_widths, status_bar, to_go_to, up_and_down,
-    window_menu_arrow, window_menu_button,
+    page_bounds, page_width, screen, screen_behind, set_corner, set_rail, set_strip, show_window_menu, side,
+    side_heading, side_icon, side_item, side_item_with, side_title, side_width, side_widths, status_bar, to_go_to,
+    up_and_down, window_menu_arrow, window_menu_button,
 };
 pub use glass::{
     FLOATING_SHADOW, Glass, OnGlass, Touch, capsule, clear_glass, floating_sheet, glass, is_glass, pane, paper, raised,
@@ -128,6 +142,7 @@ pub use glass::{
 };
 pub use glide::{glides, takes_steps};
 pub use ground::{ground, ground_for};
+pub use halo::halo;
 pub use home_tile::{HomeTile, TILE_RADIUS, large_number, tile_figure, tile_icon, tile_name, tile_picture, tile_row};
 pub use icon::{Assets, Icon, logo};
 pub use icon_choice::{IconChoice, IconChosen, fitting_icon};
@@ -143,7 +158,7 @@ pub use nearby::Nearby;
 pub use on_photo::{OnPhoto, by_night, on_photo, over_photo};
 pub use order::{Branch, Order, branches, in_order};
 pub use outside::{Backdrop, Place, Scene, Sky, Weather};
-pub use page::{PAGE_WIDTH, heading, note_width, page, row};
+pub use page::{PAGE_WIDTH, heading, note_width, page, page_column, row};
 pub use painting::Painting;
 pub use parts::{
     Card, Door, FRONT, Launcher, Notice, Pose, Tile, Tone, badge, details_row, fold_arrow, front, head, name_and_time,
@@ -151,13 +166,14 @@ pub use parts::{
 };
 pub use passing::passing;
 pub use peek::{Close, Peek};
-pub use people::{Avatar, Changeable, GROUP, Portrait, Profile, colors_of, home_sign, together};
+pub use people::{Avatar, Changeable, GROUP, Portrait, Profile, colors_of, home_sign, home_sign_of, together};
 pub use picture::{blue_first, brought, for_screen};
 pub use pull::{pull_edge, pulled};
 pub use region::{Region, region};
 pub use scene::expect_scene;
 pub use scroll::{Scrolls, place, scroll_to_place, with_bar};
 pub use search::search_key;
+pub use settle::{Settles, Settling, settling};
 pub use shelf::{Shelf, Wide, shelf, stand};
 pub use shortcuts::{Shortcuts, key_caps, shortcut, show_shortcuts};
 pub use sign::Sign;
@@ -176,6 +192,7 @@ pub use taskbar::{
 };
 pub use theme_preview::ThemePreview;
 pub use tick::Tick;
+pub use travel::{Travels, travels};
 pub use turn::{Arrival, Coming, PATIENCE, Turn, turns};
 pub use watch::mark;
 pub use window::{

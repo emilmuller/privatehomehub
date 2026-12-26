@@ -16,6 +16,8 @@ pub const ACCOUNTS: &str = "accounts";
 pub enum Part {
     Mail,
     Calendars,
+    /// The AI of a person answers with a subscription that they have there.
+    Models,
     /// From a newer hub.
     #[serde(other)]
     Unknown,
@@ -27,6 +29,7 @@ impl Part {
         match self {
             Self::Mail => "your email",
             Self::Calendars => "your calendars",
+            Self::Models => "your plan",
             Self::Unknown => "this",
         }
     }
@@ -47,6 +50,9 @@ pub struct Service {
     /// What the owner of the hub has to do once, before anybody can sign in on a page of the service.
     #[serde(default)]
     pub setup: Option<Setup>,
+    /// Where people see how much of their subscription they have used.
+    #[serde(default)]
+    pub usage: Option<String>,
 }
 
 /// Where somebody finds the link of a calendar.

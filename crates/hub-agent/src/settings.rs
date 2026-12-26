@@ -304,6 +304,7 @@ fn candidates(settings: &AiSettings, payer: &Payer) -> Vec<Candidate> {
             provider: model.provider.clone(),
             at_home: endpoint(provider).is_at_home(),
             own: matches!(payer, Payer::Person(_)),
+            plan: provider.account.is_some(),
         };
         Some(Candidate { model: resolve(provider, model), choice, payer: payer.clone() })
     };
@@ -363,6 +364,7 @@ pub fn endpoint(provider: &AiProvider) -> Endpoint {
         },
         base_url: provider.address.clone(),
         api_key: provider.key.clone(),
+        plan: provider.account.is_some(),
     }
 }
 
@@ -444,6 +446,7 @@ mod tests {
             address: None,
             key: Some("sk-secret".into()),
             has_key: true,
+            account: None,
         };
         let old = AiSettings { providers: vec![provider], ..AiSettings::default() };
         std::fs::write(&file, serde_json::to_vec(&old).unwrap()).unwrap();
@@ -489,6 +492,7 @@ mod lines {
             address: address.map(Into::into),
             key: None,
             has_key: false,
+            account: None,
         };
         let model = |name: &str, provider: &str| AiModel {
             name: name.into(),

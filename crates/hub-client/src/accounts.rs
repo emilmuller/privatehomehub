@@ -19,6 +19,13 @@ impl Session {
         self.get("/accounts/services").await
     }
 
+    /// Those where the hub can use an account for at least one of these.
+    pub async fn account_services_for(&self, parts: &[Part]) -> Result<Vec<Service>, Error> {
+        let mut services = self.account_services().await?;
+        services.retain(|service| parts.iter().any(|part| service.parts.contains(part)));
+        Ok(services)
+    }
+
     /// Tells the hub under which name a service knows it. Only for administrators.
     pub async fn register_service(&self, service: &str, registration: &Registration) -> Result<(), Error> {
         let path = format!("/accounts/services/{service}");

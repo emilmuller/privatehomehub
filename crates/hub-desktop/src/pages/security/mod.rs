@@ -19,6 +19,7 @@ pub const SECURITY: Section =
         .setting()
         .parts(&[
             Part::of("PIN", Icon::Lock),
+            Part::of("Sign-in on this computer", Icon::Lock),
             Part::of("Auto-lock", Icon::Lock),
             Part::of("Passkeys", Icon::Key),
             Part::of("Your devices", Icon::Devices),

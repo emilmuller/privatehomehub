@@ -2,7 +2,7 @@
 
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Entity, EventEmitter, Task, Window, div, px};
+use gpui_kit::{AnyElement, App, Context, Entity, EventEmitter, Task, Window, div, px};
 use hub_accounts_ui::{Enter, Look, PartSettings, add_account, add_account_at, look_at};
 use hub_app::{Account, Loaded, online};
 use hub_client::{
@@ -15,7 +15,10 @@ use hub_client::{
 use hub_ui::{ActiveStyle, Field, LongField, StyledText, switch};
 use uuid::Uuid;
 
-use crate::access::{Allowed, choice};
+use crate::{
+    access::{Allowed, choice},
+    words,
+};
 
 /// Lets the hub into another mailbox.
 pub fn add_mailbox(window: &mut Window, cx: &mut App) {
@@ -40,6 +43,7 @@ pub struct MailboxSettings {
     signature: Entity<TextareaState>,
     access: MailAccess,
     loads_pictures: bool,
+    syncs_drafts: bool,
     allowed: Entity<Allowed>,
 }
 
@@ -74,6 +78,7 @@ impl MailboxSettings {
             signature: cx.new(|cx| TextareaState::new(window, cx).placeholder("Optional")),
             access: MailAccess::default(),
             loads_pictures: true,
+            syncs_drafts: true,
             allowed: cx.new(Allowed::new),
         }
     }
@@ -84,6 +89,7 @@ impl MailboxSettings {
         self.signature.update(cx, |state, cx| state.set_value(details.signature, window, cx));
         self.access = details.access;
         self.loads_pictures = details.loads_pictures;
+        self.syncs_drafts = details.syncs_drafts;
         self.mailbox = Loaded::Ready(mailbox);
     }
 }
@@ -96,6 +102,7 @@ impl PartSettings for MailboxSettings {
             signature: self.signature.read(cx).value().trim().to_owned(),
             access: self.access,
             loads_pictures: self.loads_pictures,
+            syncs_drafts: self.syncs_drafts,
         };
         if details == mailbox.details {
             return Task::ready(Ok(()));
@@ -107,8 +114,8 @@ impl PartSettings for MailboxSettings {
 
 impl Render for MailboxSettings {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let id = match &self.mailbox {
-            Loaded::Ready(mailbox) => mailbox.id,
+        let (id, service) = match &self.mailbox {
+            Loaded::Ready(mailbox) => (mailbox.id, words::service(mailbox).to_owned()),
             waiting => return waiting.show(cx, |_| div().into_any_element()),
         };
         let this = cx.weak_entity();
@@ -126,16 +133,32 @@ impl Render for MailboxSettings {
                 cx.notify();
             });
         });
+        let this = cx.weak_entity();
+        let sync = switch("drafts", "Sync drafts", self.syncs_drafts, cx, move |on, _, cx| {
+            let _ = this.update(cx, |this, cx| {
+                this.syncs_drafts = on;
+                cx.notify();
+            });
+        });
         let why = "Your hub gets them when an email arrives, so senders can't see when you read it.";
-        let pictures =
-            div().flex().flex_col().gap(px(4.)).child(load).child(div().text_caption(&cx.style()).child(why));
+        let with_why = |switch: AnyElement, why: String| {
+            div().flex().flex_col().gap(px(4.)).child(switch).child(div().text_caption(&cx.style()).child(why))
+        };
+        let pictures = with_why(load.into_any_element(), why.to_owned());
+        let why = format!(
+            "Syncs your drafts with {service}, so you can continue them in other apps. When this is off, your drafts stay on \
+             your hub."
+        );
+        let drafts = with_why(sync.into_any_element(), why);
         let allowed = (self.access == MailAccess::Send).then(|| self.allowed.clone());
         div()
             .flex()
             .flex_col()
             .gap(px(16.))
             .child(Field::new(&self.name, "Your name").hint("Shown to recipients."))
-            .when(!self.is_new, |this| this.child(LongField::new(&self.signature, "Signature")).child(pictures))
+            .when(!self.is_new, |this| {
+                this.child(LongField::new(&self.signature, "Signature")).child(pictures).child(drafts)
+            })
             .child(access)
             .children(allowed)
             .into_any_element()

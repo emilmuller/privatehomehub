@@ -150,7 +150,7 @@ impl Steps {
             cx,
             &[ACCOUNTS],
             |this: &mut Self| &mut this.services,
-            |session| async move { session.account_services().await },
+            |session| async move { session.account_services_for(&PARTS).await },
         );
         Loaded::follow(
             cx,

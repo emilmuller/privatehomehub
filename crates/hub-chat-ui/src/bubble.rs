@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, BorderStyle, BoxShadow, Corners, Hsla, Pixels, TimedTransformation, Transformation, canvas, div, px, quad,
-    radians, svg, transparent_black,
+    App, BorderStyle, BoxShadow, Corners, Hsla, LinearColorStop, Pixels, TimedTransformation, Transformation, canvas,
+    div, linear_color_stop, linear_gradient, px, quad, radians, svg, transparent_black,
 };
 use hub_ui::{ActiveStyle, Style, high, motion::moves_in_lists};
 
@@ -56,7 +56,12 @@ pub fn background(side: Side, corners: Corners<Pixels>, lit: f32, cx: &App) -> i
             }
             match side {
                 Side::Mine => {
-                    window.paint_quad(quad(bounds, corners, c.said, px(0.), none, BorderStyle::Solid));
+                    let whole = window.viewport_size().height;
+                    let color = |at: Pixels| linear_color_stop(said_at(c.said, at / whole), 0.);
+                    let (top, bottom) =
+                        (color(bounds.top()), LinearColorStop { percentage: 1., ..color(bounds.bottom()) });
+                    let color = linear_gradient(180., top, bottom);
+                    window.paint_quad(quad(bounds, corners, color, px(0.), none, BorderStyle::Solid));
                 }
                 Side::Theirs => {
                     window.paint_quad(quad(bounds, corners, c.subtle_hover, px(0.), none, BorderStyle::Solid));
@@ -69,6 +74,14 @@ pub fn background(side: Side, corners: Corners<Pixels>, lit: f32, cx: &App) -> i
     )
     .absolute()
     .inset_0()
+}
+
+/// The color of one's own messages at some height of the window, from 0 to 1. They get deeper further down, so that a
+/// message changes its color a little while it's scrolled, as if there were light at the top. It only gets darker, because
+/// the words on it have to be easy to read everywhere.
+fn said_at(said: Hsla, at: f32) -> Hsla {
+    let at = at.clamp(0., 1.);
+    Hsla { h: (said.h + 0.035 * at).fract(), l: said.l * (1. - 0.16 * at), ..said }
 }
 
 /// Three dots for somebody who is writing. They go up and down one after the other, like something that floats. The

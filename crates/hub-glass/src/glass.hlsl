@@ -196,34 +196,35 @@ float4 behind(float2 place_5, float halved_1)
     return lerp(_e13, _e17, share);
 }
 
-float settle(float light_1, float most)
+float settle(float light_1)
 {
-    return ((light_1 * (1.0 + (light_1 / (most * most)))) / (1.0 + light_1));
+    float more = max((light_1 - 0.5), 0.0);
+    return (min(light_1, 0.5) + ((0.5 * more) / (0.5 + more)));
 }
 
-float3 calm(float3 color_3, float most_1, float least)
+float3 calm(float3 color_3, float most, float least)
 {
     float3 calmed = (float3)0;
 
     calmed = clamp(color_3, (0.0).xxx, (1.0).xxx);
     float3 _e9 = calmed;
     float light_2 = dot(_e9, LUMINANCE);
-    if ((most_1 < 1.0)) {
+    if ((most < 1.0)) {
         float3 _e14 = calmed;
-        const float _e18 = settle((light_2 / most_1), (1.0 / most_1));
-        calmed = (_e14 * ((most_1 * _e18) / max(light_2, 0.0001)));
+        const float _e16 = settle((light_2 / most));
+        calmed = (_e14 * ((most * _e16) / max(light_2, 0.0001)));
     }
-    float3 _e24 = calmed;
-    float now = dot(_e24, LUMINANCE);
+    float3 _e22 = calmed;
+    float now = dot(_e22, LUMINANCE);
     if ((least > 0.0)) {
         float room = (1.0 - least);
-        const float _e36 = settle(((1.0 - now) / room), (1.0 / room));
-        float dark_1 = (room * _e36);
-        float3 _e38 = calmed;
-        calmed = ((1.0).xxx - ((((1.0).xxx - _e38) * dark_1) / (max((1.0 - now), 0.0001)).xxx));
+        const float _e32 = settle(((1.0 - now) / room));
+        float dark_1 = (room * _e32);
+        float3 _e34 = calmed;
+        calmed = ((1.0).xxx - ((((1.0).xxx - _e34) * dark_1) / (max((1.0 - now), 0.0001)).xxx));
     }
-    float3 _e52 = calmed;
-    return _e52;
+    float3 _e48 = calmed;
+    return _e48;
 }
 
 float shade(float far, float soft_by)

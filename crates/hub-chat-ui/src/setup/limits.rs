@@ -29,7 +29,7 @@ fn what_for(spending: &AiSpending) -> Option<String> {
 
 /// Whether somebody has to pay for it.
 fn costs(provider: &AiProvider) -> bool {
-    provider.address.is_none() || provider.has_key
+    provider.account.is_none() && (provider.address.is_none() || provider.has_key)
 }
 
 impl Setup {

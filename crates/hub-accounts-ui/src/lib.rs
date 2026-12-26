@@ -3,7 +3,7 @@
 //!
 //! - [`Steps`] is the way from an email address to an account that is in use. It has a dialog of its own, see
 //!   [`add_account`] and [`look_at`], and can also be a part of another one.
-//! - [`form`] knows how every service wants people to sign in.
+//! - [`SignInForm`] knows how every service wants people to sign in.
 //! - [`offer_part`] is how mail and the calendars say what people can choose about their [`Part`].
 //! - [`ACCOUNTS`] is the page in the settings with all accounts and what each is used for.
 
@@ -13,6 +13,7 @@ mod page;
 mod parts;
 mod steps;
 
+pub use form::{Asks, SignInForm, Signed};
 pub use look::{help, service_head, service_tile, service_tiles};
 pub use parts::{Enter, PartSettings, offer_part};
 pub use steps::{Look, Steps, Went, account_row, add_account, add_account_at, look_at};
@@ -41,5 +42,6 @@ pub fn sign_in_again(account: Uuid, cx: &mut App) {
     go_to_and(ACCOUNTS.id, move |window, cx| look_at(account, Look::SignIn, window, cx), cx);
 }
 
-/// The parts that this app knows, in the order in which people see them.
+/// The parts that somebody chooses here, in the order in which people see them. The settings of the assistant have
+/// [`Part::Models`], next to the other models.
 const PARTS: [Part; 2] = [Part::Mail, Part::Calendars];

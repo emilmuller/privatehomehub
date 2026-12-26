@@ -150,7 +150,7 @@ impl Greys {
     fn of(platform: Platform, dark: bool) -> Self {
         let [window, flyout] = match (platform, dark) {
             // Measured on macOS 27.
-            (Platform::Windows | Platform::MacOs, true) => [0x252526, 0x2c2c2d],
+            (Platform::Windows | Platform::MacOs, true) => [0x252526, 0x323234],
             (Platform::Windows | Platform::MacOs, false) => [0xededee, 0xfcfcfc],
             (Platform::Gnome, true) => [0x2e2e32, 0x36363a],
             (Platform::Gnome, false) => [0xebebed, WHITE],

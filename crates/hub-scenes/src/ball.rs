@@ -5,7 +5,7 @@ use hub_earth::{Camera, STARS, STARS_AROUND, Spot, VIEW, View};
 use hub_gpu::{COLOUR, Gpu, Painter, Paper, wgpu};
 use image::ImageFormat;
 
-use crate::{Shot, heaven};
+use crate::{Shot, files, heaven};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Kind {
@@ -23,15 +23,12 @@ pub(crate) struct Ball {
 
 impl Ball {
     pub fn new(kind: Kind, gpu: &Gpu) -> Result<Self> {
-        macro_rules! map {
-            ($name:literal) => {
-                include_bytes!(concat!("../pictures/", $name, ".jpg")).as_slice()
-            };
-        }
-        let maps = match kind {
-            Kind::Moon => [map!("moon"), map!("moon-east"), map!("moon-north")],
-            Kind::Mars => [map!("mars"), map!("mars-east"), map!("mars-north")],
+        let name = match kind {
+            Kind::Moon => "moon",
+            Kind::Mars => "mars",
         };
+        let files = files(name)?;
+        let maps = [".jpg", "-east.jpg", "-north.jpg"].map(|end| files.read(&format!("{name}{end}")));
         let source = [VIEW, include_str!("rock.wgsl")].concat();
         std::thread::scope(|scope| {
             let ball = scope.spawn(|| gpu.over(&gpu.shader(&source), ["corner", "ball"], COLOUR));
@@ -40,7 +37,7 @@ impl Ball {
                 .into_iter()
                 .map(|map| {
                     scope.spawn(move || -> Result<_> {
-                        Ok(gpu.texture(&image::load_from_memory_with_format(map, ImageFormat::Jpeg)?))
+                        Ok(gpu.texture(&image::load_from_memory_with_format(&map?, ImageFormat::Jpeg)?))
                     })
                 })
                 .collect();

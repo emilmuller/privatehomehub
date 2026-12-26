@@ -20,6 +20,7 @@ pub fn service_tile(service: &Service, size: Pixels, cx: &App) -> impl IntoEleme
         "fastmail" => two(0x5b7fd6, 0x2b3f8f),
         "yahoo" => two(0x9a5bf0, 0x5b1fc0),
         "zoho" => two(0xf4a340, 0xd9622b),
+        "chatgpt" => two(0x4a4d55, 0x17181c),
         _ => colors_of(&service.name),
     };
     let mark = match service.id.as_str() {

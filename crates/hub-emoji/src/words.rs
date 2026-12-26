@@ -202,7 +202,7 @@ pub fn suggest(name: &str, people: &[&str], languages: &Languages) -> Vec<&'stat
     for (emoji, words) in COMMON.iter() {
         for word in words {
             // More words fit less by accident.
-            let more = 0.1 * word.matches(' ').count() as f64;
+            let more = 0.2 * word.matches(' ').count() as f64;
             add(emoji, (1. + more) * fits(name, word));
         }
     }

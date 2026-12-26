@@ -11,6 +11,7 @@ mod items;
 mod keys;
 mod order;
 mod places;
+mod preview;
 mod tree;
 
 use std::{
@@ -50,6 +51,7 @@ use crate::{
 use bar::Typing;
 use habits::{Habits, View};
 use places::{Folders, Where};
+use preview::Preview;
 
 pub const FILES: Section = Section::new("files", "Files", Icon::Folder, |window, cx| {
     let page = keep_in(window, cx, Explorer::new);
@@ -158,6 +160,8 @@ pub struct Explorer {
     enclosed: Option<(Uuid, Arc<Vec<File>>)>,
     all_enclosed: bool,
     viewer: Option<Entity<Viewer>>,
+    /// The file that is shown large above the others.
+    preview: Option<Preview>,
     search: Entity<InputState>,
     searching: Option<Task<()>>,
     scroll: UniformListScrollHandle,
@@ -235,6 +239,7 @@ impl Explorer {
             enclosed: None,
             all_enclosed: false,
             viewer: None,
+            preview: None,
             search,
             searching: None,
             scroll: UniformListScrollHandle::new(),
@@ -707,6 +712,7 @@ impl Render for Explorer {
         }
         let style = cx.style();
         let c = style.colors.clone();
+        let preview = self.preview_layer(window, cx);
         let content = self.content(window, cx);
         let target = self.folders.read(cx).target(&self.here);
         let files = div()
@@ -794,6 +800,7 @@ impl Render for Explorer {
                 }),
             )
             .child(whole)
+            .children(preview)
             .children(self.viewer.clone())
     }
 }

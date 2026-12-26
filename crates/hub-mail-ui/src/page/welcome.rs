@@ -1,5 +1,7 @@
 //! What somebody sees who has no mailbox yet.
 
+use hub_client::protocol::accounts::Part;
+
 use super::*;
 
 /// What this is good for, with the services somebody may have.
@@ -10,7 +12,8 @@ pub struct Welcome {
 impl Welcome {
     pub(super) fn new(cx: &mut Context<Self>) -> Self {
         let session = Account::session(cx);
-        Loaded::fetch(cx, |this: &mut Self| &mut this.services, async move { session.account_services().await });
+        let services = async move { session.account_services_for(&[Part::Mail]).await };
+        Loaded::fetch(cx, |this: &mut Self| &mut this.services, services);
         Self { services: Loaded::Loading }
     }
 }

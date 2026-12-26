@@ -3,13 +3,16 @@
 use std::{collections::HashSet, rc::Rc};
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ClickEvent, Context, Div, Entity, MouseButton, SharedString, Task, Window, div, px};
+use gpui_kit::{
+    AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, MouseButton, Pixels, Role, SharedString, Task,
+    Window, div, px,
+};
 use hub_app::{Account, Hit, Loaded, could_not_load, go_to, keep_in};
 use hub_client::protocol::house::{Device, DeviceKind};
 use hub_ui::{
-    ActiveStyle, AfterClick, Button, Edge, Icon, Kind, ListKey, ListKeys, Scrolls, Side, StyledText, Toolbar, Turn,
-    high, list_room, motion::Rise, page_width, paper, progress_ring, screen, side, side_heading, side_icon, side_item,
-    side_title, smooth, wide, with_list,
+    ActiveStyle, AfterClick, Button, Cheer, Edge, Icon, Kind, ListKey, ListKeys, Picture, Reachable, Scrolls, Side,
+    StyledText, Toolbar, Turn, cheer, fitting_icon, high, list_room, motion::Rise, page_width, paper, progress_ring,
+    screen, side, side_heading, side_icon, side_item, side_title, smooth, wide, with_list,
 };
 
 use crate::{
@@ -313,18 +316,70 @@ fn readings(key: &str, devices: &[&Device], cx: &App) -> Option<Div> {
 
 /// What sets several things at once.
 fn scenes(devices: &[&Device]) -> Option<Div> {
-    let buttons = devices.iter().map(|device| {
-        let of = (*device).clone();
-        Button::new(SharedString::from(format!("scene {}", device.id)), device.name.clone())
-            .icon(words::icon(device))
-            .disabled(!device.reachable)
-            .on_click(move |_, window, cx| {
-                if let Some(command) = words::by_click(&of) {
-                    act(&of, command, window, cx);
-                }
+    let scenes = devices.iter().map(|device| Scene((*device).clone()));
+    (!devices.is_empty()).then(|| div().flex().flex_wrap().gap(px(10.)).children(scenes))
+}
+
+/// One of them, with an icon that fits its name. Sparks say that it was done, because what it does can be in another room.
+#[derive(IntoElement)]
+struct Scene(Device);
+
+impl RenderOnce for Scene {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        const ICON: Pixels = px(34.);
+        let Self(device) = self;
+        let (style, id) = (cx.style(), SharedString::from(format!("scene {}", device.id)));
+        let c = &style.colors;
+        let done = window.use_keyed_state((ElementId::from(id.clone()), "done"), cx, |_, _| 0_usize);
+        let guess = window
+            .use_keyed_state((ElementId::from(id.clone()), "icon"), cx, |_, _| fitting_icon(&device.name, &[], None));
+        let icon = match guess.read(cx) {
+            Some(emoji) => Picture::new(emoji).size(px(19.)).into_any_element(),
+            None => words::icon(&device).size(px(18.)).into_any_element(),
+        };
+        let icon = div()
+            .relative()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(ICON)
+            .rounded_full()
+            .bg(c.subtle_hover)
+            .child(icon)
+            .children(cheer(Cheer::Sparks(c.accent), *done.read(cx), ICON));
+        let (name, reachable) = (device.name.clone(), device.reachable);
+        div()
+            .id(id)
+            .role(Role::Button)
+            .aria_label(name.clone())
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .min_h(px(50.))
+            .pl(px(8.))
+            .pr(px(18.))
+            .py(px(7.))
+            .rounded(style.metrics.card_radius)
+            .bg(c.card)
+            .border_1()
+            .border_color(c.card_border)
+            .child(icon)
+            .child(div().text_strong(&style).child(name))
+            .map(|this| match reachable {
+                false => this.opacity(0.5),
+                true => this
+                    .hover(|this| this.bg(c.subtle_hover).border_color(c.selected_border))
+                    .active(|this| this.bg(c.subtle_pressed))
+                    .reachable(cx)
+                    .on_click(move |_, window, cx| {
+                        if let Some(command) = words::by_click(&device) {
+                            act(&device, command, window, cx);
+                            done.update(cx, |done, _| *done += 1);
+                        }
+                    }),
             })
-    });
-    (!devices.is_empty()).then(|| div().flex().flex_wrap().gap(px(8.)).children(buttons))
+    }
 }
 
 /// What is worth knowing, with what can be done about it right there.

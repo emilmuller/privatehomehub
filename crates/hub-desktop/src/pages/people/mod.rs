@@ -8,7 +8,7 @@ mod facts;
 mod file;
 mod groups;
 mod one_line;
-mod person;
+pub mod person;
 mod ways;
 mod wiki;
 mod year;
@@ -379,24 +379,29 @@ impl People {
         let menu = person_menu(id, name.clone().into());
         let write = can_write_to(id, cx).then(|| write_button(id, &name));
         let top = Tile::new("open", name.clone(), open).child(
-            div().flex().items_center().gap(px(14.)).child(Avatar::new(name.clone()).of(id).size(px(48.))).child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(div().text_subtitle(&style).truncate().child(name))
-                    // As high without a word, because the words may come later.
-                    .child(
-                        div()
-                            .h(high(18.))
-                            .flex()
-                            .items_center()
-                            .gap(px(4.))
-                            .text_caption(&style)
-                            .text_color(style.colors.text_secondary)
-                            .when(is_there, |this| this.child(Icon::Place.size(px(12.))))
-                            .child(div().min_w_0().truncate().child(note)),
-                    ),
-            ),
+            div()
+                .flex()
+                .items_center()
+                .gap(px(14.))
+                .child(Avatar::new(name.clone()).of(id).size(px(48.)).travels())
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(div().text_subtitle(&style).truncate().child(name))
+                        // As high without a word, because the words may come later.
+                        .child(
+                            div()
+                                .h(high(18.))
+                                .flex()
+                                .items_center()
+                                .gap(px(4.))
+                                .text_caption(&style)
+                                .text_color(style.colors.text_secondary)
+                                .when(is_there, |this| this.child(Icon::Place.size(px(12.))))
+                                .child(div().min_w_0().truncate().child(note)),
+                        ),
+                ),
         );
         Card::new().flush().child(
             div()
@@ -641,7 +646,11 @@ impl People {
                 let cards: Vec<_> = cards.collect();
                 let today = ZonedDateTime::now().date();
                 let birthdays = self.birthdays.ready().filter(|birthdays| !birthdays.is_empty());
-                let birthdays = birthdays.map(|birthdays| year::draw(birthdays, today, cx));
+                let this = cx.weak_entity();
+                let open = move |id, cx: &mut App| {
+                    let _ = this.update(cx, |this, cx| this.go(Here::Person(id), cx));
+                };
+                let birthdays = birthdays.map(|birthdays| year::draw(birthdays, today, open, cx));
                 let friends = self.friends.get(cx).clone();
                 let friends = friends.iter().map(|(home, people)| self.friends_in(home, people, columns, cx));
                 let friends: Vec<_> = friends.collect();

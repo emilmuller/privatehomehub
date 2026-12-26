@@ -3,10 +3,16 @@
 use hub_protocol::accounts::{GetLink, Part, Service, Setup, SignIn};
 use url::form_urlencoded;
 
-use crate::web::{Scopes, Web};
+use crate::web::{ByHand, Scopes, Web};
 
 /// A service the hub has never heard of. The person says where it is, or their email address does.
 pub const OTHER: &str = "other";
+
+/// People with a plan there can use its models in other programs, too.
+const CHATGPT: &str = "chatgpt";
+
+/// Many people have more than one account, and the browser would pick for them.
+const CHOOSE: &[(&str, &str)] = &[("prompt", "select_account")];
 
 struct Known {
     id: &'static str,
@@ -19,10 +25,10 @@ struct Known {
     calendars: &'static [&'static str],
     /// How to get a link that shows a calendar, where the hub does not always get into them.
     calendar_link: Option<(&'static str, &'static str)>,
-    /// The server that has the mail.
-    imap: &'static str,
-    /// The one that sends it. With the port, because some want 465 and others 587.
-    smtp: &'static str,
+    /// The server that has the mail, and the one that sends it. With the port, because some want 465 and others 587.
+    mail: Option<(&'static str, &'static str)>,
+    /// Where people see how much of their plan the hub has used.
+    usage: Option<&'static str>,
     /// For the ones that want people to sign in on a page of their own.
     web: Option<Web>,
 }
@@ -40,8 +46,8 @@ const KNOWN: &[Known] = &[
         )),
         calendars: &["https://caldav.icloud.com/"],
         calendar_link: None,
-        imap: "imap.mail.me.com",
-        smtp: "smtp.mail.me.com:587",
+        mail: Some(("imap.mail.me.com", "smtp.mail.me.com:587")),
+        usage: None,
         web: None,
     },
     Known {
@@ -64,30 +70,35 @@ const KNOWN: &[Known] = &[
              with this link can read the calendar, so don't share it.",
             "https://calendar.google.com/calendar/r/settings",
         )),
-        imap: "imap.gmail.com",
-        smtp: "smtp.gmail.com:465",
+        mail: Some(("imap.gmail.com", "smtp.gmail.com:465")),
+        usage: None,
         web: Some(Web {
             authorize: "https://accounts.google.com/o/oauth2/v2/auth",
             token: "https://oauth2.googleapis.com/token",
             revoke: Some("https://oauth2.googleapis.com/revoke"),
-            this_device: "127.0.0.1",
+            this_device: "http://127.0.0.1:{port}",
             who: "openid email",
             calendars: Some(Scopes {
                 wanted: "https://www.googleapis.com/auth/calendar",
                 needed: "https://www.googleapis.com/auth/calendar",
             }),
-            mail: Scopes { wanted: "https://mail.google.com/", needed: "https://mail.google.com/" },
+            mail: Some(Scopes { wanted: "https://mail.google.com/", needed: "https://mail.google.com/" }),
+            models: None,
+            also: CHOOSE,
+            everywhere: &[],
             place: "https://apidata.googleusercontent.com/caldav/v2/{email}/user",
             notice: "Google may warn that this app isn't verified. The app is your own hub, so select Advanced and \
                      continue.",
-            about: "To let people sign in with Google, register your hub with Google once. It's free.",
-            steps: &[
-                "Create a project in the Google Cloud console and enable the Gmail API and the CalDAV API.",
-                "Under Audience, select External and publish the app. Otherwise everyone has to sign in again every \
-                 week.",
-                "Under Clients, create a client of the type Desktop app, and copy its ID and secret here.",
-            ],
-            link: "https://console.cloud.google.com/auth/clients",
+            registration: Some(ByHand {
+                about: "To let people sign in with Google, register your hub with Google once. It's free.",
+                steps: &[
+                    "Create a project in the Google Cloud console and enable the Gmail API and the CalDAV API.",
+                    "Under Audience, select External and publish the app. Otherwise everyone has to sign in again every \
+                     week.",
+                    "Under Clients, create a client of the type Desktop app, and copy its ID and secret here.",
+                ],
+                link: "https://console.cloud.google.com/auth/clients",
+            }),
         }),
     },
     Known {
@@ -101,30 +112,35 @@ const KNOWN: &[Known] = &[
              Anyone with this link can read the calendar, so don't share it.",
             "https://outlook.live.com/calendar/0/options/calendar/SharedCalendars",
         )),
-        imap: "outlook.office365.com",
-        smtp: "smtp-mail.outlook.com:587",
+        mail: Some(("outlook.office365.com", "smtp-mail.outlook.com:587")),
+        usage: None,
         web: Some(Web {
             authorize: "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
             token: "https://login.microsoftonline.com/common/oauth2/v2.0/token",
             revoke: None,
-            this_device: "localhost",
+            this_device: "http://localhost:{port}",
             who: "openid email profile offline_access",
             calendars: None,
-            mail: Scopes {
+            mail: Some(Scopes {
                 wanted: "https://outlook.office.com/IMAP.AccessAsUser.All https://outlook.office.com/SMTP.Send",
                 needed: "https://outlook.office.com/IMAP.AccessAsUser.All",
-            },
+            }),
+            models: None,
+            also: CHOOSE,
+            everywhere: &[],
             place: "",
             notice: "Microsoft asks if this app can read and send your mail. The app is your own hub.",
-            about: "To let people sign in with Microsoft, register your hub with Microsoft once. It's free.",
-            steps: &[
-                "Open App registrations in Microsoft Entra and create a registration that also allows personal \
-                 accounts.",
-                "Under Authentication, add the platform Mobile and desktop applications with the address \
-                 http://localhost, and allow public client flows.",
-                "Copy the Application (client) ID here. You don't need a secret.",
-            ],
-            link: "https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade",
+            registration: Some(ByHand {
+                about: "To let people sign in with Microsoft, register your hub with Microsoft once. It's free.",
+                steps: &[
+                    "Open App registrations in Microsoft Entra and create a registration that also allows personal \
+                     accounts.",
+                    "Under Authentication, add the platform Mobile and desktop applications with the address \
+                     http://localhost, and allow public client flows.",
+                    "Copy the Application (client) ID here. You don't need a secret.",
+                ],
+                link: "https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade",
+            }),
         }),
     },
     Known {
@@ -138,8 +154,8 @@ const KNOWN: &[Known] = &[
         )),
         calendars: &["https://caldav.fastmail.com/"],
         calendar_link: None,
-        imap: "imap.fastmail.com",
-        smtp: "smtp.fastmail.com:465",
+        mail: Some(("imap.fastmail.com", "smtp.fastmail.com:465")),
+        usage: None,
         web: None,
     },
     Known {
@@ -152,8 +168,8 @@ const KNOWN: &[Known] = &[
         )),
         calendars: &["https://caldav.calendar.yahoo.com/"],
         calendar_link: None,
-        imap: "imap.mail.yahoo.com",
-        smtp: "smtp.mail.yahoo.com:465",
+        mail: Some(("imap.mail.yahoo.com", "smtp.mail.yahoo.com:465")),
+        usage: None,
         web: None,
     },
     Known {
@@ -167,9 +183,38 @@ const KNOWN: &[Known] = &[
         )),
         calendars: &["https://calendar.zoho.com/"],
         calendar_link: None,
-        imap: "imap.zoho.com",
-        smtp: "smtp.zoho.com:465",
+        mail: Some(("imap.zoho.com", "smtp.zoho.com:465")),
+        usage: None,
         web: None,
+    },
+    Known {
+        id: CHATGPT,
+        name: "ChatGPT",
+        domains: &[],
+        password: None,
+        calendars: &[],
+        calendar_link: None,
+        mail: None,
+        usage: Some("https://chatgpt.com/settings/usage"),
+        // https://developers.openai.com/siwc/token-sharing-open-source
+        web: Some(Web {
+            authorize: "https://auth.openai.com/api/accounts/authorize",
+            token: "https://auth.openai.com/api/accounts/oauth/token",
+            revoke: Some("https://auth.openai.com/api/accounts/oauth/revoke"),
+            this_device: "http://127.0.0.1:{port}/auth/callback",
+            who: "openid profile email offline_access",
+            calendars: None,
+            mail: None,
+            models: Some(Scopes {
+                wanted: "resource.invoke chatgpt.tokens.use.direct",
+                needed: "chatgpt.tokens.use.direct",
+            }),
+            also: &[],
+            everywhere: &[("resource", "https://api.openai.com/v1")],
+            place: "https://api.openai.com/v1",
+            notice: "Your requests to the assistant then count toward the usage limits of your ChatGPT plan.",
+            registration: None,
+        }),
     },
 ];
 
@@ -177,32 +222,40 @@ fn known(id: &str) -> Option<&'static Known> {
     KNOWN.iter().find(|known| known.id == id)
 }
 
+pub fn name(id: &str) -> &'static str {
+    known(id).map_or("The service", |known| known.name)
+}
+
 fn service(known: &Known, registered: &[String]) -> Service {
-    let is_registered = registered.iter().any(|id| id == known.id);
-    let setup = known.web.as_ref().map(|web| Setup {
-        about: web.about.into(),
-        steps: web.steps.iter().map(|step| (*step).into()).collect(),
-        link: web.link.into(),
-        is_done: is_registered,
+    let setup = known.web.as_ref().and_then(|web| web.registration.as_ref()).map(|by_hand| Setup {
+        about: by_hand.about.into(),
+        steps: by_hand.steps.iter().map(|step| (*step).into()).collect(),
+        link: by_hand.link.into(),
+        is_done: registered.iter().any(|id| id == known.id),
     });
+    let is_ready = setup.as_ref().is_none_or(|setup| setup.is_done);
     let has_calendars = |on_page: bool| match &known.web {
         Some(web) if on_page => web.calendars.is_some(),
         _ => !known.calendars.is_empty(),
     };
     let (sign_in, has_calendars) = match (&known.web, known.password) {
-        (Some(web), _) if is_registered => (SignIn::Page { about: Some(web.notice.into()) }, has_calendars(true)),
+        (Some(web), _) if is_ready => (SignIn::Page { about: Some(web.notice.into()) }, has_calendars(true)),
         (_, Some((about, link))) => {
             (SignIn::Password { about: Some(about.into()), link: Some(link.into()) }, has_calendars(false))
         }
-        (web, None) => (SignIn::Page { about: web.as_ref().map(|web| web.about.into()) }, has_calendars(true)),
+        (_, None) => (SignIn::Page { about: setup.as_ref().map(|setup| setup.about.clone()) }, has_calendars(true)),
     };
+    let has_models = known.web.as_ref().is_some_and(|web| web.models.is_some());
+    let parts =
+        [(Part::Mail, known.mail.is_some()), (Part::Calendars, has_calendars), (Part::Models, has_models)].into_iter();
     Service {
         id: known.id.into(),
         name: known.name.into(),
         sign_in,
-        parts: [Part::Mail].into_iter().chain(has_calendars.then_some(Part::Calendars)).collect(),
+        parts: parts.filter_map(|(part, is_there)| is_there.then_some(part)).collect(),
         calendar_link: known.calendar_link.map(|(about, link)| GetLink { about: about.into(), link: link.into() }),
         setup,
+        usage: known.usage.map(Into::into),
     }
 }
 
@@ -219,6 +272,7 @@ fn other() -> Service {
         parts: vec![Part::Mail, Part::Calendars],
         calendar_link: None,
         setup: None,
+        usage: None,
     }
 }
 
@@ -256,7 +310,7 @@ pub fn service_for_mail(email: &str) -> Option<&'static str> {
 
 /// The servers for the mail of a known service: the one that has it and the one that sends it.
 pub fn servers_for_mail(service: &str) -> Option<(&'static str, &'static str)> {
-    known(service).map(|known| (known.imap, known.smtp))
+    known(service)?.mail
 }
 
 /// Where to look for the calendars of somebody who came with a password, the most likely place first. `typed` is what
@@ -302,6 +356,10 @@ mod tests {
         let outlook = of("me@outlook.com", &["microsoft".into()]).unwrap();
         assert_eq!(outlook.parts, [Part::Mail]);
         assert!(outlook.calendar_link.is_some());
+        // And ChatGPT introduces hubs by itself, so nobody has to do that first.
+        let chatgpt = service(known(CHATGPT).unwrap(), &[]);
+        assert!(matches!(chatgpt.sign_in, SignIn::Page { .. }) && chatgpt.setup.is_none());
+        assert_eq!(chatgpt.parts, [Part::Models]);
     }
 
     #[test]

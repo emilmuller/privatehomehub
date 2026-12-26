@@ -105,6 +105,7 @@ impl RealAi {
                 address: None,
                 key: Some(key),
                 has_key: true,
+                account: None,
             }],
             small_model: Some(title(&self.ai_small)),
             models,

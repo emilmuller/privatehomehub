@@ -33,13 +33,13 @@ impl Page {
             cx,
             TOPICS,
             |this: &mut Self| &mut this.accounts,
-            |session| async move { session.accounts().await },
+            |session| async move { shown(session.accounts().await) },
         );
         Loaded::follow(
             cx,
             &[ACCOUNTS],
             |this: &mut Self| &mut this.services,
-            |session| async move { session.account_services().await },
+            |session| async move { session.account_services_for(&PARTS).await },
         );
         every_minute(cx);
         Self { accounts: Loaded::Loading, services: Loaded::Loading, leaving: None, trouble: None }
@@ -83,7 +83,7 @@ impl Page {
                 Some(part) => session.turn_off(id, part).await?,
                 None => session.remove_account_elsewhere(id).await?,
             }
-            session.accounts().await
+            shown(session.accounts().await)
         });
         cx.spawn(async move |this, cx| {
             let answer: Result<Vec<ConnectedAccount>, Error> = call.await;
@@ -208,6 +208,13 @@ impl Page {
             .child(Card::new().child(div().max_w(px(560.)).child(service_tiles(&services, pick, cx))))
             .into_any_element()
     }
+}
+
+/// Without those that are only for models.
+fn shown(accounts: Result<Vec<ConnectedAccount>, Error>) -> Result<Vec<ConnectedAccount>, Error> {
+    let mut accounts = accounts?;
+    accounts.retain(|account| PARTS.iter().any(|part| account.service.parts.contains(part)));
+    Ok(accounts)
 }
 
 /// Such as "Up to date. Servers: imap.gmail.com and smtp.gmail.com."
