@@ -128,7 +128,7 @@ pub fn set_tabs(
     cx.default_global::<TabRows>().0.insert(window.window_handle().window_id(), row);
 }
 
-fn tab_row(window: &mut Window, cx: &mut App) -> Option<Div> {
+pub(crate) fn tab_row(window: &mut Window, cx: &mut App) -> Option<Div> {
     let (draw, open) = tab_row_of(window, cx)?.draw(cx, |row, cx| {
         row.springs.begin(cx);
         let open = row.springs.send(&mut row.height, f32::from(row.is_open), USUAL_SPRING, 0.004).clamp(0., 1.);
@@ -164,6 +164,7 @@ pub fn forget_window(window: WindowId, cx: &mut App) {
     arranged::forget(window, cx);
     drawer::forget(window, cx);
     window_glass::forget(window, cx);
+    crate::window::forget(window, cx);
 }
 
 /// What the button in the corner of the windows does. The app sets it.

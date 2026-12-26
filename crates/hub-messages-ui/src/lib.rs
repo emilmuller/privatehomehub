@@ -9,8 +9,10 @@
 //! - `group` is the dialog about a group, and what the rest of the app gets to know about its chat.
 //! - `person` is what the window of a person shows of it.
 //! - `places` is where everybody is, apart from the chats because it changes all the time.
-//! - `old` shows chats from other apps, to look back at. `sent` is what both kinds of chats do with files.
+//! - `old` shows chats from other apps, to look back at. `sent` is what both kinds of chats do with files, and `album` the
+//!   window with their pictures.
 
+mod album;
 mod assistants;
 mod chats;
 mod composer;
