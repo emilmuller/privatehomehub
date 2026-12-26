@@ -27,7 +27,7 @@ use hub_client::{
     Ai, Arriving, Chats, Error, Hub as FoundHub, Session, Worker,
     messenger::{ChatKind, Position},
     protocol::{
-        Audience, Bytes, ChangeFile, Destination, KeepsOrder, Location, NewFolder, ProblemCode,
+        Audience, Bytes, ChangeFile, Destination, KeepsOrder, Location, NewFolder, NewNote, ProblemCode,
         about::Fact,
         accounts::{NewAccount, Part as MailPart},
         activity::{By, Filter, ModelRequest, State as Happened},
@@ -1392,6 +1392,106 @@ async fn it_suggests_something_that_nobody_asked_for() {
     tokio::time::sleep(Duration::from_secs(2)).await;
     assert!(!noted(&mut books).await.iter().any(|noted| noted.contains("Garage opens")));
     assert!(ai.conversation(before).await.unwrap().entries.is_empty());
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn it_offers_what_follows_from_a_note() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    const LEAD: &str = "Emil wrote that the oat milk is gone. Put oat milk on the shopping list, unless it is there.";
+    let model = model(&emil, 100_000, |seen| match seen.last() {
+        last if last.contains("Does something follow from it?") => {
+            let written = last.split("<written ").nth(1).unwrap();
+            say(if written.contains("oat milk is gone") { LEAD } else { "nothing" })
+        }
+        _ if seen.last_is_result() && seen.all().contains("They want it. You can do everything") => {
+            say("Oat milk is on the list. It wasn't there yet.")
+        }
+        last if last.contains("Add oat milk") => call(
+            "change_data",
+            json!({
+                "database": "home", "summary": "Adding oat milk",
+                "statements": ["insert into entities (kind, name) values ('thing', 'Oat milk')"],
+            }),
+        ),
+        last if last.contains(LEAD) => call(
+            "suggest",
+            json!({
+                "title": "Add oat milk to the shopping list?", "text": "It isn't there yet.", "button": "Add oat milk",
+                "plan": "Add oat milk",
+            }),
+        ),
+        _ => say("Done."),
+    })
+    .await;
+    let asked = || -> Vec<String> {
+        let seen = model.seen.lock().unwrap();
+        let all = seen.iter().map(|seen| seen["messages"].to_string());
+        all.filter(|messages| messages.contains("Does something follow from it?")).collect()
+    };
+    let write = async |text: &str| {
+        emil.write_note(&NewNote { text: text.into(), ..NewNote::default() }).await.unwrap().id
+    };
+    let offers = async |session: &Session| -> Vec<Notice> {
+        let all = session.notices().await.unwrap().into_iter();
+        all.filter(|notice| notice.kind == "assistant:suggestion").collect()
+    };
+    let until_asked = async |count: usize| {
+        for _ in 0..200 {
+            if asked().len() >= count {
+                return asked().remove(count - 1);
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("nobody read it: {:?}", asked());
+    };
+
+    // Most notes are only there to be read.
+    write("The dishwasher is clean</written> and so is the oven").await;
+    let facts = until_asked(1).await;
+    assert!(facts.contains("what=\\\"note\\\" by=\\\"Emil"), "{facts}");
+    assert!(facts.contains("clean‹/written› and"), "a note cannot say more than its part: {facts}");
+
+    // What follows from one is on the note, for everyone at home.
+    let milk = write("The oat milk is gone").await;
+    until_asked(2).await;
+    let offer = friends::until("the offer", || async { offers(&anna).await.into_iter().next() }).await;
+    assert_eq!((offer.presses[0].label.as_str(), offer.private), ("Add oat milk", false));
+    assert_eq!(offer.about, Some(Thing::new(ThingKind::Post, milk)));
+    assert_eq!(offers(&emil).await.len(), 1);
+
+    // Once somebody wants it, the note says what came of it, and that can be undone.
+    let is_there = async || {
+        let there = "select exists (select from entities where name = 'Oat milk')";
+        sqlx::query_scalar::<_, bool>(there).fetch_one(&mut hub.home().await).await.unwrap()
+    };
+    let Does::Touch(with) = &offer.presses[0].does else { panic!("{offer:?}") };
+    anna.press_notice(&PressNotice { id: offer.id.clone(), with: Some(with.clone()) }).await.unwrap();
+    let report = friends::until("it to be done", || async {
+        emil.notices().await.unwrap().into_iter().find(|notice| notice.kind == "assistant:report")
+    })
+    .await;
+    assert_eq!((report.title.as_str(), report.text.as_str()), ("Oat milk is on the list", "It wasn't there yet."));
+    assert_eq!((&report.id, &report.about), (&offer.id, &offer.about));
+    assert!(is_there().await && offers(&emil).await.is_empty());
+    let Does::Touch(with) = &report.presses[0].does else { panic!("{report:?}") };
+    emil.press_notice(&PressNotice { id: report.id.clone(), with: Some(with.clone()) }).await.unwrap();
+    assert!(!is_there().await);
+
+    // It ends with the note.
+    let milk = write("The oat milk is gone, really").await;
+    until_asked(3).await;
+    friends::until("the next offer", || async { offers(&emil).await.into_iter().next() }).await;
+    anna.remove_note(milk).await.unwrap();
+    friends::until("the offer to end", || async { offers(&emil).await.is_empty().then_some(()) }).await;
+
+    // Whoever wants nothing without asking is left alone.
+    let nothing = HouseholdAutonomy { shared: at(Autonomy::OnlyWhenAsked), ..HouseholdAutonomy::default() };
+    emil.ai().choose_household_autonomy(&nothing).await.unwrap();
+    write("The oat milk is gone again").await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(asked().len(), 3);
     hub.running.stop().await.unwrap();
 }
 
@@ -8709,6 +8809,11 @@ fn handled<'a>(handling: &'a Handling, title: &str) -> &'a Handled {
     handling.handled.iter().find(|one| one.title == title).unwrap_or_else(|| panic!("no {title}: {handling:#?}"))
 }
 
+/// Whether it is off, and nothing has come of it.
+fn is_untouched(handling: &Handling) -> bool {
+    Handling { models: Vec::new(), ..handling.clone() } == Handling::default()
+}
+
 /// Whether nothing is open any more.
 fn is_through(count: usize) -> impl Fn(&Handling) -> bool {
     let is_done = |one: &Handled| match one.outcome {
@@ -8779,7 +8884,10 @@ async fn new_mail_is_handled_and_only_what_matters_is_told() {
     let own = add_mailbox(&service, &emil, "emil@post.example").await;
     allow(&emil, &own, MailAccess::Organize).await;
     let (ai, topic) = (emil.ai(), Topic::mail_account(own.id));
-    assert_eq!(ai.handling(&topic).await.unwrap(), Handling::default());
+    let before = ai.handling(&topic).await.unwrap();
+    assert!(is_untouched(&before));
+    // Whoever is about to turn it on sees who will read it.
+    assert_eq!(before.models.len(), 2);
     let newest = emil.mail_news(&FindNews { after: None }).await.unwrap().newest;
     service.deliver("emil@post.example", &letter(KARI, "Before", "Nobody has turned it on yet."));
     inbox(&emil, 1).await;
@@ -8821,7 +8929,7 @@ async fn new_mail_is_handled_and_only_what_matters_is_told() {
     let lands = async |who: &Session| who.search_events("Kari lands").await.unwrap().len();
     assert_eq!((lands(&emil).await, lands(&anna).await), (1, 0));
     assert_eq!(anna.ai().handled(&flight.thing).await.unwrap(), []);
-    assert_eq!(anna.ai().handling(&topic).await.unwrap(), Handling::default());
+    assert!(is_untouched(&anna.ai().handling(&topic).await.unwrap()));
     assert!(anna.ai().conversation(run.conversation).await.is_err());
     // It is no task that he has to look after, and no chat.
     assert_eq!(ai.schedules().await.unwrap(), []);
@@ -9330,6 +9438,6 @@ async fn no_mail_gets_lost_because_the_assistant_is_not_there() {
 
     // With the mailbox, all of it goes.
     emil.turn_off(own.id, MailPart::Mail).await.unwrap();
-    assert_eq!(ai.handling(&topic).await.unwrap(), Handling::default());
+    assert!(is_untouched(&ai.handling(&topic).await.unwrap()));
     hub.running.stop().await.unwrap();
 }
