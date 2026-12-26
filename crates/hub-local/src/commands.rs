@@ -2,13 +2,13 @@
 
 use std::{
     fmt::Write,
-    path::Path,
+    path::{Path, PathBuf},
     process::Stdio,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use hub_client::protocol::ai::{
@@ -25,7 +25,13 @@ use tokio::{
 };
 use uuid::Uuid;
 
-use crate::{lock, printed::Printed, process::Process, shell::Shell};
+use crate::{
+    calls::{Going, printed_by},
+    lock,
+    printed::{Copy, Printed},
+    process::Process,
+    shell::Shell,
+};
 
 const USUAL: u64 = 120;
 const LONGEST: u64 = 1800;
@@ -47,11 +53,17 @@ pub enum Happened {
     /// How a command is getting on, and whom to wake if the hub didn't get that.
     Now(RunningCommand, Arc<Notify>),
     News(Uuid, ComputerNews),
+    /// The AI does not wait for this command any more, but it still runs.
+    GoesOn(Going),
+    /// It is over now.
+    Over(Step),
 }
 
 pub struct Commands {
     all: Mutex<Vec<Arc<Job>>>,
     tell: UnboundedSender<Happened>,
+    /// Where to keep what they print.
+    copies: Option<PathBuf>,
 }
 
 struct Job {
@@ -60,7 +72,11 @@ struct Job {
     command: String,
     purpose: String,
     started_at: Timestamp,
-    printed: Mutex<Printed>,
+    /// The AI goes on once it is over. Otherwise it is something like a server.
+    is_awaited: bool,
+    /// When it last printed something, or began.
+    last: Mutex<Instant>,
+    printed: Mutex<(Printed, Option<Copy>)>,
     /// Counts what came, so that somebody can wait for more.
     more: watch::Sender<usize>,
     state: watch::Sender<CommandState>,
@@ -75,11 +91,13 @@ struct Job {
     end_is_known: AtomicBool,
     stdin: tokio::sync::Mutex<Option<ChildStdin>>,
     stop: Notify,
+    /// Wakes whoever tells the hub how it is getting on, because the hub doesn't know that.
+    again: Arc<Notify>,
 }
 
 impl Commands {
-    pub fn new(tell: UnboundedSender<Happened>) -> Self {
-        Self { all: Mutex::default(), tell }
+    pub fn new(tell: UnboundedSender<Happened>, copies: Option<PathBuf>) -> Self {
+        Self { all: Mutex::default(), tell, copies }
     }
 
     /// Runs a command in the shell, see [`run`](Self::run).
@@ -119,7 +137,10 @@ impl Commands {
         waiting.0 = None;
         let state = *job.state.borrow();
         match state {
-            CommandState::Running => drop(job.in_background.send_replace(true)),
+            CommandState::Running => {
+                job.in_background.send_replace(true);
+                let _ = self.tell.send(Happened::GoesOn(job.going()));
+            }
             _ => job.end_is_known.store(true, Relaxed),
         }
         if let Some(trouble) = lock(&job.trouble).clone() {
@@ -147,13 +168,16 @@ impl Commands {
         if let Some(oldest) = over.clone().map(|job| job.number).min().filter(|_| over.count() >= KEPT) {
             all.retain(|job| job.step.conversation != step.conversation || job.number != oldest);
         }
+        let copy = self.copies.as_ref().map(|folder| Copy::new(printed_by(folder, step)));
         let job = Arc::new(Job {
             step: step.clone(),
             number,
             command: input.command.clone(),
             purpose: input.purpose.clone(),
             started_at: Timestamp::now(),
-            printed: Mutex::default(),
+            is_awaited: !input.background,
+            last: Mutex::new(Instant::now()),
+            printed: Mutex::new((Printed::default(), copy)),
             more: watch::Sender::new(0),
             state: watch::Sender::new(CommandState::Running),
             has_begun: watch::Sender::new(false),
@@ -163,6 +187,7 @@ impl Commands {
             end_is_known: AtomicBool::new(false),
             stdin: tokio::sync::Mutex::default(),
             stop: Notify::new(),
+            again: Arc::default(),
         });
         all.push(job.clone());
         job
@@ -200,7 +225,7 @@ impl Commands {
             (None, None) => job.new_output(),
             (find, from) => {
                 let find = find.as_deref().map(Regex::new).transpose().map_err(|error| error.to_string())?;
-                lock(&job.printed).lines(from.unwrap_or(1), find.as_ref())
+                lock(&job.printed).0.lines(from.unwrap_or(1), find.as_ref())
             }
         };
         let mut text = if out.trim().is_empty() { "No new output".to_owned() } else { out.trim_end().to_owned() };
@@ -245,13 +270,29 @@ impl Commands {
         }
     }
 
-    /// For what else the hub should hear.
     /// Whether a command of a conversation still runs.
     pub fn is_running(&self, conversation: Uuid) -> bool {
-        let runs = |job: &Arc<Job>| *job.state.borrow() == CommandState::Running;
-        lock(&self.all).iter().any(|job| job.step.conversation == conversation && runs(job))
+        lock(&self.all).iter().any(|job| job.step.conversation == conversation && job.is_running())
     }
 
+    /// The steps whose commands still run.
+    pub fn running(&self) -> Vec<Step> {
+        lock(&self.all).iter().filter(|job| job.is_running()).map(|job| job.step.clone()).collect()
+    }
+
+    /// The hub was away, and may have forgotten all of them.
+    pub fn tell_again(&self) {
+        lock(&self.all).iter().filter(|job| job.is_running()).for_each(|job| job.again.notify_one());
+    }
+
+    /// Whether the computer should stay awake for a command: somebody waits for its end, or it has printed something not so
+    /// long ago. A server that nobody uses is no reason.
+    pub fn are_at_work(&self, not_so_long: Duration) -> bool {
+        let is_at_work = |job: &Arc<Job>| job.is_awaited || lock(&job.last).elapsed() < not_so_long;
+        lock(&self.all).iter().any(|job| job.is_running() && is_at_work(job))
+    }
+
+    /// For what else the hub should hear.
     pub fn happened(&self, what: Happened) {
         let _ = self.tell.send(what);
     }
@@ -285,10 +326,24 @@ impl Drop for StopOnDrop {
 }
 
 impl Job {
+    fn is_running(&self) -> bool {
+        *self.state.borrow() == CommandState::Running
+    }
+
+    fn going(&self) -> Going {
+        let Self { step, number, command, is_awaited, .. } = self;
+        let (conversation, call) = (step.conversation, step.call.clone());
+        Going { conversation, call, number: *number, command: command.clone(), is_awaited: *is_awaited }
+    }
+
     fn print(&self, bytes: &[u8]) {
+        *lock(&self.last) = Instant::now();
         let all = {
-            let mut printed = lock(&self.printed);
+            let (printed, copy) = &mut *lock(&self.printed);
             printed.add(bytes);
+            if let Some(copy) = copy {
+                copy.add(bytes, printed);
+            }
             printed.count()
         };
         self.more.send_replace(all);
@@ -315,7 +370,7 @@ impl Job {
     }
 
     fn new_output(&self) -> String {
-        let printed = lock(&self.printed);
+        let printed = &lock(&self.printed).0;
         let seen = self.seen.swap(printed.count(), Relaxed);
         printed.since(seen, self.number)
     }
@@ -323,11 +378,12 @@ impl Job {
     fn now(&self) -> RunningCommand {
         RunningCommand {
             conversation: self.step.conversation,
+            device_id: Uuid::nil(),
             call: self.step.call.clone(),
             number: self.number,
             command: self.command.clone(),
             purpose: self.purpose.clone(),
-            printed: lock(&self.printed).end(SHOWN),
+            printed: lock(&self.printed).0.end(SHOWN),
             state: *self.state.borrow(),
             in_background: *self.in_background.borrow(),
             started_at: self.started_at,
@@ -367,7 +423,7 @@ async fn keep(
         begun = begin => Some(begun),
         () = job.stop.notified() => None,
     };
-    job.seen.store(lock(&job.printed).count(), Relaxed);
+    job.seen.store(lock(&job.printed).0.count(), Relaxed);
     let state = match begun {
         Some(Ok(process)) => watch_over(&job, process).await,
         Some(Err(trouble)) => {
@@ -390,6 +446,8 @@ async fn keep(
         }
         let _ = tell.send(Happened::News(job.step.conversation, ComputerNews { text, now: true }));
     }
+    lock(&job.printed).1 = None;
+    let _ = tell.send(Happened::Over(job.step.clone()));
 }
 
 async fn watch_over(job: &Arc<Job>, mut process: Process) -> CommandState {
@@ -426,7 +484,7 @@ async fn show(job: Arc<Job>, tell: UnboundedSender<Happened>) {
         return;
     }
     let mut in_background = job.in_background.subscribe();
-    let again = Arc::new(Notify::new());
+    let again = &job.again;
     loop {
         let now = job.now();
         let is_over = now.state != CommandState::Running;

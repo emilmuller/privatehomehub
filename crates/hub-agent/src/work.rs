@@ -962,11 +962,7 @@ impl Thread {
         for waits_for in waiting {
             match waits_for {
                 WaitsFor::Computer { device_id } if !account.is_connected(*device_id) => {
-                    let computer = talk.shown.computer.as_ref().filter(|computer| computer.device_id == *device_id);
-                    problem = Some(match computer {
-                        Some(computer) => format!("Waiting for “{}”. Open the app there", computer.name),
-                        None => "Waiting for your computer. Open the app there".into(),
-                    });
+                    problem = Some(account.why_away(*device_id).await?);
                 }
                 WaitsFor::Computer { .. } => {}
                 WaitsFor::Approval { question: text, .. }
