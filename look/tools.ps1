@@ -36,6 +36,14 @@ public static class Win {
   [DllImport("user32.dll", EntryPoint = "SystemParametersInfoW")] static extern bool Set(uint a, int b, IntPtr c, uint f);
   // How large everything is: so many steps from what Windows recommends.
   public static bool Scale(int steps) { return Set(0x9F, steps, IntPtr.Zero, 1); }
+  [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+  // Closes every window of a program that has a title and is on the taskbar, or only the one with this title.
+  public static string CloseAll(int process, string title) { var said = new StringBuilder();
+    EnumWindows((h, l) => { uint p; GetWindowThreadProcessId(h, out p); if (p != process || !IsWindowVisible(h)) return true;
+      var t = new StringBuilder(200); GetWindowText(h, t, 200); if (t.Length == 0 || (title != null && t.ToString() != title)) return true;
+      if ((Long(h, -20).ToInt64() & 0x80) != 0) return true;
+      said.Append(t + "; "); PostMessage(h, 0x10, IntPtr.Zero, IntPtr.Zero); return true; }, IntPtr.Zero);
+    return said.ToString(); }
   public static string List() {
     var all = new StringBuilder(); var front = GetForegroundWindow();
     EnumWindows((h, l) => { if (!IsWindowVisible(h)) return true;
@@ -121,3 +129,10 @@ function Strip($name) {
   $g = [System.Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(0, $s.Height - $h, 0, 0, (New-Object System.Drawing.Size $s.Width, $h))
   $b.Save("$PWD\look\$out\$name.png"); $g.Dispose(); $b.Dispose()
 }
+
+# The hub that runs, and where it is.
+function Hub { Get-Process homehub -ErrorAction SilentlyContinue | Select-Object -First 1 }
+$programs = "$env:LOCALAPPDATA\Programs\PrivateHomeHub"
+function App { (Get-ChildItem "$env:LOCALAPPDATA" -Recurse -Filter homehub.exe -ErrorAction SilentlyContinue | Select-Object -First 1).FullName }
+function CloseHub($title = $null) { "closed: $([Win]::CloseAll((Hub).Id, $title))" }
+$env:HOMEHUB_SIGN_IN = 'alice:123'; $env:HOMEHUB_MARK = 'off'
