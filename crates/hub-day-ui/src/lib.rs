@@ -13,7 +13,7 @@ mod today;
 mod whole;
 mod words;
 
-pub use front::{Front, opened, why, why_and_who};
+pub use front::{Front, opened};
 pub use matters::{Columns, danger, notice_alone, notice_choices, notice_row, noticed_by, offered, offered_about};
 pub use open::{open, open_from_afar, open_paper};
 pub use ribbon::schedule;

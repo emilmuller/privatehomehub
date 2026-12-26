@@ -22,24 +22,25 @@ use hub_elements_ui::written::Writings;
 use hub_files_ui::{Room, Shelf, Shot, show_photos};
 use hub_talk_ui::Conversation;
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Card, Icon, Kind, Link, Picked, RightClickMenu, StyledText, Sure, menu, smooth,
+    ActiveStyle, Avatar, Button, Card, Icon, Kind, Link, Picked, RightClickMenu, StyledText, Sure, menu, region, smooth,
 };
+use hub_views::{
+    notes::{Ends, beginning, end_in_words, is_brief, plain},
+    who::homes_that_see,
+};
+use jiff::ZonedDateTime;
 
 use crate::{
     alone::thing_of,
-    audience::{Friends, in_words},
+    audience::Friends,
     composer::Composer,
-    ends::{self, Ends},
-    note::{end_in_words, is_brief, plain},
+    ends,
     notes::Notes,
     outbox::{Leaving, Load, Outbox, State},
     wall,
 };
 
 type Run = Rc<dyn Fn(usize, &mut Window, &mut App)>;
-
-/// Words that are longer than this stand behind a click.
-const LONG: usize = 900;
 
 pub struct PostCard {
     post: Post,
@@ -254,7 +255,7 @@ impl PostCard {
                     let button = Button::new("ends", "Change").small().opens_menu();
                     ends::menu(button, Ends::of_note(note), has_assistant, pick).into_any_element()
                 });
-                (end_in_words(note), button)
+                (end_in_words(note, &ZonedDateTime::now(), region()), button)
             }
         };
         let is_removed = note.removed_at.is_some();
@@ -264,7 +265,7 @@ impl PostCard {
             (false, true) => is_chosen.then(|| "The assistant chose this time".into()),
             (true, _) => None,
         };
-        let icon = if is_removed { Icon::History } else { Ends::of_note(note).icon() };
+        let icon = if is_removed { Icon::History } else { Icon::Named(Ends::of_note(note).icon()) };
         div()
             .flex()
             .items_center()
@@ -305,8 +306,10 @@ impl PostCard {
             }
             None if self.leaves.is_none() => access.plain().into_any_element(),
             // The hub does not know it yet.
-            None if post.homes.is_empty() => sign(Icon::Home, in_words(&[])).into_any_element(),
-            None => sign(Icon::Named("homes"), in_words(&self.friends.read(cx).names(&post.homes))).into_any_element(),
+            None if post.homes.is_empty() => sign(Icon::Home, homes_that_see(&[])).into_any_element(),
+            None => {
+                sign(Icon::Named("homes"), homes_that_see(&self.friends.read(cx).names(&post.homes))).into_any_element()
+            }
         };
         let more = self.deeds(cx).map(|(options, run)| {
             let button = Button::icon_only("more-button", Icon::More, "More").kind(Kind::Subtle);
@@ -480,18 +483,6 @@ impl PostCard {
     }
 }
 
-/// The first part of a long text, up to the end of a line or a word.
-fn beginning(text: &str) -> Option<String> {
-    // What is only a little longer may as well be there.
-    if text.chars().count() <= LONG + LONG / 3 {
-        return None;
-    }
-    let cut = text.char_indices().nth(LONG).map_or(text.len(), |(at, _)| at);
-    let start = &text[..cut];
-    let end = start.rfind('\n').filter(|end| *end > cut / 2).or_else(|| start.rfind(' ')).unwrap_or(cut);
-    Some(format!("{}…", start[..end].trim_end()))
-}
-
 impl Render for PostCard {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
@@ -532,20 +523,5 @@ impl Render for PostCard {
                 })
             })
             .child(card)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn long_texts_begin() {
-        assert_eq!(beginning("Short"), None);
-        let long = "word ".repeat(400);
-        let start = beginning(&long).unwrap();
-        assert!(start.ends_with("word…") && start.chars().count() <= LONG + 1);
-        let lines = format!("{}\n{}", "a ".repeat(400).trim(), "b ".repeat(900));
-        assert!(beginning(&lines).unwrap().ends_with("a…"));
     }
 }
