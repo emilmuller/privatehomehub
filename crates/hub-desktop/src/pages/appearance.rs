@@ -4,9 +4,9 @@ use gpui_kit::{
 };
 use hub_app::{Part, Section};
 use hub_ui::{
-    AboutEffects, ActiveStyle, Appearance, Card, Choice as Dropdown, Effects, EffectsChoice, Icon, Notice, Picked,
-    Pictured, ReadingFont, Segmented, StyledText, TextSize, Tone, Transparency, about_effects, can_see_through_windows,
-    effects_choice, live::Trouble, page, row, smooth, switch,
+    AboutEffects, ActiveStyle, AppIcon, Appearance, Card, Choice as Dropdown, Effects, EffectsChoice, Icon, IconStyle,
+    Notice, Picked, Pictured, ReadingFont, Segmented, StyledText, TextSize, Tone, Transparency, about_effects,
+    can_see_through_windows, effects_choice, live::Trouble, page, row, smooth, switch,
 };
 
 use crate::look;
@@ -17,6 +17,7 @@ pub const APPEARANCE: Section = Section::new("appearance", "Appearance", Icon::N
 .setting()
 .parts(&[
     Part::of("Dark mode", Icon::Named("art")).titled("Mode"),
+    Part::of("Icon style", Icon::Named("large-icons")),
     Part::of("Accent color", Icon::Named("art")),
     Part::of("Window transparency", Icon::Named("art")),
     Part::of("Text size", Icon::Named("text-size")),
@@ -68,6 +69,36 @@ impl AppearancePage {
             .flex_col()
             .gap(px(10.))
             .child(div().px(px(4.)).text_strong(&style).child("Mode"))
+            .child(pick.at_least(px(150.)).notes(notes))
+    }
+
+    /// The icons of apps, each as a few of them.
+    fn icons(&self, cx: &mut Context<Self>) -> Div {
+        const STYLES: [(IconStyle, &str); 4] = [
+            (IconStyle::Default, "Default"),
+            (IconStyle::Dark, "Dark"),
+            (IconStyle::Clear, "Clear"),
+            (IconStyle::Tinted, "Tinted"),
+        ];
+        const SAMPLES: [Icon; 3] = [Icon::Named("messages"), Icon::Calendar, Icon::Photos];
+        let style = cx.style();
+        let selected = STYLES.iter().position(|(style, _)| style == cx.global::<IconStyle>());
+        let options = STYLES.map(|(icons, name)| {
+            let samples = SAMPLES.map(|icon| AppIcon::new(icon, px(36.)).in_style(icons));
+            let row = div().flex().items_center().justify_center().gap(px(8.)).h(px(68.)).rounded(px(8.));
+            let [left, right] = if style.dark { NIGHT } else { DAY };
+            let sky = linear_gradient(90., linear_color_stop(rgb(left), 0.), linear_color_stop(rgb(right), 1.));
+            (name.into(), row.bg(sky).children(samples).into_any_element())
+        });
+        let pick = Pictured::new("icon-style", "Icon style", options.into(), selected, |index, _, cx| {
+            look::set_icon_style(STYLES[index].0, cx);
+        });
+        let notes = ["Each app has its own color", "Colored icons on black", "No color", "Your accent color"];
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .child(div().px(px(4.)).text_strong(&style).child("Icon style"))
             .child(pick.at_least(px(150.)).notes(notes))
     }
 
@@ -341,6 +372,7 @@ impl Render for AppearancePage {
                 .text_body(&style)
                 .child(smooth("trouble").in_gap(px(22.)).children(self.stands_still(cx)))
                 .child(self.mode(cx))
+                .child(self.icons(cx))
                 .child(self.windows(window, cx))
                 .child(self.text(cx)),
             cx,

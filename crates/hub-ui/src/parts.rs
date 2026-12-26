@@ -2,19 +2,18 @@ use std::{rc::Rc, time::Duration};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnimationExt, AnyElement, App, Bounds, BoxShadow, ClickEvent, ElementId, FontWeight, Hsla, MouseButton, Pixels,
-    Point, Role, SharedString, Size, SpringAnimation, TextLayout, TimedTransformation, Transformation, Window, black,
-    canvas, div, fill, linear_color_stop, linear_gradient, percentage, point, px, rgb, svg, white,
+    AnimationExt, AnyElement, App, Bounds, ClickEvent, ElementId, FontWeight, Hsla, MouseButton, Pixels, Point, Role,
+    SharedString, Size, SpringAnimation, TextLayout, TimedTransformation, Transformation, Window, black, canvas, div,
+    fill, percentage, point, px, svg,
 };
 
 use crate::{
-    ActiveStyle, Icon, Style, StyledText,
+    ActiveStyle, AppIcon, Icon, Style, StyledText,
     button::OnClick,
     focus::KeyboardFocus,
     glass::paper,
     motion::{GLIDE, Late, Warm, blend, hovered, moves_in_lists},
     pt,
-    style::own,
 };
 
 /// A surface that holds things that belong together.
@@ -378,7 +377,7 @@ pub struct Pose {
     pub lift: Pixels,
 }
 
-/// Something to open: an icon on its plate, and how many new things wait there.
+/// Something to open: its icon, and how many new things wait there.
 #[derive(IntoElement)]
 pub struct Launcher {
     id: ElementId,
@@ -392,9 +391,6 @@ pub struct Launcher {
 }
 
 impl Launcher {
-    /// How round the corners of a plate are, compared with how large it is.
-    pub const ROUND: f32 = 0.235;
-
     pub fn new(
         id: impl Into<ElementId>,
         icon: Icon,
@@ -430,30 +426,6 @@ impl Launcher {
         self.on_menu = Some(Rc::new(on_menu));
         self
     }
-
-    /// The icon on its plate. All plates are the same, so that a row of them is calm whatever the icons are. They are light
-    /// or dark as the app is, also on a photo.
-    pub fn plate(icon: Icon, size: Pixels, cx: &App) -> gpui_kit::Div {
-        let is_dark = own(cx).dark;
-        let (above, below, edge) = match is_dark {
-            true => (rgb(0x4b4d56), rgb(0x27282e), white().opacity(0.1)),
-            false => (rgb(0xffffff), rgb(0xf1f1f4), black().opacity(0.07)),
-        };
-        let shadow = BoxShadow::new(px(0.), px(1.), black().opacity(if is_dark { 0.3 } else { 0.14 }));
-        div()
-            .relative()
-            .flex()
-            .flex_none()
-            .size(size)
-            .items_center()
-            .justify_center()
-            .rounded(size * Self::ROUND)
-            .bg(linear_gradient(180., linear_color_stop(above, 0.), linear_color_stop(below, 1.)))
-            .border_1()
-            .border_color(edge)
-            .shadow(vec![shadow.blur_radius(px(3.))])
-            .child(icon.size((size * 0.64).round()).painted())
-    }
 }
 
 impl RenderOnce for Launcher {
@@ -469,7 +441,7 @@ impl RenderOnce for Launcher {
         };
         let Pose { size, plate, lift } = self.pose;
         let (aside, under) = ((size.width - plate) / 2., (size.height - plate) / 2.);
-        let round = plate * Self::ROUND;
+        let round = plate * AppIcon::ROUND;
         let badge = (self.waiting > 0)
             .then(|| div().absolute().top(px(-6.)).left(plate - px(13.)).child(icon_badge(self.waiting, &style)));
         // It gives way at once.
@@ -483,7 +455,7 @@ impl RenderOnce for Launcher {
             .absolute()
             .left(aside)
             .bottom(under + lift)
-            .child(Self::plate(self.icon, plate, cx))
+            .child(AppIcon::new(self.icon, plate))
             .child(pressed)
             .children(focus.ring(round, &style))
             .children(badge);

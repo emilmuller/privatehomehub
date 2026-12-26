@@ -13,7 +13,8 @@ use gpui_kit::{
 };
 use hub_app::{arrange, go_to, go_to_and, hide_page, is_arranged, on_arrangement, open_window};
 use hub_ui::{
-    ActiveStyle, Icon, Launcher, Picked, Pose, Spring, Springs, StyledText, motion::GLIDE, open_menu, over_photo,
+    ActiveStyle, AppIcon, Icon, Launcher, Picked, Pose, Spring, Springs, StyledText, motion::GLIDE, open_menu,
+    over_photo,
 };
 
 use super::ground;
@@ -108,7 +109,7 @@ impl Fit {
 
     /// Its corners go around those of the icons.
     fn radius(self) -> Pixels {
-        (self.icon * Launcher::ROUND + AROUND).round()
+        (self.icon * AppIcon::ROUND + AROUND).round()
     }
 }
 
@@ -423,7 +424,7 @@ impl Render for Carried {
         }
         // The pointer holds it in its middle.
         let place = self.at - point(self.pose.plate / 2., self.pose.plate / 2.);
-        let plate = Launcher::plate(self.entry.icon, self.pose.plate, cx);
+        let plate = AppIcon::new(self.entry.icon, self.pose.plate);
         div().pl(place.x.max(px(0.))).pt(place.y.max(px(0.))).child(plate)
     }
 }
