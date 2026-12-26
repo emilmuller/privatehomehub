@@ -405,8 +405,10 @@ fn decide(messages: &[Value]) -> Say {
     if is_told("# Nobody has asked for this") {
         return ideas::look_into(&question, turn, is_told("You may also act here"));
     }
-    if messages.iter().any(|message| text(message).contains("They want it. You can do everything")) {
-        return ideas::wanted(turn, &question);
+    let wants = |message: &Value| text(message).contains("They want it. You can do everything");
+    if let Some(at) = messages.iter().rposition(wants) {
+        let turn = messages[at..].iter().filter(|message| message["role"] == "assistant").count();
+        return ideas::wanted(turn, &text(&messages[at]));
     }
     if is_told("Here you set up a task") {
         return tasks::set_up(&question, turn);
