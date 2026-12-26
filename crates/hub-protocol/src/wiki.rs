@@ -66,6 +66,7 @@ pub struct Topic {
 }
 
 const MAIL: &str = "mail";
+const FILES: &str = "files";
 const PROJECT: &str = "project";
 const TABLE: &str = "table";
 const SITE: &str = "site";
@@ -91,6 +92,11 @@ impl Topic {
     /// Everything that people at home write for everyone there.
     pub fn posts() -> Self {
         Self { part: POSTS.into(), thing: None }
+    }
+
+    /// All that people upload without saying where it belongs.
+    pub fn files() -> Self {
+        Self::all(FILES)
     }
 
     pub fn project(id: Uuid) -> Self {
@@ -244,6 +250,9 @@ pub struct WikiTopic {
     pub applies_to: AppliesTo,
     /// Such as `Mail to emil@example.org`. A new page about it is called that.
     pub name: String,
+    /// Whose wiki says what to do about it, such as that of the group whose project it is. The AI passes over a page about
+    /// it that is in another one.
+    pub audience: Audience,
 }
 
 /// One thing that a person wants the AI to do from now on.

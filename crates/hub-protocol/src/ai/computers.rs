@@ -3,6 +3,9 @@
 //! On each of them runs the app, or the helper where there is no app. It listens to the hub on a line of its own and does
 //! what comes: the calls of the AI, and what the person asks for in an app on another device. The hub only passes things
 //! on. Nothing of the work depends on the app that asked for it, so that one can close at any time.
+//!
+//! The owner of a computer can let others at home use it too. It has a line for each of them then, and everything that
+//! comes on it is about what belongs to them. See [`ComputerEvent::OpenTo`].
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -13,7 +16,7 @@ use super::{
     Freedom,
     computer::{FileChange, Picture, Rules},
 };
-use crate::Bytes;
+use crate::{Audience, Bytes};
 
 /// Stands for the hub itself where a device is meant. The AI can work there as on a computer, only with less, because the
 /// data of everybody is on it.
@@ -46,6 +49,11 @@ pub enum ComputerEvent {
     },
     ConversationDeleted {
         conversation: Uuid,
+    },
+    /// These people at home may use this computer as well, and nobody else may any more. For each of them it opens another
+    /// line to the hub with `?for=` and their id. What it does on that line happens in a space that belongs to them.
+    OpenTo {
+        people: Vec<Uuid>,
     },
     #[serde(other)]
     Unknown,
@@ -136,6 +144,11 @@ pub struct AboutComputer {
     /// Whether the person has allowed on this computer that their other devices use it: choose folders there, and say how
     /// much the AI may do in them.
     pub is_shared: bool,
+    /// Whether it can also work for others at home, see [`ComputerEvent::OpenTo`]. Older versions of the app can't.
+    pub takes_others: bool,
+    /// It works for somebody whom its owner lets use it. Then programs only run in a sandbox there, and nothing outside of
+    /// the space for this person can be reached. The hub says so, and not the computer.
+    pub is_lent: bool,
 }
 
 impl AboutComputer {
@@ -169,6 +182,36 @@ pub struct KnownComputer {
     pub is_on: bool,
     pub last_seen_at: Timestamp,
     pub about: AboutComputer,
+    /// Whoever lets this person use it. Nobody if it is their own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lent_by: Option<Uuid>,
+    /// Who may use it besides its owner. Only its owner gets to know that.
+    #[serde(default = "nobody_else")]
+    pub open_to: Audience,
+    /// What it is used for right now. Only its owner gets to know that.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub used_now: Vec<UsedNow>,
+}
+
+/// Something that the AI does on a computer right now.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UsedNow {
+    /// Somebody else at home for whom it does that. Nobody gets to know more about it.
+    pub person: Option<Uuid>,
+    /// Which conversation of the owner it is, with its title.
+    pub conversation: Option<Uuid>,
+    pub title: String,
+}
+
+fn nobody_else() -> Audience {
+    Audience::Private
+}
+
+/// Who may use a computer from now on besides its owner.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OpenComputer {
+    pub audience: Audience,
 }
 
 impl KnownComputer {
@@ -184,10 +227,11 @@ impl KnownComputer {
         }
     }
 
-    /// Each computer once. Of those that are one, the one for which `is_first` holds counts, or else the first that is on.
+    /// Each computer once. Of those that are one, the one for which `is_first` holds counts, or else one that is on, and
+    /// the person's own before the same one that somebody shares with them.
     pub fn each_once(known: &[Self], is_first: impl Fn(Uuid) -> bool) -> Vec<&Self> {
         let mut all: Vec<_> = known.iter().collect();
-        all.sort_by_key(|computer| (!is_first(computer.id), !computer.is_on));
+        all.sort_by_key(|computer| (!is_first(computer.id), !computer.is_on, computer.lent_by.is_some()));
         let (mut each, mut seen): (Vec<&Self>, Vec<&Self>) = Default::default();
         for computer in all {
             let is_new = !seen.iter().any(|known| known.is_same_computer(computer));
@@ -228,6 +272,10 @@ pub enum Ask {
         #[serde(default)]
         freedom: Option<Freedom>,
     },
+    /// The folders that the person has chosen for the AI there. Answered with [`ChosenFolder`]s, the last one first.
+    ChosenFolders,
+    /// The AI may not work in a folder any more. Nothing happens to the folder itself. Answered with nothing.
+    ForgetFolder { folder: String },
     /// Makes a folder for the files of a conversation without one, or finds the one that it got before. Answered with its
     /// path.
     OwnFolder {
@@ -306,6 +354,14 @@ pub struct FolderThere {
     pub is_project: bool,
 }
 
+/// A folder where the AI may work, and how freely.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChosenFolder {
+    /// The complete path on that computer.
+    pub folder: String,
+    pub freedom: Freedom,
+}
+
 /// A file on one of the person's computers that is about to go to the hub.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileKnown {
@@ -369,6 +425,9 @@ mod tests {
             is_on,
             last_seen_at: Timestamp::UNIX_EPOCH,
             about: AboutComputer { machine: machine.into(), ..Default::default() },
+            lent_by: None,
+            open_to: Audience::Private,
+            used_now: Vec::new(),
         };
         let known = [
             // From before somebody signed in again, with an app that didn't say yet which computer it is on.
@@ -384,5 +443,13 @@ mod tests {
         };
         assert_eq!(ids(0), [2, 4]);
         assert_eq!(ids(3), [3, 4]);
+
+        // Somebody shares the computer where this person is signed in, too.
+        let shared = KnownComputer { lent_by: Some(Uuid::from_u128(9)), ..computer(5, "Family PC", "a", true) };
+        let own = |is_on| KnownComputer { is_on, ..computer(2, "Emil-stationary", "a", true) };
+        for (is_on, id) in [(true, 2), (false, 5)] {
+            let known = [shared.clone(), own(is_on)];
+            assert_eq!(KnownComputer::each_once(&known, |_| false)[0].id, Uuid::from_u128(id));
+        }
     }
 }

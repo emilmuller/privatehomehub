@@ -8,6 +8,8 @@
 //! A conversation without a folder gets one of its own as soon as it makes something. Scripts run in a sandbox there, so
 //! they need no question. Commands do as well where the system can do that, see `hub-shell`.
 //!
+//! Others at home can use this computer as well if its owner lets them, each in a space of their own. See `others`.
+//!
 //! What people ask for themselves, such as to undo something, comes in as an [`Ask`](hub_client::protocol::ai::computers::Ask):
 //! from the app that runs here, or through the hub from one on another device of the same person. See `asks`.
 
@@ -25,6 +27,7 @@ mod folders;
 mod hands;
 mod history;
 mod line;
+mod others;
 mod pages;
 mod parcels;
 mod pictures;

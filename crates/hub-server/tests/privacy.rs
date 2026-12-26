@@ -37,7 +37,7 @@ use hub_client::{
 };
 use hub_pretend_mail::{PretendMail, Skills};
 use hub_server::Hub;
-use jiff::{Timestamp, ToSpan, tz::TimeZone};
+use jiff::{Timestamp, ToSpan, civil::Date, tz::TimeZone};
 use parking_lot::Mutex;
 use reqwest::{Method, RequestBuilder};
 use serde_json::{Value, json};
@@ -353,14 +353,20 @@ impl Talks {
     }
 }
 
+/// One day for the whole run: what is asked is compared with what was asked before, also when it is midnight in between.
+fn today() -> Date {
+    static TODAY: OnceLock<Date> = OnceLock::new();
+    *TODAY.get_or_init(|| Timestamp::now().to_zoned_datetime(TimeZone::get(ZONE).unwrap()).date())
+}
+
 /// What a request asks for besides the path. One address takes what it knows of these and ignores the rest.
 fn queries(who: &Somebody, child: &str) -> Vec<String> {
-    let today = Timestamp::now().strftime("%Y-%m-%d");
+    let today = today();
     let all = |space: &str, word: &str| {
         format!(
             "space={space}&of={space}&time_zone={ZONE}&today={today}&person={child}&text={word}&q={word}&words={word}\
              &search={word}&south=-90&north=90&west=-180&east=180&latitude=59.9&longitude=10.7&is_check=true&applies_to=everything&address={word}@friends.example&apart=1&beginning={word}\
-             &name=list_{word}"
+             &name=list_{word}&key=%5B%221%22%5D"
         )
     };
     let words = who.words.iter().copied().chain(["a"]);
@@ -380,8 +386,7 @@ struct Seen {
 
 /// What people ask for without changing anything, although it looks as if they did.
 fn questions(who: &Somebody) -> Vec<(&'static str, Value)> {
-    let today = Timestamp::now().to_zoned_datetime(TimeZone::get(ZONE).unwrap()).date();
-    let (from, to) = (today - 1.month(), today + 1.year());
+    let (from, to) = (today() - 1.month(), today() + 1.year());
     let mut all = vec![
         ("/mail/threads/find", json!({})),
         ("/calendar/agenda", json!({ "from": from, "to": to, "time_zone": ZONE })),
@@ -682,6 +687,7 @@ const TRIES: &[(&str, &str, &[&str], &str)] = &[
         &["contacts"],
         r#"{"id":"$id","audience":"home","name":"mine","phones":[],"emails":[],"addresses":[],"links":[]}"#,
     ),
+    ("PUT", "/contacts/{id}/picture/found", &[], r#"{"page":"https://quokka.example/team"}"#),
     ("PUT", "/facts/{id}", &[], r#"{"id":"$id","audience":"home","about":"$child","name":"mine","value":"mine"}"#),
     ("PUT", "/places/{id}/shown", &[], r#"{"clock":true,"weather":true}"#),
     ("POST", "/connectors/{id}", &[], r#"{"name":"mine","audience":"home","rights":{"read":"allow"}}"#),
@@ -763,6 +769,7 @@ const TRIES: &[(&str, &str, &[&str], &str)] = &[
     ("POST", "/ai/computer/news/{conversation}", &["ai/conversations"], r#"{"text":"mine","now":true}"#),
     ("POST", "/ai/computers/{id}/ask", &[], r#"{"for":"names","folder":"/"}"#),
     ("POST", "/ai/computers/{id}/keep", &[], r#"{"folder":"/","path":"mine.txt"}"#),
+    ("PUT", "/ai/computers/{id}/open-to", &[], r#"{"audience":"home"}"#),
     (
         "POST",
         "/ai/sharing/check",
@@ -1423,6 +1430,7 @@ const WITHOUT_IDS: &[&str] = &[
     "/apps",
     "/apps/request",
     "/apps/request/answer",
+    "/browser/passkey",
     "/connectors/finish",
     "/oauth/revoke",
     "/oauth/token",

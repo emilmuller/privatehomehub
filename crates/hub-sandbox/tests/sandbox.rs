@@ -66,6 +66,35 @@ async fn it_reaches_its_folder_and_nothing_else() {
 }
 
 #[tokio::test]
+async fn it_leaves_no_links_to_elsewhere() {
+    let (mine, secret) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    fs::write(secret.path().join("note.txt"), "secret").unwrap();
+    let elsewhere = secret.path().display();
+    let links = match cfg!(windows) {
+        true => vec![
+            format!("mklink /J there {elsewhere}"),
+            format!("mklink /D there {elsewhere}"),
+            format!("mklink there {elsewhere}\\note.txt"),
+            format!("mklink /H there {elsewhere}\\note.txt"),
+        ],
+        false => vec![
+            format!("ln -s {elsewhere} there"),
+            format!("ln -s {elsewhere}/note.txt there"),
+            format!("ln {elsewhere}/note.txt there"),
+        ],
+    };
+    for link in links {
+        let program = Program { makes_no_links: true, ..shell(mine.path(), &link) };
+        let (out, code) = said(program.start().unwrap()).await;
+        assert_ne!(code, Some(0), "{link}: {out}");
+        assert!(fs::symlink_metadata(mine.path().join("there")).is_err(), "{link}: {out}");
+    }
+    // Everything else goes on as always.
+    let program = Program { makes_no_links: true, ..shell(mine.path(), "echo made> new.txt&& mkdir a") };
+    assert_eq!(said(program.start().unwrap()).await.1, Some(0));
+}
+
+#[tokio::test]
 async fn another_one_does_not_reach_it() {
     if !cfg!(windows) {
         return; // Elsewhere each program is only told of its own places.

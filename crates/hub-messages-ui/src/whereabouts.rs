@@ -234,7 +234,7 @@ impl Sharers {
                     .child(div().text_caption(&style).truncate().child(words)),
             )
             .child(act);
-        self.keys.row(row, is_here, cx).into_any_element()
+        self.keys.row(row.aria_label(somebody.name.clone()), is_here, cx).into_any_element()
     }
 }
 

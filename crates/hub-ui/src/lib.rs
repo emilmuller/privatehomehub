@@ -125,7 +125,7 @@ pub use chosen::{Chosen, choose_button, chosen_bar};
 pub use code_colors::code_colors;
 pub use code_field::CodeField;
 pub use colors::{Colors, contrast, hue, legible};
-pub use copyable::Copyable;
+pub use copyable::{CopyButton, Copyable};
 pub use details::{DetailRows, Details};
 pub use dialog::{
     AROUND_DIALOG, Asked, Sure, close_dialog, close_dialogs, closes_by_itself, dialog_buttons, dialog_content,
@@ -165,8 +165,8 @@ pub use glide::{glides, takes_steps};
 pub use ground::{ground, ground_for};
 pub use halo::halo;
 pub use home_tile::{
-    HomeTile, TILE_PICTURE, TILE_RADIUS, TILE_ROW, large_number, tile_figure, tile_icon, tile_more, tile_name,
-    tile_number, tile_picture, tile_row, tile_words,
+    HomeTile, TILE_PICTURE, TILE_RADIUS, TILE_ROW, faces_wide, large_number, tile_faces, tile_figure, tile_icon,
+    tile_more, tile_name, tile_number, tile_picture, tile_row, tile_words,
 };
 pub use hub_glass::spark::Mood;
 pub use hub_icons::Look as IconLook;
@@ -198,7 +198,9 @@ pub use parts::{
 };
 pub use passing::passing;
 pub use peek::{Close, Peek};
-pub use people::{Avatar, Changeable, GROUP, Portrait, Profile, colors_of, emoji_face, home_sign, together};
+pub use people::{
+    Avatar, Changeable, GROUP, LEAST_FACE, Portrait, Profile, colors_of, emoji_face, home_sign, together,
+};
 pub use picture::{blue_first, brought, for_screen};
 pub use pull::{pull_edge, pulled};
 pub use region::{Region, region};

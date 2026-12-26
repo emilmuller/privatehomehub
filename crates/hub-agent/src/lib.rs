@@ -21,6 +21,7 @@ mod deeds;
 mod deleted;
 mod doubts;
 mod engines;
+mod filing;
 mod finds;
 mod folder;
 mod groups;
@@ -35,7 +36,9 @@ mod initiative;
 mod instructions;
 mod journal;
 mod knowledge;
+mod lending;
 mod lessons;
+mod lookback;
 mod mcp;
 mod minutes;
 mod moving;
@@ -50,6 +53,7 @@ mod presses;
 mod previews;
 mod programs;
 mod projects;
+mod put_away;
 mod questions;
 mod recorder;
 mod routes;
@@ -131,6 +135,7 @@ use books::Books;
 use consents::{Consents, Whose};
 use engines::Engines;
 use groups::{Group, Groups};
+use lending::Lending;
 use post::Post;
 use settings::{Limits, Settings, Wishes};
 use spending::Spending;
@@ -173,6 +178,8 @@ pub struct Setup {
     pub on_levels: OnLevels,
     /// The devices that an account is signed in on.
     pub devices: Devices,
+    /// Every account that somebody can sign in to, with the person it belongs to.
+    pub owners: Owners,
     /// Everybody whom the home knows, and who looks after whom.
     pub people: People,
     /// The devices of the house, and whatever else plugins can do.
@@ -205,6 +212,8 @@ pub type HasMail = Box<dyn Fn(Uuid) -> bool + Send + Sync>;
 pub type OnLevels = Box<dyn Fn(Uuid) + Send + Sync>;
 
 pub type Devices = Box<dyn Fn(Uuid) -> BoxFuture<'static, anyhow::Result<Vec<Device>>> + Send + Sync>;
+
+pub type Owners = Box<dyn Fn() -> BoxFuture<'static, anyhow::Result<Vec<(Uuid, Uuid)>>> + Send + Sync>;
 
 pub type People = Box<dyn Fn() -> BoxFuture<'static, anyhow::Result<Vec<PersonSummary>>> + Send + Sync>;
 
@@ -248,6 +257,9 @@ pub struct Shared {
     /// Hears when somebody has chosen how much the AI does by itself.
     on_levels: OnLevels,
     devices: Devices,
+    owners: Owners,
+    /// Who may use computers of others.
+    lending: Lending,
     people: People,
     atlas: Atlas,
     plugins: Plugins,
@@ -496,6 +508,11 @@ impl Agents {
             has_mail: setup.has_mail,
             on_levels: setup.on_levels,
             devices: setup.devices,
+            owners: setup.owners,
+            lending: Lending::open(
+                setup.settings_file.with_file_name("ai-computers.json"),
+                setup.private_homes.circles().clone(),
+            ),
             people: setup.people,
             plugins: setup.plugins,
             connectors: setup.connectors,
@@ -524,6 +541,7 @@ impl Agents {
         finds::add_to(&agents.0.shared.index, &agents);
         ideas::add_to(&agents);
         questions::add_to(&agents);
+        agents.follow_lending();
         Ok(agents)
     }
 
@@ -553,6 +571,7 @@ impl Agents {
         if let Some(account) = account {
             // Tools that are running get a moment.
             tokio::spawn(async move {
+                account.hang_up(|_| true);
                 account.stop().await;
                 account.put_browsers_away().await;
             });
@@ -669,20 +688,15 @@ impl Agents {
         whose: Whose,
         who: Option<(Uuid, Uuid)>,
     ) -> Result<Vec<Candidate>, AskError> {
-        let mut line = self.line_for(who, what.is_for()).await?;
-        let may = |one: &Candidate| self.0.shared.consents.allows(what, whose, &one.choice);
-        // When the one that people know of may not, another one that steps in for it does not either.
-        if !line.first().is_some_and(may) {
-            return Err(AskError::NoModel);
-        }
-        line.retain(may);
-        Ok(line)
+        let line = self.0.shared.consents.allowed(what, whose, self.line_for(who, what.is_for()).await?);
+        if line.is_empty() { Err(AskError::NoModel) } else { Ok(line) }
     }
 
     /// Whether the AI may look at everything of `whose` that there is to ask about. Says nothing about who decides it.
     async fn may_see(&self, whose: Whose, who: Option<(Uuid, Uuid)>) -> Vec<AiMaySee> {
         let mut all = Vec::new();
-        for what in AiSees::ALL {
+        // Nobody uploads something for others without choosing them.
+        for what in AiSees::ALL.into_iter().filter(|what| *what != AiSees::Uploads || who.is_some()) {
             let line = self.line_for(who, what.is_for()).await.unwrap_or_default();
             let (model, price) = line.into_iter().next().map(|one| (one.choice, Price::of(&one.model))).unzip();
             let consents = &self.0.shared.consents;
@@ -692,7 +706,7 @@ impl Agents {
             });
             let most = match what {
                 AiSees::Photos => price.flatten().map(|_| hub_files::FREELY),
-                AiSees::Other => None,
+                AiSees::Uploads | AiSees::Other => None,
             };
             let space = match (whose, who) {
                 (_, Some(_)) => Audience::Private,

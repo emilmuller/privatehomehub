@@ -27,6 +27,7 @@ pub async fn work(worker: Worker, kept: &Kept) -> anyhow::Result<()> {
     let (pages, python) = (Pages::new(folder.join("browser")), Python::new(folder.join("python")));
     let runner = Runner::new(folder.to_owned(), folder.join("commands"));
     let hands = Hands::new(worker.clone(), Arc::new(folders), history.map(Arc::new), calls, pages, python, runner);
+    hands.take_others(worker.clone(), folder.join("people"));
 
     let end = tokio::select! {
         () = hands.clone().work() => End::Removed,
@@ -34,8 +35,8 @@ pub async fn work(worker: Worker, kept: &Kept) -> anyhow::Result<()> {
         () = keep_up(&worker, kept, hands.is_busy()) => End::Replaced,
         () = until_stopped() => End::Stopped,
     };
-    // The browser would go on without this.
-    hands.pages().stop().await;
+    // Browsers would go on without this.
+    hands.stop().await;
     match end {
         End::Removed => is_removed(kept),
         End::Stopped => Ok(()),
