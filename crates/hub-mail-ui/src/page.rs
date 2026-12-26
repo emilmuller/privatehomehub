@@ -47,7 +47,7 @@ use crate::{
     lines::{self, DraggedMail},
     mailbox::{add_mailbox, add_mailbox_at, look_at_mailbox},
     overview::{Go, Overview},
-    post::Post,
+    post::{Post, is_looked_at},
     reading::{Reading, Wants, make_room},
     rules::RuleForm,
     settings::{Settings, Topic, Went},
@@ -71,6 +71,8 @@ const MOST_AHEAD: usize = 4;
 const ERASE: Icon = Icon::Named("delete-forever");
 /// How long to wait before asking for more once that did not work.
 const ASKS_AGAIN: Duration = Duration::from_secs(5);
+/// How often the list of drafts is new while somebody looks at it.
+const DRAFTS_AGAIN: Duration = Duration::from_secs(12);
 
 /// What is beside the places.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -162,6 +164,7 @@ impl MailPage {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         keys::bind(cx);
         designed::get_ready();
+        Self::follow_drafts(cx);
         let post = Post::of(cx);
         cx.observe_in(&post, window, |this, _, window, cx| {
             this.hear_of_drafts(window, cx);
@@ -368,6 +371,9 @@ impl MailPage {
         if here == Here::Assistant {
             self.assistant.update(cx, Assistant::come_back);
         }
+        if here == Here::Drafts {
+            self.post.update(cx, |post, cx| post.load_drafts(cx));
+        }
         self.here = here;
         self.mailbox = mailbox;
         self.filters.clear();
@@ -380,6 +386,24 @@ impl MailPage {
         self.close(cx);
         self.load(cx);
         cx.notify();
+    }
+
+    /// The hub only looks for drafts from other programs every few minutes, unless somebody waits for them.
+    fn follow_drafts(cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(DRAFTS_AGAIN).await;
+                let asked = this.update(cx, |this, cx| {
+                    if this.here == Here::Drafts && is_looked_at(cx) {
+                        this.post.update(cx, |post, cx| post.load_drafts(cx));
+                    }
+                });
+                if asked.is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
     }
 
     /// To where somebody goes from the overview.

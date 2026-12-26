@@ -17,8 +17,8 @@ use hub_calendar::{
 use hub_protocol::{
     calendar::{EventDetails, EventStatus, When},
     mail::{
-        Answer, AnswerInvitation, DRAFTS, Did, DraftContent, DraftState, Invitation, InvitationState, MAIL, MailAccess,
-        Party, SendDraft, Told,
+        Answer, AnswerInvitation, Did, DraftContent, DraftState, Invitation, InvitationState, MAIL, MailAccess, Party,
+        SendDraft, Told,
     },
 };
 use jiff::{
@@ -657,7 +657,7 @@ impl Mail {
             return invalid("It's too late to undo. The reply is being sent");
         }
         store.remove_draft(draft).await?;
-        self.tell(reader.user, DRAFTS);
+        self.drafts_changed(reader.user);
         Ok(true)
     }
 
@@ -809,6 +809,7 @@ mod tests {
             access: "off".into(),
             away: None,
             loads_pictures: false,
+            syncs_drafts: false,
         }
     }
 

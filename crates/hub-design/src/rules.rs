@@ -2,7 +2,11 @@
 
 use std::ops::Range;
 
-use hub_protocol::design::{Fill, Node, Stop, Tone};
+use hub_protocol::{
+    design::{Amount, Fill, Ink, Length, Node, Order, Role, Span, Stop, Tone},
+    screens::Part,
+};
+use jiff::Timestamp;
 
 use crate::{Rgba, Scheme, Surface, Use};
 
@@ -16,14 +20,109 @@ pub fn is_large(size: f32, weight: u16) -> bool {
     size >= 24. || size >= 18. && weight >= 600
 }
 
-/// Whether there is something in it that can be narrower than it would like to be, when it has too little room in a row.
-pub fn gives_way(node: &Node) -> bool {
-    let is_whole = node.text.whole == Some(true) && node.text.lines.is_none();
-    if !node.words.is_empty() {
-        return !is_whole;
-    }
+/// Whether the digits of these words are all as wide as each other. Those that change every second are. Large ones that
+/// stand still would only look as if there were gaps between them, whatever their design says.
+pub fn has_even_digits(span: &Span, says_so: bool, size: f32, now: Timestamp) -> bool {
+    span.live.as_ref().is_some_and(|live| live.ticks(now)) || says_so && size < 18.
+}
+
+/// Whether an icon has one color, that of the words around it, instead of its own ones. It has where somebody chose a
+/// color, and on something colorful.
+pub fn is_plain_icon(on: &Surface, ink: Ink) -> bool {
+    on.own || ink != Ink::role(Role::Text)
+}
+
+/// Whoever draws a design knows how wide words are in its own fonts.
+pub trait Measure {
+    /// How words look that say nothing about it themselves.
+    type Words: Clone;
+
+    /// How they look in this box.
+    fn inside(&self, around: &Self::Words, node: &Node) -> Self::Words;
+
+    /// How wide this part of a span is on one line, in points.
+    fn width(&self, text: &str, span: &Span, words: &Self::Words) -> f32;
+}
+
+/// A word with more letters than this is an address or something else that can be broken anywhere.
+const LONGEST_WORD: usize = 24;
+
+/// How narrow a box in a row can get before its words run into what is next to it, in points: its longest word has to fit.
+/// None for what has no words, and gets as narrow as everything else in a browser does.
+pub fn least<M: Measure>(node: &Node, around: &M::Words, by: &M) -> Option<f32> {
     let is_fixed = node.icon.is_some() || node.photo.is_some() || node.drawing.is_some();
-    !is_whole && !is_fixed && (node.inside.is_empty() || node.inside.iter().any(gives_way))
+    (!is_fixed).then(|| narrowest(node, around, false, by))
+}
+
+fn narrowest<M: Measure>(node: &Node, around: &M::Words, is_whole: bool, by: &M) -> f32 {
+    let place = &node.place;
+    if place.floats {
+        return 0.;
+    }
+    let points = |length: Option<Length>| match length {
+        Some(Length::Points(Amount::Always(points))) => Some(points),
+        _ => None,
+    };
+    match place.width {
+        Some(Length::Points(_)) => return points(place.width).unwrap_or(0.),
+        // It says itself how much of the room it wants.
+        Some(Length::Share(_)) => return 0.,
+        Some(Length::Auto) | None => {}
+    }
+    let words = by.inside(around, node);
+    let is_whole = node.text.whole.unwrap_or(is_whole);
+    let inside = || node.inside.iter().map(|child| narrowest(child, &words, is_whole, by));
+    let inner = match place.order {
+        _ if place.cuts || place.scrolls || node.text.lines.is_some() => 0.,
+        _ if !node.words.is_empty() => longest(&node.words, &words, is_whole, by),
+        _ if let Some(Part::Button(button)) = node.part.as_deref() => {
+            by.width(&button.label, &Span::default(), &words) + if button.icon.is_some() { 49. } else { 26. }
+        }
+        Order::Right | Order::Left if !place.wrap => {
+            let gaps = node.inside.iter().filter(|child| !child.place.floats).count().saturating_sub(1);
+            inside().sum::<f32>() + gaps as f32 * place.gap[0]
+        }
+        // Its columns share the room, whatever is in them.
+        Order::Grid(_) | Order::Fit(_) => 0.,
+        _ => inside().fold(0., f32::max),
+    };
+    let edges = place.padding[1] + place.padding[3] + node.paint.border[1] + node.paint.border[3];
+    let least = (inner + edges).max(points(place.least[0]).unwrap_or(0.));
+    points(place.most[0]).map_or(least, |most| least.min(most))
+}
+
+/// How wide the longest word is, or the longest line of those that stay whole. A word can go on in the next span.
+fn longest<M: Measure>(spans: &[Span], words: &M::Words, is_whole: bool, by: &M) -> f32 {
+    let (mut longest, mut now) = (0_f32, 0.);
+    for span in spans {
+        for (index, word) in span.text.split(|letter| letter == '\n' || letter == ' ' && !is_whole).enumerate() {
+            if index > 0 {
+                now = 0.;
+            }
+            let end = word.char_indices().nth(LONGEST_WORD).filter(|_| !is_whole);
+            now += by.width(end.map_or(word, |(end, _)| &word[..end]), span, words);
+            longest = longest.max(now);
+        }
+    }
+    longest
+}
+
+/// A number the way people like to read it.
+pub fn number(value: f64, unit: Option<&str>) -> String {
+    let rounded = if value.abs() >= 100. { value.round() } else { (value * 100.).round() / 100. };
+    let text = format!("{}", rounded.abs());
+    let (whole, rest) = text.split_once('.').map_or((text.as_str(), None), |(whole, rest)| (whole, Some(rest)));
+    let mut grouped = String::new();
+    for (index, digit) in whole.chars().enumerate() {
+        if index > 0 && (whole.len() - index).is_multiple_of(3) {
+            grouped.push('\u{202f}');
+        }
+        grouped.push(digit);
+    }
+    let sign = if rounded < 0. { "−" } else { "" };
+    let rest = rest.map(|rest| format!(".{rest}")).unwrap_or_default();
+    let unit = unit.map(|unit| format!("\u{a0}{unit}")).unwrap_or_default();
+    format!("{sign}{grouped}{rest}{unit}")
 }
 
 impl Scheme {
@@ -74,6 +173,44 @@ pub fn pieces(text: &str) -> Vec<(Range<usize>, bool)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every letter is ten points wide.
+    struct Even;
+
+    impl Measure for Even {
+        type Words = ();
+
+        fn inside(&self, (): &(), _: &Node) {}
+
+        fn width(&self, text: &str, _: &Span, (): &()) -> f32 {
+            text.chars().count() as f32 * 10.
+        }
+    }
+
+    #[test]
+    fn a_row_gets_as_narrow_as_its_longest_words() {
+        let words = |text: &str| Node { words: vec![Span { text: text.into(), ..Span::default() }], ..Node::default() };
+        let least = |node: &Node| least(node, &(), &Even).unwrap();
+        assert_eq!(least(&words("Total interest paid")), 80.);
+        let mut row = Node { inside: vec![words("Interest"), words("in all")], ..Node::default() };
+        (row.place.order, row.place.gap, row.place.padding) = (Order::Right, [8., 0.], [0., 4., 0., 4.]);
+        assert_eq!(least(&row), 80. + 8. + 30. + 8.);
+        row.place.wrap = true;
+        assert_eq!(least(&row), 88.);
+        row.inside[0].text.lines = Some(1);
+        assert_eq!(least(&row), 38.);
+        let mut split = words("13 8");
+        split.words.push(Span { text: "91 kr".into(), ..Span::default() });
+        assert_eq!(least(&split), 30.);
+        split.text.whole = Some(true);
+        assert_eq!(least(&split), 90.);
+    }
+
+    #[test]
+    fn numbers_read_well() {
+        assert_eq!(number(12345.6, Some("kr")), "12\u{202f}346\u{a0}kr");
+        assert_eq!((number(-2.5, None), number(0.1 + 0.2, None)), ("−2.5".into(), "0.3".into()));
+    }
 
     #[test]
     fn emoji_are_found_among_words() {

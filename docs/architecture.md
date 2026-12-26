@@ -622,6 +622,16 @@ There is one way to build something, and that is a program (`hub-screens`). Befo
 
 **Lines go to their new place.** A list whose lines can come, go or move is `in_order("devices", gap, lines)` (`hub-ui/src/order.rs`), where each line has a key that stays the same, such as its id. When a chat gets a message, it glides to the top and the others make room. A tree is `branches(id, gap, lines)`. A `uniform_list` only draws what is in view: its page keeps an `Order`, tells it the keys before each time it draws the list, and draws each cell with `Order::cell`, see Files.
 
+**What somebody clicks goes along to the page that it opens.** A picture that is on both pages is `travels(key, size, draw)` (`hub-ui/src/travel.rs`) on each of them, with the same key: it flies from its place on the one to its place on the other, and back. For somebody's picture that is `Avatar::travels`. The cover of an album does it with the words on it (`photos/front.rs`). `draw` gets the size that it has on the way. Use it where one page takes the place of the other, and not for a list with a page beside it.
+
+**What is moved glides to its new place.** On a page that isn't a list, such as a month with its events, each thing goes into `settling(id, look, …).item(key, spot, …)` (`hub-ui/src/settle.rs`). When its spot changes, it glides there, also when somebody else moved it on another device, and something new comes into view softly. See `month.rs` and `week.rs` in `hub-calendar-ui`.
+
+**A page about somebody looks like them.** `screen_about` (`hub-ui/src/ambience.rs`) puts the colors of their picture behind the top of the page. `screen_behind` lets a map or a large photo reach up behind the toolbar. A page of the wiki has a sign (`hub-wiki-ui/src/sign.rs`): the face of whoever it's about, or an icon that fits its name.
+
+**Something done gets a small reward.** Everything that people tick off is a `Tick`, and it gives off a few sparks. A heart does the same with small hearts. Both are `cheer` (`hub-ui/src/cheer.rs`), which is over after half a second and never keeps anybody waiting.
+
+**A setting is found by its name.** The search in Settings and the one of the app know every `Part` of a page. The page marks the same words with `place`, which a `row` and a `heading` do by themselves. Whoever goes there sees it light up.
+
 **Esc leaves things as they were.** Make every “Cancel” with `Button::cancel`. As long as it's shown, Esc does the same, wherever somebody types. In a dialog Esc closes a question inside it first.
 
 **What it costs** counts as well, because the app is open all day. The picture is only drawn again when something in it moves, and only while the window is the one in use. Three things to know about gpui: a view can be drawn again without the one around it, so what it depends on has to be in an entity or a global, which gpui remembers that it has read. A view inside `.cached(...)` loses its window buttons on Windows, so only what lies below the title bar may be in one.
@@ -968,6 +978,15 @@ Nothing is hidden because of a doubt. The app shows it above the mail and in the
 
 **Searching** (`asked`) understands what people know from Gmail, such as `from:kari has:attachment older_than:1m -label:school`. `with:` finds what somebody wrote and what they got. A name finds all addresses of that person. What it does not know is looked for as a word.
 
+**Drafts** are in the drafts folder of the service as well, so that people can go on with them on their phone and come back (`drafts`). Each side is compared with what both had last (`draft_copies`: which mail there is which draft, and in which version), so nothing depends on a list of errands that could get lost.
+
+- A mail cannot be changed, so other programs put a new one there and remove the old one. The hub knows by its id, what it answers, its subject, its receivers and its first words that it is still the same draft. If one goes and nothing takes its place, somebody has sent or deleted it.
+- The hub also puts the new one there first and only removes the old one once it has seen the new one. It only removes what it has put there or taken in itself. If somebody has written in both places, both drafts stay.
+- The id of a draft names the draft and its version, so the hub recognizes its own after a crash or from a backup. What is sent gets a new id.
+- The text of another program becomes what people type in the app (`typed`), without the signature and the mail below, which the hub adds itself. As long as nobody changes the text here, the page of the other program goes out as it is.
+- At services where all mail is also in one folder, such as Gmail, drafts are left out of conversations, because half an answer is no answer.
+- What waits for its time is not there, or two programs could send it. Answers to invitations aren't there either. "Sync drafts" turns all of this off for a mailbox.
+
 **Sending** (`write`). A mail waits for ten seconds before it leaves, so that it can be taken back. The AI writes drafts. It can only send one after its person has seen exactly that version and said yes, or if they always allow mail to these people, see above. A mail can also leave at a later time, and come back if nobody has answered it by then. People write with a few signs of Markdown that the app shows as what they mean (`hub-format`), and the mail has a page and a plain text.
 
 - If the service cannot be reached, or says that it is only like this now, the hub tries again: after 20 seconds at first, then less and less often, for a day (`Trouble::Later`, `next_try`). Until then the mail waits among those that are scheduled and says why. What the service refuses for good is up to the person at once. If the line broke while the mail was handed over, only the service knows whether it has it, so the hub never sends it a second time by itself (`Trouble::Unclear`).
@@ -979,7 +998,7 @@ Nothing is hidden because of a doubt. The app shows it above the mail and in the
 
 - The service is asked for exactly these mails, by their ids (`UID EXPUNGE`). Where it can't do that, whatever else somebody marked as deleted there loses that mark for a moment, so that it stays.
 - How long mail stays in the trash is up to the mail service. The app says so where the hub knows it.
-- A draft only exists at the hub, so it has no trash. "Undo" brings it back, and the hub lets go of it after a day (`gone_at`).
+- A draft has no trash. "Undo" brings it back, and the hub lets go of it after a day (`gone_at`), also if it went in another app.
 - In the list, drafts and what is scheduled behave like conversations, with the same keys. What a key does counts for what the list shows, and never for a conversation behind it.
 - The assistant has a tool of its own for this (`delete_mail_permanently`). It asks its person every time, whatever the mailbox allows, and shows what would go.
 
@@ -1105,9 +1124,10 @@ Its answers there are `ChatAnswer`s (`answer.rs`): words, steps and pieces to us
 
 - Whatever an app could not draw is a doubt, in words that say what to write instead. The AI reads all of them before it goes on, so nothing is left out silently.
 - Colors are names, and the app decides what they are (`colors.rs`): `sky-600` is another blue in the dark. Words get as much contrast as they need for what they stand on, also on a gradient or on a shape in a drawing. On a photo nobody can know, so words there are solid.
+- What decides how a design looks stands once, in `rules.rs`: the sizes, how narrow a part of a row may get, whether digits are even, which icons take a color. The app and the picture for the AI both ask there, each with its own way to measure words (`Measure`), so the AI checks what people will see.
 - What changes with the time is a value of its own (`countdown`, `time_ago`, `clock`, `during`). The app works it out with every frame, and the hub is not asked. A press, a slider or new data gives a new tree, and the app moves from one to the other.
 - An element is a design that was saved with a tag, such as `<boarding-pass>`, for the whole home, a group or one person. It gets what the program around it hands over and has no database, no `me` and no actions (`NO_DATA`), so an element that somebody else made learns nothing and does nothing by itself. Whoever changes one sees which programs use it and whether they still work. Settings > Customize shows all of them with their examples.
-- How to design is only told once the AI opens the tools `design` (`designing.md`), because an answer with a chart does without. `preview_design` and `save_element` give it a picture (`hub-snapshot`), on a computer by day and on a phone by night. When it asks whether it may add an element or a screen for others, the card shows how that looks (`Job::look`), above the code.
+- How to design is only told once the AI opens the tools `design` (`designing.md`), because an answer with a chart does without. `preview_design` and `save_element` give it a picture (`hub-snapshot`), on a computer by day and on a phone by night. The picture has the ready-made parts in it as well, such as a real slider (`ready_made.rs`). When it asks whether it may add an element or a screen for others, the card shows how that looks (`Job::look`), above the code.
 - A press can say something to the AI (`ask`). Those are the words of whoever wrote the program and not of the person, so they come with what stood on the button (`NewMessage::pressed`), and in a design with nothing. They never count as what somebody asked for in so many words, which matters for everything that reaches others.
 
 **In the app** (`hub-chat-ui`), `talk` turns what the hub sends into rows and draws nothing. Pieces of an answer say where they belong in it, so an app that opens in the middle neither misses nor repeats anything. The AI looks the same everywhere: `hub_ui::Light`, which breathes while it works. `assistant.rs` has everything the app knows about chats and projects, once for all windows, and `page.rs` is what one window shows of it: a chat, a project, or the page where something new begins. The window of the assistant has a list beside it (`list.rs`), and a chat can have a window of its own. Messages is only for people, and the AI is there as a member of their chats. `changes.rs` shows which lines are different, `terminal.rs` what a command prints, `code.rs` which language the input and output of a tool are in (`code_colors` in `hub-ui` has the syntax colors for the whole app), `background.rs` what goes on meanwhile, and `preview.rs` the page that is being made.

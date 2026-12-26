@@ -53,11 +53,15 @@ impl Shelf {
 
     /// A small square of a photo of which only the id is known. The icon stands there until the picture arrives.
     pub fn square(&self, id: Uuid, side: Pixels, icon: Icon, cx: &mut App) -> AnyElement {
+        self.tile(id, side, px(6.), icon, cx)
+    }
+
+    pub fn tile(&self, id: Uuid, side: Pixels, radius: Pixels, icon: Icon, cx: &mut App) -> AnyElement {
         let picture = self.0.update(cx, |pictures, cx| pictures.get(id, PreviewSize::Small, cx));
-        let square = div().flex_none().flex().items_center().justify_center().size(side).rounded(px(6.));
+        let square = div().flex_none().flex().items_center().justify_center().size(side).rounded(radius);
         match picture {
             Some(picture) => square
-                .child(img(picture.image).size_full().rounded(px(6.)).object_fit(ObjectFit::Cover))
+                .child(img(picture.image).size_full().rounded(radius).object_fit(ObjectFit::Cover))
                 .into_any_element(),
             None => square.child(icon.size(px(16.)).text_color(cx.style().colors.text_secondary)).into_any_element(),
         }

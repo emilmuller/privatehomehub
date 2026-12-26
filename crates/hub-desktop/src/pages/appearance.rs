@@ -16,7 +16,7 @@ pub const APPEARANCE: Section = Section::new("appearance", "Appearance", Icon::N
 })
 .setting()
 .parts(&[
-    Part::of("Dark mode", Icon::Named("art")),
+    Part::of("Dark mode", Icon::Named("art")).titled("Mode"),
     Part::of("Text size", Icon::Named("text-size")),
     Part::of("Reading font", Icon::Named("format")),
     Part::of("Seasonal themes", Icon::Named("art")),

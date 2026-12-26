@@ -40,7 +40,7 @@
 🎻 violin|orchestra
 🎶 music|music lesson|choir|concert
 🎭 theatre|theater|play|drama
-🎨 art|painting|arts and crafts
+🎨 art|painting|paint|arts and crafts
 🎬 movie|movies|cinema|film
 🎮 gaming|game night
 🎲 board games|board game
@@ -91,7 +91,7 @@
 🐣 easter
 🦃 thanksgiving
 🕎 hanukkah
-🌙 ramadan|eid|moon|moon phases|night shift
+🌙 ramadan|eid|moon|moon phases|night shift|good night
 🗳️ election|vote|voting
 🛏️ sleepover|sleep|bedtime|overnatting
 📺 tv
@@ -110,3 +110,19 @@
 🧑‍🍳 bake|baking
 🏛️ museum|exhibition
 🖼️ gallery
+🛜 wi-fi|wifi|internet|router
+🌡️ heating|boiler|thermostat
+💡 electricity|electrician|light bulbs
+🚿 plumbing|shower|bathroom
+🧊 fridge|freezer
+🔑 keys|spare key|door code
+🔐 passwords|password|alarm
+🛡️ insurance
+🛋️ living room|furniture
+🛠️ renovation|tools
+🚨 emergency|emergencies|smoke alarm
+🌅 good morning|wake up
+🚪 away|everyone is out|leaving home
+🅿️ parking
+📄 documents|contracts|papers
+🐈 cat

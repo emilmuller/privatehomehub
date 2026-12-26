@@ -9,6 +9,7 @@ use gpui_kit::{
     Window, canvas, div, fill, linear_color_stop, linear_gradient, point, px, relative, size,
 };
 use hub_client::protocol::screens::{ChartKind, Label, Series};
+use hub_design::number;
 use hub_ui::{Style, StyledText, motion::settle};
 
 use crate::paint;
@@ -46,24 +47,6 @@ pub fn draw(
         ChartKind::Donut => donut(path, labels, &lines, unit, style),
         _ => plot(path, kind, labels, lines, unit, style),
     }
-}
-
-/// A number the way people like to read it.
-pub fn number(value: f64, unit: Option<&str>) -> String {
-    let rounded = if value.abs() >= 100. { value.round() } else { (value * 100.).round() / 100. };
-    let text = format!("{}", rounded.abs());
-    let (whole, rest) = text.split_once('.').map_or((text.as_str(), None), |(whole, rest)| (whole, Some(rest)));
-    let mut grouped = String::new();
-    for (index, digit) in whole.chars().enumerate() {
-        if index > 0 && (whole.len() - index).is_multiple_of(3) {
-            grouped.push('\u{202f}');
-        }
-        grouped.push(digit);
-    }
-    let sign = if rounded < 0. { "−" } else { "" };
-    let rest = rest.map(|rest| format!(".{rest}")).unwrap_or_default();
-    let unit = unit.map(|unit| format!("\u{a0}{unit}")).unwrap_or_default();
-    format!("{sign}{grouped}{rest}{unit}")
 }
 
 /// Round numbers from below the smallest value to above the largest one. Zero is always in it, because bars and areas
@@ -439,12 +422,5 @@ mod tests {
             let ticks = scale(low, high);
             assert!(ticks[0] <= low && ticks[ticks.len() - 1] >= high && ticks.len() < 9, "{ticks:?}");
         }
-    }
-
-    #[test]
-    fn numbers_are_easy_to_read() {
-        assert_eq!(number(12345.6, Some("kr")), "12\u{202f}346\u{a0}kr");
-        assert_eq!(number(-2.5, None), "−2.5");
-        assert_eq!(number(0.1 + 0.2, None), "0.3");
     }
 }
