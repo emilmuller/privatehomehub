@@ -15,7 +15,7 @@ use hub_client::{
     Session,
     protocol::{
         Audience,
-        notices::Thing,
+        notices::{Thing, ThingKind},
         to_dos::{ListKind, Listed, NewTask, Source, TaskList},
     },
 };
@@ -241,7 +241,8 @@ pub fn add_to_do_button(source: Source, name: impl Into<String>) -> Button {
 
 /// What is on any list because of one thing, as it is now. Whatever shows the thing keeps this and draws its lines.
 pub struct TasksOf {
-    thing: Thing,
+    /// Nothing for those of many things.
+    thing: Option<Thing>,
     tasks: Loaded<Vec<Listed>>,
 }
 
@@ -255,7 +256,18 @@ impl TasksOf {
                 async move { session.tasks_of(&thing).await }
             };
             Loaded::follow(cx, TOPICS, |this: &mut Self| &mut this.tasks, load);
-            Self { thing, tasks: Loaded::Loading }
+            Self { thing: Some(thing), tasks: Loaded::Loading }
+        });
+        owner.observe(&tasks, |_, _, cx| cx.notify()).detach();
+        tasks
+    }
+
+    /// The same for a page that shows many things of this kind.
+    pub fn any<V: 'static>(kind: ThingKind, owner: &mut Context<V>) -> Entity<Self> {
+        let tasks = owner.new(|cx| {
+            let load = move |session: Session| async move { session.tasks_of_any(kind).await };
+            Loaded::follow(cx, TOPICS, |this: &mut Self| &mut this.tasks, load);
+            Self { thing: None, tasks: Loaded::Loading }
         });
         owner.observe(&tasks, |_, _, cx| cx.notify()).detach();
         tasks
@@ -263,13 +275,13 @@ impl TasksOf {
 
     /// The same for an owner that shows one thing after the other.
     pub fn turn_to<V: 'static>(tasks: &mut Option<Entity<Self>>, thing: Thing, owner: &mut Context<V>) {
-        if tasks.as_ref().is_none_or(|tasks| tasks.read(owner).thing != thing) {
+        if tasks.as_ref().is_none_or(|tasks| !tasks.read(owner).is_about(&thing)) {
             *tasks = Some(Self::new(thing, owner));
         }
     }
 
     pub fn is_about(&self, thing: &Thing) -> bool {
-        self.thing == *thing
+        self.thing.as_ref() == Some(thing)
     }
 
     pub fn all(&self) -> &[Listed] {
@@ -287,7 +299,7 @@ impl TasksOf {
             let wrong = (one.is_found && !one.task.is_done).then(|| {
                 let link = Link::new(("not-a-task", id.as_u64_pair().1), "Not a task", move |_, _, cx| no_task(id, cx));
                 // Below the words, which are beside the box.
-                div().pl(px(35.)).flex().child(link)
+                div().pl(px(32.)).flex().child(link)
             });
             div().child(task_line(one, tick, cx)).children(wrong).into_any_element()
         };

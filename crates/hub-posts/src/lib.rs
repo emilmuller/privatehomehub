@@ -112,9 +112,33 @@ pub type Ask = dyn Fn(Uuid, &'static str, String) -> BoxFuture<'static, Option<S
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum News {
     /// Somebody who lives here wrote this for everybody at home, or changed the words.
-    Written { id: Uuid, is_note: bool, by: String, text: String },
-    /// A note is not on the wall any more, or a post is deleted.
+    Written(Written),
+    /// A note is not on the wall any more. What it said can still be true.
     Over(Uuid),
+    /// Somebody has deleted a post, or it is for fewer people from now on.
+    TakenBack(Uuid),
+    /// The same for a comment.
+    CommentTakenBack(Uuid),
+}
+
+/// A post or a comment about it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Written {
+    pub post: Wrote,
+    pub is_note: bool,
+    /// If this is what is new, and not the post.
+    pub comment: Option<Wrote>,
+    /// It was deleted, and somebody has restored it.
+    pub is_back: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Wrote {
+    pub id: Uuid,
+    pub person: Uuid,
+    pub name: String,
+    pub text: String,
+    pub at: jiff::Timestamp,
 }
 
 /// What this needs from the hub.
@@ -127,7 +151,8 @@ pub struct Setup {
     pub files: Files,
     pub index: Index,
     pub live: Live,
-    pub has_ai: Box<dyn Fn() -> bool + Send + Sync>,
+    /// Whether an assistant reads what people write for everyone at home, without being asked.
+    pub is_read: Box<dyn Fn() -> bool + Send + Sync>,
     pub ask: Box<Ask>,
     /// Hears of every one. Nobody waits for what it does then.
     pub tell: Box<dyn Fn(News) + Send + Sync>,
@@ -146,7 +171,7 @@ struct Inner {
     files: Files,
     said: Books,
     index: Index,
-    has_ai: Box<dyn Fn() -> bool + Send + Sync>,
+    is_read: Box<dyn Fn() -> bool + Send + Sync>,
     ask: Box<Ask>,
     tell: Box<dyn Fn(News) + Send + Sync>,
     /// Posts came, went or got other words, and `entities` has to follow.
@@ -257,7 +282,7 @@ fn checked(text: &str) -> Result<String> {
 
 impl Posts {
     pub async fn open(setup: Setup) -> anyhow::Result<Self> {
-        let Setup { pool, home, private_homes, homes, files, index, live, has_ai, ask, tell } = setup;
+        let Setup { pool, home, private_homes, homes, files, index, live, is_read, ask, tell } = setup;
         sqlx::migrate!().run(&pool).await?;
         let said = Books::open(pool.clone(), homes.clone(), live.clone(), POSTS).await?;
         Ok(Self(Arc::new(Inner {
@@ -269,7 +294,7 @@ impl Posts {
             files,
             said,
             index,
-            has_ai,
+            is_read,
             ask,
             tell,
             entities_behind: Notify::new(),
@@ -503,13 +528,16 @@ impl Posts {
     /// Lets the hub know what somebody at home has written. What the assistant writes for them is no news to it. It hears
     /// this for everybody at home, so what is for a group stays there.
     fn tell_of(&self, post: &Post) {
+        self.tell_what(post, None, false);
+    }
+
+    /// The same for a comment about it, or for something that somebody has restored.
+    pub(crate) fn tell_what(&self, post: &Post, comment: Option<Wrote>, is_back: bool) {
         if post.audience == Audience::Home && !Doer::now().is_some_and(|doer| doer.is_assistant) {
-            (self.0.tell)(News::Written {
-                id: post.id,
-                is_note: post.note.is_some(),
-                by: post.author.name.clone(),
-                text: post.text.clone(),
-            });
+            let is_note = post.note.is_some();
+            let Post { id, author: Who { id: person, name, .. }, text, at, .. } = post.clone();
+            let post = Wrote { id, person, name, text, at };
+            (self.0.tell)(News::Written(Written { post, is_note, comment, is_back }));
         }
     }
 
@@ -556,7 +584,7 @@ impl Posts {
             // Whoever does not see it any more must not find it either, and the assistant forgets what it read.
             let was = self.circle(me, before.audience)?;
             gone(POSTS, id, ("post", &title(&before.text)), Some(shelf(was)));
-            (self.0.tell)(News::Over(id));
+            (self.0.tell)(News::TakenBack(id));
             for home in homes.as_ref().unwrap_or(&before.homes) {
                 self.share_as(me.user, id, &title(&text), audience, *home).await?;
             }
@@ -582,6 +610,9 @@ impl Posts {
         let post = self.post(me, id).await?;
         if post.text != before.text || moves {
             self.tell_of(&post);
+        }
+        if moves {
+            self.tell_of_comments(&post).await?;
         }
         Ok(post)
     }

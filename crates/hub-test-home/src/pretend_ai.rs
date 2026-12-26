@@ -350,11 +350,14 @@ fn decide(messages: &[Value]) -> Say {
     if is_told("Here you are a member of a chat") {
         return in_a_chat(last, turn);
     }
-    if is_told("their home hub keeps what they will want to know again") {
+    if is_told("home hub keeps what they will want to know again") {
         // The hub puts a number in front of every message.
-        let said = question.lines().find(|line| line.contains("strawberries"));
-        let number = said.and_then(|line| line.split(' ').next()?.parse::<u32>().ok());
-        let made = number.map(|number| format!("{number}: Mia cannot have strawberries, she gets a rash"));
+        let new = question.split_once("<new>").map_or("", |(_, new)| new);
+        let made = new.lines().find_map(|line| {
+            let mia = line.contains("strawberries").then_some("Mia cannot have strawberries, she gets a rash");
+            let fact = mia.or_else(|| ideas::kept(line))?;
+            Some(format!("{}: {fact}", line.split(' ').next()?.parse::<u32>().ok()?))
+        });
         return Say { made: made.unwrap_or_else(|| "none".into()), ..Say::default() };
     }
     if is_told("A family has a wall at home for short notes") {
@@ -366,10 +369,13 @@ fn decide(messages: &[Value]) -> Say {
     if is_told("Their home hub keeps a to-do list for each of them") {
         // The same numbers as above. Bob takes the sledges up.
         let new = question.split_once("<new>").map_or("", |(_, new)| new);
-        let said = new.lines().find(|line| line.contains("i'll do it tonight"));
-        let number = said.and_then(|line| line.split(' ').next()?.parse::<u32>().ok());
         let today = jiff::ZonedDateTime::now().date();
-        let made = number.map(|number| format!("{number} | Bob Berg | {today} | Get the sledges from the cellar"));
+        let made = new.lines().find_map(|line| {
+            let sledges = line.contains("i'll do it tonight");
+            let sledges = sledges.then(|| format!("Bob Berg | {today} | Get the sledges from the cellar"));
+            let to_do = sledges.or_else(|| ideas::to_do(line))?;
+            Some(format!("{} | {to_do}", line.split(' ').next()?.parse::<u32>().ok()?))
+        });
         return Say { made: made.unwrap_or_else(|| "none".into()), ..Say::default() };
     }
     if is_told("something that would go on the to-do list of one of the people") {
@@ -399,8 +405,10 @@ fn decide(messages: &[Value]) -> Say {
     if is_told("# Nobody has asked for this") {
         return ideas::look_into(&question, turn, is_told("You may also act here"));
     }
-    if messages.iter().any(|message| text(message).contains("They want it. You can do everything")) {
-        return ideas::wanted(turn, about("oat milk"));
+    let wants = |message: &Value| text(message).contains("They want it. You can do everything");
+    if let Some(at) = messages.iter().rposition(wants) {
+        let turn = messages[at..].iter().filter(|message| message["role"] == "assistant").count();
+        return ideas::wanted(turn, &text(&messages[at]));
     }
     if is_told("Someone has written down what they want from their assistant from now on") {
         return Say { made: tasks::which_need_one(&question), ..Say::default() };

@@ -13,7 +13,7 @@ Release notes that the app shows for a new version, newest first. Every version 
 
 - The first release: calendar, to-do lists, messages, calls, photos, files, mail, posts, map, weather, wiki and the assistant.
 - A wall in Posts for notes at home, such as “Back at 5”. Notes that are no longer needed are removed automatically.
-- The assistant reads new posts and notes at home and suggests what to do about them, such as adding what's missing to the shopping list. To turn this off, set “Shared” under Autonomy to “Only when asked”.
+- The assistant reads new posts, notes and comments at home. It saves facts in the wiki, adds what someone has to do to that person's to-do list, and suggests the rest, such as an event for the calendar, a new contact or an item for the shopping list. Everything it did is shown below the post, and you can undo it there. To turn this off, set “Shared” under Autonomy to “Only when asked”. Notes then stay until someone removes them.
 - Before a post goes to other homes, the assistant asks you if it looks like it's only meant for your home.
 - The assistant can handle new email automatically, mark as read what you don't have to look at, and notify you only when it matters. Set a mailbox to “Works freely” for that, in Mail under Autonomy.
 - The assistant can use websites as you, such as your health service, a shop or your bank. It asks before you have to sign in, and next time your hub repeats the steps, so you only enter a password or code, approve in your app or use a passkey. Choose in Settings what it can do on each website, and which AI model reads it.
