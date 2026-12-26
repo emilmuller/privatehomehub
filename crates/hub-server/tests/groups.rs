@@ -280,7 +280,7 @@ async fn whoever_leaves_a_group_sees_nothing_of_it_at_once() {
 
 async fn is_told(session: &Session, title: &str) {
     let is_told =
-        || async { session.notifications().await.unwrap().iter().any(|told| told.title == title).then_some(()) };
+        || async { session.ai().notifications().await.unwrap().iter().any(|told| told.title == title).then_some(()) };
     until(title, is_told).await;
 }
 

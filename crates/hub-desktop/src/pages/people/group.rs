@@ -5,7 +5,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, ClickEvent, Context, Entity, SharedString, Subscription, Window, div, px};
 use hub_app::{
     Account, Circles, GroupPicture, GroupPictures, HomePeople, InTab, Loaded, Sign, Thing, edit_group, group_deeds,
-    group_face, seen_by, show, who_can_see,
+    group_face, group_sign, seen_by, show, who_can_see,
 };
 use hub_calendar_ui::{With, new_event_for, next_in};
 use hub_client::protocol::{Audience, Circle, wiki::WikiCard};
@@ -29,11 +29,7 @@ pub fn from_key(key: &str) -> Option<Uuid> {
 
 fn known(id: Uuid, cx: &App) -> (String, SharedString, Sign) {
     let name = if Circles::get(id, cx).is_some() { seen_by(Audience::Circle(id), cx) } else { "Group".into() };
-    let sign = match GroupPictures::of(id, cx) {
-        Some(GroupPicture::Photo(photo)) => Sign::Face { name: name.clone(), person: Some(*photo) },
-        Some(GroupPicture::Emoji(emoji)) => Sign::Emoji { emoji: emoji.clone(), name: name.clone() },
-        None => Icon::Named("group").into(),
-    };
+    let sign = group_sign(id, cx).unwrap_or(Icon::Named("group").into());
     (format!("{}:{KEY}{id}", PEOPLE.id), name, sign)
 }
 
@@ -198,7 +194,6 @@ impl Render for Group {
         let body = match &group {
             None => Notice::new(Tone::Info, "You're not in this group any more, or it was deleted").into_any_element(),
             Some(group) => {
-                let has_files = !self.files.read(cx).is_empty();
                 let files = match self.files.read(cx).has_nothing() {
                     true => how_to(
                         "No files yet. Drop files here, or right-click any file, folder or album, select Share and \
@@ -208,9 +203,8 @@ impl Render for Group {
                     .into_any_element(),
                     false => Card::new().flush().child(self.files.clone()).into_any_element(),
                 };
-                let all = has_files.then(|| {
-                    Link::new("all-files", "Open in Files", move |_, _, cx| show_files(of, cx)).into_any_element()
-                });
+                let all =
+                    Link::new("all-files", "Open in Files", move |_, _, cx| show_files(of, cx)).into_any_element();
                 let photos = match self.photos.read(cx).has_nothing() {
                     true => {
                         how_to("No photos yet. Photos you share with the group are shown here.", cx).into_any_element()
@@ -227,7 +221,7 @@ impl Render for Group {
                     .child(self.top(group, cx))
                     .child(part("Members", None, self.members(group, cx).into_any_element()))
                     .child(part("Chat", None, smooth("talk").child(self.talk.clone()).into_any_element()))
-                    .child(part("Files", all, smooth("files").child(files).into_any_element()))
+                    .child(part("Files", Some(all), smooth("files").child(files).into_any_element()))
                     .child(part("Photos", None, smooth("photos").child(photos).into_any_element()))
                     .child(part("Upcoming", None, next))
                     .child(smooth("wiki").in_gap(px(28.)).children(pages))

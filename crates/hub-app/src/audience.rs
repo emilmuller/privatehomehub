@@ -2,12 +2,12 @@
 
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, BorrowAppContext, Global, Hsla, SharedString, div, px};
+use gpui_kit::{AnyElement, App, BorrowAppContext, Global, Hsla, Pixels, SharedString, div, px};
 use hub_client::protocol::{Audience, Circle};
 use hub_ui::{ActiveStyle, Avatar, Icon, StyledText};
 use uuid::Uuid;
 
-use crate::{Account, HomePeople};
+use crate::{Account, HomePeople, group_face};
 
 /// The circles that whoever is signed in belongs to, those with a name first.
 #[derive(Default)]
@@ -56,9 +56,7 @@ pub fn seen_by(audience: Audience, cx: &App) -> SharedString {
 
 /// Who is in a group that has a name: “You and Kari”. For anything else, [`seen_by`] says it already.
 pub fn seen_by_members(audience: Audience, cx: &App) -> Option<SharedString> {
-    let Audience::Circle(id) = audience else { return None };
-    let group = Circles::get(id, cx).filter(|circle| circle.name.is_some())?;
-    Some(members(group, cx))
+    Some(members(named_group(audience, cx)?, cx))
 }
 
 fn members(circle: &Circle, cx: &App) -> SharedString {
@@ -146,6 +144,20 @@ pub fn seen_by_icon(audience: Audience) -> Icon {
     }
 }
 
+/// The same in a list, where people look for a group by its picture.
+pub fn seen_by_picture(audience: Audience, size: Pixels, cx: &App) -> AnyElement {
+    match named_group(audience, cx) {
+        Some(group) => group_face(group, size, cx),
+        None => seen_by_icon(audience).size(size).flex_none().into_any_element(),
+    }
+}
+
+/// The group that this is for, unless its people were only chosen for one thing.
+pub fn named_group(audience: Audience, cx: &App) -> Option<&Circle> {
+    let Audience::Circle(id) = audience else { return None };
+    Circles::get(id, cx).filter(|circle| circle.name.is_some())
+}
+
 /// What that means, for a line under the choice: who is in a group with a name, and who doesn't see it.
 pub fn seen_by_means(audience: Audience, cx: &App) -> SharedString {
     const HIDDEN: &str = "Hidden from everyone else.";
@@ -153,6 +165,10 @@ pub fn seen_by_means(audience: Audience, cx: &App) -> SharedString {
         Audience::Home => "Includes people who get an account later.".into(),
         Audience::Private => "Hidden from everyone but you.".into(),
         Audience::Circle(_) => match seen_by_members(audience, cx) {
+            // These words say it already.
+            Some(people) if ["Everyone", "Only"].iter().any(|word| people.starts_with(word)) => {
+                format!("{people}.").into()
+            }
             Some(people) => format!("{people}. {HIDDEN}").into(),
             None => HIDDEN.into(),
         },

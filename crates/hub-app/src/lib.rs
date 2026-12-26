@@ -72,8 +72,8 @@ pub mod words;
 pub use arranged::{arrange, arrangement, follow_arrangement, hide_page, is_arranged, on_arrangement, when_arranged};
 pub use ask_files::{Offer, PICTURES, ask_file, ask_files, ask_folder, ask_folders};
 pub use audience::{
-    Circles, audiences, faces, seen_by, seen_by_icon, seen_by_means, seen_by_members, seen_by_whom, things_for,
-    who_can_see,
+    Circles, audiences, faces, named_group, seen_by, seen_by_icon, seen_by_means, seen_by_members, seen_by_picture,
+    seen_by_whom, things_for, who_can_see,
 };
 pub use changed::{change_details, changed_things, told, turn_back};
 pub use doing::{Doing, all_doing, done_doing, now_doing, on_doing};
@@ -85,7 +85,7 @@ pub use facts::{HomeAssistant, HomeLocation, HomePeople, HomeWeather, OtherHomes
 pub use find_who::{AddWho, FindWho, Known, WhoPicked};
 pub use groups::{
     GroupPicture, GroupPictures, GroupWays, OnMade, add_group, add_group_with, delete_group, edit_group, group_deeds,
-    group_face, leave_group, open_group, remove_from_group, several_faces,
+    group_face, group_sign, leave_group, open_group, remove_from_group, several_faces,
 };
 pub use half_written::{half_written, keep_half_written};
 pub use handed::{Handed, HandedKind, Handles, Openers, open_address};

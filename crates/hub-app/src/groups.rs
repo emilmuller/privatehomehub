@@ -8,7 +8,7 @@ use std::{collections::HashMap, rc::Rc};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Global, Pixels, SharedString, Window};
 use hub_client::protocol::{Audience, Circle};
-use hub_ui::{ActiveStyle, Avatar, Faces, GROUP, Icon, Picked, Sure, emoji_face, together};
+use hub_ui::{ActiveStyle, Avatar, Faces, GROUP, Icon, Picked, Sign, Sure, emoji_face, together};
 use uuid::Uuid;
 
 use crate::{Account, Circles, HomePeople, Reference, did_not_work, gone, online};
@@ -190,6 +190,15 @@ pub fn group_deeds(
 }
 
 // What stands for a group
+
+/// The picture of a group for a window or a list, if it has one of its own.
+pub fn group_sign(group: Uuid, cx: &App) -> Option<Sign> {
+    let name = Circles::get(group, cx)?.name.clone()?.into();
+    Some(match GroupPictures::of(group, cx)? {
+        GroupPicture::Photo(photo) => Sign::Face { name, person: Some(*photo) },
+        GroupPicture::Emoji(emoji) => Sign::Emoji { emoji: emoji.clone(), name },
+    })
+}
 
 /// The picture of a group, or a few of those in it.
 pub fn group_face(group: &Circle, size: Pixels, cx: &App) -> AnyElement {

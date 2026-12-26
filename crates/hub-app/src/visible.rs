@@ -12,8 +12,8 @@ use hub_ui::{
 use uuid::Uuid;
 
 use crate::{
-    Account, Circles, GroupPicture, GroupPictures, HomePeople, add_group_with, audiences, edit_group, failure, online,
-    seen_by, seen_by_icon, seen_by_means, who,
+    Account, Circles, HomePeople, add_group_with, audiences, edit_group, failure, group_sign, online, seen_by,
+    seen_by_icon, seen_by_means, who,
 };
 
 /// Who can see something, and a list to choose somebody else from. `on_pick` hears what somebody chose, also when they
@@ -78,12 +78,10 @@ pub(crate) fn whom_list(
 /// One audience in a list to choose from, with what it means.
 pub fn seen_by_option(audience: Audience, cx: &App) -> Picked {
     let option = Picked::from(seen_by(audience, cx)).note(seen_by_means(audience, cx));
-    match audience {
-        Audience::Circle(id) => match GroupPictures::of(id, cx) {
-            Some(GroupPicture::Photo(photo)) => option.person(*photo),
-            _ => option.icon(seen_by_icon(audience)),
-        },
-        _ => option.icon(seen_by_icon(audience)),
+    let sign = if let Audience::Circle(id) = audience { group_sign(id, cx) } else { None };
+    match sign {
+        Some(sign) => option.sign(sign),
+        None => option.icon(seen_by_icon(audience)),
     }
 }
 
