@@ -496,6 +496,7 @@ mod tests {
             reminder: None,
             mails: 2,
             unread: false,
+            read_by_assistant: false,
             flagged: false,
             has_files: false,
             beginning: String::new(),

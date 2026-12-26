@@ -6,8 +6,9 @@
 //! - [`keep_parts`] puts every part of the app into the Start menu, as an app of its own.
 //! - [`take_away`] removes all programs from this computer.
 //!
-//! Nothing here needs an administrator. Everything goes into the folders of whoever does it, so the programs can also
-//! replace themselves when there is a new version.
+//! The app belongs to whoever uses it and goes into their folders, so nobody has to be an administrator for it. The hub
+//! has an account of its own, see `hub-service`, so the system asks for an administrator once. Both can replace their
+//! programs themselves when there is a new version.
 //!
 //! The hub is always put in place by its own program, `homehub-server install`, wherever that is. This crate only gets
 //! the right one there, checks who made it, and hears how it goes.
@@ -22,7 +23,10 @@ mod ssh;
 mod windows;
 
 pub use app::{has_hub, has_packages, install_app, is_installed, keep_entry, newer_app, take_away};
-pub use hub::{Done, Place, Stage, has_hub_for_here, has_hub_for_others, set_up_hub, sleeps, wake};
+pub use hub::{
+    Done, Place, Stage, has_hub_for_here, has_hub_for_others, set_automatic, set_up_hub, sleeps, starts_automatically,
+    wake,
+};
 pub use parts::{Part, keep_parts};
 pub use ssh::{Computer, host, likely_computer};
 
@@ -118,6 +122,8 @@ const NO_WINDOW: u32 = 0x0800_0000;
 pub enum Answer {
     Yes,
     No,
+    /// Do nothing at all. Only an answer to [`ask_or_cancel`].
+    Cancel,
 }
 
 /// Asks something in a small window of the system, when the app has none.
@@ -129,6 +135,14 @@ pub fn ask(title: &str, question: &str) -> Answer {
         println!("{title}: {question}");
         Answer::Yes
     }
+}
+
+/// The same, with a way out.
+pub fn ask_or_cancel(title: &str, question: &str) -> Answer {
+    #[cfg(windows)]
+    return windows::ask_or_cancel(title, question);
+    #[cfg(not(windows))]
+    ask(title, question)
 }
 
 /// Says something in the same way.
@@ -145,6 +159,9 @@ pub enum Error {
     Unreachable,
     #[error("the username or password is incorrect")]
     WrongPassword,
+    /// Somebody has answered the question for an administrator with no.
+    #[error("this needs administrator permission")]
+    Refused,
     /// The hub cannot run there. Says why, in words for people.
     #[error("{0}")]
     NotSuited(String),

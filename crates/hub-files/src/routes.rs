@@ -18,7 +18,7 @@ use hub_protocol::{
     Album, Audience, Bytes, ChangeFile, ContactInPhotos, Deed, Destination, Edit, Face, File, FileDetails, FolderPlace,
     Found, HomePhotos, InPhotos, KeepPhoto, KeepsOrder, List, Location, MapArea, NewAlbum, NewFolder, NewTag,
     NewUpload, PhotoFacts, PhotoSort, Photos, PhotosApart, PhotosThere, PreviewSize, Rename, Seen, Tag, Tree,
-    UploadState, WallPhoto, homes::ALBUMS,
+    UploadState, WallPhoto, background::Background, homes::ALBUMS,
 };
 use hub_web::{ApiError, Gate, SignedIn};
 use jiff::{Timestamp, civil::Date};
@@ -89,6 +89,8 @@ pub fn router(gate: Gate, files: Files) -> Router {
         .route("/photos/order/{id}/copies", axum::routing::delete(clear_copies))
         .route("/files/{id}/sort", put(sort_by_hand))
         .route("/files/{id}/alike", get(alike).put(choose_best).delete(stand_alone))
+        .route("/background", get(background).put(choose_background))
+        .route("/photos/day", get(photos_of_the_day))
         .route("/photos/home", get(home_photos).put(keep_on_home))
         .route("/photos/home/never/{id}", put(never_on_home).delete(allow_on_home))
         .route("/search", get(search))
@@ -246,6 +248,25 @@ async fn photos_on_map(As(files, me): As, Query(area): Query<MapArea>) -> Reply<
 struct DayQuery {
     /// Where the person is. The hub may be somewhere else.
     today: Date,
+}
+
+async fn background(As(files, me): As) -> Reply<Background> {
+    Ok(Json(files.background(&me).await?))
+}
+
+async fn choose_background(As(files, me): As, body: Sent<Background>) -> Result<StatusCode, ApiError> {
+    files.choose_background(&me, body?.0).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+struct PhotosOfTheDay {
+    today: Date,
+    kept: Option<Uuid>,
+}
+
+async fn photos_of_the_day(As(files, me): As, Query(q): Query<PhotosOfTheDay>) -> Reply<HomePhotos> {
+    Ok(Json(files.photos_of_the_day(&me, q.kept, q.today).await?))
 }
 
 async fn home_photos(As(files, me): As, Query(q): Query<DayQuery>) -> Reply<HomePhotos> {

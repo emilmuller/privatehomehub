@@ -8,6 +8,7 @@ use russh::{
     keys::{PublicKeyOrCertificate, check_known_hosts},
 };
 use tokio::{io::BufReader, net::TcpStream, time::timeout};
+use zeroize::Zeroizing;
 
 use crate::{Done, Error, Result, Stage, hub::listen};
 
@@ -32,7 +33,11 @@ pub async fn likely_computer() -> Option<String> {
     matches!(connected, Ok(Ok(_))).then(|| RASPBERRY_PI.into())
 }
 
-pub(crate) struct Remote(Handle<Greeter>);
+pub(crate) struct Remote {
+    session: Handle<Greeter>,
+    /// That computer asks for it once more before somebody may install something for everybody.
+    password: Zeroizing<String>,
+}
 
 struct Greeter {
     host: String,
@@ -48,6 +53,25 @@ impl client::Handler for Greeter {
         let PublicKeyOrCertificate::PublicKey { key, .. } = shown else { return Ok(true) };
         let compared = check_known_hosts(&self.host, self.port, key);
         Ok(!matches!(compared, Err(russh::keys::Error::KeyChanged { .. })))
+    }
+}
+
+/// The hub gets an account of its own there, which only an administrator can make.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Administrator {
+    Already,
+    WithoutPassword,
+    /// As it is on a Raspberry Pi since 2026.
+    WithPassword,
+}
+
+impl Administrator {
+    fn words(self) -> &'static str {
+        match self {
+            Self::Already => "",
+            Self::WithoutPassword => "sudo -n ",
+            Self::WithPassword => "sudo -S -p '' ",
+        }
     }
 }
 
@@ -71,7 +95,7 @@ impl Remote {
                 other => other.into(),
             })?;
         match session.authenticate_password(computer.user.trim(), &*computer.password).await? {
-            AuthResult::Success => Ok(Self(session)),
+            AuthResult::Success => Ok(Self { session, password: computer.password.clone().into() }),
             AuthResult::Failure { .. } => Err(Error::WrongPassword),
         }
     }
@@ -79,7 +103,7 @@ impl Remote {
     /// Which programs that computer needs.
     pub async fn target(&self) -> Result<&'static str> {
         // A Raspberry Pi can have a processor with 64 bits and a system with 32.
-        let about = self.ask("uname -s; uname -m; getconf LONG_BIT; id -u").await?;
+        let about = self.ask("uname -s; uname -m; getconf LONG_BIT").await?;
         target(&about).map_err(|why| Error::NotSuited(why.into()))
     }
 
@@ -96,25 +120,53 @@ impl Remote {
             .await?;
             sent += std::fs::metadata(programs.join(program))?.len();
         }
-        let mut channel = self.0.channel_open_session().await?;
-        channel.exec(true, format!("{WAITING}/{SERVER} {} 2>/dev/null", arguments.join(" "))).await?;
+        let administrator = self.administrator().await?;
+        let mut channel = self.session.channel_open_session().await?;
+        let command =
+            format!("{}\"$HOME/{WAITING}/{SERVER}\" {} 2>/dev/null", administrator.words(), arguments.join(" "));
+        channel.exec(true, command).await?;
+        if administrator == Administrator::WithPassword {
+            // Only there, because everybody on that computer can see the words that a program starts with.
+            channel.data(format!("{}\n", *self.password).as_bytes()).await?;
+        }
+        channel.eof().await?;
         let done = listen(BufReader::new(channel.make_reader()), heard).await;
         drop(channel);
         let _ = self.ask(&format!("rm -rf {WAITING}")).await;
-        let _ = self.0.disconnect(Disconnect::ByApplication, "", "en").await;
+        let _ = self.session.disconnect(Disconnect::ByApplication, "", "en").await;
         done
+    }
+
+    /// How whoever signed in there becomes an administrator.
+    async fn administrator(&self) -> Result<Administrator> {
+        let already = self
+            .ask("if [ \"$(id -u)\" = 0 ]; then echo root; elif sudo -n true 2>/dev/null; then echo free; fi")
+            .await?;
+        match already.lines().last().map(str::trim) {
+            Some("root") => return Ok(Administrator::Already),
+            Some("free") => return Ok(Administrator::WithoutPassword),
+            _ => {}
+        }
+        let mut channel = self.session.channel_open_session().await?;
+        channel.exec(true, "sudo -S -p '' true").await?;
+        channel.data(format!("{}\n", *self.password).as_bytes()).await?;
+        channel.eof().await?;
+        finish(&mut channel).await.map(|_| Administrator::WithPassword).map_err(|error| {
+            tracing::warn!(%error, "sudo refused");
+            Error::NotSuited("this user isn't allowed to install programs. Sign in as a user who can use sudo".into())
+        })
     }
 
     /// Runs something there and returns what it says.
     async fn ask(&self, command: &str) -> Result<String> {
-        let mut channel = self.0.channel_open_session().await?;
+        let mut channel = self.session.channel_open_session().await?;
         channel.exec(true, command).await?;
         finish(&mut channel).await
     }
 
     /// Writes a program to that computer. `heard` hears how much of it is through.
     async fn send(&self, program: &Path, to: &str, heard: impl Fn(u64)) -> Result<()> {
-        let mut channel = self.0.channel_open_session().await?;
+        let mut channel = self.session.channel_open_session().await?;
         channel.exec(true, format!("gunzip > {to} && chmod 700 {to}")).await?;
         // Wireless networks are slower than this computer can make it smaller.
         let mut packed = GzEncoder::new(Counted { file: std::fs::File::open(program)?, read: 0 }, Compression::fast());
@@ -166,20 +218,16 @@ impl io::Read for Counted {
     }
 }
 
-/// Reads what that computer says about itself: its system, its processor, how many bits it uses, and the number of the
-/// user.
+/// Reads what that computer says about itself: its system, its processor, and how many bits it uses.
 fn target(about: &str) -> Result<&'static str, &'static str> {
     // Whatever it says to everybody who comes in stands before that.
     let lines: Vec<&str> = about.lines().map(str::trim).filter(|line| !line.is_empty()).collect();
-    let [.., system, processor, bits, user] = lines[..] else {
+    let [.., system, processor, bits] = lines[..] else {
         return Err("the operating system of that computer is unknown");
     };
-    match (system, processor, bits, user) {
-        ("Linux", _, _, "0") => {
-            Err("the hub can't run as the user root. Use the name of a regular user of that computer")
-        }
-        ("Linux", "aarch64", "64", _) => Ok("aarch64-unknown-linux-gnu"),
-        ("Linux", "x86_64", "64", _) => Ok("x86_64-unknown-linux-gnu"),
+    match (system, processor, bits) {
+        ("Linux", "aarch64", "64") => Ok("aarch64-unknown-linux-gnu"),
+        ("Linux", "x86_64", "64") => Ok("x86_64-unknown-linux-gnu"),
         ("Linux", ..) => Err("the hub needs a 64-bit system, such as Raspberry Pi OS (64-bit)"),
         _ => Err("from here, the hub can only be installed on computers with Linux"),
     }
@@ -207,13 +255,12 @@ mod tests {
 
     #[test]
     fn it_gets_the_right_programs() {
-        assert_eq!(target("Linux\naarch64\n64\n1000\n"), Ok("aarch64-unknown-linux-gnu"));
-        assert_eq!(target("Welcome!\n\nLinux\nx86_64\n64\n1000\n"), Ok("x86_64-unknown-linux-gnu"));
+        assert_eq!(target("Linux\naarch64\n64\n"), Ok("aarch64-unknown-linux-gnu"));
+        assert_eq!(target("Welcome!\n\nLinux\nx86_64\n64\n"), Ok("x86_64-unknown-linux-gnu"));
         // A 64-bit kernel with a 32-bit system on top.
-        assert!(target("Linux\naarch64\n32\n1000\n").unwrap_err().contains("64-bit"));
-        assert!(target("Linux\narmv7l\n32\n1000\n").unwrap_err().contains("64-bit"));
-        assert!(target("Linux\nx86_64\n64\n0\n").unwrap_err().contains("root"));
-        assert!(target("Darwin\narm64\n64\n501\n").is_err());
+        assert!(target("Linux\naarch64\n32\n").unwrap_err().contains("64-bit"));
+        assert!(target("Linux\narmv7l\n32\n").unwrap_err().contains("64-bit"));
+        assert!(target("Darwin\narm64\n64\n").is_err());
         assert!(target("").is_err());
     }
 

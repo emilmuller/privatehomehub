@@ -113,6 +113,13 @@ impl Wikis {
             return self.show_memo_to(who, person, page, audience).await;
         }
         let to = self.of(audience, who.id, person).await?;
+        for wiki in from.iter().filter(|wiki| wiki.audience != to.audience) {
+            if !wiki.shows_as_well(&to, page).await? {
+                return Err(refused(
+                    "This page shows data that these people can't see. Remove that from the page before you share it.",
+                ));
+            }
+        }
         let mut hides = false;
         for wiki in from.iter().filter(|wiki| wiki.audience != to.audience) {
             hides |= wiki.hand_over(&to, who, page).await?;

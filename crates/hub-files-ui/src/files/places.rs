@@ -6,9 +6,9 @@ use gpui_kit::{App, Context, Entity, SharedString};
 use hub_app::{Account, Circles, HomePeople, audiences, keep, on_change, online, seen_by, seen_by_icon};
 use hub_client::protocol::{Audience, File, FileKind, FolderPlace};
 use hub_ui::Icon;
+use hub_views::file_order::natural;
 use uuid::Uuid;
 
-use super::order::natural;
 use crate::uploads::Target;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]

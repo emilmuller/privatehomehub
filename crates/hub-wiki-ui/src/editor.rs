@@ -20,6 +20,7 @@ use hub_ui::{
     ActiveStyle, AskName, Button, Choice, Field, Icon, Kind, Notice, PAGE_EDGE, Picked, Scrolls, StyledText, Tone,
     Toolbar, page_column, screen, smooth, switch,
 };
+use hub_views::wiki_sources::{again, title};
 use uuid::Uuid;
 
 use crate::{
@@ -242,7 +243,7 @@ impl Editor {
         let answer = online(cx, async move {
             let mut there = Vec::with_capacity(sources.len());
             for source in sources {
-                there.push(match source::again(&source) {
+                there.push(match again(&source) {
                     Some(new) => session.add_wiki_source(of, &new).await?,
                     None => source,
                 });
@@ -352,7 +353,7 @@ impl Editor {
                     .on_click(cx.listener(move |this, _, window, cx| this.insert(at, window, cx)))
                     .child(div().flex_none().w(px(38.)).text_code(&style).text_color(c.accent_text).child(mark))
                     .child(source::icon(source).size(px(15.)).flex_none().text_color(c.text_secondary))
-                    .child(div().flex_1().min_w_0().text_body(&style).truncate().child(source::title(source)))
+                    .child(div().flex_1().min_w_0().text_body(&style).truncate().child(title(source)))
                     .into_any_element()
             })
             .collect();
