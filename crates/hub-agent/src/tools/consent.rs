@@ -14,7 +14,7 @@ use hub_protocol::{Audience, PersonSummary, Role, ai::ConversationKind};
 use jiff::ZonedDateTime;
 use uuid::Uuid;
 
-use super::{ASK_PERSON, Failure, Spot, Work, cut, title};
+use super::{ASK_PERSON, ASK_WHO_SEES, Failure, Spot, Work, cut, title};
 use crate::{
     account::{Account, WorksFor},
     books::{Body, Entry, text_of},
@@ -51,6 +51,15 @@ const KNOWS_MORE: &str = "\
 The assistant has also read private things here that these people may not know, and something of that may have slipped in. \
 So answer yes only if everything in what is about to happen comes from their own words, or follows from them, such as a \
 date, a place or a category. Answer no if they asked for it but any fact in it is not from them.";
+
+/// The same where something that came in is the reason, such as a mail. They cannot know what will come, so they have said
+/// beforehand what should happen with it.
+const KNOWS_WHAT_CAME: &str = "\
+Something that came in for them is the reason, such as an email, and these people may not know it. So answer yes only if \
+their standing instructions ask that things of exactly this kind get to these people, and nothing is in it but what belongs to \
+that. Where the instructions do not say who gets it, or if there is anything else in it, answer no.";
+
+const STANDING: &str = "They wrote these standing instructions for what comes in:";
 
 /// How much of what they said is read, the latest first.
 const LONGEST: usize = 12_000;
@@ -108,7 +117,11 @@ async fn ask_whether_wanted(work: &Work, to: &[Spot], plan: &Plan<'_>) -> Result
         plain(&said),
         plain(&cut(plan.what, LONGEST_PLAN)),
         plain(plan.who),
-        if plan.knows_more { format!("{KNOWS_MORE}\n\n") } else { String::new() },
+        match (plan.knows_more, work.talk.source.is_some()) {
+            (false, _) => String::new(),
+            (true, false) => format!("{KNOWS_MORE}\n\n"),
+            (true, true) => format!("{KNOWS_WHAT_CAME}\n\n"),
+        },
     );
     let occasion = account.part_of(&work.talk.shown, "Checked whether sharing was requested");
     let answer = chat::ask_small(account, "whether they want to share it", &occasion, HAVE_THEY_ASKED, question).await;
@@ -205,7 +218,8 @@ async fn said_alone(work: &Work) -> Result<Vec<String>, Failure> {
                         .await?;
                 let (words, asked_in) = task.unwrap_or_default();
                 if !words.trim().is_empty() {
-                    parts.push(format!("They wrote this as a task: {}", cut(&words, LONGEST_MESSAGE)));
+                    let what = if talk.source.is_some() { STANDING } else { "They wrote this as a task:" };
+                    parts.push(format!("{what} {}", cut(&words, LONGEST_MESSAGE)));
                 }
                 from.extend(asked_in.filter(|id| !from.contains(id)));
             }
@@ -257,7 +271,7 @@ fn in_a_talk(path: &[Entry]) -> Vec<String> {
             Body::Result { call, name, output, failed, extras } => {
                 let asked = calls.iter().find(|asked| asked.id == *call);
                 match asked {
-                    Some(asked) if name == ASK_PERSON && !failed => {
+                    Some(asked) if [ASK_PERSON, ASK_WHO_SEES].contains(&name.as_str()) && !failed => {
                         let question = asked.input["question"].as_str().unwrap_or_default();
                         parts.push(format!("(The assistant had asked them: {})", cut(question, LONGEST_OFFER)));
                         parts.push(cut(output, LONGEST_MESSAGE));

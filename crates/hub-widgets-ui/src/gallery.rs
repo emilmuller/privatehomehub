@@ -23,7 +23,7 @@ use crate::{
 /// How wide the list is, and under which name that is kept.
 const WIDE: f32 = 220.;
 const LIST: &str = "widgets";
-const SHOW: &str = "Show widgets";
+pub const SHOW_WIDGETS: &str = "Show widgets";
 
 pub const WIDGETS: Section =
     Section::new("widgets", "Widgets", Icon::Named("large-icons"), |window, cx| Gallery::of(window, cx).into())
@@ -34,7 +34,7 @@ pub const WIDGETS: Section =
             Widgets::of(cx);
             photo_widget(|cx| Widgets::of(cx).update(cx, |widgets, cx| widgets.have(Kind::Photo, cx)), cx);
         })
-        .parts(&[Part::of(SHOW, Icon::Named("large-icons"))]);
+        .parts(&[Part::of(SHOW_WIDGETS, Icon::Named("large-icons"))]);
 
 struct Gallery {
     widgets: Entity<Widgets>,
@@ -82,10 +82,10 @@ impl Gallery {
         let rows = kinds.to_vec();
         let widgets = self.widgets.clone();
         let is_on = widgets.read(cx).is_on();
-        let turn = on_off("show-widgets", SHOW, is_on, cx, move |is_on, _, cx| {
+        let turn = on_off("show-widgets", SHOW_WIDGETS, is_on, cx, move |is_on, _, cx| {
             widgets.update(cx, |widgets, cx| widgets.turn(is_on, cx));
         });
-        let words = div().flex_1().min_w_0().text_body(&cx.style()).child(SHOW);
+        let words = div().flex_1().min_w_0().text_body(&cx.style()).child(SHOW_WIDGETS);
         let turn = div().flex().flex_none().items_center().gap(px(8.)).px(px(18.)).py(px(14.)).child(words).child(turn);
         let content = div()
             .size_full()

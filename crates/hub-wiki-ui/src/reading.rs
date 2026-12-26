@@ -11,14 +11,14 @@ use gpui_kit::{
     ScrollHandle, SharedString, StyleRefinement, Subscription, WeakEntity, Window, div, px,
 };
 use hub_app::{
-    Account, Loaded, ToShare, can_undo, every_minute, failure, on_change, online, seen_by, seen_by_icon, share,
-    words::ago,
+    AccessChip, Account, Loaded, ToShare, can_undo, every_minute, failure, on_change, online, share, words::ago,
 };
 use hub_client::{
     Error, Session,
     protocol::{
         Audience,
         homes::WIKI,
+        search::Named,
         wiki::{SaveWikiPage, SettleWiki, WikiCard, WikiEdit, WikiLine, WikiPage, WikiSource, with_notes},
     },
 };
@@ -849,14 +849,7 @@ impl Reading {
             .flex_wrap()
             .gap_x(px(16.))
             .gap_y(px(4.))
-            .child(
-                quiet(seen_by_icon(card.of), format!("Visible to: {}", seen_by(card.of, cx)).into())
-                    .id("visible-to")
-                    .cursor_pointer()
-                    .when(!self.is_main, |this| this.text_strong(&style).text_color(c.text))
-                    .hover(|this| this.text_color(c.accent_text))
-                    .on_click(cx.listener(|this, _, window, cx| this.share(window, cx))),
-            )
+            .child(AccessChip::new("page-access", Named::wiki_page(card.id), card.of).plain())
             .when(self.is_current(), |this| this.child(quiet(by, changed.into())))
             .when(card.always, |this| this.child(quiet(Icon::Named("pin"), "Used in every conversation".into())))
     }
@@ -1105,8 +1098,6 @@ impl Render for Reading {
                 .pb(px(20.))
                 .rounded(style.metrics.card_radius)
                 .bg(c.card)
-                .border_1()
-                .border_color(c.card_border)
                 .child(body),
         )
     }

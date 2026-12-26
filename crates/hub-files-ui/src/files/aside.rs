@@ -3,13 +3,10 @@
 use std::sync::Arc;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, Role, SharedString, Window, div, px};
-use hub_app::{Account, OtherHomes, access_words, online, seen_by_whom, words};
-use hub_client::protocol::{
-    File, FileKind, PreviewSize,
-    homes::{Access, FILES},
-};
-use hub_ui::{ActiveStyle, Button, Edge, FileIcon, Kind, Scrolls, Side, StyledText, high, side, side_width};
+use gpui_kit::{AnyElement, App, Context, Div, Role, SharedString, Window, div, px};
+use hub_app::{AccessChip, Account, access_words, online, seen_by_whom, words};
+use hub_client::protocol::{File, FileKind, PreviewSize, homes::Access, search::Named};
+use hub_ui::{ActiveStyle, Button, Edge, FileIcon, Kind, Scrolls, Side, StyledText, high, region, side, side_width};
 use jiff::{Timestamp, tz::TimeZone};
 
 use super::{ASIDE, Explorer, as_photo, order, places::Where, things};
@@ -192,6 +189,19 @@ impl Explorer {
                     facts.push(("Files", (files.len() - folders).to_string().into()));
                     facts.push(("Size", words::size(bytes as i64).into()));
                 }
+                let mut spaces: Vec<_> = files.iter().map(|file| file.space).collect();
+                spaces.dedup();
+                let access = match (&self.here, spaces.as_slice()) {
+                    (Where::Folder(id), [space]) if chosen.is_empty() => {
+                        Some(AccessChip::new("files-access", Named::file(*id), *space).plain())
+                    }
+                    (_, [space]) => Some(AccessChip::of("files-access", *space, seen_by_whom(*space, cx), []).plain()),
+                    (_, []) => None,
+                    _ => {
+                        facts.push(("Visible to", "Depends on the item".into()));
+                        None
+                    }
+                };
                 div()
                     .flex()
                     .flex_col()
@@ -204,7 +214,7 @@ impl Explorer {
                     })
                     .child(div().pt(px(10.)).text_subtitle(&style).text_center().child(name))
                     .child(div().text_caption(&style).child(count))
-                    .child(facts_of(facts, cx))
+                    .child(facts_of(facts, access, cx))
             }
         };
         let content = div().id("aside").size_full().scrolls().p(px(16.)).child(content);
@@ -235,6 +245,7 @@ impl Explorer {
                 .into_any_element(),
             None => self.drawing(file, room, window, cx),
         };
+        let mut access = None;
         let mut facts: Vec<(&'static str, SharedString)> = vec![("Type", order::kind(file).into())];
         match file.kind {
             FileKind::Folder => facts.push(("Items", things(file.inside.unwrap_or_default() as usize).into())),
@@ -271,9 +282,7 @@ impl Explorer {
                 facts.push(("Access", access_words(if home.can_edit { Access::Edit } else { Access::Read }).into()));
             }
             None => {
-                let mut seen = vec![seen_by_whom(file.space, cx)];
-                seen.extend(OtherHomes::who_see(FILES, file.id, cx));
-                facts.push(("Visible to", seen.join(", ").into()));
+                access = Some(AccessChip::new("file-access", Named::file(file.id), file.space).plain());
             }
         }
         let folders = self.folders.read(cx);
@@ -284,15 +293,17 @@ impl Explorer {
             .items_center()
             .child(div().flex().w_full().min_h(px(120.)).items_center().justify_center().child(shown))
             .child(div().w_full().pt(px(14.)).text_strong(&style).child(file.title().to_owned()))
-            .child(facts_of(facts, cx))
+            .child(facts_of(facts, access, cx))
             .children(enclosed)
     }
 }
 
-fn facts_of(facts: Vec<(&'static str, SharedString)>, cx: &gpui_kit::App) -> gpui_kit::Div {
+fn facts_of(facts: Vec<(&'static str, SharedString)>, access: Option<AccessChip>, cx: &App) -> Div {
     let style = cx.style();
     let color = style.colors.text_tertiary;
-    let rows = facts.into_iter().map(|(name, fact)| {
+    let facts = facts.into_iter().map(|(name, fact)| (name, fact.into_any_element()));
+    let access = access.map(|access| ("Visible to", div().flex().child(access).into_any_element()));
+    let rows = facts.chain(access).map(|(name, fact)| {
         div()
             .flex()
             .gap(px(10.))
@@ -303,5 +314,5 @@ fn facts_of(facts: Vec<(&'static str, SharedString)>, cx: &gpui_kit::App) -> gpu
 }
 
 fn moment(moment: Timestamp) -> SharedString {
-    moment.to_zoned_datetime(TimeZone::system()).strftime("%-d %B %Y, %H:%M").to_string().into()
+    region().exactly(TimeZone::system().to_datetime(moment)).into()
 }

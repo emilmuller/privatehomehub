@@ -24,6 +24,8 @@ pub fn from_the_computer(news: &str) -> String {
 const TASK: &str = "The task “";
 const IS_DUE: &str = "” is due.\n";
 
+const ARRIVED: &str = "This has arrived: “";
+
 const GIVEN: &str = "They have given you a task, in their own words: “";
 const REWORDED: &str = "They have changed the words of your task to: “";
 const END_OF_WORDS: &str = "”\n\n";
@@ -39,9 +41,29 @@ pub fn nothing_changed() -> String {
     )
 }
 
+/// Goes before what the AI should do about it.
+pub const NOT_NOTED: &str =
+    "This answer says that something can't be done here, but no feature request was added for it.";
+
+/// How the AI hears that it left out to write down what is missing.
+pub fn not_noted() -> String {
+    format!(
+        "{NOT_NOTED}\nIf this app or your tools lack something for it, open {} now and note it with {}. Then say in one \
+         short sentence that it is noted. If nothing would have to be built for it, say in one sentence what they can do \
+         instead. Leave out everything that you have already said.",
+        tools::FEATURES,
+        tools::REQUEST_FEATURE
+    )
+}
+
 /// How the AI hears that it has something to do now. `about` is everything that it needs to know.
 pub fn due(title: &str, about: &str) -> String {
     format!("{TASK}{title}{IS_DUE}{about}")
+}
+
+/// How the AI hears of something that came in and that it takes care of, such as “New email from Lars”.
+pub fn arrived(what: &str, about: &str) -> String {
+    format!("{ARRIVED}{what}{END_OF_WORDS}{about}")
 }
 
 /// How the AI hears what somebody has written down for it, and what to do with it.
@@ -66,11 +88,17 @@ fn notice(text: &str) -> EntryBody {
     if let Some((title, about)) = text.strip_prefix(TASK).and_then(|text| text.split_once(IS_DUE)) {
         return folded(format!("Task “{title}” started"), about);
     }
+    if let Some((what, about)) = text.strip_prefix(ARRIVED).and_then(|text| text.split_once(END_OF_WORDS)) {
+        return folded(what.into(), about);
+    }
     if let Some((title, report)) = text.strip_prefix(HELPER).and_then(|text| text.split_once(IS_DONE)) {
         return folded(format!("{HELPER}{title}” finished"), report);
     }
     if let Some(orders) = text.strip_prefix(NOTHING_CHANGED) {
         return folded(NOTHING_CHANGED.into(), orders.trim_start());
+    }
+    if let Some(orders) = text.strip_prefix(NOT_NOTED) {
+        return folded(NOT_NOTED.into(), orders.trim_start());
     }
     if let Some(news) = text.strip_prefix(COMPUTER) {
         let (headline, rest) = news.split_once('\n').unwrap_or((news, ""));
@@ -135,6 +163,7 @@ pub fn result(call: &str, output: &str, failed: bool, extras: &Extras) -> EntryB
         record: hidden::record(&extras.record),
         sent: extras.sent.clone(),
         deed: extras.deed,
+        saved: hidden::saved(&extras.saved),
     }
 }
 
@@ -197,6 +226,7 @@ mod tests {
         }
         for (text, headline, rest) in [
             (due("New mail", "Its id is 1.\nSort it."), "Task “New mail” started", "Its id is 1.\nSort it."),
+            (arrived("New email from Lars", "The car is ready."), "New email from Lars", "The car is ready."),
             (report("Trains", "At 9."), "Helper “Trains” finished", "At 9."),
         ] {
             let EntryBody::Notice { text, report } = notice(&text) else { panic!("{text}") };

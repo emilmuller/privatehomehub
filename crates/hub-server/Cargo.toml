@@ -38,6 +38,7 @@ hub-front.workspace = true
 hub-changes.workspace = true
 hub-contacts.workspace = true
 hub-facts.workspace = true
+hub-features.workspace = true
 hub-home.workspace = true
 hub-homes.workspace = true
 hub-keeper.workspace = true

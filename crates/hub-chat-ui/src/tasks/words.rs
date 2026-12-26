@@ -1,7 +1,7 @@
 //! When a task does its work and what that costs, in words.
 
-use hub_app::words::{ago, capital};
-use hub_client::protocol::ai::{AnswerWatch, Passing, PersonWatch, Schedule, Watch, When};
+use hub_app::words::{ago, capital, listed};
+use hub_client::protocol::ai::{AnswerWatch, Passing, PersonWatch, Schedule, TaskRun, Watch, When};
 use jiff::{Timestamp, tz::TimeZone};
 
 /// When it works, such as `Weekdays at 07:00 · Next on Thursday at 07:00`.
@@ -30,7 +30,7 @@ pub fn when(schedule: &Schedule, now: Timestamp) -> String {
         Watch::Happens(what) => format!("Waits until {}", what.trim_end_matches('.')),
         Watch::New(kinds) => {
             let kinds: Vec<String> = kinds.iter().map(|kind| one(kind)).collect();
-            format!("For every new {}", list(&kinds))
+            format!("For every new {}", listed(&kinds))
         }
         Watch::Answer(AnswerWatch { from, .. }) => format!("Waits for a reply from {from}"),
     });
@@ -57,6 +57,15 @@ pub fn worked(schedule: &Schedule) -> String {
         _ => format!("${dollars:.2} in the last 30 days"),
     });
     [last, schedule.model.clone(), cost].into_iter().flatten().collect::<Vec<_>>().join(" · ")
+}
+
+/// How many things a run has changed. None if it only looked.
+pub fn changes(run: &TaskRun) -> Option<String> {
+    match run.did.len() {
+        0 => None,
+        1 => Some("1 change".into()),
+        count => Some(format!("{count} changes")),
+    }
 }
 
 fn soon(at: Timestamp, now: Timestamp, zone: &TimeZone) -> String {
@@ -123,13 +132,13 @@ fn often(when: &When) -> String {
         ("*", "1-5" | "MON-FRI") => "Every weekday".into(),
         ("*", "0,6" | "6,0" | "SAT,SUN" | "SUN,SAT" | "6-7" | "6,7") => "Every weekend".into(),
         ("*", days) => match days.split(',').map(name).collect::<Option<Vec<_>>>() {
-            Some(names) => format!("Every {}", list(&names)),
+            Some(names) => format!("Every {}", listed(&names)),
             None => return String::new(),
         },
         (day, "*") if day.parse::<u8>().is_ok() => format!("On day {day} of every month"),
         _ => return String::new(),
     };
-    format!("{days} at {}", list(&times))
+    format!("{days} at {}", listed(&times))
 }
 
 /// What people call one thing of this kind.
@@ -137,15 +146,6 @@ fn one(kind: &str) -> String {
     match kind {
         "mail" => "email".into(),
         kind => kind.replace('_', " "),
-    }
-}
-
-/// Such as `Monday, Tuesday and Friday`.
-fn list(words: &[impl AsRef<str>]) -> String {
-    let words: Vec<&str> = words.iter().map(AsRef::as_ref).collect();
-    match words.split_last() {
-        Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
-        _ => words.concat(),
     }
 }
 
