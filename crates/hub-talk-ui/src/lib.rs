@@ -15,7 +15,7 @@ use gpui_kit::{
     SharedString, Subscription, Window, canvas, div, point, px,
 };
 use hub_app::{
-    Account, failure, half_written, keep_half_written, online,
+    Account, can_restore, failure, half_written, keep_half_written, online,
     words::{ago, capital},
 };
 use hub_client::{
@@ -340,7 +340,6 @@ impl Conversation {
             Some(home) => format!("{home} · {when}"),
             None => when,
         };
-        let is_mine = author.id == my_id(cx);
         let words = self.writings.draw(id.as_u64_pair().1, text, c.text, false, cx);
         div()
             .id(id)
