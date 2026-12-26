@@ -26,6 +26,8 @@ use crate::{
     backs,
     books::{Books, NewLetter, Origin, Talk, from_word, word},
     clock,
+    finds::TASKS,
+    saved,
     secrecy::Secrecy,
     show, timer, tools,
 };
@@ -133,6 +135,7 @@ pub async fn add(account: &Arc<Account>, new: NewTask) -> anyhow::Result<Schedul
     .bind(account.time_zone().await?)
     .fetch_one(&account.books.pool)
     .await?;
+    account.changed(TASKS, id);
     let place = match new.about.as_slice() {
         [] => String::new(),
         about => format!("They wrote it where they have only this in front of them: {}.\n", about.join(", ")),
@@ -154,6 +157,7 @@ pub async fn reword(account: &Arc<Account>, id: Uuid, words: &str) -> anyhow::Re
     .fetch_optional(&account.books.pool)
     .await?;
     let (talk, before) = before.context("There is no such task")?;
+    account.changed(TASKS, id);
     let orders = format!(
         "Before, they were: “{before}”\nChange what is different now.\n{}",
         SET_UP.replace("{id}", &id.to_string())
@@ -355,12 +359,15 @@ pub async fn runs(books: &Books) -> sqlx::Result<Vec<(Uuid, TaskRun)>> {
     let question = |waits_for: WaitsFor| match waits_for {
         WaitsFor::Approval { question, .. }
         | WaitsFor::Question { question, .. }
+        | WaitsFor::WhoSees { question, .. }
         | WaitsFor::Folder { question, .. } => Some(question),
         WaitsFor::Preview { summary, .. } => Some(summary),
         WaitsFor::TakeOver { what, .. } => Some(what),
         WaitsFor::Computer { .. } => None,
     };
-    let run = |row: RunRow| TaskRun {
+    let mut saved = saved::in_all(books, &rows.iter().map(|row| row.id).collect::<Vec<_>>()).await?;
+    let mut run = |row: RunRow| TaskRun {
+        saved: saved.remove(&row.id).unwrap_or_default(),
         conversation: row.id,
         at: row.created_at.to_jiff(),
         state: from_word(&row.state).unwrap_or(ConversationState::Idle),

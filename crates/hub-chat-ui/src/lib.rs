@@ -13,6 +13,7 @@
 //! - `watch` is the assistant's browser on the hub while it is used.
 //! - `glance` is what Home says about it, and `page/panel.rs` is the small window that opens over whatever
 //!   somebody does.
+//! - `saved` is what it saved in the hub for an answer, and who can see that.
 //! - `folder` is the work in a folder, and `background` the commands that go on meanwhile. `changes` shows what is different
 //!   there afterwards, and `terminal` the commands.
 //! - `hands` is how the AI works on this computer, and how everything here asks for something on it or on another one that
@@ -21,6 +22,7 @@
 //! - `setup` is where the owner chooses the models of the home, and who steps in when one does not answer.
 //! - [`bubble`] and [`days`] are what all chats look like, also those between people.
 
+mod access;
 mod acts;
 mod assistant;
 mod attached;
@@ -58,6 +60,7 @@ mod places;
 mod planned;
 mod preview;
 mod project;
+mod saved;
 mod setup;
 mod skill;
 mod start;
@@ -70,6 +73,7 @@ mod transcript;
 mod uses;
 mod watch;
 mod websites;
+mod who_sees;
 mod workplace;
 
 use std::{path::PathBuf, rc::Rc};
@@ -83,7 +87,7 @@ pub use computers::COMPUTERS;
 pub use glance::AtHand;
 pub use hub_elements_ui::{links, look, written};
 pub use mind::MIND;
-pub use model::ModelInUse;
+pub use model::{ModelInUse, where_it_goes};
 pub use naming::Naming;
 pub use page::{AtField, PANEL, PANEL_RADIUS, Page, at_field, begin, panel, show, when_at_field};
 pub use setup::MODELS;
@@ -114,6 +118,11 @@ pub const ASSISTANT: Section =
         .opens(|thing, cx| {
             if let Some(project) = thing.is("home", "project") {
                 return Some(Rc::new(move |_, cx| begin(Some(project), cx)));
+            }
+            if let Some(task) = thing.is("tasks", "scheduled_task") {
+                return Some(Rc::new(move |_, cx| {
+                    page::in_the_window(move |page, _, cx| page.show_task(task, cx), cx)
+                }));
             }
             let (chat, entry) = (thing.is("conversations", "conversation")?, thing.part);
             // Somebody else's, or it was deleted.

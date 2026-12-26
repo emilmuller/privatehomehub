@@ -7,11 +7,12 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Context, Entity, EventEmitter, Focusable, SharedString, Subscription, Task, Window, div, px,
 };
-use hub_app::{Account, can_undo, failure, online, seen_by, seen_by_icon, seen_by_means, visible_to};
+use hub_app::{AccessChip, Account, can_undo, failure, online, seen_by_means, visible_to};
 use hub_client::{
     Session,
     protocol::{
         Audience,
+        search::Named,
         wiki::{SaveWikiPage, WikiPage, WikiSource},
     },
 };
@@ -309,15 +310,10 @@ impl Editor {
     fn whose(&self, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
-        if self.before.id.is_some() {
+        if let Some(id) = self.before.id {
             return div()
                 .flex()
-                .items_center()
-                .gap(px(6.))
-                .text_caption(&style)
-                .text_color(c.text_secondary)
-                .child(seen_by_icon(self.of).size(px(13.)).flex_none())
-                .child(SharedString::from(format!("Visible to: {}", seen_by(self.of, cx))))
+                .child(AccessChip::new("editor-access", Named::wiki_page(id), self.of))
                 .into_any_element();
         }
         let this = cx.weak_entity();
