@@ -1,20 +1,24 @@
 //! What is missing in the hub, for people: [`Requests`] is the list of it in the settings, [`open`] shows one of them with
-//! everything about it, and from there somebody can take it to GitHub.
+//! everything about it, and from there somebody can take it to GitHub or send it to another home. What other homes would like
+//! to have is in the same list.
 
+mod between;
 mod form;
 mod issue;
 mod list;
 mod request;
 
-use gpui_kit::{App, SharedString, Window};
+use gpui_kit::prelude::*;
+use gpui_kit::{AnyElement, App, SharedString, Window, div, px};
 use hub_app::{Account, can_undo, did_not_work, gone, online, show, thing};
 use hub_client::{
     Error, Session,
-    protocol::features::{FeatureRequest, FeatureState, OnGitHub},
+    protocol::features::{FeatureRequest, FeatureState, OnGitHub, PrivateWord},
 };
-use hub_ui::Icon;
+use hub_ui::{Icon, Notice, Style, StyledText, Tone};
 use uuid::Uuid;
 
+pub use between::{open_by_id as open_from_home, want};
 pub use form::add;
 pub use list::Requests;
 pub use request::{open, open_by_id};
@@ -51,6 +55,18 @@ fn issue(request: &FeatureRequest) -> Option<(u64, String)> {
         Some(OnGitHub::Issue { number, url }) => Some((*number, url.clone())),
         _ => None,
     }
+}
+
+/// A part of a window under a quiet name.
+fn part(title: &'static str, content: impl IntoElement, style: &Style) -> AnyElement {
+    let title = div().text_caption(style).text_color(style.colors.text_secondary).child(title);
+    div().flex().flex_col().gap(px(4.)).child(title).child(content).into_any_element()
+}
+
+/// What somebody may not want others to know in a text that is about to leave the home.
+fn has_private(found: &[PrivateWord]) -> Option<Notice> {
+    let list: Vec<String> = found.iter().map(ToString::to_string).collect();
+    (!list.is_empty()).then(|| Notice::new(Tone::Caution, "This text has private details").text(list.join("\n")))
 }
 
 fn name(what: &str, id: Uuid) -> SharedString {

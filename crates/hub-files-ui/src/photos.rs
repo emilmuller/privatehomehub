@@ -17,9 +17,9 @@ use gpui_kit::{
 };
 use hub_app::{
     AccessChip, Account, AddWho, AskAiSees, BRING, Create, DraggedFiles, HomeBackground, Loaded, OtherHomes, Section,
-    ToShare, add_to_do, ask_hub, can_undo, could_not_load, did_not_work, each, each_of, failure, go_to, go_to_and,
-    gone, hide_shared, keep, keep_in, offer_access, on_change, online, seen_by, seen_by_icon, share, show, soon,
-    who_can_see, words,
+    ToShare, Turns, add_to_do, ask_hub, can_undo, could_not_load, did_not_work, each, each_of, failure, go_to,
+    go_to_and, gone, hide_shared, keep, keep_in, offer_access, on_change, online, seen_by, seen_by_icon, share, show,
+    soon, who_can_see, words,
 };
 use hub_client::{
     Error, Session, Topics,
@@ -40,8 +40,11 @@ use hub_ui::{
     give_up_lasso, high, is_searching, lasso, list_room, motion::Appears, offer, on_scrolled, open_menu, page_width,
     progress_ring, pt, screen, side, side_icon, side_item, side_title, smooth, switch, wide, with_list,
 };
-use hub_views::wall::{GAP, Wall, What};
-use jiff::{Timestamp, ToSpan, civil::Date, tz::TimeZone};
+use hub_views::{
+    photos::{self, Memory},
+    wall::{GAP, Wall, What},
+};
+use jiff::tz::TimeZone;
 use uuid::Uuid;
 
 use crate::{
@@ -176,9 +179,7 @@ pub struct Photos {
     /// Asks once whether the AI may look at the photos.
     ask_ai: Entity<AskAiSees>,
     people: Loaded<Everybody>,
-    loading: bool,
-    /// Something changed since the last round began.
-    outdated: bool,
+    loads: Turns<Self>,
     showing: Showing,
     /// How many places somebody has been to. The photos of each fade in once.
     visit: usize,
@@ -265,8 +266,7 @@ impl Photos {
             order,
             ask_ai: cx.new(|cx| AskAiSees::new(AiSees::Photos, cx)),
             people: Loaded::Loading,
-            loading: false,
-            outdated: false,
+            loads: Turns::new(Self::fetch),
             showing: Showing::Timeline,
             shown: None,
             failed: None,
@@ -317,43 +317,36 @@ impl Photos {
 
     /// Albums and people. The photos themselves come from the library.
     fn load(&mut self, cx: &mut Context<Self>) {
+        self.loads.take(cx);
+    }
+
+    fn fetch(&mut self, cx: &mut Context<Self>) -> Task<()> {
         const PAUSE: Duration = Duration::from_millis(400);
-        self.outdated = true;
-        if self.loading {
-            return;
-        }
-        self.loading = true;
+        let (albums, people) = (fetch(cx, albums), fetch(cx, everybody));
         cx.spawn(async move |this, cx| {
-            while this.update(cx, |this, _| std::mem::take(&mut this.outdated)).unwrap_or(false) {
-                let Ok((albums, people)) = this.update(cx, |_, cx| (fetch(cx, albums), fetch(cx, everybody))) else {
-                    return;
-                };
-                let albums = albums.await;
-                let _ = this.update(cx, |this, cx| {
-                    let same = matches!((&this.albums, &albums), (Loaded::Ready(old), Ok(new)) if old == new);
-                    put(&mut this.albums, albums, &mut this.trouble, cx);
-                    if !same {
-                        this.memories = this.look_back(cx);
-                        // Photos may have come to the one that is open, or left it.
-                        if matches!(this.showing, Showing::Album(_)) {
-                            this.refill(cx);
-                        }
-                    }
-                    cx.notify();
-                });
-                let people = people.await;
-                let _ = this.update(cx, |this, cx| {
-                    put(&mut this.people, people, &mut this.trouble, cx);
-                    if matches!(this.showing, Showing::Person(_)) {
+            let albums = albums.await;
+            let _ = this.update(cx, |this, cx| {
+                let same = matches!((&this.albums, &albums), (Loaded::Ready(old), Ok(new)) if old == new);
+                put(&mut this.albums, albums, &mut this.trouble, cx);
+                if !same {
+                    this.memories = this.look_back(cx);
+                    // Photos may have come to the one that is open, or left it.
+                    if matches!(this.showing, Showing::Album(_)) {
                         this.refill(cx);
                     }
-                    cx.notify();
-                });
-                cx.background_executor().timer(PAUSE).await;
-            }
-            let _ = this.update(cx, |this, _| this.loading = false);
+                }
+                cx.notify();
+            });
+            let people = people.await;
+            let _ = this.update(cx, |this, cx| {
+                put(&mut this.people, people, &mut this.trouble, cx);
+                if matches!(this.showing, Showing::Person(_)) {
+                    this.refill(cx);
+                }
+                cx.notify();
+            });
+            cx.background_executor().timer(PAUSE).await;
         })
-        .detach();
     }
 
     fn photos_changed(&mut self, library: Entity<Library>, cx: &mut Context<Self>) {
@@ -422,7 +415,7 @@ impl Photos {
             Showing::Timeline | Showing::Albums | Showing::People | Showing::Order => self.shown = Some(wall),
             Showing::Memory(year) => {
                 let today = jiff::ZonedDateTime::now().date();
-                self.shown = Some(Arc::new(around(&wall, today, *year).to_vec()));
+                self.shown = Some(Arc::new(photos::around(&wall, today, *year, &TimeZone::system()).to_vec()));
             }
             Showing::Only(_, ids) => {
                 self.shown = Some(Arc::new(wall.iter().filter(|photo| ids.contains(&photo.id)).cloned().collect()));
@@ -483,16 +476,16 @@ impl Photos {
     fn look_back(&self, cx: &App) -> Vec<Card> {
         let (Some(wall), Some(albums)) = (self.wall.ready(), self.albums.ready()) else { return Vec::new() };
         let today = jiff::ZonedDateTime::now().date();
-        let mut cards: Vec<Card> = (1..=30)
-            .filter_map(|ago| {
-                let year = today.year() - ago;
-                let photos = around(wall, today, year);
-                let title = years_ago(ago);
-                let cover = photos.get(photos.len() / 2)?.id;
-                let opens = Showing::Memory(year);
-                Some(Card { title, text: "On this day".into(), cover: Some(cover), front: None, opens })
+        let zone = TimeZone::system();
+        let memories = photos::memories(wall, today, &zone).take(2);
+        let mut cards: Vec<Card> = memories
+            .map(|Memory { year, title, cover }| Card {
+                title: title.into(),
+                text: "On this day".into(),
+                cover: Some(cover),
+                front: None,
+                opens: Showing::Memory(year),
             })
-            .take(2)
             .collect();
         let with_photos = albums.iter().filter(|album| album.cover.is_some());
         cards.extend(with_photos.map(|album| album_card(album, cx)).take(4 - cards.len()));
@@ -1170,7 +1163,8 @@ impl Photos {
 
     /// The name of the place, and what is there.
     fn heading(&self, cx: &App) -> (SharedString, SharedString) {
-        let count = self.shown.as_ref().map_or_else(SharedString::default, |shown| photos(shown.len() as u64));
+        let count =
+            self.shown.as_ref().map_or_else(SharedString::default, |shown| photos::count(shown.len() as u64).into());
         match &self.showing {
             Showing::Timeline => ("All photos".into(), count),
             Showing::Albums => ("Albums".into(), "".into()),
@@ -1202,7 +1196,7 @@ impl Photos {
             }
             Showing::Memory(year) => (format!("On this day in {year}").into(), count),
             Showing::Found(text) if self.unseen > 0 => {
-                let rest = format!("{count}. Still analyzing {}", photos(self.unseen));
+                let rest = format!("{count}. Still analyzing {}", photos::count(self.unseen));
                 (format!("“{text}”").into(), rest.into())
             }
             Showing::Found(text) => (format!("“{text}”").into(), count),
@@ -1241,14 +1235,8 @@ impl Photos {
     /// The days the shown photos are from.
     fn span(&self) -> Option<SharedString> {
         let shown = self.shown.as_ref()?;
-        let moments = || shown.iter().map(|photo| photo.taken_at);
-        let (first, last) = (day(moments().min()?), day(moments().max()?));
-        let days = match (first == last, first.year() == last.year()) {
-            (true, _) => last.strftime("%-d %B %Y").to_string(),
-            (_, true) => format!("{} to {}", first.strftime("%-d %B"), last.strftime("%-d %B %Y")),
-            _ => format!("{} to {}", first.strftime("%-d %B %Y"), last.strftime("%-d %B %Y")),
-        };
-        Some(format!("{days}, {}", photos(shown.len() as u64)).into())
+        let days = photos::days(shown, &TimeZone::system())?;
+        Some(format!("{days}, {}", photos::count(shown.len() as u64)).into())
     }
 
     fn strips(&self, shown: &Arc<Vec<WallPhoto>>, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -1284,7 +1272,7 @@ impl Photos {
                                 .child(month.strftime("%Y").to_string()),
                         )
                         .child(div().flex_1())
-                        .child(div().text_caption(&style).pb(px(6.)).child(photos(*count as u64)));
+                        .child(div().text_caption(&style).pb(px(6.)).child(photos::count(*count as u64)));
                     elements.push(heading.into_any_element());
                 }
                 What::Photos(cells) => {
@@ -1697,7 +1685,7 @@ impl Photos {
                             .child(div().text_strong(&style).child(name))
                             .children(seen_by),
                     )
-                    .child(div().text_caption(&style).child(photos(count))),
+                    .child(div().text_caption(&style).child(photos::count(count))),
             )
             .into_any_element()
     }
@@ -1892,34 +1880,11 @@ fn put<T>(place: &mut Loaded<T>, answer: Result<T, Error>, trouble: &mut Option<
     }
 }
 
-fn years_ago(years: i16) -> SharedString {
-    match years {
-        1 => "1 year ago".into(),
-        _ => format!("{years} years ago").into(),
-    }
-}
-
-fn day(moment: Timestamp) -> Date {
-    moment.to_zoned_datetime(TimeZone::system()).date()
-}
-
-/// The photos of `year` from within three days of today's anniversary. `wall` begins with the newest.
-fn around(wall: &[WallPhoto], today: Date, year: i16) -> &[WallPhoto] {
-    let moment = |days: i64| {
-        let day = today.with().year(year).build().or_else(|_| Date::new(year, 2, 28))?.checked_add(days.days())?;
-        TimeZone::system().to_timestamp(day.at(0, 0, 0, 0))
-    };
-    let (Ok(from), Ok(to)) = (moment(-3), moment(4)) else { return &[] };
-    let first = wall.partition_point(|photo| photo.taken_at >= to);
-    let last = wall.partition_point(|photo| photo.taken_at >= from);
-    &wall[first..last]
-}
-
 fn album_card(album: &Album, cx: &App) -> Card {
     let text = match (&album.home, album.space) {
-        (Some(home), _) => format!("From {}, {}", home.name, photos(album.count)),
-        (None, Audience::Home) => photos(album.count).to_string(),
-        (None, space) => format!("{}, {}", seen_by(space, cx), photos(album.count)),
+        (Some(home), _) => format!("From {}, {}", home.name, photos::count(album.count)),
+        (None, Audience::Home) => photos::count(album.count),
+        (None, space) => format!("{}, {}", seen_by(space, cx), photos::count(album.count)),
     };
     Card {
         title: album.name.clone().into(),
@@ -1928,10 +1893,6 @@ fn album_card(album: &Album, cx: &App) -> Card {
         front: album.front.clone(),
         opens: Showing::Album(album.id),
     }
-}
-
-fn photos(count: u64) -> SharedString {
-    if count == 1 { "1 photo".into() } else { format!("{} photos", words::count(count)).into() }
 }
 
 impl Lassoed for Photos {

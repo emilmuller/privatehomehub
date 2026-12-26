@@ -9,7 +9,7 @@ use hub_ui::{
 };
 use uuid::Uuid;
 
-use crate::{ask_assistant, delete, form, issue, open_chat, settle, share, state_icon, state_words, unfollow};
+use crate::{ask_assistant, delete, form, issue, open_chat, part, settle, share, state_icon, state_words, unfollow};
 
 /// `repository` is the project on GitHub that it can go to.
 pub fn open(request: &FeatureRequest, repository: Option<String>, window: &mut Window, cx: &mut App) {
@@ -127,11 +127,6 @@ fn with_actions(words: SharedString, actions: Vec<AnyElement>, icon: Icon, style
         .child(div().flex_1().min_w_0().text_body(style).child(words))
         .children(actions)
         .into_any_element()
-}
-
-fn part(title: &'static str, content: impl IntoElement, style: &Style) -> AnyElement {
-    let title = div().text_caption(style).text_color(style.colors.text_secondary).child(title);
-    div().flex().flex_col().gap(px(4.)).child(title).child(content).into_any_element()
 }
 
 impl Render for View {

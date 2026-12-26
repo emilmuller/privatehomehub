@@ -113,6 +113,7 @@ impl Source for Posts {
         POSTS
     }
 
+    /// Notes on the wall stand there as posts, too. What the AI calls a note is something else, and found by itself.
     fn kinds(&self) -> &'static [&'static str] {
         // Notes on the wall are among the entities as posts. Those that are called notes there are the assistant's.
         &["post"]

@@ -109,7 +109,13 @@ impl Live {
                 confirm.is_some() || shares.as_ref().is_some_and(|shares| self.asks(shares))
             }
             Act::Set { .. } => false,
-            Act::Form(_) | Act::Ask(_) | Act::Screen(_) | Act::Link(_) | Act::Open(_) | Act::Share { .. } => true,
+            Act::Form(_)
+            | Act::Ask(_)
+            | Act::Screen(_)
+            | Act::Link(_)
+            | Act::LinkOf { .. }
+            | Act::Open(_)
+            | Act::Share { .. } => true,
         }
     }
 

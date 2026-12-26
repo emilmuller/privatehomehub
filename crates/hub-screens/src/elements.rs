@@ -30,7 +30,7 @@ use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
 use crate::{
-    Row, ScreenError,
+    Guest, Row, ScreenError,
     handed::{Drawer, Writer, everyone_in, unsign},
     run::{Answer, Ask, Failure, Links, Reach, evaluate},
     versions,
@@ -98,6 +98,9 @@ struct Saved {
 
 /// All of them. One's own come before those of the family.
 async fn saved(links: &mut Links<'_>, reach: Reach<'_>) -> Result<Vec<Saved>, Trouble> {
+    if let Some(guest) = reach.guest {
+        return Ok(brought(guest, reach.audience));
+    }
     let mut all = Vec::new();
     let shelves = [(Shelf::Own, reach.audience, Some(&mut *links.own))];
     let family = (Shelf::Family, Audience::Home, links.family.as_deref_mut());
@@ -110,6 +113,12 @@ async fn saved(links: &mut Links<'_>, reach: Reach<'_>) -> Result<Vec<Saved>, Tr
         all.extend(rows.into_iter().filter_map(|row| Some(Saved { tag: tag_of(&row)?, shelf, audience, row })));
     }
     Ok(all)
+}
+
+/// A program from another home only has those that came along with it.
+fn brought(guest: &Guest, audience: Audience) -> Vec<Saved> {
+    let one = |row: Row| Some(Saved { tag: tag_of(&row)?, shelf: Shelf::Own, audience, row });
+    guest.elements().filter_map(one).collect()
 }
 
 pub(crate) fn tag_of(row: &Row) -> Option<String> {
@@ -153,16 +162,26 @@ pub struct Acting {
     pub audience: Audience,
 }
 
-/// The elements with actions of their own that a program uses, also inside of others.
-pub async fn acting_in(reach: Reach<'_>, code: &str) -> Result<Vec<Acting>, ScreenError> {
+/// The elements that a program uses, also inside of others, with those who have them.
+pub(crate) async fn used_in(reach: Reach<'_>, code: &str) -> Result<Vec<(Audience, Row)>, ScreenError> {
     let mut all = Vec::new();
     let family = reach.family.map(|family| (Shelf::Family, Audience::Home, family));
     for (shelf, audience, home) in [(Shelf::Own, reach.audience, reach.own)].into_iter().chain(family) {
         let rows = versions::list(home).await?;
         all.extend(rows.into_iter().filter_map(|row| Some(Saved { tag: tag_of(&row)?, shelf, audience, row })));
     }
-    let acting = used_by(code, &all).into_iter().filter(|one| crate::defines(&one.row.code, "actions"));
-    Ok(acting.map(|one| Acting { version: one.row.id, audience: one.audience }).collect())
+    Ok(used_by(code, &all).into_iter().map(|one| (one.audience, one.row.clone())).collect())
+}
+
+/// The elements with actions of their own that a program uses, also inside of others.
+pub async fn acting_in(reach: Reach<'_>, code: &str) -> Result<Vec<Acting>, ScreenError> {
+    if let Some(guest) = reach.guest {
+        let all = brought(guest, reach.audience);
+        let acting = used_by(code, &all).into_iter().filter(|one| crate::defines(&one.row.code, "actions"));
+        return Ok(acting.map(|one| Acting { version: one.row.id, audience: one.audience }).collect());
+    }
+    let acting = used_in(reach, code).await?.into_iter().filter(|(_, row)| crate::defines(&row.code, "actions"));
+    Ok(acting.map(|(audience, row)| Acting { version: row.id, audience }).collect())
 }
 
 /// Does something that an element in the program with this code brought. It happens where the element is kept, and nobody

@@ -1,5 +1,5 @@
-//! What the assistant has saved in the hub since somebody said something, right under its answer: each thing by name, who
-//! can see it, and the way back.
+//! What the assistant has saved in the hub since somebody said something, right under its answer: each thing by name, and
+//! who can see it. The way back is in the line below that.
 //!
 //! The hub says what a step saved, whatever tool it was. How things are now is asked for again, because somebody may have
 //! changed who can see one of them in the meantime.
@@ -8,17 +8,10 @@ use std::sync::Arc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, ElementId, EventEmitter, SharedString, Window, div, px};
-use hub_app::{
-    AccessChip, Account, Go, Loaded, Reference, did_not_work, icon_of_kind, online, seen_by, stands, turn_back,
-};
-use hub_client::protocol::{
-    Audience,
-    access::Saved,
-    changes::{CHANGES, Change, How},
-};
-use hub_ui::{ActiveStyle, Button, Icon, Kind, StyledText, high, paper};
+use hub_app::{AccessChip, Go, Reference, icon_of_kind, seen_by, stands};
+use hub_client::protocol::{Audience, access::Saved, changes::How};
+use hub_ui::{ActiveStyle, Button, Kind, StyledText, high, paper};
 use hub_views::kinds::{kind_in_words, places_in_words};
-use uuid::Uuid;
 
 /// More than these are behind a button.
 const FIRST: usize = 3;
@@ -27,11 +20,7 @@ const WIDTH: f32 = 560.;
 
 pub struct SavedCard {
     saved: Arc<[Saved]>,
-    /// What of it is in the databases, where it can be undone.
-    deeds: Arc<[Uuid]>,
-    changes: Loaded<Vec<Change>>,
     pub is_open: bool,
-    is_busy: bool,
 }
 
 /// It is about to have another height.
@@ -40,62 +29,12 @@ pub struct Resizes;
 impl EventEmitter<Resizes> for SavedCard {}
 
 impl SavedCard {
-    pub fn new(saved: Arc<[Saved]>, deeds: Arc<[Uuid]>, is_open: bool, cx: &mut Context<Self>) -> Self {
-        if !deeds.is_empty() {
-            let deeds = deeds.clone();
-            Loaded::follow(
-                cx,
-                &[CHANGES],
-                |this: &mut Self| &mut this.changes,
-                move |session| {
-                    let deeds = deeds.clone();
-                    async move { session.changes_among(&deeds).await }
-                },
-            );
-        }
-        Self { saved, deeds, changes: Loaded::Loading, is_open, is_busy: false }
+    pub fn new(saved: Arc<[Saved]>, is_open: bool) -> Self {
+        Self { saved, is_open }
     }
 
-    pub fn shows(&self, saved: &Arc<[Saved]>, deeds: &Arc<[Uuid]>) -> bool {
-        (&self.saved, &self.deeds) == (saved, deeds)
-    }
-
-    /// Those that can go back, and whether all of them have.
-    fn undoable(&self) -> Option<(Vec<Uuid>, bool)> {
-        let changes = self.changes.ready()?.iter().filter(|change| change.can_undo);
-        let (undone, there): (Vec<_>, Vec<_>) = changes.partition(|change| change.undone.is_some());
-        let ids = |all: Vec<&Change>| all.into_iter().map(|change| change.id).collect::<Vec<_>>();
-        match (there.is_empty(), undone.is_empty()) {
-            (true, true) => None,
-            (true, false) => Some((ids(undone), true)),
-            (false, _) => Some((ids(there), false)),
-        }
-    }
-
-    fn turn(&mut self, cx: &mut Context<Self>) {
-        let Some((changes, is_undone)) = self.undoable().filter(|_| !self.is_busy) else { return };
-        self.is_busy = true;
-        let session = Account::session(cx);
-        let answer = online(cx, async move {
-            // The last first, because it can rest on what came before it.
-            for change in changes.into_iter().rev() {
-                turn_back(session.clone(), change, is_undone).await?;
-            }
-            Ok(())
-        });
-        cx.spawn(async move |this, cx| {
-            let answer: Result<(), hub_client::Error> = answer.await;
-            _ = this.update(cx, |this, cx| {
-                this.is_busy = false;
-                if let Err(error) = answer {
-                    let words = if is_undone { "Couldn't redo all of it." } else { "Couldn't undo all of it." };
-                    did_not_work(words, &error, cx);
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-        cx.notify();
+    pub fn shows(&self, saved: &Arc<[Saved]>) -> bool {
+        self.saved == *saved
     }
 }
 
@@ -114,28 +53,16 @@ impl Render for SavedCard {
                 cx.notify();
             }))
         });
-        let undo = self.undoable().map(|(_, is_undone)| {
-            let (words, icon) = if is_undone { ("Redo", Icon::Named("redo")) } else { ("Undo", Icon::Undo) };
-            let button = Button::new("saved-undo", words).small().icon(icon).kind(Kind::Subtle).busy(self.is_busy);
-            button.on_click(cx.listener(|this, _, _, cx| this.turn(cx)))
-        });
-        let has_foot = fold.is_some() || undo.is_some();
         let radius = px(16.);
-        div().relative().w_full().max_w(px(WIDTH)).p(px(4.)).rounded(radius).child(paper(radius)).children(rows).when(
-            has_foot,
-            |this| {
-                this.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .px(px(6.))
-                        .pb(px(2.))
-                        .children(fold)
-                        .child(div().flex_1())
-                        .children(undo),
-                )
-            },
-        )
+        div()
+            .relative()
+            .w_full()
+            .max_w(px(WIDTH))
+            .p(px(4.))
+            .rounded(radius)
+            .child(paper(radius))
+            .children(rows)
+            .children(fold.map(|fold| div().flex().px(px(6.)).pb(px(2.)).child(fold)))
     }
 }
 

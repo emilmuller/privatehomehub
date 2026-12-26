@@ -150,8 +150,8 @@ impl Features {
         Ok(IssueDraft { title: request.title, body, private: self.private_words().await? })
     }
 
-    /// Who lives here, and where.
-    async fn private_words(&self) -> Result<Vec<PrivateWord>> {
+    /// Who lives here, whom they know, and where it is.
+    pub async fn private_words(&self) -> Result<Vec<PrivateWord>> {
         let home = &self.0.setup.home;
         let mut words: Vec<PrivateWord> = Vec::new();
         let mut add = |word: &str, is| {
@@ -164,6 +164,9 @@ impl Features {
             // Only one of the two if both are in the text.
             add(person.name.split_whitespace().next().unwrap_or_default(), PrivateKind::Name);
             add(person.name.split_whitespace().skip(1).last().unwrap_or_default(), PrivateKind::Name);
+        }
+        for friend in (self.0.setup.friends)() {
+            add(&friend, PrivateKind::Home);
         }
         if let Some(location) = home.location().await? {
             let mut parts: Vec<&str> = location.address.split(',').collect();
