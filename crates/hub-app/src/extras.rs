@@ -1,4 +1,4 @@
-//! What the app downloads only when somebody needs it, such as the model that takes noise out of a call, see `hub-extras`. This says
+//! What the app downloads only when somebody needs it, such as the pictures of a background, see `hub-extras`. This says
 //! where it comes from, and what people read about it.
 
 use std::{
@@ -9,7 +9,7 @@ use std::{
 
 use futures::FutureExt;
 use gpui_kit::{App, Context, Global, SharedString};
-use hub_client::Hub;
+use hub_client::{Hub, protocol::background::Scene};
 use hub_extras::{Coming, Extra, Heard};
 use hub_release::{Download, RELEASES, Source, version};
 use hub_ui::{Notice, Tone};
@@ -89,17 +89,21 @@ fn show(now: Vec<Coming>, cx: &mut App) {
 }
 
 /// What an extra is called in the middle of a sentence.
-fn name(extra: Extra) -> &'static str {
+fn name(extra: Extra) -> String {
     match extra {
-        Extra::NOISE_CANCELLATION => "noise cancellation",
-        Extra::DIAGRAMS => "the diagram viewer",
-        _ => "background effects",
+        Extra::NOISE_CANCELLATION => "noise cancellation".into(),
+        Extra::DIAGRAMS => "the diagram viewer".into(),
+        other => match Scene::named(other.name()) {
+            Some(scene) => format!("the background “{}”", scene.name()),
+            None => "background effects".into(),
+        },
     }
 }
 
 /// What needs something that may have to be downloaded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum For {
+    Background(Scene),
     Calls,
     Diagrams,
 }
@@ -108,13 +112,14 @@ impl For {
     fn of(extra: Extra) -> Self {
         match extra {
             Extra::DIAGRAMS => Self::Diagrams,
-            _ => Self::Calls,
+            other => Scene::named(other.name()).map_or(Self::Calls, Self::Background),
         }
     }
 
     /// The [`Section::id`](crate::Section::id) of where it is.
     fn place(self) -> &'static str {
         match self {
+            Self::Background(_) => "background",
             Self::Calls => "calls",
             Self::Diagrams => "assistant",
         }

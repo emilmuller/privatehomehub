@@ -3,8 +3,10 @@
 //! 1. Reach a hub with [`nearby`] (it is on the same network), [`Hub::from_link`] (someone opened a link) or
 //!    [`Hub::find`] (someone typed an address).
 //! 2. Get a [`Session`] with [`Hub::sign_in`] or [`Hub::sign_up`].
-//! 3. Store [`Session::save`] in the system's credential store and bring it back with [`Session::restore`].
+//! 3. Store [`Session::save`] in the system's credential store and bring it back with [`Session::restore`]. [`here`] does
+//!    that for all the people who share a device.
 //! 4. With [`Session::with_copies`], people can go on reading while the hub cannot be reached.
+//! 5. [`Session::news`] keeps what an app shows up to date, and says whether the hub is there.
 //!
 //! All futures need a tokio runtime.
 
@@ -31,15 +33,18 @@ mod features;
 mod files;
 mod find;
 mod front;
+pub mod here;
 mod homes;
 mod hub;
 mod line;
 mod mail;
 mod nearby;
+mod news;
 mod notices;
 mod old_chats;
 mod papers;
 mod passkeys;
+mod phone;
 mod plugins;
 mod posts;
 mod road;
@@ -65,8 +70,10 @@ pub use hub_crypto::locker::Locker;
 pub use hub_messenger as messenger;
 pub use hub_passkey as passkey;
 pub use hub_protocol as protocol;
-pub use nearby::nearby;
+pub use nearby::{Sighting, nearby};
+pub use news::{Contact, Loaded, News, turns};
 pub use old_chats::{OldAuthor, OldChat, OldChatWriter, OldMessage, OldPage};
+pub use phone::Phone;
 pub use session::{SavedSession, Session};
 pub use sign_in::PageSignIn;
 pub use talk::{Topic, Topics};

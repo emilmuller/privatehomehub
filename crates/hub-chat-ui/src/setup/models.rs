@@ -7,9 +7,10 @@ use hub_client::protocol::ai::{Absence, AiModel, AiPrice, AiSettings, AiTrouble}
 use hub_ui::{
     ActiveStyle, AssistantIcon, Button, Card, Choice, Field, Icon, Picked, StyledText, in_order, menu, row, smooth,
 };
+use hub_views::models;
 
 use super::{Place, Setup, adding::short, heading, services::runs_at_home};
-use crate::{made::EFFORTS, offers};
+use crate::made::EFFORTS;
 
 /// How many tokens a model may get to read at once.
 const ROOMS: [u32; 7] = [16_000, 32_000, 64_000, 128_000, 200_000, 300_000, 1_000_000];
@@ -83,7 +84,7 @@ impl Setup {
                         let change = |settings: &mut AiSettings| match action {
                             Some(0) => settings.models.sort_by_key(|model| model.name != name),
                             Some(1) => settings.small_model = Some(name),
-                            _ => offers::remove(settings, &name),
+                            _ => models::remove(settings, &name),
                         };
                         this.change(change, cx);
                     });

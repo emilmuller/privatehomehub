@@ -27,11 +27,11 @@ use hub_client::protocol::{
     projects::{Project, ProjectChange},
 };
 use hub_ui::{
-    ActiveStyle, AfterClick, AssistantLight, Button, Icon, Kind, Mood, Notice, Tone, Toolbar, Turn, floats_below,
-    list_room,
+    ActiveStyle, AfterClick, AssistantLight, Button, Icon, Kind, Notice, Tone, Toolbar, Turn, floats_below, list_room,
     motion::{MOVES, Moves as _, USUAL},
     on_page, page_bounds, page_width, screen, smooth as smooth_box, stays_above, tools_height, wide, with_list,
 };
+use hub_views::conversation::Doing;
 use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
 
@@ -721,7 +721,7 @@ impl Page {
     }
 
     /// What the assistant does in the chat that is open, for its icon.
-    pub(crate) fn doing(&self, cx: &App) -> (Mood, usize) {
+    pub(crate) fn doing(&self, cx: &App) -> (Doing, usize) {
         self.open().map(|open| open.read(cx).doing()).unwrap_or_default()
     }
 
