@@ -247,7 +247,7 @@ fn card(watch: &Entity<Watch>, wide: f32, cx: &mut App) -> Stateful<Div> {
         .max_w_full()
         .rounded(px(12.))
         .border_1()
-        .border_color(c.card_border)
+        .border_color(c.edge)
         .bg(c.card)
         .overflow_hidden()
         .cursor_pointer()

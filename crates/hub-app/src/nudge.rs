@@ -384,9 +384,8 @@ pub(crate) fn hush(cx: &mut App) {
 
 /// How much of what comes in may be on the screen right now. Anything that comes up by itself has to ask.
 pub fn reveals(cx: &App) -> Reveals {
-    let nudges = cx.global::<Nudges>();
-    match nudges.chosen.reveals {
-        _ if Rc::strong_count(&nudges.watched) > 1 => Reveals::Nothing,
+    match cx.global::<Nudges>().chosen.reveals {
+        _ if is_watched(cx) => Reveals::Nothing,
         chosen if is_screen_locked() => chosen.min(Reveals::Name),
         chosen => chosen,
     }
@@ -406,7 +405,13 @@ pub fn choose_to_reveal(reveals: Reveals, cx: &mut App) {
     save(cx);
 }
 
-/// Somebody lets others see the screen, such as in a call.
+/// Whether others see the screen right now.
+pub fn is_watched(cx: &App) -> bool {
+    Rc::strong_count(&cx.global::<Nudges>().watched) > 1
+}
+
+/// Somebody lets others see the screen, such as in a call. Whoever does that draws all windows again when it begins and
+/// when it ends, because what they show can depend on it.
 pub fn others_watch(cx: &App) -> Watched {
     Watched { _watched: cx.global::<Nudges>().watched.clone() }
 }

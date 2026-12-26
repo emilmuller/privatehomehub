@@ -32,6 +32,9 @@ pub enum ProblemCode {
     NewNonce,
     NotAllowed,
     NotFound,
+    /// This hub does not know what it was asked for, because it is older, newer or somebody's own version. That says
+    /// nothing about whether the thing is there.
+    NotSupported,
     /// Somebody else changed it in the meantime. Load it again.
     Conflict,
     BadRequest,

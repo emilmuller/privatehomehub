@@ -10,6 +10,7 @@ use hub_client::protocol::{
 };
 use hub_day_ui::{Columns, danger, in_words, notice_alone, notice_row};
 use hub_files_ui::PhotoOfTheDay;
+use hub_posts_ui::WallWidget;
 use hub_ui::{
     ActiveStyle, HomeTile, Icon, Outlook, StyledText, TILE_RADIUS, TILE_ROW, high, outlook, tile_figure, tile_icon,
     tile_more, tile_name, tile_row, wide,
@@ -49,6 +50,7 @@ impl Home {
             }
             HomeKind::SetUp => SetUp::of(&thing.id).is_some(),
             HomeKind::Photo => self.photo.read(cx).words().is_some(),
+            HomeKind::Wall => WallWidget::has_notes(cx),
             HomeKind::House | HomeKind::Earth | HomeKind::Other => false,
         }
     }
@@ -70,6 +72,7 @@ impl Home {
             HomeKind::House => hub_house_ui::on_home(room, cx),
             HomeKind::Screen => self.screen(&thing.id, room, cx),
             HomeKind::Photo => PhotoOfTheDay::framed(&self.photo, room, window, cx),
+            HomeKind::Wall => self.wall.draw(room, window, cx),
             HomeKind::Day | HomeKind::Notice | HomeKind::SetUp | HomeKind::Earth | HomeKind::Other => None,
         }
     }

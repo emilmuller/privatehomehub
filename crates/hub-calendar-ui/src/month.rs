@@ -263,7 +263,7 @@ fn day_cell(
     let free = height - below - EDGE;
     let is_full = taken > 0 && free < LEAST;
     let color = match (is_today, outside) {
-        (true, _) => c.on_accent,
+        (true, _) => c.on_today,
         _ if on_photo => gpui_kit::white(),
         (_, true) => c.text_disabled,
         _ => c.text,
@@ -347,7 +347,7 @@ fn day_cell(
                 .rounded_full()
                 .letters(style.metrics.caption)
                 .text_color(color)
-                .when(is_today, |this| this.bg(c.accent_ground).font_weight(gpui_kit::FontWeight::SEMIBOLD))
+                .when(is_today, |this| this.bg(c.today).font_weight(gpui_kit::FontWeight::SEMIBOLD))
                 .when(!is_today, |this| this.hover(|this| this.bg(c.subtle_hover)))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
@@ -371,7 +371,8 @@ fn chip(
     let over = page.zone.to_datetime(occurrence.ends_at) <= page.now;
     let tint = tints.of(occurrence, cx);
     let tint = if over { tint.faded(&style) } else { tint };
-    let radius = px(4.);
+    // Whole days are round at both ends, as on a Mac.
+    let radius = if is_bar { px(lane()) } else { px(4.) };
     let (first, _) = layout::days(occurrence, &page.zone);
     let (drawn_from, width) = (words::days_after(week, bar.from as i32), day_width(page));
     let grab = move |at: Point<Pixels>| grab_in_days(first, drawn_from, at.x, width);
@@ -407,11 +408,10 @@ fn chip(
     if is_bar {
         return element
             .children(icon)
-            .bg(tint.solid)
-            .text_color(tint.on_solid)
+            .bg(tint.whole)
+            .text_color(tint.text)
             .font_weight(gpui_kit::FontWeight::MEDIUM)
-            .hover(|this| this.bg(tint.solid_hover))
-            .shadow_xs()
+            .hover(|this| this.bg(tint.whole_hover))
             .child(crate::tint::name(&occurrence.title))
             .into_any_element();
     }

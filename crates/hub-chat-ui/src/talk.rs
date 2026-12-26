@@ -676,7 +676,10 @@ impl Talk {
                     talk.results.insert(id.clone(), Came::default());
                     talk.pieces.push(call(id, StepKind::Showing, title, Some(shown)));
                 }
-                AnswerPart::Unknown(_) => {}
+                AnswerPart::Unknown(all) => {
+                    let words = all["text"].as_str().map(str::trim).filter(|words| !words.is_empty());
+                    talk.pieces.extend(words.map(|words| Piece::Text(words.to_owned().into())));
+                }
             }
         }
         talk.pieces.extend(answer.made.clone().map(|made| Piece::Made(made, answer.entry)));

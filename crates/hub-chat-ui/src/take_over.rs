@@ -343,7 +343,7 @@ impl Render for TakeOver {
             .overflow_hidden()
             .rounded(style.metrics.card_radius)
             .border_1()
-            .border_color(if is_used { c.accent } else { c.card_border })
+            .border_color(if is_used { c.accent } else { c.edge })
             .children(self.page.as_ref().map(|page| address_bar(page, cx)))
             .child(
                 div()

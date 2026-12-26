@@ -196,7 +196,7 @@ impl Composer {
             State::Ready(file) => Some(*file),
             _ => None,
         });
-        let content = Content::Text(Text { text: words, answers, files: files.collect() });
+        let content = Content::Text(Text { text: words, answers, files: files.collect(), ..Text::default() });
         self.about = None;
         self.chats.read(cx).say(self.chat, content);
         self.text.update(cx, |text, cx| text.set_value("", window, cx));

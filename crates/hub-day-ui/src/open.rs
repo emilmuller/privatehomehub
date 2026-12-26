@@ -64,6 +64,7 @@ fn open_window(thing: &Thing, cx: &mut App) {
         (ThingKind::Contacts, _) => go_to_part("people", "Contacts", cx),
         (ThingKind::File, _) => show_key(&format!("photos:{id}"), cx),
         (ThingKind::Person, _) => show_key(&format!("people:{id}"), cx),
+        (ThingKind::Post, _) => show_key(&format!("posts:{id}"), cx),
         (ThingKind::Chat, _) => show_key(&format!("{}:{id}", hub_chat_ui::ASSISTANT.id), cx),
         (ThingKind::Conversation, _) => show_key(&format!("{}:{id}", hub_messages_ui::MESSAGES.id), cx),
         _ => {}

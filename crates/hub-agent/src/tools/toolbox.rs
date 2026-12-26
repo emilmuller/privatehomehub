@@ -128,7 +128,8 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: "posts",
-        about: "posts of the family and of friends in other homes",
+        about: "notes on the wall at home, such as where someone is, and posts of the family and of friends in other \
+                homes",
         tools: &[of(deeds::POSTS)],
         guides: &[],
         kinds: &[],
