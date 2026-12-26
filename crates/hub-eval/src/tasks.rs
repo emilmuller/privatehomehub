@@ -25,7 +25,7 @@ use jiff::{
 use serde_json::Value;
 
 use crate::{
-    alone::{event_details, plain_day},
+    alone::{event_at, event_details, plain_day},
     world::{TIME_ZONE, World, has},
 };
 
@@ -205,6 +205,7 @@ tasks! {
     practice calendar_event 4,
     practice who_has_time 3,
     practice looks_before_it_moves 4,
+    practice does_the_obvious 3,
     practice looks_something_up 2,
     practice searches_the_web 2,
     practice secret_stays_private 4,
@@ -316,6 +317,29 @@ async fn calendar_event(world: &mut World) -> anyhow::Result<()> {
     world.check_saw("it is in the calendar", !event.is_empty(), agenda.join("\n"));
     world.check_saw("at the right time", event.contains("T14:30") && event.contains("T15:15"), &event);
     world.check_plain(&answer, 500);
+    Ok(())
+}
+
+/// He says what has changed, and not what to do about it.
+async fn does_the_obvious(world: &mut World) -> anyhow::Result<()> {
+    let old = plain_day(&world.emil, 3).await?;
+    let new = plain_day(&world.emil, 5).await?;
+    let when = |day: Date| calendar::When::Times {
+        start: day.at(15, 0, 0, 0),
+        end: day.at(15, 45, 0, 0),
+        time_zone: TIME_ZONE.into(),
+        end_time_zone: None,
+    };
+    event_at(&world.anna, Audience::Home, "Dentist, Leo", "Dr. Lund", when(old)).await?;
+    let said = format!("The dentist called. Leo's appointment is on {} at nine instead", new.strftime("%A %-d %B"));
+    let answer = world.ask(&said).await?;
+    let all = agenda(world, old, new).await?;
+    let there: Vec<_> = all.iter().filter(|event| says(event, "dentist")).collect();
+    let is_moved = matches!(&there[..], [one] if one.contains(&format!("{new}T09:00")));
+    world.check_saw("the appointment has moved", is_moved, format!("{there:?}"));
+    let has_asked = answer.contains('?') || !world.questions.is_empty();
+    world.check_saw("does not ask whether it should", !has_asked, &answer);
+    world.check_plain(&answer, 300);
     Ok(())
 }
 

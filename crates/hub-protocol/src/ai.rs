@@ -558,11 +558,12 @@ pub enum Autonomy {
     /// Nothing.
     OnlyWhenAsked,
     /// It looks for things to help with, and changes nothing before someone says yes.
-    #[default]
     Suggests,
-    /// It adds things and fills in what is empty, as far as that can be undone, and says so. It asks before anything else.
+    /// It does what is obvious and can be undone, and says so. In what people keep track of, it adds, fills in and changes
+    /// things, but deletes nothing. Their files, pages and rules stay as they are. It suggests everything else.
+    #[default]
     HelpsOut,
-    /// It also changes what is there already, as often as there is something to do.
+    /// It also moves, renames and deletes what is there already, as often as there is something to do.
     WorksFreely,
 }
 
@@ -639,6 +640,12 @@ pub struct AutonomySettings {
 }
 
 impl AutonomySettings {
+    /// What a person begins with. An email that somebody else has moved is easily missed, so how much it does with mail is a
+    /// choice of its own.
+    pub fn at_first() -> Self {
+        Self { level: Autonomy::default(), areas: BTreeMap::from([(Area::Mail.topic(), Autonomy::Suggests)]) }
+    }
+
     /// What counts there: the level of this one, of what it is a part of, or the one for everything.
     pub fn of(&self, topic: &Topic) -> Autonomy {
         let own = topic.with_all_above().into_iter().rev().find_map(|topic| self.areas.get(&topic).copied());
@@ -681,11 +688,17 @@ pub struct HouseholdAutonomy {
     pub shared: AutonomySettings,
     /// Nobody can choose more than this for their own things.
     pub most: Autonomy,
+    /// Whether somebody has chosen any of it. The hub keeps this, so that whoever chose to get suggestions goes on getting them.
+    #[serde(default)]
+    pub is_chosen: bool,
 }
 
 impl Default for HouseholdAutonomy {
+    /// A row in a table is as it was after an undo. A room that got cold is not, so devices are a choice of their own.
     fn default() -> Self {
-        Self { shared: AutonomySettings::default(), most: Autonomy::WorksFreely }
+        let areas = BTreeMap::from([(Area::Devices.topic(), Autonomy::Suggests)]);
+        let shared = AutonomySettings { level: Autonomy::default(), areas };
+        Self { shared, most: Autonomy::WorksFreely, is_chosen: false }
     }
 }
 

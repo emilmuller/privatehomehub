@@ -6,8 +6,8 @@ use std::{
 
 use hub_ai::{Effort, Endpoint, Model, Price, Protocol, Usage};
 use hub_protocol::ai::{
-    AiChoice, AiEffort, AiInChat, AiModel, AiProtocol, AiProvider, AiSettings, AiUse, AiUseNow, ChosenBy,
-    HouseholdAutonomy, SearchEngine, WebSearch,
+    AiChoice, AiEffort, AiInChat, AiModel, AiProtocol, AiProvider, AiSettings, AiUse, AiUseNow, Autonomy,
+    AutonomySettings, ChosenBy, HouseholdAutonomy, SearchEngine, WebSearch,
 };
 use hub_safe::{Safe, write_file};
 use parking_lot::RwLock;
@@ -73,6 +73,13 @@ impl Settings {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => AiSettings::default(),
             Err(error) => return Err(error.into()),
         };
+        // Until this could be told apart, a home began with suggestions.
+        let household = &mut current.household;
+        if !household.is_chosen
+            && household.shared == (AutonomySettings { level: Autonomy::Suggests, ..Default::default() })
+        {
+            household.shared = HouseholdAutonomy::default().shared;
+        }
         let has_open_keys = current.providers.iter().any(|provider| provider.key.is_some());
         for provider in current.providers.iter_mut().filter(|provider| provider.key.is_none()) {
             match safe.get(&key_of(&in_safe, provider)) {
@@ -192,7 +199,7 @@ impl Settings {
     }
 
     pub fn set_household(&self, household: HouseholdAutonomy) -> Result<(), String> {
-        self.set(AiSettings { household, ..(*self.get()).clone() })
+        self.set(AiSettings { household: HouseholdAutonomy { is_chosen: true, ..household }, ..(*self.get()).clone() })
     }
 
     fn set(&self, new: AiSettings) -> Result<(), String> {
@@ -616,6 +623,29 @@ mod tests {
         without.web_search = WebSearch::default();
         settings.change(without).unwrap();
         assert!(open().safe.names(OF_THE_HOME).is_empty());
+    }
+
+    #[test]
+    fn a_home_goes_on_with_suggestions_only_if_somebody_chose_that() {
+        let place = tempfile::tempdir().unwrap();
+        let file = place.path().join("ai.json");
+        let recovery = hub_blobs::Key::generate().unwrap();
+        let open = || {
+            let safe = Safe::open(place.path().join("safe"), &recovery).unwrap();
+            Settings::open(file.clone(), safe, OF_THE_HOME).unwrap()
+        };
+        let level = || open().household().shared.level;
+        let write = |household: serde_json::Value| {
+            std::fs::write(&file, serde_json::json!({ "household": household }).to_string()).unwrap();
+        };
+        assert_eq!(level(), Autonomy::HelpsOut);
+        write(serde_json::json!({ "shared": { "level": "suggests" }, "most": "works_freely" }));
+        assert_eq!(level(), Autonomy::HelpsOut, "what every home had");
+        write(serde_json::json!({ "shared": { "level": "only_when_asked" }, "most": "works_freely" }));
+        assert_eq!(level(), Autonomy::OnlyWhenAsked);
+        let suggests = AutonomySettings { level: Autonomy::Suggests, ..Default::default() };
+        open().set_household(HouseholdAutonomy { shared: suggests, ..Default::default() }).unwrap();
+        assert_eq!(level(), Autonomy::Suggests);
     }
 }
 

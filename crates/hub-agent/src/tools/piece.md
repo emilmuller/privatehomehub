@@ -1,4 +1,4 @@
-Shows something in your answer that people can use, right where you call it: ready-made parts, something you design yourself, a program that runs in the conversation, or all of it together. Use it whenever people could do something with your answer there and not only read it. Then your words only say what it does not show, in a sentence or two. They go into `answer`. If a sentence is all they need, write the sentence without this.
+Shows something in your answer that people can use, right where you call it: ready-made parts, something you design yourself, a program that runs in the conversation, or all of it together. Use it whenever people could do something with your answer there and not only read it. Then your words only say what it does not show, in a sentence or two. They go into `answer`.
 
 The code is what there is to see, such as
     [stat("Total", "1 270"), chart("bar", ["A", "B", "C"], [390, 460, 420], { unit: "kWh" })]

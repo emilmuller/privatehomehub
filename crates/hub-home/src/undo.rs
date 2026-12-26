@@ -30,6 +30,15 @@ impl Recorded {
     /// The first thing that was there before and is now gone or different, for whoever may only add. Rows that were made
     /// here or in `earlier` do not count, and filling in what was empty replaces nothing.
     pub fn replaces(&self, earlier: &[Self]) -> Option<String> {
+        self.first_of_others(earlier, Change::replaced)
+    }
+
+    /// The same for what is gone altogether.
+    pub fn deletes(&self, earlier: &[Self]) -> Option<String> {
+        self.first_of_others(earlier, |change| change.replaced().filter(|_| change.became.is_none()))
+    }
+
+    fn first_of_others(&self, earlier: &[Self], what: impl Fn(&Change) -> Option<String>) -> Option<String> {
         let mut made: HashSet<&str> = HashSet::new();
         let mut first = None;
         for (change, is_here) in earlier
@@ -42,7 +51,7 @@ impl Recorded {
             if is_ours {
                 made.extend(change.became.as_deref());
             } else if is_here && first.is_none() {
-                first = change.replaced();
+                first = what(change);
             }
         }
         first
@@ -372,6 +381,9 @@ mod tests {
         assert_eq!(replaces(Some(&dinner.replace("Pesto", "Pesto, without nuts"))).unwrap(), "notes in events");
         assert_eq!(replaces(Some(&dinner.replace("false", "true"))).unwrap(), "done in events");
         assert_eq!(replaces(None).unwrap(), "a row of events");
+        let deletes = |became: Option<&str>| recorded([change(Some(dinner), became)]).deletes(&[]);
+        assert_eq!(deletes(Some(&dinner.replace("Pesto", "Pesto, without nuts"))), None);
+        assert_eq!(deletes(None).unwrap(), "a row of events");
 
         // What it made itself, it can also change, also in a later step.
         let [first, second] = [r#"{"id": 2, "notes": "a"}"#, r#"{"id": 2, "notes": "b"}"#];

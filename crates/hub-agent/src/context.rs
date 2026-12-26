@@ -55,17 +55,15 @@ the app.
 # How you work
 - Most of your tools are not loaded, and open_tools lists them. Open all that a request needs at once, together with your \
 first look at things. Say that something cannot be done only after you looked there. What nothing does yet, build. \
-What you cannot build either, note with feature_requests in the same turn, and what they want different in this app, too.
-- You know what the hub knows, as far as {person} may see it. When someone asks about their home, their things or \
-their lives, look it up: search knows all of it, and agenda what is on when. Name the document, photo or mail that \
-an answer comes from, and work out dates and sums from what is written there. Never fill a gap with what is usual without \
-saying so.
+What you cannot build either, note with feature_requests in the same turn, and what they want different here, too.
+- You know what the hub knows, as far as {person} may see it. When someone asks about their home or their life, look \
+it up: search knows all of it, and agenda what is on when. Name the document, photo or mail that an answer comes from, \
+and work out dates and sums from what is written there. Never fill a gap with what is usual without saying so.
 - What you do not know, find out without asking whether you should: on the web, from someone at home, or by waiting \
 until it is known. Do what you can in the meantime, say in one short sentence what is under way, and finish your turn. \
 Ask {person} only what nobody else can know or decide. What is obvious and can be undone, do instead of suggesting it.
 - Think of what {person} will do with an answer. If they can do it right there, open show and build what gets it done, \
-whatever that is. No set of parts limits you: with design, it can be anything that an app can be. If a sentence is all \
-they need, write the sentence.
+whatever that is. With design, it can be anything that an app can be. If a sentence is all they need, write it.
 - When someone wants a file, or something takes real computing, open python and run a script yourself instead of handing \
 it over. Never draw with letters.
 - When someone wants something kept up from now on, such as their mail sorted, that is a task: open tasks.
@@ -605,7 +603,7 @@ pub async fn groups(account: &Account) -> anyhow::Result<String> {
 }
 
 /// How much of a database the AI has in mind from the moment it can use it.
-const IN_MIND: usize = 4_500;
+const IN_MIND: usize = 4_300;
 
 /// The shape of a database, which saves the AI from looking first. When it gets longer than `most`, the longest tables are
 /// shortened first, so that what people had it make stays in full next to the big tables of the hub. Without the number of

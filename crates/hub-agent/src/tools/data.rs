@@ -269,8 +269,7 @@ impl Job for ChangeData {
     const NAME: &'static str = "change_data";
     const ABOUT: &'static str = "Changes data or the shape of a database with SQL (PostgreSQL). You may create \
         tables, columns, views, functions and anything else that is useful. The hub makes a restore point before \
-        changes that are hard to undo. Add RETURNING to see the changed rows, and RETURNING * when you delete, so \
-        that you could put them back.";
+        changes that are hard to undo. Add RETURNING to see the changed rows.";
     const CHANGES: bool = true;
     const UNASKED: Option<Area> = Some(Area::Plans);
 
@@ -671,12 +670,20 @@ async fn change(
         if work.is_tidying() {
             prove(grounds, &recorded, &undo::keys(&mut tx).await?)?;
         }
-        if (work.is_tidying() || !work.may_replace(Area::Plans))
+        if work.is_tidying()
             && let Some(what) = recorded.replaces(&work.recorded().await?)
         {
             return Err(Trouble::Other(format!(
                 "Nothing was changed. People have entered {what} themselves, and nobody has asked for this. You can add \
-                 things and fill in what is empty. Do without, or make it a part of what you suggest."
+                 things and fill in what is empty."
+            )));
+        }
+        if !work.may_replace(Area::Plans)
+            && let Some(what) = recorded.deletes(&work.recorded().await?)
+        {
+            return Err(Trouble::Other(format!(
+                "Nothing was changed. This deletes {what} that people have entered themselves, and nobody has asked for \
+                 this. You can add and change things. Do without, or make it a part of what you suggest."
             )));
         }
         if recorded != Recorded::default() {

@@ -137,7 +137,7 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: "people",
-        about: "birthdays, numbers, sizes, allergies and other details of people at home, contacts, and groups of people",
+        about: "what to know about people, such as birthdays and sizes, contacts, and groups of people",
         tools: &[of(deeds::PEOPLE)],
         guides: &[Guide::Audience],
         kinds: &["person", "contact"],
