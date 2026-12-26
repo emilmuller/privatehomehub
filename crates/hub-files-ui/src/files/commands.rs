@@ -34,7 +34,7 @@ impl Explorer {
         let files = if self.lasso.is_some() { Vec::new() } else { self.all_chosen() };
         let able = if files.is_empty() { Vec::new() } else { self.deeds(&files, cx) };
         let button = |deed: Deed, cx: &mut Context<Self>| {
-            let (icon, text, shortcut) = deed.looks(cx);
+            let (icon, text, shortcut) = deed.looks();
             let files = files.clone();
             // With nothing but these two, there is room to say what they do.
             let button = match self.here {

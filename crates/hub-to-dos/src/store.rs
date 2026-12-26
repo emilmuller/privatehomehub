@@ -1,13 +1,16 @@
 //! The tasks in one database, and where they came from.
 
 use hub_home::{Home, HomeConnection, Part};
-use hub_protocol::notices::ThingKind;
+use hub_protocol::{
+    notices::{Thing, ThingKind},
+    to_dos::{ListKind, NewTask, Task},
+};
 use jiff::civil::Date;
 use jiff_sqlx::{Date as SqlDate, ToSqlx};
-use sqlx::{AssertSqlSafe, Connection, migrate::Migrator};
+use sqlx::{AssertSqlSafe, Connection, PgConnection, migrate::Migrator};
 use uuid::Uuid;
 
-use crate::{Found, Result, State, Task};
+use crate::{Found, Result, State};
 
 const NEEDED: &[Part] = &[
     ("to_do_sources", "id", "uuid"),
@@ -57,6 +60,29 @@ impl Source {
     pub fn gone(&self) -> State {
         if self.is_wrong { State::Wrong } else { State::Removed }
     }
+}
+
+/// What is written down about where a task came from.
+pub struct Origin<'a> {
+    pub thing: &'a Thing,
+    pub title: &'a str,
+    /// What the hub calls the task, if it found it by itself.
+    pub found: Option<&'a str>,
+    pub due: Option<Date>,
+}
+
+pub struct List {
+    pub id: Uuid,
+    pub name: String,
+    pub kind: ListKind,
+}
+
+/// A task with its list, and with everyone who has to do it.
+pub struct Row {
+    pub id: Uuid,
+    pub task: Task,
+    pub list: String,
+    pub who: Vec<Uuid>,
 }
 
 /// The word for it in the database, which is the one that apps use too.
@@ -114,12 +140,57 @@ impl Store {
         Ok(rows.into_iter().map(task).collect())
     }
 
-    /// Puts it on the first list, and makes one if there is none.
-    pub async fn add(&self, found: &Found) -> Result<()> {
+    /// The same with their lists, those to do soon first. Without ids, everything that is still to do, and what was done
+    /// lately.
+    pub async fn rows(&self, ids: Option<&[Uuid]>) -> Result<Vec<Row>> {
+        if ids.is_some_and(<[Uuid]>::is_empty) {
+            return Ok(vec![]);
+        }
+        type Columns = (Uuid, String, Option<SqlDate>, bool, String, Option<Uuid>, Option<Vec<Uuid>>);
+        let rows: Vec<Columns> = sqlx::query_as(
+            "select i.id, i.name, i.due, i.done_at is not null, e.name, i.who, i.people
+             from to_dos i join entities e on e.id = i.list
+             where i.id = any($1) or $1 is null and (i.done_at is null or i.done_at > now() - interval '60 days')
+             order by i.done_at nulls first, i.due nulls last, i.created_at, i.id limit 3000",
+        )
+        .bind(ids)
+        .fetch_all(&mut *self.connection().await?)
+        .await?;
+        let row = |(id, name, due, is_done, list, who, people): Columns| Row {
+            id,
+            task: Task { name, due: due.map(SqlDate::to_jiff), is_done },
+            list,
+            who: people.unwrap_or_else(|| who.into_iter().collect()),
+        };
+        Ok(rows.into_iter().map(row).collect())
+    }
+
+    /// What somebody can add to. A packing list is about one trip, so it is not among them.
+    pub async fn lists(&self) -> Result<Vec<List>> {
+        let rows: Vec<(Uuid, String, bool)> = sqlx::query_as(
+            "select l.id, e.name, l.kind = 'shopping' from to_do_lists l join entities e using (id)
+             where l.kind in ('tasks', 'shopping') order by 3, e.created_at, l.id",
+        )
+        .fetch_all(&mut *self.connection().await?)
+        .await?;
+        let list = |(id, name, is_shopping)| List {
+            id,
+            name,
+            kind: if is_shopping { ListKind::Shopping } else { ListKind::Tasks },
+        };
+        Ok(rows.into_iter().map(list).collect())
+    }
+
+    /// Puts it on this list, or on the first one, and makes one if there is none. `origin` is only for what everyone who
+    /// sees this database may know.
+    pub async fn add(&self, id: Uuid, new: &NewTask, origin: Option<&Origin<'_>>) -> Result<()> {
         let mut connection = self.connection().await?;
         let mut tx = connection.begin().await?;
-        let list: Option<Uuid> = sqlx::query_scalar(AssertSqlSafe(FIRST_LIST)).fetch_optional(&mut *tx).await?;
-        let list = match list {
+        let list = match new.list {
+            Some(list) => Some(list),
+            None => sqlx::query_scalar(AssertSqlSafe(FIRST_LIST)).fetch_optional(&mut *tx).await?,
+        };
+        let list: Uuid = match list {
             Some(list) => list,
             None => {
                 sqlx::query_scalar(
@@ -130,26 +201,21 @@ impl Store {
                 .await?
             }
         };
-        let due = found.due.map(|due| due.to_sqlx());
-        sqlx::query("insert into to_dos (id, list, name, due) values ($1, $2, $3, $4) on conflict (id) do nothing")
-            .bind(found.id)
-            .bind(list)
-            .bind(&found.name)
-            .bind(due)
-            .execute(&mut *tx)
-            .await?;
         sqlx::query(
-            "insert into to_do_sources (id, kind, source, title, name, due) values ($1, $2, $3, $4, $5, $6)
-             on conflict (id) do nothing",
+            "insert into to_dos (id, list, name, due, notes, who)
+             values ($1, $2, $3, $4, $5, (select id from people where id = $6)) on conflict (id) do nothing",
         )
-        .bind(found.id)
-        .bind(word(found.source.kind))
-        .bind(&found.source.id)
-        .bind(&found.title)
-        .bind(&found.name)
-        .bind(due)
+        .bind(id)
+        .bind(list)
+        .bind(&new.name)
+        .bind(new.due.map(|due| due.to_sqlx()))
+        .bind(&new.notes)
+        .bind(new.who)
         .execute(&mut *tx)
         .await?;
+        if let Some(origin) = origin {
+            note(&mut tx, id, origin).await?;
+        }
         tx.commit().await?;
         Ok(())
     }
@@ -179,12 +245,33 @@ impl Store {
         Ok(())
     }
 
-    pub async fn remove(&self, ids: &[Uuid]) -> Result<()> {
-        sqlx::query("delete from to_dos where id = any($1)").bind(ids).execute(&mut *self.connection().await?).await?;
-        Ok(())
+    /// Returns whether there was one.
+    pub async fn remove(&self, ids: &[Uuid]) -> Result<bool> {
+        let delete = sqlx::query("delete from to_dos where id = any($1)").bind(ids);
+        Ok(delete.execute(&mut *self.connection().await?).await?.rows_affected() > 0)
     }
 
     // Where they came from
+
+    pub async fn note(&self, id: Uuid, origin: &Origin<'_>) -> Result<()> {
+        note(&mut *self.connection().await?, id, origin).await
+    }
+
+    /// Every task that came from this, from what exactly, and whether the hub found it by itself. An event that repeats is
+    /// about one of its days, or about all of them.
+    pub async fn from(&self, thing: &Thing) -> Result<Vec<(Uuid, Thing, bool)>> {
+        let (whole, _) = thing.id_and_part();
+        let known: Vec<(Uuid, String, bool)> = sqlx::query_as(
+            "select id, source, name is not null from to_do_sources where kind = $1 and (source = $2 or starts_with(source, $2 || '@'))
+             order by found_at desc limit 500",
+        )
+        .bind(word(thing.kind))
+        .bind(whole)
+        .fetch_all(&mut *self.connection().await?)
+        .await?;
+        let known = known.into_iter().map(|(id, source, is_found)| (id, Thing::new(thing.kind, source), is_found));
+        Ok(known.filter(|(_, source, _)| source.is_same(thing)).collect())
+    }
 
     pub async fn source(&self, id: Uuid) -> Result<Option<Source>> {
         let row: Option<SourceRow> = sqlx::query_as("select id, name, due, is_wrong from to_do_sources where id = $1")
@@ -192,6 +279,21 @@ impl Store {
             .fetch_optional(&mut *self.connection().await?)
             .await?;
         Ok(row.map(Source::from))
+    }
+
+    /// What the hub had found, as it was then.
+    pub async fn found(&self, id: Uuid) -> Result<Option<Found>> {
+        type Columns = (String, String, String, String, Option<SqlDate>);
+        let row: Option<Columns> = sqlx::query_as(
+            "select kind, source, title, name, due from to_do_sources where id = $1 and name is not null",
+        )
+        .bind(id)
+        .fetch_optional(&mut *self.connection().await?)
+        .await?;
+        Ok(row.map(|(kind, source, title, name, due)| {
+            let kind = serde_json::from_value(kind.into()).unwrap_or(ThingKind::Other);
+            Found { id, source: Thing::new(kind, source), title, name, due: due.map(SqlDate::to_jiff) }
+        }))
     }
 
     /// Of everything that the hub found itself.
@@ -204,12 +306,12 @@ impl Store {
         Ok(rows.into_iter().map(Source::from).collect())
     }
 
-    pub async fn found_again(&self, found: &Found) -> Result<()> {
+    pub async fn found_again(&self, id: Uuid, origin: &Origin<'_>) -> Result<()> {
         sqlx::query("update to_do_sources set title = $2, name = $3, due = $4 where id = $1")
-            .bind(found.id)
-            .bind(&found.title)
-            .bind(&found.name)
-            .bind(found.due.map(|due| due.to_sqlx()))
+            .bind(id)
+            .bind(origin.title)
+            .bind(origin.found)
+            .bind(origin.due.map(|due| due.to_sqlx()))
             .execute(&mut *self.connection().await?)
             .await?;
         Ok(())
@@ -252,6 +354,12 @@ impl Store {
         Ok(())
     }
 
+    /// Nobody can open this any more. What came from it stays on its list.
+    pub async fn lose(&self, thing: &Thing) -> Result<()> {
+        let ids: Vec<Uuid> = self.from(thing).await?.into_iter().map(|(id, ..)| id).collect();
+        self.forget(&ids).await
+    }
+
     pub async fn mistakes(&self) -> Result<Vec<String>> {
         Ok(sqlx::query_scalar(
             "select s.name from to_do_sources s
@@ -262,4 +370,20 @@ impl Store {
         .fetch_all(&mut *self.connection().await?)
         .await?)
     }
+}
+
+async fn note(connection: &mut PgConnection, id: Uuid, origin: &Origin<'_>) -> Result<()> {
+    sqlx::query(
+        "insert into to_do_sources (id, kind, source, title, name, due) values ($1, $2, $3, $4, $5, $6)
+         on conflict (id) do nothing",
+    )
+    .bind(id)
+    .bind(word(origin.thing.kind))
+    .bind(&origin.thing.id)
+    .bind(origin.title)
+    .bind(origin.found)
+    .bind(origin.due.map(|due| due.to_sqlx()))
+    .execute(connection)
+    .await?;
+    Ok(())
 }

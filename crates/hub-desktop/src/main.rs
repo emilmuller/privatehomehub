@@ -32,10 +32,12 @@ mod send_to;
 mod settings;
 mod share;
 mod shortcuts;
+mod sign_in_photo;
 mod single;
 mod start_by_itself;
 mod tray;
 mod updates;
+mod wallpaper;
 mod welcome;
 mod window_menu;
 
@@ -101,9 +103,9 @@ fn main() {
         only = again;
     }
     hub_extras::keep_in(extras());
-    // Whoever has to say first who they are sees the earth meanwhile.
+    // Whoever has to say first who they are sees it meanwhile.
     if ask.is_some() && !remember::comes_in_quietly() {
-        hub_ui::expect_earth();
+        look::first_scene().into_iter().for_each(hub_ui::expect_scene);
     }
     let app = gpui_kit::application().with_assets(hub_ui::Assets);
     // A click on the icon in the Dock.
@@ -118,6 +120,7 @@ fn main() {
         hub_elements_ui::draws(hub_house_ui::element, cx);
         hub_elements_ui::shows_photos(hub_files_ui::designed_photo, cx);
         look::init(cx);
+        sign_in_photo::init(cx);
         desk::init(cx);
         commands::init(cx);
         menus::init(cx);

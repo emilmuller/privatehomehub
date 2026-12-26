@@ -6,8 +6,8 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Div, Entity, EventEmitter, Role, SharedString, Window, div, px};
 use hub_app::{
-    Account, HomeAssistant, Loaded, failure, on_change, online, online_aside,
-    words::{many, short_time},
+    Account, HomeAssistant, Loaded, color_of_due, failure, on_change, online, online_aside,
+    words::{due, many, short_time},
 };
 use hub_client::protocol::{
     contacts::{CONTACTS, KNOWN},
@@ -27,7 +27,7 @@ use crate::{
     ideas::ideas,
     invitation::{self, Deed, Shown, Size},
     post::Post,
-    signs, who,
+    who,
 };
 
 const WIDEST: f32 = 720.;
@@ -223,9 +223,9 @@ impl Overview {
         // What to do, what that is about, until when, and what a tick means.
         let (title, about, due, done) = match (line.to_do.as_ref().filter(|to_do| !to_do.is_done), &line.reminder) {
             (Some(to_do), _) => {
-                let due = to_do.due.map(|due| {
-                    let (said, urgency) = mail::due(due, now.date());
-                    div().flex_none().text_color(signs::color_of(urgency, c)).child(said)
+                let due = to_do.due.map(|day| {
+                    let (said, urgency) = due(day, now.date());
+                    div().flex_none().text_color(color_of_due(urgency, c)).child(said)
                 });
                 let about = format!("{who} · {}", mail::subject(&line.subject));
                 (to_do.text.clone(), about, due, Change::Done(true))

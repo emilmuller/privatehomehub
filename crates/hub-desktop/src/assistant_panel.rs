@@ -30,10 +30,10 @@ pub fn open_at(stand: Stand, cx: &mut App) {
     show(stand, None, cx);
 }
 
-/// Answers this in place of the other small window that somebody asked it in.
-pub fn answer(question: String, other: &'static str, cx: &mut App) {
+/// Answers this, over or in place of the window that somebody asked it in.
+pub fn answer(question: String, stand: Stand, cx: &mut App) {
     floating::close_kind(KIND, cx);
-    show(Stand::InPlaceOf(other), Some(question), cx);
+    show(stand, Some(question), cx);
 }
 
 fn show(stand: Stand, question: Option<String>, cx: &mut App) {

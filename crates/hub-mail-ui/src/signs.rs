@@ -1,9 +1,8 @@
-//! How the parts of mail look: the icons of places, and colors for what presses.
+//! How the parts of mail look: the icons of places and filters.
 
-use gpui_kit::Hsla;
 use hub_client::protocol::mail::Place;
-use hub_ui::{Colors, Icon};
-use hub_views::mail::{Filter, Urgency};
+use hub_ui::Icon;
+use hub_views::mail::Filter;
 
 pub fn icon_of(place: Place) -> Icon {
     match place {
@@ -20,14 +19,6 @@ pub fn icon_of(place: Place) -> Icon {
         Place::Trash => Icon::Delete,
         Place::Folder(_) => Icon::Folder,
         Place::Everywhere => Icon::Search,
-    }
-}
-
-pub fn color_of(urgency: Urgency, colors: &Colors) -> Hsla {
-    match urgency {
-        Urgency::Late => colors.critical,
-        Urgency::Soon => colors.waiting_text,
-        Urgency::Later => colors.text_secondary,
     }
 }
 

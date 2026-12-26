@@ -34,6 +34,27 @@ pub fn planned_day(day: Date, today: Date) -> String {
     }
 }
 
+/// How much something that has a last day presses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Urgency {
+    Late,
+    Soon,
+    Later,
+}
+
+/// By when somebody has to do something.
+pub fn due(due: Date, today: Date) -> (String, Urgency) {
+    match (due - today).get_days() {
+        ..=-1 => ("Overdue".into(), Urgency::Late),
+        0 => ("Due today".into(), Urgency::Soon),
+        1 => ("Due tomorrow".into(), Urgency::Soon),
+        days => {
+            let urgency = if days < 4 { Urgency::Soon } else { Urgency::Later };
+            (format!("Due {}", planned_day(due, today)), urgency)
+        }
+    }
+}
+
 /// A moment that people often mean, such as this weekend.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Moment {
@@ -177,6 +198,17 @@ mod tests {
         assert_eq!(region.until(moment("2026-12-22T23:00"), &now), "today 23:00");
         assert_eq!(planned_day(date(2027, 1, 4), now.date()), "Monday 4 January");
         assert_eq!(planned_day(date(2028, 1, 4), now.date()), "Tuesday 4 January 2028");
+    }
+
+    #[test]
+    fn what_is_due_soon_stands_out() {
+        let today = date(2027, 1, 12);
+        let said = |days: i32| due(today.checked_add(jiff::Span::new().days(days)).unwrap(), today);
+        assert_eq!(said(-3), ("Overdue".into(), Urgency::Late));
+        assert_eq!(said(0), ("Due today".into(), Urgency::Soon));
+        assert_eq!(said(1), ("Due tomorrow".into(), Urgency::Soon));
+        assert_eq!(said(2), ("Due Thursday 14 January".into(), Urgency::Soon));
+        assert_eq!(said(9), ("Due Thursday 21 January".into(), Urgency::Later));
     }
 
     #[test]

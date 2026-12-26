@@ -7,8 +7,6 @@ use hub_words::many;
 use jiff::{ZonedDateTime, civil::Date};
 use uuid::Uuid;
 
-use crate::calendar::day;
-
 pub fn subject(subject: &str) -> String {
     if subject.trim().is_empty() { "(No subject)".into() } else { subject.trim().to_owned() }
 }
@@ -19,27 +17,6 @@ pub fn named(draft: &Draft) -> String {
         ("", None) => "Your email".into(),
         ("", Some(to)) => format!("Your email to {}", to.called()),
         (subject, _) => format!("“{subject}”"),
-    }
-}
-
-/// How much something that has a last day presses.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Urgency {
-    Late,
-    Soon,
-    Later,
-}
-
-/// By when somebody has to do something.
-pub fn due(due: Date, today: Date) -> (String, Urgency) {
-    match (due - today).get_days() {
-        ..=-1 => ("Overdue".into(), Urgency::Late),
-        0 => ("Due today".into(), Urgency::Soon),
-        1 => ("Due tomorrow".into(), Urgency::Soon),
-        days => {
-            let urgency = if days < 4 { Urgency::Soon } else { Urgency::Later };
-            (format!("Due {}", day(due, today)), urgency)
-        }
     }
 }
 
@@ -151,17 +128,6 @@ pub fn with_closing(new: Vec<OverviewLine>, old: &[OverviewLine]) -> (Vec<Overvi
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn what_is_due_soon_stands_out() {
-        let today = jiff::civil::date(2027, 1, 12);
-        let said = |days: i32| due(today.checked_add(jiff::Span::new().days(days)).unwrap(), today);
-        assert_eq!(said(-3), ("Overdue".into(), Urgency::Late));
-        assert_eq!(said(0), ("Due today".into(), Urgency::Soon));
-        assert_eq!(said(1), ("Due tomorrow".into(), Urgency::Soon));
-        assert_eq!(said(2), ("Due Thursday 14 January".into(), Urgency::Soon));
-        assert_eq!(said(9), ("Due Thursday 21 January".into(), Urgency::Later));
-    }
 
     #[test]
     fn a_to_do_says_where_it_is_listed_and_when_it_reminds() {
