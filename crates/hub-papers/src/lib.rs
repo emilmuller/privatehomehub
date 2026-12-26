@@ -469,7 +469,7 @@ impl Papers {
     async fn add_task(&self, reader: Reader, paper: &PaperRow, task: &NewTask) -> Result<Uuid> {
         let title = if paper.sender.is_empty() { &paper.title } else { &paper.sender };
         let source =
-            Source { thing: Thing::new(ThingKind::Paper, paper.id), title: title.clone(), seen_by: Audience::Private };
+            Source { thing: Thing::new(ThingKind::Paper, paper.id), title: title.clone(), audience: Audience::Private };
         let mut task = NewTask { source: Some(source), ..task.clone() };
         match self.0.to_dos.add(reader.asking(), &task).await {
             // Somebody has deleted this list since. Their own is the one that shows it to nobody else.
@@ -501,7 +501,7 @@ impl Papers {
                         Err(error) => return Err(error.into()),
                     }
                 }
-                Suggested::Task(_) => self.0.to_dos.take_back(reader.asking(), thing).await?,
+                Suggested::Task(_) => drop(self.0.to_dos.take_back(reader.asking(), thing).await?),
             }
         }
         store.set_waiting(proposal).await?;

@@ -581,6 +581,12 @@ pub const NOT_NOW: &str = "Not now";
 /// The [problem](Conversation::problem) of a conversation that goes on once the owner allows more money for the month.
 pub const LIMIT_REACHED: &str = "Monthly AI limit reached";
 
+/// How the result of a step begins for the AI if somebody did not allow it. The apps know it by that.
+pub const SAID_NO: &str = "The person said no";
+
+/// The result of a step for the AI if somebody stopped it.
+pub const STOPPED: &str = "Stopped by the person.";
+
 const SIGNED_OUT: (&str, &str) = ("You need to sign in to ", " again");
 
 /// The [problem](Conversation::problem) of a conversation whose plan the hub can't use until somebody signs in again.
@@ -1297,6 +1303,12 @@ pub struct Notification {
     pub repeats: bool,
     pub created_at: Timestamp,
     pub read: bool,
+}
+
+/// What somebody has in front of them on a device, so that they get no notification about it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InView {
+    pub conversation: Option<Uuid>,
 }
 
 /// Something the AI remembers about a person across conversations.

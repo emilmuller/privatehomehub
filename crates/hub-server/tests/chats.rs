@@ -658,7 +658,7 @@ async fn what_somebody_has_to_do_because_of_a_chat_is_only_on_their_list() {
     let [(name, is_done, listed)] = &tasks(&anna).await[..] else { panic!("{:?}", tasks(&anna).await) };
     assert_eq!((name.as_str(), *is_done, listed.is_found), ("Pick up milk", false, true));
     assert_eq!(listed.about, Some(Thing::new(ThingKind::Conversation, format!("{chat}@{milk}"))));
-    assert_eq!((listed.seen_by, listed.task.due), (Audience::Private, Some(jiff::civil::date(2027, 1, 14))));
+    assert_eq!((listed.audience, listed.task.due), (Audience::Private, Some(jiff::civil::date(2027, 1, 14))));
     assert_eq!(names(&emil).await, Vec::<String>::new(), "Emil hears nothing of Anna's list");
     let id = listed.id;
     assert!(emil.session.tick_task(id, true).await.is_err());

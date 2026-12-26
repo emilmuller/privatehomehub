@@ -245,9 +245,10 @@ impl Store {
         Ok(())
     }
 
-    pub async fn remove(&self, ids: &[Uuid]) -> Result<()> {
-        sqlx::query("delete from to_dos where id = any($1)").bind(ids).execute(&mut *self.connection().await?).await?;
-        Ok(())
+    /// Returns whether there was one.
+    pub async fn remove(&self, ids: &[Uuid]) -> Result<bool> {
+        let delete = sqlx::query("delete from to_dos where id = any($1)").bind(ids);
+        Ok(delete.execute(&mut *self.connection().await?).await?.rows_affected() > 0)
     }
 
     // Where they came from

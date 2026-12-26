@@ -7,13 +7,14 @@ use std::{
 
 use hub_home::{Home, HomeError, PrivateHome, RestorePoints};
 use hub_index::Audience;
-use hub_live::Listening;
+use hub_live::{Listening, To};
 use hub_protocol::{
     self as protocol,
     ai::{
         AiEvent, AiUse, AutonomySettings, Conversation, ConversationKind, Draft, Queued,
         computer::{CommandState, RunningCommand},
     },
+    changes::CHANGES,
 };
 use tokio::{
     sync::{Notify, broadcast, watch},
@@ -85,6 +86,8 @@ pub struct Account {
     /// What this person has chosen, as it is in the books.
     pub autonomy: RwLock<AutonomySettings>,
     events: broadcast::Sender<AiEvent>,
+    /// The conversation that somebody has in front of them, for each device with one.
+    in_view: Mutex<HashMap<Uuid, Uuid>>,
     workers: Mutex<HashMap<Uuid, Worker>>,
     drafts: Mutex<HashMap<Uuid, Draft>>,
     pub computers: Computers,
@@ -95,6 +98,18 @@ pub struct Account {
     /// Commands that run on people's computers, with the device they run on.
     commands: Mutex<Vec<(Uuid, RunningCommand)>>,
     background: Mutex<Vec<JoinHandle<()>>>,
+}
+
+/// An app that listens. Without a connection it cannot say that nobody looks at anything there any more.
+pub struct Listener {
+    pub account: Arc<Account>,
+    pub device: Uuid,
+}
+
+impl Drop for Listener {
+    fn drop(&mut self) {
+        self.account.looks_at(self.device, None);
+    }
 }
 
 /// The task that works on one conversation. There is never more than one, so nothing has to be locked.
@@ -130,6 +145,7 @@ impl Account {
             looking_around: tokio::sync::Mutex::default(),
             autonomy: RwLock::default(),
             events: broadcast::channel(1024).0,
+            in_view: Mutex::default(),
             workers: Mutex::default(),
             drafts: Mutex::default(),
             computers: Computers::default(),
@@ -155,6 +171,15 @@ impl Account {
             protocol::Audience::Private => Ok(self.private.clone()),
             protocol::Audience::Circle(id) => self.groups.open(id).await,
         }
+    }
+
+    /// Lets the apps show again what was changed, for what is not in the databases of the home. Those say it themselves.
+    pub fn show_changes(&self) {
+        let to = match self.works_for {
+            WorksFor::Person { user, .. } => To::User(user),
+            WorksFor::Chat(_) | WorksFor::Home | WorksFor::Group(_) => To::Everyone,
+        };
+        self.hub.live.tell(to, CHANGES);
     }
 
     pub fn chat(&self) -> Option<&Arc<Chat>> {
@@ -250,9 +275,19 @@ impl Account {
         self.events.subscribe()
     }
 
-    /// Whether an app of this person is open somewhere.
-    pub fn is_watched(&self) -> bool {
-        self.events.receiver_count() > 0
+    /// What somebody has in front of them on a device from now on.
+    pub fn looks_at(&self, device: Uuid, conversation: Option<Uuid>) {
+        let mut in_view = lock(&self.in_view);
+        match conversation {
+            Some(conversation) => in_view.insert(device, conversation),
+            None => in_view.remove(&device),
+        };
+    }
+
+    /// Whether this person has the conversation in front of them, so that nobody has to tell them what happens there. An
+    /// app that is only open says nothing about that: it goes on without a window.
+    pub fn is_in_view(&self, conversation: Uuid) -> bool {
+        lock(&self.in_view).values().any(|seen| *seen == conversation)
     }
 
     pub fn show(&self, conversation: Conversation) {

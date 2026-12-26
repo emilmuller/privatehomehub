@@ -2,7 +2,7 @@ use axum::{
     Json, Router,
     extract::{FromRef, Path, Query, State},
     http::StatusCode,
-    routing::{delete, get, post},
+    routing::{get, post},
 };
 use hub_home::Asking;
 use hub_protocol::{
@@ -25,7 +25,8 @@ pub fn router(gate: Gate, to_dos: ToDos) -> Router {
     Router::new()
         .route("/to-dos", get(of).post(add))
         .route("/to-dos/lists", get(lists))
-        .route("/to-dos/{id}", delete(take_back))
+        .route("/to-dos/lists/{id}", get(list))
+        .route("/to-dos/{id}", get(task).delete(take_back))
         .route("/to-dos/{id}/tick", post(tick))
         .route("/to-dos/{id}/judge", post(judge))
         .with_state(RouterState { gate, to_dos })
@@ -57,12 +58,21 @@ async fn lists(State(to_dos): State<ToDos>, me: SignedIn) -> Reply<Vec<TaskList>
     Ok(Json(to_dos.lists(asking(&me)).await?))
 }
 
+async fn list(State(to_dos): State<ToDos>, me: SignedIn, Path(id): Path<Uuid>) -> Reply<TaskList> {
+    let lists = to_dos.lists(asking(&me)).await?;
+    Ok(Json(lists.into_iter().find(|list| list.id == id).ok_or(ToDoError::NotFound)?))
+}
+
 async fn add(
     State(to_dos): State<ToDos>,
     me: SignedIn,
     Body(new): Body<NewTask>,
 ) -> Result<(StatusCode, Json<Uuid>), ApiError> {
     Ok((StatusCode::CREATED, Json(to_dos.add(asking(&me), &new).await?)))
+}
+
+async fn task(State(to_dos): State<ToDos>, me: SignedIn, Path(id): Path<Uuid>) -> Reply<Listed> {
+    Ok(Json(to_dos.tasks(asking(&me), &[id]).await?.pop().ok_or(ToDoError::NotFound)?))
 }
 
 async fn tick(
@@ -86,6 +96,6 @@ async fn judge(
 }
 
 async fn take_back(State(to_dos): State<ToDos>, me: SignedIn, Path(id): Path<Uuid>) -> Result<StatusCode, ApiError> {
-    to_dos.take_back(asking(&me), id).await?;
-    Ok(StatusCode::NO_CONTENT)
+    let was_there = to_dos.take_back(asking(&me), id).await?;
+    if was_there { Ok(StatusCode::NO_CONTENT) } else { Err(ToDoError::NotFound.into()) }
 }

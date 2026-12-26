@@ -188,7 +188,7 @@ fn leaf(when: &When, is_open: bool, size: f32, cx: &App) -> Div {
     let style = cx.style();
     let c = &style.colors;
     let day = here(when).start().date();
-    let (band, on_band) = if is_open { (c.accent, c.on_accent) } else { (c.selected, c.text_secondary) };
+    let (band, on_band) = if is_open { (c.accent_ground, c.on_accent) } else { (c.selected, c.text_secondary) };
     div()
         .flex_none()
         .w(px(size))

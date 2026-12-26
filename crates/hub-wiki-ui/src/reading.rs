@@ -1,4 +1,4 @@
-//! One page, to read it and to change single lines of it.
+//! One part of a page, to read it and to change single lines of it. What is around the parts is in [`whole`](crate::whole).
 
 use std::{collections::HashMap, sync::Arc};
 
@@ -19,7 +19,7 @@ use hub_client::{
     protocol::{
         Audience,
         homes::WIKI,
-        wiki::{SaveWikiPage, SettleWiki, WikiEdit, WikiLine, WikiPage, WikiSource, with_notes},
+        wiki::{SaveWikiPage, SettleWiki, WikiCard, WikiEdit, WikiLine, WikiPage, WikiSource, with_notes},
     },
 };
 use hub_elements_ui::{
@@ -27,24 +27,22 @@ use hub_elements_ui::{
     look, ready, with_figures,
 };
 use hub_ui::{
-    ActiveStyle, Beside, Button, Icon, InView, Kind, Notice, Scrolls, StyledText, Tone, Toolbar, high, menu,
-    motion::{Fades, Rise},
-    progress_ring, screen, smooth,
+    ActiveStyle, Button, Icon, InView, Kind, Notice, Scrolls, StyledText, Tone, high, menu, motion::Appears,
+    progress_ring, smooth,
 };
 use uuid::Uuid;
 
 use crate::{
     blocks::{Block, Change, Piece, Target, mark, next_mark, pieces, rewritten, target},
     change::{note, unchanged, undo},
-    deeds::deeds,
+    deeds::part_deeds,
     sign::sign,
     source::{self, Preview, changed_since},
-    words::{edited, path},
+    words::edited,
 };
 
-const HISTORY_WIDTH: f32 = 300.;
-
 /// Where somebody wants to go from here.
+#[derive(Clone)]
 pub enum Leads {
     To(Audience, Uuid),
     Memory(Audience, Uuid),
@@ -55,11 +53,17 @@ pub enum Leads {
     Away,
 }
 
+/// Somebody wants to see the earlier versions of this part, or has seen enough of them.
+pub struct ShowHistory;
+
 impl EventEmitter<Leads> for Reading {}
+impl EventEmitter<ShowHistory> for Reading {}
 
 pub struct Reading {
-    of: Audience,
-    id: Uuid,
+    pub of: Audience,
+    pub id: Uuid,
+    /// It is the first part of its page. Any other one says above it who else can see it.
+    is_main: bool,
     laid: Loaded<Laid>,
     /// An earlier version, if somebody looks at one.
     then: Option<u32>,
@@ -133,13 +137,14 @@ impl Laid {
 }
 
 impl Reading {
-    pub fn new(of: Audience, id: Uuid, cx: &mut Context<Self>) -> Self {
+    /// `scroll` is for the whole page.
+    pub fn new(of: Audience, id: Uuid, is_main: bool, scroll: &ScrollHandle, cx: &mut Context<Self>) -> Self {
         on_change(cx, &["wiki", "files", "mail", "entities"], |this, cx| this.load(cx));
         every_minute(cx);
-        let scroll = ScrollHandle::new();
         let mut this = Self {
             of,
             id,
+            is_main,
             laid: Loaded::Loading,
             then: None,
             history: None,
@@ -149,7 +154,7 @@ impl Reading {
             is_both: false,
             lit: None,
             lit_at: ScrollAnchor::for_handle(scroll.clone()),
-            scroll,
+            scroll: scroll.clone(),
         };
         this.load(cx);
         this
@@ -225,7 +230,22 @@ impl Reading {
         .detach();
     }
 
-    fn toggle_history(&mut self, cx: &mut Context<Self>) {
+    pub fn set_main(&mut self, is_main: bool, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.is_main, is_main) != is_main {
+            cx.notify();
+        }
+    }
+
+    /// The page as it is shown, once it is here.
+    pub fn page(&self) -> Option<&Arc<WikiPage>> {
+        self.laid.ready().map(|laid| &laid.page)
+    }
+
+    pub fn has_history(&self) -> bool {
+        self.history.is_some()
+    }
+
+    pub fn toggle_history(&mut self, cx: &mut Context<Self>) {
         if self.history.take().is_none() {
             self.history = Some(Loaded::Loading);
             self.load_history(cx);
@@ -427,7 +447,8 @@ impl Reading {
         }
     }
 
-    fn is_current(&self) -> bool {
+    /// Nobody looks at an earlier version.
+    pub fn is_current(&self) -> bool {
         self.then.is_none()
     }
 
@@ -656,7 +677,7 @@ impl Reading {
                     )
                     .child(div().flex_none().flex().gap(px(6.)).child(cancel).child(done)),
             )
-            .rise("writing", 0)
+            .appears("writing")
             .into_any_element()
     }
 
@@ -808,10 +829,10 @@ impl Reading {
         Some(section("Linked from", div().flex().flex_wrap().gap(px(8.)).pt(px(2.)).children(pages), cx))
     }
 
-    fn head(&self, laid: &Laid, cx: &mut Context<Self>) -> AnyElement {
+    /// Who can see it, and who changed it last.
+    fn facts(&self, card: &WikiCard, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let style = cx.style();
         let c = &style.colors;
-        let card = &laid.page.card;
         let quiet = |icon: Icon, words: SharedString| {
             div()
                 .flex()
@@ -825,6 +846,38 @@ impl Reading {
         let by = if card.changed_by.is_some() { Icon::Edit } else { Icon::Assistant };
         div()
             .flex()
+            .flex_wrap()
+            .gap_x(px(16.))
+            .gap_y(px(4.))
+            .child(
+                quiet(seen_by_icon(card.of), format!("Visible to: {}", seen_by(card.of, cx)).into())
+                    .id("visible-to")
+                    .cursor_pointer()
+                    .when(!self.is_main, |this| this.text_strong(&style).text_color(c.text))
+                    .hover(|this| this.text_color(c.accent_text))
+                    .on_click(cx.listener(|this, _, window, cx| this.share(window, cx))),
+            )
+            .when(self.is_current(), |this| this.child(quiet(by, changed.into())))
+            .when(card.always, |this| this.child(quiet(Icon::Named("pin"), "Used in every conversation".into())))
+    }
+
+    fn head(&self, laid: &Laid, cx: &mut Context<Self>) -> AnyElement {
+        let style = cx.style();
+        let c = &style.colors;
+        let card = &laid.page.card;
+        let about = (!card.about.is_empty())
+            .then(|| div().text_reading(&style).text_color(c.text_secondary).child(card.about.clone()));
+        if !self.is_main {
+            let line = div()
+                .flex()
+                .items_start()
+                .gap(px(12.))
+                .child(div().flex_1().min_w_0().pt(px(6.)).child(self.facts(card, cx)))
+                .child(self.actions(&laid.page, cx));
+            return div().flex().flex_col().gap(px(6.)).pb(px(14.)).child(line).children(about).into_any_element();
+        }
+        div()
+            .flex()
             .flex_col()
             .gap(px(6.))
             .pb(px(18.))
@@ -833,59 +886,36 @@ impl Reading {
             .border_color(c.divider)
             .child(div().pb(px(8.)).child(sign(card, px(56.), cx)))
             .child(div().text_title(&style).child(card.name.clone()))
-            .when(!card.about.is_empty(), |this| {
-                this.child(div().text_reading(&style).text_color(c.text_secondary).child(card.about.clone()))
-            })
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap_x(px(16.))
-                    .gap_y(px(4.))
-                    .pt(px(4.))
-                    .child(
-                        quiet(seen_by_icon(card.of), format!("Visible to: {}", seen_by(card.of, cx)).into())
-                            .id("visible-to")
-                            .cursor_pointer()
-                            .hover(|this| this.text_color(c.accent_text))
-                            .on_click(cx.listener(|this, _, window, cx| this.share(window, cx))),
-                    )
-                    .when(self.is_current(), |this| this.child(quiet(by, changed.into())))
-                    .when(card.always, |this| {
-                        this.child(quiet(Icon::Named("pin"), "Used in every conversation".into()))
-                    }),
-            )
+            .children(about)
+            .child(div().pt(px(4.)).child(self.facts(card, cx)))
             .into_any_element()
     }
 
-    fn share(&self, window: &mut Window, cx: &mut Context<Self>) {
+    /// What can be done with a part that is not the first. For the first one, the toolbar has it.
+    fn actions(&self, page: &Arc<WikiPage>, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let this = cx.weak_entity();
+        let show_history = move |_: &mut Window, cx: &mut App| {
+            let _ = this.update(cx, |_, cx| cx.emit(ShowHistory));
+        };
+        let (options, run) = part_deeds(&page.card, show_history);
+        let trigger = Button::icon_only("part-more", Icon::More, "More").small();
+        let page = page.clone();
+        let edit = Button::icon_only("edit-part", Icon::Edit, "Edit")
+            .small()
+            .on_click(cx.listener(move |_, _, _, cx| cx.emit(Leads::Edit(page.clone()))));
+        div().flex().flex_none().gap(px(2.)).when(self.is_current(), |this| this.child(edit)).child(menu(
+            "part-menu",
+            trigger,
+            Anchor::TopRight,
+            options,
+            run,
+        ))
+    }
+
+    pub fn share(&self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(laid) = self.laid.ready() {
             share(ToShare::new(WIKI, self.id, laid.page.card.name.clone()), window, cx);
         }
-    }
-
-    fn toolbar(&self, cx: &mut Context<Self>) -> Toolbar {
-        let Some(laid) = self.laid.ready() else { return Toolbar::new("").inner() };
-        let page = laid.page.clone();
-        let (options, run) = deeds(&page.card);
-        let trigger = Button::icon_only("more", Icon::More, "More");
-        let more = menu("page-menu", trigger, Anchor::TopRight, options, run);
-        let history = Button::icon_only("history", Icon::History, "Version history")
-            .on_click(cx.listener(|this, _, _, cx| this.toggle_history(cx)));
-        let edit = Button::new("edit-page", "Edit")
-            .icon(Icon::Edit)
-            .folds()
-            .on_click(cx.listener(move |_, _, _, cx| cx.emit(Leads::Edit(page.clone()))));
-        let share = Button::new("share-page", "Share")
-            .icon(Icon::Named("share"))
-            .kind(Kind::Subtle)
-            .folds()
-            .on_click(cx.listener(|this, _, window, cx| this.share(window, cx)));
-        let place = laid.page.card.folder.as_str();
-        let toolbar = Toolbar::new("").inner();
-        let toolbar = if place.is_empty() { toolbar } else { toolbar.detail(path(place)) };
-        let toolbar = if self.is_current() { toolbar.right(share).right(edit) } else { toolbar };
-        toolbar.right(history).right(more)
     }
 
     fn body(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -893,11 +923,12 @@ impl Reading {
             Loaded::Ready(laid) => laid,
             Loaded::Loading => {
                 let ring = progress_ring("loading", px(28.), cx);
-                return div().size_full().flex().justify_center().pt(px(80.)).child(ring).into_any_element();
+                let above = if self.is_main { 54. } else { 0. };
+                return div().flex().justify_center().pt(px(above)).child(ring).into_any_element();
             }
             Loaded::Failed(words) => {
                 let notice = Notice::new(Tone::Critical, "Couldn't load this page").text(words.clone());
-                return div().p(px(28.)).child(notice).into_any_element();
+                return notice.into_any_element();
             }
         };
         let notices = [
@@ -948,9 +979,8 @@ impl Reading {
                 .on_click(cx.listener(move |this, _, window, cx| this.write(Edited::After(last), window, cx)));
             div().flex().ml(px(-10.)).pt(px(10.)).child(add)
         });
-        let column = div()
+        div()
             .w_full()
-            .max_w(cx.style().metrics.measure)
             .child(smooth("notices").children(
                 (!notices.is_empty()).then(|| div().flex().flex_col().gap(px(10.)).pb(px(18.)).children(notices)),
             ))
@@ -958,23 +988,13 @@ impl Reading {
             .children(pieces)
             .children(add)
             .children(self.sources(laid, cx))
-            .children(self.linked_from(laid, cx));
-        div()
-            .id("page")
-            .size_full()
-            .scrolls()
-            .track_scroll(&self.scroll)
-            .px(px(32.))
-            .pt(px(26.))
-            .pb(px(60.))
-            .flex()
-            .flex_col()
-            .items_center()
-            .child(column.shown("page-text", !self.is_busy || self.line.is_some()))
+            .children(self.linked_from(laid, cx))
+            .shown("page-text", !self.is_busy || self.line.is_some())
             .into_any_element()
     }
 
-    fn versions(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// The earlier versions, for beside the page.
+    pub fn versions(&self, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
         let edits = self.history.as_ref().map(|history| {
@@ -1036,7 +1056,7 @@ impl Reading {
                     .child(div().flex_1().text_strong(&style).child("Version history"))
                     .child(
                         Button::icon_only("close-history", Icon::Close, "Close")
-                            .on_click(cx.listener(|this, _, _, cx| this.toggle_history(cx))),
+                            .on_click(cx.listener(|_, _, _, cx| cx.emit(ShowHistory))),
                     ),
             )
             .child(div().id("versions").flex_1().min_h_0().scrolls().px(px(8.)).pb(px(12.)).children(edits))
@@ -1068,12 +1088,26 @@ fn section(title: &'static str, content: impl IntoElement, cx: &App) -> AnyEleme
 }
 
 impl Render for Reading {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        const LEAST: f32 = 480.;
-        let room = hub_ui::page_width(window, cx) - px(hub_ui::list_room(crate::LIST.0, crate::LIST.1, window, cx));
-        let beside = Beside::new("wiki-history", self.history.is_some(), HISTORY_WIDTH, LEAST, room, window, cx);
-        let versions = beside.is_there().then(|| self.versions(cx));
-        let body = beside.lay(self.body(cx), versions);
-        screen(self.toolbar(cx), body, cx)
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let body = self.body(cx);
+        if self.is_main {
+            return div().w_full().child(body);
+        }
+        let style = cx.style();
+        let c = &style.colors;
+        // Its text begins right below that of the first part.
+        const SIDE: f32 = 20.;
+        div().w_full().pt(px(34.)).child(
+            div()
+                .mx(px(-SIDE))
+                .px(px(SIDE))
+                .pt(px(14.))
+                .pb(px(20.))
+                .rounded(style.metrics.card_radius)
+                .bg(c.card)
+                .border_1()
+                .border_color(c.card_border)
+                .child(body),
+        )
     }
 }

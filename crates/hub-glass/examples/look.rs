@@ -51,7 +51,7 @@ mod looks {
                 color: [between(1.5, 1.); 3],
                 toward: if dark { between(0.45, 0.) } else { between(0.6, 1.) },
             },
-            edge: Edge { width: 16., bends: 20., apart: 0.06, shine: 1. }.times(unit),
+            edge: Edge { width: 16., bends: 20., apart: 0.06, shine: 1., ..Edge::default() }.times(unit),
             outline: 0.07,
             sides: between(0.6, 0.),
             shadow: Shadow { down: 6. * unit, blur: 10. * unit, dark: between(0.06, 0.3) },

@@ -258,12 +258,12 @@ async fn a_task_leads_back_to_what_it_is_about() {
     let own = to_do(&emil).await.mine().unwrap();
     let today = ZonedDateTime::now().date();
     let lists = emil.task_lists().await.unwrap();
-    let named: Vec<_> = lists.iter().map(|list| (list.name.as_str(), list.seen_by)).collect();
+    let named: Vec<_> = lists.iter().map(|list| (list.name.as_str(), list.audience)).collect();
     assert_eq!(named, [("Tasks", Audience::Private), ("Chores", Audience::Home), ("Shopping", Audience::Home)]);
 
     // The photo is only Emil's, so the family sees what to do and not why.
     let photo = Thing::new(ThingKind::File, Uuid::now_v7());
-    let source = |seen_by| Some(Source { thing: photo.clone(), title: "Broken gate.jpg".into(), seen_by });
+    let source = |audience| Some(Source { thing: photo.clone(), title: "Broken gate.jpg".into(), audience });
     let gate = NewTask {
         name: " Fix the gate ".into(),
         due: Some(today.checked_add(30.days()).unwrap()),
@@ -275,7 +275,7 @@ async fn a_task_leads_back_to_what_it_is_about() {
     let id = emil.add_task(&gate).await.unwrap();
     let [listed] = &emil.tasks_of(&photo).await.unwrap()[..] else { panic!("one") };
     assert_eq!((listed.id, listed.task.name.as_str(), listed.list.as_str()), (id, "Fix the gate", "Chores"));
-    assert_eq!((listed.seen_by, listed.is_found), (Audience::Home, false));
+    assert_eq!((listed.audience, listed.is_found), (Audience::Home, false));
     assert_eq!(anna.tasks_of(&photo).await.unwrap(), []);
     let count = "select count(*) from to_do_sources";
     assert_eq!(sqlx::query_scalar::<_, i64>(count).fetch_one(&mut hub.home().await).await.unwrap(), 0);
@@ -297,10 +297,10 @@ async fn a_task_leads_back_to_what_it_is_about() {
     assert_eq!((tag.text.as_str(), tag.press.is_some()), ("Broken gate.jpg", true));
 
     // Only those who see a task can change it.
-    let secret = emil.tasks_of(&photo).await.unwrap().into_iter().find(|one| one.seen_by == Audience::Private);
+    let secret = emil.tasks_of(&photo).await.unwrap().into_iter().find(|one| one.audience == Audience::Private);
     let secret = secret.unwrap().id;
     assert_eq!(refusal(anna.tick_task(secret, true).await.unwrap_err()), ProblemCode::NotFound);
-    anna.take_back_task(secret).await.unwrap();
+    assert_eq!(refusal(anna.take_back_task(secret).await.unwrap_err()), ProblemCode::NotFound);
     anna.tick_task(id, true).await.unwrap();
     let done: Vec<_> = emil.tasks_of(&photo).await.unwrap().into_iter().filter(|one| one.task.is_done).collect();
     assert_eq!(names_of(done), ["Fix the gate"]);

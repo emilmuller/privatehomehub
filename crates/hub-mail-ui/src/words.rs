@@ -174,14 +174,6 @@ pub fn place(place: Place) -> (&'static str, Icon) {
     }
 }
 
-pub fn kind(kind: Kind) -> &'static str {
-    match kind {
-        Kind::ForYou => "Personal",
-        Kind::Updates => "Updates",
-        Kind::News => "Newsletters",
-    }
-}
-
 /// Says that there is nothing, in a way that fits where that is.
 pub fn nothing(place: Place) -> (&'static str, &'static str) {
     match place {
@@ -245,7 +237,7 @@ pub fn done(change: Change, count: usize) -> Option<String> {
         Change::Move(FolderRole::Spam) => Some(what("Marked as spam")),
         Change::Move(FolderRole::Inbox) => Some(what("Moved to inbox")),
         Change::Move(_) | Change::MoveTo(_) => Some(what("Moved")),
-        Change::Sort(to) => Some(format!("New mail from this sender will show up in “{}”", kind(to))),
+        Change::Sort(to) => Some(format!("New mail from this sender will show up in “{}”", to.name())),
         Change::Snooze(Some(until)) => Some(format!("{} until {}", what("Snoozed"), when::until(until))),
         Change::Snooze(None) => Some(what("Unsnoozed")),
         Change::Remind(Some(at)) => Some(format!("{} for {}", what("Reminder set"), when::until(at))),

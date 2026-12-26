@@ -221,7 +221,7 @@ async fn a_letter_becomes_an_event_and_tasks() {
     assert!(trip.details.about.is_empty(), "nobody else can open the letter yet");
     // What has to be paid is only for Emil until they decide otherwise.
     let pay = task(&paper, 0);
-    assert_eq!((pay.task.name.as_str(), pay.seen_by), ("Betal turen, 150\u{a0}kr", Audience::Private));
+    assert_eq!((pay.task.name.as_str(), pay.audience), ("Betal turen, 150\u{a0}kr", Audience::Private));
     let from_the_letter = Thing::new(ThingKind::Paper, paper.id);
     let names = |tasks: Vec<Listed>| -> Vec<String> { tasks.into_iter().map(|one| one.task.name).collect() };
     let listed = names(emil.tasks_of(&from_the_letter).await.unwrap());

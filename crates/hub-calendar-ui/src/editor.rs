@@ -97,13 +97,17 @@ pub fn name_in_list(calendar: &Calendar, cx: &App) -> String {
     match calendar.audience {
         Audience::Home => calendar.details.name.clone(),
         Audience::Private => format!("{} (private)", calendar.details.name),
-        space => format!("{} ({})", calendar.details.name, seen_by(space, cx)),
+        space => {
+            let (name, group) = (&calendar.details.name, seen_by(space, cx));
+            // The first calendar of a group is called what the group is called.
+            if *name == *group { name.clone() } else { format!("{name} ({group})") }
+        }
     }
 }
 
 /// A calendar in a list to choose from, with whoever else can see it.
 pub fn as_option(calendar: &Calendar, cx: &App) -> hub_ui::Picked {
-    hub_ui::Picked::from(name_in_list(calendar, cx)).color(Tint::of(&calendar.details.color, &cx.style()).solid)
+    hub_ui::Picked::from(name_in_list(calendar, cx)).color(Tint::of(&calendar.details.color, &cx.style()).plain)
 }
 
 /// Such as `30 minutes before`. Other calendar programs know more kinds than the form has.

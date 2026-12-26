@@ -87,7 +87,7 @@ impl TaskForm {
     fn list(&self) -> Option<&TaskList> {
         let lists = self.lists.ready()?;
         let chosen = lists.iter().find(|list| Some(list.id) == self.task.list);
-        chosen.or_else(|| lists.iter().find(|list| list.kind == ListKind::Tasks && list.seen_by == Audience::Private))
+        chosen.or_else(|| lists.iter().find(|list| list.kind == ListKind::Tasks && list.audience == Audience::Private))
     }
 
     fn choice(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -106,7 +106,7 @@ impl TaskForm {
 
     /// Who does it, on a list that everyone at home sees.
     fn who(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.list()?.seen_by != Audience::Home {
+        if self.list()?.audience != Audience::Home {
             return None;
         }
         let people: Vec<(Uuid, String)> =
@@ -126,7 +126,7 @@ impl TaskForm {
 impl Render for TaskForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
-        let who_sees = self.list().map(|list| match list.seen_by {
+        let who_sees = self.list().map(|list| match list.audience {
             Audience::Private => "Only you can see it.".into(),
             Audience::Home => "Everyone at home can see it.".into(),
             audience => seen_by_means(audience, cx),
@@ -146,7 +146,7 @@ impl Render for TaskForm {
 
 /// The name of a list, with who sees it: “Chores (Everyone at home)”.
 fn name_of(list: &TaskList, cx: &App) -> String {
-    format!("{} ({})", list.name, seen_by(list.seen_by, cx))
+    format!("{} ({})", list.name, seen_by(list.audience, cx))
 }
 
 /// Asks what somebody has to do because of a thing, and puts it on a list. `name` is what they probably mean.
@@ -332,7 +332,7 @@ pub fn task_line(listed: &Listed, on_tick: impl Fn(bool, &mut Window, &mut App) 
     let is_done = listed.task.is_done;
     let today = ZonedDateTime::now().date();
     let until = listed.task.due.filter(|_| !is_done);
-    let mut place = format!("{} · {}", listed.list, seen_by(listed.seen_by, cx));
+    let mut place = format!("{} · {}", listed.list, seen_by(listed.audience, cx));
     if listed.is_found {
         place = format!("Added automatically · {place}");
     }

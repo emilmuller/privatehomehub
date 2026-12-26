@@ -289,7 +289,7 @@ fn known() -> Known {
             calendar("Personal", "", Audience::Private),
         ],
         lists: [("Tasks", Audience::Private), ("Chores", Audience::Home)]
-            .map(|(name, seen_by)| TaskList { id: Uuid::now_v7(), name: name.into(), kind: ListKind::Tasks, seen_by })
+            .map(|(name, audience)| TaskList { id: Uuid::now_v7(), name: name.into(), kind: ListKind::Tasks, audience })
             .into(),
         is_email: false,
     }
@@ -322,7 +322,7 @@ fn seen_by(found: &Found, known: &Known) -> Option<Audience> {
         Suggested::Event(details) => {
             known.calendars.iter().find(|one| one.id == details.calendar).map(|one| one.audience)
         }
-        Suggested::Task(task) => known.lists.iter().find(|one| Some(one.id) == task.list).map(|one| one.seen_by),
+        Suggested::Task(task) => known.lists.iter().find(|one| Some(one.id) == task.list).map(|one| one.audience),
     }
 }
 

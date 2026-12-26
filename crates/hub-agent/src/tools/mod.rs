@@ -78,6 +78,7 @@ use futures::future::BoxFuture;
 use hub_ai::ToolDefinition;
 use hub_home::{Doer, Entry};
 use hub_protocol::{
+    Audience,
     activity::Sent,
     ai::{Area, Autonomy, ConversationKind, WaitsFor},
     screens::Look,
@@ -540,6 +541,9 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<hub::Use<{ deeds::MAILBOXES }>>(),
         hidden::<hub::Use<{ deeds::HOUSE }>>(),
         hidden::<hub::Use<{ deeds::APP }>>(),
+        hidden::<hub::Use<{ deeds::HUB }>>(),
+        hidden::<hub::Use<{ deeds::ASSISTANT }>>(),
+        hidden::<hub::Use<{ deeds::TO_DOS }>>(),
         hidden::<mail::ChangeMail>(),
         hidden::<mail::WriteMail>(),
         hidden::<mail::SendMail>(),
@@ -807,6 +811,12 @@ pub async fn missing_permission(tool: &dyn Tool, work: &Work, input: &Value) -> 
     still_asks(work, request).await
 }
 
+/// Starts a text with a capital, for where it stands on its own.
+fn capital(text: &str) -> String {
+    let mut letters = text.chars();
+    letters.next().into_iter().flat_map(char::to_uppercase).chain(letters).collect()
+}
+
 /// The same request, unless everything that it asks for was allowed before.
 async fn still_asks(work: &Work, request: Request) -> Result<Option<Request>, Failure> {
     for key in &request.keys {
@@ -833,7 +843,11 @@ pub fn refused(tool: &dyn Tool, work: &Work, input: &Value) -> Result<(), Failur
 /// Runs a call that needs no permission or already has it. What not everyone may know leaves its mark before anybody sees it.
 pub async fn run(tool: &dyn Tool, work: &Work, input: &Value) -> Result<String, Failure> {
     note(tool, work, input).await;
-    let output = work.doer.does(tool.run(work, input)).await?;
+    let output = work.doer.does(tool.run(work, input)).await;
+    if tool.changes() {
+        work.account.show_changes();
+    }
+    let output = output?;
     work.mark(output.secrecy).await?;
     if work.is_recorded() && tool.changes() && !NO_DEEDS.contains(&tool.name()) {
         work.did(&tool.title(input)).await?;
@@ -906,10 +920,19 @@ async fn sharing(
 /// may not know than what was said and given to the AI here.
 fn news<'a>(work: &Work, to: &'a [Spot]) -> (bool, Vec<&'a Spot>) {
     let account = &work.account;
-    // What a chat knows is no secret at home when everybody who lives there is in it.
-    let is_whole_home = account.chat().is_some_and(|chat| chat.is_whole_home());
+    // What a chat knows is no secret at home when everybody who lives there is in it, and none in a group when everybody
+    // in the group is.
+    let is_everybody_here = |spot: &Spot| {
+        account.chat().is_some_and(|chat| match spot {
+            Spot::There(Audience::Home) => chat.is_whole_home(),
+            Spot::There(Audience::Circle(id)) => {
+                account.groups.get(*id).is_some_and(|group| chat.has_all(&group.people))
+            }
+            Spot::There(Audience::Private) | Spot::New(_) => false,
+        })
+    };
     let without = |secrecy: &Secrecy| {
-        let is_news = |spot: &&Spot| !(is_whole_home && **spot == Spot::HOME) && !spot.may_know(account, secrecy);
+        let is_news = |spot: &&Spot| !is_everybody_here(spot) && !spot.may_know(account, secrecy);
         to.iter().filter(is_news).collect::<Vec<_>>()
     };
     let known = without(&work.secrecy());
@@ -981,6 +1004,9 @@ mod tests {
         "use_mailboxes",
         "use_house",
         "use_app",
+        "use_hub",
+        "use_assistant",
+        "use_to_dos",
         "send_mail",
         "answer_invitation",
         "invite_guests",

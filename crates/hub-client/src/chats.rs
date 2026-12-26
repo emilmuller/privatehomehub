@@ -3,7 +3,7 @@ use std::path::Path;
 use futures::StreamExt;
 use hub_messenger::{Address, Messenger, Post, PostError};
 use hub_protocol::{
-    Bytes, ProblemCode,
+    Bytes, Circle, ProblemCode,
     chats::*,
     meet::{Decision, Guest, GuestDoor, NewGuestLink},
 };
@@ -137,6 +137,10 @@ fn problem(error: Error) -> PostError {
 impl Post for HubPost {
     async fn contacts(&self) -> Result<Vec<Contact>, PostError> {
         self.0.get("/chats/contacts").await.map_err(problem)
+    }
+
+    async fn groups(&self) -> Result<Vec<Circle>, PostError> {
+        self.0.circles().await.map_err(problem)
     }
 
     async fn set_identity(&self, identity: &PublicIdentity) -> Result<(), PostError> {

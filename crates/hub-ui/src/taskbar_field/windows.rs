@@ -14,13 +14,14 @@ use std::{
 };
 
 use gpui_kit::{Bounds, SvgRenderer, point, px, size};
+use hub_glass::spark::{self, Spark};
 use image::RgbaImage;
 use windows::{
     Win32::{
-        Foundation::{COLORREF, GetLastError, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM},
+        Foundation::{GetLastError, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM},
         Graphics::Gdi::{
             AC_SRC_ALPHA, AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION, CreateCompatibleDC,
-            CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, SelectObject,
+            CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, HBITMAP, HDC, SelectObject,
         },
         System::{
             Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize},
@@ -41,8 +42,8 @@ use windows::{
     core::{BOOL, HSTRING, PCWSTR, Result, w},
 };
 
-use super::{FieldDeed, FieldLook, HEIGHT, Looks, Room, find_room, picture};
-use crate::window_icon::paint_wide;
+use super::{FieldDeed, FieldLook, HEIGHT, IconPlace, Looks, Room, find_room, picture, still_icon};
+use crate::{assistant_icon, window_icon::paint_wide};
 
 type Does = Box<dyn Fn(FieldDeed) + Send>;
 
@@ -51,13 +52,11 @@ const ORDER: u32 = WM_APP;
 const MOVES: usize = 1;
 /// One picture of a movement, in milliseconds.
 const PICTURE: u32 = 15;
-/// The same while it only breathes, which nobody sees more often.
-const SLOWLY: u32 = 50;
+/// The same while only its icon moves, which is small.
+const SMALL: u32 = 30;
 /// How long it takes to appear, and to light up under the pointer.
 const APPEARS: f32 = 160.;
 const LIGHTS: f32 = 110.;
-/// It breathes this slowly while something goes on.
-const BREATH: f32 = 2400.;
 
 /// For the one that looks for room.
 enum Told {
@@ -81,11 +80,24 @@ struct Stand {
     top: i32,
     width: i32,
     height: i32,
-    /// Without the pointer over it, and with it.
+    /// Without the pointer over it, and with it. The icon comes on top.
     pictures: [RgbaImage; 2],
-    words: String,
-    is_busy: bool,
+    icon: Icon,
+    look: FieldLook,
+    is_dark: bool,
 }
+
+/// The assistant's icon and its glow.
+struct Icon {
+    place: IconPlace,
+    /// Row by row, as the window wants it.
+    pixels: Vec<Pixel>,
+    /// Draws it anew. Gone when it has come to rest, and never there if this computer can't.
+    alive: Option<spark::Pixels>,
+}
+
+/// Blue, green, red and opacity. The colors are multiplied with that.
+type Pixel = [u8; 4];
 
 impl Stand {
     fn is_at_the_same_place(&self, other: &Self) -> bool {
@@ -233,10 +245,11 @@ impl Finder {
         let height = ((HEIGHT * taskbar.scale).round() as i32).min(taskbar.height - 4).max(1);
         let area = (room.width as u32, height as u32);
         let paint = |is_lit| {
-            let svg = picture(&self.look, area, taskbar.scale, taskbar.is_dark, is_lit)?;
+            let svg = picture(&self.look, area, taskbar.scale, taskbar.is_dark, is_lit);
             paint_wide(&svg, area, &self.painter)
         };
         let (Some(calm), Some(lit)) = (paint(false), paint(true)) else { return };
+        let Some(icon) = Icon::at(IconPlace::on(area, taskbar.scale), &self.painter) else { return };
         self.order(Order::Stand(Stand {
             taskbar: taskbar.window,
             left: room.left,
@@ -244,8 +257,9 @@ impl Finder {
             width: room.width,
             height,
             pictures: [calm, lit],
-            words: self.look.words.clone(),
-            is_busy: self.look.is_busy,
+            icon,
+            look: self.look.clone(),
+            is_dark: taskbar.is_dark,
         }));
         self.drawn = Some(new);
     }
@@ -255,6 +269,23 @@ impl Finder {
             // SAFETY: only leaves a message for a window of ours.
             let _ = unsafe { PostMessageW(Some(window(self.owner)), ORDER, WPARAM(0), LPARAM(0)) };
         }
+    }
+}
+
+impl Icon {
+    /// This takes a moment, so the thread with the windows gets it when it is done.
+    fn at(place: IconPlace, painter: &SvgRenderer) -> Option<Self> {
+        let alive = spark::Pixels::new(place.side)
+            .inspect_err(|error| tracing::warn!(%error, "the icon on the taskbar can't move"))
+            .ok();
+        let pixels = match alive {
+            Some(_) => Vec::new(),
+            None => {
+                let still = paint_wide(&still_icon(place)?, (place.side, place.side), painter)?;
+                still.pixels().map(multiplied).map(|parts| parts.map(|part| part.round() as u8)).collect()
+            }
+        };
+        Some(Self { place, pixels, alive })
     }
 }
 
@@ -356,13 +387,17 @@ struct Here {
     /// What is in view, and what comes after it has faded out.
     stand: Option<Stand>,
     next: Option<Stand>,
+    canvas: Option<Canvas>,
+    /// The lights of the icon. They go on with what they do wherever the field stands.
+    spark: Option<Spark>,
     /// Both from 0 to 1, and where they go.
     shown: (f32, f32),
     light: (f32, f32),
-    /// When it was drawn last, and since when it is busy.
+    /// When it was drawn last.
     drawn: Instant,
-    busy: Option<Instant>,
     moves: bool,
+    /// Whether Windows is set to show animations.
+    may_move: bool,
     /// Until the next picture, in milliseconds.
     pace: u32,
     /// Since when somebody presses it.
@@ -383,11 +418,13 @@ impl Here {
             field: None,
             stand: None,
             next: None,
+            canvas: None,
+            spark: None,
             shown: (0., 0.),
             light: (0., 0.),
             drawn: Instant::now(),
-            busy: None,
             moves: false,
+            may_move: true,
             pace: 0,
             pressed: None,
             new_taskbar: 0,
@@ -444,9 +481,15 @@ impl Here {
             let flags = SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_ASYNCWINDOWPOS;
             let _ = SetWindowPos(field, Some(HWND_TOP), new.left, new.top, new.width, new.height, flags);
             // For those who have the screen read to them.
-            let _ = SetWindowTextW(field, &HSTRING::from(&new.words));
+            let _ = SetWindowTextW(field, &HSTRING::from(&new.look.words));
         }
-        self.busy = new.is_busy.then(|| self.busy.unwrap_or_else(Instant::now));
+        let look = assistant_icon::look(new.is_dark, new.look.is_still || !crate::system::wants_motion());
+        let spark = self.spark.get_or_insert_with(|| Spark::new(look));
+        spark.look(look);
+        spark.turn_to(new.look.mood);
+        self.canvas = Canvas::new(new.width, new.height)
+            .inspect_err(|error| tracing::warn!(%error, "the field on the taskbar can't be drawn"))
+            .ok();
         (self.stand, self.next, self.shown.1) = (Some(new), None, 1.);
         self.draw();
     }
@@ -454,6 +497,7 @@ impl Here {
     fn begin_to_move(&mut self) {
         if !mem::replace(&mut self.moves, true) {
             self.drawn = Instant::now();
+            self.may_move = crate::system::wants_motion();
             self.pace = 0;
         }
         if self.pace != PICTURE {
@@ -471,9 +515,8 @@ impl Here {
     fn step(&mut self) {
         let passed = self.drawn.elapsed().as_secs_f32() * 1000.;
         self.drawn = Instant::now();
-        let may_move = crate::system::wants_motion();
         let go = |(now, to): (f32, f32), long: f32| {
-            let step = if may_move { passed / long } else { 1. };
+            let step = if self.may_move { passed / long } else { 1. };
             (if to > now { (now + step).min(to) } else { (now - step).max(to) }, to)
         };
         self.shown = go(self.shown, APPEARS);
@@ -486,10 +529,10 @@ impl Here {
         }
         self.draw();
         let is_done = self.shown.0 == self.shown.1 && self.light.0 == self.light.1;
-        let breathes = self.busy.is_some() && may_move && self.stand.is_some();
+        let is_alive = self.stand.as_ref().is_some_and(|stand| stand.icon.alive.is_some());
         let pace = match () {
             () if !is_done => PICTURE,
-            () if breathes => SLOWLY,
+            () if is_alive => SMALL,
             () => {
                 self.moves = false;
                 // SAFETY: the timer of a window of this thread.
@@ -503,21 +546,32 @@ impl Here {
     }
 
     fn hide(&mut self) {
-        self.stand = None;
+        (self.stand, self.canvas) = (None, None);
         if let Some(field) = self.field {
             // SAFETY: a window of this thread, or none any more.
             let _ = unsafe { ShowWindowAsync(field, SW_HIDE) };
         }
     }
 
-    fn draw(&self) {
-        let (Some(field), Some(stand)) = (self.field, &self.stand) else { return };
-        let breath = self.busy.map_or(0., |since| {
-            let turn = since.elapsed().as_secs_f32() * 1000. / BREATH * std::f32::consts::TAU;
-            (1. - turn.cos()) * 0.5
-        });
-        let light = self.light.0.max(breath);
-        if let Err(error) = paint_window(field, &stand.pictures, light, self.shown.0) {
+    fn draw(&mut self) {
+        let (Some(field), Some(stand), Some(canvas), Some(spark)) =
+            (self.field, &mut self.stand, &mut self.canvas, &mut self.spark)
+        else {
+            return;
+        };
+        let has_moved = stand.icon.alive.is_some();
+        if let Some(alive) = &mut stand.icon.alive {
+            // Before it is drawn, so that the last picture shows it at rest.
+            let is_moving = spark.is_moving();
+            if let Err(error) = alive.draw(spark, &mut stand.icon.pixels) {
+                tracing::debug!(%error, "the icon on the taskbar could not be drawn");
+            }
+            if !is_moving {
+                stand.icon.alive = None;
+            }
+        }
+        let new = canvas.paint(stand, self.light.0, has_moved);
+        if let Err(error) = canvas.show(field, self.shown.0, new) {
             tracing::debug!(%error, "the field on the taskbar could not be drawn");
         }
     }
@@ -729,60 +783,116 @@ fn ask(owner: HWND, entries: &[String]) -> Option<usize> {
     }
 }
 
-/// Puts a mixture of both pictures into the window, as it wants it: blue, green and red multiplied by the opacity.
-fn paint_window(window: HWND, [calm, lit]: &[RgbaImage; 2], light: f32, shown: f32) -> Result<()> {
-    let (width, height) = calm.dimensions();
-    let about = BITMAPINFO {
-        bmiHeader: BITMAPINFOHEADER {
-            biSize: mem::size_of::<BITMAPINFOHEADER>() as u32,
-            biWidth: width as i32,
-            // From the top.
-            biHeight: -(height as i32),
-            biPlanes: 1,
-            biBitCount: 32,
-            biCompression: BI_RGB.0,
+/// What the window shows. It stays, so that only what is new has to be painted.
+struct Canvas {
+    context: HDC,
+    picture: HBITMAP,
+    pixels: *mut Pixel,
+    width: i32,
+    height: i32,
+    /// How much light it was painted with.
+    light: Option<f32>,
+}
+
+impl Canvas {
+    fn new(width: i32, height: i32) -> Result<Self> {
+        let about = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: width,
+                // From the top.
+                biHeight: -height,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
             ..Default::default()
-        },
-        ..Default::default()
-    };
-    // SAFETY: everything that is made here is taken away here, and Windows gives as many bytes as were asked for.
-    unsafe {
-        let mut bytes = std::ptr::null_mut();
-        let picture = CreateDIBSection(None, &about, DIB_RGB_COLORS, &mut bytes, None, 0)?;
-        let into = std::slice::from_raw_parts_mut(bytes.cast::<[u8; 4]>(), (width * height) as usize);
-        for ((into, calm), lit) in into.iter_mut().zip(calm.pixels()).zip(lit.pixels()) {
-            let part = |at: usize| {
-                let of = |pixel: &image::Rgba<u8>| {
-                    let opacity = f32::from(pixel[3]);
-                    if at == 3 { opacity } else { f32::from(pixel[at]) * opacity / 255. }
-                };
-                (of(calm) + (of(lit) - of(calm)) * light).round() as u8
-            };
-            *into = [part(2), part(1), part(0), part(3)];
+        };
+        // SAFETY: Windows reads the description during the call, and what is made here is taken away with the canvas.
+        unsafe {
+            let mut pixels = std::ptr::null_mut();
+            let picture = CreateDIBSection(None, &about, DIB_RGB_COLORS, &mut pixels, None, 0)?;
+            let context = CreateCompatibleDC(None);
+            SelectObject(context, picture.into());
+            Ok(Self { context, picture, pixels: pixels.cast(), width, height, light: None })
         }
-        let canvas = CreateCompatibleDC(None);
-        let before = SelectObject(canvas, picture.into());
+    }
+
+    /// Paints a mixture of both pictures, and the icon over it. Says what of it is new.
+    fn paint(&mut self, stand: &Stand, light: f32, has_moved: bool) -> Option<RECT> {
+        let Icon { place: IconPlace { left, top, side }, pixels: icon, .. } = &stand.icon;
+        let (left, top, side) = (*left, *top, *side as i32);
+        let whole = RECT { left: 0, top: 0, right: self.width, bottom: self.height };
+        let small = RECT {
+            left: left.max(0),
+            top: top.max(0),
+            right: (left + side).min(self.width),
+            bottom: (top + side).min(self.height),
+        };
+        let new = if self.light.replace(light) != Some(light) { whole } else { small };
+        if new == small && !has_moved {
+            return None;
+        }
+        let [calm, lit] = &stand.pictures;
+        // SAFETY: Windows gave as many as were asked for. Nobody else has them, and the one that shows them is this thread.
+        let pixels = unsafe { std::slice::from_raw_parts_mut(self.pixels, (self.width * self.height) as usize) };
+        for y in new.top..new.bottom {
+            for x in new.left..new.right {
+                let [calm, lit] = [calm, lit].map(|picture| multiplied(picture.get_pixel(x as u32, y as u32)));
+                let is_in = |at: i32, from: i32| (from..from + side).contains(&at);
+                let icon = if is_in(x, left) && is_in(y, top) {
+                    icon.get(((y - top) * side + x - left) as usize).copied().unwrap_or_default()
+                } else {
+                    Pixel::default()
+                };
+                let behind = 1. - f32::from(icon[3]) / 255.;
+                pixels[(y * self.width + x) as usize] = std::array::from_fn(|part| {
+                    let under = calm[part] + (lit[part] - calm[part]) * light;
+                    (under * behind + f32::from(icon[part])).round() as u8
+                });
+            }
+        }
+        Some(new)
+    }
+
+    /// Puts it into the window. `new` is what the window does not have yet.
+    fn show(&self, window: HWND, shown: f32, new: Option<RECT>) -> Result<()> {
         let blend = BLENDFUNCTION {
             BlendOp: AC_SRC_OVER as u8,
             BlendFlags: 0,
             SourceConstantAlpha: (shown * 255.).round() as u8,
             AlphaFormat: AC_SRC_ALPHA as u8,
         };
-        let (size, from) = (SIZE { cx: width as i32, cy: height as i32 }, POINT::default());
-        let drawn = UpdateLayeredWindow(
-            window,
-            None,
-            None,
-            Some(&size),
-            Some(canvas),
-            Some(&from),
-            COLORREF(0),
-            Some(&blend),
-            ULW_ALPHA,
-        );
-        SelectObject(canvas, before);
-        let _ = DeleteDC(canvas);
-        let _ = DeleteObject(picture.into());
-        drawn
+        let (size, from) = (SIZE { cx: self.width, cy: self.height }, POINT::default());
+        let new = new.unwrap_or_default();
+        let about = UPDATELAYEREDWINDOWINFO {
+            cbSize: mem::size_of::<UPDATELAYEREDWINDOWINFO>() as u32,
+            psize: &size,
+            hdcSrc: self.context,
+            pptSrc: &from,
+            pblend: &blend,
+            dwFlags: ULW_ALPHA,
+            prcDirty: &new,
+            ..Default::default()
+        };
+        // SAFETY: everything it points to is there until the call is over.
+        unsafe { UpdateLayeredWindowIndirect(window, &about).ok() }
     }
+}
+
+impl Drop for Canvas {
+    fn drop(&mut self) {
+        // SAFETY: both were made with this, and nobody else has them.
+        unsafe {
+            let _ = DeleteDC(self.context);
+            let _ = DeleteObject(self.picture.into());
+        }
+    }
+}
+
+/// The parts of a [`Pixel`].
+fn multiplied(&image::Rgba([red, green, blue, opacity]): &image::Rgba<u8>) -> [f32; 4] {
+    let part = |color: u8| f32::from(color) * f32::from(opacity) / 255.;
+    [part(blue), part(green), part(red), f32::from(opacity)]
 }

@@ -328,7 +328,7 @@ fn list(thing: &Thing, known: &Known) -> Option<Uuid> {
         false => chosen(thing, known).map_or(without, |calendar| calendar.audience),
     };
     let of = |audience| {
-        known.lists.iter().find(|list| list.kind == ListKind::Tasks && list.seen_by == audience).map(|list| list.id)
+        known.lists.iter().find(|list| list.kind == ListKind::Tasks && list.audience == audience).map(|list| list.id)
     };
     of(audience).or_else(|| of(Audience::Private))
 }
@@ -372,12 +372,8 @@ mod tests {
                 content: CalendarContent::Events,
             },
         };
-        let list = |name: &str, seen_by| TaskList {
-            id: Uuid::new_v4(),
-            name: name.into(),
-            kind: ListKind::Tasks,
-            seen_by,
-        };
+        let list =
+            |name: &str, audience| TaskList { id: Uuid::new_v4(), name: name.into(), kind: ListKind::Tasks, audience };
         Known {
             today: date(2027, 1, 6),
             time_zone: "Europe/Oslo".into(),

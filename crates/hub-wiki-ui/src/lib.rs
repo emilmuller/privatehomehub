@@ -1,20 +1,26 @@
 //! The wiki: what the family and each person know, on pages whose every line says where it is known from.
 //!
-//! [`page`] has the list of all pages, and beside it one of these: the [`overview`], the [`memories`], a page to read
-//! ([`reading`]) or a page to write ([`editor`]). [`blocks`] makes something to draw of the lines of a page, and
-//! [`source`] opens what they are known from, and [`sign`] is the picture that a page is known by. What can be done with a page is in [`deeds`].
+//! [`page`] has the list of all pages, and beside it one of these: the [`overview`], the [`memories`], the
+//! [`instructions`], a page to read
+//! ([`whole`]) or a page to write ([`editor`]). What several audiences have written about the same is one page here, as
+//! [`subject`] says, and [`reading`] is one of its parts. [`blocks`] makes something to draw of the lines of a page,
+//! [`source`] opens what they are known from, and [`sign`] is the picture that a page is known by. What can be done with a
+//! page is in [`deeds`].
 
 mod blocks;
 mod change;
 mod deeds;
 mod editor;
+mod instructions;
 mod memories;
 mod overview;
 mod page;
 mod reading;
 mod sign;
 mod source;
+mod subject;
 mod tree;
+mod whole;
 mod words;
 
 use std::rc::Rc;
@@ -24,6 +30,7 @@ use hub_app::{Go, Reference, Section, Thing, show};
 use hub_client::protocol::Audience;
 use hub_ui::Icon;
 
+pub use instructions::Instructions;
 use page::{Here, WikiPages};
 use uuid::Uuid;
 

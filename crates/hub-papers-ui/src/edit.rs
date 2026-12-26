@@ -87,7 +87,7 @@ impl EventForm {
                 Audience::Home => calendar.details.name.clone(),
                 audience => format!("{} ({})", calendar.details.name, seen_by(audience, cx)),
             };
-            Picked::from(name).color(Tint::of(&calendar.details.color, &style).solid)
+            Picked::from(name).color(Tint::of(&calendar.details.color, &style).plain)
         });
         let options: Vec<_> = options.collect();
         let ids: Vec<_> = own.iter().map(|calendar| calendar.id).collect();

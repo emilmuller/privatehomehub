@@ -2,19 +2,16 @@ use std::rc::Rc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnimationExt, AnyElement, App, Bounds, ClickEvent, Context, CursorStyle, ElementId, Entity, Hsla, Pixels, Point,
-    Role, Size, SpringAnimation, SpringConfig, Window, black, div, linear_color_stop, linear_gradient, px,
-    transparent_black, white,
+    AnyElement, App, Bounds, ClickEvent, Context, CursorStyle, ElementId, Entity, Hsla, Pixels, Point, Role, Size,
+    Window, black, div, linear_color_stop, linear_gradient, px, transparent_black, white,
 };
 use hub_app::seen_by_icon;
 use hub_client::protocol::{Audience, WallPhoto};
-use hub_ui::{ActiveStyle, Alone, Does, Icon, StyledText, alone, choose_button, motion::mix, ring_inside};
+use hub_ui::{ActiveStyle, Alone, Does, Icon, StyledText, alone, choose_button, ring_inside};
 
 use crate::{cover, pictures::Pictures};
 
 pub const RADIUS: Pixels = px(4.);
-/// Quick, and without swinging.
-const LIFT: SpringConfig = SpringConfig::new(420., 36., 1.);
 
 /// What a photo on the wall is up to.
 #[derive(Clone, Copy, PartialEq, Default)]
@@ -65,7 +62,7 @@ pub fn plain_tile(
         .on_click(move |_, window, cx| open(window, cx))
 }
 
-/// A photo that comes a little closer under the pointer. It does so on its own, because there are many beside it.
+/// A photo that shows more under the pointer. It's drawn on its own, because there are many beside it.
 #[derive(PartialEq)]
 struct Lifted {
     photo: WallPhoto,
@@ -130,33 +127,23 @@ impl Lifted {
                     cx.notify();
                 })
             })
-            .child(div().absolute().inset_0().with_spring(
-                "chosen",
-                SpringAnimation::new(LIFT).to(f32::from(being.chosen)),
-                move |this, chosen| {
-                    let inset = px(10. * chosen.clamp(0., 1.));
-                    this.when(chosen > 0.01, |this| {
-                        this.rounded(RADIUS).bg(Hsla { a: 0.22 * chosen.min(1.), ..accent })
-                    })
-                    .child(div().absolute().inset(inset).with_spring(
-                        "lift",
-                        SpringAnimation::new(LIFT).to(f32::from(is_hovered)),
-                        move |this, lift| this.child(Inside { photo, pictures, lift }),
-                    ))
-                },
-            ))
+            .when(being.chosen, |this| this.child(div().absolute().inset_0().rounded(RADIUS).bg(accent.opacity(0.22))))
+            .child(div().absolute().inset(px(if being.chosen { 10. } else { 0. })).child(Inside {
+                photo,
+                pictures,
+                is_hovered,
+            }))
             .when(being.at, |this| this.child(ring_inside(RADIUS, cx)))
             .children(choose)
             .into_any_element()
     }
 }
 
-/// Drawn last, so that it can use the value of the spring.
 #[derive(IntoElement)]
 struct Inside {
     photo: WallPhoto,
     pictures: Entity<Pictures>,
-    lift: f32,
+    is_hovered: bool,
 }
 
 impl RenderOnce for Inside {
@@ -179,22 +166,15 @@ impl RenderOnce for Inside {
         };
         div()
             .size_full()
-            .child(cover::photo(&self.photo, false, RADIUS, mix(1., 1.045, self.lift), &self.pictures, window, cx))
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .right_0()
-                    .h(px(64.))
-                    .rounded_t(RADIUS)
-                    .opacity(self.lift.clamp(0., 1.))
-                    .bg(linear_gradient(
-                        180.,
-                        linear_color_stop(Hsla { a: 0.42, ..black() }, 0.),
-                        linear_color_stop(transparent_black(), 1.),
-                    )),
-            )
+            .child(cover::photo(&self.photo, false, RADIUS, &self.pictures, window, cx))
+            // What is written at the top has to stand out.
+            .children(self.is_hovered.then(|| {
+                div().absolute().top_0().left_0().right_0().h(px(64.)).rounded_t(RADIUS).bg(linear_gradient(
+                    180.,
+                    linear_color_stop(Hsla { a: 0.42, ..black() }, 0.),
+                    linear_color_stop(transparent_black(), 1.),
+                ))
+            }))
             .child(
                 div()
                     .absolute()

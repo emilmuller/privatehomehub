@@ -14,15 +14,21 @@ use gpui_kit::{
     SharedString, Task, Window, actions, canvas, div, px,
 };
 use hub_app::{
-    Account, Loaded, add_to_do, can_undo, failure, go_to_and, gone, keep_in, on_any_change, on_change, online,
-    own_folder,
+    Account, Loaded, add_to_do, can_undo, did_not_work, failure, go_to_and, gone, keep_in, on_any_change, on_change,
+    online, own_folder,
 };
-use hub_client::protocol::{Person, calendar::*, colors::GRAY, to_dos::Source, weather::Forecast};
+use hub_client::protocol::{
+    Audience, Person,
+    calendar::*,
+    colors::{self, GRAY},
+    to_dos::Source,
+    weather::Forecast,
+};
 use hub_files_ui::Shelf;
 use hub_ui::{
     ActiveStyle, AfterClick, Button, Icon, Menu, Notice, Picked, Picture, Segmented, Tone, Toolbar, Tools, apart,
-    daylight::Days, list_folds, list_room, menu, motion::Slides, open_menu, page_width, region, screen, smooth,
-    status_bar, wide, with_list,
+    daylight::Days, list_folds, list_room, menu, open_menu, page_width, region, screen, smooth, status_bar, wide,
+    with_list,
 };
 use jiff::{
     ToSpan, ZonedDateTime,
@@ -179,8 +185,8 @@ pub struct CalendarPage {
     pub not_moved: Option<SharedString>,
     /// Goes up with every request, so that a late answer never replaces a newer one.
     pub asked: u64,
-    /// Where the view came from last, and how many times it moved.
-    moved: (f32, usize),
+    /// How many times somebody went to other days or to another view of them.
+    turned: usize,
     /// Waits a moment, because news come in groups.
     _clock: Task<()>,
 }
@@ -245,6 +251,41 @@ pub fn show(occurrence: Occurrence, cx: &mut App) {
 /// Opens the form for a new event, with this in it already.
 pub fn fill_in(details: EventDetails, cx: &mut App) {
     show_wanted(details.when.start().date(), Wanted::Edit(Box::new(details)), cx);
+}
+
+/// Opens the form for a new event that a group sees. If the group has no calendar yet, it gets one with its name.
+pub fn new_event_for(audience: Audience, name: String, cx: &mut App) {
+    let session = Account::session(cx);
+    let found = online(cx, async move {
+        let all = session.calendars().await?;
+        let is_theirs = |calendar: &&Calendar| calendar.audience == audience && calendar.details.content.can_change();
+        if let Some(calendar) = all.iter().find(is_theirs) {
+            return Ok(calendar.id);
+        }
+        let details = CalendarDetails {
+            name,
+            description: String::new(),
+            color: colors::free(all.iter().map(|calendar| calendar.details.color.as_str())).into(),
+            icon: None,
+            people: Vec::new(),
+            content: CalendarContent::Events,
+        };
+        Ok::<_, hub_client::Error>(session.add_calendar(&NewCalendar { audience, details }).await?.id)
+    });
+    cx.spawn(async move |cx| {
+        let found = found.await;
+        cx.update(|cx| match found {
+            Ok(calendar) => {
+                let now = ZonedDateTime::now();
+                let start = now.date().at((now.hour() + 1).min(23), 0, 0, 0);
+                let end = start.saturating_add(1.hour());
+                let when = When::Times { start, end, time_zone: hub_client::time_zone(), end_time_zone: None };
+                fill_in(crate::editor::empty(calendar, when), cx);
+            }
+            Err(error) => did_not_work("Couldn't add an event.", &error, cx),
+        });
+    })
+    .detach();
 }
 
 /// Goes to a day in the calendar.
@@ -347,7 +388,7 @@ impl CalendarPage {
             problems: HashMap::new(),
             not_moved: None,
             asked: 0,
-            moved: (0., 0),
+            turned: 0,
             _clock: clock,
         };
         page.load_calendars(cx);
@@ -558,11 +599,10 @@ impl CalendarPage {
 
     pub fn go(&mut self, day: Date, cx: &mut Context<Self>) {
         let before = self.range();
-        let direction = if day < self.day { -1. } else { 1. };
         self.day = day;
         self.small = day.first_of_month();
         if self.range() != before {
-            self.moved = (direction, self.moved.1 + 1);
+            self.turned += 1;
             self.load(cx);
         }
         cx.notify();
@@ -581,7 +621,7 @@ impl CalendarPage {
     pub fn show(&mut self, view: View, cx: &mut Context<Self>) {
         if self.view != view {
             self.view = view;
-            self.moved = (0., self.moved.1 + 1);
+            self.turned += 1;
             self.keep(cx);
             self.load(cx);
             cx.notify();
@@ -919,7 +959,7 @@ impl CalendarPage {
         }
         let label = if next.starts_at <= now { "Now" } else { "Next" };
         let words = format!("{label}: {}, {}", next.title, next::when(next, now, &self.zone));
-        Some((self.tints(cx).of(next, cx).solid, words))
+        Some((self.tints(cx).of(next, cx).plain, words))
     }
 
     fn days(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -956,6 +996,10 @@ impl Render for CalendarPage {
                 Some(Wanted::Occurrence(wanted)) => {
                     cx.defer_in(window, move |this, window, cx| this.open(&wanted, window, cx));
                 }
+                // It is in a calendar that somebody has only just made.
+                Some(Wanted::Edit(details)) if self.calendars.iter().all(|one| one.id != details.calendar) => {
+                    self.wanted = Some(Wanted::Edit(details));
+                }
                 Some(Wanted::New) => cx.defer_in(window, |this, window, cx| this.new_event_now(window, cx)),
                 Some(Wanted::Edit(details)) => {
                     cx.defer_in(window, move |this, window, cx| this.edit_new(*details, window, cx));
@@ -971,7 +1015,6 @@ impl Render for CalendarPage {
         // makes the window or the list beside them wider.
         self.room.set((f32::from(room), f32::from(window.viewport_size().height) - self.around.get()));
         let content = apart("days", (), window, cx, |this, (), window, cx| this.days(window, cx));
-        let (from, count) = self.moved;
         let side = crate::side::draw(window, cx);
         let toolbar = apart("toolbar", (folds || list > 0., folds, room), window, cx, |this, given, _, cx| {
             let (shows_list, folds, room) = *given;
@@ -1003,7 +1046,8 @@ impl Render for CalendarPage {
                     .relative()
                     .overflow_hidden()
                     .child(self.measure(cx))
-                    .child(div().size_full().child(content).slides(("view", count), from)),
+                    // Other days are there at once, and nothing glides from one of them to another.
+                    .child(div().id(("view", self.turned)).size_full().child(content)),
             )
             .child(self.status(cx));
         with_list(side, screen(toolbar, body, cx), AfterClick::Stays, window, cx)

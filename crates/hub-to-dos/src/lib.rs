@@ -300,7 +300,7 @@ impl ToDos {
         let mut all = vec![];
         for (audience, store) in self.all(asking).await? {
             let lists = unless_missing(store.lists().await)?.unwrap_or_default().into_iter();
-            let list = |store::List { id, name, kind }| TaskList { id, name, kind, seen_by: audience };
+            let list = |store::List { id, name, kind }| TaskList { id, name, kind, audience };
             all.extend(lists.map(list));
         }
         Ok(all)
@@ -340,7 +340,7 @@ impl ToDos {
         let origin = origin
             .map(|source| (source, Origin { thing: &source.thing, title: &source.title, found: None, due: None }));
         let (with_it, own) = match &origin {
-            Some((source, origin)) if source.seen_by == audience => (Some(origin), None),
+            Some((source, origin)) if source.audience == audience => (Some(origin), None),
             Some((_, origin)) if audience == Audience::Private => (Some(origin), None),
             origin => (None, origin.as_ref().map(|(_, origin)| origin)),
         };
@@ -383,13 +383,14 @@ impl ToDos {
         rows(&self.all(asking).await?, None).await
     }
 
-    /// Takes back what a person has [added](Self::add), as if it had never been there.
-    pub async fn take_back(&self, asking: Asking, id: Uuid) -> Result<()> {
+    /// Takes back what a person has [added](Self::add), as if it had never been there. Returns whether it still was.
+    pub async fn take_back(&self, asking: Asking, id: Uuid) -> Result<bool> {
+        let mut was_there = false;
         for (_, store) in self.all(asking).await? {
-            unless_missing(store.remove(&[id]).await)?;
+            was_there |= unless_missing(store.remove(&[id]).await)?.unwrap_or_default();
             store.forget(&[id]).await?;
         }
-        Ok(())
+        Ok(was_there)
     }
 
     /// Nobody can open this any more, such as a letter that somebody has removed. The tasks stay.
@@ -425,7 +426,7 @@ async fn rows(all: &[(Audience, Store)], ids: Option<&[Uuid]>) -> Result<Vec<Lis
             task,
             who,
             list,
-            seen_by: *audience,
+            audience: *audience,
             about: None,
             is_found: false,
         };

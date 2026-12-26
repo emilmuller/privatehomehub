@@ -22,7 +22,7 @@ use hub_chat_ui::{
     InChat, Moved, Transcript,
     bubble::{self, Side, WIDTH},
     days::between,
-    motion::{Held, appear, smooth},
+    motion::{Held, appear},
     written::Writings,
 };
 use hub_client::{
@@ -38,10 +38,10 @@ use hub_client::{
 };
 use hub_map_ui::MapView;
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Cheer, EmojiPicker, Icon, Link, OnGlass, PickedEmoji, StyledText, cheer, floats_below,
-    glass, high, messages,
-    motion::{Rise, pop},
-    pt, smooth as smooth_room,
+    ActiveStyle, Avatar, Button, Cheer, EmojiPicker, Icon, Link, Mood, OnGlass, PickedEmoji, StyledText, cheer,
+    floats_below, glass, high, messages,
+    motion::{Appears, Moves as _, USUAL, pop},
+    pt, smooth,
 };
 use jiff::ZonedDateTime;
 use uuid::Uuid;
@@ -51,6 +51,7 @@ use crate::{
     chats::Chats,
     composer::{About, Composer, Sent},
     faces::{cut_off, face, others, silence},
+    group::not_there,
     how_long::HowLong,
     places::Places,
     rows::{
@@ -462,7 +463,7 @@ impl Conversation {
         };
         let line = div().w_full().flex().justify_center().px(px(24.)).pt(px(gap));
         let block = div().w_full().max_w(px(WIDTH)).child(content);
-        line.when(is_last, |this| this.pb(px(18.))).child(appear(block, born, px(14.), window, cx)).into_any_element()
+        line.when(is_last, |this| this.pb(px(18.))).child(appear(block, born, window, cx)).into_any_element()
     }
 
     fn beginning(&self, cx: &Context<Self>) -> AnyElement {
@@ -557,13 +558,14 @@ impl Conversation {
                 .text_color(self.ai_color(message, cx))
                 .child(writer_of(message))
         });
-        let is_growing = message.number.is_none();
+        // It thinks and speaks while its answer grows.
+        let doing = transcript.read(cx).doing();
         // At the beginning, so that it stays where it is while the answer grows.
         let face = div()
             .flex_none()
             .w(FACE)
             .when(said.is_named, |this| this.pt(px(22.)))
-            .when(said.opens, |this| this.child(ai_face(id, message.home.as_deref(), FACE, is_growing, cx)));
+            .when(said.opens, |this| this.child(ai_face(id, message.home.as_deref(), FACE, doing, cx)));
         let words = div()
             .id(("answer-of", id))
             .relative()
@@ -621,22 +623,19 @@ impl Conversation {
         // On the side of the bubble, and what comes next makes room for them.
         let is_mine = message.is_mine;
         let below = |it: AnyElement| div().w_full().flex().when(is_mine, |this| this.justify_end()).child(it);
-        let reactions = smooth_room(("reactions", id)).children(reactions.map(below));
+        let reactions = smooth(("reactions", id)).children(reactions.map(below));
         let kept: Vec<_> = same_memos(kept).into_iter().map(|kept| self.kept(&kept, cx)).collect();
         let tasks: Vec<_> = if self.noted.contains_key(&message.id) {
             TasksOf::lines(&self.tasks, |one| message_of(one) == Some(message.id), cx)
         } else {
             Vec::new()
         };
-        let tasks = tasks.into_iter().enumerate().map(|(index, task)| {
-            div()
-                .max_w(bubble::widest(&style))
-                .px(px(16.))
-                .pt(px(6.))
-                .child(task)
-                .rise(("task", id.wrapping_add(index as u64)), 0)
+        let tasks = (!tasks.is_empty()).then(|| {
+            let tasks = tasks.into_iter().map(|task| div().pt(px(6.)).child(task));
+            let all = div().max_w(bubble::widest(&style)).px(px(16.)).flex().flex_col().children(tasks);
+            below(all.into_any_element())
         });
-        let tasks: Vec<_> = tasks.collect();
+        let tasks = smooth(("tasks", id)).children(tasks);
         let bubble = self.bubble(said, side, window, cx);
         let tools = self.tools(message, group.clone(), cx);
 
@@ -706,7 +705,7 @@ impl Conversation {
         let front = has_front.then(|| {
             div().flex_none().w(FACE).flex().flex_col().justify_end().when(said.closes, |this| {
                 this.child(match side {
-                    Side::Ai => ai_face(id, message.home.as_deref(), FACE, false, cx),
+                    Side::Ai => ai_face(id, message.home.as_deref(), FACE, Default::default(), cx),
                     _ => Avatar::new(message.name.clone()).of(message.person).size(FACE).into_any_element(),
                 })
             })
@@ -727,8 +726,8 @@ impl Conversation {
                     .map(|this| if is_mine { this.items_end() } else { this.items_start() })
                     .child(reactions)
                     .children(kept)
-                    .children(tasks)
-                    .child(smooth_room(("note", id)).children(note.map(|note| below(note.into_any_element())))),
+                    .child(tasks)
+                    .child(smooth(("note", id)).children(note.map(|note| below(note.into_any_element())))),
             )
             .into_any_element()
     }
@@ -1023,7 +1022,7 @@ impl Conversation {
                     Button::icon_only(("forget", id), Icon::Close, "Delete from memory").small().on_click(forget);
                 this.child(div().flex_none().opacity(0.).group_hover(group, |this| this.opacity(1.)).child(button))
             })
-            .rise(("kept", id), 0)
+            .appears(("kept", id))
             .into_any_element()
     }
 
@@ -1041,7 +1040,7 @@ impl Conversation {
             thing: Thing::new(ThingKind::Conversation, format!("{}@{}", self.id, message.id)),
             title: chat.title.clone(),
             // The chat has its own members, and none of the lists has exactly the same.
-            seen_by: Audience::Private,
+            audience: Audience::Private,
         };
         add_to_do(source, words, window, cx);
     }
@@ -1057,7 +1056,7 @@ impl Conversation {
             [] => String::new(),
         };
         let front = match writers {
-            [writer] if writer.is_ai => ai_face(0, writer.home.as_deref(), FACE, true, cx),
+            [writer] if writer.is_ai => ai_face(0, writer.home.as_deref(), FACE, (Mood::Thinking, 0), cx),
             writers => {
                 let writer = writers.iter().find(|writer| !writer.is_ai);
                 let name = writer.map(|writer| writer.name.clone()).unwrap_or_default();
@@ -1198,7 +1197,7 @@ impl Conversation {
                 None => this.child(bar).when(!only_emoji, |this| this.child(menu)),
             })
             .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_popup(cx)))
-            .rise(("popup", number(message.id)), 0);
+            .appears(("popup", number(message.id)));
         // One's own messages are at the right edge, so theirs opens to the left.
         let anchor = if message.is_mine { gpui_kit::Anchor::TopRight } else { gpui_kit::Anchor::TopLeft };
         let _ = window;
@@ -1298,11 +1297,13 @@ impl Render for Conversation {
         };
         let requests =
             self.chat.as_deref().filter(|_| ended.is_none()).map_or_else(Vec::new, |chat| requests(chat, cx));
+        let not_there = self.chat.as_deref().filter(|_| ended.is_none()).and_then(|chat| not_there(chat, cx));
+        let not_there = not_there.map(|words| div().pb(px(10.)).child(words));
         let silence = self.chat.as_deref().filter(|_| ended.is_none()).and_then(silence);
         if let Some(words) = &silence {
             self.silence = words.clone().into();
         }
-        let shown = transition("silence", if silence.is_some() { 1.0_f32 } else { 0. }, smooth(), window, cx);
+        let shown = transition("silence", if silence.is_some() { 1.0_f32 } else { 0. }, USUAL.transition(), window, cx);
         let silence = (shown > 0.).then(|| {
             div().w_full().h(px(26.) * shown).overflow_hidden().opacity(shown).child(
                 div()
@@ -1350,7 +1351,7 @@ impl Render for Conversation {
             .pb(px(16.))
             .children(trouble.map(|trouble| inside().occlude().child(trouble)))
             .children(photo_trouble.map(|trouble| inside().occlude().child(trouble)))
-            .child(inside().children(requests).children(silence).child(bottom));
+            .child(inside().children(requests).children(not_there).children(silence).child(bottom));
         let (glow, line) = (c.selected, c.selected_border);
         div()
             .id("conversation")

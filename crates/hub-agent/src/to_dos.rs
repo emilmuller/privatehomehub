@@ -145,7 +145,10 @@ pub async fn look_over(account: &Account, chat: &Chat, lines: &[Line]) -> anyhow
     }
     for one in over.into_iter().filter_map(|place| known.get(place)) {
         to_dos.tick(one.asking(), one.id, true).await?;
-        sqlx::query("update asked_in_chats set is_over = true where id = $1").bind(one.id).execute(&account.books.pool).await?;
+        sqlx::query("update asked_in_chats set is_over = true where id = $1")
+            .bind(one.id)
+            .execute(&account.books.pool)
+            .await?;
     }
     Ok(())
 }
@@ -164,10 +167,11 @@ pub async fn lose(account: &Account, messages: &[Uuid]) -> anyhow::Result<()> {
 }
 
 async fn known(account: &Account) -> sqlx::Result<Vec<Known>> {
-    let mut known: Vec<Known> = sqlx::query_as("select * from asked_in_chats where not is_over order by found_at desc limit $1")
-        .bind(KNOWN)
-        .fetch_all(&account.books.pool)
-        .await?;
+    let mut known: Vec<Known> =
+        sqlx::query_as("select * from asked_in_chats where not is_over order by found_at desc limit $1")
+            .bind(KNOWN)
+            .fetch_all(&account.books.pool)
+            .await?;
     known.reverse();
     Ok(known)
 }
@@ -322,6 +326,7 @@ mod tests {
             people,
             others: vec![],
             is_whole_home: true,
+            group: None,
         }
     }
 

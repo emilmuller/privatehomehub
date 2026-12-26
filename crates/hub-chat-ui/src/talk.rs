@@ -13,12 +13,14 @@ use hub_client::protocol::{
     activity::Sent,
     ai::{
         self as protocol, AiEvent, AiPart, AnswerPart, Call, ChatAnswer, ChatStep, Computer, Content, Conversation,
-        ConversationDetails, ConversationKind, ConversationState, Draft, Entry, EntryBody, Made, Queued, WaitsFor,
+        ConversationDetails, ConversationKind, ConversationState, Draft, Entry, EntryBody, Made, Queued, SAID_NO,
+        STOPPED, WaitsFor,
         computer::{ChangeKind, CommandState, FileChange, Picture, RunningCommand},
         record::{Did, Record, WebPage},
     },
     screens::Look,
 };
+use hub_ui::Mood;
 use jiff::Timestamp;
 use serde_json::Value;
 use uuid::Uuid;
@@ -320,6 +322,7 @@ pub enum StepKind {
     Devices,
     Plugins,
     Projects,
+    ToDos,
     #[default]
     Other,
 }
@@ -330,6 +333,21 @@ pub enum StepState {
     #[default]
     Done,
     Failed,
+    /// Somebody did not allow it.
+    Declined,
+    Stopped,
+}
+
+impl StepState {
+    /// How it went, if it did not do what it was for.
+    pub fn problem(self) -> Option<&'static str> {
+        match self {
+            Self::Running | Self::Done => None,
+            Self::Failed => Some("Failed"),
+            Self::Declined => Some("Not allowed"),
+            Self::Stopped => Some("Stopped"),
+        }
+    }
 }
 
 impl Step {
@@ -345,8 +363,9 @@ impl Step {
 
     pub fn words(&self) -> SharedString {
         match self.state {
-            StepState::Running => self.title.clone(),
-            StepState::Done | StepState::Failed => in_the_past(&self.title).map_or(self.title.clone(), Into::into),
+            StepState::Done => in_the_past(&self.title).map_or(self.title.clone(), Into::into),
+            // It did not do it.
+            _ => self.title.clone(),
         }
     }
 }
@@ -519,6 +538,17 @@ struct Came {
     record: Arc<Record>,
 }
 
+impl Came {
+    fn state(&self) -> StepState {
+        match &*self.output {
+            _ if !self.has_failed => StepState::Done,
+            output if output.starts_with(SAID_NO) => StepState::Declined,
+            STOPPED => StepState::Stopped,
+            _ => StepState::Failed,
+        }
+    }
+}
+
 /// What an event did to a conversation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Effect {
@@ -682,6 +712,23 @@ impl Talk {
         self.conversation.state == ConversationState::Working || !self.sending.is_empty()
     }
 
+    /// What it does right now, and how many letters of its answer there are.
+    pub fn doing(&self) -> (Mood, usize) {
+        let letters = self.draft.text.len();
+        // After its last word, the hub says in a moment that it is done.
+        let has_spoken = self.draft == Draft::default()
+            && self.sending.is_empty()
+            && matches!(self.pieces.iter().rfind(|piece| !matches!(piece, Piece::Made(..))), Some(Piece::Text(_)));
+        let mood = match self.is_working() {
+            true if has_spoken || !self.draft.text.trim().is_empty() => Mood::Speaking,
+            true => Mood::Thinking,
+            // It has asked something.
+            false if self.conversation.state == ConversationState::Waiting => Mood::Listening,
+            false => Mood::Resting,
+        };
+        (mood, letters)
+    }
+
     /// Shows what somebody wrote before the hub knows about it.
     pub fn sending(&mut self, content: &[Content]) {
         self.sending.push(Said { is_sending: true, ..said(content, None) });
@@ -814,7 +861,7 @@ impl Talk {
                 Piece::Text(text) => rows.answer(text.clone(), false),
                 Piece::Call { id, kind, title, input, given, built, shown } => {
                     let (came, state) = match self.results.get(id) {
-                        Some(came) => (came.clone(), if came.has_failed { StepState::Failed } else { StepState::Done }),
+                        Some(came) => (came.clone(), came.state()),
                         // The question itself is shown instead.
                         None if self.waiting().any(|call| call.call == *id) => continue,
                         // An interrupted call has no result.
@@ -980,6 +1027,14 @@ impl Talk {
             WaitsFor::Computer { .. } => false,
         };
         self.calls.iter().filter(move |call| call.waits_for.as_ref().is_some_and(is_for_people))
+    }
+}
+
+/// What the icon of the assistant shows while somebody has written so many letters to it. An answer goes first.
+pub fn listening((mood, letters): (Mood, usize), written: usize) -> (Mood, usize) {
+    match mood {
+        Mood::Resting | Mood::Listening if written > 0 => (Mood::Listening, written),
+        _ => (mood, letters),
     }
 }
 
@@ -1205,6 +1260,7 @@ impl StepKind {
             "use_devices" | "use_house" => Self::Devices,
             "look_at_plugins" | "save_plugin" | "use_plugin" => Self::Plugins,
             "save_project" => Self::Projects,
+            "use_to_dos" => Self::ToDos,
             "answer_invitation" | "unsubscribe" | "set_automatic_reply" => Self::Mail,
             _ if tool.contains("mail") => Self::Mail,
             _ if tool.contains("file") || tool.contains("command") => Self::Computer,
@@ -1255,6 +1311,7 @@ impl StepKind {
             Self::Devices => Icon::Named("smart-home"),
             Self::Plugins => Icon::Named("puzzle"),
             Self::Projects => Icon::Folder,
+            Self::ToDos => Icon::Named("chores"),
             Self::Other => Icon::Named("tools"),
         }
     }

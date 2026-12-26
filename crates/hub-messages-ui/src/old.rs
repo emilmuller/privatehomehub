@@ -17,7 +17,8 @@ use hub_chat_ui::{
 };
 use hub_client::{OldChat, OldMessage, protocol::chats::OLD_CHATS};
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Icon, Notice, StyledText, Sure, Tone, Toolbar, messages, progress_ring, pt, screen,
+    ActiveStyle, Avatar, Button, Icon, Notice, StyledText, Sure, Tone, Toolbar, emoji_face, messages, progress_ring,
+    pt, screen,
 };
 use jiff::{ZonedDateTime, civil::Date, tz::TimeZone};
 use uuid::Uuid;
@@ -25,7 +26,6 @@ use uuid::Uuid;
 use crate::{
     MESSAGES,
     conversation::{FACE, aside},
-    faces::emblem,
     rows::{SAME_BREATH, first_name, is_only_emoji, is_same_day},
     sent::Files,
 };
@@ -71,7 +71,7 @@ impl OldChats {
 
 pub fn old_face(chat: &OldChat, size: Pixels) -> AnyElement {
     match chat.is_group {
-        true => emblem("💬", &chat.title, size),
+        true => emoji_face("💬", &chat.title, size),
         false => Avatar::new(chat.title.clone()).size(size).into_any_element(),
     }
 }

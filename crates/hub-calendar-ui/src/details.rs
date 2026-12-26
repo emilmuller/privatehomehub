@@ -350,7 +350,7 @@ impl Details {
             lines.push(line(Icon::Named("chores"), content.into_any_element()));
         }
         if let Some(calendar) = self.known.calendars.iter().find(|calendar| calendar.id == o.calendar) {
-            let dot = div().size(px(10.)).rounded_full().bg(Tint::of(&calendar.details.color, &style).solid);
+            let dot = div().size(px(10.)).rounded_full().bg(Tint::of(&calendar.details.color, &style).plain);
             let name = calendar.details.name.clone();
             let who = match (&calendar.details.content, o.audience.unwrap_or(calendar.audience)) {
                 (CalendarContent::Shared { home, .. }, _) => format!("Shared by {}", OtherHomes::name(*home, cx)),
@@ -470,7 +470,7 @@ pub fn source_of(occurrence: &Occurrence, known: &Known) -> Option<Source> {
     Some(Source {
         thing: Thing::new(ThingKind::Event, format!("{event}{day}")),
         title: occurrence.title.clone(),
-        seen_by: occurrence.audience.unwrap_or(calendar.audience),
+        audience: occurrence.audience.unwrap_or(calendar.audience),
     })
 }
 

@@ -26,7 +26,7 @@ pub struct Listed {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub who: Vec<Uuid>,
     pub list: String,
-    pub seen_by: Audience,
+    pub audience: Audience,
     /// What it is about, for whoever asked for the tasks of a [`Thing`]. It can be a part of that, such as one message in a
     /// conversation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -42,7 +42,7 @@ pub struct TaskList {
     pub id: Uuid,
     pub name: String,
     pub kind: ListKind,
-    pub seen_by: Audience,
+    pub audience: Audience,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -59,7 +59,7 @@ pub struct Source {
     /// What people know it by, such as who sent the email or the name of the file.
     pub title: String,
     /// Who can open it. Others who see the task do not hear of it.
-    pub seen_by: Audience,
+    pub audience: Audience,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

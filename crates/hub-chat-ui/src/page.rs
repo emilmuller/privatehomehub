@@ -27,8 +27,10 @@ use hub_client::protocol::{
     projects::{Project, ProjectChange},
 };
 use hub_ui::{
-    ActiveStyle, AfterClick, Button, Icon, Kind, Notice, Tone, Toolbar, Turn, floats_below, list_room, on_page,
-    page_bounds, page_width, screen, smooth as smooth_box, stays_above, tools_height, wide, with_list,
+    ActiveStyle, AfterClick, AssistantLight, Button, Icon, Kind, Mood, Notice, Tone, Toolbar, Turn, floats_below,
+    list_room,
+    motion::{MOVES, Moves as _, USUAL},
+    on_page, page_bounds, page_width, screen, smooth as smooth_box, stays_above, tools_height, wide, with_list,
 };
 use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
@@ -42,10 +44,10 @@ use crate::{
     jobs::{self, Jobs},
     list::{self, List},
     model::ModelInUse,
-    motion::{quick, smooth},
     preview::Preview,
     project::{self, Folder},
     setup::{self, Setup},
+    start::GREETING,
     tasks::ShowChat,
     timeline::Timeline,
     transcript::{Transcript, message},
@@ -90,6 +92,10 @@ pub struct Page {
     in_view: Rc<Cell<InView>>,
     /// What somebody left here, while the chats are still on their way.
     left: Option<Left>,
+    /// How many letters are in the field, for the icon of the assistant.
+    pub(crate) written: usize,
+    /// That icon goes from the greeting to the end of the chat with the first words.
+    pub(crate) light: AssistantLight,
     subscriptions: Vec<Subscription>,
 }
 
@@ -156,10 +162,11 @@ impl Page {
 
     fn new(place: Place, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let assistant = Assistant::listening(cx);
-        let in_view = assistant.update(cx, |assistant, _| assistant.add_page(window.window_handle().window_id()));
+        let tab = InTab::here(window, cx);
+        let in_view = assistant.update(cx, |assistant, _| assistant.add_page(tab));
         let mut this = Self {
             place,
-            tab: InTab::here(window, cx),
+            tab,
             shown: Shown::Start(None),
             known: HashMap::new(),
             composer: None,
@@ -175,6 +182,8 @@ impl Page {
             trouble: None,
             in_view,
             left: None,
+            written: 0,
+            light: AssistantLight::new(cx),
             subscriptions: vec![
                 cx.subscribe(&assistant, |this, _, event: &AiEvent, cx| this.apply(event.clone(), cx)),
                 cx.subscribe(&assistant, |this, _, Trouble(words), cx| {
@@ -306,7 +315,9 @@ impl Page {
 
     fn turn_to(&mut self, transcript: Entity<Transcript>, cx: &mut Context<Self>) {
         let notes = self.notes_of(transcript.read(cx).id, cx);
-        let timeline = cx.new(|cx| Timeline::of(transcript.clone(), notes.clone(), cx));
+        // The small window has the icon of the assistant in its field.
+        let light = (self.place != Place::Panel).then(|| self.light.clone());
+        let timeline = cx.new(|cx| Timeline::of(transcript.clone(), notes.clone(), light, cx));
         if self.place == Place::Panel {
             // It is as high as what is in the chat.
             cx.observe(&timeline, |_, _, cx| cx.notify()).detach();
@@ -667,6 +678,7 @@ impl Page {
                         }
                     }
                 }));
+                self.subscriptions.push(cx.observe(&composer, Self::listen_to));
                 self.composer = Some(composer.clone());
                 composer.update(cx, |composer, cx| composer.focus(window, cx));
                 composer
@@ -682,8 +694,13 @@ impl Page {
             (Shown::Chat(_), _) => "Write a message".into(),
             _ => "Ask anything".into(),
         };
+        let icon = (self.place == Place::Panel).then(|| self.doing(cx));
         composer.update(cx, |composer, cx| {
             composer.stand_at(place, window, cx);
+            if composer.icon != icon {
+                composer.icon = icon;
+                cx.notify();
+            }
             let now = (&composer.computer, composer.is_working, composer.is_answering, &composer.invites);
             if now != (&computer, is_working, is_answering, &invites) {
                 (composer.computer, composer.is_working) = (computer, is_working);
@@ -692,6 +709,23 @@ impl Page {
             }
         });
         composer
+    }
+
+    /// What the assistant does in the chat that is open, for its icon.
+    pub(crate) fn doing(&self, cx: &App) -> (Mood, usize) {
+        self.open().map(|open| open.read(cx).doing()).unwrap_or_default()
+    }
+
+    /// The assistant listens to what somebody writes, so its icon hears every letter.
+    fn listen_to(&mut self, composer: Entity<Composer>, cx: &mut Context<Self>) {
+        let written = composer.read(cx).written(cx);
+        if let Shown::Chat(open) = &self.shown {
+            open.timeline.update(cx, |timeline, cx| timeline.hear(written, cx));
+        }
+        if self.written != written {
+            self.written = written;
+            cx.notify();
+        }
     }
 
     fn set_up(&mut self, cx: &mut Context<Self>) {
@@ -827,8 +861,8 @@ impl Page {
         let composer = self.composer(window, cx);
         let project = self.project(cx).filter(|_| matches!(self.shown, Shown::Start(_)));
         let is_start = matches!(self.shown, Shown::Start(_));
-        let rise = transition("rise", if is_start { 1.0_f32 } else { 0. }, smooth(), window, cx);
-        let calm = transition("calm", if is_start { 1.0_f32 } else { 0. }, quick(), window, cx);
+        let rise = transition("rise", if is_start { 1.0_f32 } else { 0. }, MOVES.transition(), window, cx);
+        let calm = transition("calm", if is_start { 1.0_f32 } else { 0. }, USUAL.transition(), window, cx);
         let height = page_bounds(window, cx).size.height.as_f32() - tools_height(window, cx).as_f32();
         // What stands over the field needs so much. A project has its chats under it, and they need more. A field that
         // says in which folder the AI works is higher.
@@ -841,13 +875,20 @@ impl Page {
             (_, Some(project)) => Top::Project(project.id),
             (_, None) => Top::Greeting,
         };
-        let top = Turn::to("top", top, window, cx).draw(|top| match top {
+        let top = Turn::to("top", top, window, cx);
+        let place = match top.shown() {
+            Top::Chat(timeline) => Some(Timeline::icon_of(timeline.entity_id())),
+            Top::Greeting => Some(GREETING.into()),
+            Top::Project(_) => None,
+        };
+        self.light.stand_at(place, cx);
+        let top = top.draw(|top| match top {
             Top::Chat(timeline) => timeline.clone().into_any_element(),
             Top::Project(id) => match self.assistant.read(cx).project(*id).cloned() {
                 Some(project) => stays_above(self.project_head(&project, window, cx)).into_any_element(),
                 None => div().into_any_element(),
             },
-            Top::Greeting => stays_above(self.greeting(cx)).into_any_element(),
+            Top::Greeting => stays_above(self.greeting(calm, (below - 16.) * (1. - rise), cx)).into_any_element(),
         });
         let bottom = (calm > 0.).then(|| match &project {
             Some(project) => self.project_chats(project, window, cx),

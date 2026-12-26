@@ -10,13 +10,11 @@ use std::{
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt, AnyWindowHandle, App, Bounds, Context, Div, Entity, Global, MouseButton, Pixels,
-    PlatformDisplay, Size, Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, div, point, px,
-    size,
+    AnyWindowHandle, App, Bounds, Context, Div, Entity, Global, MouseButton, Pixels, PlatformDisplay, Size, Window,
+    WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, div, point, px, size,
 };
 use hub_ui::{
-    ActiveStyle, FLOATING_SHADOW, StyledText, floating_sheet, glides, menu_layer,
-    motion::{PAGE, settle},
+    ActiveStyle, FLOATING_SHADOW, StyledText, closes_by_itself, floating_sheet, glides, menu_layer,
     remove_system_shadow, screen_in_use, see_through, window_options,
 };
 
@@ -100,6 +98,7 @@ pub fn toggle_at<V: Render + 'static>(
         let opening = gpui_kit::open_window(options, cx, move |window, cx| {
             remove_system_shadow(window);
             see_through(window, cx);
+            closes_by_itself(window, cx);
             cx.new(|cx| {
                 let was_active = Cell::new(false);
                 cx.observe_window_activation(window, move |_, window, cx| {
@@ -272,7 +271,6 @@ impl<V: Render> Render for Around<V> {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
         let kind = self.kind;
-        let from = px(if self.is_above { 8. } else { -8. });
         div()
             .size_full()
             .flex()
@@ -286,8 +284,5 @@ impl<V: Render> Render for Around<V> {
             .child(self.inside.clone())
             .children(menu_layer(window, cx))
             .child(glides())
-            .with_animation("comes-in", Animation::new(PAGE).with_easing(settle), move |this, t| {
-                this.opacity(t).relative().top(from * (1. - t))
-            })
     }
 }

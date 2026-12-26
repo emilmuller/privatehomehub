@@ -13,6 +13,8 @@ mod picture;
 mod shapes;
 mod words;
 
+pub(crate) use look::scheme;
+
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
@@ -32,7 +34,7 @@ use hub_client::protocol::{
     screens::Act,
 };
 use hub_design::{Scheme, Surface, Use};
-use hub_ui::{KeyboardFocus, motion::Rise};
+use hub_ui::{KeyboardFocus, motion::Appears};
 use jiff::Timestamp;
 use serde_json::Map;
 
@@ -125,7 +127,7 @@ pub fn draw(draw: &mut Draw<'_, '_, '_>, node: &Node, design: &str) -> AnyElemen
         .flex_col()
         .w_full()
         .child(drawn)
-        .rise(SharedString::from(format!("{design} rises")), 0)
+        .appears(SharedString::from(format!("{design} rises")))
         .into_any_element()
 }
 

@@ -247,8 +247,8 @@ impl MailPage {
             Kind::News => counts.news,
         };
         let names = words::KINDS.map(|kind| match count(kind) {
-            0 => SharedString::from(words::kind(kind)),
-            count => format!("{}  {count}", words::kind(kind)).into(),
+            0 => SharedString::from(kind.name()),
+            count => format!("{}  {count}", kind.name()).into(),
         });
         let at = words::KINDS.iter().position(|kind| Some(*kind) == here).unwrap_or(0);
         let this = cx.weak_entity();
