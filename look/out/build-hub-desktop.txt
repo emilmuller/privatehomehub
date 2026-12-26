@@ -1,0 +1,128 @@
+rivatehomehub\crates\hub-repeat-ui)
+   Compiling opusic-sys v0.7.9
+   Compiling hub-elements-ui v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-elements-ui)
+   Compiling symphonia v0.6.1
+   Compiling hub-line v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-line)
+   Compiling if-addrs v0.16.0
+   Compiling hub-sockets v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-sockets)
+   Compiling hub-soundtrack v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-soundtrack)
+   Compiling neteq v1.0.4
+   Compiling bstr v1.14.0
+   Compiling bumpalo v3.20.4
+   Compiling hub-call v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-call)
+   Compiling zopfli v0.8.4
+   Compiling hub-player v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-player)
+   Compiling hub-talk-ui v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-talk-ui)
+   Compiling windows-time v0.101.0
+   Compiling hub-looks v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-looks)
+   Compiling ogg v0.9.2
+   Compiling windows-threading v0.101.0
+   Compiling typed-path v0.13.0
+   Compiling zip v9.10.1
+   Compiling windows-future v0.101.0
+   Compiling hub-calls v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-calls)
+   Compiling windows-reference v0.101.0
+   Compiling hub-files-ui v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-files-ui)
+   Compiling flatbuffers v26.12.11
+   Compiling hub-relay v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-relay)
+   Compiling windows-collections v0.101.0
+   Compiling windows-numerics v0.101.0
+   Compiling encoding_rs_io v0.1.8
+   Compiling hub-meet v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-meet)
+   Compiling winnow v1.0.5
+   Compiling toml_parser v1.1.7+spec-1.1.0
+   Compiling hub-call-in v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-call-in)
+   Compiling windows v0.101.0
+   Compiling hub-sandbox v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-sandbox)
+   Compiling winapi v0.3.9
+   Compiling globset v0.4.22
+   Compiling grep-matcher v0.1.10
+   Compiling linebender_resource_handle v0.1.1
+   Compiling lzma-rust2 v0.27.0
+   Compiling sevenz-rust2 v0.30.0
+   Compiling ntapi v0.4.3
+   Compiling process-wrap v11.1.0
+   Compiling hub-calls-ui v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-calls-ui)
+   Compiling serde-saphyr v3.2.0
+   Compiling hub-accounts-ui v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-accounts-ui)
+   Compiling hub-astronomy-ui v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-astronomy-ui)
+   Compiling hub-agent-files v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-agent-files)
+   Compiling hub-calendar-ui v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-calendar-ui)
+   Compiling hub-shell v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-shell)
+   Compiling sysinfo v0.40.5
+   Compiling grep-regex v0.1.15
+   Compiling grep-searcher v0.1.18
+   Compiling hub-python v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-python)
+   Compiling read-fonts v0.47.0
+   Compiling crypto-bigint v0.7.12
+   Compiling hub-local v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-local)
+   Compiling hub-papers-ui v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-papers-ui)
+   Compiling hub-connectors-ui v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-connectors-ui)
+   Compiling color v0.3.3
+   Compiling servo_arc v0.7.0
+   Compiling thin-vec v0.2.21
+   Compiling smallbitvec v2.6.1
+   Compiling to_shmem v0.9.0
+   Compiling selectors v0.44.0
+   Compiling app_units v0.7.8
+   Compiling void v1.0.2
+   Compiling peniko v0.6.1
+   Compiling stylo_malloc_size_of v0.26.0
+   Compiling stylo_static_prefs v0.26.0
+   Compiling hmac v0.13.0
+   Compiling hub-chat-ui v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-chat-ui)
+   Compiling parlance v0.1.2
+error[E0252]: the name `MODELS` is defined multiple times
+  --> crates\hub-chat-ui\src\setup\mod.rs:43:24
+   |
+31 |         ai::{AiProvider, AiSettings, AiSpending, AiTrouble, AiUses, ChosenBy, MODELS, MyAiSpending},
+   |                                                                               ------ previous import of the value `MODELS` here
+...
+43 | pub use page::{LIMITS, MODELS};
+   |                        ^^^^^^ `MODELS` reimported here
+   |
+   = note: `MODELS` must be defined only once in the value namespace of this module
+help: you can use `as` to change the binding name of the import
+   |
+43 | pub use page::{LIMITS, MODELS as OtherMODELS};
+   |                               ++++++++++++++
+
+error[E0603]: constant import `MODELS` is private
+  --> crates\hub-chat-ui\src\lib.rs:95:16
+   |
+95 | pub use setup::MODELS;
+   |                ^^^^^^ private constant import
+   |
+note: the constant import `MODELS` is defined here...
+  --> crates\hub-chat-ui\src\setup\mod.rs:31:79
+   |
+31 |         ai::{AiProvider, AiSettings, AiSpending, AiTrouble, AiUses, ChosenBy, MODELS, MyAiSpending},
+   |                                                                               ^^^^^^
+note: ...and refers to the constant `MODELS` which is defined here
+  --> crates\hub-protocol\src\ai.rs:36:1
+   |
+36 | pub const MODELS: &str = "models";
+   | ^^^^^^^^^^^^^^^^^^^^^^ you could import this directly
+help: import `MODELS` directly
+   |
+95 - pub use setup::MODELS;
+95 + pub use hub_protocol::ai::MODELS;
+   |
+
+warning: unused import: `MODELS`
+  --> crates\hub-chat-ui\src\setup\mod.rs:43:24
+   |
+43 | pub use page::{LIMITS, MODELS};
+   |                        ^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+   Compiling keyboard-types v0.8.3
+   Compiling ff v0.14.0
+   Compiling stylo_atoms v0.26.0
+   Compiling harfrust v0.16.2
+Some errors have detailed explanations: E0252, E0603.
+For more information about an error, try `rustc --explain E0252`.
+warning: `hub-chat-ui` (lib) generated 1 warning
+error: could not compile `hub-chat-ui` (lib) due to 2 previous errors; 1 warning emitted
+warning: build failed, waiting for other jobs to finish...
