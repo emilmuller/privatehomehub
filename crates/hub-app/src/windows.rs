@@ -9,7 +9,7 @@ use std::{
     fs, io,
     path::PathBuf,
     rc::Rc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use gpui_kit::component::tooltip::Tooltip;
@@ -722,7 +722,7 @@ pub fn is_on_top(window: WindowId, cx: &App) -> bool {
 /// Opens a window. `at` is where it goes.
 fn open(things: Vec<Thing>, active: usize, at: WindowBounds, on_top: bool, cx: &mut App) {
     let Some(opening) = Opening::new(things, active, at, on_top, cx) else { return };
-    cx.spawn(async move |cx| opening.show(cx).await).detach();
+    cx.spawn(async move |cx| drop(opening.show(cx).await)).detach();
 }
 
 /// A window on its way. It is there, but nobody sees it.
@@ -778,7 +778,8 @@ impl Opening {
         Self::new(things, saved.active, place, saved.on_top, cx)
     }
 
-    async fn show(self, cx: &mut gpui_kit::AsyncApp) {
+    /// Gives back its window, which may take a moment longer until it is in front.
+    async fn show(self, cx: &mut gpui_kit::AsyncApp) -> Option<AnyWindowHandle> {
         let Self { first, window, arrival } = self;
         let opened = window.await;
         hub_ui::mark("the page is drawn, and waits for what it shows");
@@ -796,12 +797,13 @@ impl Opening {
             }
             save_soon(cx);
         });
+        opened
     }
 }
 
 fn open_saved(saved: &Saved, cx: &mut App) {
     if let Some(opening) = Opening::saved(saved, cx) {
-        cx.spawn(async move |cx| opening.show(cx).await).detach();
+        cx.spawn(async move |cx| drop(opening.show(cx).await)).detach();
     }
 }
 
@@ -809,6 +811,8 @@ fn open_saved(saved: &Saved, cx: &mut App) {
 /// front.
 fn open_all(windows: Vec<Saved>, cx: &mut App) {
     const BREATH: Duration = Duration::from_millis(8);
+    /// The system may not let it come to the front at all.
+    const LONGEST: Duration = Duration::from_millis(400);
 
     if windows.is_empty() {
         return;
@@ -823,8 +827,14 @@ fn open_all(windows: Vec<Saved>, cx: &mut App) {
             cx.background_executor().timer(BREATH).await;
         }
         for opening in all {
-            opening.show(cx).await;
+            let (window, asked) = (opening.show(cx).await, Instant::now());
+            let comes = |window: AnyWindowHandle, cx: &mut App| {
+                window.update(cx, |_, window, _| !window.is_window_active()).unwrap_or(false)
+            };
             cx.background_executor().timer(BREATH).await;
+            while asked.elapsed() < LONGEST && window.is_some_and(|window| cx.update(|cx| comes(window, cx))) {
+                cx.background_executor().timer(BREATH).await;
+            }
         }
         cx.update(|cx| cx.global_mut::<Open>().returning -= 1);
     })
