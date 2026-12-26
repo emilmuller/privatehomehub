@@ -357,7 +357,7 @@ fn day_cell(
         )
 }
 
-/// One event in the month: filled if it takes whole days, otherwise its time with a dot in front.
+/// One event in the month: filled if it takes whole days, otherwise its name behind a short line in its color, as on a Mac.
 fn chip(
     page: &CalendarPage,
     occurrence: &Occurrence,
@@ -415,18 +415,17 @@ fn chip(
             .child(crate::tint::name(&occurrence.title))
             .into_any_element();
     }
+    let c = &style.colors;
     let time = region().time(page.zone.to_datetime(occurrence.starts_at).time());
     element
-        .relative()
-        .pl(px(9.))
-        .bg(tint.soft)
-        .hover(|this| this.bg(tint.soft_hover))
-        .text_color(tint.text)
-        .child(div().absolute().left_0().top_0().bottom_0().w(px(3.)).bg(tint.plain))
+        .pl(px(3.))
+        .hover(|this| this.bg(c.subtle_hover))
+        .text_color(if over { c.text_secondary } else { c.text })
+        .child(div().flex_none().w(px(4.)).h(px(13.)).rounded(px(2.)).bg(tint.plain))
         .children(icon)
-        .child(crate::tint::name(&occurrence.title).font_weight(gpui_kit::FontWeight::MEDIUM))
+        .child(crate::tint::name(&occurrence.title))
         .when(page.room.get().0 / 7. > room_for_times(), |this| {
-            this.child(div().flex_none().text_fine(&style).opacity(0.85).child(time))
+            this.child(div().flex_none().text_fine(&style).text_color(c.text_secondary).child(time))
         })
         .into_any_element()
 }
