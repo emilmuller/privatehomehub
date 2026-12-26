@@ -49,7 +49,7 @@ fn open_window(thing: &Thing, cx: &mut App) {
         (ThingKind::Paper, Some(paper)) => open_paper(paper, cx),
         (ThingKind::Mail, Some(thread)) => show_thread(thread, cx),
         (ThingKind::MailList, _) => {
-            if let Ok(place) = serde_json::from_value(id.into()) {
+            if let Ok(place) = serde_json::from_value(serde_json::json!({ "in": id })) {
                 show_place(place, cx);
             }
         }
@@ -67,6 +67,8 @@ fn open_window(thing: &Thing, cx: &mut App) {
         (ThingKind::EmergencyAccess, _) => go_to("security", cx),
         (ThingKind::FeatureRequest, _) => go_to_part("customize", "Feature requests", cx),
         (ThingKind::Contacts, _) => go_to_part("people", "Contacts", cx),
+        (ThingKind::Wiki, _) if id.is_empty() => go_to("wiki", cx),
+        (ThingKind::Wiki, _) => show_key(&format!("wiki:page/{id}"), cx),
         (ThingKind::File, _) => show_key(&format!("photos:{id}"), cx),
         (ThingKind::Person, _) => show_key(&format!("people:{id}"), cx),
         (ThingKind::Post, _) => show_key(&format!("posts:{id}"), cx),

@@ -494,6 +494,7 @@ impl Hub {
         notices.add(papers.clone());
         notices.add(mail.clone());
         notices.add(contacts.clone());
+        notices.add(wikis.clone());
         notices.add(plugins.clone());
         notices.add(weather.clone());
         notices.add(space::DiskSpace::new(databases.vault.clone(), backups.clone()));
