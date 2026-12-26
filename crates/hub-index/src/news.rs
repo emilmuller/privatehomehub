@@ -56,8 +56,15 @@ impl Change {
         Ok(Some(Self { thing, how: How::Gone }))
     }
 
-    /// Whether anybody hears of it. The AI listens to all news, so what is hidden from it is none.
-    pub(crate) fn is_for_all_ears(&self) -> bool {
-        !self.thing.labels.iter().any(|label| label == HIDDEN)
+    /// Whether anybody hears of it. The AI listens to all news, so what is hidden from it is none. Only that it is gone is,
+    /// without what it was, because the AI could have seen it before.
+    pub(crate) fn for_all_ears(mut self) -> Option<Self> {
+        if self.thing.labels.iter().any(|label| label == HIDDEN) {
+            if self.how != How::Gone {
+                return None;
+            }
+            self.thing.title = String::new();
+        }
+        Some(self)
     }
 }

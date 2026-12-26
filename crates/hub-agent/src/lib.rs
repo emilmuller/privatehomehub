@@ -55,6 +55,7 @@ mod show;
 mod skills;
 mod spending;
 mod standins;
+mod taken_back;
 mod tasks;
 mod tidy;
 mod timer;
@@ -775,6 +776,15 @@ impl Agents {
         Ok(cell.get_or_try_init(|| self.open(group, works_for())).await?.clone())
     }
 
+    /// Whoever looks after what a group shares, or after what everybody at home does. None if there is nothing yet.
+    async fn who_looks_after(&self, group: Option<Uuid>) -> anyhow::Result<Option<Arc<Account>>> {
+        match group {
+            Some(group) => self.keeper_if_needed(group).await,
+            None if self.0.books.is_there(FAMILY).await? => Ok(Some(self.keeper().await?)),
+            None => Ok(None),
+        }
+    }
+
     /// The same, as long as there is something to look after. Most groups only share a photo or an event.
     async fn keeper_if_needed(&self, group: Uuid) -> anyhow::Result<Option<Arc<Account>>> {
         let is_needed = self.0.books.is_there(group).await? || self.0.shared.wikis.is_there(group).await?;
@@ -805,6 +815,11 @@ impl Agents {
     /// Tells somebody something that no conversation is about.
     pub async fn tell(&self, user: Uuid, person: Uuid, title: &str, text: &str) -> anyhow::Result<()> {
         Ok(self.account(user, person).await?.notify(None, title, text, false).await?)
+    }
+
+    /// Somebody has given one of their devices another name.
+    pub async fn devices_renamed(&self, user: Uuid, person: Uuid) -> anyhow::Result<()> {
+        self.account(user, person).await?.names_of_computers().await
     }
 
     /// Says when somebody has to put money into the account with a provider, or a new key into the settings.

@@ -1608,6 +1608,14 @@ pub static DEEDS: &[Deed] = &[
         "Where the person is signed in, such as to find a lost phone. ",
     ),
     deed(
+        "devices.rename",
+        "PUT",
+        "/devices/{id}/name",
+        Mine,
+        "{ id, name: string }",
+        "Gives one of the person's devices another name, also a computer that you work on. Undo it with the old name.",
+    ),
+    deed(
         "devices.sign_out",
         "DELETE",
         "/devices/{id}",

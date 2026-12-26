@@ -7198,6 +7198,7 @@ dependencies = [
  "hub-app",
  "hub-calendar-ui",
  "hub-client",
+ "hub-colors",
  "hub-files-ui",
  "hub-map",
  "hub-map-ui",
@@ -8613,6 +8614,7 @@ dependencies = [
  "tracing",
  "url",
  "uuid",
+ "windows-registry 0.101.0",
  "zstd",
 ]
 
