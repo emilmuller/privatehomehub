@@ -2,3 +2,35 @@
 nothing is called Leave
 nothing is called Close
 press Voice call at 1210 182
+--- they talk
+7696 1920x48 at 0,1032 [Shell_TrayWnd] 
+5836 456x608 at 732,216 [GpuiFast::Window] Alice Berg   <- in front
+7980 456x608 at 732,216 [GpuiFast::Window] Bob Berg
+7980 996x728 at 462,156 [GpuiFast::Window] Messages
+5836 596x349 at 250,304 [GpuiFast::Window] New calendar
+--- names
+[Alice Berg]
+TitleBar "Alice Berg" at 740,224 440x23
+MenuBar "System Menu Bar" at 740,224 22x22
+MenuItem "System" at 740,224 22x22
+Button "Mini window" at 1004,226 32x32
+Button "Minimize" at 1042,216 46x52
+Button "Maximize" at 1088,216 46x52
+Button "Close" at 1134,216 46x52
+Button "Turn the microphone off" at 759,737 47x47
+Button "Turn the camera on" at 818,737 47x47
+Button "Backgrounds and effects" at 877,737 47x47
+Button "Share screen" at 936,737 47x47
+Button "Invite with a link" at 995,737 47x47
+Button "Audio and video settings" at 1054,737 47x47
+Button "Leave call" at 1113,737 47x47
+
+press Share screen at 959 760
+nothing is called Leave
+nothing is called Leave
+--- it is over
+7696 1920x48 at 0,1032 [Shell_TrayWnd] 
+5836 708x666 at 606,288 [GpuiFast::Window] Choose what to share   <- in front
+5836 456x608 at 732,216 [GpuiFast::Window] Alice Berg
+7980 456x608 at 732,216 [GpuiFast::Window] Bob Berg
+7980 996x728 at 462,156 [GpuiFast::Window] Messages
