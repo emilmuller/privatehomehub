@@ -1,0 +1,12 @@
+Start-Process : This command cannot be run due to the error: The system cannot find the file specified.
+At D:\a\privatehomehub\privatehomehub\look\do\2-app.ps1:3 char:1
++ Start-Process -FilePath .\target\debug\homehub.exe -RedirectStandardO ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : InvalidOperation: (:) [Start-Process], InvalidOperationException
+    + FullyQualifiedErrorId : InvalidOperationException,Microsoft.PowerShell.Commands.StartProcessCommand
+ 
+--- started
+7696 1920x48 at 0,1032 [Shell_TrayWnd] 
+7696 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+2432 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
+7696 1920x1080 at 0,0 [Progman] Program Manager   <- in front
