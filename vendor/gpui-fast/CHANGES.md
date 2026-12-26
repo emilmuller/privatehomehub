@@ -42,6 +42,14 @@ It goes softly from one look to the next. `App::set_look_glides` says how for th
 
 `Window::update_dynamic_texture` had every view of the window built again for each picture of a video or a moving background. It only puts the last frame together again now, as `refresh_dynamic_texture` does. That is in `src/fast/dynamic_textures.rs`.
 
+## A texture can be alive
+
+`DynamicTexture::new_live` makes one that the renderer draws anew for each picture of the window, such as the icon of the assistant (`hub_glass::spark`). It gets a function that says how long the texture can wait for its next frame, or `None` while it rests. The window shows its last frame again in that time, as it does for an SVG with a `TimedTransformation`, and builds no view for it. If all of them rest, the window draws nothing.
+
+- `src/fast/dynamic_textures.rs` has `new_live`, `moving` and `frame_interval`.
+- `src/scene.rs` keeps the live textures of a frame in `moving_textures`, and counts them in `animation_frame_interval`.
+- `src/window.rs` asks for the interval again each time in `advance_scene_animations`, because a texture can want more or fewer frames than before.
+
 ## Escape doesn't make focus rings appear
 
 Somebody who opens a menu with a click and closes it with Escape doesn't use the keyboard to get around, and would see a ring around the button. That is in `counts_as_keyboard` in `src/fast/input_modality.rs`.

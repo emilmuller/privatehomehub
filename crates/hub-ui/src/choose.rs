@@ -586,6 +586,8 @@ const MANY: usize = 25;
 
 /// The small words under an option go on in the next line from here, so that a menu never gets wide.
 const WIDEST: Pixels = px(320.);
+/// With only short words in it, a menu would be too small to hit.
+const LEAST: Pixels = px(120.);
 
 #[derive(Clone, Copy)]
 enum Stage {
@@ -645,15 +647,18 @@ fn list_at(
         });
         div().flex().flex_col().flex_none().children(heading).child(row)
     });
+    // As wide as its words, and a list of choices at least as wide as the field that it belongs to.
     let width = match place {
-        Place::By { target, wide: true, .. } => target.size.width.max(px(200.)),
-        _ => px(210.),
+        Place::By { target, wide: true, .. } => target.size.width.max(LEAST),
+        _ => LEAST,
     };
     let has_notes = options.iter().any(|option| option.note.is_some());
     let up = matches!(place, Place::By { anchor, .. } if goes_up(*anchor));
     let turn = if let Stage::Open(turn) = stage { turn } else { 0 };
     let search = search.as_ref().map(|search| search_line(search, &style));
-    let has_room = place.has_room(options, if search.is_some() { WIDEST.max(width) } else { width }, window);
+    // Nobody knows yet how wide the words are.
+    let about = if search.is_some() { WIDEST } else { px(210.) };
+    let has_room = place.has_room(options, about.max(width), window);
     let list = floats().id(("menu-at", turn)).role(Role::Menu).map(|this| {
         let list = div()
             .id("options")
@@ -807,6 +812,11 @@ impl<E: InteractiveElement> RightClickMenu for E {}
 
 fn put_up(menu: OpenMenu, window: &mut Window, cx: &mut App) {
     if !menu.options.is_empty() {
+        if is_on_desktop(window, cx) {
+            // A click doesn't make such a window active. Without that, the menu has no keys, and it stays open when
+            // somebody clicks beside it.
+            window.activate_window();
+        }
         let id = window.window_handle().window_id();
         let menus = cx.default_global::<OpenMenus>();
         menus.turns += 1;
@@ -989,7 +999,7 @@ fn menu_row(
         .text_color(c.text)
         .when(option.note.is_some(), |this| this.py(px(6.)))
         .when(parted, |this| this.mt(px(PARTED)))
-        .when(is_here, |this| this.bg(style.colors.accent))
+        .when(is_here, |this| this.bg(style.colors.accent_ground))
         .when(parted, |this| this.child(parting(style)))
         .children(check)
         .children(option.color.map(dot))

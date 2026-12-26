@@ -29,6 +29,7 @@ use std::{
         Arc,
         atomic::{AtomicBool, AtomicU32, Ordering},
     },
+    time::Duration,
 };
 
 use crate::fast::layers::{Layer, scene::LAYER_TILE_TEXTURE_BASE};
@@ -109,6 +110,29 @@ impl DynamicTexture {
             "dynamic texture dimensions must be positive"
         );
         allocate(size, TextureSource::Gpu, |_| Ok(()))
+    }
+
+    /// Registers a texture whose renderer draws it anew for every present,
+    /// such as an icon that a shader moves.
+    ///
+    /// Nothing in the window is built or painted again for that: while
+    /// `wants` returns how long the window may wait, zero for every frame,
+    /// it presents the scene again, and once `wants` returns `None` it shows
+    /// the last state and stops. `wants` is asked before each present of a
+    /// frame that shows the texture directly. A copy in a scroll layer's
+    /// tile stays as it was drawn, so an element that moves within a list
+    /// has to be kept off its layer, see
+    /// [`crate::Window::note_native_view_placement`].
+    pub fn new_live(
+        size: crate::Size<DevicePixels>,
+        wants: fn(DynamicTextureId) -> Option<Duration>,
+    ) -> Result<Self> {
+        let texture = Self::new_gpu(size)?;
+        if let Some(state) = live_textures().get_mut(&texture.id) {
+            state.wants = Some(wants);
+        }
+        ANY_MOVES.store(true, Ordering::Relaxed);
+        Ok(texture)
     }
 
     /// Releases the texture without requiring a live window, for example
@@ -205,6 +229,32 @@ struct TextureState {
     /// so tiles showing refreshed contents are re-rendered instead of
     /// kept from the cache.
     version: u32,
+    /// For a texture that moves by itself, see [`DynamicTexture::new_live`].
+    wants: Option<fn(DynamicTextureId) -> Option<Duration>>,
+}
+
+/// Whether there ever was a texture that moves by itself. Frames don't look
+/// for one before that.
+static ANY_MOVES: AtomicBool = AtomicBool::new(false);
+
+/// The textures among these operations that move by themselves.
+pub(crate) fn moving(operations: &[PaintOperation], found: &mut Vec<DynamicTextureId>) {
+    found.clear();
+    if !ANY_MOVES.load(Ordering::Relaxed) {
+        return;
+    }
+    let textures = live_textures();
+    found.extend(
+        painted_textures(operations)
+            .filter(|id| textures.get(id).is_some_and(|state| state.wants.is_some())),
+    );
+}
+
+/// How long the window may wait before it shows this texture again, or
+/// `None` if it doesn't move now.
+pub(crate) fn frame_interval(id: DynamicTextureId) -> Option<Duration> {
+    let wants = live_textures().get(&id)?.wants?;
+    wants(id)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -294,6 +344,7 @@ fn allocate(
             size,
             source,
             version: 1,
+            wants: None,
         },
     );
 

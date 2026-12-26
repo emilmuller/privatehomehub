@@ -140,7 +140,7 @@ fn face_tab(
                 .text_caption(&style)
                 // Its name is on the accent color, like the name of a selected file. The ring keeps its colors.
                 .when(is_picked, |this| {
-                    this.bg(c.accent).text_color(c.on_accent).font_weight(gpui_kit::FontWeight::MEDIUM)
+                    this.bg(c.accent_ground).text_color(c.on_accent).font_weight(gpui_kit::FontWeight::MEDIUM)
                 })
                 .child(tab.name),
         )
