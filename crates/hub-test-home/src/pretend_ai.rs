@@ -703,7 +703,7 @@ fn game_nights() -> Build {
              references people on delete set null, played date not null default current_date)",
             "comment on table games is 'Games the family has played, and who won.'",
             "insert into games (name, winner, played) select game, (select id from people join entities e using (id) \
-             where e.name like who || '%' limit 1), current_date - days from (values ('Yahtzee', 'Emma', 1), \
+             order by e.name like who || '%' desc, md5(e.name || days) limit 1), current_date - days from (values ('Yahtzee', 'Emma', 1), \
              ('Memory', 'Leo', 1), ('Chess', 'Bob', 6), ('Ludo', 'Leo', 8), ('Scrabble', 'Rose', 13), \
              ('Yahtzee', 'Alice', 15), ('Memory', 'Leo', 20)) played (game, who, days) \
              where not exists (select from games)",

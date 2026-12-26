@@ -4,10 +4,8 @@ use std::{collections::HashSet, rc::Rc};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, App, Context, Div, Role as Aria, SharedString, WeakEntity, Window, div, px};
-use hub_app::{HomePeople, ToShare, access_words, hide_shared, words::ago};
-use hub_client::protocol::homes::{
-    ALBUMS, Access, CALENDARS, FILES, Feature, HomeState, Homes, OnlyOne, OtherHome, PEOPLE, Way,
-};
+use hub_app::{HomePeople, ToShare, hide_shared, words::ago};
+use hub_client::protocol::homes::{Feature, HomeState, Homes, OnlyOne, OtherHome, PEOPLE, Way};
 use hub_ui::{
     ActiveStyle, Avatar, Button, Card, DetailRows, Details, Icon, Kind, Picked, StyledText, Sure, Toolbar, heading,
     home_sign, in_order, menu, pt,
@@ -15,7 +13,7 @@ use hub_ui::{
 use uuid::Uuid;
 
 use crate::{
-    look::{COMPARE, area, feature, index_of, numbers, who_is_found},
+    look::{COMPARE, SHARED_ANY_WAY, area, feature, how, index_of, numbers, shared_with_us, who_is_found},
     page::{HomesPage, Wish},
 };
 
@@ -141,14 +139,6 @@ pub fn page(home: &OtherHome, all: &Homes, is_owner: bool, cx: &mut Context<Home
     }
 }
 
-/// The areas in which a home can see things, or change them too.
-const SHARED_ANY_WAY: [&str; 3] = [CALENDARS, ALBUMS, FILES];
-
-/// What a home can do, for the middle of a sentence.
-fn quietly(access: Access) -> String {
-    access_words(access).to_lowercase()
-}
-
 /// Something that one home shares with another.
 fn line(icon: Icon, name: String, words: String, is_hidden: bool, cx: &App) -> Div {
     let style = cx.style();
@@ -206,9 +196,8 @@ fn parts(home: &OtherHome, all: &Homes, cx: &mut Context<HomesPage>) -> Vec<Card
     let lines = others.map(|share| {
         let (icon, kind) = area(&share.area);
         let by = share.by.and_then(|by| HomePeople::name(by, cx)).map(|name| format!(", shared by {name}"));
-        // What can be shared in more than one way says how.
         let is_general = SHARED_ANY_WAY.contains(&share.area.as_str());
-        let how = if is_general { format!(", {}", quietly(share.access)) } else { String::new() };
+        let how = how(&share.area, share.access);
         let words = format!("{kind}{how}{}, {}", by.unwrap_or_default(), ago(share.since));
         let share_id = share.id;
         let change = share.is_mine.then(|| {
@@ -234,15 +223,10 @@ fn parts(home: &OtherHome, all: &Homes, cx: &mut Context<HomesPage>) -> Vec<Card
     let sees = part("Shared with them", "Shared by people in your home.".into(), sees);
 
     let received = home.received.iter().map(|got| {
-        let (icon, kind) = area(&got.area);
-        let known = home.only.there.iter().find(|one| one.name == got.area).map(feature);
-        let kind = match got.is_supported {
-            true => kind.to_owned(),
-            false => format!("{}, not supported by your hub", known.unwrap_or_else(|| kind.to_owned())),
-        };
+        let (icon, kind) = shared_with_us(home, got);
         let by = home.people.iter().find(|person| Some(person.id) == got.by);
         let by = by.map(|by| format!(", shared by {}", by.name)).unwrap_or_default();
-        let words = format!("{kind}, {}{by}, {}", quietly(got.access), ago(got.since));
+        let words = format!("{kind}{by}, {}", ago(got.since));
         let (id, hidden, name) = (got.id, got.is_hidden, SharedString::from(got.name.clone()));
         let show = Button::new(("received", index_of(id)), if hidden { "Show" } else { "Hide" }).kind(Kind::Subtle);
         let show = show.on_click(cx.listener(move |this, _, _, cx| match hidden {

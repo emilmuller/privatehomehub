@@ -71,6 +71,7 @@ pub use hub_crypto::locker::Locker;
 pub use hub_messenger as messenger;
 pub use hub_passkey as passkey;
 pub use hub_protocol as protocol;
+pub use mail::MailBefore;
 pub use nearby::{Sighting, nearby};
 pub use news::{Contact, Loaded, News, turns};
 pub use old_chats::{OldAuthor, OldChat, OldChatWriter, OldMessage, OldPage};

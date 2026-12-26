@@ -130,7 +130,7 @@ impl Seen {
             .child(div().heading(style, pt(22.)).text_color(tint.text).child(day.day().to_string()))
             .child(div().text_caption(style).text_color(tint.text).child(day.strftime("%b").to_string()));
         let is_off = occurrence.status == EventStatus::Cancelled;
-        let when = words::when(&occurrence.when, self.known.today);
+        let when = words::when(&occurrence.when);
         let line = |icon: Icon, words: SharedString| {
             div()
                 .flex()

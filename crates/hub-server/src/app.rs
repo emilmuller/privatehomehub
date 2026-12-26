@@ -29,7 +29,6 @@ use hub_mail::Mail;
 use hub_messages::Messages;
 use hub_notice::Notices;
 use hub_papers::Papers;
-use hub_to_dos::ToDos;
 use hub_plugins::Plugins;
 use hub_posts::Posts;
 use hub_protocol::{
@@ -41,6 +40,7 @@ use hub_protocol::{
 use hub_screens::Screens;
 use hub_search_models::Models;
 use hub_sources::Sources;
+use hub_to_dos::ToDos;
 use hub_updates::Updates;
 use hub_vault::{DEVICES, SignedInDevice, Vault};
 use hub_weather::WeatherService;

@@ -11,7 +11,7 @@ hub-audio.workspace = true
 hub-media.workspace = true
 hub-sound.workspace = true
 # Only takes the sound out of the video. The speakers belong to hub-audio.
-symphonia = { version = "0.6.1", default-features = false, features = ["aac", "alac", "isomp4", "mp3", "pcm"] }
+symphonia = { workspace = true, features = ["aac", "alac", "isomp4", "mp3", "pcm"] }
 tracing.workspace = true
 
 [lints]

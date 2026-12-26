@@ -4721,6 +4721,31 @@ async fn it_carries_files_between_the_hub_and_a_computer() {
 }
 
 #[tokio::test]
+async fn a_model_that_cannot_look_at_pictures_still_answers() {
+    let hub = TestHub::start().await;
+    let emil = owner(&hub).await;
+    model(&emil, 100_000, |seen| {
+        let has_picture = seen.messages().iter().any(|message| message["content"].to_string().contains("image_url"));
+        match () {
+            () if has_picture => Say { error: Some((400, "This model cannot read images")), ..Say::default() },
+            () if seen.all().contains("this model can't look at pictures") => say("I can't look at it, sorry."),
+            () => say("There is no picture."),
+        }
+    })
+    .await;
+    let ai = emil.ai();
+    let id = new_chat(&ai).await;
+    let dot = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    let picture = Content::Image { media_type: "image/png".into(), data: dot.into() };
+    let words = Content::Text { text: "What is this?".into() };
+    ai.send(id, &NewMessage { content: vec![picture, words], ..NewMessage::default() }).await.unwrap();
+    assert_eq!(answers(&until_idle(&ai, id).await), ["I can't look at it, sorry."]);
+    ai.say(id, "And now?").await.unwrap();
+    assert_eq!(answers(&until_idle(&ai, id).await).len(), 2);
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test]
 async fn an_answer_that_becomes_too_long_keeps_what_it_has() {
     let hub = TestHub::start().await;
     let owner = owner(&hub).await;
@@ -6621,6 +6646,13 @@ async fn it_adds_changes_and_deletes_events() {
     assert_eq!((event.details.location.as_str(), &event.details.reminders), ("Pool", &vec![30]));
     assert!(text.contains(&event.id.to_string()), "{text}");
     assert_eq!(event.created_by, Some(emil.me().await.unwrap().person.id));
+
+    // Whoever gets the year wrong hears of it. What repeats goes on.
+    assert!(!text.contains("over already"), "{text}");
+    for (day, is_over) in [("2026-01-08", true), ("2126-01-08T10:00", false)] {
+        let (text, failed) = save(json!({ "calendar": "Personal", "title": "Flu shot", "start": day })).await;
+        assert_eq!((failed, text.contains("\nIt is over already: now it is ")), (false, is_over), "{text}");
+    }
 
     // One time is later, and another one does not happen. The rest stays.
     let later = json!({ "id": event.id, "occurrence": "2026-01-13T16:00", "start": "2026-01-13T18:00" });

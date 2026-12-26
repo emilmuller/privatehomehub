@@ -120,8 +120,10 @@ impl Wanted {
         if let Some(before) = find(wanted, word).filter(|_| word.len() >= SHORTEST_PART) {
             return if before == 1 { 0.0 } else { 0.3 + 0.5 * theirs / mine };
         }
-        // A number that is nearly right is wrong.
-        if wanted.starts_with(|c: char| c.is_ascii_digit()) || word.starts_with(|c: char| c.is_ascii_digit()) {
+        // A number that is nearly right is wrong, also in a name such as “scan0121”.
+        let is_number = |word: &str| word.starts_with(|c: char| c.is_ascii_digit());
+        let digits = |word| str::bytes(word).filter(u8::is_ascii_digit);
+        if is_number(wanted) || is_number(word) || !digits(wanted).eq(digits(word)) {
             return 0.0;
         }
         // One slip, and nearly everybody gets the first letter right. Two would make a grandfather of a grandmother.
@@ -290,6 +292,7 @@ mod tests {
         for (word, other) in [
             ("tannlege", "dyrlege"),
             ("2024", "2025"),
+            ("scan0121", "scan0120"),
             ("hest", "fest"),
             ("skole", "skog"),
             ("bestemor", "bestefar"),

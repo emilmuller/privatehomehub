@@ -256,6 +256,11 @@ impl App {
         }
     }
 
+    /// A count that grows with every global changed.
+    pub(crate) fn global_generation(&self) -> u64 {
+        self.dependencies.global_generation
+    }
+
     /// Stamps a change to the ambient state `T`, as a write to a global.
     pub(crate) fn ambient_changed<T: 'static>(&mut self) {
         self.dependencies.global_changed(TypeId::of::<T>());

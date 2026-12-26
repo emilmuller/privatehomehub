@@ -296,7 +296,7 @@ impl OldTalk {
             frame.text_emoji(pt(46.)).px(px(4.)).child(emoji)
         } else {
             let room = self.room;
-            let files = self.files.update(cx, |files, cx| files.of(&message.files, id, side, room, window, cx));
+            let files = self.files.update(cx, |files, cx| files.of(&message.files, &[], id, side, room, window, cx));
             self.writings.hug(bubble::room_for_words(room, &style));
             let words = (!message.text.trim().is_empty())
                 .then(|| self.writings.draw(id, &message.text, ink, side == Side::Mine, cx))
