@@ -6,3 +6,10 @@
 304 looks, worst 3.65 s
 
 --- something without a program
+  0.04 field 1556-1732, 11 buttons, the one before it ends at 1251
+ 18.03 field 1702-1738, 17 buttons, the one before it ends at 1565
+ 18.03 lay over 1433-1565 Character Map - 1 running window (Window: 0x4602d0) for 0.31 s
+ 20.26 field 1556-1732, 14 buttons, the one before it ends at 1384
+476 looks, worst 0.31 s
+
+--- another Explorer
