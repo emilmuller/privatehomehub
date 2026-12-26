@@ -265,7 +265,7 @@ async fn everything_says_who_can_see_it() {
         ("album", Named::file(album), home),
     ]);
 
-    let post = NewPost { id: None, text: "Hello".into(), photos: vec![], homes: vec![], at: None };
+    let post = NewPost { text: "Hello".into(), ..NewPost::default() };
     let post = emil.write_post(&post).await.unwrap().id;
     let memo = emil.add_wiki_memo(&NewWikiMemo { of: private, text: "Tea, never coffee".into() }).await.unwrap().id;
     let page = SaveWikiPage {
@@ -396,6 +396,7 @@ async fn it_has_a_second_look_before_something_is_shared() {
         files: vec![],
         reach: Reach { audience, homes: vec![] },
         for_some: true,
+        for_nobody: true,
         instead: vec![],
     };
     // Without an AI, everything goes on.

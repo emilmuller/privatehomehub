@@ -10,10 +10,14 @@ use gpui_kit::{
 use hub_app::{
     Account, DraggedFiles, ask_files, failure, half_written, keep_half_written, online,
     tint::{Tint, swatches},
+    visible_to_others,
 };
 use hub_client::{
     Source,
-    protocol::{ChangeNote, ChangePost, LONGEST_NOTE, LONGEST_POST, MOST_IN_A_POST, NoteStays, Post, WallPhoto},
+    protocol::{
+        Audience, ChangeNote, ChangePost, LONGEST_NOTE, LONGEST_POST, MOST_IN_A_POST, NoteStays, Post, WallPhoto,
+        access::Reach,
+    },
 };
 use hub_files_ui::{Shelf, Shot, choose_photos};
 use hub_ui::{
@@ -21,7 +25,7 @@ use hub_ui::{
     close_dialog, dialog_buttons, flyout, go_on_with, menu, motion::Appears, open_dialog, page_width, region, smooth,
     well, wide,
 };
-use hub_views::{notes::Ends, who::homes_that_see};
+use hub_views::{notes::Ends, who::homes_in_words};
 use jiff::ZonedDateTime;
 use uuid::Uuid;
 
@@ -29,7 +33,7 @@ use crate::{
     audience::Friends,
     ends,
     notes::Notes,
-    outbox::{self, Draft, Load, Look, NewLook, bring_all, ids},
+    outbox::{self, Draft, Load, Look, NewLook, bring_all, ids, only_home},
 };
 
 const FACE: Pixels = px(42.);
@@ -70,8 +74,8 @@ pub struct Composer {
     place: Place,
     text: Entity<TextareaState>,
     shots: Vec<Shot>,
-    /// Other homes that will see it. Everybody at home always does.
-    homes: Vec<Uuid>,
+    /// Who will see a post.
+    reach: Reach,
     /// The color of a note, if somebody chose one.
     color: Option<String>,
     /// How long a note stays, if somebody said so.
@@ -138,7 +142,7 @@ impl Composer {
             place,
             text,
             shots: Vec::new(),
-            homes: Vec::new(),
+            reach: only_home(),
             color: None,
             stays: None,
             friends,
@@ -172,7 +176,7 @@ impl Composer {
             let composer = cx.new(|cx| {
                 let mut this = Self::at(Place::Dialog, what, window, cx);
                 this.shots = post.photos.iter().cloned().map(Shot::Hub).collect();
-                this.homes.clone_from(&post.homes);
+                this.reach = Reach { audience: post.audience, homes: post.homes.clone() };
                 this.color = post.note.as_ref().map(|note| note.color.clone());
                 this.set_words(post.text.clone(), window, cx);
                 this.changes = Some(post);
@@ -215,7 +219,7 @@ impl Composer {
     /// Lets somebody go on with what they wrote.
     pub fn fill(&mut self, draft: Draft, window: &mut Window, cx: &mut Context<Self>) {
         self.set_words(draft.text, window, cx);
-        (self.shots, self.homes) = (draft.shots, draft.homes);
+        (self.shots, self.reach) = (draft.shots, draft.reach);
         let what = if draft.note.is_some() { What::Note } else { What::Post };
         (self.color, self.stays) = draft.note.map(|note| (note.color, note.stays)).unzip();
         self.keep(cx);
@@ -264,10 +268,10 @@ impl Composer {
         self.keep(cx);
         self.color = None;
         // Those that somebody chose for a post are not for a note.
-        let homes = std::mem::take(&mut self.homes);
-        let homes = if note.is_some() { Vec::new() } else { homes };
+        let reach = std::mem::replace(&mut self.reach, only_home());
+        let reach = if note.is_some() { only_home() } else { reach };
         let shots = std::mem::take(&mut self.shots);
-        let draft = Draft { id: Uuid::now_v7(), text, shots, homes, note, is_settled: false };
+        let draft = Draft { id: Uuid::now_v7(), text, shots, reach, note, is_settled: false };
         self.trouble = None;
         cx.emit(Wrote(draft));
         cx.notify();
@@ -284,10 +288,10 @@ impl Composer {
     fn look(&self, text: &str, window: &mut Window, cx: &mut Context<Self>) -> Option<Look> {
         let was = self.changes.as_ref()?;
         let is_same = was.text == text && was.photos.iter().map(|photo| photo.id).eq(self.shots.iter().map(Shot::id));
-        if self.what == What::Note || is_same && self.homes.iter().all(|home| was.homes.contains(home)) {
+        if self.what == What::Note || is_same && self.reach.homes.iter().all(|home| was.homes.contains(home)) {
             return None;
         }
-        outbox::look(text, &self.shots, &self.homes, false, window.window_handle(), cx)
+        outbox::look(text, &self.shots, &self.reach, false, window.window_handle(), cx)
     }
 
     fn save(&mut self, post: Uuid, text: String, window: &mut Window, cx: &mut Context<Self>) {
@@ -302,7 +306,7 @@ impl Composer {
                         let goes_on = this.update(cx, |this, cx| {
                             let goes_on = settled.is_some();
                             match settled {
-                                Some(settled) => this.homes = settled.reach.homes,
+                                Some(settled) => this.reach = settled.reach,
                                 None => this.saving = None,
                             }
                             cx.notify();
@@ -316,7 +320,9 @@ impl Composer {
                         let (text, photos, session) = (Some(text), Some(ids(&this.shots)), Account::session(cx));
                         match this.what {
                             What::Post => {
-                                let change = ChangePost { text, photos, homes: Some(this.homes.clone()) };
+                                let Reach { audience, homes } = this.reach.clone();
+                                let (audience, homes) = (Some(audience), Some(homes));
+                                let change = ChangePost { text, audience, photos, homes };
                                 online(cx, async move { session.change_post(post, &change).await })
                             }
                             What::Note => {
@@ -546,7 +552,7 @@ impl Composer {
                 let _ = this.update(cx, |this, cx| this.turn_into(what, window, cx));
             };
             let kinds = Segmented::new("what", &["Post", "Note"], usize::from(self.what == What::Note), pick);
-            kinds.notes(["For your home, and connected homes if you choose", "On the wall, only for your home"])
+            kinds.notes(["For your home, a group or connected homes", "On the wall, for everyone at home"])
         });
         let aside = match self.what {
             What::Post => self.audience(cx),
@@ -573,36 +579,41 @@ impl Composer {
             .into_any_element()
     }
 
-    /// Who will see it. Home always does, and other homes if somebody ticks them.
+    /// Who will see it: everyone at home or a group, and other homes if somebody ticks them.
     fn audience(&self, cx: &mut Context<Self>) -> AnyElement {
-        let friends = self.friends.read(cx);
-        let homes: Vec<_> = friends.connected().map(|home| (home.id, home.name.clone())).collect();
-        let names = friends.names(&self.homes);
-        let words = if names.is_empty() { "My home".into() } else { homes_that_see(&names) };
-        if homes.is_empty() {
-            return div().text_caption(&cx.style()).child("Visible to everyone at home").into_any_element();
-        }
-        let icon = if self.homes.is_empty() { Icon::Home } else { Icon::Named("homes") };
-        let button = Button::new("who-sees-it", words).icon(icon).opens_menu();
-        let options = homes.iter().map(|(id, name)| {
-            let home = Picked::from(name.clone()).icon(Icon::Named("homes")).chosen(self.homes.contains(id));
-            home.note("Everyone there can see the text and photos")
-        });
-        let mine = Picked::from("My home").icon(Icon::Home).chosen(true).note("Everyone at home can always see it");
-        let options = [mine].into_iter().chain(options).collect();
         let this = cx.weak_entity();
-        let button = menu("audience", button, Anchor::TopLeft, options, move |index, _, cx| {
-            let Some((id, _)) = index.checked_sub(1).and_then(|index| homes.get(index)) else { return };
+        let whom = visible_to_others("audience", self.reach.audience, cx, move |audience, _, cx| {
             let _ = this.update(cx, |this, cx| {
-                match this.homes.iter().position(|home| home == id) {
-                    Some(at) => drop(this.homes.remove(at)),
-                    None => this.homes.push(*id),
-                }
+                this.reach.audience = audience;
                 cx.notify();
             });
         });
+        let friends = self.friends.read(cx);
+        let homes: Vec<_> = friends.connected().map(|home| (home.id, home.name.clone())).collect();
+        let names = friends.names(&self.reach.homes);
+        let others = (!homes.is_empty()).then(|| {
+            let words = if names.is_empty() { "No other homes".into() } else { homes_in_words(&names) };
+            let button = Button::new("other-homes", words).icon(Icon::Named("homes")).opens_menu();
+            let options = homes.iter().map(|(id, name)| {
+                let home = Picked::from(name.clone()).icon(Icon::Named("homes"));
+                home.chosen(self.reach.homes.contains(id)).note("Everyone there can see the text and photos")
+            });
+            let options = options.collect();
+            let this = cx.weak_entity();
+            menu("homes", button, Anchor::TopLeft, options, move |index, _, cx| {
+                let Some((id, _)) = homes.get(index) else { return };
+                let _ = this.update(cx, |this, cx| {
+                    let chosen = &mut this.reach.homes;
+                    match chosen.iter().position(|home| home == id) {
+                        Some(at) => drop(chosen.remove(at)),
+                        None => chosen.push(*id),
+                    }
+                    cx.notify();
+                });
+            })
+        });
         let words = div().flex_none().text_caption(&cx.style()).child("Visible to");
-        div().flex().items_center().gap(px(8.)).child(words).child(button).into_any_element()
+        div().flex().flex_wrap().items_center().gap(px(8.)).child(words).child(whom).children(others).into_any_element()
     }
 
     /// When the note is removed from the wall.
@@ -625,11 +636,8 @@ impl Composer {
     /// What somebody should know before others see it.
     fn note(&self) -> Option<String> {
         let private = self.shots.iter().filter(|shot| shot.is_private()).count();
-        let whole = if self.homes.is_empty() || self.what == What::Note {
-            "everyone at home"
-        } else {
-            "everyone who can see the post"
-        };
+        let is_for_home = self.reach == only_home() || self.what == What::Note;
+        let whole = if is_for_home { "everyone at home" } else { "everyone who can see the post" };
         let does = if self.what == What::Note { "Adding" } else { "Posting" };
         match private {
             0 => None,

@@ -1737,7 +1737,7 @@ Where somebody was is nobody's business:
 
 ## Posts and comments
 
-What somebody wants to tell everybody is a post. What others say about it is a comment or a heart, and it is the same for photos and for whatever comes next.
+What somebody wants to tell everybody, or a group, is a post. What others say about it is a comment or a heart, and it is the same for photos and for whatever comes next.
 
 **`hub-talk` knows how people talk about things, and nothing about the things.** A feature implements `Subject`: which things there are, who may see them, and which other homes see them too. It gets the routes for hearts and comments, the ones for other homes, and `talks`, which is what people said about several things at once. Two tables in its own database hold what is said, so a thing and what was said about it are deleted together. The app has the same division: `hub_talk_ui::Conversation` shows and takes what people say about one thing, under a post and beside a photo.
 
@@ -1749,13 +1749,14 @@ What somebody wants to tell everybody is a post. What others say about it is a c
 
 **`hub-posts`** keeps posts in a database that only the server uses, because the AI may change everything in `home`, and nobody should read words in the name of somebody who never wrote them. The AI can write a post for a person, but only with their yes to every single one.
 
-- Everybody at home sees a post. Its author says for each one which other homes do as well. That is a row in the shares of `hub-homes`, so it is listed on the Homes page and ends with the connection.
-- The photos in a post are a *set* of `hub-files` with the same id as the post. They stay where they are among the photos. A photo that only its owner saw belongs to everybody at home from then on, which the app says before.
-- All posts at home can be found, also by what people say about them and also those of other homes (`find.rs`). They stand on the shelf of the family, because everybody at home sees them. As soon as somebody from another home wrote a part of it, a post has the label `OUTSIDE`, so nobody takes it for something the family knows.
+- Everybody at home sees a post, unless its author picks a group in the same "Visible to" menu that everything else has. Then nobody else at home gets it, its photos or a word about it, and the assistant doesn't act on it. `posts!` in `lib.rs` is the only way to read posts for somebody and asks for their groups, and what can be found or linked is with the group: on its shelf of the index and in its database.
+- The author also says for each post which other homes see it. That is a row in the shares of `hub-homes`, so it is listed on the Homes page and ends with the connection.
+- The photos in a post are a *set* of `hub-files` with the same id as the post. They stay where they are among the photos. A photo that only its owner saw belongs to those who see the post from then on, which the app says before.
+- All posts at home can be found, also by what people say about them and also those of other homes (`find.rs`). They stand on the shelf of the family or of the group that sees them. As soon as somebody from another home wrote a part of it, a post has the label `OUTSIDE`, so nobody takes it for something the family knows.
 - Other homes keep the words and the list of photos, and compare them with ours when something changes. The photos themselves come from our hub when somebody looks at them, without the place where they were taken.
 - In the app, photos from a computer are only uploaded once somebody presses *Post*. So nobody sees what somebody only tried.
 
-**The wall** is for what is only of use at home, and often only for a while: "At the store, back soon", the Wi-Fi password, that the dishwasher is clean. What hangs there is called a *note*. It is a post with a `Note` in it (`Post::note`), so it has photos, hearts and comments like any other, and what is about posts works for it as well. What is different is in `wall.rs`:
+**The wall** is for what is only of use at home and for everybody there, and often only for a while: "At the store, back soon", the Wi-Fi password, that the dishwasher is clean. What hangs there is called a *note*. It is a post for everybody at home with a `Note` in it (`Post::note`), so it has photos, hearts and comments like any other, and what is about posts works for it as well. What is different is in `wall.rs`:
 
 - A note never leaves the home. It has no list of homes that could be set by mistake, `Subject` says for it that no other home sees it, and making a note of a post ends all shares of that post. `between.rs` never hands one out.
 - Everybody at home can remove a note, as from a real wall, and only its author can edit it. What was removed is in the *Note history* for `DAYS_NOTES_ARE_KEPT` days, with who removed it, and can be restored from there.
