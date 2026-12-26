@@ -7768,10 +7768,12 @@ dependencies = [
  "futures",
  "hub-ai",
  "hub-client",
+ "hub-design",
  "hub-local",
  "hub-meaning",
  "hub-pretend-mail",
  "hub-screens",
+ "hub-sealed",
  "hub-server",
  "hub-snapshot",
  "hub-vision",
@@ -9048,6 +9050,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "tracing",
+ "uuid",
 ]
 
 [[package]]

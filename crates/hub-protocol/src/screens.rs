@@ -470,6 +470,9 @@ pub struct OnDevice {
     /// Where the hub has the libraries that it imports, below `/libraries/`, by how they stand in the page.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub libraries: BTreeMap<String, String>,
+    /// Photos and files that it may have, if whoever looks may see them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<Uuid>,
     /// How wide it is for its height.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ratio: Option<f32>,
@@ -479,6 +482,21 @@ pub struct OnDevice {
     /// Only begins once somebody says so, because it comes from another home.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub waits: bool,
+}
+
+/// Asks the hub for a picture of a program, for a device that can't run it. Everything about it comes from the app, because
+/// the hub only has the program that makes it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ShowProgram {
+    pub program: OnDevice,
+    /// The room for it, in points. A program without a shape of its own is as tall as it needs.
+    pub width: f32,
+    pub height: f32,
+    /// Pixels for each point.
+    pub scale: f32,
+    /// The colors of the app, as programs get them.
+    pub theme: Value,
 }
 
 /// What a program can do under this name. What it says about it is in `values`, like what somebody types into a form.

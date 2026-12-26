@@ -1,7 +1,7 @@
 //! One program and its view.
 
 use std::{
-    sync::Arc,
+    sync::{Arc, PoisonError, RwLock},
     time::{Duration, Instant},
 };
 
@@ -14,20 +14,22 @@ use gpui_kit::{
 };
 use hub_app::{Account, online, own_folder};
 use hub_browser::{BrowserError, Held, MouseButton as Pressed, Press, Sealed, Size, in_browsers};
-use hub_client::protocol::screens::{Act, OnDevice};
-use hub_sealed::{Begin, Said, Tell, Theme, Under};
+use hub_client::protocol::screens::{Act, OnDevice, ShowProgram};
+use hub_sealed::{Begin, Said, Tell, Theme, Under, addresses};
 use hub_ui::{
     ActiveStyle, Button, Icon, OnGlass, Style, StyledText, glass,
     motion::{Fades, Rise},
     progress_ring,
 };
 use serde_json::{Map, Value};
+use uuid::Uuid;
 
 use crate::{
-    engine::{self, Bring, Started},
+    engine::{self, Bring, Started, Wanted},
     large,
     pointer::{cursor, takes_wheel},
     running::Running,
+    still,
 };
 
 /// How often it is asked whether it still runs, and whether anybody can see it.
@@ -85,6 +87,11 @@ enum Stage {
     Waits,
     Begins,
     Runs,
+    /// This device can't run it, and shows a picture. `why` says what helps.
+    Still {
+        why: &'static str,
+        has_none: bool,
+    },
     Failed(SharedString),
 }
 
@@ -130,6 +137,10 @@ pub struct Runner {
     is_stuck: bool,
     fits: Option<(Size, Task<()>)>,
     works: Option<Task<()>>,
+    /// The photos and files that it may load.
+    files: Arc<RwLock<Vec<Uuid>>>,
+    /// The picture that it shows instead, or that is on its way.
+    still: Option<(still::Kind, Task<()>)>,
     _blurs: Option<Subscription>,
 }
 
@@ -143,6 +154,7 @@ impl Runner {
         .detach();
         Self {
             stage: if piece.waits { Stage::Waits } else { Stage::New },
+            files: Arc::new(RwLock::new(piece.files.clone())),
             piece,
             theme,
             owner: None,
@@ -166,6 +178,7 @@ impl Runner {
             is_stuck: false,
             fits: None,
             works: None,
+            still: None,
             _blurs: None,
         }
     }
@@ -181,6 +194,10 @@ impl Runner {
 
     pub fn id(&self) -> &str {
         &self.piece.id
+    }
+
+    pub fn has_files(&self) -> bool {
+        !self.piece.files.is_empty()
     }
 
     /// Short enough for a window.
@@ -204,12 +221,15 @@ impl Runner {
         let is_other = self.piece.page != piece.page
             || self.piece.libraries != piece.libraries
             || names(&self.piece) != names(piece);
-        let has_other_data = self.piece.data != piece.data;
+        let has_other_data = self.piece.data != piece.data || self.piece.files != piece.files;
         self.piece = piece.clone();
+        self.files.write().unwrap_or_else(PoisonError::into_inner).clone_from(&piece.files);
         if is_other {
             self.begin_again(cx);
         } else if has_other_data && let Some(sealed) = &self.sealed {
-            sealed.tell(&Tell::Data { data: read(&piece.data) });
+            sealed.tell(&Tell::Data { data: read(&piece.data), files: addresses(&piece.files) });
+        } else if has_other_data {
+            self.still = None;
         }
         cx.notify();
     }
@@ -248,7 +268,7 @@ impl Runner {
 
     /// Ends it, but what it showed stays. It begins anew when somebody can see it.
     fn end(&mut self, cx: &mut Context<Self>) {
-        (self.sealed, self.works, self.fits) = (None, None, None);
+        (self.sealed, self.works, self.fits, self.still) = (None, None, None, None);
         (self.rests, self.is_stuck, self.asked, self.held) = (false, false, None, None);
         self.under = Under::default();
         self.stage = Stage::New;
@@ -263,6 +283,10 @@ impl Runner {
 
     fn begin(&mut self, cx: &mut Context<Self>) {
         let Some(place) = self.place else { return };
+        if let Some(why) = still::why() {
+            self.stage = Stage::Still { why, has_none: false };
+            return self.show_still(cx);
+        }
         self.stage = Stage::Begins;
         cx.emit(Event::Began);
         let all = Running::all(cx);
@@ -277,15 +301,26 @@ impl Runner {
             acts: self.piece.acts.iter().map(|act| act.name.clone()).collect(),
             theme: self.told.clone(),
             libraries: self.piece.libraries.clone(),
+            files: self.piece.files.iter().map(Uuid::to_string).collect(),
             is_tall: self.is_as_tall_as_needed(),
         };
         let browsers = all.read(cx).browsers.clone().sharp(place.scale);
         let session = Account::session(cx);
-        let bring: Bring = Arc::new(move |place| {
+        let files = self.files.clone();
+        let bring: Bring = Arc::new(move |wanted| {
             let session = session.clone();
+            // It can ask for whatever it likes.
+            let may_have = match &wanted {
+                Wanted::Library(_) => true,
+                Wanted::File(id) => files.read().unwrap_or_else(PoisonError::into_inner).contains(id),
+            };
             Box::pin(async move {
-                let file = session.library(&place).await;
-                file.inspect_err(|error| tracing::warn!(%error, place, "a library doesn't come")).ok()
+                let file = match &wanted {
+                    _ if !may_have => return None,
+                    Wanted::Library(place) => session.library(place).await,
+                    Wanted::File(id) => session.file_for_program(*id).await.map(Into::into),
+                };
+                file.inspect_err(|error| tracing::warn!(%error, ?wanted, "a program doesn't get a file")).ok()
             })
         });
         let libraries = own_folder(cx).map(|own| own.join("libraries"));
@@ -330,11 +365,47 @@ impl Runner {
         cx.notify();
     }
 
+    /// Has the hub take a picture of it, if there is none yet that fits.
+    fn show_still(&mut self, cx: &mut Context<Self>) {
+        let Some(Place { bounds, scale, .. }) = self.place else { return };
+        let (size, theme) = (page_size(bounds), (self.theme)(cx));
+        let height = Some(size.height).filter(|_| !self.is_as_tall_as_needed());
+        let kind = still::Kind { width: size.width, height, scale, theme: theme.clone() };
+        if self.still.as_ref().is_some_and(|(there, _)| *there == kind) {
+            return;
+        }
+        let wanted = ShowProgram {
+            program: self.piece.clone(),
+            width: size.width as f32,
+            height: size.height as f32,
+            scale,
+            theme: serde_json::to_value(theme).unwrap_or_default(),
+        };
+        let shows = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SETTLED).await;
+            let taken = this.update(cx, |_, cx| online(cx, still::picture(Account::session(cx), wanted)));
+            let Ok(taken) = taken else { return };
+            let picture = taken.await;
+            let _ = this.update(cx, |this, cx| {
+                if let Stage::Still { has_none, .. } = &mut this.stage {
+                    *has_none = picture.is_none();
+                }
+                if let (Some(picture), true) = (&picture, this.is_as_tall_as_needed()) {
+                    this.tall = Some((picture.size(0).height.0 as f32 / scale).clamp(LEAST_HEIGHT, MOST_HEIGHT));
+                    cx.emit(Event::Grown);
+                }
+                this.show(picture, cx);
+                cx.notify();
+            });
+        });
+        self.still = Some((kind, shows));
+    }
+
     fn fail(&mut self, error: &BrowserError, cx: &mut Context<Self>) {
         tracing::warn!(%error, "a program doesn't run");
         self.end(cx);
         self.stage = Stage::Failed(match error {
-            BrowserError::Missing => "Install Google Chrome or Microsoft Edge to run this".into(),
+            BrowserError::Missing => "Install Google Chrome or Microsoft Edge to use this".into(),
             _ => "This stopped running".into(),
         });
     }
@@ -442,10 +513,10 @@ impl Runner {
         {
             sealed.rest(false);
         }
-        if matches!(self.stage, Stage::New) {
-            self.begin(cx);
-        } else {
-            self.fit(cx);
+        match self.stage {
+            Stage::New => self.begin(cx),
+            Stage::Still { .. } => self.show_still(cx),
+            _ => self.fit(cx),
         }
         let theme = (self.theme)(cx);
         if theme != self.told
@@ -649,7 +720,9 @@ impl Runner {
             };
             div().size_full().overflow_hidden().child(picture).shown("program shows", true)
         });
-        let is_waiting = self.picture.is_none() && matches!(self.stage, Stage::New | Stage::Begins | Stage::Runs);
+        let is_begun =
+            matches!(self.stage, Stage::New | Stage::Begins | Stage::Runs | Stage::Still { has_none: false, .. });
+        let is_waiting = self.picture.is_none() && is_begun;
         let waiting = is_waiting.then(|| middle().child(progress_ring("program begins", px(20.), cx)));
         let veil = self.veil(radius, &style, cx);
         let is_there = self.sealed.is_some() && veil.is_none();
@@ -691,6 +764,16 @@ impl Runner {
             }))
         };
         Some(match &self.stage {
+            Stage::Still { why, has_none: false } if self.picture.is_some() => {
+                let words = div().px(px(12.)).py(px(5.)).rounded_full().text_caption(style).child(*why);
+                let words = words.on_glass(glass(px(16.)).thick(0.7));
+                div().absolute().bottom(px(10.)).left_0().right_0().flex().justify_center().child(words).into_any_element()
+            }
+            Stage::Still { has_none: false, .. } => return None,
+            Stage::Still { why, .. } => over()
+                .child(words(self.piece.about.clone().into()))
+                .child(div().text_caption(style).text_color(c.text_secondary).child(*why))
+                .into_any_element(),
             Stage::Waits => over()
                 .child(words(self.piece.about.clone().into()))
                 .child(button("Run", Icon::Named("play")).primary())

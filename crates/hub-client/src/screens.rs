@@ -1,6 +1,6 @@
 use hub_protocol::{
     customize::{Arrangement, Customization, Customize},
-    screens::{Glances, Look, Screen, Touch},
+    screens::{Glances, Look, Screen, ShowProgram, Touch},
 };
 use reqwest::Method;
 use uuid::Uuid;
@@ -24,6 +24,13 @@ impl Session {
     /// A file of a library that a program on this device imports, by its place in `OnDevice::libraries`.
     pub async fn library(&self, place: &str) -> Result<Vec<u8>, Error> {
         let response = self.get_picture(&format!("/libraries/{place}")).await?;
+        Ok(response.bytes().await?.to_vec())
+    }
+
+    /// A PNG of a program that this device can't run.
+    pub async fn picture_of_program(&self, wanted: &ShowProgram) -> Result<Vec<u8>, Error> {
+        let path = "/ai/programs/picture";
+        let response = self.send_large(Method::POST, path, |request| request.json(wanted)).await?;
         Ok(response.bytes().await?.to_vec())
     }
 

@@ -72,6 +72,9 @@ pub enum Set {
     HeldOutBuilds,
     Designs,
     HeldOutDesigns,
+    /// Games, animations and whatever else runs on people's devices.
+    Programs,
+    HeldOutPrograms,
     /// What the wiki says after its keeper has been there.
     Keeper,
     HeldOutKeeper,
@@ -106,6 +109,8 @@ pub enum Place {
     Builds,
     /// The assistant, asked for something that it has to design itself.
     Designs,
+    /// The assistant, asked for something that moves, sounds or can be played.
+    Programs,
     /// Nobody talks to it, and it looks after the wiki.
     Keeper,
     /// Where somebody writes an email.
@@ -139,6 +144,8 @@ impl Set {
             Self::HeldOutBuilds => place == Place::Builds && task.held_out,
             Self::Designs => place == Place::Designs && !task.held_out,
             Self::HeldOutDesigns => place == Place::Designs && task.held_out,
+            Self::Programs => place == Place::Programs && !task.held_out,
+            Self::HeldOutPrograms => place == Place::Programs && task.held_out,
             Self::Keeper => place == Place::Keeper && !task.held_out,
             Self::HeldOutKeeper => place == Place::Keeper && task.held_out,
             Self::Letters => place == Place::Letters && !task.held_out,
@@ -697,8 +704,7 @@ pub fn press(act: &Act, values: Value, state: &serde_json::Map<String, Value>) -
         act: serde_json::from_value(act).ok(),
         state: state.clone(),
         time_zone: Some(TIME_ZONE.into()),
-        on: None,
-        always: None,
+        ..Touch::default()
     })
 }
 

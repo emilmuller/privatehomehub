@@ -18,6 +18,8 @@ pub async fn fill(owner: &Session) -> anyhow::Result<()> {
             "I want to make a beat",
             "How does gravity work?",
             "Does the new sofa fit in the living room?",
+            "Can you make a puzzle out of our photo from the Alps?",
+            "Can you make a really cool animation?",
         ],
     )
     .await?;
@@ -90,6 +92,16 @@ pub fn turn(question: &str, turn: usize) -> Option<Say> {
             "It fits. Drag the furniture to try other places, and drag the floor to look around.",
             "The living room",
             include_str!("programs/room.js"),
+        ),
+        () if about("cool animation") => (
+            "Northern lights over a cabin. Move the pointer across them.",
+            "Northern lights",
+            include_str!("programs/aurora.js"),
+        ),
+        () if about("puzzle out of") => (
+            "Here it is, with 24 pieces. Every piece you place stays there until you shuffle them.",
+            "A puzzle from the Alps",
+            include_str!("programs/puzzle.js"),
         ),
         () if about("postcard") => ("", "A postcard", include_str!("designs/postcard.js")),
         () => return None,

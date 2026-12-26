@@ -7,7 +7,7 @@ use std::sync::{
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use futures::future::BoxFuture;
-use hub_sealed::{ADDRESS, Begin, LETTERS, LIBRARIES, Said, Tell};
+use hub_sealed::{ADDRESS, Begin, Said, Tell, is_ours};
 use serde_json::{Value, json};
 use tokio::{
     sync::{Mutex, broadcast, mpsc, watch},
@@ -20,7 +20,8 @@ use crate::{
     view::{Shown, Size, View},
 };
 
-/// Brings the files that a program may have, by their address below [`ADDRESS`]: libraries and letters.
+/// Brings the files that a program may have, by their address below [`ADDRESS`]: libraries, letters, and what it was given of
+/// the family's. Whoever answers has to look whether this program was given the file.
 pub type Files = Arc<dyn Fn(String) -> BoxFuture<'static, Option<Vec<u8>>> + Send + Sync>;
 
 /// A program while it runs. It ends when this is dropped.
@@ -249,15 +250,18 @@ impl Guard {
         // Going somewhere else is as if nothing had happened, while a page that is blocked takes the place of this one.
         let reason = if asked["resourceType"] == "Document" { "Aborted" } else { "BlockedByClient" };
         let refused = json!({ "requestId": id, "errorReason": reason });
-        if !address.starts_with(LIBRARIES) && !address.starts_with(LETTERS) {
+        if !is_ours(address) {
             tracing::debug!("a program wanted to load {address}");
             connection.tell(Some(&session), "Fetch.failRequest", refused);
             return;
         }
-        let (file, headers) = ((self.files)(address.to_owned()), hub_sealed::headers_of_file(address));
+        let (file, address) = ((self.files)(address.to_owned()), address.to_owned());
         tokio::spawn(async move {
             match file.await {
-                Some(file) => connection.tell(Some(&session), "Fetch.fulfillRequest", found(&id, &headers, &file)),
+                Some(file) => {
+                    let headers = hub_sealed::headers_of_file(&address, &file);
+                    connection.tell(Some(&session), "Fetch.fulfillRequest", found(&id, &headers, &file));
+                }
                 None => connection.tell(Some(&session), "Fetch.failRequest", refused),
             }
         });

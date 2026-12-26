@@ -20,6 +20,7 @@ mod letters;
 mod library;
 mod opinion;
 mod papers;
+mod programs;
 mod standing;
 mod world;
 
@@ -131,6 +132,7 @@ async fn start() -> anyhow::Result<()> {
         .chain(audience::ALL.iter().map(|task| (Place::Audience, task)))
         .chain(builds::ALL.iter().map(|task| (Place::Builds, task)))
         .chain(designs::ALL.iter().map(|task| (Place::Designs, task)))
+        .chain(programs::ALL.iter().map(|task| (Place::Programs, task)))
         .chain(keeper::ALL.iter().map(|task| (Place::Keeper, task)))
         .chain(letters::ALL.iter().map(|task| (Place::Letters, task)))
         .filter(|(place, task)| match args.tasks.as_slice() {

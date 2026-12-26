@@ -8,13 +8,14 @@ use std::{
 use futures::future::BoxFuture;
 use gpui_kit::RenderImage;
 use hub_browser::{BrowserError, Browsers, Files, Sealed, Sight, Size, View};
-use hub_sealed::{Begin, FONTS, LETTERS, LIBRARIES, Said};
+use hub_sealed::{Begin, FILES, FONTS, LETTERS, LIBRARIES, Said};
 use hub_ui::{TEXT_FONTS, blue_first};
 use image::ImageReader;
 use tokio::sync::{
     broadcast::{self, error::RecvError},
     mpsc, watch,
 };
+use uuid::Uuid;
 
 /// A program that has just begun.
 pub(crate) struct Started {
@@ -24,8 +25,17 @@ pub(crate) struct Started {
     pub pictures: watch::Receiver<Option<Arc<RenderImage>>>,
 }
 
-/// Brings a file of a library from the hub, by its place.
-pub type Bring = Arc<dyn Fn(String) -> BoxFuture<'static, Option<Vec<u8>>> + Send + Sync>;
+/// What a program loads from the hub.
+#[derive(Debug)]
+pub enum Wanted {
+    /// A file of a library, by its place.
+    Library(String),
+    /// A photo or a file of the family.
+    File(Uuid),
+}
+
+/// Brings something from the hub, if the program may have it.
+pub type Bring = Arc<dyn Fn(Wanted) -> BoxFuture<'static, Option<Vec<u8>>> + Send + Sync>;
 
 pub(crate) async fn start(
     browsers: Browsers,
@@ -76,7 +86,7 @@ async fn read_all(mut sights: broadcast::Receiver<Sight>, show: watch::Sender<Op
 }
 
 /// The pixels of a picture, on the graphics card if possible.
-fn read(picture: &[u8]) -> Option<Arc<RenderImage>> {
+pub(crate) fn read(picture: &[u8]) -> Option<Arc<RenderImage>> {
     let reader = ImageReader::new(std::io::Cursor::new(picture)).with_guessed_format().ok()?;
     let mut pixels = reader.decode().ok()?.into_rgba8();
     // The graphics card wants blue first.
@@ -84,7 +94,7 @@ fn read(picture: &[u8]) -> Option<Arc<RenderImage>> {
     Some(blue_first(pixels))
 }
 
-/// Everything that a program may load. What comes from the hub is kept in a folder, because it never changes.
+/// Everything that a program may load. Libraries are kept in a folder, because they never change.
 fn files(bring: Bring, kept: Option<PathBuf>) -> Files {
     Arc::new(move |address| {
         let (bring, kept) = (bring.clone(), kept.clone());
@@ -94,6 +104,9 @@ fn files(bring: Bring, kept: Option<PathBuf>) -> Files {
                 let at = FONTS.iter().position(|(_, file)| *file == name)?;
                 return Some(TEXT_FONTS[at].to_vec());
             }
+            if let Some(id) = address.strip_prefix(FILES) {
+                return bring(Wanted::File(id.parse().ok()?)).await;
+            }
             let place = address.strip_prefix(LIBRARIES).filter(|place| is_place(place))?;
             let kept = kept.map(|folder| folder.join(place));
             if let Some(kept) = &kept
@@ -101,7 +114,7 @@ fn files(bring: Bring, kept: Option<PathBuf>) -> Files {
             {
                 return Some(file);
             }
-            let file = bring(place.to_owned()).await?;
+            let file = bring(Wanted::Library(place.to_owned())).await?;
             if let Some(kept) = kept
                 && let Err(error) = keep(&kept, &file).await
             {

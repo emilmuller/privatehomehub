@@ -36,6 +36,8 @@ pub const ADDRESS: &str = "https://program.invalid/";
 pub const LIBRARIES: &str = "https://program.invalid/library/";
 /// Below this are the files of [`FONTS`].
 pub const LETTERS: &str = "https://program.invalid/letters/";
+/// Below this are photos and files of the family that it was given, by their ids.
+pub const FILES: &str = "https://program.invalid/files/";
 /// The font of the app, by weight.
 pub const FONTS: [(u16, &str); 4] =
     [(400, "Inter-Regular.ttf"), (500, "Inter-Medium.ttf"), (600, "Inter-SemiBold.ttf"), (700, "Inter-Bold.ttf")];
@@ -54,8 +56,9 @@ pub fn policy() -> String {
     format!(
         "sandbox allow-scripts allow-pointer-lock; default-src 'none'; \
          script-src 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' blob: data: {LIBRARIES}; \
-         style-src 'unsafe-inline'; img-src blob: data:; media-src blob: data:; font-src data: {LETTERS}; \
-         worker-src blob: data:; connect-src blob: data:; form-action 'none'; base-uri 'none'; webrtc 'block'"
+         style-src 'unsafe-inline'; img-src blob: data: {FILES}; media-src blob: data: {FILES}; \
+         font-src data: {LETTERS}; worker-src blob: data:; connect-src blob: data: {FILES}; form-action 'none'; \
+         base-uri 'none'; webrtc 'block'"
     )
 }
 
@@ -76,15 +79,50 @@ pub fn headers() -> [(&'static str, String); 6] {
     ]
 }
 
+/// Whether there can be anything for the page at this address.
+pub fn is_ours(address: &str) -> bool {
+    [LIBRARIES, LETTERS, FILES].iter().any(|place| address.starts_with(place))
+}
+
 /// The headers of a file next to the page. To the browser, the page is a stranger to its own address.
-pub fn headers_of_file(address: &str) -> [(&'static str, String); 4] {
-    let kind = if address.starts_with(LETTERS) { "font/ttf" } else { "text/javascript; charset=utf-8" };
+pub fn headers_of_file(address: &str, file: &[u8]) -> [(&'static str, String); 4] {
+    let kind = if address.starts_with(LETTERS) {
+        "font/ttf"
+    } else if address.starts_with(FILES) {
+        kind_of(file)
+    } else {
+        "text/javascript; charset=utf-8"
+    };
     [
         ("Content-Type", kind.into()),
         ("Access-Control-Allow-Origin", "*".into()),
         ("X-Content-Type-Options", "nosniff".into()),
         ("Cache-Control", "no-store".into()),
     ]
+}
+
+/// What browsers call a file with this in it, of those that they show or play.
+fn kind_of(file: &[u8]) -> &'static str {
+    let has = |at: usize, bytes: &[u8]| file.get(at..).is_some_and(|rest| rest.starts_with(bytes));
+    let begins = &file[..file.len().min(400)];
+    match () {
+        () if has(0, b"\xff\xd8\xff") => "image/jpeg",
+        () if has(0, b"\x89PNG") => "image/png",
+        () if has(0, b"GIF8") => "image/gif",
+        () if has(0, b"RIFF") && has(8, b"WEBP") => "image/webp",
+        () if has(0, b"RIFF") && has(8, b"WAVE") => "audio/wav",
+        () if has(4, b"ftypavif") => "image/avif",
+        () if has(4, b"ftypM4A") => "audio/mp4",
+        () if has(4, b"ftyp") => "video/mp4",
+        () if has(0, b"\x1a\x45\xdf\xa3") => "video/webm",
+        () if has(0, b"OggS") => "audio/ogg",
+        () if has(0, b"fLaC") => "audio/flac",
+        () if has(0, b"ID3") || file.first() == Some(&0xff) && file.get(1).is_some_and(|byte| byte & 0xe0 == 0xe0) => {
+            "audio/mpeg"
+        }
+        () if begins.windows(4).any(|word| word == b"<svg") => "image/svg+xml",
+        () => "application/octet-stream",
+    }
 }
 
 /// What a program finds when it begins.
@@ -99,6 +137,8 @@ pub struct Begin {
     pub acts: Vec<String>,
     /// Where each library is that it imports, below [`LIBRARIES`].
     pub libraries: BTreeMap<String, String>,
+    /// The ids of the photos and files that it was given, which it finds below [`FILES`].
+    pub files: Vec<String>,
     pub theme: Theme,
     /// It has no height of its own, and says how tall it is with [`Said::Tall`].
     pub is_tall: bool,
@@ -167,6 +207,8 @@ fn is_color(text: &str) -> bool {
 pub enum Tell {
     Data {
         data: Value,
+        /// Where its photos and files are now, see [`addresses`].
+        files: Vec<String>,
     },
     Theme {
         theme: Theme,
@@ -261,11 +303,19 @@ fn written(value: &impl Serialize) -> String {
     text.replace('<', "\\u003c").replace('\u{2028}', "\\u2028").replace('\u{2029}', "\\u2029")
 }
 
+/// Where a program finds these photos and files.
+pub fn addresses<T: std::fmt::Display>(files: &[T]) -> Vec<String> {
+    files.iter().map(|id| format!("{FILES}{id}")).collect()
+}
+
 /// The whole page.
 pub fn document(begin: &Begin) -> String {
     let imports: BTreeMap<_, _> =
         begin.libraries.iter().map(|(name, place)| (name, format!("{LIBRARIES}{place}"))).collect();
-    let begins = json!({ "data": begin.data, "kept": begin.kept, "acts": begin.acts, "theme": begin.theme });
+    let begins = json!({
+        "data": begin.data, "files": addresses(&begin.files), "kept": begin.kept, "acts": begin.acts,
+        "theme": begin.theme,
+    });
     let faces: String = FONTS
         .iter()
         .map(|(weight, file)| {
@@ -307,6 +357,20 @@ mod tests {
         assert!(matches!(said, Some(Said::Act { name, .. }) if name == "save"));
         assert_eq!(Said::read(r#"{"say":"open","address":"https://example.com"}"#), None);
         assert_eq!(Said::read("not even JSON"), None);
+    }
+
+    #[test]
+    fn a_file_is_what_is_in_it() {
+        let files: [(&[u8], &str); 5] = [
+            (b"\xff\xd8\xff\xe0", "image/jpeg"),
+            (b"\0\0\0\x20ftypisom", "video/mp4"),
+            (b"\xff\xfb\x90", "audio/mpeg"),
+            (b"<?xml version=\"1.0\"?><svg>", "image/svg+xml"),
+            (b"lat,lon", "application/octet-stream"),
+        ];
+        for (file, kind) in files {
+            assert_eq!(kind_of(file), kind);
+        }
     }
 
     #[test]

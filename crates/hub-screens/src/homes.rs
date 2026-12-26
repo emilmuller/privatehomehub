@@ -378,7 +378,8 @@ impl Guest {
             Part::OnDevice(program) => {
                 let act = |one: NamedAct| Some(NamedAct { act: self.press(Some(one.act))?, name: one.name });
                 let acts = program.acts.into_iter().filter_map(act).collect();
-                Part::OnDevice(Box::new(OnDevice { acts, waits: true, ..*program }))
+                // Nobody there has these files.
+                Part::OnDevice(Box::new(OnDevice { acts, files: Vec::new(), waits: true, ..*program }))
             }
             Part::Event { .. }
             | Part::Agenda { .. }
