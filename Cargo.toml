@@ -88,6 +88,7 @@ hub-position = { path = "crates/hub-position" }
 hub-atlas = { path = "crates/hub-atlas" }
 hub-atlas-ui = { path = "crates/hub-atlas-ui" }
 hub-live = { path = "crates/hub-live" }
+hub-logos = { path = "crates/hub-logos" }
 hub-looks = { path = "crates/hub-looks" }
 hub-elements-ui = { path = "crates/hub-elements-ui" }
 hub-figures = { path = "crates/hub-figures" }
@@ -230,6 +231,8 @@ hound = "3.5.1"
 http = "1.4"
 calamine = "0.40.0"
 cfb = "0.17.0"
+office_oxide = { version = "0.1.17", default-features = false }
+rtf-parser-tt = "0.7.0"
 emf-core = { version = "0.1.2", default-features = false, features = ["svg"] }
 hayro = "0.10.0"
 html-escape = "0.2.15"
@@ -246,11 +249,13 @@ if-addrs = "0.16.0"
 iroh = { version = "1.7.0", default-features = false, features = ["platform-verifier", "portmapper", "tls-aws-lc-rs"] }
 # Where guests in a browser meet the hub. Also part of iroh, so the version has to be the same.
 iroh-relay = { version = "1.7.0", default-features = false, features = ["platform-verifier", "tls-aws-lc-rs"] }
-# Only to ask how a connection of iroh is sealed. The version has to be the one that iroh uses.
+# Reads the records in which companies say where their logo is. Also part of iroh, so the version has to be the same.
+n0-dns-resolver = { version = "0.1.2", default-features = false }
 # Time and tasks, from tokio or from the browser.
 n0-future = "0.3.2"
 nodejs-semver = "8.0.1"
 nucleo-matcher = "0.3.1"
+# Only to ask how a connection of iroh is sealed. The version has to be the one that iroh uses.
 noq-proto = { version = "1.7.0", default-features = false, features = ["rustls"] }
 ignore = "0.4.35"
 idna = "1.1.0"

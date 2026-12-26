@@ -12,7 +12,7 @@ path = "src/main.rs"
 
 [features]
 # Passkeys that agree to everything, to try the pages where there is no Windows Hello. Not in a release.
-pretend-passkeys = ["hub-client/pretend-passkeys"]
+pretend-passkeys = ["hub-app/pretend-passkeys"]
 
 [dependencies]
 auto-launch.workspace = true
@@ -69,7 +69,6 @@ uuid.workspace = true
 zxcvbn.workspace = true
 
 [target.'cfg(target_os = "windows")'.dependencies]
-raw-window-handle.workspace = true
 tray-icon.workspace = true
 
 [build-dependencies]

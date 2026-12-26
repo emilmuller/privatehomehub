@@ -3,7 +3,10 @@
 //! These are two separate steps on purpose. Finding a face says nothing about whose it is. Only the second step makes
 //! something that identifies a person, and it only happens when it is asked for.
 
-use std::{path::Path, sync::Arc};
+use std::{
+    path::Path,
+    sync::{Arc, LazyLock},
+};
 
 use hub_models::Download;
 use image::{RgbImage, imageops::FilterType};
@@ -13,7 +16,7 @@ use rten_tensor::{NdTensor, prelude::*};
 use crate::{Result, Vector, VisionError};
 
 /// YuNet of May 2026 from the OpenCV Zoo. MIT licence. Small enough to be a part of the hub.
-const DETECTOR: &[u8] = include_bytes!("yunet.onnx");
+const YUNET: &[u8] = include_bytes!("yunet.onnx");
 /// SFace from the OpenCV Zoo. Apache 2.0.
 const RECOGNISER: Download = Download {
     name: "face_recognition_sface_2021dec.onnx",
@@ -42,14 +45,32 @@ pub struct Seen {
     sure: f32,
 }
 
-/// Cheap to clone.
+/// Tells whose face it is. Cheap to clone.
 #[derive(Clone)]
-pub struct Faces(Arc<Inner>);
+pub struct Faces(Arc<Recogniser>);
 
-struct Inner {
-    detector: Model,
-    recogniser: Model,
-    threads: Arc<ThreadPool>,
+struct Recogniser(Model);
+
+/// Only knows where faces are.
+struct Detector(Model);
+
+static DETECTOR: LazyLock<std::result::Result<Detector, String>> =
+    LazyLock::new(|| Ok(Detector(Model::load_static_slice(YUNET).map_err(|error| error.to_string())?)));
+
+/// Both use half of the computer.
+static THREADS: LazyLock<Arc<ThreadPool>> = LazyLock::new(|| {
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get().div_ceil(2));
+    Arc::new(ThreadPool::with_num_threads(threads))
+});
+
+fn options() -> Option<RunOptions> {
+    Some(RunOptions::default().with_thread_pool(Some(THREADS.clone())))
+}
+
+/// All faces in a picture, from left to right. It says nothing about whose they are, and needs no download.
+pub async fn find_faces(picture: Arc<RgbImage>) -> Result<Vec<Seen>> {
+    let find = move || DETECTOR.as_ref().map_err(failed)?.find(&picture);
+    tokio::task::spawn_blocking(find).await?
 }
 
 impl Faces {
@@ -62,21 +83,8 @@ impl Faces {
     /// Downloads what is missing into `folder` (39 MB).
     pub async fn open(folder: &Path) -> Result<Self> {
         let content = RECOGNISER.read(folder).await?;
-        tokio::task::spawn_blocking(move || {
-            let threads = std::thread::available_parallelism().map_or(1, |n| n.get().div_ceil(2));
-            Ok(Self(Arc::new(Inner {
-                detector: Model::load_static_slice(DETECTOR).map_err(failed)?,
-                recogniser: Model::load(content).map_err(failed)?,
-                threads: Arc::new(ThreadPool::with_num_threads(threads)),
-            })))
-        })
-        .await?
-    }
-
-    /// All faces, from left to right.
-    pub async fn find(&self, picture: Arc<RgbImage>) -> Result<Vec<Seen>> {
-        let this = self.0.clone();
-        tokio::task::spawn_blocking(move || this.find(&picture)).await?
+        let open = move || Ok(Self(Arc::new(Recogniser(Model::load(content).map_err(failed)?))));
+        tokio::task::spawn_blocking(open).await?
     }
 
     /// What makes a face different from others.
@@ -90,12 +98,10 @@ fn failed(error: impl std::fmt::Display) -> VisionError {
     VisionError::Faces(error.to_string())
 }
 
-impl Inner {
-    fn run(&self, model: &Model, input: NdTensor<f32, 4>, outputs: &[&str]) -> Result<Vec<NdTensor<f32, 3>>> {
-        let ids = outputs.iter().map(|name| model.node_id(name)).collect::<Result<Vec<_>, _>>().map_err(failed)?;
-        let options = Some(RunOptions::default().with_thread_pool(Some(self.threads.clone())));
-        let input = vec![(model.input_ids()[0], input.into())];
-        let values = model.run(input, &ids, options).map_err(failed)?;
+impl Detector {
+    fn run(&self, input: NdTensor<f32, 4>, outputs: &[&str]) -> Result<Vec<NdTensor<f32, 3>>> {
+        let ids = outputs.iter().map(|name| self.0.node_id(name)).collect::<Result<Vec<_>, _>>().map_err(failed)?;
+        let values = self.0.run(vec![(self.0.input_ids()[0], input.into())], &ids, options()).map_err(failed)?;
         values.into_iter().map(|value: Value| value.try_into().map_err(failed)).collect()
     }
 
@@ -140,7 +146,7 @@ impl Inner {
             "cls_8", "obj_8", "bbox_8", "kps_8", "cls_16", "obj_16", "bbox_16", "kps_16", "cls_32", "obj_32",
             "bbox_32", "kps_32",
         ];
-        let outputs = self.run(&self.detector, input, &NAMES)?;
+        let outputs = self.run(input, &NAMES)?;
         let mut found = Vec::new();
         for (outputs, stride) in outputs.chunks_exact(4).zip([8_usize, 16, 32]) {
             let [class, object, places, marks] = outputs else { unreachable!("chunks of four") };
@@ -174,7 +180,9 @@ impl Inner {
         }
         Ok(found)
     }
+}
 
+impl Recogniser {
     fn describe(&self, picture: &RgbImage, face: &Seen) -> Result<Vector> {
         let (width, height) = (picture.width() as f32, picture.height() as f32);
         let marks = face.marks.map(|[x, y]| [x * width, y * height]);
@@ -196,10 +204,8 @@ impl Inner {
                 }
             }
         }
-        let ids = [self.recogniser.output_ids()[0]];
-        let options = Some(RunOptions::default().with_thread_pool(Some(self.threads.clone())));
-        let input = vec![(self.recogniser.input_ids()[0], input.into())];
-        let [numbers] = self.recogniser.run_n(input, ids, options).map_err(failed)?;
+        let input = vec![(self.0.input_ids()[0], input.into())];
+        let [numbers] = self.0.run_n(input, [self.0.output_ids()[0]], options()).map_err(failed)?;
         let numbers: NdTensor<f32, 2> = numbers.try_into().map_err(failed)?;
         Ok(Vector::new(&numbers.to_vec()))
     }

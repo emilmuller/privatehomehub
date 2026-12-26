@@ -252,6 +252,7 @@ impl Job for CreateSchedule {
             model: work.account.stays_with(&work.talk.shown).await?,
             project: work.talk.shown.project,
             asked_in: Some(work.talk.shown.id).filter(|id| !id.is_nil()),
+            part_of: work.talk.shown.task.filter(|_| work.talk.source.is_none()),
         };
         let schedule = timer::create(account, new, conversation).await?;
         let told = ChangedThing::new(How::Added, "task", schedule.id, &*schedule.title);
@@ -278,6 +279,10 @@ pub(super) async fn list(work: &Work) -> Result<Opened, Failure> {
                 "" => String::new(),
                 words => format!("\n  In their words: “{words}”"),
             };
+            let words = match schedule.instruction {
+                Some(_) => format!("{words}\n  It is one of their instructions, and goes together with it."),
+                None => words,
+            };
             format!(
                 "{} “{}”{paused}: {when}{}, next: {next}{}{words}\n  {}",
                 schedule.id,
@@ -296,7 +301,7 @@ pub(super) async fn list(work: &Work) -> Result<Opened, Failure> {
 #[derive(Deserialize, JsonSchema)]
 pub struct ChangeInput {
     id: Uuid,
-    /// True to remove it for good.
+    /// True to remove it. If it does what a line among their instructions says, that line goes as well.
     #[serde(default)]
     remove: bool,
     /// False to pause it, true to go on.
@@ -350,7 +355,15 @@ impl Job for ChangeSchedule {
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
         let account = &work.account;
         if input.remove {
-            let removed = timer::remove(account, input.id).await?;
+            let is_theirs = timer::one(account, input.id).await?.is_some_and(|task| task.instruction.is_some());
+            if is_theirs && !account.books.was_asked_by_a_person(work.talk.shown.id).await? {
+                return Err(Failure(
+                    "It does what they have written among their instructions, so only they can remove it. If there is \
+                     nothing left to do, use done"
+                        .into(),
+                ));
+            }
+            let removed = account.remove_task(input.id).await?.is_some();
             return Ok(if removed { "Removed." } else { "There is no such schedule." }.into());
         }
         // What comes in while nobody watches, such as a mail, could ask for it.

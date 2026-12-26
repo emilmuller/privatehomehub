@@ -71,6 +71,7 @@ mod on_desktop;
 mod online;
 pub mod open;
 mod own;
+pub mod passkeys;
 mod place_search;
 mod reference;
 mod relation;
@@ -78,6 +79,7 @@ mod saved_places;
 mod search_field;
 mod section;
 mod share;
+mod standing;
 mod takes;
 mod taskbar;
 pub mod tint;
@@ -106,7 +108,7 @@ pub use doing::{Doing, all_doing, done_doing, now_doing, on_doing};
 pub use dragged::{DraggedFiles, drag_label, for_a_moment};
 pub use each::{each, each_of};
 pub use extras::{Awaited, For, awaited, on_awaited};
-pub use faces::forget_face;
+pub use faces::{forget_face, picture_of_contact};
 pub use facts::{HomeAssistant, HomeLocation, HomePeople, HomeWeather, OtherHomes, weather_icon};
 pub use find_who::{AddWho, FindWho, WhoPicked};
 pub use groups::{
@@ -149,6 +151,7 @@ pub use section::{
     go_to_screen, go_to_screen_called, invite, offer_access, on_badges, set_badge, set_badges, when_badges,
 };
 pub use share::{ToShare, hide_shared, share};
+pub use standing::{Standing, StandingKind, StandingState, Standings, ThereFor, offer_standing};
 pub use takes::Taker;
 pub use taskbar::{OPEN, QUIET, Quick, app_id_of, fill_taskbar_menus, icon_path, keep_icons, when_icon_style};
 pub use to_dos::{

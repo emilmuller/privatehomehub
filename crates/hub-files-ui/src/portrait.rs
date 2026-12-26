@@ -1,19 +1,24 @@
-//! Choosing the picture that stands for a person or a group everywhere: from this computer or from the photos in the
-//! hub, and then which part of it others see.
+//! Choosing the picture that stands for a person, a contact or a group everywhere: from this computer or from the photos in
+//! the hub, and then which part of it others see. A contact can also be somebody from a connected home, who has a picture
+//! already, and the assistant can look for one online.
 
 use std::{fs, io, path::PathBuf, rc::Rc, sync::Arc, time::Instant};
 
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, Context, CursorStyle, DevicePixels, Entity, ExternalPaths, KeyDownEvent, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, RenderImage, Role, ScrollEvent, SharedString, Size,
-    Task, Window, black, canvas, div, point, px, size, white,
+    AnyElement, App, Bounds, Context, CursorStyle, DevicePixels, ElementId, Entity, ExternalPaths, KeyDownEvent,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, RenderImage, Role, ScrollEvent,
+    SharedString, Size, Task, Window, black, canvas, div, point, px, size, white,
 };
 use hub_app::{Account, AskHub, HomeAssistant, Loaded, PICTURES, ask_file, failure, online, words};
 use hub_client::{
     Error, Session,
-    protocol::{Face, FileKind, Person, PreviewSize, Tagged, WallPhoto},
+    protocol::{
+        Face, FileKind, Person, PreviewSize, WallPhoto,
+        contacts::Contact,
+        homes::{HOMES, PersonElsewhere},
+    },
 };
 use hub_ui::{
     ActiveStyle, Avatar, Button, Faces, Icon, Notice, Scrolls, StyledText, Tone, close_dialog, dialog_buttons,
@@ -63,8 +68,38 @@ pub fn choose_picture(person: Person, photo: Option<WallPhoto>, window: &mut Win
             let session = Account::session(cx);
             online(cx, async move { session.choose_picture(id, jpeg).await })
         }),
+        remove: Some(Rc::new(move |cx| {
+            let session = Account::session(cx);
+            online(cx, async move { session.remove_picture(id).await })
+        })),
+        contact: None,
     };
     choose(subject, photo, window, cx);
+}
+
+/// Asks which picture shows a contact from now on, to everybody who can see the contact.
+pub fn choose_picture_of_contact(contact: &Contact, window: &mut Window, cx: &mut App) {
+    let (id, name) = (contact.id, SharedString::from(contact.name.clone()));
+    let subject = Subject {
+        title: format!("Picture of {name}").into(),
+        person: Some(id),
+        round: 0.5,
+        now: Rc::new({
+            let name = name.clone();
+            move |size, _| Avatar::new(name.clone()).of(id).size(size).into_any_element()
+        }),
+        done: "Save",
+        take: Rc::new(move |jpeg, cx| {
+            let session = Account::session(cx);
+            online(cx, async move { session.choose_contact_picture(id, jpeg).await })
+        }),
+        remove: Some(Rc::new(move |cx| {
+            let session = Account::session(cx);
+            online(cx, async move { session.remove_contact_picture(id).await })
+        })),
+        contact: Some(name),
+    };
+    choose(subject, None, window, cx);
 }
 
 /// Asks for a photo of something else, such as a group. `take` gets the part that others will see, as a square JPEG.
@@ -87,6 +122,8 @@ pub fn choose_photo(
             take(jpeg, cx);
             Task::ready(Ok(()))
         }),
+        remove: None,
+        contact: None,
     };
     choose(subject, None, window, cx);
 }
@@ -118,6 +155,26 @@ struct Subject {
     /// What the button says that takes the picture.
     done: &'static str,
     take: Rc<dyn Fn(Vec<u8>, &mut App) -> Task<Result<(), Error>>>,
+    remove: Option<Rc<dyn Fn(&mut App) -> Task<Result<(), Error>>>>,
+    /// The name of a contact. There are more places to find their picture.
+    contact: Option<SharedString>,
+}
+
+/// Somebody in a connected home who has a picture there.
+#[derive(Clone)]
+struct Elsewhere {
+    id: Uuid,
+    name: SharedString,
+    home: SharedString,
+}
+
+impl Elsewhere {
+    /// Whether a contact may be called like this.
+    fn is_called(&self, name: &str) -> bool {
+        let own = format!("{} {}", self.name, self.home).to_lowercase();
+        let own: Vec<&str> = own.split_whitespace().collect();
+        name.to_lowercase().split_whitespace().any(|word| own.contains(&word))
+    }
 }
 
 /// For the middle of a sentence. `None` for whoever is asked.
@@ -140,6 +197,10 @@ struct Choosing {
     subject: Subject,
     /// Photos of the person first, and then the newest ones.
     photos: Loaded<Vec<WallPhoto>>,
+    /// For a contact, everybody whom it could be. Those with a similar name come first.
+    elsewhere: Loaded<Vec<Elsewhere>>,
+    /// The contact is this one of them.
+    them: Option<Elsewhere>,
     pictures: Entity<Pictures>,
     /// On its way to the stage.
     opening: Option<Source>,
@@ -185,6 +246,32 @@ impl Choosing {
                 Ok(photos)
             },
         );
+        if let Some(name) = subject.contact.clone() {
+            Loaded::follow(
+                cx,
+                &[HOMES],
+                |this: &mut Self| &mut this.elsewhere,
+                move |session| {
+                    let name = name.clone();
+                    async move {
+                        let homes = session.homes().await?.homes.into_iter();
+                        let mut all: Vec<Elsewhere> = homes
+                            .flat_map(|home| {
+                                let there = SharedString::from(home.name);
+                                let has_picture = |person: &PersonElsewhere| person.picture.is_some();
+                                home.people.into_iter().filter(has_picture).map(move |person| Elsewhere {
+                                    id: person.id,
+                                    name: person.name.into(),
+                                    home: there.clone(),
+                                })
+                            })
+                            .collect();
+                        all.sort_by_key(|them| !them.is_called(&name));
+                        Ok(all)
+                    }
+                },
+            );
+        }
         let zoom = cx.new(|_| SliderState::new().min(0.).max(1.).step(0.01));
         cx.subscribe(&zoom, |this, _, event: &SliderEvent, cx| {
             if let (SliderEvent::Change(value), Some(chosen)) = (event, &mut this.chosen) {
@@ -205,6 +292,8 @@ impl Choosing {
         Self {
             subject,
             photos: Loaded::Loading,
+            elsewhere: Loaded::Loading,
+            them: None,
             pictures,
             opening: None,
             chosen: None,
@@ -253,11 +342,12 @@ impl Choosing {
                 this.opening = None;
                 match answer {
                     Ok((picture, shown, haze, cut)) => {
-                        let chosen = Chosen { source, picture, shown, haze, since: Instant::now(), cut };
-                        if let Some(before) = this.chosen.replace(chosen) {
-                            cx.drop_image(before.shown, Some(&mut *window));
-                            cx.drop_image(before.haze, Some(&mut *window));
-                        }
+                        this.them = None;
+                        this.show(
+                            Some(Chosen { source, picture, shown, haze, since: Instant::now(), cut }),
+                            window,
+                            cx,
+                        );
                         this.show_zoom(window, cx);
                     }
                     Err(Some(error)) => this.trouble = Some(failure(&error, cx)),
@@ -271,6 +361,22 @@ impl Choosing {
         )
         .detach();
         cx.notify();
+    }
+
+    fn show(&mut self, chosen: Option<Chosen>, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(before) = std::mem::replace(&mut self.chosen, chosen) {
+            cx.drop_image(before.shown, Some(&mut *window));
+            cx.drop_image(before.haze, Some(window));
+        }
+    }
+
+    /// The contact would look like this one does at home.
+    fn pick(&mut self, them: Elsewhere, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.saving {
+            (self.them, self.opening, self.trouble) = (Some(them), None, None);
+            self.show(None, window, cx);
+            cx.notify();
+        }
     }
 
     fn ask_for_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -323,6 +429,11 @@ impl Choosing {
     }
 
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let (Some(them), Some(contact), false) = (&self.them, self.subject.person, self.saving) {
+            let (session, person) = (Account::session(cx), them.id);
+            let call = online(cx, async move { session.contact_is_person(contact, person).await });
+            return self.close_after(call, window, cx);
+        }
         let Some(Chosen { source, picture, cut, .. }) = self.chosen.as_ref().filter(|_| !self.saving) else { return };
         let (session, take) = (Account::session(cx), self.subject.take.clone());
         let (source, mut picture, cut) = (source.clone(), picture.clone(), *cut);
@@ -344,10 +455,11 @@ impl Choosing {
         self.close_after(call, window, cx);
     }
 
-    fn remove(&mut self, person: Uuid, window: &mut Window, cx: &mut Context<Self>) {
-        let session = Account::session(cx);
-        let call = online(cx, async move { session.remove_picture(person).await });
-        self.close_after(call, window, cx);
+    fn remove(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(remove) = self.subject.remove.clone() {
+            let call = remove(cx);
+            self.close_after(call, window, cx);
+        }
     }
 
     fn close_after(&mut self, call: Task<Result<(), Error>>, window: &mut Window, cx: &mut Context<Self>) {
@@ -402,7 +514,13 @@ impl Choosing {
             )
         });
         let Some(chosen) = &self.chosen else {
-            let words = "Choose a photo, or drop one here";
+            let (now, words) = match &self.them {
+                Some(Elsewhere { id, name, home }) => {
+                    let avatar = Avatar::new(name.clone()).of(*id).size(px(168.));
+                    (avatar.into_any_element(), format!("The picture of {name} in {home}, also when it changes there"))
+                }
+                None => ((self.subject.now)(px(168.), cx), "Choose a photo, or drop one here".to_owned()),
+            };
             return stage
                 .flex()
                 .flex_col()
@@ -412,8 +530,8 @@ impl Choosing {
                 .border_1()
                 .border_dashed()
                 .border_color(c.text_secondary.opacity(0.35))
-                .child((self.subject.now)(px(168.), cx))
-                .child(div().text_caption(&style).child(words))
+                .child(now)
+                .child(div().px(px(16.)).text_center().text_caption(&style).child(words))
                 .children(busy)
                 .into_any_element();
         };
@@ -491,23 +609,49 @@ impl Choosing {
         let style = cx.style();
         let c = &style.colors;
         let radius = px(10.);
-        let from_here = div()
-            .id("computer")
-            .role(Role::Button)
-            .aria_label("Choose file")
-            .flex()
-            .flex_col()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .gap(px(6.))
-            .size(SMALL)
-            .rounded(radius)
-            .bg(c.control)
-            .hover(|this| this.bg(c.control_hover))
+        let tile = |id: ElementId, label: SharedString| {
+            div()
+                .id(id)
+                .role(Role::Button)
+                .aria_label(label)
+                .relative()
+                .flex()
+                .flex_col()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .gap(px(6.))
+                .size(SMALL)
+                .rounded(radius)
+                .bg(c.control)
+                .hover(|this| this.bg(c.control_hover))
+        };
+        let ring = || div().absolute().inset(px(-3.)).rounded(radius + px(3.)).border_2().border_color(c.accent);
+        let from_here = tile("computer".into(), "Choose file".into())
             .on_click(cx.listener(|this, _, window, cx| this.ask_for_file(window, cx)))
             .child(Icon::Laptop.size(px(22.)))
             .child(div().text_caption(&style).child("From a file"));
+        let find = self.subject.contact.clone().map(|name| {
+            tile("online".into(), "Ask your assistant to find a picture online".into())
+                .on_click(move |_, window, cx| {
+                    close_dialog(window, cx);
+                    hub_elements_ui::ask(format!("Find a profile picture for my contact {name}"), cx);
+                })
+                .child(Icon::Globe.size(px(22.)))
+                .child(div().text_caption(&style).child("Find online"))
+        });
+        let elsewhere = self.elsewhere.ready().map(Vec::as_slice).unwrap_or_default();
+        let elsewhere = elsewhere.iter().map(|them| {
+            let is_current = self.them.as_ref().is_some_and(|picked| picked.id == them.id);
+            let picked = them.clone();
+            let called = format!("{} in {}", them.name, them.home);
+            tile(them.id.into(), called.into())
+                .on_click(cx.listener(move |this, _, window, cx| this.pick(picked.clone(), window, cx)))
+                .child(Avatar::new(them.name.clone()).of(them.id).size(px(46.)))
+                .child(div().max_w_full().px(px(4.)).text_caption(&style).truncate().child(them.name.clone()))
+                .when(is_current, |this| this.child(ring()))
+        });
+        let elsewhere: Vec<_> = elsewhere.collect();
         let photos = self.photos.ready().map(Vec::as_slice).unwrap_or_default();
         let current = self.opening.as_ref().or(self.chosen.as_ref().map(|chosen| &chosen.source));
         let tiles: Vec<AnyElement> = photos
@@ -526,10 +670,7 @@ impl Choosing {
                     .hover(|this| this.opacity(0.88))
                     .on_click(cx.listener(move |this, _, window, cx| this.open(source.clone(), window, cx)))
                     .child(photo(it, false, radius, &self.pictures, window, cx))
-                    .when(is_current, |this| {
-                        let ring = div().absolute().inset(px(-3.)).rounded(radius + px(3.)).border_2();
-                        this.child(ring.border_color(c.accent))
-                    })
+                    .when(is_current, |this| this.child(ring()))
                     .into_any_element()
             })
             .collect();
@@ -547,6 +688,8 @@ impl Choosing {
             .flex_1()
             .scrolls()
             .child(from_here)
+            .children(find)
+            .children(elsewhere)
             .children(tiles)
             .children(nothing)
             .into_any_element()
@@ -567,14 +710,15 @@ impl Render for Choosing {
         let save = Button::new("save", self.subject.done)
             .primary()
             .busy(self.saving)
-            .disabled(self.chosen.is_none() || self.opening.is_some())
+            .disabled(self.chosen.is_none() && self.them.is_none() || self.opening.is_some())
             .on_click(cx.listener(|this, _, window, cx| this.save(window, cx)));
         let cancel = Button::cancel("cancel").on_click(|_, window, cx| close_dialog(window, cx));
-        let has_picture = self.subject.person.filter(|person| Faces::knows(*person, cx) && self.chosen.is_none());
-        let remove = has_picture.map(|person| {
+        let has_picture = self.subject.person.is_some_and(|person| Faces::knows(person, cx));
+        let can_remove = self.subject.remove.is_some() && self.chosen.is_none() && self.them.is_none();
+        let remove = (has_picture && can_remove).then(|| {
             Button::new("remove", "Remove picture")
                 .disabled(self.saving)
-                .on_click(cx.listener(move |this, _, window, cx| this.remove(person, window, cx)))
+                .on_click(cx.listener(|this, _, window, cx| this.remove(window, cx)))
                 .into_any_element()
         });
         div()
@@ -652,7 +796,7 @@ async fn read(file: PathBuf) -> Result<Vec<u8>, Option<Error>> {
 async fn face_of(session: &Session, photo: Uuid, person: Option<Uuid>) -> Option<Face> {
     let person = person?;
     let (tags, faces) = tokio::join!(session.tags(photo), session.faces(photo));
-    let theirs = tags.ok()?.into_iter().find(|tag| tag.tag.who == Tagged::Person(person));
+    let theirs = tags.ok()?.into_iter().find(|tag| tag.tag.who.id() == person);
     theirs.and_then(|tag| tag.tag.face).or_else(|| match faces.unwrap_or_default().as_slice() {
         [only] => Some(*only),
         _ => None,

@@ -32,7 +32,8 @@ pub fn inside(folder: &Path, path: &str) -> Result<PathBuf, String> {
     if !place.starts_with(&root) {
         return Err(outside());
     }
-    if place.ancestors().any(is_of_a_hub) {
+    // What is above the folder itself was looked at when somebody went into it.
+    if place.ancestors().take_while(|above| above.starts_with(&root)).any(is_of_a_hub) {
         return Err(format!("{path} belongs to the hub itself and can't be accessed this way"));
     }
     place.extend(missing.into_iter().rev());
@@ -57,6 +58,9 @@ pub fn elsewhere(folder: &str, is_new: bool) -> Result<PathBuf, String> {
     if !is_same {
         return Err(format!("{} leads to {name}. Use that path instead", there.display()));
     }
+    if is_in_a_hub(&real) {
+        return Err(format!("{folder} belongs to the hub itself and can't be accessed this way"));
+    }
     if is_new {
         fs::create_dir_all(given).map_err(wrong)?;
     }
@@ -68,6 +72,11 @@ pub fn elsewhere(folder: &str, is_new: bool) -> Result<PathBuf, String> {
 /// there, whoever runs the hub and wherever it is.
 pub fn is_of_a_hub(folder: &Path) -> bool {
     folder.join("secrets/identity").exists()
+}
+
+/// Whether a folder is in there, also if a link leads to it.
+pub fn is_in_a_hub(folder: &Path) -> bool {
+    folder.canonicalize().as_deref().unwrap_or(folder).ancestors().any(is_of_a_hub)
 }
 
 /// For changes. What git runs by itself is in its own folder, so writing there would be a way around the permission for

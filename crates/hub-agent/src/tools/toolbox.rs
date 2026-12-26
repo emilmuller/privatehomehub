@@ -14,7 +14,7 @@ use hub_ai::ToolDefinition;
 use hub_protocol::ai::ConversationKind;
 
 use super::{
-    ASK_WHO_SEES, Failure, Job, Kit, OPEN, Output, Tool, Work, ask, browser, carry, computer, data, delegate, element,
+    ASK_WHO_SEES, Failure, Job, Kit, OPEN, Output, Tool, Work, ask, browser, computer, data, delegate, element,
     event, feature, house, is_offered, kits, letter, library, loose, map, memory, message, offered, own, page, piece,
     places, plugin, project, schedule, screen, script, served, visit, whereabouts,
 };
@@ -51,7 +51,7 @@ impl Group {
             // Setting up a task means changing it.
             || self.name == TASKS && talk.shown.task.is_some() && !talk.is_run()
             || self.name == PROJECTS && talk.shown.project.is_some()
-            || self.name == COMPUTER && talk.is_in_a_folder
+            || [PYTHON, COMPUTER].contains(&self.name) && talk.is_in_a_folder
     }
 }
 
@@ -69,6 +69,7 @@ const EVENTS: &str = "events";
 const FILES: &str = "files";
 const TASKS: &str = "tasks";
 const PROJECTS: &str = "projects";
+const PYTHON: &str = "python";
 const COMPUTER: &str = "computer";
 
 /// The tool for one of the [`deeds::PARTS`].
@@ -78,25 +79,29 @@ const fn of(part: usize) -> &'static str {
 
 const GROUPS: &[Group] = &[
     Group {
+        name: PYTHON,
+        about: "run Python: work out what is in a file of any kind or size, calculate with data, and make files such as \
+            pictures, charts, documents, spreadsheets and sounds",
+        tools: super::ON_THE_HUB,
+        guides: &[Guide::Making],
+        kinds: &[],
+    },
+    Group {
         name: COMPUTER,
-        about: "make files: pictures, charts, documents, sounds, websites and apps, and run Python and any command on a \
-            computer of the person",
+        about: "make websites, apps and programs, and run any command on a computer of the person",
         tools: &[
-            <computer::RunPython as Job>::NAME,
-            <computer::RunCommand as Job>::NAME,
             <computer::ListFiles as Job>::NAME,
             <computer::ReadFile as Job>::NAME,
             <computer::SearchFiles as Job>::NAME,
             <computer::WriteFile as Job>::NAME,
             <computer::EditFile as Job>::NAME,
+            <computer::RunCommand as Job>::NAME,
             <computer::LookAtRunning as Job>::NAME,
             <computer::StopRunning as Job>::NAME,
             <computer::UsePage as Job>::NAME,
             <computer::UseComputer as Job>::NAME,
-            <carry::BringFiles as Job>::NAME,
-            <carry::SaveToHub as Job>::NAME,
         ],
-        guides: &[Guide::Making],
+        guides: &[Guide::Coding],
         kinds: &[],
     },
     Group {
@@ -489,8 +494,9 @@ impl Job for OpenTools {
         for list in lists {
             text = format!("{text}\n\n{list}");
         }
-        if names.iter().any(|name| name == <computer::RunCommand as Job>::NAME) {
-            // How commands are written depends on the computer.
+        let has = |name: &str| names.iter().any(|one| one == name);
+        if has(<computer::RunPython as Job>::NAME) || has(<computer::RunCommand as Job>::NAME) {
+            // What it can do and how commands are written depends on the computer.
             let place = match work.account.place_for(&work.talk).await {
                 Ok(place) => computer::described(place),
                 Err(why) => why.to_string(),
