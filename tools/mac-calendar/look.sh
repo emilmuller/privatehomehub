@@ -14,16 +14,6 @@ let best = (sharp.isEmpty ? all.filter { $0.width <= 1920 } : sharp).max { $0.wi
 if let best { print(best.width, best.pixelWidth, CGDisplaySetDisplayMode(display, best, nil).rawValue) }
 S
 swiftc -O /tmp/screen.swift -o /tmp/screen && /tmp/screen
-db="$HOME/Library/Application Support/com.apple.TCC/TCC.db"
-sqlite3 "$db" ".schema access" | head -30
-sqlite3 "$db" "select service, client, auth_value, indirect_object_identifier from access" | head -40
-for from in /bin/bash /usr/bin/osascript /usr/local/opt/runner/provisioner/provisioner; do
-  for to in com.apple.iCal com.apple.systemevents; do
-    sqlite3 "$db" "insert or replace into access (service, client, client_type, auth_value, auth_reason, auth_version, indirect_object_identifier_type, indirect_object_identifier, flags, last_modified) values ('kTCCServiceAppleEvents', '$from', 1, 2, 3, 1, 0, '$to', 0, strftime('%s','now'))"
-  done
-  sqlite3 "$db" "insert or replace into access (service, client, client_type, auth_value, auth_reason, auth_version, indirect_object_identifier_type, indirect_object_identifier, flags, last_modified) values ('kTCCServiceCalendar', '$from', 1, 2, 3, 2, 0, 'UNUSED', 0, strftime('%s','now'))"
-done
-killall tccd
 shot() { screencapture -x -t png "$out/$1.png"; echo "$1"; }
 open -a Calendar; sleep 6
 osascript -e 'tell application "System Events" to key code 36'; sleep 2
@@ -41,7 +31,7 @@ tell application "Calendar"
   repeat with d from -20 to 20
     if (d mod 3) = 0 then
       tell kids to make new event with properties {summary:"Swimming lessons", start date:my at(d, 16, 0), end date:my at(d, 17, 0)}
-      tell work to make new event with properties {summary:"Team meeting", start date:my at(d, 9, 0), end date:my at(d, 10, 30), location:"Room 4"}
+      tell work to make new event with properties {summary:"Team meeting", start date:my at(d, 13, 0), end date:my at(d, 14, 30), location:"Room 4"}
     end if
     if (d mod 4) = 1 then tell fam to make new event with properties {summary:"Pizza night", start date:my at(d, 18, 0), end date:my at(d, 20, 0)}
   end repeat
@@ -53,7 +43,40 @@ tell application "Calendar"
   tell kids to make new event with properties {summary:"Homework", start date:my at(0, 19, 30), end date:my at(0, 20, 30)}
 end tell
 A
-timeout 200 osascript /tmp/fill.applescript; echo "filled: $?"
+(perl -e 'alarm 240; exec @ARGV' osascript /tmp/fill.applescript 2>&1; echo "filled: $?") > /tmp/filled.txt &
+filling=$!
+sleep 8; shot filling
+wait $filling; cat /tmp/filled.txt
+if ! grep -q "filled: 0" /tmp/filled.txt; then
+  # Nobody can answer whether that may be done, so Calendar reads the events from files instead.
+  python3 - <<'P'
+import datetime as D
+today = D.date.today()
+def write(name, color, events):
+    lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//look//EN", f"X-WR-CALNAME:{name}", f"X-APPLE-CALENDAR-COLOR:{color}"]
+    for i, (what, day, start, end) in enumerate(events):
+        date = today + D.timedelta(days=day)
+        lines += ["BEGIN:VEVENT", f"UID:{name}-{i}@look", "DTSTAMP:20260101T000000Z", f"SUMMARY:{what}"]
+        if start is None:
+            lines += [f"DTSTART;VALUE=DATE:{date:%Y%m%d}", f"DTEND;VALUE=DATE:{date + D.timedelta(days=end):%Y%m%d}"]
+        else:
+            lines += [f"DTSTART:{date:%Y%m%d}T{start}00", f"DTEND:{date:%Y%m%d}T{end}00"]
+        lines += ["END:VEVENT"]
+    open(f"/tmp/{name}.ics", "w").write("\r\n".join(lines + ["END:VCALENDAR", ""]))
+often = range(-21, 21)
+write("Kids", "#FF8D28", [("Swimming lessons", d, "1600", "1700") for d in often if d % 3 == 0]
+      + [("Winter break", 2, None, 4), ("Homework", 0, "1930", "2030")])
+write("Family", "#0088FF", [("Pizza night", d, "1800", "2000") for d in often if d % 4 == 1]
+      + [("Trip to the cabin", -1, None, 3), ("Dinner with Kari", 0, "1900", "2100")])
+write("Work", "#00C8B3", [("Team meeting", d, "1300", "1430") for d in often if d % 3 == 0]
+      + [("Conference in Lisbon", -4, None, 3)])
+write("Holidays", "#FF383C", [("Boxing Day", 0, None, 1)])
+P
+  for name in Kids Family Work Holidays; do
+    open -a Calendar /tmp/$name.ics; sleep 4; shot import-$name
+    osascript -e 'tell application "System Events" to key code 36'; sleep 3; shot imported-$name
+  done
+fi
 shot after
 keys() { osascript -e "tell application \"System Events\" to keystroke \"$1\" using command down"; sleep 2.5; }
 osascript -e 'tell application "System Events" to tell process "Calendar" to set position of window 1 to {20, 40}' -e 'tell application "System Events" to tell process "Calendar" to set size of window 1 to {1400, 900}'
