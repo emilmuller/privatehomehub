@@ -20,8 +20,13 @@ const DONE: &str = include_str!("signed_in.html");
 
 /// Somebody is about to sign in somewhere else.
 pub struct PageSignIn {
-    listener: TcpListener,
-    page: SignInPage,
+    pub(crate) listener: TcpListener,
+    pub(crate) page: SignInPage,
+}
+
+/// Waits where only this device can reach it. With 0 it is any port that is free.
+pub(crate) async fn listen(port: u16) -> std::io::Result<TcpListener> {
+    TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await
 }
 
 impl PageSignIn {
@@ -34,7 +39,7 @@ impl PageSignIn {
         username: Option<String>,
         account: Option<Uuid>,
     ) -> Result<Self, Error> {
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+        let listener = listen(0).await?;
         let port = listener.local_addr()?.port();
         let page = session
             .post("/accounts/begin", &BeginSignIn { service: service.into(), parts, port, username, account })

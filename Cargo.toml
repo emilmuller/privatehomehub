@@ -17,6 +17,7 @@ hub-add-ons = { path = "crates/hub-add-ons" }
 hub-add-ons-ui = { path = "crates/hub-add-ons-ui" }
 hub-accounts-ui = { path = "crates/hub-accounts-ui" }
 hub-activity-ui = { path = "crates/hub-activity-ui" }
+hub-agent-files = { path = "crates/hub-agent-files" }
 hub-calls-ui = { path = "crates/hub-calls-ui" }
 hub-calls = { path = "crates/hub-calls" }
 hub-sockets = { path = "crates/hub-sockets" }
@@ -50,6 +51,8 @@ hub-postgres = { path = "crates/hub-postgres" }
 hub-primitives = { path = "crates/hub-primitives" }
 hub-colors = { path = "crates/hub-colors" }
 hub-conformance = { path = "crates/hub-conformance" }
+hub-connectors = { path = "crates/hub-connectors" }
+hub-connectors-ui = { path = "crates/hub-connectors-ui" }
 hub-contacts = { path = "crates/hub-contacts" }
 hub-facts = { path = "crates/hub-facts" }
 hub-features = { path = "crates/hub-features" }
@@ -57,6 +60,7 @@ hub-features-ui = { path = "crates/hub-features-ui" }
 hub-mail = { path = "crates/hub-mail" }
 hub-mail-ui = { path = "crates/hub-mail-ui" }
 hub-pretend-mail = { path = "crates/hub-pretend-mail" }
+hub-pretend-mcp = { path = "crates/hub-pretend-mcp" }
 hub-pretend-storage = { path = "crates/hub-pretend-storage" }
 hub-words = { path = "crates/hub-words" }
 hub-weather = { path = "crates/hub-weather" }
@@ -138,6 +142,7 @@ hub-astronomy-ui = { path = "crates/hub-astronomy-ui" }
 hub-sync = { path = "crates/hub-sync" }
 hub-shell = { path = "crates/hub-shell" }
 hub-sites = { path = "crates/hub-sites" }
+hub-skills = { path = "crates/hub-skills" }
 hub-sound = { path = "crates/hub-sound" }
 hub-sources = { path = "crates/hub-sources" }
 hub-server = { path = "crates/hub-server" }
@@ -213,6 +218,7 @@ http-body-util = "0.1.5"
 eventsource-stream = "0.2.3"
 gethostname = "1.1.0"
 glam = "0.34.4"
+globset = "0.4.22"
 # Brings the matching gpui with it. Never add gpui on its own: two copies do not mix.
 gpui-kit = { version = "1.1.0", default-features = false, features = ["gpui-fast", "component", "syntect", "x11", "profiler"] }
 # What gpui draws windows with on Windows. The same version as the one that gpui-kit brings along, see [patch.crates-io].
@@ -258,6 +264,7 @@ jiff-sqlx = { version = "1.0.0", features = ["postgres"] }
 spm_precompiled = "0.1.4"
 strsim = "0.11.1"
 jpeg-encoder = "0.7.1"
+json5 = "1.3.8"
 # The same as in gpui-base, which hands out what it has read.
 markdown = "1.0.0"
 merman = { version = "0.13.1", features = ["parity-svg"] }
@@ -321,8 +328,10 @@ semver = { version = "1.0.28", features = ["serde"] }
 send_wrapper = { version = "0.6.0", features = ["futures"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["raw_value"] }
+serde-saphyr = "3.2.0"
 serde_urlencoded = "0.7.1"
 sha2 = "0.11.3"
+shlex = "2.0.1"
 sonora = "0.3.0"
 # Only while building, to collect the licenses of everything that others made.
 spdx = { version = "0.13.8", features = ["text"] }
@@ -344,6 +353,7 @@ tokio-tungstenite = "0.30.0"
 tokio-rustls = { version = "0.26.6", default-features = false }
 tokio-stream = { version = "0.1.19", features = ["sync"] }
 tokio-util = { version = "0.7.17", features = ["io"] }
+toml = "1.2.3"
 tower = { version = "0.5.3", features = ["util"] }
 tower-http = { version = "0.7.1", features = ["trace", "timeout"] }
 tracing = "0.1.45"

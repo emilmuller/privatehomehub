@@ -2,9 +2,9 @@ use std::{rc::Rc, time::Duration};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnimationExt, AnyElement, App, Bounds, ClickEvent, ElementId, FontWeight, Hsla, MouseButton, Pixels, Point, Role,
-    SharedString, Size, SpringAnimation, TextLayout, TimedTransformation, Transformation, Window, black, canvas, div,
-    fill, percentage, point, px, svg, transparent_black,
+    AnimationExt, AnyElement, App, Bounds, BoxShadow, ClickEvent, ElementId, FontWeight, Hsla, MouseButton, Pixels,
+    Point, Role, SharedString, Size, SpringAnimation, TextLayout, TimedTransformation, Transformation, Window, black,
+    canvas, div, fill, linear_color_stop, linear_gradient, percentage, point, px, svg, transparent_black, white,
 };
 
 use crate::{
@@ -14,6 +14,7 @@ use crate::{
     glass::paper,
     motion::{Late, Lights, USUAL_SPRING, moves_in_lists},
     page::CARD_EDGE,
+    people::colors_of,
     pt,
 };
 
@@ -198,6 +199,35 @@ pub fn front(picture: impl IntoElement) -> gpui_kit::Div {
 /// The same with a colour behind it, for what has no shape of its own beside faces.
 pub fn plate(picture: impl IntoElement, color: Hsla) -> gpui_kit::Div {
     front(picture).rounded(FRONT * 0.26).bg(color)
+}
+
+/// The light under the pointer has the corners of the card, where the row touches them.
+pub fn edges<E: Styled>(row: E, is_first: bool, is_last: bool, style: &Style) -> E {
+    let round = |row: E, is_there: bool, with: fn(E, Pixels) -> E| {
+        if is_there { with(row, style.metrics.card_radius) } else { row }
+    };
+    round(round(row, is_first, |row, radius| row.rounded_t(radius)), is_last, |row, radius| row.rounded_b(radius))
+}
+
+/// Something that somebody else made, such as an app or a service, as a rounded tile with its first letter. The same name
+/// always gets the same colour. The hub draws no logos of others.
+pub fn letter_tile(name: &str, size: Pixels, cx: &App) -> impl IntoElement + use<> {
+    let (light, deep) = colors_of(name);
+    let letter: String = name.chars().find(|c| c.is_alphanumeric()).into_iter().flat_map(char::to_uppercase).collect();
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(size)
+        .rounded(size * 0.26)
+        .bg(linear_gradient(150., linear_color_stop(light, 0.), linear_color_stop(deep, 1.)))
+        .shadow(vec![BoxShadow::new(px(0.), px(1.), white().opacity(0.35)).inset()])
+        .font_family(cx.style().text_font.clone())
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_as_sign(0.48, size)
+        .text_color(white())
+        .child(letter)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -37,6 +37,7 @@ hub-day.workspace = true
 hub-files.workspace = true
 hub-front.workspace = true
 hub-changes.workspace = true
+hub-connectors.workspace = true
 hub-contacts.workspace = true
 hub-facts.workspace = true
 hub-features.workspace = true
@@ -67,6 +68,7 @@ hub-protocol.workspace = true
 hub-safe.workspace = true
 hub-screens.workspace = true
 hub-service.workspace = true
+hub-skills.workspace = true
 hub-sources.workspace = true
 hub-tls.workspace = true
 hub-vault.workspace = true
@@ -119,6 +121,7 @@ hub-local.workspace = true
 hub-conformance.workspace = true
 hub-passkey = { workspace = true, features = ["pretend"] }
 hub-pretend-mail.workspace = true
+hub-pretend-mcp.workspace = true
 hub-pretend-storage.workspace = true
 hub-setup.workspace = true
 hub-sync = { workspace = true, features = ["pretend"] }

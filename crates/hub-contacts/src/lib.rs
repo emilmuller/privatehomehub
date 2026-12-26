@@ -190,9 +190,16 @@ impl Contacts {
         Ok(contacts::Contacts { contacts: all, people: stores[0].people().await?, known })
     }
 
+    /// The same in the order in which to look for one by its id, see [`PrivateHomes::everywhere`].
+    async fn stores_for_one(&self, me: Asking) -> Result<Vec<Store>> {
+        let mut all = self.stores(me).await?;
+        all.rotate_left(1);
+        Ok(all)
+    }
+
     /// One of those that somebody may see, and where it is.
     async fn find(&self, me: Asking, id: Uuid) -> Result<Option<(Store, Contact)>> {
-        for store in self.stores(me).await? {
+        for store in self.stores_for_one(me).await? {
             if let Some(contact) = store.contact(id).await? {
                 return Ok(Some((store, contact)));
             }
@@ -266,7 +273,7 @@ impl Contacts {
     }
 
     pub async fn remove(&self, me: Asking, id: Uuid) -> Result<()> {
-        for store in self.stores(me).await? {
+        for store in self.stores_for_one(me).await? {
             if store.remove(id).await? {
                 return Ok(());
             }

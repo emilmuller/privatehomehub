@@ -1,16 +1,20 @@
-name: Pages
+name: Public pages
 
-# Puts two pages on GitHub Pages. They are plain files and the same for everybody.
-#
-# - The app for a computer without the app, at /. It knows no home before somebody has signed in.
-# - The page where people without an account join meetings, at /meet/. What somebody has to know to join is in the part of
+# Puts three things on GitHub Pages, as plain files that are the same for everybody:
+# - / is the app for a computer without the app. It knows no home before somebody has signed in.
+# - /meet/ is the page where people without an account join meetings. What somebody has to know to join is in the part of
 #   a link after the "#", which browsers never send.
+# - /connectors/client.json tells services such as Notion who asks when somebody signs in there for their assistant.
 #
 # Hubs update later than these pages, so the pages have to understand older hubs.
 on:
   push:
     branches: [main]
-    paths: ["crates/hub-guests/page/**", "crates/hub-in-browser/**", ".github/workflows/pages.yml"]
+    paths:
+      - crates/hub-in-browser/**
+      - crates/hub-guests/page/**
+      - crates/hub-connectors/page/**
+      - .github/workflows/pages.yml
   release:
     types: [published]
   workflow_dispatch:
@@ -43,8 +47,8 @@ jobs:
           echo "$(dirname "$(ls /usr/lib/llvm-*/bin/llvm-ar | tail -1)")" >> "$GITHUB_PATH"
       - name: Build the app as a page
         run: crates/hub-in-browser/build.sh site
-      - name: Put the page for meetings next to it
-        run: cp -r crates/hub-guests/page site/meet && du -sh site
+      - name: Put the others next to it
+        run: cp -r crates/hub-guests/page site/meet && cp -r crates/hub-connectors/page site/connectors && du -sh site/*
       - uses: actions/upload-pages-artifact@v5
         with:
           path: site
@@ -62,7 +66,8 @@ jobs:
         env:
           PAGE: ${{ steps.published.outputs.page_url }}
         run: |
-          for file in "" page.js hub_in_browser.js hub_in_browser_bg.wasm meet/ meet/app.js meet/worker.js meet/vendor/noble.js; do
+          for file in "" page.js hub_in_browser.js hub_in_browser_bg.wasm meet/ meet/app.js meet/worker.js meet/vendor/noble.js \
+            connectors/client.json; do
             curl --fail --silent --show-error --location --retry 8 --retry-all-errors --output /dev/null \
               --write-out '%{http_code} %{content_type} %{url_effective}\n' "$PAGE$file"
           done
