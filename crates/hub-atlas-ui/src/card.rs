@@ -6,6 +6,7 @@ use gpui_kit::{
     Anchor, AnyElement, App, ClipboardItem, Context, FocusHandle, Pixels, Point, Role, SharedString, WeakEntity,
     Window, div, px,
 };
+use hub_app::{ask_for_whom, for_whom};
 use hub_calendar_ui::{open_event, when};
 use hub_client::protocol::Audience;
 use hub_map::Spot;
@@ -23,7 +24,8 @@ pub enum Act {
     Directions,
     Message,
     StopSharing,
-    Save(Audience),
+    /// Asks who can see it.
+    Save,
     Rename(Uuid),
     ChangeIcon(Uuid),
     Remove(Uuid),
@@ -77,13 +79,6 @@ impl Render for Card {
     }
 }
 
-fn saves() -> Vec<(Picked, Act)> {
-    vec![
-        (Picked::from("Save for family").icon(Icon::People).note("Everyone sees it"), Act::Save(Audience::Home)),
-        (Picked::from("Save only for me").icon(Icon::Lock).note("Private"), Act::Save(Audience::Private)),
-    ]
-}
-
 fn changes(id: Uuid) -> Vec<(Picked, Act)> {
     vec![
         (Picked::from("Rename").icon(Icon::Named("rename")), Act::Rename(id)),
@@ -98,7 +93,8 @@ impl MapPage {
         match about {
             About::Place(shown) => {
                 let copy = if shown.place.address.is_empty() { "Copy coordinates" } else { "Copy address" };
-                let more = shown.saved.map_or_else(saves, changes);
+                let save = || vec![(Picked::from("Save…").icon(Icon::Named("bookmark")), Act::Save)];
+                let more = shown.saved.map_or_else(save, changes);
                 let copy = (Picked::from(copy).icon(Icon::Copy).divided(), Act::Copy);
                 [directions].into_iter().chain(more).chain([copy]).collect()
             }
@@ -112,13 +108,23 @@ impl MapPage {
         }
     }
 
+    /// Saves the place for whoever somebody chooses.
+    fn saves(&self, shown: &Shown, cx: &Context<Self>) -> impl Fn(Audience, &mut Window, &mut App) + 'static {
+        let (this, shown) = (cx.weak_entity(), shown.clone());
+        move |audience, _, cx| {
+            let _ = this.update(cx, |this, cx| {
+                // Its name may have been looked up since the menu opened.
+                let now = this.shown.as_ref().filter(|now| now.spot() == shown.spot());
+                let place = now.map_or_else(|| shown.place.clone(), |now| now.place.clone());
+                this.save(place, audience, cx);
+            });
+        }
+    }
+
     fn act(&mut self, act: Act, about: &About, window: &mut Window, cx: &mut Context<Self>) {
         match (act, about) {
-            (Act::Save(audience), About::Place(shown)) => {
-                // Its name may have been looked up since the menu opened.
-                let now = self.shown.as_ref().filter(|now| now.spot() == shown.spot());
-                let place = now.map_or_else(|| shown.place.clone(), |now| now.place.clone());
-                self.save(place, audience, cx);
+            (Act::Save, About::Place(shown)) => {
+                ask_for_whom(window.mouse_position(), None, self.saves(shown, cx), window, cx);
             }
             (Act::Rename(id), _) => self.rename(id, window, cx),
             (Act::ChangeIcon(id), _) => self.ask_for_icon(id, window, cx),
@@ -323,14 +329,13 @@ impl MapPage {
 
     /// Saves the place, or what can be done with it once it is saved.
     fn keep(&self, shown: &Shown, cx: &mut Context<Self>) -> AnyElement {
-        let (id, name, acts) = match shown.saved {
-            Some(id) => ("saved", "Saved", changes(id)),
-            None => ("save-place", "Save", saves()),
+        let button = |id, name| Button::new(id, name).icon(Icon::Named("bookmark")).opens_menu();
+        let Some(id) = shown.saved else {
+            return for_whom("save-menu", button("save-place", "Save"), cx, self.saves(shown, cx)).into_any_element();
         };
-        let (options, acts): (Vec<_>, Vec<_>) = acts.into_iter().unzip();
+        let (options, acts): (Vec<_>, Vec<_>) = changes(id).into_iter().unzip();
         let this = cx.entity().downgrade();
-        let button = Button::new(id, name).icon(Icon::Named("bookmark")).opens_menu();
-        menu("keep-menu", button, Anchor::TopLeft, options, move |index, window, cx| {
+        menu("keep-menu", button("saved", "Saved"), Anchor::TopLeft, options, move |index, window, cx| {
             let _ = this.update(cx, |this, cx| this.act_on_shown(acts[index], window, cx));
         })
         .into_any_element()

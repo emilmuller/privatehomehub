@@ -146,13 +146,10 @@ impl Render for WholeChange {
             self.list.reset(count);
         }
         let row = cx.processor(|this: &mut Self, at: usize, _, cx| {
-            let thing = this
-                .change
-                .ready()
-                .and_then(|change| {
-                    let thing = change.things.get(at)?;
-                    Some(changed_thing(at, thing, Some(change.audience), Now::of(change), cx))
-                });
+            let thing = this.change.ready().and_then(|change| {
+                let thing = change.things.get(at)?;
+                Some(changed_thing(at, thing, Some(change.audience), Now::of(change), cx))
+            });
             div().pb(px(12.)).pr(px(14.)).children(thing).into_any_element()
         });
         div().h(height).child(with_bar(list(self.list.clone(), row).size_full(), &self.list))

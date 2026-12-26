@@ -24,8 +24,8 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, AssistantIcon, Button, Edge, Field, Icon, ListKey, ListKeys, Nearby, OnGlass, Picked, Scrolls, Side,
-    Style, StyledText, Tools, fold_arrow, glass, high, in_order, main_row, open_menu, side, side_heading,
-    side_item, side_title, smooth,
+    Style, StyledText, Tools, fold_arrow, glass, high, in_order, main_row, open_menu, side, side_heading, side_item,
+    side_title, smooth,
 };
 use jiff::ZonedDateTime;
 use uuid::Uuid;

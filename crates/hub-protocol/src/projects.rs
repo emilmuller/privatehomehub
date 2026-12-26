@@ -54,11 +54,10 @@ pub struct NewProject {
     pub computer: Option<Computer>,
 }
 
-/// New things are private until somebody decides otherwise.
 impl Default for NewProject {
     fn default() -> Self {
         let [name, icon, about] = <[String; 3]>::default();
-        Self { name, icon, about, audience: Audience::Private, computer: None }
+        Self { name, icon, about, audience: Audience::OF_NEW, computer: None }
     }
 }
 

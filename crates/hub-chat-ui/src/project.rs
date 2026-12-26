@@ -515,7 +515,7 @@ impl NewProjectForm {
             name,
             icon,
             about,
-            audience: Audience::Private,
+            audience: Audience::OF_NEW,
             computer,
             folder,
             chat,

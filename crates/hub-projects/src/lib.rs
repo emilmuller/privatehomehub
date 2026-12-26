@@ -108,7 +108,14 @@ impl Projects {
         Ok(None)
     }
 
-    pub async fn make(&self, name: &str, icon: &str, about: &str, made_by: Uuid, audience: Audience) -> Result<Project> {
+    pub async fn make(
+        &self,
+        name: &str,
+        icon: &str,
+        about: &str,
+        made_by: Uuid,
+        audience: Audience,
+    ) -> Result<Project> {
         let (id, created_at) = (Uuid::now_v7(), Timestamp::now());
         let project = Project {
             id,
@@ -222,7 +229,12 @@ impl Projects {
         let mut things = vec![];
         for (audience, home) in &self.places {
             let known = known_as(&mut *home.connection().await?, &ids).await?;
-            things.extend(known.into_iter().map(|(id, kind, name)| ProjectThing { id, kind, name, audience: *audience }));
+            things.extend(known.into_iter().map(|(id, kind, name)| ProjectThing {
+                id,
+                kind,
+                name,
+                audience: *audience,
+            }));
         }
         // Whatever is gone by now is in none of them.
         things.sort_by_key(|thing| ids.iter().position(|id| *id == thing.id));

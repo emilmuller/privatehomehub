@@ -147,8 +147,7 @@ impl Account {
     pub async fn change_project(self: &Arc<Self>, id: Uuid, change: ProjectChange, is_open: bool) -> Result<Project> {
         let (projects, Whole { mut project, mut own }) = self.whole(id).await?;
         let before = project.clone();
-        let was_open =
-            project.audience == Audience::Home || own.open_words == words(&project.name, &project.about);
+        let was_open = project.audience == Audience::Home || own.open_words == words(&project.name, &project.about);
         let is_written_anew = change.name.is_some() && change.about.is_some();
         if let Some(name) = change.name {
             project.name = named(&name)?;
