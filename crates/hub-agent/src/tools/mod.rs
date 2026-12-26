@@ -270,7 +270,7 @@ pub struct Request {
     /// What would happen, in words that everybody understands.
     pub details: String,
     /// What would be different in the databases.
-    pub preview: Option<Box<Preview>>,
+    pub preview: Option<Box<hub_protocol::ai::Preview>>,
     /// Exactly what would run, for those who want to know.
     pub code: String,
     /// Never for what could tell others something private. Whoever says yes sees what goes out this time, and nobody can
