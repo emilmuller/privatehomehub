@@ -111,7 +111,7 @@ pub use assistant_icon::{AssistantIcon, AssistantLight};
 pub use busy::{Busy, share_ring};
 pub use button::{Button, Kind, Link};
 pub use cancel::cancel;
-pub use chat::{floats_below, messages, stays_above};
+pub use chat::{floats_below, height_below, messages, stays_above};
 pub use cheer::{Cheer, cheer};
 pub use choose::{
     Choice, DateField, Menu, ON_OFF, Picked, Pictured, RightClickMenu, Segmented, date_state, floats, menu, menu_at,

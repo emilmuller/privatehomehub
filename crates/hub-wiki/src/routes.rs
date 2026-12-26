@@ -18,7 +18,7 @@ use jiff::{Timestamp, tz::TimeZone};
 use serde::Deserialize;
 use uuid::Uuid;
 
-use crate::{For, NewMemo, Person, Sight, Wiki, WikiError, Wikis};
+use crate::{For, NewMemo, Person, Sight, Visit, Wiki, WikiError, Wikis};
 
 type Result<T> = std::result::Result<T, ApiError>;
 
@@ -128,7 +128,8 @@ async fn look(
     Body(touch): Body<Touch>,
 ) -> Result<Json<Look>> {
     let wiki = wikis.of(of, me.user_id, me.person_id).await?;
-    Ok(Json(wiki.look(page, line, touch, Some(me.person_id)).await?))
+    let visit = Visit { page, user: me.user_id, person: me.person_id };
+    Ok(Json(wiki.look(visit, line, touch).await?))
 }
 
 async fn save(

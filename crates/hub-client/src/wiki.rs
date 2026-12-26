@@ -30,7 +30,7 @@ impl Session {
     pub async fn wiki_data(&self, of: Audience, page: Uuid, line: u32, touch: &Touch) -> Result<Look, Error> {
         let touch = Touch { time_zone: Some(time_zone()), ..touch.clone() };
         let path = format!("/wiki/{of}/pages/{page}/lines/{line}");
-        if touch.act.is_none() { self.ask(&path, &touch).await } else { self.post(&path, &touch).await }
+        if touch.only_looks() { self.ask(&path, &touch).await } else { self.post(&path, &touch).await }
     }
 
     /// A page as it was.

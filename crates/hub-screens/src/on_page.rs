@@ -19,7 +19,7 @@ use sqlx::{Connection, PgConnection};
 use uuid::Uuid;
 
 use crate::{
-    Reach, ScreenError, Screens, Task, Viewer, cells, outline,
+    Asking, Reach, ScreenError, Screens, Task, Viewer, bring_libraries, cells, outline, programs,
     run::{self, open, run, still_works},
 };
 
@@ -66,8 +66,18 @@ impl Screens {
         Ok(Opened { audience: page.audience, home, viewer: Viewer { id, name, zone } })
     }
 
-    /// What a block shows now, after doing something if there is something to do.
-    pub async fn look_on_page(&self, page: &PageFor, block: LiveBlock<'_>, touch: Touch) -> Result<Look, ScreenError> {
+    /// What a block shows now, after doing something if there is something to do. What its programs keep is for whoever asks
+    /// and the page with this id.
+    pub async fn look_on_page(
+        &self,
+        page: &PageFor,
+        (asking, id): (Asking, Uuid),
+        block: LiveBlock<'_>,
+        mut touch: Touch,
+    ) -> Result<Look, ScreenError> {
+        if let Some(keep) = touch.keep.take() {
+            return self.keep(asking, id, keep).await.map(|()| Look::default());
+        }
         let Opened { audience, home, viewer } = self.open_for(page).await?;
         let reach = self.reach_of(audience, &home);
         if block.is_query() {
@@ -76,7 +86,10 @@ impl Screens {
         }
         let task = touch.act.map_or(Task::Look, Task::Act);
         let mut ran = run(reach, block.code, &viewer, touch.state, task).await?;
-        ran.looks.pop().ok_or(ScreenError::NotFound)
+        let mut look = ran.looks.pop().ok_or(ScreenError::NotFound)?;
+        self.hand_back(asking, id, &mut look).await;
+        bring_libraries(&self.libraries, &mut look).await;
+        Ok(look)
     }
 
     /// The same in words, for whoever cannot see it. A block that is `new` is tried as well, without anything coming of it,
@@ -94,6 +107,12 @@ impl Screens {
         let ran = run(reach, block.code, &viewer, Map::new(), task).await?;
         if new && !ran.doubts.is_empty() {
             return Err(ScreenError::Broken(ran.doubts.join("\n")));
+        }
+        if new {
+            // While somebody reads the page, nothing is downloaded any more.
+            for program in ran.looks.first().map(programs).unwrap_or_default() {
+                self.libraries.get(&program.page).await?;
+            }
         }
         Ok(ran.looks.first().map(outline).unwrap_or_default())
     }
