@@ -64,8 +64,17 @@ pub fn runtime(cx: &App) -> Handle {
 /// Runs a call to the hub. Await the task on the user interface side, or detach it. A page or a window that opens at the
 /// same time waits a moment for the answer, see [`Coming`].
 pub fn online<T: Send + 'static>(cx: &App, call: impl Future<Output = T> + Send + 'static) -> Task<T> {
+    run(Some(Coming::new(cx)), cx, call)
+}
+
+/// The same for what nobody waits for: what they did and see done already, what they may want to see next, or whether what
+/// they see is still right. A page that opens meanwhile doesn't wait for it either.
+pub fn online_aside<T: Send + 'static>(cx: &App, call: impl Future<Output = T> + Send + 'static) -> Task<T> {
+    run(None, cx, call)
+}
+
+fn run<T: Send + 'static>(coming: Option<Coming>, cx: &App, call: impl Future<Output = T> + Send + 'static) -> Task<T> {
     let call = cx.global::<Online>().handle.spawn(call);
-    let coming = Coming::new(cx);
     cx.spawn(async move |_| {
         let answer = call.await;
         drop(coming);

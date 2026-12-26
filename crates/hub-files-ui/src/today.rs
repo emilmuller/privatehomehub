@@ -13,7 +13,10 @@ use hub_ui::{ActiveStyle, Button, Icon, Kind, Picked, Scene, StyledText, TILE_RA
 use jiff::{ZonedDateTime, civil::Date, tz::TimeZone};
 use uuid::Uuid;
 
-use crate::{pictures::Pictures, viewer::Viewer};
+use crate::{
+    pictures::{PictureEvent, Pictures},
+    viewer::Viewer,
+};
 
 /// One photo at a time for Home, of those that the hub finds best for whoever is signed in. Every day it is another one.
 pub struct PhotoOfTheDay {
@@ -48,7 +51,14 @@ impl PhotoOfTheDay {
             async |session| session.home_photos().await,
         );
         let pictures = Pictures::of(cx);
-        cx.observe(&pictures, |_, _, cx| cx.notify()).detach();
+        cx.subscribe(&pictures, |this, _, event, cx| {
+            if let PictureEvent::Changed(id) = event
+                && this.chosen.as_ref().is_some_and(|chosen| chosen.photo.id == *id)
+            {
+                cx.notify();
+            }
+        })
+        .detach();
         // Whenever the list arrives. Choosing the same one again changes nothing.
         cx.observe_self(|this, cx| this.choose(cx)).detach();
         let hours = cx.spawn(async move |this, cx| {
@@ -120,7 +130,7 @@ impl PhotoOfTheDay {
         const LARGE: f32 = 1600.;
         let HomePhoto { photo, faces, .. } = self.chosen.as_ref()?;
         let has_more = photo.width.max(photo.height).is_some_and(|side| side as f32 > LARGE);
-        let picture = self.pictures.update(cx, |pictures, cx| {
+        let picture = self.pictures.aside(cx, |pictures, cx| {
             let large = pictures.get(photo.id, PreviewSize::Large, cx);
             // It takes a moment longer, so it only follows.
             let sharp = match large.is_some() && has_more && pixels > LARGE {

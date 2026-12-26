@@ -324,6 +324,11 @@ impl Papers {
         self.show(reader, &store, rows).await
     }
 
+    /// The newest one that somebody finds in this place, such as a conversation by mail.
+    pub async fn at(&self, reader: Reader, place: &Thing) -> Result<Option<Uuid>> {
+        self.store(reader).await?.at(place).await
+    }
+
     pub async fn paper(&self, reader: Reader, id: Uuid) -> Result<Paper> {
         let store = self.store(reader).await?;
         let row = store.paper(id).await?.ok_or(PapersError::NotFound)?;

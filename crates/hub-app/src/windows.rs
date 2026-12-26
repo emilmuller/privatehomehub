@@ -1154,8 +1154,8 @@ impl HubWindow {
     fn show_tabs(&self, window: &mut Window, cx: &mut Context<Self>) {
         let this = cx.weak_entity();
         let draw = move |window: &mut Window, cx: &mut App| {
-            let row = this.update(cx, |this, cx| this.row(window, cx).into_any_element());
-            row.unwrap_or_else(|_| Empty.into_any_element())
+            let Some(this) = this.upgrade() else { return Empty.into_any_element() };
+            this.draw(cx, |this, cx| this.row(window, cx).into_any_element())
         };
         set_tabs(self.tabs.len() > 1, draw, window, cx);
     }

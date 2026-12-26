@@ -9,6 +9,12 @@ use crate::{
 };
 use std::{cell::Cell, rc::Rc};
 
+/// What an element looks like with the pointer over it. If only its colors changed, nothing would be built: see
+/// [`crate::fast::hover_look`].
+fn hovered(style: StyleRefinement) -> StyleRefinement {
+    style.bg(crate::white()).opacity(0.5)
+}
+
 struct Row {
     label: u32,
     builds: Rc<Cell<usize>>,
@@ -20,7 +26,7 @@ impl Render for Row {
         div()
             .size_full()
             .bg(crate::black())
-            .hover(|style| style.bg(crate::white()))
+            .hover(hovered)
             .child(format!("row {}", self.label))
     }
 }
@@ -426,7 +432,7 @@ impl Render for PopoverRow {
                 .w(px(50.))
                 .h(px(20.))
                 .bg(crate::black())
-                .hover(|style| style.bg(crate::white())),
+                .hover(hovered),
         ))
     }
 }
@@ -1759,7 +1765,7 @@ impl Render for Hoverable {
                 .w(px(50.))
                 .h(px(20.))
                 .bg(crate::black())
-                .hover(|style| style.bg(crate::white())),
+                .hover(hovered),
         )
     }
 }
@@ -3177,6 +3183,7 @@ fn a_reused_record_with_no_keys_is_built_again() {
                     keys: Vec::new(),
                     element_states: layout.element_states.clone(),
                     text_style: layout.text_style.clone(),
+                    surroundings: layout.surroundings.clone(),
                     rem_size: layout.rem_size,
                     parent_layout_key: layout.parent_layout_key,
                 }));

@@ -167,6 +167,12 @@ impl Store {
         Ok(query.bind(files).fetch_optional(&mut *self.connection().await?).await?)
     }
 
+    /// The newest one that somebody finds there.
+    pub async fn at(&self, place: &Thing) -> Result<Option<Uuid>> {
+        let query = sqlx::query_scalar("select id from papers where place = $1 order by added_at desc limit 1");
+        Ok(query.bind(Json(place)).fetch_optional(&mut *self.connection().await?).await?)
+    }
+
     pub async fn move_to(&self, paper: Uuid, place: &Thing) -> Result<()> {
         let query = sqlx::query("update papers set place = $2 where id = $1").bind(paper).bind(Json(place));
         query.execute(&mut *self.connection().await?).await?;
