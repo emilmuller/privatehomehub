@@ -8,11 +8,14 @@ use std::{
 };
 
 use windows::{
-    Win32::{Foundation::HWND, Networking::WindowsWebServices::*},
+    Win32::{
+        Foundation::{HWND, NTE_NOT_FOUND},
+        Networking::WindowsWebServices::*,
+    },
     core::{BOOL, HSTRING, PCWSTR, w},
 };
 
-use crate::{Answer, Ask, Authenticator, Created, Error, KeptBy, New, Secret, Verifies};
+use crate::{Answer, Ask, Authenticator, Created, Error, Kept, KeptBy, New, Secret, Verifies};
 
 const PUBLIC_KEY: PCWSTR = w!("public-key");
 /// How long somebody may look for their phone.
@@ -166,6 +169,35 @@ impl Authenticator for WindowsPasskeys {
         Err(Error::NoSecret)
     }
 
+    fn kept(&self, rp_id: &str) -> Option<Vec<Kept>> {
+        let rp_id = HSTRING::from(rp_id);
+        let options = WEBAUTHN_GET_CREDENTIALS_OPTIONS {
+            dwVersion: WEBAUTHN_GET_CREDENTIALS_OPTIONS_CURRENT_VERSION,
+            pwszRpId: PCWSTR(rp_id.as_ptr()),
+            bBrowserInPrivateMode: false.into(),
+        };
+        let list = match unsafe { WebAuthNGetPlatformCredentialList(&raw const options) } {
+            Ok(list) => list,
+            Err(error) if error.code() == NTE_NOT_FOUND => return Some(Vec::new()),
+            Err(error) => {
+                tracing::warn!("Windows doesn't say which passkeys it has: {error}");
+                return None;
+            }
+        };
+        // Everything is copied before it is given back.
+        unsafe {
+            let all = &*list;
+            let all = (0..all.cCredentialDetails as usize).map(|at| &**all.ppCredentialDetails.add(at));
+            let kept = all.map(|one| Kept {
+                credential_id: bytes(one.pbCredentialID, one.cbCredentialID),
+                user: one.pUserInformation.as_ref().map_or_else(Vec::new, |user| bytes(user.pbId, user.cbId)),
+            });
+            let kept = kept.collect();
+            WebAuthNFreePlatformCredentialList(list);
+            Some(kept)
+        }
+    }
+
     fn forget(&self, credential_id: &[u8]) {
         // It says no to those that are somewhere else.
         _ = unsafe { WebAuthNDeletePlatformCredential(credential_id) };
@@ -185,6 +217,11 @@ impl Authenticator for WindowsPasskeys {
         let options = WEBAUTHN_AUTHENTICATOR_GET_ASSERTION_OPTIONS {
             dwVersion: if self.version >= 7 { 7 } else { 6 },
             dwTimeoutMilliseconds: PATIENCE,
+            dwAuthenticatorAttachment: if ask.is_elsewhere {
+                WEBAUTHN_AUTHENTICATOR_ATTACHMENT_CROSS_PLATFORM
+            } else {
+                WEBAUTHN_AUTHENTICATOR_ATTACHMENT_ANY
+            },
             dwUserVerificationRequirement: match ask.verifies {
                 Verifies::Required => WEBAUTHN_USER_VERIFICATION_REQUIREMENT_REQUIRED,
                 Verifies::Preferred => WEBAUTHN_USER_VERIFICATION_REQUIREMENT_PREFERRED,

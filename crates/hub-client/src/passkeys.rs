@@ -53,6 +53,7 @@ impl Session {
                         rp_id: RP_ID,
                         client_data: &signed,
                         only: &only,
+                        is_elsewhere: false,
                         secret_for: Some(SECRET_FOR),
                         verifies: Verifies::Required,
                     };
@@ -99,8 +100,9 @@ impl Hub {
     /// Signs in whoever a passkey belongs to.
     ///
     /// `known` is what this device has kept of the people who used it with this hub before, so that the hub knows it is
-    /// the same device. If it says which passkey `who` uses here, only that one is asked for. Otherwise the person picks
-    /// one, and may turn out to be somebody else.
+    /// the same device. With `who`, only a passkey of theirs is asked for, as far as this device knows which those are:
+    /// all homes share a name among passkeys, so the ones for another home would be offered as well, and look the same.
+    /// Otherwise the person picks one, and says with it who they are.
     pub async fn sign_in_with_passkey(
         &self,
         keeper: Arc<dyn Authenticator>,
@@ -108,21 +110,32 @@ impl Hub {
         who: Option<Uuid>,
     ) -> Result<Session, Error> {
         let saved_of = |person: Uuid| known.iter().find(|(id, _)| *id == person).map(|(_, saved)| saved);
-        let only: Vec<Vec<u8>> =
+        let used: Vec<Vec<u8>> =
             who.and_then(saved_of).and_then(SavedSession::passkey).map(|id| id.0.clone()).into_iter().collect();
         let started: PasskeyLoginStarted = self.post("/auth/passkey/start", &()).await?;
         let client_data = client_data("webauthn.get", &started.challenge, &self.key());
         let signed = client_data.clone();
         let answer = with_person(move || {
-            keeper.ask(&Ask {
+            let ask = Ask {
                 rp_id: RP_ID,
                 client_data: &signed,
-                only: &only,
+                only: &used,
+                is_elsewhere: false,
                 secret_for: Some(SECRET_FOR),
                 verifies: Verifies::Required,
-            })
+            };
+            let kept = who.filter(|_| used.is_empty()).and_then(|who| Some((who, keeper.kept(RP_ID)?)));
+            let Some((who, kept)) = kept else { return keeper.ask(&ask).map(Some) };
+            let is_elsewhere = !kept.is_empty();
+            let theirs = kept.into_iter().filter(|one| one.user == who.as_bytes());
+            let theirs: Vec<Vec<u8>> = theirs.map(|one| one.credential_id).collect();
+            match keeper.ask(&Ask { only: &theirs, is_elsewhere: is_elsewhere && theirs.is_empty(), ..ask }) {
+                Err(Trouble::Cancelled) if theirs.is_empty() => Ok(None),
+                answer => answer.map(Some),
+            }
         })
-        .await?;
+        .await?
+        .ok_or(Error::NoPasskeyHere)?;
         let person = answer.user.and_then(|user| Uuid::from_slice(&user).ok()).or(who).ok_or(Error::NoPasskey)?;
         let secret = answer.secret.ok_or(Trouble::NoSecret)?;
 
@@ -159,6 +172,7 @@ pub async fn passkey_for_website(keeper: Arc<dyn Authenticator>, ask: PasskeyAsk
             rp_id: &ask.rp_id,
             client_data: ask.client_data.as_bytes(),
             only: &only,
+            is_elsewhere: false,
             secret_for: None,
             verifies: match ask.verifies {
                 browser::Verifies::Required => Verifies::Required,

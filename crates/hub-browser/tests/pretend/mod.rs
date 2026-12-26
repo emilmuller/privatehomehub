@@ -151,6 +151,7 @@ async fn give_passkeys(view: View, passkeys: Pretend) {
             rp_id: &ask.rp_id,
             client_data: ask.client_data.as_bytes(),
             only: &only,
+            is_elsewhere: false,
             secret_for: None,
             verifies: Verifies::Preferred,
         };

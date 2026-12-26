@@ -7672,6 +7672,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-current"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "hub-setup",
+ "hub-stamp",
+ "serde",
+ "serde_json",
+ "windows 0.62.2",
+]
+
+[[package]]
 name = "hub-dates"
 version = "0.1.0"
 dependencies = [
@@ -8263,6 +8275,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-util",
  "tracing",
  "tzf-rs",
  "uuid",

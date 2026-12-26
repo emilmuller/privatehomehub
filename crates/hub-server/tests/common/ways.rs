@@ -2,9 +2,8 @@
 
 use std::{collections::BTreeSet, fs, path::Path};
 
-/// These answer in tests, or come from somewhere else.
-const NOT_THE_HUB: &[&str] =
-    &["hub-eval", "hub-pretend-mail", "hub-pretend-mcp", "hub-pretend-storage", "hub-release", "hub-test-home"];
+/// These answer in tests, or come from somewhere else. So does everything that begins with `hub-pretend-`.
+const NOT_THE_HUB: &[&str] = &["hub-eval", "hub-release", "hub-test-home"];
 
 /// Something that the hub answers, such as `GET /files/{id}`.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -51,7 +50,9 @@ fn ways_in(is_part: impl Fn(&str) -> bool) -> Vec<Way> {
     let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let mut sources = Vec::new();
     for part in fs::read_dir(crates).unwrap().flatten() {
-        if !NOT_THE_HUB.contains(&&*part.file_name().to_string_lossy()) {
+        let name = part.file_name();
+        let name = name.to_string_lossy();
+        if !NOT_THE_HUB.contains(&&*name) && !name.starts_with("hub-pretend-") {
             read(&part.path().join("src"), &mut sources);
         }
     }

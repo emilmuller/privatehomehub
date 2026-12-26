@@ -578,6 +578,11 @@ impl Welcome {
             this.way_in = *way_in;
             cx.notify();
         });
+        let before = self.who.as_ref().map(|known| known.person.way_in);
+        let about = match (before, self.way_in) {
+            (Some(WayIn::Password), WayIn::Passkey) => "You can create a passkey after you sign in.",
+            (_, way_in) => about_way_in(way_in),
+        };
         let choice = if self.is_shared() {
             div()
                 .flex()
@@ -588,19 +593,13 @@ impl Welcome {
                     div().flex().child(choose_way_in(self.way_in, move |way_in, window, cx| pick(&way_in, window, cx))),
                 )
         } else {
-            let before = self.who.as_ref().map(|known| known.person.way_in);
             let otherwise = before.filter(|way_in| *way_in != WayIn::Open).unwrap_or(WayIn::Password);
             let stays = self.way_in == WayIn::Open;
             div().flex().child(switch("stay", "Stay signed in", stays, cx, move |stays, window, cx| {
                 pick(if stays { &WayIn::Open } else { &otherwise }, window, cx)
             }))
         };
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(6.))
-            .child(choice)
-            .child(div().text_caption(&style).child(about_way_in(self.way_in)))
+        div().flex().flex_col().gap(px(6.)).child(choice).child(div().text_caption(&style).child(about))
     }
 
     pub(super) fn field(&self, ask: Ask, label: &'static str) -> Field {
