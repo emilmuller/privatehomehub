@@ -1,0 +1,53 @@
+--- added
+8172 1920x48 at 0,1032 [Shell_TrayWnd] 
+12800 736x688 at 456,344 [GpuiFast::Window] Plants   <- in front
+12800 996x708 at 0,324 [GpuiFast::Window] Settings
+12800 656x748 at 632,117 [GpuiFast::Window] Private Home Hub
+8172 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+7632 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
+12800 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+12800 362x172 at 1548,200 [GpuiFast::Window] Weather
+12800 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+12800 362x172 at 1548,564 [GpuiFast::Window] For you
+8172 1920x1080 at 0,0 [Progman] Program Manager
+--- what it says
+[Plants]
+TitleBar "Plants" at 464,352 720x23
+MenuBar "System Menu Bar" at 464,352 22x22
+MenuItem "System" at 464,352 22x22
+Button "Add a plant" at 760,554 127x30
+Button "Menu" at 477,355 30x30
+Button "Visible to: Everyone at home" at 854,359 138x22
+Button "Screen options" at 1000,352 36x36
+Button "Minimize" at 1046,344 46x52
+Button "Maximize" at 1092,344 46x52
+Button "Close" at 1138,344 46x52
+
+[Plants]
+TitleBar "Plants" at 464,352 720x23
+[Settings]
+Button "Plants" at 256,846 712x54
+Button "Options for Plants" at 922,858 30x30
+Button "Show Plants" at 866,1308 50x22
+Button "Options for Plants" at 928,1304 30x30
+[Private Home Hub]
+[Upcoming events]
+[Weather]
+[Needs attention]
+[For you]
+
+[Plants]
+[Settings]
+ListItem "Calendar" at 16,906 212x32
+Button "Keep track of what we lend out" at 256,583 712x54
+Button "Options for Keep track of what we lend out" at 922,595 30x30
+Button "Show Calendar" at 866,1032 50x22
+Button "Options for Calendar" at 928,1028 30x30
+[Private Home Hub]
+Button "Calendar" at 750,261 104x91
+ListItem "Add calendar" at 646,1164 628x38
+[Upcoming events]
+[Weather]
+[Needs attention]
+[For you]
+
