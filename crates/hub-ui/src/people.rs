@@ -9,7 +9,7 @@ use gpui_kit::{
 use uuid::Uuid;
 
 use crate::{
-    ActiveStyle, Icon, StyledText,
+    ActiveStyle, Icon, Picture, StyledText,
     button::OnClick,
     faces::{Face, face},
     focus::KeyboardFocus,
@@ -99,6 +99,30 @@ impl RenderOnce for Avatar {
             .text_color(gpui_kit::white())
             .child(initials(&self.name))
     }
+}
+
+/// From this size on, there is room for a color around an emoji.
+const TILE: Pixels = px(26.);
+
+/// An emoji that stands for a group, on a colour that belongs to the name. A small one stands alone, as large as it can
+/// be: on a colour, nobody could tell what it is.
+pub fn emoji_face(emoji: &str, name: &str, size: Pixels) -> AnyElement {
+    let place = div().flex().flex_none().items_center().justify_center().size(size);
+    if size < TILE {
+        return place.child(Picture::as_sent(emoji).size(size * 0.9)).into_any_element();
+    }
+    let (light, deep) = colors_of(name);
+    place
+        .rounded(size * GROUP)
+        .bg(linear_gradient(
+            145.,
+            linear_color_stop(light.opacity(0.55), 0.),
+            linear_color_stop(deep.opacity(0.55), 1.),
+        ))
+        .border_1()
+        .border_color(light.opacity(0.4))
+        .child(Picture::as_sent(emoji).size(size * 0.56))
+        .into_any_element()
 }
 
 /// Two people in the place of one, the first in front. `behind` is the colour they stand on.

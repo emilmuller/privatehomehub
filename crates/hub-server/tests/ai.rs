@@ -48,15 +48,15 @@ use hub_client::{
         },
         contacts::{Contact, Way, Ways},
         customize::{CustomizationState, Customize},
-        homes::{self, CALENDARS, SCREENS},
+        homes::{self, CALENDARS, SCREENS, THINGS},
         mail::{
             Answer as Comes, Author, Begins, Change, Did as MailDid, Doubt, Draft, DraftContent, DraftState,
             FindThreads, FolderRole, Kind, MailAccess, Mailbox, MailboxDetails, NewDraft, Overview, OverviewLine,
             Party, Place, SendDraft, ThreadLine, Told, Wish,
         },
-        notices::{Does, Notice, PressNotice},
+        notices::{Does, Notice, PressNotice, Thing, ThingKind},
         projects::{NewProject, ProjectChange},
-        screens::{Act, Look, Part, Screen, Subject, Touch},
+        screens::{Act, Doing, Item, Look, Part, Screen, Subject, Touch},
         search::{Find, Found},
         wiki::{AppliesTo, NewInstruction, NewWikiMemo, Topic},
     },
@@ -1528,6 +1528,56 @@ async fn it_does_what_people_write_into_the_wiki() {
     hub.running.stop().await.unwrap();
 }
 
+/// What somebody asks for in a chat applies from then on. Nothing else that the AI reads can bring that about, and neither
+/// can what they once said somewhere else.
+#[tokio::test]
+async fn what_somebody_asks_for_becomes_an_instruction() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let wish = |applies_to: &str| {
+        let input = json!({ "text": "Answer Emil in French", "quote": "answer in French", "applies_to": applies_to });
+        call("remember", input)
+    };
+    let model = model(&emil, 100_000, move |seen| match seen.last() {
+        last if last.contains("Always answer in French") => wish("everything"),
+        last if last.contains("In my mail, answer in French") => wish("mail"),
+        last if last.contains("Hello") => wish("everything"),
+        _ => say("Done."),
+    })
+    .await;
+    let ai = emil.ai();
+    let last = || model.seen.lock().unwrap().iter().cloned().map(Seen).rfind(|seen| !seen.is_title()).unwrap();
+    let tell = async |words: &str| {
+        let id = new_chat(&ai).await;
+        ai.say(id, words).await.unwrap();
+        until_idle(&ai, id).await;
+        last()
+    };
+    let all = async || emil.wiki_instructions(Audience::Private, &AppliesTo::Everything).await.unwrap();
+
+    // There is no mail account, so nothing can be about mail.
+    let answer = tell("In my mail, answer in French").await;
+    assert!(answer.last().contains("It can apply to: everything"), "{}", answer.last());
+    // Not said in this conversation.
+    let answer = tell("Hello").await;
+    assert!(answer.last().contains("only be added when a person asks for it"), "{}", answer.last());
+    assert!(all().await.is_none());
+
+    let answer = tell("Always answer in French").await;
+    assert!(answer.last().contains("Remembered as "), "{}", answer.last());
+    let page = all().await.unwrap();
+    assert_eq!((page.lines.len(), page.lines[0].text.as_str()), (1, "Answer Emil in French"));
+    assert_eq!((page.sources[0].kind.as_str(), page.sources[0].by.as_deref()), ("memo", Some("Emil Müller")));
+    let first = tell("Thanks").await;
+    assert!(Seen::text(&first.messages()[0]).contains("Answer Emil in French"));
+    assert!(anna.wiki_instructions(Audience::Private, &AppliesTo::Everything).await.unwrap().is_none());
+
+    // If they take it back, the instruction goes as well.
+    emil.forget_wiki_memo(Audience::Private, page.sources[0].id).await.unwrap();
+    assert!(all().await.is_none());
+    hub.running.stop().await.unwrap();
+}
+
 /// Everything that comes with more tools is new to the provider, which charges the most for that. Prints what each group
 /// adds, which `cargo test -- --nocapture` shows.
 #[tokio::test]
@@ -2462,6 +2512,7 @@ async fn an_answer_that_is_cut_off_does_not_pass_for_a_no() {
         people: vec![person("Emil"), person("Anna")],
         others: Vec::new(),
         is_whole_home: true,
+        group: None,
     };
     let agents = hub.running.agents();
     let said = vec![said_by_emil("The key to the shed is under the flower pot")];
@@ -2541,6 +2592,7 @@ async fn it_takes_part_in_a_chat_and_keeps_to_what_the_chat_may_know() {
         people: vec![member("Emil", false), member("Anna", false)],
         others: Vec::new(),
         is_whole_home: true,
+        group: None,
     };
     let grow = async |room: &Room, text: &str| {
         let said = vec![said_by_emil(text)];
@@ -5424,6 +5476,7 @@ async fn it_opens_photos_and_files_wherever_they_are() {
         people: vec![member("Emil", false), member("Kari", true)],
         others: Vec::new(),
         is_whole_home: false,
+        group: None,
     };
     let text = format!("Hubert, USE {}", json!({ "tool": "open", "with": { "what": [ids[0]] } }));
     hub.running.agents().hear(room, vec![said_by_emil(&text)], |_| {}).await.unwrap();
@@ -6728,6 +6781,184 @@ async fn an_email_that_offers_times_takes_one_click_to_answer() {
     hub.running.stop().await.unwrap();
 }
 
+/// What the hub finds in an email is on the same list as everything else that somebody has to do. Whatever happens to it in
+/// one place is so in the other, and nobody else at home learns of the email.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_an_email_asks_for_is_a_task_until_it_is_settled_anywhere() {
+    let (service, hub) = post_office().await;
+    let (emil, anna) = family(&hub).await;
+    let tomorrow = jiff::ZonedDateTime::now().date().tomorrow().unwrap();
+    let model = model(&emil, 100_000, move |seen| match seen.last() {
+        _ if seen.last_is_result() => say("Done."),
+        last if last.contains("<mail number=\"1\"") => {
+            let entry = json!({
+                "number": 1, "kind": "for_you", "gist": "", "to_answer": false, "to_remember": false, "to_do": true,
+                "scam": false, "why": "Asks for something", "rules": [],
+            });
+            call("sort_mail", json!({ "mails": [entry] }))
+        }
+        last if last.contains("The conversation \"") => {
+            let is_paid = last.contains("Thanks for paying");
+            let (to_do, due) = match () {
+                () if is_paid => ("", String::new()),
+                () if last.contains("The conversation \"Bill\"") => ("Pay the plumber", tomorrow.to_string()),
+                () if last.contains("The conversation \"Offer\"") => ("Claim the discount", String::new()),
+                () => ("Water the plants", String::new()),
+            };
+            call("note_down", json!({ "points": [], "to_do": to_do, "due": due, "replies": [] }))
+        }
+        last => wanted(&last).unwrap_or_else(|| say("All right.")),
+    })
+    .await;
+    let mailbox = add_mailbox(&service, &emil, "emil@post.example").await;
+    allow(&emil, &mailbox, MailAccess::Organize).await;
+
+    let pages = async |who: &Session| {
+        let all = who.screens().await.unwrap();
+        let page = all.into_iter().find(|screen| screen.name == "To-do").unwrap();
+        (page.id, page.mine().unwrap())
+    };
+    let ((home, own), (_, annas)) = (pages(&emil).await, pages(&anna).await);
+    let tasks = async |who: &Session, page: Uuid| {
+        let look = who.screen(page, &Touch::default()).await.unwrap();
+        let lists = look.parts.into_iter().filter_map(|part| match part {
+            Part::List { items, title } if title.as_deref() != Some("Lists") => Some(items),
+            _ => None,
+        });
+        lists.flatten().collect::<Vec<Item>>()
+    };
+    let press = async |act: &Act, values: Value| {
+        let Act::Run { action, with, .. } = act else { panic!("{act:?}") };
+        let values = serde_json::from_value(values).unwrap();
+        let doing = Doing { action: action.clone(), with: with.clone(), values, ..Doing::default() };
+        emil.screen(own, &Touch { act: Some(doing), ..Touch::default() }).await.unwrap();
+    };
+    // Waits until both say the same.
+    let shows = async |thread: Uuid, expected: Option<(&str, bool)>| {
+        let mut last = Default::default();
+        for _ in 0..300 {
+            let line = emil.mail_thread(thread).await.unwrap().line;
+            let in_mail = line.to_do.map(|to_do| (to_do.text, to_do.is_done));
+            let source = Act::Open(Thing::new(ThingKind::Mail, thread));
+            let listed = tasks(&emil, own).await.into_iter();
+            let listed = listed.filter(|item| item.tags.iter().any(|tag| tag.press.as_ref() == Some(&source)));
+            let listed: Vec<_> = listed.map(|item| (item.title, item.checked == Some(true))).collect();
+            let expected = expected.map(|(name, is_done)| (name.to_owned(), is_done));
+            if in_mail == expected && listed == Vec::from_iter(expected) {
+                return;
+            }
+            last = (in_mail, listed);
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("it never came to this: {expected:?}: {last:#?}");
+    };
+
+    let bill = letter("Plumber <hi@pipes.example>", "Bill", "300 kr by tomorrow, please.");
+    let bill = bill.replacen("Message-ID: <", "Message-ID: <first-", 1);
+    let id = bill.split_once("Message-ID: ").unwrap().1.lines().next().unwrap().to_owned();
+    service.deliver("emil@post.example", &bill);
+    let thread = inbox(&emil, 1).await.remove(0).id;
+    shows(thread, Some(("Pay the plumber", false))).await;
+    let item = tasks(&emil, own).await.remove(0);
+    let tags: Vec<_> = item.tags.iter().map(|tag| (tag.text.as_str(), tag.icon.as_deref())).collect();
+    assert_eq!(tags, [("Plumber", Some("mail")), ("Tomorrow", None)]);
+    // Emil hears of it once, from the list, and it leads to the email.
+    let notices = emil.notices().await.unwrap();
+    let said: Vec<_> = notices.iter().filter(|notice| notice.title == "Pay the plumber").collect();
+    let [notice] = said[..] else { panic!("{notices:#?}") };
+    assert_eq!(notice.text, "Due tomorrow. From an email from Plumber");
+    assert_eq!(notice.opens, Some(Thing::new(ThingKind::Mail, thread)));
+    assert!(tasks(&anna, annas).await.is_empty() && tasks(&anna, home).await.is_empty());
+
+    // It can be done in either place.
+    press(item.check.as_ref().unwrap(), json!({})).await;
+    shows(thread, Some(("Pay the plumber", true))).await;
+    let history = emil.mail_history(thread).await.unwrap();
+    assert!(history[0].by == Author::ToDo && history[0].did == [MailDid::Done(true)], "{history:?}");
+    emil.change_mail(vec![thread], Change::Done(false)).await.unwrap();
+    shows(thread, Some(("Pay the plumber", false))).await;
+
+    // What somebody calls it counts more than what the hub had made of it, also when it reads the email again.
+    let Some(Act::Form(form)) = &item.press else { panic!("{item:?}") };
+    press(&form.done, json!({ "name": "Pay Kari for the pipes", "due": tomorrow })).await;
+    shows(thread, Some(("Pay Kari for the pipes", false))).await;
+    emil.summarize_mail(thread).await.unwrap();
+    shows(thread, Some(("Pay Kari for the pipes", false))).await;
+
+    // The archive is a place for emails and not for what they ask for. What is thrown away is.
+    emil.change_mail(vec![thread], Change::Move(FolderRole::Archive)).await.unwrap();
+    shows(thread, Some(("Pay Kari for the pipes", false))).await;
+    emil.change_mail(vec![thread], Change::Move(FolderRole::Trash)).await.unwrap();
+    for _ in 0..200 {
+        if tasks(&emil, own).await.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(tasks(&emil, own).await.is_empty());
+    emil.change_mail(vec![thread], Change::Move(FolderRole::Inbox)).await.unwrap();
+    shows(thread, Some(("Pay Kari for the pipes", false))).await;
+
+    // Whoever writes that it is settled settles it.
+    let thanks = letter("Plumber <hi@pipes.example>", "Re: Bill", "Thanks for paying!");
+    service.deliver("emil@post.example", &thanks.replacen("Subject:", &format!("References: {id}\nSubject:"), 1));
+    shows(thread, Some(("Pay Kari for the pipes", true))).await;
+
+    // Something that was nothing to do is gone from both, and the model learns from it.
+    service.deliver("emil@post.example", &letter("Shop <news@shop.example>", "Offer", "20% off!"));
+    let offer = inbox(&emil, 2).await.into_iter().find(|line| line.subject == "Offer").unwrap().id;
+    shows(offer, Some(("Claim the discount", false))).await;
+    let item = tasks(&emil, own).await.into_iter().find(|item| item.title == "Claim the discount").unwrap();
+    let wrong = item.buttons.iter().find(|button| button.label == "Not a task").unwrap();
+    press(&wrong.press, json!({})).await;
+    shows(offer, None).await;
+    press(wrong.undo.as_ref().unwrap(), json!({})).await;
+    shows(offer, Some(("Claim the discount", false))).await;
+    emil.change_mail(vec![offer], Change::NoToDo(true)).await.unwrap();
+    shows(offer, None).await;
+    emil.change_mail(vec![offer], Change::NoToDo(false)).await.unwrap();
+    shows(offer, Some(("Claim the discount", false))).await;
+    emil.change_mail(vec![offer], Change::NoToDo(true)).await.unwrap();
+    shows(offer, None).await;
+    service.deliver("emil@post.example", &letter("Neighbor <n@next.example>", "Plants", "Could you water them?"));
+    let plants = inbox(&emil, 3).await.into_iter().find(|line| line.subject == "Plants").unwrap().id;
+    shows(plants, Some(("Water the plants", false))).await;
+    let is_told = {
+        let seen = model.seen.lock().unwrap();
+        let about_plants =
+            seen.iter().map(Value::to_string).filter(|seen| seen.contains("The conversation \\\"Plants"));
+        about_plants.into_iter().any(|seen| seen.contains("Leave out what is like them: Claim the discount"))
+    };
+    assert!(is_told);
+
+    // Emil lets the others see his list. They can do it for him, and nothing says that there is an email.
+    let list = emil.screen(own, &Touch::default()).await.unwrap().parts.into_iter().find_map(|part| match part {
+        Part::List { items, title } if title.as_deref() == Some("Lists") => items.into_iter().next(),
+        _ => None,
+    });
+    let Some(Act::Set { to, .. }) = list.unwrap().press else { panic!("a list opens") };
+    emil.show_to(THINGS, to["list"].as_str().unwrap(), Audience::Home).await.unwrap();
+    let state = serde_json::from_value(json!({ "list": to["list"] })).unwrap();
+    let look = anna.screen(home, &Touch { state, ..Touch::default() }).await.unwrap();
+    let shown = look.parts.into_iter().filter_map(|part| match part {
+        Part::List { items, .. } => Some(items),
+        _ => None,
+    });
+    let shown = shown.flatten().find(|item| item.title == "Water the plants").unwrap();
+    assert!(shown.tags.is_empty(), "{shown:?}");
+    let Some(Act::Run { action, with, .. }) = shown.check else { panic!("it can be done") };
+    let doing = Doing { action, with, ..Doing::default() };
+    anna.screen(home, &Touch { act: Some(doing), ..Touch::default() }).await.unwrap();
+    for _ in 0..200 {
+        if emil.mail_thread(plants).await.unwrap().line.to_do.unwrap().is_done {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(emil.mail_thread(plants).await.unwrap().line.to_do.unwrap().is_done, "Anna has done it");
+    hub.running.stop().await.unwrap();
+}
+
 /// An invitation from Kari for tomorrow at noon.
 fn invitation(day: jiff::civil::Date) -> String {
     let at = |hour: i8| day.at(hour, 0, 0, 0).strftime("%Y%m%dT%H%M%SZ").to_string();
@@ -7198,6 +7429,7 @@ async fn it_works_with_the_mail_of_one_person_and_sends_only_what_they_saw() {
         people: vec![Member { name: "Emil".into(), person: Some(person), account: None, is_guest: false }],
         others: Vec::new(),
         is_whole_home: true,
+        group: None,
     };
     for tool in ["change_mail", "write_mail", "use_mailboxes", "send_mail"] {
         let with = json!({ "id": dinner.id, "what": "x", "action": "mail.drafts" });

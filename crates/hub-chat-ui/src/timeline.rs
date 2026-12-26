@@ -14,7 +14,7 @@ use gpui_kit::{
 use hub_app::HomeAssistant;
 use hub_client::protocol::ai::Notification;
 use hub_elements_ui::{ready, with_figures};
-use hub_ui::{ActiveStyle, AssistantLight, Notice, StyledText, Tone, high};
+use hub_ui::{ActiveStyle, AssistantLight, Notice, StyledText, Tone, floats_below, high, messages};
 use jiff::{Timestamp, ZonedDateTime, civil::Date, tz::TimeZone};
 use uuid::Uuid;
 
@@ -337,30 +337,21 @@ impl Render for Timeline {
         let trouble = self.transcript.read(cx).trouble();
         let this = cx.entity();
         let opacity = transition("opened", 1.0_f32, smooth(), window, cx);
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .opacity(opacity)
-            .child(
-                div().flex_1().min_h_0().w_full().child(
-                    MessageScroller::new("talk", self.scroller.clone(), move |place, window, cx| {
-                        this.update(cx, |this, cx| this.item(place, window, cx))
-                    })
-                    .with_row_style(StyleRefinement::default().pb(px(0.)).px(px(0.)))
-                    .with_jump_button_label("Jump to latest")
-                    .with_jump_button_style(look::jump(&style))
-                    .size_full(),
-                ),
+        let shown = MessageScroller::new("talk", self.scroller.clone(), move |place, window, cx| {
+            this.update(cx, |this, cx| this.item(place, window, cx))
+        })
+        .with_row_style(StyleRefinement::default().pb(px(0.)).px(px(0.)))
+        .with_jump_button_label("Jump to latest");
+        let trouble = trouble.map(|words| {
+            div().w_full().flex().justify_center().px(px(24.)).pb(px(12.)).child(
+                div()
+                    .w_full()
+                    .max_w(px(WIDEST))
+                    .text_color(style.colors.critical)
+                    .child(Notice::new(Tone::Critical, "Something went wrong").text(words)),
             )
-            .children(trouble.map(|words| {
-                div().w_full().flex().justify_center().px(px(24.)).pb(px(12.)).child(
-                    div()
-                        .w_full()
-                        .max_w(px(WIDEST))
-                        .text_color(style.colors.critical)
-                        .child(Notice::new(Tone::Critical, "Something went wrong").text(words)),
-                )
-            }))
+        });
+        let shown = messages("all", &self.scroller, shown, look::jump(&style));
+        div().size_full().opacity(opacity).child(floats_below(shown, div().w_full().children(trouble)))
     }
 }

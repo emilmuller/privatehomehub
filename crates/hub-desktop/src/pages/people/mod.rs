@@ -6,6 +6,7 @@ mod child;
 mod contacts;
 mod facts;
 mod file;
+mod group;
 mod groups;
 mod one_line;
 pub mod person;
@@ -22,21 +23,21 @@ use gpui_kit::{
     div, px,
 };
 use hub_app::{
-    Account, Circles, HomePeople, Loaded, Part, Section, did_not_work, failure, go_to_and, keep_in, online, show,
-    words::capital,
+    Account, Circles, GroupPictures, HomePeople, Loaded, Part, Section, add_group, did_not_work, failure, go_to_and,
+    group_deeds, group_face, keep_in, online, show, words::capital,
 };
 use hub_calendar_ui::{Birthday, Everybody, birthdays, next_for_everybody, read_birthday};
 use hub_client::{
     Error, Session,
-    protocol::{Person, PersonSummary, clean_name},
+    protocol::{Circle, DeletedCircle, Person, PersonSummary, clean_name},
 };
 use hub_homes_ui::{HomesPage, OTHER_HOMES, Wish};
-use hub_messages_ui::{Friend, InShort, Steady, can_write_to, friends, where_people_are, write_to};
+use hub_messages_ui::{Friend, InShort, Steady, can_write_to, friends, message_group, where_people_are, write_to};
 use hub_ui::{
     ActiveStyle, AfterClick, Avatar, Button, Card, Edge, Field, Icon, Link, ListKey, ListKeys, Notice, PAGE_EDGE,
-    Picked, Scrolls, Side, StyledText, Tile, Tone, Toolbar, Tools, Turn, flyout, high, home_sign, list_room,
-    motion::Rise, open_menu, options, page_width, screen, side, side_heading, side_icon, side_title, smooth, switch,
-    with_list,
+    Picked, RightClickMenu, Scrolls, Side, StyledText, Tile, Tone, Toolbar, Tools, Turn, flyout, high, home_sign,
+    list_room, motion::Rise, open_menu, options, page_width, screen, side, side_heading, side_icon, side_title, smooth,
+    switch, with_list,
 };
 use jiff::{ZonedDateTime, civil::Date};
 use uuid::Uuid;
@@ -45,16 +46,29 @@ use contacts::{ContactsPage, ToPeople};
 
 pub const PEOPLE: Section = Section::new("people", "People", Icon::People, |window, cx| People::of(window, cx).into())
     .about("Your family, contacts and other homes")
-    .parts(&[Part::of("Contacts", Icon::Phone).entered(|window, cx| {
-        People::of(window, cx).update(cx, |this, cx| this.go(Here::Contacts, cx));
-    })])
+    .parts(&[
+        Part::of("Contacts", Icon::Phone).entered(|window, cx| {
+            People::of(window, cx).update(cx, |this, cx| this.go(Here::Contacts, cx));
+        }),
+        Part::of("Groups", Icon::Named("group")).entered(|window, cx| {
+            People::of(window, cx).update(cx, |this, cx| this.go(Here::Everybody, cx));
+        }),
+    ])
     .size(1080., 780.)
     .handles(file::HANDLES)
-    .things(|key, cx| Some(person::thing(key.parse().ok()?, cx)))
+    .things(|key, cx| match group::from_key(key) {
+        Some(group) => Some(group::thing(group, cx)),
+        None => Some(person::thing(key.parse().ok()?, cx)),
+    })
     .opens(|thing, _| {
         if let Some(contact) = thing.is("home", "contact") {
             return Some(Rc::new(move |_, cx| {
                 go_to_and(PEOPLE.id, move |window, cx| show_contact(contact, window, cx), cx)
+            }));
+        }
+        if let Some(group) = thing.is("home", "group") {
+            return Some(Rc::new(move |_, cx| {
+                go_to_and(PEOPLE.id, move |window, cx| show_group(group, window, cx), cx)
             }));
         }
         if let Some(fact) = thing.is("home", "fact") {
@@ -69,6 +83,10 @@ fn show_contact(contact: Uuid, window: &mut Window, cx: &mut App) {
         this.contacts.update(cx, |contacts, cx| contacts.show(contact, window, cx));
         this.go(Here::Contacts, cx);
     });
+}
+
+fn show_group(group: Uuid, window: &mut Window, cx: &mut App) {
+    People::of(window, cx).update(cx, |this, cx| this.go(Here::Group(group), cx));
 }
 
 /// Opens the person that a fact is about.
@@ -121,6 +139,8 @@ async fn add(session: &Session, name: &str, born: String) -> Result<Option<(Pers
 enum Here {
     Everybody,
     Person(Uuid),
+    /// Some of those at home.
+    Group(Uuid),
     /// Those outside the home.
     Contacts,
     /// The homes of friends, all of them or one.
@@ -131,6 +151,8 @@ enum Here {
 #[derive(Clone, PartialEq)]
 enum Row {
     To(Here),
+    /// It is no page, and asks who is in it.
+    NewGroup,
     Home(Option<Uuid>),
 }
 
@@ -139,6 +161,8 @@ struct People {
     keys: ListKeys,
     /// Those that somebody looked at, so that going back to one is instant.
     known: HashMap<Uuid, Entity<person::Person>>,
+    groups: HashMap<Uuid, Entity<group::Group>>,
+    deleted_groups: Loaded<Vec<DeletedCircle>>,
     contacts: Entity<ContactsPage>,
     homes: Entity<HomesPage>,
     people: Loaded<Vec<PersonSummary>>,
@@ -169,6 +193,8 @@ impl People {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         Loaded::follow(cx, TOPICS, |this: &mut Self| &mut this.people, |session| async move { session.people().await });
         Loaded::follow(cx, &["people", "calendars"], |this: &mut Self| &mut this.birthdays, birthdays);
+        let deleted = |session: Session| async move { session.deleted_circles().await };
+        Loaded::follow(cx, &[], |this: &mut Self| &mut this.deleted_groups, deleted);
         let [name, born] = ["Nora Hill", care::A_DAY].map(|example| {
             let field = cx.new(|cx| InputState::new(window, cx).placeholder(example));
             cx.subscribe_in(&field, window, |this, _, event: &InputEvent, _, cx| match event {
@@ -181,7 +207,8 @@ impl People {
         });
         let next = next_for_everybody(cx);
         cx.observe(&next, |_, _, cx| cx.notify()).detach();
-        cx.observe_global::<Circles>(|_, cx| cx.notify()).detach();
+        cx.observe_global::<Circles>(Self::follow_groups).detach();
+        cx.observe_global::<GroupPictures>(|_, cx| cx.notify()).detach();
         let contacts = ContactsPage::of(window, cx);
         cx.observe(&contacts, |_, _, cx| cx.notify()).detach();
         cx.subscribe_in(&contacts, window, |this, _, _: &ToPeople, window, cx| this.keys.focus(window, cx)).detach();
@@ -198,6 +225,8 @@ impl People {
             here: Here::Everybody,
             keys,
             known: HashMap::new(),
+            groups: HashMap::new(),
+            deleted_groups: Loaded::Loading,
             contacts,
             homes,
             people: Loaded::Loading,
@@ -221,21 +250,38 @@ impl People {
         cx.notify();
     }
 
-    fn go_to(&mut self, row: &Row, cx: &mut Context<Self>) {
+    /// Leaves the page of a group that this person is not in any more.
+    fn follow_groups(&mut self, cx: &mut Context<Self>) {
+        if let Here::Group(id) = self.here
+            && self.groups.contains_key(&id)
+            && Circles::get(id, cx).is_none()
+        {
+            self.here = Here::Everybody;
+        }
+        self.groups.retain(|id, _| Circles::get(*id, cx).is_some());
+        cx.notify();
+    }
+
+    fn go_to(&mut self, row: &Row, window: &mut Window, cx: &mut Context<Self>) {
         self.keys.reveal();
         match row {
             Row::To(here) => self.go(*here, cx),
+            Row::NewGroup => add_group(window, cx),
             Row::Home(home) => self.homes.update(cx, |homes, cx| homes.come_forward(*home, cx)),
         }
     }
 
     fn on_key(&mut self, key: &ListKey<Row>, window: &mut Window, cx: &mut Context<Self>) {
         match key {
-            ListKey::Select(row) => self.go_to(row, cx),
+            // The keys only pass by what asks something.
+            ListKey::Select(Row::NewGroup) => {}
+            ListKey::Open(row @ Row::NewGroup) => self.go_to(row, window, cx),
+            ListKey::Select(row) => self.go_to(row, window, cx),
             ListKey::Open(Row::To(Here::Contacts)) | ListKey::Unfold(Row::To(Here::Contacts)) => {
                 self.contacts.update(cx, |contacts, cx| contacts.focus(window, cx));
             }
             ListKey::Open(Row::To(Here::Person(id))) => show(person::thing(*id, cx), cx),
+            ListKey::Open(Row::To(Here::Group(id))) => show(group::thing(*id, cx), cx),
             // On to the page.
             ListKey::Open(_) => window.focus_next(cx),
             _ => {}
@@ -253,9 +299,13 @@ impl People {
             |row: Row, id: ElementId, front: AnyElement, name: SharedString, count, cx: &mut Context<Self>| {
                 rows.push((row.clone(), name.clone()));
                 let item = self.keys.item_with(id, front, name, count, row == here, cx);
-                item.on_click(cx.listener(move |this, event: &ClickEvent, _, cx| match (event.click_count(), &row) {
-                    (2, Row::To(Here::Person(id))) => show(person::thing(*id, cx), cx),
-                    _ => this.go_to(&row, cx),
+                item.on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                    match (event.click_count(), &row) {
+                        (2, Row::To(Here::Person(id))) => show(person::thing(*id, cx), cx),
+                        (2, Row::To(Here::Group(id))) => show(group::thing(*id, cx), cx),
+                        (2, Row::NewGroup) => {}
+                        _ => this.go_to(&row, window, cx),
+                    }
                 }))
             };
         let icon = |icon, cx: &App| side_icon(icon, cx).into_any_element();
@@ -275,6 +325,16 @@ impl People {
         let row = Row::To(Here::Contacts);
         let front = icon(Icon::Phone, cx);
         let contacts = item(row, "contacts".into(), front, "Contacts".into(), how_many, cx);
+        let groups: Vec<Circle> = Circles::groups(cx).cloned().collect();
+        let groups = groups.into_iter().map(|group| {
+            let name = SharedString::from(group.name.clone().unwrap_or_default());
+            let face = group_face(&group, px(20.), cx);
+            item(Row::To(Here::Group(group.id)), group.id.into(), face, name, None, cx)
+                .right_click_menu(move |_, _| group_menu(&group))
+        });
+        let groups: Vec<_> = groups.collect();
+        let front = icon(Icon::Add, cx);
+        let new_group = item(Row::NewGroup, "new-group".into(), front, "New group".into(), None, cx);
         let named: Vec<_> =
             self.homes.read(cx).all().iter().map(|home| (home.id, SharedString::from(home.name.clone()))).collect();
         // The page with all of them has the ways to connect one.
@@ -308,6 +368,9 @@ impl People {
                     .child(everybody)
                     .children(people)
                     .child(contacts)
+                    .child(side_heading("Groups", cx))
+                    .children(groups)
+                    .child(new_group)
                     .child(side_heading(OTHER_HOMES.name, cx))
                     .child(all_homes)
                     .children(named),
@@ -453,6 +516,7 @@ impl People {
         let mut choices = vec![
             Picked::from("Someone at home").icon(Icon::Person).note("Everyone at home can see them"),
             Picked::from("Contact").icon(Icon::Phone).note("Only you can see them until you share them"),
+            Picked::from("Group").icon(Icon::Named("group")).note("Some of you, with a chat and shared files"),
         ];
         // Only administrators connect homes.
         if cx.global::<Account>().me.role.is_in_charge() {
@@ -470,6 +534,10 @@ impl People {
                     1 => {
                         this.asks = false;
                         contacts::add(window, cx);
+                    }
+                    2 => {
+                        this.asks = false;
+                        add_group(window, cx);
                     }
                     _ => {
                         this.asks = false;
@@ -514,7 +582,7 @@ impl People {
                     .primary()
                     .large()
                     .busy(*adding)
-                    .disabled(written.trim().is_empty())
+                    .needs(written.trim().is_empty().then_some("Enter a name"))
                     .on_click(move |_, _, cx| add.update(cx, |this, cx| this.add(cx)));
                 let born = Field::new(born, "Birthday (optional)").disabled(*adding);
                 // Whoever is here already should not end up here twice.
@@ -602,6 +670,22 @@ fn person_menu(id: Uuid, name: SharedString) -> impl Fn(&MouseDownEvent, &mut Wi
     }
 }
 
+/// The same for a group.
+fn group_menu(group: &Circle) -> (Vec<Picked>, impl Fn(usize, &mut Window, &mut App) + Clone + 'static + use<>) {
+    let id = group.id;
+    let (more, run) = group_deeds(group, true);
+    let message = Picked::from("Message").icon(Icon::Comment);
+    let apart = Picked::from("Open in new window").icon(Icon::Apart);
+    let options = [message, apart].into_iter().chain(more).collect();
+    let group = group.clone();
+    let pick = move |index: usize, window: &mut Window, cx: &mut App| match index {
+        0 => message_group(&group, cx),
+        1 => show(group::thing(id, cx), cx),
+        index => run(index - 2, window, cx),
+    };
+    (options, pick)
+}
+
 fn write_button(id: Uuid, name: &str) -> impl IntoElement + use<> {
     Button::icon_only("write", Icon::Comment, format!("Message {}", first_name(name)))
         .on_click(move |_, _, cx| write_to(id, cx))
@@ -616,11 +700,15 @@ impl Render for People {
                 person.update(cx, |person, cx| person.open_invitation(is_child, cx));
             }
         }
+        if let Here::Group(id) = self.here {
+            self.groups.entry(id).or_insert_with(|| cx.new(|cx| group::Group::new(id, true, window, cx)));
+        }
         let page = Turn::to("here", self.here, window, cx).draw(|here| match here {
             Here::Everybody => self.everybody(window, cx),
             Here::Homes => self.homes.clone().into_any_element(),
             Here::Contacts => self.contacts.clone().into_any_element(),
             Here::Person(id) => div().size_full().children(self.known.get(id).cloned()).into_any_element(),
+            Here::Group(id) => div().size_full().children(self.groups.get(id).cloned()).into_any_element(),
         });
         with_list(self.list(window, cx), page, AfterClick::Goes, window, cx)
     }
@@ -647,6 +735,13 @@ impl People {
                 let open = move |id, cx: &mut App| {
                     let _ = this.update(cx, |this, cx| this.go(Here::Person(id), cx));
                 };
+                let this = cx.weak_entity();
+                let open_group = move |group: &Circle, _: &mut Window, cx: &mut App| {
+                    let id = group.id;
+                    let _ = this.update(cx, |this, cx| this.go(Here::Group(id), cx));
+                };
+                let deleted = self.deleted_groups.ready().map(Vec::as_slice).unwrap_or_default();
+                let groups = groups::draw(columns, deleted, open_group, cx);
                 let birthdays = birthdays.map(|birthdays| year::draw(birthdays, today, open, cx));
                 let friends = self.friends.get(cx).clone();
                 let friends = friends.iter().map(|(home, people)| self.friends_in(home, people, columns, cx));
@@ -659,7 +754,7 @@ impl People {
                     .max_w(px(1400.))
                     .mx_auto()
                     .child(smooth("cards").child(div().grid().grid_cols(columns).gap(px(12.)).children(cards)))
-                    .child(smooth("groups").in_gap(px(22.)).children(groups::draw(columns, cx)))
+                    .child(smooth("groups").in_gap(px(22.)).child(groups))
                     .child(smooth("birthdays").in_gap(px(22.)).children(birthdays))
                     .child(smooth("friends").in_gap(px(22.)).children(
                         (!friends.is_empty()).then(|| div().flex().flex_col().gap(px(22.)).children(friends)),

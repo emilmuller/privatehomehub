@@ -27,8 +27,9 @@ use hub_client::protocol::{
     projects::{Project, ProjectChange},
 };
 use hub_ui::{
-    ActiveStyle, AfterClick, AssistantLight, Button, Icon, Kind, Mood, Notice, Tone, Toolbar, Turn, list_room, on_page,
-    page_bounds, page_width, smooth as smooth_box, tools_height, wide, with_list,
+    ActiveStyle, AfterClick, AssistantLight, Button, Icon, Kind, Mood, Notice, Tone, Toolbar, Turn, floats_below,
+    list_room, on_page, page_bounds, page_width, screen, smooth as smooth_box, stays_above, tools_height, wide,
+    with_list,
 };
 use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
@@ -834,8 +835,7 @@ impl Render for Page {
         };
         let room = self.room(window, cx);
         let main = self.with_preview(main, room, window, cx);
-        let main = div().flex_1().min_h_0().w_full().child(main);
-        let pane = on_page(pane.child(self.toolbar(window, cx)).child(main));
+        let pane = screen(self.toolbar(window, cx), main, cx);
         match self.place {
             Place::Window => {
                 let list = self.list(window, cx);
@@ -884,10 +884,10 @@ impl Page {
         let top = top.draw(|top| match top {
             Top::Chat(timeline) => timeline.clone().into_any_element(),
             Top::Project(id) => match self.assistant.read(cx).project(*id).cloned() {
-                Some(project) => self.project_head(&project, window, cx),
+                Some(project) => stays_above(self.project_head(&project, window, cx)).into_any_element(),
                 None => div().into_any_element(),
             },
-            Top::Greeting => self.greeting(calm, (below - 16.) * (1. - rise), cx),
+            Top::Greeting => stays_above(self.greeting(calm, (below - 16.) * (1. - rise), cx)).into_any_element(),
         });
         let bottom = (calm > 0.).then(|| match &project {
             Some(project) => self.project_chats(project, window, cx),
@@ -900,22 +900,10 @@ impl Page {
         // A letter can be dropped anywhere, and nobody has to aim for the field.
         let (paths_to, files_to) = (composer.clone(), composer.clone());
         let dropped = cx.style().colors.subtle_hover;
-        let talk = div()
-            .id("talk")
-            .drag_over::<ExternalPaths>(move |this, _, _, _| this.bg(dropped))
-            .on_drop(move |paths: &ExternalPaths, window, cx| {
-                paths_to.update(cx, |composer, cx| composer.drop_in(paths.paths(), window, cx));
-            })
-            .drag_over::<DraggedFiles>(move |this, _, _, _| this.bg(dropped))
-            .on_drop(move |files: &DraggedFiles, window, cx| {
-                files_to.update(cx, |composer, cx| composer.add_known(files, window, cx));
-            })
-            .size_full()
-            .flex()
-            .flex_col()
-            .child(div().flex_1().min_h_0().child(top))
+        let front = div()
+            .w_full()
             .child(
-                div().flex().flex_none().justify_center().px(px(24.)).child(
+                div().flex().justify_center().px(px(24.)).child(
                     div()
                         .w_full()
                         .max_w(px(WIDEST))
@@ -929,11 +917,22 @@ impl Page {
             )
             .child(
                 div()
-                    .flex_none()
                     .h(px(16. + (below - 16.) * rise))
                     .overflow_hidden()
                     .children(bottom.map(|bottom| div().h(px(below)).opacity(calm).child(bottom))),
             );
+        let talk = div()
+            .id("talk")
+            .drag_over::<ExternalPaths>(move |this, _, _, _| this.bg(dropped))
+            .on_drop(move |paths: &ExternalPaths, window, cx| {
+                paths_to.update(cx, |composer, cx| composer.drop_in(paths.paths(), window, cx));
+            })
+            .drag_over::<DraggedFiles>(move |this, _, _, _| this.bg(dropped))
+            .on_drop(move |files: &DraggedFiles, window, cx| {
+                files_to.update(cx, |composer, cx| composer.add_known(files, window, cx));
+            })
+            .size_full()
+            .child(floats_below(top, front));
         match &project {
             Some(project) if self.has_room_beside(window, cx) => {
                 let details = self.details_of(project, window, cx);

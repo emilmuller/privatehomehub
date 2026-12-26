@@ -107,7 +107,13 @@ impl Mail {
     /// Has everything up to date, for as long as the hub runs.
     pub async fn work(self) {
         self.begin(self.accounts().all().unwrap_or_default()).await;
-        tokio::join!(self.keep_all(), self.keep_sorting(), self.keep_knowing(), self.keep_looking_back());
+        tokio::join!(
+            self.keep_all(),
+            self.keep_sorting(),
+            self.keep_knowing(),
+            self.keep_looking_back(),
+            self.keep_agreeing()
+        );
     }
 
     /// Whom somebody knows decides which mail is doubtful, so it is looked at again when that changes.

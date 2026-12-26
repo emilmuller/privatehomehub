@@ -55,7 +55,7 @@ impl HowLong {
             None => {
                 let chat = match &self.to {
                     To::Chat(chat) => Some(*chat),
-                    To::One { address, .. } => chats.start(&[*address], "", "", false, cx),
+                    To::One { address, .. } => chats.start(*address, false, cx),
                 };
                 if let Some(chat) = chat {
                     chats.share_location(chat, until, self.with_ai);

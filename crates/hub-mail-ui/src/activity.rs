@@ -145,6 +145,7 @@ pub fn sign(by: &Author) -> Icon {
         Author::Hub => Icon::Home,
         Author::Service => Icon::Cloud,
         Author::Elsewhere => Icon::Devices,
+        Author::ToDo => Icon::Named("chores"),
     }
 }
 
@@ -160,6 +161,7 @@ pub fn moved(deed: &Deed, service: &str, cx: &App) -> Option<String> {
         Author::Hub => return Some(format!("Moved to {place} automatically")),
         Author::Service => service.to_owned(),
         Author::Elsewhere => "another app or device".into(),
+        Author::ToDo => "To-do".into(),
     };
     Some(format!("Moved to {place} by {by}"))
 }
@@ -220,6 +222,7 @@ impl Activity {
                     Author::Hub => (sign(&deed.by), "Hub".into()),
                     Author::Service => (sign(&deed.by), hub_app::words::capital(&service())),
                     Author::Elsewhere => (sign(&deed.by), "Another app or device".into()),
+                    Author::ToDo => (sign(&deed.by), "To-do".into()),
                 };
                 (by, deeds(&deed.did))
             }
@@ -279,6 +282,7 @@ impl Activity {
     fn details(&self, index: usize, deed: &Deed) -> Option<AnyElement> {
         let why = match &deed.by {
             Author::Elsewhere => Some("Changed outside the hub, for example on your phone".into()),
+            Author::ToDo => Some("Changed on your list in To-do".into()),
             Author::Service => Some("It was there before the email reached your hub".into()),
             _ => deed.why.clone(),
         };
