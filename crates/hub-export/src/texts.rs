@@ -1,4 +1,4 @@
-use std::{collections::HashMap, path::Path};
+use std::path::Path;
 
 use data_encoding::BASE64;
 use hub_client::{
@@ -42,50 +42,9 @@ impl Export<'_> {
     }
 
     /// Whose things are wanted, and what Explorer calls the folder with those files.
-    async fn tops(&self) -> Result<Vec<(Audience, String)>, Error> {
+    pub async fn tops(&self) -> Result<Vec<(Audience, String)>, Error> {
         let spaces = self.session.tree(None).await?.spaces.into_iter().map(|top| (top.space, top.name));
         Ok(spaces.filter(|(of, _)| *of != Audience::Home || self.wanted.shared).collect())
-    }
-
-    /// Every page as Markdown.
-    pub async fn wiki(&mut self, to: &Path) -> Result<(), Error> {
-        let mut cards = self.session.wiki().await?;
-        cards.retain(|card| card.of != Audience::Home || self.wanted.shared);
-        let tops = self.tops().await?;
-        let mut folders = HashMap::<_, Names>::new();
-        for (done, card) in cards.iter().enumerate() {
-            self.tell(Part::Wiki, done, cards.len());
-            let page = self.session.wiki_page(card.of, card.id).await?;
-            let top = tops.iter().find(|(of, _)| *of == card.of).map_or("Private", |(_, top)| top);
-            let mut folder = to.join(top);
-            // Such as `House/Kitchen`.
-            for part in card.folder.split('/').filter(|part| !part.is_empty()) {
-                folder.push(Names::default().folder(part));
-            }
-            let name = folders.entry(folder.clone()).or_default().file(&format!("{}.md", card.name));
-            self.write(folder.join(name), format!("# {}\n\n{}\n", card.name, page.text.trim())).await?;
-        }
-        Ok(())
-    }
-
-    /// What the assistant noted down for the pages of the wiki.
-    pub async fn memos(&mut self, to: &Path) -> Result<(), Error> {
-        for (of, top) in &self.tops().await? {
-            let mut lines = String::new();
-            let mut before = None;
-            loop {
-                let memos = self.session.wiki_memos(*of, before).await?;
-                let Some(last) = memos.last() else { break };
-                before = Some(last.id);
-                memos
-                    .iter()
-                    .for_each(|memo| lines.push_str(&format!("- {}: {}\n", day(memo.at), one_line(&memo.text))));
-            }
-            if !lines.is_empty() {
-                self.write(to.join(top).join("Notes of the assistant.md"), lines).await?;
-            }
-        }
-        Ok(())
     }
 
     /// What was said, without the steps in between.
@@ -150,11 +109,7 @@ impl Export<'_> {
     }
 }
 
-fn one_line(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-fn day(at: Timestamp) -> String {
+pub fn day(at: Timestamp) -> String {
     at.to_zoned_datetime(TimeZone::system()).strftime("%Y-%m-%d").to_string()
 }
 
