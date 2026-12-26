@@ -7,7 +7,7 @@ use gpui_kit::{App, Context, SharedString};
 use hub_app::{
     About, Account, HomeAssistant, Nudge, Says, failure, line, nudge, nudge_all, online, own_folder, take_back,
 };
-use hub_client::protocol::ai::Notification;
+use hub_client::protocol::ai::{ConversationState, Notification};
 use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
 
@@ -37,24 +37,6 @@ pub fn beginning(text: &str) -> SharedString {
 
 fn card(id: Uuid) -> SharedString {
     format!("news-{id}").into()
-}
-
-fn about(news: &Notification, cx: &App) -> Nudge {
-    let about = news.conversation;
-    Nudge {
-        id: card(news.id),
-        about: About::Assistant,
-        // Its title says what it is about, so that is not only a name.
-        says: Says {
-            everything: line(news.title.clone(), beginning(&news.text)),
-            ..Says::from(HomeAssistant::name(cx), "", "New message")
-        },
-        open: Rc::new(move |cx| match about {
-            Some(about) => page::show(about, cx),
-            None => page::begin(None, cx),
-        }),
-        or: None,
-    }
 }
 
 /// What came while nothing on this computer listened. `known` is what it has heard of since the app started, and
@@ -114,7 +96,7 @@ impl Assistant {
             this.update(cx, |this, cx| {
                 let unseen = this.news.iter().filter(|news| missed.contains(&news.id) && !news.read);
                 let unseen = unseen.filter(|news| !this.is_news_seen(news, cx));
-                let all: Vec<_> = unseen.map(|news| about(news, cx)).collect();
+                let all: Vec<_> = unseen.map(|news| this.nudge_about(news, cx)).collect();
                 cx.defer(move |cx| nudge_all(all, cx));
             })
         })
@@ -141,7 +123,7 @@ impl Assistant {
         let (id, chat) = (news.id, news.conversation);
         let is_seen = self.is_news_seen(&news, cx);
         if !is_seen {
-            let shown = about(&news, cx);
+            let shown = self.nudge_about(&news, cx);
             cx.defer(move |cx| nudge(shown, cx));
         }
         let mut all = std::mem::take(&mut self.news);
@@ -150,6 +132,28 @@ impl Assistant {
         self.set_news(all, cx);
         if let Some(chat) = chat.filter(|_| is_seen) {
             self.read_about(chat, cx);
+        }
+    }
+
+    fn nudge_about(&self, news: &Notification, cx: &App) -> Nudge {
+        let about = news.conversation;
+        let chat = about.and_then(|id| self.conversation(id));
+        // Somebody who reads nothing else should still know that the AI cannot go on without them.
+        let asks = chat.is_some_and(|chat| chat.state == ConversationState::Waiting);
+        let what = if asks { "New question" } else { "New message" };
+        Nudge {
+            id: card(news.id),
+            about: About::Assistant,
+            // Its title says what it is about, so that is not only a name.
+            says: Says {
+                everything: line(news.title.clone(), beginning(&news.text)),
+                ..Says::from(HomeAssistant::name(cx), "", what)
+            },
+            open: Rc::new(move |cx| match about {
+                Some(about) => page::show(about, cx),
+                None => page::begin(None, cx),
+            }),
+            or: None,
         }
     }
 
