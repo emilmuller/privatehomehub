@@ -4,16 +4,21 @@
 use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
+    time::{Duration, Instant},
 };
 
 use gpui_kit::{Context, RenderImage};
-use hub_map::{Frame, Lettering, Map, Palette, Picture, Sight, Tile, World, draw, labels};
+use hub_map::{Frame, Lettering, Map, Palette, Picture, Room, Sight, Tile, World, draw, labels};
 use hub_ui::{ActiveStyle, for_screen};
 
 use crate::camera::Look;
 
-/// A window shows about ten at once. The others make going back and forth quick.
-const KEPT: usize = 44;
+/// A window shows about ten at once. The others are for the way to another place, and make going back and forth quick.
+const KEPT: usize = 72;
+/// How long new names take to appear.
+const APPEAR: Duration = Duration::from_millis(170);
+/// How far something on the map may move until the names around it are written again.
+const SHIFT: f32 = 12.;
 
 /// One square of the map, as many pixels wide.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -28,6 +33,8 @@ pub struct Cells {
     drawing: HashSet<Cell>,
     clock: u64,
     names: Option<Names>,
+    /// Those that were there before, until the new ones have appeared.
+    before: Option<Names>,
     is_naming: bool,
 }
 
@@ -46,6 +53,21 @@ pub struct Names {
     pub sights: Arc<Vec<Sight>>,
     /// How much of the map there was. With more of it, they are written again.
     arrived: usize,
+    /// What lay on the map, in this frame. No name is there.
+    taken: Vec<Room>,
+    since: Instant,
+}
+
+/// What names have to fit.
+pub struct Naming<'a> {
+    pub look: Look,
+    pub size: (f32, f32),
+    pub scale: f32,
+    pub map: &'a Map,
+    pub arrived: usize,
+    pub letters: &'a Lettering,
+    /// Where something lies on the map, in the window.
+    pub taken: Vec<Room>,
 }
 
 pub fn palette(is_dark: bool) -> &'static Palette {
@@ -55,7 +77,15 @@ pub fn palette(is_dark: bool) -> &'static Palette {
 impl Cells {
     /// `changed` says that a picture is ready.
     pub fn new(is_dark: bool) -> Self {
-        Self { is_dark, kept: HashMap::new(), drawing: HashSet::new(), clock: 0, names: None, is_naming: false }
+        Self {
+            is_dark,
+            kept: HashMap::new(),
+            drawing: HashSet::new(),
+            clock: 0,
+            names: None,
+            before: None,
+            is_naming: false,
+        }
     }
 
     /// Starts afresh if the app went from light to dark or back.
@@ -71,7 +101,7 @@ impl Cells {
         for (_, kept) in self.kept.drain() {
             cx.drop_image(kept.image, None);
         }
-        if let Some(names) = self.names.take() {
+        for names in self.names.take().into_iter().chain(self.before.take()) {
             cx.drop_image(names.image, None);
         }
     }
@@ -128,32 +158,57 @@ impl Cells {
         .detach();
     }
 
-    pub fn names(&self) -> Option<Names> {
-        self.names.clone()
+    /// The names that whoever looks at the map can click on.
+    pub fn names(&self) -> Option<&Names> {
+        self.names.as_ref()
+    }
+
+    /// The names to draw and how much there is of each, from 0 to 1. New ones appear softly over those before them.
+    pub fn shown_names(&mut self, cx: &mut gpui_kit::App) -> Vec<(Names, f32)> {
+        let Some(names) = self.names.clone() else { return Vec::new() };
+        let t = names.since.elapsed().as_secs_f32() / APPEAR.as_secs_f32();
+        if t >= 1. || cx.reduce_motion() {
+            if let Some(before) = self.before.take() {
+                cx.drop_image(before.image, None);
+            }
+            return vec![(names, 1.)];
+        }
+        // Most names are the same and at the same place, where nothing should flicker.
+        let is_same_size = |before: &Names| (before.frame.zoom - names.frame.zoom).abs() < 1e-6;
+        let before = self.before.clone().map(|before| {
+            let left = if is_same_size(&before) { 1. } else { 1. - t };
+            (before, left)
+        });
+        before.into_iter().chain([(names, t)]).collect()
+    }
+
+    /// Whether new names are on their way to the eyes.
+    pub fn is_appearing(&self) -> bool {
+        self.before.is_some() || self.names.as_ref().is_some_and(|names| names.since.elapsed() < APPEAR)
     }
 
     /// Writes the names for this look, if those there are do not fit it.
-    pub fn name<V: HasCells>(
-        &mut self,
-        look: Look,
-        size: (f32, f32),
-        scale: f32,
-        (map, arrived): (&Map, usize),
-        letters: &Lettering,
-        cx: &mut Context<V>,
-    ) {
+    pub fn name<V: HasCells>(&mut self, naming: Naming, cx: &mut Context<V>) {
+        let Naming { look, size, scale, map, arrived, letters, mut taken } = naming;
         // Around the window too, so that moving a little brings no names out of nowhere.
         let margin = (size.0 * 0.22).clamp(40., 260.);
+        taken.iter_mut().flatten().for_each(|edge| *edge += margin);
         let fits = self.names.as_ref().is_some_and(|names| {
             let (x, y) = names.frame.place(look.center);
-            let is_near = |at: f32, wide: f32| (at - wide / 2.).abs() < margin * 0.7;
+            let (x, y) = (x - names.frame.width / 2., y - names.frame.height / 2.);
+            let is_near = |by: f32| by.abs() < margin * 0.7;
+            let stays = |(before, now): (&Room, &Room)| {
+                (0..4).all(|edge| (before[edge] - now[edge] - [x, y][edge % 2]).abs() < SHIFT)
+            };
             names.arrived == arrived
                 && (names.frame.zoom - look.zoom).abs() < 1e-6
                 && names.frame.scale == scale
                 && names.frame.width >= size.0 + margin
                 && names.frame.height >= size.1 + margin
-                && is_near(x, names.frame.width)
-                && is_near(y, names.frame.height)
+                && is_near(x)
+                && is_near(y)
+                && names.taken.len() == taken.len()
+                && names.taken.iter().zip(&taken).all(stays)
         });
         if fits || self.is_naming {
             return;
@@ -162,8 +217,8 @@ impl Cells {
         let frame = look.frame((size.0 + 2. * margin, size.1 + 2. * margin), scale);
         let (map, letters, is_dark) = (map.clone(), letters.clone(), self.is_dark);
         let written = cx.background_executor().spawn(async move {
-            let labels = labels(&map, &frame, &letters, palette(is_dark))?;
-            Some((shown(whole(labels.picture)), Arc::new(labels.sights)))
+            let labels = labels(&map, &frame, &letters, palette(is_dark), &taken)?;
+            Some((shown(whole(labels.picture)), Arc::new(labels.sights), taken))
         });
         cx.spawn(async move |this, cx| {
             let written = written.await;
@@ -173,10 +228,12 @@ impl Cells {
                     return;
                 }
                 cells.is_naming = false;
-                if let Some((image, sights)) = written
-                    && let Some(before) = cells.names.replace(Names { image, frame, sights, arrived })
-                {
-                    cx.drop_image(before.image, None);
+                if let Some((image, sights, taken)) = written {
+                    let names = Names { image, frame, sights, arrived, taken, since: Instant::now() };
+                    let before = std::mem::replace(&mut cells.before, cells.names.replace(names));
+                    if let Some(before) = before {
+                        cx.drop_image(before.image, None);
+                    }
                 }
                 cx.notify();
             })

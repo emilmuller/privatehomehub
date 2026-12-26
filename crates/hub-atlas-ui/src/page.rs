@@ -8,22 +8,26 @@ use std::{
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Entity, Hsla, Pixels, SharedString, Subscription, Task, Window, div, px, rgb};
-use hub_app::{Account, Hit, HomeLocation, Loaded, can_undo, failure, gone, keep_in, on_change, online};
+use gpui_kit::{App, Context, Entity, EntityId, Hsla, Pixels, SharedString, Subscription, Task, Window, div, px, rgb};
+use hub_app::{
+    Account, Hit, HomeLocation, Loaded, can_undo, failure, gone, icon_of, keep_in, on_change, online, says_nothing,
+};
 use hub_calendar_ui::Tint;
 use hub_client::{
     Error, Session,
     protocol::{
-        Audience, FindPlaces, MapArea, MapPlace, NewPlace, PhotosThere, PreviewSize, SavePlace, SavedPlace,
+        Audience, ChangePlace, FindPlaces, MapArea, MapPlace, NewPlace, PhotosThere, PreviewSize, SavePlace,
+        SavedPlace,
         calendar::{AgendaRequest, Occurrence},
     },
 };
 use hub_files_ui::{Pictures, show_photos};
 use hub_map::{Palette, Sight, Spot};
-use hub_map_ui::{MapEvent, MapView, Marker, Wish, on_wish, show_on_map, symbol, take_wish};
+use hub_map_ui::{MapEvent, MapView, Marker, Symbol, Wish, on_wish, show_on_map, symbol, take_wish};
 use hub_messages_ui::{OnSharer, ShareWhere, Sharers, Somebody, find_people_on_map};
 use hub_ui::{
-    ActiveStyle, AfterClick, AskName, Icon, ListKey, ListKeys, Rows, Toolbar, close_list, screen_behind, with_list,
+    ActiveStyle, AfterClick, AskName, Icon, IconChoice, IconChosen, ListKey, ListKeys, Rows, Toolbar, close_list,
+    screen_behind, with_list,
 };
 use jiff::{ToSpan, ZonedDateTime};
 use uuid::Uuid;
@@ -48,7 +52,7 @@ const EVENTS: &[&str] = &["events", "entities", "calendars", "places"];
 #[derive(Clone)]
 pub struct Shown {
     pub place: MapPlace,
-    pub icon: Icon,
+    pub icon: Symbol,
     pub color: Hsla,
     /// If it is one of the saved places.
     pub saved: Option<Uuid>,
@@ -87,7 +91,11 @@ pub struct MapPage {
     /// The row of the list that is selected. It stays so while its card is closed.
     pub(crate) row: Option<Row>,
     pub(crate) keys: ListKeys,
+    /// The one that was opened last, and its marker as long as it is open.
     card: Entity<Card>,
+    card_at: Option<Uuid>,
+    /// On the card of a saved place.
+    pub(crate) icon_choice: Entity<IconChoice>,
     /// Somebody whose card is open, by their marker. If there is one, no place is shown.
     person: Option<Uuid>,
     pub(crate) words: Entity<InputState>,
@@ -102,7 +110,7 @@ pub struct MapPage {
     counting: Task<()>,
     pictures: Entity<Pictures>,
     pub(crate) settings: Settings,
-    _changes: [Subscription; 7],
+    _changes: [Subscription; 8],
 }
 
 /// The same thing has the same marker, also when it is fetched again.
@@ -128,7 +136,7 @@ fn empty(name: impl Into<String>, spot: Spot) -> MapPlace {
 }
 
 fn of_saved(saved: &SavedPlace) -> MapPlace {
-    let NewPlace { name, address, latitude, longitude } = saved.place.clone();
+    let NewPlace { name, address, latitude, longitude, .. } = saved.place.clone();
     MapPlace { address, ..empty(name, Spot { latitude, longitude }) }
 }
 
@@ -166,7 +174,7 @@ async fn events(session: Session, home: Option<Spot>) -> Result<Vec<There>, Erro
     let saved = session.saved_places().await?;
     let known = |words: &str| {
         let saved = saved.iter().find(|saved| is_meant(&saved.place.name, words))?;
-        let NewPlace { name, address, latitude, longitude } = saved.place.clone();
+        let NewPlace { name, address, latitude, longitude, .. } = saved.place.clone();
         Some(MapPlace { address, ..empty(name, Spot { latitude, longitude }) })
     };
     let Some(here) = home else {
@@ -194,11 +202,20 @@ fn palette(cx: &App) -> &'static Palette {
 }
 
 /// The icon and color that the map has for places of this kind.
-pub(crate) fn looks(place: &MapPlace, cx: &App) -> (Icon, Hsla) {
+fn looks(place: &MapPlace, cx: &App) -> (Symbol, Hsla) {
     match symbol(&place.kind) {
-        Some((group, icon)) => (Icon::Named(icon), rgb(palette(cx).disc(group)).into()),
-        None => (Icon::Place, cx.style().colors.accent),
+        Some((group, icon)) => (Icon::Named(icon).into(), rgb(palette(cx).disc(group)).into()),
+        None => (Icon::Place.into(), cx.style().colors.accent),
     }
+}
+
+fn saved_symbol(place: &NewPlace, cx: &App) -> Symbol {
+    icon_of(place, cx).map_or(Symbol::Icon(Icon::Named("bookmark")), Symbol::Emoji)
+}
+
+fn chosen_mark(spot: Spot) -> Uuid {
+    // Every place has a pin of its own. A pin that went from one to the next would cross the whole map.
+    mark("shown", (spot.latitude.to_bits(), spot.longitude.to_bits()))
 }
 
 pub(crate) fn home_spot(cx: &App) -> Option<Spot> {
@@ -218,7 +235,21 @@ impl MapPage {
         let card = cx.new(|cx| Card::new(page, cx));
         let words = cx.new(|cx| InputState::new(window, cx).placeholder("Search for a place or address"));
         let pictures = Pictures::of(cx);
+        let icon_choice = cx.new(|cx| {
+            let draw = |emoji: Option<&str>, cx: &App| {
+                let bookmark = Symbol::Icon(Icon::Named("bookmark"));
+                let symbol = emoji.map_or(bookmark, |emoji| Symbol::Emoji(emoji.to_owned().into()));
+                symbol.badge(cx.style().colors.accent, px(38.), cx).into_any_element()
+            };
+            IconChoice::new(None, window, cx).looks(draw).without("Automatic")
+        });
         let changes = [
+            cx.subscribe(&icon_choice, |this, choice, _: &IconChosen, cx| {
+                let icon = choice.read(cx).icon();
+                if let Some(id) = this.shown.as_ref().and_then(|shown| shown.saved) {
+                    this.change(id, |place| place.icon = icon, cx);
+                }
+            }),
             cx.subscribe_in(&map, window, |this, _, event, window, cx| this.on_map(event, window, cx)),
             cx.observe(&sharers, |this, _, cx| this.arrange(cx)),
             cx.subscribe_in(&sharers, window, |this, _, event, window, cx| match event {
@@ -256,6 +287,8 @@ impl MapPage {
             row: None,
             keys,
             card,
+            card_at: None,
+            icon_choice,
             person: None,
             words,
             found: None,
@@ -394,8 +427,17 @@ impl MapPage {
         if self.somebody(cx).is_none() {
             self.person = None;
         }
-        let card = self.shown.as_ref().map(|_| mark("shown", 0)).or(self.person);
-        let card = card.map(|id| (id, self.card.clone().into()));
+        self.refresh_card(cx);
+        let at = self.shown.as_ref().map(|shown| chosen_mark(shown.spot())).or(self.person);
+        if at != self.card_at {
+            self.card_at = at;
+            self.icon_choice.update(cx, |choice, cx| choice.close(cx));
+            if at.is_some() {
+                let page = cx.entity().downgrade();
+                self.card = cx.new(|cx| Card::new(page, cx));
+            }
+        }
+        let card = at.map(|id| (id, self.card.clone().into()));
         self.map.update(cx, |map, cx| map.set_card(card, cx));
         let person = self.row.and_then(|row| if let Row::Person(who) = row { Some(who) } else { None });
         self.sharers.update(cx, |sharers, cx| sharers.set_selected(person, cx));
@@ -424,7 +466,7 @@ impl MapPage {
                 let spot = Spot { latitude: saved.place.latitude, longitude: saved.place.longitude };
                 if is_free(spot) && is_quiet(spot) {
                     let name = saved.place.name.clone();
-                    markers.push(Marker::place(saved.id, spot, Icon::Named("bookmark"), c.accent, name));
+                    markers.push(Marker::place(saved.id, spot, saved_symbol(&saved.place, cx), c.accent, name));
                 }
             }
         }
@@ -444,7 +486,10 @@ impl MapPage {
         markers.extend(home_spot(cx).map(Marker::home));
         markers.extend(self.sharers.read(cx).markers());
         if let Some(shown) = &self.shown {
-            markers.push(Marker::chosen(mark("shown", 0), shown.spot(), c.critical, shown.place.name.clone()));
+            // The icons of the map would say the same twice, but people know their own places by them.
+            let icon = if shown.saved.is_some() { shown.icon.clone() } else { Icon::Place.into() };
+            let (at, name) = (shown.spot(), shown.place.name.clone());
+            markers.push(Marker::chosen(chosen_mark(at), at, icon, c.critical, name));
         }
         self.map.update(cx, |map, cx| map.set_markers(markers, cx));
         cx.notify();
@@ -529,7 +574,7 @@ impl MapPage {
         if self.sharers.read(cx).get(id).is_some() {
             return Some(About::Person(id));
         }
-        if id == mark("shown", 0) {
+        if self.shown.as_ref().is_some_and(|shown| chosen_mark(shown.spot()) == id) {
             return self.about_shown();
         }
         self.about_row(Row::Saved(id), cx).or_else(|| Some(About::Place(Box::new(self.at_marker(id, cx)?))))
@@ -636,7 +681,7 @@ impl MapPage {
         let mut events = self.events.ready()?.iter().enumerate();
         let there = events.find(|(number, _)| mark("event", number) == id)?.1.clone();
         let color = self.color(&there.events[0], cx);
-        Some(Shown { icon: Icon::Calendar, color, events: there.events, ..self.as_shown(there.place, cx) })
+        Some(Shown { icon: Icon::Calendar.into(), color, events: there.events, ..self.as_shown(there.place, cx) })
     }
 
     fn open_photos(&mut self, group: &PhotosThere, cx: &mut Context<Self>) {
@@ -674,7 +719,7 @@ impl MapPage {
         let name = if sight.name.is_empty() { sight.kind.to_owned() } else { sight.name.clone() };
         let kind = if sight.name.is_empty() { String::new() } else { sight.kind.to_owned() };
         let place = MapPlace { kind, ..empty(name, at) };
-        let icon = Icon::Named(sight.icon);
+        let icon = Icon::Named(sight.icon).into();
         self.take(Shown { icon, color, is_looking: true, ..self.as_shown(place, cx) }, window, cx);
         self.look(at, &sight.name, cx);
     }
@@ -708,22 +753,40 @@ impl MapPage {
     /// Something that somebody searched for, or a place that was saved.
     fn as_shown(&self, place: MapPlace, cx: &App) -> Shown {
         let spot = Spot { latitude: place.latitude, longitude: place.longitude };
+        let saved = self.saved_at(spot).map(|saved| saved.id);
+        let events = self.events_at(spot);
+        let (icon, color) = self.sign(&place, cx);
+        Shown { place, icon, color, saved, events, is_looking: false }
+    }
+
+    /// What happens there soon.
+    fn events_at(&self, spot: Spot) -> Arc<[Occurrence]> {
+        let is_there = |there: &&There| {
+            Spot { latitude: there.place.latitude, longitude: there.place.longitude }.distance(spot) < 3.
+        };
+        let all = self.events.ready().filter(|_| self.settings.events);
+        all.and_then(|all| all.iter().find(is_there)).map(|there| there.events.clone()).unwrap_or_default()
+    }
+
+    fn saved_at(&self, spot: Spot) -> Option<&SavedPlace> {
         let is_it = |saved: &&SavedPlace| {
             let there = Spot { latitude: saved.place.latitude, longitude: saved.place.longitude };
             there.distance(spot) < 3.
         };
-        let saved = self.saved.ready().and_then(|all| all.iter().find(is_it)).map(|saved| saved.id);
-        // At a saved place there may be something soon as well.
-        let there = |there: &&There| {
-            Spot { latitude: there.place.latitude, longitude: there.place.longitude }.distance(spot) < 3.
-        };
-        let events = self.events.ready().filter(|_| self.settings.events).and_then(|all| all.iter().find(there));
-        let events = events.map(|there| there.events.clone()).unwrap_or_default();
-        let (icon, color) = match saved {
-            Some(_) => (Icon::Named("bookmark"), cx.style().colors.accent),
-            None => looks(&place, cx),
-        };
-        Shown { place, icon, color, saved, events, is_looking: false }
+        self.saved.ready()?.iter().find(is_it)
+    }
+
+    /// The icon and the color of a place: its own if it is saved.
+    pub(crate) fn sign(&self, place: &MapPlace, cx: &App) -> (Symbol, Hsla) {
+        match self.saved_at(Spot { latitude: place.latitude, longitude: place.longitude }) {
+            Some(saved) => (saved_symbol(&saved.place, cx), cx.style().colors.accent),
+            None => looks(place, cx),
+        }
+    }
+
+    /// Whether this is the card that is open, and not one that closes.
+    pub(crate) fn is_open(&self, card: EntityId) -> bool {
+        self.card_at.is_some() && self.card.entity_id() == card
     }
 
     pub(crate) fn choose(&mut self, place: MapPlace, window: &mut Window, cx: &mut Context<Self>) {
@@ -808,7 +871,7 @@ impl MapPage {
                         let begin = words.to_lowercase();
                         let saved = this.saved.ready().into_iter().flatten().map(|saved| saved.place.clone());
                         let saved = saved.filter(|place| place.name.to_lowercase().contains(&begin));
-                        let saved = saved.map(|NewPlace { name, address, latitude, longitude }| MapPlace {
+                        let saved = saved.map(|NewPlace { name, address, latitude, longitude, .. }| MapPlace {
                             address,
                             ..empty(name, Spot { latitude, longitude })
                         });
@@ -827,7 +890,7 @@ impl MapPage {
 
     pub(crate) fn save(&mut self, place: MapPlace, audience: Audience, cx: &mut Context<Self>) {
         let MapPlace { name, address, latitude, longitude, .. } = place;
-        let new = SavePlace { audience, place: NewPlace { name, address, latitude, longitude } };
+        let new = SavePlace { audience, place: NewPlace { name, address, latitude, longitude, icon: None } };
         let session = Account::session(cx);
         let call = online(cx, async move { session.save_place(&new).await });
         cx.spawn(async move |this, cx| {
@@ -855,19 +918,55 @@ impl MapPage {
         let Some(saved) = self.saved.ready().and_then(|all| all.iter().find(|saved| saved.id == id)) else { return };
         let (now, this) = (saved.place.name.clone(), cx.entity().downgrade());
         let save = move |name: String, cx: &mut App| {
-            let _ = this.update(cx, |this, cx| this.give_name(id, name, cx));
+            let _ = this.update(cx, |this, cx| this.change(id, |place| place.name = name, cx));
             Task::ready(Ok(()))
         };
         AskName::new("Rename place", "Name", "Save").now(now).ask(save, |(), _, _| {}, window, cx);
     }
 
-    fn give_name(&mut self, id: Uuid, name: String, cx: &mut Context<Self>) {
-        if let Some(shown) = self.shown.as_mut().filter(|shown| shown.saved == Some(id)) {
-            shown.place.name = name.clone();
-        }
+    /// Changes a saved place, here at once and then on the hub.
+    fn change(&mut self, id: Uuid, change: impl FnOnce(&mut NewPlace), cx: &mut Context<Self>) {
+        let Loaded::Ready(all) = &mut self.saved else { return };
+        let Some(saved) = all.iter_mut().find(|saved| saved.id == id) else { return };
+        change(&mut saved.place);
+        let NewPlace { name, icon, .. } = saved.place.clone();
+        self.arrange(cx);
         let session = Account::session(cx);
-        let call = online(cx, async move { session.rename_place(id, &name).await });
+        let call = online(cx, async move { session.change_place(id, &ChangePlace { name, icon }).await });
         self.after(call, cx);
+    }
+
+    /// Shows the place with all the icons that it can have.
+    pub(crate) fn ask_for_icon(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
+        if self.shown.as_ref().and_then(|shown| shown.saved) != Some(id) {
+            self.select(Row::Saved(id), window, cx);
+        }
+        self.icon_choice.update(cx, |choice, cx| choice.open(window, cx));
+    }
+
+    /// The card that is open changes with what the hub has. The icons that it offers are those that fit the place.
+    fn refresh_card(&mut self, cx: &mut Context<Self>) {
+        let Some(spot) = self.shown.as_ref().map(Shown::spot) else { return };
+        let events = self.events_at(spot);
+        if let Some(shown) = &mut self.shown {
+            shown.events = events;
+        }
+        let Some(id) = self.shown.as_ref().and_then(|shown| shown.saved) else { return };
+        let saved = self.saved.ready().and_then(|all| all.iter().find(|saved| saved.id == id));
+        let Some(place) = saved.map(|saved| saved.place.clone()) else { return };
+        let symbol = saved_symbol(&place, cx);
+        if let Some(shown) = &mut self.shown {
+            (shown.icon, shown.color) = (symbol, cx.style().colors.accent);
+            shown.place.name = place.name.clone();
+        }
+        let guess = icon_of(&NewPlace { icon: None, ..place.clone() }, cx);
+        let quiet: Vec<String> = says_nothing(cx).into_iter().map(str::to_owned).collect();
+        let quiet: Vec<&str> = quiet.iter().map(String::as_str).collect();
+        self.icon_choice.update(cx, |choice, cx| {
+            choice.set_name(&place.name, &quiet, cx);
+            choice.set_inherited(guess.as_deref(), cx);
+            choice.set_icon(place.icon.as_deref().unwrap_or_default(), cx);
+        });
     }
 
     pub(crate) fn remove(&mut self, id: Uuid, cx: &mut Context<Self>) {
@@ -875,7 +974,7 @@ impl MapPage {
             return;
         };
         if let Some(shown) = self.shown.as_mut().filter(|shown| shown.saved == Some(id)) {
-            (shown.saved, shown.icon) = (None, Icon::Place);
+            (shown.saved, shown.icon) = (None, Icon::Place.into());
         }
         let session = Account::session(cx);
         let call = online(cx, async move {

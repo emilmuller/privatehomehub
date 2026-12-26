@@ -9142,6 +9142,7 @@ dependencies = [
  "hub-contacts",
  "hub-crypto",
  "hub-day",
+ "hub-emoji",
  "hub-export",
  "hub-facts",
  "hub-files",
