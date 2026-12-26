@@ -1,0 +1,45 @@
+ERROR: The process "homehub.exe" not found.
+SUCCESS: The process "homehub-test-home.exe" with PID 10036 has been terminated.
+desktop 101
+error[E0599]: no method named `ask` found for mutable reference `&mut gpui_kit::Context<'_, V>` in the current scope
+   --> crates\hub-app\src\ai_sees.rs:58:12
+    |
+ 58 |         cx.ask(
+    |            ^^^
+    |
+    = help: items from traits can only be used if the trait is in scope
+help: there is a method `ask_in` with a similar name, but with different arguments
+   --> crates\hub-app\src\online.rs:104:5
+    |
+--
+error[E0593]: closure is expected to take 1 argument, but it takes 2 arguments
+  --> crates\hub-app\src\ai_sees.rs:75:28
+   |
+75 |                         cx.spawn(async move |this, cx| {
+   |                            ^^^^^ --------------------- takes 2 arguments
+   |                            |
+   |                            expected closure that takes 1 argument
+
+error[E0061]: this method takes 1 argument but 0 arguments were supplied
+    --> crates\hub-app\src\ai_sees.rs:85:20
+     |
+  85 |                 cx.notify();
+     |                    ^^^^^^-- argument #1 of type `EntityId` is missing
+     |
+note: method defined here
+    --> vendor\gpui-fast\src\app.rs:3479:12
+     |
+3479 |     pub fn notify(&mut self, entity_id: EntityId) {
+--
+error: could not compile `hub-app` (lib) due to 3 previous errors
+warning: build failed, waiting for other jobs to finish...
+For more information about an error, try `rustc --explain E0061`.
+error: could not compile `hub-app` (lib) due to 3 previous errors
+warning: build failed, waiting for other jobs to finish...
+home 0
+   Compiling hub-chat-ai v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-chat-ai)
+   Compiling hub-test-home v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-test-home)
+    Finished `dev` profile [unoptimized] target(s) in 8m 39s
+-rwxr-xr-x 2 runneradmin 197121 328845312 Dec 26 22:24 target/debug/homehub-test-home.exe
+Filesystem      Size  Used Avail Use% Mounted on
+D:              150G   34G  117G  23% /d
