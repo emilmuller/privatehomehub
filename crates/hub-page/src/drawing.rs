@@ -80,7 +80,7 @@ pub fn get_ready() {
 }
 
 /// What a page on [`Paper::Clear`] looks like for whoever reads it. A line may be so long, in points of the page.
-fn as_read(line: f32, font: Option<&str>) -> String {
+fn as_read(line: f32, font: Option<&str>, [red, green, blue]: [u8; 3]) -> String {
     let font = font.map(|name| {
         let name: String =
             name.chars().filter(|letter| !matches!(letter, '"' | '\\') && !letter.is_control()).collect();
@@ -88,7 +88,8 @@ fn as_read(line: f32, font: Option<&str>) -> String {
         let words = "body, body *:not(code, code *, pre, pre *, kbd, samp, tt)";
         format!("{words} {{ font-family: \"{name}\", sans-serif !important; }}")
     });
-    format!("body {{ max-width: {line}px; }} {}", font.unwrap_or_default())
+    let links = format!("a[href] {{ color: rgb({red}, {green}, {blue}); }}");
+    format!("body {{ max-width: {line}px; }} {links} {}", font.unwrap_or_default())
 }
 
 /// Hands out the pictures that somebody gave to the page, now or later. There is no way from here into the internet.
@@ -247,7 +248,8 @@ impl Drawing {
             });
             // Whoever wrote in large letters wanted them large.
             self.zoom = larger.clamp(look.text, look.text * LARGEST);
-            wanted = Some(as_read(look.reading.line / self.zoom, look.reading.font.as_deref()));
+            let reading = &look.reading;
+            wanted = Some(as_read(reading.line / self.zoom, reading.font.as_deref(), reading.link));
         }
         if wanted == self.as_read.as_ref().map(|(rules, _)| rules.clone()) {
             return;
@@ -562,7 +564,7 @@ mod tests {
     use super::*;
     use crate::Reading;
 
-    const READING: Reading = Reading { size: 16., small: 8.7, line: 500., font: None };
+    const READING: Reading = Reading { size: 16., small: 8.7, line: 500., font: None, link: [200, 0, 100] };
     const LOOK: Look =
         Look { width: 600., scale: 1., text: 1., reading: READING, paper: Paper::White, hides_earlier: false };
 
@@ -666,6 +668,24 @@ mod tests {
         page.look(Look { paper: Paper::Clear([250, 250, 252]), ..LOOK });
         page.lay_out().unwrap().unwrap();
         assert!((page.zoom - 1.).abs() < 0.01, "{}", page.zoom);
+    }
+
+    #[test]
+    fn links_among_other_text_look_like_all_links() {
+        // A line in the color of the words is easier to find than the words.
+        let line = "display:block; border-top:60px solid";
+        let html = format!(
+            "<body style='margin:0'><a href='https://a.example' style='{line}'></a>
+            <a href='https://a.example' style='{line}; color:#336699'></a>"
+        );
+        let mut page = open(&html);
+        assert_eq!(colour(&mut page, &LOOK, 100, 30), [0, 0, 238]);
+        let look = Look { paper: Paper::Clear([250, 250, 252]), ..LOOK };
+        page.look(look.clone());
+        page.lay_out().unwrap().unwrap();
+        assert_eq!(colour(&mut page, &look, 100, 30), READING.link);
+        // The sender wanted this one.
+        assert_eq!(colour(&mut page, &look, 100, 90), [0x33, 0x66, 0x99]);
     }
 
     #[test]
