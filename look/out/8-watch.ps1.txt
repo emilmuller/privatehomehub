@@ -1,1 +1,8 @@
 --- an icon beside the clock
+  0.44 field 1556-1732, 11 buttons, the one before it ends at 1251
+  4.55 field 1524-1700, 12 buttons, the one before it ends at 1251
+  4.55 lay over 1710-1742 Show Hidden Icons (SystemTrayIcon) for 3.65 s
+  9.15 field 1556-1732, 11 buttons, the one before it ends at 1251
+304 looks, worst 3.65 s
+
+--- something without a program
