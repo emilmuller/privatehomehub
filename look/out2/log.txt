@@ -3,3 +3,4 @@
 17:07:45 built hub-desktop: 0
 17:29:11 built hub-test-home: 0
 17:30:16 did 1-start.ps1: 0
+17:31:04 did 2-app.ps1: 0
