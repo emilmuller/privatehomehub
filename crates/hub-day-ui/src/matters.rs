@@ -4,13 +4,17 @@ use std::{rc::Rc, time::Duration};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Div, Entity, Hsla, MouseButton, Pixels, SharedString, Task, Window, div, px};
-use hub_client::protocol::notices::{Notice, Weight};
+use hub_client::protocol::notices::{Notice, Thing, Weight};
 use hub_ui::{
     ActiveStyle, Button, Icon, Picked, Picture, StyledText, TILE_PICTURE, TILE_ROW, high, menu, open_menu, over_photo,
     smooth, tile_picture, tile_row,
 };
+use hub_views::notices::in_short;
 
 use crate::{Today, open};
+
+/// The start of the ids of what the assistant suggests and did.
+const ASSISTANT: &str = "assistant";
 
 /// How high [`danger`] is at least, for [`high`].
 const DANGER: f32 = 64.;
@@ -125,6 +129,17 @@ pub fn noticed_by(today: &Entity<Today>, part: &str, cx: &App) -> Vec<AnyElement
     its.map(|notice| row(today, &notice, cx)).collect()
 }
 
+/// What the assistant did because of something or offers to do about it, such as a note on the wall, the newest first.
+pub fn offered_about(today: &Entity<Today>, thing: &Thing, cx: &App) -> Vec<Notice> {
+    let is_from_it = |notice: &Notice| notice.id.split_once(':').is_some_and(|(id, _)| id == ASSISTANT);
+    today.read(cx).notices_about(thing).into_iter().filter(is_from_it).collect()
+}
+
+/// One of these on the thing itself, with everything about it.
+pub fn offered(today: &Entity<Today>, notice: &Notice, cx: &App) -> AnyElement {
+    row(today, notice, cx)
+}
+
 /// What a click with the right button offers for one of them.
 pub fn notice_choices(today: &Entity<Today>, id: &str, cx: &App) -> Option<(Vec<Picked>, Choose)> {
     let notice = today.read(cx).notices().into_iter().find(|notice| notice.id == id)?;
@@ -132,21 +147,6 @@ pub fn notice_choices(today: &Entity<Today>, id: &str, cx: &App) -> Option<(Vec<
 }
 
 type Choose = Rc<dyn Fn(usize, &mut Window, &mut App)>;
-
-/// The first sentence of a text that has more to say than there is room for. One alone is no text any more, and has no
-/// full stop.
-fn in_short(text: &str) -> &str {
-    /// What fits on one line, beside a button.
-    const FITS: usize = 38;
-    /// Shorter than this it is an abbreviation, or says too little.
-    const LEAST: usize = 12;
-    let mut ends = text.match_indices(". ").map(|(at, _)| at).filter(|at| *at >= LEAST);
-    match ends.next() {
-        Some(_) if text.chars().count() <= FITS => text,
-        Some(end) => &text[..end],
-        None => text.strip_suffix('.').unwrap_or(text),
-    }
-}
 
 /// All of them side by side. Each one keeps its column for as long as it is there, so that nothing jumps when another one
 /// is settled: what is below glides into its place.
@@ -360,17 +360,6 @@ fn with_menu(content: Div, today: &Entity<Today>, notice: &Notice) -> gpui_kit::
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_long_text_becomes_its_first_sentence() {
-        assert_eq!(in_short("Until 20:00."), "Until 20:00");
-        assert_eq!(in_short("Sunday at 15:00. Rose asks you."), "Sunday at 15:00. Rose asks you.");
-        assert_eq!(in_short("Sunday at 15:00. Rose asks if you are coming."), "Sunday at 15:00");
-        let long = "10 GB of 271 GB left. When it's full, nothing new can be saved. Delete what you don't need.";
-        assert_eq!(in_short(long), "10 GB of 271 GB left");
-        let long = "Dr. Holm has time on Monday, on Tuesday and on Friday. Which of these days is best for all of you?";
-        assert_eq!(in_short(long), "Dr. Holm has time on Monday, on Tuesday and on Friday");
-    }
 
     fn notices(names: &str) -> Vec<Notice> {
         let notice = |name: char| Notice {
