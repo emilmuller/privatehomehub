@@ -15,6 +15,8 @@ pub enum Kind {
     Events,
     Weather,
     Attention,
+    /// Whatever of the others matters most right now, see `for_you`.
+    ForYou,
     Today,
     Schedule,
     House,
@@ -55,7 +57,8 @@ impl Extent {
 impl Kind {
     /// Everything there is for whoever is signed in, what most people want first.
     pub fn all(cx: &mut App) -> Vec<Self> {
-        let mut all = vec![Self::Events, Self::Weather, Self::Attention, Self::Today, Self::Schedule, Self::Photo];
+        let mut all =
+            vec![Self::Events, Self::Weather, Self::Attention, Self::ForYou, Self::Today, Self::Schedule, Self::Photo];
         if hub_house_ui::has_devices(cx) {
             all.push(Self::House);
         }
@@ -70,6 +73,7 @@ impl Kind {
             Self::Events => "Upcoming events".into(),
             Self::Weather => "Weather".into(),
             Self::Attention => "Needs attention".into(),
+            Self::ForYou => "For you".into(),
             Self::Today => "Today".into(),
             Self::Schedule => "Family schedule".into(),
             Self::House => "Smart home".into(),
@@ -86,6 +90,7 @@ impl Kind {
             Self::Attention => {
                 "See what needs someone, such as a reply or a bill, and deal with it right there.".into()
             }
+            Self::ForYou => "See what matters most right now. Your assistant chooses what it shows.".into(),
             Self::Today => "Read your day in a sentence or two.".into(),
             Self::Schedule => "See when everyone at home is busy.".into(),
             Self::House => "See lights, doors and temperature, and turn things on or off.".into(),
@@ -101,6 +106,7 @@ impl Kind {
             Self::Events => Icon::Calendar,
             Self::Weather => Icon::Named("weather"),
             Self::Attention => Icon::Named("bell"),
+            Self::ForYou => Icon::Assistant,
             Self::Today => Icon::Named("sun"),
             Self::Schedule => Icon::People,
             Self::House => Icon::Named("smart-home"),
@@ -118,7 +124,7 @@ impl Kind {
             Self::Events | Self::Weather | Self::Photo | Self::Screen(_) => &[Small, Medium, Large],
             Self::Attention => &[Medium, Large],
             Self::House => &[Small, Medium],
-            Self::Today | Self::Schedule => &[Medium],
+            Self::ForYou | Self::Today | Self::Schedule => &[Medium],
         }
     }
 }
