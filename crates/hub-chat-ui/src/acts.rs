@@ -436,7 +436,7 @@ fn draw_still(
         .rounded(radius)
         .overflow_hidden()
         .border_1()
-        .border_color(c.card_border)
+        .border_color(c.edge)
         .bg(c.subtle_hover)
         .cursor_pointer()
         .hover(|this| this.border_color(c.accent_text))

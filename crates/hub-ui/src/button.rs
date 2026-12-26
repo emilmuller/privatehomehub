@@ -266,7 +266,7 @@ impl RenderOnce for Button {
         let text = match self.kind {
             _ if self.disabled => c.text_disabled,
             Kind::Primary => c.on_accent,
-            Kind::Danger => c.critical,
+            Kind::Danger => c.on_critical_control,
             Kind::Standard | Kind::Subtle => c.text,
         };
 
@@ -310,7 +310,7 @@ impl RenderOnce for Button {
         let lit = if quiet { rest } else { lit };
         let pressed = match self.kind {
             Kind::Primary => c.accent_pressed,
-            Kind::Danger => c.critical_background,
+            Kind::Danger => c.critical_control,
             _ => c.control_pressed,
         };
 
@@ -404,7 +404,7 @@ fn surfaces(kind: Kind, is_disabled: bool, c: &Colors) -> [Surface; 2] {
         Kind::Primary => [(c.accent_ground, none), (c.accent_hover, none)],
         Kind::Standard => [(c.control, none), (c.control_hover, none)],
         Kind::Subtle => [(none, none), (c.subtle_hover, none)],
-        Kind::Danger => [(c.control, none), (c.critical_background, none)],
+        Kind::Danger => [(c.control, none), (c.critical_control, none)],
     }
 }
 
