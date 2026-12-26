@@ -1991,7 +1991,7 @@ async fn an_instruction_and_its_task_are_one_thing() {
     let id = new_chat(&ai).await;
     ai.say(id, "Hello").await.unwrap();
     until_idle(&ai, id).await;
-    let seen = model.seen.lock().unwrap().iter().cloned().map(Seen).rfind(|seen| !seen.is_title()).unwrap();
+    let seen = model.seen.lock().iter().cloned().map(Seen).rfind(|seen| !seen.is_title()).unwrap();
     let mind = Seen::text(&seen.messages()[0]);
     assert!(mind.contains("Call me Captain") && !mind.contains("plan the week"), "{mind}");
 
@@ -7092,6 +7092,42 @@ async fn a_project_can_belong_to_a_group() {
     emil.ai().change_project(party.id, &share(Audience::Home)).await.unwrap();
     assert_eq!(there(&leo).await, HashSet::from(["street.txt".to_owned()]));
     assert_eq!((there(&anna).await.len(), there(&emil).await.len()), (2, 3));
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn it_shares_with_a_group_and_somebody_else_at_once() {
+    let hub = TestHub::start().await;
+    let (emil, anna, leo) = family_with_leo(&hub).await;
+    let [anna_id, leo_id] = [anna.me().await.unwrap().person.id, leo.me().await.unwrap().person.id];
+    let football = emil.choose_people(Some("Football".into()), vec![leo_id]).await.unwrap().id;
+    let model = model(&emil, 100_000, |seen| {
+        let project = json!({ "name": "Cup in May", "about": "By bus.", "visible_to": "Football and Anna" });
+        match seen.last().as_str() {
+            _ if seen.last_is_result() => say("Done."),
+            last if last.contains("Plan the cup") => call("save_project", project),
+            last if last.contains("Which groups") => call("describe_data", json!({ "database": "groups" })),
+            _ => say("OK"),
+        }
+    })
+    .await;
+    let id = new_chat(&emil.ai()).await;
+    emil.ai().say(id, "Plan the cup").await.unwrap();
+    until_idle(&emil.ai(), id).await;
+
+    let cup = emil.ai().projects().await.unwrap().remove(0);
+    let circle = emil.circles().await.unwrap().into_iter().find(|circle| Audience::Circle(circle.id) == cup.audience);
+    let circle = circle.unwrap();
+    assert_eq!((circle.groups, circle.besides), (vec![football], vec![anna_id]));
+    for others in [&anna, &leo] {
+        assert_eq!(others.ai().projects().await.unwrap().remove(0).id, cup.id);
+    }
+
+    // It says it the same way that it writes it.
+    emil.ai().say(id, "Which groups are there?").await.unwrap();
+    until_idle(&emil.ai(), id).await;
+    let told: String = model.seen.lock().iter().cloned().map(|seen| Seen(seen).all()).collect();
+    assert!(told.contains("“Football, Anna") && told.contains("“Football” (Leo)"), "{told}");
     hub.running.stop().await.unwrap();
 }
 
