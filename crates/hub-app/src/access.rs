@@ -501,7 +501,10 @@ impl Standings {
 
     fn want(&mut self, which: &Named, cx: &mut Context<Self>) {
         let is_first = self.wanted.is_empty();
-        self.wanted.push(which.clone());
+        // Something may have changed since it was wanted the last time, a moment ago.
+        if !self.wanted.contains(which) {
+            self.wanted.push(which.clone());
+        }
         if !is_first {
             return;
         }

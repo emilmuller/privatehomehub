@@ -3,7 +3,6 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    path::PathBuf,
     rc::Rc,
     sync::Arc,
     time::{Duration, Instant},
@@ -17,26 +16,21 @@ use hub_app::{
 };
 use hub_calls_ui::Calls;
 use hub_client::{
-    Chats as Client, Error, Session,
-    messenger::{
-        Address, Body, ChatKind, ChatView, Content, Error as ChatError, Message, Position, Sharing, View, Wish,
-    },
+    Chats as Client, Error,
+    messenger::{Address, ChatKind, ChatView, Content, Error as ChatError, Message, Position, Sharing, View, Wish},
     protocol::{
         Circle, HubKey,
         chats::{ChatOptions, Writing},
         notices::{Thing, ThingKind},
     },
+    say_where,
 };
-use hub_position::{Found, Problem};
-use hub_views::chat::{self, Writer, in_short, others, writer_of};
+use hub_position::Problem;
+use hub_views::chat::{self, Writer, in_short, newest, title_of_news};
 use jiff::Timestamp;
-use tokio::sync::mpsc::UnboundedReceiver;
 use uuid::Uuid;
 
 use crate::{MESSAGES, group::show_pictures, group_photos::GroupPhotos, page, places::Places};
-
-/// After this it asks the system again where it is, when it did not say.
-const LOOK_AGAIN: Duration = Duration::from_secs(5);
 
 /// How long the chats take to catch up once the hub answers. Whatever comes until then was said earlier, and the numbers
 /// on the left are enough for it.
@@ -83,7 +77,7 @@ impl Chats {
     fn new(cx: &mut Context<Self>) -> Self {
         let (session, news) = (Account::session(cx), Account::news(cx));
         let folder = own_folder(cx).unwrap_or_else(std::env::temp_dir).join("chats");
-        let opened = online(cx, open(session, folder));
+        let opened = online(cx, async move { session.open_chats(&folder).await });
         let keeps_up = cx.spawn(async move |this, cx| {
             let client = match opened.await {
                 Ok(client) => client,
@@ -423,23 +417,11 @@ fn sees(chat: Uuid, cx: &App) -> bool {
     page::is_whole(&shown) || shown == page::window_of(chat)
 }
 
-/// The last thing that somebody else said.
-fn newest(chat: &ChatView) -> Option<&Message> {
-    let is_said = |message: &&Message| !message.is_mine && !matches!(message.body, Body::Event(_) | Body::TakenBack);
-    chat.messages.iter().rfind(is_said)
-}
-
 fn id_of_request(chat: Uuid, home: HubKey) -> SharedString {
     format!("assistant-{chat}-{home}").into()
 }
 
 fn in_the_corner(chat: &ChatView, last: &Message) -> Nudge {
-    let who = writer_of(last);
-    let title = match others(chat).count() {
-        2.. => format!("{who} · {}", chat.title),
-        _ if last.is_ai => who,
-        _ => last.name.clone(),
-    };
     let (id, number) = (chat.id, last.number);
     let reply = move |words: String, cx: &mut App| {
         let chats = Chats::of(cx);
@@ -453,26 +435,10 @@ fn in_the_corner(chat: &ChatView, last: &Message) -> Nudge {
     Nudge {
         id: format!("chat-{id}").into(),
         about: About::Messages,
-        says: Says::from(title, in_short(last), "New message"),
+        says: Says::from(title_of_news(chat, last), in_short(last), "New message"),
         open: Rc::new(move |cx| page::show_chat(id, cx)),
         or: Some(Or::Reply(Rc::new(reply))),
         thing: Some(Thing::new(ThingKind::Conversation, id)),
-    }
-}
-
-async fn open(session: Session, folder: PathBuf) -> Result<Client, Error> {
-    let mut tries = 0;
-    loop {
-        match session.chats(&folder).await {
-            // Whoever was signed in a moment ago may still be closing the file.
-            Err(Error::Protocol) if tries < 5 => {
-                tries += 1;
-                tokio::time::sleep(Duration::from_millis(300)).await;
-            }
-            // Working without the hub needs to know who this is, so it has to answer once.
-            Err(Error::Unreachable) => tokio::time::sleep(Duration::from_secs(2)).await,
-            other => return other,
-        }
     }
 }
 
@@ -481,7 +447,7 @@ fn keep_up(news: Option<hub_client::News>, client: Client) -> impl Stream<Item =
     let views = changes(client.view()).map(|_| News::View);
     let writing = changes(client.writing()).map(News::Writing);
     let positions = changes(client.positions()).map(News::Positions);
-    let lost = say_where(client.clone()).map(News::Lost);
+    let lost = say_where(client.clone(), hub_position::follow).map(News::Lost);
     let work = async move {
         // There is none when somebody has just left, and then this ends, too.
         if let Some(news) = news {
@@ -490,57 +456,6 @@ fn keep_up(news: Option<hub_client::News>, client: Client) -> impl Stream<Item =
     };
     let work = stream::once(work).filter_map(async |()| None);
     stream::select(stream::select(stream::select(views, writing), stream::select(positions, lost)), work)
-}
-
-/// Tells the chats where this device is, for as long as somebody shares that from here and not a moment longer. Says why
-/// when it cannot.
-fn say_where(client: Client) -> impl Stream<Item = Option<Problem>> + Send + 'static {
-    let looking: Option<UnboundedReceiver<Found>> = None;
-    let start = (client.view(), client, looking, None);
-    stream::unfold(start, async |(mut view, client, mut looking, before)| {
-        loop {
-            let now = Timestamp::now();
-            let ends: Vec<Option<Timestamp>> = {
-                let view = view.borrow_and_update();
-                let from_here = view.sharing(now).filter(|(_, _, sharing)| sharing.is_from_here);
-                from_here.map(|(_, _, sharing)| sharing.until).collect()
-            };
-            if ends.is_empty() {
-                looking = None;
-                if before.is_some() {
-                    return Some((None, (view, client, looking, None)));
-                }
-                view.changed().await.ok()?;
-                continue;
-            }
-            let found = looking.get_or_insert_with(hub_position::follow);
-            let end = ends.into_iter().flatten().min();
-            let rest = end.map_or(Duration::MAX, |end| end.duration_since(now).unsigned_abs());
-            let problem = tokio::select! {
-                changed = view.changed() => {
-                    changed.ok()?;
-                    continue;
-                }
-                () = tokio::time::sleep(rest) => continue,
-                place = found.recv() => match place {
-                    Some(Ok(position)) => {
-                        client.be_at(position);
-                        None
-                    }
-                    Some(Err(problem)) => Some(problem),
-                    // It gave up, and has said why. Somebody may allow it in the meantime.
-                    None => {
-                        looking = None;
-                        tokio::time::sleep(LOOK_AGAIN).await;
-                        continue;
-                    }
-                },
-            };
-            if problem != before {
-                return Some((problem, (view, client, looking, problem)));
-            }
-        }
-    })
 }
 
 fn changes<T: Clone + Send + Sync + 'static>(

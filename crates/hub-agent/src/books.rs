@@ -10,8 +10,8 @@ use hub_protocol::{
     access::Saved,
     activity::Sent,
     ai::{
-        AiEffort, AiUse, Computer, Content, Conversation, ConversationKind, ConversationState, Made, Notification,
-        WaitsFor,
+        AiEffort, AiUse, Computer, Content, Conversation, ConversationKind, ConversationState, Effects, Made,
+        Notification, WaitsFor,
         computer::{FileChange, Picture},
         handling::CameFrom,
         record::{Kept, Record},
@@ -48,10 +48,7 @@ pub enum Origin {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Body {
     /// The instructions and tools from here on. Not shown to people.
-    Setup {
-        system: String,
-        tools: Vec<ToolDefinition>,
-    },
+    Setup { system: String, tools: Vec<ToolDefinition> },
     Person {
         content: Vec<Content>,
         /// What the hub adds for the AI, such as the time.
@@ -63,11 +60,12 @@ pub enum Body {
     Notice {
         text: String,
         note: String,
+        /// Of the helper that this is the report of.
+        #[serde(default, skip_serializing_if = "Effects::is_empty")]
+        effects: Effects,
     },
     /// What the AI should have in mind, by topic. A later one replaces the topics it contains. Not shown to people.
-    Background {
-        topics: Vec<(String, String)>,
-    },
+    Background { topics: Vec<(String, String)> },
     Ai {
         reply: Reply,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -82,16 +80,11 @@ pub enum Body {
         extras: Extras,
     },
     /// Replaces everything before `keeps_from` for the AI.
-    Summary {
-        text: String,
-        keeps_from: Option<Uuid>,
-    },
+    Summary { text: String, keeps_from: Option<Uuid> },
     /// After a pause the provider remembers nothing and reads everything again. From here on the AI sees everything
     /// before `keeps_from` without the details of its steps, and what it thought before this entry is gone. Not shown
     /// to people.
-    Pause {
-        keeps_from: Uuid,
-    },
+    Pause { keeps_from: Uuid },
 }
 
 /// What a result can have besides its text.
@@ -224,6 +217,13 @@ impl Talk {
     /// Whether this is one time that a task does its work.
     pub fn is_run(&self) -> bool {
         self.shown.task.is_some() && self.shown.parent.is_some()
+    }
+
+    /// The conversation that what happens here belongs to. What a helper does belongs to the one it works for, because
+    /// that is where people look for it.
+    pub fn whole(&self) -> Uuid {
+        let is_helper = self.shown.kind == ConversationKind::Helper;
+        self.shown.parent.filter(|_| is_helper).unwrap_or(self.shown.id)
     }
 }
 
@@ -440,11 +440,17 @@ pub struct Letter {
     /// It says something that only the person may know.
     pub private: bool,
     pub pressed: Option<String>,
+    effects: Option<Json<Effects>>,
 }
 
 impl Letter {
     pub fn origin(&self) -> Origin {
         from_word(&self.origin).unwrap_or(Origin::Schedule)
+    }
+
+    /// What the helper did whose report this is.
+    pub fn effects(&self) -> Effects {
+        self.effects.as_ref().map(|effects| effects.0.clone()).unwrap_or_default()
     }
 
     /// Somebody wants to be heard right now.
@@ -466,6 +472,8 @@ pub struct NewLetter {
     pub private: bool,
     /// See [`hub_protocol::ai::NewMessage::pressed`].
     pub pressed: Option<String>,
+    /// What a helper did, with its report.
+    pub effects: Effects,
 }
 
 impl NewLetter {
@@ -481,6 +489,7 @@ impl NewLetter {
             schedule: None,
             private,
             pressed: None,
+            effects: Effects::default(),
         }
     }
 }
@@ -764,6 +773,13 @@ impl Books {
             .fetch_optional(&self.pool)
             .await?;
         Ok(row.map(Talk::from))
+    }
+
+    /// The conversation that this work belongs to, see [`Talk::whole`].
+    pub async fn talk_of_run(&self, run: Uuid) -> Result<Option<Uuid>> {
+        let query = "select case c.kind when 'helper' then c.parent_id else c.id end from runs r
+                         join conversations c on c.id = r.conversation_id where r.id = $1";
+        Ok(sqlx::query_scalar::<_, Option<Uuid>>(query).bind(run).fetch_optional(&self.pool).await?.flatten())
     }
 
     /// All that work for this conversation, the first one first.
@@ -1169,8 +1185,8 @@ impl Books {
         let content = without_nul(&letter.content)?;
         sqlx::query_scalar(
             "insert into inbox (conversation_id, origin, content, later, replaces, schedule_id, private, notice,
-                 quiet, pressed)
-             values ($1, $2, $3::json, $4, $5, $6, $7, $8, $9, $10) returning id",
+                 quiet, pressed, effects)
+             values ($1, $2, $3::json, $4, $5, $6, $7, $8, $9, $10, $11) returning id",
         )
         .bind(talk)
         .bind(word(letter.origin))
@@ -1182,6 +1198,7 @@ impl Books {
         .bind(letter.notice)
         .bind(letter.quiet)
         .bind(&letter.pressed)
+        .bind(Some(&letter.effects).filter(|effects| !effects.is_empty()).map(Json))
         .fetch_one(connection)
         .await
     }

@@ -6,6 +6,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
+use hub_client::protocol::numbered;
 use ignore::WalkBuilder;
 
 /// Where a path inside the folder really leads. Links that point out of the folder are not followed.
@@ -106,18 +107,13 @@ pub fn bring_in(folder: &Path, file: &Path) -> io::Result<String> {
 
 /// A new file with this name in a folder, or with a similar one, so that nothing that is there already is lost.
 pub fn free_name(folder: &Path, name: &OsStr) -> io::Result<(String, fs::File)> {
-    let name = Path::new(name);
-    let stem = name.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-    let ending = name.extension().map(|ending| format!(".{}", ending.to_string_lossy())).unwrap_or_default();
-    let mut number = 1;
-    loop {
-        let called = if number == 1 { format!("{stem}{ending}") } else { format!("{stem} ({number}){ending}") };
+    for called in numbered(&name.to_string_lossy(), false) {
         match fs::File::create_new(folder.join(&called)) {
-            Ok(new) => return Ok((called, new)),
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => number += 1,
-            Err(error) => return Err(error),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            made => return made.map(|new| (called, new)),
         }
     }
+    unreachable!("numbers never end")
 }
 
 /// Folders with a lot in them that programs make themselves. Somebody who does not know git has no .gitignore.
