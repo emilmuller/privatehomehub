@@ -544,7 +544,7 @@ impl Tasks {
         };
         // The words of the button begin where the others do.
         let model = self.model.clone().map(|model| {
-            div().flex().flex_col().gap(px(2.)).child(heading("Model")).child(div().flex().ml(px(-14.)).child(model))
+            div().flex().flex_col().gap(px(2.)).child(heading("Model")).child(div().flex().ml(px(-11.)).child(model))
         });
         let costs = div().flex_1().text_right().text_caption(&style).text_color(c.text_tertiary);
         div()

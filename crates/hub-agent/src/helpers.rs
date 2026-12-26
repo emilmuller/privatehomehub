@@ -12,6 +12,7 @@ use crate::{
     account::Account,
     books::{Books, CallState, NewHelper, NewLetter, Talk},
     settings::effort_of,
+    show,
     standins::Candidate,
     tools::{self, CALL, Failure, Work},
 };
@@ -95,7 +96,7 @@ pub async fn give(work: &Work, order: Order) -> Result<String, Failure> {
     if let Ok(call) = CALL.try_with(String::clone) {
         account.books.add_helper_call(id, &call).await?;
     }
-    let letter = NewLetter::notice(work.origin, order.task, work.is_own());
+    let letter = NewLetter::notice(work.origin, show::helps(&order.task), work.is_own());
     Books::post(&mut *account.books.pool.acquire().await?, id, &letter).await?;
     if let Some(helper) = account.books.talk(id).await? {
         account.emit(AiEvent::Conversation { conversation: helper.shown });

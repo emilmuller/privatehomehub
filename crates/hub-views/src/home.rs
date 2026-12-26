@@ -1,31 +1,13 @@
 //! What stands on Home. The hub chooses that, and says why. Nothing moves while somebody looks at it, see [`meanwhile`].
 
-use hub_protocol::front::{ChosenBy, HomeKind, HomePage, HomePlaced, HomeSize, HomeThing, Wish};
+use hub_protocol::front::{ChosenBy, HomeKind, HomeOther, HomePage, HomePlaced, HomeSize, HomeThing, Wish};
 
-/// What stands on one pane.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Pane {
-    /// Everything that somebody can do something about, one below the other.
-    ToDo(Vec<HomePlaced>),
-    One(HomePlaced),
-}
-
-/// All of them, in the order in which they were chosen. What is to do stands where the first of it is.
-pub fn panes(things: Vec<HomePlaced>) -> Vec<Pane> {
-    let mut panes: Vec<Pane> = Vec::new();
-    for placed in things {
-        if !matches!(placed.thing.kind, HomeKind::Notice | HomeKind::SetUp) {
-            panes.push(Pane::One(placed));
-        } else if let Some(all) = panes.iter_mut().find_map(|pane| match pane {
-            Pane::ToDo(all) => Some(all),
-            Pane::One(_) => None,
-        }) {
-            all.push(placed);
-        } else {
-            panes.push(Pane::ToDo(vec![placed]));
-        }
-    }
-    panes
+/// The panes, in the order in which they were chosen. Everything that needs attention shares one, which stands where the
+/// first of it is.
+pub fn panes(mut things: Vec<HomePlaced>) -> Vec<HomePlaced> {
+    let mut has_notices = false;
+    things.retain(|placed| placed.thing.kind != HomeKind::Notice || !std::mem::replace(&mut has_notices, true));
+    things
 }
 
 /// A welcome for somebody who looks at this hour.
@@ -52,8 +34,24 @@ pub fn obey(page: &mut HomePage, thing: &HomeThing, wish: Wish) {
     if wish.show == Some(false) {
         page.things.retain(|placed| placed.thing != *thing);
     }
+    // Only the background has one place and one size. Where anything else goes is up to the hub.
+    let is_back = thing.kind == HomeKind::Background && wish.show == Some(true);
+    if let Some(at) = page.others.iter().position(|other| is_back && other.thing == *thing) {
+        let HomeOther { thing, name, wish, .. } = page.others.remove(at);
+        page.things.truncate(in_front(&page.things));
+        page.things.push(HomePlaced {
+            thing,
+            name,
+            size: HomeSize::Background,
+            why: String::new(),
+            by: ChosenBy::Person,
+            urgent: false,
+            wish,
+        });
+    }
     if let Some(placed) = page.things.iter_mut().find(|placed| placed.thing == *thing) {
         placed.wish = wish;
+        placed.size = wish.size.unwrap_or(placed.size);
     }
 }
 
@@ -62,7 +60,7 @@ pub fn obey(page: &mut HomePage, thing: &HomeThing, wish: Wish) {
 pub fn meanwhile(shown: &HomePage, gone: &[(usize, HomePlaced)], new: &HomePage) -> HomePage {
     let now = |placed: &HomePlaced| {
         if let Some(now) = new.things.iter().find(|now| now.thing == placed.thing) {
-            return Some(HomePlaced { size: placed.size, ..now.clone() });
+            return Some(HomePlaced { size: now.wish.size.unwrap_or(placed.size), ..now.clone() });
         }
         let other = new.others.iter().find(|other| other.thing == placed.thing)?;
         (other.wish.show != Some(false)).then(|| placed.clone())
@@ -124,8 +122,6 @@ pub fn why_and_who(placed: &HomePlaced) -> String {
 
 #[cfg(test)]
 mod tests {
-    use hub_protocol::front::HomeOther;
-
     use super::*;
 
     fn placed(kind: HomeKind, size: HomeSize) -> HomePlaced {
@@ -184,7 +180,8 @@ mod tests {
             vec![placed(Day, Large), placed(House, Small), placed(Photo, Background)],
             &[HomeKind::Background, Weather],
         );
-        let always = |kind, size| HomePlaced { wish: Wish { show: Some(true) }, ..placed(kind, size) };
+        let always =
+            |kind, size| HomePlaced { wish: Wish { show: Some(true), ..Wish::default() }, ..placed(kind, size) };
         let scene = always(HomeKind::Background, Background);
         let new = page(vec![placed(Day, Large), scene.clone()], &[House, Photo, Weather]);
         let now = meanwhile(&shown, &[], &new);
@@ -212,16 +209,39 @@ mod tests {
     #[test]
     fn what_somebody_hides_goes_at_once() {
         let mut it = page(vec![placed(Day, Large), placed(Weather, Small), placed(Photo, Background)], &[]);
-        obey(&mut it, &Weather.into(), Wish { show: Some(false) });
+        obey(&mut it, &Weather.into(), Wish { show: Some(false), ..Wish::default() });
         assert_eq!(kinds(&it), [Day, Photo]);
-        obey(&mut it, &Day.into(), Wish { show: Some(true) });
+        obey(&mut it, &Day.into(), Wish { show: Some(true), ..Wish::default() });
         assert_eq!(it.things[0].wish.show, Some(true));
     }
 
     #[test]
-    fn everything_to_do_shares_a_pane() {
-        let (weather, late, family) = (placed(Weather, Small), placed(Notice, Medium), placed(HomeKind::SetUp, Medium));
-        let panes = panes(vec![late.clone(), weather.clone(), family.clone()]);
-        assert_eq!(panes, [Pane::ToDo(vec![late, family]), Pane::One(weather)]);
+    fn what_needs_attention_shares_a_pane() {
+        let (weather, late, bill) = (placed(Weather, Small), placed(Notice, Medium), placed(Notice, Medium));
+        assert_eq!(panes(vec![late.clone(), weather.clone(), bill]), [late, weather]);
+    }
+
+    #[test]
+    fn a_size_that_somebody_chose_counts_at_once() {
+        let mut it = page(vec![placed(Weather, Small)], &[]);
+        let large = Wish { size: Some(Large), ..Wish::default() };
+        obey(&mut it, &Weather.into(), large);
+        assert_eq!(it.things[0].size, Large);
+        // The hub agrees a moment later, and somebody still looks at it.
+        let mut new = page(vec![placed(Weather, Medium)], &[]);
+        assert_eq!(meanwhile(&it, &[], &new).things[0].size, Large, "nothing changes by itself");
+        new.things[0].wish = Wish { size: Some(Small), ..Wish::default() };
+        assert_eq!(meanwhile(&it, &[], &new).things[0].size, Small);
+    }
+
+    #[test]
+    fn a_background_that_was_hidden_is_back_at_once() {
+        let mut it = page(vec![placed(Day, Large)], &[Weather, HomeKind::Background]);
+        for kind in [Weather, HomeKind::Background] {
+            obey(&mut it, &kind.into(), Wish { show: Some(true), ..Wish::default() });
+        }
+        // The hub finds a place for the weather.
+        assert_eq!(kinds(&it), [Day, HomeKind::Background]);
+        assert_eq!((it.things[1].size, it.things[1].wish.show), (Background, Some(true)));
     }
 }

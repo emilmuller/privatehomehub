@@ -101,7 +101,7 @@ impl ModelPicker {
         self
     }
 
-    /// The same for the beginning of a line.
+    /// The same for the beginning of a line of text, as low as that.
     pub fn first_in_line(self) -> Self {
         Self { corner: Anchor::TopLeft, ..self.in_row() }
     }
@@ -232,6 +232,7 @@ impl Render for ModelPicker {
             true => Button::icon_only("model", icon, format!("{}. {}", picker.label(), picker.hint)),
             false => Button::new("model", picker.label()).icon(icon).kind(Kind::Subtle).explained(picker.hint.clone()),
         };
+        let trigger = if self.corner == Anchor::TopLeft { trigger.small() } else { trigger };
         if picker.offers.is_empty() {
             return if self.in_row {
                 trigger.into_any_element()

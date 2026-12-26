@@ -15,6 +15,7 @@ futures.workspace = true
 hub-ai.workspace = true
 hub-client.workspace = true
 hub-design.workspace = true
+hub-emoji.workspace = true
 hub-local.workspace = true
 hub-pretend-mail.workspace = true
 hub-screens.workspace = true

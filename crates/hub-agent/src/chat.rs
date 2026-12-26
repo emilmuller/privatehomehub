@@ -13,6 +13,7 @@ use std::{
 
 use anyhow::Context;
 use hub_ai::Message;
+use hub_home::Asking;
 use hub_index::Audience;
 use hub_protocol::{
     activity::ModelRequest,
@@ -419,18 +420,19 @@ impl Agents {
     }
 
     /// Shows a piece of an answer in this chat as it is now, after doing something with it if there is something to do.
-    /// `by` is the person who does.
+    /// `by` is who does, with their own account.
     pub async fn touch_in_room(
         &self,
         memory: Uuid,
         call: &str,
         touch: Touch,
-        by: Uuid,
+        by: Asking,
     ) -> Result<Option<Look>, TouchError> {
         let Some((account, talk)) = self.open_room(memory).await? else { return Ok(None) };
         let shown = account.books.call_and_extras(talk, tools::SHOW, call).await.map_err(anyhow::Error::from)?;
         let Some((input, extras)) = shown else { return Ok(None) };
-        Ok(tools::touch(&account, (call, &input), &extras.elements, touch, Some(by)).await?)
+        let by = self.account(by.user, by.person).await?;
+        Ok(tools::touch(&account, (talk, call, &input), &extras.elements, touch, Some(by)).await?)
     }
 
     /// What the AI wrote in this chat while it worked elsewhere. Otherwise it would not know its own words there.

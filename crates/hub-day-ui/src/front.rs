@@ -8,10 +8,13 @@
 use std::time::{Duration, Instant};
 
 use gpui_kit::{App, Context, Entity, Task};
-use hub_app::{Account, can_undo, did_not_work, gone, keep, on_any_change, online};
+use hub_app::{Account, HomeBackground, can_undo, did_not_work, gone, keep, on_any_change, online};
 use hub_client::{
     Session,
-    protocol::front::{HomePage, HomePlaced, HomeThing, HomeWish, Wish},
+    protocol::{
+        background::Background,
+        front::{HomeKind, HomePage, HomePlaced, HomeSize, HomeThing, HomeWish, Wish},
+    },
 };
 use hub_ui::{on_desktop::has_place, region};
 use hub_views::home::{meanwhile, obey};
@@ -173,13 +176,19 @@ impl Front {
         self.shown.as_ref().map(|page| page.things.clone()).unwrap_or_default()
     }
 
-    /// Says whether somebody always or never wants to see something. They see it before the hub has answered.
-    pub fn want(&mut self, thing: HomeThing, show: Option<bool>, cx: &mut Context<Self>) {
-        let (before, wish) = (self.wish(&thing), Wish { show });
+    /// Somebody never wants to see it again.
+    pub fn hide(&mut self, thing: HomeThing, cx: &mut Context<Self>) {
+        let wish = Wish { show: Some(false), ..self.wish(&thing) };
+        self.want(thing, wish, cx);
+    }
+
+    /// Says what somebody wants of something. They see it before the hub has answered.
+    pub fn want(&mut self, thing: HomeThing, wish: Wish, cx: &mut Context<Self>) {
+        let before = self.wish(&thing);
         if wish == before {
             return;
         }
-        let name = self.name(&thing);
+        let (kind, name) = (thing.kind, self.name(&thing));
         if let Some(mut page) = self.shown.clone() {
             obey(&mut page, &thing, wish);
             self.show(page, true, cx);
@@ -195,7 +204,8 @@ impl Front {
                 match answer {
                     Ok(_) => {
                         let back = move |session: Session| async move { session.want_on_home(&old).await.map(drop) };
-                        match show == Some(false) {
+                        match wish.show == Some(false) && before.show != wish.show {
+                            true if kind == HomeKind::Background => gone("Background hidden", back, cx),
                             true if has_place(cx) => gone(format!("“{name}” won't be suggested again"), back, cx),
                             true => gone(format!("“{name}” is hidden from Home"), back, cx),
                             false => can_undo(back, cx),
@@ -206,6 +216,33 @@ impl Front {
                 this.load(cx)
             });
             if let Ok(load) = load {
+                load.await;
+            }
+        })
+        .detach();
+    }
+
+    /// Whether they want no background at all. Until the hub has answered, nobody knows.
+    pub fn has_no_background(&self) -> bool {
+        let is_there = |page: &HomePage| page.things.iter().any(|placed| placed.size == HomeSize::Background);
+        self.shown.as_ref().is_some_and(|page| !is_there(page))
+    }
+
+    /// Changes the background, and shows it to whoever had none.
+    pub fn choose_background(&mut self, background: Background, cx: &mut Context<Self>) {
+        if !self.has_no_background() {
+            return HomeBackground::choose(background, cx);
+        }
+        if let Some(mut page) = self.shown.clone() {
+            obey(&mut page, &HomeKind::Background.into(), Wish { show: Some(true), ..Wish::default() });
+            self.show(page, true, cx);
+        }
+        self.next = None;
+        self.changed = self.asked;
+        let chosen = HomeBackground::choose_after_none(background, cx);
+        cx.spawn(async move |this, cx| {
+            chosen.await;
+            if let Ok(load) = this.update(cx, |this, cx| this.load(cx)) {
                 load.await;
             }
         })
@@ -236,7 +273,7 @@ impl Front {
         .detach();
     }
 
-    fn wish(&self, thing: &HomeThing) -> Wish {
+    pub fn wish(&self, thing: &HomeThing) -> Wish {
         let Some(page) = &self.shown else { return Wish::default() };
         let placed = page.things.iter().find(|placed| placed.thing == *thing).map(|placed| placed.wish);
         let other = || page.others.iter().find(|other| other.thing == *thing).map(|other| other.wish);
@@ -244,8 +281,10 @@ impl Front {
     }
 
     fn name(&self, thing: &HomeThing) -> String {
-        let placed = self.shown.iter().flat_map(|page| &page.things).find(|placed| placed.thing == *thing);
-        placed.map(|placed| placed.name.clone()).unwrap_or_default()
+        let Some(page) = &self.shown else { return String::new() };
+        let placed = page.things.iter().find(|placed| placed.thing == *thing).map(|placed| placed.name.clone());
+        let other = || page.others.iter().find(|other| other.thing == *thing).map(|other| other.name.clone());
+        placed.or_else(other).unwrap_or_default()
     }
 }
 

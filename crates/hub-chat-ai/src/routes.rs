@@ -8,6 +8,7 @@ use axum::{
     routing::{get, post, put},
 };
 use hub_agent::TouchError;
+use hub_home::Asking;
 use hub_protocol::{
     activity::ModelRequest,
     ai::{AiInChat, ChatStep, ChooseEffort, ChooseModel},
@@ -69,10 +70,11 @@ async fn touch_piece(
     Body(touch): Body<Touch>,
 ) -> Result<Look> {
     let memory = ai.memory_for(chat, me.user_id).await.ok_or_else(ApiError::not_found)?;
-    let look = ai.0.agents.touch_in_room(memory, &call, touch, me.user_id).await.map_err(|error| match error {
-        TouchError::Screen(error) => ApiError::from(error),
-        TouchError::Other(error) => ApiError::from(error),
-    })?;
+    let look =
+        ai.0.agents.touch_in_room(memory, &call, touch, Asking::from(&me)).await.map_err(|error| match error {
+            TouchError::Screen(error) => ApiError::from(error),
+            TouchError::Other(error) => ApiError::from(error),
+        })?;
     Ok(Json(look.ok_or_else(ApiError::not_found)?))
 }
 
