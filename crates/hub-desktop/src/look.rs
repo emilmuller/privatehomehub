@@ -6,8 +6,8 @@ use gpui_kit::{App, BorrowAppContext, Global};
 use hub_app::{Account, HomeBackground, own_folder};
 use hub_client::protocol::background::{Background, Scene};
 use hub_ui::{
-    Appearance, EffectsChoice, IconStyle, Place, ReadingFont, TextSize, Transparency, choose_effects, effects_choice,
-    home_place, init_effects, remember_glass_in, set_place,
+    AccentColor, Appearance, EffectsChoice, IconStyle, Place, ReadingFont, TextSize, Transparency, choose_effects,
+    effects_choice, home_place, init_effects, remember_glass_in, set_place,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use uuid::Uuid;
@@ -23,6 +23,7 @@ const WALLPAPER: &str = "wallpaper.json";
 #[serde(default)]
 struct Look {
     appearance: Appearance,
+    accent: AccentColor,
     transparency: Transparency,
     icons: IconStyle,
     effects: EffectsChoice,
@@ -55,6 +56,7 @@ impl Global for Noted {}
 pub fn init(cx: &mut App) {
     let look = load();
     cx.set_global(look.appearance);
+    cx.set_global(look.accent);
     cx.set_global(look.transparency);
     cx.set_global(look.icons);
     if let Some(folder) = folder() {
@@ -79,6 +81,11 @@ pub fn init(cx: &mut App) {
 
 pub fn set_appearance(appearance: Appearance, cx: &mut App) {
     cx.update_global::<Appearance, _>(|current, _| *current = appearance);
+    save(cx);
+}
+
+pub fn set_accent(accent: AccentColor, cx: &mut App) {
+    cx.set_global(accent);
     save(cx);
 }
 
@@ -197,11 +204,13 @@ pub fn save(cx: &App) {
     let sky = home_place(cx).map(|place| Place { latitude: round(place.latitude), longitude: round(place.longitude) });
     let Noted { is_on_wall, said_it_stays, no_scene_on_home } = *cx.global::<Noted>();
     let (background, background_of) = (HomeBackground::get(cx), HomeBackground::of(cx));
-    let (appearance, text) = (*cx.global::<Appearance>(), *cx.global::<TextSize>());
+    let (appearance, accent, text) =
+        (*cx.global::<Appearance>(), *cx.global::<AccentColor>(), *cx.global::<TextSize>());
     let (font, transparency) = (cx.global::<ReadingFont>().clone(), *cx.global::<Transparency>());
     let (effects, icons) = (effects_choice(cx), *cx.global::<IconStyle>());
     let look = Look {
         appearance,
+        accent,
         transparency,
         icons,
         effects,

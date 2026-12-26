@@ -13,6 +13,7 @@ hub-app.workspace = true
 hub-call-in.workspace = true
 hub-calls.workspace = true
 hub-client.workspace = true
+hub-colors.workspace = true
 hub-media.workspace = true
 hub-ui.workspace = true
 image.workspace = true

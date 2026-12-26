@@ -387,6 +387,8 @@ mod tests {
             id: Uuid::nil(),
             kind: ChatKind::Group,
             title: String::new(),
+            group: None,
+            guest_of: None,
             emblem: Emblem::Members,
             members: vec![member(1), member(0)],
             homes: vec![],

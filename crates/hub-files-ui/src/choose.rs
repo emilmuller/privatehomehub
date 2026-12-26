@@ -175,7 +175,7 @@ impl Choose {
                     .h(high(22.))
                     .px(px(5.))
                     .rounded_full()
-                    .bg(c.accent)
+                    .bg(c.accent_ground)
                     .border_2()
                     .border_color(white())
                     .text_caption(&style)

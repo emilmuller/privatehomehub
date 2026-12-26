@@ -88,6 +88,7 @@ mod slider;
 mod smooth;
 mod spring;
 mod style;
+mod swatches;
 mod system;
 mod taskbar;
 #[cfg_attr(not(target_os = "windows"), allow(dead_code, reason = "only Windows has such a taskbar"))]
@@ -105,7 +106,7 @@ pub use ambience::screen_about;
 pub use apart::{Alone, Apart, Does, alone, apart};
 pub use app_icon::{AppIcon, IconStyle};
 pub use arranged::{Arranged, set_arranged};
-pub use assistant_icon::AssistantIcon;
+pub use assistant_icon::{AssistantIcon, AssistantLight};
 pub use busy::{Busy, share_ring};
 pub use button::{Button, Kind, Link};
 pub use cancel::cancel;
@@ -118,12 +119,12 @@ pub use choose::{
 pub use chosen::{Chosen, choose_button, chosen_bar};
 pub use code_colors::code_colors;
 pub use code_field::CodeField;
-pub use colors::{Colors, contrast, legible};
+pub use colors::{Colors, contrast, hue, legible};
 pub use copyable::Copyable;
 pub use details::{DetailRows, Details};
 pub use dialog::{
-    Asked, Sure, close_dialog, close_dialogs, dialog_buttons, dialog_content, dialog_room, open_beside, open_dialog,
-    open_one_beside,
+    Asked, Sure, close_dialog, close_dialogs, closes_by_itself, dialog_buttons, dialog_content, dialog_room,
+    open_beside, open_dialog, open_one_beside,
 };
 pub use drag_picture::drag_picture;
 pub use drawer::{
@@ -131,8 +132,8 @@ pub use drawer::{
     start_without_list, toggle_list, with_list,
 };
 pub use effects::{
-    AboutEffects, Effects, EffectsChoice, about_effects, choose_effects, effects, effects_choice, init_effects,
-    may_move, observe_effects,
+    AboutEffects, Effects, EffectsChoice, about_effects, choose_effects, effects, effects_anywhere, effects_choice,
+    init_effects, may_move, observe_effects, when_effects_change,
 };
 pub use emoji::{EmojiPicker, PickedEmoji, PickedNone, Picture, languages};
 pub use face_tabs::{FaceTab, FaceTabs};
@@ -158,6 +159,7 @@ pub use home_tile::{
     HomeTile, TILE_RADIUS, TILE_ROW, large_number, tile_figure, tile_icon, tile_more, tile_name, tile_number,
     tile_picture, tile_row, tile_words,
 };
+pub use hub_glass::spark::Mood;
 pub use hub_icons::Look as IconLook;
 pub use icon::{Assets, Icon, SizedIcon, logo};
 pub use icon_choice::{IconChoice, IconChosen, fitting_icon};
@@ -199,7 +201,8 @@ pub use style::{
     ActiveStyle, Appearance, Follows, Letters, Metrics, Outlook, Platform, ReadingFont, Style, StyledText, TEXT_FONTS,
     TextSize, font_for_pictures, high, home_place, outlook, pt, set_night, set_place, set_weather, small_letters, wide,
 };
-pub use system::lets_through;
+pub use swatches::{Swatch, Swatches};
+pub use system::{AccentColor, lets_through};
 pub use taskbar::{
     Going, TaskbarGroup, TaskbarMarks, TaskbarTask, clock_icon, icon_file_changed, set_taskbar_group,
     set_taskbar_marks, set_taskbar_tasks,

@@ -102,7 +102,7 @@ pub(crate) fn line(index: usize, strong: bool, found: Found, now: &ZonedDateTime
             div().text_strong(&style).child(day.to_string()).into_any_element()
         }
     };
-    let sign = plate(sign, Tint::of(&color, &style).solid.opacity(0.42));
+    let sign = plate(sign, Tint::of(&color, &style).plain.opacity(0.42));
     Tile::new(("next", index), format!("{title}. {when}"), go).child(
         div()
             .flex()
@@ -140,7 +140,7 @@ pub(crate) fn short_line(index: usize, found: Found, now: &ZonedDateTime, cx: &A
     let when = soon(&occurrence, now);
     let front = match icon {
         Some(icon) => Picture::new(&icon).size(px(16.)).into_any_element(),
-        None => div().size(px(8.)).rounded_full().bg(Tint::of(&color, &style).solid).into_any_element(),
+        None => div().size(px(8.)).rounded_full().bg(Tint::of(&color, &style).plain).into_any_element(),
     };
     Tile::new(("soon", index), format!("{}. {when}", occurrence.title), go).child(
         div()

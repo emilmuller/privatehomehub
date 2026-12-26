@@ -60,7 +60,7 @@ pub fn sign(label: &Label, cx: &App) -> AnyElement {
     Icon::Named("tag")
         .size(px(16.))
         .flex_none()
-        .text_color(Tint::of(&label.color, &cx.style()).solid)
+        .text_color(Tint::of(&label.color, &cx.style()).plain)
         .into_any_element()
 }
 
