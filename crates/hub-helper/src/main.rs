@@ -40,6 +40,8 @@ enum Command {
     Status,
     /// Disconnect this computer from the hub and stop starting automatically.
     Disconnect,
+    /// Show the open source software in the helper and its licenses.
+    Licenses,
     /// Do what the assistant asks for. The computer starts this automatically.
     #[command(hide = true)]
     Work,
@@ -68,6 +70,7 @@ async fn run(arguments: Arguments) -> anyhow::Result<()> {
             let Some(worker) = kept.worker()? else { return Ok(()) };
             work::work(worker, &kept).await
         }
+        Some(Command::Licenses) => Ok(hub_licenses::print()?),
         None => begin(&kept, arguments.hub.as_deref(), arguments.here).await,
     }
 }

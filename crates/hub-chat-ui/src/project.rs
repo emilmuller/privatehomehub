@@ -252,6 +252,10 @@ impl Page {
             .id("project-name")
             .min_w_0()
             .truncate()
+            .px(px(6.))
+            .mx(px(-6.))
+            .rounded(style.metrics.control_radius)
+            .hover(|this| this.bg(c.subtle_hover))
             .text_title(&style)
             .on_click(cx.listener(move |this, _, window, cx| this.rename_project(id, window, cx)))
             .child(project.name.clone());
@@ -706,7 +710,7 @@ impl Render for NewProjectForm {
         let create = Button::new("create", "Create")
             .primary()
             .busy(self.is_busy)
-            .disabled(is_empty)
+            .needs(is_empty.then_some("Enter a name"))
             .on_click(cx.listener(|this, _, _, cx| this.make(cx)));
         let cancel = Button::cancel("cancel").on_click(|_, window, cx| close_dialog(window, cx));
         div()

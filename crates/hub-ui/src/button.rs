@@ -1,15 +1,20 @@
-use std::{mem::take, rc::Rc};
+use std::{mem::take, rc::Rc, time::Duration};
 
 use gpui_kit::component::{Selectable, tooltip::Tooltip};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, ClickEvent, ElementId, FontWeight, Role, SharedString, Window, div, px, transparent_black};
+use gpui_kit::{
+    Anchor, App, ClickEvent, Div, ElementId, FontWeight, Role, SharedString, Stateful, Task, Window, anchored,
+    deferred, div, px, relative, transparent_black,
+};
 
 use crate::{
-    ActiveStyle, Colors, Icon, StyledText, Tools,
+    ActiveStyle, Colors, Icon, StyledText,
     cancel::hears_escape,
+    choose::floats,
     focus::KeyboardFocus,
-    frame::page_width,
-    motion::{Late, Lights, Surface},
+    frame::{page_width, tool_in_another},
+    in_front::MARGIN,
+    motion::{Late, Lights, Opens, Surface},
     parts::{fold_arrow, progress_ring_on},
     style::wide,
 };
@@ -47,11 +52,14 @@ pub struct Button {
     folds: bool,
     busy: bool,
     disabled: bool,
+    /// See [`Button::needs`].
+    needs: Option<SharedString>,
     held: bool,
     leads_to_menu: bool,
     is_open: Option<bool>,
     cancels: bool,
     hint: Option<SharedString>,
+    count: Option<SharedString>,
     on_click: Option<OnClick>,
 }
 
@@ -90,11 +98,13 @@ impl Button {
             folds: false,
             busy: false,
             disabled: false,
+            needs: None,
             held: false,
             leads_to_menu: false,
             is_open: None,
             cancels: false,
             hint: None,
+            count: None,
             on_click: None,
         }
     }
@@ -173,9 +183,23 @@ impl Button {
         self
     }
 
+    /// Can't be clicked before somebody has done something, such as "Enter a name". It says so to whoever clicks it anyway,
+    /// because nothing is worse than a button on which nothing happens.
+    pub fn needs(mut self, what: Option<impl Into<SharedString>>) -> Self {
+        self.needs = what.map(Into::into);
+        self.disabled |= self.needs.is_some();
+        self
+    }
+
     /// With quiet words after the label, such as the keys that do the same.
     pub fn hint(mut self, hint: impl Into<SharedString>) -> Self {
         self.hint = Some(hint.into());
+        self
+    }
+
+    /// How much there is, next to an icon, such as how many people like something. Nothing if there is none.
+    pub fn count(mut self, count: usize) -> Self {
+        self.count = (count > 0).then(|| count.to_string().into());
         self
     }
 
@@ -212,7 +236,7 @@ impl Selectable for Button {
 impl RenderOnce for Button {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         if take(&mut self.is_tool) {
-            return Tools::new().tool(self).into_any_element();
+            return tool_in_another(self, cx).into_any_element();
         }
         if self.folds && self.icon.is_some() && page_width(window, cx) < wide(ROOM_FOR_WORDS) {
             (self.name, self.hint, self.leads_to_menu) = (self.label.take(), None, false);
@@ -229,6 +253,7 @@ impl RenderOnce for Button {
         // Round at both ends, and an icon alone is in a circle.
         let radius = height / 2.;
         let only_icon = self.label.is_none();
+        let is_round = only_icon && self.count.is_none();
         let quiet = self.disabled || self.busy;
         if self.cancels {
             hears_escape(&self.id, self.on_click.clone().filter(|_| !quiet), window, cx);
@@ -242,11 +267,13 @@ impl RenderOnce for Button {
         };
 
         let front = self.icon.map(|icon| {
-            icon.size(px(match () {
+            let sized = icon.size(px(match () {
                 () if self.small => 14.,
                 () if self.in_toolbar => 18.,
                 () => 16.,
-            }))
+            }));
+            // A heart that somebody gave is red everywhere.
+            if icon == Icon::Loved { sized.painted() } else { sized }
         });
         let hint_color =
             if self.kind == Kind::Primary && !self.disabled { c.on_accent.opacity(0.75) } else { c.text_tertiary };
@@ -256,7 +283,13 @@ impl RenderOnce for Button {
         let arrow = self.leads_to_menu.then(|| Icon::ChevronDown.size(px(12.)).plain().text_color(c.text_tertiary));
         let folds = self.is_open.map(|is_open| fold_arrow(is_open, px(if only_icon { 16. } else { 12. }), cx));
         let words = div().flex().items_center().gap(px(7.));
-        let words = words.children(front).children(self.label).children(hint).children(arrow).children(folds);
+        let words = words
+            .children(front)
+            .children(self.label)
+            .children(self.count)
+            .children(hint)
+            .children(arrow)
+            .children(folds);
         // The ring takes the place of the words, so that the button keeps its size.
         let words = match self.busy {
             true => words.late("makes-room", |this, t| this.opacity(1. - t)).into_any_element(),
@@ -267,6 +300,7 @@ impl RenderOnce for Button {
             div().absolute().inset_0().flex().items_center().justify_center().child(ring)
         });
 
+        let needs = self.needs.filter(|_| !self.busy).map(|what| (self.id.clone(), what));
         let focus = (!self.disabled).then(|| KeyboardFocus::of(&self.id, window, cx));
         let [rest, lit] = surfaces(self.kind, self.disabled, &style.colors);
         let lit = if quiet { rest } else { lit };
@@ -287,8 +321,8 @@ impl RenderOnce for Button {
             .items_center()
             .justify_center()
             .h(height)
-            .when(only_icon, |this| this.w(height))
-            .when(!only_icon, |this| {
+            .when(is_round, |this| this.w(height))
+            .when(!is_round, |this| {
                 this.px(px(if self.large {
                     22.
                 } else if self.small {
@@ -312,6 +346,7 @@ impl RenderOnce for Button {
                     this.on_click(move |event, window, cx| on_click(event, window, cx))
                 })
             })
+            .when_some(needs, |this, (id, what)| asks(this, id, what, window, cx))
             .child(words)
             .children(ring)
             .children(focus.as_ref().and_then(|focus| focus.ring(radius, &style)))
@@ -324,6 +359,37 @@ impl RenderOnce for Button {
 }
 
 /// What a button is made of while nobody touches it, and with the pointer over it.
+/// How long a button says what it needs.
+const SAYS_FOR: Duration = Duration::from_secs(4);
+
+/// A button that can't be clicked yet, see [`Button::needs`]. It says what is missing above itself to whoever clicks it.
+fn asks(button: Stateful<Div>, id: ElementId, what: SharedString, window: &mut Window, cx: &mut App) -> Stateful<Div> {
+    let says = window.use_keyed_state(ElementId::from((id, "needs")), cx, |_, _| None::<Task<()>>);
+    let words = says.read(cx).is_some().then(|| {
+        let words = floats().px(px(12.)).py(px(7.)).max_w(px(280.)).text_body(&cx.style()).child(what.clone());
+        let words = anchored().anchor(Anchor::BottomCenter).snap_to_window_with_margin(MARGIN).child(words.opens(true));
+        // The button can be in something that floats itself.
+        let words = deferred(words).with_priority(gpui_kit::base::TOP_PRIORITY + 1);
+        div().absolute().top(px(-8.)).left(relative(0.5)).child(words)
+    });
+    button
+        // Nothing gives way under the pointer.
+        .active(|this| this)
+        .on_click(move |_, _, cx| {
+            says.update(cx, |says, cx| {
+                *says = Some(cx.spawn(async move |says, cx| {
+                    cx.background_executor().timer(SAYS_FOR).await;
+                    let _ = says.update(cx, |says, cx| {
+                        *says = None;
+                        cx.notify();
+                    });
+                }));
+                cx.notify();
+            });
+        })
+        .children(words)
+}
+
 fn surfaces(kind: Kind, is_disabled: bool, c: &Colors) -> [Surface; 2] {
     let none = transparent_black();
     if is_disabled {

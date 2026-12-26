@@ -193,7 +193,7 @@ impl Render for LinkForm {
             .child(dialog_buttons(
                 Button::new("put-link", "Save")
                     .primary()
-                    .disabled(!is_ready)
+                    .needs((!is_ready).then_some("Enter a link"))
                     .on_click(cx.listener(|this, _, window, cx| this.put(window, cx))),
                 Button::new("no-link", "Cancel").on_click(|_, window, cx| close_dialog(window, cx)),
                 None,

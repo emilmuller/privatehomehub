@@ -6918,6 +6918,7 @@ dependencies = [
  "axum",
  "base64 0.23.1",
  "blake3",
+ "bytes",
  "croner",
  "data-encoding",
  "futures",
@@ -7431,6 +7432,8 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "axum",
+ "bytes",
+ "futures",
  "hub-agent",
  "hub-crypto",
  "hub-live",
@@ -7663,6 +7666,7 @@ dependencies = [
  "hub-house-ui",
  "hub-import-ui",
  "hub-keeper",
+ "hub-licenses",
  "hub-mail-ui",
  "hub-map-ui",
  "hub-messages-ui",
@@ -8040,6 +8044,7 @@ dependencies = [
  "futures",
  "hub-autostart",
  "hub-client",
+ "hub-licenses",
  "hub-local",
  "hub-postgres",
  "hub-release",
@@ -8241,6 +8246,39 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-libraries"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "aws-lc-rs",
+ "blake3",
+ "data-encoding",
+ "flate2",
+ "futures",
+ "hub-sealed",
+ "nodejs-semver",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tar",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "hub-licenses"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "spdx",
+ "zstd",
+]
+
+[[package]]
 name = "hub-line"
 version = "0.1.0"
 dependencies = [
@@ -8353,6 +8391,7 @@ dependencies = [
  "hub-reader",
  "hub-search",
  "hub-sites",
+ "hub-to-dos",
  "hub-web",
  "hub-wiki",
  "image",
@@ -8532,6 +8571,7 @@ dependencies = [
  "hub-chat-ui",
  "hub-client",
  "hub-elements-ui",
+ "hub-emoji",
  "hub-files-ui",
  "hub-map-ui",
  "hub-position",
@@ -8551,6 +8591,7 @@ version = "0.1.0"
 dependencies = [
  "aws-lc-rs",
  "data-encoding",
+ "futures",
  "hub-crypto",
  "hub-protocol",
  "jiff 1.1.1",
@@ -9168,6 +9209,7 @@ dependencies = [
  "hub-contacts",
  "hub-crypto",
  "hub-day",
+ "hub-emoji",
  "hub-export",
  "hub-facts",
  "hub-files",
@@ -9178,6 +9220,7 @@ dependencies = [
  "hub-index",
  "hub-internet",
  "hub-keeper",
+ "hub-licenses",
  "hub-line",
  "hub-live",
  "hub-local",
@@ -9202,6 +9245,7 @@ dependencies = [
  "hub-stamp",
  "hub-sync",
  "hub-tls",
+ "hub-to-dos",
  "hub-updates",
  "hub-vault",
  "hub-weather",
@@ -9463,6 +9507,23 @@ dependencies = [
  "rustls",
  "thiserror 2.0.21",
  "zeroize",
+]
+
+[[package]]
+name = "hub-to-dos"
+version = "0.1.0"
+dependencies = [
+ "hub-home",
+ "hub-live",
+ "hub-protocol",
+ "jiff 1.1.1",
+ "jiff-sqlx",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
 ]
 
 [[package]]
@@ -12682,6 +12743,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "418abd1b6d34fbf6cae440dc874771b0525a604428704c76e48b29a5e67b8003"
 dependencies = [
  "memchr",
+]
+
+[[package]]
+name = "nodejs-semver"
+version = "8.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "63379122a1a60f1e944550c098caadfdb3f102e651c91f652aec9453a905dd18"
+dependencies = [
+ "smallvec",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -17486,6 +17557,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f939d8e63a2a0baa7555294d7b09c5e3d382f28358755b920e13ad527658c8fa"
 dependencies = [
  "cpufeatures 0.3.2",
+]
+
+[[package]]
+name = "spdx"
+version = "0.13.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "25ee68a0bcb4ca2153e4ddaafe134777134e46913edbb2707e139ab5225959f6"
+dependencies = [
+ "smallvec",
 ]
 
 [[package]]

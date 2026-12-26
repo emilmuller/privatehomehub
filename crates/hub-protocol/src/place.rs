@@ -95,6 +95,17 @@ pub struct NewPlace {
     pub address: String,
     pub latitude: f64,
     pub longitude: f64,
+    /// One emoji. Without one, it has the one that fits its name.
+    #[serde(default)]
+    pub icon: Option<String>,
+}
+
+/// What people can change about a place that is saved.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ChangePlace {
+    pub name: String,
+    #[serde(default)]
+    pub icon: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

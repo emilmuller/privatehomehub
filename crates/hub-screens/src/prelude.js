@@ -61,7 +61,7 @@
     const item = thing => {
         if (!isPlain(thing)) return { title: thing };
         const made = with_press(thing, 'press', 'check');
-        if (made.tags) made.tags = made.tags.filter(Boolean).map(tag => isPlain(tag) ? tag : { text: tag });
+        if (made.tags) made.tags = made.tags.filter(Boolean).map(tag => isPlain(tag) ? with_press(tag, 'press') : { text: tag });
         if (made.buttons) made.buttons = made.buttons.filter(Boolean);
         return made;
     };
@@ -156,6 +156,7 @@
         ask: text => ({ ask: text }),
         screen: name => ({ screen: name }),
         link: address => ({ link: address }),
+        open_thing: (kind, id) => ({ open: { kind, id: String(id) } }),
         share: (id, name) => ({ share: { id, name } }),
 
         days_until: text => Math.round((date(text) - date(today)) / DAY),
@@ -183,6 +184,11 @@
             remembered = about.state ?? {};
             zone = about.zone ?? 'UTC';
             Object.assign(globalThis, { me: about.me, today: about.today, now: about.now, zone, shared: about.shared, audience: about.audience });
+            // Its own data comes first, and only a private screen that shows everything has more.
+            globalThis.everywhere = [
+                { at: null, audience, name: { home: 'Everyone at home', group: 'Everyone in the group', private: 'Private' }[audience], sql },
+                ...(about.everywhere ?? []).map(({ place, ...one }) => ({ ...one, sql: query(place) })),
+            ];
         },
         remember(state) {
             remembered = state ?? {};
@@ -224,12 +230,13 @@
         notices(notices) {
             const all = (notices() ?? []).flat(Infinity).filter(Boolean);
             return json(all.map(thing => ({
-                ...thing,
+                ...with_press(thing, 'press'),
                 buttons: (thing.buttons ?? []).filter(Boolean).map(button => with_press(button, 'press', 'undo')),
             })));
         },
-        brings: (has, adds, replaces, rules, example) => json({
+        brings: (has, adds, replaces, rules, example, everything) => json({
             ...has,
+            everything,
             element: example ? { example } : null,
             adds: Object.keys(adds ?? {}),
             replaces,

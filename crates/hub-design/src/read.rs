@@ -972,4 +972,4 @@ pub fn plainly(name: &str, given: &Map<String, Value>) -> Value {
 }
 
 /// How something that a press does begins, as JSON.
-const ACTS: &[&str] = &["run", "set", "form", "ask", "screen", "share", "link"];
+const ACTS: &[&str] = &["run", "set", "form", "ask", "screen", "share", "link", "open"];

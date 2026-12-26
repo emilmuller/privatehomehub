@@ -12,7 +12,12 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
-use crate::{Audience, HomeOf, design::Node, house::DeviceKind, notices::Weight};
+use crate::{
+    Audience, HomeOf,
+    design::Node,
+    house::DeviceKind,
+    notices::{Thing, Weight},
+};
 
 /// A screen as it appears in the list of places to go.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -28,6 +33,9 @@ pub struct Screen {
     /// the app, where people switch between them.
     #[serde(default)]
     pub others: Vec<Twin>,
+    /// The one of them that also shows what the others have, so this is where people begin.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub everything: Option<Everything>,
     /// Whether it is a page of its own. Some only add to other pages, or work in the background.
     #[serde(default = "yes")]
     pub page: bool,
@@ -67,6 +75,14 @@ impl Screen {
 pub struct Twin {
     pub id: Uuid,
     pub audience: Audience,
+}
+
+/// A private screen that shows what all those with its name have, such as everything that somebody has to do.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Everything {
+    pub id: Uuid,
+    /// What it is called next to the others, such as "My tasks".
+    pub name: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -121,7 +137,7 @@ pub struct Keep {
 }
 
 /// Runs one of the screen's own actions.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Doing {
     pub action: String,
     /// What the screen said to pass on.
@@ -132,6 +148,9 @@ pub struct Doing {
     pub values: Map<String, Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub of: Option<OfElement>,
+    /// Not in the screen that somebody looks at, but in the one with the same name that these people have.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<Audience>,
 }
 
 /// A saved element inside of a screen, for what it brought itself and the screen knows nothing of.
@@ -195,6 +214,9 @@ pub enum Act {
         of: Option<OfElement>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         shares: Option<Shares>,
+        /// See [`Doing::at`].
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<Audience>,
     },
     /// Changes what the screen remembers and shows it again.
     Set {
@@ -213,6 +235,8 @@ pub enum Act {
     Share { id: Uuid, name: String },
     /// Opens a page on the internet in the browser.
     Link(String),
+    /// Opens something in the part of the app that it belongs to, such as an email.
+    Open(Thing),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -532,6 +556,9 @@ pub struct Noticed {
     pub day: Option<Date>,
     #[serde(default)]
     pub time: Option<Time>,
+    /// Opens something else than the screen, if it is [`Act::Open`].
+    #[serde(default)]
+    pub press: Option<Act>,
     #[serde(default)]
     pub buttons: Vec<NoticeButton>,
 }
@@ -545,12 +572,17 @@ pub struct NoticeButton {
     pub undo: Option<Act>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// A word or two that stand out in a line.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Tag {
     #[serde(deserialize_with = "words")]
     pub text: String,
     #[serde(default)]
     pub color: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub press: Option<Act>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -696,6 +728,9 @@ pub struct Choice {
     /// How many things are done there, and how many there are. Tabs with faces show it as a ring.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub progress: Option<(u32, u32)>,
+    /// In a form: whoever chooses it has the form saved there, see [`Doing::at`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<Audience>,
 }
 
 #[derive(Deserialize)]
@@ -709,15 +744,19 @@ enum AnyChoice {
         person: Option<String>,
         #[serde(default)]
         progress: Option<(u32, u32)>,
+        #[serde(default)]
+        at: Option<Audience>,
     },
 }
 
 impl From<AnyChoice> for Choice {
     fn from(any: AnyChoice) -> Self {
         match any {
-            AnyChoice::Same(Label(value)) => Self { label: value.clone(), value, person: None, progress: None },
-            AnyChoice::Both { value, label, person, progress } => {
-                Self { value: value.0, label: label.0, person, progress }
+            AnyChoice::Same(Label(value)) => {
+                Self { label: value.clone(), value, person: None, progress: None, at: None }
+            }
+            AnyChoice::Both { value, label, person, progress, at } => {
+                Self { value: value.0, label: label.0, person, progress, at }
             }
         }
     }

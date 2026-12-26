@@ -71,6 +71,45 @@ impl Form {
         Point { x: between(|point| point.x), y: between(|point| point.y) }
     }
 
+    /// The same form in another size, seen from the middle of the grid.
+    pub fn scaled(mut self, by: f32) -> Self {
+        let to = |point: &mut Point| *point = Point { x: 12. + (point.x - 12.) * by, y: 12. + (point.y - 12.) * by };
+        match &mut self {
+            Self::Line { corners, .. } => corners.iter_mut().for_each(|corner| {
+                to(&mut corner.at);
+                corner.radius *= by;
+            }),
+            Self::Curve { start, parts, .. } => parts.iter_mut().flatten().chain([start]).for_each(to),
+            Self::Circle { center, radius } | Self::Arc { center, radius, .. } | Self::Gear { center, radius, .. } => {
+                to(center);
+                *radius *= by;
+            }
+            Self::Rays { center, from, to: end, .. } => {
+                to(center);
+                *from *= by;
+                *end *= by;
+            }
+        }
+        self
+    }
+
+    /// The smallest box around it: left, top, right and bottom.
+    pub fn bounds(&self) -> [f32; 4] {
+        let points: Vec<Point> = match self {
+            Self::Line { corners, .. } => corners.iter().map(|corner| corner.at).collect(),
+            Self::Curve { start, parts, .. } => parts.iter().map(|part| part[2]).chain([*start]).collect(),
+            Self::Circle { center, radius: r }
+            | Self::Arc { center, radius: r, .. }
+            | Self::Gear { center, radius: r, .. }
+            | Self::Rays { center, to: r, .. } => {
+                return [center.x - r, center.y - r, center.x + r, center.y + r];
+            }
+        };
+        points.iter().fold([f32::MAX, f32::MAX, f32::MIN, f32::MIN], |[left, top, right, bottom], point| {
+            [left.min(point.x), top.min(point.y), right.max(point.x), bottom.max(point.y)]
+        })
+    }
+
     /// The same form somewhere else.
     pub fn moved(mut self, x: f32, y: f32) -> Self {
         let to = |point: &mut Point| *point = Point { x: point.x + x, y: point.y + y };
@@ -95,6 +134,14 @@ pub enum Paint {
     Accent,
     /// A color by its name in the drawings.
     Color(&'static str),
+    /// White glass, on the tile of an app.
+    Glass,
+    /// The same, but what is behind it shines through a little.
+    Mist,
+    /// Thinner glass, behind the other one.
+    Pane,
+    /// A hole in the glass, through which the tile shows.
+    Hole,
 }
 
 #[derive(Debug, Clone)]
@@ -122,7 +169,17 @@ pub struct Color {
 }
 
 /// Its lines, and for things also the same in colors.
+#[derive(Default)]
 pub struct Icon {
+    pub shapes: Vec<Shape>,
+    pub app: Option<App>,
+}
+
+/// How it looks as the icon of an app.
+pub struct App {
+    /// The color of its tile.
+    pub tile: &'static str,
+    /// What is on the tile. Without any it is the painted version, made of glass.
     pub shapes: Vec<Shape>,
 }
 
@@ -135,7 +192,7 @@ impl Icon {
     pub fn painted(&self) -> impl Iterator<Item = (&Shape, &'static str)> {
         self.shapes.iter().filter_map(|shape| match shape.paint {
             Paint::Color(color) => Some((shape, color)),
-            Paint::Ink | Paint::Accent => None,
+            _ => None,
         })
     }
 }
@@ -152,25 +209,33 @@ pub struct Icons {
     /// Every word that means an icon, with its name.
     pub words: HashMap<&'static str, &'static str>,
     pub colors: HashMap<&'static str, Color>,
+    /// The colors of tiles.
+    pub tiles: HashMap<&'static str, Color>,
 }
 
 /// The file is part of the program and a test draws all of it, so mistakes in it are bugs.
 pub fn icons(text: &'static str) -> Icons {
-    let mut icons = Icons { icons: BTreeMap::new(), words: HashMap::new(), colors: HashMap::new() };
+    let mut icons =
+        Icons { icons: BTreeMap::new(), words: HashMap::new(), colors: HashMap::new(), tiles: HashMap::new() };
     let mut name = "";
     for line in text.lines().filter(|line| !line.trim().is_empty() && !line.starts_with('#')) {
-        if let Some(color) = line.strip_prefix("= ") {
+        if let Some((kind @ ("=" | "~"), color)) = line.split_once(' ') {
             let mut words = color.split_whitespace();
             let mut next = || words.next();
             if let (Some(name), Some(from), Some(to)) = (next(), next(), next()) {
-                icons.colors.insert(name, Color { from, to });
+                let colors = if kind == "=" { &mut icons.colors } else { &mut icons.tiles };
+                colors.insert(name, Color { from, to });
             }
+        } else if let Some(tile) = line.trim().strip_prefix("on ") {
+            assert!(icons.tiles.contains_key(tile), "{name} is on a tile that does not exist: {tile}");
+            icons.icons.entry(name).or_default().app = Some(App { tile, shapes: Vec::new() });
         } else if line.starts_with(' ') {
             let shape = shape(line).unwrap_or_else(|| panic!("{name} has a shape that cannot be read: {line}"));
             if let Paint::Color(color) = shape.paint {
                 assert!(icons.colors.contains_key(color), "{name} has a color that does not exist: {color}");
             }
-            icons.icons.entry(name).or_insert(Icon { shapes: Vec::new() }).shapes.push(shape);
+            let icon = icons.icons.entry(name).or_default();
+            icon.app.as_mut().map_or(&mut icon.shapes, |app| &mut app.shapes).push(shape);
         } else {
             let (own, others) = line.split_once(':').unwrap_or((line, ""));
             name = own.trim();
@@ -191,6 +256,10 @@ fn shape(line: &'static str) -> Option<Shape> {
     let paint = match paint {
         "ink" => Paint::Ink,
         "accent" => Paint::Accent,
+        "glass" => Paint::Glass,
+        "mist" => Paint::Mist,
+        "pane" => Paint::Pane,
+        "hole" => Paint::Hole,
         color => Paint::Color(color),
     };
     let (mut from, mut below, mut width) = (0, u32::MAX, None);

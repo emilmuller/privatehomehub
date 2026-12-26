@@ -14,9 +14,15 @@ use gpui_kit::{
     SharedString, Task, Window, actions, canvas, div, px,
 };
 use hub_app::{
-    Account, Loaded, can_undo, failure, go_to_and, gone, keep_in, on_any_change, on_change, online, own_folder,
+    Account, Loaded, can_undo, did_not_work, failure, go_to_and, gone, keep_in, on_any_change, on_change, online,
+    own_folder,
 };
-use hub_client::protocol::{Person, calendar::*, colors::GRAY, weather::Forecast};
+use hub_client::protocol::{
+    Audience, Person,
+    calendar::*,
+    colors::{self, GRAY},
+    weather::Forecast,
+};
 use hub_files_ui::Shelf;
 use hub_ui::{
     ActiveStyle, AfterClick, Button, Icon, Menu, Notice, Picked, Picture, Segmented, Tone, Toolbar, Tools, apart,
@@ -51,8 +57,8 @@ actions!(calendar, [GoToday, GoBack, GoOn, ShowDay, ShowWeek, ShowMonth, ShowAge
 
 /// With less, the name of the month needs the room that the tools take.
 const ROOM_FOR_VIEW: f32 = 460.;
-/// With this much, all the views fit beside each other.
-const ROOM_FOR_VIEWS: f32 = 860.;
+/// With this much, all the views fit beside the longest name of a month.
+const ROOM_FOR_VIEWS: f32 = 930.;
 /// News that come together are one reason to look again.
 const SOON: Duration = Duration::from_millis(250);
 const KEYS: &str = "Calendar";
@@ -167,9 +173,6 @@ pub struct CalendarPage {
     pub dropped: Cell<Option<(Occurrence, Option<Point<Pixels>>)>>,
     /// Where the button of the mouse went down on an event.
     pub pressed: Rc<Cell<Point<Pixels>>>,
-    /// The last change that can be taken back: its name, what it was, and when it stops being shown.
-    /// Whether the calendars are next to the days, once somebody has said so. Otherwise it depends on the room.
-    panel: Option<bool>,
     wanted: Option<Wanted>,
     pub quick: Entity<Quick>,
     focus: FocusHandle,
@@ -247,6 +250,41 @@ pub fn show(occurrence: Occurrence, cx: &mut App) {
 /// Opens the form for a new event, with this in it already.
 pub fn fill_in(details: EventDetails, cx: &mut App) {
     show_wanted(details.when.start().date(), Wanted::Edit(Box::new(details)), cx);
+}
+
+/// Opens the form for a new event that a group sees. If the group has no calendar yet, it gets one with its name.
+pub fn new_event_for(audience: Audience, name: String, cx: &mut App) {
+    let session = Account::session(cx);
+    let found = online(cx, async move {
+        let all = session.calendars().await?;
+        let is_theirs = |calendar: &&Calendar| calendar.audience == audience && calendar.details.content.can_change();
+        if let Some(calendar) = all.iter().find(is_theirs) {
+            return Ok(calendar.id);
+        }
+        let details = CalendarDetails {
+            name,
+            description: String::new(),
+            color: colors::free(all.iter().map(|calendar| calendar.details.color.as_str())).into(),
+            icon: None,
+            people: Vec::new(),
+            content: CalendarContent::Events,
+        };
+        Ok::<_, hub_client::Error>(session.add_calendar(&NewCalendar { audience, details }).await?.id)
+    });
+    cx.spawn(async move |cx| {
+        let found = found.await;
+        cx.update(|cx| match found {
+            Ok(calendar) => {
+                let now = ZonedDateTime::now();
+                let start = now.date().at((now.hour() + 1).min(23), 0, 0, 0);
+                let end = start.saturating_add(1.hour());
+                let when = When::Times { start, end, time_zone: hub_client::time_zone(), end_time_zone: None };
+                fill_in(crate::editor::empty(calendar, when), cx);
+            }
+            Err(error) => did_not_work("Couldn't add an event.", &error, cx),
+        });
+    })
+    .detach();
 }
 
 /// Goes to a day in the calendar.
@@ -341,7 +379,6 @@ impl CalendarPage {
             landing: None,
             dropped: Cell::default(),
             pressed: Rc::default(),
-            panel: None,
             wanted: None,
             quick,
             focus,
@@ -818,7 +855,7 @@ impl CalendarPage {
         }
     }
 
-    fn toolbar(&self, shows_panel: bool, folds: bool, room: Pixels, cx: &mut Context<Self>) -> Toolbar {
+    fn toolbar(&self, shows_list: bool, folds: bool, room: Pixels, cx: &mut Context<Self>) -> Toolbar {
         let (mut heading, detail) = self.heading();
         if folds && self.view != View::Agenda {
             // There is only room for a short name of the month, and which day it is stands below it.
@@ -829,35 +866,29 @@ impl CalendarPage {
         let arrow = |id, icon, name, by| {
             Button::icon_only(id, icon, name).on_click(cx.listener(move |this, _, _, cx| this.step(by, cx)))
         };
-        let panel = Button::icon_only("panel", Icon::Panel, if shows_panel { "Hide calendars" } else { "Calendars" })
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.panel = Some(!shows_panel);
-                cx.notify();
-            }));
-        let mut toolbar = Toolbar::new(heading);
+        let mut toolbar = Toolbar::new(heading).inner();
         if !folds {
-            toolbar = toolbar.goes_on(detail.trim().to_owned()).lead(div().ml(px(-8.)).occlude().child(panel));
+            toolbar = toolbar.goes_on(detail.trim().to_owned());
         }
         let today = Button::new("today", "Today").on_click(cx.listener(|this, _, _, cx| this.go(this.today, cx)));
         let steps = Tools::new().tool(arrow("back", Icon::ChevronLeft, "Previous", -1));
         let steps = if folds { steps } else { steps.tool(today) };
         let steps = steps.tool(arrow("on", Icon::ChevronRight, "Next", 1));
-        // Otherwise it is on the panel.
-        if !shows_panel && room > px(960.) {
+        // Otherwise it is in the list beside the page.
+        if !shows_list && room > px(960.) {
             let width = (room - px(820.)).clamp(px(170.), px(320.));
             toolbar = toolbar.right(div().w(width).pr(px(4.)).child(self.quick.clone()));
         }
         let views = Segmented::new("view", VIEW_NAMES, view, move |index, window, cx| pick(&index, window, cx));
         let new = cx.listener(|this, _, window, cx| this.new_event_now(window, cx));
         let new = Button::icon_only("new", Icon::Add, "New event").primary().on_click(new);
-        toolbar = match folds {
-            true if room < px(ROOM_FOR_VIEW) => toolbar.right(steps).right(self.view_menu(view, true, cx)),
-            _ if folds || room < px(ROOM_FOR_VIEWS) => {
+        match folds {
+            true if room < wide(ROOM_FOR_VIEW) => toolbar.right(steps).right(self.view_menu(view, true, cx)),
+            _ if folds || room < wide(ROOM_FOR_VIEWS) => {
                 toolbar.right(self.view_menu(view, false, cx)).right(steps).right(new)
             }
             _ => toolbar.middle(views).right(steps).right(new),
-        };
-        if shows_panel { toolbar.inner() } else { toolbar }
+        }
     }
 
     /// The same as a menu, where there is no room for all of it. `is_all` has everything else in it as well.
@@ -870,7 +901,7 @@ impl CalendarPage {
                 options.push(Picked::from("New event").icon(Icon::Add));
                 Button::icon_only("view-button", Icon::More, "More")
             }
-            false => Button::new("view-button", VIEW_NAMES[view]),
+            false => Button::new("view-button", VIEW_NAMES[view]).opens_menu(),
         };
         let this = cx.weak_entity();
         menu("view-menu", trigger, Anchor::TopRight, options, move |index, window, cx| {
@@ -960,6 +991,10 @@ impl Render for CalendarPage {
                 Some(Wanted::Occurrence(wanted)) => {
                     cx.defer_in(window, move |this, window, cx| this.open(&wanted, window, cx));
                 }
+                // It is in a calendar that somebody has only just made.
+                Some(Wanted::Edit(details)) if self.calendars.iter().all(|one| one.id != details.calendar) => {
+                    self.wanted = Some(Wanted::Edit(details));
+                }
                 Some(Wanted::New) => cx.defer_in(window, |this, window, cx| this.new_event_now(window, cx)),
                 Some(Wanted::Edit(details)) => {
                     cx.defer_in(window, move |this, window, cx| this.edit_new(*details, window, cx));
@@ -969,18 +1004,17 @@ impl Render for CalendarPage {
         }
         let room = page_width(window, cx);
         let folds = list_folds(window, cx);
-        let shows_panel = folds || self.panel.unwrap_or(room > wide(820.));
-        let taken = if shows_panel { list_room(crate::side::NAME, crate::side::WIDTH, window, cx) } else { 0. };
-        let room = room - px(taken);
+        let list = list_room(crate::side::NAME, crate::side::WIDTH, window, cx);
+        let room = room - px(list);
         // The days are laid out for the room there is now. What was measured last would be one frame behind while someone
         // makes the window or the list beside them wider.
         self.room.set((f32::from(room), f32::from(window.viewport_size().height) - self.around.get()));
         let content = apart("days", (), window, cx, |this, (), window, cx| this.days(window, cx));
         let (from, count) = self.moved;
-        let panel = shows_panel.then(|| crate::side::draw(window, cx));
-        let toolbar = apart("toolbar", (shows_panel, folds, room), window, cx, |this, given, _, cx| {
-            let (shows_panel, folds, room) = *given;
-            this.toolbar(shows_panel, folds, room, cx).into_any_element()
+        let side = crate::side::draw(window, cx);
+        let toolbar = apart("toolbar", (folds || list > 0., folds, room), window, cx, |this, given, _, cx| {
+            let (shows_list, folds, room) = *given;
+            this.toolbar(shows_list, folds, room, cx).into_any_element()
         });
         let trouble = self.not_moved.clone().or(self.trouble.clone());
         let trouble = trouble.map(|words| div().px(px(12.)).py(px(8.)).child(Notice::new(Tone::Caution, words)));
@@ -1011,11 +1045,7 @@ impl Render for CalendarPage {
                     .child(div().size_full().child(content).slides(("view", count), from)),
             )
             .child(self.status(cx));
-        let screen = screen(toolbar, body, cx);
-        match panel {
-            Some(panel) => with_list(panel, screen, AfterClick::Stays, window, cx),
-            None => screen,
-        }
+        with_list(side, screen(toolbar, body, cx), AfterClick::Stays, window, cx)
     }
 }
 

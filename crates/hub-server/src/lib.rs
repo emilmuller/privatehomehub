@@ -65,6 +65,7 @@ use hub_posts::Posts;
 use hub_protocol::{Audience, HubKey, HubLink, RestorePoint, RestorePointReason, ai::Absence, normalize_username};
 use hub_screens::{Screens, Things};
 use hub_sources::Sources;
+use hub_to_dos::ToDos;
 use hub_updates::Updates;
 use hub_vault::{Vault, VaultError};
 use hub_weather::{NightSky, WeatherService};
@@ -87,7 +88,7 @@ use across::ThroughContacts;
 use app::{About, App};
 use away::Away;
 use databases::Databases;
-use diary::HomeDiary;
+use diary::{HomeDiary, PhotoJudge};
 use jobs::{CrashNotices, Crashes, Jobs};
 use nearby::Sign;
 use restore::Restore;
@@ -320,7 +321,11 @@ impl Hub {
             vault: databases.vault.clone(),
             providers: calendar_providers.clone(),
             ties: contacts.ties().clone(),
+        }));
+        files.set_judge(Arc::new(PhotoJudge {
             agents: agents.clone(),
+            vault: databases.vault.clone(),
+            private_homes: databases.private_homes.clone(),
         }));
         let messages = Messages::open(
             databases.messages.clone(),
@@ -377,6 +382,7 @@ impl Hub {
             letter_reader(agents.clone()),
         );
         let facts = Facts::new(databases.home.clone(), databases.private_homes.clone());
+        let to_dos = ToDos::new(databases.home.clone(), databases.private_homes.clone(), live.clone());
         let mail = Mail::new(hub_mail::Setup {
             era,
             databases: databases.accounts.clone(),
@@ -390,6 +396,7 @@ impl Hub {
             live: live.clone(),
             journal: journal.clone(),
             contacts: contacts.clone(),
+            to_dos: to_dos.clone(),
             sorter: mail_reader(agents.clone(), databases.vault.clone(), true),
             writer: mail_reader(agents.clone(), databases.vault.clone(), false),
             tasks: tasks(agents.clone(), databases.vault.clone()),
@@ -649,6 +656,7 @@ impl Hub {
         jobs.keep("Search", search_models, hub_search_models::Models::work);
         jobs.keep("Wiki", wikis.clone(), Wikis::work);
         jobs.keep("Sign-in and security", databases.vault.clone(), emergency::count_hours);
+        jobs.keep("People", app.clone(), circles::sweep);
         jobs.keep("Sign-in and security", app, erase::go_on);
 
         Ok(Self {
@@ -759,7 +767,7 @@ fn mail_reader(agents: Agents, vault: Vault, is_small: bool) -> Box<hub_mail::As
             match agents.ask_for(owner, is_small, &occasion, system, tools, messages).await {
                 Err(AskError::Ai(error)) => Err(error.into()),
                 other => {
-                    let hub_agent::Answered { reply, by, request } = other?;
+                    let hub_agent::Answered { reply, by, request, .. } = other?;
                     Ok(hub_mail::Answered { reply, by, request })
                 }
             }

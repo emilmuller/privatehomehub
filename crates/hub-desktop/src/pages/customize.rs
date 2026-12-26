@@ -18,8 +18,8 @@ use hub_client::{
 };
 use hub_elements_ui::{Gallery, Half, Screens, ask_for_change, ask_to_remove};
 use hub_ui::{
-    ActiveStyle, AskName, Button, Card, Field, Icon, Notice, ON_OFF, OnGlass, Picked, Segmented, StyledText, Tone,
-    glass, high, menu, on_off, page, row,
+    ActiveStyle, AppIcon, AskName, Button, Card, Field, Icon, Notice, ON_OFF, OnGlass, Picked, Segmented, StyledText,
+    Tone, glass, high, menu, on_off, page, row,
 };
 use uuid::Uuid;
 
@@ -372,7 +372,7 @@ impl Customizing {
                     .items_center()
                     .gap(px(12.))
                     .when(place.is_hidden, |this| this.opacity(0.5))
-                    .child(place.icon.size(px(24.)).painted().flex_none())
+                    .child(AppIcon::new(place.icon, px(24.)))
                     .child(div().text_strong(&style).truncate().child(place.name.clone()))
                     .children(
                         quiet.map(|words| {
@@ -513,7 +513,7 @@ impl Render for Dragged {
             .font_family(style.text_font.clone())
             .text_strong(&style)
             .text_color(c.text)
-            .child(self.icon.size(px(22.)).painted())
+            .child(AppIcon::new(self.icon, px(22.)))
             .child(self.name.clone())
     }
 }
@@ -538,7 +538,7 @@ impl Render for Customizing {
                     Button::new("ask", "Ask")
                         .large()
                         .primary()
-                        .disabled(is_empty)
+                        .needs(is_empty.then_some("Describe what you want"))
                         .on_click(cx.listener(|this, _, window, cx| this.ask(window, cx))),
                 ),
         );

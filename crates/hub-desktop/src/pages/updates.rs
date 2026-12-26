@@ -13,11 +13,14 @@ use hub_ui::{
 };
 use jiff::{Timestamp, tz::TimeZone};
 
+use super::licenses::show_licenses;
 use crate::updates::{self, NewVersion};
 
 pub const UPDATES: Section = Section::new("updates", "Updates", Icon::Refresh, |_, cx| cx.new(Updates::new).into())
     .setting()
-    .parts(&[Part::of("Install automatically", Icon::Refresh)]);
+    .parts(&[Part::of("Install automatically", Icon::Refresh), Part::of(LICENSES, Icon::Book)]);
+
+const LICENSES: &str = "Open source licenses";
 
 /// The versions of the hub and of this app. They change by themselves, so this is mostly to see that all is well.
 pub struct Updates {
@@ -195,6 +198,19 @@ impl Updates {
     }
 }
 
+/// What the versions are made of.
+fn open_source(cx: &gpui_kit::App) -> Card {
+    let show = Button::new("licenses", "Show licenses").on_click(|_, window, cx| show_licenses(window, cx));
+    Card::new().flush().child(row(
+        Icon::Book.size(px(24.)).text_color(cx.style().colors.text_secondary),
+        LICENSES,
+        "The open source software in the app and your hub, and who made it.",
+        vec![show.into_any_element()],
+        true,
+        cx,
+    ))
+}
+
 fn is_in_charge(cx: &gpui_kit::App) -> bool {
     cx.global::<Account>().me.role.is_in_charge()
 }
@@ -302,7 +318,8 @@ impl Render for Updates {
                     smooth("trouble").in_gap(px(16.)).children(trouble.map(|words| Notice::new(Tone::Caution, words))),
                 )
                 .children(hub)
-                .child(self.app(cx)),
+                .child(self.app(cx))
+                .child(open_source(cx)),
             cx,
         )
     }

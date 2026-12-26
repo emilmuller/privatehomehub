@@ -269,7 +269,8 @@ impl TheFacts {
                 circles: Loaded::Loading,
             }
         });
-        cx.observe(&facts, |facts, cx| {
+        let mut said: Vec<Circle> = Vec::new();
+        cx.observe(&facts, move |facts, cx| {
             if let Some(people) = facts.read(cx).people.ready() {
                 let with_account = people.iter().filter(|person| person.account.is_some());
                 let with_account = with_account.map(|person| (person.person.id, person.person.name.clone())).collect();
@@ -280,9 +281,14 @@ impl TheFacts {
                     cx.refresh_windows();
                 }
             }
-            if let Some(circles) = facts.read(cx).circles.ready().filter(|circles| *circles != Circles::all(cx)) {
-                cx.set_global(Circles(circles.clone()));
-                cx.refresh_windows();
+            // This is called for every other answer of the hub as well. Until there is a new one about groups, what somebody
+            // has just made here is missing in the last one, see [`Circles::learn`].
+            if let Some(circles) = facts.read(cx).circles.ready().filter(|circles| **circles != said) {
+                said.clone_from(circles);
+                if said != Circles::all(cx) {
+                    cx.set_global(Circles(said.clone()));
+                    cx.refresh_windows();
+                }
             }
             if let Some(assistant) = facts.read(cx).assistant.ready() {
                 let assistant = Some(assistant.clone());

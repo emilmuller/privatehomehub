@@ -303,6 +303,8 @@ impl Reading {
                     .pl(px(12.))
                     .pr(px(6.))
                     .py(px(9.))
+                    .rounded(style.metrics.card_radius)
+                    .hover(|this| this.bg(c.subtle_hover))
                     .on_click(cx.listener(move |this, _, window, cx| this.open_file(mail, &opens, window, cx)))
                     .child(FileIcon::of(&file.name).size(px(26.)))
                     .child(

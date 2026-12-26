@@ -11,22 +11,23 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Bounds, ClickEvent, Div, ElementId, Entity, FontWeight, Global, GlobalElementId,
-    InspectorElementId, KeyDownEvent, LayoutId, MouseButton, Pixels, Point, Role, SharedString, Stateful, Window,
-    WindowControlArea, WindowId, div, fill, linear_color_stop, linear_gradient, point, px, size,
+    InspectorElementId, KeyDownEvent, LayoutId, Pixels, Point, Role, SharedString, Stateful, Window, WindowControlArea,
+    WindowId, div, fill, linear_color_stop, linear_gradient, point, px, size,
 };
 
 use crate::{
-    ActiveStyle, Icon, OnGlass, Reachable, Sign, Style, StyledText,
-    arranged::{self, WithBeside, called_here, width_beside},
+    ActiveStyle, Field, Icon, OnGlass, Reachable, Sign, Style, StyledText,
+    arranged::{self, WithBeside, called_here, is_its_name, width_beside},
     button::{Button, OnClick},
     choose::{Menu, Segmented, asked_about},
-    drawer::{self, WhereButton, list_folds},
+    drawer::{self, WhereButton, hide_list, list_folds, list_shown, toggle_button},
     glass::capsule,
     high,
     icon::SizedIcon,
     logo,
-    motion::GLIDE,
-    pull::pull_edge,
+    motion::{GLIDE, mix},
+    page::PAGE_EDGE,
+    pull::{pull_edge, stop_pulling},
     spring::{Spring, Springs},
     wide,
     window::{left_of_window, window_buttons},
@@ -197,7 +198,7 @@ pub fn window_menu_button(window: &Window, cx: &App) -> Option<AnyElement> {
         .flex_none()
         .items_center()
         .justify_center()
-        .size(px(30.))
+        .size(MENU_BUTTON)
         .rounded(style.metrics.control_radius)
         .hover(|this| this.bg(c.subtle_hover))
         .active(|this| this.bg(c.subtle_pressed))
@@ -232,6 +233,12 @@ pub fn page_bounds(window: &Window, cx: &App) -> Bounds<Pixels> {
     Bounds { origin: point(rail, px(0.)), size: size(whole.width - rail, whole.height) }
 }
 
+/// The button with the menu of the app is as wide and as high as this.
+const MENU_BUTTON: Pixels = px(30.);
+/// Between the tools on a bar.
+const GAP: Pixels = px(8.);
+/// A field to search in is no narrower than this.
+const LEAST_TO_SEARCH: Pixels = px(130.);
 /// A toolbar with less room than this leaves its quieter words out where its title opens the list.
 const ROOM_FOR_ONE_LINE: f32 = 560.;
 /// About what the list takes that is beside an inner toolbar.
@@ -246,6 +253,8 @@ struct Tool {
     is_on_ground: bool,
     /// Only an icon. Those next to each other share one ground, so that few shapes stand on the bar.
     is_quiet: bool,
+    /// How wide it would like to be, for one that makes room for the title.
+    width: Option<Pixels>,
 }
 
 impl Tool {
@@ -266,7 +275,7 @@ impl Tool {
             }
             tool.into_any_element()
         };
-        Self { draw: Box::new(move |in_group| draw(tool, in_group)), is_on_ground, is_quiet }
+        Self { draw: Box::new(move |in_group| draw(tool, in_group)), is_on_ground, is_quiet, width: None }
     }
 }
 
@@ -282,11 +291,7 @@ fn group(tools: Vec<Tool>, is_parted: bool, style: &Style) -> Div {
         drawn.push((tool.draw)(true));
     }
     let ground = div().relative().flex().flex_none().items_center().h(height).rounded(height / 2.);
-    // They are not for moving the window, and without `occlude` Windows would take every click on them for that.
-    ground
-        .on_glass(capsule(height / 2.))
-        .occlude()
-        .child(div().relative().flex().items_center().gap(px(1.)).children(drawn))
+    ground.on_glass(capsule(height / 2.)).child(div().relative().flex().items_center().gap(px(1.)).children(drawn))
 }
 
 /// Tools in their order. Icons next to each other are a group, and everything else has a ground of its own.
@@ -299,13 +304,24 @@ fn tools(tools: Vec<Tool>, cx: &App) -> Vec<Div> {
             _ => groups.push((tool.is_quiet, vec![tool])),
         }
     }
-    let alone =
-        |tools: Vec<Tool>| div().flex_none().occlude().children(tools.into_iter().map(|tool| (tool.draw)(false)));
-    let draw = |tools: Vec<Tool>| match tools.iter().all(|tool| tool.is_on_ground) {
-        true => group(tools, false, &style),
-        false => alone(tools),
+    let alone = |tools: Vec<Tool>| div().flex_none().children(tools.into_iter().map(|tool| (tool.draw)(false)));
+    let draw = |tools: Vec<Tool>| match tools[0].width {
+        Some(width) => alone(tools).flex_shrink(1000.).w(width).min_w(LEAST_TO_SEARCH),
+        None if tools.iter().all(|tool| tool.is_on_ground) => group(tools, false, &style),
+        None => alone(tools),
     };
     groups.into_iter().map(|(_, tools)| draw(tools)).collect()
+}
+
+/// A tool inside of something else that is one, such as what opens a flyout. It leaves presses to that as well, so it
+/// doesn't keep them from what is behind it like [`Tools`].
+pub(crate) fn tool_in_another(tool: impl IntoElement + 'static, cx: &App) -> Div {
+    div().flex().flex_none().children(tools(vec![Tool::new(tool)], cx))
+}
+
+/// The same without a ground, for a tool that something else gives one.
+pub(crate) fn bare_tool(tool: impl IntoElement + 'static) -> AnyElement {
+    (Tool::new(tool).draw)(true)
 }
 
 /// Tools that belong together and share one ground, such as those beside the title of a list, or the steps to the days
@@ -327,7 +343,8 @@ impl Tools {
 impl RenderOnce for Tools {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let is_group = !self.0.is_empty() && self.0.iter().all(|tool| tool.is_on_ground);
-        let row = div().flex().flex_none().items_center().gap(px(8.));
+        // Nothing of what is behind them gets a press between them.
+        let row = div().flex().flex_none().items_center().gap(px(8.)).occlude();
         if is_group { row.child(group(self.0, true, &cx.style())) } else { row.children(tools(self.0, cx)) }
     }
 }
@@ -419,6 +436,13 @@ impl Toolbar {
         self
     }
 
+    /// The field to search in, which goes where the next tool on the right would. It is `width` wide where there is room
+    /// for that, and gets narrower before the title is cut off.
+    pub fn search(mut self, field: Field, width: Pixels) -> Self {
+        self.right.push(Tool { width: Some(width), ..Tool::new(field) });
+        self
+    }
+
     /// Beside a list that reaches up to the top of the window, with a [`side_title`] of its own. In a narrow window the
     /// title is a button that opens that list, unless there is something else before the title.
     pub fn inner(mut self) -> Self {
@@ -494,12 +518,26 @@ impl RenderOnce for Toolbar {
         let before = places.filter(|_| lead.is_some()).map(WhereButton);
         let has_title = name.is_some() || !self.title.is_empty() || self.detail.is_some() || self.sign.is_some();
         let inner = self.inner && !folds;
-        let edge = if inner { px(16.) } else { edge(window, cx) };
-        let room = page_width(window, cx) - px(if inner { LIST } else { 0. });
+        // Its list slides out of the window while somebody hides it, and what takes its place comes from the same side.
+        let shown = if inner { list_shown(window, cx) } else { 0. };
+        // The corner of the window belongs to a list that stays.
+        let corner = if around(window, cx).rail > 0. { PAGE_EDGE } else { edge(window, cx) };
+        let edge = if inner { px(mix(corner.as_f32(), PAGE_EDGE.as_f32(), shown)) } else { corner };
+        let room = page_width(window, cx) - px(LIST * shown);
         // As in macOS the quieter words are under the title.
         let is_stacked = self.detail.is_some() && name.is_none();
-        let menu = window_menu_button(window, cx).filter(|_| !inner && around(window, cx).rail <= 0.);
+        let menu = window_menu_button(window, cx).filter(|_| shown < 1. && around(window, cx).rail <= 0.);
+        let show_list = (inner && shown < 1.).then(|| tools(vec![Tool::new(toggle_button(false))], cx));
         let sign = self.sign.filter(|_| menu.is_none() || !has_sign(window, cx));
+        // The sign in the corner says it as well.
+        let can_go = menu.is_some() && !is_stacked && self.on_title.is_none() && is_its_name(&self.title, window, cx);
+        let height = style.metrics.tool_height;
+        let first = (menu.is_some() || show_list.is_some()).then(|| {
+            let menu_takes = if menu.is_some() { MENU_BUTTON + GAP } else { px(0.) };
+            let takes = menu_takes + if show_list.is_some() { height + GAP } else { px(0.) };
+            let first = div().flex().flex_none().items_center().gap(GAP);
+            first.ml(-takes * shown).opacity(1. - shown).children(menu).children(show_list.into_iter().flatten())
+        });
         // In a narrow window a name that opens the list needs all of the room.
         let is_told = name.is_none() || room >= px(ROOM_FOR_ONE_LINE);
         let detail = self.detail.filter(|_| is_told).map(|detail| {
@@ -519,6 +557,10 @@ impl RenderOnce for Toolbar {
         // Without a title the quieter words are in the middle, not on its line.
         let title = match name {
             Some(name) => Some(WhereButton(name).into_any_element()),
+            None if can_go && goes_on.is_none() => {
+                let words = div().text_subtitle(&style).when(!active, |this| this.text_color(c.text_secondary));
+                Some(whole_or_nothing(style.metrics.subtitle.line, Some(words.child(self.title))).into_any_element())
+            }
             None if let Some(words) = goes_on => {
                 let words = div().font_weight(FontWeight::LIGHT).child(words);
                 let title = div().flex().gap(px(7.)).truncate().text_title(&style);
@@ -567,21 +609,23 @@ impl RenderOnce for Toolbar {
             None => div().flex().min_w_0().items_center().gap(px(6.)).children(sign).child(title).into_any_element(),
         };
         let buttons = window_buttons(window, cx);
+        // Nothing of the page behind them gets a press on them.
+        let on_the_bar = |drawn| tools(drawn, cx).into_iter().map(|tool| tool.occlude()).collect::<Vec<_>>();
         let lead = div()
             .relative()
             .flex()
             .flex_1()
             .min_w_0()
             .items_center()
-            .gap(px(8.))
+            .gap(GAP)
             .pl(edge)
-            .children(menu)
+            .children(first)
             .children(before)
             .children(lead)
             // Something else can be in its place, such as a path.
             .children(has_title.then(|| div().flex().min_w_0().pr(px(8.)).child(title)))
-            .children(tools(self.left, cx));
-        let right = tools(self.right, cx);
+            .children(on_the_bar(self.left));
+        let right = on_the_bar(self.right);
         let bar = div()
             .id("title-bar")
             .relative()
@@ -628,8 +672,12 @@ pub(crate) fn marked(row: Stateful<Div>, is_here: bool, cx: &App) -> Stateful<Di
     let style = cx.style();
     let c = &style.colors;
     row.relative().rounded(style.metrics.control_radius).map(|this| match is_here {
-        true => this.bg(c.here),
-        false => this.active(|this| this.bg(c.subtle_hover)).child(asked_about(style.metrics.control_radius)),
+        // Somebody is there already, so a click does nothing.
+        true => this.bg(c.here).active(|this| this),
+        false => this
+            .hover(|this| this.bg(c.subtle_hover))
+            .active(|this| this.bg(c.subtle_pressed))
+            .child(asked_about(style.metrics.control_radius)),
     })
 }
 
@@ -658,15 +706,20 @@ pub fn side_item(
     side_item_with(id, side_icon(icon, cx), name, count, is_here, cx)
 }
 
+/// How wide such an icon is.
+const SIDE_ICON: f32 = 18.;
+/// The room for it. A face takes all of it, so the names begin below each other whatever is in front of them.
+const SIDE_FRONT: f32 = 20.;
+
 /// An icon in front of the name of such a row.
 pub fn side_icon(icon: Icon, cx: &App) -> SizedIcon {
     let style = cx.style();
     // By night the accent itself is too dark for thin lines.
     let color = if style.dark { style.colors.accent_text } else { style.colors.accent };
-    icon.size(wide(18.)).flex_none().text_color(color)
+    icon.size(wide(SIDE_ICON)).flex_none().text_color(color)
 }
 
-/// The same with anything of 16 pixels in front of the name, such as the icon of a folder.
+/// The same with anything of up to 20 pixels in front of the name, such as the color of a label.
 pub fn side_item_with(
     id: impl Into<ElementId>,
     front: impl IntoElement,
@@ -703,7 +756,7 @@ pub(crate) fn item(
         .px(px(10.))
         .text_body(&style)
         .when(is_here, |this| this.font_weight(FontWeight::SEMIBOLD))
-        .child(front)
+        .child(div().flex().flex_none().justify_center().min_w(wide(SIDE_FRONT)).child(front))
         .child(div().flex_1().min_w_0().truncate().child(name))
         .children(count.map(|count| div().flex_none().text_caption(&style).text_color(c.text_tertiary).child(count)))
 }
@@ -730,7 +783,7 @@ fn edge(window: &Window, cx: &App) -> Pixels {
         // The button with the menu has room of its own around it.
         (true, true) => taken - px(4.),
         (true, false) => px(13.),
-        (false, _) => taken.max(px(16.)),
+        (false, _) => taken.max(PAGE_EDGE),
     }
 }
 
@@ -761,8 +814,20 @@ pub fn side_title(title: impl Into<SharedString>, tools: Tools, window: &Window,
         .pr(px(8.))
         .child(drag_area())
         .children(menu)
-        .child(div().flex_1().min_w_0().truncate().text_strong(&style).children(title))
+        .child(
+            whole_or_nothing(style.metrics.body.line, title.map(|title| div().text_strong(&style).child(title)))
+                .flex_1(),
+        )
         .child(div().relative().flex_none().occlude().child(tools))
+        .child(Tools::new().tool(toggle_button(true)))
+}
+
+/// Words that go away where there is no room for all of them, because the first letters alone say nothing.
+fn whole_or_nothing(line: Pixels, words: Option<Div>) -> Div {
+    // What doesn't fit wraps to a second line, which nobody sees.
+    let first = div().flex_none().w(px(0.)).h(line);
+    let words = words.map(|words| words.flex_none().h(line).whitespace_nowrap());
+    div().min_w_0().h(line).overflow_hidden().flex().flex_wrap().content_start().child(first).children(words)
 }
 
 /// The top of a second list between the first one and the page, such as the messages of a mailbox.
@@ -781,7 +846,8 @@ pub fn list_title(title: impl Into<SharedString>, tools: Tools, cx: &App) -> Div
         .child(div().relative().flex().items_center().gap(px(4.)).occlude().child(tools))
 }
 
-/// Moves the window. Lies under what is on the title bar.
+/// Moves the window. Lies under what is on the title bar, or under everything in a dialog: whatever does something with a
+/// press gets it, and doesn't move the window.
 pub fn drag_area() -> impl IntoElement {
     div()
         .id("title-bar-drag")
@@ -790,7 +856,7 @@ pub fn drag_area() -> impl IntoElement {
         .window_control_area(WindowControlArea::Drag)
         // Windows moves the window by itself. The others want to be asked.
         .when(!cfg!(target_os = "windows"), |this| {
-            this.on_mouse_down(MouseButton::Left, |event, window, _| {
+            this.on_background_mouse_down(|event, window, _| {
                 if event.click_count == 2 {
                     window.titlebar_double_click();
                 } else {
@@ -905,7 +971,7 @@ pub(crate) fn tools_veil(tools: Bounds<Pixels>, gone: Pixels, window: &mut Windo
     let style = cx.style();
     let (page, line) = (style.colors.pane, style.colors.divider);
     // Words that shine through between tabs look like a part of their names.
-    let least = if around(window, cx).tabs > px(0.) { 0.97 } else { 0.84 };
+    let least = if around(window, cx).tabs > px(0.) { 0.97 } else { 0.91 };
     let veil = linear_gradient(
         180.,
         linear_color_stop(page.opacity(0.97 * shown), 0.),
@@ -1033,10 +1099,24 @@ impl Side {
 
     /// Puts it beside `page`, which gets the rest of the room.
     pub fn lay(self, page: impl IntoElement, cx: &App) -> Div {
+        self.lay_shown(page, None, cx)
+    }
+
+    /// The same for the list of a window, which people can hide: `shown` is how much of it is there, from 0 to 1. As in
+    /// macOS it also goes away when somebody pulls its edge far to the left.
+    pub(crate) fn lay_shown(self, page: impl IntoElement, shown: Option<f32>, cx: &App) -> Div {
         let Self { name, edge, usual, .. } = self;
         let width = side_width(name, usual, cx);
         let usual = f32::from(wide(usual));
-        let on_pull = move |wanted: Option<f32>, _: &mut Window, cx: &mut App| {
+        let can_hide = shown.is_some();
+        let on_pull = move |wanted: Option<f32>, window: &mut Window, cx: &mut App| {
+            if can_hide && wanted.is_some_and(|wanted| wanted < usual * 0.35) {
+                // It is as wide as before when it comes back.
+                if let Some(before) = stop_pulling(cx) {
+                    cx.default_global::<Sides>().0.insert(name, before);
+                }
+                return hide_list(window, cx);
+            }
             let wanted = wanted.map_or(usual, |wanted| wanted.clamp(usual * 0.7, usual * 1.9));
             cx.default_global::<Sides>().0.insert(name, wanted);
         };
@@ -1045,6 +1125,10 @@ impl Side {
         let whole = div().relative().size_full().flex();
         let page = div().flex_1().min_w_0().h_full().child(page);
         match edge {
+            Edge::Left if let Some(shown) = shown.filter(|shown| *shown < 1.) => {
+                let list = div().absolute().top_0().bottom_0().right_0().w(px(width)).child(self);
+                whole.child(div().relative().flex_none().w(px(width * shown)).h_full().child(list)).child(page)
+            }
             Edge::Left => whole.child(self).child(page).child(line.left(px(width - 1.))),
             Edge::Right => whole.child(page).child(self).child(line.right(px(width - 1.))),
         }

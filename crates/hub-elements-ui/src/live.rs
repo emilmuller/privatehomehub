@@ -8,7 +8,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyView, App, Context, Entity, Pixels, Point, ScrollHandle, SharedString, Task, Window, div, px};
 use hub_app::{
     Account, Loaded, ToShare, failure, go_to_screen_called, gone, on_any_change, on_fetch_again, online, open_address,
-    share,
+    open_thing, share,
 };
 use hub_client::{
     Error, Session,
@@ -19,7 +19,7 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, Asked, Button, Icon, Notice, OnGlass, PAGE_WIDTH, Scrolls, StyledText, Sure, Tone, glass,
+    ActiveStyle, Asked, Button, Icon, Notice, OnGlass, PAGE_EDGE, PAGE_WIDTH, Scrolls, StyledText, Sure, Tone, glass,
     motion::Rise, open_dialog, page_column,
 };
 use hub_runner_ui::Runner;
@@ -353,8 +353,8 @@ impl Live {
             told.tell(true, None);
         }
         match act {
-            Act::Run { action, with, confirm, of, shares } => {
-                let doing = Doing { action: action.clone(), with: with.clone(), values, of: of.clone() };
+            Act::Run { action, with, confirm, of, shares, at } => {
+                let doing = Doing { action: action.clone(), with: with.clone(), values, of: of.clone(), at: *at };
                 let shares = shares.as_ref().filter(|shares| self.asks(shares));
                 let undo = match undo {
                     // The way back cannot tell anybody more than what they agree to.
@@ -363,9 +363,13 @@ impl Live {
                     {
                         None
                     }
-                    Some(Act::Run { action, with, of, .. }) => {
-                        Some(Doing { action: action.clone(), with: with.clone(), values: Map::new(), of: of.clone() })
-                    }
+                    Some(Act::Run { action, with, of, at, .. }) => Some(Doing {
+                        action: action.clone(),
+                        with: with.clone(),
+                        values: Map::new(),
+                        of: of.clone(),
+                        at: *at,
+                    }),
                     _ => None,
                 };
                 let this = cx.weak_entity();
@@ -419,6 +423,7 @@ impl Live {
                 }
             }
             Act::Share { id, name } => share(ToShare::new(THINGS, id, name.clone()), window, cx),
+            Act::Open(thing) => open_thing(thing, window, cx),
         }
     }
 
@@ -624,8 +629,8 @@ impl Render for Live {
                 .child(
                     div().id("page").size_full().scrolls().track_scroll(&self.scroll).child(
                         page_column()
-                            .max_w(PAGE_WIDTH + px(48.))
-                            .px(px(24.))
+                            .max_w(PAGE_WIDTH + PAGE_EDGE * 2.)
+                            .px(PAGE_EDGE)
                             .pt(px(18.))
                             .pb(px(80.))
                             .children(repair)

@@ -23,6 +23,7 @@ mod hub;
 mod left_out;
 mod letter;
 mod library;
+mod loose;
 mod mail;
 mod mail_care;
 mod mail_erase;
@@ -32,6 +33,7 @@ mod map;
 mod memory;
 mod message;
 mod needs_yes;
+mod open;
 mod page;
 mod past;
 mod piece;
@@ -57,6 +59,7 @@ pub use data::{look, shape};
 pub use element::{known as known_elements, tag_of as element_tag};
 pub use house::{USE_DEVICES, known as known_devices};
 pub use message::is_person;
+pub use open::{addresses as opened_addresses, places};
 pub use page::known_things;
 pub use piece::{SHOW, is_end, title as shown_title, touch, words as shown_words};
 pub use place::{NOTHING_YET, Place, Spot};
@@ -75,6 +78,7 @@ use futures::future::BoxFuture;
 use hub_ai::ToolDefinition;
 use hub_home::{Doer, Entry};
 use hub_protocol::{
+    Audience,
     activity::Sent,
     ai::{Area, Autonomy, ConversationKind, WaitsFor},
     screens::Look,
@@ -486,6 +490,7 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
     vec![
         hidden::<toolbox::OpenTools>(),
         hidden::<find::Search>(),
+        hidden::<open::Open>(),
         hidden::<data::DescribeData>(),
         hidden::<data::Query>(),
         hidden::<data::ChangeData>(),
@@ -494,14 +499,12 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<event::DeleteEvent>(),
         hidden::<whereabouts::WhereAreThey>(),
         hidden::<map::FindPlaces>(),
-        hidden::<reading::ReadDocument>(),
+        hidden::<loose::KeepFile>(),
         hidden::<letter::ReadLetter>(),
-        hidden::<library::BrowseFiles>(),
         hidden::<library::ChangeFiles>(),
         hidden::<library::ArrangePhotos>(),
         hidden::<memory::Remember>(),
         hidden::<memory::Forget>(),
-        hidden::<page::ReadPage>(),
         hidden::<page::WritePage>(),
         hidden::<detail::SaveDetail>(),
         hidden::<left_out::LeaveOut>(),
@@ -517,11 +520,8 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<plugin::LookAtPlugins>(),
         hidden::<plugin::SavePlugin>(),
         hidden::<plugin::UsePlugin>(),
-        hidden::<past::ReadConversation>(),
-        hidden::<project::LookAtProjects>(),
         hidden::<project::SaveProject>(),
         hidden::<web::SearchWeb>(),
-        hidden::<web::WebFetch>(),
         hidden::<browser::BrowserOpen>(),
         hidden::<browser::BrowserUse>(),
         hidden::<browser::BrowserLook>(),
@@ -529,7 +529,6 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<browser::BrowserTakeOver>(),
         hidden::<browser::BrowserSites>(),
         hidden::<schedule::CreateSchedule>(),
-        hidden::<schedule::ListSchedules>(),
         hidden::<schedule::ChangeSchedule>(),
         hidden::<hub::Use<{ deeds::PEOPLE }>>(),
         hidden::<hub::Use<{ deeds::CALENDARS }>>(),
@@ -542,9 +541,6 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<hub::Use<{ deeds::MAILBOXES }>>(),
         hidden::<hub::Use<{ deeds::HOUSE }>>(),
         hidden::<hub::Use<{ deeds::APP }>>(),
-        hidden::<mail::BrowseMail>(),
-        hidden::<mail::ReadMail>(),
-        hidden::<mail::KeepMailFile>(),
         hidden::<mail::ChangeMail>(),
         hidden::<mail::WriteMail>(),
         hidden::<mail::SendMail>(),
@@ -555,7 +551,6 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<mail_care::SaveMailRule>(),
         hidden::<mail_care::UnsubscribeFrom>(),
         hidden::<mail_care::SetAutomaticReply>(),
-        hidden::<message::ReadChat>(),
         hidden::<message::SendMessage>(),
         hidden::<ask::Notify>(),
         hidden::<ask::AskPerson>(),
@@ -585,30 +580,23 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
 /// Putting the wiki in order needs nothing else, and nobody is there to give permissions.
 const FOR_TIDYING: &[&str] = &[
     <find::Search as Job>::NAME,
-    <reading::ReadDocument as Job>::NAME,
+    <open::Open as Job>::NAME,
     <memory::Remember as Job>::NAME,
-    <page::ReadPage as Job>::NAME,
     <page::WritePage as Job>::NAME,
     <detail::SaveDetail as Job>::NAME,
     <left_out::LeaveOut as Job>::NAME,
-    <past::ReadConversation as Job>::NAME,
     <skill::SaveSkill as Job>::NAME,
     <skill::RemoveSkill as Job>::NAME,
 ];
 
 /// What the keeper of the wiki of the family or of a group does without. It has no conversations with anybody.
-const FOR_PEOPLE: &[&str] = &[
-    <memory::Remember as Job>::NAME,
-    <past::ReadConversation as Job>::NAME,
-    <skill::SaveSkill as Job>::NAME,
-    <skill::RemoveSkill as Job>::NAME,
-];
+const FOR_PEOPLE: &[&str] =
+    &[<memory::Remember as Job>::NAME, <skill::SaveSkill as Job>::NAME, <skill::RemoveSkill as Job>::NAME];
 
 /// What the AI of the household does without, because it takes somebody whom it is for.
 const ONLY_OF_SOMEBODY: &[&str] = &[
-    <message::ReadChat as Job>::NAME,
+    <loose::KeepFile as Job>::NAME,
     <schedule::CreateSchedule as Job>::NAME,
-    <schedule::ListSchedules as Job>::NAME,
     <schedule::ChangeSchedule as Job>::NAME,
     <ask::AskPerson as Job>::NAME,
     <browser::BrowserTakeOver as Job>::NAME,
@@ -630,21 +618,16 @@ const ONLY_OF_SOMEBODY: &[&str] = &[
 /// way there, and [`delegate::AskHome`] reaches it.
 const IN_A_FOLDER: &[&str] = &[
     <web::SearchWeb as Job>::NAME,
-    <web::WebFetch as Job>::NAME,
     <memory::Remember as Job>::NAME,
     <find::Search as Job>::NAME,
-    <past::ReadConversation as Job>::NAME,
-    <page::ReadPage as Job>::NAME,
+    <open::Open as Job>::NAME,
     <page::WritePage as Job>::NAME,
-    <project::LookAtProjects as Job>::NAME,
     <project::SaveProject as Job>::NAME,
     <skill::SaveSkill as Job>::NAME,
     <ask::Notify as Job>::NAME,
     <ask::AskPerson as Job>::NAME,
     <delegate::Delegate as Job>::NAME,
     <delegate::AskHome as Job>::NAME,
-    // For the files that come with a message.
-    <reading::ReadDocument as Job>::NAME,
 ];
 
 /// What the AI may always do for an idea of its own besides reading. Nobody has asked for it, so everything else is up to
@@ -663,19 +646,12 @@ const NO_DEEDS: &[&str] = &[
     <schedule::ChangeSchedule as Job>::NAME,
 ];
 
-/// What works with the photos and files of the home, which guests in a chat must not see.
-const OF_THE_FILES: &[&str] = &[
-    <reading::ReadDocument as Job>::NAME,
-    <library::BrowseFiles as Job>::NAME,
-    <library::ChangeFiles as Job>::NAME,
-    <library::ArrangePhotos as Job>::NAME,
-];
+/// What works with the photos and files of the home, which guests in a chat must not see. [`open`] is there for everyone,
+/// and with guests it opens no more than what was sent in their chat.
+const OF_THE_FILES: &[&str] = &[<library::ChangeFiles as Job>::NAME, <library::ArrangePhotos as Job>::NAME];
 
 /// What works with the mail of one person, and is there only for them.
 const OF_THE_MAIL: &[&str] = &[
-    <mail::BrowseMail as Job>::NAME,
-    <mail::ReadMail as Job>::NAME,
-    <mail::KeepMailFile as Job>::NAME,
     <mail::ChangeMail as Job>::NAME,
     <mail::WriteMail as Job>::NAME,
     <mail::SendMail as Job>::NAME,
@@ -693,7 +669,7 @@ const OF_THE_MAILBOX: &[&str] = &[
     deeds::PARTS[deeds::MAILBOXES].tool,
 ];
 
-pub const READ_DOCUMENT: &str = <reading::ReadDocument as Job>::NAME;
+pub const OPEN: &str = <open::Open as Job>::NAME;
 pub const ASK_PERSON: &str = <ask::AskPerson as Job>::NAME;
 /// The call with which the hub itself asks somebody for another person at home.
 pub const ANSWER_FOR: &str = <ask::AnswerFor as Job>::NAME;
@@ -730,8 +706,8 @@ pub fn is_offered(tool: &dyn Tool, account: &Account, talk: &Talk) -> bool {
     let is_deed = deeds::is_part(tool.name());
     let is_for_one = [
         <letter::ReadLetter as Job>::NAME,
-        <message::ReadChat as Job>::NAME,
         <message::SendMessage as Job>::NAME,
+        <loose::KeepFile as Job>::NAME,
         <browser::BrowserTakeOver as Job>::NAME,
         <browser::BrowserSites as Job>::NAME,
     ]
@@ -742,8 +718,7 @@ pub fn is_offered(tool: &dyn Tool, account: &Account, talk: &Talk) -> bool {
     // Only administrators can change plugins, and a chat has none.
     let is_plugin = [<plugin::LookAtPlugins as Job>::NAME, <plugin::SavePlugin as Job>::NAME].contains(&tool.name());
     let is_question = tool.name() == <ask::AskPerson as Job>::NAME;
-    let is_project =
-        [<project::LookAtProjects as Job>::NAME, <project::SaveProject as Job>::NAME].contains(&tool.name());
+    let is_project = tool.name() == <project::SaveProject as Job>::NAME;
     let is_mail = OF_THE_MAIL.contains(&tool.name()) || OF_THE_MAILBOX.contains(&tool.name());
     let may_change = || tool.unasked().is_some_and(|area| account.may_change(area));
     let is_report = tool.name() == REPORT;
@@ -932,10 +907,19 @@ async fn sharing(
 /// may not know than what was said and given to the AI here.
 fn news<'a>(work: &Work, to: &'a [Spot]) -> (bool, Vec<&'a Spot>) {
     let account = &work.account;
-    // What a chat knows is no secret at home when everybody who lives there is in it.
-    let is_whole_home = account.chat().is_some_and(|chat| chat.is_whole_home());
+    // What a chat knows is no secret at home when everybody who lives there is in it, and none in a group when everybody
+    // in the group is.
+    let is_everybody_here = |spot: &Spot| {
+        account.chat().is_some_and(|chat| match spot {
+            Spot::There(Audience::Home) => chat.is_whole_home(),
+            Spot::There(Audience::Circle(id)) => {
+                account.groups.get(*id).is_some_and(|group| chat.has_all(&group.people))
+            }
+            Spot::There(Audience::Private) | Spot::New(_) => false,
+        })
+    };
     let without = |secrecy: &Secrecy| {
-        let is_news = |spot: &&Spot| !(is_whole_home && **spot == Spot::HOME) && !spot.may_know(account, secrecy);
+        let is_news = |spot: &&Spot| !is_everybody_here(spot) && !spot.may_know(account, secrecy);
         to.iter().filter(is_news).collect::<Vec<_>>()
     };
     let known = without(&work.secrecy());
@@ -987,7 +971,7 @@ mod tests {
         "use_plugin",
         "save_project",
         "search_web",
-        "web_fetch",
+        "open",
         "browser_open",
         "browser_use",
         "browser_confirm",
@@ -1023,40 +1007,31 @@ mod tests {
         "ask_home",
         "ask_person",
         "bring_files",
-        "browse_files",
         "browser_look",
         "change_mail",
         "delegate",
         "delete_mail_permanently",
         "describe_data",
         "edit_file",
-        "browse_mail",
         "browser_sites",
         "find_places",
         "find_photos_and_files",
         "find_text",
         "forget",
         "hand_over",
-        "keep_mail_file",
+        "keep_file",
         "leave_out",
         "list_files",
-        "list_schedules",
         "look_at_command",
         "look_at_mail_settings",
         "look_at_plugins",
-        "look_at_projects",
         "notify",
         "open_screen",
         "open_tools",
         "preview_design",
         "query",
-        "read_chat",
-        "read_conversation",
-        "read_document",
         "read_file",
         "read_letter",
-        "read_mail",
-        "read_page",
         "remove_screen",
         "remove_skill",
         "report",

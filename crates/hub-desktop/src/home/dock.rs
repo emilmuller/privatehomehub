@@ -12,7 +12,7 @@ use gpui_kit::{
     SharedString, SpringConfig, Window, WindowId, canvas, div, point, px, size,
 };
 use hub_app::{arrange, is_arranged, on_arrangement};
-use hub_ui::{ActiveStyle, Launcher, Pose, Spring, Springs, StyledText, motion::GLIDE, open_menu, over_photo};
+use hub_ui::{ActiveStyle, AppIcon, Launcher, Pose, Spring, Springs, StyledText, motion::GLIDE, open_menu, over_photo};
 
 use super::ground;
 use crate::{
@@ -105,7 +105,7 @@ impl Fit {
 
     /// Its corners go around those of the icons.
     fn radius(self) -> Pixels {
-        (self.icon * Launcher::ROUND + AROUND).round()
+        (self.icon * AppIcon::ROUND + AROUND).round()
     }
 }
 
@@ -370,13 +370,13 @@ impl Carried {
 }
 
 impl Render for Carried {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         if self.window != window.window_handle().window_id() {
             return div();
         }
         // The pointer holds it in its middle.
         let place = self.at - point(self.pose.plate / 2., self.pose.plate / 2.);
-        let plate = Launcher::plate(self.entry.icon, self.pose.plate, cx);
+        let plate = AppIcon::new(self.entry.icon, self.pose.plate);
         div().pl(place.x.max(px(0.))).pt(place.y.max(px(0.))).child(plate)
     }
 }

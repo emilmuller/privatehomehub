@@ -8,7 +8,7 @@ use hub_pretend_mail::PretendMail;
 use crate::{
     contacts, facts,
     family::{Family, sign_in},
-    files, house, keepsakes, mail, places, posts, pretend_ai, to_do, wiki,
+    files, groups, house, keepsakes, mail, places, posts, pretend_ai, to_do, wiki,
 };
 
 // These say that a home has it, also when somebody has removed it since.
@@ -23,12 +23,13 @@ const CHANGES: &str = "has-changes";
 const ONE_SHOPPING_LIST: &str = "has-one-shopping-list";
 const CONTACTS: &str = "has-contacts";
 const FACTS: &str = "has-facts";
+const GROUP: &str = "has-a-group";
 /// Only the friends lack one. The family gets it before everything else.
 const ASSISTANT: &str = "has-an-assistant";
 
 /// For a new family, which gets all of it while it moves in.
 pub fn has_everything(data: &Path) -> anyhow::Result<()> {
-    [HOUSE, POSTS, STORY, MAIL, PLACES, KEEPSAKES, WIKI, CHANGES, ONE_SHOPPING_LIST, CONTACTS, FACTS, ASSISTANT]
+    [HOUSE, POSTS, STORY, MAIL, PLACES, KEEPSAKES, WIKI, CHANGES, ONE_SHOPPING_LIST, CONTACTS, FACTS, GROUP, ASSISTANT]
         .into_iter()
         .try_for_each(|name| Ok(fs::write(data.join(name), "")?))
 }
@@ -49,8 +50,9 @@ pub async fn bring(hub: SocketAddr, data: &Path, post: &PretendMail) -> anyhow::
     let (mail, keepsakes) = (!data.join(MAIL).exists(), lacks(data, KEEPSAKES)?);
     let (wiki, changes) = (!data.join(WIKI).exists(), !data.join(CHANGES).exists());
     let (shopping, contacts) = (lacks(data, ONE_SHOPPING_LIST)?, lacks(data, CONTACTS)?);
-    let facts = lacks(data, FACTS)?;
-    if house || posts || story || places || mail || keepsakes || wiki || changes || shopping || contacts || facts {
+    let (facts, group) = (lacks(data, FACTS)?, lacks(data, GROUP)?);
+    let is_new = [house, posts, story, places, mail, keepsakes, wiki, changes, shopping, contacts, facts, group];
+    if is_new.contains(&true) {
         let family = Family::come_home(hub).await?;
         if house {
             house::build(&family.bob).await?;
@@ -74,6 +76,9 @@ pub async fn bring(hub: SocketAddr, data: &Path, post: &PretendMail) -> anyhow::
         if facts {
             let parents = facts::save(&family).await?;
             to_do::for_a_surprise(&family.bob, parents).await?;
+        }
+        if group {
+            groups::plan_a_party(&family, data).await?;
         }
         // A real one would sort all of it, which costs money that nobody has agreed to. Mail and the wiki come when the
         // pretend one is back, or with a new family.

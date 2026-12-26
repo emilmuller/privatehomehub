@@ -47,7 +47,7 @@ fn main() {
     let font = |name: &str| -> &'static [u8] { fs::read(format!("{fonts}{name}.ttf")).unwrap().leak() };
     let letters = Lettering::new(font("Medium"), font("SemiBold")).unwrap();
     let start = Instant::now();
-    let names = labels(&map, &frame, &letters, &palette).unwrap();
+    let names = labels(&map, &frame, &letters, &palette, &[]).unwrap();
     println!("{} sights", names.sights.len());
     let names = names.picture;
     println!("names in {:?}", start.elapsed());

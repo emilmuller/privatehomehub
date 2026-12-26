@@ -8,7 +8,9 @@ use serde::Deserialize;
 use uuid::Uuid;
 
 use super::{
-    Failure, Job, Output, Place as Shared, Work, is_helper, web,
+    Failure, Job, Output, Place as Shared, Work, is_helper,
+    open::Opened,
+    web,
     whereabouts::{Place, place_or_home},
 };
 use crate::{
@@ -256,9 +258,6 @@ impl Job for CreateSchedule {
     }
 }
 
-#[derive(Deserialize, JsonSchema)]
-pub struct ListInput {}
-
 /// The model of this conversation, if that runs at home. What somebody plans there stays there as well, and all other tasks
 /// go to the model that was chosen for tasks.
 fn stays_at_home(work: &Work) -> Option<String> {
@@ -266,47 +265,36 @@ fn stays_at_home(work: &Work) -> Option<String> {
     model.filter(|name| work.account.is_at_home(name))
 }
 
-pub struct ListSchedules;
-
-impl Job for ListSchedules {
-    type Input = ListInput;
-    const NAME: &'static str = "list_schedules";
-    const ABOUT: &'static str = "Shows everything that is planned for this person, with the ids.";
-
-    fn title(_: &Self::Input) -> String {
-        "Checking the tasks".into()
-    }
-
-    async fn run(work: &Work, _: Self::Input) -> Result<Output, Failure> {
-        let zone = clock::zone(&work.account.time_zone().await?);
-        let schedules = timer::list(&work.account).await?;
-        let lines: Vec<_> = schedules
-            .iter()
-            .filter(|(schedule, _)| !schedule.is_over())
-            .map(|(schedule, _)| {
-                let when = serde_json::to_string(&schedule.when).unwrap_or_default();
-                let watches = schedule.watches.as_ref().and_then(|watch| serde_json::to_string(watch).ok());
-                let next = schedule.next_at.map_or("never".into(), |at| clock::written(at, &zone));
-                let paused = if schedule.enabled { "" } else { ", paused" };
-                let problem = schedule.problem.as_ref().map(|problem| format!(", problem: {problem}"));
-                let words = match schedule.words.as_str() {
-                    "" => String::new(),
-                    words => format!("\n  In their words: “{words}”"),
-                };
-                format!(
-                    "{} “{}”{paused}: {when}{}, next: {next}{}{words}\n  {}",
-                    schedule.id,
-                    schedule.title,
-                    watches.map(|watches| format!(" when changed: {watches}")).unwrap_or_default(),
-                    problem.unwrap_or_default(),
-                    schedule.instructions,
-                )
-            })
-            .collect();
-        let text = if lines.is_empty() { "Nothing is planned.".into() } else { lines.join("\n") };
-        let secrecy = schedules.into_iter().fold(Secrecy::Open, |all, (_, secrecy)| all.and(secrecy));
-        Ok(Output::new(text, secrecy))
-    }
+/// Everything that is planned for this person, with the ids.
+pub(super) async fn list(work: &Work) -> Result<Opened, Failure> {
+    let zone = clock::zone(&work.account.time_zone().await?);
+    let schedules = timer::list(&work.account).await?;
+    let lines: Vec<_> = schedules
+        .iter()
+        .filter(|(schedule, _)| !schedule.is_over())
+        .map(|(schedule, _)| {
+            let when = serde_json::to_string(&schedule.when).unwrap_or_default();
+            let watches = schedule.watches.as_ref().and_then(|watch| serde_json::to_string(watch).ok());
+            let next = schedule.next_at.map_or("never".into(), |at| clock::written(at, &zone));
+            let paused = if schedule.enabled { "" } else { ", paused" };
+            let problem = schedule.problem.as_ref().map(|problem| format!(", problem: {problem}"));
+            let words = match schedule.words.as_str() {
+                "" => String::new(),
+                words => format!("\n  In their words: “{words}”"),
+            };
+            format!(
+                "{} “{}”{paused}: {when}{}, next: {next}{}{words}\n  {}",
+                schedule.id,
+                schedule.title,
+                watches.map(|watches| format!(" when changed: {watches}")).unwrap_or_default(),
+                problem.unwrap_or_default(),
+                schedule.instructions,
+            )
+        })
+        .collect();
+    let text = if lines.is_empty() { "Nothing is planned.".into() } else { lines.join("\n") };
+    let secrecy = schedules.into_iter().fold(Secrecy::Open, |all, (_, secrecy)| all.and(secrecy));
+    Ok(Opened::new(text, secrecy))
 }
 
 #[derive(Deserialize, JsonSchema)]

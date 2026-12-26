@@ -109,8 +109,8 @@ fn sign_of(today: &Entity<Today>, notice: &Notice, cx: &App) -> Div {
         .justify_center()
         .rounded_full()
         .bg(light)
-        .invisible()
-        .group_hover(group_of(notice), |this| this.visible())
+        .opacity(0.)
+        .group_hover(group_of(notice), |this| this.opacity(1.))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(move |_, window, cx| {
             cx.stop_propagation();

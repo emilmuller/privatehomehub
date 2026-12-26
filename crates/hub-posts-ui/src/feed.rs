@@ -16,15 +16,15 @@ use gpui_kit::{
 use hub_app::{DraggedFiles, Loaded, every_minute, go_to_and, keep_in};
 use hub_client::{Source, protocol::Post};
 use hub_ui::{
-    ActiveStyle, Card, Icon, Notice, StyledText, Tone, Toolbar, high, motion::Rise, page_width, progress_ring, screen,
-    smooth, wide, with_bar,
+    ActiveStyle, AppIcon, Card, Icon, Notice, PAGE_EDGE, StyledText, Tone, Toolbar, high, motion::Rise, progress_ring,
+    screen, smooth, with_bar,
 };
 use uuid::Uuid;
 
 use crate::{
     POSTS, SIGN,
     card::{PostCard, WriteAgain},
-    composer::{Composer, NARROW, Wrote},
+    composer::{Composer, Wrote},
     newest::Newest,
     outbox::Outbox,
 };
@@ -300,7 +300,7 @@ impl Feed {
             .w_full()
             .flex()
             .justify_center()
-            .px(px(if page_width(window, cx) < wide(NARROW) { 12. } else { 24. }))
+            .px(PAGE_EDGE)
             .child(div().w_full().max_w(WIDTH).child(inside))
             .into_any_element()
     }
@@ -334,7 +334,7 @@ impl Feed {
             .gap(px(6.))
             .pt(px(64.))
             .pb(px(48.))
-            .child(SIGN.size(px(64.)).mb(px(10.)))
+            .child(div().mb(px(10.)).child(AppIcon::new(SIGN, px(64.))))
             .child(div().text_subtitle(&style).child("No posts yet"))
             .child(
                 div()

@@ -16,14 +16,16 @@ use hub_chat_ui::{
     written::Writings,
 };
 use hub_client::{OldChat, OldMessage, protocol::chats::OLD_CHATS};
-use hub_ui::{ActiveStyle, Avatar, Button, Icon, Notice, StyledText, Sure, Tone, Toolbar, progress_ring, pt, screen};
+use hub_ui::{
+    ActiveStyle, Avatar, Button, Icon, Notice, StyledText, Sure, Tone, Toolbar, emoji_face, messages, progress_ring,
+    pt, screen,
+};
 use jiff::{ZonedDateTime, civil::Date, tz::TimeZone};
 use uuid::Uuid;
 
 use crate::{
     MESSAGES,
     conversation::{FACE, aside},
-    faces::emblem,
     rows::{SAME_BREATH, first_name, is_only_emoji, is_same_day},
     sent::Files,
 };
@@ -69,7 +71,7 @@ impl OldChats {
 
 pub fn old_face(chat: &OldChat, size: Pixels) -> AnyElement {
     match chat.is_group {
-        true => emblem("💬", &chat.title, size),
+        true => emoji_face("💬", &chat.title, size),
         false => Avatar::new(chat.title.clone()).size(size).into_any_element(),
     }
 }
@@ -295,6 +297,7 @@ impl OldTalk {
         } else {
             let room = self.room;
             let files = self.files.update(cx, |files, cx| files.of(&message.files, id, side, room, window, cx));
+            self.writings.hug(bubble::room_for_words(room, &style));
             let words = (!message.text.trim().is_empty())
                 .then(|| self.writings.draw(id, &message.text, ink, side == Side::Mine, cx))
                 .map(|words| div().px(bubble::BESIDE).py(px(8.)).child(words));
@@ -450,14 +453,14 @@ impl Render for OldTalk {
                 .justify_center()
                 .child(progress_ring("opening-old", px(30.), cx))
                 .into_any_element(),
-            false => MessageScroller::new("old-messages", self.scroller.clone(), move |index, window, cx| {
-                this.update(cx, |this, cx| this.row(index, window, cx))
-            })
-            .with_row_style(StyleRefinement::default().pb(px(0.)).px(px(0.)))
-            .with_jump_button_label("Go to the end")
-            .with_jump_button_style(hub_chat_ui::look::jump(&cx.style()))
-            .size_full()
-            .into_any_element(),
+            false => {
+                let shown = MessageScroller::new("old-messages", self.scroller.clone(), move |index, window, cx| {
+                    this.update(cx, |this, cx| this.row(index, window, cx))
+                })
+                .with_row_style(StyleRefinement::default().pb(px(0.)).px(px(0.)))
+                .with_jump_button_label("Go to the end");
+                messages("all", &self.scroller, shown, hub_chat_ui::look::jump(&cx.style())).into_any_element()
+            }
         };
         let body = div()
             .size_full()

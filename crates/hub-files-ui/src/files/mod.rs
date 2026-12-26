@@ -72,6 +72,12 @@ pub const FILES: Section = Section::new("files", "Files", Icon::Folder, |window,
 
 const SIZE: (f32, f32) = (1100., 740.);
 
+/// Opens the files of a group, or of whoever else can see them.
+pub fn show_files(space: Audience, cx: &mut App) {
+    let place = thing_at(Where::Top(space), cx);
+    show(place, cx);
+}
+
 /// A place in the files, for a window or a tab.
 fn thing(place: &str, cx: &mut App) -> Option<Thing> {
     Where::from_key(place).map(|place| thing_at(place, cx))
@@ -145,8 +151,6 @@ pub struct Explorer {
     unnamed: Option<Uuid>,
     renaming: Option<Renaming>,
     lasso: Option<Lasso<Uuid>>,
-    /// Whether the last press was on something.
-    on_item: bool,
     /// The letters somebody types to get to a file.
     letters: (String, Instant),
     /// The path while somebody types it.
@@ -224,7 +228,6 @@ impl Explorer {
             unnamed: None,
             renaming: None,
             lasso: None,
-            on_item: false,
             letters: (String::new(), Instant::now()),
             typing: None,
             opening: None,
@@ -717,7 +720,7 @@ impl Render for Explorer {
             .id("files")
             .relative()
             .size_full()
-            .on_mouse_down(MouseButton::Left, cx.listener(Self::press_on_nothing))
+            .on_background_mouse_down(cx.listener(Self::press_on_nothing))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(|this, event: &MouseDownEvent, window, cx| {

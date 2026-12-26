@@ -13,7 +13,7 @@ use std::{
 
 use hub_crypto::account::AccountKey;
 use hub_protocol::{
-    Changed,
+    Changed, Circle,
     ai::ChatAnswer,
     chats::{ARCHIVE, CHATS, CONTACTS, ChatOptions, POSITIONS, SIGNALS, Sealed, SealedSignal, Writing},
     homes::HOMES,
@@ -91,6 +91,8 @@ struct Inner<P> {
 #[derive(Default)]
 struct News {
     contacts: bool,
+    /// The groups at home that this person is in, or who is in them.
+    groups: bool,
     chats: bool,
     /// How the person wants to have their chats, for their other devices.
     options: HashMap<Uuid, ChatOptions>,
@@ -109,7 +111,8 @@ struct News {
 impl News {
     /// Everything has to be looked at again.
     fn everything(&mut self) {
-        (self.contacts, self.chats, self.positions, self.here, self.signals) = (true, true, true, true, true);
+        (self.contacts, self.groups, self.chats) = (true, true, true);
+        (self.positions, self.here, self.signals) = (true, true, true);
     }
 }
 
@@ -122,6 +125,8 @@ impl<P: Post> Messenger<P> {
     pub fn open(post: P, file: &Path, me: Address, device: Uuid, account_key: &AccountKey) -> Result<Self, Error> {
         let mut core = Core::open(file, me, device, account_key)?;
         let view = watch::Sender::new(core.view(false));
+        let news =
+            News { contacts: true, groups: true, chats: true, positions: true, signals: true, ..News::default() };
         Ok(Self(Arc::new(Inner {
             post,
             me,
@@ -140,7 +145,7 @@ impl<P: Post> Messenger<P> {
             next_end: Mutex::default(),
             signalling: tokio::sync::Mutex::new(()),
             wake: Notify::new(),
-            news: Mutex::new(News { contacts: true, chats: true, positions: true, signals: true, ..News::default() }),
+            news: Mutex::new(news),
         })))
     }
 
@@ -245,6 +250,13 @@ impl<P: Post> Messenger<P> {
         // The others should see it before anything is said in it.
         lock(&self.0.news).chats = true;
         self.act(|core| core.start(kind, title, emoji, others, with_ai))
+    }
+
+    /// Starts the chat of a group at home and returns its id, also if there is one already. `guests` are people of other
+    /// homes, whom only the chat knows. For two people who were only chosen for something, it is the chat they have anyway.
+    pub fn start_group(&self, group: &Circle, emoji: &str, guests: &[Address], with_ai: bool) -> Result<Uuid, Error> {
+        lock(&self.0.news).chats = true;
+        self.act(|core| core.start_group(group, emoji, guests, with_ai))
     }
 
     pub fn say(&self, chat: Uuid, content: impl Into<Content>) -> Result<Uuid, Error> {
@@ -408,12 +420,15 @@ impl<P: Post> Messenger<P> {
             let mut news = lock(&self.0.news);
             news.chats |= changed.concerns(&[CHATS, "devices"]);
             news.contacts |= changed.concerns(PEOPLE);
+            // Whoever comes into a group or leaves it hears that everything has changed.
+            news.groups |= changed.topics.is_none();
             news.archive |= changed.concerns(&[ARCHIVE]);
             news.positions |= changed.concerns(&[POSITIONS]);
             news.signals |= changed.concerns(&[SIGNALS]);
             // The hub may have started again, and it writes no position down.
             news.here |= changed.topics.is_none();
-            if news.chats || news.contacts || news.archive || news.positions || news.here || news.signals {
+            if news.chats || news.contacts || news.groups || news.archive || news.positions || news.here || news.signals
+            {
                 self.0.wake.notify_one();
             }
         }
@@ -471,8 +486,13 @@ impl<P: Post> Messenger<P> {
                     failures = 0;
                     self.set_online(true);
                     let over = self.until_next_end();
+                    let turn = lock(&self.0.core).until_my_turn();
                     tokio::select! {
                         () = self.0.wake.notified() => {}
+                        // Nobody else has told a chat what is new about its group.
+                        () = tokio::time::sleep(turn.unwrap_or_default()), if turn.is_some() => {
+                            lock(&self.0.news).groups = true;
+                        }
                         // Nobody else says when the time of a share is up.
                         () = tokio::time::sleep(over) => self.show(&mut lock(&self.0.core)),
                     }
@@ -502,13 +522,17 @@ impl<P: Post> Messenger<P> {
     }
 
     async fn round(&self) -> Result<(), PostError> {
-        let News { contacts, mut chats, archive, options, positions, here, ended, signals } =
+        let News { contacts, groups, mut chats, archive, options, positions, here, ended, signals } =
             std::mem::take(&mut *lock(&self.0.news));
         // First, because somebody may be waiting for an answer.
         let early = if signals { or_without(self.fetch_signals().await)? } else { Vec::new() };
         chats |= !early.is_empty();
         if contacts {
             self.fetch_contacts().await?;
+        }
+        if groups {
+            self.fetch_groups().await?;
+            chats |= self.start_chats_of_groups();
         }
         // What the hub says about the chats has to have it already.
         for (chat, options) in options {
@@ -526,6 +550,10 @@ impl<P: Post> Messenger<P> {
             for chat in ids {
                 self.catch_up(chat).await?;
             }
+        }
+        // Somebody told a chat about its group before this device heard of it.
+        if lock(&self.0.core).is_behind_groups() {
+            self.fetch_groups().await?;
         }
         self.pass_on(early);
         self.work_off().await?;
@@ -562,7 +590,7 @@ impl<P: Post> Messenger<P> {
         if positions || chats || contacts || archive {
             or_without(self.fetch_positions().await)?;
         }
-        if chats || contacts {
+        if chats || contacts || groups {
             self.tidy().await?;
         }
         self.put_away().await
@@ -618,6 +646,29 @@ impl<P: Post> Messenger<P> {
         internal(core.set_contacts(contacts))?;
         self.show(&mut core);
         Ok(())
+    }
+
+    async fn fetch_groups(&self) -> Result<(), PostError> {
+        let groups = self.0.post.groups().await?;
+        let mut core = lock(&self.0.core);
+        internal(core.set_groups(groups))?;
+        self.show(&mut core);
+        Ok(())
+    }
+
+    /// Answers whether there were any to start.
+    fn start_chats_of_groups(&self) -> bool {
+        let mut core = lock(&self.0.core);
+        let groups = core.groups_without_chat();
+        for group in &groups {
+            if let Err(error) = core.start_group(group, "", &[], true) {
+                tracing::warn!("The chat of a group cannot be started: {error}");
+            }
+        }
+        if !groups.is_empty() {
+            self.show(&mut core);
+        }
+        !groups.is_empty()
     }
 
     async fn fetch_chats(&self) -> Result<(), PostError> {

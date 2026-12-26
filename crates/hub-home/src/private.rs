@@ -89,7 +89,7 @@ impl PrivateHomes {
         let restore_points = RestorePoints::new(admin.clone(), its, &self.live, To::User(user));
         restore_points.clean_up().await?;
         let home = Home::open(database.pool(), &restore_points, &self.live, To::User(user)).await?;
-        let audience = if self.circles.is_there(user) { Audience::Circle(user) } else { Audience::Private };
+        let audience = if self.circles.is_known(user) { Audience::Circle(user) } else { Audience::Private };
         for furnish in self.furnish.iter() {
             // The feature tries again when somebody uses it. Until then the rest of the database is still good.
             if let Err(error) = furnish(home.clone(), audience).await {

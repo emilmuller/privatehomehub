@@ -131,7 +131,7 @@ fn days(known: &Known, now: &ZonedDateTime, high_left: Pixels, inside: Pixels, c
         let more = tile_more(found.len() - shown);
         let name = (date != now.date()).then(|| {
             let name = tile_name(words::day(date, now.date()), more, cx).id(SharedString::from(format!("{date}")));
-            name.on_click(move |_, _, cx| {
+            name.hover(|this| this.opacity(0.8)).on_click(move |_, _, cx| {
                 cx.stop_propagation();
                 show_day(date, cx);
             })

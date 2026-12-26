@@ -52,6 +52,8 @@ pub struct Room {
     pub others: Vec<OtherAi>,
     /// Whether everybody with an account at home is in it. Then nothing said there is a secret at home.
     pub is_whole_home: bool,
+    /// The group at home whose chat it is. The AI gets to what the group has, as long as nobody else is in the chat.
+    pub group: Option<Uuid>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -200,6 +202,17 @@ impl Chat {
 
     pub fn has_guests(&self) -> bool {
         self.has_guests
+    }
+
+    /// See [`Room::group`].
+    pub fn group(&self) -> Option<Uuid> {
+        self.room().group.filter(|_| !self.has_guests)
+    }
+
+    /// Whether all of these people are here.
+    pub fn has_all(&self, people: &[Uuid]) -> bool {
+        let here = self.people();
+        people.iter().all(|person| here.contains(&Some(*person)))
     }
 
     /// The way people read about it.
@@ -518,6 +531,10 @@ async fn should_speak(account: &Account, chat: &Chat, said: &[Said]) -> anyhow::
     let recent = lines(&recent, &format!("{name} (the AI)"), &clock::zone(&account.time_zone().await?));
     let data = match chat.has_guests {
         true => "It knows only what was said here.",
+        false if !account.groups.all().is_empty() => {
+            "It has the shared data of the family and of the group that this chat belongs to: calendars, people, \
+             birthdays, photos, files, lists and more."
+        }
         false => "It has the family's shared data: calendar, people, birthdays, photos, files, lists and more.",
     };
     let others = if chat.room().others.is_empty() { "" } else { AFTER_OTHERS };

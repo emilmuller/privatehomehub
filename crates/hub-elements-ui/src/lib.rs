@@ -23,6 +23,7 @@ mod drawing;
 mod figures;
 mod form;
 mod gallery;
+mod hug;
 mod items;
 mod larger;
 pub mod links;

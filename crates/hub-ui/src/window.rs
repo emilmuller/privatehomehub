@@ -400,7 +400,7 @@ impl RenderOnce for TitleBar {
                     .window_control_area(WindowControlArea::Drag)
                     // Windows moves the window by itself. The others want to be asked.
                     .when(!cfg!(target_os = "windows"), |this| {
-                        this.on_mouse_down(MouseButton::Left, |event, window, _| {
+                        this.on_background_mouse_down(|event, window, _| {
                             if event.click_count == 2 {
                                 window.titlebar_double_click();
                             } else {
