@@ -1,20 +1,24 @@
 //! Questions and forms. Each is a small window of its own, so it can be moved away from what it is about, and it is as
 //! high as what is in it.
 
-use std::{cell::Cell, collections::HashMap, rc::Rc};
+use std::{
+    cell::Cell,
+    collections::{HashMap, HashSet},
+    rc::Rc,
+};
 
 use gpui_kit::component::{ActiveTheme as _, WindowExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyView, AnyWindowHandle, App, Bounds, Context, FocusHandle, Global, KeyBinding, Pixels, Point, Role, SharedString,
-    Size, TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowKind, WindowOptions, actions, canvas, div,
-    point, px, size,
+    AnyElement, AnyView, AnyWindowHandle, App, Bounds, Context, FocusHandle, Global, KeyBinding, Pixels, Point, Pose,
+    Role, SharedString, Size, TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowId, WindowKind,
+    WindowOptions, actions, canvas, deferred, div, point, posed, px, size,
 };
 
 use crate::{
     ActiveStyle, Button, Kind, Scrolls, Style, StyledText, Tick, cancel, choose::menu_layer, frame::drag_area,
-    glide::glides, ground::ground, smooth::take_to_come, style::Follows, style::wide, window::close_button,
-    window_options,
+    glide::glides, ground::ground, motion::DIMS, smooth::take_to_come, style::Follows, style::wide,
+    window::close_button, window_options,
 };
 
 actions!(dialog, [CloseDialog]);
@@ -61,6 +65,60 @@ impl Global for Heights {}
 struct Open(Vec<AnyWindowHandle>, HashMap<SharedString, AnyWindowHandle>);
 
 impl Global for Open {}
+
+/// The windows that close as soon as somebody goes to another one.
+#[derive(Default)]
+struct Passing(HashSet<WindowId>);
+
+impl Global for Passing {}
+
+/// Says that this window closes as soon as somebody goes to another one, such as the search. What it opens then stands
+/// by itself. On Windows, a dialog closes together with the window that it belongs to.
+pub fn closes_by_itself(window: &Window, cx: &mut App) {
+    let open: Vec<_> = cx.windows().iter().map(|window| window.window_id()).collect();
+    let passing = &mut cx.default_global::<Passing>().0;
+    passing.retain(|window| open.contains(window));
+    passing.insert(window.window_handle().window_id());
+}
+
+/// How many dialogs each window waits for.
+#[derive(Default)]
+struct Waiting(HashMap<WindowId, usize>);
+
+impl Global for Waiting {}
+
+/// Makes a window wait for this dialog until that is closed.
+fn holds_up(window: AnyWindowHandle, cx: &mut Context<DialogWindow>) {
+    // The window may be the one that something is being done to.
+    let draw = move |cx: &mut App| cx.defer(move |cx| drop(window.update(cx, |_, window, _| window.refresh())));
+    *cx.default_global::<Waiting>().0.entry(window.window_id()).or_default() += 1;
+    draw(cx);
+    cx.on_release(move |_, cx| {
+        let waiting = &mut cx.default_global::<Waiting>().0;
+        if let Some(dialogs) = waiting.get_mut(&window.window_id()) {
+            *dialogs -= 1;
+            if *dialogs == 0 {
+                waiting.remove(&window.window_id());
+            }
+        }
+        draw(cx);
+    })
+    .detach();
+}
+
+/// Makes a window darker while it waits for a dialog, so that everybody sees where the answer is wanted.
+pub(crate) fn waiting_veil(window: &Window, cx: &App) -> Option<AnyElement> {
+    /// As much as on a Mac.
+    const DARK: f32 = 0.2;
+    let waits = cx.try_global::<Waiting>()?.0.contains_key(&window.window_handle().window_id());
+    let veil = waits.then(|| {
+        let veil = div().size_full().bg(gpui_kit::black().opacity(DARK));
+        posed("veil", veil).comes(Pose::AWAY, DIMS).goes(Pose::AWAY, DIMS)
+    });
+    // This one stays, so that the veil has something to leave from.
+    let place = div().id("waiting").absolute().inset_0().children(veil);
+    Some(deferred(place).with_priority(3).into_any_element())
+}
 
 /// Opens a dialog. The window it belongs to waits until it is closed.
 ///
@@ -128,8 +186,10 @@ fn open<A: Into<Asked>>(
     cx: &mut App,
 ) {
     let width = wide(width.into());
+    let is_passing = |all: &Passing| all.0.contains(&window.window_handle().window_id());
     let kind = match look {
         Look::Beside => WindowKind::Floating,
+        _ if cx.try_global().is_some_and(is_passing) => WindowKind::Floating,
         Look::Dialog | Look::Question => WindowKind::Dialog,
     };
     // The first time nobody knows how high it will be, so it leaves room to grow.
@@ -156,6 +216,7 @@ fn open<A: Into<Asked>>(
         origin.x = origin.x.min(screen.right() - width).max(screen.left());
         origin.y = origin.y.min(screen.bottom() - height).max(screen.top());
     }
+    let behind = (kind == WindowKind::Dialog).then(|| window.window_handle());
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds { origin, size: whole })),
         titlebar: Some(TitlebarOptions {
@@ -175,7 +236,12 @@ fn open<A: Into<Asked>>(
     };
     let opening = gpui_kit::open_window(options, cx, move |window, cx| {
         let Asked { view, focus } = make(window, cx).into();
-        cx.new(|cx| DialogWindow::new(title, look, view, focus, window, cx))
+        cx.new(|cx| {
+            if let Some(behind) = behind {
+                holds_up(behind, cx);
+            }
+            DialogWindow::new(title, look, view, focus, window, cx)
+        })
     });
     cx.spawn(async move |cx| match opening.await {
         Ok((handle, _)) => cx.update(|cx| cx.default_global::<Open>().0.push(handle)),

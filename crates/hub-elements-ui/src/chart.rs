@@ -1,16 +1,19 @@
 //! Charts: lines, bars, and parts of a whole.
 
-use std::{f32::consts::TAU, time::Duration};
+use std::f32::consts::TAU;
 
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt, AnyElement, Bounds, Corners, FontWeight, Hsla, PathBuilder, Pixels, Point, SharedString,
-    TextAlign, TextRun, Window, canvas, div, fill, font, linear_color_stop, linear_gradient, point, px, relative, size,
+    AnimationExt, AnyElement, Bounds, Corners, FontWeight, Hsla, PathBuilder, Pixels, Point, SharedString, TextAlign,
+    TextRun, Window, canvas, div, fill, font, linear_color_stop, linear_gradient, point, px, relative, size,
 };
 use hub_client::protocol::screens::{ChartKind, Label, Series};
 use hub_design::{number, slopes, steps};
-use hub_ui::{Style, StyledText, motion::settle};
+use hub_ui::{
+    Style, StyledText,
+    motion::{Moves as _, USUAL},
+};
 
 use crate::paint;
 
@@ -88,7 +91,7 @@ fn plot(
     let (drawn, base) = (lines.clone(), height_of(0.));
     let marks = div().absolute().inset_0().with_animation(
         SharedString::from(format!("{path} grows")),
-        Animation::new(Duration::from_millis(520)).with_easing(settle),
+        USUAL.animation(),
         move |this, grown| {
             let lines = drawn.clone();
             this.child(
@@ -353,7 +356,7 @@ fn donut(path: &str, labels: &[Label], lines: &[Line], unit: Option<&str>, style
         .collect();
     let ring = div().relative().flex_none().size(px(168.)).with_animation(
         SharedString::from(format!("{path} turns")),
-        Animation::new(Duration::from_millis(620)).with_easing(settle),
+        USUAL.animation(),
         move |this, grown| {
             let slices = slices.clone();
             this.child(

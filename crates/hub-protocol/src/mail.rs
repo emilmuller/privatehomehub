@@ -148,7 +148,7 @@ pub struct Folder {
 pub struct Label {
     pub id: Uuid,
     pub name: String,
-    /// As `#3f7ae0`.
+    /// As `#0088FF`, best one of [`COLORS`](crate::colors::COLORS).
     pub color: String,
     /// Conversations with something new.
     pub unread: u32,
@@ -398,6 +398,9 @@ pub struct NewMail {
     pub beginning: String,
     pub kind: Kind,
     pub unread: bool,
+    /// The assistant handles it, and decides whether the person hears of it.
+    #[serde(default)]
+    pub is_handled: bool,
     /// The code in it to sign in somewhere, if it came just now. Somebody waits for it then.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code: Option<String>,

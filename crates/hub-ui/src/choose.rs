@@ -8,10 +8,12 @@ use std::{
 
 use crate::{
     ActiveStyle, Avatar, Button, Icon, OnGlass, Scrolls, Sign, Style, StyledText,
+    dialog::waiting_veil,
     focus::KeyboardFocus,
     glass::glass,
     in_front::{MARGIN, leaves},
-    motion::{GLIDE, Leaving, Opens, blend},
+    knob::{Holds as _, held, knob},
+    motion::{Appears, Opener, TINT},
     on_desktop::is_on_desktop,
     on_photo::off_photo,
     page_width, region,
@@ -24,10 +26,10 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Selectable, Sizable};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnimationExt, AnyElement, App, BorderStyle, Bounds, ClickEvent, Context, Div, ElementId, Entity, EntityId,
-    Font, FontWeight, Global, Hitbox, HitboxBehavior, Hsla, Keystroke, Modifiers, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, Role, ScrollHandle, SharedString, SpringAnimation,
-    TextRun, Toggled, WeakEntity, Window, WindowId, anchored, canvas, div, outline, point, px,
+    Anchor, AnyElement, App, BorderStyle, Bounds, ClickEvent, Context, Div, ElementId, Entity, EntityId, Font,
+    FontWeight, Global, Hitbox, HitboxBehavior, Hsla, Keystroke, Modifiers, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, Pose, Role, ScrollHandle, SharedString, TextRun,
+    Toggled, WeakEntity, Window, WindowId, anchored, canvas, div, outline, point, posed, px, size,
 };
 use uuid::Uuid;
 
@@ -52,7 +54,16 @@ pub fn flyout<E: IntoElement>(
     _: &App,
 ) -> Popover {
     Popover::new(id).trigger(trigger).anchor(anchor).appearance(false).content(move |_, window, cx| {
-        off_photo(cx, |cx| floats().p(px(14.)).child(content(window, cx)).opens(goes_up(anchor)))
+        let opener = *window.use_keyed_state("opener", cx, |window, _| Opener::clicked(window)).read(cx);
+        let across = match anchor {
+            Anchor::TopLeft | Anchor::LeftCenter | Anchor::BottomLeft => 0.,
+            Anchor::TopRight | Anchor::RightCenter | Anchor::BottomRight => 1.,
+            _ => 0.5,
+        };
+        off_photo(cx, |cx| {
+            let opener = opener.or_beside(point(across, if goes_up(anchor) { 1. } else { 0. }));
+            floats().p(px(14.)).child(content(window, cx)).pops_out_of(opener, "popover")
+        })
     })
 }
 
@@ -329,6 +340,10 @@ pub struct Menu {
 }
 
 impl Menu {
+    pub(crate) fn id(&self) -> &ElementId {
+        &self.id
+    }
+
     pub(crate) fn is_quiet(&self) -> bool {
         self.is_quiet
     }
@@ -493,7 +508,7 @@ pub fn menu_at(
     window: &Window,
     cx: &App,
 ) -> AnyElement {
-    list_at(&Place::At(place), options, &Stand::default(), Stage::Open(0), on_pick, on_close, window, cx)
+    list_at(&Place::At(place), options, &Stand::default(), 0, Stage::Open, on_pick, on_close, window, cx)
 }
 
 #[derive(Clone, Copy)]
@@ -586,19 +601,21 @@ const MANY: usize = 25;
 
 /// The small words under an option go on in the next line from here, so that a menu never gets wide.
 const WIDEST: Pixels = px(320.);
+/// With only short words in it, a menu would be too small to hit.
+const LEAST: Pixels = px(120.);
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Stage {
-    /// It counts the menus of the window, so that each one comes out of what opened it, also right after another one.
-    Open(usize),
-    /// So much of it is left.
-    Leaving(f32),
+    Open,
+    /// Somebody has picked something. It says so for a moment, and nothing in it can be clicked any more.
+    Picked,
 }
 
 fn list_at(
     place: &Place,
     options: &[Picked],
     stand: &Stand,
+    turn: usize,
     stage: Stage,
     on_pick: impl Fn(usize, &mut Window, &mut App) + 'static,
     on_close: impl Fn(&mut Window, &mut App) + 'static,
@@ -607,7 +624,7 @@ fn list_at(
 ) -> AnyElement {
     let style = cx.style();
     let Stand { at, selected, search, scroll } = stand;
-    let (on_pick, on_close) = (Rc::new(on_pick), Rc::new(on_close));
+    let on_pick = Rc::new(on_pick);
     let found = stand.found(options);
     // The headings and lines are for the whole list.
     let is_whole = found.len() == options.len();
@@ -615,7 +632,7 @@ fn list_at(
     let has_checks = selected.is_some() || options.iter().any(|option| option.chosen);
     let rows = found.into_iter().map(|index| {
         let option = &options[index];
-        let (on_pick, on_close) = (on_pick.clone(), on_close.clone());
+        let on_pick = on_pick.clone();
         // There is nothing above the first one to part it from.
         let is_parted = index > 0 && option.divided && is_whole;
         let has_heading = option.heading.is_some() && is_whole;
@@ -628,10 +645,7 @@ fn list_at(
         let is_parted_here = is_parted && !has_heading;
         let row = menu_row(("option", index), option, is_here, has_checks, is_picked, is_parted_here, &style)
             .on_hover(move |is_over, window, cx| point_at(index, *is_over, window, cx))
-            .on_click(move |_, window, cx| {
-                on_close(window, cx);
-                on_pick(index, window, cx);
-            });
+            .on_click(move |_, window, cx| on_pick(index, window, cx));
         let heading = option.heading.clone().filter(|_| is_whole).map(|heading| {
             div()
                 .px(px(11.))
@@ -645,15 +659,16 @@ fn list_at(
         });
         div().flex().flex_col().flex_none().children(heading).child(row)
     });
+    // As wide as its words, and a list of choices at least as wide as the field that it belongs to.
     let width = match place {
-        Place::By { target, wide: true, .. } => target.size.width.max(px(200.)),
-        _ => px(210.),
+        Place::By { target, wide: true, .. } => target.size.width.max(LEAST),
+        _ => LEAST,
     };
     let has_notes = options.iter().any(|option| option.note.is_some());
-    let up = matches!(place, Place::By { anchor, .. } if goes_up(*anchor));
-    let turn = if let Stage::Open(turn) = stage { turn } else { 0 };
     let search = search.as_ref().map(|search| search_line(search, &style));
-    let has_room = place.has_room(options, if search.is_some() { WIDEST.max(width) } else { width }, window);
+    // Nobody knows yet how wide the words are.
+    let about = if search.is_some() { WIDEST } else { px(210.) };
+    let has_room = place.has_room(options, about.max(width), window);
     let list = floats().id(("menu-at", turn)).role(Role::Menu).map(|this| {
         let list = div()
             .id("options")
@@ -677,11 +692,11 @@ fn list_at(
         }
     });
     let list = match stage {
-        Stage::Open(_) => {
-            list.occlude().on_mouse_down_out(move |_, window, cx| on_close(window, cx)).opens(up).into_any_element()
-        }
-        Stage::Leaving(left) => list.opacity(left).into_any_element(),
+        Stage::Open => list.occlude().on_mouse_down_out(move |_, window, cx| on_close(window, cx)),
+        Stage::Picked => list,
     };
+    // Each one leaves by itself, also when another one opens right after it.
+    let list = list.fades_out(("menu", turn));
     let at = match *place {
         Place::At(place) => anchored().position(place),
         Place::By { target, anchor, .. } => {
@@ -744,21 +759,53 @@ impl OpenMenu {
 #[derive(Default)]
 struct OpenMenus {
     open: HashMap<WindowId, OpenMenu>,
-    /// The last one of a window, on its way out.
-    leaving: HashMap<WindowId, (OpenMenu, Leaving)>,
+    /// The last one of a window in which somebody picked something, and when.
+    picked: HashMap<WindowId, (OpenMenu, Instant)>,
     /// Which one a click elsewhere closed last.
     closed: Option<(EntityId, Instant)>,
     turns: usize,
 }
 
 impl OpenMenus {
-    /// Closes the menu of a window, and hands out what it does when something is picked.
-    fn close(&mut self, id: WindowId) -> Option<OnPick> {
-        let menu = self.open.remove(&id)?;
-        let on_pick = menu.on_pick.clone();
-        self.leaving.insert(id, (menu, Leaving::now()));
-        Some(on_pick)
+    fn close(&mut self, id: WindowId) {
+        self.open.remove(&id);
+        self.picked.remove(&id);
     }
+}
+
+/// The row that somebody picks goes out and on again before the menu goes, so that everybody sees that it took it. What it
+/// does begins at once.
+const GOES_OUT: Duration = Duration::from_millis(30);
+const COMES_ON: Duration = Duration::from_millis(180);
+const GOES: Duration = Duration::from_millis(310);
+
+/// Does what the menu of a window has at this place.
+fn pick(index: usize, window: &mut Window, cx: &mut App) {
+    let id = window.window_handle().window_id();
+    let is_still = cx.reduce_motion();
+    let menus = cx.default_global::<OpenMenus>();
+    let Some(mut menu) = menus.open.remove(&id) else { return };
+    let on_pick = menu.on_pick.clone();
+    menu.stand.at = Some(index);
+    let turn = menu.turn;
+    if !is_still {
+        menus.picked.insert(id, (menu, Instant::now()));
+        let blinks = window.spawn(cx, async move |cx| {
+            for wait in [GOES_OUT, COMES_ON - GOES_OUT, GOES - COMES_ON] {
+                cx.background_executor().timer(wait).await;
+                let _ = cx.update(|window, _| window.refresh());
+            }
+            let _ = cx.update(|_, cx| {
+                let picked = &mut cx.default_global::<OpenMenus>().picked;
+                if picked.get(&id).is_some_and(|(menu, _)| menu.turn == turn) {
+                    picked.remove(&id);
+                }
+            });
+        });
+        blinks.detach();
+    }
+    window.refresh();
+    on_pick(index, window, cx);
 }
 
 impl Global for OpenMenus {}
@@ -807,6 +854,11 @@ impl<E: InteractiveElement> RightClickMenu for E {}
 
 fn put_up(menu: OpenMenu, window: &mut Window, cx: &mut App) {
     if !menu.options.is_empty() {
+        if is_on_desktop(window, cx) {
+            // A click doesn't make such a window active. Without that, the menu has no keys, and it stays open when
+            // somebody clicks beside it.
+            window.activate_window();
+        }
         let id = window.window_handle().window_id();
         let menus = cx.default_global::<OpenMenus>();
         menus.turns += 1;
@@ -842,12 +894,10 @@ pub(crate) fn init(cx: &mut App) {
             "up" => go(at.filter(|at| *at > 0).map_or(last, |at| at - 1), cx),
             "home" => go(0, cx),
             "end" => go(last, cx),
-            "escape" => drop(cx.global_mut::<OpenMenus>().close(id)),
+            "escape" => cx.global_mut::<OpenMenus>().close(id),
             key if key == "enter" || key == "space" && !is_searching => {
-                if let Some(at) = at
-                    && let Some(on_pick) = cx.global_mut::<OpenMenus>().close(id)
-                {
-                    on_pick(found[at], window, cx);
+                if let Some(at) = at {
+                    pick(found[at], window, cx);
                 }
             }
             "backspace" => {
@@ -891,12 +941,8 @@ fn let_go(at: Point<Pixels>, window: &mut Window, cx: &mut App) {
         return;
     }
     match menu.stand.at {
-        Some(option) => {
-            if let Some(on_pick) = menus.close(id) {
-                on_pick(option, window, cx);
-            }
-        }
-        None if when.elapsed() > HOLDS => drop(menus.close(id)),
+        Some(option) => return pick(option, window, cx),
+        None if when.elapsed() > HOLDS => menus.close(id),
         None => return,
     }
     window.refresh();
@@ -922,25 +968,27 @@ pub(crate) fn is_menu_open(window: &Window, cx: &App) -> bool {
 /// The menu that is open in this window. Every window of the app has this on top.
 pub fn menu_layer(window: &Window, cx: &App) -> Vec<AnyElement> {
     let id = window.window_handle().window_id();
-    let Some(menus) = cx.try_global::<OpenMenus>() else { return Vec::new() };
-    let leaving = menus.leaving.get(&id).and_then(|(menu, leaving)| {
-        let stage = Stage::Leaving(leaving.left(window, cx)?);
-        Some(list_at(&menu.place, &menu.options, &menu.stand, stage, |_, _, _| {}, |_, _| {}, window, cx))
+    let veil = waiting_veil(window, cx);
+    let Some(menus) = cx.try_global::<OpenMenus>() else { return veil.into_iter().collect() };
+    let picked = menus.picked.get(&id).filter(|(_, since)| since.elapsed() < GOES).map(|(menu, since)| {
+        let is_out = (GOES_OUT..COMES_ON).contains(&since.elapsed());
+        let stand = Stand { at: menu.stand.at.filter(|_| !is_out), ..menu.stand.clone() };
+        let (turn, stage) = (menu.turn, Stage::Picked);
+        list_at(&menu.place, &menu.options, &stand, turn, stage, |_, _, _| {}, |_, _| {}, window, cx)
     });
     let open = menus.open.get(&id).map(|menu| {
-        let (on_pick, from) = (menu.on_pick.clone(), menu.from);
+        let from = menu.from;
         let close = move |window: &mut Window, cx: &mut App| {
             let menus = cx.default_global::<OpenMenus>();
             menus.close(id);
             menus.closed = from.map(|from| (from, Instant::now()));
             window.refresh();
         };
-        let pick = move |index, window: &mut Window, cx: &mut App| on_pick(index, window, cx);
-        list_at(&menu.place, &menu.options, &menu.stand, Stage::Open(menu.turn), pick, close, window, cx)
+        list_at(&menu.place, &menu.options, &menu.stand, menu.turn, Stage::Open, pick, close, window, cx)
     });
     let is_held = menus.open.get(&id).is_some_and(|menu| menu.held.is_some());
     let held = is_held.then(|| until_let_go().into_any_element());
-    leaving.into_iter().chain(open).chain(held).collect()
+    veil.into_iter().chain(picked).chain(open).chain(held).collect()
 }
 
 /// The line above what is parted from the rest.
@@ -989,7 +1037,7 @@ fn menu_row(
         .text_color(c.text)
         .when(option.note.is_some(), |this| this.py(px(6.)))
         .when(parted, |this| this.mt(px(PARTED)))
-        .when(is_here, |this| this.bg(style.colors.accent))
+        .when(is_here, |this| this.bg(style.colors.accent_ground))
         .when(parted, |this| this.child(parting(style)))
         .children(check)
         .children(option.color.map(dot))
@@ -1148,6 +1196,10 @@ impl Segmented {
         menu
     }
 
+    pub(crate) fn id(&self) -> &ElementId {
+        &self.id
+    }
+
     /// As high as everything on a [`Toolbar`](crate::Toolbar), which brings the ground for it.
     pub(crate) fn put_in_toolbar(&mut self) {
         self.in_toolbar = true;
@@ -1172,7 +1224,7 @@ impl RenderOnce for Segmented {
         let radius = height / 2.;
         let inner = radius - px(EDGE);
 
-        // The light under the picked one glides, so it has to know where everything is.
+        // The light under the picked one is an element of its own, so it has to know where everything is.
         let font = Font { weight: FontWeight::MEDIUM, ..gpui_kit::font(style.text_font.clone()) };
         let mut places = Vec::new();
         let mut end = 0.;
@@ -1217,21 +1269,14 @@ impl RenderOnce for Segmented {
         }
 
         let light = places.get(self.selected).map(|&(left, width)| {
-            let glide = |target: f32| SpringAnimation::new(GLIDE).to(target);
-            div()
-                .absolute()
-                .top(px(EDGE))
-                .bottom(px(EDGE))
-                .rounded(inner)
-                .map(|this| match (self.in_toolbar, style.dark) {
+            div().absolute().left(px(EDGE + left)).w(px(width)).top(px(EDGE)).bottom(px(EDGE)).rounded(inner).map(
+                |this| match (self.in_toolbar, style.dark) {
                     // The ground is light there already.
                     (true, _) => this.bg(c.control),
                     (_, true) => this.bg(c.control_pressed),
                     _ => this.bg(gpui_kit::white()).shadow_sm(),
-                })
-                .with_spring("place", glide(left), |this, left| this.left(px(EDGE + left)))
-                .map_element(|this| this)
-                .with_spring("width", glide(width), |this, width| this.map_element(|this| this.w(px(width.max(0.)))))
+                },
+            )
         });
         div()
             .id(self.id)
@@ -1379,7 +1424,8 @@ pub fn on_off(
 /// How wide that is, for a line in a list that has none.
 pub const ON_OFF: Pixels = px(TRACK);
 
-const TRACK: f32 = 42.;
+/// With the proportions that a switch has on a Mac.
+const TRACK: f32 = 50.;
 
 #[derive(IntoElement)]
 struct Switch {
@@ -1394,31 +1440,26 @@ impl RenderOnce for Switch {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         const HIGH: f32 = 22.;
         const EDGE: f32 = 2.;
-        /// Wider than it is high, and a little more while it goes to the other side.
-        const KNOB: f32 = 25.;
+        const KNOB: f32 = 31.;
+        /// How much larger the glass is that the knob turns to.
+        const GROWS: f32 = 1.6;
         let style = cx.style();
         let focus = KeyboardFocus::of(&self.id, window, cx);
-        let (on, on_change, colors) = (self.on, self.on_change, style.colors.clone());
-        let slide = SpringAnimation::new(GLIDE).to(if on { 1.0_f32 } else { 0.0 });
-        let track = div().relative().flex_none().w(px(TRACK)).h(px(HIGH)).rounded_full().with_spring(
-            "slide",
-            slide,
-            move |this, t| {
-                let t = t.clamp(0., 1.);
-                let wide = KNOB + 5. * (1. - (2. * t - 1.).abs());
-                this.bg(blend(colors.control_pressed, colors.accent, t)).child(
-                    div()
-                        .absolute()
-                        .top(px(EDGE))
-                        .left(px(EDGE + (TRACK - 2. * EDGE - wide) * t))
-                        .w(px(wide))
-                        .h(px(HIGH - 2. * EDGE))
-                        .rounded_full()
-                        .bg(gpui_kit::white())
-                        .shadow_sm(),
-                )
-            },
-        );
+        let (on, on_change, c) = (self.on, self.on_change, &style.colors);
+        let held = held(&self.id, window, cx);
+        let light = div().size_full().rounded_full().bg(c.accent);
+        let light = posed("light", light).at(if on { Pose::REST } else { Pose::AWAY }, TINT);
+        let at = |on: bool| if on { px(TRACK - 2. * EDGE - KNOB) } else { px(0.) };
+        let knob = knob(size(px(KNOB), px(HIGH - 2. * EDGE)), GROWS, *held.read(cx), at(on), at(!on));
+        let track = div()
+            .relative()
+            .flex_none()
+            .w(px(TRACK))
+            .h(px(HIGH))
+            .rounded_full()
+            .bg(c.control_pressed)
+            .child(div().absolute().inset_0().child(light))
+            .child(div().absolute().top(px(EDGE)).left(px(EDGE)).child(knob));
         div()
             .id(self.id)
             .role(Role::Switch)
@@ -1431,6 +1472,9 @@ impl RenderOnce for Switch {
             .gap(px(10.))
             .text_body(&style)
             .track_focus(&focus.handle)
+            .holds(&held)
+            // The knob shows that.
+            .active(|this| this)
             .on_click(move |_, window, cx| on_change(!on, window, cx))
             .child(div().relative().child(track).children(focus.ring(px(HIGH / 2.), &style)))
             .when(!self.label.is_empty(), |this| this.child(div().min_w_0().child(self.label)))

@@ -29,6 +29,8 @@ const STARTS: [&str; 2] = [
 pub const ABOUT: &str = "The private hub for your home";
 /// Says that the app has been in the menu "Send to", so that it does not come back once somebody has taken it out.
 const WAS_IN_SEND_TO: &str = "WasInSendTo";
+/// The same for starting with Windows.
+const WAS_TO_START: &str = "WasToStart";
 
 fn entry() -> String {
     format!(r"{ENTRIES}\{}", key())
@@ -75,6 +77,16 @@ fn offer(entry: &Key, app: &Path, id: &str, all: &[Opens]) -> io::Result<()> {
         entry.set_u32(WAS_IN_SEND_TO, 1)?;
     }
     Ok(())
+}
+
+/// Whether nobody and nothing has decided yet whether Windows starts the app. From now on it counts as decided.
+pub fn is_to_start_by_itself() -> io::Result<bool> {
+    let entry = CURRENT_USER.options().read().write().open(entry())?;
+    if entry.get_u32(WAS_TO_START).is_ok() {
+        return Ok(false);
+    }
+    entry.set_u32(WAS_TO_START, 1)?;
+    Ok(!STARTS.iter().any(|place| CURRENT_USER.open(place).is_ok_and(|place| place.get_value(name()).is_ok())))
 }
 
 /// The version of the app in that list.

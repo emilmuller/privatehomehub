@@ -47,12 +47,13 @@ impl From<Error> for ApiError {
 type Reply<T> = Result<Json<T>, ApiError>;
 type Done = Result<StatusCode, ApiError>;
 
-/// Which accounts there are is up to people alone.
+fn who(me: &SignedIn) -> Who {
+    Who { user: me.user_id, person: me.person_id }
+}
+
+/// Signing in is up to people alone. The assistant can see what there is and disconnect it, which the person has to allow.
 fn person(me: &SignedIn) -> Result<Who, ApiError> {
-    match me.is_assistant {
-        true => Err(ApiError::refused("Only people can connect and change accounts")),
-        false => Ok(Who { user: me.user_id, person: me.person_id }),
-    }
+    if me.is_assistant { Err(ApiError::refused("Only people can connect accounts")) } else { Ok(who(me)) }
 }
 
 async fn services(State(connections): State<Connections>, _: SignedIn) -> Json<Vec<Service>> {
@@ -83,11 +84,11 @@ async fn find(
 }
 
 async fn all(State(connections): State<Connections>, me: SignedIn) -> Reply<Vec<ConnectedAccount>> {
-    Ok(Json(connections.all(person(&me)?).await?))
+    Ok(Json(connections.all(who(&me)).await?))
 }
 
 async fn one(State(connections): State<Connections>, me: SignedIn, Path(id): Path<Uuid>) -> Reply<ConnectedAccount> {
-    Ok(Json(connections.one(person(&me)?, id).await?))
+    Ok(Json(connections.one(who(&me), id).await?))
 }
 
 async fn open(
@@ -124,11 +125,11 @@ async fn turn_on(
 }
 
 async fn turn_off(State(connections): State<Connections>, me: SignedIn, Path((id, part)): Path<(Uuid, Part)>) -> Done {
-    connections.turn_off(person(&me)?, id, part).await?;
+    connections.turn_off(who(&me), id, part).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 async fn remove(State(connections): State<Connections>, me: SignedIn, Path(id): Path<Uuid>) -> Done {
-    connections.remove(person(&me)?, id).await?;
+    connections.remove(who(&me), id).await?;
     Ok(StatusCode::NO_CONTENT)
 }

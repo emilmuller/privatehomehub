@@ -1,18 +1,19 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, FontWeight, SharedString, Window, div, linear_color_stop, linear_gradient, px, rgb,
+    AnyElement, App, Context, FontWeight, SharedString, Window, div, linear_color_stop, linear_gradient, px,
 };
 use hub_app::{
     About, Account, Line, LiveAbout, Loaded, Part, Reveals, Says, Section, choose_live, choose_to_reveal,
     chosen_to_reveal, go_to, shows_live, tell_about, tells_about,
 };
 use hub_client::protocol::StartByItself;
+use hub_colors::Hue;
 use hub_ui::{
     ActiveStyle, Button, Card, Icon, Notice, Pictured, StyledText, Tone, high, logo, on_off, page, row, smooth,
 };
 
 use super::YOUR_HOME;
-use crate::start_by_itself;
+use crate::{remember, start_by_itself};
 
 pub const NOTIFICATIONS: Section =
     Section::new("notifications", "Notifications", Icon::Bell, |_, cx| cx.new(Notifications::new).into())
@@ -111,14 +112,12 @@ impl Notifications {
         let turn = cx.listener(|this, on: &bool, _, cx| this.start(*on, cx));
         let pick = on_off("starts", START_WITH, on, cx, move |on, window, cx| turn(&on, window, cx));
         let place = if cfg!(windows) { "It runs in the system tray" } else { "It runs in the Dock" };
-        let line = row(
-            Icon::Power.size(px(24.)),
-            START_WITH,
-            format!("Get notifications without opening the app. {place}."),
-            vec![pick.into_any_element()],
-            true,
-            cx,
-        );
+        let about = if remember::comes_in_quietly() {
+            format!("Get notifications without opening the app. {place}.")
+        } else {
+            format!("{place}. Notifications start once you've signed in.")
+        };
+        let line = row(Icon::Power.size(px(24.)), START_WITH, about, vec![pick.into_any_element()], true, cx);
         // Without its hub the app can wait as long as it likes.
         let is_alone = on && self.hub_starts.ready().copied().flatten().is_some_and(|hub| !hub.on);
         let hub = is_alone.then(|| {
@@ -158,8 +157,8 @@ impl Notifications {
 fn corner(line: &Line, cx: &App) -> impl IntoElement + use<> {
     let style = cx.style();
     let c = &style.colors;
-    let (from, to) = if style.dark { (0x24407a, 0x5b3f8c) } else { (0x9cc4ff, 0xd9c2ff) };
-    let sky = linear_gradient(135., linear_color_stop(rgb(from), 0.), linear_color_stop(rgb(to), 1.));
+    let of = |hue| c.on_pane(hub_ui::hue(hue, &style).opacity(0.42));
+    let sky = linear_gradient(135., linear_color_stop(of(Hue::Blue), 0.), linear_color_stop(of(Hue::Purple), 1.));
     let note = div()
         .w_full()
         .flex()

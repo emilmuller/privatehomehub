@@ -109,7 +109,7 @@ impl Shown {
         let lines = files.iter().take(FILES).enumerate().map(|(index, file)| {
             let hover = c.subtle_hover;
             let picture = as_photo(file).filter(|_| file.has_preview).map(|it| {
-                let picture = photo(&it, false, px(8.), 1., &self.pictures, window, cx);
+                let picture = photo(&it, false, px(8.), &self.pictures, window, cx);
                 div().relative().flex_none().size(px(36.)).child(picture).into_any_element()
             });
             let note = match file.kind {

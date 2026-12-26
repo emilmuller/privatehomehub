@@ -6,9 +6,10 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Bounds, Context, Div, Hsla, PathBuilder, Pixels, Window, canvas, div, linear_color_stop,
-    linear_gradient, point, px, rgb,
+    linear_gradient, point, px,
 };
 use hub_client::protocol::weather::{Soon, Warning, WarningLevel};
+use hub_colors::Hue;
 use hub_ui::{ActiveStyle, Button, Icon, Link, Style, StyledText, close_dialog, dialog_content, high, open_one_beside};
 use jiff::{SignedDuration, Timestamp, tz::TimeZone};
 
@@ -16,15 +17,11 @@ use crate::{lines, words};
 
 /// The colour that all of Europe uses for it, light enough for a dark ground and dark enough for a light one.
 pub fn colour(level: WarningLevel, style: &Style) -> Hsla {
-    rgb(match (level, style.dark) {
-        (WarningLevel::Yellow, true) => 0xffd84d,
-        (WarningLevel::Yellow, false) => 0xa87a00,
-        (WarningLevel::Orange, true) => 0xff9f43,
-        (WarningLevel::Orange, false) => 0xc25a00,
-        (WarningLevel::Red, true) => 0xff6b61,
-        (WarningLevel::Red, false) => 0xc42b1c,
+    style.colors.hue_text(match level {
+        WarningLevel::Yellow => Hue::Yellow,
+        WarningLevel::Orange => Hue::Orange,
+        WarningLevel::Red => Hue::Red,
     })
-    .into()
 }
 
 /// One for each warning. A click opens the whole text.

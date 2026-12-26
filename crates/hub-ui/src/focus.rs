@@ -1,15 +1,15 @@
-use std::{cell::Cell, rc::Rc, time::Duration};
+use std::{cell::Cell, rc::Rc};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt, App, Bounds, BoxShadow, Context, Div, ElementId, FocusHandle, Hsla, Pixels, PlatformInput,
-    ScrollDelta, ScrollEvent, Stateful, Window, canvas, div, point, px,
+    AnimationElement, AnimationExt as _, App, Bounds, BoxShadow, Context, Div, ElementId, FocusHandle, Hsla, Pixels,
+    PlatformInput, ScrollDelta, ScrollEvent, Stateful, Window, canvas, div, point, px,
 };
 
 use crate::{
     ActiveStyle, Style,
     choose::{is_for_menu, right_click},
-    motion::settle,
+    motion::{FOCUS, Moves as _},
 };
 
 /// How wide the ring around a control is.
@@ -49,20 +49,9 @@ impl KeyboardFocus {
 
     /// The last child of the control, which must be `relative` and must not cut off its children.
     pub fn ring(&self, radius: Pixels, style: &Style) -> Option<impl IntoElement + use<>> {
-        self.visible.then(|| {
-            let (color, is_new) = (style.colors.focus_outer.opacity(0.6), self.is_new);
-            let time = Animation::new(Duration::from_millis(200)).with_easing(settle);
-            // It closes in on the control, so that people see where the keyboard went.
-            div()
-                .absolute()
-                .border(RING)
-                .border_color(color)
-                .when(is_new, |this| this.child(come_into_view()))
-                .with_animation("ring", time, move |this, t| {
-                    let reach = RING + px(1. + 6. * (1. - t));
-                    this.inset(-reach).rounded(radius + reach - px(1.)).opacity(t)
-                })
-        })
+        let ring = || closes_in("focus-ring", radius, style.colors.focus_outer.opacity(0.6));
+        self.visible
+            .then(|| div().absolute().inset_0().child(ring()).when(self.is_new, |this| this.child(come_into_view())))
     }
 }
 
@@ -91,6 +80,22 @@ fn come_into_view() -> impl IntoElement {
         });
     };
     canvas(look, |_, (), _, _| {}).absolute().inset_0()
+}
+
+/// The ring around something with corners of `radius`. Once, when it's new, it closes in from further away, so that people
+/// see where the keyboard went.
+fn closes_in(id: impl Into<ElementId>, radius: Pixels, color: Hsla) -> AnimationElement<Div> {
+    const FROM: f32 = 7.;
+    div().absolute().border(RING).border_color(color).with_animation(id, FOCUS.animation(), move |this, t| {
+        let reach = RING + px(1. + FROM * (1. - t));
+        this.inset(-reach).rounded(radius + reach - px(1.)).opacity(t)
+    })
+}
+
+/// The light around a field that somebody types in, as the last child of it. The field has corners of `radius` and a
+/// border.
+pub(crate) fn field_ring(id: impl Into<ElementId>, radius: Pixels, line: Hsla) -> AnimationElement<Div> {
+    closes_in(id, radius, line.opacity(0.24))
 }
 
 /// For everything that can be clicked and is not one of the controls here, such as the rows of a list and photos.

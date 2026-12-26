@@ -13,6 +13,7 @@
 
 mod about;
 mod asks;
+mod calls;
 mod commands;
 mod desk;
 mod diff;
@@ -38,11 +39,12 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use hub_client::protocol::ai::computers::ComputerResult;
 use serde::de::DeserializeOwned;
 
-pub use hub_browser::{Held, Press, Sight, Size, View};
+pub use hub_browser::{Held, Press, Sight, Size, View, in_browsers};
 pub use hub_python::Python;
 
 pub use self::{
     about::this_computer,
+    calls::Calls,
     editors::{CodeEditor, code_editor},
     folders::{Chosen, Folders},
     hands::Hands,

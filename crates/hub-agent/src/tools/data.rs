@@ -28,11 +28,11 @@ use super::{
 };
 use crate::{
     account::Space,
+    backs::Back,
     context,
     groups::listed,
     previews::{Planned, consequences},
     secrecy::Secrecy,
-    unasked::Back,
 };
 
 /// A program that needs longer than this is better off as several small ones.
@@ -562,7 +562,7 @@ async fn change(
             )));
         }
         if recorded != Recorded::default() {
-            work.can_go_back(Back::Rows { place, recorded }).await?;
+            work.can_go_back(Back::Rows { place, recorded }, vec![]).await?;
         }
     }
     tx.commit().await.map_err(|error| Trouble::Other(format!("It is not clear whether this took effect: {error}")))?;

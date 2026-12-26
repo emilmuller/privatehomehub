@@ -6,11 +6,12 @@ use std::{
     cell::Cell,
     collections::{HashMap, HashSet},
     rc::{Rc, Weak},
+    time::Duration,
 };
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Entity, EventEmitter, SharedString, Task, WindowId};
-use hub_app::{Account, Loaded, failure, follow, keep, online, run_with, set_badges};
+use gpui_kit::{App, Context, Entity, EventEmitter, SharedString, Task};
+use hub_app::{Account, InTab, Loaded, failure, follow, is_somebody_here, keep, online, run_with, set_badges};
 use hub_client::{
     Error,
     protocol::{
@@ -21,9 +22,10 @@ use hub_client::{
         projects::{self, NewProject, Project, ProjectChange},
     },
 };
+use jiff::Timestamp;
 use uuid::Uuid;
 
-use crate::{ASSISTANT, page::window_of, transcript::Transcript};
+use crate::{ASSISTANT, news::old_news, page::window_of, transcript::Transcript};
 
 pub struct Assistant {
     status: Loaded<AiStatus>,
@@ -34,12 +36,20 @@ pub struct Assistant {
     computers: Loaded<Vec<KnownComputer>>,
     /// What the assistant said by itself, newest first.
     pub(crate) news: Vec<Notification>,
+    /// Until when that was there before the app started. `None` until somebody who has just signed in here has any.
+    pub(crate) old_news: Option<Timestamp>,
     /// Those that have something to read since somebody looked at them the last time.
     unseen: HashSet<Uuid>,
     /// The helpers of the assistant. What they do is in view inside the chats that they work for.
     known: HashMap<Uuid, Entity<Transcript>>,
-    pages: Vec<(WindowId, Weak<Cell<InView>>)>,
+    pages: Vec<(InTab, Weak<Cell<InView>>)>,
+    /// The chat that somebody has in front of them, as far as the hub knows.
+    looked_at: Option<Uuid>,
+    _looks: Task<()>,
 }
+
+/// How often the app checks which chat somebody has in front of them.
+const LOOKS: Duration = Duration::from_secs(1);
 
 /// What somebody can see on a page. Every page writes it down where the assistant can read it at any time.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -79,15 +89,26 @@ impl Assistant {
                 |this: &mut Self| &mut this.projects,
                 |session| async move { session.ai().projects().await },
             );
+            let looks = cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor().timer(LOOKS).await;
+                    if this.update(cx, Self::look).is_err() {
+                        return;
+                    }
+                }
+            });
             let mut this = Self {
                 status: Loaded::Loading,
                 conversations: Loaded::Loading,
                 projects: Loaded::Loading,
                 computers: Loaded::Loading,
                 news: Vec::new(),
+                old_news: old_news(cx),
                 unseen: HashSet::new(),
                 known: HashMap::new(),
                 pages: Vec::new(),
+                looked_at: None,
+                _looks: looks,
             };
             this.load(cx);
             this
@@ -97,8 +118,7 @@ impl Assistant {
     pub(crate) fn load(&mut self, cx: &mut Context<Self>) {
         self.load_news(cx);
         let ai = Account::session(cx).ai();
-        let status = ai.clone();
-        Loaded::fetch(cx, |this: &mut Self| &mut this.status, async move { status.status().await });
+        self.load_status(cx);
         let answer = online(cx, async move { ai.conversations().await });
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
@@ -118,6 +138,11 @@ impl Assistant {
         .detach();
     }
 
+    fn load_status(&self, cx: &mut Context<Self>) {
+        let ai = Account::session(cx).ai();
+        Loaded::fetch(cx, |this: &mut Self| &mut this.status, async move { ai.status().await });
+    }
+
     fn load_projects(&self, cx: &mut Context<Self>) {
         let ai = Account::session(cx).ai();
         Loaded::fetch(cx, |this: &mut Self| &mut this.projects, async move { ai.projects().await });
@@ -131,6 +156,8 @@ impl Assistant {
     fn apply(&mut self, event: AiEvent, cx: &mut Context<Self>) {
         let about = match &event {
             AiEvent::Reload => {
+                // The hub has forgotten it together with the last connection.
+                self.looked_at = None;
                 self.load(cx);
                 self.load_projects(cx);
                 self.load_computers(cx);
@@ -143,7 +170,9 @@ impl Assistant {
                 if let Loaded::Ready(status) = &mut self.status {
                     status.model = model.clone().or(status.models.first().map(|first| first.name.clone()));
                 }
-                return cx.notify();
+                cx.notify();
+                // Another one may run somewhere else.
+                return self.load_status(cx);
             }
             AiEvent::ProjectsChanged => return self.load_projects(cx),
             AiEvent::ComputersChanged => return self.load_computers(cx),
@@ -223,7 +252,8 @@ impl Assistant {
         self.conversations.ready().is_none_or(|all| all.iter().any(|one| one.id == id))
     }
 
-    /// What people can find again, newest first: the chats, and the tasks that had something to say.
+    /// What people can find again, newest first: the chats, and the tasks that had something to say. What came in is with
+    /// the other things of its kind, such as mail, so it is only here as long as it waits for an answer.
     pub(crate) fn chats(&self) -> impl Iterator<Item = &Conversation> + Clone {
         self.conversations().iter().filter(|one| !one.archived && self.is_chat(one))
     }
@@ -233,10 +263,10 @@ impl Assistant {
     }
 
     fn is_chat(&self, one: &Conversation) -> bool {
-        let has_spoken = || self.news.iter().any(|news| news.conversation == Some(one.id));
+        let has_spoken = || self.news.iter().any(|news| news.conversation == Some(one.id) && news.about.is_none());
         match one.kind {
             ConversationKind::Chat => true,
-            ConversationKind::Task => has_spoken(),
+            ConversationKind::Task => one.asks.is_some() || has_spoken(),
             _ => false,
         }
     }
@@ -302,19 +332,41 @@ impl Assistant {
 
     // Who looks
 
-    /// A page in this window. What it returns is where the page writes down what is in view.
-    pub(crate) fn add_page(&mut self, window: WindowId) -> Rc<Cell<InView>> {
+    /// A page in this tab. What it returns is where the page writes down what is in view.
+    pub(crate) fn add_page(&mut self, tab: InTab) -> Rc<Cell<InView>> {
         let view = Rc::default();
         self.pages.retain(|(_, page)| page.strong_count() > 0);
-        self.pages.push((window, Rc::downgrade(&view)));
+        self.pages.push((tab, Rc::downgrade(&view)));
         view
     }
 
-    /// Whether somebody looks at this right now, in any window.
+    /// What is in front of somebody right now.
+    fn in_view(&self, cx: &App) -> InView {
+        let mut pages = self.pages.iter().filter(|(tab, _)| tab.is_in_front(cx));
+        let seen = pages.find_map(|(_, page)| page.upgrade()).map(|page| page.get());
+        seen.filter(|_| is_somebody_here(cx)).unwrap_or_default()
+    }
+
     pub(crate) fn is_seen(&self, what: InView, cx: &App) -> bool {
-        let active = cx.active_window().map(|window| window.window_id());
-        let mut pages = self.pages.iter().filter(|(window, _)| Some(*window) == active);
-        pages.any(|(_, page)| page.upgrade().is_some_and(|page| page.get() == what))
+        self.in_view(cx) == what
+    }
+
+    /// Whoever comes back to a chat has seen what is new in it. And the hub sends nobody a notification about what they
+    /// have in front of them, on no other device either.
+    fn look(&mut self, cx: &mut Context<Self>) {
+        let now = match self.in_view(cx) {
+            InView::Chat(id) => Some(id),
+            _ => None,
+        };
+        if let Some(id) = now {
+            self.was_seen(id, cx);
+        }
+        if now != self.looked_at {
+            self.looked_at = now;
+            let ai = Account::session(cx).ai();
+            // Without a connection, the hub knows that nobody looks.
+            online(cx, async move { ai.looks_at(now).await }).detach();
+        }
     }
 
     /// Somebody looks at it.

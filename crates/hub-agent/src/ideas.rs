@@ -12,6 +12,7 @@ use std::sync::{Arc, Weak};
 use hub_live::To;
 use hub_notice::{Answer as Noticed, Asked, Lookout, Reaction};
 use hub_protocol::{
+    access::Saved,
     ai::{
         AiEvent, Answer, Autonomy, AutonomySettings, HouseholdAutonomy, Idea, IdeaOutcome, Ideas, NOT_NOW, Report,
         Suggestion, Undone,
@@ -27,10 +28,10 @@ use uuid::Uuid;
 use crate::{
     Agents, Inner, Shared,
     account::{Account, WorksFor},
+    backs,
     books::{Body, Books, Entry, NewLetter, Origin, from_word, word},
-    clock, initiative,
+    clock, initiative, saved,
     tools::{self, ReportInput, SUGGEST, SuggestInput},
-    unasked,
 };
 
 /// How long a suggestion stays when nothing says until when it makes sense.
@@ -292,7 +293,7 @@ pub async fn undo(account: &Arc<Account>, id: Uuid) -> anyhow::Result<Option<Und
     .fetch_optional(&account.books.pool)
     .await?;
     let Some(talk) = talk else { return Ok(None) };
-    let undone = unasked::undo_and_say(account, talk).await?;
+    let undone = backs::undo_and_say(account, talk).await?;
     changed(account);
     Ok(Some(undone))
 }
@@ -351,7 +352,7 @@ impl Row {
         self.outcome.as_deref().and_then(from_word)
     }
 
-    fn shown(self, is_shared: bool) -> Idea {
+    fn shown(self, is_shared: bool, saved: Vec<Saved>) -> Idea {
         let outcome = self.outcome();
         let is_report = matches!(outcome, Some(IdeaOutcome::Done | IdeaOutcome::Undone));
         let is_suggestion = !is_report && !self.title.is_empty();
@@ -372,6 +373,7 @@ impl Row {
                 did: self.did,
                 can_undo: self.can_undo && outcome == Some(IdeaOutcome::Done),
             }),
+            saved,
             outcome,
             at: self.created_at.to_jiff(),
         }
@@ -380,7 +382,7 @@ impl Row {
 
 async fn list(books: &Books) -> sqlx::Result<Vec<Row>> {
     sqlx::query_as(
-        "select i.*, exists (select from backs b where b.conversation_id = i.conversation_id) as can_undo,
+        "select i.*, exists (select from backs b where b.conversation_id = i.conversation_id and b.undone_at is null) as can_undo,
              (select c.id from calls c where c.conversation_id = i.conversation_id and c.name = $1
                   and c.state = 'waiting' and c.answer is null limit 1) as call
          from ideas i order by i.created_at desc limit 50",
@@ -388,6 +390,16 @@ async fn list(books: &Books) -> sqlx::Result<Vec<Row>> {
     .bind(SUGGEST)
     .fetch_all(&books.pool)
     .await
+}
+
+async fn with_saved(books: &Books, rows: Vec<Row>, is_shared: bool) -> sqlx::Result<Vec<Idea>> {
+    let talks: Vec<_> = rows.iter().map(|row| row.conversation_id).collect();
+    let mut saved = saved::in_all(books, &talks).await?;
+    let mut show = |row: Row| {
+        let saved = saved.remove(&row.conversation_id).unwrap_or_default();
+        row.shown(is_shared, saved)
+    };
+    Ok(rows.into_iter().map(&mut show).collect())
 }
 
 /// Whether people wanted nearly everything that it suggested lately.
@@ -404,12 +416,12 @@ pub async fn ideas(account: &Account) -> anyhow::Result<Ideas> {
     let has_earned_more = has_earned_more(account, &own);
     let mut household_has_earned_more = false;
     let mut is_looking = account.looking_around.try_lock().is_err();
-    let mut ideas: Vec<_> = own.into_iter().map(|row| row.shown(false)).collect();
+    let mut ideas = with_saved(&account.books, own, false).await?;
     if let Some(keeper) = account.hub.post.keeper().await {
         let shared = list(&keeper.books).await?;
         household_has_earned_more = self::has_earned_more(&keeper, &shared);
         is_looking |= keeper.looking_around.try_lock().is_err();
-        ideas.extend(shared.into_iter().map(|row| row.shown(true)));
+        ideas.extend(with_saved(&keeper.books, shared, true).await?);
         ideas.sort_by_key(|idea| std::cmp::Reverse(idea.at));
     }
     Ok(Ideas {
@@ -511,7 +523,7 @@ impl Latest {
 
 fn notice(row: Row, is_shared: bool, now: Timestamp) -> Option<Notice> {
     let is_new = row.ended_at.is_some_and(|ended| now.duration_since(ended.to_jiff()) < IS_NEWS);
-    let Idea { id, conversation, suggestion, report, outcome, .. } = row.shown(is_shared);
+    let Idea { id, conversation, suggestion, report, outcome, .. } = row.shown(is_shared, Vec::new());
     let (kind, title, text, press) = match (suggestion, report) {
         (Some(Suggestion { title, text, button, call: Some(_) }), _) => {
             ("suggestion", title, text, Some(Press { label: button, does: Does::Touch(json!({ "yes": id })) }))

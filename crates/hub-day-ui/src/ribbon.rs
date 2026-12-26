@@ -113,7 +113,7 @@ fn line(today: &Today, plans: &[(Plan, (f32, f32))], whose: Uuid, hours: Hours, 
     let its = plans.iter().filter(|(plan, _)| plan.whose.is_empty() || plan.whose.contains(&whose));
     let on = its.enumerate().map(|(index, (plan, (from, until)))| {
         let is_over = plan.occurrence.ends_at <= now.timestamp();
-        let color = if is_over { light.opacity(0.42) } else { Tint::of(&plan.color, &style).solid };
+        let color = if is_over { light.opacity(0.42) } else { Tint::of(&plan.color, &style).plain };
         let it = plan.occurrence.clone();
         let (from, until) = (hours.across(*from), hours.across(*until));
         div()

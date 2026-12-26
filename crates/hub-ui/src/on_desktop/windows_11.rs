@@ -21,6 +21,7 @@ use windows::{
         UI::{
             Accessibility::{HWINEVENTHOOK, SetWinEventHook},
             HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI},
+            Input::KeyboardAndMouse::{ReleaseCapture, SetCapture},
             Shell::{
                 DESKTOP_WALLPAPER_POSITION, DWPOS_CENTER, DWPOS_FIT, DWPOS_SPAN, DWPOS_STRETCH, DWPOS_TILE,
                 DefSubclassProc, DesktopWallpaper, IDesktopWallpaper, RemoveWindowSubclass, SetWindowSubclass,
@@ -57,6 +58,10 @@ struct Press {
     /// Where on the window that was, from 0 to 1.
     share: (f64, f64),
     is_drag: bool,
+}
+
+fn is_ours(window: HWND) -> bool {
+    ALL.with_borrow(|all| all.contains_key(&(window.0 as isize)))
 }
 
 fn is_in_front(window: HWND) -> bool {
@@ -105,7 +110,9 @@ fn arrange(window: HWND) {
     let is_covered = is_desktop_before(window);
     let was_in_front = is_in_front(window);
     // SAFETY: only asks.
-    let is_desktop_used = is_desktop(unsafe { GetForegroundWindow() });
+    let used = unsafe { GetForegroundWindow() };
+    // What is on the desktop belongs to it, also while a menu of it is open.
+    let is_desktop_used = is_desktop(used) || is_ours(used);
     let in_front = is_covered || (was_in_front && is_desktop_used);
     ALL.with_borrow_mut(|all| {
         if let Some(known) = all.get_mut(&(window.0 as isize)) {
@@ -156,12 +163,11 @@ fn is_desktop_before(window: HWND) -> bool {
 
 /// Whether nothing but others of ours is between a window and the desktop.
 fn is_last_before_desktop(window: HWND) -> bool {
-    let is_ours = |other: &HWND| ALL.with_borrow(|all| all.contains_key(&(other.0 as isize)));
     // SAFETY: only asks.
     let next = |window: &HWND| unsafe { GetWindow(*window, GW_HWNDNEXT) }.ok();
     let is_seen = |other: &HWND| unsafe { IsWindowVisible(*other) }.as_bool();
     let mut after =
-        std::iter::successors(next(&window), next).take(4096).filter(|other| is_seen(other) && !is_ours(other));
+        std::iter::successors(next(&window), next).take(4096).filter(|other| is_seen(other) && !is_ours(*other));
     after.next().is_none_or(is_desktop)
 }
 
@@ -207,13 +213,23 @@ fn drags(window: HWND, l: LPARAM) -> bool {
     if !press.is_drag && (now.x - press.at.x).abs() < far_x && (now.y - press.at.y).abs() < far_y {
         return false;
     }
+    if !press.is_drag {
+        // What is in the window hears that the button was let go somewhere else. So it was no click, and nothing looks
+        // pressed while somebody drags it.
+        set_press(window, None);
+        // SAFETY: the message goes on like all others, and the mouse stays with this window.
+        unsafe {
+            DefSubclassProc(window, WM_LBUTTONUP, WPARAM(0), LPARAM(0x8001_8001_u32 as i32 as isize));
+            SetCapture(window);
+        }
+    }
     set_press(window, Some(Press { is_drag: true, ..press }));
     let along = |at: i32, share: f64, length: i32| at - (share * f64::from(length)).round() as i32;
     tell(window, Told::Moved(along(now.x, press.share.0, seen.width), along(now.y, press.share.1, seen.height)));
     true
 }
 
-unsafe extern "system" fn listen(window: HWND, message: u32, w: WPARAM, mut l: LPARAM, _: usize, _: usize) -> LRESULT {
+unsafe extern "system" fn listen(window: HWND, message: u32, w: WPARAM, l: LPARAM, _: usize, _: usize) -> LRESULT {
     match message {
         WM_WINDOWPOSCHANGING if tried_out().is_none() => {
             // SAFETY: that is what comes with this message.
@@ -235,12 +251,15 @@ unsafe extern "system" fn listen(window: HWND, message: u32, w: WPARAM, mut l: L
             set_press(window, press);
         }
         WM_MOUSEMOVE if drags(window, l) => return LRESULT(0),
-        // What is in the window hears about the end of it somewhere else, so it was no click.
         WM_LBUTTONUP if press_of(window).is_some_and(|press| press.is_drag) => {
             drags(window, l);
             set_press(window, None);
             tell(window, Told::Dropped);
-            l = LPARAM(0x8001_8001_u32 as i32 as isize);
+            // SAFETY: it was taken when the drag began.
+            if let Err(error) = unsafe { ReleaseCapture() } {
+                tracing::warn!(%error, "a widget keeps the mouse");
+            }
+            return LRESULT(0);
         }
         WM_LBUTTONUP => set_press(window, None),
         WM_CAPTURECHANGED => {

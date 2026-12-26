@@ -31,7 +31,7 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, AssistantIcon, Card, Icon, Notice, Scrolls, StyledText, Tile, Tone, fold_arrow, motion::Rise, page,
+    ActiveStyle, AssistantIcon, Card, Icon, Notice, Scrolls, StyledText, Tile, Tone, fold_arrow, motion::Appears, page,
     place, progress_ring, row, smooth, wide,
 };
 
@@ -343,7 +343,7 @@ impl Setup {
     }
 
     /// The places an AI can come from.
-    fn sources(&self, turn: usize, cx: &Context<Self>) -> impl IntoElement + use<> {
+    fn sources(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let style = cx.style();
         let c = &style.colors;
         const GAP: f32 = 16.;
@@ -386,7 +386,7 @@ impl Setup {
                                 .child(found)
                         })),
                 )
-                .rise(("source", index), turn + index)
+                .appears(("source", index))
         });
         // Two and two, so that no one is left alone in a row.
         let mut tiles = tiles.peekable();
@@ -420,7 +420,7 @@ impl Setup {
         let body = div().flex().flex_col().gap(px(16.)).child(self.trouble());
         let body = match self.settings.ready() {
             None => body.child(self.waiting(cx)),
-            Some(settings) if settings.models.is_empty() => body.child(self.sources(0, cx)).child(self.advanced(cx)),
+            Some(settings) if settings.models.is_empty() => body.child(self.sources(cx)).child(self.advanced(cx)),
             Some(settings) => body
                 .child(self.models(settings, cx))
                 .children(self.tasks(settings, cx))
@@ -428,7 +428,7 @@ impl Setup {
                 .child(self.services(settings, cx))
                 .child(self.web(settings, cx))
                 .child(heading("Add a model", "From a provider or your own computer.", cx))
-                .child(self.sources(0, cx))
+                .child(self.sources(cx))
                 .child(heading("Usage and limits", "Costs this month, and limits for everyone at home.", cx))
                 .children(self.limit(settings, cx))
                 .children(self.people_limits(settings, cx))
@@ -458,11 +458,11 @@ impl Setup {
                     .max_w_full()
                     .child(self.adding(adding, cx))
                     .child(self.trouble())
-                    .rise("adding", 0)
+                    .appears("adding")
                     .into_any_element(),
             ),
             None if self.settings.ready().is_none() => Some(self.waiting(cx)),
-            None => Some(div().w_full().max_w(px(920.)).child(self.sources(3, cx)).into_any_element()),
+            None => Some(div().w_full().max_w(px(920.)).child(self.sources(cx)).into_any_element()),
         };
         let is_asking = self.adding.as_ref().is_some_and(Adding::is_asking) || self.is_saving;
         div()
@@ -488,7 +488,7 @@ impl Setup {
                             .child(div().pb(px(16.)).child(AssistantIcon::new("setup", px(60.)).working(is_asking)))
                             .child(div().text_title(&style).child(title))
                             .child(div().text_note(&style).text_center().child(words))
-                            .rise("title", 0),
+                            .appears("title"),
                     )
                     .children(below),
             )

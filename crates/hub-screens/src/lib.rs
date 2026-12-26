@@ -32,7 +32,8 @@ mod things;
 mod versions;
 
 pub use allowed::{
-    Permissions, elements as allowed_elements, key as permission, start as permissions_on, words as about_permission,
+    Personal, Programs, elements as allowed_elements, hand_back, has_programs, is_short_enough, key as permission,
+    programs, start as permissions_on, words as about_permission,
 };
 pub use brings::{Brings, Every, Rules};
 pub use elements::{Acting, Element, acting_in, is_element, is_tag, sharing, uses};
@@ -58,7 +59,7 @@ use hub_live::Live;
 use hub_plugins::Plugins;
 use hub_protocol::{
     Audience, ProblemCode, customize,
-    screens::{Dated, Doing, Glances, Look, Screen, Subject, Touch, Twin},
+    screens::{Dated, Doing, Glances, Keep, Look, Screen, Subject, Touch, Twin},
 };
 use hub_web::ApiError;
 use jiff::{civil::Date, tz::TimeZone};
@@ -285,7 +286,7 @@ pub struct Screens {
     plugins: Plugins,
     homes: Homes,
     live: Live,
-    permissions: Arc<OnceLock<Arc<dyn Permissions>>>,
+    personal: Arc<OnceLock<Arc<dyn Personal>>>,
 }
 
 /// A screen and where it is kept.
@@ -308,20 +309,41 @@ impl Kept {
 
 impl Screens {
     pub fn new(family: Home, private: PrivateHomes, plugins: Plugins, homes: Homes, live: Live) -> Self {
-        Self { family, private, plugins, homes, live, permissions: Arc::default() }
+        Self { family, private, plugins, homes, live, personal: Arc::default() }
     }
 
-    /// Where it is kept what people allow for good. For when the hub starts.
-    pub fn keep_permissions_in(&self, permissions: Arc<dyn Permissions>) {
-        let _ = self.permissions.set(permissions);
+    /// Where it is kept what pages know about one person alone. For when the hub starts.
+    pub fn keep_personal_in(&self, personal: Arc<dyn Personal>) {
+        let _ = self.personal.set(personal);
+    }
+
+    /// Lets the programs in a page find again what they kept for this person.
+    async fn hand_back(&self, asking: Asking, on: Uuid, look: &mut Look) {
+        let Some(personal) = self.personal.get().filter(|_| has_programs(look)) else { return };
+        match personal.kept(asking.user, asking.person, &on.to_string()).await {
+            Ok(kept) => hand_back(look, kept),
+            Err(error) => tracing::warn!("A program doesn't find what it kept: {error:#}"),
+        }
+    }
+
+    async fn keep(&self, asking: Asking, on: Uuid, keep: Keep) -> Result<(), ScreenError> {
+        is_short_enough(&keep)?;
+        if let Some(personal) = self.personal.get() {
+            let kept = personal.keep(asking.user, asking.person, on.to_string(), keep).await;
+            kept.map_err(|error| {
+                tracing::warn!("Cannot keep something for a program: {error:#}");
+                ScreenError::Refused("Couldn't save this".into())
+            })?;
+        }
+        Ok(())
     }
 
     /// Which elements may share what this version of a page hands them, because this person does not want to be asked
     /// again. If nobody knows, they are asked.
     async fn may_share(&self, asking: Asking, on: &Row) -> Vec<Uuid> {
-        let Some(permissions) = self.permissions.get() else { return vec![] };
+        let Some(personal) = self.personal.get() else { return vec![] };
         let start = allowed::start(&on.id.to_string());
-        let keys = permissions.beginning_with(asking.user, asking.person, &start).await;
+        let keys = personal.beginning_with(asking.user, asking.person, &start).await;
         allowed::elements(&keys.unwrap_or_else(|error| {
             tracing::warn!("Nobody knows what may be shared without asking: {error:#}");
             vec![]
@@ -331,9 +353,9 @@ impl Screens {
     async fn always_share(&self, asking: Asking, kept: &Kept, element: Uuid) -> Result<(), ScreenError> {
         // If the element was changed in the meantime, this is not what they said yes to.
         let words = elements::sharing(kept.reach(self), element, &kept.row.name).await?;
-        let (Some(words), Some(permissions)) = (words, self.permissions.get()) else { return Ok(()) };
+        let (Some(words), Some(personal)) = (words, self.personal.get()) else { return Ok(()) };
         let key = allowed::key(&kept.row.id.to_string(), element, &words);
-        if let Err(error) = permissions.allow(asking.user, asking.person, key).await {
+        if let Err(error) = personal.allow(asking.user, asking.person, key).await {
             tracing::warn!("Cannot remember what may be shared without asking: {error:#}");
         }
         Ok(())
@@ -402,7 +424,17 @@ impl Screens {
         Ok(elsewhere.collect())
     }
 
-    async fn touch(&self, asking: Asking, id: Uuid, touch: Touch) -> Result<Look, ScreenError> {
+    async fn touch(&self, asking: Asking, id: Uuid, mut touch: Touch) -> Result<Look, ScreenError> {
+        if let Some(keep) = touch.keep.take() {
+            // Also for a page of another home, which has no need to know it.
+            return self.keep(asking, id, keep).await.map(|()| Look::default());
+        }
+        let mut look = self.touched(asking, id, touch).await?;
+        self.hand_back(asking, id, &mut look).await;
+        Ok(look)
+    }
+
+    async fn touched(&self, asking: Asking, id: Uuid, touch: Touch) -> Result<Look, ScreenError> {
         let viewer = self.viewer(asking, touch.time_zone.as_deref()).await?;
         let kept = match self.find(asking, id).await {
             Err(ScreenError::NotFound) => return self.visit(asking, id, touch).await,

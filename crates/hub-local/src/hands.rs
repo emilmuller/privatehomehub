@@ -1,21 +1,24 @@
 //! Works for as long as somebody lets it. The hub says what to do on a line of its own, and hears what came of it.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use futures::{StreamExt, future::Either, poll};
 use hub_client::{
     Error, Worker,
-    protocol::ai::computers::{AboutComputer, Ask, ComputerCall, ComputerEvent, ComputerReady, ComputerResult, Told},
+    protocol::{
+        ProblemCode,
+        ai::computers::{AboutComputer, Ask, ComputerCall, ComputerEvent, ComputerReady, ComputerResult, Step, Told},
+    },
 };
 use hub_python::Python;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use tokio::{
-    sync::{mpsc, watch},
+    sync::{Notify, mpsc, oneshot, watch},
     task::AbortHandle,
     time::sleep,
 };
@@ -23,9 +26,10 @@ use uuid::Uuid;
 
 use crate::{
     about::{programs, system},
+    calls::{Calls, Earlier, Letter, only_looks},
     commands::{Commands, Happened},
     folders::Folders,
-    history::History,
+    history::{History, Trouble},
     lock,
     pages::Pages,
     parcels,
@@ -35,19 +39,39 @@ use crate::{
 
 /// The AI thinks between two calls, so the computer does not go to sleep right after one.
 const RESTS_AFTER: Duration = Duration::from_secs(10 * 60);
+/// How often to look whether commands in the background still do something.
+const LOOKS_AGAIN: Duration = Duration::from_secs(30);
 /// Between two attempts to say how a command is getting on.
 const BEFORE_AGAIN: Duration = Duration::from_secs(2);
+/// Between two attempts to give the hub a result, once it has been away for a while.
+const LONGEST_PAUSE: Duration = Duration::from_secs(60);
+/// So often the hub may fail with something before it gets something simpler instead.
+const MOST_FAILURES: usize = 5;
 
-type Running = Arc<Mutex<HashMap<Uuid, AbortHandle>>>;
+/// The calls that this computer has taken on, and what the hub does not know yet.
+#[derive(Default)]
+struct Taken {
+    working: HashMap<Uuid, AbortHandle>,
+    /// Results and news that the hub still has to hear.
+    done: HashMap<Uuid, AbortHandle>,
+    /// All since this program began. The hub may say a call twice when a connection comes back.
+    ever: HashSet<Uuid>,
+}
 
 /// Does what the AI asks this computer for.
 pub struct Hands {
     worker: Worker,
     tools: Tools,
     happened: Mutex<Option<mpsc::UnboundedReceiver<Happened>>>,
-    running: Running,
-    /// Counts the calls that began and ended.
-    calls: watch::Sender<u64>,
+    /// None if nothing can be written down here. Then a call can begin a second time after a restart.
+    book: Option<Arc<Calls>>,
+    taken: Arc<Mutex<Taken>>,
+    /// Whether the hub knows by now what this computer is.
+    was_ready: watch::Sender<bool>,
+    /// Wakes whoever wants to give the hub a result, because it is there again.
+    is_there: Notify,
+    /// Counts what began and ended.
+    changes: watch::Sender<u64>,
     is_busy: watch::Sender<bool>,
 }
 
@@ -57,19 +81,23 @@ impl Hands {
         worker: Worker,
         folders: Arc<Folders>,
         history: Option<Arc<History>>,
+        book: Option<Calls>,
         pages: Pages,
         python: Python,
     ) -> Arc<Self> {
         let (tell, happened) = mpsc::unbounded_channel();
-        let commands = Commands::new(tell);
+        let commands = Commands::new(tell, book.as_ref().map(|book| book.printed().to_owned()));
         let python = Arc::new(python);
         let tools = Tools { folders, history, commands, pages, python, desks: Mutex::default() };
         Arc::new(Self {
             worker,
             tools,
             happened: Mutex::new(Some(happened)),
-            running: Running::default(),
-            calls: watch::Sender::default(),
+            book: book.map(Arc::new),
+            taken: Arc::default(),
+            was_ready: watch::Sender::new(false),
+            is_there: Notify::new(),
+            changes: watch::Sender::default(),
             is_busy: watch::Sender::default(),
         })
     }
@@ -77,8 +105,9 @@ impl Hands {
     /// Works for as long as it is polled, and returns when this computer is signed out. Whoever drops it stops everything
     /// it does.
     pub async fn work(self: Arc<Self>) {
-        let _stop = StopOnDrop(self.running.clone());
+        let _stop = StopOnDrop(self.taken.clone());
         let Some(happened) = lock(&self.happened).take() else { return };
+        self.take_up_earlier().await;
         tokio::select! {
             () = self.listen() => {}
             () = self.tell(happened) => {}
@@ -92,20 +121,42 @@ impl Hands {
     }
 
     async fn rest(&self) {
-        let mut calls = self.calls.subscribe();
+        let mut changes = self.changes.subscribe();
+        let mut last = None::<Instant>;
         loop {
-            let is_busy = *self.is_busy.borrow();
-            if is_busy && lock(&self.running).is_empty() {
-                if tokio::time::timeout(RESTS_AFTER, calls.changed()).await.is_err() {
-                    self.is_busy.send_replace(false);
-                }
-                continue;
+            if !lock(&self.taken).working.is_empty() || self.tools.commands.are_at_work(RESTS_AFTER) {
+                last = Some(Instant::now());
             }
-            let _ = calls.changed().await;
-            if !is_busy {
-                self.is_busy.send_replace(true);
+            let is_busy = last.is_some_and(|last| last.elapsed() < RESTS_AFTER);
+            self.is_busy.send_if_modified(|was_busy| std::mem::replace(was_busy, is_busy) != is_busy);
+            if is_busy {
+                let _ = tokio::time::timeout(LOOKS_AGAIN, changes.changed()).await;
+            } else {
+                let _ = changes.changed().await;
             }
         }
+    }
+
+    /// What was still open when this program ended the last time. Nothing of it begins again.
+    async fn take_up_earlier(self: &Arc<Self>) {
+        let Earlier { results, news } = self.write_down(|book| book.earlier()).await.unwrap_or_default();
+        for (id, result) in results {
+            lock(&self.taken).ever.insert(id);
+            self.hand_in(id, result);
+        }
+        for (id, letter) in news {
+            self.post(id, letter);
+        }
+    }
+
+    /// Files are not for the threads that everything else runs on.
+    async fn write_down<T: Send + 'static>(
+        &self,
+        what: impl FnOnce(&Calls) -> Result<T, Trouble> + Send + 'static,
+    ) -> Option<T> {
+        let book = self.book.clone()?;
+        let written = tokio::task::spawn_blocking(move || what(&book)).await.ok()?;
+        written.inspect_err(|error| tracing::warn!("What the hub asked for cannot be written down: {error}")).ok()
     }
 
     async fn listen(self: &Arc<Self>) {
@@ -120,9 +171,11 @@ impl Hands {
                 Some(ComputerEvent::Connected) => self.is_ready().await,
                 Some(ComputerEvent::Call { call }) => self.begin(call).await,
                 Some(ComputerEvent::Cancel { id }) => {
-                    if let Some(task) = lock(&self.running).remove(&id) {
+                    let task = lock(&self.taken).working.remove(&id);
+                    if let Some(task) = task {
                         task.abort();
-                        self.calls.send_modify(|calls| *calls += 1);
+                        self.write_down(move |book| book.is_settled(id)).await;
+                        self.changes.send_modify(|changes| *changes += 1);
                     }
                 }
                 Some(ComputerEvent::Hurry { conversation }) => self.tools.commands.hurry(conversation),
@@ -169,8 +222,13 @@ impl Hands {
     async fn is_ready(self: &Arc<Self>) {
         let folders = &self.tools.folders;
         let programs = tokio::task::spawn_blocking(programs).await.unwrap_or_default();
+        let running = {
+            let taken = lock(&self.taken);
+            taken.working.keys().chain(taken.done.keys()).copied().collect()
+        };
         let ready = ComputerReady {
-            running: lock(&self.running).keys().copied().collect(),
+            running,
+            commands: self.tools.commands.running(),
             about: AboutComputer {
                 system: system().into(),
                 shell: Shell::here().name().into(),
@@ -183,6 +241,9 @@ impl Hands {
         };
         match self.worker.ready(&ready).await {
             Ok(calls) => {
+                self.was_ready.send_replace(true);
+                self.is_there.notify_waiters();
+                self.tools.commands.tell_again();
                 for call in calls {
                     self.begin(call).await;
                 }
@@ -192,7 +253,7 @@ impl Hands {
     }
 
     /// Tells the hub what happens here by itself.
-    async fn tell(&self, mut happened: mpsc::UnboundedReceiver<Happened>) {
+    async fn tell(self: &Arc<Self>, mut happened: mpsc::UnboundedReceiver<Happened>) {
         while let Some(happened) = happened.recv().await {
             match happened {
                 Happened::Now(command, again) => {
@@ -204,12 +265,16 @@ impl Hands {
                         });
                     }
                 }
+                Happened::GoesOn(going) => drop(self.write_down(move |book| book.goes_on(&going)).await),
+                Happened::Over(step) => {
+                    self.write_down(move |book| book.is_over(&step)).await;
+                    self.changes.send_modify(|changes| *changes += 1);
+                }
                 Happened::News(conversation, news) => {
-                    let worker = self.worker.clone();
-                    tokio::spawn(until_it_works(move || {
-                        let (worker, news) = (worker.clone(), news.clone());
-                        async move { worker.news(conversation, &news).await }
-                    }));
+                    let (id, letter) = (Uuid::now_v7(), Letter { conversation, news });
+                    let copy = letter.clone();
+                    self.write_down(move |book| book.happened(id, &copy)).await;
+                    self.post(id, letter);
                 }
             }
         }
@@ -217,7 +282,7 @@ impl Hands {
 
     /// Calls take their turn in the order in which they come, so this has to be called one after another.
     async fn begin(self: &Arc<Self>, call: ComputerCall) {
-        if lock(&self.running).contains_key(&call.id) {
+        if !lock(&self.taken).ever.insert(call.id) {
             return;
         }
         let (id, hands) = (call.id, self.clone());
@@ -229,24 +294,73 @@ impl Hands {
         };
         // From now on it stands in line.
         let first = poll!(&mut turn);
+        let is_kept = !only_looks(&call.name);
+        let step = Step { conversation: call.conversation, call: call.call.clone() };
+        // Nobody can cancel it before it is among those that work.
+        let (begin, begins) = oneshot::channel::<()>();
         let task = tokio::spawn(async move {
+            let _ = begins.await;
             let turn = match first {
                 std::task::Poll::Ready(turn) => turn,
                 std::task::Poll::Pending => turn.await,
             };
+            if is_kept {
+                hands.write_down(move |book| book.begins(id, step)).await;
+            }
             let result = hands.tools.perform(call).await.unwrap_or_else(|problem| ComputerResult {
                 output: problem,
                 failed: true,
                 ..Default::default()
             });
+            if is_kept {
+                let result = result.clone();
+                hands.write_down(move |book| book.ended(id, result)).await;
+            }
             drop(turn);
-            // The hub may be away for a moment, and doing it a second time could do harm.
-            until_it_works(|| hands.worker.result(id, &result)).await;
-            lock(&hands.running).remove(&id);
-            hands.calls.send_modify(|calls| *calls += 1);
+            hands.hand_in(id, result);
+            hands.changes.send_modify(|changes| *changes += 1);
         });
-        lock(&self.running).insert(id, task.abort_handle());
-        self.calls.send_modify(|calls| *calls += 1);
+        lock(&self.taken).working.insert(id, task.abort_handle());
+        let _ = begin.send(());
+        self.changes.send_modify(|changes| *changes += 1);
+    }
+
+    /// Gives the hub a result, as soon as that works. It is only thrown away if the hub does not want it.
+    fn hand_in(self: &Arc<Self>, id: Uuid, mut result: ComputerResult) {
+        let hands = self.clone();
+        let mut taken = lock(&self.taken);
+        let task = tokio::spawn(async move {
+            let mut attempts = Attempts::begin(&hands).await;
+            while let Err(error) = hands.worker.result(id, &result).await
+                && attempts.is_there_another(&hands, error).await
+            {
+                // Something is wrong with it, and the AI must not wait for ever.
+                if attempts.failures == MOST_FAILURES {
+                    let output = "This finished, but the hub couldn't save the result. Check what it changed.".into();
+                    result = ComputerResult { output, failed: true, ..Default::default() };
+                }
+            }
+            hands.write_down(move |book| book.is_settled(id)).await;
+            lock(&hands.taken).done.remove(&id);
+        });
+        taken.working.remove(&id);
+        taken.done.insert(id, task.abort_handle());
+    }
+
+    /// Tells the hub something for the AI, as soon as that works.
+    fn post(self: &Arc<Self>, id: Uuid, letter: Letter) {
+        let hands = self.clone();
+        let mut taken = lock(&self.taken);
+        let task = tokio::spawn(async move {
+            let mut attempts = Attempts::begin(&hands).await;
+            while let Err(error) = hands.worker.news(letter.conversation, &letter.news).await
+                && attempts.is_there_another(&hands, error).await
+                && attempts.failures < MOST_FAILURES
+            {}
+            hands.write_down(move |book| book.is_heard(id)).await;
+            lock(&hands.taken).done.remove(&id);
+        });
+        taken.done.insert(id, task.abort_handle());
     }
 
     /// What the AI looks at while it makes something.
@@ -260,11 +374,13 @@ impl Hands {
     }
 }
 
-struct StopOnDrop(Running);
+struct StopOnDrop(Arc<Mutex<Taken>>);
 
 impl Drop for StopOnDrop {
     fn drop(&mut self) {
-        lock(&self.0).drain().for_each(|(_, task)| task.abort());
+        let mut taken = lock(&self.0);
+        let Taken { working, done, .. } = &mut *taken;
+        working.drain().chain(done.drain()).for_each(|(_, task)| task.abort());
     }
 }
 
@@ -277,12 +393,36 @@ fn changes(name: &str) -> bool {
     matches!(name, "write_file" | "edit_file" | "run_command" | "run_python")
 }
 
-/// The hub may be away for a moment.
-async fn until_it_works<T: Future<Output = Result<(), Error>>>(send: impl Fn() -> T) {
-    for wait in [1, 2, 5, 10, 30, 60, 120, 300] {
-        match send().await {
-            Ok(()) | Err(Error::Refused(_)) => break,
-            Err(_) => tokio::time::sleep(Duration::from_secs(wait)).await,
+/// Whether the hub does not want it, so that it is no use to try again.
+fn is_final(error: &Error) -> bool {
+    use ProblemCode::{Away, Internal, NewNonce, SlowDown};
+    matches!(error, Error::Refused(problem) if !matches!(problem.code, Away | Internal | NewNonce | SlowDown))
+}
+
+/// The hub may be away, for a moment or for days.
+struct Attempts {
+    pause: Duration,
+    /// How often the hub was there and it still did not work.
+    failures: usize,
+}
+
+impl Attempts {
+    async fn begin(hands: &Hands) -> Self {
+        // The hub may know this computer under another name, until it hears which folders are here.
+        let _ = hands.was_ready.subscribe().wait_for(|was_ready| *was_ready).await;
+        Self { pause: Duration::from_secs(1), failures: 0 }
+    }
+
+    /// Waits until it is time for the next one. There is none if the hub does not want it.
+    async fn is_there_another(&mut self, hands: &Hands, error: Error) -> bool {
+        if is_final(&error) {
+            return false;
         }
+        if !matches!(error, Error::Unreachable) {
+            self.failures += 1;
+        }
+        let _ = tokio::time::timeout(self.pause, hands.is_there.notified()).await;
+        self.pause = (self.pause * 2).min(LONGEST_PAUSE);
+        true
     }
 }

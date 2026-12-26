@@ -86,8 +86,8 @@ impl Render for Share {
         let words = match self.choose {
             Some(_) => "Choose a PIN for this computer.",
             None => {
-                "Everyone who uses this computer gets their own account in the app. To switch, click your name in the \
-                 corner."
+                "Everyone who uses this computer gets their own account in the app. To switch, open Private Home Hub \
+                 and click your name."
             }
         };
         let pick = cx.listener(|this, way_in: &WayIn, _, cx| {

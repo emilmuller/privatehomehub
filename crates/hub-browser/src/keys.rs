@@ -19,8 +19,30 @@ impl Held {
     }
 }
 
+/// What browsers call a key that the app calls `name`, such as `ArrowLeft` for `left`, and what it writes. `text` is what
+/// the system says that it writes, where it says something.
+pub fn in_browsers<'a>(name: &'a str, text: Option<&'a str>) -> (&'a str, Option<&'a str>) {
+    match name {
+        "enter" => ("Enter", Some("\r")),
+        "space" => (" ", Some(" ")),
+        "tab" => ("Tab", None),
+        "escape" => ("Escape", None),
+        "backspace" => ("Backspace", None),
+        "delete" => ("Delete", None),
+        "left" => ("ArrowLeft", None),
+        "right" => ("ArrowRight", None),
+        "up" => ("ArrowUp", None),
+        "down" => ("ArrowDown", None),
+        "home" => ("Home", None),
+        "end" => ("End", None),
+        "pageup" => ("PageUp", None),
+        "pagedown" => ("PageDown", None),
+        name => (text.unwrap_or(name), text),
+    }
+}
+
 /// The keys that have a name, with the number that older programs know them by.
-const NAMED: [(&str, u32); 14] = [
+const NAMED: [(&str, u32); 18] = [
     ("Enter", 13),
     ("Escape", 27),
     ("Tab", 9),
@@ -35,6 +57,10 @@ const NAMED: [(&str, u32); 14] = [
     ("Home", 36),
     ("End", 35),
     ("Space", 32),
+    ("Shift", 16),
+    ("Control", 17),
+    ("Alt", 18),
+    ("Meta", 91),
 ];
 
 /// A key as a page hears it.
@@ -108,7 +134,9 @@ impl Key {
     fn place(&self) -> (String, u32) {
         let name = if self.key == " " { "Space" } else { &self.key };
         if let Some((_, number)) = NAMED.iter().find(|(known, _)| *known == name) {
-            return (name.into(), *number);
+            // There are two of these.
+            let side = if matches!(name, "Shift" | "Control" | "Alt" | "Meta") { "Left" } else { "" };
+            return (format!("{name}{side}"), *number);
         }
         let mut letters = self.key.chars();
         match (letters.next(), letters.next()) {

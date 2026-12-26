@@ -5,8 +5,8 @@ use std::{fs, io, path::PathBuf};
 use gpui_kit::{App, BorrowAppContext, Global};
 use hub_app::{Account, own_folder};
 use hub_ui::{
-    Appearance, EffectsChoice, IconStyle, Place, ReadingFont, TextSize, Transparency, choose_effects, effects_choice,
-    home_place, init_effects, remember_glass_in, set_place,
+    AccentColor, Appearance, EffectsChoice, IconStyle, Place, ReadingFont, TextSize, Transparency, choose_effects,
+    effects_choice, home_place, init_effects, remember_glass_in, set_place,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
@@ -20,6 +20,7 @@ const FONT: &str = "reading-font.json";
 #[serde(default)]
 struct Look {
     appearance: Appearance,
+    accent: AccentColor,
     transparency: Transparency,
     icons: IconStyle,
     effects: EffectsChoice,
@@ -49,6 +50,7 @@ impl Global for Noted {}
 pub fn init(cx: &mut App) {
     let look = load();
     cx.set_global(look.appearance);
+    cx.set_global(look.accent);
     cx.set_global(look.transparency);
     cx.set_global(look.icons);
     if let Some(folder) = folder() {
@@ -71,6 +73,11 @@ pub fn init(cx: &mut App) {
 
 pub fn set_appearance(appearance: Appearance, cx: &mut App) {
     cx.update_global::<Appearance, _>(|current, _| *current = appearance);
+    save(cx);
+}
+
+pub fn set_accent(accent: AccentColor, cx: &mut App) {
+    cx.set_global(accent);
     save(cx);
 }
 
@@ -133,6 +140,12 @@ pub fn says_it_stays(cx: &mut App) -> bool {
     is_new
 }
 
+/// There is more to say about it than there was the last time.
+pub fn says_it_stays_again(cx: &mut App) {
+    cx.global_mut::<Noted>().said_it_stays = false;
+    save(cx);
+}
+
 /// Whether this computer always shows Home in full screen, such as a tablet on the wall.
 pub fn is_on_wall(cx: &App) -> bool {
     cx.global::<Noted>().is_on_wall
@@ -160,11 +173,23 @@ pub fn save(cx: &App) {
     let round = |degrees: f64| (degrees * 2.).round() / 2.;
     let sky = home_place(cx).map(|place| Place { latitude: round(place.latitude), longitude: round(place.longitude) });
     let Noted { is_on_wall, said_it_stays, no_earth_on_home } = *cx.global::<Noted>();
-    let (appearance, text) = (*cx.global::<Appearance>(), *cx.global::<TextSize>());
+    let (appearance, accent, text) =
+        (*cx.global::<Appearance>(), *cx.global::<AccentColor>(), *cx.global::<TextSize>());
     let (font, transparency) = (cx.global::<ReadingFont>().clone(), *cx.global::<Transparency>());
     let (effects, icons) = (effects_choice(cx), *cx.global::<IconStyle>());
-    let look =
-        Look { appearance, transparency, icons, effects, text, font, sky, is_on_wall, said_it_stays, no_earth_on_home };
+    let look = Look {
+        appearance,
+        accent,
+        transparency,
+        icons,
+        effects,
+        text,
+        font,
+        sky,
+        is_on_wall,
+        said_it_stays,
+        no_earth_on_home,
+    };
     let write = || {
         let file = file().ok_or_else(|| io::Error::other("this user has no folder for app data"))?;
         fs::create_dir_all(file.parent().unwrap_or(&file))?;

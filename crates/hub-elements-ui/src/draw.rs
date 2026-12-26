@@ -13,7 +13,7 @@ use hub_client::protocol::screens::{Act, Button as ButtonPart, Choice, Color, Pa
 use hub_ui::{
     ActiveStyle, Avatar, Button, Card, FaceTab, FaceTabs, Field, Icon, Kind, Notice, Segmented, Slider, Style,
     StyledText, Tile, Tone, code_colors,
-    motion::{GLIDE, Rise},
+    motion::{Appears, USUAL_SPRING},
     paper, pt,
 };
 use serde_json::{Map, Value};
@@ -252,6 +252,7 @@ impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
                 if self.on_card { div().w_full().child(slider).into_any_element() } else { self.surface(slider, path) }
             }
             Part::Design(node) => design::draw(self, node, path),
+            Part::OnDevice(piece) => div().w_full().child(self.page.runner(piece, self.cx)).into_any_element(),
             Part::Unknown => too_new(),
         }
     }
@@ -266,7 +267,7 @@ impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
             .flex()
             .w_full()
             .child(Card::new().child(inside))
-            .rise(SharedString::from(format!("{path} rises")), 0)
+            .appears(SharedString::from(format!("{path} rises")))
             .into_any_element()
     }
 
@@ -394,7 +395,7 @@ impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
             .rounded(radius)
             .child(paper(radius))
             .child(div().relative().w_full().rounded(radius).overflow_hidden().child(inside))
-            .rise(SharedString::from(format!("{path} rises")), 0)
+            .appears(SharedString::from(format!("{path} rises")))
             .into_any_element()
     }
 }
@@ -458,6 +459,7 @@ fn kind_of(part: &Part) -> &'static str {
         Part::Drawing { .. } => "drawing",
         Part::Slider { .. } => "slider",
         Part::Design(_) => "design",
+        Part::OnDevice(_) => "on device",
         Part::Unknown => "unknown",
     }
 }
@@ -479,7 +481,7 @@ fn words(text: &str, size: Size, color: Option<Color>, style: &Style) -> Div {
 fn progress(path: &str, value: f32, color: Option<Hsla>, style: &Style) -> impl IntoElement {
     let c = &style.colors;
     let color = color.unwrap_or(c.accent);
-    let filled = SpringAnimation::new(GLIDE).to(value.clamp(0., 1.));
+    let filled = SpringAnimation::new(USUAL_SPRING).to(value.clamp(0., 1.));
     div().relative().w_full().h(px(10.)).rounded_full().bg(c.field).border_1().border_color(c.field_edge).child(
         div()
             .absolute()

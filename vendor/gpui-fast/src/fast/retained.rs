@@ -355,6 +355,8 @@ pub(crate) struct RetainedState {
     pub(crate) other_text: Option<(crate::Hsla, crate::Hsla)>,
     /// When the frame began, for what glides from one look to the other. Nothing if the person prefers less motion.
     pub(crate) glides_at: Option<gpui_scheduler::Instant>,
+    /// When a tooltip was last there.
+    pub(crate) tooltip_seen_at: crate::fast::tooltip::SeenAt,
     /// Whether anything still does, so that there has to be another frame.
     pub(crate) looks_glide: bool,
     /// Paints hover styles as upstream does, for tests to compare with.
@@ -387,6 +389,7 @@ impl RetainedState {
             other_text: None,
             next_look: None,
             glides_at: None,
+            tooltip_seen_at: None,
             looks_glide: false,
             #[cfg(test)]
             without_looks: false,
@@ -511,6 +514,7 @@ impl PaintIndex {
                 a11y_actions: self.fast.a11y_actions - from.fast.a11y_actions
                     + to.fast.a11y_actions,
                 look_marks: self.fast.look_marks - from.fast.look_marks + to.fast.look_marks,
+                pose_marks: self.fast.pose_marks - from.fast.pose_marks + to.fast.pose_marks,
             },
             mouse_listeners_index: self.mouse_listeners_index - from.mouse_listeners_index
                 + to.mouse_listeners_index,
@@ -1370,6 +1374,7 @@ pub(crate) struct FastPaintIndex {
     pub(crate) window_control_hitboxes: usize,
     pub(crate) a11y_actions: usize,
     pub(crate) look_marks: usize,
+    pub(crate) pose_marks: usize,
 }
 
 impl FastPaintIndex {
@@ -1379,6 +1384,7 @@ impl FastPaintIndex {
             window_control_hitboxes: window.next_frame.window_control_hitboxes.len(),
             a11y_actions: crate::fast::a11y::actions_index(window),
             look_marks: window.next_frame.looks.marks.len(),
+            pose_marks: window.next_frame.poses.marks.len(),
         }
     }
 }
