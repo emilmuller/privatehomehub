@@ -190,7 +190,7 @@ fn foot(note: &Post, ink: Hsla, width: Pixels, Foot { more, adds, offer }: Foot,
     let is_free = offer.is_none();
     // With little room, the name says enough.
     let has_face = width >= wide(170.);
-    let has_talk = (more.is_none() && is_free) || !has_face || width >= wide(290.);
+    let has_talk = (more.is_none() && is_free) || width >= wide(290.);
     let sign = |icon: Icon, count: usize| {
         (count > 0 && has_talk).then(|| {
             div()
