@@ -1,6 +1,8 @@
 // Signs in to a test home with a page, the way somebody would do it, and looks at what is left afterwards.
 //
 // node try.mjs <folder with the page> <address of the hub> <relay> <the example "browser" of hub-client> <folder for pictures>
+//
+// Instead of a folder it can be the address of a page that is online. An empty relay means those that every home uses.
 import { execFileSync, spawn } from "node:child_process";
 import { createHash, X509Certificate } from "node:crypto";
 import { createReadStream, mkdtempSync, readFileSync, statSync } from "node:fs";
@@ -13,7 +15,8 @@ import { createInterface } from "node:readline";
 const { chromium } = createRequire(process.env.PLAYWRIGHT ?? import.meta.url)("playwright");
 const [folder, hub, relay, program, out] = process.argv.slice(2);
 // Passkeys belong to this name, so the page has to seem to come from there.
-const HOME = "https://emilmuller.github.io/hub/";
+const isOnline = folder.startsWith("https:");
+const HOME = isOnline ? folder : "https://emilmuller.github.io/hub/";
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".wasm": "application/wasm" };
 
 /// The other device, see the example.
@@ -42,8 +45,8 @@ const server = createServer({ key, cert }, (asked, answer) => {
 await new Promise((listens) => server.listen(0, "127.0.0.1", listens));
 
 const browser = await chromium.launch({
-  args: [`--host-resolver-rules=MAP ${new URL(HOME).host} 127.0.0.1:${server.address().port}`,
-    `--ignore-certificate-errors-spki-list=${createHash("sha256").update(known).digest("base64")}`, "--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist",
+  args: [...(isOnline ? [] : [`--host-resolver-rules=MAP ${new URL(HOME).host} 127.0.0.1:${server.address().port}`,
+    `--ignore-certificate-errors-spki-list=${createHash("sha256").update(known).digest("base64")}`]), "--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist",
     "--disable-features=LocalNetworkAccessChecks,LocalNetworkAccessChecksWebSockets"],
 });
 // The page draws on a canvas, so whoever runs this reads from the pictures what a step has to know.
@@ -92,14 +95,15 @@ const answers = (asked) => page.evaluate(async (asked) => {
 }, asked);
 
 /// Where things are in the pictures.
-const AT = { passkey: [width / 2, 390], device: [width / 2, 440], signOut: [722, 89],
+const AT = { passkey: [width / 2, 390], device: [width / 2, 440], account: [width - 28, 26],
+  signOut: [width - 40, 102], photos: [224, 710],
   ...JSON.parse(process.env.AT ?? "{}") };
 const clicks = (what) => page.mouse.click(...AT[what]);
 const shot = (name) => page.screenshot({ path: path.join(out, `${name}.png`) });
 const pause = (seconds) => page.waitForTimeout(seconds * 1000);
 const open = async () => {
   await page.goto("about:blank");
-  await page.goto(`${HOME}#relay=${relay}`);
+  await page.goto(relay ? `${HOME}#relay=${relay}` : HOME);
   await page.waitForFunction(() => !document.getElementById("loading"), null, { timeout: 60000 });
   await pause(2);
 };
@@ -125,6 +129,12 @@ const steps = {
     await shot("3-inside");
     console.log(await asks("devices"));
   },
+  async home() {
+    // How long Home and the photos take, for a connection that is slower than this one.
+    for (const at of [1, 3, 6, 10]) await pause(at === 1 ? 1 : 3), await shot(`home-${at}`);
+    await clicks("photos");
+    for (const at of [2, 5, 10, 20]) await pause(at === 2 ? 2 : at / 2), await shot(`photos-${at}`);
+  },
   async approve() {
     await clicks("device");
     await pause(4);
@@ -135,6 +145,37 @@ const steps = {
     await shot("5-digits");
     console.log(await asks(await reads("allow or deny, if 5-digits.png shows the same number:")));
     await pause(4);
+    await shot("6-inside");
+    console.log(await asks("devices"));
+  },
+  async alone() {
+    // The same without anybody who looks: the code is what the page made of 8 random bytes, see `new_code` in hub-crypto.
+    console.log(await asks("browsers"));
+    await page.addInitScript(() => {
+      const [fills, made] = [crypto.getRandomValues.bind(crypto), (globalThis.codes = [])];
+      Crypto.prototype.getRandomValues = (bytes) => {
+        fills(bytes);
+        if (bytes.byteLength === 8) {
+          const letters = [...new Uint8Array(bytes.buffer, bytes.byteOffset, 8)].map((byte) => "abcdefghijkmnpqrstuvwxyz23456789"[byte % 32]);
+          made.push(`${letters.slice(0, 4).join("")}-${letters.slice(4).join("")}`);
+        }
+        return bytes;
+      };
+    });
+    await open();
+    await clicks("device");
+    await pause(10);
+    await shot("4-code");
+    let said;
+    for (const code of (await page.evaluate(() => globalThis.codes)).reverse()) {
+      said = await asks(`approve ${code}`);
+      console.log(code, said);
+      if (said.name) break;
+    }
+    await pause(2);
+    await shot("5-digits");
+    console.log(await asks("allow"));
+    await pause(8);
     await shot("6-inside");
     console.log(await asks("devices"));
   },
@@ -151,6 +192,8 @@ const steps = {
   },
   async out() {
     const loaded = page.waitForEvent("load");
+    await clicks("account");
+    await pause(1);
     await clicks("signOut");
     await loaded;
     await page.waitForFunction(() => !document.getElementById("loading"), null, { timeout: 60000 });
