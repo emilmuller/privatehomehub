@@ -208,7 +208,7 @@ fn tile(
     let Choice { name, about, picture, is_chosen } = choice;
     let check = is_chosen.then(|| {
         let icon = Icon::Check.size(px(13.)).text_color(c.on_accent);
-        let round = div().size(px(22.)).flex().items_center().justify_center().rounded_full().bg(c.accent);
+        let round = div().size(px(22.)).flex().items_center().justify_center().rounded_full().bg(c.accent_ground);
         div().absolute().top(px(10.)).right(px(10.)).child(round.child(icon))
     });
     let picture = div()
