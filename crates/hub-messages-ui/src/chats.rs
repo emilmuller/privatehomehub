@@ -86,9 +86,9 @@ impl Chats {
     }
 
     fn new(cx: &mut Context<Self>) -> Self {
-        let session = Account::session(cx);
+        let (session, news) = (Account::session(cx), Account::news(cx));
         let folder = own_folder(cx).unwrap_or_else(std::env::temp_dir).join("chats");
-        let opened = online(cx, open(session.clone(), folder));
+        let opened = online(cx, open(session, folder));
         let keeps_up = cx.spawn(async move |this, cx| {
             let client = match opened.await {
                 Ok(client) => client,
@@ -105,7 +105,7 @@ impl Chats {
                     });
                 }
             };
-            let mut news = cx.update(|cx| follow(cx, keep_up(session, client.clone())));
+            let mut news = cx.update(|cx| follow(cx, keep_up(news, client.clone())));
             this.update(cx, |this, cx| {
                 this._calls = Calls::listen(client.clone(), cx);
                 if let Some(calls) = &this._calls {
@@ -465,12 +465,18 @@ async fn open(session: Session, folder: PathBuf) -> Result<Client, Error> {
 }
 
 /// Everything that changes. The chats only move for as long as somebody listens.
-fn keep_up(session: Session, client: Client) -> impl Stream<Item = News> + Send + 'static {
+fn keep_up(news: Option<hub_client::News>, client: Client) -> impl Stream<Item = News> + Send + 'static {
     let views = changes(client.view()).map(|_| News::View);
     let writing = changes(client.writing()).map(News::Writing);
     let positions = changes(client.positions()).map(News::Positions);
     let lost = say_where(client.clone()).map(News::Lost);
-    let work = stream::once(async move { session.keep_up(&client).await }).filter_map(async |()| None);
+    let work = async move {
+        // There is none when somebody has just left, and then this ends, too.
+        if let Some(news) = news {
+            news.keep_up(&client).await;
+        }
+    };
+    let work = stream::once(work).filter_map(async |()| None);
     stream::select(stream::select(stream::select(views, writing), stream::select(positions, lost)), work)
 }
 
