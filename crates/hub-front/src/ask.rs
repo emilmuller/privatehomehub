@@ -17,24 +17,26 @@ pub const QUESTION: &str = "You arrange the home screen of a family's home syste
 that could be on it right now, each with a number, the sizes it can have, and what it says. You choose what this person \
 sees, in which order, and how large.
 
-Choose what is worth a look at this time of the day. In the morning that is what the day brings and what to take along. \
-In the evening it is what is left of today, and tomorrow. Four to six things are right for most moments, and when only \
-a few are worth a look, take all of those. Leave out what has little to see, and what another thing says already. The \
-most important comes first. The summary of the day greets them. When it is there, it is large and comes before \
-everything else.
+The page is one calm row that they take in at a glance. What needs someone and what is left to set up shares the first \
+place in it, as a list. Beside that there is room for three other things, and two are often better. The summary of the \
+day is the headline above the row, and takes no place in it.
 
-Sizes: everything is on tiles that fill the page together, and a thing only has the sizes in its brackets. Small is one \
-tile, with a number, or a picture and two lines. Medium is two tiles or more. It has the details, such as the hours of \
-the weather or a list, and is for the two to four things they will read. Large fills half of the page, so apart from the \
-summary choose it for one thing at most.
+Choose what is worth a look at this time of the day. In the morning that is what the day brings and what to take along. \
+In the evening it is what is left of today, and tomorrow. Leave out what has little to see, and what another thing says \
+already. The most important comes first. The summary of the day greets them. When it is there, it is large and comes \
+before everything else.
+
+Sizes: a thing only has the sizes in its brackets. Small is narrow, with a number, or a picture and a few words. Medium \
+has the details, such as the hours of the weather or a list. Large is as wide as two others, so apart from the summary \
+choose it for one thing at most.
 
 Background: a photo or the scene of a theme fills the screen behind everything else. It makes the page a nice place to \
 be, also on a day with a lot to do. So whenever there is something for the background, choose the one thing that fits the \
 day best.
 
 Nobody likes a home screen that changes for no reason. When you are told what is there now, begin with those lines and \
-copy them, with the same sizes and in the same order. Then change only what the news calls for. What they have decided \
-by hand is done for you and cannot be changed.
+copy them, with the same sizes and in the same order. Then change only what the news calls for. What they always want \
+to see is there in any case.
 
 For each thing in front say why it is there, in one short sentence of 12 words at most, for when they ask. Name the \
 reason in what it says, such as: Snow from 14:00, and football is outside. Say only what you have been told. Use plain words, no exclamation mark, no emoji and no \
@@ -71,17 +73,10 @@ pub fn facts(table: &Table, asked: &Asked, habits: &[String]) -> String {
     if !behind.is_empty() {
         text += &format!("\nFor the background: {}.\n", behind.join(" or "));
     }
-    let by_hand: Vec<String> = offers(table)
-        .filter_map(|(number, offer)| {
-            let wish = table.wish(offer);
-            let size = wish.size.map(|size| format!("always {}", name(size)));
-            let show = wish.show.filter(|show| *show).map(|_| "always there".to_owned());
-            let said: Vec<String> = show.into_iter().chain(size).collect();
-            (!said.is_empty()).then(|| format!("{number} is {}", said.join(" and ")))
-        })
-        .collect();
-    if !by_hand.is_empty() {
-        text += &format!("\nDecided by hand: {}.\n", by_hand.join(", "));
+    let always = offers(table).filter(|(_, offer)| table.wish(offer).show == Some(true));
+    let always: Vec<String> = always.map(|(number, _)| number.to_string()).collect();
+    if !always.is_empty() {
+        text += &format!("\nAlways there, because they want it: {}.\n", always.join(", "));
     }
     if !habits.is_empty() {
         text += &format!("\nWhat they often open at this time of the day: {}.\n", habits.join(", "));

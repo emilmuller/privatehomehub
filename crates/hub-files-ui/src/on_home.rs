@@ -15,7 +15,7 @@ pub fn show_on_home(photo: Uuid, cx: &mut App) {
     let change = online(cx, async move {
         let kept = session.home_photos().await?.kept;
         session.keep_on_home(Some(photo)).await?;
-        let wish = HomeWish { thing: HomeKind::Photo.into(), wish: Wish { show: Some(true), ..Default::default() } };
+        let wish = HomeWish { thing: HomeKind::Photo.into(), wish: Wish { show: Some(true) } };
         Ok::<_, Error>((kept, session.want_on_home(&wish).await?))
     });
     cx.spawn(async move |cx| {

@@ -50,7 +50,7 @@ impl Render for AtHand {
                 .on_click(move |_, _, cx| page::show(id, cx))
                 .child(AssistantIcon::new("at-hand-light", px(14.)).working(!is_waiting))
                 // Somebody has to do something about a question.
-                .when(is_waiting && has_room, |this| this.child(div().text_body(&style).child(words)))
+                .when(is_waiting && has_room, |this| this.child(div().text_body(&style).child("Question")))
         }))
     }
 }

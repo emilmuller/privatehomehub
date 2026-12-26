@@ -41,7 +41,7 @@ pub struct Colors {
     /// A breath of it, behind what is selected.
     pub selected: Hsla,
     pub selected_border: Hsla,
-    /// Behind what you said yourself. There may be a lot of it, so in the dark it is calmer than the accent.
+    /// Behind what you said yourself. There may be a lot of it, so in the dark it is a little calmer than the accent.
     pub said: Hsla,
     pub on_said: Hsla,
 
@@ -213,7 +213,7 @@ impl Colors {
         let Shades { fill, text } = if dark { accent.dark } else { accent.light };
         // White where it reads well, because that is what people know from buttons.
         let on_accent = rgb(if contrast(rgb(WHITE), fill) >= 4.4 { WHITE } else { BLACK });
-        let said = if dark { legible(blend(ground, fill, 0.52), rgb(WHITE), 5.) } else { fill };
+        let said = if dark { legible(fill, rgb(WHITE), 5.5) } else { fill };
         Self {
             // Pure white glows on a dark page, and a little less of it is read just as fast.
             text: ink(either_f(dark, 0.9, 0.93)),
@@ -315,7 +315,7 @@ impl Colors {
             control: white(0.14),
             control_hover: white(0.22),
             control_pressed: white(0.3),
-            control_border: white(0.12),
+            control_border: white(0.),
             field: white(0.1),
             field_focused: clear(BLACK, 0.4),
             field_edge: white(0.22),
@@ -323,6 +323,9 @@ impl Colors {
             subtle_pressed: white(0.18),
             here: white(0.18),
             divider: white(0.12),
+            // What lies there is a part of the picture that got lighter. It has no edge.
+            card: white(0.12),
+            card_border: white(0.),
             focus_outer: white(0.95),
             focus_inner: clear(BLACK, 0.6),
             ..self.clone()
