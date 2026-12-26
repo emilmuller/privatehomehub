@@ -2,6 +2,9 @@
 //!
 //! The pictures of the people who use this computer are also in a folder, so that the page to sign in can show them.
 //! Those of everybody else, also of people in other homes, are only in memory, and go when whoever is signed in leaves.
+//!
+//! There can be thousands of contacts and of companies that wrote an email. Their pictures only come once somebody would see
+//! them.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -15,10 +18,11 @@ use hub_client::{
     Error,
     protocol::{
         HubKey, PersonPicture,
+        contacts::{CONTACTS, ContactPicture, PICTURES, PictureFrom},
         homes::{HOMES, Homes},
     },
 };
-use hub_ui::{Face, Faces};
+use hub_ui::{Face, Faces, Wanted};
 use uuid::Uuid;
 
 use crate::{Account, Loaded, folder, online};
@@ -30,10 +34,13 @@ struct Looks {
     homes: Loaded<Homes>,
     /// Which version of whose picture is shown, or on its way.
     shown: HashMap<Uuid, String>,
+    contacts: Loaded<Vec<ContactPicture>>,
+    /// Which contacts have a picture, and which one was shown last.
+    known: HashMap<Uuid, String>,
 }
 
 /// Lasts as long as somebody is signed in.
-struct TheLooks(#[allow(dead_code, reason = "it only has to stay")] Entity<Looks>);
+struct TheLooks(Entity<Looks>);
 
 impl Global for TheLooks {}
 
@@ -71,16 +78,47 @@ pub(crate) fn follow(cx: &mut App) {
             |this: &mut Looks| &mut this.homes,
             |session| async move { session.homes().await },
         );
-        cx.observe_self(Looks::show).detach();
-        Looks { pictures: Loaded::Loading, homes: Loaded::Loading, shown: HashMap::new() }
+        // Somebody may have a contact who has chosen another picture in a connected home.
+        Loaded::follow(
+            cx,
+            &[PICTURES, CONTACTS, HOMES],
+            |this: &mut Looks| &mut this.contacts,
+            |session| async move { session.contact_pictures().await },
+        );
+        cx.observe_self(|this, cx| {
+            this.show(cx);
+            this.show_contacts(cx);
+        })
+        .detach();
+        Looks {
+            pictures: Loaded::Loading,
+            homes: Loaded::Loading,
+            shown: HashMap::new(),
+            contacts: Loaded::Loading,
+            known: HashMap::new(),
+        }
     });
+    let get = looks.downgrade();
+    Faces::get_with(
+        move |wanted, cx| {
+            let _ = get.update(cx, |looks, cx| looks.get(wanted, cx));
+        },
+        cx,
+    );
     cx.set_global(TheLooks(looks));
+}
+
+/// Where the picture of a contact is from, if it has one.
+pub fn picture_of_contact(contact: Uuid, cx: &App) -> Option<ContactPicture> {
+    let looks = cx.try_global::<TheLooks>()?.0.read(cx);
+    looks.contacts.ready()?.iter().find(|picture| picture.contact == contact).cloned()
 }
 
 pub(crate) fn forget(cx: &mut App) {
     if cx.has_global::<TheLooks>() {
         cx.remove_global::<TheLooks>();
     }
+    Faces::get_no_more(cx);
     let stay: HashSet<Uuid> = on_this_computer().into_iter().map(|(person, _)| person).collect();
     for person in Faces::people(cx) {
         if !stay.contains(&person) {
@@ -96,6 +134,57 @@ pub fn forget_face(hub: HubKey, person: Uuid, cx: &mut App) {
 }
 
 impl Looks {
+    /// Contacts can have other pictures than before. Those that are on the screen change right away.
+    fn show_contacts(&mut self, cx: &mut Context<Self>) {
+        let Some(pictures) = self.contacts.ready() else { return };
+        let now: HashMap<Uuid, String> =
+            pictures.iter().map(|picture| (picture.contact, picture.version.clone())).collect();
+        if now == self.known {
+            return;
+        }
+        let before = std::mem::replace(&mut self.known, now);
+        for contact in before.keys().filter(|contact| !self.known.contains_key(contact)) {
+            Faces::set(*contact, None, cx);
+        }
+        let new = self.known.iter().filter(|(contact, version)| before.get(contact) != Some(version));
+        let (there, others): (Vec<Uuid>, Vec<Uuid>) =
+            new.map(|(contact, _)| *contact).partition(|contact| Faces::knows(*contact, cx));
+        Faces::ask_again(others.into_iter().chain(before.into_keys()), cx);
+        there.into_iter().for_each(|contact| self.get(Wanted::Face(contact), cx));
+    }
+
+    fn get(&mut self, wanted: Wanted, cx: &mut Context<Self>) {
+        let session = Account::session(cx);
+        let (id, is_logo) = match wanted {
+            Wanted::Logo(logo) => (logo, true),
+            Wanted::Face(contact) => {
+                let pictures = self.contacts.ready().map(Vec::as_slice).unwrap_or_default();
+                let Some(picture) = pictures.iter().find(|picture| picture.contact == contact) else { return };
+                (contact, matches!(picture.from, PictureFrom::Logo { .. }))
+            }
+        };
+        let version = self.known.get(&id).cloned();
+        let answer = online(cx, async move {
+            let picture = match wanted {
+                Wanted::Logo(logo) => session.mail_logo(logo).await?,
+                Wanted::Face(contact) => session.contact_picture(contact).await?,
+            };
+            let read = move || if is_logo { Face::logo(&picture) } else { Face::new(&picture) };
+            let face = tokio::task::spawn_blocking(read).await.expect("reading a picture does not panic");
+            Ok::<_, Error>(face.map_err(io::Error::other)?)
+        });
+        cx.spawn(async move |this, cx| {
+            let answer = answer.await;
+            this.update(cx, |this: &mut Self, cx| match answer {
+                // There may be yet another one in the meantime.
+                Ok(face) if this.known.get(&id) == version.as_ref() => Faces::set(id, Some(face), cx),
+                Ok(_) => {}
+                Err(error) => tracing::debug!(%error, "a picture did not arrive"),
+            })
+        })
+        .detach();
+    }
+
     fn show(&mut self, cx: &mut Context<Self>) {
         let Some(pictures) = self.pictures.ready().cloned() else { return };
         let Account { session, me } = cx.global::<Account>().clone();

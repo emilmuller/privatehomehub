@@ -169,7 +169,8 @@ impl Render for MailboxSettings {
         let mut own = FormGroup::new().child(Field::new(&self.name, "Your name").hint("Shown to recipients."));
         let mut mails = None;
         if !self.is_new {
-            let why = "Your hub gets them when an email arrives, so senders can't see when you read it.";
+            let why = "Your hub gets them and the logos of companies when an email arrives, so senders can't see when \
+                       you read it.";
             let load = |this: &mut Self, on| this.loads_pictures = on;
             let pictures = self.switch("Load pictures automatically", why.into(), self.loads_pictures, load, cx);
             let why = format!(

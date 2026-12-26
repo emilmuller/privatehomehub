@@ -386,6 +386,34 @@ pub static DEEDS: &[Deed] = &[
     .so_far("/contacts/{id}"),
     deed("contacts.delete", "DELETE", "/contacts/{id}", Shared, "{ id }", "Undo it with changes.undo."),
     deed(
+        "contacts.pictures",
+        "GET",
+        "/contacts/pictures",
+        Looks,
+        "",
+        "Which contacts have a picture, and where it is from. All others are shown with their initials.",
+    ),
+    deed(
+        "contacts.picture",
+        "PUT",
+        "/contacts/{id}/picture/found",
+        Shared,
+        "{ id, page: address of a page about them, picture?: address of one of the pictures on it, called?: the name on the page if the contact has another one }",
+        "Gives a contact a picture that you found on the web, if someone asked for one. The page has to be about exactly \
+         this person, such as the team page of where they work or their own website. Many people have the same name: \
+         unless something else that you know about the contact is on the page too, such as where they work, link the page \
+         and ask if it's them first. It never replaces a picture that someone chose. For a business, add its website with \
+         contacts.change instead, and the hub gets the logo from there. Undo it with contacts.remove_picture.",
+    ),
+    deed(
+        "contacts.remove_picture",
+        "DELETE",
+        "/contacts/{id}/picture",
+        Final,
+        "{ id }",
+        "Takes away the picture that a contact has now. One that someone chose is gone for good.",
+    ),
+    deed(
         "contacts.known",
         "PUT",
         "/contacts/known",

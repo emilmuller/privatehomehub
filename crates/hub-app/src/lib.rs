@@ -102,7 +102,7 @@ pub use doing::{Doing, all_doing, done_doing, now_doing, on_doing};
 pub use dragged::{DraggedFiles, drag_label, for_a_moment};
 pub use each::{each, each_of};
 pub use extras::{Awaited, For, awaited, on_awaited};
-pub use faces::forget_face;
+pub use faces::{forget_face, picture_of_contact};
 pub use facts::{HomeAssistant, HomeLocation, HomePeople, HomeWeather, OtherHomes, weather_icon};
 pub use find_who::{AddWho, FindWho, WhoPicked};
 pub use groups::{

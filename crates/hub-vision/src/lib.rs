@@ -22,7 +22,7 @@ use hub_models::{Download, Loaded, ModelError};
 use image::{DynamicImage, imageops::FilterType};
 use sysinfo::{MemoryRefreshKind, RefreshKind, System};
 
-pub use faces::{Faces, Seen};
+pub use faces::{Faces, Seen, find_faces};
 use model::{ImageTower, TextTower};
 pub use vector::Vector;
 use weights::Weights;

@@ -70,6 +70,7 @@ use hub_index::Index;
 use hub_internet::Internet;
 use hub_libraries::Libraries;
 use hub_live::Live;
+use hub_logos::Logos;
 use hub_mail::Mail;
 use hub_messages::Messages;
 use hub_notice::Notices;
@@ -224,8 +225,22 @@ impl Hub {
         let _ = tokio::fs::remove_dir_all(data.join("index")).await;
         let index = Index::new();
         let models = config.models.clone().unwrap_or_else(|| data.join("models"));
+        let internet = Internet::new(!config.allow_local_web)?;
+        let logos = match &config.logo_service {
+            Some(address) => Logos::pretend(Internet::new(false)?, address),
+            None => Logos::new(internet.clone()),
+        };
         let ties = Ties::open(databases.contacts.clone()).await?;
-        let contacts = Contacts::new(databases.home.clone(), databases.private_homes.clone(), ties);
+        let contacts = Contacts::new(hub_contacts::Setup {
+            family: databases.home.clone(),
+            private: databases.private_homes.clone(),
+            ties,
+            homes: homes.clone(),
+            logos: logos.clone(),
+            internet: internet.clone(),
+            live: live.clone(),
+            journal: journal.clone(),
+        });
         let files = Files::open(
             databases.files.clone(),
             databases.vault.clone(),
@@ -304,7 +319,6 @@ impl Hub {
             Arc::new(files.clone()),
         ]);
         let atlas = Atlas::new(data.join("map"), config.map.clone(), Some(journal.clone()))?;
-        let internet = Internet::new(!config.allow_local_web)?;
         // Only one, because somebody may be signing in to one of them.
         let outside_accounts = Accounts::new(safe.clone(), internet.clone(), config.sign_in_service.clone());
         let wikis = Wikis::open(
@@ -452,6 +466,7 @@ impl Hub {
             databases: databases.accounts.clone(),
             accounts: outside_accounts.clone(),
             internet: internet.clone(),
+            logos: logos.clone(),
             home: databases.home.clone(),
             files: files.clone(),
             papers: papers.clone(),

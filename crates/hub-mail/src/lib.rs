@@ -32,6 +32,7 @@ mod history;
 mod invitations;
 mod inviting;
 mod journal;
+mod logos;
 mod looks;
 mod noticing;
 mod original;
@@ -71,6 +72,7 @@ use hub_home::{Asking, Home, HomeError, Journal};
 use hub_index::{Audience, Index};
 use hub_internet::Internet;
 use hub_live::{Live, To};
+use hub_logos::Logos;
 use hub_papers::{Papers, PapersError};
 use hub_postgres::{AccountDatabases, PerAccount};
 use hub_protocol::{
@@ -223,6 +225,8 @@ pub struct Setup {
     pub databases: AccountDatabases,
     pub accounts: Accounts,
     pub internet: Internet,
+    /// Finds what companies look like.
+    pub logos: Logos,
     pub home: Home,
     pub files: Files,
     pub papers: Papers,
@@ -270,6 +274,7 @@ struct Inner {
     raws: Mutex<VecDeque<(Uuid, Arc<OnceCell<Arc<Vec<u8>>>>)>>,
     /// Whoever draws what a file looks like. Only a few at once, because that takes a lot of memory.
     drawing: Semaphore,
+    looking_for_logos: tokio::sync::Mutex<()>,
 }
 
 fn lock<T>(what: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -310,6 +315,7 @@ impl Mail {
             to_agree: to_agree.into(),
             raws: Default::default(),
             drawing: Semaphore::new(2),
+            looking_for_logos: Default::default(),
         })))
     }
 
@@ -564,6 +570,7 @@ impl Mail {
         }
         found.truncate(MOST);
         self.who(reader).await.introduce(&mut found);
+        self.store(reader.user).await?.logos().await?.show_all(&mut found);
         Ok(found)
     }
 
@@ -582,6 +589,11 @@ impl Mail {
         about.known = who.of(address);
         if about.known.is_none() {
             about.may_be = who.named(name);
+        }
+        let mut party = Party::new(name, address);
+        store.logos().await?.show(&mut party, true);
+        if let Some(logo) = party.picture {
+            about.logo_from = store.source_of_logo(logo).await?;
         }
         Ok(about)
     }
