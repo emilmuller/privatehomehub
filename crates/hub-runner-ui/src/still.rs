@@ -16,11 +16,11 @@ const RUNS_ON_IPHONE: bool = true;
 /// What people can do to use programs, if this device doesn't run them.
 pub(crate) fn why() -> Option<&'static str> {
     if cfg!(target_os = "ios") && !RUNS_ON_IPHONE {
-        return Some("Open this on a computer to use it");
+        return Some("Open it on a computer to use it.");
     }
     // To see here what other devices show.
     let is_tried = cfg!(debug_assertions) && std::env::var_os("HOMEHUB_PICTURES_OF_PROGRAMS").is_some();
-    (is_tried || !Browsers::is_there()).then_some("Install Google Chrome or Microsoft Edge to use this")
+    (is_tried || !Browsers::is_there()).then_some("Install Google Chrome or Microsoft Edge to use it.")
 }
 
 /// How a picture was wanted, to know when it takes another one.

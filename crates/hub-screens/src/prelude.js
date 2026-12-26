@@ -77,17 +77,20 @@
         const code = Function.prototype.toString.call(what).replace(/<\/(script)/gi, '<\\/$1').replaceAll('<!--', '<\\!--');
         return `${css && `<style>${css}</style>`}${html}<script type="module">await (${code})(hub);</script>`;
     };
-    const on_device = (what, { data = null, files = [], acts = {}, html, css, ratio, height, about = '', key = '' } = {}) => ({
-        part: 'on_device',
-        id: String(key),
-        page: page_of(what, { html, css }),
-        about,
-        data: json(data ?? null),
-        files: [files].flat().filter(Boolean),
-        acts: Object.entries(acts).filter(([, act]) => act).map(([name, act]) => ({ name, act: press(act) })),
-        ratio: ratio ?? (height ? null : 16 / 10),
-        height: height === 'auto' ? null : height,
-    });
+    const on_device = (what, { data = null, files = [], acts = {}, html, css, ratio, height, about = '', key = '' } = {}) => {
+        const given = [files].flat().filter(Boolean);
+        return {
+            part: 'on_device',
+            id: String(key),
+            page: page_of(what, { html, css }),
+            about,
+            data: json(data ?? null),
+            ...(given.length && { files: given }),
+            acts: Object.entries(acts).filter(([, act]) => act).map(([name, act]) => ({ name, act: press(act) })),
+            ratio: ratio ?? (height ? null : 16 / 10),
+            height: height === 'auto' ? null : height,
+        };
+    };
 
     const found = which => Array.isArray(which) ? { ids: which } : { search: which };
 

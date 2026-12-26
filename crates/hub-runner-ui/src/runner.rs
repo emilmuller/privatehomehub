@@ -760,11 +760,6 @@ impl Runner {
             }))
         };
         Some(match &self.stage {
-            Stage::Still { why, has_none: false } if self.picture.is_some() => {
-                let words = div().px(px(12.)).py(px(5.)).rounded_full().text_caption(style).child(*why);
-                let words = words.on_glass(glass(px(16.)).thick(0.7));
-                div().absolute().bottom(px(10.)).left_0().right_0().flex().justify_center().child(words).into_any_element()
-            }
             Stage::Still { has_none: false, .. } => return None,
             Stage::Still { why, .. } => over()
                 .child(words(self.piece.about.clone().into()))
@@ -827,7 +822,12 @@ impl Render for Runner {
         let has_tools = self.is_near && self.sealed.is_some() && self.held.is_none();
         let tools = has_tools.then(|| self.tools(cx));
         let surface = self.surface(radius, window, cx);
-        place.child(surface).child(edge).children(tools).into_any_element()
+        let place = place.child(surface).child(edge).children(tools);
+        let Stage::Still { why, has_none: false } = self.stage else { return place.into_any_element() };
+        // Below the picture, because the program may have something to say anywhere in it.
+        let words = SharedString::from(format!("This is a picture. {why}"));
+        let words = div().text_caption(&style).text_color(c.text_secondary).text_center().child(words);
+        div().w_full().flex().flex_col().gap(px(8.)).child(place).child(words).into_any_element()
     }
 }
 
