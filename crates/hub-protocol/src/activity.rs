@@ -36,6 +36,9 @@ pub struct Item {
     pub id: Uuid,
     /// The last time.
     pub at: Timestamp,
+    /// The first time that day. An older hub does not say it.
+    #[serde(default)]
+    pub began: Option<Timestamp>,
     pub by: By,
     /// Who did it, or for whom the assistant did it.
     pub person: Option<Person>,

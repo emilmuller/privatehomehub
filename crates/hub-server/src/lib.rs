@@ -436,10 +436,11 @@ impl Hub {
             }),
             ask: Box::new({
                 let agents = agents.clone();
-                move |who: Viewer, title: &'static str, system, facts| {
+                move |who: Viewer, purpose: hub_day::Purpose, system, facts| {
                     let agents = agents.clone();
                     Box::pin(async move {
-                        let occasion = Occasion::new(Some(who.user), title, title);
+                        let hub_day::Purpose { title, reason } = purpose;
+                        let occasion = Occasion::new(Some(who.user), title, title).because(reason);
                         agents.ask_briefly_for((who.user, who.person), &occasion, system, facts).await
                     })
                 }
@@ -473,7 +474,8 @@ impl Hub {
                 let agents = agents.clone();
                 move |user, person, system, facts| {
                     let agents = agents.clone();
-                    let occasion = Occasion::new(Some(user), "home page", "Arranged the Home page");
+                    let occasion = Occasion::new(Some(user), "home page", "Arranged the Home page")
+                        .because("Something on Home changed");
                     Box::pin(async move { agents.ask_briefly_for((user, person), &occasion, system, facts).await })
                 }
             }),
@@ -732,7 +734,8 @@ fn letter_reader(agents: Agents) -> Box<hub_papers::AskFor> {
     Box::new(move |reader, system, tools, messages| {
         let agents = agents.clone();
         Box::pin(async move {
-            let occasion = Occasion::new(Some(reader.user), "letter", "Read a document from Papers");
+            let occasion = Occasion::new(Some(reader.user), "letter", "Read a document from Papers")
+                .because("To find the events, reminders and tasks in it");
             let who = (reader.user, reader.person);
             match agents.ask_for(who, false, &occasion, system, tools, messages).await {
                 Err(AskError::Ai(error)) => Err(error.into()),

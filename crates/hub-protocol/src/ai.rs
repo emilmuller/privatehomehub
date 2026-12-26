@@ -71,6 +71,9 @@ pub struct Made {
     pub remembered: u64,
     pub written: u64,
     pub milliseconds: u64,
+    /// How many requests this is the sum of. Not known of what was written down before the hub counted them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requests: Option<u32>,
     /// What the money went to. Empty if it was free.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub costs: Vec<Cost>,
