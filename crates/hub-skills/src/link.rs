@@ -1,7 +1,7 @@
 //! What somebody pasted, and where that leads: links of repositories the way people copy them from a browser, the
 //! commands from the instructions of a skill, and websites.
 
-use percent_encoding::percent_decode_str;
+use percent_encoding::{AsciiSet, CONTROLS, percent_decode_str, utf8_percent_encode};
 use url::Url;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,6 +32,19 @@ pub enum Site {
     Bitbucket,
 }
 
+/// What can't stand in the path of an address as it is. Slashes can.
+const NOT_IN_PATHS: &AsciiSet = &CONTROLS
+    .add(b' ')
+    .add(b'"')
+    .add(b'#')
+    .add(b'%')
+    .add(b'<')
+    .add(b'>')
+    .add(b'?')
+    .add(b'\\')
+    .add(b'`')
+    .add(b'{')
+    .add(b'}');
 /// How commands say which skill they mean.
 const WHICH: [&str; 2] = ["--skill", "-s"];
 /// What a command has in it that adds something from a repository. The name of the repository follows somewhere.
@@ -67,7 +80,7 @@ impl Repository {
 
     /// The archive with everything in it. `version` is a branch, a tag or a commit.
     pub fn archive(&self, version: Option<&str>) -> String {
-        let (name, version) = (&self.name, version.unwrap_or("HEAD"));
+        let (name, version) = (&self.name, in_path(version.unwrap_or("HEAD")));
         let last = name.rsplit('/').next().unwrap_or(name);
         match self.site {
             Site::GitHub => format!("https://codeload.github.com/{name}/tar.gz/{version}"),
@@ -79,14 +92,25 @@ impl Repository {
         }
     }
 
+    /// One file, without the archive around it.
+    pub fn file(&self, version: &str, path: &str) -> String {
+        let (name, version, path) = (&self.name, in_path(version), in_path(path));
+        match self.site {
+            Site::GitHub => format!("https://raw.githubusercontent.com/{name}/{version}/{path}"),
+            Site::GitLab => format!("https://gitlab.com/{name}/-/raw/{version}/{path}"),
+            Site::Codeberg => format!("https://codeberg.org/{name}/raw/{version}/{path}"),
+            Site::Bitbucket => format!("https://bitbucket.org/{name}/raw/{version}/{path}"),
+        }
+    }
+
     /// A page for people, which also leads back here.
     pub fn link(&self, version: Option<&str>, path: &str) -> String {
         let home = format!("https://{}/{}", self.site.host(), self.name);
         let version = match (version, path) {
             (None, "") => return home,
-            (version, _) => version.unwrap_or("HEAD"),
+            (version, _) => in_path(version.unwrap_or("HEAD")),
         };
-        let end = if path.is_empty() { String::new() } else { format!("/{path}") };
+        let end = if path.is_empty() { String::new() } else { format!("/{}", in_path(path)) };
         match self.site {
             Site::GitHub => format!("{home}/tree/{version}{end}"),
             Site::GitLab => format!("{home}/-/tree/{version}{end}"),
@@ -96,6 +120,10 @@ impl Repository {
     }
 }
 
+fn in_path(text: &str) -> String {
+    utf8_percent_encode(text, NOT_IN_PATHS).to_string()
+}
+
 /// Where a text leads. `None` if it is no link and has none that says where a skill is.
 pub fn read(text: &str) -> Option<Place> {
     let text = text.trim();
@@ -103,6 +131,20 @@ pub fn read(text: &str) -> Option<Place> {
         return one(text);
     }
     text.lines().find_map(command)
+}
+
+/// Whether two links lead to the same thing, in whatever version. The first part of what is within a repository is the
+/// version, unless the name of a branch has slashes.
+pub fn is_same(one: &str, other: &str) -> bool {
+    let within = |at: &Repository| at.within.iter().skip(1).cloned().collect::<Vec<_>>();
+    let is_same = |one: &Repository, other: &Repository| {
+        one.site == other.site && one.name.eq_ignore_ascii_case(&other.name) && within(one) == within(other)
+    };
+    let read = |link: &str| if link.contains("://") { read(link) } else { None };
+    match (read(one), read(other)) {
+        (Some(Place::Repository(one)), Some(Place::Repository(other))) => is_same(&one, &other),
+        _ => one == other,
+    }
 }
 
 /// A command, such as `npx skills add anthropics/skills --skill pdf`.
@@ -176,8 +218,12 @@ fn repository(url: &Url) -> Option<Repository> {
     let parts: Vec<String> = url
         .path_segments()?
         .filter(|part| !part.is_empty())
-        .map(|part| percent_decode_str(part).decode_utf8_lossy().into_owned())
-        .collect();
+        .map(|part| {
+            let part = percent_decode_str(part).decode_utf8_lossy().into_owned();
+            // It could lead to another repository than the one that people see in the link.
+            (!part.contains(['/', '\\']) && !matches!(&*part, "." | "..")).then_some(part)
+        })
+        .collect::<Option<_>>()?;
     let take = |site, parts: &[String], within: &[String]| {
         let name = parts.join("/");
         let name = name.trim_end_matches(".git").to_owned();
@@ -211,8 +257,10 @@ fn repository(url: &Url) -> Option<Repository> {
             take(site, parts.get(..2)?, within)
         }
         Site::Codeberg => {
-            // `src/branch/main/…`
-            let within = if parts.get(2).is_some_and(|part| part == "src") { parts.get(4..) } else { None };
+            // `src/branch/main/…`, and in short `src/main/…`.
+            let has_kind = parts.get(3).is_some_and(|part| matches!(part.as_str(), "branch" | "tag" | "commit"));
+            let is_inside = parts.get(2).is_some_and(|part| matches!(part.as_str(), "src" | "raw"));
+            let within = if is_inside { parts.get(if has_kind { 4 } else { 3 }..) } else { None };
             take(site, parts.get(..2)?, within.unwrap_or_default())
         }
         Site::Bitbucket => {
@@ -234,6 +282,18 @@ mod tests {
             Some(Place::Web(url)) => (url.to_string(), String::new(), String::new()),
             None => Default::default(),
         }
+    }
+
+    #[test]
+    fn a_link_leads_to_the_same_thing_in_every_version() {
+        let pdf = "https://github.com/anthropics/skills/tree/HEAD/skills/pdf";
+        assert!(is_same(pdf, "https://github.com/anthropics/skills/tree/main/skills/pdf"));
+        assert!(is_same(pdf, "https://github.com/Anthropics/Skills/blob/v2/skills/pdf"));
+        assert!(is_same("https://github.com/a/b", "https://github.com/a/b/tree/main"));
+        assert!(!is_same(pdf, "https://github.com/anthropics/skills/tree/main/skills/docx"));
+        assert!(!is_same(pdf, "https://github.com/another/skills/tree/main/skills/pdf"));
+        assert!(!is_same("https://example.org/#pdf", "https://example.org/#docx"));
+        assert!(is_same("SKILL.md", "SKILL.md"));
     }
 
     #[test]
@@ -264,6 +324,7 @@ mod tests {
         is("First do this:\n/plugin marketplace add anthropics/skills\nThen restart.", skills, "", "");
         is("https://gitlab.com/a/b/c/-/tree/main/x/y", "GitLab a/b/c", "main/x/y", "");
         is("https://codeberg.org/a/b/src/branch/main/x", "Codeberg a/b", "main/x", "");
+        is("https://codeberg.org/a/b/src/main/x", "Codeberg a/b", "main/x", "");
         is("https://bitbucket.org/a/b/src/main/x", "Bitbucket a/b", "main/x", "");
         is("https://example.com/skills/pdf.zip", "https://example.com/skills/pdf.zip", "", "");
         is("docs.example.com", "https://docs.example.com/", "", "");
@@ -278,9 +339,20 @@ mod tests {
             let name = "a/b".to_owned();
             let at = Repository { site, name, within: Vec::new(), skills: Vec::new() };
             assert!(at.archive(Some("main")).contains("main"));
+            assert!(at.file("main", "x/y.md").ends_with("/main/x/y.md"));
             assert_eq!(found(&at.link(None, "")).1, "");
+            assert_eq!(found(&at.link(None, "x/y")).1, "HEAD/x/y");
+            assert_eq!(found(&at.link(Some("main"), "50% of#/a b.md")).1, "main/50% of#/a b.md");
         }
-        let at = Repository { site: Site::GitHub, name: "a/b".into(), within: Vec::new(), skills: Vec::new() };
-        assert_eq!(found(&at.link(None, "x/y")).1, "HEAD/x/y");
+    }
+
+    #[test]
+    fn a_link_never_leads_to_another_repository_than_it_shows() {
+        for within in ["x%2F..%2F..%2Fb", "x%5C..%5Cb", "%2e%2e/%2e%2e/%2e%2e/%2e%2e/c/d"] {
+            let link = format!("https://github.com/a/b/tree/{within}");
+            if let Some(Place::Repository(at)) = read(&link) {
+                panic!("{at:?}");
+            }
+        }
     }
 }

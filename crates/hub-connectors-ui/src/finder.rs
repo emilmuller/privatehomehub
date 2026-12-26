@@ -156,6 +156,8 @@ impl Finder {
         if text.is_empty() || !self.suits(cx).meant.is_empty() {
             (self.answer, self.looking) = (None, None);
         } else if self.answer.as_ref().is_none_or(|answer| answer.text != text) {
+            // What was wrong with the last text says nothing about this one.
+            self.answer.take_if(|answer| answer.hits.is_err());
             let (session, is_for) = (Account::session(cx), self.is_for);
             self.looking = Some(cx.spawn_in(window, async move |this, cx| {
                 cx.background_executor().timer(PAUSE).await;
@@ -231,7 +233,7 @@ impl Finder {
             .flex_1()
             .min_w_0()
             .child(div().text_strong(&style).truncate().child(name.clone()))
-            .child(div().text_caption(&style).line_clamp(2).children(about));
+            .child(div().text_caption(&style).line_clamp(2).text_ellipsis().children(about));
         let inside = div().flex().items_center().gap(px(12.)).child(self.sign(index, hit, cx)).child(words);
         Tile::new(("known", index), name, pick).child(inside).into_any_element()
     }
@@ -291,7 +293,11 @@ impl Finder {
             .flex_1()
             .min_w_0()
             .child(div().text_strong(&style).truncate().child(name))
-            .children(about.filter(|_| refused.is_none()).map(|it| div().text_note(&style).line_clamp(2).child(it)))
+            .children(
+                about
+                    .filter(|_| refused.is_none())
+                    .map(|it| div().text_note(&style).line_clamp(2).text_ellipsis().child(it)),
+            )
             .child(match hit {
                 Hit::Other(one) => {
                     let icon = one.is_for.icon().size(px(12.)).flex_none();

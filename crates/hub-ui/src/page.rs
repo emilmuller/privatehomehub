@@ -196,7 +196,30 @@ pub fn row(
     first: bool,
     cx: &App,
 ) -> Div {
-    let (style, title) = (cx.style(), title.into());
+    row_of(front, title.into(), div().child(text.into()), actions, first, cx)
+}
+
+/// The same for a text that others have written and that can be of any length. Two lines of it are enough to recognise it.
+pub fn short_row(
+    front: impl IntoElement,
+    title: impl Into<SharedString>,
+    text: impl Into<SharedString>,
+    actions: Vec<AnyElement>,
+    first: bool,
+    cx: &App,
+) -> Div {
+    row_of(front, title.into(), div().line_clamp(2).text_ellipsis().child(text.into()), actions, first, cx)
+}
+
+fn row_of(
+    front: impl IntoElement,
+    title: SharedString,
+    text: Div,
+    actions: Vec<AnyElement>,
+    first: bool,
+    cx: &App,
+) -> Div {
+    let style = cx.style();
     let words = div()
         .relative()
         .flex_1()
@@ -205,7 +228,7 @@ pub fn row(
         .flex_col()
         .child(place(title.clone()))
         .child(div().text_body(&style).line_clamp(2).child(title))
-        .child(div().text_note(&style).max_w(note_width(&style)).child(text.into()));
+        .child(text.text_note(&style).max_w(note_width(&style)));
     div()
         .flex()
         .flex_wrap()

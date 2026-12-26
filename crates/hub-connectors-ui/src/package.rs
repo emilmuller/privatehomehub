@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use gpui_kit::component::text::{TextView, TextViewState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Window, div, px};
+use gpui_kit::{AnyElement, App, Context, Entity, Pixels, SharedString, Window, div, px};
 use hub_app::{
     Account, Reference, failure, go_to, online, seen_by_means, visible_to,
     words::{capital, size},
@@ -17,8 +17,8 @@ use hub_client::protocol::{
 use hub_elements_ui::{links::safe_links, look::markdown};
 use hub_ui::{
     ActiveStyle, Button, CARD_EDGE, Card, DetailRows, Details, FormGroup, Icon, Kind, Notice, Reachable, StyledText,
-    Tone, close_dialog, dialog_buttons, dialog_content, edges, form_words, letter_tile, motion::Appears, on_off,
-    open_dialog, row, section, smooth,
+    Tone, close_dialog, dialog_buttons, dialog_content_above, edges, form_words, letter_tile, motion::Appears, on_off,
+    open_dialog, row, section, short_row, smooth,
 };
 
 use crate::{add::add, look::where_it_goes, sign_in::head};
@@ -26,6 +26,9 @@ use crate::{add::add, look::where_it_goes, sign_in::head};
 pub const WIDTH: f32 = 600.;
 /// Longer texts scroll by themselves, so that everything else stays near.
 const TALLEST: f32 = 340.;
+
+/// How high the choice is of who sees it, with the gap above it. It stays in view, because nobody should miss it.
+const AUDIENCE: Pixels = px(96.);
 
 pub struct Review {
     package: Package,
@@ -210,7 +213,7 @@ impl Review {
             .hover(|this| this.bg(style.colors.subtle_hover))
             .reachable(cx)
             .on_click(cx.listener(move |this, _, _, cx| this.open(to_open.clone(), cx)))
-            .child(row(icon, name.to_owned(), about, vec![switch.into_any_element()], is_first, cx))
+            .child(short_row(icon, name.to_owned(), about, vec![switch.into_any_element()], is_first, cx))
             .into_any_element()
     }
 
@@ -490,7 +493,12 @@ impl Render for Review {
             .flex()
             .flex_col()
             .gap(px(14.))
-            .child(dialog_content(div().child(content).appears(("package", self.turns)), window, cx))
+            .child(dialog_content_above(
+                if audience.is_some() { AUDIENCE } else { px(0.) },
+                div().child(content).appears(("package", self.turns)),
+                window,
+                cx,
+            ))
             .children(audience)
             .child(smooth("trouble").children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words))))
             .child(self.buttons(cx))

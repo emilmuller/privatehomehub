@@ -18,7 +18,7 @@ use hub_client::{
 use hub_elements_ui::links::safe_links;
 use hub_ui::{
     ActiveStyle, Button, CARD_EDGE, Card, Field, Icon, Kind, LineAbove, Notice, PAGE_EDGE, Scrolls, StyledText, Tone,
-    Toolbar, in_order, intro, page_column, row, screen, section, smooth,
+    Toolbar, in_order, intro, page_column, screen, section, short_row, smooth,
 };
 use hub_views::wiki::{
     heading, mark,
@@ -355,7 +355,7 @@ impl AllInstructions {
                 let open = Button::new((id, at), "Open")
                     .on_click(cx.listener(move |_, _, _, cx| cx.emit(Leads::To(of, page))));
                 let about = if card.about.is_empty() { seen_by(of, cx) } else { card.about.clone().into() };
-                row(sign(card, px(20.), cx), card.name.clone(), about, vec![open.into_any_element()], at == 0, cx)
+                short_row(sign(card, px(20.), cx), card.name.clone(), about, vec![open.into_any_element()], at == 0, cx)
                     .into_any_element()
             })
             .collect();

@@ -334,7 +334,15 @@ impl Details {
     fn about(&self, connector: &Connector, cx: &App) -> AnyElement {
         let place = div().truncate().child(address(&connector.place).to_owned());
         let version = connector.protocol.clone().map(|version| form_row("MCP version", version, cx));
-        FormGroup::new().title("Details").child(form_row("Address", place, cx)).children(version).into_any_element()
+        let error = match &connector.state {
+            ConnectorState::Trouble { details: Some(details), .. } => {
+                let details = div().line_clamp(6).text_ellipsis().text_caption(&cx.style()).child(details.clone());
+                Some(form_row("Error message", details, cx))
+            }
+            _ => None,
+        };
+        let group = FormGroup::new().title("Details").child(form_row("Address", place, cx));
+        group.children(version).children(error).into_any_element()
     }
 
     fn buttons(&self, connector: &Connector, cx: &mut Context<Self>) -> AnyElement {
@@ -483,12 +491,15 @@ impl Render for Details {
         let Some(connector) = self.connector().cloned() else {
             return self.all.show(cx, |_| div().into_any_element());
         };
+        let trouble = trouble(&connector);
+        // The notice says how it is already.
+        let below = if trouble.is_some() { site(&connector.place) } else { state(&connector) };
         let content = div()
             .flex()
             .flex_col()
             .gap(px(16.))
-            .child(head(&connector.name, connector.name.clone(), state(&connector), cx))
-            .child(smooth("trouble").in_gap(px(16.)).children(trouble(&connector)))
+            .child(head(&connector.name, connector.name.clone(), below, cx))
+            .child(smooth("trouble").in_gap(px(16.)).children(trouble))
             .children(connector.about.clone().map(|about| div().text_body(&cx.style()).child(about)))
             .children(self.tools(&connector, cx))
             .child(self.sharing(&connector, cx))

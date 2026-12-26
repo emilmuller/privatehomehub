@@ -1,6 +1,6 @@
 //! Downloads what a link leads to, and nothing before somebody has asked for it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use axum::http::{HeaderMap, StatusCode};
 use data_encoding::HEXLOWER_PERMISSIVE;
@@ -15,7 +15,7 @@ use crate::{
     Error,
     link::Repository,
     read::{self, Contents},
-    unpack::{Archive, Folder},
+    unpack::{Archive, Folder, leading},
 };
 
 /// The archive of a whole repository. Larger ones have a zip file of the skill, or nobody would use them.
@@ -23,6 +23,10 @@ const LARGEST_ARCHIVE: usize = 160 * 1024 * 1024;
 /// A file, or everything of one skill.
 const LARGEST_FILE: usize = 24 * 1024 * 1024;
 const LARGEST_LIST: usize = 2 * 1024 * 1024;
+/// A text with instructions.
+const LARGEST_TEXT: usize = 512 * 1024;
+/// How many files one with instructions may refer to, together with those that these refer to.
+const MOST_REFERRED: usize = 40;
 /// How many skills of a website somebody sees at once.
 const MOST_SKILLS: usize = 60;
 const MOST_FILES: usize = 200;
@@ -56,7 +60,9 @@ async fn get(internet: &Internet, address: &str, most: usize) -> Result<Option<(
     }
     let headers = answer.headers().clone();
     let bytes = hub_internet::read(answer, most).await.map_err(|error| match error {
-        hub_internet::Problem::TooLarge => Error::Invalid("This is too large for the hub to open".into()),
+        hub_internet::Problem::TooLarge => Error::Invalid(
+            "This is too large for the hub to open. If you only want one file, paste the link to that file".into(),
+        ),
         error => unreachable(error),
     })?;
     Ok(Some((headers, bytes)))
@@ -80,6 +86,11 @@ pub async fn repository(internet: &Internet, at: &Repository) -> Result<Fetched,
         let (version, within) = at.within.split_at(split);
         let branch = (split > 0).then(|| version.join("/"));
         let within = within.join("/");
+        if let Some(branch) = &branch
+            && let Some(contents) = one_file(internet, at, branch, &within).await?
+        {
+            return Ok(Fetched { contents, branch: Some(branch.clone()), commit: None, within });
+        }
         let address = at.archive(branch.as_deref());
         let Some((_, bytes)) = get(internet, &address, LARGEST_ARCHIVE).await? else { continue };
         let Ok(archive) = Archive::new(bytes) else { continue };
@@ -91,6 +102,47 @@ pub async fn repository(internet: &Internet, at: &Repository) -> Result<Fetched,
         at.name,
         at.site.name(),
     )))
+}
+
+/// The rules in a file, without everything around it, which can be thousands of times as large. `None` if the link leads
+/// to something else.
+async fn one_file(internet: &Internet, at: &Repository, version: &str, path: &str) -> Result<Option<Contents>, Error> {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    // The other files of a skill are beside its text.
+    if !name.contains('.') || name.eq_ignore_ascii_case(skill::FILE) {
+        return Ok(None);
+    }
+    let get = async |path: &str| -> Result<Option<Vec<u8>>, Error> {
+        let get = async |path: &str| get(internet, &at.file(version, path), LARGEST_TEXT).await;
+        let Some((_, bytes)) = get(path).await? else { return Ok(None) };
+        let Some(to) = stands_for(path, &bytes) else { return Ok(Some(bytes)) };
+        Ok(Some(get(&to).await?.map_or(bytes, |(_, bytes)| bytes)))
+    };
+    let Some(bytes) = get(path).await? else { return Ok(None) };
+    let mut files = Folder::from([(path.to_owned(), bytes)]);
+    let mut asked = BTreeSet::new();
+    loop {
+        let (contents, missing) = read::rules_in(&files, path)?;
+        let missing: Vec<_> = missing.into_iter().filter(|path| !asked.contains(path)).collect();
+        if missing.is_empty() || asked.len() + missing.len() > MOST_REFERRED {
+            return Ok(Some(contents));
+        }
+        let found: Vec<_> = stream::iter(&missing).map(|path| get(path)).buffered(AT_ONCE).collect().await;
+        for (path, found) in missing.iter().zip(found) {
+            // What isn't there stays a word in the text, as in an archive.
+            if let Ok(Some(bytes)) = found {
+                files.insert(path.clone(), bytes);
+            }
+        }
+        asked.extend(missing);
+    }
+}
+
+/// The other file that this one is a link to. Alone, it is only the path of that file.
+fn stands_for(path: &str, bytes: &[u8]) -> Option<String> {
+    let to = std::str::from_utf8(bytes).ok()?;
+    let is_path = to.contains('.') && !to.starts_with('@') && !to.contains(char::is_whitespace) && to.len() < 500;
+    is_path.then(|| leading(path, to)).flatten()
 }
 
 /// A file with a skill in it, or a website that says which ones it has, with the link that leads there again. `None` if
@@ -256,5 +308,19 @@ async fn files_of(internet: &Internet, list: &Url, entry: &Entry) -> Result<Fold
             Ok(unpacked(archive, String::new()).await.map_err(|error| error.to_string())?.0.files)
         }
         _ => Err("it has a kind that the hub doesn't know".into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_can_stand_for_another_one() {
+        assert_eq!(stands_for("docs/CLAUDE.md", b"../AGENTS.md").as_deref(), Some("AGENTS.md"));
+        assert_eq!(stands_for("CLAUDE.md", b"AGENTS.md").as_deref(), Some("AGENTS.md"));
+        for own in ["Be brief.", "@AGENTS.md\n", "@AGENTS.md", "../../secret.md", "Hi"] {
+            assert_eq!(stands_for("CLAUDE.md", own.as_bytes()), None, "{own}");
+        }
     }
 }

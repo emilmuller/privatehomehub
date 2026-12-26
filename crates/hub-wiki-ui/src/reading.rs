@@ -925,16 +925,18 @@ impl Reading {
             div()
                 .flex()
                 .items_center()
+                .max_w_full()
                 .gap(px(6.))
                 .text_caption(&style)
                 .child(icon.size(px(13.)).flex_none().text_color(c.text_tertiary))
-                .child(words)
+                .child(div().min_w_0().child(words))
         };
         let changed = edited(card.changed_by.as_deref(), card.changed_at, &ZonedDateTime::now(), region());
         let by = if card.changed_by.is_some() { Icon::Edit } else { Icon::Assistant };
         let origin = page.origin.as_ref().map(|origin| {
             let version = Some(&origin.version).filter(|version| !version.is_empty());
-            let words = [Some(format!("From {}", origin.from)), version.map(|version| format!("version {version}"))];
+            let from = origin.from.trim_start_matches("https://");
+            let words = [Some(format!("From {from}")), version.map(|version| format!("version {version}"))];
             let license = origin.license.as_ref().map(|license| format!("license {license}"));
             let words = words.into_iter().flatten().chain(license).collect::<Vec<_>>().join(", ");
             let address = Some(origin.from.clone()).filter(|from| is_safe(from));

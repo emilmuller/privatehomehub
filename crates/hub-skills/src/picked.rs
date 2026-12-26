@@ -8,7 +8,7 @@ use hub_protocol::{
 use hub_wiki::{Brought, PageFile, Person, Wiki, WikiError};
 
 use crate::{
-    Error, Opened, Placed,
+    Error, Opened, Placed, link,
     read::{at, digest, home, name_of},
     unpack::Folder,
 };
@@ -16,7 +16,10 @@ use crate::{
 /// Makes a page of it. If there is one already from the same place, it becomes the newer one.
 pub async fn add(wiki: &Wiki, who: &Person, what: Brought) -> Result<AddedSkill, WikiError> {
     let known = match &what.origin {
-        Some(origin) => wiki.brought_from(&origin.from).await?,
+        Some(origin) => {
+            let all = wiki.brought().await?.into_iter();
+            all.filter(|known| link::is_same(&known.origin.from, &origin.from)).collect()
+        }
         None => Vec::new(),
     };
     // A link leads to one thing only. Many files have the same name, such as `SKILL.md`.

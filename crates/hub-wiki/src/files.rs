@@ -130,12 +130,10 @@ impl Wiki {
         version.ok_or(WikiError::NotFound)
     }
 
-    /// Every page that was brought in from there, the oldest first.
-    pub async fn brought_from(&self, from: &str) -> Result<Vec<Known>> {
-        let query =
-            "select id, name, origin from pages where gone_at is null and origin->>'from' = $1 order by made_at";
-        let known: Vec<(Uuid, String, Json<WikiOrigin>)> =
-            sqlx::query_as(query).bind(from).fetch_all(&self.pool).await?;
+    /// Every page that was brought in, the oldest first.
+    pub async fn brought(&self) -> Result<Vec<Known>> {
+        let query = "select id, name, origin from pages where gone_at is null and origin is not null order by made_at";
+        let known: Vec<(Uuid, String, Json<WikiOrigin>)> = sqlx::query_as(query).fetch_all(&self.pool).await?;
         Ok(known.into_iter().map(|(page, name, Json(origin))| Known { page, name, origin }).collect())
     }
 
