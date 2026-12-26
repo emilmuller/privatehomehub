@@ -367,6 +367,7 @@ mod tests {
             answer: None,
             reactions: vec![],
             kept: vec![],
+            heard: vec![],
             delivery: Delivery::Read,
         }
     }

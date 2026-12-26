@@ -139,6 +139,7 @@ pub fn config(data: &Path, listen: &str) -> Config {
         models: std::env::var_os("HUB_TEST_VISION").map(PathBuf::from),
         no_photo_search: std::env::var_os("HUB_TEST_VISION").is_none(),
         no_photo_reading: std::env::var_os("HUB_TEST_VISION").is_none(),
+        no_transcription: true,
         no_search_model: std::env::var_os("HUB_TEST_VISION").is_none(),
         allow_local_web: true,
         updates_from: None,

@@ -228,6 +228,8 @@ pub enum Body {
         reactions: Vec<(String, Vec<Address>)>,
         /// What the AIs keep of it.
         kept: Vec<Kept>,
+        /// What is said in its voice messages, by the id of the file, once an AI has written it down.
+        heard: Vec<(Uuid, String)>,
         delivery: Delivery,
     },
     /// Somebody shares, or shared, where they are.
@@ -532,6 +534,7 @@ impl Folding<'_> {
                     answer: None,
                     reactions: Vec::new(),
                     kept: Vec::new(),
+                    heard: Vec::new(),
                     delivery,
                 };
                 self.push(id, number, at, from, body);
@@ -576,6 +579,16 @@ impl Folding<'_> {
                     && kept.iter().all(|known| known.memo != *memo)
                 {
                     kept.push(Kept { memo: *memo, by: from, text: text.clone() });
+                }
+            }
+            Content::Heard { message, file, text } => {
+                // Nobody can put words in somebody else's mouth.
+                if self.is_ai(from)
+                    && let Some(Body::Text { files, heard, .. }) = self.body_of(*message, None)
+                    && files.iter().any(|known| known.id == *file)
+                    && heard.iter().all(|(known, _)| known != file)
+                {
+                    heard.push((*file, text.clone()));
                 }
             }
             Content::Forget { memo } => {
@@ -653,6 +666,7 @@ fn replied(answers: Option<Quote>, reply: &ChatAnswer, delivery: Delivery) -> Bo
         answer: Some(Arc::new(reply.clone())),
         reactions: Vec::new(),
         kept: Vec::new(),
+        heard: Vec::new(),
         delivery,
     }
 }

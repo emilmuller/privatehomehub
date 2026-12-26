@@ -114,6 +114,7 @@ hub-sandbox = { path = "crates/hub-sandbox" }
 hub-screens = { path = "crates/hub-screens" }
 hub-snapshot = { path = "crates/hub-snapshot" }
 hub-screens-ui = { path = "crates/hub-screens-ui" }
+hub-hearing = { path = "crates/hub-hearing" }
 hub-meaning = { path = "crates/hub-meaning" }
 hub-sky = { path = "crates/hub-sky" }
 hub-search = { path = "crates/hub-search" }

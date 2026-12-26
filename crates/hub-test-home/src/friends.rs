@@ -44,7 +44,8 @@ pub async fn start(first: &Config, address: SocketAddr, data: &Path) -> anyhow::
     config.postgres_programs = config.postgres_programs.or_else(|| programs(&data.join("postgres/programs")));
     config.models.get_or_insert_with(|| data.join("models"));
     // It is there to be connected with, not to be lived in.
-    (config.no_photo_search, config.no_photo_reading, config.no_search_model) = (true, true, true);
+    (config.no_photo_search, config.no_photo_reading, config.no_transcription) = (true, true, true);
+    config.no_search_model = true;
     let hub = Hub::start(&config).await?;
     if let Some(link) = &hub.setup_link {
         tracing::info!("Friends move in next door");

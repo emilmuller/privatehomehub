@@ -1,0 +1,39 @@
+[package]
+name = "hub-hearing"
+description = "Writes down what is said in recordings and videos, with a model that runs on the hub"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+hub-models.workspace = true
+rten = { workspace = true, features = ["contrib", "fft"] }
+rten-tensor.workspace = true
+# To 16,000 samples a second, which is what the models were trained with.
+rubato = "5.1.1"
+symphonia = { version = "0.6.1", default-features = false, features = [
+    "aac",
+    "aiff",
+    "alac",
+    "caf",
+    "flac",
+    "isomp4",
+    "mkv",
+    "mp3",
+    "ogg",
+    "pcm",
+    "vorbis",
+    "wav",
+] }
+# Voice messages. Written in Rust, so that the hub needs no C library for it.
+symphonia-opus = "0.1.3"
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+
+[lints]
+workspace = true

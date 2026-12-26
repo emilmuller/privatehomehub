@@ -17,6 +17,7 @@ hub-blobs.workspace = true
 hub-calendar.workspace = true
 hub-contacts.workspace = true
 hub-front.workspace = true
+hub-hearing.workspace = true
 hub-home.workspace = true
 hub-homes.workspace = true
 hub-index.workspace = true

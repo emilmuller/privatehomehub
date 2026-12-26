@@ -24,6 +24,8 @@ pub struct Files {
     /// With where it came from.
     viewing: Option<(Attachment, Opener)>,
     saving: HashSet<Uuid>,
+    /// Long voice messages of which somebody wants to read everything.
+    unfolded: HashSet<Uuid>,
     trouble: Option<SharedString>,
 }
 
@@ -38,7 +40,7 @@ impl Files {
         cx.observe(&pictures, |_, _, cx| cx.notify()).detach();
         let voices = Voices::of(cx);
         cx.observe(&voices, |_, _, cx| cx.notify()).detach();
-        Self { chat, pictures, voices, viewing: None, saving: HashSet::new(), trouble: None }
+        Self { chat, pictures, voices, viewing: None, saving: HashSet::new(), unfolded: HashSet::new(), trouble: None }
     }
 
     /// Saves a file among the downloads and shows it there.
@@ -92,10 +94,13 @@ impl Files {
         cx.notify();
     }
 
-    /// The files of one message, pictures first. `id` stands for the message, and `room` is how wide the whole chat is.
+    /// The files of one message, pictures first. `heard` is what is said in some of them, `id` stands for the message, and
+    /// `room` is how wide the whole chat is.
+    #[allow(clippy::too_many_arguments)]
     pub fn of(
         &self,
         files: &[Attachment],
+        heard: &[(Uuid, String)],
         id: u64,
         side: Side,
         room: Pixels,
@@ -105,10 +110,56 @@ impl Files {
         let (pictures, others): (Vec<_>, Vec<_>) = files.iter().partition(|file| file.is_picture() || file.is_video());
         let photos = (!pictures.is_empty()).then(|| self.photos(&pictures, id, room, window, cx));
         let others = others.into_iter().map(|file| match file.is_voice() {
-            true => self.voice(file, side, cx),
+            true => {
+                let said = heard.iter().find(|(id, text)| *id == file.id && !text.is_empty());
+                let voice = self.voice(file, side, cx);
+                let said = said.map(|(_, text)| self.said(file.id, text, side, cx));
+                div().flex().flex_col().child(voice).children(said).into_any_element()
+            }
             false => self.file(file, side, cx),
         });
         photos.into_iter().chain(others).collect()
+    }
+
+    /// What somebody says in a voice message. Of a long one only the beginning, until somebody wants to read on.
+    fn said(&self, id: Uuid, text: &str, side: Side, cx: &mut Context<Self>) -> AnyElement {
+        /// Characters that are always there. A few more make no difference.
+        const SHORT: usize = 280;
+        let style = cx.style();
+        let c = &style.colors;
+        let ink = if side == Side::Mine { c.on_said } else { c.text };
+        let is_long = text.chars().count() > SHORT + SHORT / 4;
+        let is_whole = !is_long || self.unfolded.contains(&id);
+        let shown = match is_whole {
+            true => text.to_owned(),
+            false => format!("{}…", text.chars().take(SHORT).collect::<String>().trim_end()),
+        };
+        let more = is_long.then(|| {
+            div()
+                .id(("more-said", number(id)))
+                .role(Role::Button)
+                .cursor_pointer()
+                .pt(px(2.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    if !this.unfolded.remove(&id) {
+                        this.unfolded.insert(id);
+                    }
+                    cx.notify();
+                }))
+                .child(if is_whole { "Show less" } else { "Show more" })
+        });
+        div()
+            .w(px(292.))
+            .px(px(14.))
+            .pb(px(10.))
+            .text_caption(&style)
+            .text_color(ink.opacity(bubble::QUIET))
+            .child(shown)
+            .children(more)
+            .appears(("said-in", number(id)))
+            .into_any_element()
     }
 
     /// A voice message: a button to play it, how loud it is over time, and where it is.

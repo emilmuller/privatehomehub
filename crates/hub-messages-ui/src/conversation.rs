@@ -717,7 +717,7 @@ impl Conversation {
         };
         let frame =
             div().id(("bubble", id)).max_w(bubble::widest(&style)).min_w_0().on_mouse_down(MouseButton::Right, open);
-        let (text, edited, answers, files) = match &message.body {
+        let (text, edited, answers, files, heard) = match &message.body {
             Body::Location { sharing, .. } => {
                 let card = self.location(message, sharing, side, cx);
                 let is_on_its_way = message.number.is_none();
@@ -728,7 +728,7 @@ impl Conversation {
                     .child(div().relative().text_color(ink).child(card))
                     .into_any_element();
             }
-            Body::Text { text, edited, answers, files, .. } => (text, *edited, answers, files),
+            Body::Text { text, edited, answers, files, heard, .. } => (text, *edited, answers, files, heard),
             Body::Call { .. } => {
                 let (video, words) = call_in_words(message).unwrap_or_default();
                 let icon = Icon::Named(if video { "video-call" } else { "call" }).size(px(20.)).plain();
@@ -782,7 +782,7 @@ impl Conversation {
         let is_on_its_way = message.number.is_none();
         let has_words = !text.trim().is_empty();
         let room = self.room;
-        let files = self.files.update(cx, |all, cx| all.of(files, id, side, room, window, cx));
+        let files = self.files.update(cx, |all, cx| all.of(files, heard, id, side, room, window, cx));
         let quote = answers.as_ref().map(|quote| self.quote(quote, id, side, cx));
         self.writings.hug(bubble::room_for_words(room, &style));
         let words = has_words.then(|| self.writings.draw(id, text, ink, side == Side::Mine, cx));

@@ -311,6 +311,7 @@ impl Program {
             "--unlisted",
             "--no-photo-search",
             "--no-photo-reading",
+            "--no-transcription",
         ]);
         command.args(["--apps-listen", "127.0.0.1:0", "--listen", &listen.to_string()]);
         command.stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);

@@ -11,6 +11,7 @@ mod post;
 mod routes;
 mod shared;
 mod turns;
+mod voices;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -320,6 +321,10 @@ impl ChatAi {
             self.0.messenger.think(id, letter);
         }
         self.pause(id).await;
+        if let Some(chat) = self.chat(id) {
+            let after = self.know(&chat).await?.1;
+            self.write_down(&chat, after).await;
+        }
         let done = self.listen_and_answer(id, letter).await;
         // Nothing, if it has said something.
         self.0.messenger.drop_reply(id, letter);
@@ -646,7 +651,7 @@ fn name_of(message: &Message) -> String {
 fn said(chat: &ChatView, message: &Message, me: Address) -> Option<Said> {
     let (text, note, is_deed) = match &message.body {
         _ if message.is_mine => return None,
-        Body::Text { text, files, answers, .. } => {
+        Body::Text { text, files, answers, heard, .. } => {
             let answers = answers.iter().map(|quote| {
                 let start: String = quote.text.chars().take(80).collect();
                 let answered = chat.messages.iter().rfind(|message| message.id == quote.message);
@@ -654,7 +659,11 @@ fn said(chat: &ChatView, message: &Message, me: Address) -> Option<Said> {
                 format!("(replies to {name}: “{}”)", start.replace('\n', " "))
             });
             let files = files.iter().map(|file| match file {
-                file if file.is_voice() => "(sent a voice message that you cannot hear)".to_owned(),
+                file if file.is_voice() => match heard.iter().find(|(id, _)| *id == file.id) {
+                    Some((_, text)) if text.is_empty() => "(sent a voice message in which nobody speaks)".to_owned(),
+                    Some((_, text)) => format!("(says in a voice message, which was transcribed: “{text}”)"),
+                    None => format!("(sent a voice message: open the id {} to read what they say)", file.id),
+                },
                 file if file.is_picture() => format!("(sent a photo: {}, id {})", file.name, file.id),
                 file if file.is_video() => format!("(sent a video: {}, id {})", file.name, file.id),
                 file => format!("(sent a file: {}, id {})", file.name, file.id),

@@ -16,6 +16,7 @@ mod faces;
 mod facts;
 mod findable;
 mod for_home;
+mod heard;
 mod history;
 mod home_photos;
 mod homes;
@@ -61,6 +62,7 @@ pub use access::Viewer;
 pub use drive::{AREA, outside_router};
 pub use elsewhere::LentPhoto;
 pub use error::{FilesError, Result};
+pub use heard::is_sound;
 pub use lending::{Reach, SharedAlbums, SharedFiles};
 pub use order::{Diary, DiaryDay, Form, Judge, Judging, Look, Shown, Verdict};
 pub use routes::{between_homes, router};
@@ -94,10 +96,12 @@ struct Inner {
     journal: Journal,
     restore_points: RestorePoints,
     eyes: search::Eyes,
+    ears: heard::Ears,
     new_pictures: Notify,
     new_previews: Notify,
     new_faces: Notify,
     new_texts: Notify,
+    new_sounds: Notify,
     new_documents: Notify,
     /// Photos have arrived, and the model has seen them.
     new_order: Notify,
@@ -110,13 +114,15 @@ struct Inner {
     busy: std::sync::Mutex<HashSet<Uuid>>,
 }
 
-/// The models that look at pictures. Each is downloaded once there is something to look at.
+/// The models that look at pictures and listen to recordings. Each is downloaded once there is something for it.
 pub struct Models {
     pub folder: PathBuf,
     /// Find pictures by what they show, and people in them.
     pub search: bool,
     /// Read what is written in them.
     pub read: bool,
+    /// Write down what is said in recordings and videos.
+    pub hear: bool,
 }
 
 impl Files {
@@ -157,11 +163,13 @@ impl Files {
             private_homes,
             journal,
             restore_points,
+            ears: heard::Ears::new(models.hear.then(|| models.folder.clone())),
             eyes: search::Eyes::new(models),
             new_pictures: Notify::new(),
             new_previews: Notify::new(),
             new_faces: Notify::new(),
             new_texts: Notify::new(),
+            new_sounds: Notify::new(),
             new_documents: Notify::new(),
             new_order: Notify::new(),
             order: Default::default(),
@@ -191,6 +199,7 @@ impl Files {
                 // Only pictures wait for a preview, and everything new comes past here.
                 self.0.new_documents.notify_one();
                 self.0.new_texts.notify_one();
+                self.0.new_sounds.notify_one();
                 self.name_places().await?;
                 self.make_previews().await?;
                 self.measure_pictures().await
@@ -202,6 +211,7 @@ impl Files {
             repeat("Recognizing people", 10 * MINUTE, &self.0.new_faces, || self.recognise_people()),
             repeat("Processing documents", 10 * MINUTE, &self.0.new_documents, || self.take_documents_apart()),
             repeat("Reading files", 10 * MINUTE, &self.0.new_texts, || self.read_texts()),
+            repeat("Transcribing recordings", 10 * MINUTE, &self.0.new_sounds, || self.listen_to_sounds()),
             repeat("Organizing photos", 10 * MINUTE, &self.0.new_order, || self.keep_order()),
             repeat("Backing up the databases", MINUTE, &self.0.home_changed, || self.update_homes()),
             repeat("Emptying the trash", 60 * MINUTE, &never, || self.sweep()),

@@ -120,6 +120,7 @@ impl World {
             models: Some(models.at_home.clone()),
             no_photo_search: true,
             no_photo_reading: false,
+            no_transcription: false,
             no_search_model: models.no_search_model,
             allow_local_web: true,
             updates_from: None,
