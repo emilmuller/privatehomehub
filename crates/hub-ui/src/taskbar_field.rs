@@ -5,7 +5,9 @@
 //! with the app. It takes only room that nobody needs: with many programs open it gets small, and then it hides.
 //!
 //! The window has a thread of its own that never waits for anything, because the taskbar has to share what comes from the
-//! mouse and the keyboard with it. Another one looks for room every second, and paints.
+//! mouse and the keyboard with it. Another one looks for room whenever windows open and close, and paints.
+
+use std::time::{Duration, Instant};
 
 use gpui_kit::{Bounds, Pixels, SvgRenderer};
 
@@ -25,8 +27,8 @@ pub struct FieldLook {
 /// What somebody did with it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum FieldDeed {
-    /// They clicked it. This is where it is on the screen.
-    Clicked(Bounds<Pixels>),
+    /// They clicked it. This is where it is on the screen, and when they pressed the button of the mouse.
+    Clicked(Bounds<Pixels>, Instant),
     /// They chose the entry with this number from its menu.
     Chosen(usize),
 }
@@ -71,33 +73,65 @@ struct Room {
     is_wide: bool,
 }
 
-/// Finds a place between what is there already, as close to the clock as possible. `taken` are the left and the right ends
-/// of that. The field stays where it was `before` if it can, because it must not jump whenever a program opens.
+/// Finds a place beside the clock, or whatever comes before it there. `taken` are the left and the right ends of what is
+/// there already. It never goes to another place: with many programs Windows keeps a little room free there, while the
+/// buttons spread over all the rest as soon as another one opens. `before` is where it was.
 fn find_room(taken: &[(i32, i32)], scale: f32, before: Option<Room>) -> Option<Room> {
     let length = |length: f32| (length * scale).round() as i32;
     let [wide, narrow] = [WIDE, NARROW].map(|(width, air)| (length(width), length(air)));
     let mut taken: Vec<_> = taken.iter().copied().filter(|(left, right)| left < right).collect();
     taken.sort_unstable();
-    // What is between two things, and in front of the first one. Behind the last one is a click that shows the desktop.
-    let (mut gaps, mut end) = (Vec::new(), 0);
-    for (left, right) in taken {
+    // What is between two things. Behind the last one is a click that shows the desktop.
+    let mut things = taken.into_iter();
+    let (mut gaps, mut end) = (Vec::new(), things.next()?.1);
+    for (left, right) in things {
         gaps.push((end, left));
         end = end.max(right);
     }
-    let room = |(_, right): (i32, i32), (width, air): (i32, i32)| {
-        let is_wide = (width, air) == wide;
-        Room { left: right - air - width, width, is_wide }
-    };
     let fits = |(left, right): (i32, i32), (width, air): (i32, i32)| right - left >= width + 2 * air;
-    let is_there = |&&(left, right): &&(i32, i32)| before.is_some_and(|b| b.left >= left && b.left + b.width <= right);
-    let now = gaps.iter().find(is_there).copied();
-    if let Some(gap) = now.filter(|gap| fits(*gap, wide)) {
-        // Whoever opens and closes one program does not want to see it grow and shrink each time.
-        let is_plenty = before.is_some_and(|before| before.is_wide) || fits(gap, (wide.0 + 2 * narrow.0, wide.1));
-        return Some(room(gap, if is_plenty { wide } else { narrow }));
+    let gap = gaps.into_iter().rev().find(|gap| fits(*gap, narrow))?;
+    // Whoever opens and closes one program does not want to see it grow and shrink each time.
+    let needs = if before.is_none_or(|before| before.is_wide) { wide.0 } else { wide.0 + 2 * narrow.0 };
+    let is_wide = fits(gap, (needs, wide.1));
+    let (width, air) = if is_wide { wide } else { narrow };
+    Some(Room { left: gap.1 - air - width, width, is_wide })
+}
+
+/// Until the taskbar has begun to make room for a program that opens, and until it is done with that.
+const SETTLES: Duration = Duration::from_millis(150);
+const SETTLED: Duration = Duration::from_millis(700);
+/// How long a button may have another name, which can make it wider. Some programs change it all the time.
+const RENAMED: Duration = Duration::from_secs(1);
+/// How often to look for what nobody tells about, such as another icon beside the clock.
+const LOOK_AGAIN: Duration = Duration::from_secs(4);
+
+/// When to look at the taskbar again. However much changes there, it neither waits forever nor looks all the time.
+#[derive(Debug, Clone, Copy)]
+struct Looks {
+    next: Instant,
+    /// Once more when everything has stopped moving.
+    after: Option<Instant>,
+}
+
+impl Looks {
+    fn at(now: Instant) -> Self {
+        Self { next: now, after: None }
     }
-    let first = |size: (i32, i32)| gaps.iter().rev().find(|gap| fits(**gap, size)).map(|gap| room(*gap, size));
-    first(wide).or_else(|| first(narrow))
+
+    /// A window has opened, closed, or come to the front.
+    fn changed(&mut self, now: Instant) {
+        self.next = self.next.min(now + SETTLES);
+        self.after = Some(now + SETTLED);
+    }
+
+    fn renamed(&mut self, now: Instant) {
+        self.next = self.next.min(now + RENAMED);
+    }
+
+    fn looked(&mut self, now: Instant) {
+        self.after = self.after.filter(|after| *after > now);
+        self.next = self.after.unwrap_or(now + LOOK_AGAIN);
+    }
 }
 
 /// How it is drawn. The taskbar has its own colors, whatever the app has.
@@ -188,10 +222,10 @@ mod tests {
     #[test]
     fn it_goes_beside_the_clock() {
         assert_eq!(room(&with(&[]), None), Some((1514, 176)));
-        // With so many programs there is only room for its icon, unless there is more on the left.
-        assert_eq!(room(&with(&[(1200, 1600)]), None), Some((514, 176)));
-        assert_eq!(room(&with(&[(0, 700), (1200, 1600)]), None), Some((1660, 36)));
-        assert_eq!(room(&with(&[(0, 1660)]), None), None);
+        // With so many programs there is only room for its icon, also if there is more in front of Start.
+        assert_eq!(room(&with(&[(1200, 1600)]), None), Some((1660, 36)));
+        assert_eq!(room(&with(&[(1200, 1670)]), None), None);
+        assert_eq!(room(&with(&[(0, 1700)]), None), None);
         assert_eq!(room(&[], None), None);
         // 24 windows with their names, on a screen at 150 %.
         let full = [(0, 3423), (3510, 3558), (3558, 3840)];
@@ -202,12 +236,32 @@ mod tests {
     fn it_does_not_jump() {
         let wide = find_room(&with(&[]), 1., None);
         assert_eq!(room(&with(&[(1200, 1500)]), wide), Some((1514, 176)));
-        // It goes to the other side only when it has to, and does not come back at once.
-        let left = find_room(&with(&[(1200, 1600)]), 1., wide);
-        assert_eq!(room(&with(&[(1200, 1500)]), left), Some((514, 176)));
-        let small = find_room(&with(&[(0, 700), (1200, 1600)]), 1., wide);
-        assert_eq!(room(&with(&[(0, 700), (1200, 1500)]), small), Some((1660, 36)));
-        assert_eq!(room(&with(&[(0, 700), (1200, 1400)]), small), Some((1514, 176)));
+        let small = find_room(&with(&[(1200, 1600)]), 1., wide);
+        assert_eq!(room(&with(&[(1200, 1500)]), small), Some((1660, 36)));
+        assert_eq!(room(&with(&[(1200, 1400)]), small), Some((1514, 176)));
+    }
+
+    #[test]
+    fn it_looks_when_something_changes() {
+        let start = Instant::now();
+        let at = |millis: u64| start + Duration::from_millis(millis);
+        let mut looks = Looks::at(start);
+        looks.looked(start);
+        assert_eq!(looks.next, start + LOOK_AGAIN);
+        // Twice: while the buttons move, and when they are done.
+        looks.changed(at(1000));
+        assert_eq!(looks.next, at(1150));
+        looks.looked(at(1150));
+        assert_eq!(looks.next, at(1700));
+        looks.looked(at(1700));
+        assert_eq!(looks.next, at(5700));
+        // Windows that open one after the other cannot put it off.
+        (0..10).for_each(|number| looks.changed(at(2000 + number * 50)));
+        assert_eq!(looks.next, at(2150));
+        // A program that counts in its title does not make it look all the time.
+        looks.looked(at(4000));
+        (0..10).for_each(|number| looks.renamed(at(4000 + number * 50)));
+        assert_eq!(looks.next, at(5000));
     }
 
     #[test]
