@@ -6,7 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use gpui_kit::component::{Selectable, tooltip::Tooltip};
+use gpui_kit::component::Selectable;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, AnyElement, AnyWindowHandle, App, Bounds, Context, CursorStyle, Entity, EventEmitter, FocusHandle,
@@ -14,16 +14,14 @@ use gpui_kit::{
     black, canvas, deferred, div, hsla, linear_color_stop, linear_gradient, point, px, size, transparent_black, white,
 };
 use hub_app::{
-    Account, AddWho, FindWho, HomeBackground, InTab, Loaded, OtherHomes, Thing, ToShare, WhoPicked, failure, on_change,
-    online, seen_by_icon, seen_by_whom, share, show, words,
+    AccessChip, Account, AddWho, FindWho, HomeBackground, InTab, Loaded, Thing, ToShare, WhoPicked, failure, on_change,
+    online, share, show, words,
 };
 use hub_client::{
     Error, Session, Topic,
     protocol::{
         Album, Audience, Destination, Face, File, FileDetails, Location, NewTag, PreviewSize, Tag, Tagged, WallPhoto,
-        Within,
-        contacts::CONTACTS,
-        homes::{ALBUMS, FILES},
+        Within, contacts::CONTACTS, homes::FILES, search::Named,
     },
 };
 use hub_talk_ui::Conversation;
@@ -1199,6 +1197,8 @@ impl Viewer {
             ("", count) => format!("{} of {count}", self.index + 1),
             (detail, count) => format!("{detail}, {} of {count}", self.index + 1),
         };
+        let access = (!self.is_fixed())
+            .then(|| on_photo(AccessChip::new(("access-of", self.index), Named::file(photo.id), photo.space).plain()));
         // A click on the photo behind them does something else.
         let tool =
             |id: &'static str, icon: Icon, name: &'static str, act: fn(&mut Self, &mut Window, &mut Context<Self>)| {
@@ -1268,7 +1268,16 @@ impl Viewer {
                     .min_w_0()
                     .pl(px(6.))
                     .child(div().text_strong(&style).text_color(white()).truncate().child(title))
-                    .child(div().text_caption(&style).text_color(faint(0.7)).truncate().child(detail)),
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(10.))
+                            .text_caption(&style)
+                            .text_color(faint(0.7))
+                            .child(div().min_w_0().truncate().child(detail))
+                            .children(access),
+                    ),
             )
             .children(groups)
     }
@@ -1418,12 +1427,7 @@ impl Viewer {
                 },
             );
             let albums = self.albums.ready().into_iter().flatten().filter(|album| details.albums.contains(&album.id));
-            let mut visible_to = vec![seen_by_whom(file.space, cx)];
-            let albums_of_it = details.albums.iter().map(|album| (ALBUMS, *album));
-            for (area, id) in albums_of_it.chain([(FILES, file.id)]).chain(file.parent.map(|folder| (FILES, folder))) {
-                let homes = OtherHomes::who_see(area, id, cx);
-                visible_to.extend(homes.into_iter().filter(|home| !visible_to.contains(home)).collect::<Vec<_>>());
-            }
+            let access = AccessChip::new("photo-access", Named::file(file.id), file.space).plain();
             let what = if self.photos[self.index].video { "video" } else { "photo" };
             let to_share = ToShare::all(FILES, [(file.id, file.space)], what);
             let facts = [
@@ -1431,7 +1435,6 @@ impl Viewer {
                 ("Size", size_of(file)),
                 ("Duration", file.seconds.map(words::length).unwrap_or_default()),
                 ("Location", file.location.clone()),
-                ("Visible to", visible_to.join(", ")),
             ];
             div()
                 .flex()
@@ -1491,6 +1494,7 @@ impl Viewer {
                                 .filter(|(_, value)| !value.is_empty())
                                 .map(|(name, value)| details_row(name, value, &style)),
                         )
+                        .child(details_row("Visible to", div().flex().child(on_photo(access)), &style))
                         .child(
                             div()
                                 .ml(px(-10.))
@@ -1560,13 +1564,8 @@ impl Viewer {
             Tagged::Person(id) => Some(id),
             _ => None,
         };
-        let seen_by = tag.seen_by.map(|audience| {
-            let words = format!("Visible to: {}", seen_by_whom(audience, cx));
-            div()
-                .id("seen-by")
-                .tooltip(move |window, cx| Tooltip::new(words.clone()).build(window, cx))
-                .child(seen_by_icon(audience).size(px(13.)).text_color(c.text_secondary))
-        });
+        let who = Named::thing(tag.tag.who.id());
+        let seen_by = tag.seen_by.map(|audience| on_photo(AccessChip::new("tag-access", who, audience).icon_only()));
         div()
             .id(id)
             .group("tag")

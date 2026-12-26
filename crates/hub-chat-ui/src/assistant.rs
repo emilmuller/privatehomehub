@@ -118,8 +118,7 @@ impl Assistant {
     pub(crate) fn load(&mut self, cx: &mut Context<Self>) {
         self.load_news(cx);
         let ai = Account::session(cx).ai();
-        let status = ai.clone();
-        Loaded::fetch(cx, |this: &mut Self| &mut this.status, async move { status.status().await });
+        self.load_status(cx);
         let answer = online(cx, async move { ai.conversations().await });
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
@@ -137,6 +136,11 @@ impl Assistant {
             })
         })
         .detach();
+    }
+
+    fn load_status(&self, cx: &mut Context<Self>) {
+        let ai = Account::session(cx).ai();
+        Loaded::fetch(cx, |this: &mut Self| &mut this.status, async move { ai.status().await });
     }
 
     fn load_projects(&self, cx: &mut Context<Self>) {
@@ -166,7 +170,9 @@ impl Assistant {
                 if let Loaded::Ready(status) = &mut self.status {
                     status.model = model.clone().or(status.models.first().map(|first| first.name.clone()));
                 }
-                return cx.notify();
+                cx.notify();
+                // Another one may run somewhere else.
+                return self.load_status(cx);
             }
             AiEvent::ProjectsChanged => return self.load_projects(cx),
             AiEvent::ComputersChanged => return self.load_computers(cx),

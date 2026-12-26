@@ -98,6 +98,44 @@ pub struct Named {
     pub id: Uuid,
 }
 
+impl Named {
+    fn of(source: &str, id: Uuid) -> Self {
+        Self { source: source.into(), id }
+    }
+
+    /// Everything in the databases of the home, which is most of what there is: events, people, contacts, lists and
+    /// whatever the assistant has made up.
+    pub fn thing(id: Uuid) -> Self {
+        Self::of("home", id)
+    }
+
+    /// A photo, file, folder or album.
+    pub fn file(id: Uuid) -> Self {
+        Self::of("files", id)
+    }
+
+    pub fn post(id: Uuid) -> Self {
+        Self::of("posts", id)
+    }
+
+    pub fn mail(id: Uuid) -> Self {
+        Self::of("mail", id)
+    }
+
+    pub fn wiki_page(id: Uuid) -> Self {
+        Self::of("wiki", id)
+    }
+
+    pub fn memory(id: Uuid) -> Self {
+        Self::of("memos", id)
+    }
+
+    /// Of somebody with the assistant.
+    pub fn conversation(id: Uuid) -> Self {
+        Self::of("conversations", id)
+    }
+}
+
 /// Everything that the hub can tell about one thing.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Entry {

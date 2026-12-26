@@ -135,6 +135,7 @@ pub fn result(call: &str, output: &str, failed: bool, extras: &Extras) -> EntryB
         record: hidden::record(&extras.record),
         sent: extras.sent.clone(),
         deed: extras.deed,
+        saved: hidden::saved(&extras.saved),
     }
 }
 

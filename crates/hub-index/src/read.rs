@@ -2,7 +2,10 @@
 
 use std::collections::{HashMap, HashSet};
 
-use hub_protocol::search::{Entry, EntryPart, Found};
+use hub_protocol::{
+    self as protocol,
+    search::{Entry, EntryPart, Found},
+};
 use hub_search::{Key, Part, Thing};
 use uuid::Uuid;
 
@@ -24,6 +27,22 @@ impl Index {
             }
         }
         things.retain(|(_, thing)| is_for(reader, thing));
+        Ok(things)
+    }
+
+    /// Who can see each of these, and what it is called now, in the words of this reader. The others are missing. What
+    /// stands on several shelves, such as a page with a part that is only for its owner, is once in it, with the most
+    /// people.
+    pub async fn standing(&self, reader: &Reader, keys: &[Key]) -> anyhow::Result<Vec<(protocol::Audience, Thing)>> {
+        let things = self.things(reader, keys).await?.into_iter();
+        let mut things: Vec<_> = things.map(|(shelf, thing)| (called(reader, shelf), thing)).collect();
+        things.sort_by_key(|(audience, _)| match audience {
+            protocol::Audience::Home => 0,
+            protocol::Audience::Circle(_) => 1,
+            protocol::Audience::Private => 2,
+        });
+        let mut known = HashSet::new();
+        things.retain(|(_, thing)| known.insert(thing.key.clone()));
         Ok(things)
     }
 
